@@ -440,6 +440,13 @@ git 2.56.1, `HOME` / `GIT_CONFIG_GLOBAL=/dev/null` / `GIT_CONFIG_NOSYSTEM=1` iso
   wrote the tree under `<dir>` (a relative and an absolute symlink as symlinks), left the real index unchanged
   (`git diff --cached` empty), and `git ls-tree -r -z --name-only HEAD` listed the same paths as `git ls-files -z`.
 
+Added in the P1a implementation (2026-11-26, git 2.56.1, in the test sandbox of T4):
+- Inside a hook that `git push` / `git commit` starts, `PATH` begins with git's own exec dir
+  (`git --exec-path`, here `/opt/homebrew/opt/git/libexec/git-core`), which holds a `git`. So a fake `git` placed
+  first on the test's `PATH` never answers the hook's `git` calls. It does not affect the stub `rustfmt` and
+  `python3`, which that dir does not hold. The §6 rows that fake one `git` call therefore run the shim or the
+  script directly, with the stdin line git would give (§6, "shim read error" and "II9 interpreter").
+
 ## §4 What each file does
 
 ### §4.1 Shim, installer and `installed(wt)` [P1a]
@@ -487,8 +494,10 @@ concurrent fetch cannot pair the entry of one commit with the blob of another.
    `# elidex-githook-shim`, refuse and name it (someone else's hook); else write `origin/main`'s `shim.sh` bytes
    and `chmod 755`. The marker only decides whether the installer may overwrite; `installed(wt)` decides on bytes.
    Re-running is a no-op apart from rewriting the same bytes. `origin/main` without `shim.sh` → refuse (V1).
+   A missing `D` is created first (install mode only; `--check` never creates it).
 3. For each worktree in `git worktree list --porcelain`, print any for which `installed(wt)` is false; any such
-   worktree makes the exit non-zero.
+   worktree makes the exit non-zero. A worktree that is registered but whose directory is gone cannot be shown
+   installed, so it is listed too.
 4. Print what was written. Exit 0 / 1.
 
 `install.sh --check` computes `D` and does step 3, and writes nothing. `mise run install-githooks -- --check` passes
@@ -571,8 +580,9 @@ orchestrates.** This is the one statement of the rule (II9, I5 and §6 refer her
 ### §4.6 Tests
 
 - `test_githooks.py` [P1a]: builds, per test, a scratch repository + bare remote + a linked worktree in a temp dir
-  (T4), gives it an `origin/main` holding the in-tree scripts (T5), installs the shim with `install.sh`, and runs
-  real `git push` / `git commit`. The stub `rustfmt` (T3) and a stub ratchet (exit code chosen per test, records
+  (T4) and runs real `git push` / `git commit`. The ref-rule and commit-rule rows run the in-tree script (or its
+  mutated copy) as the hook through a one-line wrapper (T5); the shim and installer rows give the scratch
+  repository an `origin/main` holding the in-tree scripts and install the shim with `install.sh`. The stub `rustfmt` (T3) and a stub ratchet (exit code chosen per test, records
   that it ran and its `--rev` argument) are reached through `PATH` and the scratch `origin/main`; a fake `python3`
   that exits 1 covers the interpreter-cannot-start path.
 - `test_ecs_mission_ratchet.py` [P1a]: the `--rev` cases of §6.
@@ -662,7 +672,7 @@ case must kill.
 | P1a | II7 tags | push a new lightweight and a new annotated tag | move a tag back with `+refs/tags/t` | exempt `refs/tags/` from II5 |
 | P1a | II8 empty push | up-to-date push; the stub ratchet did not run | — | run the ratchet unconditionally |
 | P1a | II9 ratchet | stub ratchet exit 0; `git push origin HEAD~1:refs/heads/<current>` (new ref) → the stub received `--rev` with `HEAD~1`'s sha, once per distinct sha | stub ratchet exit 1 | ratchet call `\|\| true`; pass `HEAD` instead of the line's local sha (the recorded argument differs) |
-| P1a | II9 interpreter | fake `python3` that cannot start → pass with the warning | `origin/main` holds pre-push but not the ratchet; the read of `origin/main`'s ratchet blob fails (fake `git` for that call) | treat the start failure as a finding (control fails); `ratchet absent \|\| exit 0`; pipe `git show` straight into `python3 -` (the failed read runs an empty program, exit 0) |
+| P1a | II9 interpreter | fake `python3` that cannot start → pass with the warning | `origin/main` holds pre-push but not the ratchet; the read of `origin/main`'s ratchet blob fails (fake `git` for that call; the script is run directly with the stdin line, §3.2) | treat the start failure as a finding (control fails); `ratchet absent \|\| exit 0`; pipe `git show` straight into `python3 -` (the failed read runs an empty program, exit 0) |
 | P1a | II9 exit mapping | stub ratchet exit 0 → pass | stub exit 2 → rejected "usage"; stub exit 3 → rejected "error" | reject only on exit 1 (exit 2 / 3 pass) |
 | P1a | `--rev` tree | committed tree clean, an untagged browser mention added only in the working tree → `--rev HEAD` ok | the mention committed, then removed from the working tree only → `--rev HEAD` reports it | read the files from disk (`iter_texts(root)`) instead of `<sha>`'s blobs (both verdicts flip) |
 | P1a | `--rev` allowlist / classifier | `<sha>` whose committed classifier denies an extra word and whose committed allowlist rows cover it → ok | — | set the running module's `denied` into `<sha>`'s namespace (scan misses the word: stale rows); set only the running module's `malformed` (it calls the running `denied`: the rows read "not a normalised deny line"); point `DEFAULT_ALLOWLIST` at the running copy's file (the rows are missing) |
@@ -675,7 +685,7 @@ case must kill.
 | P1a | I2 old branch | — | a branch cut before the scripts existed force-pushes → rejected (`origin/main`'s rules) | shim passes when the checkout lacks the script |
 | P1a | I3 absent | `origin/main` without the script → pass, stderr note | — | shim `exit 1` when absent |
 | P1a | shim stdin | — | bad push through the installed shim | shim runs the script with `</dev/null` |
-| P1a | shim read error | — | a fake `git` wrapper on `PATH` makes one call fail: `for-each-ref`, then `ls-tree`, then `cat-file` → exit 1 each time | `\|\| exit 0` on the read; treat a non-zero `ls-tree` as absence (the `cat-file -e` shape) |
+| P1a | shim read error | — | a fake `git` wrapper on `PATH` makes one call fail: `for-each-ref`, then `ls-tree`, then `cat-file` → exit 1 each time (the shim is run directly with the stdin line, §3.2) | `\|\| exit 0` on the read; treat a non-zero `ls-tree` as absence (the `cat-file -e` shape) |
 | P1a | D12 installer | install into a fresh scratch repo (key unset); re-install is a no-op | existing foreign `pre-push`; invoking worktree with a worktree-level `core.hooksPath` | overwrite unconditionally; drop the hooks-path equality test |
 | P1a | I4 `--check` | fresh scratch repo with `core.hooksPath` unset, shims installed → exit 0, nothing written; same with the key set to `D` | one linked worktree with `git config --worktree core.hooksPath <other>` → listed, exit 1; the same through `--worktree include.path` of a file that sets the key → listed; a shim missing → exit 1; a shim with one byte changed and its marker intact → listed; `origin/main` without `shim.sh` → listed | compare `git config --get core.hooksPath` with `hooks` (the fresh-repo control fails); read the key from the main worktree only (misses the worktree-level value); print the divergence but exit 0; test the marker line instead of the bytes (the edited shim passes) |
 | P1a | §4.7 read failure | the task's run string under `sh -c` with `origin/main` holding `install.sh` → runs it with `--check` as `$1` | `origin/main` without `install.sh` → non-zero | `git show … \| bash -s --` (the failed read runs an empty program, exit 0) |
