@@ -1,13 +1,23 @@
-# Timer interval cadence restart — per-PR plan memo (`#11-vm-timer-interval-cadence-restart`)
+# Timer interval cadence restart — umbrella (`#11-vm-timer-interval-cadence-restart`)
 
-**Status**: Rev 1, draft for `/elidex-plan-review` (11-24). Not ratified. Lane: VM P4. Slot owner: VM P4
-(registered PM 984; design frame PM 987). Edge-dense (§2: five coupled invariants), so plan-review is mandatory; this
-is a narrowly scoped single PR, not an umbrella (it changes one loop and its root, §1).
+**Status**: Rev 2, umbrella (PM 1134), for a full `/elidex-plan-review` re-review. Not ratified. Lane: VM P4. Slot
+owner: VM P4 (registered PM 984; design frame PM 987). Edge-dense (§2: five coupled invariants), so the work is an
+umbrella plus two per-PR plans, each reviewed before code (CLAUDE.md "Edge-dense work"; `/elidex-plan-review` "When to
+invoke", the base case for a per-PR slice under an approved umbrella):
+
+- **PR-1** — re-arm termination (D-2): `docs/plans/2026-11-vm-timer-rearm-termination.md`.
+- **PR-2** — re-arm clock (D-1): `docs/plans/2026-11-vm-timer-rearm-clock.md`.
+
+This umbrella holds what both PRs share and states it once: the defect, the spec basis, the §2 edge-matrix, the two
+decisions at umbrella altitude, the split and its order, the shared test rule, the landing obligations, the dates and
+the §3 coverage map for the whole program. The per-PR plans refer to these sections and do not restate them.
 
 ## §0. Context
 
-**Base**: `origin/main` at **`eeef06c6`** (#681, 11-23). Every `file:line` below is at `eeef06c6`. Paths are under
-`crates/script/elidex-js/src/` unless absolute.
+**Base**: `origin/main` at **`01426656`** (#788). Every `file:line` below is at `01426656`. Paths are under
+`crates/script/elidex-js/src/` unless absolute. Rev 1 was written at `eeef06c6`; `git diff --stat eeef06c6 01426656`
+over the touched files lists only `vm/gc/collect.rs`, `vm/gc/roots.rs` and `vm/mod.rs`, so the `vm/natives_timer.rs`
+and test-file cites carry over, and the three shifted files are re-pinned here (R1 A5-2).
 
 **The defect.** `VmInner::drain_timers` (`vm/natives_timer.rs:331-466`) re-arms an interval at
 `entry.deadline + repeat` (`:448-454`). HTML's timer initialization steps run the handler at step 9.7 and, if repeat
@@ -16,138 +26,150 @@ steps after a timeout, whose step 2 takes "startTime" as the current high resolu
 (`webref body html run-steps-after-a-timeout`). So the next fire is due `timeout` after the callback ends. elidex
 anchors on the previous deadline instead: `setInterval(f, 10)` with `f` taking 8 ms is due 2 ms after `f` ends, and
 a late drain fires an interval several times back to back (catch-up). The re-arm comment (`:441-443`) calls this
-cadence a design choice. It is a deviation.
+cadence a design choice. It is a deviation. A second, coupled fault: the drain's termination for
+`setInterval(fn, 0)` rests on the 4 ms floor (`MIN_INTERVAL_REPEAT_MS`, `:63-71`), which is a step-6 approximation, not
+a termination mechanism (§4 D-2).
 
-### §0.1 Premises re-verified (brief claims, checked at `eeef06c6`)
+### §0.1 Premises re-verified (at `01426656`)
 
 | # | Claim | Result |
 |---|---|---|
 | P1 | re-arm at `entry.deadline + repeat` | ✓ `vm/natives_timer.rs:450` |
 | P2 | spec: step 9.11 re-runs; run steps after a timeout step 2 takes startTime after the callback | ✓ (webref, both bodies). Nuance: 9.11 runs **inside** the task, so before the post-task microtask checkpoint (`webref body html event-loop-processing-model`, step 2.8). elidex re-arms after the checkpoint (PM 981). D-1 places the clock read accordingly |
 | P3 | termination today = monotone `deadline + repeat` + the 4 ms floor | ✓ `MIN_INTERVAL_REPEAT_MS` doc `:63-69`, `schedule_timer` comment `:144-149` |
-| P4 | three `tests_timer.rs` cells pin catch-up | ✓ `set_interval_re_arms_after_each_fire` `:178-194` (3 then 7 fires in one drain each), `set_interval_zero_delay_does_not_infinite_loop` `:196-224` (bounded count, `<= 10`), `clear_interval_stops_repetition` `:226-241` (two fires in one 100 ms drain) |
+| P4 | three `tests_timer.rs` cells pin catch-up | ✓ `set_interval_re_arms_after_each_fire` `:178-194` (3 fires in one drain, then 4 more in the next), `set_interval_zero_delay_does_not_infinite_loop` `:196-223` (bounded count, `<= 10`), `clear_interval_stops_repetition` `:225-239` (two fires in one 100 ms drain) |
 | P5 | #681 invariant: entry in `current_timer` through the checkpoint; both install sites `debug_assert!` | ✓ install `:416-420`, take `:429`; AbortSignal path assert `:379-383` |
-| P6 | #681 cell drains at the entry's own deadline, then `+ 10 ms` | ✓ `vm/tests/tests_timer_checkpoint_gc.rs:55-72`. Under D-1 the second drain becomes wall-clock dependent (§5.4): re-derived |
-| P7 | `schedule_timer` uses `Instant::now()` for the initial deadline | ✓ `:161`. Also `AbortSignal.timeout` (`vm/host/abort_statics.rs:84`), a third site of the same clock |
-| P8 | `// Readers:` census comment | ✓ `:258-266` (unchanged by this PR, §1) |
+| P6 | #681 cell drains at the entry's own deadline, then `+ 10 ms` | ✓ `vm/tests/tests_timer_checkpoint_gc.rs:55-72` |
+| P7 | `schedule_timer` uses `Instant::now()` for the initial deadline | ✓ `:161`. Also `AbortSignal.timeout` (`vm/host/abort_statics.rs:83`), a third site of the same clock |
+| P8 | `// Readers:` census comment | ✓ `:258-266` (unchanged by both PRs, §1.1) |
+| P9 | the timer fields on `VmInner` | ✓ `vm/mod.rs`: `timer_queue` `:2626`, `current_timer` `:2630` (ungated), `active_timer_ids` `:2641` (doc `:2633-2640`), `start_instant` `:2656` (`engine`-gated); literal in `vm/init.rs:834-838` |
+| P10 | the timer GC roots | ✓ `GcRoots` fields `vm/gc/roots.rs:81-85`, `mark_timer_entry` + both loops `:421-436`, `GcRoots` literal `vm/gc/collect.rs:1103-1104` |
 
 ### §0.2 Premise errors and drift found
 
 - `MIN_INTERVAL_REPEAT_MS`'s doc (`:63`) says "WHATWG §8.7 step 11 approximation". The 4 ms clamp is step **6**
-  (step 11 sets the task's nesting level). Fixed by this PR's doc rewrite (§1 In, item 5).
-- The slot row of `#11-vm-timer-interval-cadence-restart` says "step 11" for the re-run; the step is **9.11** (a
-  substep of step 9's task). Ledger wording only; reported to the PM (this PR does not edit the ledger).
-- The nesting slot's Resolution condition (`memory/project_open-defer-slots.md`, row `#11-vm-timer-nesting-level-clamp`)
+  (step 11 sets the task's nesting level). Fixed by PR-1's rewrite of that doc (PR-1 §1).
+- Five more wrong `§8.7 step N` cites in `vm/natives_timer.rs` (R1 A4-1; checked against
+  `webref body html timer-initialisation-steps`): `:31` "step 13.2" (the args are passed at step 9.7); `:84` "step 2"
+  (negative → 0 is step 5); `:113` "step 1" (a string handler runs at step 9.8; step 1 is the Trusted Types / CSP
+  check); `:127` "step 2 converts timeout via ToNumber" (the conversion is Web IDL's, before the algorithm runs — the
+  note after step 15); `:470` "step 13.1" (thisArg is step 2, used at step 9.7). PM 984 routed the six `§8.7 step N`
+  cites of this file to the CS cite-sweep lane (the CS lane's SSoT records "PM 984 adds six step
+  references in natives_timer.rs"; held outside the repo). Receiver: the CS lane. Neither PR fixes them, except `:63`, whose comment PR-1
+  rewrites anyway.
+- Rev 1 cited `AbortSignal.timeout`'s `Instant::now()` at `abort_statics.rs:84`; it is `:83` (the file is unchanged
+  since `eeef06c6`, so Rev 1's cite was wrong, not stale).
+- The nesting slot's Resolution condition (the slot ledger's row `#11-vm-timer-nesting-level-clamp`)
   already contains the termination clause ("re-arm した entry を同じ drain の中で発火させない") and the
-  `MIN_INTERVAL_REPEAT_MS` doc pointer. PM 987 moves the termination clause to this PR, so §1.1 states the narrowed
-  split for the PM to apply at landing.
+  `MIN_INTERVAL_REPEAT_MS` doc pointer. PM 987 moves them to this slot; PM 1134 places the narrowing at PR-1's landing
+  (§6).
 
 ### §0.3 Revisions
 
 | Rev | Change | Decision |
 |---|---|---|
-| 1 | First draft at `eeef06c6`. | PM 987 frame |
+| 1 | First draft at `eeef06c6`, one PR. | PM 987 frame |
+| 2 | Umbrella + PR-1 (D-2) / PR-2 (D-1); base re-pinned to `01426656`; plan-review R1 at `5df42aa4` folded (the review record is held by the PM): A2-1 → §2 (e) and PR-1 §4.3; A2-2 → §4 D-2; A3-1 → this split; A3-2/A5-3 → §1 Out and PR-1 §7; A3-3 → §1 Out; A3-4 → PR-2 §5; A4-1 → §0.2; A4-2 / A4-4 → §3; A4-3 → PR-1 §2 / PR-2 §2; A5-1 → removed; A5-2 → §0; A5-4 → §7; A5-5 → §1.1; A5-6 → PR-1 §4.3 / §5; A2-3 → PR-1 §1 / §8. | PM 1134 |
 
-## §1. Scope
+## §1. Scope (the program)
 
-**In** (all in `vm/natives_timer.rs` unless named):
+**In**: the cadence (D-1, PR-2) and drain termination for re-arms (D-2, PR-1), with the doc / comment rewrites that
+state either, the re-derived cells and the new cells. The file-level lists are in each per-PR plan's §1.
 
-1. **Re-arm cadence** (D-1). The deadline of a re-armed interval is `rearm_start + repeat`, where `rearm_start` is
-   `Instant::now()` read immediately after `fire_current_timer` returns (step 9.11's position: after 9.7, before the
-   post-task checkpoint). The entry stays in `current_timer` through the checkpoint (#681); only the clock is read
-   early.
-2. **Structural termination** (D-2). A new rooted list `VmInner::timer_rearm_pending: Vec<TimerEntry>` (NEW,
-   `vm/mod.rs`) receives re-armed entries during the loop; after the loop it is moved into `timer_queue`. An entry
-   re-armed by a drain is never fired by that drain.
-3. **GC root for the list**: `GcRoots::timer_rearm_pending` (NEW) (`vm/gc/roots.rs`, beside `timer_queue` `:81-85`),
-   marked by the existing `mark_timer_entry` closure (`:425-436`); one line in the `GcRoots` literal
-   (`vm/gc/collect.rs:1106-1107`).
-4. The three catch-up cells re-derived, the #681 cell's second drain re-derived, new cells (§5).
-5. **Doc/comment rewrite** of every statement of the old cadence or of the clamp as termination:
-   `TimerEntry`'s `repeat` field (`:27-28`), `MIN_INTERVAL_REPEAT_MS` (`:63-69`: step 6 approximation owned by
-   `#11-vm-timer-nesting-level-clamp`, replacing the unregistered "phase 4 primitive-wrapper polish" deferral; not a
-   termination mechanism), `schedule_timer`'s interval comment (`:144-149`), `cancel_timer`'s
-   authoritative-set comment (`:217-220`, adds the pending list), `drain_timers`' doc (`:311-312`), the re-arm comment
-   (`:430-443`), the `active_timer_ids` field doc (`vm/mod.rs:2639-2647`).
+The program is core VM only: no `vm/host/` code and no engine-independent timer crate exists to route through
+(`git grep -l -i 'setInterval\|TimerQueue\|timer_queue' -- crates` hits only `crates/script/elidex-js/src`), so the
+Layering mandate has nothing to map (R1 A1, FP).
 
 **Out**:
 
-- **Nesting level** (steps 4 / 6 / 10 / 11): no `TimerEntry` nesting field, `MIN_INTERVAL_REPEAT_MS`'s value and the
+- **Nesting level** (steps 4 / 6 / 10 / 11): no `TimerEntry` nesting field; `MIN_INTERVAL_REPEAT_MS`'s value and the
   unconditional interval floor unchanged — `#11-vm-timer-nesting-level-clamp` (§1.1).
 - **`#11-vm-timer-oneshot-self-clear-cancelled-leak`**: the one-shot branch (`:456-460`) is adjacent and not edited.
-- **Timers created during a drain** (a callback's `setTimeout(g, 0)`) still fire in the same drain when due — they are
-  new entries, not re-arms, and PM 987 scopes the structural guarantee to re-arms. Their termination rests, as today,
-  on the monotonic clock passing the drain's `now` (each new deadline is `Instant::now() + delay`). Reported as an
-  observation; no slot proposed here.
-- **Injected clock** (D-1 rejects it). `AbortSignal.timeout`'s path (`:362-402`): unchanged. Id reuse (steps 9.3 /
+- **Timers created during a drain** (a callback's `setTimeout(g, 0)`) still fire in the same drain when due. Not a
+  defect: each fire is its own task, and the spec lets the event loop run a due task after the current one; firing a
+  due new timer next is that. Termination is not at risk in the shell: every host caller passes
+  `now = Instant::now()` taken at the call (`engine.rs:344`, `vm/worker_thread.rs:227`, `vm/sw_thread.rs:475`), and a
+  timer created later in the drain gets `Instant::now() + delay` from a later reading, so it is after `now` unless
+  `delay` is 0 and the two readings are equal; a chain of those ends once the clock advances. Only a test's synthetic
+  future `now` lets such a chain run inside one drain, and it ends when real time passes `now`. PM 987 scopes the
+  structural guarantee to re-arms. No slot (R1 A3-3).
+- **Injected clock** (§4 D-1 rejects it). `AbortSignal.timeout`'s path (`:362-402`): unchanged. Id reuse (steps 9.3 /
   9.10's uniqueHandle): unchanged.
-- **`VmInner` sub-struct** (a `TimerState` grouping): deferred in `memory/vm-inner-substruct-deferral.md` (§6).
+- **String handlers** (step 9.8): out; §3 row (R1 A4-4).
+- **`VmInner` sub-struct** (a `TimerState` grouping): the registered slot `#11-vm-inner-substruct-decomposition`
+  (PM 517, owner VM P4, Re-eval-date 2026-12-15). Its decomposition is a design program, not this program's touch-time
+  split; PR-1's verdict for its one-field touch is in PR-1 §7 (R1 A3-2 / A5-3).
 
-### §1.1 Split against the related slots (the PM narrows the ledger at landing; this memo edits no ledger)
+### §1.1 Split against the related slots (the PM narrows the ledger at landing; no memo here edits the ledger)
 
-| Slot / work | Owns after this PR |
+| Slot / work | Owns after this program |
 |---|---|
-| this slot | cadence (step 9.11 + run steps after a timeout step 2); drain termination for re-arms (structural, D-2); the `MIN_INTERVAL_REPEAT_MS` doc pointer |
-| `#11-vm-timer-nesting-level-clamp` (narrowed) | the timer nesting level as entry state and steps 4 / 6 / 10 / 11, for setTimeout and setInterval alike: (a) setTimeout's missing clamp, (b) setInterval's unconditional floor from the first re-arm. Its Resolution's termination clause and doc-pointer clause are discharged here. Its cross-reference (keep #681's invariant and `tests_timer_checkpoint_gc`) now also covers this PR's pending-list root (§2 a×c) |
+| this slot | cadence (step 9.11 + run steps after a timeout step 2; PR-2); drain termination for re-arms (structural, D-2; PR-1); the `MIN_INTERVAL_REPEAT_MS` doc pointer (PR-1) |
+| `#11-vm-timer-nesting-level-clamp` (narrowed at PR-1's landing, PM 1134) | the timer nesting level as entry state and steps 4 / 6 / 10 / 11, for setTimeout and setInterval alike: (a) setTimeout's missing clamp, (b) setInterval's unconditional floor from the first re-arm. Its Resolution's termination clause and doc-pointer clause are discharged by PR-1. Its cross-reference (keep #681's invariant and `tests_timer_checkpoint_gc`) now also covers PR-1's pending-list root (§2 a×c). It re-checks the §3 step-4.2 row if it lifts the floor |
 | `#11-vm-timer-oneshot-self-clear-cancelled-leak` | unchanged; separate PR |
-| L3 brand-check PR-1b (timer surface engine-only, PM 616) | same files (`natives_timer.rs`, `tests_timer.rs`, `tests_timer_checkpoint_gc.rs`). This PR adds **no** new `cfg` gate and **no** new reader of a gated item: the new code sits inside the already-gated `impl VmInner` block (`:267`), the new field is ungated like `current_timer` (`vm/mod.rs:2637`), and the new cells live in the two test files the `// Readers:` comment already names. So the census comment is unchanged and PR-1b's gate collapse is unaffected; whichever lands later rebases (textual only) |
+| L3 brand-check PR-1b (timer surface engine-only, PM 616) | same files (`natives_timer.rs`, `tests_timer.rs`, `tests_timer_checkpoint_gc.rs`). The nesting slot's Coupling clause orders that slot after PR-1b ("順は PR-1b の後 (PR-A1 の暫定の gate が畳まれた後)"): nesting-level state is new `TimerEntry` state under the interim `cfg` gates PR-1b collapses. The clauses PR-1 takes over do not inherit that order, because neither PR adds a `cfg` gate or a reader of a gated item. PR-1's new field is ungated like `current_timer` (`vm/mod.rs:2630`), its code sits inside the already-gated `impl VmInner` block (`:267`), its cells live in the two test files the `// Readers:` comment (`:258-266`) already names, and that comment and the `#[cfg(any(test, feature = "engine"))] impl VmInner` gate stay unchanged. PR-2 adds one local in the same block. So PR-1b's gate collapse is unaffected and whichever lands later rebases (textual only) (R1 A5-5). The PM confirms this reading at PR-1's landing (§6) |
 
-## §2. Coupled invariants (edge-dense enumeration)
+## §2. Coupled invariants (edge-dense enumeration; the one statement for the program)
 
 - **(a) Rooting** — every `TimerEntry` whose callback / args may be used later is reachable from a GC root at every
-  allocation: `timer_queue`, `current_timer` (#681: from install through the checkpoint to the decision), and now
-  `timer_rearm_pending`.
+  allocation: `timer_queue`, `current_timer` (#681: from install through the checkpoint to the decision), and
+  `timer_rearm_pending` (NEW, PR-1).
 - **(b) Cancellation** — `active_timer_ids` is the authoritative live set over `timer_queue` ∪ `current_timer` ∪
   `timer_rearm_pending`; a cancel during the callback (spec 9.9) or its checkpoint (spec: the next task's 9.2–9.3) is
   honoured by the one folded re-check at the decision point; a cancel of an entry already re-armed is honoured at
   the next drain's pop (`:348-361`).
 - **(c) Termination** — one drain fires each interval at most once: re-arms go to the pending list, the loop pops only
-  `timer_queue`, the list is moved into the heap after the loop.
+  `timer_queue`, the list is moved into the heap after the loop (PR-1).
 - **(d) Clock** — one monotonic clock (`Instant`) for initial deadlines (`schedule_timer`, `AbortSignal.timeout`),
-  re-armed deadlines, and `performance.now()`'s origin (`VmInner::start_instant`, `vm/mod.rs:2651-2660`).
+  re-armed deadlines (PR-2), and `performance.now()`'s origin (`VmInner::start_instant`, `vm/mod.rs:2656`).
 - **(e) Test expectations** — every timer assertion is deterministic: deadlines are read from `timer_queue`, wall time
-  only appears as monotonic brackets (`Instant` ordering), never as an elapsed-time bound.
+  only appears as monotonic brackets (`Instant` ordering), never as an elapsed-time bound, and no assertion depends on
+  the relative order of two entries whose deadlines can coincide (two `Instant::now()` readings can be equal; ties
+  fall to ascending id, `:38-45`) (R1 A2-1).
 
-Intersections:
+Intersections (owner PR in brackets):
 
 | Pair | Intersection |
 |---|---|
-| a × b | the decision takes the entry out of `current_timer` and immediately either drops it (cancelled) or pushes it to the pending list; no JS runs and nothing allocates between the take and the push |
-| a × c | the pending list holds callbacks while **later** fires of the same drain run JS and may collect, so it must be a GC root (`GcRoots::timer_rearm_pending` (NEW)); a local `Vec` would be a #681-class use-after-free. Guarded by the cell in §5.3 |
-| a × d | the clock read is a plain `Instant` taken while the entry is still in `current_timer`; it does not move the entry (PM 981's order is kept) |
-| a × e | #681's cell keeps its first drain (entry's own deadline) and reads the second drain's deadline from `timer_queue` instead of `first + 10 ms` |
-| b × c | an entry in the pending list cancelled by a later fire: `cancel_timer` finds the id in `active_timer_ids`, moves it to `cancelled_timers`; the entry is pushed to the heap after the loop and skipped at the next pop — the existing lazy-cancel path, no new branch |
-| b × d | the clock is read before the re-check even if the callback cancels itself; the value is then unused (no observable effect) |
-| b × e | the re-derived `clear_interval_stops_repetition` drains once per fire and asserts that after the clearing fire no entry with the id is in `timer_queue` and the id is in neither set |
-| c × d | termination does not depend on the clock: a re-armed deadline `<= now` (the test's `now` ahead of real time, or `repeat = 0` if the nesting slot later lifts the floor) waits in the pending list and fires at the next drain |
-| c × e | the re-derived interval cells assert exactly one fire per drain per interval, with the drain's `now` well past the re-armed deadline (red at base) |
-| d × e | the cadence cell (§5.1) brackets `rearm_start` between two deadlines `schedule_timer` itself recorded, so its assertions follow from `Instant`'s monotonicity alone |
+| a × b | [PR-1] the decision takes the entry out of `current_timer` and immediately either drops it (cancelled) or pushes it to the pending list; no JS runs and nothing allocates between the take and the push |
+| a × c | [PR-1] the pending list holds callbacks while **later** fires of the same drain run JS and may collect, so it must be a GC root (`GcRoots::timer_rearm_pending` (NEW)); a local `Vec` would be a #681-class use-after-free |
+| a × d | [PR-2] the clock read is a plain `Instant` taken while the entry is still in `current_timer`; it does not move the entry (PM 981's order is kept) |
+| a × e | [PR-1 / PR-2] #681's cell keeps its first drain. Its second drain at `first + 10 ms` is exactly the re-armed deadline under PR-1 (time unchanged), so PR-1 keeps it; under PR-2 it would be wall-clock dependent, so PR-2 reads it from `timer_queue` |
+| b × c | [PR-1] an entry in the pending list cancelled by a later fire: `cancel_timer` finds the id in `active_timer_ids`, moves it to `cancelled_timers`; the entry is pushed to the heap after the loop and skipped at the next pop — the existing lazy-cancel path, no new branch |
+| b × d | [PR-2] the clock is read before the re-check even if the callback cancels itself; the value is then unused (no observable effect) |
+| b × e | [PR-1] the re-derived `clear_interval_stops_repetition` drains once per fire and asserts that after the clearing fire no entry with the id is in `timer_queue` and the id is in neither set |
+| c × d | [PR-1, holds under PR-2] termination does not depend on the clock: a re-armed deadline `<= now` (the test's `now` ahead of real time, or `repeat = 0` if the nesting slot later lifts the floor) waits in the pending list and fires at the next drain |
+| c × e | [PR-1] the re-derived interval cells assert exactly one fire per drain per interval, with the drain's `now` well past the re-armed deadline (red at base) |
+| d × e | [PR-2] the cadence cell brackets `rearm_start` between two deadlines `schedule_timer` itself recorded, so its assertions follow from `Instant`'s monotonicity alone |
 
 Also: **`next_timer_deadline`** (`:285-291`) reads only `timer_queue`. The pending list is empty whenever control is
 outside `drain_timers` (moved at the loop's end; `debug_assert!` empty at entry, beside the `current_timer` asserts'
 non-re-entrancy statement), and the host cannot call the `&self` method during the `&mut self` drain. So the host's
-next-wake hint sees every re-armed entry, with no change to that function.
+next-wake hint sees every re-armed entry, with no change to that function (PR-1).
 
 ## §3. Spec coverage map
 
 Generated with `.claude/tools/webref coverage-map html 8.7 html 8.1.7.3` (both verified; anchors
 `#timer-initialisation-steps`, `#run-steps-after-a-timeout`, `#event-loop-processing-model`). Steps as webref prints
-them.
+them. The Touch column names the PR; each per-PR plan's §3 holds its subset.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns or throws ("report") | `fire_current_timer` (unchanged); `rearm_start` read after it on both outcomes | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.8 | handler is a string | not supported (`schedule_timer` throws, `:112-120`); unchanged | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler | folded re-check at the decision (`:445`) | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared during the post-task checkpoint, or by a later fire of the same drain after the re-arm | the same folded re-check; for an entry in the pending list, the pop-time skip (`:348-361`) | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | push to `timer_rearm_pending` (NEW) with `rearm_start + repeat`; id kept in `active_timer_ids` | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns or throws ("report") | `fire_current_timer` (unchanged); PR-2 reads `rearm_start` after it on both outcomes | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.8 | handler is a string | not supported: `schedule_timer` throws a TypeError (`:112-120`), a defect against the spec (steps 1 / 9.8 compile and run the string). Out of this program; unchanged. String compilation is dynamic code: its split is `docs/design/ja/14-script-engines-webapi.md` §14.1.1 (the strict half core, the sloppy half the LegacySemantics plugin), and step 1 adds the Trusted Types / CSP gate. No slot is registered — a PM question (§6) | ✗ (out) | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler | folded re-check at the decision (`:445`); PR-1's decision pushes to the pending list | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared during the post-task checkpoint, or by a later fire of the same drain after the re-arm | the same folded re-check; for an entry in the pending list (PR-1), the pop-time skip (`:348-361`) | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | PR-1: push to `timer_rearm_pending` (NEW), id kept in `active_timer_ids`; PR-2: deadline `rearm_start + repeat` | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.12 | repeat false → remove the id | one-shot branch (`:456-460`), not edited | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | timeout < 0 → 0; nestingLevel > 5 and timeout < 4 → 4 | not touched: `clamp_delay_to_duration`, `MIN_INTERVAL_REPEAT_MS` (doc only) — nesting slot | ✗ (out, §1.1) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 2 | startTime = current high resolution time | `rearm_start = Instant::now()` (D-1) | ✓ | yes (callback duration) |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | a due re-arm waits for the next drain (D-2); lateness only, never earliness | ✓ | no |
-| WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | `drain_timer_fire_checkpoint` (unchanged); runs after `rearm_start` is read and before the decision | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | timeout < 0 → 0; nestingLevel > 5 and timeout < 4 → 4 | not touched: `clamp_delay_to_duration`, `MIN_INTERVAL_REPEAT_MS` (PR-1: doc only) — nesting slot | ✗ (out, §1.1) | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, steps 4, 10–11 | nesting level read / incremented / recorded | not touched — nesting slot | ✗ (out, §1.1) | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 2 | startTime = current high resolution time | PR-2: `rearm_start = Instant::now()` (D-1) | ✓ | yes (callback duration) |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | wait for same-orderingIdentifier invocations that started before this one with milliseconds ≤ this one's | heap order (deadline, then ascending id). A due pending re-arm R waits for the next drain (PR-1), so a timer T created later in the same drain and due in it fires before R. VM-defined deviation, reachable only when T is due in the drain that re-armed R: in the shell T's deadline is `t_T + ms` with `t_T >= now`, so T is due only if `ms = 0` and the reading equals `now`, and step 4.2 then orders T after R only if R's milliseconds are ≤ 0 — impossible while the 4 ms floor stands. Unreachable in the shell today; a synthetic test `now` reaches it. The nesting slot re-checks this row if it lifts the floor (§1.1) (R1 A4-2) | ✓ | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | PR-1: a due re-arm waits for the next drain (D-2); lateness only, never earliness | ✓ | no |
+| WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | `drain_timer_fire_checkpoint` (unchanged); the entry stays rooted through it (PR-1 keeps #681); PR-2 reads `rearm_start` before it | ✓ | yes |
 
-**Breadth**: K=1 spec, M=10 rows. **Split decision**: single PR (K<4, M<20).
+**Breadth**: K=1 spec, M=12 rows. **Split decision**: by the spec breadth alone, single PR (K<4, M<20); the split into
+PR-1 / PR-2 comes from the §2 edge density (PM 1134), not from breadth.
 
 ### §3.1 User-input touch audit
 
@@ -157,164 +179,101 @@ them.
 - Adjacent pre-existing: timers created during a drain (§1 Out) can still chain inside one drain until the clock
   passes `now`; exposure unchanged.
 
-## §4. Design decisions
+## §4. Design decisions (umbrella altitude; mechanism in the per-PR plans)
 
-### D-1 Clock: `Instant::now()` read right after the callback
+### D-1 Clock: `Instant::now()` read right after the callback (PR-2)
 
 Options: (A) `Instant::now()` at the step-9.11 position (after `fire_current_timer`, before the checkpoint);
 (A′) `Instant::now()` at the decision point, after the checkpoint; (B) the drain's `now` argument; (C) an injected VM
 clock.
 
-- **(A) chosen.** Spec: run steps after a timeout step 2 reads the time inside the re-run, which step 9.11 performs
-  after the handler and before the event loop's step 2.8 checkpoint. One issue one way: the same `Instant::now()` as
-  the initial deadline (`:161`) and `AbortSignal.timeout` (`abort_statics.rs:84`), and the same clock as
-  `start_instant`. No new abstraction (設計優先). It does not re-arm before the checkpoint (PM 981): only the read
-  moves; the entry stays in `current_timer` until the decision.
-- **(A′)** is also conforming (the extra checkpoint time is a step 4.3 lateness), and is the reading of "current time
-  at the re-arm point" if the PM meant elidex's decision site rather than step 9.11. Rejected because it adds the
-  checkpoint's duration to every period, which the spec does not; flipping to A′ is one line (§5.5 M5 shows the cell
-  distinguishes them).
+- **(A) chosen** (PM confirmed 11-23). Spec: run steps after a timeout step 2 reads the time inside the re-run, which
+  step 9.11 performs after the handler and before the event loop's step 2.8 checkpoint. One issue one way: the same
+  `Instant::now()` as the initial deadline (`:161`) and `AbortSignal.timeout` (`abort_statics.rs:83`), and the same
+  clock as `start_instant`. No new abstraction (設計優先). It does not re-arm before the checkpoint (PM 981): only the
+  read moves; the entry stays in `current_timer` until the decision.
+- **(A′)** is also conforming (the extra checkpoint time is a step 4.3 lateness). Rejected because it adds the
+  checkpoint's duration to every period, which the spec does not; PR-2's mutant M5 shows its cell distinguishes them.
 - **(B) rejected.** The drain's `now` is taken before every callback of the drain (spec: after this one), and in
   tests it is a synthetic future instant, so re-armed deadlines would mix two clocks (`schedule_timer` real, re-arm
   synthetic) — two ways for one quantity.
 - **(C) rejected.** It would replace three `Instant::now()` sites and `start_instant`'s consumers to serve tests
-  that are already deterministic without it (§5). An abstraction for a need that does not exist.
+  that are already deterministic without it (§5.1). An abstraction for a need that does not exist.
 
-Determinism (PM acceptance): no assertion reads elapsed wall time. Cells read deadlines from `timer_queue` by id and
-compare them with deadlines `schedule_timer` recorded inside the callback and inside its checkpoint. Comparisons add
-durations on both sides (`a + D >= b + R`), never subtract from an `Instant` (an `Instant - 3 h` can underflow on a
-recently booted host).
+### D-2 Termination: rooted pending list, moved after the loop (PR-1)
 
-### D-2 Termination: rooted pending list, moved after the loop
-
-- Where: `timer_rearm_pending: Vec<TimerEntry>` (NEW) on `VmInner`, next to `current_timer`; ungated like it.
-- Loop: unchanged pop condition (`timer_queue` head `<= now`). At the decision: cancelled → drop + remove from
-  `active_timer_ids` (as now); else push `TimerEntry { deadline: rearm_start + repeat, .. }` to the pending list.
-- After the loop: `let rearmed = std::mem::take(&mut self.timer_rearm_pending); self.timer_queue.extend(rearmed);`
-  — no JS or allocation between take and extend.
-- An entry whose re-armed deadline is already `<= now` stays pending; the next drain fires it if due then. In the
-  shell (`now = Instant::now()` at the call, `engine.rs:344`, `worker_thread.rs:227`, `sw_thread.rs:475`) a re-armed
-  deadline with `repeat > 0` is after `now` anyway; the guarantee is structural, not clock-dependent.
+- A re-armed entry goes to `VmInner::timer_rearm_pending: Vec<TimerEntry>` (NEW), a GC root, instead of the heap; the
+  loop pops only `timer_queue`; after the loop the list is moved into `timer_queue`. An entry re-armed by a drain is
+  never fired by that drain, whatever the clock or the floor says.
+- **State shape** (R1 A2-2): VM-level state holding per-VM `ObjectId`s (callback, args), beside `timer_queue` and
+  `current_timer` — CLAUDE.md's Side-store→component exception (a), per-VM identity handles. HTML's map of active
+  timers is per-global, not per-entity. No per-entity state is introduced, so no ECS component is in question.
 - Rejected: a local `Vec` (unrooted, §2 a×c); a per-entry generation stamp in the heap (the head may be a fresh
-  re-arm with older ready entries behind it, so the loop would have to pop and set aside — the same list); snapshotting
-  all ready entries at drain start (also changes when timers created during the drain fire — out of scope).
-- **`setInterval(fn, 0)`**: one fire per drain regardless of the floor. **`MIN_INTERVAL_REPEAT_MS` stays** as the
-  step-6 approximation (value and use unchanged); its doc drops the termination claim and points to
-  `#11-vm-timer-nesting-level-clamp`, which owns its semantics (and may remove the unconditional floor without
-  reintroducing a hang — §5.5 M7 pins that).
+  re-arm with older ready entries behind it, so the loop would have to pop and set aside — the same list);
+  snapshotting all ready entries at drain start (also changes when timers created during the drain fire — out of
+  scope, §1).
+- **`MIN_INTERVAL_REPEAT_MS` stays** as the step-6 approximation (value and use unchanged); its doc drops the
+  termination claim and points to `#11-vm-timer-nesting-level-clamp`, which owns its semantics and may remove the
+  unconditional floor without reintroducing a hang (PR-1's mutant M7 pins that).
 
-## §5. Test plan
+## §5. Split and order
 
-Files: `vm/tests/tests_timer.rs` (287 lines), `vm/tests/tests_timer_checkpoint_gc.rs` (78). Helper
-`timer_deadline(vm, id) -> Option<Instant>` (NEW, `pub(super)` in `tests_timer.rs`, used by both files): the deadline
-of the `timer_queue` entry with that id. Ids come from `setInterval` / `setTimeout` return values stored in globals.
+**PR-1 → PR-2, fixed** (PM 1134). PR-1 lands D-2 with the re-arm time left at `deadline + repeat`; PR-2 then changes
+only the time. Reason: with D-1 first, re-armed deadlines would follow the real clock while the existing catch-up cells
+still re-fire within one drain up to a synthetic `now`, so how many fires a drain sees would depend on wall time — the
+tests would be wall-clock dependent between the two PRs. With D-2 first, every interval cell becomes "one fire per
+drain", which does not depend on where the re-arm time comes from, so PR-2 changes no cell's count.
 
-Commit order: (1) red cells + re-derived cells against the base drain (red where marked), (2) the fix, (3) doc
-rewrite. Record each red cell's failing assertion at commit (1) in the PR body.
+- **PR-1** (`docs/plans/2026-11-vm-timer-rearm-termination.md`): invariants (a), (b), (c), (e); pairs a×b, a×c, a×e
+  (keeps the #681 cell), b×c, b×e, c×d, c×e. Owns the pending list and its root, the three catch-up cells, the
+  pending-list GC and cancellation cells, the termination doc rewrites and the `MIN_INTERVAL_REPEAT_MS` doc.
+- **PR-2** (`docs/plans/2026-11-vm-timer-rearm-clock.md`): invariants (a), (b), (d), (e); pairs a×d, a×e
+  (re-derives the #681 cell's second drain), b×d, d×e; c×d is checked to still hold. Owns the clock read, the cadence
+  cell and the cadence doc rewrites.
 
-### §5.1 Red cell — cadence restarts after the callback (`interval_re_arm_deadline_is_taken_after_the_callback`, NEW)
+Each is cut from `origin/main` after its predecessor landed (PR-2's base contains PR-1).
 
-```js
-globalThis.iv = setInterval(function () {
-  globalThis.cb = setTimeout(() => {}, 10800000);          // 3 h, recorded during the callback
-  queueMicrotask(() => { globalThis.mt = setTimeout(() => {}, 10800000); }); // during the checkpoint
-}, 3600000);                                              // 1 h interval
-```
+### §5.1 Shared test helper and determinism rule
 
-Drain once at the interval's own deadline (`timer_deadline(iv)`). Let `R = 1 h`, `D = 3 h`, `d = timer_deadline(iv)`
-after the drain, `c = timer_deadline(cb)`, `m = timer_deadline(mt)` (neither is due: both are `>= d_old + 2 h`).
-Assert:
+- Helper `timer_deadline(vm, id) -> Option<Instant>` (NEW, PR-1; `pub(super)` in `vm/tests/tests_timer.rs`, used by both
+  timer test files): the deadline of the `timer_queue` entry with that id, lazily-cancelled entries included. Ids come
+  from `setInterval` / `setTimeout` return values stored in globals.
+- Rule (invariant (e), both PRs): no assertion reads elapsed wall time. Cells read deadlines from `timer_queue` by id
+  and compare them with deadlines `schedule_timer` recorded. Comparisons add durations on both sides
+  (`a + D >= b + R`), never subtract from an `Instant` (an `Instant - 3 h` can underflow on a recently booted host).
+  No assertion depends on the order of two entries whose deadlines can be equal (§2 (e)).
+- Mutation runs: each mutant once, locally, results in the PR body, at most 2 cargo runs in parallel.
 
-1. `d + D >= c + R` — `rearm_start` is not before the callback's `setTimeout` call (lower bracket).
-2. `d + D <= m + R` — `rearm_start` is not after the checkpoint's `setTimeout` call (upper bracket).
-3. exactly one result returned, interval still in `active_timer_ids`.
+## §6. Landing obligations
 
-Both brackets follow from `Instant` monotonicity under D-1. **Red at base** on (2): base gives `d = d_old + R`,
-i.e. (2) needs the base drain to run 1 h after scheduling; it fails whenever the test takes < 1 h. That 1 h figure is
-a property of the base run, not of an assertion under the fix.
+- **PR-1's landing** (for the PM): narrow `#11-vm-timer-nesting-level-clamp` per §1.1 (drop the termination and
+  doc-pointer clauses from its Resolution; its (b) now reads "the unconditional floor", no longer "the termination
+  substitute"; add the §3 step-4.2 re-check to its cross-reference); confirm §1.1's reading that the PR-1b Coupling
+  order does not carry over to the clauses PR-1 took. This slot stays open (cadence remains).
+- **PR-2's landing**: close this slot.
+- **For the PM, not tied to a landing**: the step-9.8 string-handler defect (§3) has no slot; whether to register one
+  and with which owner (core / LegacySemantics split per §14.1.1) is the PM's.
+- PR bodies: each PR's red/green records and mutation table (its plan's §4–§5); PR-1's body also carries §0.2's
+  CS-lane routing.
 
-### §5.2 Re-derived cells (one fire per drain per interval)
+## §7. Dates and order
 
-- `set_interval_re_arms_after_each_fire`: `setInterval(f, 10)`; three times: `drain_timers(timer_deadline(id) + 35 ms)`
-  → count 1, 2, 3; the entry is back in `timer_queue` after each. Red at base (4 fires in the first drain).
-- `set_interval_zero_delay_drains_finitely` (renamed from `..._does_not_infinite_loop`): `setInterval(f, 0)`; three
-  drains at `timer_deadline(id) + 1 s` → each returns one result, count 1, 2, 3. Termination cell: no reliance on the
-  4 ms floor (M7). Red at base (~250 fires in the first drain).
-- `clear_interval_stops_repetition`: callback clears itself at `count >= 2`; drains at `timer_deadline(id) + 100 ms`
-  → count 1, then 2; after the second, `timer_deadline(id)` is `None`, the id is in neither `active_timer_ids` nor
-  `cancelled_timers`; a third drain at `Instant::now() + 1 s` leaves count 2. Red at base (2 fires in one drain).
+- Plan-review R1 ran 11-26 (at `5df42aa4`). Next: this umbrella's full re-review, then PR-1's and PR-2's per-PR
+  reviews (as slices under the umbrella).
+- **Order in the VM P4 lane (single driver; proposal, the PM sets dates)**: umbrella + per-PR reviews → PR-1 →
+  R-JS-1 (starts 11-28, date unchanged) → PR-2. If PR-1 is not ready by 11-28, R-JS-1 starts on its date and PR-1
+  follows it. No file couples them: R-JS-1 touches neither `vm/gc/collect.rs` nor `VmInner`'s field list
+  (`docs/plans/2026-11-vm-native-construct-r-js.md` §1.3.1); R-JS lists `vm/gc/roots.rs` among its touched files
+  (R-JS §5), PR-1 touches only that file's timer block (h), so whichever lands later rebases (textual). PR-2 touches
+  only `vm/natives_timer.rs` and the two timer test files.
+- `#11-vm-timer-nesting-level-clamp` Re-eval-date 2026-11-30: PR-1 is expected landed by then, so the re-eval meets
+  the narrowed slot; if not, the re-eval records the pending narrowing (§6).
 
-### §5.3 GC and cancellation of a pending re-arm (green at base; guard the new list)
-
-- `rearmed_interval_survives_gc_in_a_later_fire_of_the_same_drain` (NEW, `tests_timer_checkpoint_gc.rs`): intervals
-  A then B (10 ms; callbacks and a `{ tag }` arg created inline, so only the timer holds them). Drain at
-  `max(deadline A, deadline B)`: A fires (re-armed → pending), B's callback queues `mfn` and, as its last statement,
-  calls `__armGc()` (as the #681 cell), so the collection lands inside B's checkpoint while A's entry is only in the
-  pending list. Assert the flag was consumed; drain at `timer_deadline(A)`; assert `seen` is `A,B,A`. Red under M6.
-- `clear_interval_of_a_pending_re_arm_is_honoured` (NEW, `tests_timer.rs`): A and B due in the same drain; B's
-  callback calls `clearInterval(A)`. After the drain A is not in `active_timer_ids`; a drain at `timer_deadline(A)`
-  does not fire A and leaves no A entry and no A in `cancelled_timers`.
-
-### §5.4 #681's cell
-
-`interval_callback_and_args_survive_per_fire_checkpoint_gc` keeps its first drain (`first`, the entry's own
-deadline) and its assertions. Its second drain becomes `drain_timers(timer_deadline(id))` (read after the first
-drain): under D-1 the re-armed deadline is `rearm_start + 10 ms`, and `first + 10 ms` reaches it only if the first
-fire ended within 10 ms of scheduling — a wall-clock dependency (the cell forces a full collection). The module doc's
-"the re-armed deadline (`+ 10 ms`) is never due in the first drain" becomes "an entry re-armed by a drain is not fired
-by that drain" (D-2). It must stay red on #681's mutant (take the entry before the checkpoint): re-run that mutant.
-
-### §5.5 Mutation checks (each run locally once, result in the PR body; ≤ 2 parallel cargo runs)
-
-| # | Mutant | Expected kill |
-|---|---|---|
-| M1 | push the re-arm straight into `timer_queue` (no pending list) | §5.2 first two cells (count > 1 per drain) |
-| M2 | deadline `entry.deadline + repeat` (base) | §5.1 (2), §5.2 |
-| M3 | deadline `now + repeat` (drain argument) | §5.1 (2) |
-| M4 | read `rearm_start` before `fire_current_timer` | §5.1 (1) |
-| M5 | read `rearm_start` after the checkpoint (A′) | §5.1 (2) |
-| M6 | drop `timer_rearm_pending` from `GcRoots` | §5.3 GC cell |
-| M7 | `MIN_INTERVAL_REPEAT_MS = 0` | must **survive**: §5.2 zero-delay cell still green (termination without the floor) |
-| M8 | #681's mutant (take before the checkpoint) | §5.4 cell |
-
-M4 and M5 are killed by a strict `Instant` difference across a JS call and a `setTimeout`; an equal reading would let
-them survive. If one survives, re-run once and report; the cell's assertions under the fix are unaffected.
-
-Other suites: `cargo test -p elidex-js --all-features` (covers `tests_abort_statics`, `tests_abort_dependent`,
-`tests_engine_s1a`, none of which schedules an interval — `git grep -n setInterval -- crates` at `eeef06c6`: only
-`tests_timer.rs` and `tests_timer_checkpoint_gc.rs` among tests). Before push: `cargo fmt --all`, `mise run ci`,
-`/pre-push`.
-
-## §6. 1000-line verdicts (`wc -l` at `eeef06c6`; after = estimate)
-
-| File | Now | After | Verdict |
-|---|---|---|---|
-| `vm/natives_timer.rs` | 496 | ~515 | under 1000 |
-| `vm/tests/tests_timer.rs` | 287 | ~400 | under 1000 |
-| `vm/tests/tests_timer_checkpoint_gc.rs` | 78 | ~130 | under 1000 |
-| `vm/gc/roots.rs` | 582 | ~588 | under 1000 |
-| `vm/gc/collect.rs` | 2064 | +1 | one field in the `GcRoots` literal (a flat field list, as `2026-11-abort-signal-any-flattening.md` §"vm/gc/collect.rs" row ruled for that file's flat blocks); no seam crossed |
-| `vm/mod.rs` | 2784 | ~+6 | the `VmInner` field block is a flat declaration list; the seam is the sub-struct split recorded as deferred in `memory/vm-inner-substruct-deferral.md` (same ruling as the abort-signal memo's `vm/mod.rs` row). ⚠ That record's trigger 1 (`> ~1500` lines) has long fired; reported to the PM, not this PR's to cut |
-
-## §7. Landing obligations and dates
-
-- Plan-review 11-24; implementation after it (same day if the review converges). One PR, cut from `origin/main`.
-- **R-JS-1 (11-28)** touches `vm/gc/mod.rs` (`mark_frame`) and `CallFrame`; this PR touches `vm/gc/roots.rs` and
-  `vm/gc/collect.rs` (one `GcRoots` field each), not `vm/gc/mod.rs`. It does not block R-JS-1; if both edit
-  `GcRoots`, the later one rebases (textual).
-- L3 brand-check PR-1b: textual rebase only (§1.1).
-- PR body: §5.1–§5.3 red/green records, §5.5 mutation table, §0.2's ledger drift, §6's substruct-trigger note.
-- At landing, for the PM: close this slot; narrow `#11-vm-timer-nesting-level-clamp` per §1.1 (drop the termination
-  and doc-pointer clauses from its Resolution; its (b) now reads "the unconditional floor", no longer "the termination
-  substitute"); fix this slot's "step 11" → "step 9.11" wording if it is kept in the close text.
-
-## §8. Acceptance
+## §8. Program acceptance (after PR-2)
 
 - `git grep -n 'entry.deadline + repeat' -- crates/script/elidex-js/src` → 0 hits (control: 1 hit,
-  `vm/natives_timer.rs:450`, at `eeef06c6`).
+  `vm/natives_timer.rs:450`, at `01426656`; after PR-1 still 1 hit, at the pending-list push).
 - `/usr/bin/grep -n -i 'infinite\|wedge\|cannot drift\|monotonic .deadline' crates/script/elidex-js/src/vm/natives_timer.rs`
-  → no statement of the clamp as termination or of the old cadence (control at `eeef06c6`: hits at `:66`, `:145`, `:442`).
-- `timer_rearm_pending` is pushed only at the decision site, emptied only after the loop, and marked in `GcRoots`
-  (`git grep -n timer_rearm_pending -- crates/script/elidex-js/src` lists exactly the field, its init, the `GcRoots`
-  field + literal + mark, the push, the take, and the entry `debug_assert!`).
-- §5 cells green; red-at-base records and the mutation table in the PR body; the `// Readers:` comment unchanged.
+  → no statement of the clamp as termination or of the old cadence (control at `01426656`: hits at `:66`, `:145`,
+  `:442`; all three go in PR-1).
+- Each PR's own acceptance (its plan's §8) green; the `// Readers:` comment unchanged.
