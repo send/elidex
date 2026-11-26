@@ -27,6 +27,7 @@ shas=
 
 add() { reasons="${reasons}elidex pre-push [$1]: $2
 "; }
+flush() { [ -z "$reasons" ] || { printf '%s' "$reasons" >&2; exit 1; }; }
 is_zero() { case "$1" in '' | *[!0]*) return 1 ;; *) return 0 ;; esac; }
 is_branch() { case "$1" in refs/heads/*) return 0 ;; *) return 1 ;; esac; }
 remember() { case " $shas " in *" $1 "*) ;; *) shas="${shas:+$shas }$1" ;; esac; }
@@ -64,10 +65,7 @@ check_line() {
 
 while IFS=' ' read -r lref lsha rref rsha extra; do check_line; done
 
-if [ -n "$reasons" ]; then
-  printf '%s' "$reasons" >&2
-  exit 1
-fi
+flush
 
 [ -n "$shas" ] || exit 0
 
@@ -84,8 +82,5 @@ for s in $shas; do
   esac
 done
 
-if [ -n "$reasons" ]; then
-  printf '%s' "$reasons" >&2
-  exit 1
-fi
+flush
 exit 0

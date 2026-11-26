@@ -80,14 +80,11 @@ class Scratch(object):
         self.hooks = os.path.join(self.repo, ".git", "hooks")
         self.log = os.path.join(self.root, "ratchet.log")
         self.git(self.repo, "config", "extensions.worktreeConfig", "true")
-        self.base0 = self.commit(self.repo, "base0", {"README": "scratch\n"})
+        self.base0 = self.commit(self.repo, "base0", {"README": "scratch\n"}, rev=True)
         tree = {GH + n: SCRIPTS[n] for n in NAMES}
         tree.update({RATCHET: STUB_RATCHET, ".rustfmt.toml": 'edition = "2021"\n', "src/a.rs": GOOD})
         tree.update(files or {})
-        for path, text in list(tree.items()):
-            if text is None:
-                del tree[path]
-        self.commit(self.repo, "main", tree)
+        self.commit(self.repo, "main", {path: text for path, text in tree.items() if text is not None})
         self.git(self.repo, "remote", "add", "origin", self.remote)
         self.git(self.repo, "push", "-q", "origin", "main")
         self.wt = os.path.join(self.root, "wt")
@@ -104,26 +101,39 @@ class Scratch(object):
             with open(full, "w") as f:
                 f.write(text)
 
-    def commit(self, cwd, msg, files=None, *flags):
+    def commit(self, cwd, msg, files=None, *flags, **kw):
+        """Commit (with `files` written and staged); returns the new sha only with rev=True."""
         if files:
             self.write(cwd, files)
             self.git(cwd, "add", "-A")
         self.git(cwd, "commit", "-q", "--allow-empty", "-m", msg, *flags)
-        return self.git(cwd, "rev-parse", "HEAD")
+        return self.git(cwd, "rev-parse", "HEAD") if kw.get("rev") else None
 
     def under_test(self, hook, text):
         path = os.path.join(self.root, "under-test", hook)
-        self.write(self.root, {os.path.join("under-test", hook): text})
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        iso.Sandbox.write_exe(path, text)
         return path
+
+    def run_hook(self, path, zeros=40, env=None):
+        """Run the executable hook at `path` directly with one new-ref line for the worktree's HEAD."""
+        line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (self.git(self.wt, "rev-parse", "HEAD"), "0" * zeros)
+        return self.run([path, "origin", self.remote], input=line, env=env)
+
+    def force_back(self, ref):
+        """Two commits, push `ref`, move the branch back one commit, force-push it: the push result."""
+        self.commit(self.wt, "c1")
+        self.commit(self.wt, "c2")
+        rc, err = self.push(ref)
+        if rc != 0:
+            raise AssertionError("setup push of %s failed: %s" % (ref, err))
+        self.git(self.wt, "reset", "-q", "--hard", "HEAD~1")
+        return self.push("+" + ref)
 
     def direct(self, hook, text):
         """Install the script under test as the hook, run with bash (T5)."""
         path = self.under_test(hook, text)
         iso.Sandbox.write_exe(os.path.join(self.hooks, hook), '#!/bin/sh\nexec bash "%s" "$@"\n' % path)
-
-    def shim_bytes(self, text):
-        for h in ("pre-push", "pre-commit"):
-            iso.Sandbox.write_exe(os.path.join(self.hooks, h), text)
 
     def env(self, extra=None):
         e = {"STUB_RATCHET_LOG": self.log}
@@ -176,10 +186,24 @@ class Scratch(object):
         return out
 
 
+def failed(*checks):
+    """The messages of the (message, condition) pairs whose condition is false."""
+    return [msg for msg, cond in checks if not cond]
+
+
 def ok(result, expect):
-    """expect None: passed (rc 0). expect a tag: rejected (rc != 0) with the tag in stderr."""
-    rc, err = result
+    """result: (rc, stderr) or (rc, stderr, extra). extra lists the case's own side conditions that
+    failed; non-empty means the verdict was not reached (a control and a bad case both fail).
+    expect None: passed (rc 0). expect a tag: rejected (rc != 0) with the tag in stderr."""
+    rc, err = result[:2]
+    if len(result) > 2 and result[2]:
+        return False
     return rc == 0 if expect is None else (rc != 0 and expect in err)
+
+
+def describe(result):
+    extra = result[2] if len(result) > 2 else []
+    return "rc=%d%s\n%s" % (result[0], "".join("; " + m for m in extra), result[1])
 
 
 class Base(unittest.TestCase):
@@ -192,25 +216,28 @@ class Base(unittest.TestCase):
         self.n += 1
         return Scratch(self.sb, "s%d" % self.n, files)
 
-    def row(self, target, cases, mutants):
-        """cases: name -> (fn(text) -> (rc, stderr), expect). mutants: (old, new, case name)."""
+    def row(self, text, cases, mutants, materialise=None):
+        """text: the text under test. cases: name -> (fn(subject) -> (rc, stderr[, extra]), expect).
+        mutants: (old, new, case name or tuple of names); each is a one-line replacement in `text`.
+        subject = materialise(text) when given (else the text itself)."""
+        make = materialise or (lambda t: t)
         for name, (fn, expect) in sorted(cases.items()):
-            res = fn(SCRIPTS[target])
-            self.assertTrue(ok(res, expect), "%s: expected %s, got rc=%d\n%s" % (name, expect or "pass", res[0], res[1]))
-        for old, new, name in mutants:
-            fn, expect = cases[name]
-            res = fn(mutate(SCRIPTS[target], old, new))
-            self.assertFalse(ok(res, expect), "mutant %r survived case %s (rc=%d)\n%s" % (new, name, res[0], res[1]))
+            res = fn(make(text))
+            self.assertTrue(ok(res, expect), "%s: expected %s, got %s" % (name, expect or "pass", describe(res)))
+        for old, new, names in mutants:
+            mutant = mutate(text, old, new)
+            for name in (names,) if isinstance(names, str) else names:
+                fn, expect = cases[name]
+                res = fn(make(mutant))
+                self.assertFalse(ok(res, expect), "mutant %r survived case %s (%s)" % (new, name, describe(res)))
 
 
 class PrePushRefRules(Base):
     """II1-II8: the script under test as the hook, real pushes into a local bare remote."""
 
-    def pushed(self, text, setup=None):
+    def pushed(self, text):
         sc = self.scratch()
         sc.direct("pre-push", text)
-        if setup:
-            setup(sc)
         return sc
 
     def test_ii3_new_ref(self):
@@ -219,11 +246,9 @@ class PrePushRefRules(Base):
 
         def zero64(t):
             sc = self.pushed(t)
-            head = sc.git(sc.wt, "rev-parse", "HEAD")
-            line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (head, "0" * 64)
-            return sc.run(["bash", sc.under_test("pre-push", t), "origin", sc.remote], input=line)
+            return sc.run_hook(sc.under_test("pre-push", t), zeros=64)
 
-        self.row("pre-push", {"new branch": (new_branch, None), "64-zero line": (zero64, None)}, [
+        self.row(SCRIPTS["pre-push"], {"new branch": (new_branch, None), "64-zero line": (zero64, None)}, [
             ("is_zero() { case \"$1\" in '' | *[!0]*) return 1 ;; *) return 0 ;; esac; }",
              "is_zero() { [ \"$1\" = %s ]; }" % ("0" * 40), "64-zero line"),
         ])
@@ -237,12 +262,8 @@ class PrePushRefRules(Base):
 
         def forced(t):
             sc = self.pushed(t)
-            sc.commit(sc.wt, "c1")
-            sc.commit(sc.wt, "c2")
-            self.assertEqual(sc.push("wtb")[0], 0)
-            sc.git(sc.wt, "reset", "-q", "--hard", "HEAD~1")
-            rc, err = sc.push("+wtb")
-            return (rc if sc.remote_sha("refs/heads/wtb") != sc.git(sc.wt, "rev-parse", "HEAD") else 0), err
+            rc, err = sc.force_back("wtb")
+            return rc, err, failed(("the remote branch was moved back", sc.remote_sha("refs/heads/wtb") != sc.git(sc.wt, "rev-parse", "HEAD")))
 
         def unknown_remote(t):
             sc = self.pushed(t)
@@ -254,10 +275,9 @@ class PrePushRefRules(Base):
             sc.commit(sc.wt, "here")
             return sc.push("+wtb")
 
-        self.row("pre-push", {"ff": (ff, None), "forced": (forced, "[fast-forward]"),
+        self.row(SCRIPTS["pre-push"], {"ff": (ff, None), "forced": (forced, "[fast-forward]"),
                               "unknown remote": (unknown_remote, "not in this repository")}, [
-            ('|| ff_rc=$?', "|| true", "forced"),
-            ('|| ff_rc=$?', "|| true", "unknown remote"),
+            ('|| ff_rc=$?', "|| true", ("forced", "unknown remote")),
             ("      *) add fast-forward", "      *) ;; x) add fast-forward", "unknown remote"),
         ])
 
@@ -266,9 +286,9 @@ class PrePushRefRules(Base):
             sc = self.pushed(t)
             self.assertEqual(sc.push("wtb")[0], 0)
             rc, err = sc.push("--delete", "wtb")
-            return (rc if sc.remote_sha("refs/heads/wtb") else 0), err
+            return rc, err, failed(("the remote branch is gone", sc.remote_sha("refs/heads/wtb")))
 
-        self.row("pre-push", {"delete current": (delete, "[delete]")}, [
+        self.row(SCRIPTS["pre-push"], {"delete current": (delete, "[delete]")}, [
             ('[ -n "$lref$lsha$rref$rsha" ] || return 0',
              '[ -n "$lref$lsha$rref$rsha" ] && [ "$lref" != "(delete)" ] || return 0', "delete current"),
         ])
@@ -285,7 +305,7 @@ class PrePushRefRules(Base):
             sc.git(sc.wt, "branch", "side")
             return sc.push("side")
 
-        self.row("pre-push", {"current": (current, None), "HEAD:other": (head_other, "[branch]"),
+        self.row(SCRIPTS["pre-push"], {"current": (current, None), "HEAD:other": (head_other, "[branch]"),
                               "other local branch": (other_local, "[branch]")}, [
             ('is_branch "$rref" && [', 'is_branch "$rref" && [ "$lref" = HEAD ] && [', "other local branch"),
         ])
@@ -298,7 +318,7 @@ class PrePushRefRules(Base):
                 return sc.push(push_arg)
             return case
 
-        self.row("pre-push", {"HEAD": (tagged("HEAD"), None), "HEAD:other": (tagged("HEAD:other"), "[branch]")}, [
+        self.row(SCRIPTS["pre-push"], {"HEAD": (tagged("HEAD"), None), "HEAD:other": (tagged("HEAD:other"), "[branch]")}, [
             ("head_ref=$(git symbolic-ref -q HEAD)", "head_ref=refs/heads/$(git symbolic-ref --short -q HEAD)", "HEAD"),
         ])
 
@@ -312,13 +332,9 @@ class PrePushRefRules(Base):
         def detached_force(t):
             sc = self.pushed(t)
             sc.git(sc.wt, "checkout", "-q", "--detach")
-            sc.commit(sc.wt, "d1")
-            sc.commit(sc.wt, "d2")
-            self.assertEqual(sc.push("HEAD:refs/heads/x")[0], 0)
-            sc.git(sc.wt, "reset", "-q", "--hard", "HEAD~1")
-            return sc.push("+HEAD:refs/heads/x")
+            return sc.force_back("HEAD:refs/heads/x")
 
-        self.row("pre-push", {"detached push": (detached, None), "detached force": (detached_force, "[fast-forward]")}, [
+        self.row(SCRIPTS["pre-push"], {"detached push": (detached, None), "detached force": (detached_force, "[fast-forward]")}, [
             ('if [ -n "$head_ref" ] && is_branch', "if true && is_branch", "detached push"),
             ('elif is_zero "$rsha"; then', 'elif is_zero "$rsha" || [ -z "$head_ref" ]; then', "detached force"),
         ])
@@ -340,10 +356,9 @@ class PrePushRefRules(Base):
             sc.commit(sc.wt, "d")
             return sc.push("HEAD:refs/heads/main")
 
-        self.row("pre-push", {"domain": (domain, None), "from main": (from_main, "[main]"),
+        self.row(SCRIPTS["pre-push"], {"domain": (domain, None), "from main": (from_main, "[main]"),
                               "from detached": (from_detached, "[main]")}, [
-            ('if [ "$rref" = "$main_ref" ]; then', "if false; then", "from main"),
-            ('if [ "$rref" = "$main_ref" ]; then', "if false; then", "from detached"),
+            ('if [ "$rref" = "$main_ref" ]; then', "if false; then", ("from main", "from detached")),
             ('if [ "$rref" = "$main_ref" ]; then', 'if case "$rref" in *main) true ;; *) false ;; esac; then', "domain"),
         ])
 
@@ -354,10 +369,10 @@ class PrePushRefRules(Base):
             before = sc.remote_sha("refs/heads/wtb")
             sc.commit(sc.wt, "c")
             rc, err = sc.push("wtb", "HEAD:other")
-            unchanged = sc.remote_sha("refs/heads/wtb") == before and sc.remote_sha("refs/heads/other") is None
-            return (rc if unchanged else 0), err
+            return rc, err, failed(("a ref changed on the remote", sc.remote_sha("refs/heads/wtb") == before),
+                                   ("the bad ref was created", sc.remote_sha("refs/heads/other") is None))
 
-        self.row("pre-push", {"one good one bad": (good_and_bad, "[branch]")}, [
+        self.row(SCRIPTS["pre-push"], {"one good one bad": (good_and_bad, "[branch]")}, [
             ("while IFS=' ' read -r", "cat | while IFS=' ' read -r", "one good one bad"),
         ])
 
@@ -376,7 +391,7 @@ class PrePushRefRules(Base):
             sc.git(sc.wt, "tag", "-f", "t", "HEAD~1")
             return sc.push("+refs/tags/t")
 
-        self.row("pre-push", {"new tags": (new_tags, None), "tag moved back": (tag_back, "[fast-forward]")}, [
+        self.row(SCRIPTS["pre-push"], {"new tags": (new_tags, None), "tag moved back": (tag_back, "[fast-forward]")}, [
             ('elif is_zero "$rsha"; then', 'elif is_zero "$rsha" || case "$rref" in refs/tags/*) true ;; *) false ;; esac; then',
              "tag moved back"),
         ])
@@ -387,9 +402,9 @@ class PrePushRefRules(Base):
             self.assertEqual(sc.push("wtb")[0], 0)
             self.assertEqual(len(sc.calls()), 1)
             rc, err = sc.push("wtb")
-            return (rc if not sc.calls() else 99), err
+            return rc, err, failed(("the ratchet ran on an empty push", not sc.calls()))
 
-        self.row("pre-push", {"up to date": (up_to_date, None)}, [
+        self.row(SCRIPTS["pre-push"], {"up to date": (up_to_date, None)}, [
             ('[ -n "$shas" ] || exit 0', '[ -n "$shas" ] || shas=$(git rev-parse HEAD)', "up to date"),
         ])
 
@@ -400,7 +415,7 @@ class PrePushRatchet(Base):
     def setup_two(self, t, files=None):
         sc = self.scratch(files)
         sc.direct("pre-push", t)
-        c1 = sc.commit(sc.wt, "c1")
+        c1 = sc.commit(sc.wt, "c1", rev=True)
         sc.commit(sc.wt, "c2")
         return sc, c1
 
@@ -410,12 +425,12 @@ class PrePushRatchet(Base):
             sc.git(sc.wt, "tag", "tt", "HEAD~1")
             rc, err = sc.push("HEAD~1:refs/heads/wtb", "tt")
             calls = sc.calls()
-            return (rc if calls == ["--rev " + c1] else 99), err + "calls=%r" % calls
+            return rc, err, failed(("ratchet calls %r, not just --rev of the line" % calls, calls == ["--rev " + c1]))
 
         def finding(t):
             return self.setup_two(t)[0].push("wtb", env={"STUB_RATCHET_EXIT": "1"})
 
-        self.row("pre-push", {"exit 0, --rev of the line": (recorded, None), "exit 1": (finding, "finding")}, [
+        self.row(SCRIPTS["pre-push"], {"exit 0, --rev of the line": (recorded, None), "exit 1": (finding, "finding")}, [
             ('python3 - --rev "$s" <<<"$rat"; rc=$?', 'python3 - --rev "$s" <<<"$rat" || true; rc=$?', "exit 1"),
             ('--rev "$s"', '--rev "$(git rev-parse HEAD)"', "exit 0, --rev of the line"),
         ])
@@ -424,7 +439,7 @@ class PrePushRatchet(Base):
         def stub_exit(code):
             return lambda t: self.setup_two(t)[0].push("wtb", env={"STUB_RATCHET_EXIT": code})
 
-        self.row("pre-push", {"exit 0": (stub_exit("0"), None), "exit 2": (stub_exit("2"), "usage"),
+        self.row(SCRIPTS["pre-push"], {"exit 0": (stub_exit("0"), None), "exit 2": (stub_exit("2"), "usage"),
                               "exit 3": (stub_exit("3"), "error: the ratchet could not judge")}, [
             ("    0) ;;", "    0 | 2 | 3) ;;", "exit 2"),
             ("    0) ;;", "    0 | 2 | 3) ;;", "exit 3"),
@@ -434,27 +449,23 @@ class PrePushRatchet(Base):
         def no_python(t):
             sc = self.setup_two(t)[0]
             rc, err = sc.push("wtb", env=sc.fake("python3", "#!/bin/sh\nexit 1\n"))
-            return (rc if "python3 cannot start" in err and not sc.calls() else 99), err
+            return rc, err, failed(("no python3 warning", "python3 cannot start" in err), ("the ratchet ran", not sc.calls()))
 
         def no_ratchet_on_main(t):
             return self.setup_two(t, {RATCHET: None})[0].push("wtb")
 
         def read_fails(t):
             sc = self.setup_two(t)[0]
-            line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (sc.git(sc.wt, "rev-parse", "HEAD"), "0" * 40)
-            return sc.run(["bash", sc.under_test("pre-push", t), "origin", sc.remote], input=line, env=sc.fake_git("show"))
+            return sc.run_hook(sc.under_test("pre-push", t), env=sc.fake_git("show"))
 
-        self.row("pre-push", {"python3 cannot start": (no_python, None),
+        self.row(SCRIPTS["pre-push"], {"python3 cannot start": (no_python, None),
                               "no ratchet on origin/main": (no_ratchet_on_main, "cannot read"),
                               "read fails": (read_fails, "cannot read")}, [
             ('(the CI tools job still runs it)" >&2; exit 0', '(the CI tools job still runs it)" >&2; exit 1',
              "python3 cannot start"),
-            ('    read) add ratchet', "    read) exit 0 ;; x) add ratchet", "no ratchet on origin/main"),
-            ('    read) add ratchet', "    read) exit 0 ;; x) add ratchet", "read fails"),
+            ('    read) add ratchet', "    read) exit 0 ;; x) add ratchet", ("no ratchet on origin/main", "read fails")),
             ('if rat=$(git show "$ratchet_src"); then python3 - --rev "$s" <<<"$rat"; rc=$?;',
-             'if true; then git show "$ratchet_src" | python3 - --rev "$s"; rc=$?;', "no ratchet on origin/main"),
-            ('if rat=$(git show "$ratchet_src"); then python3 - --rev "$s" <<<"$rat"; rc=$?;',
-             'if true; then git show "$ratchet_src" | python3 - --rev "$s"; rc=$?;', "read fails"),
+             'if true; then git show "$ratchet_src" | python3 - --rev "$s"; rc=$?;', ("no ratchet on origin/main", "read fails")),
         ])
 
 
@@ -462,12 +473,10 @@ class Shim(Base):
     """I2, I3, shim stdin, shim read errors: the shim installed as the hook (or run directly)."""
 
     def shimmed(self, t, files=None):
-        sc = self.scratch(files)
-        if t == SCRIPTS["shim.sh"]:
-            rc, err = sc.installer()
-            self.assertEqual(rc, 0, err)
-        else:
-            sc.shim_bytes(t)
+        """The text under test is origin/main's shim.sh; the installer installs it."""
+        sc = self.scratch(dict(files or {}, **{GH + "shim.sh": t}))
+        rc, err = sc.installer()
+        self.assertEqual(rc, 0, err)
         return sc
 
     def test_i2_which_script(self):
@@ -481,32 +490,28 @@ class Shim(Base):
             sc.write(sc.wt, {GH + "pre-push": "exit 0\n"})
             return sc.push("wtb")
 
-        self.row("shim.sh", {"worktree copy rejects": (worktree_rejects, None),
+        self.row(SCRIPTS["shim.sh"], {"worktree copy rejects": (worktree_rejects, None),
                              "origin/main copy rejects": (main_rejects, "[test]")}, [
-            ('exec bash -c "$body" "$n" "$@"', 'exec bash "$(git rev-parse --show-toplevel)/$p" "$@"', "origin/main copy rejects"),
-            ('exec bash -c "$body" "$n" "$@"', 'exec bash "$(git rev-parse --show-toplevel)/$p" "$@"', "worktree copy rejects"),
+            ('exec bash -c "$body" "$n" "$@"', 'exec bash "$(git rev-parse --show-toplevel)/$p" "$@"',
+             ("origin/main copy rejects", "worktree copy rejects")),
         ])
 
     def test_i2_old_branch(self):
         def old_branch_force(t):
             sc = self.shimmed(t)
             sc.git(sc.wt, "checkout", "-q", "-b", "old", sc.base0)
-            sc.commit(sc.wt, "o1")
-            sc.commit(sc.wt, "o2")
-            self.assertEqual(sc.push("old")[0], 0)
-            sc.git(sc.wt, "reset", "-q", "--hard", "HEAD~1")
-            return sc.push("+old")
+            return sc.force_back("old")
 
-        self.row("shim.sh", {"old branch force": (old_branch_force, "[fast-forward]")}, [
+        self.row(SCRIPTS["shim.sh"], {"old branch force": (old_branch_force, "[fast-forward]")}, [
             ('if [ -z "$e" ]; then', 'if [ -z "$e" ] || [ ! -f "$p" ]; then', "old branch force"),
         ])
 
     def test_i3_absent(self):
         def absent(t):
             rc, err = self.shimmed(t, {GH + "pre-push": None}).push("wtb")
-            return (rc if "is not on origin/main yet" in err else 99), err
+            return rc, err, failed(("no 'not on origin/main yet' notice", "is not on origin/main yet" in err))
 
-        self.row("shim.sh", {"absent on origin/main": (absent, None)}, [("  exit 0", "  exit 1", "absent on origin/main")])
+        self.row(SCRIPTS["shim.sh"], {"absent on origin/main": (absent, None)}, [("  exit 0", "  exit 1", "absent on origin/main")])
 
     def test_shim_stdin(self):
         def bad_push(t):
@@ -515,7 +520,7 @@ class Shim(Base):
             self.assertEqual(sc.push("wtb")[0], 0)
             return sc.push("HEAD:other")
 
-        self.row("shim.sh", {"bad push": (bad_push, "[branch]")}, [
+        self.row(SCRIPTS["shim.sh"], {"bad push": (bad_push, "[branch]")}, [
             ('exec bash -c "$body" "$n" "$@"', 'exec bash -c "$body" "$n" "$@" </dev/null', "bad push"),
         ])
 
@@ -523,16 +528,13 @@ class Shim(Base):
         def failing(sub):
             def case(t):
                 sc = self.scratch()
-                path = os.path.join(sc.root, "shimrun", "pre-push")
-                os.makedirs(os.path.dirname(path))
-                iso.Sandbox.write_exe(path, t)
-                line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (sc.git(sc.wt, "rev-parse", "HEAD"), "0" * 40)
-                ctl = sc.run([path, "origin", sc.remote], input=line)
+                path = sc.under_test("pre-push", t)
+                ctl = sc.run_hook(path)
                 self.assertEqual(ctl[0], 0, ctl[1])
-                return sc.run([path, "origin", sc.remote], input=line, env=sc.fake_git(sub))
+                return sc.run_hook(path, env=sc.fake_git(sub))
             return case
 
-        self.row("shim.sh", {sub: (failing(sub), "elidex githooks: cannot read") for sub in ("for-each-ref", "ls-tree", "cat-file")}, [
+        self.row(SCRIPTS["shim.sh"], {sub: (failing(sub), "elidex githooks: cannot read") for sub in ("for-each-ref", "ls-tree", "cat-file")}, [
             ('"$ref") || { echo "elidex githooks: cannot read $ref" >&2; exit 1; }', '"$ref") || exit 0', "for-each-ref"),
             ('e=$(git ls-tree "$c" -- "$p") ||', 'e=$(git ls-tree "$c" -- "$p") || e= ||', "ls-tree"),
             ('body=$(git cat-file blob "$c:$p") ||', 'body=$(git cat-file blob "$c:$p") || exit 0 ||', "cat-file"),
@@ -549,25 +551,28 @@ class Installer(Base):
             files = sc.hook_files()
             again = sc.installer(t)
             same = all(sc.hook_files()[h][:2] == files[h][:2] for h in ("pre-push", "pre-commit"))
-            good = (files["pre-push"][0] == SCRIPTS["shim.sh"].encode() and files["pre-commit"][0] == files["pre-push"][0]
-                    and files["pre-push"][1] & 0o777 == 0o755 and same and first[0] == 0)
-            return (again[0] if good else 99), first[1] + again[1]
+            extra = failed(("the first install failed", first[0] == 0),
+                           ("pre-push is not the shim", files["pre-push"][0] == SCRIPTS["shim.sh"].encode()),
+                           ("pre-commit differs from pre-push", files["pre-commit"][0] == files["pre-push"][0]),
+                           ("pre-push is not mode 755", files["pre-push"][1] & 0o777 == 0o755),
+                           ("the reinstall rewrote a hook", same))
+            return again[0], first[1] + again[1], extra
 
         def foreign(t):
             sc = self.scratch()
             mine = "#!/bin/sh\n# someone else's hook\nexit 0\n"
             iso.Sandbox.write_exe(os.path.join(sc.hooks, "pre-push"), mine)
             rc, err = sc.installer(t)
-            return (rc if read(os.path.join(sc.hooks, "pre-push")) == mine else 0), err
+            return rc, err, failed(("the foreign hook was overwritten", read(os.path.join(sc.hooks, "pre-push")) == mine))
 
         def worktree_override(t):
             sc = self.scratch()
             sc.git(sc.wt, "config", "--worktree", "core.hooksPath", sc.sb.path("alt"))
             rc, err = sc.installer(t, cwd=sc.wt)
             written = os.path.exists(os.path.join(sc.hooks, "pre-push")) or os.path.exists(sc.sb.path("alt"))
-            return (rc if not written else 0), err
+            return rc, err, failed(("a hooks dir was written to", not written))
 
-        self.row("install.sh", {"fresh + reinstall": (fresh, None), "foreign pre-push": (foreign, "not an elidex shim"),
+        self.row(SCRIPTS["install.sh"], {"fresh + reinstall": (fresh, None), "foreign pre-push": (foreign, "not an elidex shim"),
                                 "worktree-level hooksPath": (worktree_override, "refusing")}, [
             ('"$marker"*) ;;', "*) ;;", "foreign pre-push"),
             ('[ -n "$D" ] && [ "$inv" = "$D" ] ||', "true ||", "worktree-level hooksPath"),
@@ -586,11 +591,8 @@ class Installer(Base):
                 sc = installed(setup)
                 before = sc.hook_files()
                 rc, err = sc.installer(t, ["--check"])
-                if sc.hook_files() != before:
-                    return 98, err + "--check wrote into the hooks dir"
-                if listed and ("not installed: " + listed(sc)) not in err:
-                    return 0, err + "worktree not listed"
-                return rc, err
+                return rc, err, failed(("--check wrote into the hooks dir", sc.hook_files() == before),
+                                       ("worktree not listed", not listed or ("not installed: " + listed(sc)) in err))
             return case
 
         def wt_key(sc):
@@ -619,7 +621,7 @@ class Installer(Base):
             "no shim.sh on origin/main": (check(lambda sc: sc.git(sc.repo, "update-ref", "refs/remotes/origin/main", sc.base0),
                                                 lambda sc: sc.repo), "not installed"),
         }
-        self.row("install.sh", cases, [
+        self.row(SCRIPTS["install.sh"], cases, [
             ('hp=$(git -C "$1" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)',
              'hp=$(git -C "$1" config --get core.hooksPath)', "fresh"),
             ('git -C "$1" rev-parse --path-format=absolute --git-path hooks', "git rev-parse --path-format=absolute --git-path hooks",
@@ -632,20 +634,17 @@ class Installer(Base):
         def control(run):
             sc = self.scratch()
             rc, err = sc.run(["sh", "-c", run + " --check"], cwd=sc.repo)
-            if os.path.exists(os.path.join(sc.hooks, "pre-push")):
-                return 96, err + "the task installed instead of checking"
-            return (0 if rc == 1 and "not installed: " + sc.repo in err else 97), err
+            return 0, err, failed(("the task installed instead of checking", not os.path.exists(os.path.join(sc.hooks, "pre-push"))),
+                                  ("--check did not exit 1 listing the worktree", rc == 1 and "not installed: " + sc.repo in err))
 
         def absent(run):
             sc = self.scratch({GH + "install.sh": None})
             return sc.run(["sh", "-c", run + " --check"], cwd=sc.repo)
 
-        cases = {"install.sh on origin/main, --check as $1": (control, None), "no install.sh on origin/main": (absent, "")}
-        for name, (fn, expect) in sorted(cases.items()):
-            self.assertTrue(ok(fn(MISE_RUN), expect), name)
-        broken = mutate(MISE_RUN, 'b=$(git show refs/remotes/origin/main:.claude/tools/githooks/install.sh) && bash -c "$b" install.sh',
-                        "git show refs/remotes/origin/main:.claude/tools/githooks/install.sh | bash -s --")
-        self.assertFalse(ok(cases["no install.sh on origin/main"][0](broken), ""), "pipe mutant survived")
+        self.row(MISE_RUN, {"install.sh on origin/main, --check as $1": (control, None),
+                            "no install.sh on origin/main": (absent, "")}, [
+            ('b=$(git show refs/remotes/origin/main:.claude/tools/githooks/install.sh) && bash -c "$b" install.sh',
+             "git show refs/remotes/origin/main:.claude/tools/githooks/install.sh | bash -s --", "no install.sh on origin/main")])
 
 
 class PreCommit(Base):
@@ -668,8 +667,8 @@ class PreCommit(Base):
     def test_vi1_index(self):
         cases = {"blob formatted, file not": (lambda t: self.staged(t, {"b.rs": GOOD}, {"b.rs": BAD}), None),
                  "blob not formatted, file is": (lambda t: self.staged(t, {"b.rs": BAD}, {"b.rs": GOOD}), "b.rs")}
-        self.row("pre-commit", cases, [
-            ('git show ":$f" >"$tmp/blob"', 'cat "$top/$f" >"$tmp/blob"', name) for name in sorted(cases)])
+        self.row(SCRIPTS["pre-commit"], cases, [
+            ('git show ":$f" >"$tmp/blob"', 'cat "$top/$f" >"$tmp/blob"', tuple(cases))])
 
     def test_vi1_temp_index(self):
         def pathspec(t):
@@ -685,11 +684,11 @@ class PreCommit(Base):
             return sc.commit_rc("-a", cwd=sc.repo)
 
         old = '''case "${GIT_INDEX_FILE-}" in '' | /*) ;; *) GIT_INDEX_FILE="$PWD/$GIT_INDEX_FILE"; export GIT_INDEX_FILE ;; esac'''
-        self.row("pre-commit", {"commit <path>": (pathspec, None), "commit -a": (all_flag, "src/a.rs")}, [
-            (old, "unset GIT_INDEX_FILE", "commit <path>"), (old, "unset GIT_INDEX_FILE", "commit -a")])
+        self.row(SCRIPTS["pre-commit"], {"commit <path>": (pathspec, None), "commit -a": (all_flag, "src/a.rs")}, [
+            (old, "unset GIT_INDEX_FILE", ("commit <path>", "commit -a"))])
 
     def test_d7_stdin_check(self):
-        self.row("pre-commit", {"unformatted blob": (lambda t: self.staged(t, {"b.rs": BAD}), "b.rs")}, [
+        self.row(SCRIPTS["pre-commit"], {"unformatted blob": (lambda t: self.staged(t, {"b.rs": BAD}), "b.rs")}, [
             ('elif ! cmp -s "$tmp/blob" "$tmp/out"; then',
              'elif ! rustfmt --check --config-path "$tmp/cfg" <"$tmp/blob" >/dev/null 2>&1; then', "unformatted blob")])
 
@@ -713,7 +712,7 @@ class PreCommit(Base):
             self.assertIn("R", sc.git(sc.repo, "diff", "--cached", "--name-status"))
             return sc.commit_rc(cwd=sc.repo)
 
-        self.row("pre-commit", {"delete unformatted": (delete, None), "rename + bad": (rename, "d.rs")}, [
+        self.row(SCRIPTS["pre-commit"], {"delete unformatted": (delete, None), "rename + bad": (rename, "d.rs")}, [
             ("--diff-filter=ACMR", "--diff-filter=ACM", "rename + bad")])
 
     def test_vi3_opt_out(self):
@@ -727,13 +726,12 @@ class PreCommit(Base):
                     sc.write(sc.repo, {"b.rs": BAD + "fn g(){}\n"})
                     sc.git(sc.repo, "add", "b.rs")
                 rc, err = sc.commit_rc(cwd=sc.repo, env={"ELIDEX_FMT_OK": tree if value != "1" else "1"})
-                return (rc if value != "tree" or "is skipped" in err else 99), err
+                return rc, err, failed(("no 'is skipped' notice", value != "tree" or "is skipped" in err))
             return case
 
-        self.row("pre-commit", {"staged tree": (opt("tree"), None), "ELIDEX_FMT_OK=1": (opt("1"), "b.rs"),
+        self.row(SCRIPTS["pre-commit"], {"staged tree": (opt("tree"), None), "ELIDEX_FMT_OK=1": (opt("1"), "b.rs"),
                                 "tree before re-stage": (opt("stale"), "b.rs")}, [
-            ('[ "$ELIDEX_FMT_OK" = "$tree" ]', "true", "ELIDEX_FMT_OK=1"),
-            ('[ "$ELIDEX_FMT_OK" = "$tree" ]', "true", "tree before re-stage"),
+            ('[ "$ELIDEX_FMT_OK" = "$tree" ]', "true", ("ELIDEX_FMT_OK=1", "tree before re-stage")),
             ("tree=$(git write-tree)", "tree=$(git rev-parse 'HEAD^{tree}')", "staged tree"),
         ])
 
@@ -755,7 +753,7 @@ class PreCommit(Base):
             sc.git(sc.repo, "rm", "-q", "--cached", ".rustfmt.toml")
             return sc.commit_rc(cwd=sc.repo)
 
-        self.row("pre-commit", {"staged 2021 + async fn": (async_fn, None), "staged 2018": (edition_2018, None),
+        self.row(SCRIPTS["pre-commit"], {"staged 2021 + async fn": (async_fn, None), "staged 2018": (edition_2018, None),
                                 "config removed from the index": (no_config, "no staged .rustfmt.toml")}, [
             ('--config-path "$tmp/cfg"', '--config-path "$top"', "staged 2021 + async fn"),
             ('--config-path "$tmp/cfg"', '--edition 2021 --config-path "$tmp/cfg"', "staged 2018"),
@@ -773,16 +771,16 @@ class PreCommit(Base):
             sc.git(sc.repo, "add", "src/a.rs")
             return sc.run(["git", "commit", "-q", "--no-edit"], cwd=sc.repo)
 
-        self.row("pre-commit", {"conflict resolved unformatted": (merge, "src/a.rs")}, [
+        self.row(SCRIPTS["pre-commit"], {"conflict resolved unformatted": (merge, "src/a.rs")}, [
             ('[ -s "$tmp/names" ] || exit 0', '[ -s "$tmp/names" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null || exit 0',
              "conflict resolved unformatted")])
 
     def test_d10_rustfmt_env(self):
         def broken(t):
             rc, err = self.staged(t, {"b.rs": BAD}, env={"STUB_RUSTFMT_BROKEN": "1"})
-            return (rc if "rustfmt cannot start" in err else 99), err
+            return rc, err, failed(("no 'rustfmt cannot start' notice", "rustfmt cannot start" in err))
 
-        self.row("pre-commit", {"rustfmt cannot start": (broken, None),
+        self.row(SCRIPTS["pre-commit"], {"rustfmt cannot start": (broken, None),
                                 "unparsable blob": (lambda t: self.staged(t, {"b.rs": UNPARSABLE}), "cannot parse")}, [
             ('2>"$tmp/err"; then bad=', '2>"$tmp/err"; then exit 0; bad=', "unparsable blob")])
 
@@ -791,56 +789,51 @@ class Isolation(Base):
     """T4: the sandbox refuses the real repository and any repository outside its temp dir."""
 
     def test_t4_isolation(self):
-        def cases_for(mod):
-            def scratch_ok(_):
-                with mod.Sandbox(__file__) as sb:
-                    repo = sb.init(sb.path("r"))
-                    sb.git(repo, "status")
-                    return 0, ""
+        def scratch_ok(mod):
+            with mod.Sandbox(__file__) as sb:
+                repo = sb.init(sb.path("r"))
+                sb.git(repo, "status")
+                return 0, ""
 
-            def real_repo(_):
-                with mod.Sandbox(__file__) as sb:
-                    try:
-                        sb.git(HERE, "status")
-                    except mod.IsolationError as e:
-                        return 1, str(e)
-                    return 0, "the real repository was accepted"
-
-            def real_repo_inside_root(_):
+        def real_repo(mod):
+            with mod.Sandbox(__file__) as sb:
                 try:
-                    mod.assert_isolated(HERE, "/", mod.real_common_dir(__file__), mod.clean_env())
+                    sb.git(HERE, "status")
                 except mod.IsolationError as e:
                     return 1, str(e)
                 return 0, "the real repository was accepted"
 
-            def outside(_):
-                with mod.Sandbox(__file__) as other, mod.Sandbox(__file__) as sb:
-                    repo = other.init(other.path("r"))
-                    try:
-                        sb.git(repo, "status")
-                    except mod.IsolationError as e:
-                        return 1, str(e)
-                    return 0, "a repository outside the sandbox was accepted"
+        def real_repo_inside_root(mod):
+            try:
+                mod.assert_isolated(HERE, "/", mod.real_common_dir(__file__), mod.clean_env())
+            except mod.IsolationError as e:
+                return 1, str(e)
+            return 0, "the real repository was accepted"
 
-            return {"scratch repository": (scratch_ok, None), "real repository": (real_repo, "refusing"),
-                    "real repository, root /": (real_repo_inside_root, "refusing the real repository"),
-                    "outside the sandbox": (outside, "outside the sandbox")}
+        def outside(mod):
+            with mod.Sandbox(__file__) as other, mod.Sandbox(__file__) as sb:
+                repo = other.init(other.path("r"))
+                try:
+                    sb.git(repo, "status")
+                except mod.IsolationError as e:
+                    return 1, str(e)
+                return 0, "a repository outside the sandbox was accepted"
 
-        self.real_mutants(cases_for, [
+        cases = {"scratch repository": (scratch_ok, None), "real repository": (real_repo, "refusing"),
+                "real repository, root /": (real_repo_inside_root, "refusing the real repository"),
+                "outside the sandbox": (outside, "outside the sandbox")}
+
+        self.row(ISO_TEXT, cases, [
             ("    if common == real_common:", "    if False:", "real repository, root /"),
             ("    if os.path.commonpath([common, root]) != root:", "    if False:", "outside the sandbox"),
-        ])
+        ], materialise=self.load_iso)
 
-    def real_mutants(self, cases_for, mutants):
-        cases = cases_for(iso)
-        for name, (fn, expect) in sorted(cases.items()):
-            self.assertTrue(ok(fn(None), expect), name)
-        for i, (old, new, name) in enumerate(mutants):
-            path = os.path.join(self.sb.root, "iso_mutant_%d.py" % i)
-            with open(path, "w") as f:
-                f.write(mutate(ISO_TEXT, old, new))
-            fn, expect = cases_for(load(path, "isolated_git_mutant_%d" % i))[name]
-            self.assertFalse(ok(fn(None), expect), "mutant %r survived %s" % (new, name))
+    def load_iso(self, text):
+        self.n += 1
+        path = os.path.join(self.sb.root, "iso_copy_%d.py" % self.n)
+        with open(path, "w") as f:
+            f.write(text)
+        return load(path, "isolated_git_copy_%d" % self.n)
 
 
 if __name__ == "__main__":

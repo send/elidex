@@ -26,9 +26,9 @@ class IsolationError(AssertionError):
     """A repository the sandbox must not touch (the test fails, it does not skip)."""
 
 
-def clean_env(env=None):
-    """`env` (default os.environ) without any GIT_* variable."""
-    return {k: v for k, v in (os.environ if env is None else env).items() if not k.startswith("GIT_")}
+def clean_env():
+    """os.environ without any GIT_* variable."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def common_dir(path, env):
@@ -54,7 +54,6 @@ def assert_isolated(path, root, real_common, env):
         raise IsolationError("refusing the real repository (common dir %s)" % common)
     if os.path.commonpath([common, root]) != root:
         raise IsolationError("refusing %s: its common dir %s is outside the sandbox %s" % (path, common, root))
-    return common
 
 
 RUSTFMT_STUB = r'''

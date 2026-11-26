@@ -143,8 +143,17 @@ def git_env():
     return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
 
 
+def _rev_git(args, cwd, env=None):
+    """git with `env` (default git_env()): (returncode, stdout bytes, stderr text)."""
+    p = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, env=env if env is not None else git_env())
+    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+
+
 def _git(args, cwd):
-    return subprocess.run(["git"] + args, cwd=cwd, check=True, capture_output=True, env=git_env()).stdout
+    rc, out, err = _rev_git(args, cwd)
+    if rc:
+        raise subprocess.CalledProcessError(rc, ["git"] + args, out, err.encode("utf-8", "replace"))
+    return out
 
 
 def tracked_files(repo_root):
@@ -432,11 +441,6 @@ INTERFACE = ("main", "repo_root_of", "tracked_files", "DEFAULT_ALLOWLIST")  # wh
 
 class _RevError(Exception):
     pass
-
-
-def _rev_git(args, cwd, env=None):
-    p = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, env=env if env is not None else git_env())
-    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
 
 
 def _rev_fail(reason):
