@@ -28,14 +28,26 @@ axes.md Axis 2 sub-check 2d (authority source) grades them.
 Slot ids are checked for shape only (`#11-<kebab>`); that each one exists in the defer ledger is
 checked by the PM's periodic ledger check, not here (an in-repo registry would duplicate the ledger).
 
-Usage: python3 .claude/tools/ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv>]
+`--rev <sha>` (check only; combines with no other flag) judges `<sha>`'s tree instead of the working tree, and
+every verdict input comes from `<sha>`: the running copy only materialises `<sha>`'s tree in a temp dir (a
+checkout's worth, symlinks as symlinks), loads `<sha>`'s own copy of this module from there, overrides exactly two
+locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
+allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
+ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
+deleted the ratchet; 2 usage; 3 error (materialising, loading, a missing interface name, any exception or a return
+value other than 0 / 1 from `<sha>`'s code). The temp dir and temp index are removed on every exit.
+
+Usage: python3 .claude/tools/ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv> | --rev <sha>]
 The base of --add-new is always origin/main (not choosable from the command line); its sha is printed.
 """
 import collections
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import traceback
 
 BROWSER = re.compile(
     r"(?<![A-Za-z0-9_])(Chromium|Chrome|Blink|V8|Firefox|Gecko|SpiderMonkey|Safari|WebKit|JSC|JavaScriptCore|Servo|Ladybird)(?![A-Za-z0-9_])",
@@ -414,11 +426,98 @@ def repo_root_of(path):
     return _git(["rev-parse", "--show-toplevel"], path).decode("utf-8", "surrogateescape").strip()
 
 
+RATCHET_REL = ".claude/tools/ecs_mission_ratchet.py"
+INTERFACE = ("main", "repo_root_of", "tracked_files", "DEFAULT_ALLOWLIST")  # what `--rev` needs of <sha>'s module
+
+
+class _RevError(Exception):
+    pass
+
+
+def _rev_git(args, cwd, env=None):
+    p = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, env=env if env is not None else git_env())
+    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+
+
+def _rev_fail(reason):
+    lines = [l.strip() for l in str(reason).splitlines() if l.strip()]
+    print("ecs-mission-ratchet --rev: error: " + (lines[-1] if lines else "unknown"), file=sys.stderr)
+    return 3
+
+
+def run_rev(rev, cwd):
+    """`--rev`: see the module docstring. Orchestrates only; every verdict input is <sha>'s own."""
+    try:
+        return _run_rev(rev, cwd)
+    except _RevError as e:
+        return _rev_fail(e)
+    except (Exception, SystemExit) as e:  # <sha>'s code: a traceback must not read as a finding (exit 1)
+        return _rev_fail("".join(traceback.format_exception_only(type(e), e)))
+
+
+def _run_rev(rev, cwd):
+    rc, _, err = _rev_git(["rev-parse", "--absolute-git-dir"], cwd)
+    if rc:
+        raise _RevError("not inside a git repository: " + err)
+    rc, out, err = _rev_git(["rev-parse", "--verify", "--quiet", rev + "^{commit}"], cwd)
+    sha = out.decode("ascii", "replace").strip()
+    if rc or not sha:
+        raise _RevError("cannot resolve %s to a commit: %s" % (rev, err))
+    rc, out, err = _rev_git(["ls-tree", sha, "--", RATCHET_REL], cwd)
+    if rc:
+        raise _RevError("git ls-tree %s failed: %s" % (sha, err))
+    if not out.strip():
+        rc, out, err = _rev_git(["log", "--reverse", "--diff-filter=A", "--format=%H", "refs/remotes/origin/main", "--", RATCHET_REL], cwd)
+        added = out.decode("ascii", "replace").split("\n")[0].strip()
+        if rc or not added:
+            raise _RevError("no ratchet at %s and the commit that added it is unknown: %s" % (sha, err))
+        ancestry, _, err = _rev_git(["merge-base", "--is-ancestor", added, sha], cwd)
+        if ancestry == 1:
+            print("ecs-mission-ratchet: no ratchet at %s (before %s)" % (sha, added))
+            return 0
+        if ancestry == 0:
+            print("ecs-mission-ratchet: no ratchet at %s, which contains %s, where it was added: the branch deleted it" % (sha, added))
+            return 1
+        raise _RevError("git merge-base --is-ancestor failed: " + err)
+    tmp = tempfile.mkdtemp(prefix="ecs-ratchet-rev-")
+    try:
+        tdir = os.path.join(tmp, "tree")
+        os.mkdir(tdir)
+        env = git_env()
+        env["GIT_INDEX_FILE"] = os.path.join(tmp, "index")
+        for args in (["read-tree", sha], ["checkout-index", "-a", "--prefix=" + tdir + os.sep]):
+            rc, _, err = _rev_git(args, cwd, env)
+            if rc:
+                raise _RevError("git %s failed: %s" % (args[0], err))
+        rc, out, err = _rev_git(["ls-tree", "-r", "-z", "--name-only", sha], cwd)
+        if rc:
+            raise _RevError("git ls-tree -r failed: " + err)
+        paths = sorted(p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p)
+        path = os.path.join(tdir, *RATCHET_REL.split("/"))
+        ns = {"__name__": "ecs_ratchet_rev", "__file__": path}
+        with open(path, "rb") as f:
+            exec(compile(f.read().decode("utf-8"), path, "exec"), ns)
+        missing = [n for n in INTERFACE if n not in ns]
+        if missing:
+            raise _RevError("the ratchet at %s lacks %s" % (sha, ", ".join(missing)))
+        ns["repo_root_of"] = lambda _p: tdir
+        ns["tracked_files"] = lambda _root: paths
+        rv = ns["main"]([])
+        if type(rv) is int and rv in (0, 1):
+            return rv
+        raise _RevError("the ratchet at %s returned %r (expected 0 or 1)" % (sha, rv))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main(argv):
     mode = argv[0] if argv else None
-    if not (argv == [] or argv == ["--prune"] or (len(argv) == 2 and mode in ("--add-new", "--relabel"))):
-        print("usage: ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv>]", file=sys.stderr)
+    if not (argv == [] or argv == ["--prune"] or (len(argv) == 2 and mode in ("--add-new", "--relabel", "--rev"))) \
+            or (mode == "--rev" and argv[1].startswith("-")):
+        print("usage: ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv> | --rev <sha>]", file=sys.stderr)
         return 2
+    if mode == "--rev":
+        return run_rev(argv[1], os.getcwd())
     root = repo_root_of(os.path.dirname(os.path.abspath(__file__)))
     if mode in ("--add-new", "--relabel"):
         with open(argv[1], encoding="utf-8") as f:

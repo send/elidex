@@ -603,6 +603,171 @@ SCENARIOS = {
     "rl_not_denied": sc_rl_not_denied, "rl_atomic": sc_rl_atomic, "rl_consumed": sc_rl_consumed,
     "cli_default_base": sc_cli_default_base,
 }
+ALLOW_REL = ".claude/tools/ecs-mission-allowlist.tsv"
+RATCHET_REL = ".claude/tools/ecs_mission_ratchet.py"
+
+
+class RevRepo:
+    """Scratch repository for `--rev`: commits carry the ratchet module (`src`), its allowlist and `files`;
+    `run(rev)` is `m.main(["--rev", rev])` with the cwd inside the repository."""
+
+    def __init__(self, m, files=None, src=None, rows=(), ratchet=True):
+        self.m = m
+        self.td = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.td.name, "repo")
+        os.makedirs(self.root)
+        self.env = m.git_env()
+        self.git("init", "-q")
+        for name, data in (files or {}).items():
+            self.put(name, data)
+        if ratchet:
+            self.add_ratchet(src, rows)
+
+    def git(self, *args):
+        cmd = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        return subprocess.run(cmd + list(args), cwd=self.root, check=True, env=self.env, capture_output=True).stdout.decode().strip()
+
+    def write(self, name, data):
+        p = os.path.join(self.root, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+    def put(self, name, data):
+        self.write(name, data)
+        self.git("add", name)
+
+    def add_ratchet(self, src=None, rows=()):
+        if src is None:
+            with open(SRC, encoding="utf-8") as f:
+                src = f.read()
+        self.put(RATCHET_REL, src)
+        self.put(ALLOW_REL, "# header\n" + "".join(r + "\n" for r in rows))
+
+    def commit(self, msg="c"):
+        self.git("commit", "-q", "--allow-empty", "-m", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def run(self, rev):
+        out, err = io.StringIO(), io.StringIO()
+        old = os.getcwd()
+        os.chdir(self.root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = self.m.main(["--rev", rev])
+        finally:
+            os.chdir(old)
+        return rc, out.getvalue(), err.getvalue()
+
+    def close(self):
+        self.td.cleanup()
+
+
+def _src():
+    with open(SRC, encoding="utf-8") as f:
+        return f.read()
+
+
+def _src_with(old, new):
+    s = _src()
+    assert s.count(old) == 1, old
+    return s.replace(old, new)
+
+
+def _rev(m, fn, **kw):
+    r = RevRepo(m, **kw)
+    try:
+        return bool(fn(r))
+    finally:
+        r.close()
+
+
+def sc_rev_tree(m):  # the committed tree is judged, not the files on disk
+    def f(r):
+        ok_sha = r.commit("clean")
+        r.write("a.md", LINE + "\n")  # working tree only
+        rc, out, _ = r.run(ok_sha)
+        if not (rc == 0 and "ok (0 allowlisted" in out):
+            return False
+        r.put("a.md", LINE + "\n")
+        bad_sha = r.commit("mention")
+        r.write("a.md", "ok\n")  # removed from the working tree only
+        rc, out, _ = r.run(bad_sha)
+        return rc == 1 and "new untagged browser mention: a.md:1" in out
+    return _rev(m, f, files={"a.md": "ok\n"})
+
+
+def sc_rev_classifier(m):  # <sha>'s classifier denies an extra word and <sha>'s allowlist rows cover it
+    row = "N\t-\ta.md\tmatches Zorblax here"
+    src = _src_with("Servo|Ladybird)", "Servo|Ladybird|Zorblax)")
+    def f(r):
+        rc, out, _ = r.run(r.commit())
+        return rc == 0 and "ok (1 allowlisted" in out
+    return _rev(m, f, files={"a.md": "matches Zorblax here\n"}, src=src, rows=[row])
+
+
+def sc_rev_selffiles(m):  # <sha>'s SELF_FILES names a fixture full of engine names
+    src = _src_with('"ecs_mission_fixtures.json"))', '"ecs_mission_fixtures.json", "extra_fixture.txt"))')
+    def f(r):
+        rc, out, _ = r.run(r.commit())
+        return rc == 0 and "ok (0 allowlisted" in out
+    return _rev(m, f, files={".claude/tools/extra_fixture.txt": "Chrome and Gecko here\n"}, src=src)
+
+
+def sc_rev_no_ratchet(m):
+    def f(r):
+        c0 = r.commit("before")
+        r.add_ratchet()
+        c1 = r.commit("adds the ratchet")
+        r.git("update-ref", "refs/remotes/origin/main", c1)
+        r.git("rm", "-q", RATCHET_REL)
+        c2 = r.commit("deletes it")
+        rc0, out0, _ = r.run(c0)
+        rc2, out2, _ = r.run(c2)
+        return (rc0 == 0 and "no ratchet at %s (before %s)" % (c0, c1) in out0
+                and rc2 == 1 and "deleted" in out2)
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
+def sc_rev_error(m):
+    def syntax(r):
+        rc, out, err = r.run(r.commit())
+        return rc == 3 and out == "" and "SyntaxError" in err
+    def returns_2(r):
+        rc, out, err = r.run(r.commit())
+        return rc == 3 and "returned 2" in err
+    def bad_rev(r):
+        r.commit()
+        return r.run("no-such-rev")[0] == 3
+    return (_rev(m, syntax, src=_src() + "\nthis is not python(\n")
+            and _rev(m, returns_2, src=_src() + "\ndef main(argv):\n    return 2\n")
+            and _rev(m, bad_rev))
+
+
+def sc_rev_symlink(m):  # a tracked symlink to a file holding a mention: both modes report the same lines
+    def f(r):
+        os.symlink("real.md", os.path.join(r.root, "link.md"))
+        r.git("add", "link.md")
+        rc, out, _ = r.run(r.commit())
+        wt = mod.check(r.root, os.path.join(r.root, ALLOW_REL))
+        return (rc == 1 and any("link.md:1" in l for l in wt) and out.splitlines() == wt)
+    return _rev(m, f, files={"real.md": LINE + "\n"})
+
+
+def sc_rev_interface(m):  # <sha>'s module lacks `tracked_files`
+    src = _src_with("def tracked_files(repo_root):", "def tracked_files_renamed(repo_root):")
+    def f(r):
+        rc, out, err = r.run(r.commit())
+        return rc == 3 and "tracked_files" in err
+    return _rev(m, f, src=src)
+
+
+REV_SCENARIOS = {
+    "rev_tree": sc_rev_tree, "rev_classifier": sc_rev_classifier, "rev_selffiles": sc_rev_selffiles,
+    "rev_no_ratchet": sc_rev_no_ratchet, "rev_error": sc_rev_error, "rev_symlink": sc_rev_symlink,
+    "rev_interface": sc_rev_interface,
+}
+SCENARIOS.update(REV_SCENARIOS)
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
 NEWHIT = "(path, ln) not in text_at"
 MUTANTS = [
@@ -636,6 +801,17 @@ MUTANTS = [
                                                       ("at_base[path] = _base_texts(repo_root, base, path)", "at_base[path] = collections.Counter({key[1]: 9})")), ["base_unreadable"]),
     ("--add-new default base is HEAD, not origin/main", (('spec_rows, base="origin/main"):', 'spec_rows, base="HEAD"):'),), ["cli_default_base"]),
     ("--add-new does not print the base sha", (('            print("base: origin/main = %s" % _git(["rev-parse", "origin/main"], root).decode().strip())', "            pass"),), ["cli_default_base"]),
+    ("--rev: files read from disk, not <sha>'s tree", (("lambda _p: tdir", "lambda _p: os.getcwd()"),), ["rev_tree"]),
+    ("--rev: running module's denied set in <sha>'s namespace", (('        ns["tracked_files"] = lambda _root: paths\n', '        ns["tracked_files"] = lambda _root: paths\n        ns["denied"] = denied\n'),), ["rev_classifier"]),
+    ("--rev: running module's malformed set in <sha>'s namespace", (('        ns["tracked_files"] = lambda _root: paths\n', '        ns["tracked_files"] = lambda _root: paths\n        ns["malformed"] = malformed\n'),), ["rev_classifier"]),
+    ("--rev: allowlist path of the running copy", (('        ns["tracked_files"] = lambda _root: paths\n', '        ns["tracked_files"] = lambda _root: paths\n        ns["DEFAULT_ALLOWLIST"] = DEFAULT_ALLOWLIST\n'),), ["rev_classifier"]),
+    ("--rev: running module's SELF_FILES set in <sha>'s namespace", (('        ns["tracked_files"] = lambda _root: paths\n', '        ns["tracked_files"] = lambda _root: paths\n        ns["SELF_FILES"] = SELF_FILES\n'),), ["rev_selffiles"]),
+    ("--rev: absent ratchet always exit 0", (("if ancestry == 1:", "if True:"),), ["rev_no_ratchet"]),
+    ("--rev: absent ratchet always exit 1", (("if ancestry == 1:", "if False:"), ("if ancestry == 0:", "if True:")), ["rev_no_ratchet"]),
+    ("--rev: exception from <sha>'s code propagates", (("except (Exception, SystemExit) as e:", "except KeyboardInterrupt as e:"),), ["rev_error"]),
+    ("--rev: any return value passed through", (("if type(rv) is int and rv in (0, 1):", "if type(rv) is int:"),), ["rev_error"]),
+    ("--rev: checkout without symlinks", (('["checkout-index", "-a", "--prefix="', '["-c", "core.symlinks=false", "checkout-index", "-a", "--prefix="'),), ["rev_symlink"]),
+    ("--rev: a missing interface name is 'no ratchet'", (("if missing:", "if missing:\n            return 0"),), ["rev_interface"]),
 ]
 
 
@@ -689,6 +865,30 @@ class AddNew(unittest.TestCase):
         self.assertEqual(mod.main(["--relabel", "x", "--prune"]), 2)
         self.assertEqual(mod.main(["--add-new", "x", "--relabel", "y"]), 2)
         self.assertEqual(mod.main(["--relabel", "x", "--base", "HEAD"]), 2)
+
+    def test_rev_combines_with_no_other_flag(self):
+        for argv in (["--rev"], ["--rev", "x", "--prune"], ["--prune", "--rev", "x"], ["--rev", "x", "--add-new", "y"],
+                     ["--add-new", "x", "--rev", "y"], ["--rev", "--prune"], ["--rev", "-x"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(mod.main(argv), 2)
+
+    def test_rev_interface_pinned(self):  # what `--rev` needs of <sha>'s module: a rename is red here first
+        for name in ("main", "repo_root_of", "tracked_files", "DEFAULT_ALLOWLIST"):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(mod, name))
+        self.assertTrue(all(callable(getattr(mod, n)) for n in ("main", "repo_root_of", "tracked_files")))
+        self.assertEqual(tuple(mod.INTERFACE), ("main", "repo_root_of", "tracked_files", "DEFAULT_ALLOWLIST"))
+
+    def test_rev_removes_its_temp_dir_on_every_exit(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        for src in (None, _src() + "\nthis is not python(\n", _src() + "\ndef main(argv):\n    return 2\n"):
+            r = RevRepo(mod, files={"a.md": "ok\n"}, src=src)  # built before the patch: its own temp dir is not the subject
+            self.addCleanup(r.close)
+            sha = r.commit()
+            with mock.patch.object(tempfile, "tempdir", scratch.name):
+                r.run(sha)
+            self.assertEqual(os.listdir(scratch.name), [])
 
 
 if __name__ == "__main__":
