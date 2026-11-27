@@ -6,7 +6,7 @@
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2.1). It holds the defect (§0), the
 edge-matrix (§2), decision D-1 and its rejected options (§4), the order (§5), the shared helper and determinism rule
 (§5.1), the landing obligations (§6) and the dates (§7). This memo carries D-1's mechanism and does not restate those.
 

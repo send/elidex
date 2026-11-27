@@ -1,6 +1,6 @@
 # Timer interval cadence restart — umbrella (`#11-vm-timer-interval-cadence-restart`)
 
-**Status**: Rev 2, umbrella (PM 1134), for a full `/elidex-plan-review` re-review. Not ratified. Lane: VM P4. Slot
+**Status**: Rev 2.1, umbrella (PM 1134), for a full `/elidex-plan-review` re-review. Not ratified. Lane: VM P4. Slot
 owner: VM P4 (registered PM 984; design frame PM 987). Edge-dense (§2: five coupled invariants), so the work is an
 umbrella plus two per-PR plans, each reviewed before code (CLAUDE.md "Edge-dense work"; `/elidex-plan-review` "When to
 invoke", the base case for a per-PR slice under an approved umbrella):
@@ -70,6 +70,7 @@ a termination mechanism (§4 D-2).
 |---|---|---|
 | 1 | First draft at `eeef06c6`, one PR. | PM 987 frame |
 | 2 | Umbrella + PR-1 (D-2) / PR-2 (D-1); base re-pinned to `01426656`; plan-review R1 at `5df42aa4` folded (the review record is held by the PM): A2-1 → §2 (e) and PR-1 §4.3; A2-2 → §4 D-2; A3-1 → this split; A3-2/A5-3 → §1 Out and PR-1 §7; A3-3 → §1 Out; A3-4 → PR-2 §5; A4-1 → §0.2; A4-2 / A4-4 → §3; A4-3 → PR-1 §2 / PR-2 §2; A5-1 → removed; A5-2 → §0; A5-4 → §7; A5-5 → §1.1; A5-6 → PR-1 §4.3 / §5; A2-3 → PR-1 §1 / §8. | PM 1134 |
+| 2.1 | §3 step-9.8 row and §6: the string-handler defect's receiver is the new slot `#11-vm-timer-string-handler-dynamic-code`. Every cite re-checked at `c1c71c31`: of the cited files only `vm/mod.rs` changed (`:1752`, a 2-for-2 line swap above the timer fields), so all line cites hold and the base stays `01426656`. | PM 1139 |
 
 ## §1. Scope (the program)
 
@@ -156,7 +157,7 @@ them. The Touch column names the PR; each per-PR plan's §3 holds its subset.
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns or throws ("report") | `fire_current_timer` (unchanged); PR-2 reads `rearm_start` after it on both outcomes | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.8 | handler is a string | not supported: `schedule_timer` throws a TypeError (`:112-120`), a defect against the spec (steps 1 / 9.8 compile and run the string). Out of this program; unchanged. String compilation is dynamic code: its split is `docs/design/ja/14-script-engines-webapi.md` §14.1.1 (the strict half core, the sloppy half the LegacySemantics plugin), and step 1 adds the Trusted Types / CSP gate. No slot is registered — a PM question (§6) | ✗ (out) | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.8 | handler is a string | not supported: `schedule_timer` throws a TypeError (`:112-120`), a defect against the spec (steps 1 / 9.8 compile and run the string). Out of this program; unchanged. String compilation is dynamic code: its split is `docs/design/ja/14-script-engines-webapi.md` §14.1.1 (the strict half core, the sloppy half the LegacySemantics plugin), and step 1 adds the Trusted Types / CSP gate. Receiver: `#11-vm-timer-string-handler-dynamic-code` (PM 1139, owner VM P4; the strict-source handler is the core defect, the sloppy half goes to LegacySemantics). This program does not fix it | ✗ (out) | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler | folded re-check at the decision (`:445`); PR-1's decision pushes to the pending list | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared during the post-task checkpoint, or by a later fire of the same drain after the re-arm | the same folded re-check; for an entry in the pending list (PR-1), the pop-time skip (`:348-361`) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | PR-1: push to `timer_rearm_pending` (NEW), id kept in `active_timer_ids`; PR-2: deadline `rearm_start + repeat` | ✓ | yes |
@@ -251,8 +252,8 @@ Each is cut from `origin/main` after its predecessor landed (PR-2's base contain
   substitute"; add the §3 step-4.2 re-check to its cross-reference); confirm §1.1's reading that the PR-1b Coupling
   order does not carry over to the clauses PR-1 took. This slot stays open (cadence remains).
 - **PR-2's landing**: close this slot.
-- **For the PM, not tied to a landing**: the step-9.8 string-handler defect (§3) has no slot; whether to register one
-  and with which owner (core / LegacySemantics split per §14.1.1) is the PM's.
+- The step-9.8 string-handler defect (§3) is not this program's: its receiver is
+  `#11-vm-timer-string-handler-dynamic-code` (PM 1139). Neither landing edits that slot.
 - PR bodies: each PR's red/green records and mutation table (its plan's §4–§5); PR-1's body also carries §0.2's
   CS-lane routing.
 
