@@ -528,9 +528,9 @@ each with its own message: finding (or a ratchet that failed before judging), us
 1. `GIT_INDEX_FILE`, when set and relative, is made absolute against the hook's starting cwd (VI1); the hook never
    changes cwd before step 6. `top=$(git rev-parse --show-toplevel)` (failure rejects, F).
 2. `git diff --cached --raw -z --diff-filter=ACMRT -- '*.rs'` (VI2): regular-file entries (the destination path for R / C) go to step 6, any other mode is listed as rejected. Neither → exit 0.
-3. `ELIDEX_FMT_OK` set: equal to `git write-tree` → exit 0 with a note; otherwise a note naming both trees, and go on
-   (VI3).
-4. `rustfmt --version` fails → warning, exit 0 (F).
+3. `ELIDEX_FMT_OK` set: equal to `git write-tree` → note, formatting skipped (step 2's rejects stand); otherwise a
+   note naming both trees, and go on (VI3).
+4. `rustfmt --version` fails → warning, formatting skipped (step 2's rejects stand) (F).
 5. `git show :.rustfmt.toml` into a temp dir; absent → reject (VI4).
 6. Each file: `git show ":0:<path>" | rustfmt --config-path <temp dir>`, compared byte for byte with the blob.
    rustfmt non-zero (the reason is its first `error` line, else its last non-empty line) or a difference → that path is listed. Any listed → exit 1 with the list and "run

@@ -6,7 +6,6 @@ fake `git` runs the script directly.
 """
 import importlib.util
 import os
-import shutil
 import unittest
 
 _spec = importlib.util.spec_from_file_location("githooks_testlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "githooks_testlib.py"))
@@ -395,10 +394,17 @@ class PreCommit(Base):
             os.remove(os.path.join(sc.repo, "l.rs"))
             return self.staged_on(sc, {"l.rs": BAD})
 
+        def link_opt_out(t):  # VI3's opt-out skips formatting only, not the mode rule
+            sc = self.repo(t)
+            link(sc, "l.rs")
+            return sc.commit_rc(cwd=sc.repo, env={"ELIDEX_FMT_OK": sc.git(sc.repo, "write-tree")})
+
         self.row(SCRIPTS["pre-commit"], {"new symlink": (new_link, "l.rs (staged mode 120000"), "file to symlink": (file_to_link, "src/a.rs (staged mode 120000"),
-                                "symlink to unformatted file": (link_to_bad_file, "l.rs")}, [
-            ("100644 | 100755) printf", "*) printf", ("new symlink", "file to symlink")),
-            ("--diff-filter=ACMRT", "--diff-filter=ACMR", "symlink to unformatted file")])
+                                "symlink to unformatted file": (link_to_bad_file, "l.rs"),
+                                "symlink under opt-out": (link_opt_out, "l.rs (staged mode 120000")}, [
+            ("100644 | 100755) printf", "*) printf", ("new symlink", "file to symlink", "symlink under opt-out")),
+            ("--diff-filter=ACMRT", "--diff-filter=ACMR", "symlink to unformatted file"),
+            (': >"$tmp/names" # the opt-out', 'exit 0 #', "symlink under opt-out")])
 
     def staged_on(self, sc, files):
         sc.write(sc.repo, files)

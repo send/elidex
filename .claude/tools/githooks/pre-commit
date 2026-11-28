@@ -46,13 +46,13 @@ if [ -n "${ELIDEX_FMT_OK-}" ]; then
   tree=$(git write-tree) || { echo "elidex pre-commit: cannot compute the staged tree (git write-tree failed)" >&2; exit 1; }
   if [ "$ELIDEX_FMT_OK" = "$tree" ]; then
     echo "elidex pre-commit: note: ELIDEX_FMT_OK names the staged tree $tree; the rustfmt check is skipped for this commit" >&2
-    exit 0
+    : >"$tmp/names" # the opt-out skips formatting only; a non-regular entry is still rejected
   fi
   echo "elidex pre-commit: note: ELIDEX_FMT_OK=$ELIDEX_FMT_OK is not the staged tree $tree; checking (to skip, stage first and set ELIDEX_FMT_OK=\$(git write-tree))" >&2
 fi
 
 # Step 4: rustfmt must be able to start.
-if ! rustfmt --version >/dev/null 2>&1; then
+if [ -s "$tmp/names" ] && ! rustfmt --version >/dev/null 2>&1; then
   echo "elidex pre-commit: warning: rustfmt cannot start here; the staged .rs files were not checked (the CI check job still runs cargo fmt)" >&2
   : >"$tmp/names"
 fi
