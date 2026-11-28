@@ -530,3 +530,38 @@ impl VmInner {
         let _ = PropertyKey::String(self.well_known.error);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::super::natives_promise::Settle;
+    use super::super::super::super::value::JsValue;
+    use super::super::ReadableStreamStateKind;
+    use super::error_stream;
+    use crate::vm::Vm;
+
+    /// `error_stream`'s gate (ReadableStreamDefaultControllerError step 2):
+    /// a stream that is no longer readable answers `AlreadyFinal` and keeps
+    /// its state.
+    #[test]
+    fn error_stream_on_closed_stream_is_already_final() {
+        let mut vm = Vm::new();
+        let JsValue::Object(stream_id) = vm
+            .eval("globalThis.s = new ReadableStream({ start(c) { c.close(); } }); s;")
+            .unwrap()
+        else {
+            panic!("expected the stream object");
+        };
+        assert_eq!(
+            vm.inner.readable_stream_states[&stream_id].state,
+            ReadableStreamStateKind::Closed
+        );
+        assert_eq!(
+            error_stream(&mut vm.inner, stream_id, JsValue::Number(1.0)),
+            Settle::AlreadyFinal
+        );
+        assert_eq!(
+            vm.inner.readable_stream_states[&stream_id].state,
+            ReadableStreamStateKind::Closed
+        );
+    }
+}

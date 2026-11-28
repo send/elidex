@@ -927,3 +927,24 @@ fn promise_ctor_requires_new() {
     // `m4-12-pr-vm-native-constructor-only-flag-plan.md` §5 site #66.
     super::assert_ctor_requires_new("Promise(function(){})", "Promise");
 }
+
+// ─── The settle gate (P0a-1 §5.5 "An owner already final") ─────────────
+
+#[test]
+fn settle_gate_applies_once_then_reports_already_final() {
+    use crate::vm::natives_promise::{create_promise, settle_promise_gated, Settle};
+    use crate::vm::value::JsValue;
+
+    let mut vm = crate::vm::Vm::new();
+    let p = create_promise(&mut vm.inner);
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, true, JsValue::Number(1.0)),
+        Settle::Applied
+    );
+    // CreateResolvingFunctions' reject step 4.a: the record is no longer
+    // empty, so the second settle is the gate's early return.
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, false, JsValue::Number(2.0)),
+        Settle::AlreadyFinal
+    );
+}
