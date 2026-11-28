@@ -1,6 +1,6 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 1.1 (plan-review R2 folded, PM 1199; umbrella §0.3), for `/elidex-plan-review` as a slice under the
+**Status**: Rev 1.2 (plan-review R2 folded, PM 1199; umbrella §0.3; Rev 1.2: the re-arm `seq` is taken at the `rearm_start` read, §1 item 4, cell §4.6, M12), for `/elidex-plan-review` as a slice under the
 umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); this PR closes it (umbrella §6). It lands after PR-1
 (`docs/plans/2026-11-vm-timer-rearm-termination.md`; umbrella §5).
@@ -45,8 +45,10 @@ re-reads every anchor at its own base.
      `wrapping_add` is not copied: a wrapped `seq` would invert the order).
    - **Assigned** (take the counter, then increment) at every `TimerEntry` construction. The complete list,
      `git grep -n 'TimerEntry {' -- crates` at `01426656` (control: it also hits the struct at `:23` and the trait
-     impls `:38`, `:47`, `:52`, `:57`): `schedule_timer` (`:159`, beside the id at `:156-157`); the re-arm push (`:448`, PR-1's
-     pending-list push: every re-arm takes a new `seq`, the entry's old one is not kept); `AbortSignal.timeout`
+     impls `:38`, `:47`, `:52`, `:57`): `schedule_timer` (`:159`, beside the id at `:156-157`); the re-arm (`:448`, PR-1's
+     pending-list push: every re-arm takes a new `seq`, the entry's old one is not kept; the value is **taken at the
+     `rearm_start` read** of item 1, the step-9.11 point where the re-run starts, and carried to the push — see
+     "Placement of the re-arm `seq`" below); `AbortSignal.timeout`
      (`vm/host/abort_statics.rs:81`, beside its id at `:75-76`). The last is this program's one `vm/host/` touch, a
      marshalling-free construction of a core type (umbrella §1, for the Layering mandate). PR-1's move of the pending
      list into the heap after the loop carries each entry's `seq` unchanged.
@@ -55,16 +57,19 @@ re-reads every anchor at its own base.
      live entries: each construction takes a fresh value and nothing else writes it).
    - Derivation (umbrella §2 d×f): `t_U ≤ rearm_start` ∧ U.ms ≤ R.ms ⇒ `deadline_U ≤ deadline_R`, and a tie gives
      `seq_U < seq_R`, so step 4.2's in-callback order holds by construction.
-5. **Cells**: the cadence cell (new), the #681 cell's second drain, the in-callback order cell (new), the tie cell (new)
-   (§4).
+5. **Cells**: the cadence cell (new), the #681 cell's second drain, the in-callback order cell (new), the tie cell (new),
+   the checkpoint tie cell (new, §4.6) (§4).
 
-**Open for the PM (not decided here).** PM 1199 places R's `seq` at the re-arm push, which runs after the post-task
-checkpoint, while step 9.11 starts R's re-run inside the task, before it (umbrella §0.1 P2). A timer V created in that
-checkpoint starts after R's re-run in the spec; if R.ms ≤ V.ms step 4.2 orders R first. With the clock read before
-the checkpoint, `deadline_R ≤ deadline_V` holds, so only a tie (equal readings and equal ms) is affected, and there
-`seq_V < seq_R` pops V first — a defect against step 4.2 on that tie. Taking R's `seq` at the `rearm_start` read
-(item 1) instead would close it and leave the in-callback derivation unchanged. The PM rules which placement the
-implementation uses; §4.5's cell and M11 hold under either.
+**Placement of the re-arm `seq` (driver decision 2026-11-28, reported to the PM; inside PM 1199's "at every re-arm").**
+R's re-arm `seq` is taken at the `rearm_start` read (item 1), together with the clock, and carried to the
+pending-list push; the push does not take a second value. Reason (spec first): step 9.11 starts R's re-run inside
+the task, before the post-task checkpoint (umbrella §0.1 P2), so a timer V created in that checkpoint starts after R.
+Taking the `seq` at the push (after the checkpoint) would give `seq_V < seq_R`, and on a tie (equal readings, equal
+ms) V would pop first although step 4.2 orders R first — a defect against step 4.2. At the read, the clock and the
+start order are taken at the one point where the spec's re-run starts (One issue one way), so both the in-callback
+derivation and the checkpoint case hold by construction. The value lives in a local beside `rearm_start` (the entry
+is still in `current_timer`, PM 981); if the decision drops the entry (cancelled), the taken value is simply unused (a
+gap in `seq` is harmless: only order matters). §4.5's cell and M11 hold; M12 below pins the placement.
 
 **Out** (here): termination and its cells (PR-1); branch (i) of step 4.2, the pending wait (PR-1 names it; the nesting
 slot re-checks it); everything the umbrella's §1 lists as Out.
@@ -184,8 +189,19 @@ exactly the two entries `u` and `r` (by id), let `tie` be the later of their dea
 No JS runs and nothing allocates between the take and the pushes (umbrella §2 a×b's reasoning). Drain at `tie`;
 assert `seen.join(',') === 'R,U,R'`. Deterministic on both sides: the deadlines are equal by construction, so only the
 tie-break decides. **Red at PR-2's base**: `id` breaks the tie, R's id is the older, `R,R,U`. Under the fix U's `seq`
-(taken at its `schedule_timer`, inside R's first callback) is below R's (taken at the re-arm push, after it). The
+(taken at its `schedule_timer`, inside R's first callback) is below R's (taken at the `rearm_start` read, after the callback returned; §1 item 4 "Placement of the re-arm `seq`"). The
 struct-update form compiles at the base (no `seq` field) and after the fix.
+
+### §4.6 Red cell — a timeout created in the post-task checkpoint pops after the re-run on a tie (`timeout_created_in_the_checkpoint_pops_after_the_re_run_on_a_tie`, NEW, `tests_timer.rs`; umbrella §2 d×f, e×f)
+
+Pins the re-arm `seq`'s placement (§1 item 4). Script: `setInterval(R, 10)` whose callback pushes `'R'` to `seen` and,
+on its first fire only, queues a microtask that calls `setTimeout(V, 10)` (V pushes `'V'`); so V is created in the
+post-task checkpoint, after R's re-run started (step 9.11 precedes HTML §8.1.7.3 step 2.8). Drain once at R's own
+deadline; then force the tie on the heap exactly as §4.5 does (take, assert the two ids, `tie` = the later deadline,
+push back with struct update, no JS or allocation between) and drain at `tie`. Assert `seen.join(',') === 'R,R,V'`
+(step 4.2: R's re-run started first and R.ms ≤ V.ms). Deterministic by construction (only the tie-break decides).
+Green at PR-2's base (`id`: R's is the older); it is the mutant M12 that it kills, so it is a placement cell, not a
+red cell, and its base run is recorded as green in the PR body.
 
 ## §5. Mutation checks (umbrella §5.1 rule)
 
@@ -198,6 +214,7 @@ struct-update form compiles at the base (no `seq` field) and after the fix.
 | M8 | #681's mutant (take the entry from `current_timer` before the checkpoint) | §4.2 cell |
 | M10 | tie-break by `id` (`Ord`'s `then_with` back to `other.id.cmp(&self.id)`) | §4.5 (`R,R,U`). §4.4 is not counted: it is red under M10 only on a reading tie |
 | M11 | the re-arm push keeps the entry's old `seq` instead of taking a new one | §4.5 (R's original `seq`, from its `schedule_timer`, is below U's: `R,R,U`) |
+| M12 | R's re-arm `seq` taken at the pending-list push (after the checkpoint) instead of at the `rearm_start` read | §4.6 (V's `seq`, taken in the checkpoint, is below R's: `R,V,R`) |
 
 M4 and M5 are killed only by a strict `Instant` difference across the padding; the fix passes either way, because the
 brackets are non-strict. A survivor falls under the umbrella §5.1 survivor rule; for M4 / M5 the cell's fix is to
