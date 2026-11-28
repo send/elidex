@@ -14,14 +14,16 @@
 #              ancestor) and any other exit (the remote commit is unknown here) reject (II5, II7).
 # Every line is checked and every reason printed; one rejected line rejects the push (II6).
 # Then, only if every line passed: the ECS-mission ratchet on each distinct pushed sha (II9), read
-# from origin/main into a variable and run as `python3 - --rev <sha>`. Ratchet exit 0 passes,
-# 1 (finding), 2 (usage) and 3 (error) reject. An interpreter that cannot start passes with a
-# warning (the CI tools job is the authority). An empty push runs nothing (II8).
+# from the commit the shim pinned (ELIDEX_GITHOOKS_COMMIT; origin/main when unset, as in the T5
+# direct runs) into a variable and run as `python3 -I - --rev <sha>` (-I: nothing in the worktree
+# can shadow the standard library). Ratchet exit 0 passes, 1 (finding, or the ratchet failed
+# before judging), 2 (usage) and 3 (error) reject. An interpreter that cannot start passes with
+# a warning (the CI tools job is the authority). An empty push runs nothing (II8).
 # Exit: 0 pass, 1 rejected.
 set -u
 
 main_ref=refs/heads/main
-ratchet_src=refs/remotes/origin/main:.claude/tools/ecs_mission_ratchet.py
+ratchet_src=${ELIDEX_GITHOOKS_COMMIT:-refs/remotes/origin/main}:.claude/tools/ecs_mission_ratchet.py
 reasons=
 shas=
 
@@ -69,13 +71,13 @@ flush
 
 [ -n "$shas" ] || exit 0
 
-if ! python3 -c '' >/dev/null 2>&1; then echo "elidex pre-push [ratchet]: warning: python3 cannot start here; the ECS-mission ratchet did not run (the CI tools job still runs it)" >&2; exit 0; fi
+if ! python3 -I -c '' >/dev/null 2>&1; then echo "elidex pre-push [ratchet]: warning: python3 cannot start here; the ECS-mission ratchet did not run (the CI tools job still runs it)" >&2; exit 0; fi
 
 for s in $shas; do
-  if rat=$(git show "$ratchet_src"); then python3 - --rev "$s" <<<"$rat"; rc=$?; else rc=read; fi
+  if rat=$(git show "$ratchet_src"); then python3 -I - --rev "$s" <<<"$rat" >&2; rc=$?; else rc=read; fi
   case $rc in
     0) ;;
-    1) add ratchet "finding: the ECS-mission ratchet rejects $s (lines above); fix the commit or tag the line" ;;
+    1) add ratchet "finding, or the ratchet failed before judging (lines above): the ECS-mission ratchet rejects $s; fix the commit or tag the line" ;;
     2) add ratchet "usage: the ratchet refused its arguments for $s (exit 2); report it, the hook and the ratchet disagree" ;;
     read) add ratchet "error: cannot read $ratchet_src; refusing to push unjudged" ;;
     *) add ratchet "error: the ratchet could not judge $s (exit $rc, reason above); an unjudged push is not a clean one" ;;

@@ -5,9 +5,11 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -23,6 +25,7 @@ def load(path, name):
 
 
 mod = load(os.path.join(HERE, "ecs_mission_ratchet.py"), "ecs_mission_ratchet_under_test")
+iso = load(os.path.join(HERE, "githooks", "isolated_git.py"), "isolated_git_under_test")  # T4: the `--rev` tests run in its Sandbox
 with open(os.path.join(HERE, "ecs_mission_fixtures.json"), encoding="utf-8") as _f:
     FX = json.load(_f)
 HOOK_PATH = os.environ.get("ECS_GUARD_HOOK") or os.path.expanduser("~/.claude/hooks/ecs-mission-guard.py")
@@ -632,29 +635,53 @@ SCENARIOS = {
 ALLOW_REL = ".claude/tools/ecs-mission-allowlist.tsv"
 
 
-class RevRepo(ScratchRepo):
-    """Scratch repository for `--rev`: commits carry the ratchet module (`src`), its allowlist and `files`;
-    `run(rev)` is `m.main(["--rev", rev])` with the cwd inside the repository."""
+class RevRepo:
+    """Sandbox repository for `--rev` (T4): commits carry the ratchet module (`src`), its allowlist and `files`.
+    `run(rev)` is the hook's call shape in a child process: the ratchet text on stdin, `python3 -I - --rev <rev>`.
+    The text is `m`'s (the real module's, or a mutant's SRC_TEXT)."""
 
     def __init__(self, m, files=None, src=None, rows=(), ratchet=True):
-        super().__init__(m, files)
+        self.m, self.sb = m, iso.Sandbox(__file__)
+        self.root = self.sb.init(self.sb.path("repo"))
+        self.put_files(files or {})
         if ratchet:
             self.add_ratchet(src, rows)
+
+    def git(self, *args, **kw):
+        return self.sb.git(self.root, *args, **kw).strip()
+
+    def write(self, name, data):
+        p = os.path.join(self.root, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(data)
+
+    def put_files(self, files):
+        for name, data in files.items():
+            self.write(name, data)
+        if files:
+            self.git("add", "--", *files)
+
+    def put(self, name, data):
+        self.put_files({name: data})
+
+    def commit(self, msg="c"):
+        self.git("commit", "-q", "--allow-empty", "-m", msg)
+        return self.git("rev-parse", "HEAD")
 
     def add_ratchet(self, src=None, rows=()):
         self.put_files({mod.RATCHET_REL: _src() if src is None else src,
                         ALLOW_REL: "# header\n" + "".join(r + "\n" for r in rows)})
 
-    def run(self, rev):
-        out, err = io.StringIO(), io.StringIO()
-        old = os.getcwd()
-        os.chdir(self.root)
-        try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = self.m.main(["--rev", rev])
-        finally:
-            os.chdir(old)
-        return rc, out.getvalue(), err.getvalue()
+    def run(self, rev, cwd=None, env=None):
+        return self.sb.run(["python3", "-I", "-", "--rev", rev], cwd or self.root, input=_text(self.m), env=env)
+
+    def close(self):
+        self.sb.close()
+
+
+def _text(m):  # what a `--rev` run of module `m` feeds the child: a mutant's source, else the real one
+    return getattr(m, "SRC_TEXT", None) or _src()
 
 
 def _src():
@@ -754,10 +781,127 @@ def sc_rev_interface(m):  # <sha>'s module lacks `tracked_files`
     return _rev(m, f, src=src)
 
 
+def _before_and_after(r):  # c0 predates the ratchet, c1 adds it and is origin/main; returns (c0, c1)
+    c0 = r.commit("before")
+    r.add_ratchet()
+    c1 = r.commit("adds the ratchet")
+    r.git("update-ref", "refs/remotes/origin/main", c1)
+    return c0, c1
+
+
+def sc_rev_where(m):  # from a worktree subdirectory and from a bare clone: the verdict of the worktree root
+    def f(r):
+        c0, c1 = _before_and_after(r)
+        sub, bare = os.path.join(r.root, "d"), r.sb.path("bare.git")
+        os.makedirs(sub)
+        r.sb.run(["git", "clone", "-q", "--bare", r.root, bare], r.sb.root, repo=False)
+        r.sb.git(bare, "update-ref", "refs/remotes/origin/main", c1)
+        return all(r.run(rev)[0] == rc and len({r.run(rev, cwd=w)[:2] for w in (r.root, sub, bare)}) == 1
+                   for rev, rc in ((c0, 0), (c1, 1)))
+    return _rev(m, f, files={"a.md": LINE + "\n"}, ratchet=False)
+
+
+def sc_rev_attributes(m):  # no attribute setup of the pushing repository reaches the checkout
+    def f(r):
+        sha, enc, attrs = r.commit(), "*.md working-tree-encoding=UTF-16LE\n", os.path.join(r.sb.home, "attrs")
+        cfg = {"GIT_CONFIG_GLOBAL": os.path.join(r.sb.home, "gitconfig")}  # the one global file git reads in the sandbox
+        want = r.run(sha)[:2]
+        groups = ([(os.path.join(r.root, ".gitattributes"), enc)],  # untracked, at the worktree root
+                  [(os.path.join(r.root, ".git", "info", "attributes"), enc)],
+                  [(cfg["GIT_CONFIG_GLOBAL"], "[core]\n\tattributesFile = %s\n" % attrs), (attrs, enc)])
+        for group in groups:
+            for path, text in group:
+                with open(path, "w") as fh:
+                    fh.write(text)
+            same = r.run(sha, env=cfg)[:2] == want
+            for path, _ in group:
+                os.remove(path)
+            if not same:
+                return False
+        return want[0] == 1
+    return _rev(m, f, files={"a.md": LINE + "\n"})
+
+
+def sc_rev_replace(m):  # a replace ref on the commit changes neither its paths nor its ancestry
+    def f(r):
+        clean = r.commit("clean")
+        r.put("a.md", LINE + "\n")
+        bad = r.commit("mention")
+        r.git("replace", bad, clean)
+        return r.run(bad)[0] == 1
+    return _rev(m, f)
+
+
+def sc_rev_showsig(m):  # log.showSignature=true: gpg's lines do not stand in for the commit id
+    def f(r):
+        gpg = r.sb.path("fake-gpg")
+        iso.Sandbox.write_exe(gpg, "#!/bin/sh\ncat >/dev/null\necho 'gpg: Good signature from fake' >&2\n"
+                              "echo '[GNUPG:] GOODSIG 0123456789ABCDEF fake'\n"
+                              "echo '[GNUPG:] VALIDSIG 0123456789ABCDEF 2026-01-01 1 0 4 0 1 8 00 0123456789ABCDEF'\n")
+        r.git("config", "gpg.program", gpg)
+        r.git("config", "log.showSignature", "true")
+        c0 = r.commit("before")
+        r.add_ratchet()
+        r.commit("adds the ratchet")
+        raw = r.git("cat-file", "commit", "HEAD")
+        head, _, msg = raw.partition("\n\n")
+        signed = head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n" + msg + "\n"
+        c1 = r.git("hash-object", "-t", "commit", "-w", "--stdin", input=signed)
+        r.git("update-ref", "refs/remotes/origin/main", c1)
+        if "gpg: Good signature" not in r.git("log", "-1", "--show-signature", "--format=%H", c1):
+            return False  # the fixture does not show a signature
+        rc, out, _ = r.run(c0)
+        return rc == 0 and "(before %s)" % c1 in out
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
+def sc_rev_pathspec_env(m):  # pathspec-magic variables in the caller's environment change nothing
+    def f(r):
+        c0, _ = _before_and_after(r)
+        return all(r.run(c0, env={v: "1"})[0] == 0 for v in mod.PATHSPEC_VARS)
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
+def sc_rev_cwd_gone(m):  # the cwd was removed: exit 3, not a traceback read as a finding
+    old, gone, err = os.getcwd(), tempfile.mkdtemp(), io.StringIO()
+    os.chdir(gone)
+    os.rmdir(gone)
+    try:
+        with contextlib.redirect_stderr(err):
+            return m.run_rev("HEAD") == 3 and "error:" in err.getvalue()
+    finally:
+        os.chdir(old)
+
+
+def sc_rev_signals(m):  # SIGTERM / SIGHUP while <sha>'s code runs: the temp dir is removed
+    src = _src() + "\ndef main(argv):\n    import time\n    time.sleep(60)\n"
+    def f(r):
+        r.add_ratchet(src)
+        sha, tmpd = r.commit(), r.sb.path("tmp")
+        os.makedirs(tmpd)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            p = subprocess.Popen(["python3", "-I", "-", "--rev", sha], cwd=r.root, env=dict(r.sb.env, TMPDIR=tmpd),
+                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            p.stdin.write(_text(m).encode())
+            p.stdin.close()
+            for _ in range(600):
+                if any(os.path.exists(os.path.join(tmpd, d, "tree", mod.RATCHET_REL)) for d in os.listdir(tmpd)):
+                    break
+                time.sleep(0.05)
+            p.send_signal(sig)
+            p.wait(timeout=60)
+            if os.listdir(tmpd):
+                return False
+        return True
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
 REV_SCENARIOS = {
     "rev_tree": sc_rev_tree, "rev_classifier": sc_rev_classifier, "rev_selffiles": sc_rev_selffiles,
     "rev_no_ratchet": sc_rev_no_ratchet, "rev_error": sc_rev_error, "rev_symlink": sc_rev_symlink,
-    "rev_interface": sc_rev_interface,
+    "rev_interface": sc_rev_interface, "rev_where": sc_rev_where, "rev_attributes": sc_rev_attributes,
+    "rev_replace": sc_rev_replace, "rev_showsig": sc_rev_showsig, "rev_pathspec_env": sc_rev_pathspec_env,
+    "rev_cwd_gone": sc_rev_cwd_gone, "rev_signals": sc_rev_signals,
 }
 SCENARIOS.update(REV_SCENARIOS)
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
@@ -800,9 +944,20 @@ MUTANTS = [
     ("--rev: running module's SELF_FILES set in <sha>'s namespace", (('        ns["tracked_files"] = lambda _root: paths\n', '        ns["tracked_files"] = lambda _root: paths\n        ns["SELF_FILES"] = SELF_FILES\n'),), ["rev_selffiles"]),
     ("--rev: absent ratchet always exit 0", (("if ancestry == 1:", "if True:"),), ["rev_no_ratchet"]),
     ("--rev: absent ratchet always exit 1", (("if ancestry == 1:", "if False:"), ("if ancestry == 0:", "if True:")), ["rev_no_ratchet"]),
-    ("--rev: exception from <sha>'s code propagates", (("except (Exception, SystemExit) as e:", "except KeyboardInterrupt as e:"),), ["rev_error"]),
+    ("--rev: exception from <sha>'s code propagates", (("except (Exception, SystemExit) as e:", "except KeyboardInterrupt as e:"),), ["rev_error", "rev_cwd_gone"]),
+    ("--rev: ls-tree of the ratchet relative to the cwd", (('["ls-tree", "--full-tree", sha, "--", RATCHET_REL]', '["ls-tree", sha, "--", RATCHET_REL]'),), ["rev_where"]),
+    ("--rev: path list relative to the cwd", (('"--name-only", "--full-tree", sha]', '"--name-only", sha]'),), ["rev_where"]),
+    ("--rev: log pathspec relative to the cwd", (('":(top)" + RATCHET_REL', "RATCHET_REL"),), ["rev_where"]),
+    ("--rev: checkout in the cwd's work tree", (('"--work-tree=" + tdir, ', ""),), ["rev_attributes", "rev_where"]),
+    ("--rev: checkout with the repository's own git dir", (("GIT_DIR=gdir,", "GIT_DIR=common,"),), ["rev_attributes"]),
+    ("--rev: the user's global attributes file applies", (('"-c", "core.attributesFile=/dev/null", ', ""),), ["rev_attributes"]),
+    ("--rev: replace refs followed", (('dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1")', "dict(git_env() if env is None else env)"),), ["rev_replace"]),
+    ("--rev: gpg lines read as the commit id", (('"log", "--no-show-signature", ', '"log", '),), ["rev_showsig"]),
+    ("--rev: pathspec variables inherited", (("if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}", "if k not in _LOCAL_ENV}"),), ["rev_pathspec_env"]),
+    ("--rev: no signal handlers", (("old[sig] = signal.signal(sig, _on_signal)", "old[sig] = signal.getsignal(sig)"),), ["rev_signals"]),
+    ("--rev: no SIGHUP handler", (("(signal.SIGTERM, signal.SIGHUP):\n            old[sig]", "(signal.SIGTERM,):\n            old[sig]"),), ["rev_signals"]),
     ("--rev: any return value passed through", (("if type(rv) is int and rv in (0, 1):", "if type(rv) is int:"),), ["rev_error"]),
-    ("--rev: checkout without symlinks", (('["checkout-index", "-a", "--prefix="', '["-c", "core.symlinks=false", "checkout-index", "-a", "--prefix="'),), ["rev_symlink"]),
+    ("--rev: checkout without symlinks", (('"-c", "core.attributesFile=/dev/null", "checkout-index"', '"-c", "core.symlinks=false", "checkout-index"'),), ["rev_symlink"]),
     ("--rev: a missing interface name is 'no ratchet'", (("if missing:", "if missing:\n            return 0"),), ["rev_interface"]),
 ]
 
@@ -820,6 +975,7 @@ def mutant_module(pairs):
     src = mutated_source(pairs)
     m = types.ModuleType("ecs_ratchet_mutant")
     m.__file__ = SRC
+    m.SRC_TEXT = src  # what a `--rev` run of this mutant feeds the child on stdin
     m.LINE_ = LINE
     exec(compile(src, SRC, "exec"), m.__dict__)
     return m
@@ -880,11 +1036,9 @@ class AddNew(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         for src in (None, _src() + "\nthis is not python(\n", _src() + "\ndef main(argv):\n    return 2\n"):
-            r = RevRepo(mod, files={"a.md": "ok\n"}, src=src)  # built before the patch: its own temp dir is not the subject
+            r = RevRepo(mod, files={"a.md": "ok\n"}, src=src)
             self.addCleanup(r.close)
-            sha = r.commit()
-            with mock.patch.object(tempfile, "tempdir", scratch.name):
-                r.run(sha)
+            r.run(r.commit(), env={"TMPDIR": scratch.name})
             self.assertEqual(os.listdir(scratch.name), [])
 
 

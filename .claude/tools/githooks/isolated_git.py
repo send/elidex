@@ -3,7 +3,7 @@ docs/plans/2026-11-agent-neutral-git-guards-p1a.md). Not a suite member: test_gi
 (P1a) and the merge-pr tests (P1b) load it by path.
 
 A Sandbox owns one temp dir. Every process it starts gets:
-  HOME                 a fresh dir inside the sandbox
+  HOME                 a fresh dir inside the sandbox      XDG_CONFIG_HOME  its `.config`
   GIT_CONFIG_GLOBAL    /dev/null      GIT_CONFIG_NOSYSTEM  1
   GIT_ALLOW_PROTOCOL   file           (git refuses every other transport)
   every inherited GIT_* variable dropped; a fixed author / committer identity
@@ -13,7 +13,9 @@ A Sandbox owns one temp dir. Every process it starts gets:
 Before a command runs in a repository, the sandbox checks it and REFUSES (raises IsolationError,
 an AssertionError: the test fails, never skips) when its common dir equals the real repository's
 -- the checkout holding the test file, `git rev-parse --path-format=absolute --git-common-dir`
-computed with the GIT_* variables removed -- or lies outside the sandbox's temp dir.
+computed with the GIT_* variables removed -- or lies outside the sandbox's temp dir. It checks
+the cwd and every repository the command names besides: `git -C <dir>`, `--git-dir`, a GIT_DIR in
+the call's env, and a local-path `git push` target.
 """
 import os
 import shutil
@@ -54,6 +56,29 @@ def assert_isolated(path, root, real_common, env):
         raise IsolationError("refusing the real repository (common dir %s)" % common)
     if os.path.commonpath([common, root]) != root:
         raise IsolationError("refusing %s: its common dir %s is outside the sandbox %s" % (path, common, root))
+
+
+def named_repos(argv, cwd, env):
+    """The repositories a git command names besides its cwd (absolute paths): -C <dir>, --git-dir,
+    GIT_DIR, a local-path push target."""
+    out = [env["GIT_DIR"]] if env.get("GIT_DIR") else []
+    args = list(argv[1:]) if os.path.basename(argv[0]) == "git" else []
+    while args and args[0].startswith("-"):
+        a = args.pop(0)
+        if a == "-C" and args:
+            out.append(args.pop(0))
+        elif a == "--git-dir" and args:
+            out.append(args.pop(0))
+        elif a.startswith("--git-dir="):
+            out.append(a[len("--git-dir="):])
+        elif a in ("-c", "--exec-path", "--namespace", "--work-tree") and args:
+            args.pop(0)
+    if args[:1] == ["push"]:
+        rest = [a for a in args[1:] if not a.startswith("-")]
+        target = rest[0][len("file://"):] if rest and rest[0].startswith("file://") else (rest[0] if rest else "")
+        if target and os.path.isdir(os.path.join(cwd, target)):
+            out.append(target)
+    return [os.path.join(cwd, p) for p in out]
 
 
 RUSTFMT_STUB = r'''
@@ -104,7 +129,7 @@ elif edition == "2015" and re.search(r"\basync\s+fn\b", text):
 elif int(edition) >= 2021 and re.search(r'(?<![\w"])(?!(?:r|b|br|c|cr)")[A-Za-z_]\w*"', text):
     err = "error: prefix is unknown"
 if err:
-    sys.stderr.write(err + "\n")
+    sys.stderr.write(err + "\n\n")  # like rustfmt's: a blank line ends the message
     sys.exit(1)
 out = "".join(l.rstrip() + "\n" for l in text.replace("){", ") {").splitlines())
 if check:
@@ -136,7 +161,7 @@ class Sandbox(object):
         os.symlink(sys.executable, os.path.join(self.bin, "python3"))
         env = clean_env()
         env.update({
-            "HOME": self.home, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+            "HOME": self.home, "XDG_CONFIG_HOME": os.path.join(self.home, ".config"), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_ALLOW_PROTOCOL": "file", "PATH": self.bin + os.pathsep + env.get("PATH", ""),
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
@@ -179,6 +204,8 @@ class Sandbox(object):
             raise IsolationError("refusing to run in %s: outside the sandbox %s" % (cwd, self.root))
         full = dict(self.env)
         full.update(env or {})
+        for named in named_repos(argv, cwd, full):
+            self.check(named)
         p = subprocess.run(argv, cwd=cwd, env=full, input=input, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True)
         return p.returncode, p.stdout, p.stderr

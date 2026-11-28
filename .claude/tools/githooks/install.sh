@@ -54,11 +54,14 @@ installed() {
 
 report() {
   listed=0
-  wts=$(git worktree list --porcelain -z | tr '\0' '\n' | sed -n 's/^worktree //p') || { say "cannot list the worktrees"; return 1; }
+  raw=$(git worktree list --porcelain -z | tr '\0' '\n') || { say "cannot list the worktrees"; return 1; }
+  wts=$(sed -n 's/^worktree //p' <<<"$raw")
+  gone=$(awk '/^worktree /{w=substr($0,10)} /^prunable/{print w}' <<<"$raw")
   [ -n "$wts" ] || { say "git worktree list named no worktree"; return 1; }
   while IFS= read -r wt; do
     if ! installed "$wt"; then
-      echo "not installed: $wt" >&2
+      why=; grep -qFx -- "$wt" <<<"$gone" && why=" (directory gone; run \`git worktree prune\`)"
+      echo "not installed: $wt$why" >&2
       listed=1
     fi
   done <<<"$wts"

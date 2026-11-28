@@ -30,12 +30,13 @@ checked by the PM's periodic ledger check, not here (an in-repo registry would d
 
 `--rev <sha>` (check only; combines with no other flag) judges `<sha>`'s tree instead of the working tree, and
 every verdict input comes from `<sha>`: the running copy only materialises `<sha>`'s tree in a temp dir (a
-checkout's worth, symlinks as symlinks), loads `<sha>`'s own copy of this module from there, overrides exactly two
+checkout's worth, symlinks as symlinks, made through a temp bare git dir that borrows the repository's objects, so
+no config, attributes file or replace ref of the repository reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
 locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
 allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
 ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
 deleted the ratchet; 2 usage; 3 error (materialising, loading, a missing interface name, any exception or a return
-value other than 0 / 1 from `<sha>`'s code). The temp dir and temp index are removed on every exit.
+value other than 0 / 1 from `<sha>`'s code). The temp dir is removed on every exit, SIGTERM and SIGHUP included.
 
 Usage: python3 .claude/tools/ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv> | --rev <sha>]
 The base of --add-new is always origin/main (not choosable from the command line); its sha is printed.
@@ -44,6 +45,7 @@ import collections
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -130,17 +132,19 @@ def denied(line):
 
 
 _LOCAL_ENV = None
+PATHSPEC_VARS = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
 
 def git_env():
     """os.environ minus git's repository-locating variables (`git rev-parse --local-env-vars`),
-    so a hook's GIT_DIR / GIT_INDEX_FILE cannot redirect the ratchet to another repo or index."""
+    so a hook's GIT_DIR / GIT_INDEX_FILE cannot redirect the ratchet to another repo or index, and
+    minus the pathspec-magic variables, which change what a pathspec matches (or make ls-tree refuse it)."""
     global _LOCAL_ENV
     if _LOCAL_ENV is None:
         clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         _LOCAL_ENV = set(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True,
                                         capture_output=True, text=True, env=clean).stdout.split())
-    return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
+    return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}
 
 
 def _rev_git(args, cwd, env=None):
@@ -443,39 +447,64 @@ class _RevError(Exception):
     pass
 
 
+class _Signalled(SystemExit):
+    """SIGTERM / SIGHUP during `--rev`: unwinds through the `finally` that removes the temp dir."""
+
+
+def _on_signal(signum, _frame):
+    raise _Signalled(128 + signum)
+
+
 def _rev_fail(reason):
     lines = [l.strip() for l in str(reason).splitlines() if l.strip()]
     print("ecs-mission-ratchet --rev: error: " + (lines[-1] if lines else "unknown"), file=sys.stderr)
     return 3
 
 
-def run_rev(rev, cwd):
+def run_rev(rev):
     """`--rev`: see the module docstring. Orchestrates only; every verdict input is <sha>'s own."""
+    old = {}
     try:
-        return _run_rev(rev, cwd)
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            old[sig] = signal.signal(sig, _on_signal)
+    except ValueError:  # not the main thread: no handler, the temp dir is still removed on every other exit
+        pass
+    try:
+        return _run_rev(rev, os.getcwd())
+    except _Signalled:
+        raise
     except _RevError as e:
         return _rev_fail(e)
     except (Exception, SystemExit) as e:  # <sha>'s code: a traceback must not read as a finding (exit 1)
         return _rev_fail("".join(traceback.format_exception_only(type(e), e)))
+    finally:
+        for sig, handler in old.items():
+            if handler is not None:
+                signal.signal(sig, handler)
 
 
 def _run_rev(rev, cwd):
-    rc, _, err = _rev_git(["rev-parse", "--absolute-git-dir"], cwd)
-    if rc:
+    def git(args, env=None, at=cwd):  # every `--rev` git call: replace refs ignored (they change what <sha> names)
+        return _rev_git(args, at, dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1"))
+
+    rc, out, err = git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"])
+    lines = out.decode("utf-8", "surrogateescape").split("\n")
+    if rc or len(lines) < 2 or not lines[1]:
         raise _RevError("not inside a git repository: " + err)
-    rc, out, err = _rev_git(["rev-parse", "--verify", "--quiet", rev + "^{commit}"], cwd)
+    common = lines[1]
+    rc, out, err = git(["rev-parse", "--verify", "--quiet", rev + "^{commit}"])
     sha = out.decode("ascii", "replace").strip()
     if rc or not sha:
         raise _RevError("cannot resolve %s to a commit: %s" % (rev, err))
-    rc, out, err = _rev_git(["ls-tree", sha, "--", RATCHET_REL], cwd)
+    rc, out, err = git(["ls-tree", "--full-tree", sha, "--", RATCHET_REL])
     if rc:
         raise _RevError("git ls-tree %s failed: %s" % (sha, err))
     if not out.strip():
-        rc, out, err = _rev_git(["log", "--reverse", "--diff-filter=A", "--format=%H", "refs/remotes/origin/main", "--", RATCHET_REL], cwd)
+        rc, out, err = git(["log", "--no-show-signature", "--reverse", "--diff-filter=A", "--format=%H", "refs/remotes/origin/main", "--", ":(top)" + RATCHET_REL])
         added = out.decode("ascii", "replace").split("\n")[0].strip()
-        if rc or not added:
-            raise _RevError("no ratchet at %s and the commit that added it is unknown: %s" % (sha, err))
-        ancestry, _, err = _rev_git(["merge-base", "--is-ancestor", added, sha], cwd)
+        if rc or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", added):
+            raise _RevError("no ratchet at %s and the commit that added it is unknown: %s" % (sha, err or added))
+        ancestry, _, err = git(["merge-base", "--is-ancestor", added, sha])
         if ancestry == 1:
             print("ecs-mission-ratchet: no ratchet at %s (before %s)" % (sha, added))
             return 0
@@ -486,14 +515,24 @@ def _run_rev(rev, cwd):
     tmp = tempfile.mkdtemp(prefix="ecs-ratchet-rev-")
     try:
         tdir = os.path.join(tmp, "tree")
+        gdir = os.path.join(tmp, "g")
         os.mkdir(tdir)
+        # A bare git dir of our own whose objects are the repository's: its config, info/attributes and refs are
+        # empty, so no setting of the pushing repository reaches the checkout; only <sha>'s .gitattributes does.
+        rc, _, err = git(["init", "--bare", "-q", "--template=", gdir], at=tmp)
+        if rc:
+            raise _RevError("git init failed: " + err)
+        os.makedirs(os.path.join(gdir, "objects", "info"), exist_ok=True)
+        with open(os.path.join(gdir, "objects", "info", "alternates"), "wb") as f:
+            f.write(os.path.join(common, "objects").encode("utf-8", "surrogateescape") + b"\n")
         env = git_env()
-        env["GIT_INDEX_FILE"] = os.path.join(tmp, "index")
-        for args in (["read-tree", sha], ["checkout-index", "-a", "--prefix=" + tdir + os.sep]):
-            rc, _, err = _rev_git(args, cwd, env)
+        env.update(GIT_DIR=gdir, GIT_INDEX_FILE=os.path.join(tmp, "index"), GIT_ATTR_NOSYSTEM="1")
+        for name, args in (("read-tree", ["read-tree", sha]),
+                           ("checkout-index", ["--work-tree=" + tdir, "-c", "core.attributesFile=/dev/null", "checkout-index", "-a", "--prefix=" + tdir + os.sep])):
+            rc, _, err = git(args, env, tdir)
             if rc:
-                raise _RevError("git %s failed: %s" % (args[0], err))
-        rc, out, err = _rev_git(["ls-tree", "-r", "-z", "--name-only", sha], cwd)
+                raise _RevError("git %s failed: %s" % (name, err))
+        rc, out, err = git(["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha])
         if rc:
             raise _RevError("git ls-tree -r failed: " + err)
         paths = sorted(p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p)
@@ -521,7 +560,7 @@ def main(argv):
         print("usage: ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv> | --rev <sha>]", file=sys.stderr)
         return 2
     if mode == "--rev":
-        return run_rev(argv[1], os.getcwd())
+        return run_rev(argv[1])
     root = repo_root_of(os.path.dirname(os.path.abspath(__file__)))
     if mode in ("--add-new", "--relabel"):
         with open(argv[1], encoding="utf-8") as f:
