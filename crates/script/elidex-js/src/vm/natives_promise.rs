@@ -105,7 +105,48 @@ pub(super) fn create_resolver_pair(vm: &mut VmInner, promise: ObjectId) -> (Obje
     (resolve, reject)
 }
 
+/// The answer of an owner-settling gate: whether the settle took effect.
+///
+/// Each owner channel has a gate that makes a settle a no-op once the owner
+/// is final: [`settle_promise_gated`]'s already-resolved check
+/// (ECMA-262 CreateResolvingFunctions, the resolve function's step 2.a and
+/// the reject function's step 4.a: "If promiseOrEmpty.[[Value]] is empty,
+/// return undefined"), `host::readable_stream`'s `error_stream` on a stream
+/// that is not readable (Streams *ReadableStreamDefaultControllerError*
+/// step 2) and `readable_stream::fail_step`'s missing-entry guard.  The spec
+/// returns early there; this type returns that early return as a value, so
+/// a caller holding a failure can report it instead of losing it when the
+/// owner is already final (plan P0a-1 §5.5 "An owner already final").
+/// elidex-internal: no spec counterpart (§5.6).
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settle {
+    /// The gate let the settle through: the owner was not final and the
+    /// settle has been applied (for a promise, it is settled or locked in
+    /// to the promise it adopted).
+    Applied,
+    /// The gate's early return: the owner was already final and nothing
+    /// changed.
+    AlreadyFinal,
+}
+
 /// Settle `promise` from an external `PromiseResolver` invocation.
+///
+/// The native-facing wrapper over [`settle_promise_gated`]: the resolver
+/// natives return `undefined` whether or not the gate applied the settle,
+/// so the gate's answer is discarded here.
+pub(super) fn settle_promise(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    is_reject: bool,
+    value: JsValue,
+) -> Result<JsValue, VmError> {
+    let _ = settle_promise_gated(vm, promise, is_reject, value);
+    Ok(JsValue::Undefined)
+}
+
+/// The gated core of [`settle_promise`]: settle `promise` and answer
+/// whether the already-resolved gate let it through.
 ///
 /// Idempotent via the promise's `already_resolved` flag — the spec models
 /// this as an `[[AlreadyResolved]]` record shared between the resolve /
@@ -121,21 +162,25 @@ pub(super) fn create_resolver_pair(vm: &mut VmInner, promise: ObjectId) -> (Obje
 /// the observable "resolve with a pending promise ⇒ stay pending until
 /// that promise settles" invariant.  Arbitrary thenables are not yet
 /// assimilated — see the PR2 plan "Test262 alignment" note.
-pub(super) fn settle_promise(
+///
+/// `promise` not being a Promise answers `AlreadyFinal`: nothing was
+/// settled, so a caller holding a failure takes its report branch (the
+/// fail-safe direction for a case no caller is expected to reach).
+pub(super) fn settle_promise_gated(
     vm: &mut VmInner,
     promise: ObjectId,
     is_reject: bool,
     value: JsValue,
-) -> Result<JsValue, VmError> {
+) -> Settle {
     // AlreadyResolved check: once any resolver call has fired (either
     // settling directly or adopting a pending thenable), subsequent calls
     // become no-ops even while `status` is still `Pending`.
     {
         let ObjectKind::Promise(state) = &mut vm.get_object_mut(promise).kind else {
-            return Ok(JsValue::Undefined);
+            return Settle::AlreadyFinal;
         };
         if state.already_resolved {
-            return Ok(JsValue::Undefined);
+            return Settle::AlreadyFinal;
         }
         state.already_resolved = true;
     }
@@ -148,14 +193,14 @@ pub(super) fn settle_promise(
                 let err = VmError::type_error("Chaining cycle detected for promise");
                 let reason = vm.vm_error_to_thrown(&err);
                 reject_promise(vm, promise, reason);
-                return Ok(JsValue::Undefined);
+                return Settle::Applied;
             }
             // If resolution is a Promise, wait for it to settle and then
             // propagate (equivalent to §27.2.1.3.2 thenable assimilation
             // for the restricted case where the thenable is a real Promise).
             if matches!(vm.get_object(resolution_id).kind, ObjectKind::Promise(_)) {
                 forward_promise(vm, resolution_id, promise);
-                return Ok(JsValue::Undefined);
+                return Settle::Applied;
             }
         }
     }
@@ -165,7 +210,7 @@ pub(super) fn settle_promise(
     } else {
         fulfill_promise(vm, promise, value);
     }
-    Ok(JsValue::Undefined)
+    Settle::Applied
 }
 
 /// Transition `promise` to Fulfilled and queue each fulfill reaction.
