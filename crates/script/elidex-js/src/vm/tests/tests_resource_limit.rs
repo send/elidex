@@ -864,4 +864,160 @@ mod boundary {
         );
         vm.unbind();
     }
+
+    // ── D-15: the `unhandledrejection` loop ─────────────────────────────────
+
+    /// Listeners A (`once`), B (`once`), C on the document for
+    /// `unhandledrejection`; A's entry hits the limit at the checkpoint's
+    /// dispatch.  First rejection: A not run (its `RangeError` reported: not
+    /// pinned, §9 item 4), B and C run.  Second: C only (A and B consumed,
+    /// DOM §2.9 *inner invoke* step 2.5).
+    #[test]
+    fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
+        let (mut engine, mut session, mut dom, doc, _target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, _ctx| {
+            // Dry run with no listener: the body's own Call checks up to the
+            // checkpoint's dispatch (which, with no listener, calls nothing).
+            // A's call is the next one.
+            let ((), before) = count(CheckKind::Entry(EntryKind::Call), || {
+                engine.vm().eval("Promise.reject(0)").unwrap();
+            });
+            engine
+                .vm()
+                .eval(
+                    "globalThis.a = 0; globalThis.b = 0; globalThis.c = 0; \
+                     document.addEventListener('unhandledrejection', \
+                       function A() { a++ }, { once: true }); \
+                     document.addEventListener('unhandledrejection', \
+                       function B() { b++ }, { once: true }); \
+                     document.addEventListener('unhandledrejection', function C() { c++ });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, doc);
+            assert_eq!(ids.len(), 3);
+
+            {
+                let armed = inject(InjectAt::Entry(EntryKind::Call, before + 1));
+                engine.vm().eval("Promise.reject(1)").unwrap();
+                assert!(armed.fired());
+            }
+            assert_eq!(global_number(engine, "a"), 0.0, "A not run");
+            assert_eq!(global_number(engine, "b"), 1.0, "B ran after A failed");
+            assert_eq!(global_number(engine, "c"), 1.0, "C ran after A failed");
+            assert_eq!(
+                listener_present(engine, doc, ids[0]),
+                (false, false),
+                "A is consumed"
+            );
+
+            engine.vm().eval("Promise.reject(2)").unwrap();
+            assert_eq!(global_number(engine, "a"), 0.0, "A not run");
+            assert_eq!(global_number(engine, "b"), 1.0, "B consumed");
+            assert_eq!(global_number(engine, "c"), 2.0, "C only");
+        });
+    }
+
+    /// A `once` `unhandledrejection` listener that throws: removed before the
+    /// call, its callable dropped after it, the next listener still runs, and
+    /// the error is reported (not swallowed; the stderr report is not pinned,
+    /// §9 item 4).
+    #[test]
+    fn rl_unhandledrejection_once_listener_threw_is_removed() {
+        let (mut engine, mut session, mut dom, doc, _target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, _ctx| {
+            engine
+                .vm()
+                .eval(
+                    "globalThis.a = 0; globalThis.c = 0; \
+                     document.addEventListener('unhandledrejection', \
+                       function A() { a++; throw 1 }, { once: true }); \
+                     document.addEventListener('unhandledrejection', function C() { c++ });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, doc);
+            assert_eq!(ids.len(), 2);
+
+            engine.vm().eval("Promise.reject(1)").unwrap();
+            assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
+            assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
+            assert_eq!(
+                listener_present(engine, doc, ids[0]),
+                (false, false),
+                "A is gone and its callable dropped"
+            );
+
+            engine.vm().eval("Promise.reject(2)").unwrap();
+            assert_eq!(global_number(engine, "a"), 1.0, "A is not run again");
+            assert_eq!(global_number(engine, "c"), 2.0);
+        });
+    }
+
+    // ── §4.2 "The async start" ──────────────────────────────────────────────
+
+    /// A `once` async listener whose initial drive hits the limit (CP-2):
+    /// `call_listener` returns `Ok(())` (the call returned the wrapper), A is
+    /// consumed, its body did not run, and the wrapper rejects with the
+    /// `RangeError`, which reaches `unhandledrejection` (D-15's loop).
+    ///
+    /// §9 item 6: the session loop runs a microtask checkpoint after each
+    /// listener (`script_dispatch_event_core`), so the `unhandledrejection`
+    /// dispatch runs inside `script_dispatch_event`, before the cell's own
+    /// checkpoint; the cell reads `r` right after the dispatch and also reads
+    /// the wrapper's state directly (`e.promise`: rejected, reason a
+    /// `RangeError`).
+    #[test]
+    fn rl_async_start_entry_failure_rejects_wrapper_once_consumed() {
+        use super::super::super::value::{ObjectKind, PromiseStatus};
+
+        let (mut engine, mut session, mut dom, doc, target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            let wrapper = engine.vm().inner.create_element_wrapper(target);
+            engine.vm().set_global("el", JsValue::Object(wrapper));
+            engine
+                .vm()
+                .eval(
+                    "globalThis.c = 0; globalThis.r = undefined; globalThis.p = undefined; \
+                     async function A() { c++ } \
+                     el.addEventListener('x', A, { once: true }); \
+                     document.addEventListener('unhandledrejection', \
+                       e => { r = e.reason.name; p = e.promise });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, target);
+            assert_eq!(ids.len(), 1);
+
+            let first = {
+                let armed = inject(InjectAt::Entry(EntryKind::Resume, 1));
+                let calls = dispatch_recorded(engine, target, ctx);
+                assert!(armed.fired());
+                calls
+            };
+            assert_eq!(first, vec![Ok(())], "the call returned the wrapper");
+            assert_eq!(
+                eval_string(engine.vm(), "String(r)"),
+                "RangeError",
+                "the rejection reached unhandledrejection inside the dispatch"
+            );
+            ScriptEngine::run_microtasks(engine, ctx);
+            assert_eq!(global_number(engine, "c"), 0.0, "A's body did not run");
+            assert_eq!(listener_present(engine, target, ids[0]), (false, false));
+
+            let JsValue::Object(p) = engine.vm().get_global("p").expect("p") else {
+                panic!("e.promise is the wrapper object");
+            };
+            let ObjectKind::Promise(state) = &engine.vm().inner.get_object(p).kind else {
+                panic!("the wrapper is a Promise");
+            };
+            assert!(matches!(state.status, PromiseStatus::Rejected));
+            let reason = state.result;
+            engine.vm().set_global("pr", reason);
+            assert!(
+                eval_bool(engine.vm(), "pr instanceof RangeError"),
+                "the wrapper's reason is a RangeError"
+            );
+
+            assert_eq!(dispatch_recorded(engine, target, ctx), vec![], "A is gone");
+            assert_eq!(global_number(engine, "c"), 0.0, "A not run");
+        });
+    }
 }
