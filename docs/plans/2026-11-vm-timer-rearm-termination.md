@@ -166,7 +166,9 @@ residue, `#11-vm-timer-nesting-level-clamp`) — and the tie-break itself, which
   the base fires in within one drain (the heap order with each re-arm re-inserted); only the drain boundaries are
   new, one after each interval fire. Every drain whose head is due fires it (a head's stamp is from an earlier drain
   or `0`), and `next_timer_deadline` reports the waiting entries as past due, so the host drains again without
-  sleeping.
+  sleeping. **This is an interim state of PR-1's tree alone, accepted by PM 1229**: it changes only lateness (HTML run
+  steps after a timeout, step 4.3, permits a further implementation-defined wait), never the fire order. PR-2 removes
+  it (the next bullet).
 - From PR-2 on the re-arm deadline is `rearm_start + repeat`, and in the shell every reading taken during a drain is
   ≥ the drain's `now` (`engine.rs:344`, `vm/worker_thread.rs:227`, `vm/sw_thread.rs:475` pass `Instant::now()` taken
   at the call). An entry that is due when the drain starts is then ordered before every re-arm the drain makes and is
