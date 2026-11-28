@@ -13,10 +13,11 @@
 //! - [`create_promise`] — public helper used by the constructor.
 //! - Registration lives in [`globals::register_promise_global`].
 
+use super::natives_promise_reaction::{run_reaction, then_impl_internal};
 use super::shape;
 use super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseState, PromiseStatus,
-    PropertyStorage, Reaction, ReactionKind, ReactionOwner, ReactionTarget, VmError,
+    PropertyStorage, Reaction, ReactionKind, ReactionTarget, VmError,
 };
 use super::VmInner;
 
@@ -215,7 +216,7 @@ pub(super) fn settle_promise_gated(
 }
 
 /// Transition `promise` to Fulfilled and queue each fulfill reaction.
-fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
+pub(super) fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
     let reactions = {
         let obj = vm.get_object_mut(promise);
         let ObjectKind::Promise(state) = &mut obj.kind else {
@@ -242,7 +243,7 @@ fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
 /// Also tracks unhandled rejections: if no reject reactions were attached
 /// when we settle, add the promise to `VmInner::pending_rejections` so the
 /// end-of-drain check can warn about it.
-fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
+pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
     let (reactions, unhandled) = {
         let obj = vm.get_object_mut(promise);
         let ObjectKind::Promise(state) = &mut obj.kind else {
@@ -299,7 +300,7 @@ fn forward_promise(vm: &mut VmInner, src: ObjectId, dst: ObjectId) {
 }
 
 /// Enqueue a single reaction as a PromiseReaction microtask.
-fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
+pub(super) fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
     vm.microtask_queue.push_back(Microtask::PromiseReaction {
         kind: reaction.kind,
         handler: reaction.handler,
@@ -702,100 +703,6 @@ fn run_callback(vm: &mut VmInner, func: ObjectId) {
     }
 }
 
-/// Execute a single PromiseReaction (ECMA-262 NewPromiseReactionJob).
-///
-/// - If the reaction has a handler, call `handler(resolution)`:
-///   - success ⇒ resolve a `Capability` target with the return value; an
-///     `Internal` target's handler settles its owner itself, and its
-///     result is discarded
-///   - failure (a throw, or any other `Err` such as the call's own
-///     entry check) ⇒ reject a `Capability` target with the thrown value
-///     (step 1.h.i); an `Internal` target's owner is settled on its own
-///     channel by [`fail_reaction_owner`]
-/// - No handler ⇒ propagate the resolution directly: Fulfill-kind
-///   resolves the capability; Reject-kind rejects it (spec default
-///   passthrough behaviour).
-fn run_reaction(
-    vm: &mut VmInner,
-    kind: ReactionKind,
-    handler: Option<ObjectId>,
-    target: ReactionTarget,
-    resolution: JsValue,
-) {
-    let Some(handler) = handler else {
-        // Default passthrough — Fulfill propagates the resolution, Reject
-        // propagates as a rejection reason.  This path is how
-        // `forward_promise` relays a settled source to an outer promise
-        // whose resolver has already fired (so `already_resolved` is set);
-        // the gate in `settle_promise` would reject the relay.
-        // `forward_promise` always supplies a capability; every internal
-        // subscriber supplies both handlers, so the `Internal` branch here
-        // is defensive: no handler ran, so nothing failed.
-        if let ReactionTarget::Capability(cap) = target {
-            if kind == ReactionKind::Reject {
-                reject_promise(vm, cap, resolution);
-            } else {
-                fulfill_promise(vm, cap, resolution);
-            }
-        }
-        return;
-    };
-    match vm.call(handler, JsValue::Undefined, &[resolution]) {
-        Ok(value) => {
-            if let ReactionTarget::Capability(cap) = target {
-                let _ = settle_promise(vm, cap, false, value);
-            }
-        }
-        Err(e) => match target {
-            ReactionTarget::Capability(cap) => {
-                let thrown = vm.vm_error_to_thrown(&e);
-                let _ = settle_promise(vm, cap, true, thrown);
-            }
-            ReactionTarget::Internal(owner) => fail_reaction_owner(vm, owner, &e),
-        },
-    }
-}
-
-/// Settle the owner of an internal reaction whose handler call failed
-/// (plan P0a-1 §5.5, D-16).  Materialises the error once and settles the
-/// owner on its own channel, running no script:
-///
-/// - `AsyncFunction { gen }` rejects `gen`'s wrapper through
-///   [`super::natives_generator::reject_async_wrapper`], the function
-///   `drive_async_coroutine`'s `Err` arm also calls; the generator stays
-///   suspended.
-/// - `Promise(p)` rejects `p` through [`settle_promise_gated`], so the
-///   resolver's AlreadyResolved record is honoured.
-/// - `Stream(id)` errors the stream through
-///   [`super::host::readable_stream::fail_step`].
-///
-/// Every arm returns its gate's answer.  On [`Settle::AlreadyFinal`] the
-/// owner was already final and its state stays as it is; the error is then
-/// reported (HTML *report an exception*, whose stand-in is stderr) instead
-/// of dropped.  The branch is the gate's answer, not a list of owner states.
-/// elidex-internal routing, no spec counterpart (§5.6).
-fn fail_reaction_owner(vm: &mut VmInner, owner: ReactionOwner, error: &VmError) {
-    let reason = vm.vm_error_to_thrown(error);
-    let answer = match owner {
-        ReactionOwner::AsyncFunction { gen } => {
-            super::natives_generator::reject_async_wrapper(vm, gen, reason)
-        }
-        ReactionOwner::Promise(p) => settle_promise_gated(vm, p, true, reason),
-        #[cfg(feature = "engine")]
-        ReactionOwner::Stream(stream_id) => {
-            super::host::readable_stream::fail_step(vm, stream_id, reason)
-        }
-    };
-    match answer {
-        Settle::Applied => {}
-        Settle::AlreadyFinal => {
-            // HTML §8.1.4.6 "report an exception" stand-in, in
-            // `call_listener`'s form (`#11-embedder-diagnostic-channel`).
-            eprintln!("[JS Promise Reaction Error] {error:?}");
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Native functions exposed to JS
 // ---------------------------------------------------------------------------
@@ -967,31 +874,6 @@ pub(super) fn native_queue_microtask(
     Ok(JsValue::Undefined)
 }
 
-/// Thin wrapper around [`then_impl`] for internal callers that already
-/// hold the fulfil/reject handler ObjectIds (the async-function driver's
-/// continuations, the stream start / pull / cancel steps).  Skips the
-/// derived-promise allocation — the internal handlers settle their owner
-/// directly, so the capability would be immediately unreachable anyway —
-/// and names `owner`, which a failed handler call settles
-/// ([`fail_reaction_owner`]).
-pub(super) fn subscribe_then(
-    vm: &mut VmInner,
-    src: ObjectId,
-    on_fulfilled: ObjectId,
-    on_rejected: ObjectId,
-    owner: ReactionOwner,
-) {
-    // `then_impl_internal` only errors if the src isn't a Promise;
-    // callers here are expected to have verified that already.
-    let _ = then_impl_internal(
-        vm,
-        src,
-        Some(on_fulfilled),
-        Some(on_rejected),
-        ReactionTarget::Internal(owner),
-    );
-}
-
 /// User-visible `.then` entry: always allocates a derived Promise and
 /// returns it as the result of the call.
 pub(super) fn then_impl(
@@ -1009,61 +891,4 @@ pub(super) fn then_impl(
         ReactionTarget::Capability(capability),
     )?;
     Ok(JsValue::Object(capability))
-}
-
-/// Internal entry: registers reactions against `src` with `target`, where
-/// each reaction's outcome goes.  A [`ReactionTarget::Capability`] is a
-/// derived Promise that settles on each reaction's result; a
-/// [`ReactionTarget::Internal`] elides that wasted allocation for internal
-/// subscribers (async driver continuations, stream steps, Promise
-/// combinator per-item reactions) that don't observe the derived promise,
-/// and names the owner a failed handler call settles.
-///
-/// The capability-bearing path is the user-visible `.then` / `.catch` /
-/// `.finally`; those go through [`then_impl`].
-pub(super) fn then_impl_internal(
-    vm: &mut VmInner,
-    src: ObjectId,
-    on_fulfilled: Option<ObjectId>,
-    on_rejected: Option<ObjectId>,
-    target: ReactionTarget,
-) -> Result<(), VmError> {
-    let fulfill_r = Reaction {
-        kind: ReactionKind::Fulfill,
-        handler: on_fulfilled,
-        target,
-    };
-    let reject_r = Reaction {
-        kind: ReactionKind::Reject,
-        handler: on_rejected,
-        target,
-    };
-
-    // Inspect the source promise's status; if still Pending, attach
-    // reactions.  Otherwise queue the matching reaction immediately so that
-    // `.then` on an already-settled promise still fires asynchronously.
-    let (status, resolution) = {
-        let ObjectKind::Promise(state) = &mut vm.get_object_mut(src).kind else {
-            unreachable!("then_impl_internal caller verified Promise kind");
-        };
-        // Mark as handled once any reject reaction is attached so the
-        // end-of-drain unhandled-rejection scan doesn't warn.
-        if on_rejected.is_some() {
-            state.handled = true;
-        }
-        match state.status {
-            PromiseStatus::Pending => {
-                state.fulfill_reactions.push(fulfill_r);
-                state.reject_reactions.push(reject_r);
-                (PromiseStatus::Pending, JsValue::Undefined)
-            }
-            other => (other, state.result),
-        }
-    };
-    match status {
-        PromiseStatus::Fulfilled => enqueue_reaction(vm, fulfill_r, resolution),
-        PromiseStatus::Rejected => enqueue_reaction(vm, reject_r, resolution),
-        PromiseStatus::Pending => {}
-    }
-    Ok(())
 }

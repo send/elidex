@@ -167,7 +167,7 @@ pub(super) fn pull_if_needed(vm: &mut VmInner, stream_id: ObjectId) {
                 prototype: on_rejected_proto,
                 extensible: true,
             });
-            super::super::super::natives_promise::subscribe_then(
+            super::super::super::natives_promise_reaction::subscribe_then(
                 &mut g_f,
                 p,
                 on_fulfilled,

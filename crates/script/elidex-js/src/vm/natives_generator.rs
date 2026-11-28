@@ -620,7 +620,7 @@ pub(crate) fn drive_async_coroutine(
             vm.gc_enabled = false;
             let fulfill_step = alloc_async_step(vm, gen_id, false);
             let reject_step = alloc_async_step(vm, gen_id, true);
-            super::natives_promise::subscribe_then(
+            super::natives_promise_reaction::subscribe_then(
                 vm,
                 awaited,
                 fulfill_step,

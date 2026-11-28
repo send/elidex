@@ -53,6 +53,7 @@ mod natives_number;
 mod natives_object;
 mod natives_promise;
 mod natives_promise_combinator;
+mod natives_promise_reaction;
 mod natives_regexp;
 mod natives_string;
 mod natives_string_ext;

@@ -4,9 +4,8 @@
 //! `natives_promise`; this file owns the aggregator-style combinators
 //! which share an ObjectKind-variant-based closure pattern.
 
-use super::natives_promise::{
-    create_promise, create_resolver_pair, settle_promise, then_impl, then_impl_internal,
-};
+use super::natives_promise::{create_promise, create_resolver_pair, settle_promise, then_impl};
+use super::natives_promise_reaction::then_impl_internal;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     CombinatorKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseCombinatorState,

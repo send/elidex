@@ -52,7 +52,8 @@
 
 use std::collections::VecDeque;
 
-use super::super::natives_promise::{create_promise, settle_promise, subscribe_then, Settle};
+use super::super::natives_promise::{create_promise, settle_promise, Settle};
+use super::super::natives_promise_reaction::subscribe_then;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
@@ -513,7 +514,7 @@ pub(crate) fn run_start_step(
 /// entry, because `error_stream` expects it; a missing entry answers
 /// [`Settle::AlreadyFinal`], as that algorithm's step 2 would for a stream
 /// that is gone.  Otherwise it answers `error_stream`'s gate.
-// Caller: `natives_promise::fail_reaction_owner`'s `ReactionOwner::Stream`
+// Caller: `natives_promise_reaction::fail_reaction_owner`'s `ReactionOwner::Stream`
 // arm.
 pub(crate) fn fail_step(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> Settle {
     if !vm.readable_stream_states.contains_key(&stream_id) {

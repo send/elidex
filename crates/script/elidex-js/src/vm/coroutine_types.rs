@@ -203,7 +203,7 @@ pub enum ReactionTarget {
     Capability(ObjectId),
     /// An internal subscriber: the handler settles its owner itself; a
     /// failed handler call settles `owner` on its own channel
-    /// (`natives_promise::fail_reaction_owner`).
+    /// (`natives_promise_reaction::fail_reaction_owner`).
     Internal(ReactionOwner),
 }
 
