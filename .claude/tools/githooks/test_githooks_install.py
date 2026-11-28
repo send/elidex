@@ -157,6 +157,22 @@ class Shim(Base):
         self.row(SCRIPTS["shim.sh"], {"push replaced by a child of the remote tip": (replaced, "[fast-forward]")}, [
             ("GIT_NO_REPLACE_OBJECTS=1; export GIT_NO_REPLACE_OBJECTS\n", "", "push replaced by a child of the remote tip")])
 
+    def test_graft_file(self):  # PM 1240: `info/grafts` cannot make a non-fast-forward look like one either
+        def grafted(t):
+            sc = self.scratch()
+            remote = sc.commit(sc.wt, "r", rev=True)
+            sc.git(sc.wt, "checkout", "-q", "--detach", sc.base0)
+            local = sc.commit(sc.wt, "l", rev=True)
+            os.makedirs(os.path.join(sc.repo, ".git", "info"), exist_ok=True)
+            with open(os.path.join(sc.repo, ".git", "info", "grafts"), "w") as f:
+                f.write("%s %s\n" % (local, remote))  # the push now looks like a descendant of the remote tip
+            return sc.run([sc.under_test("pre-push", t), "origin", sc.remote], input="refs/heads/wtb %s refs/heads/wtb %s\n" % (local, remote))
+
+        line = "GIT_GRAFT_FILE=/dev/null; export GIT_GRAFT_FILE\n"
+        self.row(SCRIPTS["shim.sh"], {"push grafted onto the remote tip": (grafted, "[fast-forward]")}, [
+            (line, "", "push grafted onto the remote tip"),
+            (line, line.replace("; export GIT_GRAFT_FILE", ""), "push grafted onto the remote tip")])
+
     def test_q3_commit_exported(self):  # PM 1202 Q3: the hook sees the commit the shim read
         def exported(t):
             sc = self.shimmed(t, {GH + "pre-push": 'printf "%s\\n" "$ELIDEX_GITHOOKS_COMMIT" >"$STUB_RATCHET_LOG"\n'})

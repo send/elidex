@@ -8,8 +8,9 @@ A Sandbox owns one temp dir. Every process it starts gets:
   GIT_ALLOW_PROTOCOL   file           (git refuses every other transport)
   every inherited GIT_* variable dropped; a fixed author / committer identity
   PATH                 the sandbox's stub dir first: stub `gh`, `ssh` (both fail, offline) and
-                       `rustfmt` (RUSTFMT_STUB, the CLI shape of rustfmt 1.10.0 measured in the
-                       memo's §3.2), and `python3` = the running interpreter
+                       `rustfmt` (RUSTFMT_STUB, the CLI shape of rustfmt 1.10.0; the stub's own
+                       docstring says which parts the memo's §3.2 holds), and `python3` = the
+                       running interpreter
 Before a command runs in a repository, the sandbox checks it and REFUSES (raises IsolationError,
 an AssertionError: the test fails, never skips) when its common dir equals the real repository's
 -- the checkout holding the test file, `git rev-parse --path-format=absolute --git-common-dir`
@@ -82,12 +83,18 @@ def named_repos(argv, cwd, env):
 
 
 RUSTFMT_STUB = r'''
-"""Stub rustfmt: the CLI shape of rustfmt 1.10.0 (memo §3.2), not its formatter.
-stdin in, formatted text out, exit 0; a parse error -> message on stderr, exit 1; --check on stdin
-prints a diff and exits 0; --config-path <dir|file> reads the edition from <dir>/.rustfmt.toml
-(or rustfmt.toml); --edition overrides it; no config -> edition 2015. Parse model: unbalanced braces;
-`async fn` under 2015; a reserved prefix (`z"x"`) under 2021 (measured with the real rustfmt;
-the model is for the fixtures: string literals with inner words are outside it).
+"""Stub rustfmt: the CLI shape of rustfmt 1.10.0, not its formatter.
+Held in the memo's §3.2 (measured there): stdin in, formatted text out; --check on stdin prints a diff and
+exits 0; --config-path <dir> reads the edition from <dir>/.rustfmt.toml; no config -> edition 2015, under
+which `async fn` is a parse error (exit 1).
+Measured with rustfmt 1.10.0-stable on 2026-11-28, not held in §3.2 (re-run, R=~/.cargo/bin/rustfmt; dir a
+holds rustfmt.toml with edition = "2021", dir c holds .rustfmt.toml with edition = "2015"):
+  printf 'async fn f() {}\n' | $R --config-path a                # exit 0: rustfmt.toml is read too
+  printf 'async fn f() {}\n' | $R --config-path c --edition 2021 # exit 0: --edition overrides the config
+  printf 'fn f() {\n    m!(z"x");\n}\n' | $R --edition 2021       # exit 1 (reserved prefix); --edition 2018: exit 0
+  printf 'fn main() {\n' | $R --edition 2021                      # exit 1 (unclosed delimiter)
+Parse model: unbalanced braces; `async fn` under 2015; a reserved prefix (`z"x"`) under 2021 (the model is for
+the fixtures: string literals with inner words are outside it).
 Formatting model: `){` -> `) {`, trailing whitespace removed. STUB_RUSTFMT_BROKEN=1 mimics a mise
 shim in an untrusted checkout: every invocation prints a trust error and exits 1."""
 import os, re, sys

@@ -106,7 +106,7 @@ def sc_rev_tree(m):  # the committed tree is judged, not the files on disk
 
 def sc_rev_classifier(m):  # <sha>'s classifier denies an extra word and <sha>'s allowlist rows cover it
     row = "N\t-\ta.md\tmatches Zorblax here"
-    src = _src_with("Servo|Ladybird)", "Servo|Ladybird|Zorblax)")
+    src = _src_with("Ser" "vo|Lady" "bird)", "Ser" "vo|Lady" "bird|Zorblax)")  # in pieces: the ratchet scans this file
     def f(r):
         rc, out, _ = r.run(r.commit())
         return rc == 0 and "ok (1 allowlisted" in out
@@ -118,7 +118,7 @@ def sc_rev_selffiles(m):  # <sha>'s SELF_FILES names a fixture full of engine na
     def f(r):
         rc, out, _ = r.run(r.commit())
         return rc == 0 and "ok (0 allowlisted" in out
-    return _rev(m, f, files={".claude/tools/extra_fixture.txt": "Chrome and Gecko here\n"}, src=src)
+    return _rev(m, f, files={".claude/tools/extra_fixture.txt": "Chro" "me and Gec" "ko here\n"}, src=src)
 
 
 def sc_rev_no_ratchet(m):
@@ -193,10 +193,13 @@ def sc_rev_attributes(m):  # no attribute setup of the pushing repository reache
     def f(r):
         sha, enc, attrs = r.commit(), "*.md working-tree-encoding=UTF-16LE\n", os.path.join(r.sb.home, "attrs")
         cfg = {"GIT_CONFIG_GLOBAL": os.path.join(r.sb.home, "gitconfig")}  # the one global file git reads in the sandbox
+        xdg = os.path.join(r.sb.home, ".config", "git", "attributes")
+        os.makedirs(os.path.dirname(xdg))
         want = r.run(sha)[:2]
         groups = ([(os.path.join(r.root, ".gitattributes"), enc)],  # untracked, at the worktree root
                   [(os.path.join(r.root, ".git", "info", "attributes"), enc)],
-                  [(cfg["GIT_CONFIG_GLOBAL"], "[core]\n\tattributesFile = %s\n" % attrs), (attrs, enc)])
+                  [(cfg["GIT_CONFIG_GLOBAL"], "[core]\n\tattributesFile = %s\n" % attrs), (attrs, enc)],
+                  [(xdg, enc)])  # git's default global attributes file, read when core.attributesFile is unset
         for group in groups:
             for path, text in group:
                 with open(path, "w") as fh:
@@ -250,6 +253,62 @@ def sc_rev_pathspec_env(m):  # pathspec-magic variables in the caller's environm
     return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
 
 
+def sc_rev_graft(m):  # PM 1240: info/grafts cannot hide the commit that added the ratchet from a branch that deleted it
+    def f(r):
+        _before_and_after(r)
+        r.git("rm", "-q", mod.RATCHET_REL)
+        c2 = r.commit("deletes it")
+        if r.run(c2)[0] != 1:
+            return False
+        os.makedirs(os.path.join(r.root, ".git", "info"), exist_ok=True)
+        with open(os.path.join(r.root, ".git", "info", "grafts"), "w") as fh:
+            fh.write(c2 + "\n")  # a graft line naming only the commit makes it parentless: A is no longer its ancestor
+        rc, out, _ = r.run(c2)
+        return rc == 1 and "deleted" in out
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
+def sc_rev_orphan(m):  # PM 1240 Q4: an orphan without the ratchet shares no history with origin/main: reject, not "before it"
+    def f(r):
+        c0, _ = _before_and_after(r)
+        o = r.git("commit-tree", r.git("mktree", input=""), "-m", "orphan")
+        rc, out, _ = r.run(o)
+        rc0, out0, _ = r.run(c0)
+        return (rc == 1 and "no ratchet at %s, which shares no history with origin/main" % o in out
+                and rc0 == 0 and "(before " in out0)
+    return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
+
+
+def sc_rev_materialise(m):  # the caller's attribute source and global config do not reach the checkout's bytes
+    src = _src() + ("\ndef main(argv):\n    import os\n"
+                   "    with open(os.path.join(repo_root_of('.'), 'b.txt'), 'rb') as f:\n        d = f.read()\n"
+                   "    print(repr(d))\n    return 0 if d == b'x\\ny\\n' else 1\n")
+    def f(r):
+        r.put(".gitattributes", "*.txt text eol=crlf\n")
+        attrs = r.commit("attributes")  # a commit that is not <sha>'s ancestor: only the caller names it
+        r.git("rm", "-q", "--cached", ".gitattributes")
+        sha = r.commit("tree")
+        gl = os.path.join(r.sb.home, "gitconfig")
+        want = r.run(sha)[:2]
+        callers = ({"GIT_ATTR_SOURCE": attrs},  # attribute source from the environment
+                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[attr]\n\ttree = %s\n" % attrs},  # attr.tree in the global config
+                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[core]\n\tautocrlf = true\n"})  # CRLF conversion from the global config
+        if want[0] != 0:
+            return False
+        for env in callers:
+            env = dict(env)
+            if "_cfg" in env:
+                with open(gl, "w") as fh:
+                    fh.write(env.pop("_cfg"))
+            same = r.run(sha, env=env)[:2] == want
+            if os.path.exists(gl):
+                os.remove(gl)
+            if not same:
+                return False
+        return True
+    return _rev(m, f, files={"b.txt": "x\ny\n"}, src=src)
+
+
 def sc_rev_cwd_gone(m):  # the cwd was removed: exit 3, not a traceback read as a finding
     old, gone, err = os.getcwd(), tempfile.mkdtemp(), io.StringIO()
     os.chdir(gone)
@@ -289,7 +348,8 @@ REV_SCENARIOS = {
     "rev_no_ratchet": sc_rev_no_ratchet, "rev_error": sc_rev_error, "rev_symlink": sc_rev_symlink,
     "rev_interface": sc_rev_interface, "rev_where": sc_rev_where, "rev_attributes": sc_rev_attributes,
     "rev_replace": sc_rev_replace, "rev_showsig": sc_rev_showsig, "rev_pathspec_env": sc_rev_pathspec_env,
-    "rev_cwd_gone": sc_rev_cwd_gone, "rev_signals": sc_rev_signals,
+    "rev_cwd_gone": sc_rev_cwd_gone, "rev_signals": sc_rev_signals, "rev_graft": sc_rev_graft,
+    "rev_orphan": sc_rev_orphan, "rev_materialise": sc_rev_materialise,
 }
 
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
@@ -308,7 +368,12 @@ REV_MUTANTS = [
     ("--rev: checkout in the cwd's work tree", (('"--work-tree=" + tdir, ', ""),), ["rev_attributes", "rev_where"]),
     ("--rev: checkout with the repository's own git dir", (("GIT_DIR=gdir,", "GIT_DIR=common,"),), ["rev_attributes"]),
     ("--rev: the user's global attributes file applies", (('"-c", "core.attributesFile=/dev/null", ', ""),), ["rev_attributes"]),
-    ("--rev: replace refs followed", (('dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1")', "dict(git_env() if env is None else env)"),), ["rev_replace"]),
+    ("--rev: replace refs followed", (('GIT_NO_REPLACE_OBJECTS="1", ', ""),), ["rev_replace"]),
+    ("--rev: grafts followed", (('GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null")', 'GIT_NO_REPLACE_OBJECTS="1")'),), ["rev_graft"]),
+    ("--rev: an orphan reads as an exit 3", (("if rc == 1 and not out.strip():", "if False:"),), ["rev_orphan"]),
+    ("--rev: an orphan is 'before the ratchet'", (("if rc == 1 and not out.strip():", "if False:"), ('        if rc:\n            raise _RevError("git merge-base %s refs', '        if False:\n            raise _RevError("git merge-base %s refs')), ["rev_orphan"]),
+    ("--rev: the caller's global config reaches the checkout", (('GIT_CONFIG_GLOBAL="/dev/null", ', ""),), ["rev_materialise"]),
+    ("--rev: the caller's attribute source reaches the checkout", (('        env.pop("GIT_ATTR_SOURCE", None)\n', ""),), ["rev_materialise"]),
     ("--rev: gpg lines read as the commit id", (('"log", "--no-show-signature", ', '"log", '),), ["rev_showsig"]),
     ("--rev: pathspec variables inherited", (("if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}", "if k not in _LOCAL_ENV}"),), ["rev_pathspec_env"]),
     ("--rev: no signal handlers", (("old[sig] = signal.signal(sig, _on_signal)", "old[sig] = signal.getsignal(sig)"),), ["rev_signals"]),

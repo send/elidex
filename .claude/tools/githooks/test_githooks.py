@@ -1,7 +1,7 @@
 """Control + mutant tests for the elidex pre-push and pre-commit hooks (docs/plans/2026-11-agent-neutral-git-guards-p1a.md
 §4.6 and the P1a rows of §6 for II1-II9 and VI1-VI5). The shim, installer and isolation rows are in
 test_githooks_install.py, the ratchet's `--rev` rows in test_ecs_mission_ratchet_rev.py; the shared fixtures and the
-case model are in githooks_testlib.py. Hooks run with git's exec-path first on PATH (measured), so a case that needs a
+case model are in githooks_testlib.py. Hooks run with git's exec-path first on PATH (measured, memo §3.2), so a case that needs a
 fake `git` runs the script directly.
 """
 import importlib.util
@@ -427,13 +427,15 @@ class PreCommit(Base):
                     sc.write(sc.repo, {"b.rs": BAD + "fn g(){}\n"})
                     sc.git(sc.repo, "add", "b.rs")
                 rc, err = sc.commit_rc(cwd=sc.repo, env={"ELIDEX_FMT_OK": tree if value != "1" else "1"})
-                return rc, err, failed(("no 'is skipped' notice", value != "tree" or "is skipped" in err))
+                return rc, err, failed(("no 'is skipped' notice", value != "tree" or "is skipped" in err),
+                                       ("a matching opt-out also prints the mismatch note", value != "tree" or "is not the staged tree" not in err))
             return case
 
         self.row(SCRIPTS["pre-commit"], {"staged tree": (opt("tree"), None), "ELIDEX_FMT_OK=1": (opt("1"), "b.rs"),
                                 "tree before re-stage": (opt("stale"), "b.rs")}, [
             ('[ "$ELIDEX_FMT_OK" = "$tree" ]', "true", ("ELIDEX_FMT_OK=1", "tree before re-stage")),
             ("tree=$(git write-tree)", "tree=$(git rev-parse 'HEAD^{tree}')", "staged tree"),
+            ('  else\n    echo "elidex pre-commit: note: ELIDEX_FMT_OK=$ELIDEX_FMT_OK is not', '  fi; if true; then\n    echo "elidex pre-commit: note: ELIDEX_FMT_OK=$ELIDEX_FMT_OK is not', "staged tree"),
         ])
 
     def test_vi4_config(self):

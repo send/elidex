@@ -47,8 +47,9 @@ if [ -n "${ELIDEX_FMT_OK-}" ]; then
   if [ "$ELIDEX_FMT_OK" = "$tree" ]; then
     echo "elidex pre-commit: note: ELIDEX_FMT_OK names the staged tree $tree; the rustfmt check is skipped for this commit" >&2
     : >"$tmp/names" # the opt-out skips formatting only; a non-regular entry is still rejected
+  else
+    echo "elidex pre-commit: note: ELIDEX_FMT_OK=$ELIDEX_FMT_OK is not the staged tree $tree; checking (to skip, stage first and set ELIDEX_FMT_OK=\$(git write-tree))" >&2
   fi
-  echo "elidex pre-commit: note: ELIDEX_FMT_OK=$ELIDEX_FMT_OK is not the staged tree $tree; checking (to skip, stage first and set ELIDEX_FMT_OK=\$(git write-tree))" >&2
 fi
 
 # Step 4: rustfmt must be able to start.

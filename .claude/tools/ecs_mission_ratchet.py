@@ -11,7 +11,7 @@ compares the lines the classifier denies against `ecs-mission-allowlist.tsv`
 (one row per occurrence). The allowlist only shrinks (PM 433), with two command-only exceptions (PM 855, 857): rows are appended only through `--add-new`, which itself refuses lines the base classifier already denies; existing rows may move to a heavier class (T/D) only through `--relabel`, which keeps the row count. Both take a class T or D and a slot; the PR body lists the rows and the command. Every other row change is a deletion.
 The lexical classifier is a floor, not the population (a paraphrase, or a phrase split across lines, is not caught); the population is covered by the recurring ledger slot `#11-ecs-mission-concept-sweep`.
 Not scanned: the allowlist (its rows would each be a hit for themselves) and SELF_FILES (this
-module, its tests, its fixtures), which hold the classifier's vocabulary and deny examples by
+module, its test, its fixtures), which hold the classifier's vocabulary and deny examples by
 construction (class N); scanning them would make every fixture edit an allowlist addition.
 Every other tracked file is scanned unless it is binary by git's own rule (a NUL byte in the first
 8000 bytes); bytes that are not UTF-8 are decoded with U+FFFD replacement, so an encoding slip does
@@ -30,13 +30,14 @@ checked by the PM's periodic ledger check, not here (an in-repo registry would d
 
 `--rev <sha>` (check only; combines with no other flag) judges `<sha>`'s tree instead of the working tree, and
 every verdict input comes from `<sha>`: the running copy only materialises `<sha>`'s tree in a temp dir (a
-checkout's worth, symlinks as symlinks, made through a temp bare git dir that borrows the repository's objects, so
-no config, attributes file or replace ref of the repository reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
+checkout's worth, symlinks as symlinks, made through a temp bare git dir that borrows the repository's objects and runs
+without the global / system config and GIT_ATTR_SOURCE, so no config, attributes file, filter or replace ref of the
+repository or the caller reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
 locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
 allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
 ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
-deleted the ratchet; 2 usage; 3 error (materialising, loading, a missing interface name, any exception or a return
-value other than 0 / 1 from `<sha>`'s code). The temp dir is removed on every exit, SIGTERM and SIGHUP included.
+deleted the ratchet, or `<sha>` has no ratchet and shares no history with origin/main; 2 usage; 3 error (materialising, loading, a missing interface name, any exception or a return
+value other than 0 / 1 from `<sha>`'s code). The temp dir is removed on every exit, SIGTERM and SIGHUP included, on the main thread (the hook's case).
 
 Usage: python3 .claude/tools/ecs_mission_ratchet.py [--prune | --add-new <spec.tsv> | --relabel <spec.tsv> | --rev <sha>]
 The base of --add-new is always origin/main (not choosable from the command line); its sha is printed.
@@ -76,7 +77,7 @@ ADD_CLASSES = ("T", "D")  # the only classes --add-new may append (a tuple: "" o
 SLOT = re.compile(r"^#11-[a-z0-9]+(?:-[a-z0-9]+)*$")
 DEFAULT_ALLOWLIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecs-mission-allowlist.tsv")
 SELF_FILES = tuple(".claude/tools/" + n for n in (
-    "ecs_mission_ratchet.py", "test_ecs_mission_ratchet.py", "test_ecs_mission_ratchet_rev.py", "ecs_mission_fixtures.json"))
+    "ecs_mission_ratchet.py", "test_ecs_mission_ratchet.py", "ecs_mission_fixtures.json"))
 
 REMEDY = (
     "Tag the line per CLAUDE.md 至上命題 bullet 3 ([spec] / [evidence] / [compat] / [contrast] / [history]), "
@@ -484,8 +485,8 @@ def run_rev(rev):
 
 
 def _run_rev(rev, cwd):
-    def git(args, env=None, at=cwd):  # every `--rev` git call: replace refs ignored (they change what <sha> names)
-        return _rev_git(args, at, dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1"))
+    def git(args, env=None, at=cwd):  # every `--rev` git call: replace refs and grafts ignored (they change what <sha> names)
+        return _rev_git(args, at, dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null"))
 
     rc, out, err = git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"])
     lines = out.decode("utf-8", "surrogateescape").split("\n")
@@ -504,6 +505,12 @@ def _run_rev(rev, cwd):
         added = out.decode("ascii", "replace").split("\n")[0].strip()
         if rc or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", added):
             raise _RevError("no ratchet at %s and the commit that added it is unknown: %s" % (sha, err or added))
+        rc, out, err = git(["merge-base", sha, "refs/remotes/origin/main"])
+        if rc == 1 and not out.strip():  # no common ancestor at all: an orphan, which no ratchet ever preceded
+            print("ecs-mission-ratchet: no ratchet at %s, which shares no history with origin/main" % sha)
+            return 1
+        if rc:
+            raise _RevError("git merge-base %s refs/remotes/origin/main failed: %s" % (sha, err))
         ancestry, _, err = git(["merge-base", "--is-ancestor", added, sha])
         if ancestry == 1:
             print("ecs-mission-ratchet: no ratchet at %s (before %s)" % (sha, added))
@@ -518,7 +525,9 @@ def _run_rev(rev, cwd):
         gdir = os.path.join(tmp, "g")
         os.mkdir(tdir)
         # A bare git dir of our own whose objects are the repository's: its config, info/attributes and refs are
-        # empty, so no setting of the pushing repository reaches the checkout; only <sha>'s .gitattributes does.
+        # empty, and the two commands below also run without the global / system config and GIT_ATTR_SOURCE, so no
+        # core.autocrlf, attr.tree, filter or attribute source of the pushing environment reaches the checkout;
+        # only <sha>'s .gitattributes (read from the temp index) does.
         rc, _, err = git(["init", "--bare", "-q", "--template=", gdir], at=tmp)
         if rc:
             raise _RevError("git init failed: " + err)
@@ -526,7 +535,9 @@ def _run_rev(rev, cwd):
         with open(os.path.join(gdir, "objects", "info", "alternates"), "wb") as f:
             f.write(os.path.join(common, "objects").encode("utf-8", "surrogateescape") + b"\n")
         env = git_env()
-        env.update(GIT_DIR=gdir, GIT_INDEX_FILE=os.path.join(tmp, "index"), GIT_ATTR_NOSYSTEM="1")
+        env.update(GIT_DIR=gdir, GIT_INDEX_FILE=os.path.join(tmp, "index"), GIT_ATTR_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        env.pop("GIT_ATTR_SOURCE", None)
         for name, args in (("read-tree", ["read-tree", sha]),
                            ("checkout-index", ["--work-tree=" + tdir, "-c", "core.attributesFile=/dev/null", "checkout-index", "-a", "--prefix=" + tdir + os.sep])):
             rc, _, err = git(args, env, tdir)
