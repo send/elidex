@@ -11,7 +11,7 @@ compares the lines the classifier denies against `ecs-mission-allowlist.tsv`
 (one row per occurrence). The allowlist only shrinks (PM 433), with two command-only exceptions (PM 855, 857): rows are appended only through `--add-new`, which itself refuses lines the base classifier already denies; existing rows may move to a heavier class (T/D) only through `--relabel`, which keeps the row count. Both take a class T or D and a slot; the PR body lists the rows and the command. Every other row change is a deletion.
 The lexical classifier is a floor, not the population (a paraphrase, or a phrase split across lines, is not caught); the population is covered by the recurring ledger slot `#11-ecs-mission-concept-sweep`.
 Not scanned: the allowlist (its rows would each be a hit for themselves) and SELF_FILES (this
-module, its test, its fixtures), which hold the classifier's vocabulary and deny examples by
+module, its tests, its fixtures), which hold the classifier's vocabulary and deny examples by
 construction (class N); scanning them would make every fixture edit an allowlist addition.
 Every other tracked file is scanned unless it is binary by git's own rule (a NUL byte in the first
 8000 bytes); bytes that are not UTF-8 are decoded with U+FFFD replacement, so an encoding slip does
@@ -76,7 +76,7 @@ ADD_CLASSES = ("T", "D")  # the only classes --add-new may append (a tuple: "" o
 SLOT = re.compile(r"^#11-[a-z0-9]+(?:-[a-z0-9]+)*$")
 DEFAULT_ALLOWLIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecs-mission-allowlist.tsv")
 SELF_FILES = tuple(".claude/tools/" + n for n in (
-    "ecs_mission_ratchet.py", "test_ecs_mission_ratchet.py", "ecs_mission_fixtures.json"))
+    "ecs_mission_ratchet.py", "test_ecs_mission_ratchet.py", "test_ecs_mission_ratchet_rev.py", "ecs_mission_fixtures.json"))
 
 REMEDY = (
     "Tag the line per CLAUDE.md 至上命題 bullet 3 ([spec] / [evidence] / [compat] / [contrast] / [history]), "

@@ -15,7 +15,6 @@ import importlib.util
 import os
 import re
 import shutil
-import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -204,7 +203,7 @@ def describe(result):
     return "rc=%d%s\n%s" % (result[0], "".join("; " + m for m in extra), result[1])
 
 
-class Base(unittest.TestCase):
+class Base(object):  # a mixin: each member file defines its own `Base(lib.Base, unittest.TestCase)`
     def setUp(self):
         self.sb = iso.Sandbox(__file__)
         self.addCleanup(self.sb.close)

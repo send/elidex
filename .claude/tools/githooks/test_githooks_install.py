@@ -9,7 +9,12 @@ _spec = importlib.util.spec_from_file_location("githooks_testlib", os.path.join(
 lib = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lib)
 BAD = lib.BAD
-Base = lib.Base
+
+
+class Base(lib.Base, unittest.TestCase):
+    pass
+
+
 GH = lib.GH
 HERE = lib.HERE
 ISO_TEXT = lib.ISO_TEXT

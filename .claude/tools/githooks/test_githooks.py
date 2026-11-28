@@ -15,7 +15,12 @@ BAD = lib.BAD
 GOOD = lib.GOOD
 UNPARSABLE = lib.UNPARSABLE
 ALLOW = lib.ALLOW
-Base = lib.Base
+
+
+class Base(lib.Base, unittest.TestCase):
+    pass
+
+
 EDITION_2018_ONLY = lib.EDITION_2018_ONLY
 LINE = lib.LINE
 RATCHET = lib.RATCHET
