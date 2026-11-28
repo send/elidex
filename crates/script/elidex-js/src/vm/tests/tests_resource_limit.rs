@@ -276,28 +276,30 @@ fn rl_nested_failure_keeps_kind() {
 
 // ── CP-3 ────────────────────────────────────────────────────────────────────
 
+/// A VM bound to a fresh session and document (boxed, so the bound
+/// pointers stay put while the tuple moves).
+#[cfg(feature = "engine")]
+fn bound_vm() -> (
+    Vm,
+    Box<elidex_script_session::SessionCore>,
+    Box<elidex_ecs::EcsDom>,
+    elidex_ecs::Entity,
+) {
+    let mut vm = Vm::new();
+    let mut session = Box::new(elidex_script_session::SessionCore::new());
+    let mut dom = Box::new(elidex_ecs::EcsDom::new());
+    let doc = dom.create_document_root();
+    #[allow(unsafe_code)]
+    unsafe {
+        super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    (vm, session, dom, doc)
+}
+
 #[cfg(feature = "engine")]
 mod wasm {
-    use super::super::super::test_helpers::bind_vm;
     use super::super::tests_wasm::ANSWER_MODULE_BYTES_JS;
     use super::*;
-
-    fn bound_vm() -> (
-        Vm,
-        Box<elidex_script_session::SessionCore>,
-        Box<elidex_ecs::EcsDom>,
-        elidex_ecs::Entity,
-    ) {
-        let mut vm = Vm::new();
-        let mut session = Box::new(elidex_script_session::SessionCore::new());
-        let mut dom = Box::new(elidex_ecs::EcsDom::new());
-        let doc = dom.create_document_root();
-        #[allow(unsafe_code)]
-        unsafe {
-            bind_vm(&mut vm, &mut session, &mut dom, doc);
-        }
-        (vm, session, dom, doc)
-    }
 
     #[test]
     fn rl_cp3a_wasm_call_entry_failure_retry() {
@@ -391,6 +393,9 @@ fn rl_vm_eval_compile_resource_limit_kind() {
     // A parse error stays `CompileError`.
     let err = vm.eval("let let = 1;").unwrap_err();
     assert!(matches!(err.kind, VmErrorKind::CompileError), "got {err:?}");
+
+    #[cfg(feature = "engine")]
+    boundary::script_engine_eval_compile_half();
 }
 
 // ── B-1 / B-2: errors raised inside `run()` are catchable ───────────────────
@@ -440,4 +445,248 @@ fn rl_computed_accessor_key_error_is_catchable() {
         &mut vm,
         "r !== undefined && r.name === 'RangeError'"
     ));
+}
+
+// ── The engine boundary (§4.5): D-14, BC-1…BC-3 ─────────────────────────────
+
+#[cfg(feature = "engine")]
+mod boundary {
+    use elidex_ecs::{Attributes, EcsDom, Entity};
+    use elidex_script_session::event_dispatch::{script_dispatch_event, DispatchEvent};
+    use elidex_script_session::{EventListeners, ListenerId, ScriptEngine, SessionCore};
+
+    use super::*;
+    use crate::engine::ElidexJsEngine;
+    use crate::tests_engine_common::with_bound_ctx;
+
+    /// An engine, a session and a document with one `<button>` target in it.
+    fn fixture() -> (ElidexJsEngine, SessionCore, EcsDom, Entity, Entity) {
+        let engine = ElidexJsEngine::new();
+        let session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let target = dom.create_element_ownerless_fixture("button", Attributes::default());
+        assert!(dom.append_child(doc, target));
+        (engine, session, dom, doc, target)
+    }
+
+    fn global_number(engine: &mut ElidexJsEngine, name: &str) -> f64 {
+        match engine.vm().get_global(name) {
+            Some(JsValue::Number(n)) => n,
+            other => panic!("expected a number in {name}, got {other:?}"),
+        }
+    }
+
+    /// The target's listener ids, in registration order.
+    fn listener_ids(engine: &mut ElidexJsEngine, target: Entity) -> Vec<ListenerId> {
+        let dom = engine.bound_dom_mut().expect("bound");
+        let listeners = dom
+            .world()
+            .get::<&EventListeners>(target)
+            .expect("the target has listeners");
+        listeners.ids().collect()
+    }
+
+    /// Whether `id` is still registered on `target` (session side) or still
+    /// holds its callable (engine side).
+    fn listener_present(
+        engine: &mut ElidexJsEngine,
+        target: Entity,
+        id: ListenerId,
+    ) -> (bool, bool) {
+        let registered = {
+            let dom = engine.bound_dom_mut().expect("bound");
+            dom.world()
+                .get::<&EventListeners>(target)
+                .is_ok_and(|l| l.find_entry(id).is_some())
+        };
+        let callable = engine
+            .vm()
+            .host_data()
+            .expect("HostData installed")
+            .get_listener(id)
+            .is_some();
+        (registered, callable)
+    }
+
+    /// The `ScriptEngine` half of `rl_vm_eval_compile_resource_limit_kind`:
+    /// `ElidexJsEngine::eval` keeps the compile channel's kind.
+    pub(super) fn script_engine_eval_compile_half() {
+        let (mut engine, mut session, mut dom, doc, _target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            let n = dry_run(CheckKind::Compile, || {
+                let r = ScriptEngine::eval(engine, "1", ctx);
+                assert!(r.error.is_none(), "dry run: {:?}", r.error);
+            });
+            let r = {
+                let armed = inject(InjectAt::Compile(n));
+                let r = ScriptEngine::eval(engine, "1", ctx);
+                assert!(armed.fired());
+                r
+            };
+            let msg = r.error.expect("the failed eval carries a message");
+            assert!(
+                msg.starts_with(&format!("RangeError: {STACK_EXHAUSTED_MSG}")),
+                "got {msg}"
+            );
+        });
+    }
+
+    // ── D-14: the session loop's `call_listener` ────────────────────────────
+
+    /// A `once` listener that throws is consumed by the throw: removed before
+    /// the call (DOM §2.9 *inner invoke* step 2.5), its callable dropped after
+    /// it, and the error reported (step 2.13.1; the stderr report is not
+    /// pinned, §9 item 4).
+    #[test]
+    fn rl_ua_dispatch_once_listener_threw_is_removed() {
+        let (mut engine, mut session, mut dom, doc, target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            let wrapper = engine.vm().inner.create_element_wrapper(target);
+            engine.vm().set_global("el", JsValue::Object(wrapper));
+            engine
+                .vm()
+                .eval(
+                    "globalThis.a = 0; globalThis.c = 0; \
+                     el.addEventListener('x', function A() { a++; throw 1 }, { once: true }); \
+                     el.addEventListener('x', function C() { c++ });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, target);
+            assert_eq!(ids.len(), 2);
+            let a_id = ids[0];
+
+            let mut event = DispatchEvent::new_composed("x", target);
+            script_dispatch_event(engine, &mut event, ctx);
+
+            assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
+            assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
+            assert_eq!(
+                listener_present(engine, target, a_id),
+                (false, false),
+                "A is gone and its callable dropped"
+            );
+
+            let mut again = DispatchEvent::new_composed("x", target);
+            script_dispatch_event(engine, &mut again, ctx);
+            assert_eq!(global_number(engine, "a"), 1.0, "A is not run again");
+            assert_eq!(global_number(engine, "c"), 2.0);
+        });
+    }
+
+    /// A bound native `once` listener whose second callee hits the limit: the
+    /// first callee's effect stands, the listener is consumed, and it is not
+    /// re-run (D-P0-2).  Entries: the listener, `h`, `h`.
+    #[test]
+    fn rl_bound_native_once_listener_consumed_not_rerun() {
+        let (mut engine, mut session, mut dom, doc, target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            let wrapper = engine.vm().inner.create_element_wrapper(target);
+            engine.vm().set_global("el", JsValue::Object(wrapper));
+            engine
+                .vm()
+                .eval(
+                    "globalThis.c = 0; function h() { c++ } \
+                     el.addEventListener('x', [].forEach.bind([1, 2], h), { once: true });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, target);
+            assert_eq!(ids.len(), 1);
+
+            let mut event = DispatchEvent::new_composed("x", target);
+            {
+                let armed = inject(InjectAt::Entry(EntryKind::Call, 3));
+                script_dispatch_event(engine, &mut event, ctx);
+                assert!(armed.fired());
+            }
+            assert_eq!(
+                global_number(engine, "c"),
+                1.0,
+                "the first h ran, the second did not"
+            );
+            assert_eq!(
+                listener_present(engine, target, ids[0]),
+                (false, false),
+                "the listener is consumed (step 2.5 stands)"
+            );
+
+            let mut again = DispatchEvent::new_composed("x", target);
+            script_dispatch_event(engine, &mut again, ctx);
+            assert_eq!(global_number(engine, "c"), 1.0, "not re-run");
+        });
+    }
+
+    // ── BC-3: the traversal filter ──────────────────────────────────────────
+
+    const TREE: &str = "globalThis.root = document.createElement('div'); \
+                        globalThis.first = document.createElement('section'); \
+                        root.appendChild(first); \
+                        root.appendChild(document.createElement('aside')); \
+                        globalThis.r = undefined;";
+
+    /// The filter's call hits the limit: the step throws `RangeError`, writes
+    /// nothing (`currentNode` unchanged) and unsets the active flag, so the
+    /// next step runs the filter again (DOM §6 *filter* step 6).
+    #[test]
+    fn rl_tree_walker_filter_entry_failure_kind() {
+        let (mut vm, _session, _dom, _doc) = bound_vm();
+        vm.eval(TREE).unwrap();
+        vm.eval(
+            "globalThis.f = { acceptNode() { return 1 } }; \
+             globalThis.w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f); \
+             globalThis.cur = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f);",
+        )
+        .unwrap();
+        let body = "try { cur.nextNode() } catch (e) { r = e.name }";
+        // Dry run on a second walker over the same tree: the filter's call is
+        // the body's last Call check.
+        let n = dry_run(CheckKind::Entry(EntryKind::Call), || {
+            vm.eval(body).unwrap();
+        });
+        vm.eval("cur = w; r = undefined;").unwrap();
+        {
+            let armed = inject(InjectAt::Entry(EntryKind::Call, n));
+            vm.eval(body).unwrap();
+            assert!(armed.fired());
+        }
+        assert_eq!(eval_string(&mut vm, "r"), "RangeError");
+        assert!(
+            eval_bool(&mut vm, "w.currentNode === root"),
+            "currentNode unchanged"
+        );
+        assert!(
+            eval_bool(&mut vm, "w.nextNode() === first"),
+            "the active flag was unset: the next step runs the filter"
+        );
+        vm.unbind();
+    }
+
+    /// A filter that throws: the step rethrows the value, never returns
+    /// `null` (the null arms removed by §4.5), for both traversal protos.
+    #[test]
+    fn rl_tree_walker_filter_throw_propagates_not_null() {
+        let (mut vm, _session, _dom, _doc) = bound_vm();
+        vm.eval(TREE).unwrap();
+        vm.eval(
+            "globalThis.f = { acceptNode() { throw 1 } }; \
+             try { document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f).nextNode(); \
+                   r = 'returned' } catch (e) { r = e }",
+        )
+        .unwrap();
+        assert!(
+            eval_bool(&mut vm, "r === 1"),
+            "TreeWalker: the thrown value"
+        );
+        vm.eval(
+            "r = undefined; \
+             try { document.createNodeIterator(root, NodeFilter.SHOW_ELEMENT, f).nextNode(); \
+                   r = 'returned' } catch (e) { r = e }",
+        )
+        .unwrap();
+        assert!(
+            eval_bool(&mut vm, "r === 1"),
+            "NodeIterator: the thrown value"
+        );
+        vm.unbind();
+    }
 }
