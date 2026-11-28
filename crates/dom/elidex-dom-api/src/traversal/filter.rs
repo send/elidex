@@ -8,7 +8,7 @@ use super::accepts;
 // FilterAction trait + step_with_filter (engine-indep algorithm hoist)
 // ---------------------------------------------------------------------------
 
-/// Outcome of a `NodeFilter` callback per WHATWG DOM §7.3.
+/// Outcome of a `NodeFilter` callback per WHATWG DOM §6.3.
 ///
 /// Distinct from raw `u16` so VM-side callers `(1 | 2 | _)` → enum
 /// coercion happens at the marshalling boundary (`vm/host/node_filter_dispatch.rs`).
@@ -16,7 +16,7 @@ use super::accepts;
 pub enum NodeFilterResult {
     /// Accept this node; return it from the traversal.
     Accept,
-    /// Reject this node AND skip its descendants. Per WHATWG DOM §7.3:
+    /// Reject this node AND skip its descendants. Per WHATWG DOM §6.3:
     /// pre-order traversal ([`step_with_filter`]) walks past the
     /// rejected subtree to the rejected node's next sibling / ancestor
     /// sibling; sibling-only walks (`nextSibling` / `previousSibling`)
@@ -67,7 +67,7 @@ impl NodeFilterResult {
 #[derive(Debug)]
 pub enum FilterError {
     /// The JS callback was already running for this traversal —
-    /// per WHATWG §7.2 "TreeWalker filter is active flag", re-entrant
+    /// per WHATWG DOM §6 "is active" (*filter a node* step 1), re-entrant
     /// invocation throws `InvalidStateError`.
     AlreadyActive,
     /// The JS callback threw — propagated up the traversal step.
@@ -81,7 +81,7 @@ pub enum FilterError {
 /// resolves the JS `NodeFilter` callback, sets the active-flag,
 /// invokes it, parses the return value via
 /// [`NodeFilterResult::from_unsigned_short`], and clears the
-/// active-flag on drop. WHATWG DOM §7.3 defines the `NodeFilter`
+/// active-flag on drop. WHATWG DOM §6.3 defines the `NodeFilter`
 /// callback interface — `acceptNode(node)` returning a
 /// `FILTER_ACCEPT` / `FILTER_REJECT` / `FILTER_SKIP` constant.
 pub trait FilterAction {
@@ -91,11 +91,11 @@ pub trait FilterAction {
 }
 
 // ---------------------------------------------------------------------------
-// Filter-aware direction-specific traversal (WHATWG DOM §6.4)
+// Filter-aware direction-specific traversal (WHATWG DOM §6 *filter a node*; §6.1 / §6.2)
 // ---------------------------------------------------------------------------
 
 /// Internal `Skip` / `Reject` result that respects the spec's
-/// "filter callback applied AFTER whatToShow filter" ordering (§6.4
+/// "filter callback applied AFTER whatToShow filter" ordering (§6.2
 /// "traverse children" steps 1.2-1.3 / "traverse siblings" 1.2-1.3 /
 /// "parentNode" 2.2-2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +111,7 @@ pub(super) enum FilterDecision {
 }
 
 /// Apply `whatToShow` THEN `filter` to `node` and return the merged
-/// decision per WHATWG §6.4 "filter" algorithm.
+/// decision per WHATWG DOM §6 *filter a node*.
 pub(super) fn classify<F: FilterAction>(
     node: Entity,
     what_to_show: u32,

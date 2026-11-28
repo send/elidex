@@ -9,7 +9,7 @@ use super::{accepts, next_in_preorder, next_in_preorder_skip_subtree, prev_in_pr
 // TreeWalker
 // ===========================================================================
 
-/// `TreeWalker` — filtered tree traversal (WHATWG DOM §7.2).
+/// `TreeWalker` — filtered tree traversal (WHATWG DOM §6.2).
 ///
 /// `current_node` can be moved by the traversal methods. The walker never
 /// moves outside the subtree rooted at `root`.
@@ -238,7 +238,7 @@ pub fn step_with_filter<F: FilterAction>(
     }
 }
 
-/// WHATWG §6.4 "traverseChildren" algorithm — apply filter to
+/// WHATWG DOM §6.2 "traverse children" algorithm — apply filter to
 /// first/last child and walk per spec.
 ///
 /// On Accept: moves `walker.current_node` and returns the node.
@@ -318,7 +318,7 @@ pub(super) fn traverse_children_filtered<F: FilterAction>(
     }
 }
 
-/// WHATWG §6.4 "traverseSiblings" — apply filter to next/prev sibling.
+/// WHATWG DOM §6.2 "traverse siblings" — apply filter to next/prev sibling.
 pub fn step_with_filter_next_sibling<F: FilterAction>(
     walker: &mut TreeWalker,
     dom: &EcsDom,
@@ -342,7 +342,7 @@ pub(super) fn traverse_siblings_filtered<F: FilterAction>(
     filter: &mut F,
     next: bool,
 ) -> Result<Option<Entity>, FilterError> {
-    // WHATWG §6.4 "traverseSiblings" step 2: if node is root, return
+    // WHATWG DOM §6.2 "traverse siblings" step 2: if node is root, return
     // null.  Without this early-out, `get_next_sibling` /
     // `get_prev_sibling` on the root would walk OUT of the walker's
     // subtree — the inner loop's `parent != walker.root` check below
@@ -402,7 +402,7 @@ pub(super) fn traverse_siblings_filtered<F: FilterAction>(
     }
 }
 
-/// WHATWG §6.4 "parentNode" — walk ancestors and apply filter.
+/// WHATWG DOM §6.2 "parentNode" — walk ancestors and apply filter.
 /// Per spec, parentNode treats Reject as Skip (no subtree pruning in
 /// ancestor walks; the rejected ancestor has no descendant of
 /// `currentNode` that we'd avoid by pruning).
@@ -416,7 +416,7 @@ pub fn step_with_filter_parent_node<F: FilterAction>(
         let Some(parent) = dom.get_parent(node) else {
             return Ok(None);
         };
-        // Copilot R19: WHATWG §6.4 parentNode steps 2-3 — after
+        // Copilot R19: WHATWG DOM §6.2 parentNode steps 2-3 — after
         // ascending to `parent`, filter it FIRST.  The walker's
         // root is in-scope: if it passes whatToShow + filter, it
         // is a valid return value.  The loop's `node != root`
@@ -426,7 +426,7 @@ pub fn step_with_filter_parent_node<F: FilterAction>(
         // violation (DOM §6.2 TreeWalker `parentNode()` step 2.2 DOES return the
         // root when the root passes the filter).
         //
-        // Reject ≡ Skip in ancestor walks per spec §6.4.4.
+        // Reject ≡ Skip in ancestor walks per spec §6.2 (parentNode).
         if accepts(parent, walker.what_to_show, dom) {
             match filter.accept(parent)? {
                 NodeFilterResult::Accept => {
@@ -441,7 +441,7 @@ pub fn step_with_filter_parent_node<F: FilterAction>(
     Ok(None)
 }
 
-/// WHATWG §6.4 "previousNode" — reverse pre-order with filter.
+/// WHATWG DOM §6.2 "previousNode" — reverse pre-order with filter.
 /// Implements the spec algorithm: for each prev-sibling chain, classify
 /// the candidate; if Accept, return; if not Reject AND it has a child,
 /// descend to last child and reclassify; loop.  If sibling chain
@@ -459,7 +459,7 @@ pub fn step_with_filter_previous_node<F: FilterAction>(
             return Ok(None);
         }
         // Walk prev-siblings of `node` (and descend into each through
-        // its filtered-last-descendant chain) per spec §6.4
+        // its filtered-last-descendant chain) per spec §6.2
         // previousNode steps 2-3.
         let mut maybe_sibling = dom.get_prev_sibling(node);
         while let Some(mut candidate) = maybe_sibling {
@@ -489,7 +489,7 @@ pub fn step_with_filter_previous_node<F: FilterAction>(
         let Some(parent) = dom.get_parent(node) else {
             return Ok(None);
         };
-        // Copilot R7: per WHATWG §6.4 previousNode steps 4-5, when
+        // Copilot R7: per WHATWG DOM §6.2 previousNode steps 4-5, when
         // the ancestor walk reaches the walker's root the traversal
         // terminates without yielding the root itself.  Stop here
         // before classifying.

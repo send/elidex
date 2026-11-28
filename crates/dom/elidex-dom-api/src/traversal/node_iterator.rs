@@ -81,15 +81,18 @@ pub(super) fn traverse_node_iterator_filtered<F: FilterAction>(
 }
 
 // ===========================================================================
-// NodeIterator pre-removing-steps adjustment (WHATWG DOM §6.1 step 1)
+// NodeIterator pre-remove steps adjustment (WHATWG DOM §6.1 "NodeIterator pre-remove steps")
 // ===========================================================================
 
-/// Apply WHATWG DOM §6.1 "NodeIterator pre-removing steps" to a
+/// Apply WHATWG DOM §6.1 "NodeIterator pre-remove steps" to a
 /// single registered iterator state, called by
 /// `crate::mutation_bridge::MutationBridge` (its
 /// `after_remove_with_descendants` impl).
 ///
-/// **Spec recap (current WHATWG §6.1, 2-branch algorithm):**
+/// #11-nodeiterator-candidate-reference: defect against the current WHATWG DOM §6.1 text, which also adjusts a
+/// "candidate reference" (no such state here); the recap below follows an older text.
+///
+/// **Spec recap (WHATWG DOM §6.1, 2-branch algorithm):**
 ///
 /// - Branch (a) — `removed` is an inclusive ancestor of
 ///   `state.reference`: walk forward in tree order past `removed`'s
@@ -148,7 +151,7 @@ pub fn adjust_node_iterator_for_removal(
         return;
     }
 
-    // Branch (a): adjust per WHATWG §6.1 pre-removing steps.
+    // Branch (a): adjust per WHATWG DOM §6.1 NodeIterator pre-remove steps.
     //
     // Post-detach invariant (Copilot R3): `fire_after_remove_with_
     // descendants` runs AFTER the engine has detached `removed`
@@ -198,7 +201,7 @@ pub fn adjust_node_iterator_for_removal(
         };
         // Copilot R7: when the previous-side seed is a sibling of the
         // removed subtree (not `parent` itself when `removed_index ==
-        // 0`), WHATWG §6.1 pre-removing steps choose that sibling's
+        // 0`), WHATWG DOM §6.1 NodeIterator pre-remove steps choose that sibling's
         // LAST INCLUSIVE DESCENDANT — `previousNode()` resumes from
         // the deepest in-tree position before the removed subtree.
         // Descend through `last_child` to reach that node, skipping
@@ -252,7 +255,7 @@ pub fn adjust_node_iterator_for_removal(
 // NodeIterator
 // ===========================================================================
 
-/// `NodeIterator` — flat pre-order traversal with filtering (WHATWG DOM §7.1).
+/// `NodeIterator` — flat pre-order traversal with filtering (WHATWG DOM §6.1).
 #[derive(Debug, Clone)]
 pub struct NodeIterator {
     /// The root node of the iteration.
@@ -281,7 +284,7 @@ impl NodeIterator {
     /// `root`. If it has been removed (e.g. by a DOM mutation), reset the
     /// iterator to `root`.
     ///
-    /// Per WHATWG DOM §7.1, when a node is removed, any `NodeIterator` whose
+    /// Per WHATWG DOM §6.1, when a node is removed, any `NodeIterator` whose
     /// `reference_node` is that node must update its reference. This safety
     /// check is a simplified version: instead of tracking all mutations via
     /// hooks, we validate on each traversal step.
@@ -298,7 +301,7 @@ impl NodeIterator {
     }
 
     /// Handle a node removal: if `reference_node` is the removed node, advance
-    /// to an adjacent node per WHATWG DOM §7.1.
+    /// to an adjacent node per WHATWG DOM §6.1.
     ///
     /// Call this before actually removing `removed` from the DOM.
     pub fn pre_remove_check(&mut self, removed: Entity, dom: &EcsDom) {
@@ -376,7 +379,7 @@ impl NodeIterator {
 /// Held in `HostData::node_iterator_states_shared`'s
 /// `Arc<Mutex<HashMap<u64, NodeIteratorState>>>`, shared with
 /// [`NodeIteratorAdjuster`] so the dispatch-fire path can apply
-/// WHATWG DOM §6.1 "pre-removing steps" synchronously.
+/// WHATWG DOM §6.1 "NodeIterator pre-remove steps" synchronously.
 ///
 /// `filter_object_id` is an **opaque** `Option<u64>` carrying the
 /// VM-side `ObjectId` bits.  This crate is engine-indep and must
@@ -387,24 +390,24 @@ impl NodeIterator {
 pub struct NodeIteratorState {
     /// `root` per spec §6.1 — never mutates after construction.
     pub root: elidex_ecs::Entity,
-    /// `whatToShow` bitmask per spec §6.3.
+    /// `whatToShow` bitmask per spec §6 (its bits are §6.3's constants).
     pub what_to_show: u32,
     /// VM-side filter callback `ObjectId` bits, or `None` for
     /// "no filter" (every node ACCEPTed).
     pub filter_object_id: Option<u64>,
-    /// `referenceNode` per spec §6.1 — adjusted by pre-removing
-    /// steps when its tree position is invalidated.
+    /// `referenceNode` per spec §6.1 — adjusted by NodeIterator
+    /// pre-remove steps when its tree position is invalidated.
     pub reference: elidex_ecs::Entity,
     /// `pointerBeforeReferenceNode` per spec §6.1.
     pub pointer_before: bool,
-    /// Active-flag for filter re-entrancy detection (spec §6.3
-    /// step 2 — throw `InvalidStateError` if a filter callback
+    /// Active-flag for filter re-entrancy detection (spec §6 "is active", *filter a node*
+    /// step 1 — throw `InvalidStateError` if a filter callback
     /// re-enters the iterator).
     pub active: bool,
 }
 
 /// `MutationEvent::Remove`-handling adjuster for NodeIterator
-/// pre-removing-steps (WHATWG DOM §6.1).
+/// NodeIterator pre-remove steps (WHATWG DOM §6.1).
 ///
 /// Holds the shared `Arc<Mutex<HashMap<u64, NodeIteratorState>>>`
 /// (cloned from `HostData::node_iterator_states_shared` at

@@ -1,4 +1,4 @@
-//! `TreeWalker` and `NodeIterator` implementations (WHATWG DOM §7).
+//! `TreeWalker` and `NodeIterator` implementations (WHATWG DOM §6 Traversal).
 //!
 //! These provide filtered traversal of the DOM tree, matching the Web API
 //! `TreeWalker` and `NodeIterator` interfaces.
@@ -6,7 +6,7 @@
 use elidex_ecs::{EcsDom, Entity, NodeKind};
 
 // ---------------------------------------------------------------------------
-// whatToShow constants (WHATWG DOM §7.1)
+// whatToShow constants (WHATWG DOM §6.3 Interface NodeFilter)
 // ---------------------------------------------------------------------------
 
 /// Show all node types.
@@ -21,7 +21,7 @@ pub const SHOW_TEXT: u32 = 0x4;
 /// Show only CDATASection nodes.
 pub const SHOW_CDATA_SECTION: u32 = 0x8;
 /// Show only EntityReference nodes (legacy; never emitted by modern
-/// HTML parsers but the constant is preserved per WHATWG §7.1).
+/// HTML parsers but the constant is preserved per WHATWG DOM §6.3).
 pub const SHOW_ENTITY_REFERENCE: u32 = 0x10;
 /// Show only Entity nodes (legacy).
 pub const SHOW_ENTITY: u32 = 0x20;
@@ -39,7 +39,7 @@ pub const SHOW_DOCUMENT_FRAGMENT: u32 = 0x400;
 pub const SHOW_NOTATION: u32 = 0x800;
 
 // ---------------------------------------------------------------------------
-// NodeFilter result constants (WHATWG DOM §7.3)
+// NodeFilter result constants (WHATWG DOM §6.3)
 // ---------------------------------------------------------------------------
 
 /// `NodeFilter.FILTER_ACCEPT` — accept the node, return it.
