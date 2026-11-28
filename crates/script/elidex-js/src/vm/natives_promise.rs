@@ -588,12 +588,18 @@ fn dispatch_unhandled_rejection_event(
         // outlives the call, whose own `args` rooting ends on return:
         // the flag sync reads the event object after it).
         let mut g = vm.push_temp_root(JsValue::Object(event_obj_id));
-        // Errors swallowed — dispatch is a fire-and-forget host hook.
-        let _ = g.call(
+        // WHATWG DOM §2.9 *inner invoke* step 2.13: a listener that throws
+        // (or whose entry fails) is reported and the loop continues with the
+        // next listener; the `once` removal above and the prune below stand
+        // on every outcome.  The report is the stderr stand-in until
+        // `#11-embedder-diagnostic-channel`, in `call_listener`'s form.
+        if let Err(err) = g.call(
             func_id,
             JsValue::Object(doc_wrapper),
             &[JsValue::Object(event_obj_id)],
-        );
+        ) {
+            eprintln!("[JS unhandledrejection Listener Error] {err:?}");
+        }
         let mut should_break = false;
         if let ObjectKind::Event {
             default_prevented,
