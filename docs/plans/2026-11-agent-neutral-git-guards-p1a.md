@@ -572,7 +572,7 @@ orchestrates.** This is the one statement of the rule (II9, I5 and §6 refer her
 - **Interface contract**: `main(argv)`, `repo_root_of(path)`, `tracked_files(repo_root)` and a module-level
   `DEFAULT_ALLOWLIST` derived from `__file__`. Both committed versions have them (69fbe61f #609 and 1b727d18 #652:
   `git show <c>:.claude/tools/ecs_mission_ratchet.py`, the three `def`s and the `DEFAULT_ALLOWLIST` line).
-  `test_ecs_mission_ratchet.py` pins them on the in-tree module, so a PR that renames one is red in CI before any
+  `test_ecs_mission_ratchet_rev.py` pins them on the in-tree module, so a PR that renames one is red in CI before any
   `<sha>` carries the rename.
 - **Symlinks**: the working-tree mode follows them (`os.path.isfile`), and `--rev` does too, because `T` holds them
   as a checkout would. There is no second rule to keep in step. (Round 1's "a symlink is skipped, as the
