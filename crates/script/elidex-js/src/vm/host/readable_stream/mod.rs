@@ -56,7 +56,7 @@ use super::super::natives_promise::{create_promise, settle_promise, subscribe_th
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    PropertyValue, ReactionOwner, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
 
@@ -463,7 +463,13 @@ fn finalize_start(vm: &mut VmInner, stream_id: ObjectId, start_result: JsValue) 
         prototype: on_rejected_proto,
         extensible: true,
     });
-    subscribe_then(&mut g_f, p, on_fulfilled, on_rejected);
+    subscribe_then(
+        &mut g_f,
+        p,
+        on_fulfilled,
+        on_rejected,
+        ReactionOwner::Stream(stream_id),
+    );
     drop(g_f);
     drop(g_p);
 }
@@ -507,9 +513,8 @@ pub(crate) fn run_start_step(
 /// entry, because `error_stream` expects it; a missing entry answers
 /// [`Settle::AlreadyFinal`], as that algorithm's step 2 would for a stream
 /// that is gone.  Otherwise it answers `error_stream`'s gate.
-// Caller: `fail_reaction_owner` (P0a-1 stage 3b-2); until then only the
-// cells call it.
-#[cfg_attr(not(test), allow(dead_code))]
+// Caller: `natives_promise::fail_reaction_owner`'s `ReactionOwner::Stream`
+// arm.
 pub(crate) fn fail_step(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> Settle {
     if !vm.readable_stream_states.contains_key(&stream_id) {
         return Settle::AlreadyFinal;
@@ -689,7 +694,13 @@ pub(super) fn do_stream_cancel(vm: &mut VmInner, stream_id: ObjectId, reason: Js
                     prototype: on_rejected_proto,
                     extensible: true,
                 });
-                subscribe_then(&mut g_f, inner, on_fulfilled, on_rejected);
+                subscribe_then(
+                    &mut g_f,
+                    inner,
+                    on_fulfilled,
+                    on_rejected,
+                    ReactionOwner::Promise(p),
+                );
                 drop(g_f);
                 drop(g_inner);
             }

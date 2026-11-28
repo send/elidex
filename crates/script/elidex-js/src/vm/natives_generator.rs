@@ -9,10 +9,11 @@
 //! (generator spec completion).
 
 use super::frame::{CallFrame, UpvalueState};
+use super::natives_promise::Settle;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     FrameCompletion, GeneratorStatus, JsValue, NativeContext, Object, ObjectId, ObjectKind,
-    PropertyKey, PropertyStorage, PropertyValue, SuspendedFrame, VmError,
+    PropertyKey, PropertyStorage, PropertyValue, ReactionOwner, SuspendedFrame, VmError,
 };
 use super::VmInner;
 
@@ -573,11 +574,7 @@ pub(crate) fn drive_async_coroutine(
     let result = vm.resume_generator(gen_id, completion);
 
     // Look up the wrapper promise (pre-established at async function call).
-    let wrapper = match &vm.get_object(gen_id).kind {
-        ObjectKind::Generator(state) => state.wrapper,
-        _ => None,
-    };
-    let Some(wrapper) = wrapper else {
+    let Some(wrapper) = async_wrapper(vm, gen_id) else {
         // Someone drove a user-visible generator via this path — shouldn't
         // happen; the Generator.prototype.next native uses a different
         // entry point.  Just forward the error upward.
@@ -623,7 +620,13 @@ pub(crate) fn drive_async_coroutine(
             vm.gc_enabled = false;
             let fulfill_step = alloc_async_step(vm, gen_id, false);
             let reject_step = alloc_async_step(vm, gen_id, true);
-            super::natives_promise::subscribe_then(vm, awaited, fulfill_step, reject_step);
+            super::natives_promise::subscribe_then(
+                vm,
+                awaited,
+                fulfill_step,
+                reject_step,
+                ReactionOwner::AsyncFunction { gen: gen_id },
+            );
             vm.gc_enabled = saved_gc_enabled;
         }
         Ok((return_value, true)) => {
@@ -631,10 +634,41 @@ pub(crate) fn drive_async_coroutine(
         }
         Err(e) => {
             let reason = vm.vm_error_to_thrown(&e);
-            let _ = super::natives_promise::settle_promise(vm, wrapper, true, reason);
+            let _ = reject_wrapper(vm, wrapper, reason);
         }
     }
     Ok(())
+}
+
+/// The wrapper promise of async coroutine `gen_id`; `None` for a
+/// user-visible generator.
+fn async_wrapper(vm: &VmInner, gen_id: ObjectId) -> Option<ObjectId> {
+    match &vm.get_object(gen_id).kind {
+        ObjectKind::Generator(state) => state.wrapper,
+        _ => None,
+    }
+}
+
+/// Reject `wrapper`, an async function's promise, with `reason`
+/// (AsyncBlockStart step 1.h's channel), through the resolver's gate.  The
+/// one rejection of a failed async step: `drive_async_coroutine`'s `Err`
+/// arm (the resume's CP-2) and [`reject_async_wrapper`] (the reaction
+/// job's CP-1, D-16) both call it, so the wrapper's outcome is the same.
+fn reject_wrapper(vm: &mut VmInner, wrapper: ObjectId, reason: JsValue) -> Settle {
+    super::natives_promise::settle_promise_gated(vm, wrapper, true, reason)
+}
+
+/// The async-function owner's sink of a failed reaction step (plan P0a-1
+/// §5.5, `ReactionOwner::AsyncFunction`): reject `gen_id`'s wrapper with
+/// `reason`; the generator stays suspended and is not resumed.  A `gen_id`
+/// without a wrapper (not an async coroutine) answers
+/// [`Settle::AlreadyFinal`]: nothing was settled, so the caller reports the
+/// error (the fail-safe direction for a case no subscriber reaches).
+pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, reason: JsValue) -> Settle {
+    match async_wrapper(vm, gen_id) {
+        Some(wrapper) => reject_wrapper(vm, wrapper, reason),
+        None => Settle::AlreadyFinal,
+    }
 }
 
 /// Allocate an `AsyncDriverStep` callable for a continuation.

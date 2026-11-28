@@ -176,13 +176,51 @@ pub enum ReactionKind {
 /// - `handler` is the user callback; `None` indicates the default passthrough
 ///   (identity for Fulfill, rethrow for Reject) used when `.then()` omits an
 ///   argument.
-/// - `capability` is the derived promise that the reaction resolves/rejects.
-///   `None` when the caller doesn't observe the derived promise (internal
-///   subscribers like the async-function driver and combinator per-item
-///   reactions): allocation of the wasted capability is elided.
+/// - `target` is where the reaction's outcome goes: the derived promise
+///   (`Capability`), or, for an internal subscriber that observes no
+///   derived promise, the owner a failed handler call settles (`Internal`).
 #[derive(Clone, Copy, Debug)]
 pub struct Reaction {
     pub kind: ReactionKind,
     pub handler: Option<ObjectId>,
-    pub capability: Option<ObjectId>,
+    pub target: ReactionTarget,
+}
+
+/// Where a promise reaction's outcome goes (plan P0a-1 §5.5).  There is no
+/// "no target" value: every subscription states where a failed handler call
+/// goes, so a new internal subscriber does not compile until it names its
+/// owner.
+///
+/// `Capability` is the PromiseReaction Record's [[Capability]] (ECMA-262
+/// NewPromiseReactionJob step 1.a; an abrupt handler completion rejects it
+/// at step 1.h.i).  `Internal` has no spec counterpart: it stands where the
+/// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or
+/// a derived one elidex omits (the stream start / pull steps, the
+/// combinators' element steps), so the derived-promise allocation is elided.
+#[derive(Clone, Copy, Debug)]
+pub enum ReactionTarget {
+    /// The derived promise the reaction settles with the handler's result.
+    Capability(ObjectId),
+    /// An internal subscriber: the handler settles its owner itself; a
+    /// failed handler call settles `owner` on its own channel
+    /// (`natives_promise::fail_reaction_owner`).
+    Internal(ReactionOwner),
+}
+
+/// The owner of an internal subscription: where a failed handler call goes
+/// (plan P0a-1 §5.5's table).  elidex-internal, no spec counterpart: the
+/// destination is the principle's choice per owner, except the cancel
+/// promise's rejection (Streams ReadableStreamCancel step 8, spec-exact).
+#[derive(Clone, Copy, Debug)]
+pub enum ReactionOwner {
+    /// The async-function driver: `gen` is the coroutine, whose wrapper is
+    /// rejected (AsyncBlockStart step 1.h's channel).
+    AsyncFunction { gen: ObjectId },
+    /// A promise rejected on failure: the promise `ReadableStream.cancel()`
+    /// returned, or a combinator's result promise.
+    Promise(ObjectId),
+    /// A `ReadableStream` whose start or pull step failed; errored through
+    /// `host::readable_stream::fail_step`.
+    #[cfg(feature = "engine")]
+    Stream(ObjectId),
 }

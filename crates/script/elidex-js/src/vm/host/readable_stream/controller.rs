@@ -12,7 +12,7 @@
 use super::super::super::natives_promise::{settle_promise, Settle};
 use super::super::super::shape::PropertyAttrs;
 use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, ReactionOwner, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::{stream_state, stream_state_mut, ReadableStreamState, ReadableStreamStateKind};
@@ -172,6 +172,7 @@ pub(super) fn pull_if_needed(vm: &mut VmInner, stream_id: ObjectId) {
                 p,
                 on_fulfilled,
                 on_rejected,
+                ReactionOwner::Stream(stream_id),
             );
             drop(g_f);
             drop(g_p);
