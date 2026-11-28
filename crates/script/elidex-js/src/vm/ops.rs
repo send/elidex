@@ -181,7 +181,7 @@ impl VmInner {
                 let error_name = match kind {
                     VmErrorKind::TypeError => "TypeError",
                     VmErrorKind::ReferenceError => "ReferenceError",
-                    VmErrorKind::RangeError => "RangeError",
+                    VmErrorKind::RangeError | VmErrorKind::ResourceLimit => "RangeError",
                     VmErrorKind::SyntaxError => "SyntaxError",
                     VmErrorKind::UriError => "URIError",
                     _ => "Error",

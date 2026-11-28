@@ -161,6 +161,7 @@ mod tests_regexp_last_index_overrun;
 mod tests_remove_event_listener;
 mod tests_request_response;
 mod tests_resize_observer;
+mod tests_resource_limit;
 mod tests_rest_param;
 mod tests_screen;
 mod tests_selection;

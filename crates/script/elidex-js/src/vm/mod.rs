@@ -63,6 +63,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
 #[cfg(feature = "engine")]

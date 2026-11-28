@@ -657,6 +657,8 @@ pub(super) fn dispatch_vm_simple_event(
     bubbles: bool,
     cancelable: bool,
 ) -> Result<bool, VmError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::SimpleEventDispatch)?;
     let core_shape = ctx
         .vm
         .precomputed_event_shapes

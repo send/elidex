@@ -8,6 +8,12 @@ use std::fmt;
 
 use super::value::{JsValue, StringId};
 
+/// The message of a [`VmErrorKind::ResourceLimit`] error, and of the
+/// `RangeError` it materialises as (P0 umbrella §4 C-3,
+/// `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).  VM-defined wording:
+/// no spec defines a resource limit.
+pub const STACK_EXHAUSTED_MSG: &str = "Maximum call stack size exceeded";
+
 /// An error raised during VM execution.
 #[derive(Debug)]
 pub struct VmError {
@@ -30,6 +36,15 @@ pub enum VmErrorKind {
     InternalError,
     /// Compilation error.
     CompileError,
+    /// A resource limit: a probe found too little stack for the step it
+    /// guards, and the step was interrupted there (a throw completion; P0
+    /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
+    /// Built only by [`VmError::resource_limit`]; nothing rewrites it, so
+    /// [`VmError::is_resource_limit`] holds until a consumer surfaces it
+    /// (C-3).  `vm_error_to_thrown` materialises it as a `RangeError` with
+    /// [`STACK_EXHAUSTED_MSG`].  Not a spec error kind: no spec defines a
+    /// resource limit (VM-defined).
+    ResourceLimit,
     /// A DOMException (WHATWG WebIDL §3.14).  The `name` field holds
     /// the interned spec name (e.g. `"SyntaxError"`,
     /// `"HierarchyRequestError"`) — distinct from JS `SyntaxError`
@@ -50,7 +65,7 @@ impl fmt::Display for VmError {
         let prefix: &str = match &self.kind {
             VmErrorKind::TypeError => "TypeError",
             VmErrorKind::ReferenceError => "ReferenceError",
-            VmErrorKind::RangeError => "RangeError",
+            VmErrorKind::RangeError | VmErrorKind::ResourceLimit => "RangeError",
             VmErrorKind::SyntaxError => "SyntaxError",
             VmErrorKind::UriError => "URIError",
             VmErrorKind::ThrowValue(_) => "Uncaught",
@@ -131,6 +146,23 @@ impl VmError {
             kind: VmErrorKind::RangeError,
             message: message.into(),
         }
+    }
+
+    /// The resource-limit error (P0 umbrella §4 C-1): kind
+    /// [`VmErrorKind::ResourceLimit`], message [`STACK_EXHAUSTED_MSG`].
+    pub fn resource_limit() -> Self {
+        Self {
+            kind: VmErrorKind::ResourceLimit,
+            message: STACK_EXHAUSTED_MSG.to_string(),
+        }
+    }
+
+    /// True for a [`VmErrorKind::ResourceLimit`] error only — the one test a
+    /// consumer applies (P0 umbrella §4 "Applying it").  A script's own
+    /// `RangeError` (kind `RangeError`, or a thrown `RangeError` object as
+    /// `ThrowValue`) is not one.
+    pub fn is_resource_limit(&self) -> bool {
+        matches!(self.kind, VmErrorKind::ResourceLimit)
     }
 
     pub fn uri_error(message: impl Into<String>) -> Self {
