@@ -3,6 +3,8 @@
 use elidex_ecs::{EcsDom, Entity};
 
 use super::accepts;
+#[cfg(doc)]
+use super::step_with_filter;
 
 // ---------------------------------------------------------------------------
 // FilterAction trait + step_with_filter (engine-indep algorithm hoist)
