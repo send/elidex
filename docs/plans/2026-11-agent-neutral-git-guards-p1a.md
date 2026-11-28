@@ -60,9 +60,9 @@ Files (all (NEW) unless marked):
 | P1a | `.claude/tools/githooks/shim.sh` | the body the installer writes into the hooks directory, once per hook name; runs **`origin/main`'s** copy of the hook script; passes with a note while `origin/main` has none (absence is an exit-0 empty answer; an error rejects, I3) |
 | P1a | `.claude/tools/githooks/install.sh` | the installer; always run as **`origin/main`'s** copy, read into a variable and run with `bash -c` (§4.7); `--check` reports any worktree the shims do not reach |
 | P1a | `.claude/tools/githooks/isolated_git.py` | test helper (not a member): the isolated environment of T4 and its refusal on the real repository; imported by every test below |
-| P1a | `.claude/tools/githooks/test_githooks.py` | control + mutant tests for both hooks, the shim and the installer (split by scenario if it nears 1000 lines) |
+| P1a | `.claude/tools/githooks/test_githooks.py`, `test_githooks_install.py` | control + mutant tests: the two hooks; the shim, the installer and T4. The shared `Scratch` / `Base.row` / constants are in `githooks_testlib.py` (not a member; loaded by path) |
 | P1a | `.claude/tools/ecs_mission_ratchet.py` (MODIFIED) | `--rev <sha>`: materialise `<sha>`'s tree in a temp dir and run **`<sha>`'s own ratchet module** on it; the running copy only orchestrates (§4.5) |
-| P1a | `.claude/tools/test_ecs_mission_ratchet.py` (MODIFIED) | control + mutant for `--rev` (695 lines today; the addition keeps it under 1000) |
+| P1a | `.claude/tools/test_ecs_mission_ratchet.py` (MODIFIED), `test_ecs_mission_ratchet_rev.py` | the pin of the in-tree interface and the working-tree scenarios; the `--rev` scenarios, mutants and tests (it imports the shared fixtures from the first by path) |
 | P1a | `mise.toml` `[tasks.install-githooks]` (MODIFIED) | runs `origin/main`'s `install.sh` with `bash -c` after a read that must succeed (§4.7); not part of `[tasks.ci]` |
 | P1a | `.claude/skills/pm/SKILL.md` (MODIFIED) | one row in the §2 PM-pass table, the text of §4.9: `mise run install-githooks -- --check` in every PM pass from shim install on (D33) — in P1a, not P3b, so the standing item is in the PM procedure before anything is installed |
 
@@ -585,13 +585,13 @@ orchestrates.** This is the one statement of the rule (II9, I5 and §6 refer her
 
 ### §4.6 Tests
 
-- `test_githooks.py` [P1a]: builds, per test, a scratch repository + bare remote + a linked worktree in a temp dir
+- `test_githooks.py`, `test_githooks_install.py` [P1a] (fixtures in `githooks_testlib.py`): build, per test, a scratch repository + bare remote + a linked worktree in a temp dir
   (T4) and runs real `git push` / `git commit`. The ref-rule and commit-rule rows run the in-tree script (or its
   mutated copy) as the hook through a one-line wrapper (T5); the shim and installer rows give the scratch
   repository an `origin/main` holding the in-tree scripts and install the shim with `install.sh`. The stub `rustfmt` (T3) and a stub ratchet (exit code chosen per test, records
   that it ran and its `--rev` argument) are reached through `PATH` and the scratch `origin/main`; a fake `python3`
   that exits 1 covers the interpreter-cannot-start path.
-- `test_ecs_mission_ratchet.py` [P1a]: the `--rev` cases of §6, on `isolated_git.Sandbox`, each run as a child process in the hook's call shape (`python3 -I - --rev <sha>`, the ratchet text on stdin).
+- `test_ecs_mission_ratchet_rev.py` [P1a]: the `--rev` cases of §6, on `isolated_git.Sandbox`, each run as a child process in the hook's call shape (`python3 -I - --rev <sha>`, the ratchet text on stdin).
 - `test_merge_pr.py` [P1b]: P1b memo §4.6.
 - `isolated_git.py` [P1a, imported by P1b]: T4; loaded by path (`importlib.util.spec_from_file_location`, as
   `test_ecs_mission_ratchet.py` does).
