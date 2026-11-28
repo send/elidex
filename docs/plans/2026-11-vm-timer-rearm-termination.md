@@ -1,17 +1,17 @@
 # Timer re-arm termination — PR-1 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 1.1 (plan-review R2 folded, PM 1199; umbrella §0.3), for `/elidex-plan-review` as a slice under the
+**Status**: Rev 1.2 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; umbrella §0.3), for `/elidex-plan-review` as a slice under the
 umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4). This PR lands first (umbrella §5).
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2.2). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2.3). It holds the defect (§0), the
 edge-matrix (§2), decision D-2 (§4), the order (§5), the shared helper and determinism rule (§5.1), the landing
 obligations (§6) and the dates (§7). This memo carries D-2's mechanism and does not restate those.
 
 **Invariants touched** (umbrella §2): (a) rooting, (b) cancellation, (c) termination, (e) test expectations, (f) fire
-order; pairs a×b, a×c, a×e (the #681 cell is kept), b×c, b×e, c×d, c×e, c×f (the pending wait, named as a defect),
+order; pairs a×b, a×c, a×e (the #681 cell is kept), b×c, b×e, b×f (the lazy-cancel skip), c×d, c×e, c×f (the pending wait, named as a defect),
 e×f (the §4.3 cells' order under the `id` tie-break). Not (d): the re-arm time stays `entry.deadline + repeat`
 in this PR; PR-2 changes it.
 
@@ -24,7 +24,9 @@ in this PR; PR-2 changes it.
 
 1. **Field** `VmInner::timer_rearm_pending: Vec<TimerEntry>` (NEW) in `vm/mod.rs`, after `current_timer` (`:2630`),
    ungated like it; initialised `Vec::new()` in the `VmInner` literal in `vm/init.rs`, after `current_timer: None`
-   (`:835`) (R1 A2-3). Items 1–2's five sites join L3 PR-1b's timer-surface population (umbrella §1.1).
+   (`:835`) (R1 A2-3). Items 1–2's five sites join L3 PR-1b's timer-surface population (umbrella §1.1). If PR-1b is
+   on this PR's base, these five sites go under PR-1b's surface gate (PM 616 (3) / 617, PM 1199 / 1207; checked at
+   landing, umbrella §6).
 2. **Root** `GcRoots::timer_rearm_pending` (NEW) in `vm/gc/roots.rs`, after `current_timer` (`:83-85`), an
    `&'a [TimerEntry]`; marked by the existing `mark_timer_entry` closure in block (h) (`:421-436`) with one more loop;
    one line in the `GcRoots` literal in `vm/gc/collect.rs`, after `current_timer` (`:1104`).
@@ -64,7 +66,7 @@ re-arm comment — are PR-2's. Everything the umbrella's §1 lists as Out.
 |---|---|
 | `VmInner::timer_rearm_pending` doc (NEW) | "HTML §8.7 timer initialization steps, step 9.11" for what it holds (interval entries re-armed by a drain and not yet back in `timer_queue`); a GC root (`GcRoots::timer_rearm_pending`); empty except while a drain runs. Worded so it holds in every configuration the field compiles in (it is ungated, and the `default` row has no drain): no claim that a drain runs or will run, and `VmInner::drain_timers` named as a plain code span, not an intra-doc link, as `current_timer`'s doc does (`vm/mod.rs:2627-2629`). The wait to the next drain and its step-4.3 cite go in the decision comment, inside the gated block, where they are true (the PM 662 class; R2 F2). The `VmInner::timer_queue` doc's own `default`-row statement is L3's (umbrella §1.1) |
 | `GcRoots::timer_rearm_pending` doc (NEW) | no spec cite (rooting is VM-defined); points to `VmInner::drain_timers` for the lifetime as a plain code span, as `current_timer`'s doc does (`roots.rs:83-84`); same every-configuration wording as the field |
-| the re-arm decision comment (`:430-443`) | keeps "HTML §8.7 timer initialization steps, 9.9–9.12" and the 9.2/9.3 folding; adds "run steps after a timeout, step 4.3" for the deferred fire (the wait to the next drain); names the pending wait's ordering gap as a **defect against the spec** ("run steps after a timeout, step 4.2": a timer created later in the same drain and due in it fires before the waiting re-arm), with its reachability (unreachable in the shell while the 4 ms floor stands, umbrella §3 step-4.2 row branch (i)) and its receiver `#11-vm-timer-nesting-level-clamp`, which re-checks it if it lifts the floor (R2 F5); names the remaining deviation (time anchored on the previous deadline; HTML run steps after a timeout, step 2) with this slot and PR-2 |
+| the re-arm decision comment (`:430-443`) | keeps "HTML §8.7 timer initialization steps, 9.9–9.12" and the 9.2/9.3 folding; adds "run steps after a timeout, step 4.3" for the deferred fire (the wait to the next drain); names the pending wait's ordering gap as a **defect against the spec** ("run steps after a timeout, step 4.2": a timer created later in the same drain and due in it fires before the waiting re-arm), with its reachability as umbrella §2 (f) (i) states it (unreachable in the shell only by the 4 ms floor, nesting defect (b), not by the spec's milliseconds) and its receiver `#11-vm-timer-nesting-level-clamp`, which re-checks it when it lifts the floor (R2 F5); names the remaining deviation (time anchored on the previous deadline; HTML run steps after a timeout, step 2) with this slot and PR-2 |
 | the string-handler comment (`:113-117`) | the receiver `#11-vm-timer-string-handler-dynamic-code` only; no new spec cite (the step cite is the CS lane's) |
 | `MIN_INTERVAL_REPEAT_MS` doc (`:63-69`) | "HTML §8.7 timer initialization steps, step 6" approximation (nestingLevel not tracked); pointer `#11-vm-timer-nesting-level-clamp`; states it is not a termination mechanism |
 | `schedule_timer` interval comment (`:144-149`) | "step 6" approximation, as the constant's doc; no termination claim |
@@ -84,7 +86,7 @@ The umbrella's §3 rows this PR touches (labels and anchors as there).
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared by a later fire of the same drain after the re-arm | the entry is in `timer_rearm_pending`; moved to the heap after the loop, skipped at the next drain's pop (`:348-361`) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | push to `timer_rearm_pending` (NEW); id kept in `active_timer_ids`; time `entry.deadline + repeat` unchanged (PR-2) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | nestingLevel > 5 and timeout < 4 → 4 | `MIN_INTERVAL_REPEAT_MS` doc only (value and use unchanged) | ✗ (out, umbrella §1.1) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations | branch (i), the pending wait this PR introduces: a defect against the spec, named in the decision comment (§2); reachability as the umbrella's §3 row. Branch (ii) (in-callback) is unchanged here and closed by PR-2 | ✓ | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations | branch (i), the pending wait this PR introduces: a defect against the spec, named in the decision comment (§2); reachability as umbrella §2 (f) (i). Branch (ii) (in-callback) is unchanged here and closed by PR-2; branch (iii) (checkpoint) holds here as at base, up to the floor's residue (umbrella §2 (f) (iii)) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | a due re-arm waits for the next drain | ✓ | no |
 | WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | unchanged; the entry stays in `current_timer` through it (#681), the pending list roots earlier re-arms through later checkpoints | ✓ | yes |
 

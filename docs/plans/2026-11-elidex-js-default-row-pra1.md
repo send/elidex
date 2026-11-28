@@ -57,6 +57,9 @@ row has no rustdoc output at all. The engine-less configuration is a declared ro
   count, before `:36` was taken in, was 24 (§5.3). focused-r3 MIN-1…MIN-6: what §4 M×G measured; 0 target-cfg sites and "macOS only"
   (§2.1 reason 5, §5.2); the force-warn re-run on PR-A1's head (§5.1, §5.6, §9); the two same-class statements
   `vm/globals.rs:106` and `vm/mod.rs:2641-2642` (§1.2); "792 diagnostic spans" (§7.2 item 6, §1.3).
+- **§9 item 7 amended post-landing (2026-11-28), PM 1199 / 1206 / 1207**: the timer cadence program's timer-surface
+  sites added to L3's hand-off; delivered by the cadence umbrella §6
+  (`docs/plans/2026-11-vm-timer-interval-cadence-restart.md`).
 
 ### §0.2 Premises re-measured
 
@@ -900,8 +903,9 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    (`:100-110`) and goes with it. The timer cadence program (`#11-vm-timer-interval-cadence-restart`) adds
    timer-surface sites to the same population — `VmInner::timer_rearm_pending` and its init in the `VmInner` literal,
    `GcRoots::timer_rearm_pending`, its `GcRoots` literal line and its mark loop (cadence PR-1), and
-   `TimerEntry::seq` and `VmInner::next_timer_seq` with its init (cadence PR-2); whichever of PR-1b and the cadence PR
-   lands later takes them under the PM 616 (3) / 617 gate (PM 1199; cadence umbrella
+   `TimerEntry::seq` and `VmInner::next_timer_seq` with its init (cadence PR-2); none has a gate of its own (each
+   follows the timer surface); whichever of PR-1b and the cadence PR that adds them lands later takes them under the
+   PM 616 (3) / 617 gate (PM 1199 for PR-1's five, PM 1207 for PR-2's three; cadence umbrella
    `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` §1.1).
 8. §7.2 item 6: ruled by PM 661 (item 5 above for 6.1–6.3; 6.4 is A1-11). No landing action beyond item 5.
 9. PR-time: the force-warn population re-run on PR-A1's head (§5.1). Its totals are in the PR body, and any key not
