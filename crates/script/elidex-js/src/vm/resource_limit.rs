@@ -105,6 +105,8 @@ mod injection {
         // Armed by the consumer slices' cells (P0b; P0a-1 §4.4).
         #[allow(dead_code)]
         JsonStringify(u32),
+        // Its hook and its cell are behind `engine`.
+        #[cfg_attr(not(feature = "engine"), allow(dead_code))]
         SimpleEventDispatch(u32),
     }
 
@@ -190,7 +192,9 @@ mod injection {
     }
 
     impl Armed {
-        /// Whether the armed failure has fired.
+        /// Whether the armed failure has fired.  Takes the guard so the
+        /// question is asked of a live injection on this thread.
+        #[allow(clippy::unused_self)]
         pub(crate) fn fired(&self) -> bool {
             STATE.with(|s| s.borrow().fired)
         }

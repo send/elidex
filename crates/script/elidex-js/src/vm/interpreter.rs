@@ -34,9 +34,15 @@ impl VmInner {
     /// tasks; the outer drain here clears any microtasks queued by
     /// the tasks' listener bodies.
     pub fn eval(&mut self, source: &str) -> Result<JsValue, VmError> {
-        let script = crate::compiler::compile_script(source).map_err(|e| VmError {
-            kind: VmErrorKind::CompileError,
-            message: e.message,
+        // D-13 (P0a-1 §4.1 item 3): the compile channel's kind is kept — a
+        // resource limit is not a parse error (HTML §8.1.4.3 *create a
+        // classic script* steps 10-11; ECMA-262 §17 paragraph 3).
+        let script = crate::compiler::compile_script(source).map_err(|e| match e.kind {
+            crate::compiler::CompileErrorKind::ResourceLimit => VmError::resource_limit(),
+            crate::compiler::CompileErrorKind::Syntax => VmError {
+                kind: VmErrorKind::CompileError,
+                message: e.message,
+            },
         })?;
         let result = self.run_script(script);
         self.drain_microtasks();
@@ -167,6 +173,9 @@ impl VmInner {
         F: FnOnce(&mut Self, super::value::CallMode) -> Result<R, VmError>,
     {
         use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+        // CP-1 (P0a-1 §4.3): the choke-point check precedes the snapshot and
+        // `f(self, mode)`, so a failed check leaves no callee effect.
+        super::resource_limit::check_entry(super::resource_limit::EntryKind::Call)?;
         let entry_frames = self.frames.len();
         let entry_stack_depth = self.stack.len();
         // Snapshot VmInner fields restored unconditionally on every

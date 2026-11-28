@@ -89,8 +89,12 @@ impl VmInner {
                 }
                 Op::PushConst => {
                     let idx = self.read_u16_op();
-                    let val = self.load_constant(func_id, idx)?;
-                    self.stack.push(val);
+                    // B-1 (P0a-1 §5.2): an error is thrown where the
+                    // literal is evaluated (ECMA-262 §17 paragraph 1).
+                    match self.load_constant(func_id, idx) {
+                        Ok(val) => self.stack.push(val),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
                 }
                 Op::Dup => {
                     let val = self.peek()?;
@@ -840,10 +844,10 @@ impl VmInner {
                     self.op_define_accessor(name_id, false, enumerable)?;
                 }
                 Op::DefineComputedGetter => {
-                    self.op_define_computed_accessor(true)?;
+                    self.op_define_computed_accessor(true, entry_frame_depth)?;
                 }
                 Op::DefineComputedSetter => {
-                    self.op_define_computed_accessor(false)?;
+                    self.op_define_computed_accessor(false, entry_frame_depth)?;
                 }
 
                 // ── Arguments object ────────────────────────────────

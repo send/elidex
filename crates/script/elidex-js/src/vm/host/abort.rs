@@ -702,10 +702,6 @@ fn run_abort_steps(ctx: &mut NativeContext<'_>, signal_id: ObjectId) -> Result<(
 
     // Step 3: fire `'abort'` (bubbles=false, cancelable=false) through the
     // shared EventTarget core on this signal's `vm_event_listeners` home.
-    #[cfg(test)]
-    if std::mem::take(&mut ctx.vm.fail_next_abort_dispatch) {
-        return Err(VmError::range_error("injected abort-dispatch failure"));
-    }
     let abort_sid = ctx.vm.well_known.abort;
     dispatch_vm_simple_event(ctx, signal_id, abort_sid, false, false).map(|_| ())
 }

@@ -214,6 +214,9 @@ impl VmInner {
         gen_id: ObjectId,
         completion: FrameCompletion,
     ) -> Result<(JsValue, bool), VmError> {
+        // CP-2 (P0a-1 §4.3): before the generator is taken and marked
+        // Running, so a failed check leaves it resumable.
+        super::resource_limit::check_entry(super::resource_limit::EntryKind::Resume)?;
         // ── Early exits + lift the suspended frame in one borrow ────────
         //
         // Hot path (Normal + SuspendedYield → take the frame, transition

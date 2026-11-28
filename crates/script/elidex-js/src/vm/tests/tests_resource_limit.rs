@@ -141,15 +141,13 @@ fn rl_cp1_entry_failure_no_callee_effect() {
     assert_eq!(vm.inner.frames.len(), frames);
     assert_eq!(vm.inner.stack.len(), stack);
 
-    // `call_construct_native`: `new Map(iterable)` reads the iterable's
-    // `Symbol.iterator`, which counts.
-    vm.eval("globalThis.it = { get [Symbol.iterator]() { n++; return [][Symbol.iterator]; } };")
-        .unwrap();
-    let map = eval_object(&mut vm, "Map");
-    let iterable = JsValue::Object(eval_object(&mut vm, "it"));
+    // `call_construct_native`: `new Promise(executor)` runs the executor,
+    // which counts.
+    let promise = eval_object(&mut vm, "Promise");
+    let executor = JsValue::Object(eval_object(&mut vm, "(function () { n++; })"));
     let n = dry_run(call_kind, || {
         vm.inner
-            .call_construct_native(map, JsValue::Undefined, &[iterable], map)
+            .call_construct_native(promise, JsValue::Undefined, &[executor], promise)
             .unwrap();
     });
     vm.eval("n = 0;").unwrap();
@@ -157,7 +155,7 @@ fn rl_cp1_entry_failure_no_callee_effect() {
         let _armed = inject(InjectAt::Entry(EntryKind::Call, 1));
         assert_resource_limit(
             vm.inner
-                .call_construct_native(map, JsValue::Undefined, &[iterable], map),
+                .call_construct_native(promise, JsValue::Undefined, &[executor], promise),
             "call_construct_native",
         );
     }

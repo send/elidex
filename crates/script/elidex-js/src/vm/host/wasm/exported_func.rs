@@ -288,6 +288,11 @@ pub(in crate::vm) fn call_wasm_exported_function(
         wasm_args.push(js_value_to_wasm_value(ctx, arg, *ty)?);
     }
 
+    // CP-3a (P0a-1 §4.3): after the storage lookup and the argument
+    // coercions (nested CP-1 entries, each checked), before the HostState
+    // bind and any store / instance mutation.
+    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmCall)?;
+
     // Resolve the document entity BEFORE borrowing `host_data` for
     // the with_session_and_dom call (document() takes &self;
     // with_session_and_dom takes &mut self).

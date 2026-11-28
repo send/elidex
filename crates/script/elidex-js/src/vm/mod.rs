@@ -282,17 +282,6 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
-    /// Test-only one-shot: when `true`, the next "run the abort steps"
-    /// (`host::abort::run_abort_steps`, step 3) returns an `Err` in place of
-    /// firing the `abort` event, and clears the flag.  The only way to make
-    /// the abort loop's `Err` path reachable while the dispatch core never
-    /// returns `Err` (cell `abort_err_does_not_skip_dependents`, DOM §3.2
-    /// "signal abort" steps 5-6 are unconditional).  Removed when the
-    /// resource-limit slice P0a-1 replaces it with `InjectAt::SimpleEventDispatch(n)`
-    /// (`docs/plans/2026-11-vm-stack-safety-guard-p0a1.md`, paragraph "One
-    /// test-failure seam"; slot `#11-vm-call-depth-guard`).
-    #[cfg(all(test, feature = "engine"))]
-    pub(crate) fail_next_abort_dispatch: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
