@@ -5,36 +5,46 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 3, 2026-11-27. Branch
-`layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `c1c71c31` (origin/main, merged into the branch
-for rev 3; revs 1 – 2 were written at `301eae83`). **Docs only.**
+its own plan-memo and `/elidex-plan-review` before code. Rev 4, 2026-11-28. Branch
+`layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
+for rev 4; rev 3 was written at `c1c71c31`, revs 1 – 2 at `301eae83`). **Docs only.**
 
-**Status (rev 3).** Rev 3 folds plan-review round 2 (run on rev 2, `7f7745c1`: CRIT 0 / IMP ≈ 12 / MIN ≈ 34 after
-dedupe) and three PM decisions of 2026-11-27. PM 1162 (rev 1.1) and PM 1163 (rev 2) stay folded; §8, §8.1 and
-§8.2 record every ruling.
+**Status (rev 4).** Rev 4 folds plan-review round 3 (run on rev 3, `5d8fd717`: CRIT 0 / IMP 14 / MIN 33 raw, about
+twelve IMPs after dedupe) and **PM 1174** (2026-11-27). Round 3 fired the terminator PM 1168 had set for this
+memo's review loop; the PM re-examined the slicing and ruled **form B** for the seam between `IBP-ua-display` and
+F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8.3 record every ruling.
 
-- **PM 1164 (A)** — PF-1 and PF-2 are registered (owner L3); `parse_behavior` gets no slot; the overturn of #408's
-  `tt` exception is recorded under PM 1163 / PM 1164 (§4.2, §9.8).
-- **PM 1167** — the compat sheet's rule set is frozen from F4-0 onward, and core additions are not (D-16);
-  `canvas` and k9 as written; F4-3a may land ahead of `IBP-classify` on one condition (§5.1); `li[value]` is
-  *current* (§1.3); `#11-form-control-state-at-every-cascade-entry` is registered (§1.7); P2's first constraint is
-  accepted with the enumeration of §4.5; T-HINT4's host.
-- **PM 1168** — `IBP-ua-display`'s compat repairs move into F4-2, with an IBP amendment record (§4.6); the
-  list-counter memo's user-ruling record is annotated, not changed (§4.4); `dir` on SVG / MathML is looked up
-  (Δ7); the form-control slot's text is widened by the PM; `center`'s centering is a hint, named a spec defect
-  (§1.3).
+- **PM 1174 (1), form B** — `IBP-ua-display` keeps the whole population of IBP's Appendix G, so that population
+  has **one deriver**. IBP's edge E12 stays as ratified. The repair of the population's *compat* members is F-4's,
+  and F-4 is a program with its own umbrella and slot, so by IBP §0.6 item 12 (decided by the user, 2026-09-28) it
+  is **not ordered ahead of IBP's lane**: the umbrella PR that fires a compat cell pins it as its own deferral,
+  with **F4-2 as the flip event**, and F4-2 lands those rows in F-4's form with IBP's derivation as its input
+  (§4.6). **PM 1168 Q1 (b) is reversed, and rev 3's edge E12b is withdrawn** together with the approval PM 1173
+  (10) gave it. IBP is not amended.
+- **Kept**: PM 1164 (A); PM 1167 (the compat sheet's freeze, `canvas` and k9, F4-3a's condition, `li[value]`, the
+  form-control slot, §4.5's enumeration, T-HINT4's host); PM 1168 Q2 – Q5 (the annotation of the list-counter
+  memo's user-ruling record, `dir` on SVG / MathML, the widened slot text, `center`'s centering as a hint).
+- **PM 1173 (11), PM 1174 (2), PM 1176, PM 1195 (A5)** — `center`'s conversion is F4-3b's (Δ9); the crate doc's
+  deferred items have their receivers or need none (§5.3, §9.6 (12)); the ledger records are held until this
+  memo's approval PR lands (§9.3). PM 1173's text was not an input to this revision: it is cited as PM 1174, PM
+  1176 and R3 Ax5's report cite it.
 
-**What rev 3 changes in the structure.** `tt`'s compat home and the compat install now land in F4-1b, with the
-core build's status check (§5.1; R2 Ax3 IMP-1). The program's delta set is Δ1 – Δ8 plus the mapping deltas
-F4-3b's plan names (D-12; R2 Ax3 IMP-2). The census derives its elements from each state's writer and its sources
-from the cascade's UA-origin inputs (§5.2). §8 has no open question. §9.6 lists what this revision sends to the
-PM; two items there are new and not yet ruled.
+**What rev 4 changes in the structure.** (1) The seam: §4.6 is no longer an amendment of IBP; it states how IBP's
+own rules apply with F-4 as "another program", and what F4-2 takes from IBP. Edge E12b and constraint k13 are
+gone, and §2 has an axis for the seam (K). (2) The global contribution has one home and one creator, F4-1b (D-3).
+(3) F4-3b is cut by its own terminality test: three prerequisites (F4-3p-dir, F4-3p-ecs, F4-3p-dim) land the facts
+and the dimension form ahead of it, and the deprecation record is its own PR, F4-1d (§5.1). (4) The delta set is
+Δ1 – Δ10 plus the mapping deltas the F4-3 plans name (D-12): Δ9 is `center`'s centering, Δ10 the `unicode-bidi`
+half of the `dir` mapping. (5) The census derives each rule's witness with its tree position and at-rule
+condition and asserts that the witness matches (§5.2). **§8.4 has one open question, OQ-4**, which blocks F4-2's
+plan only. §9.6 lists what this revision sends to the PM.
 
 **What this memo decides** (§0.5): the one form UA defaults take (§1), the per-feature status classification and how
 a layer follows from it (§1.3, §4), how cascade origin, specificity and order are kept and tested, and the origin
 hints enter at (§1.4, §2, §6), what a hint mapping may read and which crate owns each read (§1.1, §1.8), the reach
 into shadow trees (§1.5), the placement of `details`' UA shadow sheet (§1.6), the slices and their order with the
-window table that grounds it (§5), and the further amendment of E0 this program causes (§4.3). The order against
+window table that grounds it (§5), the further amendment of E0 this program causes (§4.3), and how the program
+meets IBP's lane without being ordered ahead of it (§4.6). The order against
 `IBP-classify` is the PM's ruling (B, PM 1162; §7), recorded here, not decided by this memo. **What it does not
 decide**: any slice of the list-counter program (§9 states only what LC-3 and LC-5 get from this form), and
 `IBP-classify`'s registry shape (§7.3: this memo's registry decisions are input lines to that plan).
@@ -44,8 +54,10 @@ decide**: any slice of the list-counter program (§9 states only what LC-3 and L
 §6; (4) E0's gate and #408 — §4; (5) CV-details' UA shadow sheet and F-17 — D-11, §1.6; (6) the order against
 `IBP-classify` — §7 (ruled B, PM 1162).
 
-**Two other plans are amended by records in this memo**, and both records are in a plan-review's scope as
-cross-plan changes: the list-counter memo (§4.4; PM 1163 P2, PM 1168 Q2) and IBP (§4.6; PM 1168 Q1).
+**One other plan is amended by a record in this memo**, and that record is in a plan-review's scope as a
+cross-plan change: the list-counter memo (§4.4; PM 1163 P2, PM 1168 Q2, PM 1174). **IBP is not amended** (rev 3's
+§4.6 record is withdrawn, PM 1174): §4.6 is now a reading of IBP's own rules with input lines, and it is in the
+review's scope as a cross-plan seam.
 
 **Approval scope**: a plan-review of this memo ratifies §0.5's decisions, §2's invariants, §5's slice set / order /
 constraints and §9's records. §1's mechanism sketches (type and function names, signatures, crate-internal layout),
@@ -58,21 +70,25 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
 
 ### §0.1 Coordinate frame
 
-- Every `file:line` reference is at main `c1c71c31` (`git rev-parse --short origin/main` → `c1c71c31`, merged into
-  this branch), except references into other plans, which name their own commit. Each slice's plan re-greps at its
-  own base. Revs 1 – 2 were anchored at `301eae83`. Of the files this memo cites, `git diff --name-only 301eae83
-  c1c71c31` names one code file, `crates/api/elidex-api-canvas/src/component.rs` (#796; B22 re-anchored), and
-  `crates/css/elidex-css/src/declaration.rs`, whose cited lines did not move. Three measured counts moved and are
-  re-measured: B13, B20, B22.
+- Every `file:line` reference is at main `fda881fb` (`git rev-parse --short origin/main` → `fda881fb`, merged into
+  this branch for rev 4), except references into other plans, which name their own commit. Each slice's plan
+  re-greps at its own base. Revs 1 – 2 were anchored at `301eae83` and rev 3 at `c1c71c31`. **Rev 4's re-anchor**:
+  `git diff --name-only c1c71c31 fda881fb` names nine files — five code files (`src/lib.rs` of
+  `elidex-layout-flex`, `-grid`, `-multicol` and `-table`, and `elidex-layout-block/src/block/mod.rs`) and four
+  plan files of the paged-layout programs. This memo cites none of the nine: the 62 paths it
+  cites (`/usr/bin/grep -o -E '(crates|docs|\.claude)/[A-Za-z0-9_./-]+\.(rs|md|toml|py|sh)'` over rev 3, sorted
+  unique) and that list have no common line (`comm -12` → empty; control: the same `comm` against the cited list
+  itself → 62). So no cited line moved, and the base in every reference is restated as `fda881fb`. The three
+  measured counts that sum over all crates were re-run and did not change: B9 (53), B13 (95), B20 (9 of 53).
 - "The list-counter memo" is `docs/plans/2026-11-list-counter-ua-rule-and-hints.md` at rev 3.7. It is **on main**
   since #793 (`703737ef`) and in this tree; the text at `703737ef` is the text of commit `f619a19b`, and it has not
-  changed since (`git diff --quiet 703737ef c1c71c31 -- docs/plans/2026-11-list-counter-ua-rule-and-hints.md`). It
+  changed since (`git diff --quiet 703737ef fda881fb -- docs/plans/2026-11-list-counter-ua-rule-and-hints.md`). It
   is cited as **"list-counter memo rev 3.7 (`f619a19b`)"** with § ids, and with `:line` numbers where a line is
   named.
 - "E0" is `docs/plans/2026-06-e0-shell-style-compat-mode.md`; "A0" is
   `docs/plans/2026-06-web-api-compat-split-design.md`; "IBP" is `docs/plans/2026-09-inline-box-predicate.md`; "the
   E26 memo" is `docs/plans/2026-10-content-visibility.md`. Its Erratum 2 is on main with #793 (`703737ef`; the same
-  text as `c9e3eef2`); Erratum 1 and D7 are also at `c1c71c31`.
+  text as `c9e3eef2`); Erratum 1 and D7 are also at `fda881fb`.
 - Spec text is quoted from `.claude/tools/webref body <spec> <anchor>` with its `# source:` URL (§3.2); every § number
   is from `webref heading` / `webref coverage-map` (§3).
 - Ground order for every decision (CLAUDE.md 至上命題): (1) spec → (2) where the spec is silent, elidex's principles →
@@ -87,7 +103,11 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
   the state the unit's selector needs. It is recorded with the command that shows it, not as "does not apply"
   (§5.2).
 - R1's findings are cited as "R1 Ax*n* IMP-*m* / MIN-*m*" (axis and number in the round-1 reports on `31e1c36a`),
-  and R2's as "R2 Ax*n* IMP-*m* / MIN-*m*" (the round-2 reports on `7f7745c1`).
+  R2's as "R2 Ax*n* IMP-*m* / MIN-*m*" (the round-2 reports on `7f7745c1`), and R3's as "R3 Ax*n* IMP-*m* /
+  MIN-*m*" (the round-3 reports on `5d8fd717`).
+- "**A pin**" (of a cell, §4.6) is IBP's term (its §0.6 item 7; cell 17c's idiom): the exposing PR asserts elidex's
+  value in a test, names the conformant value, and names the flip event, the other program's PR that makes the
+  cell right.
 - "**Static DOM**" (of a census cell) means: the DOM as the parser and the creation-time writers leave it, with no
   later attribute change. A cell that is right for a static DOM says nothing about a state that a later mutation
   should have changed (B18).
@@ -119,9 +139,20 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
 - **PM 1163 (2026-11-27)**, the rulings on R1's items P1 – P6. Each is recorded where it applies ("PM 1163 P*n*");
   §8.1 lists the six with the PM's lens.
 - **PM 1164 (A), PM 1167 and PM 1168 (2026-11-27)**, the rulings on rev 1.1's records, on rev 2's §9.6 (4) – (9)
-  and on R2's five PM-bound items. Each is recorded where it applies; §8.2 lists them.
+  and on R2's five PM-bound items. Each is recorded where it applies; §8.2 lists them. PM 1168 Q1 is reversed by
+  PM 1174.
+- **IBP §0.6 item 12 — decided by the user, 2026-09-28, option (A)** (IBP `:1029`–`:1047`). A102's separator is
+  read as "the size of the repair: a whole program with its own umbrella and slot, whichever lane owns it", and
+  its ratio is "a program-scale repair is never ordered ahead of this lane". With it, item 7's pinned-divergence
+  clause (`:861`–`:871`): "When the repairer is another program (item 12, the A102 amendment), the exposer records
+  the pinned divergence (cell 17c's idiom: elidex's value asserted, the conformant value named, the flip event
+  named …)", and such a pin "is … the exposing PR's own deferral" (item 13, decided by the user the same day).
+  F-4 is such a program: it has this umbrella and the slot `#11-ua-defaults-in-html-element-handlers`. §4.6
+  applies the three items; it does not re-decide them.
+- **PM 1174 (2026-11-27)**, the terminator call on round 3 and form B (§4.6, §8.3); with it **PM 1173 (11)**,
+  **PM 1174 (2)**, **PM 1176** and **PM 1195 (A5)** (§8.3).
 
-### §0.3 Facts measured at `c1c71c31`
+### §0.3 Facts measured at `fda881fb`
 
 | # | Fact | Command / location |
 |---|---|---|
@@ -149,19 +180,27 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
 | B22 | `canvas` and its size. The generator gives `canvas` dimension hints (`presentational.rs:111`–`:114`, the arm shared with `img`; PM 1163 cites it as `:109`). No file under `crates/layout` names `canvas` (`/usr/bin/grep -rn -i 'canvas' crates/layout --include='*.rs'` → 0 lines; control: `img` → 27). The bitmap's dimensions are resolved by `canvas_dimensions` (`crates/api/elidex-api-canvas/src/component.rs:29`), and a canvas gets an `ImageData` component only when its 2D context has been drawn to (`sync_dirty_canvases`, `:127`) | by reading; for Δ6 (§5.2) |
 | B23 | UA-origin sheets are constructed at two sites | `git grep -n 'Origin::UserAgent' -- crates`, less test lines → `crates/css/elidex-style/src/ua.rs:199` and `crates/dom/elidex-dom-compat/src/legacy_ua.rs:38` (the two `parse_stylesheet` calls), and the two arms of `importance_layer` (`cascade/mod.rs:95`, `:96`) |
 | B24 | The `dir` hint has no namespace test and also sets `unicode-bidi`: `push_dir_attr` is called for every element before the tag switch (`presentational.rs:61`) and pushes `direction` and `unicode-bidi: isolate` for `ltr`, `rtl` and `auto` (`:426`–`:451`). `Namespace` has `Svg` and `MathMl` (`crates/core/elidex-ecs/src/components.rs:67`, `:69`) | by reading; R2 Ax2 IMP-4; for Δ7 (§5.2) |
+| B25 | `unicode-bidi` in the UA sheets. `UA_CSS` sets it on two subjects, `bdi { unicode-bidi: isolate; … }` (`ua.rs:104`) and `bdo { unicode-bidi: bidi-override; }` (`:105`), and has two attribute rules for `direction`, `bdo[dir='ltr']` and `bdo[dir='rtl']` (`:106`, `:107`). No sheet has a `[dir…]` rule without a type selector, and none has §15.3.5's block-element `isolate` list. HTML §15.3.5 gives all of these by UA rules: `[dir=ltr i], [dir=rtl i], [dir=auto i]` in the `unicode-bidi: isolate` list, `bdo, bdo[dir] { unicode-bidi: isolate-override; }`, and `input[dir=auto i]:is(…), textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext; }` (§3.2). So today, wherever the hint applies, `<bdo dir=rtl>` computes `isolate`: the hint's declaration beats the UA rule (B17). Where no hint applies it computes `bidi-override` | `git grep -n 'unicode-bidi' -- crates/css/elidex-style/src/ua.rs crates/dom/elidex-dom-compat/src/legacy_ua.rs` → `ua.rs:104`, `:105` and two test lines (`:390`, `:395`); `git grep -n -F '[dir' --` the same two files → `ua.rs:106`, `:107`; R3 Ax2 IMP-1; for Δ10 (§5.2) |
+| B26 | `first_strong_direction` (`crates/text/elidex-bidi/src/lib.rs:63`) has one production caller, the hint generator (`presentational.rs:435`, imported at `:12`). The other lines are its own tests (`lib.rs:427`–`:447`) and a re-export nothing uses (`crates/text/elidex-text/src/lib.rs:7`) | `git grep -n 'first_strong_direction' -- crates` → those nine lines; R3 Ax1 MIN-3 |
+| B27 | The probe's vocabulary at this base: 301 distinct string literals in the six `.rs` files of `crates/dom/elidex-dom-compat/src/`, of which 158 have the shape of a tag or attribute name | `find crates/dom/elidex-dom-compat/src -name '*.rs' -exec cat {} + \| /usr/bin/grep -o '"[^"\\]*"' \| sort -u \| wc -l` → 301; the same piped to `/usr/bin/grep -c -E '^"[a-z][a-z0-9-]*"$'` → 158; R3 Ax3 IMP-4 |
+| B28 | The prefix strip already drops the two `text-size-adjust` / `font-smoothing` families whole: `DROP_PROPERTIES` (`crates/dom/elidex-dom-compat/src/vendor_prefix.rs:19`–`:26`; its only reader is at `:192`) lists `-webkit-text-size-adjust`, `-moz-text-size-adjust`, `-ms-text-size-adjust`, `-webkit-font-smoothing`, `-moz-osx-font-smoothing` and `-webkit-tap-highlight-color`. Its rustdoc (`:14`–`:18`) gives the ground as "These properties have no standard equivalent — stripping just the prefix would leave a meaningless declaration", which is false for `text-size-adjust` (§3.2) | `git grep -n DROP_PROPERTIES -- crates` → `vendor_prefix.rs:19`, `:192`; PM 1195 (A5) |
+| B29 | The line-box umbrella (`docs/plans/2026-08-line-box-decorated-inline-content.md`) has no record of F-4. Its amendment ledger ends at row A164 (`:863`); rows A152 – A164 (`:851`–`:863`) are the records IBP's approval PR added | `git grep -c -E 'ua-defaults-in-html-element-handlers\|F4-2' -- docs/plans/2026-08-line-box-decorated-inline-content.md` → no line; control: `git grep -c 'IBP-ua-display' --` the same file → 3. `/usr/bin/grep -n -E '^\| A1[0-9]{2} '` over it, last line → `:863` (A164); R3 Ax5 IMP-2 |
+| B30 | `elidex-plugin` has no namespace type and no MathML or SVG concept | `git grep -n -i 'namespace' -- crates/core/elidex-plugin/src` → 0 lines; `git grep -n -i 'mathml\|svg' --` the same directory → 0 lines; control: `git grep -c -i 'html' -- crates/core/elidex-plugin/src/handlers/html.rs` → 17; R3 Ax1 MIN-6 |
+| B31 | `elidex-form-core`'s crate doc states its dependencies and that it is a leaf: "Deps are `elidex-ecs` + `elidex-plugin` + `regex` + `url` + `tracing` only — a true leaf with no path to `elidex-dom-api` / `elidex-css` / `elidex-script-session`" (`crates/dom/elidex-form-core/src/lib.rs:14`–`:16`), which matches its manifest. `lib.rs` is 960 lines | by reading; `wc -l`; R3 Ax1 MIN-2, Ax5 MIN-7 |
+| B32 | No CI or `mise` task checks for an unused dependency | `/usr/bin/grep -n -i 'machete\|udeps\|unused.dep\|unused_crate' mise.toml .github/workflows/ci.yml Cargo.toml deny.toml` → 0 lines; control: `/usr/bin/grep -c 'cargo deny\|cargo-deny' mise.toml .github/workflows/ci.yml` → 1 and 2; R3 Ax1 MIN-4 |
 
 ### §0.4 Premise notes
 
 - **PN-1 (the slot draft).** The draft slot text (list-counter memo rev 3.7 (`f619a19b`) §7 F-4) says the split is
   "classified by `HtmlSpecLevel`". That is superseded by its own later note and by input line (1): `HtmlSpecLevel`
   is per tag and B classifies per mapped feature. §1.3 is the replacement.
-- **PN-2 (IBP's and E26's anchor).** IBP `:1200` and E26 D7 cite the trait at `traits.rs:214`; at `c1c71c31` it is
+- **PN-2 (IBP's and E26's anchor).** IBP `:1200` and E26 D7 cite the trait at `traits.rs:214`; at `fda881fb` it is
   `:222` (B1). A drifted line number, not a drifted fact.
 - **PN-3 (the built-ins' `default_style`).** The two `default_style` values in `handlers/html.rs` are not a second
   UA sheet that the move must preserve: nothing reads them (B1, B2), and they disagree with the sheet that is read.
   They are deleted with `default_style` (D-14); the census (§5.2) is taken from the forms that are read.
 - **PN-4 (#408's `tt` exception; corrected in rev 1.1).** Rev 1 cited only the reach ground. #408 states **three**
-  reasons, at two sources. `crates/css/elidex-style/src/ua.rs:68`–`:72` (at `c1c71c31`), verbatim: "<tt> is HTML
+  reasons, at two sources. `crates/css/elidex-style/src/ua.rs:68`–`:72` (at `fda881fb`), verbatim: "<tt> is HTML
   §16.2-obsolete but stays in the CORE sheet (not the compat legacy sheet): its monospace rendering is harmless,
   shared with the conforming code/kbd/samp, and must reach shadow trees — where the compat legacy sheet is NOT
   applied (walk.rs builds the shadow list as [ua, shadow_sheet]). Moving it to the compat sheet regressed compat
@@ -191,17 +230,35 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
 - **D-2 — a UA rule belongs to its subject element; the spec's selector lists are split by subject.** Each rule
   unit's selector has, as its subject compound's type, the element whose handler declares it; a spec rule with a
   list of *n* subjects is *n* units. (A UA shadow sheet's rules are a different kind of unit, owned by scope, not
-  by subject: D-11.) Rule text is CSS, parsed once by the existing parser as `Origin::UserAgent`.
+  by subject: D-11.) Rule text is CSS, parsed once by the existing parser as `Origin::UserAgent`. A unit's text
+  may wrap its rules in a conditional group rule, and a selector may have combinators; the subject test reads the
+  subject compound of each style rule inside. Neither occurs at this base (B6), and both are in `IBP-ua-display`'s
+  population (`@media (scripting) { noscript { … } }`, HTML §15.3.1; the table `form` rule), so the form admits
+  them whether that sub-PR lands before F4-1b or after (rev 4; R3 Ax5 IMP-4).
   *Rung 1*: specificity is per selector, not per list (Selectors 4 §15), so the split changes no specificity.
   *Rung 2*: the unit of status is the subject, not the spec's block (PN-5) — a block cannot be classified, a
   subject can; and the registry key becomes the rule index, so the cascade reads an element's own rules instead of
   every rule (B10). "新しい型を足す前に既存の抽象": the text goes through the parser that exists; no selector type
   moves into `elidex-plugin` (B3).
-- **D-3 — rules with no element subject are the global-attribute contribution.** One `UaDefaults` value for "every
-  HTML element" (HTML §3.2.6 Global attributes) is held by the registry beside the per-element entries, and is where
-  `[hidden]`, `[dir]` and their like are declared. At `c1c71c31` its only member is the `dir`-attribute mapping
-  (B8), so the contribution lands with that member, in F4-3b, and not empty before it (§5.1). *Rung 1*: those rules'
-  subject is every HTML element. *Rung 2*: One issue, one way (the same unit type; no "sheet for the rest").
+- **D-3 — rules with no element subject are the global-attribute contribution, which has one home and one
+  creator.** One `UaDefaults` value for "every HTML element" (HTML §3.2.6 Global attributes) is held by the
+  registry beside the per-element entries (`global(Html)` in §1.1's sketch). It is **the one home of every UA
+  default whose subject compound has no type selector**: `[hidden]`, `[popover]`, `[dir]` and their like.
+  **F4-1b creates it** (rev 4; R3 Ax2 IMP-3, Ax3 IMP-3, Ax5 IMP-4), with the lookup step that reads it (D-9 step
+  1), T-ORD3, and a test that pins its population. At `fda881fb` the core sheet has no such rule (B6), so unless
+  one enters `UA_CSS` before F4-1b the pinned population is empty. That is the idiom of the deprecation record
+  (D-5): a registry member lands with its reader and a pinned population, empty or not.
+  Rev 3 had the contribution land with its first member, in F4-3b, on R2 Ax3 MIN-6's ground that nothing lands
+  without a user. That left a rule without a home. `IBP-ua-display`'s core repairs include subject-less rules
+  (`[hidden]:not([hidden=until-found i]):not(embed)`, the `[popover]` rule; IBP Appendix G), and it is unordered
+  against F4-1b. If it lands first, F4-1b must move `UA_CSS` whole (I14) and had nowhere to put them. If it lands
+  second, a ratified sub-PR of another program would have had to build this program's registry member. With F4-1b
+  as the creator, in the first order F4-1b moves those rules into the contribution as its first members, and in
+  the second `IBP-ua-display` writes them as units of a contribution that exists. The user R2 asked for is in
+  ratified text: IBP's E25 gives `IBP-ua-display` the `[hidden]` rule. F4-3b adds the hint kind to the same value
+  and the `dir` mapping as its first hint member (D-4); it creates no HTML contribution. *Rung 1*: those rules'
+  subject is every HTML element. *Rung 2*: One issue, one way (the same unit type; one home; one creator in every
+  order); 設計優先 (a reader and a pinned population, not a type nothing reads).
 - **D-4 — a hint mapping declares everything it reads, and is a pure function of that.** A mapping names its
   **dependencies**: content attributes of the element (its *keys*), and, where HTML §15 maps a fact about a related
   element, a **declared fact** from a closed set (`ElementFact` (NEW); §1.1 lists the three this base needs). It
@@ -229,10 +286,20 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   convention); One issue, one way (one implementation per named form).
 - **D-5 — status is the one source of the layer.** Every UA rule unit, every hint mapping and every handler carries
   an `HtmlFeatureStatus` (NEW). Its three values, and what each needs (PM 1163 P5):
-  - ***current*** — **a conforming element or attribute per the element's definition.** This needs positive
-    evidence. For an element: HTML §4 defines it (`webref element html <tag>` finds it). For an attribute: it is in
-    that element's *Content attributes* list, or it is a global attribute (HTML §3.2.6).
-  - ***obsolete but conforming*** — HTML §16.1 names the feature.
+    - ***current*** — **a conforming element or attribute per the defining specification of the element's
+    namespace, mapped the way that specification states.** This needs positive evidence. For an HTML element:
+    HTML §4 defines it (`webref element html <tag>` finds it). For an attribute of an HTML element: it is in that
+    element's *Content attributes* list, or it is a global attribute (HTML §3.2.6). **For an element or attribute
+    of another namespace: that namespace's own specification defines it** (rev 4; R3 Ax2 IMP-2: rev 3's evidence
+    was HTML-only, under which MathML's `dir` would have been non-conforming against §1.3's own row). At this base
+    the one case is MathML's `dir`: MathML Core §2.1.3 lists it among the MathML global attributes and §2.1.4
+    gives its mapping (§3.2). The rule stays fail-safe: an attribute the namespace's specification does not define
+    has no evidence (SVG's `dir`, §3.2). **For a unit, the default itself must be one a specification states.**
+    A hint mapping from an attribute to a property on an element for which no specification states that default,
+    as a hint or as a rule, has no positive evidence, whatever the status of the attribute it reads. At this base
+    the one case is `canvas`'s dimension hint (HTML §15.4.3 maps `canvas`'s `width` / `height` to `aspect-ratio`
+    only), which matters only in k9's wait branch (§5.2).
+- ***obsolete but conforming*** — HTML §16.1 names the feature.
   - ***non-conforming*** — **everything else.** A feature with no positive evidence lands here, whether or not HTML
     §16.2 names it. §16.2's entry is supporting evidence, recorded with the unit; it is not the criterion, so the
     predicate does not depend on §16.2's list being complete.
@@ -242,19 +309,30 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   place. **Placement is checked against status** (R1 Ax2 IMP-4): building the core registry rejects a unit whose
   `layer_of(status)` is not core, and the compat install rejects a unit whose `layer_of(status)` is core. A unit
   declared in the wrong crate therefore builds no registry (T-REJ, §6.2). The crate a unit is declared in cannot
-  disagree with its status, and `layer_of` has a deciding reader. **`Deprecated` is a different fact, with its own
+  disagree with its status, and `layer_of` has a deciding reader. **What carries a status, and what a
+  contribution is** (rev 4; R3 Ax2 MIN-5: rev 3 left overlays and the global contribution without one). A status
+  is carried by each unit (`UaRule`, `HintMapping`), by each handler (its element's own) and by a UA shadow
+  template (D-11). A **contribution** is one of four things: a handler's `UaDefaults`; an overlay on an entry; a
+  global contribution; an overlay on a global contribution (none exists at this base). Every unit of one
+  contribution has the same layer, and that layer is the contribution's level unless a deprecation record makes
+  it `Deprecated`; a contribution whose units have two layers is rejected. A handler's own units have the layer
+  of the handler's status, so a *current* element's handler holds *current* units only, and the units of its
+  obsolete attributes are an overlay. The core build makes the global contributions and admits only `Html5`
+  ones. The type is named `HtmlFeatureStatus` in this memo's sketches and is also what a MathML unit carries; its
+  name is F4-1b's plan's. **`Deprecated` is a different fact, with its own
   input** (PM 1163 P3). The `Deprecated` value of `HtmlSpecLevel` is elidex's removal schedule, not a spec status:
   design doc 07 §7.6 (`:184`, 「削除予定（使用率 < 1%）」) and §7.7's lifecycle, under 01 §1.2's 「非推奨化を前提に設計」 (`:18`). Its
   criterion is §7.7's: measured web usage at or below 1% in elidex-crawler's survey (design doc 29). Its input is a
   **deprecation record** (NEW) declared on a compat handler or overlay, which names the survey measurement. **The
   spec level is a value of a contribution, not a method of the trait** (rev 3; R2 Ax2 MIN-3): for a handler's entry
   or an overlay it is `Deprecated` where a record is declared, and `layer_of` of the status otherwise. Its readers
-  are the two checks above: the core build admits `Html5` only, and the compat install admits `Legacy` and
-  `Deprecated`. The trait's `spec_level()` method, which nothing reads (B4), is deleted in F4-1b with the status's
-  arrival (D-14); an overlay's record is carried by the overlay value. Only a contribution whose `layer_of(status)`
-  is `Legacy` may carry a record (the install rejects it otherwise): a *current* feature is core whatever its usage
-  (PM 1152). That is narrower than design doc 07 §7.7's usage-only criterion, and F4-2's edit of §7.6 says so in
-  those words (§4.3; R2 Ax5 MIN-5). A record does not change what is installed. A deprecated unit stays in the
+  are the two checks above: the core build admits `Html5` only, and the compat install admits `Legacy` and, from
+  F4-1d (the record's own PR, §5.1), `Deprecated`. The trait's `spec_level()` method, which nothing reads (B4), is
+  deleted in F4-1b with the status's arrival (D-14); an overlay's record is carried by the overlay value. Only a
+  contribution whose `layer_of(status)` is `Legacy` may carry a record (the install rejects it otherwise): a
+  *current* feature is core whatever its usage (PM 1152). That is narrower than design doc 07 §7.7's usage-only
+  criterion. F4-1d's edit of §7.6 would say so in those words, and that sentence is an edit of the design SSoT,
+  so it goes to the PM before F4-1d writes it (§4.3, §9.6 (16); R2 Ax5 MIN-5, R3 Ax5 MIN-4). A record does not change what is installed. A deprecated unit stays in the
   compat contribution until it is removed; what the record feeds beyond the check is §7.7's lifecycle (warnings,
   exclusion from new feature sets), none of which exists at this base and none of which F-4 builds. **No unit is
   `Deprecated` today.** No handler returns it (B4: the trait default is the only value). Of the elements that have a
@@ -305,17 +383,20 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   from the core modes loses nothing only while no §15 rule names *x* without *y*. If one appears, it is not
   classified by (a): it stops the slice that finds it and goes to the PM (PM 1167 item 6: a `dir`-only rule must not
   become compat-only). The `webref` drift brief on HTML §15.3.3 – §15.3.9 is how a later text change is found.
-  **Which own units land, and where** (rev 3; PM 1168 Q1). At `c1c71c31` none of the five has a rule (`git grep -n
+  **Which own units land, and where** (rev 3; the lander restated in rev 4, PM 1174). At `fda881fb` none of the five has a rule (`git grep -n
   -w -E 'dir\|listing\|plaintext\|xmp\|acronym' -- crates/css/elidex-style/src/ua.rs
   crates/dom/elidex-dom-compat/src/legacy_ua.rs` → two lines, both the `dir` *attribute* in `bdo[dir=…]`
   (`ua.rs:106`, `:107`); control `git grep -c -w 'strike' -- crates/dom/elidex-dom-compat/src/legacy_ua.rs` → 4).
-  F4-2 lands the `display: block` units of `dir`, `listing`, `plaintext` and `xmp`, on compat handlers: they are IBP
-  Appendix G's compat repairs, moved here by PM 1168 (§4.6), and they decide a value at their landing, before any
-  equivalence exists. No other own unit is landed by this program or by the list-counter program: once *x → y* is
+  F4-2 lands the `display: block` units of `dir`, `listing`, `plaintext` and `xmp`, on compat handlers (rev 4;
+  PM 1174): they are compat members of the population `IBP-ua-display` derives, landed in F-4's form with that
+  derivation as input (§4.6), and they decide a value at their landing, before any equivalence exists. No other own unit is landed by this program or by the list-counter program: once *x → y* is
   declared, an own unit that repeats *y*'s declaration decides no computed value and has no cell (Supported-surface
   testing), and repeating each rule per element is the per-rule membership this decision replaces. F4-2's four units
   stay after the equivalences land (§9.6 (2)). **F-4 lands no equivalence**: the declaration, the table and the
-  matcher's input land with their first user, LC-3, for `dir` (§9.2). *Rung 1*: HTML §16.3.3's "must" is a
+  matcher's input land with their first user, LC-3, for `dir` (§9.2). **LC-3 is the table's one creator, in every
+  order** (rev 4; R3 Ax5 IMP-5: rev 3's §9.4 let `IBP-ua-display` create it "by whichever … lands second", against
+  this sentence and §10). The other four equivalences are declarations in that table, so they follow LC-3; they
+  are in no program's population, and §9.8 PF-7 proposes their receiver. *Rung 1*: HTML §16.3.3's "must" is a
   requirement outside §15, so no carve reaches it; §15's own rules give (a). *Rung 2*: One issue, one way (one
   classification by status and no exception list; one statement of the equivalence, no per-rule membership).
 - **D-7 — the layer is applied where the registry is built, not in the cascade.** The core registry holds the
@@ -360,9 +441,17 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   case, the user agent is expected to treat the attribute as a presentational hint setting the element's direction
   property to the corresponding value." SVG 2 defines none (§3.2 records both lookups). So the HTML global
   contribution's `dir` mapping is HTML-only; MathML elements get their own mapping (`ltr` and `rtl` only), a
-  *current* feature and so core, in a MathML global contribution; SVG elements get none. That is Δ7 (§5.2). The
-  global contributions are keyed by namespace from the PR that creates them (F4-3b), whatever Δ3 decides for the
-  per-element entries (k11).
+  *current* feature and so core (D-5: the namespace's own specification is the evidence), in a MathML global
+  contribution; SVG elements get none. That is Δ7 (§5.2). A global contribution is registered under its namespace
+  key from the PR that creates it: HTML's in F4-1b (D-3), MathML's in F4-3b (k11). **The MathML contribution's
+  home** (rev 4; R3 Ax1 MIN-6): one module of `elidex-plugin`, `handlers/mathml.rs` (NEW), which holds that one
+  mapping; it is no handler and declares no MathML element. `elidex-plugin` has no namespace type today (B30) and
+  `Namespace` is an `elidex-ecs` type (B24), which `elidex-plugin` cannot name (B3). The registry's key type is
+  `IBP-classify`'s to shape (Order B; input line 5 of §9.4), under one constraint this memo adds to that line: the
+  namespace half of the key must be nameable in `elidex-plugin`. **Key and reach are two things** (R3 Ax2 MIN-1).
+  The key is data and exists from creation. Whether the one lookup site consults HTML's contribution for a
+  foreign element is the reach: for the contribution's rule units it is the namespace-blind reach of B11, removed
+  by Δ3 with the per-element entries'; for the `dir` mapping it is removed by Δ7, in F4-3b.
 - **D-9 — cascade origin, specificity and order: UA rules are kept, and hints move to their own origin.** UA rule
   units enter the cascade as `Origin::UserAgent` declarations with their selector's specificity, exactly as a
   sheet's rules do. Their order key has four steps, each with its rung (R1 Ax2 MIN-2):
@@ -379,7 +468,7 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   4. *declared order*, which follows the order of appearance in HTML §15's sheet wherever two units come from one
      of its sheets. Rung 1: CSS Cascade 5 §6.1, order of appearance.
 
-  For every pair of rules that can match one element at `c1c71c31`, that key gives the order of B10.
+  For every pair of rules that can match one element at `fda881fb`, that key gives the order of B10.
   **Hints enter the cascade at their own origin** (PM 1163 P4; R1 Ax4 IMP-1): the author presentational hint origin
   of CSS Cascade 5 §6.5, "treated as an independent origin" between the user origin and the author origin. §6.5
   lets the document language choose between that origin and the UA origin ("A document language may define
@@ -390,7 +479,7 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   context it is: an outer rule, a shadow tree's `:host` rule, a `::slotted()` rule, a style attribute. And a hint
   wins over every normal UA declaration. Today hints are author-origin declarations in the outermost context (B17),
   so a shadow tree's `:host` or `::slotted()` rule loses to a hint on the host or the slotted element. That is a
-  defect against the spec, observable at `c1c71c31`; F4-3 fixes it (Δ5, §5.2), where this program rebuilds the hint
+  defect against the spec, observable at `fda881fb`; F4-3 fixes it (Δ5, §5.2), where this program rebuilds the hint
   path. Hints are normal declarations only. Within the hint origin the order is the same key: the global
   contribution's mappings, the equivalence target's, then the entry's (core before compat), each in declared
   order. For `revert`,
@@ -419,24 +508,30 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
 - **D-12 — the move is outcome-preserving, and every delta is named.** Before any unit moves, a census pins the
   computed result of every existing UA default (§5.2, F4-0). **The program's delta set has two parts** (rev 3; R2
   Ax3 IMP-2: rev 2 said "exactly Δ1 – Δ6" and also told F4-3b to fix spec defects with named deltas). (1) The
-  **program deltas** Δ1 – Δ8 of §5.2, fixed by this memo (Δ4 is OQ-2's, ruled (i'), PM 1162; Δ5 and Δ6 are PM 1163's
-  P4 and P1; Δ7 and Δ8 are PM 1168's Q3 and Q1). (2) The **mapping deltas** that F4-3b's plan names: one per defect
-  it finds when it reads a moved mapping, or the moved `dir=auto` walk, against its spec sentence and chooses to fix
-  (§5.3). Each has that sentence, the cells before and after, and no right cell turning wrong, and is ratified by
-  that plan's review; none exists until then. "The delta set" below means both parts. A census change in a slice
-  that is in neither is a defect of that slice.
+  **program deltas** Δ1 – Δ10 of §5.2, fixed by this memo. Δ4 is OQ-2's, ruled (i'), PM 1162; Δ5 and Δ6 are PM
+  1163's P4 and P1; Δ7 is PM 1168's Q3; Δ8's kind is fixed here and its members are `IBP-ua-display`'s derivation
+  (PM 1174; §4.6); Δ9 is PM 1168 Q5's, in the slice PM 1173 (11) confirmed; Δ10 is R3 Ax2 IMP-1's. Rev 3 left Δ9
+  and Δ10 among the deltas a later plan would name, although both were known and one was ruled (R3 Ax3 MIN-1).
+  (2) The **mapping deltas** that the plans of F4-3p-dir, F4-3p-ecs and F4-3b name: one per defect a plan finds
+  when it reads a moved mapping, or a moved query, against its spec sentence and chooses to fix (§5.3). Each has
+  that sentence, the cells before and after, and no right cell turning wrong, and is ratified by that plan's
+  review; none exists until then. "The delta set" below means both parts. A census change in a slice that is in
+  neither is a defect of that slice.
 - **D-13 — four slices, in the order §5.2 derives** (F4-0 census → F4-1 the seam and the core rules → F4-2 the
   compat install and the legacy rules → F4-3 the hints). F4-1 and F4-3 are **divided, by this memo**, into nested
-  PRs (F4-1a / b / c, F4-3a / b; §5.1; R1 Ax3 IMP-6). §5.1 gives the reason each nested PR is a terminal slice.
+  PRs (F4-1a / b / c / d; F4-3a, the three prerequisites F4-3p-dir / F4-3p-ecs / F4-3p-dim, and F4-3b; §5.1; R1
+  Ax3 IMP-6, R3 Ax3 IMP-1). §5.1 gives the reason each nested PR is a terminal slice.
   Every PR has its own plan-memo and `/elidex-plan-review`. F4-1 starts after `IBP-classify` has landed (OQ-3 ruled
-  B, PM 1162; §5.2 k7); F4-0 does not wait, and F4-3a may not have to (PM 1167 item 3; §5.1).
+  B, PM 1162; §5.2 k7); F4-0 does not wait, and F4-3a and the three F4-3 prerequisites may not have to (PM 1167 item 3; §5.1).
 - **D-14 — the old forms are deleted, in the slice that moves their content.** `UA_CSS`, `ua_stylesheet` and the
   trait's unread `spec_level()` method (F4-1b; D-5); the plugin `CssRule`, `default_style` and the two unread
   values (F4-1a); the dead facets
   `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`, `accessibility_role` / `AccessibilityRole`
   and the plugin's `Attributes` alias (F4-1a; OQ-1 ruled (a), PM 1162; §8); `LEGACY_UA_CSS` and
   `legacy_ua_stylesheet` (F4-2); the `extra_ua_sheets` parameter (F4-2); `get_presentational_hints`, the
-  `hint_generator` parameter and both `no_hints` functions (F4-3b). *Rung 2*: 後方互換性は維持しない; One issue, one
+  `hint_generator` parameter and both `no_hints` functions (F4-3b); the two-valued `first_strong_direction` and
+  its `elidex-text` re-export, which lose their one production caller in F4-3p-dir (B26; R3 Ax1 MIN-3); and
+  `elidex-dom-compat`'s dependencies that F4-3b leaves unused (§5.3). *Rung 2*: 後方互換性は維持しない; One issue, one
   way (the program does not end with a seam and a legacy path).
 - **D-15 — the registry is not entity state.** It is a session-level resource chosen per resolution (B12: the mode
   can change between two resolutions of one DOM), CLAUDE.md's side-store exception (b); it is not held on entities
@@ -449,12 +544,20 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   The old compat sheet does not reach shadow trees (B7), so a rule that exists only there repeats #408's
   regression. A compat rule that `IBP-ua-display` or CV-details needs lands after F4-2, in F-4's form. Core
   additions to `UA_CSS` are **not** frozen and follow their own slices. A slice that is blocked only by this
-  freeze reports to the PM, which sequences it. **The freeze has a second half** (rev 3; R2 Ax3 IMP-1): a rule of
-  a non-conforming element must not enter `UA_CSS` either — the way `tt`'s did — since F4-1b's core build would
-  reject it (D-5) and it would then have no home. F4-0 enforces both halves: the legacy sheet's rule set is pinned,
-  and the set of subject tags of `UA_CSS` is pinned with each tag's status evidence, so a rule with a new subject
-  fails the census until the tag is added as *current* (§5.2). *Rung 2*: One issue, one way (no second form grows
-  in the window); Supported-surface testing (no regression).
+  freeze reports to the PM, which sequences it. For `IBP-ua-display`'s compat members the freeze is met by §4.6:
+  it writes none before F4-2. **The freeze has a second half** (rev 3; R2 Ax3 IMP-1; restated in rev 4, R3 Ax3
+  MIN-2): no rule of a *non-conforming* feature enters `UA_CSS`, the way `tt`'s did. Rev 3's reason, that such a
+  rule would have no home, is stale now that F4-1b lands the compat install. The reason that stands: the rule
+  would apply in the core modes until F4-1b, against the carve, and F4-1b would then move it to compat with a
+  delta nobody named (a second Δ2). F4-0 enforces both halves. The legacy sheet's rule set is pinned. For
+  `UA_CSS` the pin is of **every feature a selector names**, not of subject tags alone (rev 3's pin let
+  `img[align]` or `iframe[frameborder]` through, since `img` and `iframe` are current): each type selector, each
+  attribute a selector tests, and each subject compound with no type selector, each with its status evidence
+  under D-5; and each rule's at-rule wrapper. A rule that names a feature outside the set fails the census until
+  the feature is added with evidence of *current* status (§5.2). So in the window neither an obsolete element's
+  rule nor an obsolete attribute's rule on a current element can enter the core sheet, and a subject-less rule
+  enters only for a global attribute. *Rung 2*: One issue, one way (no second form grows in the window);
+  Supported-surface testing (no regression).
 
 ### §0.6 OO idioms translated (ECS-native first)
 
@@ -484,8 +587,8 @@ HtmlElementHandler                      (crates/core/elidex-plugin; one per elem
 
 HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-default parts below)
   entry(namespace, local name) -> the handler + installed overlays (UaDefaults values from the compat crate)
-  global(namespace): UaDefaults         // HTML §3.2.6: units whose subject is every HTML element (lands in F4-3b);
-                                        //   MathML Core §2.1.4's dir mapping for MathML elements (D-8, Δ7)
+    global(namespace): UaDefaults         // HTML §3.2.6: units whose subject is every HTML element (created in F4-1b, D-3);
+                                        //   MathML Core §2.1.4's dir mapping for MathML elements (F4-3b; D-8, Δ7)
   equivalences: x -> y                  // HTML §16.3.3 (D-6); core; lands with LC-3, not with F-4
   spec level of a contribution          // Deprecated where a deprecation record (NEW) is declared, else layer_of(status)
   build (core) / install (compat)       // each rejects a contribution of the other layer (D-5)
@@ -496,7 +599,7 @@ HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-defau
   modules from F4-1 on, not split later). This is the crate IBP's ratified §1 names as Home of the element-kind
   classifications and E26 D7 names for the template; the three programs meet on one trait.
 - **Compat** lives in `elidex-dom-compat`: handlers for obsolete elements (`tt` — §4.2, F4-1b; `strike`, `big`,
-  `center`, and the elements of IBP Appendix G's compat rows, F4-2 (§4.6); `font`, F4-3b), and overlays for the
+  `center`, and the compat members of the population `IBP-ua-display` derives, F4-2 (§4.6); `font`, F4-3b), and overlays for the
   obsolete attributes of current elements (`table[bgcolor]`, `td[align]`, `img[border]`, …). A compat handler
   declares UA defaults; `IBP-classify`'s classification does not read it (I18). An overlay is a `UaDefaults` value
   registered against an existing entry; it is not a second handler, so the handler's other facets (`IBP-classify`'s
@@ -511,9 +614,9 @@ HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-defau
 
   | `ElementFact` | Spec | Related-element inputs it reads | Query's home | Today |
   |---|---|---|---|---|
-  | the named attribute of the cell's table | HTML §15.3.8: `cellpadding` maps to padding "of any td and th elements that have corresponding cells in the table corresponding to the table element" | the `table` the cell corresponds to (the tree between them), and that table's attribute | `elidex-ecs` (NEW query; one implementation with `ancestor_table`, B21) | `get_cellpadding_hints` walks up to four parents (`presentational.rs:673`) |
-  | the element's auto directionality | HTML §3.2.6.4 (*auto directionality*, with *contained text auto directionality* and *text node directionality*) | the algorithm's own inputs: for an auto-directionality form-associated element, its **value** (step 1); for a `slot` in a shadow tree, its assigned nodes (step 2); otherwise descendant `Text` data in tree order, the child lists on the way, and each descendant's element kind and `dir` attribute state (the skip list); and, at a descendant `slot`, the directionality of its shadow root's host | **`elidex-form-core`** (NEW module; the reasons are below), on a three-valued first-strong function of `elidex-bidi` | `push_dir_attr`'s walk in `elidex-dom-compat` (`presentational.rs:426`–`:475`), which reads descendant text only |
-  | `img`'s dimension attribute source | HTML §4.8.3 ("An img element has a dimension attribute source, initially set to the element itself") | the element chosen as source, and its `width` / `height` | `elidex-ecs` (NEW query; returns the `img` itself where no source selection exists, SQ-6) | the generator reads the `img`'s own attributes |
+  | the named attribute of the cell's table | HTML §15.3.8: `cellpadding` maps to padding "of any td and th elements that have corresponding cells in the table corresponding to the table element" | the `table` the cell corresponds to (the tree between them), and that table's attribute | `elidex-ecs` (NEW query; one implementation with `ancestor_table`, B21). Lands in F4-3p-ecs | `get_cellpadding_hints` walks up to four parents (`presentational.rs:673`) |
+  | the element's auto directionality | HTML §3.2.6.4 (*auto directionality*, with *contained text auto directionality* and *text node directionality*) | the algorithm's own inputs: for an auto-directionality form-associated element, its **value** and the type state that makes it one (step 1); for a `slot` in a shadow tree, its **assigned nodes** (step 2; DOM §4.2.2.1 Slots), read through `EcsDom::assigned_nodes` (below); otherwise descendant `Text` data in tree order, the child lists on the way, and each descendant's element kind and `dir` attribute state (the skip list); and, at a descendant `slot`, the directionality of its shadow root's host, which reads the `dir` state of that host and of its ancestors (the **host chain**) | **`elidex-form-core`** (NEW module; the reasons are below), on a three-valued first-strong function of `elidex-bidi`. Lands in F4-3p-dir (§5.1) | `push_dir_attr`'s walk in `elidex-dom-compat` (`presentational.rs:426`–`:475`), which reads descendant text only |
+  | `img`'s dimension attribute source | HTML §4.8.3 ("An img element has a dimension attribute source, initially set to the element itself") | the element chosen as source, and its `width` / `height` | `elidex-ecs` (NEW query; returns the `img` itself where no source selection exists, SQ-6). Lands in F4-3p-ecs | the generator reads the `img`'s own attributes |
 
   **The homes** (rev 3; R2 Ax1 IMP-2, Ax2 MIN-4; SQ-5 answered by B19). These are DOM algorithms, so they do not
   go in `elidex-style` (and `elidex-plugin` cannot name `EcsDom`, B3). `elidex-dom-api` and `elidex-form` sit above
@@ -535,28 +638,57 @@ HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-defau
     first (a system lives where all the components it reads can be named); 設計優先 (no new crate, and no callback
     through which `elidex-ecs` would be handed the value). The candidates not taken: `elidex-ecs` (cannot read the
     value); `elidex-ecs` with the value passed in (the algorithm's recursion into a host's directionality would
-    need the value source again, so it becomes a callback); a new crate (nothing an existing crate cannot hold). A
-    later `:dir()` selector reads the same module (`elidex-css` can depend on `elidex-form-core`, B19). At an
+    need the value source again, so it becomes a callback); a new crate (nothing an existing crate cannot hold);
+    and **lowering the component**, that is, moving `FormControlState` or its `value` into `elidex-ecs` so that
+    the query could live there (rev 4; R3 Ax1 MIN-7). That last one is not taken either: `FormControlState` is
+    the form value model, with its whole inherent `impl` bound to its crate (its crate doc, `lib.rs:3`–`:5`), so
+    moving it moves the form
+    domain into the core ECS crate, and moving only `value` splits one component in two. A later `:dir()`
+    selector reads the same module, and `elidex-css` can depend on `elidex-form-core` without a cycle (B19). The
+    cost is named and not decided here: `elidex-css` would then depend on the form value model for one function,
+    and whether that is acceptable, or the module should by then sit elsewhere, is the `:dir()` lander's question
+    (`#11-dir-attribute-ua-rule-in-core`, §9.5). **`elidex-form-core` stops being the leaf its crate doc
+    describes** (B31): F4-3p-dir revises that doc (it gains `elidex-bidi`), and adds the module as its own file,
+    so that `lib.rs` (960 lines) gains only the `mod` line and the doc change (R3 Ax1 MIN-2, Ax5 MIN-7). At an
     entry where no writer has attached `FormControlState`, step 1 has no value to read; that is
     `#11-form-control-state-at-every-cascade-entry`'s defect (B18), not a second value source here.
-  - *The first-strong function* is three-valued in HTML (*text node directionality* returns null when the text has
+    - *The first-strong function* is three-valued in HTML (*text node directionality* returns null when the text has
     no character of type L, AL or R), and `first_strong_direction` returns `Ltr` in that case
-    (`crates/text/elidex-bidi/src/lib.rs:58`–`:76`), so it cannot be reused as it is (R2 Ax1 MIN-4). F4-3b gives
-    `elidex-bidi` one function that returns an option; the two-valued one becomes that with a default, or its
-    callers are re-pointed. One implementation.
-  - *No recursion and no silent cap* (R2 Ax3 MIN-8). The moved walk recurses, with a depth cap of 100
-    (`presentational.rs:464`–`:475`). The module walks in tree order iteratively, so the depth of page content
-    cannot exhaust the stack, and it has no cap that returns a default past some depth (the class
-    `#11-ancestor-walk-depth-cap-default` names, PM 1144; ledger `project_open-defer-slots.md:1960`).
+    (`crates/text/elidex-bidi/src/lib.rs:58`–`:76`), so it cannot be reused as it is (R2 Ax1 MIN-4). F4-3p-dir
+    gives `elidex-bidi` one function that returns an option, **defined by HTML's sentence and not by UAX #9's
+    paragraph rules**: HTML takes "the first code point in text's data whose bidirectional character type is L,
+    AL, or R" (§3.2), with nothing skipped. R3 Ax1's note is that UAX #9's rule P2 skips the characters between
+    an isolate initiator and its matching PDI, so that `"\u{2068}a\u{2069}\u{0628}"` is `ltr` by HTML's rule and
+    `rtl` by P2; UAX #9 is not a `webref` source, so that half is the reviewer's, and F4-3p-dir's plan checks it
+    against the UAX text. The function's docstring cites HTML §3.2.6.4 and names the difference it finds. The two-valued function then has no
+    production caller (B26), and F4-3p-dir deletes it with its `elidex-text` re-export (D-14). If that plan
+    finds a second caller at its base, the two-valued one becomes the new one with a default. One implementation.
+  - *The assigned nodes have one source* (rev 4; R3 Ax2 MIN-3). Step 2 reads them through
+    `EcsDom::assigned_nodes` (`crates/core/elidex-ecs/src/dom/shadow.rs:399`), the tree-derived query. It does
+    not read the `SlotAssignment` component directly: in named mode that component is written by
+    `distribute_slots` during the style walk, after the host's own style (`crates/css/elidex-style/src/walk.rs:346`),
+    so a direct read would make the fact depend on the walk's phase. F4-3p-dir's plan re-reads `assigned_nodes`
+    at its base and states which component it reads in each slot-assignment mode.
+  - *No native recursion and no silent cap* (R2 Ax3 MIN-8; restated in rev 4, R3 Ax2 MIN-6). The moved walk
+    recurses on the native stack, with a depth cap of 100 (`presentational.rs:464`–`:475`). HTML's algorithm
+    refers to itself in two places: *contained text auto directionality* returns "the directionality of that
+    shadow root's host" at a descendant `slot`, and the directionality of an element with no `dir` state is its
+    *parent directionality*, which at a shadow root is the host's. Rev 3 said "no recursion" beside that. What
+    the module must be: the descendant walk is a loop in tree order; the upward chain (parent, or host at a
+    shadow root) is a loop; and where one calls the other, the pending work is an explicit stack in the heap. So
+    the depth of page content cannot exhaust the native stack, and no cap returns a default past some depth (the
+    class `#11-ancestor-walk-depth-cap-default` names, PM 1144; ledger `project_open-defer-slots.md:1960`).
 
   **The moved walk is not HTML's algorithm.** `push_dir_attr` concatenates every descendant's text to a
   depth of 100. HTML's *contained text auto directionality* skips a descendant when it, or an ancestor of it inside the
   element, is a `bdi`, `script`, `style` or `textarea` element or an element whose `dir` attribute is not in the
   Undefined state (so `dir=foo`, an invalid value, does not skip; R2 Ax4 MIN-10); it stops at the first text node
   that has a strong character; and the algorithm has steps for slots and for form controls' values. Those
-  differences are defects against the spec. F4-3b's plan lists them against `webref body html the-dir-attribute`
-  and fixes each with a mapping delta (D-12), or, where a fix needs what F4-3b does not have, routes it to
-  `#11-dir-attribute-ua-rule-in-core`, whose `dir=auto` question this is (§9.5).
+  differences are defects against the spec. F4-3p-dir's plan lists them against `webref body html
+  the-dir-attribute` and fixes each with a mapping delta (D-12), or, where a fix needs what that PR does not
+  have, routes it to `#11-dir-attribute-ua-rule-in-core`, whose `dir=auto` question this is (§9.5). The module
+  lands there with the generator's `dir=auto` arm re-pointed onto it, so the walk is never ported and then
+  rewritten (§5.1).
 - **What "per element" means** (PN-5): a rule is on the handler of its subject. `center`'s `display: block` is a
   unit of `center`'s (compat) handler; `div`'s is a unit of `div`'s. The repetition is of a declaration, not of a
   decision: each is a fact about its element, with its own status. Where two elements are equivalent *by spec*, D-6
@@ -601,11 +733,11 @@ says whether §16.2 also names the feature (supporting evidence only).
 | `li[value]` | in `li`'s list ("If the element is not a child of an ul or menu element: value") | — | current (**PM 1167 item 4**: the attribute is in `li`'s content attributes, which is the positive evidence; the parent condition is a conformance condition on the document, not a status of the feature) | core | a hint mapping of `li` (LC-3) |
 | `li[type]`, `ul[type]` | none (`li`: `value` only; `ul`: global attributes only) | §16.2: "type on li elements", "type on ul elements" | non-conforming | compat | overlays on `li` / `ul` (LC-5) |
 | `dir` (the element) and §15's own `dir`-subject rules | none (no §4 definition) | §16.2 (entirely obsolete) | non-conforming | its own units: compat. Its rendering: `ul`'s units, in `ul`'s layers, by the equivalence (D-6) | `dir`'s own units on a compat handler; the equivalence `dir → ul` in the core registry (LC-3). `dir[type]` comes through the overlay on `ul`'s entry |
-| `listing`, `plaintext`, `xmp`, `acronym` | none | §16.2 | non-conforming | as `dir`: own units compat; `pre`'s / `abbr`'s units by the equivalence | no unit and no equivalence at this base (`IBP-ua-display`'s F-12 input, §9.4) |
+| `listing`, `plaintext`, `xmp`, `acronym` | none | §16.2 | non-conforming | as `dir`: own units compat; `pre`'s / `abbr`'s units by the equivalence | no unit and no equivalence at this base. The `display: block` units of `listing`, `plaintext`, `xmp`: F4-2 (§4.6). The four equivalences: §9.8 PF-7 |
 | `tt` | none | §16.2; no §16.3.3 equivalence | non-conforming | compat | a compat handler (§4.2) |
 | `strike`, `big`, `center`, `font` (and `font`'s `color`, `face`, `size`) | none | §16.2 | non-conforming | compat | compat handlers |
-| `center`'s centering | none (`center` has no §4 definition) | §16.2 | non-conforming | compat. HTML §15.3.3 states it as a **presentational hint** ("as if they had their 'text-align' property set to 'center' in a presentational hint"), and only `display: block` as a rule. `LEGACY_UA_CSS` has both as one UA rule (B7), which is **a defect against the spec** (R2 Ax4 MIN-8; PM 1168 Q5): the rule moves as it is in F4-2, and the centering becomes a hint mapping in F4-3b (k12 gives the slice's reason) | `display: block` a rule unit, the centering a hint mapping, both of `center`'s compat handler |
-| the compat rows of IBP Appendix G: `basefont`, `noembed`, `noframes`, `param` (`display: none`); `dir`, `listing`, `plaintext`, `xmp` (`display: block`); `marquee` (`display: inline-block`) | none (`webref element html <tag>` finds none of them) | §16.2, each by name | non-conforming | compat | rule units of their compat handlers, in F4-2 (§4.6; PM 1168 Q1) |
+| `center`'s centering | none (`center` has no §4 definition) | §16.2 | non-conforming | compat. HTML §15.3.3 states it as a **presentational hint** ("as if they had their 'text-align' property set to 'center' in a presentational hint"), and only `display: block` as a rule. `LEGACY_UA_CSS` has both as one UA rule (B7), which is **a defect against the spec** (R2 Ax4 MIN-8; PM 1168 Q5): the rule moves as it is in F4-2, and the centering becomes a hint mapping in F4-3b (Δ9; k12 gives the slice's reason; PM 1173 (11)) | `display: block` a rule unit, the centering a hint mapping, both of `center`'s compat handler |
+| the compat members of `IBP-ua-display`'s population, as IBP's Appendix G lists them: `basefont`, `noembed`, `noframes`, `param` (`display: none`); `dir`, `listing`, `plaintext`, `xmp` (`display: block`); `marquee` (`display: inline-block`) | none (`webref element html <tag>` finds none of them) | §16.2, each by name | non-conforming | compat | rule units of their compat handlers, in F4-2. The member list is `IBP-ua-display`'s derivation; this row is IBP Appendix G's list as it stands (§4.6; PM 1174) |
 | `img[border]` | none (not in `img`'s list) | §16.1 when its value is "0"; §16.2 otherwise ("border on img elements (except as noted in the previous section)") | non-conforming, at the granularity at which a unit exists: the mapping exists only for values greater than zero (§15.4.3), and the "0" value has no mapping to classify | compat | an overlay on `img` |
 | `bgcolor` on `table`, `tr`, `td`, `th`, `body` | none (their lists hold no `bgcolor`) | §16.2, each by name | non-conforming | compat | overlays on their elements |
 | `bgcolor` on `thead`, `tbody`, `tfoot` | none (their lists are "Global attributes" only) | **not named** by §16.1 or §16.2 (§16.2 has `bgcolor` on `body`, `table`, `td` and `th`, `tr`) | non-conforming: no positive evidence (PM 1163 P5). HTML §15.3.8 still maps it, so the mapping is implemented | compat | overlays on their elements |
@@ -614,9 +746,10 @@ says whether §16.2 also names the feature (supporting evidence only).
 | `width` / `height` → the dimension properties on `input` in the Image Button state "that either represents an image or that the user expects will eventually represent an image" (§15.4.3) | in `input`'s list | — | current | core. **No mapping exists at this base** (the generator has no `input` arm); F4-3 adds it with the family (PM 1163 P1: "five embedded elements"; Δ4). The condition after the type state is part of the mapping: F4-3b's plan says how elidex decides it, or names the difference a defect (R2 Ax4 MIN-6) | a core hint mapping of `input` |
 | `width` / `height` of `img`'s dimension attribute source → the dimension properties on the `img` | in `img`'s list | — | current | core, **moved in F4-3** (Δ4), reading the source through the declared fact (§1.1) | a core hint mapping of `img` |
 | `width` / `height` on `canvas` → `aspect-ratio` | in `canvas`'s list | — | current | core (PM 1163 P1 (a)). HTML §15.4.3: "The width and height attributes map to the aspect-ratio property on canvas elements"; `canvas` is not among the elements whose attributes map to the dimension properties. The mapping lands with the aspect-ratio receiver (§9.8 PF-4). **Today's dimension hint on `canvas` (`presentational.rs:111`–`:114`) is a defect against the spec, removed in F4-3** (Δ6) | a core hint mapping of `canvas`, by PF-4's lander |
+| `canvas`'s `width` / `height` → the dimension properties (the hint that exists today) | **none**: the attributes are in `canvas`'s list, but no specification states this default (§15.4.3 gives `aspect-ratio` only) | — | non-conforming (D-5: a default no specification states) | none after F4-3b in k9's first case (Δ6). **In k9's wait branch: compat**, kept as a named defect against the spec until `canvas` is sized from its bitmap (k9; R3 Ax3 IMP-2) | in the wait branch only: an overlay on `canvas` in `elidex-dom-compat`, whose docstring names the defect, the measured need (F4-0's c11u) and the receiver of its removal |
 | `width` / `height` → `aspect-ratio` (using dimension rules) on `img`, `video`, `input` in the Image Button state | in each element's list | — | current | core; no mapping at this base (B20). One receiver with `canvas`'s (§9.8 PF-4) | core hint mappings, by PF-4's lander |
-| the `dir` attribute on HTML elements | a global attribute (§3.2.6) | — | current — and a UA rule by HTML §15.3.5, generated as a compat hint today | core by D-5 — compat-gated today; **moved to core in F4-3, still as a hint** (OQ-2 ruled (i'); Δ4). Its UA-rule position stays `#11-dir-attribute-ua-rule-in-core`'s (list-counter memo rev 3.7 (`f619a19b`) §7 F-2; registered, PM 1148) | a core hint mapping of the HTML global contribution |
-| the `dir` attribute on MathML elements (`ltr`, `rtl`) | MathML Core §2.1.3 lists `dir` among the MathML global attributes; §2.1.4 gives the mapping | — | current | core. The generator gives it today in `BrowserCompat` only, and also for `auto`, which MathML's `dir` does not have (B24; Δ7) | a core hint mapping of the MathML global contribution (F4-3b; k11) |
+| the `dir` attribute on HTML elements | a global attribute (§3.2.6) | — | current — and a UA rule by HTML §15.3.5, generated as a compat hint today | core by D-5 — compat-gated today; **moved to core in F4-3, still as a hint** (OQ-2 ruled (i'); Δ4). Its UA-rule position stays `#11-dir-attribute-ua-rule-in-core`'s (list-counter memo rev 3.7 (`f619a19b`) §7 F-2; registered, PM 1148). The generator's arm also sets `unicode-bidi: isolate`, which §15.3.5 gives by UA rules and, for `bdo`, overrides (B25): the moved mapping must not beat a UA rule's `unicode-bidi` (Δ10, k14) | a core hint mapping of the HTML global contribution |
+| the `dir` attribute on MathML elements (`ltr`, `rtl`) | MathML Core §2.1.3 lists `dir` among the MathML global attributes; §2.1.4 gives the mapping (D-5: the namespace's own specification) | — | current | core. The generator gives it today in `BrowserCompat` only, also for `auto`, which MathML's `dir` does not have, and with a `unicode-bidi: isolate` MathML Core does not give (B24; Δ7) | a core hint mapping of the MathML global contribution, `direction` only (F4-3b; k11) |
 | every subject of `UA_CSS` except `tt` (B5), and the attribute tests in its selectors (`input[type=…]`, `bdo[dir=…]`) | each element is defined in §4 (the 77 other subject tags, each found by `webref element html <tag>`; `tt` is not found); `type` is in `input`'s list and `dir` is global | — | current | core | their handlers' rule units (F4-1) |
 
 `HtmlFeatureStatus` records the class and nothing else; "value-dependent" status (`img[border]`) is stated at the
@@ -647,13 +780,13 @@ class, so a unit added later with no evidence is compat without anyone consultin
   `#11-css-wide-revert-keyword`'s. The **hint-origin part** of that slot's facet (list-counter memo rev 3.7
   (`f619a19b`) §7 F-3) moves to this program, since its premise, "no reader can tell today", is false (B17); the
   facet keeps `revert`'s origin rollback (§9.5).
-- **Order.** D-9's key. Two rules that could match one element are, at `c1c71c31`, always two rules with that
+- **Order.** D-9's key. Two rules that could match one element are, at `fda881fb`, always two rules with that
   element as subject in the core sheet, or one in the core sheet and one in the legacy sheet (B6, B7) — the first
   pair keeps its sheet order as declared order within the handler, the second keeps core-before-compat. The global
-  contribution does not exist at `c1c71c31`, and no equivalence is declared, so steps 1 and 2 of the key decide
-  nothing yet. They are fixed now so that the first global rule's lander (`#11-dir-attribute-ua-rule-in-core`, or
-  `IBP-ua-display`'s `[hidden]` rule) and the first equivalence's lander (LC-3) pin a tie-break cell instead of
-  choosing an order.
+  contribution does not exist at `fda881fb`, and no equivalence is declared, so steps 1 and 2 of the key decide
+  nothing yet. They are fixed now so that no lander chooses an order: F4-1b pins step 1 where it creates the
+  global contribution (T-ORD3, on test units if the contribution is empty at its base; D-3), and LC-3 pins step 2
+  with the first equivalence (T-ORD4).
 - **What is tested** is §5.2's census (the computed result of every unit, in both modes, in a document tree and in
   a shadow tree, at three entries) and §6's order cells.
 
@@ -664,8 +797,8 @@ consequences, each a row of §5.2:
 
 1. Core units reach shadow trees as they do today (B5) — no change.
 2. Compat units reach shadow trees under the compat registry. Today they do not (B7): `<strike>` in a shadow tree
-   has no `line-through` in `BrowserCompat`. That cell turns right (Δ1). Δ1 is the one owner of every such cell,
-   `center` inside a shadow tree among them (PM 1168 Q1; §4.6).
+   has no `line-through` in `BrowserCompat`. That cell turns right (Δ1). Δ1 is the one builder of every such
+   repair, `center` inside a shadow tree among them (§4.6).
 3. `:host` rules and rules scoped to a UA shadow tree are units of the host kind's UA shadow sheet (D-11). They
    are reached through the lookup's tree inputs (D-8): the lookup adds that kind's UA shadow sheet units for the
    elements inside the tree and for the host, and passes the host to the matcher so that `:host` compounds can
@@ -673,7 +806,7 @@ consequences, each a row of §5.2:
    that shadow tree's context: for an
    element inside the UA shadow tree, its own kind's units and the UA shadow sheet's units compare in one context,
    by specificity and then order (own kind first) — so `:host summary { display: list-item }` beats `summary {
-   display: block }` on specificity, as HTML §15.5.5 needs. No such unit exists at `c1c71c31` (B14); the mechanism
+   display: block }` on specificity, as HTML §15.5.5 needs. No such unit exists at `fda881fb` (B14); the mechanism
    that applies a UA-origin shadow sheet is CV-details' (E26 D7, "built by CV-details"), and this memo fixes where
    the sheet is declared, that its candidates come through the same lookup, and what input makes them reachable.
    **Named risk for CV-details** (not decided here): a `:host`-*subject* UA rule against the host's own-kind rule
@@ -728,11 +861,12 @@ copy.
 | `HtmlFeatureStatus`, `layer_of`, a contribution's spec level | `HtmlSpecLevel` (`spec_level.rs:10`); the trait's `spec_level()` (`traits.rs:227`, unread, B4) | `HtmlSpecLevel` stays the layer type; the status is added beside it; the spec level is computed per contribution and read by the two builds; the unread trait method is deleted (D-5, D-14) |
 | the compat gate | `presentational_compat` of `StyleCompatPolicy` (`spec_level.rs:228`) | kept; its two readers pick a registry (B12, D-7) |
 | `HintSink` | the generator returns `Vec<elidex_css::Declaration>` (`crates/css/elidex-css/src/declaration.rs:50`), built from `elidex_plugin::CssValue` (`presentational.rs:15`) | the sink takes property name and `CssValue`, both nameable in `elidex-plugin`; the cascade builds the `Declaration`. F4-3b's mechanism |
-| the dimension form | `push_dimension_attr` (`presentational.rs:196`) and `parse_dimension_value` (`:240`; HTML §2.3.4.4 *Percentages and lengths*), private in `elidex-dom-compat` | **moved to `elidex-plugin`** (F4-3b), one implementation, called by core mappings there and by compat mappings in `elidex-dom-compat` (which already depends on `elidex-plugin`). This is an algorithm crossing compat → core (§4.3's E0 §5 item 5 row) |
+| the dimension form | `push_dimension_attr` (`presentational.rs:196`) and `parse_dimension_value` (`:240`; HTML §2.3.4.4 *Percentages and lengths*), private in `elidex-dom-compat` | **moved to `elidex-plugin`** (F4-3p-dim), one implementation, called there by the generator until F4-3b and afterwards by core mappings and by compat mappings in `elidex-dom-compat` (which already depends on `elidex-plugin`). This is an algorithm crossing compat → core (§4.3's E0 §5 item 5 row) |
 | the dimension (ignoring zero) form and the pixel length form | `push_nonzero_dimension_attr` (`:214`; HTML §2.3.4.5 *Nonzero percentages and lengths*) and `parse_attr_f32` (`:548`), private | **stay in `elidex-dom-compat`**: every caller is a §16.2 attribute's mapping (B21). The ignoring-zero form calls the moved dimension-value parser. If a *current* mapping ever needs one of them, it moves then (R2 Ax1 IMP-1) |
-| the HTML integer rules a core mapping needs: non-negative integers (§2.3.4.2; the aspect-ratio forms, PF-4) and signed integers (§2.3.4.1; LC-3's `start` / `value`) | four copies (B21): `parse_integer` (`numeric_reflect.rs:88`, above `elidex-plugin`), `parse_positive_with_fallback` (`reflect.rs:48`), `parse_canvas_dim` (`component.rs:166`), `parse_attr_f32` | **one implementation of each rule, in `elidex-plugin`**: a core mapping lives there, and `elidex-plugin` depends on no elidex crate (B3), so no existing crate is below it. **The place is fixed here and each rule lands with its first core user**, which re-points the copies of that rule: LC-3 for signed integers (the list-counter memo's SQ-1 resolves to this), PF-4's lander for non-negative integers. F4-3b lands neither: its only parser is the dimension-value one. Rev 2 named two deciders (R2 Ax1 MIN-2) |
-| the cell's table (`ElementFact`) | `ancestor_table` (`table_mutation/mod.rs:621`, private) and the generator's walk (`presentational.rs:673`) | one query in `elidex-ecs` (§1.1); F4-3b re-points both, or its plan states how the two differ (row → table against cell → table) |
-| auto directionality (`ElementFact`) | `collect_descendant_text` (`presentational.rs:457`) and `first_strong_direction` of `elidex-bidi` (`lib.rs:63`), which is two-valued | one module in `elidex-form-core` (§1.1), on a three-valued first-strong function in `elidex-bidi`; the two-valued one is derived from it |
+| the HTML integer rules a core mapping needs: non-negative integers (§2.3.4.2; the plain *aspect-ratio* form only, which `canvas` uses — the form "using dimension rules" parses dimension values, §2.3.4.4, with the parser of the row above; R3 Ax4 MIN-4) and signed integers (§2.3.4.1; LC-3's `start` / `value`) | four copies (B21): `parse_integer` (`numeric_reflect.rs:88`, above `elidex-plugin`), `parse_positive_with_fallback` (`reflect.rs:48`), `parse_canvas_dim` (`component.rs:166`), `parse_attr_f32` | **one implementation of each rule, in `elidex-plugin`**: a core mapping lives there, and `elidex-plugin` depends on no elidex crate (B3), so no existing crate is below it. **The place is fixed here and each rule lands with its first core user**, which re-points the copies of that rule: LC-3 for signed integers (the list-counter memo's SQ-1 resolves to this), PF-4's lander for non-negative integers. No F4-3 PR lands either: the only parser the node moves is the dimension-value one. Rev 2 named two deciders (R2 Ax1 MIN-2) |
+| the keyword table of `ol`'s `type` (`1`, `a`, `A`, `i`, `I`) | `OL_TYPE_VALUES` (`crates/dom/elidex-dom-api/src/element/enumerated_reflect.rs:155`), in a crate above `elidex-plugin` (`elidex-dom-api` lists `elidex-plugin` and `elidex-style`) | **one table, in `elidex-plugin`**, landed by LC-5, the first core user (`ol[type]` is a core mapping, §1.3, and a core mapping cannot name an `elidex-dom-api` item); LC-5 re-points the reflection at it. The same answer as the integer rules, by the same reason. Rev 3 left it as an open "crate question" in §9.2 after that question was decided (R3 Ax1 MIN-5) |
+| the cell's table (`ElementFact`) | `ancestor_table` (`table_mutation/mod.rs:621`, private) and the generator's walk (`presentational.rs:673`) | one query in `elidex-ecs` (§1.1); F4-3p-ecs re-points both, or its plan states how the two differ (row → table against cell → table) |
+| auto directionality (`ElementFact`) | `collect_descendant_text` (`presentational.rs:457`) and `first_strong_direction` of `elidex-bidi` (`lib.rs:63`), which is two-valued | one module in `elidex-form-core` (§1.1), on a three-valued first-strong function in `elidex-bidi` that follows HTML's sentence; the two-valued one is deleted with its re-export (B26). F4-3p-dir |
 | the legacy colour parser | `presentational.rs:262`–`:420` | stays in `elidex-dom-compat` (only compat mappings use it), with its three slots (§9.5) |
 | element states in rule selectors | `ElementState` and its writers (B18) | read by the matcher as today; no store is added |
 
@@ -743,34 +877,48 @@ copy.
 The axes: **A** cascade position (origin / specificity / order), **B** status → layer, **C** engine mode and
 entry, **D** tree (document / author shadow / UA shadow), **E** element identity (namespace, equivalence), **F** the
 seam's other users (IBP-classify's facets, E26's template), **G** style-input dependency (invalidation), **H** the
-window between slices, **J** element state (who writes it, at which entry). Each pair that intersects, with what
-holds at the intersection:
+window between slices, **J** element state (who writes it, at which entry), and — new in rev 4, with form B —
+**K** the seam with IBP's lane (who derives a population, who builds a repair, who pins a cell, and that neither
+program is ordered ahead of the other). Each pair that intersects, with what holds at the intersection:
 
 | ID | Pair | Invariant at the intersection | Lands / checked |
 |---|---|---|---|
 | I1 | A × the split of selector lists (D-2) | For every element, the set of (matched selector, specificity, declarations) UA-origin candidates, and their relative order where two set one property at one specificity, equals the pre-move set. A spec list `a, b { … }` split into two units gives each of `a` and `b` the specificity of its own selector — the value the matcher took before (B10) | F4-1b; census + the order cells of §6 |
 | I2 | A × B | A unit's layer never changes its cascade position: a compat UA rule is a UA-origin rule, a compat hint is in the hint origin. Core-before-compat is an order key *within* an origin only | F4-1b, F4-2, F4-3b |
 | I3 | A × D | A UA-origin candidate reaches an element the same way in every tree (D-8); a hint already does (B9). The only tree-dependent UA candidates are a UA shadow sheet's, scoped to that tree and selected by the lookup's two tree inputs (D-8, D-11) | F4-1b (core units, and `tt`'s compat unit), F4-2 (the legacy sheet's rules, Δ1); CV-details (the first UA shadow sheet) |
-| I4 | B × C | Which units a resolution sees is decided by the registry it was given, and by nothing else: no `EngineMode` or `StyleCompatPolicy` read in `elidex-style` (`git grep -n -E 'EngineMode\|StyleCompatPolicy' -- crates/css/elidex-style` → 0 lines at `c1c71c31` and at the end state; control `git grep -c 'EngineMode' -- crates/shell/elidex-shell/src/lib.rs` → 7) | every slice |
+| I4 | B × C | Which units a resolution sees is decided by the registry it was given, and by nothing else: no `EngineMode` or `StyleCompatPolicy` read in `elidex-style` (`git grep -n -E 'EngineMode\|StyleCompatPolicy' -- crates/css/elidex-style` → 0 lines at `fda881fb` and at the end state; control `git grep -c 'EngineMode' -- crates/shell/elidex-shell/src/lib.rs` → 7) | every slice |
 | I5 | C × entries (D-10) | Every entry of B13 gets every core unit. No argument of any entry can remove one | F4-1b (rules), F4-3b (hints) |
 | I6 | C × the mutable mode (B12) | The registry is chosen per resolution. Two resolutions of one DOM under different modes give each mode's result with no state carried on entities from the first (D-15); `engine_mode_gates_presentational_hints` (`tests.rs:925`) stays the cell | F4-1b (the readers pass a registry), F4-2, F4-3b |
 | I7 | B × E (equivalence) | An element *x* with a §16.3.3 equivalence to *y* has, in every mode, every unit *y* has in that mode — overlays included (`dir[type]` follows `ul[type]`) — and, where the compat contribution is installed, its own §15 units as well. *x*'s status decides only the layer of *x*'s own units; it never removes a unit of *y*'s. The equivalence is one-way, and it changes UA-origin matching only: an author selector naming *y* does not match *x* (D-6). It holds only while no §15 rule names *x* without *y* (§4.5); such a rule stops its finder (D-6) | LC-3 (first user), which lands the table, the lookup step and the matcher input (§5.1) |
-| I8 | D × E (namespace) | The per-element entries and the HTML global contribution are HTML-namespace units: an element outside the HTML namespace gets none of them, in any tree — once Δ3 lands. Until then the one lookup site carries the namespace-blind reach of B11, and no second site tests a namespace for UA defaults. Two things are not forbidden by this row: a rule HTML §15 writes for every namespace (§15.3.5's `*\|*`, D-8), and a contribution another namespace's own spec defines (MathML's `dir` mapping, D-8). A global contribution is keyed by its namespace from its creation, and is created together with the mapping a foreign namespace's own spec defines for the same attribute (k11) | F4-1c or the slot named in Δ3 (the per-element entries); F4-3b (the global contributions, Δ7) |
+| I8 | D × E (namespace) | **Key**: every per-element entry and every global contribution is registered under a namespace, from the PR that creates it. **Reach**: an element outside the HTML namespace gets no HTML unit, in any tree, once the delta that owns that unit kind has landed — Δ3 for the rule units of the per-element entries and of the HTML global contribution, Δ7 for the `dir` mapping. Until then the one lookup site carries the namespace-blind reach of B11 for that kind, and no second site tests a namespace for UA defaults. (Rev 3's row said both "once Δ3 lands" and "from its creation" of one thing; they are the reach and the key. R3 Ax2 MIN-1.) Two things are not forbidden by this row: a rule HTML §15 writes for every namespace (§15.3.5's `*\|*`, D-8), and a contribution another namespace's own specification defines (MathML's `dir` mapping, D-8), which is created in the PR that makes HTML's `dir` mapping HTML-only (k11) | F4-1b (the keys; HTML's global contribution); F4-1c or the slot named in Δ3 (the rule units' reach); F4-3b (the `dir` mapping's reach and MathML's contribution, Δ7) |
 | I9 | B × D × `tt` | `tt` moves to the compat layer in the slice in which its compat unit reaches shadow trees, and not before (#408's regression: a compat `tt` that did not reach shadow trees); and in no window is `tt` without a home or with a false status | F4-1b (constraint k1) |
 | I10 | A × G | A hint mapping reads exactly its declared dependencies: its key attributes, and its declared facts with the related-element inputs each fact names (§1.1). This holds by structure: the function's input contains nothing else (D-4). An attribute that is no mapping's key, no fact's input and no selector's test is not a UA-default style input of the element | F4-3b |
-| I11 | G × overlays | The dependency set of an element is the union, over its handler's, its equivalence target's and its installed overlays' mappings, of their keys **and their facts' related-element inputs** (the `table`'s `cellpadding` for a cell; descendant text for `dir=auto`). Installing the compat contribution adds dependencies and removes none | F4-3b |
+| I11 | G × overlays | The dependency set of an element is the union, over the global contribution's, its handler's, its equivalence target's and its installed overlays' mappings, of their keys **and their facts' related-element inputs**: the `table`'s `cellpadding` for a cell; and for `dir=auto` every input §1.1's row names — descendant text, child lists and the skip list's element kinds and `dir` states; a form control's value and type state; a `slot`'s assigned nodes; the `dir` states of the host chain (R3 Ax2 MIN-4: rev 3 named descendant text only). Installing the compat contribution adds dependencies and removes none | F4-3b (T-FACT has one cell per input) |
 | I12 | F × D-1 | One trait, three programs: this program's `UaDefaults`, IBP-classify's element-kind classifications (F4's identity part, F7), E26's template. Each adds a facet; none adds a second registry or a second lookup. `IBP-classify` connects the registry and F4-1 extends it (OQ-3 ruled B, PM 1162; §7). The UA shadow sheet's units come through the same lookup, by its two tree inputs (D-8) | §7; F4-1b |
 | I13 | F × D-11 | A UA shadow sheet's rules are declared by the host kind and by no sheet file; the E26 "no non-UA writer" check and the LC-2k `list-item` search (§9.2) read the handler modules | CV-details / F4-1, whichever is second |
-| I14 | H × D-14 | Between F4-1 and F4-3 old and new forms coexist **by source, never by element**: a given source (core sheet, legacy sheet, hint generator) is wholly in one form in every window. What another program may add to an old form in the window is bounded by checks of the census, not by a promise (R1 Ax3 MIN-1): a rule added to the core sheet gets a census element, and its subject must be in the pinned set of *current* subjects (D-16); a rule added to the legacy sheet fails the pinned rule set (D-16); an arm added to the generator is found by the probe ratchet; and a UA-origin source that is none of the three is found by the source census (§5.2) | §5 |
-| I15 | H × the census | Every census cell that is right in the window before a slice is right after it; a census cell that changes outside the delta set (D-12: Δ1 – Δ8, and the mapping deltas F4-3b's plan names) fails the slice | every slice |
-| I16 | A × pseudo-elements | A UA rule whose selector has a pseudo-element is a unit of its originating element's handler and reaches `generate_pseudo_entity` through the same lookup. None exists at `c1c71c31` (B6), so F-4 builds no route for one (rev 2 built it in F4-1b, with no user; R2 Ax3 MIN-6). The lander of the first such rule (a `::marker` rule, or `q`'s `::before`) adds the route through the lookup, and no second list | the first such rule's lander |
+| I14 | H × D-14 | Between F4-1 and F4-3 old and new forms coexist **by source, never by element**: a given source (core sheet, legacy sheet, hint generator) is wholly in one form in every window. The generator calling a query or a conversion that an F4-3 prerequisite moved is still one source in one form: its arms are its arms until F4-3b (§5.1). What another program may add to an old form in the window is bounded by checks of the census, not by a promise (R1 Ax3 MIN-1): a rule added to the core sheet gets a census witness that matches it (I28), and every feature its selector names must be in the pinned set of *current* features (D-16); a rule added to the legacy sheet fails the pinned rule set (D-16); an arm added to the generator is found by the probe ratchet; and a UA-origin source that is none of the three is found by the source census (§5.2) | §5 |
+| I15 | H × the census | Every census cell that is right in the window before a slice is right after it; a census cell that changes outside the delta set (D-12: Δ1 – Δ10, and the mapping deltas the F4-3 plans name) fails the slice | every slice |
+| I16 | A × pseudo-elements | A UA rule whose selector has a pseudo-element is a unit of its originating element's handler and reaches `generate_pseudo_entity` through the same lookup. None exists at `fda881fb` (B6), so F-4 builds no route for one (rev 2 built it in F4-1b, with no user; R2 Ax3 MIN-6). The lander of the first such rule (a `::marker` rule, or `q`'s `::before`) adds the route through the lookup, and no second list | the first such rule's lander |
 | I17 | B × the dead facets | The facets B15 lists have no reader. F4-1a deletes them (OQ-1 ruled (a), PM 1162), so the connected trait has no dead half. Each concern keeps its present home (§8 OQ-1's table), and the Plugin-first defects among those homes are the PM's slots (§9.8) | F4-1a |
 | I18 | F × C (classification × mode) | An element kind's classification (`IBP-classify`'s facets) does not vary with the engine mode. The compat install adds UA-default units only: it adds no classification facet to a kind the core registry holds, and a classification query never reads what the install added. So `tt`, `center` or `font` classifies the same under both registries (R1 Ax3 IMP-5) | an input line to `IBP-classify`'s plan (§9.4); T-CLS, in each slice that lands a compat handler |
 | I19 | D-15 × `IBP-classify`'s queries | `IBP-classify`'s queries live in `elidex-ecs` and take no registry, while the registry is a per-resolution resource (D-15). The two agree only for the static core built-ins, which `elidex-ecs` can reach in `elidex-plugin`. A handler registered at run time is then invisible to a registry-less query. Which of the two gives way (the queries take a registry, or a run-time handler declares no classification) is `IBP-classify`'s decision: under Order B (PM 1162, OQ-3) that plan shapes the registry first, and this memo routes the question to it as an input line. PM 1162 ruled the order, not this question (R2 Ax3's side note). F-4 requires only that the UA-default lookup and the classification read one registry content for the built-ins | an input line to `IBP-classify`'s plan (§9.4); F4-1b re-checks at its base |
 | I20 | A × D (origin × encapsulation context) | A hint is compared with an author declaration by origin, before context: an author declaration wins from any context (the outer scope, `:host`, `::slotted()`, the style attribute). A hint is compared with a UA declaration by origin too, and wins. Context orders only declarations of one origin (CSS Cascade 5 §6.1, §6.5; D-9) | F4-3a (T-HINT4, T-HINT5) |
-| I21 | B × the declaring crate | A unit's layer has one source, its status. The crate that declares a unit is checked against the contribution's spec level when the core registry is built and when the compat contribution is installed; a mismatch builds no registry (D-5). A deprecation record is accepted only on a `Legacy` contribution | F4-1b (core build and install); F4-2 (the record); T-REJ |
+| I21 | B × the declaring crate | A unit's layer has one source, its status. The crate that declares a unit is checked against the contribution's spec level when the core registry is built and when the compat contribution is installed; a mismatch builds no registry (D-5). A deprecation record is accepted only on a `Legacy` contribution | F4-1b (core build and install); F4-1d (the record); T-REJ |
 | I22 | J × C (state × entry) | A rule unit whose selector tests an element state is census-tested on an element that meets the **precondition of that state's production writer**, with the writer run at every entry, on a static DOM. A state no production writer can leave set is recorded **unreachable**, with a forced-state cell taken where no writer runs (§5.2). No census cell records "does not apply" for a reason that is not a UA default's, and none claims a state a later mutation should have changed (B18) | F4-0 |
 | I23 | D-11 × D-2 | A UA shadow sheet's unit is owned by its host kind's template, not by its subject. It is a candidate only inside that kind's UA shadow tree and for its host, and never through an element's own entry. The subject test of D-2 is run on `rules` units only | CV-details (the first such unit); F4-1b's T-REJ states the boundary |
+| I24 | K × H (seam × window) | **One deriver, one builder, no order.** The population of IBP's Appendix G is derived by `IBP-ua-display`'s plan and by no F-4 plan. Each member's repair is built once: a core member by `IBP-ua-display`, a compat member by F4-2 (Δ8; `center` inside a shadow tree by Δ1). No F-4 slice is a predecessor of an IBP sub-PR or of an umbrella PR, and E12 is IBP's edge as ratified (IBP §0.6 item 12). The one flow the other way is data: F4-2 reads IBP's derivation (OQ-4 says which artefact) | §4.6; F4-2's plan |
+| I25 | K × B × C (seam × status × mode) | A compat member's cell is pinned by the umbrella PR that fires it at its actual base, under the cascade IBP's cell test evaluates (production, `BrowserCompat`), with F4-2 as the flip event; a cell that does not fire, because F4-2 has landed, is not pinned. In `BrowserCore` / `App` the member's rule is carved before F4-2 and after it (PM 1152's carve (2)), so F4-2 flips nothing there and nothing is pinned for those modes | the exposer's plan (IBP item 7); F4-2 (c23, c24) |
+| I26 | K × D-3 (seam × global contribution) | A core rule with no element subject has one home in every order of `IBP-ua-display` and F4-1b: text in `UA_CSS` until F4-1b, which moves it into the HTML global contribution it creates; a unit of that contribution after | F4-1b |
+| I27 | K × D-16 (seam × freeze) | In the window `IBP-ua-display` writes no compat rule, in any form, before F4-2; after F4-2 a compat rule it still needs is a unit in F-4's form (PM 1167 item 1). A core rule it adds to `UA_CSS` before F4-1b names only pinned *current* features and has a matching census witness, whatever combinator, at-rule or `i` flag it uses (I28) | F4-0 (the pins); §4.6 |
+| I28 | A × D × the census | **Every census witness matches its own rule.** The element the census derives for a rule satisfies the subject compound, the precondition of each state's writer, the **tree position** its combinators or its UA shadow scope require (ancestors, siblings, a host of the right kind) and its at-rule's condition; the census asserts the match, and a rule for which it can build no matching witness fails the census. It never records a non-match for a rule's own witness (R3 Ax2 IMP-4) | F4-0 |
+| I29 | A × E (the `dir` mapping × `unicode-bidi` UA rules) | The `dir` mapping, in any namespace's contribution, sets no `unicode-bidi` that beats a UA rule's on the same element: `<bdo dir>` keeps the value of `bdo`'s rule in every mode, and an element with no UA rule of its own keeps `isolate` (Δ10, k14) | F4-3b (c13b, c13i) |
+
+**K against the other axes** (the pairwise intersections form B adds). K × A: none — a pin changes no cascade
+position, and Δ8's units are ordinary compat rule units (I2). K × B and K × C: I25. K × D: the one tree-dependent
+member, `center` inside a shadow tree, is repaired by Δ1 and by nothing of IBP's (I24). K × E: none; the
+equivalences of the block-class members are not part of the seam (PF-7). K × F: unchanged from rev 3 — I12, I18
+and I19 are `IBP-classify`'s side of the trait, and form B touches only `IBP-ua-display`. K × G and K × J: none.
+K × H: I24, I26, I27.
 
 ---
 
@@ -779,28 +927,29 @@ holds at the intersection:
 Seeded with `.claude/tools/webref coverage-map html 2.1.8 html 15.1 html 15.2 html 15.3.3 html 15.3.4 html 15.3.5
 html 15.3.7 html 15.3.8 html 15.3.10 html 15.4.3 html 15.5.5 html 16.1 html 16.2 html 16.3.3 html 3.2.6
 css-cascade-5 6.1 css-cascade-5 6.2 css-cascade-5 6.5 selectors-4 15 css-shadow-1 3.2.2 css-shadow-1 3.2.3`, and in
-rev 2 `html 3.2.6.4 html 4.8.3 html 15.5.9 css-shadow-1 3.2.1 css-shadow-1 3.2.4`, and in rev 3 `html 15.3.9
-mathml-core 2.1.4`. The Touch column names the slice; the sites are §1's.
+rev 2 `html 3.2.6.4 html 4.8.3 html 15.5.9 css-shadow-1 3.2.1 css-shadow-1 3.2.4`, in rev 3 `html 15.3.9
+mathml-core 2.1.4`, and in rev 4 `html 15.3.1 html 15.5.13`. The Touch column names the slice; the sites are §1's.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | WHATWG HTML §2.1.8 Conformance classes | "may be designated … as supporting the suggested default rendering"; "must, while so designated, implement the rules the Rendering section defines" | the designation reading | none — input (DR-4, PM 1152; §0.2) | ✓ (ruled) | no |
 | WHATWG HTML §15.1 Introduction | "expected to render an element so that it conveys … the meaning"; *being rendered* | — | none — frame for §15's "expected" | ✗ | no |
 | WHATWG HTML §15.2 The CSS user agent style sheet and presentational hints | UA-level rules vs "author-level zero-specificity presentational hints" | rule / hint — the two unit kinds (D-1) | the registry's rule units → UA origin (F4-1b); hint mappings → the hint origin (F4-3a, F4-3b) | ✓ | yes (hints) |
-| WHATWG HTML §15.2 The CSS user agent style sheet and presentational hints | the five named mapping forms (pixel length; dimension; dimension ignoring zero; aspect-ratio; aspect-ratio using dimension rules) | one implementation per form (D-4) | the three existing forms, moved to `elidex-plugin` (F4-3b, §1.8); the two aspect-ratio forms have no implementation and land with the `aspect-ratio` property (§9.8 PF-4) | ✗ (three of five; the other two have a named receiver) | yes |
-| WHATWG HTML §15.3.3 Flow content | the block rules; the hints: `pre[wrap]`, `center`'s centering, `div[align]` | per subject (D-2): conforming subjects core, `center` compat, its centering a hint (§1.3); `listing` / `plaintext` / `xmp` have no rule at this base (their own units are compat, and `pre`'s reach them by the equivalence: D-6, F-12) | rule units moved (F4-1b, F4-2); the `display: block` units of `listing`, `plaintext`, `xmp` added (F4-2; §4.6); `div[align]` moved and `center`'s centering made a hint (F4-3b) | ✗ (only the rules and hints `UA_CSS`, `LEGACY_UA_CSS` and the generator hold; the section's other rules are `IBP-ua-display`'s, and the hints with no mapping are §9.8 PF-5's) | yes (`align`) |
+| WHATWG HTML §15.2 The CSS user agent style sheet and presentational hints | the five named mapping forms (pixel length; dimension; dimension ignoring zero; aspect-ratio; aspect-ratio using dimension rules) | one implementation per form (D-4) | of the three existing forms, the dimension form moves to `elidex-plugin` (F4-3p-dim) and the pixel-length and ignoring-zero forms stay in `elidex-dom-compat`, where F4-3b makes them callees of compat mappings (§1.8; rev 3's row still said all three move, R3 Ax1 MIN-1); the two aspect-ratio forms have no implementation and land with the `aspect-ratio` property (§9.8 PF-4) | ✗ (three of five; the other two have a named receiver) | yes |
+| WHATWG HTML §15.3.1 Hidden elements | `area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, script, style, template, title { display: none }`; `[hidden]:not([hidden=until-found i]):not(embed)`; `@media (scripting) { noscript { display: none !important } }` | per subject (D-2): `basefont`, `noembed`, `noframes`, `param` are non-conforming, so compat; a rule with no element subject is the global contribution's (D-3); a rule inside `@media` is a unit with its wrapper (D-2) | the four compat subjects' units added (F4-2, Δ8; members by `IBP-ua-display`'s derivation, §4.6). The section's other missing rules are `IBP-ua-display`'s, core; F4-1b moves the ones `UA_CSS` holds at its base | ✗ (the compat subjects only) | no |
+| WHATWG HTML §15.3.3 Flow content | the block rules; the hints: `pre[wrap]`, `center`'s centering, `div[align]` | per subject (D-2): conforming subjects core, `center` compat, its centering a hint (§1.3); `listing` / `plaintext` / `xmp` have no rule at this base (their own units are compat, and `pre`'s reach them by the equivalence: D-6, F-12) | rule units moved (F4-1b, F4-2); the `display: block` units of `listing`, `plaintext`, `xmp` added (F4-2; §4.6); `div[align]` moved and `center`'s centering made a hint (F4-3b; Δ9) | ✗ (only the rules and hints `UA_CSS`, `LEGACY_UA_CSS` and the generator hold; the section's other rules are `IBP-ua-display`'s, and the hints with no mapping are §9.8 PF-5's) | yes (`align`) |
 | WHATWG HTML §15.3.4 Phrasing content | the phrasing rules; `font` hints | per subject: `tt`, `strike`, `big` compat (§4.2); `font` mappings compat; `acronym[title]` has no rule at this base | rule units moved (F4-1b, F4-2); `font` mappings moved (F4-3b) | ✗ (as above) | yes (`font`) |
-| WHATWG HTML §15.3.5 Bidirectional text | `[dir]` rules; `bdi`, `bdo`; the `unicode-bidi: isolate` list and the ISO-8859-8 list, both naming `dir`, `listing`, `plaintext`, `xmp` and `ul`, `pre`; the ISO-8859-8 list's `*\|*` | the `dir` attribute is generated as a compat hint today (B8); `*\|*` matches every namespace (D-8) | `bdi` / `bdo` units moved (F4-1b); the `dir`-attribute mapping moved to core, still as a hint (F4-3b; OQ-2 ruled (i')); the ISO-8859-8 block has no unit and F-4 lands none | ✗ | yes (`dir`) |
+| WHATWG HTML §15.3.5 Bidirectional text | `[dir]` rules; `bdi`, `bdo`; the `unicode-bidi: isolate` list and the ISO-8859-8 list, both naming `dir`, `listing`, `plaintext`, `xmp` and `ul`, `pre`; the ISO-8859-8 list's `*\|*` | the `dir` attribute is generated as a compat hint today (B8); `*\|*` matches every namespace (D-8) | `bdi` / `bdo` units moved (F4-1b); the `dir`-attribute mapping moved to core, still as a hint (F4-3b; OQ-2 ruled (i')), without overriding `bdo`'s `unicode-bidi` (Δ10, k14; `bdo, bdo[dir] { unicode-bidi: isolate-override }`); the ISO-8859-8 block has no unit and F-4 lands none | ✗ | yes (`dir`) |
 | WHATWG HTML §15.3.7 Lists | the list rules and hints; nine rules name `dir` (seven, and two in the quirks-mode block; §4.5) | the list-counter program's (D-6, D-7 of its memo); `dir`'s own rules are compat units and `ul`'s reach it (D-6 here) | none by F-4 beyond moving `ul, ol` margins / padding, `li`, `ol` (F4-1b) and adding `dir`'s `display: block` unit (F4-2; §4.6); LC-3 / LC-5 write the rest in this form | ✗ | yes (LC's) |
 | WHATWG HTML §15.3.8 Tables | table rules; `bgcolor`, `align`, `border`, `cellpadding`, `cellspacing`, `width`, `height`, `valign`, `background` hints; the `align` hints of `p` and `h1` – `h6`, and `caption[align=bottom i] { caption-side: bottom }`, which this section's hint sheet holds (R2 Ax4 MIN-7) | each hint's status by D-5 (§1.3): all non-conforming, `thead` / `tbody` / `tfoot[bgcolor]` without a §16.2 entry | rule units moved (F4-1b); mappings moved as overlays (F4-3b); `cellpadding` through the cell's-table fact (§1.1). The generator maps `caption[align]` to `text-align` (`presentational.rs:147`, in the `push_align_attr` arm), where the spec maps only `align=bottom`, to `caption-side`: a defect F4-3b's reading names (§5.3) | ✗ (the units that exist; the section's hints with no mapping are §9.8 PF-5's) | yes |
 | WHATWG HTML §15.3.9 Margin collapsing quirks | the "elements with default margins" set (it has `dir`, `listing`, `plaintext`, `xmp` and `ul`, `pre`); four quirks-mode rules | quirks mode only | none — elidex has no quirks mode (IBP §0.4's ground); read for §4.5 | ✗ | no |
 | WHATWG HTML §15.3.10 Form controls | form-control rules | per subject | rule units moved (F4-1b) | ✗ (defects of the moved rules are `#11-form-control-ua-rendering-fidelity`'s, moved verbatim) | no |
 | WHATWG HTML §15.4.3 Attributes for embedded content and images | `width` / `height` map to the dimension properties on `embed`, `iframe`, `object`, `video`, `input` (Image Button, "that either represents an image or that the user expects will eventually represent an image") and, from its dimension attribute source, `img`; to `aspect-ratio` on `canvas`, and (using dimension rules) on `img`, `video`, `input` (Image Button); `img[border]`; `align` on `embed`, `iframe`, `img`, `input` (Image Button), `object`; `hspace` / `vspace` on `embed`, `img`, `object`, `input` (Image Button) | the dimension family core (OQ-2 ruled (i'); PM 1163 P1); `canvas` → `aspect-ratio` only; `border` > 0 non-conforming; `align` / `hspace` / `vspace` non-conforming (§16.2 names each) | the dimension mappings moved to core, `input`'s added, `canvas`'s dimension hint removed (F4-3b; Δ4, Δ6); the aspect-ratio mappings by §9.8 PF-4's lander; `align` / `hspace` / `vspace` have no mapping (§9.8 PF-5) | ✗ | yes |
 | WHATWG HTML §15.5.5 The details and summary elements | document form and shadow form of the `summary` rule | two homes (D-11) | none by F-4; CV-details, the document form's lander and F-17 write in this form (§1.6) | ✗ | no |
-| WHATWG HTML §16.1 Obsolete but conforming features | "Authors should not specify a border attribute on an img element. If the attribute is present, its value must be the string "0"" | status *obsolete but conforming* → compat (PM 1158) | `HtmlFeatureStatus` (NEW) and its layer function (F4-1b) | ✓ (the one §16.1 feature with a §15 mapping) | yes |
+| WHATWG HTML §16.1 Obsolete but conforming features | "Authors should not specify a border attribute on an img element. If the attribute is present, its value must be the string "0"" | status *obsolete but conforming* → compat (PM 1158) | `HtmlFeatureStatus` (NEW) and its layer function (F4-1b) | ✓ (§16.1 has no feature with a mapping unit: `border` on `img` is conforming only as "0", and that value has no mapping, §1.3. So the class is reachable and has no unit at this base; rev 3 called it "the one §16.1 feature with a §15 mapping", R3 Ax4 MIN-5) | yes |
 | WHATWG HTML §16.2 Non-conforming features | the obsolete elements and attributes, by name | supporting evidence for status *non-conforming*; not the criterion (D-5, PM 1163 P5) | each unit's status (F4-1b – F4-3b) | ✗ (the features that have a UA default at this base; §1.3) | yes |
 | WHATWG HTML §16.3.3 Other elements, attributes and APIs | "must treat *x* elements in a manner equivalent to *y* elements … for purposes of rendering" — `acronym`/`abbr`, `dir`/`ul`, `listing`/`pre`, `plaintext`/`pre`, `xmp`/`pre` | five equivalences | the registry's equivalence table and the UA-origin matcher's input (D-6); none declared by F-4 | ✓ (five sentences; `webref body html other-elements,-attributes-and-apis`) | no |
-| WHATWG HTML §3.2.6 Global attributes | attributes every HTML element may have | the global contribution (D-3); positive evidence for *current* (D-5) | the registry's HTML global `UaDefaults`, created with its first member (F4-3b) | ✗ | yes |
+| WHATWG HTML §3.2.6 Global attributes | attributes every HTML element may have | the global contribution (D-3); positive evidence for *current* (D-5) | the registry's HTML global `UaDefaults`, created in F4-1b with its reader and a pinned population (D-3); the `dir` mapping is its first hint member (F4-3b) | ✗ | yes |
 | CSS CASCADE 5 §6.1 Cascade Sorting Order | origin and importance; context; specificity; order of appearance | UA normal / UA important; the hint origin; outer vs inner context | the comparator's origin step gains the hint origin (`cascade/mod.rs:93`; F4-3a); the order key of D-9 | ✓ (the steps elidex implements; layers and the user origin are absent and stay absent) | no |
 | CSS CASCADE 5 §6.2 Cascading Origins | the user-agent origin | — | rule units enter as `Origin::UserAgent` | ✓ | no |
 | CSS CASCADE 5 §6.5 Precedence of Non-CSS Presentational Hints | "a special-purpose author presentational hint origin between the regular user origin and the author origin"; "treated as an independent origin"; part of the author origin for `revert` | HTML defines author-level, zero specificity (§15.2) | hints leave author origin for their own (`cascade/mod.rs:231`; F4-3a; Δ5) | ✗ (the `revert` clause is `#11-css-wide-revert-keyword`'s) | yes |
@@ -809,12 +958,13 @@ mathml-core 2.1.4`. The Touch column names the slice; the sites are §1's.
 | CSS SHADOW 1 §3.2.3 Selecting Into the Light: the :host, :host(), and :host-context() pseudo-classes | `:host`, `:host()` | a UA shadow sheet's `:host` compounds; an author `:host` rule against a hint on the host (I20) | none by F-4 for UA shadow sheets (CV-details); T-HINT4 (F4-3a) | ✗ | no |
 | CSS SHADOW 1 §3.2.1 Matching Selectors Against Shadow Trees | a selector's tree context is the tree it is matched against; "Declarations inherit the tree context of the selector that was matched to apply them" | a UA rule is in no shadow tree's own sheets (D-8's reading) | the lookup, in every tree (F4-1b, F4-2) | ✗ | no |
 | CSS SHADOW 1 §3.2.4 Selecting Slot-Assigned Content: the ::slotted() pseudo-element | `::slotted()` | an author `::slotted()` rule against a hint on the slotted element (I20) | T-HINT5 (F4-3a) | ✗ | no |
-| WHATWG HTML §3.2.6.4 The dir attribute | the directionality; *auto directionality*; *contained text auto directionality*; *text node directionality*; "it cannot be present on elements from other namespaces" | `dir=auto`; the namespace sentence (Δ7) | the auto-directionality fact, one module in `elidex-form-core` (F4-3b; §1.1) | ✗ (the moved walk is not the algorithm; its differences are named in F4-3b's plan, §1.1) | yes |
-| MathML Core §2.1.4 Attributes common to HTML and MathML elements | "The dir attribute … the user agent is expected to treat the attribute as a presentational hint setting the element's direction property" | `ltr` / `rtl` (no `auto`) | the MathML global contribution's `dir` mapping (F4-3b; D-8, Δ7, k11) | ✓ (the one sentence) | yes |
-| WHATWG HTML §4.8.3 The img element | "An img element has a dimension attribute source, initially set to the element itself" | the `img` itself, or the source chosen for it | the dimension-attribute-source fact (F4-3b; §1.1, SQ-6) | ✗ | yes |
+| WHATWG HTML §3.2.6.4 The dir attribute | the directionality; *auto directionality*; *contained text auto directionality*; *text node directionality*; "it cannot be present on elements from other namespaces" | `dir=auto`; the namespace sentence (Δ7) | the auto-directionality fact, one module in `elidex-form-core` (F4-3p-dir; §1.1); the mapping that reads it (F4-3b) | ✗ (the moved walk is not the algorithm; its differences are named in F4-3p-dir's plan, §1.1) | yes |
+| MathML Core §2.1.4 Attributes common to HTML and MathML elements | "The dir attribute … the user agent is expected to treat the attribute as a presentational hint setting the element's direction property" | `ltr` / `rtl` (no `auto`) | the MathML global contribution's `dir` mapping, `direction` only (F4-3b; D-8, Δ7, k11) | ✓ (the one sentence) | yes |
+| WHATWG HTML §15.5.13 The marquee element | `marquee { display: inline-block; … }` | `marquee` is non-conforming (§16.2), so compat | the `display` unit added (F4-2, Δ8; a member by `IBP-ua-display`'s derivation); the rest of the section is §9.8 PF-5's | ✗ (`display` only) | no |
+| WHATWG HTML §4.8.3 The img element | "An img element has a dimension attribute source, initially set to the element itself" | the `img` itself, or the source chosen for it | the dimension-attribute-source fact (the query: F4-3p-ecs; the mapping that reads it: F4-3b; §1.1, SQ-6) | ✗ | yes |
 | WHATWG HTML §15.5.9 The input element as a color well | the hint is on "a single block-level block container child box" | not an element hint mapping (D-4) | none — F-4 has no unit for it | ✗ | no |
 
-**Breadth**: K = 5 specs, M = 29 rows — a multi-PR program by rule (preflight's verdict for an umbrella of this
+**Breadth**: K = 5 specs, M = 31 rows — a multi-PR program by rule (preflight's verdict for an umbrella of this
 breadth is to split, which this memo does); each slice's plan carries its own map. Preflight verifies the HTML and
 Selectors rows; its label table has no entry for the two CSS labels `webref coverage-map` emits ("CSS CASCADE 5",
 "CSS SHADOW 1") or for MathML Core, so those eight rows were verified by hand: `webref heading css-cascade-5 6` →
@@ -823,7 +973,13 @@ css-shadow-1 3` → §3.2.1, §3.2.2, §3.2.3, §3.2.4 with the titles above; `w
 Global Attributes, §2.1.4 Attributes common to HTML and MathML elements (2026-11-27). SVG 2 is cited for an absence
 (§3.2) and has no row: this program touches no site for it. CSS Sizing 4 §4.1 (the `aspect-ratio` property) is cited
 by §9.8 PF-4 and is not in the map: this program touches no site for it (`webref heading css-sizing-4 4` → §4.1
-Preferred Aspect Ratios: the aspect-ratio property).
+Preferred Aspect Ratios: the aspect-ratio property). Three more are cited without a row, for the same reason, and
+were looked up for rev 4 (2026-11-28): DOM §4.9 Interface Element, which defines *attach a shadow root* and
+*create an element* (`webref dfn dom "attach a shadow root"` → §4.9 `#concept-attach-a-shadow-root`; `webref dfn
+dom "create an element"` → §4.9 `#concept-create-element`; R3 Ax4 MIN-6); DOM §4.2.2.1 Slots, which defines a
+slot's *assigned nodes* (`webref dfn dom "assigned nodes"` → §4.2.2.1 `#slot-assigned-nodes`); and CSS Mobile Text
+Size Adjustment 1 §3 (`webref heading css-size-adjust-1 3` → §3 Size adjustment control: the text-size-adjust
+property), cited by §5.3 for a rustdoc's ground.
 
 ### §3.1 User-input touch audit
 
@@ -833,9 +989,12 @@ of from a `match`, with the dimension form now in `elidex-plugin` and the other 
 parser's accepted set changes by the move. Three things change which attributes are converted, each ruled: `input`'s
 `width` / `height` in the Image Button state gain the dimension mapping that `embed` and its siblings have (Δ4; the
 same form, no new parser); `canvas`'s `width` / `height` lose theirs (Δ6); and the `dir` mapping stops applying to
-SVG elements and to `dir=auto` on MathML elements (Δ7). Each moved mapping is read against its spec sentence in
-F4-3b's plan; a difference is named a defect against the spec there, and is either fixed with a mapping delta (D-12)
-or given slot text in that plan (§5.3). The known defects of the moved colour parser keep their slots
+SVG elements and to `dir=auto` on MathML elements (Δ7). Two more change where a converted value lands, not which
+value is converted: `center`'s centering becomes a hint (Δ9), and the `dir` mapping's `unicode-bidi` stops
+beating `bdo`'s rule (Δ10). Each moved mapping is read against its spec sentence in the plan that moves it
+(F4-3p-dir for the `dir=auto` walk, F4-3p-ecs for the two queries, F4-3b for the rest); a difference is named a
+defect against the spec there, and is either fixed with a mapping delta (D-12) or given slot text in that plan
+(§5.3). The known defects of the moved colour parser keep their slots
 (`#11-dom-compat-legacy-color-whitespace-empty-order`, `#11-dom-compat-legacy-color-named-colors`,
 `#11-dom-compat-legacy-color-code-points`, cited in `presentational.rs:278`–`:365`). UA rule text is static. A
 runtime extension's rule text is parsed by the same CSS parser as an author sheet's and is rejected whole if a
@@ -930,8 +1089,45 @@ unit's subject is not its handler's element (§1.2).
 - HTML §3.2.6.4 — "Since the dir attribute is only defined for HTML elements, it cannot be present on elements
   from other namespaces. Thus, elements from other namespaces always end up using the parent directionality." ;
   "To compute the text node directionality given a Text node text: 1. If text's data does not contain a code point
-  whose bidirectional character type is L, AL, or R, then return null."
+  whose bidirectional character type is L, AL, or R, then return null. 2. Let codePoint be the first code
+  point in text's data whose bidirectional character type is L, AL, or R." ;
+  step 2 of *auto directionality*: "If element is a slot element whose root is a shadow root and element's
+  assigned nodes are not empty" ; in *contained text auto directionality*: "If descendant is a slot element whose
+  root is a shadow root, then return the directionality of that shadow root's host." ; in *parent
+  directionality*: "If parentNode is a shadow root, then return the directionality of parentNode's host."
   (`# source: https://html.spec.whatwg.org/multipage/dom.html#the-dir-attribute`)
+- HTML §15.3.5 — the first sheet has `[dir]:dir(ltr), bdi:dir(ltr), input[type=tel i]:dir(ltr) { direction: ltr;
+  }` and `[dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }`; ends its `unicode-bidi: isolate` list with `[dir=ltr
+  i], [dir=rtl i], [dir=auto i]`; and has `bdo, bdo[dir] { unicode-bidi: isolate-override; }` and
+  `input[dir=auto i]:is([type=search i], [type=tel i], [type=url i], [type=email i]), textarea[dir=auto i],
+  pre[dir=auto i] { unicode-bidi: plaintext; }`. (`webref body html bidi-rendering`; `# source:
+  https://html.spec.whatwg.org/multipage/rendering.html#bidi-rendering`)
+- HTML §15.2 — "When the text below says that a pair of attributes w and h on an element element map to the
+  aspect-ratio property (using dimension rules), it means that if element has both attributes w and h, and
+  parsing those attributes' values using the rules for parsing dimension values doesn't generate an error or
+  return a percentage for either, then the user agent is expected to use the parsed dimensions as a presentational
+  hint for the 'aspect-ratio' property of the form auto w / h." (same source as the first §15.2 quote; for §1.8's
+  integer row)
+- HTML §15.3.1 — the sheet quoted in §3's row, in full: `area, base, basefont, datalist, head, link, meta, noembed,
+  noframes, param, rp, script, style, template, title { display: none; }`, `[hidden]:not([hidden=until-found
+  i]):not(embed) { display: none; }`, `[hidden=until-found i]:not(embed) { content-visibility: hidden; }`,
+  `embed[hidden] { display: inline; height: 0; width: 0; }`, `input[type=hidden i] { display: none !important; }`,
+  `@media (scripting) { noscript { display: none !important; } }`.
+  (`# source: https://html.spec.whatwg.org/multipage/rendering.html#hidden-elements`)
+- CSS Mobile Text Size Adjustment 1 §3 — `text-size-adjust` is `auto | none | <percentage [0,∞]>` (`webref css
+  css-size-adjust-1 text-size-adjust`), and each value acts only on a small device: `auto`, "Renderers must use
+  the default size adjustment when displaying on a small device."; `none`, "Renderers must not do size adjustment
+  when displaying on a small device."; a percentage, "When displaying on a small device, renderers must not do
+  size adjustment but instead the computed value of font-size must be multiplied by this percentage." (`webref
+  body css-size-adjust-1 adjustment-control`; `https://drafts.csswg.org/css-size-adjust-1/#adjustment-control`).
+  **`font-smoothing` has no specification**: `webref specs smooth` → no line, and `webref css css-fonts-4
+  font-smooth` and `webref css css-fonts-5 font-smooth` → "not found"; controls in the same run: `webref specs
+  size-adjust` → `css-size-adjust-1 CSS Mobile Text Size Adjustment Module Level 1`, and `webref css css-fonts-4
+  font-kerning` → the property (PM 1195 (A5); B28).
+- MathML Core Appendix A (User Agent Stylesheet) sets no `unicode-bidi`: `webref body mathml-core
+  user-agent-stylesheet` piped to `/usr/bin/grep -c 'unicode-bidi'` → 0; control on the same output, `-c
+  'direction'` → 1 (`webref heading mathml-core A` → §A User Agent Stylesheet). So the `unicode-bidi: isolate` the
+  generator gives `<math dir=rtl>` is a default no specification states (Δ7; R3 Ax2 MIN-2, Ax4 MIN-3).
 - **`dir` outside HTML: the two lookups (PM 1168 Q3), with their commands and output.**
   - MathML Core. `webref dfn mathml-core dir` → `'dir' (type=element-attr, for=-) → §2.1.4 Attributes common to
     HTML and MathML elements #dfn-dir`. `webref body mathml-core global-attributes` → §2.1.3 lists `dir` among
@@ -947,8 +1143,9 @@ unit's subject is not its handler's element (§1.2).
     body SVG2 RegularAttributes` (Appendix G.1, the attribute index, 1364 lines) piped to `/usr/bin/grep -c -w
     dir` → 0; control on the same output: `-w tabindex` → 1, `-w lang` → 1. `webref body SVG2 CommonAttributes`
     (§5.11) piped to `/usr/bin/grep -c -w dir` → 0; control `-w tabindex` → 3. `webref body SVG2
-    PresentationAttributes` (Appendix G.2) lists `direction` and `unicode-bidi` as presentation attributes, which
-    are attributes of those names, not `dir`. **No mapping exists**: SVG 2 defines no `dir` attribute.
+    PresentationAttributes` (§6.6 Presentation attributes, which is the heading `webref` returns for that anchor;
+    rev 3 labelled it Appendix G.2, R3 Ax4 MIN-1) lists `direction` and `unicode-bidi` as presentation attributes,
+    which are attributes of those names, not `dir`. **No mapping exists**: SVG 2 defines no `dir` attribute.
 
 ---
 
@@ -1013,7 +1210,7 @@ second exception on HTML §16.3.3's ground. In this form:
 repeated here): E0 §0 (`:26`–`:30`), §1a (`:43`–`:46`), §1c (`:79`–`:86`), the note on `registry` (`:93`–`:96`), §2
 Axis 4 (`:117`–`:120`), §3's lead and rows (`:128`–`:132`, `:136`, `:137`), §5 item 4 (`:193`–`:194`); A0 §3.2b
 (`docs/plans/2026-06-web-api-compat-split-design.md:516`). That record assigns to F-4 "any further E0 / A0 passage
-that move changes". The line numbers were re-read at `c1c71c31` and hold.
+that move changes". The line numbers were re-read at `fda881fb` and hold.
 
 **Amendment record — `docs/plans/2026-06-e0-shell-style-compat-mode.md` (E0), further changes caused by F-4 (PM
 1153).** *Decision*: the user's ruling of OQ-2, Z (PM 1153). *Idiom*: recorded, not edited — the plan file is not
@@ -1027,9 +1224,9 @@ pmo's to apply, as for the first record). Each passage, and what holds once the 
 | §2 Axis 1 (`:100`–`:107`) | "`elidex-style` stays mode-agnostic … the shell … *selects which existing elidex-style entry to call*"; "`legacy_ua_stylesheet`/`get_presentational_hints` remain in `elidex-dom-compat`"; "E0 moves **no algorithm**" | first clause **kept** and strengthened (I4). Second amends: the shell selects a registry for the one entry. Third amends in letter, kept in substance: the two functions cease to exist; the compat rules and conversions they held remain in `elidex-dom-compat`, as handlers and overlays | F4-1b, F4-2, F4-3b |
 | §3 rows, Touch column (`:136`, `:137`) | the gated sites are `legacy_ua_stylesheet()` and `get_presentational_hints` "(shell, unchanged)" | amends: the gated site is the compat install | F4-1b |
 | §3.1 (`:147`–`:153`) | the gated conversion is "via `get_presentational_hints` (in `elidex-dom-compat`, **unchanged**)" | amends as to the function; the list of what is gated (`bgcolor`/`width`/`align`/…) is the first record's item (d), which is now **this program's** (OQ-2 ruled (i'), PM 1162): F4-3 amends it, because the conforming `width` / `height` hints leave the gated list | F4-3 |
-| §5 item 3 (`:192`) | "`BrowserCompat` path = **byte-identical**" | a landing-time acceptance criterion of E0, not a standing invariant; recorded because four deltas change a `BrowserCompat` result: Δ1 (legacy rules reach shadow trees), Δ5 (an author `:host` or `::slotted()` rule beats a hint), Δ6 (`canvas` loses its dimension hint) and Δ7 (`dir` on SVG, and `dir=auto` on MathML, give no hint) — and any mapping delta F4-3b's plan names (R2 Ax5 MIN-2) | F4-2, F4-3a, F4-3b |
-| §5 item 5 (`:195`) | "Compat algorithm stays in `elidex-dom-compat`; crate boundaries / no impl moved" | **amends.** Units cross the boundary in both directions, and so does one algorithm. `tt`'s rule moves from the core sheet into `elidex-dom-compat` (§4.2; F4-1b). The conforming `width` / `height` mappings and the `dir`-attribute mapping move out of `elidex-dom-compat` into core handlers (OQ-2 (i'); F4-3b). **The one shared conversion those core mappings call moves with them, compat → core**: `push_dimension_attr` and `parse_dimension_value` leave `elidex-dom-compat` for `elidex-plugin`, where compat mappings call them too (§1.8; R1 Ax1 IMP-1, narrowed by R2 Ax1 IMP-1). The `dir=auto` walk is replaced by the §3.2.6.4 module in `elidex-form-core` (§1.1). What stays in `elidex-dom-compat` is what only compat units use: the ignoring-zero and pixel-length forms, the legacy colour parser, the `font` and `align` conversions, and the compat units themselves. This is the first record's item (d) clause "stops holding for that conversion", now F4-3b's | F4-1b, F4-3b |
-| §1a (`:59`–`:63`), §6 Q1 (`:200`–`:203`) | one boolean; grow "if a future mode must split" the two halves | **kept** (§4.1) | — |
+| §5 item 3 (`:192`) | "`BrowserCompat` path = **byte-identical**" | a landing-time acceptance criterion of E0, not a standing invariant; recorded because this program changes `BrowserCompat` results. **Every delta that does** (rev 4; R3 Ax3 MIN-1, Ax5 MIN-1 — rev 3 named four): Δ1 (legacy rules reach shadow trees); Δ3, if the census lets F4-1c land it (a foreign element stops getting HTML rules); Δ4's c11i (`input` in the Image Button state gains the dimension mapping, in every mode); Δ5 (an author `:host` or `::slotted()` rule beats a hint); Δ6 (`canvas` loses its dimension hint); Δ7 (`dir` on SVG and `dir=auto` on MathML give no hint, and MathML's `dir` no `unicode-bidi`); Δ8 (the compat members' `display`); Δ10 (`<bdo dir>`'s `unicode-bidi`); and any mapping delta an F4-3 plan names (R2 Ax5 MIN-2). Two do not: Δ2 changes the core modes only, and Δ9 changes a cascade position and no value the census holds | F4-1c, F4-2, F4-3a, F4-3p-dir, F4-3p-ecs, F4-3b |
+| §5 item 5 (`:195`) | "Compat algorithm stays in `elidex-dom-compat`; crate boundaries / no impl moved" | **amends.** Units cross the boundary in both directions, and so does one algorithm. `tt`'s rule moves from the core sheet into `elidex-dom-compat` (§4.2; F4-1b). The conforming `width` / `height` mappings and the `dir`-attribute mapping move out of `elidex-dom-compat` into core handlers (OQ-2 (i'); F4-3b). **The one shared conversion those core mappings call moves with them, compat → core**: `push_dimension_attr` and `parse_dimension_value` leave `elidex-dom-compat` for `elidex-plugin` (F4-3p-dim), where compat mappings call them too (§1.8; R1 Ax1 IMP-1, narrowed by R2 Ax1 IMP-1). The `dir=auto` walk is replaced by the §3.2.6.4 module in `elidex-form-core` (F4-3p-dir; §1.1), and the cell's-table walk by a query in `elidex-ecs` (F4-3p-ecs). What stays in `elidex-dom-compat` is what only compat units use: the ignoring-zero and pixel-length forms, the legacy colour parser, the `font` and `align` conversions, and the compat units themselves. This is the first record's item (d) clause "stops holding for that conversion", now this program's | F4-1b, F4-3p-dim, F4-3p-dir, F4-3p-ecs, F4-3b |
+| §1a (`:59`–`:63`), §6 Q1 (`:200`–`:203`) | one boolean; grow "if a future mode must split" the two halves; "`Deprecated`/`with_legacy_excluded` have no style analogue (no compile-time style ceiling exists)" (`:61`–`:62`) | **kept** (§4.1). The quoted clause was re-read for rev 4 (R3 Ax5 MIN-4) and still holds of `StyleCompatPolicy`, which gains no field: what F-4 adds is a `Deprecated` *level of a registry contribution*, set by a deprecation record (D-5). It is no policy field, and it gates nothing at this base | — |
 | §2 Axis 3 (`:112`–`:116`), §5 item 6, §1b | the core arm is test-only; one mode authority on `PipelineResult` | **kept** | — |
 
 *A0*: §3.2b (`:516`) "style layer derives: style-compat policy (UA sheet + presentational hints on/off)" — already
@@ -1053,18 +1250,22 @@ change or go), so by that record's own rule they are F-4's edits and LC-3 finds 
 *Design SSoT* (edited, not recorded — design docs are living): `docs/design/ja/07-plugin-system.md` §7.2
 (`:28`–`:35`, the trait) and §7.6 (`:181`–`:185`: `HtmlSpecLevel` stays the layer type and keeps its three values;
 the per-feature status is added beside it, with the rule that `Html5` / `Legacy` follow from the status and
-`Deprecated` from a deprecation record under §7.7's criterion — D-5; the three-layer SSoT of 01 §1.2 and 07 §7.6 is
-not changed, PM 1163 P3). The edit is made where each part lands (R2 Ax5 MIN-5): the status and the rule for
-`Html5` / `Legacy` in F4-1b, with §7.2 losing `spec_level()`; the deprecation record in F4-2, with one sentence
-saying that a record needs a `Legacy` status, which is narrower than §7.7's usage-only criterion because a
-*current* feature is core whatever its usage (PM 1152). `docs/architecture/core.md:5` and the `css.md` / `dom.md`
-descriptions of the UA sheets and the compat crate are edited in the slice that changes each.
+`Deprecated` from a deprecation record under §7.7's criterion — D-5). **The three layers of 01 §1.2 and 07 §7.6
+are not changed** (PM 1163 P3). Rev 3 went further and said "the SSoT is not changed", which was too much (R3 Ax5
+MIN-4): one sentence this program would add to §7.6 — a record needs a `Legacy` status — **narrows §7.7's
+usage-only criterion**, because a *current* feature is core whatever its usage (PM 1152). That is a change of a
+design-SSoT criterion, and PM 1163 P3's own lens routes an edit of the ratified design SSoT upward. So it is sent
+to the PM (§9.6 (16)), and F4-1d writes the sentence only once that is ruled. The edit is made where each part
+lands (R2 Ax5 MIN-5): the status and the rule for `Html5` / `Legacy` in F4-1b, with §7.2 losing `spec_level()`;
+the deprecation record, and that sentence if ruled, in F4-1d. `docs/architecture/core.md:5` and the `css.md` /
+`dom.md` descriptions of the UA sheets and the compat crate are edited in the slice that changes each.
 
 ### §4.4 Amendment record — the list-counter memo's `dir` text (PM 1163 P2; PM 1168 Q2)
 
 **Amendment record — `docs/plans/2026-11-list-counter-ua-rule-and-hints.md` (the list-counter memo, rev 3.7, on
 origin/main since `703737ef`), every passage that states how `dir` gets `ul`'s rendering.** *Decision*: **PM
-1163** (2026-11-27), P2, and **PM 1168** Q2 for the one line inside the user-ruling record. The PM approves it,
+1163** (2026-11-27), P2; and, for the two lines inside the user-ruling record (`:1915`–`:1961`), **PM 1168** Q2
+(`:1924`) and **PM 1174** (`:1955`, "annotated, not rewritten, the same as `:1924`"). The PM approves it,
 because the text amended is plan design text ratified through plan-review and PM 1146 / PM 1148, not the user's
 text; the user's rulings (PM 1152 / PM 1153 / PM 1158) fixed the outcome, which this record keeps. *Idiom*:
 recorded, not edited — the list-counter memo is not touched; this section and the PM decisions are the record, and
@@ -1081,8 +1282,8 @@ covers every sibling, on three surfaces (R2 Ax5 IMP-1).
   from the equivalence, a separate fact.
 - **(iii) The slices.** `dir` gets every unit `ul` has at the moment the equivalence is declared, in LC-3: its
   `display`, margins and padding as well as its reset (accepted, PM 1162; the cells, PM 1164; §9.6 (2)). LC-5
-  writes nothing for `dir`. `dir`'s own compat `display: block` unit lands in F4-2 (§4.6), not in
-  `IBP-ua-display`.
+  writes nothing for `dir`. `dir`'s own compat `display: block` unit is a compat member of `IBP-ua-display`'s
+  population, landed by F4-2 (§4.6; PM 1174).
 - **(iv) The carve's wording.** In the core modes the carve of "the rules of §16.2-obsolete elements" includes
   `dir`'s own §15 rules. It loses nothing: every one of them is a rule that names `ul` too (§4.5).
 
@@ -1094,13 +1295,14 @@ has it, and `dir`'s rendering is core.
 | Statement | D-6, `:232`–`:235` | "**`dir` resets with them, in the same sheet** (`ol, ul, menu, dir`) … For #408's status criterion that is a second exception beside `tt`, on a rung-1 ground (`tt`'s is reach)." | (i), (ii). The last sentence is withdrawn |
 | Statement | §1.7's #408 row, `:533` | "a **second exception** … LC-3 … adds `dir` to them" | (ii): there is no exception to add `dir` to |
 | Statement | §3's rows, `:706`, `:716` | "three selectors; `dir` joins them by §16.3.3"; "`dir` gets every rule `ul` has, in `ul`'s sheet … its `counter-reset` in LC-3 …, the other non-`display` units in LC-5; `display` is `IBP-ua-display`'s" | (i): three selectors, and `dir` by the equivalence. (iii): all of them in LC-3 |
+| Statement | §3's HTML §16.2 row, `:715` | "obsolete attributes: `type on li elements`, `type on ul elements`; the `dir` element" — "classification input to P-1 (LC-5)" | (ii), (iii): the `dir` element is classified by D-5 here (non-conforming, so its own units are compat), and LC-5 classifies and writes nothing for it. The two `type` attributes stay LC-5's input (rev 3 missed this row; R3 Ax5 MIN-3) |
 | Statement | the docstring rows, `:890`, `:893` | "HTML §16.3.3 for `dir` in the selector list"; "§16.3.3 for `dir`" | (i): §16.3.3 is cited on the equivalence's declaration, not on a selector list |
 | Statement | §5's fact row, `:910` | "a UA rule in `UA_CSS` (`ol, ul, menu, dir`)" | (i) |
 | Statement | §4.3's lead, `:937`–`:949` | "each `dir` rule lands beside the `ul` rule it mirrors … as a second exception beside `tt`"; "LC-3 lands `dir`'s `counter-reset` …; LC-5 the other non-`display` units; `display` is `IBP-ua-display`'s" | (i), (ii), (iii) |
 | Statement | §4.3's unit rows U1, U3, U4, U6, U7, U9 – U11, `:953`, `:955`, `:956`, `:958`, `:959`, `:961`–`:963` | `dir`'s part of each: "`IBP-ua-display`'s", "LC-5", "`dir` in the same rule" | (iii): U1, U3, U6 at LC-3 by the equivalence; U4, U9 – U11 follow `ul` at LC-5 with nothing written for `dir`; U7's rule is `ol, ul, menu` |
 | Statement | the window rows, `:1155`, `:1158` | "The UA rule `ol, ul, menu, dir { counter-reset: list-item }`"; "`menu`'s and `dir`'s box rules sit on an inline box until `IBP-ua-display` gives them `display: block`" | (i). (iii): for `dir`, until LC-3 |
 | Statement | W-H5's row, `:131` | "(`dir` computes `display: inline`; no rule in either sheet)" | describes the base; after LC-3 `dir` computes `block` (§9.6 (2)) |
-| Statement | F-12, `:1566`–`:1576` | "X's rules belong where Y's are" | by the equivalence, which is declared with the core registry; X's own §15 rules are compat units. For the four other equivalences, §9.4 |
+| Statement | F-12, `:1566`–`:1576` | "X's rules belong where Y's are" | by the equivalence, which is declared with the core registry; X's own §15 rules are compat units. For the four other equivalences, §9.8 PF-7 |
 | Obligation | §5.1's LC-3 row, `:986` | "The UA rule (`ol, ul, menu, dir`)" | LC-3 writes the rule on `ol`, `ul` and `menu`, and declares the equivalence |
 | Obligation | §5.3 LC-3, `:1242`, `:1244`–`:1248` | "put `dir` in the UA rule (D-6)"; "LC-3 records `dir` as the second exception wherever its base states the criterion" | declare the equivalence; record no exception — F4-1b and F4-2 will have rewritten the passages that stated the criterion (§4.3) |
 | Obligation | §5.3 LC-5, `:1286`–`:1288` | "Each `dir` rule goes into the rule `ul` has, in `ul`'s sheet (§4.3: one selector list, no second copy of the rule text), `dir[type]` with `ul[type]`" | (iii): LC-5 writes nothing for `dir`; `ul`'s rules and `ul[type]`'s overlay reach it through the entry |
@@ -1108,8 +1310,8 @@ has it, and `dir`'s rendering is core.
 | Obligation | §10, `:2009` | "LC-3's UA rule (`ol, ul, menu, dir { counter-reset: list-item }`)" | the rule `ol, ul, menu { … }`, with the equivalence declared |
 | Consequence | §1.2's DR-4 cell and #408 row, `:343`, `:348` | "Carved: … the rules of §16.2-obsolete elements (#408) less `dir`'s, which HTML §16.3.3 equates with `ul`"; "with `tt`'s reach exception and `dir` … outside the compat half" | (iv); and `tt` is inside the compat half (§4.2; PM 1163 / PM 1164) |
 | Consequence | §9's user-ruling record, `:1924` | "(2) the rules of §16.2-obsolete elements (#408's compat sheet), less `dir`'s, which HTML §16.3.3 equates with `ul` (D-6)" | **annotated, not changed** — below |
-| Consequence | §9's "kept as written" list, `:1955` | "#408's criterion, with `dir` as its second exception (D-6) and extended to hints by B" | #408's criterion is kept **as D-5's status function**, extended to hints by B, with no exception |
-| Consequence | §9's `IBP-ua-display` input lines, `:1963` | "HTML §16.3.3's five equivalences, `dir` among them (F-12)" | `dir`'s equivalence is LC-3's; the other four stay `IBP-ua-display`'s input (§9.4) |
+| Consequence | §9's "kept as written" list, `:1955` | "#408's criterion, with `dir` as its second exception (D-6) and extended to hints by B" | **annotated, not changed** — below. (Rev 3 gave this row a "reads as" like the rows outside the record; R3 Ax5 IMP-6) |
+| Consequence | §9's `IBP-ua-display` input lines, `:1963` | "HTML §16.3.3's five equivalences, `dir` among them (F-12)" | the sentence stays that plan's rung-1 input for where an X element's `display` rule is placed (§4.6). Declaring the equivalences is not its work: `dir`'s is LC-3's, and the other four are §9.8 PF-7's |
 | Consequence | §9's F-4 input line (4), `:1987`–`:1988` | "`dir`'s rules are in `ul`'s layer by HTML §16.3.3's "must" — #408's second exception … so a per-tag classification by status … cannot express it" | answered by D-6: the status classifies `dir`'s own units, and the equivalence expresses the rest |
 | Consequence | F-9's slot text, `:1541`–`:1543` (and the ledger entry, `project_open-defer-slots.md:1965`) | "LC-5 adds `menu`'s and `dir`'s rules in the sheet's existing physical form and names them in the slot" | LC-5 adds `menu`'s; `dir` has `ul`'s, from LC-3. The ledger text is the PM's / pmo's to update (§9.5; R2 Ax5 MIN-3) |
 
@@ -1127,6 +1329,19 @@ annotation, which the PM / pmo attaches to the record: *the wording "less `dir`'
 because F-4's model carves `dir`'s own §15 rules with those of every §16.2 element; the outcome the user ruled is
 unchanged — `dir`'s rendering is core, through `ul`'s core units and the equivalence HTML §16.3.3 requires.* The
 PM reports the amendment to the user.
+
+**The annotation of `:1955` (PM 1174).** That line is inside the same record (`:1915`–`:1961`; R3 Ax5 IMP-6), in
+its "Kept as written" list: "#408's criterion, with `dir` as its second exception (D-6) and extended to hints by
+B". It is treated as `:1924` is. The line is not rewritten and the user's quoted words (`:1917`) stay as they
+are. The clause is the memo's wording: the user ruled the criterion — currently valid specification is core, the
+rest is compat — and that it reaches hints (option B). The annotation, which the PM / pmo attaches to the record:
+*the words "with `dir` as its second exception (D-6)" are amended under PM 1163 P2 and PM 1174. F-4 keeps #408's
+criterion as one function of a feature's status, extended to hints by B, and it has no exception: `dir`'s core
+rendering comes from the equivalence HTML §16.3.3 requires, which is a separate fact, and `tt`'s reach exception
+is withdrawn (PM 1162, PM 1164; §4.2). The outcome the user ruled is unchanged.* One part of that annotation is
+not wording: without `tt`'s exception the recorded carve (2) grows by `tt` in the core modes (Δ2). PM 1162 ruled
+that growth inside PM 1152's carve, and PM 1164 confirmed its condition; the annotation cites both, so the record
+does not read as if nothing moved. The PM reports this amendment to the user with `:1924`'s.
 
 **No cell outcome for `dir` changes** (PM 1163's condition; PM 1168's, under which a changed cell goes to the
 user); §9.6 (2) checks each cell, and §4.5 shows why the carve of (iv) removes nothing.
@@ -1165,69 +1380,115 @@ met. In every position where a compound names `dir`, it names `ul` in the same `
 compound loses nothing either. The reverse is not symmetric and is what the equivalence is for: `ol, ul, menu {
 counter-reset: list-item }` and the `ul[type=…]` hints name `ul` and not `dir` (D-6 (b)).
 
-### §4.6 Amendment record — IBP: `IBP-ua-display`'s compat repairs move to F4-2 (PM 1168 Q1)
+### §4.6 The seam with IBP's lane — form B (PM 1174); rev 3's amendment record is withdrawn
 
-**Amendment record — `docs/plans/2026-09-inline-box-predicate.md` (IBP, rev 73, line numbers at `c1c71c31`), edge
-E12 and Appendix G's compat rows.** *Decision*: **PM 1168** (2026-11-27), Q1, option (b): the compat repairs move
-into F-4 (F4-2), and `IBP-ua-display` keeps its core repairs. IBP's edges are in its approval scope (IBP
-`:3`–`:9`), so this is a change to a ratified surface, and PM 1168 puts the delta in plan-review's scope as a
-cross-plan change. *Idiom*: recorded, not edited — IBP is not touched; this section and the PM decision are the
-record, and the ledger pointer is the PM's / pmo's to apply. *Why (b)* (the PM's lens): One issue, one way picks
-one mechanism for compat reach and rejects IBP's `walk.rs` hunk, a third mechanism that would take over Δ1;
-Edge-dense: (b) keeps each mechanism in one plan; Ideal over pragmatic: (b).
+**What is withdrawn.** Rev 3's §4.6 was an amendment record under PM 1168 Q1 (b): Appendix G's compat rows moved to
+F4-2, E12 was restated for a "core part", and a new edge, E12b `F4-2 → PR-1a`, made PR-1a wait for F-4. Round 3
+found three defects with one root (R3 Ax5 IMP-1, IMP-3; and Ax2 IMP-3 = Ax3 IMP-3 = Ax5 IMP-4). E12b ordered a
+program-scale repair ahead of IBP's lane, against IBP §0.6 item 12, which the user decided. Appendix G's
+population had two derivers: `IBP-ua-display` by the cell test, and F4-2's plan "re-deriving" it. And the two
+writers were unordered in one window. **PM 1174 reverses Q1 (b)** and rules form B; the approval PM 1173 (10) gave
+E12b is withdrawn with it. One line of PM 1168's lens stands, and form B keeps it: there is one mechanism for
+compat reach (Δ1), and the `walk.rs` hunk IBP's text allows for is not built.
 
-**The split, and why A93's repair can be split.** PM 1168 stops the work if A93's repair cannot be divided into a
-core part and a compat part. It can. Every repair in Appendix G's population is a UA rule with an element (or a
-global attribute) as subject, except one computed-value force (`audio`), and this memo's form holds a rule per
-subject (D-2). A spec rule whose list mixes the two statuses — HTML §15.3.1's `area, base, basefont, datalist, …,
-noembed, noframes, param, rp, … { display: none }` — is split by subject, which changes no specificity (Selectors
-4 §15). No repair needs a core unit and a compat unit to hold together: each witness in Appendix G is about one
-element. So the split is by the subject's status (D-5):
+**Form B, in IBP's own terms.** *Nothing in IBP is amended.* Each step below is IBP's ratified text, applied with
+one fact: the repair of a compat member is F-4's, and F-4 is "a whole program with its own umbrella and slot"
+(item 12; §0.2).
 
-| Part | Members (Appendix G, `:1941`–`:1962`) | Builder | Edge to the umbrella |
+1. **One deriver.** `IBP-ua-display` derives the whole population, core and compat members alike, by §0.6 item
+   7's cell test with its measuring command. That is its obligation as ratified (IBP `:1585`–`:1591`). No F-4 plan
+   runs the cell test or re-derives the population (I24).
+2. **Placement.** Its plan places each member, as item 7 has it, as one of three things: an A93 repair it builds,
+   an A96 remainder, or an A102 divergence. A **core** member is an A93 repair, built by `IBP-ua-display` and
+   ordered before PR-1a by **E12, as ratified**. A **compat** member is an A102 divergence. Its repair cannot be
+   built in IBP's lane: the compat sheet is frozen from F4-0 (D-16; PM 1167 item 1), and the reach of compat rules
+   into shadow trees is one mechanism, Δ1. And the program that does build it is not ordered ahead (item 12).
+3. **The pin.** The umbrella PR that fires a compat member's cell at its actual base records it as a pinned
+   divergence in cell 17c's idiom, which is item 7's clause for a repair that is another program (IBP
+   `:861`–`:864`). **The flip event is F4-2**: the F-4 PR that lands the member's unit, and with it the reach
+   into shadow trees. The pin is the exposing PR's own deferral (item 13). PM 1174 names PR-1a, the earliest
+   exposer; by the same clause PR-1b, PR-1c and PR-1d each pin the compat cells they fire. The pin is
+   conditional, in item 7's words (`:870`): "if the other program's repair is already there, the cell does not
+   fire — no pin, no record; the exposer's own plan checks this at its actual base". So an exposer that lands
+   after F4-2 pins nothing.
+4. **F4-2 lands the rows.** F4-2 declares each compat member as a rule unit of its element's compat handler
+   (D-2, D-7), taking IBP's derivation as its input. `center` inside a shadow tree needs no unit of its own: Δ1
+   gives every compat unit that reach. Which artefact "IBP's derivation" is, if `IBP-ua-display`'s plan-memo
+   does not exist when F4-2's plan is written, is **OQ-4** (§8.4).
+5. **After F4-2.** A compat rule `IBP-ua-display` still needs is a compat unit in F-4's form (PM 1167 item 1).
+   It is then an ordinary A93 repair of that sub-PR's own, in a form that reaches every tree.
+
+**The members, as IBP's Appendix G lists them at this base** (IBP `:1941`–`:1962`; "input only, re-derived there",
+`:945`). This table copies that list and derives nothing:
+
+| Part | Members | Builder | Order against IBP's lane |
 |---|---|---|---|
-| Core | `area, base, datalist, rp`; `[hidden]:not([hidden=until-found i]):not(embed)`; `dialog:not([open])`; the `[popover]` rule; `@media (scripting) { noscript }`; the non-exposing `audio`'s forced `none`; the table `form` rule; `dialog, search, hgroup, menu, option, optgroup { display: block }` | `IBP-ua-display`, as ratified | **E12** `IBP-ua-display → PR-1a`, kept, for this part |
-| Compat | "compat `basefont, noembed, noframes, param`" (`display: none`, `:1946`); "compat `dir, listing, plaintext, xmp { display: block }`, `marquee { display: inline-block }`" (`:1955`–`:1956`); "`center` **inside shadow trees**, where the compat sheet is absent" (`:1956`) | **F4-2**, as rule units of those elements' compat handlers (§1.3); `center` inside a shadow tree by Δ1, with every other compat unit | **E12b (NEW)** `F4-2 → PR-1a`, A93 |
+| Core | `area, base, datalist, rp`; `[hidden]:not([hidden=until-found i]):not(embed)`; `dialog:not([open])`; the `[popover]` rule; `@media (scripting) { noscript }`; the non-exposing `audio`'s forced `none`; the table `form` rule; `dialog, search, hgroup, menu, option, optgroup { display: block }` | `IBP-ua-display` | E12 `IBP-ua-display → PR-1a`, as ratified |
+| Compat | "compat `basefont, noembed, noframes, param`" (`display: none`, `:1946`); "compat `dir, listing, plaintext, xmp { display: block }`, `marquee { display: inline-block }`" (`:1955`–`:1956`); "`center` **inside shadow trees**, where the compat sheet is absent" (`:1956`) | F4-2: rule units (Δ8); `center` in a shadow tree by Δ1 | **none.** No edge joins F4-2 and any IBP sub-PR or umbrella PR. The exposer pins, and F4-2 flips |
 
-PM 1168 names the second group by `:1954`–`:1956`. The first compat row (`:1946`) is the same class — obsolete
-elements' `display` rules that Appendix G marks "compat" — and moves under the same ruling; §9.6 reports it as a
-sibling the ruling's line reference did not name.
+The repair divides by member. Every repair in the population is a UA rule with one subject or one global
+attribute, except one computed-value force (`audio`), and a spec rule whose list mixes the two statuses (HTML
+§15.3.1's `area, base, basefont, …, param, rp, … { display: none }`) is split by subject, which changes no
+specificity (D-2; Selectors 4 §15). No witness in Appendix G needs a core unit and a compat unit together. (PM
+1168's stop condition was that the repair might not divide. It does; and under form B the division is a
+placement `IBP-ua-display`'s plan makes, not a transfer of scope between plans.)
 
-**E12 restated.** E12 (`:1405`) reads: "`IBP-ua-display` → PR-1a | A93 — the repairer of umbrella exposures lands
-before the earliest exposer, PR-1a". It now holds for the core part. **E12b**: `F4-2 → PR-1a`, kind A93 — the
-builder of the compat part of the same exposures lands before the earliest exposer. Its deadline is derived by
-IBP's own rule (§0.6 item 7, `:933`–`:937`: "the first X that fires one of its cells"): a compat member that
-computes `inline` where HTML gives `display: none` fires on the item-stream channel at PR-1a, as the core members
-do, so E12b is to PR-1a; F4-2's plan re-derives it by the cell test at its base and may move it later, as E12's
-rule allows, if its population has no item-stream cell. Through k4 and k7, PR-1a then also follows F4-1b, F4-1a
-and `IBP-classify`; `IBP-classify` already preceded it (E7, E12). **Acyclic**: no F-4 slice has PR-1a,
-`IBP-ua-display` or any umbrella PR as a predecessor (F-4's predecessors are F4-0, `IBP-classify` and its own
-slices; §5.2).
+**How each IBP passage reads.** Rev 3 listed these as amended. Under form B each stands as ratified, and the third
+column says how it applies.
 
-**Every sibling passage in IBP, on three surfaces.** Each reads with the split above.
+| IBP passage | Says | Under form B |
+|---|---|---|
+| §4's edge list, `:1405` | E12: "`IBP-ua-display` → PR-1a \| A93 — the repairer of umbrella exposures lands before the earliest exposer, PR-1a" | stands. There is no E12b, and PR-1a's predecessors are IBP's own |
+| Appendix G, `:1961`–`:1962` | "E12 is kept to **PR-1a** for the whole sub-PR — the earliest PR that reaches any member; one sub-PR, one edge" | stands: one sub-PR, one edge |
+| §0.6 item 7's ownership rule, `:849`–`:851`, `:855`–`:856` | "the repair is built by `IBP-ua-display`, ordered before that umbrella PR … — except a repair that is another program (below)"; "an umbrella PR's exposure counts as `IBP-ua-display`'s" | stands. The compat members are the exception that sentence itself makes |
+| §0.6 item 7, `:861`–`:871` | the pinned-divergence clause; the pin is the exposer's own deferral, conditional on the cell firing at its actual base | applies to the compat members, with F4-2 as the flip event |
+| §0.6 item 7's bullet, `:928`–`:945` | "Umbrella exposures → `IBP-ua-display` builds their repairs … records any A102 divergence, cell-pinned"; among the seeds, `param` and "the shadow-tree compat-sheet gap (`elidex-style/src/walk.rs:510-513`)" | stands. `param`'s cell and the shadow-tree gap are A102 divergences its plan records, flipped by F4-2 (Δ8, Δ1) |
+| §4's `IBP-ua-display` paragraph, `:1585`–`:1591` | "derive … the exposures"; "repair the A93 ones — the UA rules in the core and compat sheets (compat-sheet placement for shadow trees decided with the `tt` precedent, `ua.rs:68-73`)"; "any A102 divergence recorded" | stands. It derives all of them. The A93 ones it repairs are the core members. Its placement decision for compat rules in shadow trees has this memo's D-8 and §4.2 as input (the input lines below) |
+| Appendix G, `:1986`–`:1988`; §3's row for HTML §16.2, `:1316`; §4's sub-PR row, `:1371` | "placement is `IBP-ua-display`'s plan's decision, with that precedent as input"; the seeds "compat-sheet placement, incl. shadow trees" | stands as that plan's decision. Its inputs changed: the `tt` precedent is withdrawn (§4.2), and compat reach is Δ1's |
+| §4's shared-file table, `:1607` | "`walk.rs:510-513` only if IBP-ua-display's placement decision adds the compat sheet there" | stands as a conditional. With the input lines below its condition is not met, so that sub-PR has no hunk there; F4-1b removes the UA sheet from that list (D-8) |
+| §1's F15 row, `:1186` | F15 = "the repairs of umbrella-PR exposures … UA rules in the core / compat sheets"; Home `elidex-style`, `elidex-dom-compat`, `elidex-css`; Owner `IBP-ua-display` | the Owner and the population stand. The Home changes to handlers' units at F4-1b's landing; that is recorded under Order B (PM 1162; §7.3) and not by this section |
+| Appendix G, the measured population, `:1927`–`:1934` | the command reads `ua.rs`, `legacy_ua.rs` and the shadow sheet list at `walk.rs:510-513` | stands as `IBP-ua-display`'s command. If that plan's base is after F4-1b, the forms it greps are handler modules (§9.2's LC-2k line has the same re-point) |
 
-| Surface | Passage | Says | Reads as |
-|---|---|---|---|
-| Statement | §1's F15 row, `:1186` | F15 = "the repairs of umbrella-PR exposures … UA rules in the core / compat sheets"; Home `elidex-style`, `elidex-dom-compat`, `elidex-css`; Owner `IBP-ua-display` | F15's population is the core part. The compat part is F4-2's and is not an IBP fact. (F15's Home also changes to handlers' units at F4-1b: §7.3) |
-| Statement | §3's row for HTML §16.2, `:1316` | "compat-sheet placement, incl. shadow trees \| seed \| IBP-ua-display" | not `IBP-ua-display`'s: the placement is decided by this memo (D-7, D-8) and built by F4-1b / F4-2 |
-| Statement | §4's sub-PR row, `:1371` | seeds: "`display`, compat-sheet and shadow-tree placement, computed-value forces" | the middle seed is withdrawn |
-| Statement | §0.6 item 7's ownership rule, `:849`–`:851`, `:855`–`:856` | "when the exposer is an umbrella PR …, the repair is built by `IBP-ua-display`, ordered before that umbrella PR (A93; E12 to PR-1a, the earliest)"; "an umbrella PR's exposure counts as `IBP-ua-display`'s" | for a compat-part repair the builder is F4-2, ordered by E12b; for builder-eligibility such an exposure counts as F4-2's. The umbrella PR still owns the cell |
-| Statement | §0.6 item 7's bullet, `:928`–`:945` | "Umbrella exposures → `IBP-ua-display` builds their repairs"; the PR-1b example `<p>a<param style="padding:0 20px">b</p>`; seeds "`area`, `base`, `param`, …; the shadow-tree compat-sheet gap (`elidex-style/src/walk.rs:510-513`)" | `param`'s cell and the shadow-tree gap are repaired by F4-2 (the gap by Δ1). The other seeds stay |
-| Statement | §4's edge list, `:1405`, and its acyclicity paragraph, `:1439` | E12; "`IBP-ua-display`'s … successors PR-1a (E12) and IBP-layout (E25)" | E12 for the core part; PR-1a gains the predecessor F4-2 (E12b). E25 is unchanged (`[hidden]` is core) |
-| Statement | Appendix G, the measured population, `:1927`–`:1934` | the population reads `ua.rs`, `legacy_ua.rs` and the shadow sheet list at `walk.rs:510-513` | the measuring command stands as input to both builders. After F4-1b and F4-2 the forms it greps are handler modules (§9.2's LC-2k line has the same re-point) |
-| Statement | Appendix G, `:1946`, `:1954`–`:1956` | the compat rows | F4-2's |
-| Statement | Appendix G, `:1961`–`:1962` | "E12 is kept to **PR-1a** for the whole sub-PR — the earliest PR that reaches any member; one sub-PR, one edge" | two builders, two edges, both to PR-1a |
-| Statement | Appendix G, `:1986`–`:1988` | "Compat-sheet elements inside shadow trees (`ua.rs:68-73` records the `tt` precedent …): placement is `IBP-ua-display`'s plan's decision, with that precedent as input" | nothing left to decide: compat units reach every tree (D-8), and the `tt` precedent is withdrawn (§4.2) |
-| Obligation | §4's `IBP-ua-display` paragraph, `:1585`–`:1591` | "repair the A93 ones — the UA rules in the core and compat sheets (compat-sheet placement for shadow trees decided with the `tt` precedent, `ua.rs:68-73`)"; "land … before the first program PR that fires one of its cells (E12 …)" | it repairs the core ones and lands before PR-1a for them. It derives the whole population by the cell test as before, and hands the compat members to F4-2 as input lines (§5.3) |
-| Obligation | §4's shared-file table, `:1607` | "`walk.rs:510-513` only if IBP-ua-display's placement decision adds the compat sheet there" | **not IBP's**: `IBP-ua-display` has no hunk there. F4-1b removes the UA sheet from that list (D-8), and the cell is Δ1's (F4-2) |
-| Consequence | the order of PR-1a | E7 → E12 → PR-1a | PR-1a also follows F4-2, and through it F4-1b and F4-1a (E12b; k4) |
-| Consequence | the cells of the compat rows in `BrowserCore` / `App` | under IBP's seed they would be compat-sheet rules, absent in the core modes | the same: compat units, carved in the core modes (PM 1152's carve (2)). No outcome differs by the builder |
-| Consequence | D-16's freeze against E12 (R2 Ax5 IMP-2) | under B, `IBP-ua-display` would have had to add compat rules to the frozen sheet, or leave A93 unrepaired at PR-1a | resolved: it adds none; F4-2 builds them in F-4's form |
-| Consequence | the `center`-in-shadow cell had two owners (IBP's `walk.rs` hunk and Δ1) | — | one owner, Δ1 (F4-2) |
-| Consequence | the list-counter memo's F-12 and its `IBP-ua-display` input line (`:1566`–`:1576`, `:1963`) | "IBP's Appendix G seeds `dir, listing, plaintext, xmp { display: block }` as a **compat-sheet** rule"; the five equivalences as `IBP-ua-display`'s input | the compat rule is F4-2's; the equivalences other than `dir`'s stay `IBP-ua-display`'s input, declared with the core registry (§9.4) |
+**What this section adds to other records** (each is the PM's / pmo's to apply, at this memo's approval: PM 1176).
 
-IBP's revision notes that mention the same seeds (`:605`, `:620`) are its history and are not amended. IBP
-`:1365`, `:1200`, `:174`–`:176` and E26's c5 stay as written (Order B, §7.3).
+- *Input lines to `IBP-ua-display`'s plan* (§9.4): the compat members are A102 divergences with F4-2 as the flip
+  event; it writes no compat rule before F4-2; the two placement inputs above; and the home of a rule with no
+  element subject (D-3).
+- *The line-box umbrella* (`docs/plans/2026-08-line-box-decorated-inline-content.md`). **It has no record of F-4**
+  (B29), and form B needs one. Rev 3 owed a different record and did not write it (R3 Ax5 IMP-2): a prerequisite
+  row beside A152 (`:851`) and A157 (`:856`), for E12b. With E12b withdrawn, PR-1a's prerequisites are as A152 has
+  them and no prerequisite row is owed. What is owed is a **pin record**, in the form of A154 (`:853`) and A156
+  (`:855`). *Target*: the amendment ledger, as the row after A164 (`:863`) — A165, if no row has been added by
+  then. *The record's content*: its source is this memo's §4.6 under PM 1174 and IBP §0.6 items 7, 12 and 13,
+  "recorded, not edited". What it supersedes: the compat-sheet members of `IBP-ua-display`'s population read as
+  A93 repairs that sub-PR builds before PR-1a. What holds: they are repaired by F-4
+  (`#11-ua-defaults-in-html-element-handlers`), a program not ordered ahead of any PR (A155); each umbrella PR
+  that fires one of their cells pins it at elidex's value in cell 17c's idiom, conditional on the cell firing at
+  that PR's actual base; the flip is F4-2; and the pin is that PR's own deferral (A156), with the counts below.
+  Whether this memo's approval PR adds the row, as IBP's approval PR added A152 – A164, or a later PR does, is the
+  PM's. This revision does not edit the umbrella.
+- *The own-deferral counts* (a consequence for IBP item 13's cap of 3). With the `content-visibility` pins A156
+  gives PR-1b 1, PR-1c 2 and PR-1d 2, each conditional. If a compat pin is counted as A156 counts a
+  `content-visibility` pin, one own deferral per exposing PR, then a PR that fires a compat cell goes up by one:
+  PR-1b to at most 2; PR-1d to at most 3; PR-1c to at most 3, if one of its channels fires a compat cell; and
+  PR-1a by one on the count the umbrella gives it (A156 does not state PR-1a's). On these figures none passes
+  the cap and PR-1d reaches it. The figures are for the deriver to state (`IBP-ua-display`'s plan, and each
+  exposer's at its actual base), not this memo. A count that would pass 3 stops that plan and goes to the PM
+  (§9.6 (14)).
+
+**Consequences for F-4.**
+
+- *Slices.* F4-2's row and obligations (§5.1, §5.3). Constraint k13 of rev 3 is deleted. No F-4 slice has an IBP
+  sub-PR or an umbrella PR as a successor, and F-4's predecessors are unchanged (`IBP-classify`, k7).
+- *Cells.* c23 and c24 (§5.2). In `BrowserCompat` the members compute the wrong `display` until F4-2. What an
+  umbrella PR adds to that before F4-2 is pinned by that PR; this program does not prevent it by an order.
+- *D-16's freeze against E12* (R2 Ax5 IMP-2). It is met without an edge: `IBP-ua-display` adds no compat rule
+  before F4-2.
+- *The list-counter memo's F-12 and its `IBP-ua-display` input line* (`:1566`–`:1576`, `:1963`): the compat
+  `display` rule is a member F4-2 lands; declaring the equivalences is §9.8 PF-7's.
+
+IBP's revision notes that mention the same seeds (`:605`, `:620`) are its history. IBP `:1365`, `:1200`,
+`:174`–`:176` and E26's c5 stay as written (Order B, §7.3).
 
 ---
 
@@ -1237,26 +1498,53 @@ IBP's revision notes that mention the same seeds (`:605`, `:620`) are its histor
 
 | Slice | What lands | Decisions | Deletes | Gate |
 |---|---|---|---|---|
-| **F4-0** | The census (tests only): the computed result of every existing UA default, pinned; each state-dependent unit tested on an element that meets its writer's precondition, or recorded unreachable; the source census; the probe ratchet over the hint generator; the pinned rule set of the legacy sheet and the pinned subject set of the core sheet (§5.2, §6.1) | D-12, D-16 | — | this memo's approval (it proceeds now, independent of `IBP-classify`: OQ-3 B, PM 1162) |
+| **F4-0** | The census (tests only): the computed result of every existing UA default, pinned; each rule tested on a witness that matches it, with the tree position and the at-rule condition it needs; each state-dependent unit tested on an element that meets its writer's precondition, or recorded unreachable; the source census; the probe ratchet over the hint generator; the pinned rule set of the legacy sheet and the pinned feature set of the core sheet (§5.2, §6.1) | D-12, D-16 | — | this memo's approval (it proceeds now, independent of `IBP-classify`: OQ-3 B, PM 1162) |
 | **F4-1a** | The trait without its dead half: the facets with no reader are deleted (OQ-1 (a)) | D-14 | the plugin `CssRule`, `default_style` and its two values; the dead facets `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`, `accessibility_role` / `AccessibilityRole` and the plugin `Attributes` alias; the six sample handlers' sample bodies | F4-0; **`IBP-classify` landed** (OQ-3 ruled B, PM 1162; k7) |
-| **F4-1b** | The registry as the cascade's source of UA rules. The UA-default shape for rules (`UaDefaults`, `UaRule`, `HtmlFeatureStatus`, `layer_of`, a contribution's spec level — all (NEW)), added to the element registry `IBP-classify` connected; **both builds with their checks**: the core build, and the compat install function (NEW) in `elidex-dom-compat`; core handlers for every *current* subject of `UA_CSS`, with its rules as their units; **`tt`'s compat handler, installed** (Δ2); the cascade reads UA-origin candidates from the registry, in every tree; the shell's two policy readers pass a registry. Types, built-ins, the reader, the install and the deletion land in **one PR** | D-1, D-2, D-5 (the status, both checks), D-7, D-8 (the tree half), D-9 (rules), D-10 (rules), D-15, §4.2 | `UA_CSS`, `ua_stylesheet`; the trait's `spec_level()` method | F4-1a |
-| **F4-1c** | The namespace key (Δ3), if the census allows it | D-8 (the namespace half) | — | F4-1b |
-| **F4-2** | The legacy sheet's rules as units of compat handlers (`strike`, `big`, `center`), which then reach shadow trees (Δ1); the compat rows of IBP Appendix G as units of their elements' compat handlers (Δ8; §4.6); the deprecation record (NEW; population empty) | D-5 (`Deprecated`), D-6 (the four own `display` units), D-8 (compat reach of the legacy rules) | `LEGACY_UA_CSS`, `legacy_ua_stylesheet`; the `extra_ua_sheets` parameter | F4-1b. Outside the program, PR-1a of IBP's umbrella follows it (E12b; §4.6) |
-| **F4-3a** | The hint origin (Δ5): hints leave author origin for the author presentational hint origin, compared before context | D-9 (hints) | — | F4-0. **It lands ahead of `IBP-classify` if its plan shows that it touches neither the `HtmlElementHandler` connection nor the per-element unit model** (PM 1167 item 3): it fixes the origin in the existing cascade path, which in code depends only on F4-0. If its plan finds it needs the handler, it stays behind `IBP-classify` under Order B and lands after F4-2 |
-| **F4-3b** | Hint mappings: `HintMapping`, `HintDep`, `ElementFact`, `HintInput`, the hint sink (NEW); the dimension form moved to `elidex-plugin`; the fact queries (two in `elidex-ecs`, the §3.2.6.4 module in `elidex-form-core`); every arm of the generator as a mapping on its element (overlays for obsolete attributes of current elements, the `font` handler); the HTML global contribution, with the `dir` mapping as its first member; the current-status family moved to **core** (OQ-2 ruled (i'), PM 1162, as restated by PM 1163 P1; Δ4): `width` / `height` on `embed`, `iframe`, `object`, `video` and (new) `input` in the Image Button state, on `img` from its dimension attribute source, and the `dir` attribute; `canvas`'s dimension hint removed (Δ6); the global contributions keyed by namespace, HTML's and MathML's `dir` mappings among them (Δ7; k11); the mapping deltas its plan names (D-12), `center`'s centering as a hint among them (k12); the cascade calls mappings through the lookup | D-3, D-4, D-5, D-10 (hints), D-14 | `get_presentational_hints`; the `hint_generator` parameter; both `no_hints` | F4-3a, F4-2 |
+| **F4-1b** | The registry as the cascade's source of UA rules. The UA-default shape for rules (`UaDefaults`, `UaRule`, `HtmlFeatureStatus`, `layer_of`, a contribution's spec level — all (NEW)), added to the element registry `IBP-classify` connected; **both builds with their checks**: the core build, and the compat install function (NEW) in `elidex-dom-compat`; core handlers for every *current* subject of `UA_CSS`, with its rules as their units; **the HTML global contribution**, with the lookup step that reads it and its pinned population (D-3), holding whatever rule with no element subject `UA_CSS` has at this PR's base; **`tt`'s compat handler, installed** (Δ2); the cascade reads UA-origin candidates from the registry, in every tree; the shell's two policy readers pass a registry. Types, built-ins, the reader, the install and the deletion land in **one PR** | D-1, D-2, D-3, D-5 (the status, both checks), D-7, D-8 (the tree half; the namespace keys), D-9 (rules), D-10 (rules), D-15, §4.2 | `UA_CSS`, `ua_stylesheet`; the trait's `spec_level()` method | F4-1a |
+| **F4-1c** | The namespace key's reach (Δ3), if the census allows it | D-8 (the namespace half) | — | F4-1b |
+| **F4-1d** | The deprecation record (NEW; population empty): its shape, the install's admission of `Deprecated`, the check that a record sits only on a `Legacy` contribution, and the test that pins the empty population | D-5 (`Deprecated`) | — | F4-1b; and, for design doc 07 §7.6's sentence, the PM's ruling of §9.6 (16) |
+| **F4-2** | The legacy sheet's rules as units of compat handlers (`strike`, `big`, `center`), which then reach shadow trees (Δ1); the compat members of the population `IBP-ua-display` derives, as units of their elements' compat handlers (Δ8; §4.6) | D-6 (the four own `display` units), D-8 (compat reach of the legacy rules) | `LEGACY_UA_CSS`, `legacy_ua_stylesheet`; the `extra_ua_sheets` parameter | F4-1b. For the members' input: **OQ-4** (§8.4). Nothing outside the program waits for it; it is the flip event of the pins the umbrella PRs record (§4.6) |
+| **F4-3a** | The hint origin (Δ5): hints leave author origin for the author presentational hint origin, compared before context | D-9 (hints) | — | F4-0. **It lands ahead of `IBP-classify` if its plan shows that it touches neither the `HtmlElementHandler` connection nor the per-element unit model** (PM 1167 item 3): it fixes the origin in the existing cascade path, which in code depends only on F4-0. If its plan finds it needs the handler, it stays behind `IBP-classify` under Order B; its gate is then the F-4 slice that lands what it needs, which its plan names (F4-1b at the earliest), and k10 holds either way. (Rev 3 added "and lands after F4-2", which PM 1167 item 3 does not say; R3 Ax5 MIN-6) |
+| **F4-3p-dir** | The §3.2.6.4 module in `elidex-form-core` (NEW) and the three-valued first-strong function in `elidex-bidi` (NEW); the generator's `dir=auto` arm re-pointed onto the module; the moved walk's differences from HTML's algorithm, as mapping deltas its plan names | D-4 (the fact), D-14 | the generator's own walk (`collect_descendant_text` and its recursive helper); the two-valued `first_strong_direction` and its `elidex-text` re-export (B26) | F4-0, on PM 1167 item 3's condition (below; §9.6 (15)) |
+| **F4-3p-ecs** | The two `elidex-ecs` fact queries (NEW): the cell's table, and `img`'s dimension attribute source; the generator's `cellpadding` walk and its `img` arm, and `ancestor_table`, re-pointed onto them | D-4 (the facts) | the generator's four-parent walk; the private `ancestor_table`, if the two are one algorithm (§1.8) | as F4-3p-dir |
+| **F4-3p-dim** | The dimension form and the dimension-value parser in `elidex-plugin`; the generator and the ignoring-zero form call them there | D-4 (the form) | the private copies in `elidex-dom-compat` | as F4-3p-dir |
+| **F4-3b** | Hint mappings: `HintMapping`, `HintDep`, `ElementFact`, `HintInput`, the hint sink (NEW); every arm of the generator as a mapping on its element (overlays for obsolete attributes of current elements, the `font` handler), reading the facts and the form the three prerequisites landed; the hint side of the HTML global contribution, with the `dir` mapping as its first hint member; the current-status family moved to **core** (OQ-2 ruled (i'), PM 1162, as restated by PM 1163 P1; Δ4): `width` / `height` on `embed`, `iframe`, `object`, `video` and (new) `input` in the Image Button state, on `img` from its dimension attribute source, and the `dir` attribute; `canvas`'s dimension hint removed (Δ6), or in k9's wait branch kept as a compat overlay; MathML's global contribution with its `dir` mapping, and HTML's `dir` mapping HTML-only (Δ7; k11); `center`'s centering as a hint (Δ9; k12); the `dir` mapping's `unicode-bidi` (Δ10; k14); the mapping deltas its plan names (D-12); the cascade calls mappings through the lookup | D-3 (the hint side), D-4, D-5, D-10 (hints), D-14 | `get_presentational_hints`; the `hint_generator` parameter; both `no_hints`; `elidex-dom-compat`'s dependencies it leaves unused | F4-3a, F4-2, F4-3p-dir, F4-3p-ecs, F4-3p-dim |
 
 **The division is this memo's decision, not each plan's option** (R1 Ax3 IMP-6). Rev 1 had F4-1 as one node that
-"may" be divided. It is three PRs and F4-3 is two, each with its own plan-memo and `/elidex-plan-review`. Below
-and above, "F4-1" and "F4-3" without a letter name the node, that is, all of its nested PRs.
+"may" be divided. F4-1 is four PRs and F4-3 is five, each with its own plan-memo and `/elidex-plan-review`. Below
+and above, "F4-1" and "F4-3" without a letter name the node, that is, all of its nested PRs, and "the F4-3 plans"
+are the plans of F4-3a, the three prerequisites and F4-3b.
 
-**Why each nested PR is a terminal slice** (rev 3; R2 Ax3 IMP-5, which found the claim unargued). The rule
-(`.claude/skills/elidex-plan-review/SKILL.md`, "When to invoke"): work that binds three or more intersecting
-invariant axes is divided under an umbrella, and the recursion ends at a narrowly scoped per-PR slice that passes
-its own plan-review under the approved umbrella; that a slice touches the subsystem again is not a reason to
-divide it again. "Narrowly scoped" is tested here by one question: **can the slice be cut again without one of
-three faults** — a type or path on main that nothing reads (a dead window), one source in two forms at once
-(I14), or a unit declared with a status it does not have? Where it cannot, it is terminal, whatever the number of
-axes it touches.
+**Why each nested PR is a terminal slice** (rev 3, R2 Ax3 IMP-5; the test re-applied in rev 4, R3 Ax3 IMP-1,
+MIN-4). The rule (`.claude/skills/elidex-plan-review/SKILL.md`, "When to invoke"): work that binds three or more
+intersecting invariant axes is divided under an umbrella, and the recursion's base case is a narrowly scoped
+per-PR slice that has passed its own plan-review under the approved umbrella; that such a slice touches the same
+subsystem again is not a trigger to divide it again. That is all the base case says. It sets no number of axes
+for one slice, in either direction, and rev 3's "it is terminal, whatever the number of axes it touches" claimed
+more than the rule gives. "Narrowly scoped" is tested here by a question of this memo's own: **can the slice be
+cut again without one of three faults** — a type or path on main that nothing reads (a dead window), one source in
+two forms at once (I14), or a unit declared with a status it does not have? **The test is applied in both
+directions.** Where a cut without a fault exists, the slice is cut. Where none exists, the slice is as narrow as
+this program can make it, and its own plan-review still judges whether it can be reviewed as one PR (the last
+bullet). Rev 3 used the test only to show that slices could not be cut. Applied the other way, it cuts three
+things:
+
+- **Out of F4-3b, three prerequisites** (R3 Ax3 IMP-1). The generator already reads the two tree facts, by walks
+  of its own, and already calls the dimension form. So a fact query, or the form's move, has a reader on the day
+  it lands: the generator, re-pointed onto it. The generator is still one source in one form (I14), and no unit
+  exists yet to carry a status. What had held all three inside F4-3b was D-12's wording in rev 3, which let only
+  "F4-3b's plan" name a mapping delta; D-12 now lets each F4-3 plan name its own.
+- **Out of F4-2, the deprecation record** (F4-1d; R3 Ax3 MIN-4). The record reads nothing of the legacy sheet's
+  move. And while it sat in F4-2, the install F4-1b lands admitted a `Deprecated` level that nothing could
+  produce.
+- **Out of F4-2, possibly, the compat members.** They can be cut from the legacy sheet's move without a fault.
+  Whether they are is OQ-4's path (b), and this memo does not choose it.
+
+One two-step the test does not remove: `center`'s rule moves as it is in F4-2 and is rewritten as a hint in F4-3b
+(k12). Each one-step has a fault. Converting it in F4-2 turns c22 wrong unless F4-3a has landed, and the only
+hint form at that point is the generator. Leaving `center` out of F4-2's move leaves the legacy sheet in two
+forms. So the rule is: a two-step is rejected where a one-step without a fault exists (the `dir=auto` walk, which
+F4-3p-dir replaces where it is), and accepted where none does.
 
 - **F4-1a** touches axis F only.
 - **F4-1b is one source, the core sheet, moved into the form.** It touches A, B, C and D because a UA sheet has
@@ -1264,27 +1552,43 @@ axes it touches.
   types and built-ins without the cascade's reader are a dead window. The reader without the deletion of `UA_CSS`
   puts the core sheet in two forms. The core sheet without `tt`'s compat home leaves three choices, each a fault:
   give `tt` a status it does not have, exempt it from the build's check, or drop its rule, which turns production
-  c6 wrong (R2 Ax3 IMP-1) — and a compat home is the install function and the readers' choice of registry. What
-  rev 2 had in F4-1b that the core sheet does not need is taken out: the pseudo-element route (I16), the
-  equivalence table (LC-3) and the empty global contribution (F4-3b). What remains is large by the count of rule
-  units only; the move is mechanical and its equality test proves it (§5.3).
+  c6 wrong (R2 Ax3 IMP-1) — and a compat home is the install function and the readers' choice of registry. The
+  core sheet without the HTML global contribution leaves a rule with no element subject without a home, in the
+  order where one has entered `UA_CSS` (I26). What rev 2 had in F4-1b that the core sheet does not need is taken
+  out: the pseudo-element route (I16) and the equivalence table (LC-3). What remains is large by the count of
+  rule units only; the move is mechanical and its equality test proves it (§5.3).
 - **F4-1c** is one outcome delta on axis E.
-- **F4-2** is one source, the legacy sheet, moved, and one population of new units of the same kind (§4.6).
+- **F4-1d** is one fact, elidex's removal schedule, on axis B.
+- **F4-2** is one source, the legacy sheet, moved, and one population of new units of the same kind, whose list
+  is another plan's (§4.6).
 - **F4-3a** is the cascade-origin axis PM 1163 P4 adds, on one comparator.
-- **F4-3b is one source, the hint generator, moved into the form.** Its arms cannot move in halves (k5; I14), and
-  a fact query lands with the mapping that reads it or it is dead. What can be cut is cut: the origin (F4-3a), the
-  aspect-ratio forms (PF-4), every integer parser (§1.8: F4-3b lands none). The spec defects of a moved mapping
-  are fixed where the mapping is rewritten, as mapping deltas its plan names and its review ratifies (D-12):
-  porting a walk that is known not to be HTML's algorithm into a new module, to rewrite it in the next PR, is the
-  two-step this program avoids. If F4-3b's plan-review finds the mapping deltas too many for one review, the PM
-  re-slices before code; this memo does not pre-divide a set whose members do not exist yet.
+- **F4-3p-dir, F4-3p-ecs, F4-3p-dim** are each one query or one conversion with its present reader re-pointed.
+  Each is on axis G (what a hint reads) and touches no cascade position, no status and no registry.
+- **F4-3b is one source, the hint generator, moved into the form.** Its arms cannot move in halves (k5; I14).
+  What can be cut is cut: the origin (F4-3a), the facts and the dimension form (the three prerequisites), the
+  aspect-ratio forms (PF-4), every integer parser (§1.8). What remains with the move are the deltas that are
+  properties of it, each ruled or forced by a cell: Δ4 (the family's layer follows its status the moment a
+  mapping has one), Δ6, Δ7 (k11), Δ9 (k12) and Δ10 (k14). If F4-3b's plan-review finds that too much for one
+  review, the PM re-slices before code; this memo does not pre-divide the mapping deltas, whose members do not
+  exist yet.
 
-**No dead window, applied evenly** (R1 Ax3 MIN-2; R2 Ax3 MIN-6). Every PR lands a type together with its reader,
-and nothing lands for a user that does not exist yet. So: the global contribution lands with its first member
-(F4-3b), not empty in F4-1b; the equivalence table and the matcher's input for it land with LC-3, their first
-user, and never in F-4; the pseudo-element route lands with the first UA rule that has a pseudo-element (I16); the
-deprecation record lands with the test that pins its empty population and with the install's check that reads it
-(F4-2). After F4-3b the program's own work is done; LC-3 follows (§9.2).
+**The gate of the three prerequisites.** Each depends in code only on F4-0, and none touches the
+`HtmlElementHandler` connection or the unit model: they edit `elidex-bidi`, `elidex-form-core`, `elidex-ecs`, one
+conversion module of `elidex-plugin`, the generator's calls (with `elidex-dom-compat`'s manifest), and
+`ancestor_table` in `elidex-dom-api`. That is PM 1167 item 3's condition, and each
+plan's first step is to show it at its base. The ruling named F4-3a only, so that these three may land ahead of
+`IBP-classify` on the same condition is reported to the PM (§9.6 (15)). They are unordered against F4-3a and
+against one another, and all four precede F4-3b (k10, k15).
+
+**No dead window, applied evenly** (R1 Ax3 MIN-2; R2 Ax3 MIN-6; R3 Ax3 IMP-3). Every PR lands a type together
+with its reader, and nothing lands for a user that does not exist yet. So: the equivalence table and the
+matcher's input for it land with LC-3, their first user, and never in F-4; the pseudo-element route lands with
+the first UA rule that has a pseudo-element (I16); each fact query lands with the generator re-pointed onto it.
+Two registry members land with a reader and a **pinned population that may be empty**, which is not a dead
+window, because the reader runs at every resolution or every install and the pin is a test: the HTML global
+contribution, with the lookup step that reads it (F4-1b; D-3), and the deprecation record, with the install's
+check that reads it (F4-1d). Rev 3 applied R2's finding to the first of these and not to the second, and the first
+then had no home in one order. After F4-3b the program's own work is done; LC-3 follows (§9.2).
 
 ### §5.2 Why this order: the window table
 
@@ -1299,9 +1603,27 @@ a list of known cases:
   with cells. A check also pins the sites that construct a UA-origin sheet (B23: two); a third site fails it until
   the census names the source. F4-0's plan picks the mechanism of both; the requirement is that no UA-origin
   source can exist outside the census.
-- **Rule units.** For every selector of every rule in every UA-origin source, one element that satisfies its
-  subject compound (tag, required attributes) **and the precondition of the production writer of each state the
-  selector tests** (the next item) — derived from the parsed sheets and the state table.
+- **Rule units, each with a witness that matches** (rewritten in rev 4; R3 Ax2 IMP-4; I28). For every selector of
+  every rule in every UA-origin source, the census derives one **witness**: an element, in a tree built for it,
+  that the selector matches. The witness satisfies four things, each derived from the parsed rule and the state
+  table, and none listed by hand:
+  1. the subject compound (tag, required attributes);
+  2. the precondition of the production writer of each state the selector tests (the next item);
+  3. the **tree position**: for each combinator, the ancestor or sibling its other compounds require, built
+     around the subject (`table > form` needs a `table` parent); and for a rule of a UA shadow sheet, an element
+     inside a UA shadow tree whose host is of the declaring kind, with that host (`:host summary` needs a
+     `summary` inside `details`' UA shadow tree; a `<summary>` in the document does not match it);
+  4. the rule's **at-rule condition**: the witness of a rule inside `@media` is resolved with the condition true,
+     and once more with it false, where the rule must not apply.
+
+  **The census asserts, with the matcher, that each witness matches its rule**, before it records anything. A
+  rule for which the derivation can build no matching witness, because it has a selector form or an at-rule the
+  derivation does not know, **fails the census**. It is never recorded as a rule that does not match. Rev 3
+  derived the element from the subject compound and the states alone. That is right for every rule at this base
+  (B6: no combinator, no at-rule, no UA shadow sheet) and wrong for three rules other programs may land before
+  F4-1b: CV-details' `:host summary`, and `IBP-ua-display`'s table `form` rule and `@media (scripting) { noscript
+  }`. For each, rev 3's witness would not have matched, the cell would have recorded the rule's absence, and
+  deleting the rule would have changed nothing.
 - **States** (rewritten in rev 3; R1 Ax2 IMP-1, IMP-2; R2 Ax2 IMP-1, IMP-2; I22). A selector that tests an element
   state can only be tested on an element its state's writer accepts, and the selector does not say what that is.
   So the census has a **state table** as input, one row per state a UA selector tests, and a selector that tests
@@ -1328,36 +1650,57 @@ a list of known cases:
   (`cellpadding` on the cell's `table`, including a cell of a table nested in a `table[cellpadding]`; `dir=auto`
   over descendant text). The generator is a `match`, so these cells are listed by reading, and the probe below
   checks the list.
-- **The probe ratchet for hints** (R1 Ax3 IMP-3; rebuilt in rev 3, R2 Ax3 IMP-3). The listed cells cannot see a
-  new generator arm, and under Order B the window before mappings have declared keys is long. A probe of the
-  generator's behaviour closes it.
-  - *Vocabulary*: every string literal in every source file under `crates/dom/elidex-dom-compat/src/`, found by
-    walking the directory at test time. It is the crate's module scope, not one file, so a touch-time split of
-    `presentational.rs` (838 lines) keeps its literals in the vocabulary.
-  - *Probe*: for each (tag, attribute) pair of the vocabulary, the generator is called on an element of that tag
-    with the attribute set — on the element, and on each of its four nearest ancestors (the generator's deepest
-    walk, `:673`) — at **each value of a value set**, and the output is compared with the attribute absent. The
-    value set is every literal of the vocabulary, and a fixed set of numeric, percentage and colour forms. An arm
-    that accepts only keywords compares against literals of the same source, so its keywords are in the set
-    (`push_align_attr`'s `center`, `push_valign_attr`'s `top`; a new `br[clear=left]` would be too). Rev 2 probed
-    one value, to which such an arm gives no output.
-  - *Ratchet*: a pair with any differing output must have a census cell.
-  - *Recall control*: the pairs the probe finds must include every (tag, attribute) pair of the listed hint cells.
-    If the source moved, shrank or could not be read, the vocabulary loses literals, the probe loses pairs, and
-    this assertion fails. An unreadable directory is a failure, not a skip.
-  - *Stated blind spots*: an arm whose tag, attribute or keyword is not a string literal in that crate's source (a
-    name built at run time, or a constant of another crate); an arm that needs two attributes set together; and a
-    read of something other than an attribute of the element or those ancestors (today only `dir=auto`'s
-    descendant text, which has its listed cells). F4-0's plan measures the probe's cost and may bound the tag
-    position to the literals the generator's tag `match` can accept, if it shows that bound from the source.
+- **The probe ratchet for hints** (R1 Ax3 IMP-3; rebuilt in rev 3, R2 Ax3 IMP-3; its dimensions and its cost
+  fixed in rev 4, R3 Ax3 IMP-4). The listed cells cannot see a new generator arm, and under Order B the window
+  before mappings have declared keys is long. A probe of the generator's behaviour closes it.
+  - *Vocabulary* V: every string literal in every source file under `crates/dom/elidex-dom-compat/src/`, found by
+    walking the directory at test time (301 at this base, B27). It is the crate's module scope, not one file, so
+    a touch-time split of `presentational.rs` (838 lines) keeps its literals in V. *Names* N ⊂ V: the literals
+    that can be a tag or an attribute name at all — lower-case ASCII letters, digits and hyphens (158 at this
+    base). N is bounded by what the position can hold, not by how the source uses a literal.
+  - *Dimensions.* A probe point is (subject tag *t*, position *p*, tag at that position *u*, attribute *a*, value
+    *v*). *p* is the subject itself, or its ancestor at depth 1 – 4 (the generator's deepest walk, `:673`); at the
+    subject, *u* = *t*. **The ancestor's tag is a dimension.** Rev 3 left it undefined, and the generator's one
+    ancestor read fires only for a `td` or `th` under a `table` (`:673`–`:700`), so rev 3's recall control failed
+    on this memo's own `cellpadding` cell. *t*, *u* and *a* range over N. *v* ranges over **all of V** and a
+    fixed set F of numeric, percentage and colour forms: an arm that accepts only keywords compares against
+    literals of the same source, so its keywords are in V (`push_align_attr`'s `center`, `push_valign_attr`'s
+    `top`; a new `br[clear=left]` would be too). Rev 2 probed one value, to which such an arm gives no output.
+  - *Probe.* At a point, the generator is called on the subject with *a* = *v* set on the element at *p*, and its
+    output is compared with the attribute absent.
+  - *Cost, and the only reductions allowed.* The full product is |N|² · |V ∪ F| points at the subject (about 8 ×
+    10⁶ at this base) and |N|³ · 4 · |V ∪ F| at the ancestors (about 5 × 10⁹), which no test suite runs. One
+    reduction is fixed here, **saturation over the attribute dimension**: the element at *p* carries every name
+    of N as an attribute, all at *v*, in one call; only where the output differs from the bare tree are the
+    names removed one at a time to find which ones the output depends on. That leaves |N| · |V ∪ F| calls at the
+    subject (about 5 × 10⁴) and |N|² · 4 · |V ∪ F| at the ancestors (about 3 × 10⁷), plus the removals. **V is
+    never trimmed** (that would undo rev 3's keyword fix), and N is never narrowed by how the source uses a
+    literal (a `match` pattern, an argument of `attrs.get`), which would define the population by the code under
+    test. F4-0's plan measures the probe's wall time in the test profile. If the saturated probe is too slow for
+    the crate's suite, the plan stops and brings the measurement to the PM; it does not trim silently.
+  - *Ratchet*: a point with a differing output must have a census cell for its (*t*, *p*, *u*, *a*).
+  - *Recall control*: the points the probe finds must include every listed hint cell's (*t*, *p*, *u*, *a*). For
+    `cellpadding` that is (`td`, an ancestor at each depth a `table` can be at, `table`, `cellpadding`), and the
+    same for `th`. If the source moved, shrank or could not be read, V loses literals, the probe loses points,
+    and this assertion fails. An unreadable directory is a failure, not a skip.
+  - *Stated blind spots*: an arm whose tag, attribute or keyword is not a string literal in that crate's source
+    (a name built at run time, or a constant of another crate); an arm that needs two attributes at two different
+    values, or whose output the presence of another attribute suppresses (the saturated call sets every name to
+    one value); and a read of something other than an attribute of the element or of those ancestors. Today that
+    last one is only `dir=auto`'s descendant text, which has its listed cells; from F4-3p-dir it is the module's
+    other inputs too (§1.1), which get theirs in that PR.
 
   From F4-3b on, the population is derived from the mappings' declared dependencies, facts' related-element inputs
   included.
 - **The two pinned sets** (D-16). The legacy sheet's parsed rules are pinned at F4-0: a rule added to
-  `LEGACY_UA_CSS` fails the census. The subject tags of `UA_CSS`'s rules are pinned with the evidence of each
-  tag's status (§1.3: 77 *current* tags found by `webref element html <tag>`, and `tt`, which is not): a rule
-  whose subject is not in the set fails the census until the tag is added as *current*, so a rule of a
-  non-conforming element cannot enter the core sheet in the window.
+  `LEGACY_UA_CSS` fails the census. For `UA_CSS` the pin is the set of **features its selectors name**, each with
+  the evidence of its status (§1.3): the subject tags (77 *current* ones, each found by `webref element html
+  <tag>`, and `tt`, which is not, recorded as the one member F4-1b moves to compat); every attribute a selector
+  tests, with its element (`type` on `input`; `dir`, a global attribute, in `bdo[dir=…]`); every subject
+  compound with no type selector (none at this base); and every at-rule wrapper (none at this base). A rule that
+  names a feature outside the set fails the census until the feature is added with evidence that it is
+  *current*. So neither a rule of a non-conforming element nor a rule that tests an obsolete attribute of a
+  current element (`img[align]`) can enter the core sheet in the window (R3 Ax3 MIN-2).
 - **A negative population**: an unknown HTML tag; a foreign-namespace element whose local name is one a rule names
   (the Δ3 measurement); and a foreign-namespace element that carries each key attribute of a mapping that applies
   to every element — at this base `dir`, on an SVG and on a MathML element, at `ltr`, `rtl` and `auto` (Δ7; rev 2
@@ -1368,18 +1711,28 @@ a list of known cases:
   print entry (`build_paged_pipeline`, which only tests call: B12).
 
 Recorded per cell: the `ComputedStyle` fields that any UA default's declarations write (the property set is derived
-from the units, not listed). The artifact is a committed snapshot. **Ratchet**: the test fails when a rule selector
-has no census element, when a selector tests a state with no row, when a probe pair has no cell, when either
+from the units, not listed). The artifact is a committed snapshot. **Ratchet**: the test fails when a rule has no
+witness that matches it, when a selector tests a state with no row, when a probe point has no cell, when either
 pinned set differs, or when a UA-origin source is not in the census — so a program that adds a UA default between
 F4-0 and F4-3b adds its cell in the same change. From F4-1b on the rule population is derived from the registry,
 and from F4-3b on the hint population is. **Negative controls**, shown in F4-0's PR; each must fail the census:
 deleting one rule of `UA_CSS`; deleting `a:visited` (the forced-state cell); deleting one arm of the generator;
 adding an arm keyed on a numeric value; adding an arm keyed on a keyword only; adding one rule to `LEGACY_UA_CSS`;
-adding to `UA_CSS` a rule whose subject is not in the pinned set; constructing a third UA-origin sheet; and
-pointing the probe at an empty directory (the recall control).
+adding to `UA_CSS` a rule whose subject is not in the pinned set; constructing a third UA-origin sheet;
+pointing the probe at an empty directory (the recall control); and, new in rev 4: adding to `UA_CSS` a rule on a
+pinned subject that tests an attribute outside the pinned set; adding to the generator an arm that reads an
+attribute of an ancestor whose tag no listed cell uses; and, on a test sheet run through the same derivation,
+deleting a rule that has a combinator and deleting a rule inside an at-rule (each must change the census, which
+shows that its witness matched it). Twelve in all.
 
-**Windows.** W0 = `c1c71c31` with the census; W0a = after F4-3a, **where F4-3a lands ahead of F4-1** (PM 1167 item
-3; if it does not, W0a is W0 and Δ5 falls in W3); W1 – W3 = after F4-1 (all of a – c), F4-2, F4-3b. "right" /
+**Windows.** W0 = `fda881fb` with the census; W0a = after F4-3a, **where F4-3a lands ahead of F4-1** (PM 1167 item
+3); W1 – W3 = after F4-1 (a – c), F4-2, F4-3b. **Where F4-3a does not land ahead of F4-1** (its plan found that it
+needs the handler), W0a is W0, and F4-3a lands in a window of its own between W1 and W3 (k10). In that window
+every cell reads as the column to its left, except c18 and c19, which read as their W0a column (right, Δ5); c17
+and c22 do not change in it. Rev 3 had no column for that boundary and put Δ5 in W3 (R3 Ax3 MIN-6). The other
+nested PRs land in windows of their own and change no cell of this table: F4-1d changes none; F4-3p-ecs and
+F4-3p-dim change none unless their plans name a mapping delta; F4-3p-dir changes only the `dir=auto` cells its
+plan names, in `BrowserCompat`, where alone the hint applies before F4-3b. "right" /
 "wrong" are against the spec value; "carved" is the recorded carve (§0.1); "=" repeats the cell to its left.
 
 | # | Cell | W0 | W0a | W1 | W2 | W3 |
@@ -1396,15 +1749,18 @@ pointing the probe at an empty directory (the recall control).
 | c10 | `width` / `height` on `img` / `video` / `embed` / `object` / `iframe`, `BrowserCompat` | right | = | right | right | right |
 | c11 | the same, `BrowserCore` / `App` and `resolve_styles` | wrong (list-counter memo's N-6) | = | wrong | wrong | **right (Δ4)** (OQ-2 ruled (i'); F4-3b derives the cells, §5.3) |
 | c11i | `width` / `height` on `input` in the Image Button state, every mode | wrong (no mapping exists) | = | wrong | wrong | **right (Δ4)** |
-| c11c | `canvas`'s computed `width` / `height` from its attributes | `BrowserCompat`: wrong (a dimension hint the spec does not give, B22). Core modes: right (no hint) | = | same | same | **right in every mode (Δ6)**: no dimension hint |
+| c11c | `canvas`'s computed `width` / `height` from its attributes | `BrowserCompat`: wrong (a dimension hint the spec does not give, B22). Core modes: right (no hint) | = | same | same | **right in every mode (Δ6)**: no dimension hint. In k9's wait branch: as W2 — the hint is kept as a compat overlay, so `BrowserCompat` stays wrong (not a hazard) and the core modes stay right |
 | c11u | `canvas`'s used size, with `width` / `height` attributes and no author size | `BrowserCompat`: the attributes' size (the right size, reached through the wrong hint). Core modes: what layout gives a `canvas` without the hint — F4-0 measures it | = | same | same | **must not turn wrong (k9)** |
 | c11a | `aspect-ratio` from `width` / `height` on `canvas`, `img`, `video`, `input` (Image Button) | wrong in every mode (no property, B20) | = | wrong | wrong | wrong — right when §9.8 PF-4's receiver lands. Wrong before and after: not a hazard of this program |
 | c12 | the `dir` attribute's `direction` on an HTML element, `BrowserCompat` | right value (as a hint, not a UA rule) | = | same | same | same |
 | c13 | the same, `BrowserCore` / `App` and `resolve_styles` | wrong (N-7) | = | wrong | wrong | **right value (Δ4)**, still as a hint, not a UA rule. The UA-rule position stays `#11-dir-attribute-ua-rule-in-core`'s |
+| c13i | the `unicode-bidi` the `dir` attribute gives an element with no UA rule for that property (`<span dir=rtl>`, `<span dir=RTL>`; spec: `isolate`, §15.3.5's `[dir=rtl i]`) | `BrowserCompat`: right, `isolate` (from the hint, which matches the value case-insensitively). Core modes: wrong, `normal` | = | same | same | **right in every mode (Δ4)**. **Must not turn wrong in `BrowserCompat`, the upper-case value included (k14)** |
+| c13b | `<bdo dir=rtl>`'s `unicode-bidi` (spec: `isolate-override`, §15.3.5's `bdo, bdo[dir]`) | `BrowserCompat`: **wrong, `isolate`** — the hint beats `bdo`'s UA rule (B25, B17), so the override is lost. Core modes: `bidi-override`, the sheet's text (`ua.rs:105`): a wrong value, with the override in effect | = (in its own origin the hint still beats a UA rule) | same | same | **the value of `bdo`'s rule, in every mode (Δ10, k14)**: `bidi-override` while the sheet's text says so, and never `isolate`. That the text is not `isolate-override` is a defect of the rule's text, moved verbatim (§9.5) |
 | c14 | list numbering from `start` / `reversed` / `value` (the bake; every mode) | as the list-counter memo's tables have it | = | unchanged | unchanged | unchanged |
 | c15 | a foreign-namespace element whose local name an HTML rule names | gets the HTML rule (B11) — wrong by HTML §15's `@namespace` | = | **Δ3**: no HTML rule, if the census shows no cell right at W0 turning wrong; else unchanged | as W1 | as W1 |
 | c15s | `<svg dir=rtl>` (and `ltr`, `auto`): `direction` from the attribute | `BrowserCompat`: wrong — a hint for an attribute SVG 2 does not define (B24, §3.2). Core modes: right (no hint) | = | same | same | **right in every mode (Δ7)**: no hint. **Must not turn wrong in the core modes (k11)** |
 | c15m | `<math dir=rtl>` (and `ltr`): `direction` from the attribute | `BrowserCompat`: right (MathML Core §2.1.4). Core modes: wrong (no hints) | = | same | same | **right in every mode (Δ7)**, from MathML's own mapping. **Must not turn wrong in `BrowserCompat` (k11)** |
+| c15mu | `<math dir=rtl>`'s `unicode-bidi` | `BrowserCompat`: wrong, `isolate` — MathML Core's mapping sets `direction` only and its UA sheet sets no `unicode-bidi` (§3.2). Core modes: right (no hint) | = | same | same | **right in every mode (Δ7)**: the MathML mapping sets `direction` only (rev 3's c15m recorded `direction` alone and left this change unnamed; R3 Ax2 MIN-2, Ax4 MIN-3) |
 | c15ma | `<math dir=auto>` | `BrowserCompat`: wrong — a first-strong `direction`, where MathML's `dir` has only `ltr` and `rtl`. Core modes: right (no hint) | = | same | same | **right in every mode (Δ7)**: no hint — as c15s |
 | c16 | two UA-origin rules setting one property on one element at one specificity (the order cells of §6.2) | winner by sheet order | = | same winner | same | same |
 | c17 | an author rule of specificity 0 (`*`) in the outermost context against a hint; an inline style against a hint; a UA rule against a hint | author wins; inline wins; hint wins | same | same | same | same |
@@ -1412,20 +1768,29 @@ pointing the probe at an empty directory (the recall control).
 | c19 | a `::slotted()` rule against a hint on the slotted element (`<table bgcolor=red slot=s>`, `::slotted(table) { background-color: blue }`), `BrowserCompat` | **wrong**: red | **right (Δ5)**: blue | as W0a | as W0a | right |
 | c20 | `a:visited`'s declarations | **unreachable** in every mode and entry (B18); the forced-state cell, taken at the matcher, holds them | = | unreachable | unreachable | unreachable |
 | c21 | `input:disabled` and its siblings, on a **static DOM**, at each entry with the creation-time writer run | right | = | right | right | right |
-| c22 | `<center slot=s>` slotted under `::slotted(center) { text-align: left }`, `BrowserCompat` | right: `left` (the centering is a UA rule, and any author rule beats it) | = | right | right | **right** (the centering is a hint, and the hint origin loses to the author rule: k12) |
-| c23 | the computed `display` of `basefont`, `noembed`, `noframes`, `param` (spec: `none`), of `dir`, `listing`, `plaintext`, `xmp` (`block`) and of `marquee` (`inline-block`), `BrowserCompat` | wrong: `inline` (no rule in either sheet) | = | wrong | **right (Δ8)** (§4.6) | right |
-| c24 | the same, `BrowserCore` / `App` and `resolve_styles` | carved for the units of §4.6. `dir`, `listing`, `plaintext`, `xmp` are also owed `block` by their equivalences, which are not F-4's (§9.2, §9.4): wrong until those land | = | same | same | same — not a hazard of this program |
+| c22 | `<center slot=s>` slotted under `::slotted(center) { text-align: left }`, `BrowserCompat` | right: `left` (the centering is a UA rule, and any author rule beats it) | = | right | right | **right** (Δ9: the centering is a hint, and the hint origin loses to the author rule; k12) |
+| c23 | the computed `display` of the compat members of `IBP-ua-display`'s population, `BrowserCompat` — as IBP's Appendix G lists them: `basefont`, `noembed`, `noframes`, `param` (spec: `none`), `dir`, `listing`, `plaintext`, `xmp` (`block`), `marquee` (`inline-block`) | wrong: `inline` (no rule in either sheet). An umbrella PR that fires one of these cells before W2 pins it (§4.6) | = | wrong | **right (Δ8)**: the flip event of those pins | right |
+| c24 | the same, `BrowserCore` / `App` and `resolve_styles` | carved for the units of §4.6, before and after F4-2, so nothing is pinned for these modes (I25). `dir`, `listing`, `plaintext`, `xmp` are also owed `block` by their equivalences, which are not F-4's (`dir`'s: LC-3, §9.2; the other three: §9.8 PF-7): wrong until those land | = | same | same | same — not a hazard of this program |
 
 **The deltas.** Δ1 (c5) and Δ3 (c15) turn wrong cells right. Δ2 (c7) grows the recorded carve by `tt` in
-non-production modes, at W1 (§4.2; ruled inside PM 1152's carve, PM 1162 / PM 1164). Δ4 (c11, c11i, c13) turns wrong
-cells right at W3 (OQ-2 ruled (i'), PM 1162; PM 1163 P1). Δ5 (c18, c19) turns wrong cells right at W0a or W3 (PM
-1163 P4; PM 1167 item 3). Δ6 (c11c) turns a wrong cell right at W3 (PM 1163 P1), under k9. **Δ7** (c15s, c15m,
-c15ma; PM 1168 Q3), at W3, is the namespace half applied to the `dir` mapping: SVG elements and `dir=auto` on MathML
-stop getting a hint no spec gives them, and MathML's `ltr` / `rtl` mapping, which MathML Core §2.1.4 does give,
-becomes a core mapping of its own. It is Δ3's rule for an attribute-keyed unit, with one exception to "foreign
-elements get no HTML unit": the foreign namespace's spec states the mapping itself. **Δ8** (c23; PM 1168 Q1) turns
-wrong cells right at W2. The mapping deltas of D-12 are named by F4-3b's plan and fall in W3. No cell that is right
-in a window is wrong in the next.
+non-production modes, at W1 (§4.2; ruled inside PM 1152's carve, PM 1162 / PM 1164). Δ4 (c11, c11i, c13, c13i)
+turns wrong cells right at W3 (OQ-2 ruled (i'), PM 1162; PM 1163 P1). Δ5 (c18, c19) turns wrong cells right at
+W0a, or in F4-3a's own window (PM 1163 P4; PM 1167 item 3). Δ6 (c11c) turns a wrong cell right at W3 (PM 1163
+P1), under k9. **Δ7** (c15s, c15m, c15mu, c15ma; PM 1168 Q3), at W3, is the namespace half applied to the `dir`
+mapping: SVG elements and `dir=auto` on MathML stop getting a hint no spec gives them; MathML's `ltr` / `rtl`
+mapping, which MathML Core §2.1.4 does give, becomes a core mapping of its own; and that mapping sets `direction`
+only, so the `unicode-bidi: isolate` the generator added on MathML elements goes (c15mu). It is Δ3's rule for an
+attribute-keyed unit, with one exception to "foreign elements get no HTML unit": the foreign namespace's spec
+states the mapping itself. **Δ8** (c23; PM 1174) turns wrong cells right at W2: the compat members of
+`IBP-ua-display`'s population get their `display` units. Its kind is fixed here; its member list is that plan's
+derivation (§4.6). **Δ9** (c22; PM 1168 Q5, PM 1173 (11)), at W3: `center`'s centering leaves the UA origin for
+the hint origin, where HTML §15.3.3 puts it. No computed value the census holds changes; the position does, and
+c22 stays right because F4-3a has landed (k12). **Δ10** (c13b; R3 Ax2 IMP-1), at W3: the `dir` mapping no longer
+beats a UA rule's `unicode-bidi`. In `BrowserCompat` `<bdo dir=rtl>` goes from `isolate`, with the override
+lost, to the value of `bdo`'s rule; in the core modes it keeps that value, where the move of the mapping to core
+(Δ4) would otherwise have taken it away. Rev 3's rule that a cell going from one wrong value to another is no
+hazard would have let that loss through, so Δ10 is fixed here and not left to F4-3b's plan to find. The mapping
+deltas of D-12 are named by the F4-3 plans. No cell that is right in a window is wrong in the next.
 
 **Δ3's rule.** D-8's key includes the namespace at rung 1. Whether F4-1c applies the restriction is decided by the
 census, not by preference: F4-0 records c15's cells. If none of them is right at W0 for a reason the restriction
@@ -1456,7 +1821,8 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   therefore also wait for `IBP-classify`, and through it for E3 / E31 (§7.3, status §7.5).
 - **k7** — `IBP-classify` precedes F4-1 (OQ-3 ruled B, PM 1162). This is a program order, not a cell: `IBP-classify`
   connects the seam (IBP `:1365`, `:1200`, kept), and F4-1 extends the registry it lands. F4-0 is not gated by k7,
-  and F4-3a is not if it meets PM 1167 item 3's condition (§5.1).
+  and F4-3a is not if it meets PM 1167 item 3's condition (§5.1); the same condition is applied to the three
+  F4-3 prerequisites, subject to the PM (§9.6 (15)).
 - **k8** — from F4-0 until F4-2 deletes it, the legacy sheet's rule set is frozen, and no rule of a non-conforming
   element enters the core sheet (D-16; PM 1163 P6; PM 1167 item 1). This binds other programs in the window,
   `IBP-ua-display` and CV-details among them (§7.3); the two pinned sets enforce it. A slice blocked only by the
@@ -1468,39 +1834,72 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   c11c. If they do not — B22 suggests layout knows no `canvas` size before the first draw; the natural size of
   replaced elements is IBP's F14, `IBP-layout`'s — then removing the hint would turn the right `BrowserCompat` size
   wrong, and **F4-3b's `canvas` part waits until `canvas` sizing comes from its bitmap's natural dimensions; the
-  PM then sequences that against IBP F14** (PM 1167 item 2). F4-3b's other parts do not wait.
+  PM then sequences that against IBP F14** (PM 1167 item 2). F4-3b's other parts do not wait. **The hint's home
+  in that wait branch** (rev 4; R3 Ax3 IMP-2: rev 3 gave it none, although F4-3b deletes the generator). It is a
+  **compat overlay on `canvas`**, declared in `elidex-dom-compat` with status *non-conforming*: no specification
+  states this default, so by D-5 it has no positive evidence, whatever `canvas`'s attributes are. The other
+  homes each have a fault. Core placement would turn c11c wrong in the core modes, where it is right today.
+  Keeping the generator for one arm breaks I14 and D-14. Holding all of F4-3b puts LC-3 behind IBP F14, where
+  PM 1167 holds only the `canvas` part. PM 1163 P1 set option (b), "keep it as compat", aside because no measured
+  compat need was recorded; in this branch F4-0's c11u cell is that measurement. The overlay's docstring names
+  the defect against HTML §15.4.3, the measurement, and the receiver of its removal (Δ6), which is the record the
+  PM makes when it sequences that removal against IBP F14. F4-3b's plan knows which branch holds, since F4-0
+  precedes it, and in the wait branch it carries that receiver's id or stops (CLAUDE.md *TODO 先送り禁止*).
 - **k10** — F4-3a precedes F4-3b: the hint origin is fixed before the mappings move onto it, so F4-3b's cells
   (those `IBP-layout` would have derived among them, §5.3) are derived once, against the final cascade.
-- **k11** — F4-3b creates the global contributions **keyed by namespace**, and declares HTML's `dir` mapping and
-  MathML's in the same PR, whether or not F4-1c has landed the namespace key for the per-element entries. Two
-  cells force it. If the mapping moved to core with the generator's namespace-blind reach, c15s and c15ma would
-  turn wrong in the core modes, where they are right today because no hint applies there. And if the HTML mapping
-  became HTML-only without MathML's own, c15m would turn wrong in `BrowserCompat`.
+- **k11** — F4-3b makes HTML's `dir` mapping a member of the HTML global contribution (which F4-1b created, under
+  its namespace key) and **creates MathML's global contribution with its own `dir` mapping in the same PR**,
+  whether or not F4-1c has landed the namespace reach for rule units. Two cells force it. If the mapping moved to
+  core with the generator's namespace-blind reach, c15s and c15ma would turn wrong in the core modes, where they
+  are right today because no hint applies there. And if the HTML mapping became HTML-only without MathML's own,
+  c15m would turn wrong in `BrowserCompat`.
 - **k12** — `center`'s centering becomes a hint no earlier than the hint origin is fixed, and where a hint unit
-  can be declared: **F4-3b**. Before F4-3a a hint on a slotted element beats `::slotted()` (B17), so the
+  can be declared: **F4-3b** (Δ9). Before F4-3a a hint on a slotted element beats `::slotted()` (B17), so the
   conversion would turn c22 wrong; and before F4-3b the only hint form is the generator, which no slice extends.
-  PM 1168 Q5 names F4-2 for it; F4-2 moves the rule as it is and names the defect, and §9.6 (11) sends the slice
-  back to the PM.
-- **k13** — F4-2 precedes PR-1a of IBP's umbrella (E12b; §4.6; PM 1168 Q1).
+  PM 1168 Q5 named F4-2 for it; rev 3 sent the slice back, and **PM 1173 (11) confirmed F4-3b**. F4-2 moves the
+  rule as it is and names the defect.
+- **k13** — *withdrawn in rev 4.* Rev 3's k13 was "F4-2 precedes PR-1a of IBP's umbrella (E12b)". Under form B no
+  F-4 slice precedes an IBP sub-PR or an umbrella PR (I24; §4.6; PM 1174). The number is not reused.
+- **k14** — the `dir` mapping moved to core must not beat a UA rule's `unicode-bidi` (Δ10; I29). Two cells bind
+  it. c13b: `<bdo dir=rtl>` must compute the value of `bdo`'s rule in every mode; if the generator's
+  `unicode-bidi: isolate` moved to core with `direction`, the core modes would lose the override they have
+  today. c13i: an element with no UA rule for the property must keep `isolate` in `BrowserCompat`, for a value
+  in any letter case, so the fix cannot be to drop the declaration. How F4-3b meets both is its plan's. Two
+  forms are known to. (i) The mapping keeps `unicode-bidi: isolate`, and `bdo`'s handler has a mapping of its
+  own, keyed on `dir`, that sets `bdo`'s value; within the hint origin the entry's mapping comes after the global
+  contribution's (D-9), so it wins. This keeps the whole family at the hint position, where
+  `#11-dir-attribute-ua-rule-in-core` finds it. (ii) The `unicode-bidi` half becomes UA rule units: §15.3.5's
+  three `[dir=…]` selectors in the HTML global contribution, and `bdo[dir]` on `bdo`'s handler. That is the
+  spec's own position, but it takes part of that slot's work into F4-3b, and to keep c13i right for `dir=RTL` it
+  needs the attribute selector's `i` flag, which is `IBP-css-machinery`'s (IBP's E18); a plan that picks (ii)
+  states that edge. The rules HTML gives `pre`, `textarea` and `input` under `dir=auto` (`unicode-bidi:
+  plaintext`) do not exist at this base (B25); whoever lands one meets this constraint on its element.
+- **k15** — F4-3p-dir, F4-3p-ecs and F4-3p-dim precede F4-3b: the mappings read the facts and call the form they
+  land (code predecessors). The three are unordered against F4-3a and against one another.
+- **k16** — F4-1d follows F4-1b (the install it extends) and is ordered against nothing else.
 
 ### §5.3 Obligations per slice (requirements; mechanism is each plan's)
 
-- **Every slice**: its plan re-greps B1 – B24 at its base; runs the census before and after; states its deltas
+- **Every slice**: its plan re-greps B1 – B32 at its base; runs the census before and after; states its deltas
   against the delta set (D-12); carries the ECS-native and Layering check sections, the latter against §1.8's
-  table; names the other programs' UA defaults landed since `c1c71c31` (the ratchet makes them visible) and moves
+  table; names the other programs' UA defaults landed since `fda881fb` (the ratchet makes them visible) and moves
   them with their source. **Docstrings** (R1 Ax4 MIN-5): every new type and function that implements spec text
   carries a rustdoc citation of the section it implements, with the number and title checked by `webref` in that
   plan, and states the step's condition of application where it has one (CLAUDE.md *Spec citation*). Where
   elidex's behaviour differs from the cited text, the docstring names the difference as a defect against the spec.
-  **A file near 1000 lines is not grown**: `crates/shell/elidex-shell/src/pipeline.rs` is 976 lines and
-  `crates/core/elidex-ecs/src/dom/mod.rs` 957; a slice that must add to one splits it first, as a standalone
-  prerequisite, or adds a module beside it (R2 Ax5 MIN-4).
+  **A file near 1000 lines is not grown**: `crates/shell/elidex-shell/src/pipeline.rs` is 976 lines,
+  `crates/core/elidex-ecs/src/dom/mod.rs` 957 and `crates/dom/elidex-form-core/src/lib.rs` 960 (B31; rev 3 left
+  the third out, R3 Ax5 MIN-7); a slice that must add to one splits it first, as a standalone prerequisite, or
+  adds a module beside it (R2 Ax5 MIN-4).
 - **F4-0**: a new test module — `crates/shell/elidex-shell/src/tests.rs` is 1081 lines and is not edited (a slice
   that must edit it splits it first, as a standalone prerequisite, on its engine-mode seam at `:925`); the snapshot's
-  format and location; the source census and its site check; the state table, the writers run at each entry, and
-  the unreachable list with its matcher-level forced-state cell (§5.2); the probe ratchet with its vocabulary,
-  value set, recall control and measured cost; the two pinned sets; the nine negative controls; c15's measurement,
-  the foreign `dir` cells, and the proposed outcome of Δ3's rule; c11u's measurement (k9).
+  format and location; the source census and its site check; the witness derivation, with the tree position and
+  the at-rule condition, and its match assertion (I28); the state table, the writers run at each entry, and the
+  unreachable list with its matcher-level forced-state cell (§5.2); the probe ratchet with V, N, the saturated
+  form, its recall control and its measured wall time in the test profile; the two pinned sets, the core sheet's
+  as a feature set with each feature's evidence; the twelve negative controls; c15's measurement, the foreign
+  `dir` cells (c15mu among them), the W0 values of c13b and c13i, and the proposed outcome of Δ3's rule; c11u's
+  measurement (k9).
 - **F4-1a**: its base is `IBP-classify`'s landing (k7). The three dead facets and the `Attributes` alias are
   deleted (OQ-1 (a)), after a re-grep at its base of each concern's home in §8 OQ-1's table, so that the table
   holds at the deletion. `default_style` and the plugin `CssRule` go with them (nothing reads them, B1 – B3). Design
@@ -1508,69 +1907,140 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 - **F4-1b**: it extends `IBP-classify`'s registry with D-5's checks, D-7, D-8 and D-15 as far as `IBP-classify`'s
   plan took them as input lines (§9.4). Where that plan shaped the registry otherwise, F4-1b's plan states the
   reshape and its cells. It re-asks SQ-3 and I19 against the landed classification readers. `handlers/html/` (NEW)
-  as modules by §15 subsection; the equality proof for I1 (the parsed units, flattened to one selector per rule
-  in D-9's order, against the parsed `UA_CSS` flattened the same way — as a test in the PR, deleted with `UA_CSS`
-  in the same PR; the census is what stays); both builds' checks with their T-REJ cells; the install function's
-  contract (idempotent; adds, never removes — I11; rejects an overlay for a tag with no core entry unless it is a
-  compat handler; rejects a contribution whose spec level is `Html5`); `tt`'s compat handler with c6, c7 and
-  T-SH2 as tests; which registry each of B13's production calls passes, with `build_paged_pipeline` edited as a
-  caller (B12); T-CLS for `tt`; the migration of `ua.rs`'s tests (`:237`–`:435`) onto registry assertions; the
-  lookup cost measured with the existing bench (`crates/css/elidex-style/benches/style_resolve.rs`) before and
-  after, as a regression guard; design doc 07 §7.2 and §7.6's status part (§4.3); the shell comments and
-  `StyleCompatPolicy` rustdoc of §4.3 that describe the arm it changes. It states how the lookup takes its two
-  tree inputs (D-8) so that CV-details' units are reachable, without building a UA shadow tree. If a UA shadow
-  sheet has landed before it (§7.4), it moves that source too, under D-11's ownership by scope. It lands no
-  equivalence table, no global contribution and no pseudo-element route (§5.1).
+  as modules by §15 subsection; **the HTML global contribution**, its lookup step, T-ORD3 and the test that pins
+  its population — empty, unless `UA_CSS` holds a rule with no element subject at its base, in which case those
+  rules are its members (D-3; I26); a rule inside an at-rule or with a combinator, if `UA_CSS` holds one at its
+  base, moved as a unit with its wrapper (D-2); the equality proof for I1 — the parsed units, flattened to one
+  selector per rule in D-9's order, against **every UA-origin source in the census's population at its base**,
+  flattened the same way: the parsed `UA_CSS`, and a UA shadow sheet if one has landed, compared within its scope
+  (D-11). Rev 3 compared against `UA_CSS` alone (R3 Ax2 IMP-4). The proof is a test in the PR, deleted with
+  `UA_CSS` in the same PR; the census is what stays. Both builds' checks with their T-REJ cells; the install
+  function's contract (idempotent; adds, never removes — I11; rejects an overlay for a tag with no core entry
+  unless it is a compat handler; rejects a contribution whose spec level is `Html5`, and one whose units have two
+  layers); `tt`'s compat handler with c6, c7 and T-SH2 as tests; which registry each of B13's production calls
+  passes, with `build_paged_pipeline` edited as a caller (B12); T-CLS for `tt`; the migration of `ua.rs`'s tests
+  (`:237`–`:435`) onto registry assertions; the lookup cost measured with the existing bench
+  (`crates/css/elidex-style/benches/style_resolve.rs`) before and after, as a regression guard; design doc 07
+  §7.2 and §7.6's status part (§4.3); the shell comments and `StyleCompatPolicy` rustdoc of §4.3 that describe the
+  arm it changes. It states how the lookup takes its two tree inputs (D-8) so that CV-details' units are
+  reachable, without building a UA shadow tree, and how the namespace half of the key is named in `elidex-plugin`
+  (D-8; B30). If a UA shadow sheet has landed before it (§7.4), it moves that source too, under D-11's ownership
+  by scope. It lands no equivalence table and no pseudo-element route (§5.1).
 - **F4-1c**: Δ3's rule applied to F4-0's c15 cells; the record on L3's slot (§5.2). It does not touch the `dir`
   mapping, which is the generator's until F4-3b (k11).
+- **F4-1d**: the deprecation record's shape; the install's admission of `Deprecated` and its check that a record
+  sits only on a `Legacy` contribution; the test that pins the empty population; T-REJ's record cell. Design doc
+  07 §7.6's record part, with the sentence that narrows §7.7 only if the PM has ruled it (§4.3; §9.6 (16)).
 - **F4-2**: the three legacy rules as compat units, with c5 and T-SH1 as tests, `center`'s rule moved as it is and
   its centering named a defect against HTML §15.3.3 in the unit's docstring (k12);
   `crates/css/elidex-style/src/tests/shadow_compat.rs`'s extra-sheet tests rewritten against a test overlay; **the
-  compat rows of IBP Appendix G as input lines** (§4.6): its plan re-derives that population by IBP §0.6 item 7's
-  cell test at its base, with IBP's measuring command, declares the units, pins c23, and re-derives E12b's
-  deadline; the deprecation record's shape, the install's check that reads it, the test that pins its empty
-  population, and design doc 07 §7.6's record sentence (D-5, §4.3); T-CLS for `center`; what `elidex-navigation`
-  uses of `elidex-dom-compat` (§9.7 SQ-4).
+  compat members of `IBP-ua-display`'s population** (§4.6): its plan takes them from IBP's derivation, by the
+  artefact OQ-4 rules; it runs no cell test of its own and re-derives nothing (I24). It declares each member as a
+  rule unit on its element's compat handler, with the status evidence of each element (§1.3), pins c23 and c24,
+  and states, for each member, the pin it flips if an umbrella PR recorded one before its base. T-CLS for `center`
+  and for one of the new compat handlers; what `elidex-navigation` uses of `elidex-dom-compat` (§9.7 SQ-4).
 - **F4-3a**: first, the check PM 1167 item 3 asks for: whether the change touches the `HtmlElementHandler`
   connection or the unit model. If its test cells need a UA rule to compare a hint with (T-HINT3, T-HINT6) and it
   lands ahead of F4-1b, they use a test UA sheet through the `extra_ua_sheets` parameter that exists until F4-2.
   Then the origin axis, mapped (PM 1163 P4): where the hint origin sits in the comparator's origin step (B17),
   for normal declarations only; **every reader of that key moved together**, the context-reversal test written as
   "is important" (§1.4); every pair (hint × UA normal, UA important, author normal in each of the three contexts,
-  author important, the style attribute) as a cell, with T-HINT1 – T-HINT6; the census cells of c17 – c19 before
-  and after; the record that the hint-origin part of `#11-css-wide-revert-keyword`'s facet is discharged here
-  (§9.9).
-- **F4-3b**: each mapping's declared dependencies and status, with its evidence (§1.3); the fact queries and what
-  each reads (§1.1), with the §3.2.6.4 module's differences from the moved walk as mapping deltas; the moved
-  dimension form and which mappings use it (§1.8; no integer parser); T-DEP and T-FACT; the census ratchet switched
-  to declared dependencies; `crates/dom/elidex-dom-compat/src/tests.rs` (790 lines) migrated. **Each moved mapping
-  is read against its spec sentence**; a difference is a defect against the spec, fixed there as a **mapping delta**
-  — the sentence, the cells before and after, no right cell turning wrong — or given slot text in that plan (D-12).
-  Known inputs to that reading: `caption[align]` (§3's §15.3.8 row); the Image Button condition (§1.3); `center`'s
-  centering (k12; c22); the `unicode-bidi: isolate` the `dir` mapping also sets (B24), which §15.3.5 gives by a UA
-  rule, not by the attribute's mapping. **The two source comments that list deferred work are dispositioned, not
-  erased** (R1 Ax3 IMP-2; R2 Ax3 MIN-5). `presentational.rs:7`–`:10`'s "Phase 4 TODO": (1) "`<font size="+2">`
-  relative sizes (needs parent reference in cascade)" is **stale** — `push_font_attrs` already applies a signed
-  value relative to 3 (`:645`–`:665`), which is what HTML §15.3.4's rules for parsing a legacy font size do (steps 5
-  and 9), and they need no parent; the plan checks the remaining steps (digit collection, clamping) and deletes the
-  comment; (2) "`cellpadding` nested table propagation" names no defect — the plan derives the nested cell (a cell
-  of a table nested in a `table[cellpadding]` takes its own table's attribute, by §15.3.8's "the table corresponding
-  to the table element") against the cell's-table fact, and either pins it right or names the defect. The crate
-  doc's "Phase 4 deferred items" (`crates/dom/elidex-dom-compat/src/lib.rs:24`–`:35`), ten lines: `valign` ("not in
-  `ComputedStyle`") is stale — `push_valign_attr` exists (`presentational.rs:498`); `background` ("image pipeline")
-  is stale as to the mapping, which exists (`:118`–`:133`); the `font` size and `cellpadding` lines are the two
-  above; `<marquee>` gets its `display` unit in F4-2 (§4.6), and the rest of its rendering (HTML §15.5.13) joins
-  §9.8 PF-5; `<blink>`, which HTML §15 does not mention, and the other five (`font-style: oblique <angle>`,
-  `document.write`, `document.all`, the live collections, the `-webkit-` properties) are not UA defaults HTML
-  states, and §9.6 (12) reports the six to the PM as deferred items with no receiver, so that the rewrite of that
-  doc comment does not erase them. For OQ-2 (i') (PM 1162, PM 1163 P1), the plan **derives the expected cells** of
-  the family moving to core: c11, c11i and c13 in every mode and entry, c11c and c11u for `canvas` (k9), the foreign
-  `dir` cells (k11), and the exposures `IBP-layout`'s cell test would have derived. Its inputs are `IBP-layout`'s
-  dimension-hint input (list-counter memo rev 3.7 (`f619a19b`) §1.9, §9 item (d)) and the input of
-  `#11-dir-attribute-ua-rule-in-core` (that memo's §7 F-2). Under IBP §0.6 item 7, a cell is evaluated under
-  elidex's current cascade (IBP `:886`–`:887`), so the core-mode cascade change for `iframe[width]` and its siblings
-  is stated as cells there, before code. It also takes the first record's item (d) amendments (E0 §3.1, §5 item 5;
-  `convert.rs:461`, `:467`; design docs `15` §15.3 and `29` §29.5; the crate doc's hint list,
+  author important, the style attribute) as a cell, with T-HINT1 – T-HINT6; the census cells of c17 – c19, and
+  c13b's (unchanged: a hint in its own origin still beats a UA rule), before and after; the record that the
+  hint-origin part of `#11-css-wide-revert-keyword`'s facet is discharged here (§9.9).
+- **F4-3p-dir**: first, PM 1167 item 3's check (§5.1). The §3.2.6.4 module as its own file in `elidex-form-core`,
+  with that crate's doc revised: it gains `elidex-bidi` and is no longer the leaf the doc describes (B31). The
+  three-valued first-strong function by HTML's sentence, with its docstring (§1.1); the two-valued function and
+  its re-export deleted, if they have no other caller at its base (B26). The assigned-nodes source (§1.1).
+  Loops and an explicit work stack, no native recursion and no cap (§1.1). **`elidex-dom-compat` gains a
+  dependency on `elidex-form-core`** for the re-pointed `dir=auto` arm, until F4-3b removes the generator; no
+  cycle (`elidex-form-core` lists `elidex-plugin` and `elidex-ecs` only, B19). **The walk's differences from the
+  algorithm, each a mapping delta** with its sentence in `webref body html the-dir-attribute` and its cells
+  before and after in `BrowserCompat`, the one mode the hint applies in until F4-3b: the skip list; stopping at
+  the first text node that has a strong character; the form-control value step; the two `slot` steps; the host
+  chain; and what a null result gives. A difference it cannot fix is routed to
+  `#11-dir-attribute-ua-rule-in-core` (§9.5). A cell for each input the module reads. Where an entry has attached
+  no `FormControlState`, step 1 has no value; that is `#11-form-control-state-at-every-cascade-entry`'s (B18), and
+  the cell says so.
+- **F4-3p-ecs**: first, PM 1167 item 3's check. Each query as its own module under
+  `crates/core/elidex-ecs/src/dom/`, with `dom/mod.rs` gaining only the `mod` lines. The cell's-table query read
+  against HTML §15.3.8's "the table corresponding to the table element"; the generator's four-parent walk and
+  `ancestor_table` re-pointed onto it, or the plan's statement of how row → table and cell → table differ (§1.8).
+  **The nested cell**: a cell of a table nested in a `table[cellpadding]` takes its own table's attribute. The
+  plan derives that cell and either pins it right or names the defect, with a mapping delta. This is the item
+  "`cellpadding` nested table propagation" of `presentational.rs:7`–`:10` and of the crate doc, which names no
+  defect itself. The dimension-attribute-source query, returning the `img` itself where elidex selects no source
+  (SQ-6), with the generator's `img` arm reading through it. The census does not change, except by a delta the
+  plan names.
+- **F4-3p-dim**: first, PM 1167 item 3's check. `push_dimension_attr` and `parse_dimension_value` as one
+  conversion module of `elidex-plugin`. It returns the value, and the generator builds the `Declaration`, since
+  `elidex-plugin` cannot name `elidex_css::Declaration` (B3). The ignoring-zero form, which stays in
+  `elidex-dom-compat`, calls the moved parser. The docstrings cite HTML §15.2's "maps to the dimension property"
+  and §2.3.4.4. No parser's accepted set changes (§3.1), and the census does not change. The E0 §5 item 5 row
+  of §4.3 for this conversion.
+- **F4-3b**: each mapping's declared dependencies and status, with its evidence (§1.3); the facts it reads,
+  through the queries the prerequisites landed (§1.1), and the dimension form in `elidex-plugin` (§1.8; no
+  integer parser); T-DEP and T-FACT; the census ratchet switched to declared dependencies;
+  `crates/dom/elidex-dom-compat/src/tests.rs` (790 lines) migrated. **Each moved mapping is read against its spec
+  sentence**; a difference is a defect against the spec, fixed there as a **mapping delta** — the sentence, the
+  cells before and after, no right cell turning wrong — or given slot text in that plan (D-12). Known inputs to
+  that reading: `caption[align]` (§3's §15.3.8 row); the Image Button condition (§1.3). **Three deltas are not
+  left to that reading; they are this memo's**: `center`'s centering as a hint (Δ9; k12; c22); the `dir`
+  mapping's `unicode-bidi`, which must meet k14 on c13b and c13i (Δ10) — rev 3 listed it among the "known inputs"
+  and left the fix optional; and MathML's mapping, which sets `direction` only (Δ7; c15mu). **`canvas`**: by
+  F4-0's c11u measurement the plan knows which case of k9 holds. In the first, the dimension hint is removed
+  (Δ6). In the wait branch it is declared as a compat overlay on `canvas`, with the docstring k9 requires and the
+  id of the receiver of its removal, or the plan stops. **The two source comments that list deferred work are
+  dispositioned, not erased** (R1 Ax3 IMP-2; R2 Ax3 MIN-5; R3 Ax3 MIN-3). `presentational.rs:7`–`:10`'s "Phase 4
+  TODO" has two lines. "`<font size="+2">` relative sizes (needs parent reference in cascade)" is **stale**:
+  `push_font_attrs` already applies a signed value relative to 3 (`:645`–`:665`), which is what HTML §15.3.4's
+  rules for parsing a legacy font size do (steps 5 and 9), and they need no parent; the plan checks the remaining
+  steps (digit collection, clamping) and deletes the comment. "`cellpadding` nested table propagation" is
+  F4-3p-ecs's (above). The crate doc's "Phase 4 deferred items"
+  (`crates/dom/elidex-dom-compat/src/lib.rs:24`–`:35`) are ten lines. Four are hint items: `valign` ("not in
+  `ComputedStyle`") is stale — `push_valign_attr` exists (`presentational.rs:498`); `background` ("image
+  pipeline") is stale as to the mapping, which exists (`:118`–`:133`); the `font` size and `cellpadding` lines
+  are the two above. `<marquee>` gets its `display` unit in F4-2 (Δ8; §4.6), and the rest of its rendering (HTML
+  §15.5.13) joins §9.8 PF-5. **The other six** were reported in rev 3 as having no receiver, and are ruled since
+  (§9.6 (12)):
+  - `font-style: oblique <angle>`, `document.write`, `document.all` and the `document.images` / `forms` / `links`
+    live collections get their receivers from the PM's registration of the records file's Part A (A1 – A4; PM
+    1173 (12); PM 1176 item 2, with the premise check due 2026-11-28). F4-3b's plan cites each slot id from the
+    ledger at its base, and does not rewrite the comment while one of these lines has none. Two facts for that
+    premise check, from R3 Ax3 MIN-3. The three collections have VM getters
+    (`crates/script/elidex-js/src/vm/host/document.rs:454`–`:456`), so that line's defect, if there is one, is
+    liveness and not absence. And `document.write`, `document.all` and the collections are listed a second time,
+    in `crates/dom/elidex-dom-compat/src/legacy_dom.rs:6`–`:13`, a file this program does not rewrite; each
+    slot's "Where" should name both sites.
+  - The `-webkit-text-size-adjust` / `-webkit-font-smoothing` line gets **no slot** (PM 1195 (A5)). It is not
+    deferred work: the properties are dropped today (B28), and the line itself says "(non-standard, dropped)".
+    F4-3b moves the line out of the deferred list. **It carries the corrected ground as an input.**
+    `DROP_PROPERTIES`' rustdoc says these properties "have no standard equivalent", which is false of
+    `text-size-adjust`. The ground to state instead: `text-size-adjust` is a standard property (CSS Mobile Text
+    Size Adjustment 1 §3), each value of which acts only "when displaying on a small device"; elidex does no
+    small-device size adjustment, so dropping the declaration gives the outcome the specification gives.
+    `font-smoothing` has no specification (§3.2). The rustdoc is rewritten to that in the PR that rewrites the
+    crate doc.
+  - `blink`: no blinking is owed. HTML §15 states no rendering for the element (`webref body html rendering`
+    piped to `/usr/bin/grep -c -i blink` → 0; control on the same output: `-c -i marquee` → 18), so the
+    comment's "(animation mechanism required)" has no ground, and F4-3b removes that half of the line. The two
+    real defects found beside it have owners by content (PM 1174 (2)): the missing `HTMLUnknownElement`
+    interface is L3's, and `text-decoration-line`'s rejected `blink` value is L1's (the records file's A6a and
+    A6b).
+
+  **The crate's dependencies at the end** (R3 Ax1 MIN-4). After F4-3b `elidex-dom-compat` calls neither
+  `elidex-bidi` (the walk left in F4-3p-dir) nor `elidex-form-core` (added there for the re-pointed arm).
+  Whether it still needs `elidex-ecs` depends on whether a compat unit or the install names one of its types,
+  which the plan checks at its base. No CI task finds an unused dependency (B32), so the plan compares the
+  manifest's `[dependencies]` with the crate's `use` lines and removes what is unused. For OQ-2 (i') (PM 1162, PM
+  1163 P1), the plan **derives the expected cells** of the family moving to core: c11, c11i, c13 and c13i in
+  every mode and entry, c11c and c11u for `canvas` (k9), c13b (k14), the foreign `dir` cells (k11), and the
+  exposures `IBP-layout`'s cell test would have derived. Its inputs are `IBP-layout`'s dimension-hint input
+  (list-counter memo rev 3.7 (`f619a19b`) §1.9, §9 item (d)) and the input of `#11-dir-attribute-ua-rule-in-core`
+  (that memo's §7 F-2). Under IBP §0.6 item 7, a cell is evaluated under elidex's current cascade (IBP
+  `:886`–`:887`), so the core-mode cascade change for `iframe[width]` and its siblings is stated as cells there,
+  before code. It also takes the first record's item (d) amendments (E0 §3.1, §5 item 5; `convert.rs:461`,
+  `:467`; design docs `15` §15.3 and `29` §29.5; the crate doc's hint list,
   `crates/dom/elidex-dom-compat/src/lib.rs:16`–`:18`).
 
 ---
@@ -1587,14 +2057,14 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 |---|---|---|---|
 | T-ORD1 | an element matched by two core units setting one property at equal specificity (found by a search over the registry; if none exists, a test-only handler) | the later-declared unit wins, in every tree | F4-1b |
 | T-ORD2 | a core unit and a compat overlay unit on one element, one property, equal specificity (test overlay) | the overlay's wins (core before compat) | F4-1b |
-| T-ORD3 | a UA rule of the global contribution and an element's own unit, one property, equal specificity (test units) | the element's own wins (D-9 step 1) | F4-3b, which creates the global contribution |
+| T-ORD3 | a UA rule of the global contribution and an element's own unit, one property, equal specificity (test units) | the element's own wins (D-9 step 1). Beside it, the test that pins the HTML global contribution's population | F4-1b, which creates the global contribution (D-3); on test units where the contribution is empty at that base |
 | T-ORD4 | an equivalence *x → y* (test kinds), a unit of *y*, a unit of *x* and a global unit, one property, equal specificity | *x*'s own wins on an *x* element (D-9 step 2); *y*'s wins over the global one on both a *y* and an *x* element (step 1); the *y* element is untouched by *x*'s unit | LC-3, with the equivalence table |
 | T-SPEC | one element that matches **two** selectors of one rule's list, of different specificity. No list of `UA_CSS` has such an element at this base (in each list, by reading `ua.rs:15`–`:192`, the selectors name different tags or disjoint `type` values; R2 Ax4 MIN-11), so the cell is built on a test rule in the old form and its units in the new | before the split the matcher takes the highest specificity among the matching selectors (B10); after it the two units carry their own specificities and the higher still decides. The census shows no change for the real rules | F4-1b |
 | T-HINT1 | `<table bgcolor=red>` + `* { background-color: blue }` | blue (an author rule of specificity 0 beats a hint) | F4-3a (kept), F4-3b |
 | T-HINT2 | `<td align=center style="text-align:left">` | left | F4-3a (kept), F4-3b |
 | T-HINT3 | `<table bgcolor=red>` against a UA rule setting `background-color` on `table` (test unit) | red (a hint beats a normal UA declaration) | F4-3a (kept), F4-3b |
-| T-HINT4 | `<div align=center>` as a shadow host; its shadow tree's sheet has `:host { text-align: left }`. (The example with a `table[bgcolor]` host came from R1 Ax4 IMP-1, not from PM 1163 as rev 2 said; `table` is not a valid shadow host name — DOM's *attach a shadow root*, enforced by `is_valid_shadow_host`, `crates/core/elidex-ecs/src/dom/shadow.rs:134` — so the cell uses a host that can exist. Accepted, PM 1167 item 7) | `left` (an author declaration from the inner context beats a hint; Δ5). At `c1c71c31`: `center` | F4-3a |
-| T-HINT5 | `<table bgcolor=red slot=s>` slotted into a shadow tree whose sheet has `::slotted(table) { background-color: blue }` | blue (Δ5). At `c1c71c31`: red | F4-3a |
+| T-HINT4 | `<div align=center>` as a shadow host; its shadow tree's sheet has `:host { text-align: left }`. (The example with a `table[bgcolor]` host came from R1 Ax4 IMP-1, not from PM 1163 as rev 2 said; `table` is not a valid shadow host name — DOM §4.9 Interface Element's *attach a shadow root*, enforced by `is_valid_shadow_host`, `crates/core/elidex-ecs/src/dom/shadow.rs:134` — so the cell uses a host that can exist. Accepted, PM 1167 item 7) | `left` (an author declaration from the inner context beats a hint; Δ5). At `fda881fb`: `center` | F4-3a |
+| T-HINT5 | `<table bgcolor=red slot=s>` slotted into a shadow tree whose sheet has `::slotted(table) { background-color: blue }` | blue (Δ5). At `fda881fb`: red | F4-3a |
 | T-HINT6 | a hint against an important UA declaration on the same property (test unit) | the UA declaration wins (important UA is above every normal origin) | F4-3a |
 | T-SH1 | `<strike>` inside an author shadow tree, compat registry | `line-through` (Δ1) | F4-2 |
 | T-SH2 | `<tt>` inside an author shadow tree, compat registry / core registry | monospace / the initial family (k1, Δ2) | F4-1b |
@@ -1602,18 +2072,20 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 | T-MODE1 | one DOM, `re_render` under `BrowserCompat` then `BrowserCore` then `BrowserCompat` | each result equals a fresh pipeline's in that mode (I6) | F4-1b, F4-2, F4-3b |
 | T-ENTRY | every production call of B13, `resolve_styles`, and the print entry's registry choice (`build_paged_pipeline`, called by tests only, B12) | a core unit applies at each (I5) | F4-1b (rules), F4-3b (hints: the core dimension and `dir` mappings of OQ-2 (i')) |
 | T-NS | `<svg>`-namespace element named `a` / `title` / `style`, MathML likewise | per Δ3's rule | F4-0 (measured), F4-1c or the slot |
-| T-NS2 | `<svg dir=rtl>`, `<math dir=rtl>`, `<math dir=ltr>`, `<math dir=auto>`, `<math dir=RTL>` | no hint; `rtl`; `ltr`; no hint; `rtl` (MathML Core §2.1.4: ASCII case-insensitive) — in every mode (Δ7) | F4-0 (measured), F4-3b (k11) |
+| T-NS2 | `<svg dir=rtl>`, `<math dir=rtl>`, `<math dir=ltr>`, `<math dir=auto>`, `<math dir=RTL>` | no hint; `rtl`; `ltr`; no hint; `rtl` (MathML Core §2.1.4: ASCII case-insensitive) — in every mode (Δ7). On each `<math>`, the mapping sets `direction` and no `unicode-bidi` (c15mu) | F4-0 (measured), F4-3b (k11) |
+| T-BDO | `<bdo dir=rtl>`, `<bdo dir=RTL>`, `<bdo>`; `<span dir=rtl>`, `<span dir=RTL>` | each `bdo` computes the `unicode-bidi` of `bdo`'s UA rule, and never `isolate`; each `span` computes `isolate` — in every mode (Δ10, k14; c13b, c13i) | F4-0 (measured at W0), F4-3b |
+| T-WIT | on a test sheet run through the census's derivation: a rule with a child combinator; a rule inside `@media`; a rule of a test UA shadow sheet with a `:host x` selector; a rule with a selector form the derivation does not know | the first three get witnesses that match, and deleting each rule changes the census; the fourth fails the census, and is not recorded as a non-match (I28) | F4-0 |
 | T-DEP | change an attribute that is no mapping's key, no declared fact's input and no unit selector's test | the element's UA-default candidates are unchanged (I10) | F4-3b |
-| T-FACT | change a declared fact's related-element input: the `table`'s `cellpadding` for a cell (and for a cell of a nested table, the outer table's); a descendant's text under `dir=auto` | the element's hint output follows the input the fact names, and no other element's does (I11) | F4-3b |
-| T-REJ | a `rules` unit whose subject compound is not its handler's element; an overlay for an unregistered tag; **a unit of non-conforming status among the core built-ins; a unit of *current* status in the compat contribution; a deprecation record on a contribution whose status maps to core**. Not rejected: a UA shadow sheet's unit whose subject is not the host (a test template with a `:host x` rule), which is owned by scope (I23) | rejected when the registry is built / installed (I21) | F4-1b (subject, both builds, the shadow-unit boundary), F4-2 (the record) |
+| T-FACT | change a declared fact's related-element input, one cell per input the fact names (I11; R3 Ax2 MIN-4). The cell's table: the `table`'s `cellpadding` for a cell, and for a cell of a nested table the outer table's. Auto directionality: a descendant's text under `dir=auto`; a descendant gaining a `dir` attribute, or becoming a `bdi` (the skip list); the value of an auto-directionality form-associated element, and its `type` state; a `slot`'s assigned nodes; the `dir` attribute of the host of a shadow tree whose `slot` is a descendant, and of that host's ancestor | the element's hint output follows the input the fact names, and no other element's does | F4-3b (the same inputs have their module-level cells in F4-3p-dir and F4-3p-ecs) |
+| T-REJ | a `rules` unit whose subject compound is not its handler's element; an overlay for an unregistered tag; **a unit of non-conforming status among the core built-ins; a unit of *current* status in the compat contribution; a contribution whose units have two layers; a deprecation record on a contribution whose status maps to core**. Not rejected: a UA shadow sheet's unit whose subject is not the host (a test template with a `:host x` rule), which is owned by scope (I23) | rejected when the registry is built / installed (I21) | F4-1b (subject, both builds, the two-layer contribution, the shadow-unit boundary), F4-1d (the record) |
 | T-EQ | (LC-3's) `dir` against `ul` under each registry | every property a UA default writes computes equal on the two, overlays included (I7). Under the compat registry `dir`'s own `display` unit (F4-2's) applies to the `dir` and not to the `ul`. An author rule `ul { … }` does not apply to the `dir`. The cells of the rules that name only `ul` are the reading's (D-6 (b)): `dir`'s `counter-reset`, and `dir[type]` | LC-3 |
-| T-CLS | the kind classification of `tt`, `center` and `font` (and of a current element that has a compat overlay) under the core registry and under the compat registry | equal (I18) | F4-1b (`tt`, a test overlay), F4-2 (`center`), F4-3b (`font`), against the classification `IBP-classify` landed |
+| T-CLS | the kind classification of `tt`, `center` and `font` (and of a current element that has a compat overlay) under the core registry and under the compat registry | equal (I18) | F4-1b (`tt`, a test overlay), F4-2 (`center`, and one of the compat members' handlers), F4-3b (`font`), against the classification `IBP-classify` landed |
 
 ### §6.3 Greps that close the program (also §10)
 
 Each is a 0-hit claim and carries its control in the slice that makes it true:
 `git grep -n -E 'UA_CSS|ua_stylesheet|LEGACY_UA_CSS|legacy_ua_stylesheet|get_presentational_hints|hint_generator|extra_ua_sheets|no_hints|default_style' -- crates`
-→ 0 lines (control at `c1c71c31`: the same command → non-zero; each slice shows the count falling to the names it
+→ 0 lines (control at `fda881fb`: the same command → non-zero; each slice shows the count falling to the names it
 still owns).
 
 ---
@@ -1667,9 +2139,11 @@ the one `input@type` mapping) are further methods on the same trait, read throug
 ### §7.3 Order B — `IBP-classify` first — **Ruled (PM 1162)**
 
 - **Keeps**: IBP's ratified text verbatim, including "which it connects"; E26's c5 as written.
-- **Overturns**: nothing in IBP **by the order itself**. Rev 2 said "nothing in IBP" without that limit, which was
-  wrong once D-16 is counted: the freeze collides with IBP's ratified edge E12, and PM 1168 Q1 resolves it by
-  amending IBP (§4.6: the compat rows of Appendix G and E12; R2 Ax5 IMP-2). The order **strains PM 1153** ("F-4
+- **Overturns**: nothing in IBP. Rev 2 said so without counting D-16: the freeze stops `IBP-ua-display` adding
+  a compat rule that, under E12, it would have built before PR-1a (R2 Ax5 IMP-2). Rev 3 met that by amending IBP
+  (PM 1168 Q1). **Form B meets it with no amendment** (PM 1174; §4.6): IBP's own items 7 and 12 dispose of a
+  repair that is another program as a pin by the exposer. What does change in IBP by a recorded decision is
+  F15's Home alone (below). The order **strains PM 1153** ("F-4
   runs first, as its own program"): F-4's first
   code slice then waits for `IBP-classify`, which waits for E3 and E31, and LC-3 – LC-6 wait for all of it —
   LC-3's only gate today is F-4 (list-counter memo rev 3.7 (`f619a19b`) §5.1; its §5.2 notes that any dependency on
@@ -1692,22 +2166,28 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   lands after F4-1 are written as units. This is recorded in IBP's idiom by the PM's decision. IBP is not edited by
   this program. (3) IBP `:1365`, `:1200`, `:174`–`:176` and E26's c5 are kept verbatim. (4) LC-3 – LC-6 wait for
   `IBP-classify` through F4-1 (k6, k7), which is the PM 1153 strain named above, accepted by the ruling.
-- **The window under B (PM 1163 P6; PM 1167 item 1; PM 1168 Q1; R1 Ax5 IMP-1 (b)).** If `IBP-ua-display` or
+- **The window under B (PM 1163 P6; PM 1167 item 1; PM 1174; R1 Ax5 IMP-1 (b)).** If `IBP-ua-display` or
   CV-details lands before F4-2, the old compat sheet still does not reach shadow trees (B7), so a compat rule
   added to it there would repeat #408's regression. Hence D-16 / k8: from F4-0's census onward the old compat
   sheet's rule set is frozen. A core rule of a *current* element may still be added to `UA_CSS` in the window (it
   reaches every tree, B5), and F4-1b moves it; a rule of a non-conforming element may not (D-16's second half).
-  What this means for the two programs: `IBP-ua-display` adds no compat rule at all — its compat repairs are
-  F4-2's (§4.6), and its shadow-tree placement seed (IBP `:1586`–`:1587`) is withdrawn by that record, not left to
-  lapse; a compat rule CV-details needs lands after F4-2, in F-4's form. A slice that is blocked only by the freeze
+  What this means for the two programs: `IBP-ua-display` adds no compat rule before F4-2 — the compat members of
+  its population are pinned by their exposers and landed by F4-2 (§4.6) — and its plan's placement decision for
+  shadow trees (IBP `:1586`–`:1587`) has D-8 as an input, so it adds no sheet to the shadow list; a compat rule
+  CV-details needs lands after F4-2, in F-4's form. A slice that is blocked only by the freeze
   reports to the PM, which sequences it (PM 1167 item 1).
 - **Re-evaluation condition (PM 1162).** If `IBP-classify` (gated on E3 / E31) has **no landing estimate by
   2026-12-16**, the PM reopens OQ-3. §7.5 gives the status (unchanged at rev 2, the same day).
 
 ### §7.4 Common to both
 
-- No order makes `IBP-css-machinery` a prerequisite of F-4: the units F-4 moves use only the selector forms that
-  parse at `c1c71c31` (B6). Units that need the attribute `i` flag or `:is()` are written by their own programs.
+- No order makes `IBP-css-machinery` a prerequisite of F-4. A slice moves the text its source holds at that
+  slice's base, through the parser that parsed it there, so whatever `UA_CSS` holds, parses: at `fda881fb` only
+  the forms of B6, and, if `IBP-ua-display` has landed before F4-1b, also its `i`-flag selectors and its `@media
+  (scripting)` rule, which IBP's E18 orders after the machinery. (Rev 3 said the moved units "use only the
+  selector forms that parse at" its base, which that order breaks; R3 Ax5 IMP-4.) F-4 writes no unit of its own
+  that needs a new selector form, with one possible exception that the plan choosing it must state: form (ii) of
+  k14.
 - CV-details lands `details`' UA shadow sheet in this form if it lands after F4-1b, and in a sheet file of its own
   choosing if before; then F4-1b moves it (D-11) and re-derives E26's §11 D7 check. Either way one lander, one form
   at the end. A sheet landed before F4-1b is a UA-origin source of a fourth kind; the census's source population
@@ -1730,7 +2210,7 @@ date, and the PM reopens OQ-3.
 
 ---
 
-## §8. Open questions for the PM — all ruled (PM 1162, PM 1163); rev 1's options kept as the record
+## §8. Open questions for the PM — OQ-1 – OQ-3 ruled (PM 1162); OQ-4 open (§8.4); rev 1's options kept as the record
 
 - **OQ-1 — the trait's other dead facets.** `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`,
   `accessibility_role` / `AccessibilityRole` and the plugin's `Attributes` alias have no reader (B15). F4-1 connects
@@ -1750,7 +2230,7 @@ date, and the PM reopens OQ-3.
   **Ruled (PM 1162): (a), delete in F4-1.** The PM's lens: 設計優先 rejects (b); 後方互換性は維持しない picks (a);
   Edge-dense rejects (c), which would widen F-4 by three unrelated subsystems; Plugin-first picks the connection, by
   the concern's own program (c'), not by F-4; One issue, one way picks (a) where a live mechanism already exists;
-  Ideal over pragmatic picks (c') over (c). Before deleting, each concern's home today (at `c1c71c31`; F4-1's plan
+  Ideal over pragmatic picks (c') over (c). Before deleting, each concern's home today (at `fda881fb`; F4-1's plan
   re-greps at its base), classified as a canonical mechanism elsewhere or as an ad hoc registry / hard-coded branch,
   which would be a Plugin-first defect independent of F-4. This answers SQ-2 (§9.7):
 
@@ -1831,12 +2311,76 @@ date, and the PM reopens OQ-3.
 | PM 1167 item 5 | `:disabled` at the entries | a slot: `#11-form-control-state-at-every-cascade-entry`, owner L3, re-eval 2026-12-31 | TODO 先送り禁止; One issue, one way (one state writer reachable from every entry) | B18, §1.7 |
 | PM 1167 item 6 | P2's first constraint | accepted, on the enumeration: every §15 rule that names `dir` paired with an identical `ul` rule; a `dir`-only rule stops the work | Rung 1; PM 1152's carve; One issue, one way | §4.5, D-6 |
 | PM 1167 item 7 | T-HINT4's host | accepted (`<div align=center>`) | `table` is not a valid shadow host | §6.2 |
-| PM 1168 Q1 | `IBP-ua-display`'s compat repairs against the freeze and E12 | (b): they move into F4-2; an IBP amendment record; stop if A93's repair cannot be split | One issue, one way; Edge-dense; a ratified surface is a design change | §4.6, Δ8, k13 |
+| PM 1168 Q1 | `IBP-ua-display`'s compat repairs against the freeze and E12 | (b): they move into F4-2; an IBP amendment record; stop if A93's repair cannot be split. **Reversed by PM 1174** (§8.3) | One issue, one way; Edge-dense; a ratified surface is a design change | rev 3 only (its §4.6, k13). What form B keeps of it: one mechanism for compat reach (Δ1), and Δ8's landing in F4-2 |
 | PM 1168 Q2 | the list-counter memo's `:1924` | the PM approves amending the wording; the user's words stay; an annotation quotes the outcome the user saw | user-record integrity | §4.4 |
 | PM 1168 Q3 | `dir` on SVG / MathML | look each spec up; a mapping found is a Δ3 exception in that namespace's form, none found a named delta | Rung 1; the fail-safe direction | D-8, Δ7, k11, §3.2 |
 | PM 1168 Q4 | the `DISABLED` attribute-change gap | the PM widens the slot's text; F-4 cites it | One issue, one way; TODO 先送り禁止 | B18 |
-| PM 1168 Q5 | `center`'s centering | a spec defect, fixed as a hint unit (compat); the ruling names F4-2 | Rung 1; status §16.2 → compat | §1.3, k12; the slice is sent back, §9.6 (11) |
-| PM 1168 | a terminator for this memo's plan-review loop | if round 3's IMP count is not below 12, or round 3 is structural again, the PM re-examines the slicing before any rev 4 | — | — |
+| PM 1168 Q5 | `center`'s centering | a spec defect, fixed as a hint unit (compat); the ruling names F4-2 | Rung 1; status §16.2 → compat | §1.3, Δ9, k12; the slice is F4-3b (PM 1173 (11)) |
+| PM 1168 | a terminator for this memo's plan-review loop | if round 3's IMP count is not below 12, or round 3 is structural again, the PM re-examines the slicing before any rev 4. **It fired** (PM 1174) | — | §8.3 |
+
+### §8.3 PM 1173, PM 1174, PM 1176 and PM 1195 (the record)
+
+PM 1173's text was not an input to this revision; its items are cited as PM 1174, PM 1176 and R3 Ax5's report
+cite them.
+
+| Decision | Item | Ruling | The PM's lens, in brief | Folded in |
+|---|---|---|---|---|
+| PM 1173 (10) | rev 3's edge E12b | approved as "ordering only". **Withdrawn by PM 1174**: it changed the effect of a user decision (IBP item 12), not only an order | — | — |
+| PM 1173 (11) | the slice of `center`'s conversion to a hint | F4-3b | — | Δ9, k12, §9.6 (11) |
+| PM 1173 (12) | the six deferred items of the compat crate's doc comment | records for each (the records file's Part A) | — | §5.3 (F4-3b), §9.6 (12) |
+| PM 1174 (1) | round 3 against PM 1168's terminator: about twelve unique IMPs, and Ax5 structural at the seam between `IBP-ua-display` and F-4. Paths: (A) keep Q1 (b) and ask the user to amend item 12; (B) the item-12 form; (C) carve F4-0 and F4-1 into their own plan | **(B).** `IBP-ua-display` keeps its whole Appendix G population (one deriver); PR-1a pins the compat cells as its own deferral, with F4-2 as the flip event; F4-2 lands those rows in F-4's form, taking IBP's derivation as input. PM 1168 Q1 (b) is reversed; E12 stays as ratified. Rev 4 folds B and fixes the remaining IMPs, then a full round 4 | The user's decision (item 12) picks B and rejects A unless the user wants to change it; One issue, one way: IBP owns the population and F-4 the mechanism; Edge-dense: B removes the unordered window, and C does not remove the root; Ideal over pragmatic: B | §4.6, §2 (K, I24 – I27), §5, §9 |
+| PM 1174 (1) | the list-counter memo's `:1955` | annotated, not rewritten, the same as `:1924` | user-record integrity | §4.4 |
+| PM 1174 (1) | a new terminator | if round 4 has eight IMPs or more, or is structural again, the PM brings the program's shape to the user | — | — |
+| PM 1174 (2) | owners of the two defects found beside `blink` | by content: `HTMLUnknownElement` to L3, `text-decoration-line: blink` to L1. The `-webkit-` line gets no slot (it is already dropped) | — | §5.3 (F4-3b), §9.6 (12) |
+| PM 1176 | the records file made against rev 3 | (b): the records the memo asks for are held until the approval PR for rev 4 lands, then regenerated against rev 4, with that merge commit as provenance; the defects in the compat crate's doc are registered separately, after the PM's premise check (due 2026-11-28) | a ratified surface: records of an unapproved plan do not land early; One issue, one way: one record set at approval; TODO 先送り禁止 for the defects | §9.3, §9.6 (13) |
+| PM 1195 (A5) | the `-webkit-text-size-adjust` / `-webkit-font-smoothing` line | no slot. F4-3b carries the corrected ground of `DROP_PROPERTIES`' rustdoc as an input | — | B28, §3.2, §5.3 (F4-3b) |
+
+### §8.4 Open — OQ-4 (new in rev 4): what F4-2 takes as "IBP's derivation"
+
+PM 1174: `IBP-ua-display` is the one deriver of Appendix G's population, and "F4-2 lands those rows in F-4's
+form, taking IBP's derivation as input". IBP has two things that could be meant. One is Appendix G as it stands,
+which IBP itself calls "Rev 10's worked partition (Appendix G) is input only, re-derived there" and whose seeds
+are "candidates, not decisions" (IBP `:945`, `:940`). The other is the derivation proper: `IBP-ua-display`'s
+plan-memo, by §0.6 item 7's cell test at its base. That plan-memo does not exist (`git ls-tree --name-only
+origin/main docs/plans/ | /usr/bin/grep -c 'ua-display'` → 0; control: the same with `ibp-sandbox` → 4).
+`IBP-ua-display` and F4-2 are unordered: both follow `IBP-classify` (IBP's E7; k7, k4), and form B forbids an edge
+that puts F-4 ahead (I24). So F4-2's plan may be written first, and the ruling does not say what it takes then.
+
+- **(a)** F4-2's plan waits for `IBP-ua-display`'s approved plan-memo: a docs artefact, as IBP's E26 and E30 are.
+  It is a new data-flow edge into F-4. Through k4 and k6, F4-3b and LC-3 then wait for that plan-memo too.
+- **(b)** The compat members leave F4-2 for a nested PR of their own (F4-2b), which waits for the plan-memo.
+  F4-2a, the legacy sheet's move with Δ1, does not wait. The flip event of the pins is then F4-2b.
+- **(c)** F4-2 takes Appendix G's compat rows as IBP has them at F4-2's base, runs no cell test, and lands them.
+  Each is a rule HTML §15 gives an obsolete element, right to have under the compat registry whether or not a
+  cell fires. A compat member `IBP-ua-display`'s plan derives later, beyond those rows, is a unit that sub-PR
+  adds in F-4's form after F4-2 (PM 1167 item 1), or a pin.
+
+Lens, one line per principle of CLAUDE.md:
+
+- *至上命題 / rung 1*: every row is HTML §15 text; no path changes what is right. (c) lands spec rules soonest.
+  No path cites another engine.
+- *The user's decision (IBP item 12)*: all three keep it. (a) and (b) add an edge the other way, an IBP docs
+  artefact ahead of an F-4 PR, which item 12 does not forbid.
+- *One issue, one way* (one deriver): (a) and (b). (c) runs no second cell test, but it treats as decided a list
+  IBP calls candidates; if `IBP-ua-display`'s plan places a row otherwise, F4-2 has already landed against it.
+- *Edge-dense work*, by this memo's own terminality test (§5.1): the members can be cut from the legacy sheet's
+  move without a fault, so (b) is the cut the test asks for; (a) keeps one PR with two inputs that are ready at
+  different times.
+- *Ideal over pragmatic*: waiting is no constraint (the PM's lens for Order B), so (a) is acceptable; it does not
+  prefer (b) or (c) on speed.
+- *TODO 先送り禁止*: all three name a lander.
+- *Supported-surface testing*: (a) and (b) land c23 with the deriver's witnesses; (c) lands it from the rules
+  alone.
+- *Plugin-first*, *Whole-engine core / compat consistency*: the same compat units in every path; neutral.
+- *ECS-native first*, *ScriptSession*, *Concurrency*, *Security by structure*: not touched; neutral.
+- Outside the principles, *PM 1153* (F-4 runs first; LC-3's gate is F-4): (a) lengthens LC-3's wait by another
+  program's plan-memo; (b) and (c) do not.
+
+**Where it splits.** The one-deriver reading picks (a) or (b). The terminality test picks (b). PM 1153 picks (b)
+or (c). The ruling's own words, "F4-2 lands those rows", fit (a) or (c). So this memo does not choose. Until it
+is ruled, the memo is written to what all three share: no F-4 plan derives the population; the members are
+compat units in F-4's form, landed in the F4-2 node; and the flip event of a pin is the PR of that node that
+lands them. It blocks F4-2's plan and nothing before it.
 
 ---
 
@@ -1869,7 +2413,8 @@ date, and the PM reopens OQ-3.
   there and re-points the copies of it (B21); (f) the deletion of the bake is unaffected by the form.
 - **LC-5**: `ol[type]` as a core mapping on `ol`; `li[type]` / `ul[type]` as overlays in `elidex-dom-compat`;
   `dir[type]` needs nothing (I7: `ul`'s overlay is called for `dir` through the entry). The shared keyword table
-  (`OL_TYPE_VALUES`) has the same crate question as (e). The rule units go on their subjects' handlers.
+  (`OL_TYPE_VALUES`) has the same answer as (e): one table in `elidex-plugin`, landed by LC-5 as its first core
+  user, with the reflection re-pointed at it (§1.8; R3 Ax1 MIN-5). The rule units go on their subjects' handlers.
 - **LC-2k**'s search for `list-item` over "every form the UA rules take at its base": in this form it is `git grep
   -n 'list-item' -- crates/core/elidex-plugin/src/handlers crates/dom/elidex-dom-compat/src`, with the control hit
   `li`'s `display: list-item` unit, which this form holds from F4-1 on.
@@ -1879,20 +2424,25 @@ date, and the PM reopens OQ-3.
 
 ### §9.3 E0, A0 and #408
 
-§4.3's record is the program's, and §4.4's amends the list-counter memo's D-6 text (PM 1163 P2). Pointers owed by
-the PM / pmo (not applied here): the slot row of
-`#11-ua-defaults-in-html-element-handlers` names this memo; E0's landing line in the landings ledger names §4.3 and
-PM 1153 beside the first record's pointer; the list-counter memo's ledger line names §4.4 (PM 1163, PM 1168); IBP's
-names §4.6 (PM 1168); and `IBP-classify`'s lane record, or the input section of its plan when that is written,
-points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6).
+§4.3's record is the program's, and §4.4's amends the list-counter memo's `dir` text (PM 1163 P2; PM 1168 Q2; PM
+1174). **None of the records below is applied now** (PM 1176): they are held until the approval PR for this
+revision lands, then regenerated against it, with that merge commit as their provenance. Pointers owed by the PM
+/ pmo: the slot row of `#11-ua-defaults-in-html-element-handlers` names this memo; E0's landing line in the
+landings ledger names §4.3 and PM 1153 beside the first record's pointer; the list-counter memo's ledger line
+names §4.4, with the two annotations of its user-ruling record (`:1924`, `:1955`); **IBP's record names §4.6 as a
+reading under PM 1174, not as an amendment** — the compat members of `IBP-ua-display`'s population are A102
+divergences, pinned by their exposers, with F4-2 as the flip event; E12 and Appendix G are unchanged; **the
+line-box umbrella's ledger gets the pin record of §4.6**, as the row after A164 (`:863`), which exists nowhere
+today (B29); and `IBP-classify`'s lane record, or the input section of its plan when that is written, points to
+§9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6).
 
 ### §9.4 IBP and the E26 program
 
 - IBP, under Order B (ruled, PM 1162): `:1365`, `:1200` and `:174`–`:176` are **kept**. Order A's amendment of them
   (§7.2) is not taken. F15's Home (`:1186`) changes to the handlers' units at F4-1b's landing (§7.3).
-  `IBP-ua-display`'s shadow-tree placement seed (`:1586`–`:1587`), its compat repairs and edge E12 are amended by
-  §4.6's record (PM 1168 Q1). All are recorded in IBP's idiom by the PM's decisions. IBP is not edited by this
-  program.
+  Nothing else in IBP changes. Under form B (PM 1174), E12, Appendix G's population and `IBP-ua-display`'s
+  obligations stand as ratified, and §4.6 says how they apply. F15's Home change is recorded in IBP's idiom by
+  the PM's decision. IBP is not edited by this program.
 - `IBP-classify` input lines (OQ-3 B; §7.3; R1 Ax3 IMP-4, Ax5 IMP-1 (a) — rev 1.1 had the first line only). The
   registry it connects must admit, or its plan says which it declines so that F4-1b can state the reshape:
   1. **D-3** — a global contribution beside the per-element entries, keyed by namespace (D-8).
@@ -1901,8 +2451,9 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
   3. **D-6** — an equivalence table (*x → y*), readable by the UA-origin matcher.
   4. **D-7** — an install step that adds overlays and compat handlers to a built core registry, giving a second
      registry value; the core one is unchanged by it.
-  5. **D-8** — the key (namespace, local name), and the lookup's two tree inputs (the host of the UA shadow tree
-     the element is in; whether the element hosts one).
+    5. **D-8** — the key (namespace, local name), with a namespace half that `elidex-plugin` can name (B30); and
+     the lookup's two tree inputs (the host of the UA shadow tree the element is in; whether the element hosts
+     one).
   6. **D-15** — the registry is a per-resolution resource, not entity state.
   7. **I18** — a kind's classification does not vary with the mode: the compat install adds no classification
      facet, and a classification query does not read what it added (§7.2's named risk; SQ-3).
@@ -1917,16 +2468,26 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
   (HTML §4.12.5), which is F14's contract. k9 orders the removal against that (PM 1167 item 2). (3) F14's named risk,
   "the natural-aspect-ratio channel" (IBP `:259`), meets §9.8 PF-4: the `aspect-ratio` hints are of the form `auto
   w / h`, which prefers a natural ratio where one exists.
-- `IBP-ua-display` input lines. (1) It builds the **core** part of Appendix G's repairs; the compat rows are F4-2's
-  (§4.6). It still derives the whole population by the cell test and hands the compat members to F4-2's plan. (2)
-  Its rules are written as units on their subjects' handlers (D-2) if it lands after F4-1b, and in `UA_CSS` if
-  before (current subjects only, D-16); a global-attribute rule (`[hidden]`) goes in the HTML global contribution
-  (D-3) with T-ORD3's tie-break, which it creates if F4-3b has not. (3) Its F-12 input changes with D-6: the other
-  four §16.3.3 equivalences (`listing`, `plaintext`, `xmp` → `pre`; `acronym` → `abbr`) are declarations in the
-  core registry's equivalence table, by whichever of it and LC-3 lands second using the table the first landed.
-  They are a "must" in every mode, so they are core work and stay its input. Under this memo's reading (D-6 (b))
-  they have two cells the spec's rules do not state, which that plan owns: `<xmp wrap>` computes `white-space:
-  pre-wrap`, and `<listing dir=auto>` computes `unicode-bidi: plaintext`. (4) It adds no compat rule (§7.3).
+- `IBP-ua-display` input lines (rewritten in rev 4; PM 1174, §4.6).
+  1. It derives the whole population of Appendix G, and builds the core members, as ratified. It places the
+     compat members as A102 divergences whose repair is F-4's, with F4-2 as the flip event; each umbrella PR that
+     fires one pins it (IBP §0.6 items 7, 12, 13). Its plan-memo's member list is what F4-2 lands from (OQ-4).
+  2. Before F4-2 it writes no compat rule, in any form (D-16). After F4-2 a compat rule it still needs is a
+     compat unit in F-4's form (PM 1167 item 1).
+  3. Its core rules are units on their subjects' handlers (D-2) if it lands after F4-1b, and text in `UA_CSS` if
+     before. There, every feature a selector names must be in the census's pinned set of *current* features, and
+     each rule gets a witness that matches it, with its combinator's tree position and its at-rule's condition
+     (D-16; I28). **A rule with no element subject (`[hidden]`, `[popover]`) has one home, the HTML global
+     contribution, which F4-1b creates.** Before F4-1b such a rule is text in `UA_CSS`, and F4-1b moves it; after,
+     it is a unit of that contribution. `IBP-ua-display` creates no registry member in either order (D-3; I26).
+  4. Its placement decision for compat rules in shadow trees has two inputs that changed: the `tt` precedent is
+     withdrawn (§4.2), and compat reach is Δ1's (D-8). So it adds no sheet to the shadow list.
+  5. HTML §16.3.3's five sentences (the list-counter memo's F-12) stay its rung-1 input for where an X element's
+     `display` rule is placed. It declares no equivalence: the table is LC-3's (D-6), and the other four
+     equivalences are §9.8 PF-7's. (Rev 3 had it declare them "by whichever of it and LC-3 lands second", which
+     made it a possible first lander of the table against D-6 and §10, and put core work on it that is not in its
+     population; R3 Ax5 IMP-5.)
+  6. The own-deferral counts of §4.6 are for its plan and each exposer's to state.
 - E26 / CV-details input lines: the UA shadow sheet is declared by `details`' handler (D-11); c5 stands as written
   (Order B, ruled); the §11 D7 check re-derived on this form (§1.6); the named risk of §1.5 item 3.
 - F-17 `#11-disclosure-counter-styles`: its two homes (§1.6). No change to its text.
@@ -1938,11 +2499,14 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
   which was stale): the `dir` mapping moves to **core** in F4-3, still as a hint (OQ-2 ruled (i'), PM 1162). For
   that part the slot points to F4-3 (§9.9). The UA-rule position stays the slot's, written as a
   global-contribution rule. **The slot's second trigger is consumed by this program** (R2 Ax3 MIN-2): it reads
-  "the next change to `push_dir_attr`", and F4-3b deletes that function. What stays on the slot after F4-3b needs
+  "the next change to `push_dir_attr`", which F4-3p-dir makes and F4-3b completes by deleting the function. What stays on the slot after F4-3b needs
   a trigger that can still fire, so this memo proposes the replacement, for the PM to write into the ledger:
   *F4-3b's landing, at which the slot's text is re-read and restated as what F4-3b left — the UA-rule position,
-  `:dir()`, and any `dir=auto` difference F4-3b's plan routed here.* The first trigger (a core mode becoming
-  production-selectable) stands.
+  `:dir()`, and any `dir=auto` difference F4-3p-dir's plan routed here.* The first trigger (a core mode becoming
+  production-selectable) stands. **One input line is proposed for the slot** (rev 4): the sheet's `bdo {
+  unicode-bidi: bidi-override }` (`ua.rs:105`), where HTML §15.3.5 has `bdo, bdo[dir] { unicode-bidi:
+  isolate-override }` (B25). It is a defect of a rule's text in the family this slot names (its "Where" has "the
+  `bdo[dir]` rules"); F-4 moves the text verbatim, and Δ10 only stops the `dir` mapping from overriding it.
 - `#11-html-element-type-tests-without-namespace` (L3; ledger `:1703`): Δ3's receiver if the census forbids the
   restriction in F4-1c. If F4-1c lands the restriction, the slot gets a record that the UA-default lookup is no
   longer one of its sites (§5.2; R1 Ax5 MIN-4).
@@ -1957,7 +2521,7 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
   `:1989`): the two gaps of B18 — no state writer at the `resolve_styles` and print entries, and none for a later
   change of `disabled`. F-4 cites it and changes neither; the census states its cells for a static DOM.
 - `#11-ancestor-walk-depth-cap-default` (L3; PM 1144; ledger `:1960`): the class of the moved `dir=auto` walk's
-  depth cap. F4-3b's module has no such cap (§1.1), so it adds no site to that slot and removes one that was
+  depth cap. F4-3p-dir's module has no such cap (§1.1), so it adds no site to that slot and removes one that was
   never listed there.
 - `#11-ua-sheet-html-rendering-display-fidelity` is **not a registered slot** (ledger `:704`: "NOT REGISTERED …
   registered by IBP-ua-display only if a remainder exists"). Rev 1 cited it as a slot (R1 Ax5 MIN-2). §15's missing
@@ -1967,7 +2531,9 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
   memo §7 F-3, `:1467`–`:1471` at `703737ef`) is **divided** (PM 1163 P4). The hint-origin part — "is a
   presentational hint in its own origin?" — **moves to F-4** and is discharged by F4-3a (D-9, Δ5); its stated
   ground, that no reader can tell today, is false (B17). The facet keeps only `revert`'s origin rollback (§6.5: for
-  `revert` the hint origin counts as part of the author origin). The PM updates the ledger (§9.9).
+  `revert` the hint origin counts as part of the author origin). The ledger line already says so, in a note
+  under PM 1163 that names the receiver as "F4-3"; the one edit left is F4-3 → F4-3a (R3 Ax5 MIN-5; rev 3 still
+  asked the PM to "update the ledger").
 - The three legacy-colour slots cited in `presentational.rs`: the parser stays in `elidex-dom-compat` with its
   pointers (§1.8).
 
@@ -2011,7 +2577,7 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
    | U12 `dir[type]` | `ul[type]`'s overlay: compat registry only | the same overlay, called for `dir` through the entry: compat registry only | no |
    | W-DIR (`dir`'s computed `display`, margins and padding equal `ul`'s in every mode) | holds from LC-3 | holds from LC-3 | no |
    | W-H5 (`dir`'s counter, b = 1) | unchanged, LC-3 | unchanged, LC-3 | no |
-   | IBP Appendix G's `dir` witness (computes `inline`, spec `block`) | never fires if LC-3 precedes PR-1d; else repaired by `IBP-ua-display`'s compat rule, which LC-3 then replaced | repaired in `BrowserCompat` by F4-2's compat unit, before PR-1a (E12b; §4.6), **which stays** as `dir`'s own unit beside the equivalence LC-3 declares | no (the value is `block` either way; only which units hold it, and who builds them, differ) |
+   | IBP Appendix G's `dir` witness (computes `inline`, spec `block`) | never fires if LC-3 precedes PR-1d; else repaired by `IBP-ua-display`'s compat rule, which LC-3 then replaced | in `BrowserCompat`: pinned by the umbrella PR that fires it, if that PR lands before F4-2, and repaired by F4-2's compat unit (§4.6; PM 1174), **which stays** as `dir`'s own unit beside the equivalence LC-3 declares | no for the end value (`block` either way; only which units hold it, and who builds them, differ). Between an exposer's landing and F4-2's, the cell is a recorded pin, where rev 3 had it repaired before PR-1a |
    | T-EQ | "equal UA-default candidates" | equal computed values; the candidate sets differ under the compat registry by `dir`'s own units | no outcome changes; the cell's wording moves from candidates to computed values (§6.2) |
 
    No `dir` cell outcome changes, so PM 1163's stop condition is not met.
@@ -2024,20 +2590,23 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
    padding equal `ul`'s in every mode. Its first green is LC-3 (it would have been LC-5 or `IBP-ua-display`). (b)
    IBP: `dir` leaves Appendix G's population for the class "Spec `block` / `inline-block`, element computes
    `inline`" (`:1954`–`:1956`), whose witnesses are right today and wrong at PR-1d. If LC-3 lands before PR-1d,
-   `dir`'s exposure never fires. Whether before or after, F4-2 lands `dir`'s own compat `display` unit ahead of
-   PR-1a (rev 3; §4.6), and LC-3 adds the equivalence beside it. **None turns wrong.** Each of U1, U3 and U6 goes
+   `dir`'s exposure never fires. F4-2 lands `dir`'s own compat `display` unit (§4.6), with no order against
+   PR-1d: if PR-1d lands first and the cell fires, PR-1d pins it and F4-2 flips it. LC-3 adds the equivalence
+   beside that unit. **No cell of this program turns wrong.** Each of U1, U3 and U6 goes
    from a non-spec value to `ul`'s, which HTML §16.3.3 requires. W-H5's value is unchanged. The class's witness, an
    empty element with `line-height` that adds nothing to its neighbour's line, is right as a block too (IBP
    `:1957`–`:1959`).
 3. **The record of §4.3** is owed with F4-2's and F4-3's landings, not with this memo's. §4.4's record (the
    list-counter memo's D-6) is owed with this memo's approval: PM 1163 has approved it, and the ledger pointer is
    the PM's / pmo's.
-4. **Sequencing in the window (PM 1163 P6).** **Ruled (PM 1167 item 1; PM 1168 Q1)**: the old compat sheet is
+4. **Sequencing in the window (PM 1163 P6).** **Ruled (PM 1167 item 1; PM 1174)**: the old compat sheet is
    frozen from F4-0 onward; core additions are not; a slice blocked only by the freeze reports to the PM (D-16,
-   k8); and `IBP-ua-display`'s compat rules are not held back but built by F4-2 (§4.6).
+   k8); and the compat members of `IBP-ua-display`'s population are landed by F4-2 and pinned by their exposers
+   until then, with no order between the two programs (§4.6).
 5. **`canvas` and k9 (PM 1163 P1).** **Ruled (PM 1167 item 2)**: accepted as written; if removing the hint would
    turn a right production cell wrong, F4-3b's `canvas` part waits for `canvas` sizing from its bitmap's natural
    dimensions, and the PM sequences that against IBP F14 (k9). F4-0's c11u measurement decides which case holds.
+   In the wait branch the hint's home is a compat overlay (k9; rev 4).
 6. **Where the hint-origin fix sits (PM 1163 P4).** **Ruled (PM 1167 item 3)**: F4-3a lands ahead of
    `IBP-classify` if it touches neither the handler connection nor the unit model, and stays behind otherwise. Its
    plan's first step is that check (§5.1, §5.3); the window table has the column (W0a).
@@ -2057,30 +2626,49 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
    item 6)**: accepted, on the enumeration of §4.5 — fourteen rules name `dir`, each naming `ul` in the same rule;
    no `dir`-only rule exists.
 
-**New in rev 3 — not yet ruled.**
+**Sent in rev 3, and what became of each.**
 
-10. **A sibling of PM 1168 Q1's ruling.** The ruling cites Appendix G's compat rows at `:1954`–`:1956`. Appendix G
-    has one more row it marks "compat": `basefont, noembed, noframes, param` (`display: none`, `:1946`), the same
-    class, and `param` is the element IBP's own PR-1b example uses. §4.6 moves it to F4-2 under the ruling's rule
-    ("the compat repairs move into F-4"). The PM confirms. §4.6 also restates a ratified edge of IBP (E12, in the
-    approval scope of #526); whether that needs a report to the user, as Q2's amendment does, is the PM's.
-11. **The slice of `center`'s centering (PM 1168 Q5).** The ruling names F4-2. This memo places the conversion to
-    a hint in **F4-3b** (k12), for two reasons the ruling did not have before it. Before F4-3a, a hint on a slotted
-    element beats `::slotted()` (B17), so converting the UA rule to a hint in F4-2 would turn c22 from right to
-    wrong unless F4-3a had landed. And in F4-2 the only hint form is the generator, so the conversion would add an
-    arm to an old form that F4-3b then moves. Lens: *rung 1* asks for the fix and does not pick a slice; *no right
-    cell turns wrong* rejects F4-2 unless F4-3a precedes it; *One issue, one way* rejects a new generator arm in
-    the window; *Ideal over pragmatic* is indifferent, since no cell observes the position meanwhile (a UA rule
-    and a hint both lose to every author declaration, and nothing else in the UA origin sets `text-align` on
-    `center`). F4-2 moves the rule as it is and names the defect. The PM confirms F4-3b, or rules otherwise.
-12. **Six deferred items with no receiver** in `crates/dom/elidex-dom-compat/src/lib.rs:24`–`:35`, a doc comment
-    this program rewrites: `font-style: oblique <angle>`; `document.write`; `document.all` as `HTMLAllCollection`;
-    the `document.images` / `forms` / `links` live collections; `-webkit-text-size-adjust` and
-    `-webkit-font-smoothing`; `<blink>`. None is a UA default HTML §15 states, and this memo found no slot id in
-    the comment. The PM names each one's slot, or its owner, before F4-3b rewrites the comment.
-13. **Records for the PM / pmo to apply**: PF-4, PF-5 and PF-6 (§9.8); the color-well input line on
-    `#11-form-control-ua-rendering-fidelity`, the replacement trigger on `#11-dir-attribute-ua-rule-in-core`, and
-    the F-9 slot's `dir` clause (§9.5); the pointers of §9.3.
+10. **A sibling of PM 1168 Q1's ruling** (Appendix G's fourth compat row, `:1946`, and the restated edge).
+    PM 1173 (10) approved rev 3's E12b as an ordering; **PM 1174 withdrew that approval and reversed Q1 (b)**.
+    Under form B the row is a member of the one population like the others (§4.6), so the question of a sibling
+    is moot. The report of the correction to the user is the PM's (PM 1174).
+11. **The slice of `center`'s centering (PM 1168 Q5).** **Ruled (PM 1173 (11))**: F4-3b, as this memo placed it
+    (k12; Δ9). The two reasons stand: before F4-3a a hint on a slotted element beats `::slotted()` (B17), so a
+    conversion in F4-2 would turn c22 wrong; and in F4-2 the only hint form is the generator.
+12. **Six deferred items with no receiver** in `crates/dom/elidex-dom-compat/src/lib.rs:24`–`:35`. **Ruled**:
+    PM 1173 (12) asked for a record for each (the records file's Part A); PM 1176 registers them after the PM's
+    premise check; PM 1174 (2) set the owners of the two defects beside `blink`; PM 1195 (A5) gave the `-webkit-`
+    line no slot and its corrected ground to F4-3b. §5.3's F4-3b entry has each disposition. Rev 3 missed that the
+    same items are listed in `legacy_dom.rs:6`–`:13` too, and that two of the six are not deferred work at all
+    (R3 Ax3 MIN-3).
+13. **Records for the PM / pmo to apply.** **Ruled (PM 1176)**: held until this revision's approval PR lands,
+    then regenerated against it. The set, from this revision: PF-4 – PF-7 (§9.8); the color-well input line on
+    `#11-form-control-ua-rendering-fidelity`, the replacement trigger and the `bdo` input line on
+    `#11-dir-attribute-ua-rule-in-core`, the F-9 slot's `dir` clause, and the one-word edit of the `revert`
+    facet's note (§9.5); the pointers of §9.3, the line-box umbrella's pin record among them. None of them
+    describes E12b.
+
+**New in rev 4.**
+
+14. **The own-deferral counts of the umbrella PRs under form B** (§4.6). PM 1174 rules that a compat pin is its
+    exposer's own deferral. With A156's counts that brings PR-1d, and PR-1c if it fires one, to at most 3, the cap
+    IBP item 13 sets (decided by the user). Nothing passes the cap on the figures this memo can see, and the
+    figures are the deriver's. Reported because the cap is a user decision, and because a later pin on PR-1d
+    would have no room.
+15. **The gate of F4-3p-dir, F4-3p-ecs and F4-3p-dim.** PM 1167 item 3 lets F4-3a land ahead of `IBP-classify`
+    if it touches neither the `HtmlElementHandler` connection nor the unit model. The three prerequisites meet
+    that condition by what they edit (§5.1). The PM's lens for item 3 reads the same for them: rung 1, a defect
+    observable today (the `dir=auto` walk is not HTML's algorithm; the nested `cellpadding` cell); Ideal over
+    pragmatic, no reason to wait; Order B kept, since IBP's connection is untouched. The ruling named F4-3a only,
+    so the PM confirms the gate, or holds them behind `IBP-classify`.
+16. **One sentence for design doc 07 §7.6** (§4.3; R3 Ax5 MIN-4). "A deprecation record needs a `Legacy` status"
+    narrows §7.7's usage-only criterion for `Deprecated`. PM 1163 P3 kept the `Deprecated` layer on the ground
+    that dropping it "edits the ratified design SSoT, which needs the user"; this sentence edits the same SSoT's
+    criterion. The PM rules it, or takes it to the user. F4-1d does not land before that.
+17. **OQ-4** (§8.4): what F4-2 takes as "IBP's derivation" when `IBP-ua-display`'s plan-memo does not exist yet.
+18. **PF-7** (§9.8): a receiver for HTML §16.3.3's four equivalences other than `dir`'s, which are in no
+    program's population. The alternative, that LC-3 declares all five when it creates the table, is named
+    there; this memo does not redesign LC-3.
 
 ### §9.7 Scout questions (facts the slices' plans need; not blocking this memo)
 
@@ -2096,23 +2684,23 @@ points to §9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6
 - **SQ-5** — *answered in rev 3* (B19): there is no directionality algorithm outside the hint generator, and the
   selector matcher has no `:dir()` arm. `elidex-ecs` hosts tree algorithms over its own components, and
   `elidex-form-core` read-only derivations over the tree and form-control state; step 1 of *auto directionality*
-  reads a control's value, so the home is `elidex-form-core` (§1.1). F4-3b's plan re-greps at its base.
+  reads a control's value, so the home is `elidex-form-core` (§1.1). F4-3p-dir's plan re-greps at its base.
 - **SQ-6**: does elidex select a `source` for an `img` in a `picture` (HTML §4.8.3's dimension attribute source)?
-  If not, the fact's query returns the `img` itself, which is the spec's initial value. (F4-3b.)
+  If not, the fact's query returns the `img` itself, which is the spec's initial value. (F4-3p-ecs.)
 - **SQ-7**: what size does layout give a `canvas` that has `width` / `height` attributes, no author size and no
   drawn context, in `BrowserCore`? (c11u, k9; F4-0 measures it.)
 - **SQ-8**: do `IBP-classify`'s planned queries need a handler registered at run time to be visible (I19)? (An
   input line to its plan, §9.4.)
 
-### §9.8 Findings for the PM — slots this program found (PF-1, PF-2 registered; PF-4 – PF-6 proposed)
+### §9.8 Findings for the PM — slots this program found (PF-1, PF-2 registered; PF-4 – PF-7 proposed)
 
 PF-1 and PF-2 are the Plugin-first defects in the homes of the facets F4-1a deletes (PM 1162, OQ-1); the PM
-**registered both** (PM 1164). PF-4 – PF-6 are proposed slot texts for the PM to register; nothing here is applied
-by this PR. Each is a defect independent of F-4.
+**registered both** (PM 1164). PF-4 – PF-7 are proposed slot texts for the PM to register; nothing here is applied
+by this PR, and the records are held until its approval (PM 1176). Each is a defect independent of F-4.
 
 - **PF-1** — **registered (PM 1164)**: `#11-created-element-components-on-handler`, owner L3, **Re-eval-date**:
   2026-12-31 (ledger `project_open-defer-slots.md:1986`). *Defect*: which intrinsic components an element kind
-  gets at creation (DOM *create an element*; for elidex, `IframeData` for HTML `iframe`, HTML §4.8.5) is decided by
+  gets at creation (DOM §4.9 Interface Element's *create an element*; for elidex, `IframeData` for HTML `iframe`, HTML §4.8.5) is decided by
   a hard-coded tag test inside the canonical derivation, not on `HtmlElementHandler`. *Where*:
   `derive_created_element_components` (`crates/dom/elidex-custom-elements/src/created_element.rs:56`, the branch
   at `:71`), called by the parser (`crates/dom/elidex-html-parser/src/element_init.rs:109`) and `createElement`
@@ -2139,8 +2727,9 @@ by this PR. Each is a defect independent of F-4.
   missing in every mode: `width` / `height` → `aspect-ratio` on `canvas` (the plain form, the only mapping
   `canvas`'s attributes have), and → `aspect-ratio` (using dimension rules) on `img`, `video` and `input` in the
   Image Button state. All four are *current* features, so they are core (D-5). *Where they land*: the two forms as
-  functions beside the dimension form in `elidex-plugin`, with the non-negative integer rule (§1.8), and the four
-  mappings as core hint mappings of their handlers, in F-4's form. *Why deferred*: a mapping to a property that
+  functions beside the dimension form in `elidex-plugin` — the plain form with the non-negative integer rule,
+  the form using dimension rules with the dimension-value parser (§1.8) — and the four mappings as core hint
+  mappings of their handlers, in F-4's form. *Why deferred*: a mapping to a property that
   does not exist is dead code, and the property is layout work (preferred aspect ratio in sizing) outside this
   program's axes. *Check against IBP F14* (R1 Ax5 IMP-4): F14 is the natural-size contract of replaced elements, in
   the layout crates (IBP `:1185`); it is not the receiver of a cascade hint. Its named risk, "F14's
@@ -2151,7 +2740,7 @@ by this PR. Each is a defect independent of F-4.
 - **PF-5** — proposed `#11-html-presentational-hints-without-mapping` (R1 Ax3 MIN-3, Ax5 IMP-4; R2 Ax3 MIN-1, Ax4
   MIN-5). *Defect*: HTML §15 states presentational hints for which elidex has no mapping, so they are ignored in
   `BrowserCompat` too. The population is "§15's hint statements, less the registry's mappings", derived at the
-  trigger. Members known at `c1c71c31`, from §15.3.3, §15.3.4, §15.3.8, §15.4.3 and §15.5.13 as read for this
+  trigger. Members known at `fda881fb`, from §15.3.3, §15.3.4, §15.3.8, §15.4.3 and §15.5.13 as read for this
   memo (not a complete list): `align` on `embed`, `iframe`, `img`, `input` (Image Button) and `object`; `hspace` /
   `vspace` on `embed`, `img`, `object` and `input` (Image Button) — not on `iframe`, which §15.4.3 does not list
   for them; `iframe[frameborder]`; `border` on `object` and `input` (Image Button); `br[clear]`; `pre[wrap]`; `td`
@@ -2159,9 +2748,12 @@ by this PR. Each is a defect independent of F-4.
   `tr`; `col[width]`; `caption[align=bottom]`; the "align descendants" half of `center`'s and `div[align]`'s
   centering (§15.3.3); `marquee`'s rendering beyond its `display` (§15.5.13). Each is non-conforming under D-5
   (none is in its element's content-attribute list), so each is a compat overlay or compat unit when it lands.
-  *Why deferred*: none needs a mechanism beyond the one F4-3b lands, and each is new behaviour with no cell in the
-  census, so adding them inside F4-3b would make a move a feature PR; compat is best-effort under
-  Supported-surface testing. *Owner*: proposed **Layout** (the lane that owns the mapping form and
+  *Why deferred*: none needs a mechanism beyond the one F4-3b lands, and none is forced into F4-3b by a ruling
+  or by a cell. That is the difference from what F4-3b does add (R3 Ax3 MIN-5: rev 3's reason, that adding
+  them "would make a move a feature PR", did not say why c11i, MathML's `dir` and `center`'s hint are there):
+  `input`'s mapping is part of the family PM 1163 P1 moves to core (Δ4); MathML's mapping is forced by c15m the
+  moment HTML's becomes HTML-only (k11); `center`'s conversion is PM 1168 Q5's (Δ9). Each member here is new
+  compat behaviour that no existing cell needs, and compat is best-effort under Supported-surface testing. *Owner*: proposed **Layout** (the lane that owns the mapping form and
   `elidex-dom-compat`'s hints); the PM confirms. *Trigger*: F4-3b's landing — from then each member is one overlay
   in the form, and the slot's population is re-derived against the registry — or `IBP-ua-display` registering a
   remainder slot for §15's rules, which this could join. **Re-eval-date**: 2026-12-31.
@@ -2177,6 +2769,23 @@ by this PR. Each is a defect independent of F-4.
   slices edit the function only as a caller of signatures they change, and this memo does not call it production
   code (rev 2 did). *Owner*: proposed **L1** (paged media); the PM confirms. *Trigger*: print / PDF integration in
   the shell, or the next change to the function that is not such a caller edit. **Re-eval-date**: 2026-12-31.
+- **PF-7** — proposed `#11-html-obsolete-element-rendering-equivalences` (rev 4; R3 Ax5 IMP-5). *Defect*: HTML
+  §16.3.3 requires that user agents treat `listing`, `plaintext` and `xmp` elements as `pre` elements, and
+  `acronym` elements as `abbr` elements, "in terms of semantics and for purposes of rendering". Each is a "must"
+  outside §15, so by D-6 it holds in every engine mode. elidex declares none of the four. So in every mode a
+  `listing`, `plaintext` or `xmp` gets none of `pre`'s UA defaults (`ua.rs:16`, `:66`, `:73`, `:82`: `display:
+  block`, `white-space: pre`, the monospace family, the margins); after F4-2 it has a `display: block` of its
+  own under the compat registry only (c23, c24). `abbr` has no rule at this base, so `acronym`'s equivalence
+  decides nothing yet. *Why no program has it*: the list-counter program decides `dir → ul` only (its D-6 and
+  F-12); `IBP-ua-display`'s population is what the cell test finds for `display` in the production cascade, and
+  the other defaults of `pre` are outside it; rev 3 gave the four to `IBP-ua-display`. *Where it lands*: four
+  declarations in the registry's equivalence table, which LC-3 creates (D-6), each with T-EQ's cells for its
+  pair. Under this memo's reading (D-6 (b)) the equivalences also carry rules that name only `pre`: `<xmp wrap>`
+  and `<listing dir=auto>` get cells when `pre[wrap]`'s mapping (PF-5) and `pre[dir=auto]`'s rule exist. *Why
+  deferred*: the table does not exist before LC-3, and F-4 lands no equivalence. *Owner*: proposed **Layout**;
+  the PM confirms. *Trigger*: LC-3's landing. **Re-eval-date**: 2026-12-31. *The alternative, for the PM*: LC-3
+  declares all five when it creates the table — one section's five sentences, one lander. This memo does not
+  redesign LC-3's slice (§9.2), so it proposes the slot and names the alternative.
 
 ### §9.9 Records re-pointed to this program (PM 1162, OQ-2 (i'); PM 1163 P1, P4; PM 1168)
 
@@ -2190,14 +2799,18 @@ unchanged.
   P1; Δ6), and its `aspect-ratio` mapping is §9.8 PF-4's.
 - `#11-dir-attribute-ua-rule-in-core` (registered, PM 1148): moving the `dir` mapping to core is **F4-3b's**. The
   slot keeps the UA-rule position (§15.3.5's `[dir]` rules as a global-contribution rule), the `:dir()` question,
-  and the differences of the moved `dir=auto` walk from HTML §3.2.6.4 that F4-3b's plan does not fix (§1.1). Its
+  and the differences of the moved `dir=auto` walk from HTML §3.2.6.4 that F4-3p-dir's plan does not fix (§1.1). Its
   second trigger is replaced as §9.5 proposes.
 - `#11-css-wide-revert-keyword`'s facet (PM 1146 / PM 1161): the hint-origin part is **F4-3a's** (PM 1163 P4). The
-  facet keeps `revert`'s origin rollback. The PM updates the ledger entry (`:719`).
+  facet keeps `revert`'s origin rollback. The ledger entry (`:719`) already records it; its note says "F4-3", and
+  F4-3a is the slice (§9.5).
 - The list-counter memo's `dir` text, on three surfaces: amended by §4.4's record (PM 1163 P2), and its
-  user-ruling record annotated (PM 1168 Q2).
-- IBP's edge E12 and Appendix G's compat rows: amended by §4.6's record (PM 1168 Q1). The compat repairs are
-  **F4-2's**; PR-1a follows F4-2 (E12b).
+  user-ruling record annotated at two lines (PM 1168 Q2; PM 1174).
+- IBP: **nothing is re-pointed** (PM 1174; rev 3's entry here is withdrawn). E12 and Appendix G stand. The compat
+  members of `IBP-ua-display`'s population are **landed by F4-2** and pinned by their exposers until then, with
+  no order between F4-2 and PR-1a (§4.6).
+- The line-box umbrella: one pin record, proposed as the ledger row after A164 (§4.6).
+- `#11-dir-attribute-ua-rule-in-core`: one more input line, `bdo`'s rule text (§9.5).
 - `#11-form-control-ua-rendering-fidelity`: one input line, the color-well hint (§9.5).
 
 ---
@@ -2208,13 +2821,14 @@ unchanged.
 - Every HTML element that has a UA default has a handler (core in `elidex-plugin`, compat in `elidex-dom-compat`),
   and every UA default is a unit of a handler, an overlay, or a global contribution; a test enumerates the
   registry and finds no `rules` unit whose subject is not its owner, and no UA shadow sheet unit outside a
-  template (I23).
-- The census holds in every window, and every change in it is in the delta set (D-12): Δ1 – Δ8, and the mapping
-  deltas F4-3b's plan named, each with its spec sentence and cells. Every state-dependent unit is tested on an
-  element that meets its writer's precondition, on a static DOM, or is recorded unreachable with a forced-state
-  cell; every UA-origin source is in the census. T-ORD1 – T-ORD3, T-SPEC, T-HINT1 – T-HINT6, T-SH1 – T-SH3,
-  T-MODE1, T-ENTRY, T-NS2, T-DEP, T-FACT, T-CLS and T-REJ are tests (T-ORD4 and T-EQ land with the first
-  equivalence, in LC-3).
+  template (I23). A rule with no element subject is a unit of the HTML global contribution, which F4-1b created
+  and whose population a test pins (D-3).
+- The census holds in every window, and every change in it is in the delta set (D-12): Δ1 – Δ10, and the mapping
+  deltas the F4-3 plans named, each with its spec sentence and cells. Every rule is tested on a witness that
+  matches it (I28). Every state-dependent unit is tested on an element that meets its writer's precondition, on a
+  static DOM, or is recorded unreachable with a forced-state cell; every UA-origin source is in the census.
+  T-ORD1 – T-ORD3, T-SPEC, T-HINT1 – T-HINT6, T-SH1 – T-SH3, T-MODE1, T-ENTRY, T-NS2, T-BDO, T-WIT, T-DEP, T-FACT,
+  T-CLS and T-REJ are tests (T-ORD4 and T-EQ land with the first equivalence, in LC-3).
 - A unit's status is the one source of its layer: the core build and the compat install each reject a
   contribution of the other layer (T-REJ), the trait has no `spec_level()` method, and a test pins the list of
   contributions that carry a deprecation record (empty at this program's end unless a record was declared with its
@@ -2223,26 +2837,33 @@ unchanged.
   over it (T-HINT4, T-HINT5), and it wins over a normal UA declaration (T-HINT3).
 - No hint mapping function can read what its mapping did not declare: its input holds the declared dependencies'
   values only, and the DOM-side facts are queries in `elidex-ecs` and one module of `elidex-form-core` (§1.1).
-  `elidex-style` holds no DOM algorithm for them. The dimension form has one implementation, in `elidex-plugin`;
+  `elidex-style` holds no DOM algorithm for them. `elidex-bidi` has one first-strong function, HTML's
+  three-valued one, and `elidex-dom-compat` lists no dependency it does not use. The dimension form has one implementation, in `elidex-plugin`;
   the ignoring-zero and pixel-length forms have one each, in `elidex-dom-compat`, and no core mapping calls them.
 - `git grep -n -E 'EngineMode|StyleCompatPolicy' -- crates/css/elidex-style` → 0 lines (control: the same pattern
   over `crates/shell/elidex-shell/src/lib.rs` → non-zero).
 - No comment or rustdoc states #408's criterion with an exception; the criterion is stated once, at the layer
   function.
-- §4.3's, §4.4's and §4.6's records exist in this memo; their ledger pointers are the PM's / pmo's to apply. OQ-1 –
-  OQ-3's outcomes (rev 1.1, PM 1162), P1 – P6's (rev 2, PM 1163) and those of PM 1164 (A), PM 1167 and PM 1168 (rev
-  3) are folded. §9.8's proposed slot texts (PF-4 – PF-6), §9.5's proposals and §9.9's re-pointings are the PM's /
-  pmo's to apply.
-- The compat rows of IBP Appendix G are units of their elements' compat handlers (c23), landed before PR-1a.
+- §4.3's and §4.4's records and §4.6's reading exist in this memo; their ledger pointers, and the line-box
+  umbrella's pin record, are the PM's / pmo's to apply, after this memo's approval (PM 1176). OQ-1 – OQ-3's
+  outcomes (rev 1.1, PM 1162), P1 – P6's (rev 2, PM 1163), those of PM 1164 (A), PM 1167 and PM 1168 Q2 – Q5 (rev
+  3) and those of PM 1174 and PM 1195 (A5) (rev 4) are folded; OQ-4 is ruled before F4-2's plan. §9.8's proposed
+  slot texts (PF-4 – PF-7), §9.5's proposals and §9.9's re-pointings are the PM's / pmo's to apply.
+- The compat members of the population `IBP-ua-display` derives are units of their elements' compat handlers
+  (c23), each landed once, by F4-2, from IBP's derivation. **No F-4 slice was ordered ahead of an IBP sub-PR or
+  an umbrella PR** (I24; IBP §0.6 item 12): a compat cell an umbrella PR fired before F4-2 was pinned by that
+  PR, and F4-2 flipped it.
 - `HtmlElementHandler` has no `create_element`, `parse_behavior` or `accessibility_role`, and `elidex-plugin` has no
   `ElementData`, `ParseBehavior`, `AccessibilityRole` or `Attributes` alias (OQ-1 (a)):
   `git grep -n -E 'ElementData|ParseBehavior|AccessibilityRole|fn parse_behavior|fn accessibility_role' -- crates`
-  → 0 lines (control at `c1c71c31`: the same command → non-zero under `crates/core/elidex-plugin/`).
+  → 0 lines (control at `fda881fb`: the same command → non-zero under `crates/core/elidex-plugin/`).
 - The `width` / `height` hints of `embed`, `iframe`, `object`, `video`, `input` (Image Button) and `img`, and the
   `dir`-attribute hint, apply in every mode and at every entry (c11, c11i, c13; OQ-2 (i')). `canvas` has no
   dimension hint in any mode (c11c; PM 1163 P1), and its used size did not turn wrong (c11u, k9) — or, if k9's
-  second case held, that part is recorded as waiting on the PM's sequencing against IBP F14. `dir` gives a hint on
-  HTML elements and, for `ltr` / `rtl`, on MathML elements, and on no other (T-NS2). The aspect-ratio
+  second case held, the hint is a compat overlay on `canvas`, a named defect whose removal has a receiver the PM
+  sequenced against IBP F14. `dir` gives a hint on HTML elements and, for `ltr` / `rtl`, on MathML elements, and
+  on no other (T-NS2); it never overrides a UA rule's `unicode-bidi` (T-BDO; k14), and `center`'s centering is a
+  hint (c22). The aspect-ratio
   mappings are not part of this program's end state: they are §9.8 PF-4's.
 - Design doc 07 §7.2 / §7.6 and the architecture notes describe the trait and the registry that exist.
 - LC-3 can start: a core hint mapping, a core rule unit and an overlay can each be added by editing one handler
@@ -2303,7 +2924,7 @@ unchanged.
   - *Sent to the PM* (§9.6 (4) – (9)): the window's sequencing; `canvas`'s size under k9; where F4-3a sits;
     `li[value]`'s conditional listing; the state reconcilers at the entries; the reading of P2's first constraint.
 - **Rev 3 (2026-11-27)** — folds R2 (7f7745c1; ~0/12/34), PM 1164 (A), PM 1167 and PM 1168. Structural. Re-anchored
-  to main `c1c71c31` (merged; §0.1).
+  to main `c1c71c31` (merged).
   - *Slices.* `tt`'s compat handler, the compat install and both status checks land in F4-1b with the core
     sheet's move, so no window has `tt` without a home or with a false status; Δ2 moves to W1; the core sheet's
     subject set is pinned so that no obsolete rule enters it (R2 Ax3 IMP-1). F4-2 is the legacy sheet's move and
@@ -2346,3 +2967,50 @@ unchanged.
     1168 Q1; the slice of `center`'s conversion, which this memo places in F4-3b where PM 1168 Q5 names F4-2;
     six deferred items with no receiver in a doc comment this program rewrites; PF-4 – PF-6 and three ledger
     edits.
+- **Rev 4 (2026-11-28)** — folds R3 (5d8fd717; raw 0/14/33, about twelve unique IMPs), PM 1174 (the terminator
+  fired; form B), PM 1173 (11), PM 1174 (2), PM 1176 and PM 1195 (A5). Structural at the seam with IBP.
+  Re-anchored to main `fda881fb` (merged; no cited file moved, §0.1).
+  - *Form B (PM 1174).* PM 1168 Q1 (b) is reversed and E12b withdrawn. §4.6 is rewritten: IBP is not amended;
+    `IBP-ua-display` derives the whole Appendix G population; its compat members are A102 divergences, pinned by
+    their exposers under IBP §0.6 items 7, 12 and 13, with F4-2 as the flip event; F4-2 lands them from IBP's
+    derivation. Swept on three surfaces. *Statements*: the header, §0.2, D-6, D-16, §1.1, §1.3, §1.5, §3 (two new
+    rows, §15.3.1 and §15.5.13), §4.4 (iii), §7.3. *Obligations*: §5.1's F4-2 row, §5.3's F4-2 entry, §9.4's
+    `IBP-ua-display` input lines, §10. *Consequences*: k13 withdrawn, c23 / c24, Δ8, §9.3's pointers, §9.6 (2),
+    (4) and (10), §9.9, the line-box umbrella's pin record (its target named; none exists today), and the
+    own-deferral counts. §2 gains axis K with I24 – I27 and its pairwise intersections. This resolves R3 Ax5
+    IMP-1 (g), IMP-3 (i) and the seam (l: Ax2 IMP-3 = Ax3 IMP-3 = Ax5 IMP-4).
+  - *One home for the global contribution* (l). F4-1b creates the HTML global contribution, with its lookup step,
+    T-ORD3 and a pinned population (D-3, I26); rev 3's "lands with its first member, in F4-3b" left a rule with
+    no home in one order.
+  - *R3's other IMPs.* (a) Ax2 IMP-1 with Ax4 MIN-3: Δ10 and k14, cells c13b / c13i, T-BDO, B25; MathML's
+    `unicode-bidi` named in Δ7 (c15mu). (b) Ax2 IMP-2: D-5's evidence is the defining specification of the
+    element's namespace. (c) Ax2 IMP-4: the census derives a witness with its tree position and at-rule
+    condition and asserts the match (I28, T-WIT); F4-1b's equality proof covers every UA-origin source. (d) Ax3
+    IMP-1: the terminality test applied in both directions — F4-3p-dir, F4-3p-ecs, F4-3p-dim out of F4-3b, and
+    F4-1d out of F4-2; the rule's base case restated without "whatever the number of axes". (e) Ax3 IMP-2: in
+    k9's wait branch the `canvas` hint is a compat overlay, non-conforming by D-5 as a default no specification
+    states. (f) Ax3 IMP-4: the probe's ancestor-tag dimension, its cost formula and the one allowed reduction.
+    (h) Ax5 IMP-2: the umbrella record, restated for form B (B29, §4.6). (j) Ax5 IMP-5: LC-3 is the equivalence
+    table's one creator; the other four equivalences get PF-7. (k) Ax5 IMP-6: `:1955` is annotated, not
+    rewritten.
+  - *R3's MINs* (33 raw; all fixed, none classed FP). Ax1: MIN-1 (§3's forms row), MIN-2 (the form-core crate
+    doc), MIN-3 (the two-valued first-strong function is deleted), MIN-4 (the compat crate's dependencies; B32),
+    MIN-5 (the `ol[type]` keyword table, §1.8), MIN-6 (MathML's contribution has a home; B30), MIN-7 (the
+    "lower the component" candidate, and `:dir()`'s cost); its note on UAX #9 P2 (§1.1). Ax2: MIN-1 (I8: key
+    against reach), MIN-2 (c15mu), MIN-3 (the assigned-nodes source), MIN-4 (I11 and T-FACT have every `dir=auto`
+    input), MIN-5 (what carries a status; what a contribution is), MIN-6 (loops and a work stack, not "no
+    recursion"), MIN-7 (= Ax1 MIN-1). Ax3: MIN-1 (the E0 §5 item 3 row lists every delta; Δ9 is a program delta;
+    Δ8's kind against its members), MIN-2 (D-16's second half: its reason, and a feature pin), MIN-3 (the crate
+    doc's items, with `legacy_dom.rs`; PM 1174 (2), PM 1195 (A5)), MIN-4 (the test cuts where it can; the one
+    two-step kept, with its reason), MIN-5 (PF-5's why-deferred), MIN-6 (F4-3a's own window). Ax4: MIN-1 (SVG 2
+    §6.6), MIN-2 (= Ax1 MIN-1), MIN-3 (with (a)), MIN-4 (§1.8's integer row), MIN-5 (§3's §16.1 row), MIN-6 (DOM
+    §4.9). Ax5: MIN-1 (= Ax3 MIN-1), MIN-2 (moot: E12b is withdrawn), MIN-3 (§4.4 has `:715`), MIN-4 (the §7.6
+    sentence goes to the PM; E0 §1a re-read), MIN-5 (the ledger note is already applied), MIN-6 (F4-3a's gate
+    without "after F4-2"), MIN-7 (`elidex-form-core/src/lib.rs` in the near-1000 list).
+  - *PM 1195 (A5).* `DROP_PROPERTIES`' ground is restated (B28), `text-size-adjust` and the absence of a
+    `font-smoothing` specification are looked up (§3.2), and F4-3b carries the corrected ground. No slot.
+  - *Not changed, with the citation.* R3 Ax3's FP (PR-1a waiting longer) is moot: nothing of IBP's waits for F-4
+    now. R3 Ax4's FP (D-9's author-level reading): PM 1163 P4. R3 Ax5's five FPs stand as that report classed
+    them, except the first (the `:1946` row under PM 1173 (10)), which form B makes moot.
+  - *Open, and sent to the PM* (§8.4; §9.6 (14) – (18)): OQ-4; the own-deferral counts; the gate of the three
+    F4-3 prerequisites; the §7.6 sentence; PF-7.
