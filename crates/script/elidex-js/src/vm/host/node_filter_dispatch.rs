@@ -11,6 +11,7 @@
 
 use elidex_dom_api::traversal::{FilterAction, FilterError, NodeFilterResult};
 use elidex_ecs::Entity;
+use elidex_script_session::ScriptFailure;
 
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::VmInner;
@@ -24,12 +25,17 @@ use super::super::VmInner;
 ///
 /// `filter_id` is the opaque ObjectId bits of the JS callback, or
 /// `None` for "no filter" (every node ACCEPTed without callback).
+///
+/// **The `pending_error` invariant.** `accept` returns
+/// `Err(FilterError::Script(_))` only after `pending_error = Some(value)`;
+/// the proto consumes `pending_error` in the `Script` arm of the traversal
+/// result ([`Self::take_script_error`]) and nowhere else.  The value is the
+/// `VmError` itself, so its kind reaches the script's `throw_error`
+/// unchanged.
 pub(super) struct JsFilter<'ctx, 'a> {
     pub(super) ctx: &'ctx mut NativeContext<'a>,
     pub(super) filter_id: Option<u64>,
-    /// Pending VmError surfaced through `FilterError::Throw` —
-    /// returned to the caller via [`Self::take_pending_error`] so
-    /// the original JS exception propagates without being masked.
+    /// The error behind a `FilterError::Script` (the invariant above).
     pub(super) pending_error: Option<VmError>,
 }
 
@@ -42,8 +48,18 @@ impl<'ctx, 'a> JsFilter<'ctx, 'a> {
         }
     }
 
-    pub(super) fn take_pending_error(&mut self) -> Option<VmError> {
-        self.pending_error.take()
+    /// The `Script` arm of a traversal result: the error `accept` stored.
+    /// Without one the invariant is breached; the step then fails with an
+    /// internal error, never a value.
+    pub(super) fn take_script_error(&mut self) -> VmError {
+        let pending = self.pending_error.take();
+        debug_assert!(
+            pending.is_some(),
+            "JsFilter pending_error invariant breached: FilterError::Script without a pending error"
+        );
+        pending.unwrap_or_else(|| {
+            VmError::internal("NodeFilter failed without a pending error (pending_error invariant)")
+        })
     }
 }
 
@@ -70,12 +86,12 @@ impl FilterAction for JsFilter<'_, '_> {
             Ok(Some(c)) => c,
             Err(e) => {
                 self.pending_error = Some(e);
-                return Err(FilterError::Throw);
+                return Err(FilterError::Script(ScriptFailure));
             }
             Ok(None) => {
                 self.pending_error =
                     Some(VmError::type_error("NodeFilter callback is not callable."));
-                return Err(FilterError::Throw);
+                return Err(FilterError::Script(ScriptFailure));
             }
         };
 
@@ -86,14 +102,14 @@ impl FilterAction for JsFilter<'_, '_> {
             Ok(v) => v,
             Err(e) => {
                 self.pending_error = Some(e);
-                return Err(FilterError::Throw);
+                return Err(FilterError::Script(ScriptFailure));
             }
         };
 
         // WebIDL `unsigned short` coercion + classify.
         let n = super::super::coerce::to_uint16(self.ctx.vm, result_val).map_err(|e| {
             self.pending_error = Some(e);
-            FilterError::Throw
+            FilterError::Script(ScriptFailure)
         })?;
         Ok(NodeFilterResult::from_unsigned_short(n))
     }

@@ -14,7 +14,7 @@ use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
     IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ParentMessage,
-    ScriptContext, ScriptEngine, StorageChange, WindowOpenIntent,
+    ScriptContext, ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
 };
 
 use crate::vm::host_data::HostData;
@@ -179,7 +179,7 @@ impl ScriptEngine for ElidexJsEngine {
         // §8.1.3.4), the script does not run — a silent success, not an error.
         if !self.scripts_allowed() {
             return EvalResult {
-                success: true,
+                outcome: Ok(()),
                 error: None,
             };
         }
@@ -190,11 +190,11 @@ impl ScriptEngine for ElidexJsEngine {
         // "clean up after running script").
         match self.vm.eval(source) {
             Ok(_) => EvalResult {
-                success: true,
+                outcome: Ok(()),
                 error: None,
             },
             Err(e) => EvalResult {
-                success: false,
+                outcome: Err(ScriptFailure),
                 error: Some(e.to_string()),
             },
         }
@@ -208,7 +208,7 @@ impl ScriptEngine for ElidexJsEngine {
         passive: bool,
         is_handler: bool,
         _ctx: &mut ScriptContext<'_>,
-    ) {
+    ) -> Result<(), ScriptFailure> {
         // Fail-loud BATCH-BIND contract, for every listener kind: dispatch runs
         // assuming bound (see the `ElidexJsEngine` BATCH-BIND doc). The batch-bind bracket in
         // pipeline.rs relies on this assert, independent of whether a
@@ -241,10 +241,10 @@ impl ScriptEngine for ElidexJsEngine {
         //    step 2, which processes only listeners "whose removed is
         //    false").
         let Some(host) = self.vm.host_data() else {
-            return;
+            return Ok(());
         };
         let Some(listener_obj_id) = host.get_listener(listener_id) else {
-            return;
+            return Ok(());
         };
 
         // 2. Build target / currentTarget wrappers via the cached
@@ -272,7 +272,7 @@ impl ScriptEngine for ElidexJsEngine {
                 .inner
                 .create_event_object(event, target_wrapper, current_wrapper, passive);
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let _ = g.call(
+        let called = g.call(
             listener_obj_id,
             JsValue::Object(current_wrapper),
             &[JsValue::Object(event_obj_id)],
@@ -290,6 +290,15 @@ impl ScriptEngine for ElidexJsEngine {
         }
         // `g` drops here; restores stack to pre-push length, even
         // if the listener body panicked under `catch_unwind`.
+        drop(g);
+        // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
+        // is reported. The embedder-side diagnostic channel is deferred to
+        // `#11-embedder-diagnostic-channel`; until then the report is the
+        // stderr stand-in, in `observer_common.rs`'s form.
+        called.map(|_| ()).map_err(|err| {
+            eprintln!("[JS Listener Error] {err:?}");
+            ScriptFailure
+        })
     }
 
     fn remove_listener(&mut self, listener_id: ListenerId) {
@@ -345,11 +354,11 @@ impl ScriptEngine for ElidexJsEngine {
             .into_iter()
             .map(|r| match r {
                 Ok(()) => EvalResult {
-                    success: true,
+                    outcome: Ok(()),
                     error: None,
                 },
                 Err(e) => EvalResult {
-                    success: false,
+                    outcome: Err(ScriptFailure),
                     error: Some(e.to_string()),
                 },
             })

@@ -48,7 +48,7 @@ fn eval_runs_when_unsandboxed() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     let r = ScriptEngine::eval(&mut engine, "globalThis.ran = true;", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     assert!(global_true(&mut engine, "ran"));
 }
 
@@ -65,7 +65,7 @@ fn eval_gate_silent_success_when_scripts_disabled() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     let r = ScriptEngine::eval(&mut engine, "globalThis.ran = true;", &mut ctx);
     assert!(
-        r.success,
+        r.outcome.is_ok(),
         "scripting-disabled eval is a silent success, not an error"
     );
     assert!(
@@ -84,7 +84,7 @@ fn eval_runs_when_sandbox_grants_allow_scripts() {
         .set_sandbox_flags(elidex_plugin::parse_sandboxing_directive("allow-scripts"));
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     let r = ScriptEngine::eval(&mut engine, "globalThis.ran = true;", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     assert!(
         global_true(&mut engine, "ran"),
         "allow-scripts re-enables scripting"
@@ -104,7 +104,7 @@ fn bracket_allows_dom_touching_eval() {
         &mut ctx,
     );
     engine.unbind();
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     assert!(global_true(&mut engine, "hasDoc"));
 }
 
@@ -127,11 +127,13 @@ fn drain_timers_returns_one_result_per_callback() {
 
     assert_eq!(results.len(), 2, "one EvalResult per fired callback");
     assert!(
-        results.iter().any(|r| r.success),
+        results.iter().any(|r| r.outcome.is_ok()),
         "the non-throwing callback reports success"
     );
     assert!(
-        results.iter().any(|r| !r.success && r.error.is_some()),
+        results
+            .iter()
+            .any(|r| r.outcome.is_err() && r.error.is_some()),
         "the throwing callback reports an error"
     );
     assert!(
@@ -246,7 +248,9 @@ fn with_bound_runs_then_unbinds() {
     // stay valid (the `with_bound` contract).
     let ok = unsafe {
         engine.with_bound(&mut ctx, |e, c| {
-            ScriptEngine::eval(e, "globalThis.inside = true;", c).success
+            ScriptEngine::eval(e, "globalThis.inside = true;", c)
+                .outcome
+                .is_ok()
         })
     };
     assert!(ok, "with_bound returns the closure's value");
@@ -279,7 +283,7 @@ fn drain_timers_excludes_abort_signal_timeout_fires() {
         1,
         "AbortSignal.timeout internal fire is excluded; only the user setTimeout yields an EvalResult"
     );
-    assert!(results[0].success);
+    assert!(results[0].outcome.is_ok());
 }
 
 #[test]
@@ -303,7 +307,7 @@ fn drain_reactions_composes_and_is_noop_on_empty_queue() {
     // Engine stays usable after the drain.
     let after = ScriptEngine::eval(&mut engine, "globalThis.ok = true;", &mut ctx);
     engine.unbind();
-    assert!(after.success);
+    assert!(after.outcome.is_ok());
     assert!(global_true(&mut engine, "ok"));
 }
 
@@ -407,7 +411,7 @@ fn drop_unbound_engine_runs_document_teardown() {
             "customElements.define('x-drop', class extends HTMLElement {});",
             ctx,
         );
-        assert!(r.success, "define must succeed: {:?}", r.error);
+        assert!(r.outcome.is_ok(), "define must succeed: {:?}", r.error);
     });
     // `with_bound`'s guard unbound the VM: this is the unbound-Drop arm.
     assert!(!engine.vm().is_bound());

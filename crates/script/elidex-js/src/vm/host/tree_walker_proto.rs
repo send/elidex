@@ -36,6 +36,7 @@ use elidex_dom_api::traversal::{
     step_with_filter_previous_sibling, FilterError, TreeWalker,
 };
 use elidex_ecs::Entity;
+use elidex_script_session::ScriptFailure;
 
 use super::super::shape;
 use super::super::value::{
@@ -338,7 +339,7 @@ where
         what_to_show,
     };
 
-    let result = {
+    let result: Result<Option<Entity>, VmError> = {
         let mut filter = JsFilter::new(ctx, filter_id);
         // Snapshot the dom pointer separately so the filter borrow
         // and step call don't conflict.
@@ -347,16 +348,23 @@ where
         // call (no other path can deallocate the bound EcsDom while
         // a VM call is in flight — same contract as `host().dom()`).
         let dom = unsafe { &*dom_ptr };
-        let step_result = step(&mut walker, dom, &mut filter);
-        if let Some(err) = filter.take_pending_error() {
-            // Reset active-flag before propagating user throw.
-            let host = filter.ctx.host();
-            if let Some(state) = host.tree_walker_states.get_mut(&walker_id) {
-                state.active = false;
+        match step(&mut walker, dom, &mut filter) {
+            // DOM §6 *filter* step 6: unset the active flag and rethrow; the
+            // step writes nothing (`current_node` is left as it was).
+            Err(FilterError::Script(ScriptFailure)) => {
+                let err = filter.take_script_error();
+                let host = filter.ctx.host();
+                if let Some(state) = host.tree_walker_states.get_mut(&walker_id) {
+                    state.active = false;
+                }
+                return Err(err);
             }
-            return Err(err);
+            Err(FilterError::AlreadyActive) => Err(VmError::dom_exception(
+                filter.ctx.vm.well_known.dom_exc_invalid_state_error,
+                format!("Failed to execute '{method}' on 'TreeWalker': filter is already active."),
+            )),
+            Ok(found) => Ok(found),
         }
-        step_result
     };
 
     // Reset active + write back current_node.
@@ -368,17 +376,9 @@ where
         }
     }
 
-    match result {
-        Ok(Some(e)) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
-        // `FilterError::Throw` arm shares this body — the filter's
-        // `pending_error` was already drained on the throw path
-        // (we surfaced it earlier via `return Err(...)`), so the
-        // method appears null-returning to JS here.
-        Ok(None) | Err(FilterError::Throw) => Ok(JsValue::Null),
-        Err(FilterError::AlreadyActive) => Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_state_error,
-            format!("Failed to execute '{method}' on 'TreeWalker': filter is already active."),
-        )),
+    match result? {
+        Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
+        None => Ok(JsValue::Null),
     }
 }
 

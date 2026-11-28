@@ -4,6 +4,7 @@
 //! `TreeWalker` and `NodeIterator` interfaces.
 
 use elidex_ecs::{EcsDom, Entity, NodeKind};
+use elidex_script_session::ScriptFailure;
 
 // ---------------------------------------------------------------------------
 // whatToShow constants (WHATWG DOM §7.1)
@@ -381,8 +382,9 @@ pub enum FilterError {
     /// per WHATWG §7.2 "TreeWalker filter is active flag", re-entrant
     /// invocation throws `InvalidStateError`.
     AlreadyActive,
-    /// The JS callback threw — propagated up the traversal step.
-    Throw,
+    /// The callback failed; the engine holds the error and propagates it
+    /// when the traversal step returns (DOM §6 *filter* step 6).
+    Script(ScriptFailure),
 }
 
 /// Callback dispatch trait for filtered traversal.

@@ -87,7 +87,7 @@ mod storage {
              localStorage.removeItem('k');",
             &mut ctx,
         );
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
 
         // The queue survives unbind (the shell drains after the bracket
@@ -134,7 +134,7 @@ mod storage {
              localStorage.removeItem('missing');",
             &mut ctx,
         );
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         let changes = engine.take_pending_storage_changes();
         assert_eq!(
             changes.len(),
@@ -149,7 +149,7 @@ mod storage {
             "localStorage.clear(); localStorage.clear();",
             &mut ctx,
         );
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
         let changes = engine.take_pending_storage_changes();
         assert_eq!(
@@ -176,7 +176,7 @@ mod storage {
             "localStorage.x = '1'; delete localStorage.x;",
             &mut ctx,
         );
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
         let changes = engine.take_pending_storage_changes();
         assert_eq!(changes.len(), 2, "{changes:?}");
@@ -202,7 +202,7 @@ mod storage {
              sessionStorage.clear();",
             &mut ctx,
         );
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
         assert!(engine.take_pending_storage_changes().is_empty());
     }
@@ -222,7 +222,7 @@ mod storage {
         let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
         bind_engine(&mut engine, &mut ctx);
         let r = ScriptEngine::eval(&mut engine, "localStorage.setItem('k', 'v');", &mut ctx);
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
 
         let changes = engine.take_pending_storage_changes();
@@ -244,7 +244,7 @@ mod storage {
         let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
         bind_engine(&mut engine, &mut ctx);
         let r = ScriptEngine::eval(&mut engine, "localStorage.setItem('k', 'v');", &mut ctx);
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         engine.unbind();
 
         // Post-install the natives route through the manager (the value is
@@ -270,7 +270,7 @@ mod storage {
         let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
         bind_engine(&mut engine, &mut ctx);
         let r = ScriptEngine::eval(&mut engine, "localStorage.setItem('k', 'v');", &mut ctx);
-        assert!(r.success, "{:?}", r.error);
+        assert!(r.outcome.is_ok(), "{:?}", r.error);
         assert_eq!(eval_string(&mut engine, "localStorage.getItem('k')"), "v");
         engine.unbind();
 
@@ -292,7 +292,7 @@ fn open_with_higher_version_enqueues_versionchange_request() {
     bind_engine(&mut engine, &mut ctx);
     // Fresh (lazily-created in-memory) backend: version 0 → 3 upgrade.
     let r = ScriptEngine::eval(&mut engine, "indexedDB.open('mydb', 3);", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     let reqs = engine.take_pending_idb_versionchange_requests();
@@ -315,13 +315,13 @@ fn reopen_at_current_version_enqueues_nothing() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "indexedDB.open('db2', 1);", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     // The creating open (0 → 1) enqueued one request.
     assert_eq!(engine.take_pending_idb_versionchange_requests().len(), 1);
 
     // A second open at the CURRENT version needs no upgrade → no request.
     let r = ScriptEngine::eval(&mut engine, "indexedDB.open('db2', 1);", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
     assert!(engine.take_pending_idb_versionchange_requests().is_empty());
 }
@@ -335,13 +335,13 @@ fn delete_database_enqueues_versionchange_request_with_null_new_version() {
     // Create the database at version 2 (this open enqueues its own request —
     // drained below so the deletion's request is observed in isolation).
     let r = ScriptEngine::eval(&mut engine, "indexedDB.open('deldb', 2);", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     assert_eq!(engine.take_pending_idb_versionchange_requests().len(), 1);
 
     // IndexedDB-3 §5.3 *delete a database* step 6: fire versionchange with
     // db's version and NULL at other contexts' connections.
     let r = ScriptEngine::eval(&mut engine, "indexedDB.deleteDatabase('deldb');", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
     let reqs = engine.take_pending_idb_versionchange_requests();
     assert_eq!(reqs.len(), 1, "{reqs:?}");
@@ -367,7 +367,7 @@ fn opaque_origin_idb_versionchange_request_carries_identity_key_not_null() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "indexedDB.open('odb', 1);", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     let reqs = engine.take_pending_idb_versionchange_requests();
@@ -421,7 +421,7 @@ fn delete_nonexistent_database_enqueues_nothing() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "indexedDB.deleteDatabase('ghost');", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
     assert!(engine.take_pending_idb_versionchange_requests().is_empty());
 }
@@ -439,7 +439,7 @@ fn window_focus_sets_pending_flag_and_take_drains_it() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "window.focus();", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     // Drain semantics: true ONCE, then false until the next request.
@@ -468,7 +468,7 @@ fn iframe_depth_routes_post_message_to_parent_fifo() {
          window.postMessage('again', '*');",
         &mut ctx,
     );
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     assert_eq!(
         eval_string(&mut engine, "globalThis.got ? 'delivered' : 'suppressed'"),
         "suppressed",
@@ -512,7 +512,7 @@ fn iframe_post_message_target_origin_normalized_to_origin() {
         "window.postMessage('m', 'https://parent.example:8443/path?q=1#frag');",
         &mut ctx,
     );
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     let msgs = engine.take_pending_parent_messages();
@@ -537,7 +537,7 @@ fn iframe_post_message_opaque_sender_origin_is_null() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "window.postMessage('m', '*');", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     let msgs = engine.take_pending_parent_messages();
@@ -558,7 +558,7 @@ fn iframe_post_message_opaque_sender_slash_target_is_identity_key() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "window.postMessage('m', '/');", &mut ctx);
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     let msgs = engine.take_pending_parent_messages();
@@ -591,7 +591,7 @@ fn iframe_post_message_opaque_url_target_is_fail_closed() {
         "window.postMessage('m', 'data:text/html,x');",
         &mut ctx,
     );
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
 
     // Fail-closed: undeliverable opaque target → nothing enqueued.
@@ -618,7 +618,7 @@ fn iframe_post_message_throwing_tostring_surfaces_before_fail_closed() {
         &mut ctx,
     );
     assert!(
-        !r.success,
+        r.outcome.is_err(),
         "a throwing toString must surface before the fail-closed drop"
     );
     engine.unbind();
@@ -639,7 +639,7 @@ fn top_level_post_message_self_delivers_and_fifo_stays_empty() {
          window.postMessage('hello', '*');",
         &mut ctx,
     );
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
     assert_eq!(
         eval_string(&mut engine, "globalThis.got ? 'delivered' : 'suppressed'"),
         "delivered",
@@ -672,7 +672,7 @@ fn deliver_idb_versionchange_fires_on_open_connections() {
          };",
         &mut ctx,
     );
-    assert!(r.success, "{:?}", r.error);
+    assert!(r.outcome.is_ok(), "{:?}", r.error);
 
     // Another db's broadcast is a no-op for this connection.
     engine.deliver_idb_versionchange("otherdb", 1, Some(2));

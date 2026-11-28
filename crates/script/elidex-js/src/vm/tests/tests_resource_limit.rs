@@ -453,7 +453,10 @@ fn rl_computed_accessor_key_error_is_catchable() {
 mod boundary {
     use elidex_ecs::{Attributes, EcsDom, Entity};
     use elidex_script_session::event_dispatch::{script_dispatch_event, DispatchEvent};
-    use elidex_script_session::{EventListeners, ListenerId, ScriptEngine, SessionCore};
+    use elidex_script_session::{
+        EvalResult, EventListeners, ListenerId, ScriptContext, ScriptEngine, ScriptFailure,
+        SessionCore,
+    };
 
     use super::*;
     use crate::engine::ElidexJsEngine;
@@ -509,6 +512,77 @@ mod boundary {
         (registered, callable)
     }
 
+    /// A `ScriptEngine` that forwards to the VM engine and records what each
+    /// `call_listener` returned, so a cell driving the session loop
+    /// (`script_dispatch_event`, which consumes the result) can read it.
+    struct Recording<'e> {
+        inner: &'e mut ElidexJsEngine,
+        calls: Vec<Result<(), ScriptFailure>>,
+    }
+
+    impl ScriptEngine for Recording<'_> {
+        fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult {
+            self.inner.eval(source, ctx)
+        }
+
+        fn call_listener(
+            &mut self,
+            listener_id: ListenerId,
+            event: &mut DispatchEvent,
+            current_target: Entity,
+            passive: bool,
+            is_handler: bool,
+            ctx: &mut ScriptContext<'_>,
+        ) -> Result<(), ScriptFailure> {
+            let r = self.inner.call_listener(
+                listener_id,
+                event,
+                current_target,
+                passive,
+                is_handler,
+                ctx,
+            );
+            self.calls.push(r);
+            r
+        }
+
+        fn remove_listener(&mut self, listener_id: ListenerId) {
+            self.inner.remove_listener(listener_id);
+        }
+
+        fn run_microtasks(&mut self, ctx: &mut ScriptContext<'_>) {
+            self.inner.run_microtasks(ctx);
+        }
+
+        fn drain_reactions(&mut self, ctx: &mut ScriptContext<'_>) {
+            self.inner.drain_reactions(ctx);
+        }
+
+        fn drain_timers(&mut self, ctx: &mut ScriptContext<'_>) -> Vec<EvalResult> {
+            self.inner.drain_timers(ctx)
+        }
+
+        fn bound_dom_mut(&mut self) -> Option<&mut EcsDom> {
+            self.inner.bound_dom_mut()
+        }
+    }
+
+    /// Dispatch `x` at `target` through the session loop; the results of the
+    /// listener calls in order.
+    fn dispatch_recorded(
+        engine: &mut ElidexJsEngine,
+        target: Entity,
+        ctx: &mut ScriptContext<'_>,
+    ) -> Vec<Result<(), ScriptFailure>> {
+        let mut rec = Recording {
+            inner: engine,
+            calls: Vec::new(),
+        };
+        let mut event = DispatchEvent::new_composed("x", target);
+        script_dispatch_event(&mut rec, &mut event, ctx);
+        rec.calls
+    }
+
     /// The `ScriptEngine` half of `rl_vm_eval_compile_resource_limit_kind`:
     /// `ElidexJsEngine::eval` keeps the compile channel's kind.
     pub(super) fn script_engine_eval_compile_half() {
@@ -516,7 +590,7 @@ mod boundary {
         with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
             let n = dry_run(CheckKind::Compile, || {
                 let r = ScriptEngine::eval(engine, "1", ctx);
-                assert!(r.error.is_none(), "dry run: {:?}", r.error);
+                assert_eq!(r.outcome, Ok(()), "dry run: {:?}", r.error);
             });
             let r = {
                 let armed = inject(InjectAt::Compile(n));
@@ -524,11 +598,105 @@ mod boundary {
                 assert!(armed.fired());
                 r
             };
+            assert_eq!(r.outcome, Err(ScriptFailure));
             let msg = r.error.expect("the failed eval carries a message");
             assert!(
                 msg.starts_with(&format!("RangeError: {STACK_EXHAUSTED_MSG}")),
                 "got {msg}"
             );
+        });
+    }
+
+    // ── BC-1 / BC-2: `EvalResult::outcome` ─────────────────────────────────
+
+    /// Each failed step crosses `ScriptEngine::eval` / `drain_timers` as
+    /// `Err(ScriptFailure)`, with the class first in `error`.
+    #[test]
+    fn rl_eval_result_outcome_kind() {
+        let (mut engine, mut session, mut dom, doc, _target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            // A compile-time resource limit.
+            let r = {
+                let armed = inject(InjectAt::Compile(1));
+                let r = ScriptEngine::eval(engine, "1", ctx);
+                assert!(armed.fired());
+                r
+            };
+            assert_eq!(r.outcome, Err(ScriptFailure));
+            let msg = r.error.expect("message");
+            assert!(msg.starts_with("RangeError"), "got {msg}");
+
+            // A script that throws.  The message's class is not asserted:
+            // `VmError`'s `Display` prints a thrown value as
+            // `Uncaught: uncaught throw`, without the value's class (an open
+            // question to the memo's §6 row, raised with stage 2).
+            let r = ScriptEngine::eval(engine, "throw new TypeError('x')", ctx);
+            assert_eq!(r.outcome, Err(ScriptFailure));
+            assert!(r.error.is_some());
+
+            // A completed script.
+            let r = ScriptEngine::eval(
+                engine,
+                "globalThis.t = 0; setTimeout(function () { t++ }, 0);",
+                ctx,
+            );
+            assert_eq!(r.outcome, Ok(()), "{:?}", r.error);
+            assert_eq!(r.error, None);
+
+            // A timer callback whose entry hits the limit.
+            let results = {
+                let armed = inject(InjectAt::Entry(EntryKind::Call, 1));
+                let results = ScriptEngine::drain_timers(engine, ctx);
+                assert!(armed.fired());
+                results
+            };
+            assert_eq!(results.len(), 1, "one EvalResult per fired callback");
+            assert_eq!(results[0].outcome, Err(ScriptFailure));
+            let msg = results[0].error.clone().expect("message");
+            assert!(msg.starts_with("RangeError"), "got {msg}");
+            assert_eq!(global_number(engine, "t"), 0.0, "the callback did not run");
+        });
+    }
+
+    /// Listeners A (`once`), B (`once`), C; A's entry hits the limit.  First
+    /// dispatch: A not run and its call returned `Err(ScriptFailure)` (its
+    /// `RangeError` reported: not pinned, §9 item 4), B and C run.  Second:
+    /// C only (A and B consumed, DOM §2.9 *inner invoke* step 2.5).
+    #[test]
+    fn rl_ua_dispatch_once_listener_entry_failure_consumed() {
+        let (mut engine, mut session, mut dom, doc, target) = fixture();
+        with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+            let wrapper = engine.vm().inner.create_element_wrapper(target);
+            engine.vm().set_global("el", JsValue::Object(wrapper));
+            engine
+                .vm()
+                .eval(
+                    "globalThis.a = 0; globalThis.b = 0; globalThis.c = 0; \
+                     el.addEventListener('x', function A() { a++ }, { once: true }); \
+                     el.addEventListener('x', function B() { b++ }, { once: true }); \
+                     el.addEventListener('x', function C() { c++ });",
+                )
+                .unwrap();
+            let ids = listener_ids(engine, target);
+            assert_eq!(ids.len(), 3);
+
+            let first = {
+                let armed = inject(InjectAt::Entry(EntryKind::Call, 1));
+                let calls = dispatch_recorded(engine, target, ctx);
+                assert!(armed.fired());
+                calls
+            };
+            assert_eq!(first, vec![Err(ScriptFailure), Ok(()), Ok(())]);
+            assert_eq!(global_number(engine, "a"), 0.0, "A not run");
+            assert_eq!(global_number(engine, "b"), 1.0);
+            assert_eq!(global_number(engine, "c"), 1.0);
+            assert_eq!(listener_present(engine, target, ids[0]), (false, false));
+
+            let second = dispatch_recorded(engine, target, ctx);
+            assert_eq!(second, vec![Ok(())], "C only");
+            assert_eq!(global_number(engine, "a"), 0.0);
+            assert_eq!(global_number(engine, "b"), 1.0);
+            assert_eq!(global_number(engine, "c"), 2.0);
         });
     }
 
@@ -556,8 +724,12 @@ mod boundary {
             assert_eq!(ids.len(), 2);
             let a_id = ids[0];
 
-            let mut event = DispatchEvent::new_composed("x", target);
-            script_dispatch_event(engine, &mut event, ctx);
+            let calls = dispatch_recorded(engine, target, ctx);
+            assert_eq!(
+                calls,
+                vec![Err(ScriptFailure), Ok(())],
+                "A's throw crosses as Err"
+            );
 
             assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
             assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
@@ -567,8 +739,7 @@ mod boundary {
                 "A is gone and its callable dropped"
             );
 
-            let mut again = DispatchEvent::new_composed("x", target);
-            script_dispatch_event(engine, &mut again, ctx);
+            assert_eq!(dispatch_recorded(engine, target, ctx), vec![Ok(())]);
             assert_eq!(global_number(engine, "a"), 1.0, "A is not run again");
             assert_eq!(global_number(engine, "c"), 2.0);
         });
@@ -593,12 +764,13 @@ mod boundary {
             let ids = listener_ids(engine, target);
             assert_eq!(ids.len(), 1);
 
-            let mut event = DispatchEvent::new_composed("x", target);
-            {
+            let calls = {
                 let armed = inject(InjectAt::Entry(EntryKind::Call, 3));
-                script_dispatch_event(engine, &mut event, ctx);
+                let calls = dispatch_recorded(engine, target, ctx);
                 assert!(armed.fired());
-            }
+                calls
+            };
+            assert_eq!(calls, vec![Err(ScriptFailure)], "the error is surfaced");
             assert_eq!(
                 global_number(engine, "c"),
                 1.0,
@@ -610,8 +782,11 @@ mod boundary {
                 "the listener is consumed (step 2.5 stands)"
             );
 
-            let mut again = DispatchEvent::new_composed("x", target);
-            script_dispatch_event(engine, &mut again, ctx);
+            assert_eq!(
+                dispatch_recorded(engine, target, ctx),
+                vec![],
+                "no listener left"
+            );
             assert_eq!(global_number(engine, "c"), 1.0, "not re-run");
         });
     }
