@@ -265,6 +265,7 @@ where
         let state = guard
             .get_mut(&iterator_id)
             .ok_or_else(|| detached(method))?;
+        // DOM "filter a node" step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
         if state.active {
             return Err(VmError::dom_exception(
                 invalid_state_sid,
@@ -289,12 +290,6 @@ where
                 commit_state(filter.ctx, iterator_id, &state_snapshot, false);
                 return Err(err);
             }
-            Err(FilterError::AlreadyActive) => Err(VmError::dom_exception(
-                filter.ctx.vm.well_known.dom_exc_invalid_state_error,
-                format!(
-                    "Failed to execute '{method}' on 'NodeIterator': filter is already active."
-                ),
-            )),
             Ok(found) => Ok(found),
         }
     };

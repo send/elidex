@@ -378,10 +378,6 @@ impl NodeFilterResult {
 /// surface it via `Result`.
 #[derive(Debug)]
 pub enum FilterError {
-    /// The JS callback was already running for this traversal —
-    /// per WHATWG §7.2 "TreeWalker filter is active flag", re-entrant
-    /// invocation throws `InvalidStateError`.
-    AlreadyActive,
     /// The callback failed; the engine holds the error and propagates it
     /// when the traversal step returns (DOM §6 *filter* step 6).
     Script(ScriptFailure),
