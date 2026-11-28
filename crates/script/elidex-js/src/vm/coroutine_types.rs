@@ -191,7 +191,7 @@ pub struct Reaction {
 /// goes, so a new internal subscriber does not compile until it names its
 /// owner.
 ///
-/// `Capability` is the PromiseReaction Record's [[Capability]] (ECMA-262
+/// `Capability` is the PromiseReaction Record's \[\[Capability\]\] (ECMA-262
 /// NewPromiseReactionJob step 1.a; an abrupt handler completion rejects it
 /// at step 1.h.i).  `Internal` has no spec counterpart: it stands where the
 /// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or

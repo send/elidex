@@ -42,7 +42,7 @@ pub enum VmErrorKind {
     /// Built only by [`VmError::resource_limit`]; nothing rewrites it, so
     /// [`VmError::is_resource_limit`] holds until a consumer surfaces it
     /// (C-3).  `vm_error_to_thrown` materialises it as a `RangeError` with
-    /// [`STACK_EXHAUSTED_MSG`].  Not a spec error kind: no spec defines a
+    /// `STACK_EXHAUSTED_MSG`.  Not a spec error kind: no spec defines a
     /// resource limit (VM-defined).
     ResourceLimit,
     /// A DOMException (WHATWG WebIDL §3.14).  The `name` field holds
@@ -149,7 +149,7 @@ impl VmError {
     }
 
     /// The resource-limit error (P0 umbrella §4 C-1): kind
-    /// [`VmErrorKind::ResourceLimit`], message [`STACK_EXHAUSTED_MSG`].
+    /// [`VmErrorKind::ResourceLimit`], message `STACK_EXHAUSTED_MSG`.
     pub fn resource_limit() -> Self {
         Self {
             kind: VmErrorKind::ResourceLimit,
