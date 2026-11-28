@@ -897,7 +897,12 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    `native_set_interval` (`vm/natives_timer.rs:167`, `:176`), which are PR-1b's install subjects (§8). The same hand-off
    carries `vm/mod.rs:2641-2642` (`VmInner::timer_queue`'s doc, "driven by the shell on each event-loop tick"), which
    PR-A1 leaves (§1.2): it goes with L3's surface collapse. `vm/globals.rs:106` is inside PR-1b's deletion range
-   (`:100-110`) and goes with it.
+   (`:100-110`) and goes with it. The timer cadence program (`#11-vm-timer-interval-cadence-restart`) adds
+   timer-surface sites to the same population — `VmInner::timer_rearm_pending` and its init in the `VmInner` literal,
+   `GcRoots::timer_rearm_pending`, its `GcRoots` literal line and its mark loop (cadence PR-1), and
+   `TimerEntry::seq` and `VmInner::next_timer_seq` with its init (cadence PR-2); whichever of PR-1b and the cadence PR
+   lands later takes them under the PM 616 (3) / 617 gate (PM 1199; cadence umbrella
+   `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` §1.1).
 8. §7.2 item 6: ruled by PM 661 (item 5 above for 6.1–6.3; 6.4 is A1-11). No landing action beyond item 5.
 9. PR-time: the force-warn population re-run on PR-A1's head (§5.1). Its totals are in the PR body, and any key not
    among the 792 goes to the PM before landing.

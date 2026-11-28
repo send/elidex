@@ -1,16 +1,18 @@
 # Timer re-arm termination — PR-1 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 1, for `/elidex-plan-review` as a slice under the umbrella. Not ratified. Lane: VM P4. Slot:
+**Status**: Rev 1.1 (plan-review R2 folded, PM 1199; umbrella §0.3), for `/elidex-plan-review` as a slice under the
+umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4). This PR lands first (umbrella §5).
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2.1). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 2.2). It holds the defect (§0), the
 edge-matrix (§2), decision D-2 (§4), the order (§5), the shared helper and determinism rule (§5.1), the landing
 obligations (§6) and the dates (§7). This memo carries D-2's mechanism and does not restate those.
 
-**Invariants touched** (umbrella §2): (a) rooting, (b) cancellation, (c) termination, (e) test expectations; pairs
-a×b, a×c, a×e (the #681 cell is kept), b×c, b×e, c×d, c×e. Not (d): the re-arm time stays `entry.deadline + repeat`
+**Invariants touched** (umbrella §2): (a) rooting, (b) cancellation, (c) termination, (e) test expectations, (f) fire
+order; pairs a×b, a×c, a×e (the #681 cell is kept), b×c, b×e, c×d, c×e, c×f (the pending wait, named as a defect),
+e×f (the §4.3 cells' order under the `id` tie-break). Not (d): the re-arm time stays `entry.deadline + repeat`
 in this PR; PR-2 changes it.
 
 **Base**: `origin/main` at **`01426656`**. Every `file:line` below is at `01426656`. Paths are under
@@ -22,7 +24,7 @@ in this PR; PR-2 changes it.
 
 1. **Field** `VmInner::timer_rearm_pending: Vec<TimerEntry>` (NEW) in `vm/mod.rs`, after `current_timer` (`:2630`),
    ungated like it; initialised `Vec::new()` in the `VmInner` literal in `vm/init.rs`, after `current_timer: None`
-   (`:835`) (R1 A2-3).
+   (`:835`) (R1 A2-3). Items 1–2's five sites join L3 PR-1b's timer-surface population (umbrella §1.1).
 2. **Root** `GcRoots::timer_rearm_pending` (NEW) in `vm/gc/roots.rs`, after `current_timer` (`:83-85`), an
    `&'a [TimerEntry]`; marked by the existing `mark_timer_entry` closure in block (h) (`:421-436`) with one more loop;
    one line in the `GcRoots` literal in `vm/gc/collect.rs`, after `current_timer` (`:1104`).
@@ -47,6 +49,10 @@ in this PR; PR-2 changes it.
    - the `active_timer_ids` field doc (`vm/mod.rs:2633-2640`): intervals stay in the set while pending.
    - the `tests_timer_checkpoint_gc.rs` module doc (`:23-24`): the reason the first drain does not re-fire becomes
      D-2's structural statement ("an entry re-armed by a drain is not fired by that drain").
+   - the string-handler comment in `schedule_timer` (`:113-117`): one sentence naming the receiver
+     `#11-vm-timer-string-handler-dynamic-code` (umbrella §3 step-9.8 row), as the `:63-69` rewrite names its slot
+     (One issue one way: both deferral notes of the file carry their receiver; R2 F7). Its "§8.7 step 1" cite is left
+     as it is: it stays in the CS lane's population (umbrella §1.1, CS-lane row).
 5. **Cells**: the helper, the three re-derived catch-up cells, two new pending-list cells (§4).
 
 **Out** (here): the re-arm time and its doc — `TimerEntry`'s `repeat` field doc (`:27-28`) and the cadence part of the
@@ -56,9 +62,10 @@ re-arm comment — are PR-2's. Everything the umbrella's §1 lists as Out.
 
 | Site | Cite it carries |
 |---|---|
-| `VmInner::timer_rearm_pending` doc (NEW) | "HTML §8.7 timer initialization steps, step 9.11" for what is pending; the wait to the next drain as "run steps after a timeout, step 4.3 (an implementation-defined further wait)"; the one-fire-per-drain rule as VM-defined |
-| `GcRoots::timer_rearm_pending` doc (NEW) | no spec cite (rooting is VM-defined); points to `VmInner::drain_timers` for the lifetime, as `current_timer`'s doc does (`roots.rs:83-84`) |
-| the re-arm decision comment (`:430-443`) | keeps "HTML §8.7 timer initialization steps, 9.9–9.12" and the 9.2/9.3 folding; adds "run steps after a timeout, step 4.3" for the deferred fire; names the remaining deviation (time anchored on the previous deadline; HTML run steps after a timeout, step 2) with this slot and PR-2 |
+| `VmInner::timer_rearm_pending` doc (NEW) | "HTML §8.7 timer initialization steps, step 9.11" for what it holds (interval entries re-armed by a drain and not yet back in `timer_queue`); a GC root (`GcRoots::timer_rearm_pending`); empty except while a drain runs. Worded so it holds in every configuration the field compiles in (it is ungated, and the `default` row has no drain): no claim that a drain runs or will run, and `VmInner::drain_timers` named as a plain code span, not an intra-doc link, as `current_timer`'s doc does (`vm/mod.rs:2627-2629`). The wait to the next drain and its step-4.3 cite go in the decision comment, inside the gated block, where they are true (the PM 662 class; R2 F2). The `VmInner::timer_queue` doc's own `default`-row statement is L3's (umbrella §1.1) |
+| `GcRoots::timer_rearm_pending` doc (NEW) | no spec cite (rooting is VM-defined); points to `VmInner::drain_timers` for the lifetime as a plain code span, as `current_timer`'s doc does (`roots.rs:83-84`); same every-configuration wording as the field |
+| the re-arm decision comment (`:430-443`) | keeps "HTML §8.7 timer initialization steps, 9.9–9.12" and the 9.2/9.3 folding; adds "run steps after a timeout, step 4.3" for the deferred fire (the wait to the next drain); names the pending wait's ordering gap as a **defect against the spec** ("run steps after a timeout, step 4.2": a timer created later in the same drain and due in it fires before the waiting re-arm), with its reachability (unreachable in the shell while the 4 ms floor stands, umbrella §3 step-4.2 row branch (i)) and its receiver `#11-vm-timer-nesting-level-clamp`, which re-checks it if it lifts the floor (R2 F5); names the remaining deviation (time anchored on the previous deadline; HTML run steps after a timeout, step 2) with this slot and PR-2 |
+| the string-handler comment (`:113-117`) | the receiver `#11-vm-timer-string-handler-dynamic-code` only; no new spec cite (the step cite is the CS lane's) |
 | `MIN_INTERVAL_REPEAT_MS` doc (`:63-69`) | "HTML §8.7 timer initialization steps, step 6" approximation (nestingLevel not tracked); pointer `#11-vm-timer-nesting-level-clamp`; states it is not a termination mechanism |
 | `schedule_timer` interval comment (`:144-149`) | "step 6" approximation, as the constant's doc; no termination claim |
 | `drain_timers` doc (`:311-312`), `cancel_timer` comment, `active_timer_ids` doc | no new spec cite; the one-fire-per-drain rule as VM-defined |
@@ -77,7 +84,7 @@ The umbrella's §3 rows this PR touches (labels and anchors as there).
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared by a later fire of the same drain after the re-arm | the entry is in `timer_rearm_pending`; moved to the heap after the loop, skipped at the next drain's pop (`:348-361`) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | push to `timer_rearm_pending` (NEW); id kept in `active_timer_ids`; time `entry.deadline + repeat` unchanged (PR-2) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | nestingLevel > 5 and timeout < 4 → 4 | `MIN_INTERVAL_REPEAT_MS` doc only (value and use unchanged) | ✗ (out, umbrella §1.1) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations | the deviation the pending list introduces; reachability as the umbrella's §3 row | ✓ | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations | branch (i), the pending wait this PR introduces: a defect against the spec, named in the decision comment (§2); reachability as the umbrella's §3 row. Branch (ii) (in-callback) is unchanged here and closed by PR-2 | ✓ | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | a due re-arm waits for the next drain | ✓ | no |
 | WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | unchanged; the entry stays in `current_timer` through it (#681), the pending list roots earlier re-arms through later checkpoints | ✓ | yes |
 
@@ -123,10 +130,14 @@ unchanged.
   pending list. Assert the flag was consumed. Then drain at `timer_deadline(A)` and assert only on A's fire:
   `seen.slice(0, 3).join(',') === 'A,B,A'`. Not `seen === 'A,B,A'`: A's and B's re-armed deadlines can be equal
   (`deadline + repeat` keeps the original deadlines' order, and two `Instant::now()` readings can be equal; under
-  PR-2 two re-arm readings can be), and a tie at `timer_deadline(A)` also fires B (`deadline(B) >= deadline(A)`, ties
-  by ascending id), giving `A,B,A,B` (umbrella §2 (e); R1 A2-1). Killed by M6.
-- `clear_interval_of_a_pending_re_arm_is_honoured` (NEW, `tests_timer.rs`; umbrella §2 b×c): A and B due in the same
-  drain; B's callback calls `clearInterval(A)`. After the drain: A is not in `active_timer_ids`, A's id is in
+  PR-2 two re-arm readings can be), and a tie at `timer_deadline(A)` also fires B (`deadline(B) >= deadline(A)`; on
+  a tie A pops first by the tie-break, umbrella §2 e×f), giving `A,B,A,B` (umbrella §2 (e); R1 A2-1). Killed by M6.
+- `clear_interval_of_a_pending_re_arm_is_honoured` (NEW, `tests_timer.rs`; umbrella §2 b×c): intervals A then B
+  (created in that order, equal delays, 10 ms), so `deadline(A) <= deadline(B)` and a tie pops A first (umbrella §2
+  e×f); B's callback calls `clearInterval(A)`. One drain at `max(timer_deadline(A), timer_deadline(B))`, as the GC
+  cell: A fires and is re-armed into the pending list, then B fires and clears it. (With B first, B would clear A
+  before A fires, the base would drop A at its pop, and the cell would be red at base with M9's kill gone; R2 F11.)
+  After the drain: A is not in `active_timer_ids`, A's id is in
   `cancelled_timers`, and `timer_deadline(A)` is `Some` (the lazily cancelled entry was moved into the heap). A
   drain at that deadline does not fire A and leaves no A entry and no A in `cancelled_timers`. Green at base (the
   base re-arm goes straight to the heap and is lazily cancelled the same way). M1 survives it by design: under M1 the
@@ -151,7 +162,7 @@ changes in this PR, so #681's mutant is re-run (M8). PR-2 re-derives the second 
 | M8 | #681's mutant (take the entry from `current_timer` before the checkpoint) | §4.4 cell |
 | M9 | after the loop, `std::mem::take` the list and drop it instead of extending the heap | §4.2 first cell (count stays 1), §4.3 cancellation cell (`timer_deadline(A)` is `None`) |
 
-A survivor other than M7 means the cell proves something else: fix the cell and re-run; do not accept it.
+M7 is the one "must survive" mutant; every other survivor falls under the umbrella §5.1 survivor rule.
 
 ## §6. Other suites
 
@@ -169,14 +180,18 @@ at `01426656` lists, among test files, only `vm/tests/tests_timer.rs` (6) and `v
 | `vm/gc/roots.rs` | 577 | ~582 | under 1000 |
 | `vm/init.rs` | 868 | +1 | under 1000 |
 | `vm/gc/collect.rs` | 2061 | +1 | one field in the flat `GcRoots` literal: no seam for this touch. The file's split is owned by VM-P4 umbrella 7b (`docs/plans/2026-07-vm-p4-touch-time-split-record.md`, watch list `#11-d17b-dispatch-expr-file-growth`) |
-| `vm/mod.rs` | 2774 | ~+6 | VM P4's verdict for this touch: about six lines (doc + field) in the flat `VmInner` field block, beside `current_timer`; a flat declaration list has no seam at this range, so no prereq split for this touch. The file's decomposition is the registered slot `#11-vm-inner-substruct-decomposition` (PM 517, owner VM P4, Re-eval-date 2026-12-15), a design program rather than a touch-time split (R1 A3-2 / A5-3) |
+| `vm/mod.rs` | 2774 | ~+6 | VM P4's verdict for this touch: about six lines (doc + field) in the flat `VmInner` field block, beside `current_timer`; a flat declaration list has no seam at this range, so no prereq split for this touch. The file's decomposition is the registered slot `#11-vm-inner-substruct-decomposition` (PM 517, owner VM P4, Re-eval-date 2026-12-15); whether it is a touch-time split or a design program is the owner's open proposal on that slot, and this verdict makes no claim either way (R1 A3-2 / A5-3; R2 F17). PR-2's `next_timer_seq` touch gets the same verdict (PR-2 §7) |
 
 ## §8. Acceptance
 
-- `timer_rearm_pending` is pushed only at the decision site, emptied only after the loop, and marked in `GcRoots`:
-  `git grep -n timer_rearm_pending -- crates/script/elidex-js/src` lists exactly the field (`vm/mod.rs`), its init
-  (`vm/init.rs`), the `GcRoots` field, literal line and mark loop, the push, the take, and the entry `debug_assert!`
-  (R1 A2-3).
+- `timer_rearm_pending` is pushed only at the decision site, emptied only after the loop, and marked in `GcRoots`.
+  Code lines only (the doc and comment hits PR-1 itself writes are excluded; R2 F13):
+  `git grep -n timer_rearm_pending -- crates/script/elidex-js/src | /usr/bin/grep -v -E '^[^:]+:[0-9]+:[[:space:]]*//'`
+  lists exactly eight lines: the field (`vm/mod.rs`), its init (`vm/init.rs`), the `GcRoots` field
+  (`vm/gc/roots.rs`), its mark loop (`vm/gc/roots.rs`), the literal line (`vm/gc/collect.rs`), and in
+  `vm/natives_timer.rs` the entry `debug_assert!`, the push and the take (R1 A2-3). Control for the filter: the same
+  pipeline with `current_timer` over `vm/mod.rs` at `01426656` keeps the `:2630` field line and drops the doc line
+  `:2627`.
 - `/usr/bin/grep -n -i 'infinite\|wedge\|cannot drift\|monotonic .deadline' crates/script/elidex-js/src/vm/natives_timer.rs`
   → 0 hits (control at `01426656`: `:66`, `:145`, `:442`).
 - `git grep -n 'entry.deadline + repeat' -- crates/script/elidex-js/src` → 1 hit, the pending-list push (PR-2 removes
