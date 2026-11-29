@@ -34,9 +34,11 @@
 //!   attributes read "in the document tree" as: the root is the associated
 //!   document (tree-model `tsel` plan §0.5).
 //!
-//! - The engine treats collapsed ranges as directionless. Its public getter
-//!   serializes the directionless state as "directionless"; Selection §3
-//!   requires "none" (#11-selection-api-algorithm-conformance).
+//! - The engine treats collapsed ranges as directionless. Selection §3
+//!   setBaseAndExtent step 7 sets forwards for equal endpoints
+//!   (#11-selection-select-all-children-steps). For a genuinely directionless
+//!   selection the getter returns "directionless" where §3 requires "none"
+//!   (#11-selection-api-algorithm-conformance, facet c).
 //!
 //! # GC interaction
 //!
@@ -226,8 +228,9 @@ impl SelectionState {
         }
     }
 
-    /// Collapsed ranges use the engine's directionless state
-    /// (#11-selection-api-algorithm-conformance).
+    /// A collapsed range overrides the stored direction here, including the
+    /// forwards case for equal setBaseAndExtent endpoints (Selection §3,
+    /// step 7; #11-selection-select-all-children-steps).
     pub fn current_direction(
         &self,
         registry: &mut LiveRangeRegistry,

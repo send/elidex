@@ -396,7 +396,8 @@ fn set_base_and_extent_collapsed_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "VM collapsed direction spelling (#11-selection-api-algorithm-conformance)"
+        "VM returns directionless for equal endpoints; §3 requires forward \
+         (#11-selection-select-all-children-steps; spelling: #11-selection-api-algorithm-conformance facet c)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
