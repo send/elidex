@@ -74,15 +74,14 @@ pub enum SelectionDirection {
     Forward,
     /// Focus precedes anchor in tree order (range start = focus).
     Backward,
-    /// No anchor / focus orientation set — collapsed range, or range set
-    /// by `addRange` / `collapse` / `selectAllChildren` (which don't
-    /// establish a direction per spec).
+    /// Engine state also used for equal setBaseAndExtent endpoints. Selection
+    /// §3 step 7 sets forwards there (#11-selection-select-all-children-steps).
     #[default]
     Directionless,
 }
 
 impl SelectionDirection {
-    /// Stable spec string for `Selection.direction`.
+    /// Getter spelling used by the engine (#11-selection-api-algorithm-conformance, facet c).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -251,10 +250,9 @@ impl SelectionState {
     /// Per Selection API §2 Definition (anchor / focus):
     /// - `Forward` direction: anchor = range start, focus = range end.
     /// - `Backward` direction: anchor = range end, focus = range start.
-    /// - `Directionless`: spec doesn't pin a side; Chrome / Firefox both
-    ///   return range start for anchor in this case, so we follow suit.
-    ///
-    /// Directionless anchor/focus: see `#11-selection-select-all-children-steps`.
+    /// - For a directionless selection with a range, §2 uses the end as anchor
+    ///   and the start as focus. The engine uses the start as anchor and the
+    ///   end as focus (#11-selection-select-all-children-steps).
     pub fn anchor(
         &self,
         registry: &mut LiveRangeRegistry,
@@ -429,10 +427,9 @@ impl SelectionState {
     /// steps 1-2, run by the writes of steps 5-7); `node`'s root is not the
     /// range's root → both points to `(node, offset)` (step 5); otherwise
     /// forward / backward through DOM *set the start* / *set the end*
-    /// (steps 6-7). Direction is `Forward` when the new focus follows the
-    /// anchor, `Backward` when it precedes it, and `Directionless` when the
-    /// two points are equal (`direction_between`; the spec's step 9 differs,
-    /// tracked by slot `#11-selection-select-all-children-steps`).
+    /// (steps 6-7). Step 9 sets backwards if the new focus precedes the old
+    /// anchor and forwards otherwise. On equality the engine stores Directionless
+    /// (#11-selection-select-all-children-steps).
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 1 abort.
@@ -488,9 +485,9 @@ impl SelectionState {
     }
 
     /// `Selection.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset)`
-    /// per Selection API §3. Sets anchor and focus simultaneously;
-    /// direction is derived from the tree-order relationship (collapsed →
-    /// `Directionless`).
+    /// sets both boundary points. Selection API §3 step 7 sets backwards
+    /// if focus precedes anchor and forwards otherwise. For equal endpoints
+    /// the engine stores Directionless (#11-selection-select-all-children-steps).
     ///
     /// Per WebIDL §3.7.7 Operations, the VM-side wrapper coerces all four
     /// args in declared order (overload resolution converts left to right)
@@ -547,9 +544,8 @@ impl SelectionState {
     /// Steps: DocumentType → throw (step 1); `parentNode`'s root is not
     /// the associated document → abort (step 2); then the range is set to
     /// `(parentNode, 0) → (parentNode, parentNode.length)` (steps 4-5,
-    /// plain "set", not "set the start") and direction cleared to
-    /// `Directionless` (the direction step is the slot
-    /// `#11-selection-select-all-children-steps`'s).
+    /// plain "set", not "set the start"). Step 7 sets forwards; the engine
+    /// clears the direction (#11-selection-select-all-children-steps).
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 2 abort.
@@ -773,9 +769,9 @@ fn root_is_document(node: Entity, owner_document: Entity, dom: &EcsDom) -> bool 
 }
 
 /// Tree-order comparison wrapper around the private `compare_points`
-/// in [`crate::range`]. Returns the relevant Selection direction
-/// directly: when (a, ao) precedes (b, bo) → `Forward`; equal →
-/// `Directionless` (collapsed); after → `Backward`.
+/// in [`crate::range`]. The engine maps equal points to Directionless. Selection
+/// §3 sets forwards on equality in setBaseAndExtent step 7 and extend step 9
+/// (#11-selection-select-all-children-steps).
 fn direction_between(
     a_node: Entity,
     a_offset: usize,

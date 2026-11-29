@@ -269,7 +269,7 @@ fn select_all_children_covers_full_node() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "selectAllChildren does NOT establish a direction"
+        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_num(&mut vm, "s.anchorOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "s.focusOffset"), 3.0);
@@ -330,7 +330,7 @@ fn extend_collapsed_back_to_anchor_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "collapsed range overrides any stored direction bias"
+        "engine yields directionless; extend step 9 sets forwards on equality (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
