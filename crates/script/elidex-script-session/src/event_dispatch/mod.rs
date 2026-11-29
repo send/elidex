@@ -66,8 +66,8 @@ pub struct DispatchEvent {
     /// Currently we store only the entity list; per-listener filtering and
     /// retargeting is done lazily in `composed_path_for_js()` and
     /// `apply_retarget()`. The slotted shortcut can preserve the original target
-    /// across an outer shadow root (#11-event-retarget-slotted-nested-shadow). The `relatedTarget` and `touchTargets` fields
-    /// are not yet needed (mouse `relatedTarget` is not yet implemented;
+    /// across an outer shadow root (#11-event-retarget-slotted-nested-shadow).
+    /// The `relatedTarget` and `touchTargets` fields are not yet needed (mouse `relatedTarget` is not yet implemented;
     /// touch events are not supported). When those features are added, this
     /// should be changed to `Vec<PathEntry>` with the full metadata.
     pub composed_path: Vec<Entity>,
@@ -392,8 +392,6 @@ pub fn dispatch_event(
     if !event.flags.propagation_stopped && !event.flags.immediate_propagation_stopped {
         if let Some((target, entries)) = &plan.at_target {
             event.phase = EventPhase::AtTarget;
-            // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
-            // (#11-event-dispatch-post-dispatch-target).
             event.target = saved_target;
             event.original_target = None;
             event.current_target = Some(*target);
@@ -531,8 +529,6 @@ pub fn script_dispatch_event_core(
     // Phase 2: At-target.
     if !event.flags.propagation_stopped && !event.flags.immediate_propagation_stopped {
         if let Some(ref at_target) = plan.at_target {
-            // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
-            // (#11-event-dispatch-post-dispatch-target).
             event.target = saved_target;
             event.original_target = None;
             run_phase(
