@@ -250,9 +250,10 @@ impl SelectionState {
     /// Per Selection API §2 Definition (anchor / focus):
     /// - `Forward` direction: anchor = range start, focus = range end.
     /// - `Backward` direction: anchor = range end, focus = range start.
-    /// - For a directionless selection with a range, §2 uses the end as anchor
-    ///   and the start as focus. The engine uses the start as anchor and the
-    ///   end as focus (#11-selection-select-all-children-steps).
+    /// - `Directionless`: spec doesn't pin a side; Chrome / Firefox both
+    ///   return range start for anchor in this case, so we follow suit.
+    ///
+    /// Directionless anchor/focus: see `#11-selection-select-all-children-steps`.
     pub fn anchor(
         &self,
         registry: &mut LiveRangeRegistry,
