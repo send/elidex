@@ -543,10 +543,11 @@ impl SelectionState {
 
     /// `Selection.selectAllChildren(parentNode)` per Selection API §3.
     /// Steps: DocumentType → throw (step 1); `parentNode`'s root is not
-    /// the associated document → abort (step 2); then the range is set to
-    /// `(parentNode, 0) → (parentNode, parentNode.length)` (steps 4-5,
-    /// plain "set", not "set the start"). Step 7 sets forwards; the engine
-    /// clears the direction (#11-selection-select-all-children-steps).
+    /// the associated document → abort (step 2). Step 3 counts the node's
+    /// children. Steps 4–5 set the start and end offsets to zero and that count.
+    /// The engine uses `node_length` for the end offset, so a Text node
+    /// containing `abc` yields 3 where step 3 gives 0. The engine also clears
+    /// the direction where step 7 sets forwards (#11-selection-select-all-children-steps).
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 2 abort.
