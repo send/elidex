@@ -1,6 +1,6 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 3.0 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 3.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: the in-callback cell
 for this PR's own effect on branch (ii) added, PM 1222; Rev 2.2: re-derived on PR-1's drain-local first re-arm,
 which replaces the generation stamp of Rev 2.1's base, PM 1277; Rev 2.3: the D-2 focused re-check at `c7e53641`
@@ -12,7 +12,11 @@ Rev 2.5: landing shape (S), user decision via PM 1291 — this line, §0's base 
 microtask drain and before the task drain — because the callback's microtasks run inside step 9.7 (umbrella §0.1
 P2); §1, §2, §3 and every cell re-derived, the cadence cell split in two (§4.1, §4.1b), M18 added and M4 / M5
 re-derived (§5), §7's estimate chain corrected; the headline Rev, which Rev 2.5 left at 2.4, corrected; umbrella
-§0.3), for
+§0.3); **Rev 3.1 (PM 1303 / PM 1305)**: the umbrella's full re-review at `67d6e0ee` folded — the read comment also
+names the synchronous `unhandledrejection` dispatch as a defect (§2, §3; PM 1305), the checkpoint's doc drops its
+"boa parity" clause for the event loop's implementation-defined task-queue choice (§2), the reactions' cite covers
+both forms and follows the slot that survives its re-eval (§2), the step-9.7 row's report (§3), the
+`tests_timer.rs:68` cite (§1 item 3, §2), the top-level binding of §4.1b (§4.1b); umbrella §0.3), for
 `/elidex-plan-review` as a slice
 under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
@@ -24,7 +28,7 @@ can cause (PR-1 §1.3 "Bound").
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 4.0). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 4.1). It holds the defect (§0), the
 edge-matrix (§2), decision D-1 and its rejected options (§4), the order (§5), the shared helper and determinism rule
 (§5.1), the landing obligations (§6) and the dates (§7). This memo carries D-1's mechanism and does not restate those.
 
@@ -56,7 +60,8 @@ re-reads every anchor at its own base.
    compiled out and the read is the function's last statement. The function stays the one checkpoint definition for
    both fire paths. The entry stays in `current_timer` through the whole function (#681, PM 981); only the clock is
    read inside it. Why there: the callback's microtasks run inside timer initialization steps, step 9.7, so before
-   step 9.11's re-run, and the tasks the function drains next are later tasks (umbrella §0.1 P2). Rev 2.5 read right
+   step 9.11's re-run, and the tasks the function drains next are later tasks (umbrella §0.1 P2), up to two defects at
+   base that the read comment names (§2): reactions run after the read, the `unhandledrejection` dispatch before it. Rev 2.5 read right
    after `fire_current_timer`, before the function; that was D-1 (A), rejected in umbrella §4.
 2. **Deadline**: the re-arm push uses `rearm_start + repeat` instead of `entry.deadline + repeat`. PR-1's
    `first_rearm` update reads the key of the entry being pushed, and its stop compares keys through `Ord`, so neither
@@ -64,7 +69,9 @@ re-reads every anchor at its own base.
 3. **Doc / comment rewrites** (cite strings in §2): `drain_timer_fire_checkpoint`'s doc (`:293-301`); `TimerEntry`'s
    `repeat` field doc (`:27-28`, "re-queued with `deadline + d`"); the time phrase of `drain_timers`' doc; PR-1's
    deviation sentence in the re-arm comment, replaced by the spec statement, and that comment's fire-order sentence,
-   restated for this PR's tree.
+   restated for this PR's tree; and, in `vm/tests/tests_timer.rs`, which this PR adds cells to, the comment of
+   `set_timeout_string_delay_is_coerced_via_to_number` (`:68-70`, "WHATWG §8.7 step 2: `timeout` is converted via
+   ToNumber"; umbrella §0.2).
 4. **Cells**: the two cadence cells (new), the #681 cell's second drain and the in-callback cell (new) (§4).
 
 This PR adds no item PR-1b gates (umbrella §1.1; PM 1286): `rearm_start` is a local inside the
@@ -77,14 +84,16 @@ already gated `impl VmInner` (`:267`).
 
 | Site | Cite it carries |
 |---|---|
-| the `rearm_start` read (NEW, inside `drain_timer_fire_checkpoint`) | "HTML §8.7 timer initialization steps, step 9.11 re-runs the steps; run steps after a timeout, step 2 takes startTime as the current high resolution time". The comment says where step 9.7 ends and why the read is here: the handler is invoked through "Web IDL §3.12 invoke a callback function", whose step 13.2 runs "HTML §8.1.4.4 clean up after running script", whose step 3 performs a microtask checkpoint when the JavaScript execution context stack is empty (it is, when a timer task's handler returns) — so the callback's microtasks are inside step 9.7 and precede the re-run, and the tasks drained next are later tasks ("HTML §8.1.7.3 processing model", step 2) and follow it. VM-defined, stated as such: this `drain_microtasks` call stands for that checkpoint. A **defect against the spec**, named with its receiver: custom element reactions the callback queued are invoked at `flush_ce_reactions`, after the read, where "HTML §4.13.7 [CEReactions]", steps 3–4 (and, for the backup element queue, a microtask) run them inside step 9.7 — `#11-ce-reactions-method-scope-drain`. The clock is the VM's one monotonic `Instant` (umbrella §2 (d)); the entry stays in `current_timer` until the decision (PM 981) |
-| `drain_timer_fire_checkpoint`'s doc (`:293-301`) | rewritten per part, keeping "one definition for both fire paths": the microtask drain is the checkpoint of "HTML §8.1.4.4 clean up after running script, step 3" for the fire that just ran; the returned `Instant` is read right after it — the point where an interval's re-run starts (the row above); the task and reaction drains that follow run later tasks, an in-drain continuation of the event loop that is VM-defined, as the present doc says in its own words ("the same-window task + CE-reaction drains an `eval` runs internally"). Its existing "(HTML §8.1.7.3)" is kept for the checkpoint each drained task gets |
+| the `rearm_start` read (NEW, inside `drain_timer_fire_checkpoint`) | "HTML §8.7 timer initialization steps, step 9.11 re-runs the steps; run steps after a timeout, step 2 takes startTime as the current high resolution time". The comment says where step 9.7 ends and why the read is here: the handler is invoked through "Web IDL §3.12 invoke a callback function", whose step 13.2 runs "HTML §8.1.4.4 clean up after running script", whose step 3 performs a microtask checkpoint when the JavaScript execution context stack is empty (it is, when a timer task's handler returns) — so the callback's microtasks are inside step 9.7 and precede the re-run, and the tasks drained next are later tasks ("HTML §8.1.7.3 processing model", step 2) and follow it. VM-defined, stated as such: this `drain_microtasks` call stands for that checkpoint. A **defect against the spec**, named with its receiver: custom element reactions the callback queued are invoked at `flush_ce_reactions`, after the read, where "HTML §4.13.7 [CEReactions]", steps 3–4 (and, for the backup element queue, a microtask) run them inside step 9.7 — `#11-ce-reactions-method-scope-drain` (or the slot that survives its 12-01 re-eval against `#11-ce-reaction-mutation-observer-ordering`, umbrella §6). A second **defect against the spec**, named with its receiver (PM 1305): `drain_microtasks` ends by dispatching `unhandledrejection` synchronously (`process_pending_rejections`), so a listener runs before the read, where "HTML §8.1.4.7 notify about rejected promises", step 4 (called from "perform a microtask checkpoint", step 4) queues a global task on the DOM manipulation task source — a later task, after the re-run — `#11-unhandledrejection-dispatch-target`. Neither moves the read (umbrella §4 D-1). The clock is the VM's one monotonic `Instant` (umbrella §2 (d)); the entry stays in `current_timer` until the decision (PM 981) |
+| `drain_timer_fire_checkpoint`'s doc (`:293-301`) | rewritten per part, keeping "one definition for both fire paths": the microtask drain is the checkpoint of "HTML §8.1.4.4 clean up after running script, step 3" for the fire that just ran; the returned `Instant` is read right after it — the point where an interval's re-run starts (the row above); the task and reaction drains that follow run later tasks: an in-drain continuation of the event loop, VM-defined, which the spec permits because the event loop chooses its next task queue in an implementation-defined manner ("HTML §8.1.7.3 processing model", step 2.1) — the doc's "boa parity" clause (boa ran each timer through `eval`) is dropped, being no ground for it. Its existing "(HTML §8.1.7.3)" is kept for the checkpoint each drained task gets |
 | `TimerEntry`'s `repeat` field doc (`:27-28`) | the next deadline is the time step 9.7 ended — the callback and the microtasks it queued — plus `d` (run steps after a timeout, step 2); no cadence claim of its own |
 | the re-arm comment (`:430-443`, as PR-1 left it) | drops PR-1's deviation sentence, and with it the clause that the held re-arm is due through the previous-deadline anchor; keeps PR-1's cites (9.9–9.12, and the cancellation sentence as PR-1 §2 words it) and its statement that the held re-arm is within its new invocation's step-4.1 wait (VM-defined, termination), and points to the `rearm_start` read for the time. Its fire-order sentence stays a **defect against the spec** ("run steps after a timeout, step 4.2"), restated for this tree as PR-3 §4.0 states it (what the clock leaves open: equal deadlines, which `id` decides — in branch (ii), and in branch (iii) against another interval's re-arm with an older `id`) with its receiver, this slot's PR-3 (`docs/plans/2026-11-vm-timer-fire-order.md`) — CLAUDE.md "TODO 先送り禁止": the receiver is named where the deferral is written |
 | `drain_timers` doc (`:311-312`, as PR-1 left it) | the time phrase only: "re-armed at the time its callback and the microtasks it queued ended, plus the interval"; no new cite |
+| `vm/tests/tests_timer.rs:68-70` (the string-delay cell's comment) | "Web IDL §3.2.4.5 long → §3.2.4.9 ConvertToInt, step 4: ToNumber" — the conversion is Web IDL's, before timer initialization steps run, not "§8.7 step 2"; with the **defect against the spec** the cell's input does not reach: the VM stops at ToNumber and skips the rest of ConvertToInt (IntegerPart, the modulo-2^32 wrap; PR-3 §4.0 "The `long` conversion"), receiver `#11-webidl-integer-conversion-canonical`. The cell's assertions are unchanged (`'10'` converts to 10 either way) |
 
 Step numbers and section titles read with `webref body html timer-initialisation-steps`, `webref body html
-run-steps-after-a-timeout`, `webref body html event-loop-processing-model`, `webref body webidl
+run-steps-after-a-timeout`, `webref body html notify-about-rejected-promises`, `webref body webidl
+abstract-opdef-converttoint`, `webref body html event-loop-processing-model`, `webref body webidl
 invoke-a-callback-function`, `webref body html clean-up-after-running-script`, `webref body html
 perform-a-microtask-checkpoint`, `webref body html cereactions` and `webref dfn` for the three section numbers.
 
@@ -94,16 +103,17 @@ The umbrella's §3 rows this PR touches (labels and anchors as there).
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns or throws ("report") | `fire_current_timer` (unchanged) and the checkpoint that closes the step (next two rows); `rearm_start` is read after both, on both outcomes | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns, or throws and is reported (Web IDL invoke a callback function, step 13.6.2, after step 13.2's clean-up) | `fire_current_timer` (unchanged) and the checkpoint that closes the step (next two rows); `rearm_start` is read after both, on both outcomes. The throw goes to stderr before the checkpoint, a stand-in for the report and a defect at base (umbrella §3; `#11-html-report-an-exception`) | ✓ (the report: out) | yes |
 | Web IDL §3.12 Invoking callback functions | invoke a callback function, step 13.2 | "Clean up after running script with relevant settings", on a normal and on an abrupt completion | the call inside `fire_current_timer` (unchanged); the VM's checkpoint for it is `drain_microtasks` (next row) | ✓ | yes |
 | WHATWG HTML §8.1.4.4 Calling scripts | clean up after running script, step 3 | the JavaScript execution context stack is now empty → perform a microtask checkpoint | `drain_microtasks`, the first statement of `drain_timer_fire_checkpoint` (`:303`, unchanged); the read follows it | ✓ | yes |
+| WHATWG HTML §8.1.4.7 Unhandled promise rejections | perform a microtask checkpoint, step 4 → notify about rejected promises, step 4 | `unhandledrejection` fired from a queued global task, after the re-run | not touched: `process_pending_rejections` dispatches at the end of `drain_microtasks`, before the read — a defect against the spec, at base; receiver `#11-unhandledrejection-dispatch-target` (umbrella §3, §4 D-1) | ✗ (out) | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | the re-arm push with deadline `rearm_start + repeat` | ✓ | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 2 | startTime = current high resolution time | `Instant::now()` inside `drain_timer_fire_checkpoint`, between the microtask drain and the task drain, returned and bound as `rearm_start` | ✓ | yes (callback and microtask duration) |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations (condition and branches: PR-3 §4.0) | a pointer: the row is PR-3 §3's and its owner is PR-3. Not closed here — an open defect against the spec, receiver PR-3. This PR's effect, as PR-3 §4.0 states per tree: branch (ii) is reduced to the equal-deadline case for a timer U started in the callback or in one of its microtasks (the clock gives `deadline_U ≤ deadline_R`, strictly where the recorded values differ, §4.3; `Ord`, `:38-45`, still breaks a tie by `id`); branch (iii) gains an equal-deadline case against another interval's re-arm with an older `id`; branch (i) stays closed (PR-1's stop) | ✗ (open on equal deadlines; PR-3) | yes |
 | WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | no site of its own after a timer task (the queue is empty by then, umbrella §3); the task part of `drain_timer_fire_checkpoint` (unchanged) runs after the read and before the decision | ✓ | yes |
 | WHATWG HTML §4.13.7 Custom element reactions | [CEReactions], steps 3–4 | reactions the handler queued run inside step 9.7 | not touched: `flush_ce_reactions` runs after the read (umbrella §4 D-1) — a defect against the spec, at base; receiver `#11-ce-reactions-method-scope-drain` | ✗ (out) | yes |
 
-**Breadth**: K=2 specs (HTML, Web IDL), M=8 rows. **Split decision**: single PR (a slice under the umbrella).
+**Breadth**: K=2 specs (HTML, Web IDL), M=9 rows. **Split decision**: single PR (a slice under the umbrella).
 
 ### §3.1 User-input touch audit
 
@@ -154,7 +164,9 @@ The upper bracket that separates (A″) from (A′) needs a reading taken betwee
 and only a drained task can take one. Tasks exist only with `engine` and a bound VM, so this cell is gated and binds
 the VM as `setup_bound_vm!` does (`vm/tests/tests_post_message.rs:42-54`: `Vm::new`, `SessionCore::new`, `EcsDom::new`
 with `create_document_root`, `bind_vm`; `vm.unbind()` at the end). That macro is local to its file; the cell writes
-its four statements out, and sharing the macro is not this PR's change.
+its four statements out, and sharing the macro is not this PR's change. The binding is top-level: a fresh bound VM
+has `iframe_depth` 0, and `postMessage` delivers to the window's own queue only there (at a depth above 0 it routes
+to the parent, `tests_engine_s6a.rs:455`); the cell asserts nothing at another depth.
 
 ```js
 window.addEventListener('message', function () {

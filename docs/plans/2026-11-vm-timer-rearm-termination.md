@@ -1,6 +1,6 @@
 # Timer re-arm termination — PR-1 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 4.4 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 4.5 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order is PR-3's, PM 1212; Rev 3.0: D-2's mechanism was the generation stamp, PM 1222; `0c80d35c`: PM 1229's
 interim note on §1.3, withdrawn below; Rev 4.0: the slice review at `0c80d35c` folded — D-2's mechanism is a
 drain-local first re-arm, PM 1277; the step-4.1 / step-4.3 and step-6 defect wording; Rev 4.1: the D-2 focused
@@ -15,7 +15,9 @@ via PM 1291 — §1.3 "Bound" states this tree's bound, and the landing-dependen
 rebuilt as a real branch (i) instance (its T, created in a microtask, started before R's re-run: branch (ii)), with
 its mutants' kills re-derived (§5); the re-arm comment's cancellation cite is corrected (§1 item 3, §2) and §3's
 cancellation rows with it; §7's `tests_timer.rs` estimate; the headline Rev, which Rev 4.3 left at 4.2, corrected;
-umbrella §0.3). For a slice
+umbrella §0.3); Rev 4.5 (PM 1303 / PM 1305): the umbrella's full re-review at `67d6e0ee` folded — §1.3's sentence on
+what can still fire T before R points to the umbrella's one list of what stays open in step 4.2 (umbrella §1 Out);
+no mechanism, cell or mutant changes. For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
 `docs/plans/2026-11-vm-timer-fire-order.md`). **Landing shape (S) stacked** (user decision via PM 1291; umbrella §5
@@ -24,7 +26,7 @@ own full review; main receives both in one merge, and this PR is never merged to
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 4.0). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 4.1). It holds the defect (§0), the
 edge-matrix (§2), decision D-2 and its rejected options (§4), the order and the landing shape (§5), the
 shared helper, the forcing technique and the determinism rule (§5.1), the landing obligations (§6) and the dates
 (§7). This memo carries D-2's mechanism and does not restate those.
@@ -235,8 +237,11 @@ started after R's re-run and due in the same drain, fired. Now R's re-arm is in 
 the drain ends at it and T waits with it — by step 4.2 where R meets the condition against T (the third bullet
 above). `Ord` puts R first wherever the recorded deadlines do: T's deadline is its
 start plus its recorded delay, and a tie goes to R's older `id` (T, first scheduled after R's re-run, has the newer
-one until `next_timer_id` wraps, §1.1 "Distinct keys"). What can still fire T before R is not a wait: it is the
-recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the tie-break itself, which is PR-3's.
+one until `next_timer_id` wraps, §1.1 "Distinct keys"). What can still fire T before R is not a wait: it is
+the residue of recorded values in umbrella §1 Out's one list of what stays open in step 4.2 — nesting defects
+(a) / (b), `#11-vm-timer-nesting-level-clamp`, and the `long` conversion, `#11-webidl-integer-conversion-canonical`
+(the list's two open inputs concern where a re-run's start is read, which this tree does not read) — and the
+tie-break itself, which is PR-3's.
 
 **Bound** (what the stop can hold back, per tree).
 

@@ -1,6 +1,6 @@
 # Timer interval cadence restart — umbrella (`#11-vm-timer-interval-cadence-restart`)
 
-**Status**: Rev 4.0, umbrella (PM 1134), plan-review R2 folded (PM 1199), R2's focused re-checks folded (PM 1207),
+**Status**: Rev 4.1, umbrella (PM 1134), plan-review R2 folded (PM 1199), R2's focused re-checks folded (PM 1207),
 re-sliced into three per-PR plans (PM 1212), re-check #3 and PM 1222 folded (the fire-order invariant is stated in
 PR-3), `0c80d35c` (PM 1229's interim note, withdrawn in Rev 3.2), and PR-1's slice review at `0c80d35c` folded
 with PM 1277 / PM 1279: D-2's mechanism is a drain-local first re-arm (PM 1277 supersedes PM 1222 Q2), and the bound
@@ -12,8 +12,12 @@ branch, each gets its own full review, and main receives both in one merge.
 **Rev 4.0 (structural; PM 1296)**: PR-3's R1 at `12bc528a` found the clock premise wrong — the microtasks a timer's
 callback queues run inside timer initialization steps, step 9.7, before step 9.11's re-run — so §0.1 P2, §3 and D-1
 are re-derived (the read point is (A″): after the microtask drain, before the task drain), and R1's other findings are
-folded (§0.3). Next: `/elidex-plan-review` R2 on PR-3 (a full review; this fold is structural), a slice re-review of
-PR-1 (the changed mechanism and the rebuilt stop cell), and PR-2's slice review. Not ratified. Lane: VM P4. Slot
+folded (§0.3).
+**Rev 4.1 (PM 1303 / PM 1305)**: the umbrella's full re-review at `67d6e0ee` folded (§0.3) — the VM's synchronous
+`unhandledrejection` dispatch named as a second defect beside the reaction timing (§0.1 P2, §3, §4 D-1, §6), one
+list of what stays open in step 4.2 (§1 Out), and PR-3's helper widened to construct and push the heap entry (§1).
+Next, in PM 1296's order (§7): the umbrella's full re-review (done; this fold) → PR-2's slice review → PR-1's §4.4
+focused re-check → `/elidex-plan-review` R2 on PR-3. Not ratified. Lane: VM P4. Slot
 owner: VM P4 (registered PM 984; design
 frame PM 987). Edge-dense (§2 and PR-3 §4.0: six coupled invariants), so the work is an umbrella plus three per-PR
 plans, each reviewed before code (CLAUDE.md "Edge-dense work"; `/elidex-plan-review` "When to invoke", the base case
@@ -53,13 +57,13 @@ timer initialization steps, step 6 (nesting defect (b), §1.1), not a terminatio
 | # | Claim | Result |
 |---|---|---|
 | P1 | re-arm at `entry.deadline + repeat` | ✓ `vm/natives_timer.rs:450` |
-| P2 | spec: step 9.11 re-runs; run steps after a timeout step 2 takes startTime after step 9.7 | ✓ (webref: `body html timer-initialisation-steps`, `body html run-steps-after-a-timeout`, `body webidl invoke-a-callback-function`, `body html clean-up-after-running-script`, `body html perform-a-microtask-checkpoint`). **Where step 9.7 ends** (re-derived in Rev 4.0, PM 1296; Rev 1 – 3.5 had it wrong, saying the re-run precedes the callback's microtasks): step 9.7 invokes the handler through Web IDL "invoke a callback function", whose step 13.2 runs HTML "clean up after running script", whose step 3 performs a microtask checkpoint when the JavaScript execution context stack is empty — which it is when a timer task's handler returns. So the microtasks the callback queued run **inside** step 9.7, before steps 9.9–9.11, and a timer one of them creates starts **before** R's re-run. What starts after the re-run is what later tasks create: the event loop runs them after this task (`webref body html event-loop-processing-model`, step 2), and its own step-2.8 checkpoint after the timer task finds the microtask queue already empty (steps 9.9–9.12 queue nothing). In the VM the callback's microtasks are drained by `drain_microtasks`, the first statement of `drain_timer_fire_checkpoint` (`vm/natives_timer.rs:302-309`), and what that function drains next (`drain_tasks`, then `flush_ce_reactions`; `engine` only) are later tasks. D-1 places the clock read between the two (§4 D-1 (A″)) |
+| P2 | spec: step 9.11 re-runs; run steps after a timeout step 2 takes startTime after step 9.7 | ✓ (webref: `body html timer-initialisation-steps`, `body html run-steps-after-a-timeout`, `body webidl invoke-a-callback-function`, `body html clean-up-after-running-script`, `body html perform-a-microtask-checkpoint`). **Where step 9.7 ends** (re-derived in Rev 4.0, PM 1296; Rev 1 – 3.5 had it wrong, saying the re-run precedes the callback's microtasks): step 9.7 invokes the handler through Web IDL "invoke a callback function", whose step 13.2 runs HTML "clean up after running script", whose step 3 performs a microtask checkpoint when the JavaScript execution context stack is empty — which it is when a timer task's handler returns. So the microtasks the callback queued run **inside** step 9.7, before steps 9.9–9.11, and a timer one of them creates starts **before** R's re-run. What starts after the re-run is what later tasks create: the event loop runs them after this task (`webref body html event-loop-processing-model`, step 2), and its own step-2.8 checkpoint after the timer task finds the microtask queue already empty (steps 9.9–9.12 queue nothing). In the VM the callback's microtasks are drained by `drain_microtasks`, the first statement of `drain_timer_fire_checkpoint` (`vm/natives_timer.rs:302-309`); what that function drains next is `drain_tasks`, then `flush_ce_reactions` (`engine` only). D-1 places the clock read between `drain_microtasks` and `drain_tasks` (§4 D-1 (A″)). **The VM's split at the read is the spec's except for two defects, both at base** (Rev 4.1, PM 1305), so "what precedes the read is step 9.7 and what follows it is later tasks" holds up to them: (1) `drain_microtasks` ends with `process_pending_rejections` (`vm/natives_promise.rs:292`), which dispatches `unhandledrejection` synchronously, **before** the read, while the spec's checkpoint, step 4, calls notify about rejected promises, whose step 4 queues a global task on the DOM manipulation task source to fire it — a later task, after R's re-run (`webref body html perform-a-microtask-checkpoint`, `body html notify-about-rejected-promises`); receiver `#11-unhandledrejection-dispatch-target`, its timing facet (PM 1305); (2) custom element reactions the callback queued run at `flush_ce_reactions`, **after** the read, while the spec runs them inside step 9.7; receiver `#11-ce-reactions-method-scope-drain` (§4 D-1). Running the drained tasks inside the timer drain at all is VM-defined: the event loop chooses its next task queue in an implementation-defined manner (`webref body html event-loop-processing-model`, step 2.1), and the drain continues with the window's tasks (PR-2 §2, the checkpoint's doc) |
 | P3 | termination today = monotone `deadline + repeat` + the 4 ms floor | ✓ `MIN_INTERVAL_REPEAT_MS` doc `:63-69`, `schedule_timer` comment `:144-149` |
 | P4 | three `tests_timer.rs` cells pin catch-up | ✓ `set_interval_re_arms_after_each_fire` `:178-194` (3 fires in one drain, then 4 more in the next), `set_interval_zero_delay_does_not_infinite_loop` `:196-223` (bounded count, `<= 10`), `clear_interval_stops_repetition` `:225-239` (two fires in one 100 ms drain) |
 | P5 | #681 invariant: entry in `current_timer` through the checkpoint; both install sites `debug_assert!` | ✓ install `:416-420`, take `:429`; AbortSignal path assert `:379-383` |
 | P6 | #681 cell drains at the entry's own deadline, then `+ 10 ms` | ✓ `vm/tests/tests_timer_checkpoint_gc.rs:55-72` |
 | P7 | `schedule_timer` uses `Instant::now()` for the initial deadline | ✓ `:161`. Also `AbortSignal.timeout` (`vm/host/abort_statics.rs:83`), a third site of the same clock |
-| P8 | `// Readers:` census comment | ✓ `:258-266` (unchanged by every PR, §1.1) |
+| P8 | `// Readers:` census comment | ✓ `:258-266`. Unchanged by PR-1 and PR-2; PR-3 adds its new test file `vm/tests/tests_timer_fire_order.rs` to it (PR-3 §1 item 3; Rev 4.1, U-5) |
 | P9 | the timer fields on `VmInner` | ✓ `vm/mod.rs`: `timer_queue` `:2626`, `current_timer` `:2630` (ungated), `active_timer_ids` `:2641` (doc `:2633-2640`), `start_instant` `:2656` (`engine`-gated); literal in `vm/init.rs:834-838` |
 | P10 | the timer GC roots | ✓ `GcRoots` fields `vm/gc/roots.rs:81-85`, `mark_timer_entry` + both loops `:421-436`, `GcRoots` literal `vm/gc/collect.rs:1103-1104` (unchanged by every PR: no root is added, §2 (a)) |
 
@@ -73,9 +77,15 @@ timer initialization steps, step 6 (nesting defect (b), §1.1), not a terminatio
   check); `:127` "step 2 converts timeout via ToNumber" (the conversion is Web IDL's, before the algorithm runs — the
   note after step 15); `:470` "step 13.1" (thisArg is step 2, used at step 9.7). PM 984 routed the six `§8.7 step N`
   cites of this file to the CS cite-sweep lane. Receiver: the CS lane's timer unit, recorded in its SSoT
-  (`/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/codex-lanes/cs/ssot.md:114`, held outside the repo: five of
-  the six sites stay in the unit, PR-1 owns `:63`, PM 1199). No PR of the program fixes the five; `:63`'s comment PR-1 rewrites
-  anyway (§1.1, CS-lane row).
+  (`/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/codex-lanes/cs/ssot.md`, held outside the repo, the "Next
+  unit" entry: five of the six sites stay in the unit, PR-1 owns `:63`, PM 1199). No PR of the program fixes the
+  five; `:63`'s comment PR-1 rewrites anyway (§1.1, CS-lane row).
+- A seventh wrong step cite, in a test file: `vm/tests/tests_timer.rs:68` says "WHATWG §8.7 step 2: `timeout` is
+  converted via ToNumber". The ToNumber is Web IDL's — the `long` conversion, ConvertToInt step 4 (Web IDL §3.2.4.9;
+  `webref body webidl abstract-opdef-converttoint`) — and the VM stops there (PR-3 §4.0 "The `long` conversion").
+  Outside the CS unit (that unit is `vm/natives_timer.rs`'s). PR-2, which adds cells to that file, rewrites the
+  comment and names the missing rest of the conversion as the defect, receiver
+  `#11-webidl-integer-conversion-canonical` (PR-2 §1 item 3, §2).
 - Rev 1 cited `AbortSignal.timeout`'s `Instant::now()` at `abort_statics.rs:84`; it is `:83` (the file is unchanged
   since `eeef06c6`, so Rev 1's cite was wrong, not stale).
 - The nesting slot's Resolution condition (the slot ledger's row `#11-vm-timer-nesting-level-clamp`)
@@ -98,7 +108,8 @@ timer initialization steps, step 6 (nesting defect (b), §1.1), not a terminatio
 | 3.3 | The D-2 focused re-check at `c7e53641` folded (record held by the PM: `plan-review-pr1-slice-0c80d35c.md`, section "D-2 focused re-check at c7e53641"), accepted by the PM (unnumbered reply 11-29, main-0a). **IMP-1**: PR-1 §4.7, §4.6 with the repeats swapped, and its mutant M15 (the update replaces without comparing); M13 behaves as the fix there, so both cells stay. **IMP-A**: the waits behind a held re-arm are split — an entry that started before the re-run (or after it, with no step-4.2 relation) waits by its own step 4.3; an entry that started after the re-run and against which the re-run meets the step-4.2 condition waits by step 4.2 until the re-run completes (branch (i)), and only the time past that completion is its own step 4.3 (§3 step-4.3 row; PR-1 §1.3, §2, §3; PR-3 §4.0 c×f). **IMP-B** (PM 1286): "a gate on `TimerEntry` and its trait impls takes them with it" was false in Rust — a `#[cfg]` on `struct TimerEntry` removes neither the separate `TimerKey` nor its impls (dead in `default`), and the inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out; PR-1b gates them as items of their own. The bare count is replaced by named items per PR (§1.1, §6): PR-1's four, PR-3's two; `TimerEntry::seq` leaves the list (PM 1288; the reason is §1.1's). PM 1284 (1)'s reading (they were no site) is WITHDRAWN by PM 1286. **MINs**: PR-1 §5 `>=` is its own mutant M17 (the "≡ M1" argument was circular); M6 defined (no stop, re-arms in a drain-local `Vec`); the update's form fixed in PR-1 §1.1 and M9 re-derived on it; M16 (the update before the cancellation re-check) and its cell PR-1 §4.8; PR-1 §8's O(1) reading check covers the stop's callees; §8's drift grep aligned with PR-1 §8; the stop's "ends at the first re-arm" carries the id-wrap condition (PR-1 §1, §2; PR-3 drops it); "never held from PR-2 on" qualified (while the floor stands, or from PR-3 on; §3.1, PR-1 §1.3); Rev 3.2's "all four memos" corrected. The landing-shape placeholder is unchanged (pending the user). Children: PR-1 Rev 4.1, PR-2 Rev 2.3, PR-3 Rev 2.2; the PR-A1 memo's §9 item 7 and §0.1. | unnumbered PM reply 11-29 (main-0a) / PM 1286 |
 | 3.4 | Clerical fold of the delta re-check (`535e0d17`) and PM 1288; no mechanism, cell, mutant or count changes. **PM 1288** rules the drop of `TimerEntry::seq` from the items PR-1b gates (PM 1286 (2) allowed it with a stated reason). Its premise is now stated once, in §1.1's row: `seq` is never gated apart from `Ord` and the heap (PR-3 §4.1), and a field carries no `#[cfg]` of its own that PR-1b would place, so it goes with `TimerEntry`'s gate; it replaces "PR-1b must gate `TimerEntry` whole (the heap's element type goes with the heap)", and Rev 3.3's row, §6, PR-3 §1 / §4.1 and the PR-A1 memo's §9 item 7 and §0.1 point to it. §4 D-2's pending-list bullet states which step orders the entries behind a re-arm (step 4.2 where the re-run meets the condition against them, step 4.3 otherwise; PR-1 §1.3). The older unit "site" gives way to "items PR-1b gates" in the live lines of §6 and PR-2 §8 (the history rows keep the unit they were written in). PR-1 §1.3's third bullet drops a parenthetical (the wait behind entries fired before R precedes R's completion, so it is still the step-4.2 wait); PR-1 §8 names `impl PartialOrd for TimerKey` among the definitions the reader opens, with its mechanical form and the O(1) pipeline's acceptance both marked to run at the implementation head. Children: PR-1 Rev 4.2, PR-2 Rev 2.4, PR-3 Rev 2.3; the PR-A1 memo's §9 item 7 and §0.1. | PM 1288 |
 | 3.5 | Landing shape (S), user decision via PM 1291. The IMP-1 placeholder is replaced by the bound itself, stated once in PR-1 §1.3 "Bound" (unbounded on PR-1's tree alone, a regression from base; in spec terms still step-4.3 lateness, the defect being the lost bound), to which §3, §3.1 and §5 point. §5 "Landing shape" states the requirement (one merge carries PR-1 and PR-2 into main; PR-1 is never merged to main alone), PR-1's PR cut from `origin/main`, PR-2's PR opened on PR-1's branch with its own full review, and leaves the merge mechanic to be decided at landing with the PM; (A) one PR joins the list as not chosen (PM 1291), (B) back-to-back stays rejected (PM 1277). The landing-dependent sentences are un-suspended: §0.2, §1 Out, §1.1 (nesting row, PR-1b row), §2, §6 (one stacked-landing entry carrying PR-1's and PR-2's items), §7 (cut order and dates), and the Status line. Children: PR-1 Rev 4.3, PR-2 Rev 2.5, PR-3 Rev 2.4 (§4.0 c×f only). | PM 1291 (user decision) |
-| 4.0 | **Structural: the clock premise re-derived** (PM 1296; PR-3 R1 at `12bc528a`, record held by the PM: `plan-review-pr1-slice-0c80d35c.md`, section "PR-3 R1 at 12bc528a"; A4 CRIT). §0.1 P2 was wrong: the microtasks a timer's callback queues run inside timer initialization steps, step 9.7 (Web IDL invoke a callback function, step 13.2 → HTML clean up after running script, step 3), so before step 9.11's re-run. **D-1 is (A″)**: `rearm_start` is read inside `drain_timer_fire_checkpoint`, after `drain_microtasks` and before `drain_tasks`; PM 1296 supersedes PM 1223's confirmation of (A) on the read point only; (A) and (A′) are both rejected on step-4.2 grounds; `flush_ce_reactions` stays after the read, the VM's reaction timing being named a defect with `#11-ce-reactions-method-scope-drain` as receiver (§4 D-1). Re-derived with it: §0, §0.1 P2, §2 (b), §3 (the step-9.7, 9.9–9.10, 9.2–9.3 and 2.8 rows; three rows added), §5, §6, §7, §8; PR-2 (the read, its cite, the cadence cell split in two, the in-callback cell, M4 / M5 and the new M18); PR-1 (the stop cell rebuilt as a real branch (i) instance; the re-arm comment's cancellation cite); PR-3 (§4.0's branch instances and pairs, §4.1 "Placement", the placement cell rebuilt, M12 re-derived, M22). **R1's other findings folded**: A2 IMP-1 → §5.1 "Forcing deadlines" (the adversarial re-push for tie cells), PR-3's M19–M21 and M23 and its new cell §5.4; A2 IMP-2 → PR-3 §4.1 "State shape"; A4 IMP (PM 1296: no new slot, not program scope) → PR-3 §4.0 names the `long` conversion defect with `#11-webidl-integer-conversion-canonical` (owner L3) as receiver; the 19 MINs → PR-3 §0.1 (the disposition of each), and here: §1 (the `vm/host/` paragraph), §1 Out (the id-wrap bullet also names step 3's "greater than zero"; the narrowed bullet's reach under `seq`), §1.1 (PR-3's items are three, with the allocation helper's `impl` block: seven in all; the CS lane's second textual overlap), §2 a×c / §4 D-2 / §8 (the key's wording after PR-3), §6 (the id-wrap slot's re-point, the slot-close check and text, the two receivers told at the stacked landing). Children: PR-1 Rev 4.4, PR-2 Rev 3.0, PR-3 Rev 3.0; the PR-A1 memo's §9 item 7 and §0.1. | PM 1296 |
+| 4.0 | **Structural: the clock premise re-derived** (PM 1296; PR-3 R1 at `12bc528a`, record held by the PM: `plan-review-pr1-slice-0c80d35c.md`, section "PR-3 R1 at 12bc528a"; A4 CRIT). §0.1 P2 was wrong: the microtasks a timer's callback queues run inside timer initialization steps, step 9.7 (Web IDL invoke a callback function, step 13.2 → HTML clean up after running script, step 3), so before step 9.11's re-run. **D-1 is (A″)**: `rearm_start` is read inside `drain_timer_fire_checkpoint`, after `drain_microtasks` and before `drain_tasks`; PM 1296 supersedes the PM's 11-23 confirmation of D-1 (A) on the read point only (the confirmation is unnumbered; program shape PM 987; PM 1303 (4) corrects the number this row gave it until Rev 4.1); (A) and (A′) are both rejected on step-4.2 grounds; `flush_ce_reactions` stays after the read, the VM's reaction timing being named a defect with `#11-ce-reactions-method-scope-drain` as receiver (§4 D-1). Re-derived with it: §0, §0.1 P2, §2 (b), §3 (the step-9.7, 9.9–9.10, 9.2–9.3 and 2.8 rows; three rows added), §5, §6, §7, §8; PR-2 (the read, its cite, the cadence cell split in two, the in-callback cell, M4 / M5 and the new M18); PR-1 (the stop cell rebuilt as a real branch (i) instance; the re-arm comment's cancellation cite); PR-3 (§4.0's branch instances and pairs, §4.1 "Placement", the placement cell rebuilt, M12 re-derived, M22). **R1's other findings folded**: A2 IMP-1 → §5.1 "Forcing deadlines" (the adversarial re-push for tie cells), PR-3's M19–M21 and M23 and its new cell §5.4; A2 IMP-2 → PR-3 §4.1 "State shape"; A4 IMP (PM 1296: no new slot, not program scope) → PR-3 §4.0 names the `long` conversion defect with `#11-webidl-integer-conversion-canonical` (owner L3) as receiver; the 19 MINs → PR-3 §0.1 (the disposition of each), and here: §1 (the `vm/host/` paragraph), §1 Out (the id-wrap bullet also names step 3's "greater than zero"; the narrowed bullet's reach under `seq`), §1.1 (PR-3's items are three, with the allocation helper's `impl` block: seven in all; the CS lane's second textual overlap), §2 a×c / §4 D-2 / §8 (the key's wording after PR-3), §6 (the id-wrap slot's re-point, the slot-close check and text, the two receivers told at the stacked landing). Children: PR-1 Rev 4.4, PR-2 Rev 3.0, PR-3 Rev 3.0; the PR-A1 memo's §9 item 7 and §0.1. | PM 1296 |
+| 4.1 | The umbrella's full re-review at `67d6e0ee` folded (record held by the PM: `plan-review-pr1-slice-0c80d35c.md`, section "Umbrella FULL re-review at 67d6e0ee"; CRIT 0 / IMP 6 / MIN ~20, not structural), with PM 1303 and PM 1305. **U-1** (PM 1305): `drain_microtasks` dispatches `unhandledrejection` synchronously before the (A″) read, where the spec queues a global task (perform a microtask checkpoint, step 4 → notify about rejected promises, step 4); named as a defect wherever the reaction defect is — §0.1 P2 restated, §3 (a row added), §4 D-1 (the read point does not move, for the reaction defect's reason), §6, PR-3's close text; PR-2 §2 / §3; PR-3 §4.0 (iii) and §3 — receiver `#11-unhandledrejection-dispatch-target`, its timing facet. **U-2**: one list of what stays open in step 4.2 — nesting defects (a) / (b), the `long` conversion, and the two open inputs (reactions, `unhandledrejection`) — in §1 Out (a bullet added), §3's step-4.2 row, §5's PR-2 bullet, §8, PR-1 §1.3, PR-3 §1 Out. **U-3** (PM 1303 (4)): the number given to the 11-23 confirmation of D-1 (A) removed (§4 D-1, the Rev 4.0 row). **U-4**: Status and §7 carry PM 1296's review order. **U-5**: PR-3 updates the `// Readers:` comment (§0.1 P8, §8) and §6 tells L3 of the new test file. **U-6**: the id-wrap slot's trigger and Where re-pointed at the stacked landing and at PR-3's (§6). **Helper widened** (PM 1305): PR-3's `VmInner::push_timer` (was `reserve_timer`) also reads the deadline, constructs the entry and pushes it, so `AbortSignal.timeout` keeps only its delay and its `pending_timeout_signals` entry (§1; PR-3 §4.1); constructions three → two; PR-3's items PR-1b gates stay three (the block's content changes). MINs: §1.1 (the count of seven credited to PM 1303 (1); the CS SSoT entry named, not a line), §0.2 (`tests_timer.rs:68`, routed to PR-2), §1 Out (PM 1220's condition met by PR-3 R1 A3), §2 b×d and d×e, §3 (the step-9.7 row's "report"; the step-2.8 row's VM-defined label), §4 D-1 (the [CEReactions] step wording), §5 (option G: premise and PM 1279 (1); PM 1206's reason superseded), §6 (the CE item covers both forms; the Web IDL append removed, already in the ledger, PM 1296), §7 (P0a-1's change to `vm/natives_timer.rs`). Children: PR-1 Rev 4.5 (§1.3's residue sentence), PR-2 Rev 3.1, PR-3 Rev 3.1; the PR-A1 memo's §9 item 7 and §0.1. | PM 1303 / PM 1305 |
 
 ## §1. Scope (the program)
 
@@ -109,13 +120,15 @@ any of them, the re-derived cells and the new cells. The file-level lists are in
 The program is core VM: no engine-independent timer crate exists to route through (`git grep -l -i
 'setInterval\|TimerQueue\|timer_queue' -- crates` hits only `crates/script/elidex-js/src`), so the Layering mandate
 has no algorithm to map (R1 A1, FP). One `vm/host/` site is touched, by PR-3 only: `AbortSignal.timeout`
-(`vm/host/abort_statics.rs:75-87`). There PR-3 replaces the id arithmetic the native writes at base (`:75-77`) by a
-call of the core allocation helper `VmInner::reserve_timer` (NEW; PR-3 §4.1) and passes the `seq` it returns into the entry
-the native already constructs (One issue one way: every heap entry carries the same fields, and one function allocates
-them). So counter arithmetic leaves `vm/host/`; no algorithm moves into it and no `EcsDom` call is added. The
-construction of the heap entry stays in that native as at base. It is not on the mandate's list for `host/` (prototype
-install, brand check, marshalling), and this program does not claim it is: PR-3 R1 (A1) recorded it as pre-existing,
-and moving `AbortSignal.timeout`'s scheduling behind a core function is not this program's change. PR-1 touches no
+(`vm/host/abort_statics.rs:75-87`). At base that native allocates the id (`:75-77`), reads the clock, constructs the
+heap entry and pushes it (`:79-87`) — scheduling, which is not on the mandate's list for `host/` (prototype install,
+brand check, marshalling): a pre-existing Layering deviation (PR-3 R1 A1; the umbrella re-review's A1). PR-3 removes
+it (PM 1305): the core function `VmInner::push_timer` (NEW; PR-3 §4.1) allocates the id and the `seq`, reads the
+deadline, constructs the entry and pushes it, and both first-schedule sites call it — `schedule_timer` and
+`AbortSignal.timeout`. The native keeps only what is its own: converting `ms` to a `Duration` (through the shared
+`clamp_delay_to_duration`), creating the signal, and its `pending_timeout_signals.insert` with the id the call
+returns. So, outside `vm/tests/`, the heap and its allocators are written only in `vm/natives_timer.rs`; no algorithm moves into `vm/host/` and no
+`EcsDom` call is added (One issue one way: one function builds every first-schedule entry). PR-1 touches no
 `vm/host/` file (PM 1277).
 
 **Out**:
@@ -137,12 +150,22 @@ and moving `AbortSignal.timeout`'s scheduling behind a core function is not this
   the re-arms that precede them. That narrowing changes a bullet PM 987 framed; PM 1220 accepted it on the condition
   that the review treats it as such a change, and since PM 1222 it is PR-1's stop that effects it: PR-1's slice
   review carries the condition (PR-1 §0) and the stacked landing of PR-1 and PR-2 carries the narrowing (§5, §6).
+  The condition's literal text is already met: PR-3's R1 at `12bc528a` reviewed the narrowing as a change to that
+  bullet (its A3: "PM 1220 narrowing consistent (PR-1 owns it)"; the record named in §0.3's Rev 4.0 row).
   From PR-3 on "ordered before" is by `seq` on an equal deadline, which changes the bullet's reach in one case: a
   timer started before a re-run (in the callback or one of its microtasks) whose deadline ties the re-arm's is ordered
   before it and fires in that drain, where `id` held it behind the re-arm (PR-3 §4.2). No slot (R1 A3-3).
 - **Injected clock** (§4 D-1 rejects it). The drain's `AbortSignal.timeout` path (`:362-402`): unchanged (only its
-  entry's construction takes a `seq`, PR-3; the stop is part of the peek that precedes its pop as it precedes any
-  other). Id reuse (steps 9.3 / 9.10's uniqueHandle): unchanged.
+  entry's construction moves into `push_timer` and takes a `seq` there, PR-3; the stop is part of the peek that
+  precedes its pop as it precedes any other). Id reuse (steps 9.3 / 9.10's uniqueHandle): unchanged.
+- **What stays open in step 4.2** (HTML run steps after a timeout, step 4.2; the one list, Rev 4.1 — §3's step-4.2
+  row, §5, §8, PR-1 §1.3 and PR-3 §1 Out point here; the cases are PR-3 §4.0's). The **residue**, recorded values
+  that do not preserve the spec's ≤: nesting defects (a) / (b) (`#11-vm-timer-nesting-level-clamp`), and the
+  `timeout` not converted to a `long` (`#11-webidl-integer-conversion-canonical`). The **open inputs**, timers whose
+  recorded start is on the wrong side of an interval's re-run: one created by a custom element reaction the callback
+  queued (`#11-ce-reactions-method-scope-drain`; branch (ii)), and one created by an `unhandledrejection` listener
+  the callback's microtasks led to (`#11-unhandledrejection-dispatch-target`; branch (iii)). All four are defects at
+  base, none is this program's to fix, and each receiver is told at the stacked landing or holds it already (§6).
 - **Id wrap** (pre-existing, adjacent; PM 1277 condition 6, PM 1279): `next_timer_id` wraps (`wrapping_add`,
   `:156-157` and `vm/host/abort_statics.rs:75-76`) with no check on the value it hands out. HTML timer initialization
   steps, step 3 asks for an id "that is greater than zero and does not already exist in global's map of setTimeout and
@@ -152,8 +175,8 @@ and moving `AbortSignal.timeout`'s scheduling behind a core function is not this
   one id) and, until PR-3, the distinctness of the heap's `(deadline, id)` key, on which PR-1's "the drain ends
   exactly at its own first re-arm" rests (termination does not; PR-1 §1.1). From PR-3 on the key is `(deadline, seq)`
   and does not depend on ids (PR-3 §4.1). Not fixed by this program. Receiver: the registered slot
-  `#11-vm-timer-id-wrap-collision` (owner VM P4; PM 1279); what the PM re-points on its row at PR-3's landing is in
-  §6.
+  `#11-vm-timer-id-wrap-collision` (owner VM P4; PM 1279); what the PM re-points on its row at the stacked landing
+  and at PR-3's landing is in §6.
 - **String handlers** (step 9.8): out; §3 row (R1 A4-4).
 - **`VmInner` sub-struct** (a `TimerState` grouping): the registered slot `#11-vm-inner-substruct-decomposition`
   (PM 517, owner VM P4, Re-eval-date 2026-12-15). Whether that decomposition is a touch-time split or a design program
@@ -165,11 +188,11 @@ and moving `AbortSignal.timeout`'s scheduling behind a core function is not this
 | Slot / work | Owns after this program |
 |---|---|
 | this slot | cadence (step 9.11 + run steps after a timeout step 2; PR-2); drain termination for re-arms (structural, D-2: the drain's stop at the first re-arm it made, held in a local of the drain, which also closes the fire order's branch (i); PR-1); the fire order (run steps after a timeout step 4.2, PR-3 §4.0; PR-3): the start-order tie-break that closes the equal-deadline cases of branches (ii) and (iii), with branch (iii)'s placement (the re-arm `seq` taken at the `rearm_start` read); the `MIN_INTERVAL_REPEAT_MS` doc pointer (PR-1) |
-| `#11-vm-timer-nesting-level-clamp` (narrowed at the stacked landing of PR-1 and PR-2, PM 1134 / PM 1291; its cross-reference gains the stop's cell at that same landing) | the timer nesting level as entry state and steps 4 / 6 / 10 / 11, for setTimeout and setInterval alike. Its two defects against timer initialization steps, step 6 — the names are PR-3 §4.0's, used by the three memos that state the floor (this one, PR-1, PR-3): **nesting defect (a)**, no clamp on a first schedule (`setTimeout`, or `setInterval`'s first run) at nesting level > 5; **nesting defect (b)**, the unconditional 4 ms floor on every re-arm (`MIN_INTERVAL_REPEAT_MS`). Its Resolution's termination clause and doc-pointer clause are discharged by PR-1. Its cross-reference (keep #681's invariant and `tests_timer_checkpoint_gc`) stands as it is: PR-1 adds no root (§2 a×c). Of step 4.2 it owns only the residue (PR-3 §4.0 (iii)): recorded values that do not preserve the spec's ≤, from its defects (a) and (b). Branch (i) is not its: PR-1's stop closes it (PM 1222). What lifting the floor changes for the order, when it may happen and what the nesting slot then owes are stated once, in PR-3 §4.0 c×f; in short: the stop it needs is on main from the stacked landing of PR-1 and PR-2 (§5), so lifting the floor is not ordered against PR-3 |
+| `#11-vm-timer-nesting-level-clamp` (narrowed at the stacked landing of PR-1 and PR-2, PM 1134 / PM 1291; its cross-reference gains the stop's cell at that same landing) | the timer nesting level as entry state and steps 4 / 6 / 10 / 11, for setTimeout and setInterval alike. Its two defects against timer initialization steps, step 6 — the names are PR-3 §4.0's, used by the three memos that state the floor (this one, PR-1, PR-3): **nesting defect (a)**, no clamp on a first schedule (`setTimeout`, or `setInterval`'s first run) at nesting level > 5; **nesting defect (b)**, the unconditional 4 ms floor on every re-arm (`MIN_INTERVAL_REPEAT_MS`). Its Resolution's termination clause and doc-pointer clause are discharged by PR-1. Its cross-reference (keep #681's invariant and `tests_timer_checkpoint_gc`) stands as it is: PR-1 adds no root (§2 a×c). Of step 4.2 it owns only its part of the residue (PR-3 §4.0 (iii); §1 Out's list): recorded values that do not preserve the spec's ≤, from its defects (a) and (b). Branch (i) is not its: PR-1's stop closes it (PM 1222). What lifting the floor changes for the order, when it may happen and what the nesting slot then owes are stated once, in PR-3 §4.0 c×f; in short: the stop it needs is on main from the stacked landing of PR-1 and PR-2 (§5), so lifting the floor is not ordered against PR-3 |
 | `#11-vm-timer-oneshot-self-clear-cancelled-leak` | unchanged; separate PR |
-| L3 brand-check PR-1b (timer surface engine-only) | PR-1b's ruled population: "gating the whole timer surface (the globals, the heap and its `VmInner` fields) out of `default`" — PM 616 (3) / 617, recorded in `docs/plans/2026-11-elidex-js-default-row-pra1.md` §2.1, with that memo's hand-offs to L3 in its §9 item 7 (`VmInner::timer_queue`'s doc, `vm/globals.rs:100-110`). The coupling is **semantic**: this program adds to that population items PR-1b gates — the unit of every count here: an item (a Rust item, a field or an initialiser) that PR-1b's surface gate must name and act on with a `#[cfg]` of its own (PM 1286). Per PR: **PR-1's four**, all in `crates/script/elidex-js/src/vm/natives_timer.rs` — `struct TimerKey` (NEW; its derived `Clone`, `Copy`, `PartialEq`, `Eq` go with the struct's own gate), `impl Ord for TimerKey` (NEW), `impl PartialOrd for TimerKey` (NEW), and the inherent `impl TimerEntry` block holding `fn key` (NEW) (PR-1 §1.1). In Rust a `#[cfg]` on `struct TimerEntry` removes neither the separate struct `TimerKey` nor its impls — they would survive, dead in `default` — and the inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out, so PR-1b gates them as items of their own (PM 1286; PM 1284 (1)'s reading, that they were part of the entry type's definition and no site, is WITHDRAWN by PM 1286). PR-1's termination state is a local of the drain, inside the gated `impl VmInner` (PM 1277): no field, no counter, no init. **PR-2's none** (`rearm_start` is a local inside the same `impl`). **PR-3's three** — `VmInner::next_timer_seq` (NEW, `crates/script/elidex-js/src/vm/mod.rs`), its init in the `VmInner` literal (`crates/script/elidex-js/src/vm/init.rs`), and the inherent `impl VmInner` block (NEW, `crates/script/elidex-js/src/vm/natives_timer.rs`) that holds the allocation helpers `reserve_timer` and `take_timer_seq` (PR-3 §4.1; the block reads the counter, so once the field is gated it does not compile ungated — the Rust fact of PR-1's `impl TimerEntry` block; Rev 3.5 counted two, before the helper, R1 A1 MIN). Seven in all. `TimerEntry::seq` (NEW, PR-3) is not one (PM 1288; PM 1286 (2) allowed the drop with a stated reason): `seq` is never gated apart from `Ord` and the heap (PR-3 §4.1), and a field carries no `#[cfg]` of its own that PR-1b would place, so it goes with `TimerEntry`'s gate and PR-1b takes no act on it (Rev 3.2 counted it, as it counted three PR-3 sites). Not items either, for the same reason one level up: the lines inside the timer code that read or write them — `schedule_timer`'s `seq` field line and its call of `reserve_timer`, which PR-1b's surface gate takes with `schedule_timer` whole (the globals' scheduler, pushing to the heap the gate removes), as it takes at base the `next_timer_id` take / increment that the helper replaces (`vm/natives_timer.rs:156-158`), which A1-10 does not list either; the drain's lines (the `first_rearm` local, its update, the stop, and the checkpoint's `rearm_start` read and `seq` take), inside the already gated `impl VmInner` (`vm/natives_timer.rs:267`); and `AbortSignal.timeout`'s `seq` (`vm/host/abort_statics.rs`), whose file is outside `default` already (`#![cfg(feature = "engine")]`, `:18`). The items have no gate of their own until PR-1b (ungated, like `TimerEntry`, its trait impls and `next_timer_id`, which read or sit beside them). For each PR's items, whichever of PR-1b and that PR lands later takes them under the PM 616 (3) / 617 gate (PM 1207's rule, applied to PR-3's items by PM 1212 and to PR-1's by PM 1286): if PR-1b is on the PR's base, the PR gates its items itself (PR-1 §1.1, PR-3 §4.1; checked at its landing, §6); otherwise the PM tells L3 at that PR's landing the named items (§6; for PR-1, the stacked landing of PR-1 and PR-2, whose base is the one that counts, §5). The PR-A1 memo's §9 item 7 carries the same list. PM 1199 re-ruled PM 1139 (2): Rev 2.1's reading (no `cfg` gate added, so a textual rebase only, R1 A5-5) is withdrawn. The nesting slot's Coupling clause ("順は PR-1b の後 (PR-A1 の暫定の gate が畳まれた後)") is not inherited by the clauses PR-1 takes over: PM 1199 orders the cadence PRs against PR-1b by "whichever lands later", not after it |
-| `#11-vm-timer-id-wrap-collision` (registered, owner VM P4; PM 1279) | the id-wrap defect against timer initialization steps, step 3 (§1 Out): an id handed out while still in use, and the id 0, which is not "greater than zero". Pre-existing and not changed by any PR of this program; PR-1 states which of its claims holds only up to it (PR-1 §1.1), and PR-3's `seq` key does not depend on ids; the PM re-points the row at PR-3's landing (§6) |
-| CS cite-sweep lane, timer unit | the six `§8.7 step N` cites of `vm/natives_timer.rs` routed by PM 984 (§0.2). `:63` leaves the unit's population (six → five): PR-1 rewrites that doc. The CS lane keeps `:31`, `:84`, `:113`, `:127`, `:470`. PR-1 also appends the string-handler receiver to the `:113-117` comment (PR-1 §1 item 3) without touching its step cite, so that overlap is textual. PR-3 adds `TimerEntry::seq` (NEW) to the struct whose `args` doc (`:31`) carries another of the CS lane's cites; it does not touch that line, so that overlap is textual too (a rebase for whichever lands second; R1 A5 MIN). PM 1199 told the CS lane; its SSoT records it (`/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/codex-lanes/cs/ssot.md:114`) |
+| L3 brand-check PR-1b (timer surface engine-only) | PR-1b's ruled population: "gating the whole timer surface (the globals, the heap and its `VmInner` fields) out of `default`" — PM 616 (3) / 617, recorded in `docs/plans/2026-11-elidex-js-default-row-pra1.md` §2.1, with that memo's hand-offs to L3 in its §9 item 7 (`VmInner::timer_queue`'s doc, `vm/globals.rs:100-110`). The coupling is **semantic**: this program adds to that population items PR-1b gates — the unit of every count here: an item (a Rust item, a field or an initialiser) that PR-1b's surface gate must name and act on with a `#[cfg]` of its own (PM 1286). Per PR: **PR-1's four**, all in `crates/script/elidex-js/src/vm/natives_timer.rs` — `struct TimerKey` (NEW; its derived `Clone`, `Copy`, `PartialEq`, `Eq` go with the struct's own gate), `impl Ord for TimerKey` (NEW), `impl PartialOrd for TimerKey` (NEW), and the inherent `impl TimerEntry` block holding `fn key` (NEW) (PR-1 §1.1). In Rust a `#[cfg]` on `struct TimerEntry` removes neither the separate struct `TimerKey` nor its impls — they would survive, dead in `default` — and the inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out, so PR-1b gates them as items of their own (PM 1286; PM 1284 (1)'s reading, that they were part of the entry type's definition and no site, is WITHDRAWN by PM 1286). PR-1's termination state is a local of the drain, inside the gated `impl VmInner` (PM 1277): no field, no counter, no init. **PR-2's none** (`rearm_start` is a local inside the same `impl`). **PR-3's three** — `VmInner::next_timer_seq` (NEW, `crates/script/elidex-js/src/vm/mod.rs`), its init in the `VmInner` literal (`crates/script/elidex-js/src/vm/init.rs`), and the inherent `impl VmInner` block (NEW, `crates/script/elidex-js/src/vm/natives_timer.rs`) that holds the helpers `push_timer` and `take_timer_seq` (PR-3 §4.1; the block reads the counter, so once the field is gated it does not compile ungated — the Rust fact of PR-1's `impl TimerEntry` block; Rev 3.5 counted two, before the helper, R1 A1 MIN; Rev 4.1 widens the helper from `reserve_timer` to `push_timer`, PM 1305, which changes the block's content and not the count). Seven in all (PM 1303 (1); the count of six under PM 1288 is superseded on the count, its ruling on `TimerEntry::seq` stands). `TimerEntry::seq` (NEW, PR-3) is not one (PM 1288; PM 1286 (2) allowed the drop with a stated reason): `seq` is never gated apart from `Ord` and the heap (PR-3 §4.1), and a field carries no `#[cfg]` of its own that PR-1b would place, so it goes with `TimerEntry`'s gate and PR-1b takes no act on it (Rev 3.2 counted it, as it counted three PR-3 sites). Not items either, for the same reason one level up: the lines inside the timer code that read or write them — `schedule_timer`'s call of `push_timer`, which PR-1b's surface gate takes with `schedule_timer` whole (the globals' scheduler, pushing to the heap the gate removes), as it takes at base the `next_timer_id` take / increment and the construction that the helper replaces (`vm/natives_timer.rs:156-166`), which A1-10 does not list either; the drain's lines (the `first_rearm` local, its update, the stop, and the checkpoint's `rearm_start` read and `seq` take), inside the already gated `impl VmInner` (`vm/natives_timer.rs:267`); and `AbortSignal.timeout`'s call of `push_timer` (`vm/host/abort_statics.rs`), whose file is outside `default` already (`#![cfg(feature = "engine")]`, `:18`). The items have no gate of their own until PR-1b (ungated, like `TimerEntry`, its trait impls and `next_timer_id`, which read or sit beside them). For each PR's items, whichever of PR-1b and that PR lands later takes them under the PM 616 (3) / 617 gate (PM 1207's rule, applied to PR-3's items by PM 1212 and to PR-1's by PM 1286): if PR-1b is on the PR's base, the PR gates its items itself (PR-1 §1.1, PR-3 §4.1; checked at its landing, §6); otherwise the PM tells L3 at that PR's landing the named items (§6; for PR-1, the stacked landing of PR-1 and PR-2, whose base is the one that counts, §5). The PR-A1 memo's §9 item 7 carries the same list. PM 1199 re-ruled PM 1139 (2): Rev 2.1's reading (no `cfg` gate added, so a textual rebase only, R1 A5-5) is withdrawn. The nesting slot's Coupling clause ("順は PR-1b の後 (PR-A1 の暫定の gate が畳まれた後)") is not inherited by the clauses PR-1 takes over: PM 1199 orders the cadence PRs against PR-1b by "whichever lands later", not after it |
+| `#11-vm-timer-id-wrap-collision` (registered, owner VM P4; PM 1279) | the id-wrap defect against timer initialization steps, step 3 (§1 Out): an id handed out while still in use, and the id 0, which is not "greater than zero". Pre-existing and not changed by any PR of this program; PR-1 states which of its claims holds only up to it (PR-1 §1.1), and PR-3's `seq` key does not depend on ids; the PM re-points the row at the stacked landing (its trigger) and at PR-3's landing (its Where, `VmInner::push_timer`) (§6) |
+| CS cite-sweep lane, timer unit | the six `§8.7 step N` cites of `vm/natives_timer.rs` routed by PM 984 (§0.2). `:63` leaves the unit's population (six → five): PR-1 rewrites that doc. The CS lane keeps `:31`, `:84`, `:113`, `:127`, `:470`. PR-1 also appends the string-handler receiver to the `:113-117` comment (PR-1 §1 item 3) without touching its step cite, so that overlap is textual. PR-3 adds `TimerEntry::seq` (NEW) to the struct whose `args` doc (`:31`) carries another of the CS lane's cites; it does not touch that line, so that overlap is textual too (a rebase for whichever lands second; R1 A5 MIN). PM 1199 told the CS lane; its SSoT records it (`/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/codex-lanes/cs/ssot.md`, the "Next unit" entry) |
 
 ## §2. Coupled invariants (edge-dense enumeration; the one statement for (a)–(e))
 
@@ -205,11 +228,11 @@ Intersections among (a)–(e) (owner PR in brackets):
 | a × d | [PR-2] the clock read is a plain `Instant` taken while the entry is still in `current_timer`; it does not move the entry (PM 981's order is kept) |
 | a × e | [PR-1 / PR-2] #681's cell keeps its first drain. Its second drain at `first + 10 ms` is exactly the re-armed deadline under PR-1 (time unchanged), so PR-1 keeps it; under PR-2 it would be wall-clock dependent, so PR-2 reads it from `timer_queue` |
 | b × c | [PR-1] a re-arm cancelled by a later fire of the same drain: `cancel_timer` finds the id in `active_timer_ids` and moves it to `cancelled_timers`; the entry stays in the heap and is skipped at its pop in a later drain — the existing lazy-cancel path, no new branch. If it is the drain's first re-arm and the head, it ends that drain like a live re-arm (PR-1 §1.1) |
-| b × d | [PR-2] the clock is read before the re-check even if the callback cancels itself; the value is then unused (no observable effect) |
+| b × d | [PR-2] the clock is read before the re-check even if the callback cancels itself, and a task drained after the read can also cancel; either way the value is then unused and the outcome is the re-check's (no observable effect) |
 | b × e | [PR-1] the re-derived `clear_interval_stops_repetition` drains once per fire and asserts that after the clearing fire no entry with the id is in `timer_queue` and the id is in neither set |
 | c × d | [PR-1, holds under PR-2] termination does not depend on the clock: a re-armed deadline `<= now` (the test's `now` ahead of real time, a late drain on PR-1's clock, or `repeat = 0` if the nesting slot later lifts the floor) does not pop strictly before the drain's first re-arm, is not popped by that drain, and fires at a later one |
 | c × e | [PR-1] the re-derived interval cells assert exactly one fire per drain per interval, with the drain's `now` well past the re-armed deadline (red at base); the cells that need a second timer to fire in the same drain force its deadline before the re-arm's (PR-1 §4.3; §5.1) |
-| d × e | [PR-2] the cadence cell brackets `rearm_start` between two deadlines `schedule_timer` itself recorded, so its assertions follow from `Instant`'s monotonicity alone |
+| d × e | [PR-2] two cadence cells bracket `rearm_start`, each bound a deadline `schedule_timer` recorded or one reading of the test: the lower bound is `m`, the microtask's timer (PR-2 §4.1); the upper bounds are `after`, the reading after the drain (PR-2 §4.1), and `k`, the drained task's timer (PR-2 §4.1b). So their assertions follow from `Instant`'s monotonicity alone |
 
 Also: **`next_timer_deadline`** (`:285-291`) reads only `timer_queue`, and every re-arm is in `timer_queue` from its
 push on. So the next-wake hint sees every re-armed entry, with no change to that function; after a drain that ended
@@ -223,30 +246,32 @@ Generated with `.claude/tools/webref coverage-map html 8.7 html 8.1.7.3` (both v
 `#timer-initialisation-steps`, `#run-steps-after-a-timeout`, `#event-loop-processing-model`). Steps as webref prints
 them. The Web IDL §3.12, HTML §8.1.4.4 and HTML §4.13.7 rows were added by hand in Rev 4.0 (section titles by `webref
 dfn`, steps by `webref body webidl invoke-a-callback-function`, `body html clean-up-after-running-script`, `body html
-cereactions`, `body html custom-element-reactions-stack`). The Touch column names the PR; each per-PR plan's §3 holds
+cereactions`, `body html custom-element-reactions-stack`); the HTML §8.1.4.7 row in Rev 4.1 (`webref dfn html "notify
+about rejected promises"`, `body html perform-a-microtask-checkpoint`, `body html notify-about-rejected-promises`). The Touch column names the PR; each per-PR plan's §3 holds
 its subset.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns or throws ("report") | `fire_current_timer` (unchanged) and, for the checkpoint that closes the step (the next two rows), `drain_microtasks` at the head of `drain_timer_fire_checkpoint`; PR-2 reads `rearm_start` after both, on both outcomes | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 9.7 | handler is a Function; returns, or throws and is reported ("report": Web IDL invoke a callback function, step 13.6.2, "Report an exception", after the clean-up of step 13.2) | `fire_current_timer` (unchanged) and, for the checkpoint that closes the step (the next two rows), `drain_microtasks` at the head of `drain_timer_fire_checkpoint`; PR-2 reads `rearm_start` after both, on both outcomes. The throw is not reported: the drain writes the error to stderr (`eprintln!`, `:423`) before the checkpoint, where the spec reports after it — a stand-in and a defect against the spec at base, not changed by this program; receiver `#11-html-report-an-exception` | ✓ (the report: out) | yes |
 | Web IDL §3.12 Invoking callback functions | invoke a callback function, step 13.2 | "Clean up after running script with relevant settings", on a normal and on an abrupt completion | the call inside `fire_current_timer` (unchanged). The VM runs no clean-up step of its own at that return; the checkpoint the step leads to is `drain_microtasks` (next row) | ✓ | yes |
 | WHATWG HTML §8.1.4.4 Calling scripts | clean up after running script, step 3 | the JavaScript execution context stack is now empty → perform a microtask checkpoint (the case when a timer task's handler returns) | `drain_microtasks`, the first statement of `drain_timer_fire_checkpoint` (`:303`, unchanged); PR-2 reads `rearm_start` right after it (D-1 (A″)) | ✓ | yes |
+| WHATWG HTML §8.1.4.7 Unhandled promise rejections | perform a microtask checkpoint, step 4 → notify about rejected promises, step 4 | the rejected promises the callback's microtasks left unhandled: queue a global task (DOM manipulation task source) that fires `unhandledrejection` — a later task, after the re-run | not touched: `process_pending_rejections` at the end of `drain_microtasks` (`vm/natives_promise.rs:292`) dispatches synchronously, before the read — a defect against notify about rejected promises, step 4, at base. A timer such a listener creates records a start before R's re-run where the spec has it after (branch (iii), §1 Out; PR-3 §4.0). The read point does not move (§4 D-1). Receiver `#11-unhandledrejection-dispatch-target`, its timing facet (PM 1305) | ✗ (out) | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.8 | handler is a string | not supported: `schedule_timer` throws a TypeError (`:112-120`), a defect against the spec (steps 9.8.5–9.8.6 create and run the classic script; step 1 is the Trusted Types / CSP gate). Out of this program; unchanged. String compilation is dynamic code: its split is `docs/design/ja/14-script-engines-webapi.md` §14.1.1 (the strict half core, the sloppy half the LegacySemantics plugin), and step 1 adds the Trusted Types / CSP gate. Receiver: `#11-vm-timer-string-handler-dynamic-code` (PM 1139, owner VM P4; the strict-source handler is the core defect, the sloppy half goes to LegacySemantics). This program does not fix it | ✗ (out) | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler or by a microtask it queued (both inside step 9.7) | folded re-check at the decision (`:445`); PR-1's not-cancelled branch pushes to `timer_queue` and updates the drain's first-re-arm local | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared after the re-run started: by a task the per-fire checkpoint drains (`drain_tasks`), or by a later fire of the same drain after the re-arm | the first: the same folded re-check (the entry is still in `current_timer`; same observable result, no further fire). The second, for an entry already re-armed: the pop-time skip (`:348-361`) in a later drain | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | PR-1: the re-arm push, whose key goes into the drain's first-re-arm local, id kept in `active_timer_ids`; PR-2: deadline `rearm_start + repeat`; PR-3: the re-run's `seq` (NEW) taken at the `rearm_start` read | ✓ | yes |
-| WHATWG HTML §8.7 Timers | timer initialization steps, step 13 | first schedule: run steps after a timeout starts | `schedule_timer`'s construction (`:159`); PR-3: it takes a `seq` (NEW) beside the id. (PR-1 changes no construction) | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, step 13 | first schedule: run steps after a timeout starts | `schedule_timer`'s construction (`:159`); PR-3: the construction moves into `push_timer` (NEW), which takes a `seq` beside the id, for `schedule_timer` and `AbortSignal.timeout` alike. (PR-1 changes no construction) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.12 | repeat false → remove the id | one-shot branch (`:456-460`), not edited | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | timeout < 0 → 0; nestingLevel > 5 and timeout < 4 → 4 | not touched: `clamp_delay_to_duration`, `MIN_INTERVAL_REPEAT_MS` (PR-1: doc only, naming nesting defect (b) as a defect against step 6) — nesting slot | ✗ (out, §1.1) | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 4, 10–11 | nesting level read / incremented / recorded | not touched — nesting slot | ✗ (out, §1.1) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 2 | startTime = current high resolution time | PR-2: `rearm_start = Instant::now()` (D-1) | ✓ | yes (callback duration) |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | wait for same-orderingIdentifier invocations that started before this one with milliseconds ≤ this one's | a pointer: the row, split by branch, is PR-3 §3's, and the condition and the branches are PR-3 §4.0 (PM 1222 Q1). Owner **PR-3** (the tie-break); branch (i) is closed by PR-1's stop. Until PR-3 the equal-deadline cases are an open defect against the spec, named in code by PR-1 and PR-2 with PR-3 as receiver | ✓ (PR-3 §3; the residue is nesting defects (a) / (b), out, §1.1) | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | wait for same-orderingIdentifier invocations that started before this one with milliseconds ≤ this one's | a pointer: the row, split by branch, is PR-3 §3's, and the condition and the branches are PR-3 §4.0 (PM 1222 Q1). Owner **PR-3** (the tie-break); branch (i) is closed by PR-1's stop. Until PR-3 the equal-deadline cases are an open defect against the spec, named in code by PR-1 and PR-2 with PR-3 as receiver | ✓ (PR-3 §3; what stays open — the residue and the two open inputs — is §1 Out's list, out) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.1 | wait until milliseconds have passed | PR-1: the re-arm a drain holds (D-2) is a new invocation (step 9.11 → step 13 → step 2) whose wait of `repeat` has not elapsed at the drain's `now`; holding it is VM-defined (termination) and lies within that wait. It is due at `now` only through the step-2 deviation (`entry.deadline + repeat`), which PR-2 removes | ✓ from PR-2 | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | PR-1: the due entries ordered after a held re-arm wait with it (the stop; PR-1 §1.3 "Which wait is which"). An entry that started before the re-run, or after it with no step-4.2 relation to it, waits by its own step 4.3 — lateness, never earliness. An entry that started after the re-run and against which the re-run meets the step-4.2 condition (milliseconds ≤ its own) waits by its step 4.2 until the re-run completes — the order the stop gives (branch (i); the step-4.2 row) — and only its wait past that completion is its own step 4.3. Not the re-arm's own hold (the step-4.1 row). How long: PR-1 §1.3 "Bound" (§3.1) | ✓ | no |
-| WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | after a timer task the microtask queue is already empty (step 9.7's checkpoint drained it; steps 9.9–9.12 queue nothing), so it has no VM site of its own there. The rest of `drain_timer_fire_checkpoint` (`drain_tasks`, then `flush_ce_reactions`; `engine` only, unchanged) runs later tasks, each followed by its own checkpoint inside `drain_tasks`. The entry stays rooted through the whole function (#681, kept by PR-1); PR-2's read precedes this part | ✓ | yes |
-| WHATWG HTML §4.13.7 Custom element reactions | [CEReactions], steps 3–4; enqueue an element on the appropriate element queue, step 2.4 | reactions the handler queued run before the [CEReactions] construct returns, or from a microtask (the backup element queue): inside step 9.7 either way | not touched: the VM invokes them at `flush_ce_reactions`, after `drain_tasks` (`:306-307`) — a defect against the spec, at base. A timer such a reaction creates records a start after the re-run (§4 D-1). Receiver `#11-ce-reactions-method-scope-drain` (L3) | ✗ (out) | yes |
+| WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | after a timer task the microtask queue is already empty (step 9.7's checkpoint drained it; steps 9.9–9.12 queue nothing), so it has no VM site of its own there. The rest of `drain_timer_fire_checkpoint` (`drain_tasks`, then `flush_ce_reactions`; `engine` only, unchanged) runs later tasks, each followed by its own checkpoint inside `drain_tasks` — an in-drain continuation of the event loop that is VM-defined (step 2.1 leaves the choice of the next task queue to the implementation; PR-2 §2, the checkpoint's doc). The entry stays rooted through the whole function (#681, kept by PR-1); PR-2's read precedes this part | ✓ | yes |
+| WHATWG HTML §4.13.7 Custom element reactions | [CEReactions], steps 3–4; enqueue an element on the appropriate element queue, step 2.4 | reactions the handler queued run before the [CEReactions] construct returns (steps 3–4, ahead of step 6's return), or from a microtask (the backup element queue): inside step 9.7 either way | not touched: the VM invokes them at `flush_ce_reactions`, after `drain_tasks` (`:306-307`) — a defect against the spec, at base. A timer such a reaction creates records a start after the re-run (§4 D-1). Receiver `#11-ce-reactions-method-scope-drain` (L3) | ✗ (out) | yes |
 
-**Breadth**: K=2 specs (HTML, Web IDL), M=17 rows. **Split decision**: by the spec breadth alone, single PR (K<4,
+**Breadth**: K=2 specs (HTML, Web IDL), M=18 rows. **Split decision**: by the spec breadth alone, single PR (K<4,
 M<20); the split into PR-1 / PR-2 / PR-3 comes from the §2 edge density (PM 1134, PM 1212), not from breadth.
 
 ### §3.1 User-input touch audit
@@ -270,9 +295,10 @@ M<20); the split into PR-1 / PR-2 / PR-3 comes from the §2 edge density (PM 113
 ### D-1 Clock: `Instant::now()` read after the callback's microtasks, before any later task (PR-2; PM 1296)
 
 **A change to a confirmed decision.** Up to Rev 3.5 this section chose (A) — the read right after
-`fire_current_timer`, before the per-fire checkpoint — and recorded it as "PM confirmed 11-23"; PM 1223 confirmed D-1
-(A). Its premise, that step 9.11 runs before the microtasks the callback queued, was wrong (§0.1 P2; PR-3 R1, A4
-CRIT). **PM 1296 supersedes PM 1223's confirmation of D-1 (A) on the read point only.** The rest of D-1
+`fire_current_timer`, before the per-fire checkpoint — and recorded it as "PM confirmed 11-23". Its premise, that
+step 9.11 runs before the microtasks the callback queued, was wrong (§0.1 P2; PR-3 R1, A4 CRIT). **The PM's 11-23
+confirmation of D-1 (A) (unnumbered; program shape PM 987) is superseded on the read point by PM 1296; PM 1303 (4)
+corrects the cite** (Rev 4.0 gave that confirmation a decision number). The rest of D-1
 stands: the clock (`Instant::now()`, the VM's one monotonic clock), the rejection of (B) and (C), and PM 981's order
 (the entry stays in `current_timer`; only a read moves). (A) and (A′) are re-assessed below against the corrected
 premise.
@@ -286,7 +312,9 @@ whole checkpoint; (B) not read: the drain's `now` argument; (C) an injected VM c
   reads the time inside the re-run, which step 9.11 performs after step 9.7; step 9.7 ends with the microtask
   checkpoint of "clean up after running script", and no later task runs before step 9.11 (§0.1 P2). `drain_microtasks`
   is that checkpoint in the VM and `drain_tasks` runs later tasks, so the read is where the spec's re-run starts:
-  after everything that is inside step 9.7, before everything that is a later task. PR-3's re-arm `seq` is taken at
+  between the checkpoint that closes step 9.7 and the first later task. Two defects at base move work across that
+  point, and neither moves the read (the two bullets below): reactions the spec runs inside step 9.7 run after it,
+  and an `unhandledrejection` dispatch the spec runs in a later task runs before it. PR-3's re-arm `seq` is taken at
   the same point (PR-3 §4.1 "Placement"). The entry is still in `current_timer` at the read and stays there through
   the rest of the function, until the decision (PM 981; #681): the read is inside the checkpoint, the re-arm is not.
   One issue one way: the same `Instant::now()` as the initial deadline (`:161`) and `AbortSignal.timeout`
@@ -295,9 +323,9 @@ whole checkpoint; (B) not read: the drain's `now` argument; (C) an injected VM c
   re-arms nothing, ignores the value (PR-2 §1).
 - **Custom element reactions: `flush_ce_reactions` stays after the read** (decided in the same pass, PM 1296). The
   spec fixes where they run. A reaction queued by R's callback runs inside step 9.7 in both of its forms: before the
-  [CEReactions] construct that queued it returns (HTML §4.13.7 Custom element reactions, [CEReactions] steps 3–4: the
-  element queue is popped and "Invoke custom element reactions in queue" runs before the construct's own steps return
-  a value; `webref body html cereactions`), or, when the reactions stack is empty, from a microtask ("enqueue an
+  [CEReactions] construct that queued it returns (HTML §4.13.7 Custom element reactions, [CEReactions] steps 3–4,
+  ahead of step 6: the element queue is popped and "Invoke custom element reactions in queue" runs before step 6
+  returns the construct's value; `webref body html cereactions`), or, when the reactions stack is empty, from a microtask ("enqueue an
   element on the appropriate element queue", step 2.4, queues a microtask that invokes the reactions in the backup
   element queue; `webref body html custom-element-reactions-stack`), which step 9.7's checkpoint runs. Either way it
   precedes step 9.11, and a timer it creates starts before R's re-run. The VM does not run reactions there: it
@@ -313,6 +341,18 @@ whole checkpoint; (B) not read: the drain's `now` argument; (C) an injected VM c
   One issue one way: one checkpoint shape, one place where reactions are drained). Until the receiver lands, a timer
   created by a reaction that R's callback queued records a start after R's re-run where the spec has it before, so
   step 4.2's branch (ii) stays open for that input (PR-3 §4.0 (ii)).
+- **`unhandledrejection`: the read point does not move either** (PM 1305). `drain_microtasks` ends with
+  `process_pending_rejections` (`vm/natives_promise.rs:292`), which fires `unhandledrejection` at once, so a listener
+  runs before the read. The spec's checkpoint, step 4, calls notify about rejected promises, whose step 4 queues a
+  global task on the DOM manipulation task source to fire the event (`webref body html
+  notify-about-rejected-promises`): the listener is a later task, after R's re-run. That is a defect against notify
+  about rejected promises, step 4, at base and not a timer defect; receiver `#11-unhandledrejection-dispatch-target`,
+  its timing facet (PM 1305; §6). A read moved before `process_pending_rejections`, inside `drain_microtasks`, is
+  rejected for the reactions' reason: it would give the timer path a microtask checkpoint split in two that no other
+  checkpoint site has, for a defect whose root is the dispatch's queueing (設計優先; One issue one way). Once the
+  dispatch is queued as a task, the listener runs in `drain_tasks`, after the read, with no change to this program.
+  Until then a timer such a listener creates records a start before R's re-run where the spec has it after, so
+  branch (iii) stays open for that input (PR-3 §4.0 (iii)).
 - **(A) rejected** (it was the choice up to Rev 3.5). Its read precedes the microtask drain. A timer U created by one
   of the callback's microtasks then records a start after `rearm_start`, although the spec starts U before the re-run:
   where U.ms ≤ R.ms, step 4.2 orders U first, and (A) can record `deadline_U > deadline_R` — the branch (ii) defect
@@ -389,7 +429,9 @@ tests would be wall-clock dependent between the two PRs. With D-2 first, every i
 drain", which does not depend on where the re-arm time comes from, so PR-2 changes no cell's count.
 
 **→ PR-3, fixed** (PM 1214). Reason: PR-3's closure of branch (ii) (PR-3 §4.0 d×f) rests on PR-2's `rearm_start`
-(D-1), and the re-arm `seq`'s placement is that read (PM 1206; the read point is PM 1296's). So PR-3's base needs PR-2, and PR-2's needs PR-1.
+(D-1), and the re-arm `seq`'s placement is that read (PM 1206's conclusion; its reason — that the re-run starts
+before the callback's microtasks — is superseded by PM 1296, which moved the read; PR-3 §4.1 "Placement"). So PR-3's
+base needs PR-2, and PR-2's needs PR-1.
 The whole chain runs after R-JS-3 (PM 1204, §7).
 
 - **PR-1** (`docs/plans/2026-11-vm-timer-rearm-termination.md`): invariants (a), (b), (c), (e); pairs a×b, a×c,
@@ -402,7 +444,9 @@ The whole chain runs after R-JS-3 (PM 1204, §7).
 - **PR-2** (`docs/plans/2026-11-vm-timer-rearm-clock.md`): invariants (a), (b), (d), (e); pairs a×d, a×e
   (re-derives the #681 cell's second drain), b×d, d×e; c×d is checked to still hold; of (f)'s pairs, d×f (its clock
   is the first half: it reduces branch (ii) to the equal deadline) and e×f (its cells' order under `id`). Names (f)
-  as an open defect, receiver PR-3. Owns the clock read (D-1 (A″)), the two cadence cells, the in-callback cell and the cadence doc
+  as an open defect, receiver PR-3, and, at its read, the two open inputs of §1 Out's step-4.2 list that its read
+  point makes visible (reactions, `unhandledrejection`), each with its receiver; the residue of that list stays
+  named where PR-3 names it. Owns the clock read (D-1 (A″)), the two cadence cells, the in-callback cell and the cadence doc
   rewrites.
 - **PR-3** (`docs/plans/2026-11-vm-timer-fire-order.md`): invariant (f) and its statement; (b), (d), (e); pairs b×f
   (the unused `seq` of a fire that does not re-arm), d×f (closes branch (ii)), e×f (PR-1's and PR-2's cells under
@@ -443,7 +487,8 @@ Not chosen or rejected, recorded so they do not return:
 - **option G — the re-arm anchored on the drain's `now`** in PR-1 (`max(entry.deadline + repeat, now)` or
   `now + repeat`): it reinstates D-1's rejected clock (B). With a synthetic future `now` (tests) the re-arm lands on
   the synthetic instant while a timer T started in the drain is on the real clock, so T orders before the re-arm
-  and branch (i) reopens; with the real clock it is D-1's (A) / (A′), which is PR-2 itself (PM 1277).
+  and branch (i) reopens; with the real clock it would do PR-2's change in PR-1, and on a different read point from
+  PR-2's (A″) (PM 1296), the drain's `now` being taken before every callback of the drain. Rejected by PM 1279 (1).
 
 
 ### §5.1 Shared test helper and determinism rule
@@ -502,7 +547,7 @@ Not chosen or rejected, recorded so they do not return:
     the slot closes at PR-3's landing. This slot stays open after the stacked landing (the fire order remains; PR-3
     is its receiver) — PR-2's slot item, told here too.
   - §1 Out's bullet on timers created during a drain is narrowed by PR-1's stop; the narrowing lands here
-    (PM 1220's condition is carried by PR-1's slice review, §1).
+    (PM 1220's condition is carried by PR-1's slice review, and its literal text was met by PR-3 R1's A3, §1 Out).
   - PR-1b (§1.1; PM 1286): PR-1's four items PR-1b gates, all in `crates/script/elidex-js/src/vm/natives_timer.rs` —
     `struct TimerKey`, `impl Ord for TimerKey`, `impl PartialOrd for TimerKey`, the inherent `impl TimerEntry`
     block holding `fn key`. If PR-1b is on the base the stacked landing is made on, check that the four are under
@@ -512,10 +557,22 @@ Not chosen or rejected, recorded so they do not return:
   - `#11-ce-reactions-method-scope-drain` (L3; §4 D-1): PR-2's read point makes the VM's reaction timing visible
     to timers — a timer created by a custom element reaction that an interval's callback queued records a start
     after the re-run. The PM confirms that slot's row and appends this consequence with its site
-    (`flush_ce_reactions` in `drain_timer_fire_checkpoint`, called after `drain_tasks`). No memo here edits the
-    ledger.
-  - `#11-webidl-integer-conversion-canonical` (owner L3; PM 1296): the timer site (`schedule_timer`'s `timeout`;
-    PR-3 §4.0 "The `long` conversion") is appended by the PM on the driver's sentence. Not this program's to fix.
+    (`flush_ce_reactions` in `drain_timer_fire_checkpoint`, called after `drain_tasks`), covering both forms the
+    spec runs inside step 9.7 — the [CEReactions] element queue (steps 3–4) and the backup element queue (a
+    microtask, "enqueue an element on the appropriate element queue", step 2.4) — with the constraint for whoever
+    fixes it: **any reaction drain standing for step 9.7 must precede the `rearm_start` read**. The slot's scope is
+    the method-scope drain; the backup-queue form may sit with the merge candidate
+    `#11-ce-reaction-mutation-observer-ordering` (Re-eval 12-01). The append goes to whichever of the two slot IDs
+    survives that re-eval (the cites in PR-2 §2 / §3 and PR-3 §4.0 follow it). No memo here edits the ledger.
+  - `#11-unhandledrejection-dispatch-target` (PM 1305; §4 D-1): its timing facet. PR-2's read point makes the
+    synchronous dispatch visible to timers — a timer created by an `unhandledrejection` listener that an interval's
+    callback led to records a start before the re-run, where the spec's task has it after. The PM appends this
+    consequence with its site (`process_pending_rejections` at the end of `drain_microtasks`,
+    `vm/natives_promise.rs:292`, before the read) and the constraint: the dispatch queued as a global task (notify
+    about rejected promises, step 4) runs after the read with no change to the timer code.
+  - `#11-vm-timer-id-wrap-collision` (U-6): its Trigger names the next change to timer scheduling, the cadence
+    PR-1 / PR-2, so it fires here. Record that the stacked landing does not fix the defect (PR-1 and PR-2 allocate
+    no id), and re-point the trigger to PR-3's landing, which moves the allocation (below).
 - **PR-3's landing**: close this slot. It closes here and not at the stacked landing because the slot owns the fire
   order (§1.1's row) and because PR-1's and PR-2's code comments name this slot's PR-3 as the receiver of step 4.2's
   open defect: a receiver stays open while a deferral points at it (CLAUDE.md "TODO 先送り禁止"), and PR-3 is the PR that
@@ -528,17 +585,25 @@ Not chosen or rejected, recorded so they do not return:
     (PR-3) are on main. What remains is not this slot's and has its receivers: the step-4.2 residue of nesting defects
     (a) / (b) → `#11-vm-timer-nesting-level-clamp`; the `timeout` conversion →
     `#11-webidl-integer-conversion-canonical`; timers created by custom element reactions →
-    `#11-ce-reactions-method-scope-drain`; id reuse → `#11-vm-timer-id-wrap-collision`." (The PM fills in the PR
-    number and the sha.)
+    `#11-ce-reactions-method-scope-drain`; timers created by an `unhandledrejection` listener →
+    `#11-unhandledrejection-dispatch-target`; id reuse → `#11-vm-timer-id-wrap-collision`." (The PM fills in the PR
+    number and the sha, and the reactions' slot ID that survives its 12-01 re-eval, above.)
   - PR-1b check (§1.1; PM 1207's rule, applied to PR-3 by PM 1212): if PR-1b is on PR-3's base, check that PR-3's
     three items (`VmInner::next_timer_seq` in `vm/mod.rs`, its init in the `VmInner` literal in `vm/init.rs`, and the
-    `impl VmInner` block in `vm/natives_timer.rs` that holds `reserve_timer` and `take_timer_seq`) are under PR-1b's
+    `impl VmInner` block in `vm/natives_timer.rs` that holds `push_timer` and `take_timer_seq`) are under PR-1b's
     surface gate (PR-3 gates them itself); if PR-1b has not landed, tell L3 that PR-1b's set grows by those three
-    items (and that `TimerEntry::seq` is not one, PM 1288, §1.1).
-  - `#11-vm-timer-id-wrap-collision` (R1 A3 MIN-2): PR-3 consumes the part of that row this program's text hangs on —
-    PR-1's "ends exactly at its first re-arm" held only up to the id-wrap defect, and the `seq` key removes that. The
-    PM re-points the row here: drop that consequence and any trigger tied to this program's landing, keep cancellation
-    (two live entries answering to one id), and add step 3's "greater than zero" half (§1 Out).
+    items (and that `TimerEntry::seq` is not one, PM 1288, §1.1). The same message (or the same check) carries PR-3's
+    test file: `vm/tests/tests_timer_fire_order.rs` (NEW) and its `mod` line in `vm/tests/mod.rs` join PR-1b's
+    census of timer test files that go engine-only with the surface, beside `tests_timer` and
+    `tests_timer_checkpoint_gc` (the `// Readers:` comment PR-3 updates names it; precedent: #681's landing told L3
+    of `tests_timer_checkpoint_gc.rs`).
+  - `#11-vm-timer-id-wrap-collision` (R1 A3 MIN-2; U-6): record that PR-3 does not fix the defect, and update its
+    Where to `VmInner::push_timer` (PR-3 §4.1), the one place the id is allocated from PR-3 on, whose doc names the
+    defect (PR-3 §2). PR-3 removes what this program's text hung on it — PR-1's "ends exactly at its first re-arm"
+    held only up to the id-wrap defect, and the `seq` key removes that (PR-3 §1 item 3) — so the row keeps
+    cancellation (two live entries answering to one id) and adds step 3's "greater than zero" half (§1 Out). Its
+    trigger, which the stacked landing pointed at this landing, is consumed here; no cadence PR follows, and the PM
+    sets the next one.
   - No edit of the nesting slot's row at this landing: its cross-reference to the stop's cell was added at the stacked
     landing.
 - The step-9.8 string-handler defect (§3) is not this program's: its receiver is
@@ -555,9 +620,12 @@ Not chosen or rejected, recorded so they do not return:
   PR-1's slice review ran 11-29 at `0c80d35c` (record held by the PM; folded in Rev 3.2 with PM 1277 / PM 1279). The
   landing shape was ruled (S) by the user (PM 1291, §5). `/elidex-plan-review` R1 on PR-3 ran 11-29 at `12bc528a`
   (CRIT 1 / IMP 3 / MIN 19; it stopped on PM 1222's terminator, STRUCTURAL) and is folded in Rev 4.0 with PM 1296.
-  Next: R2 on PR-3, a full review whose scope includes invariant (f) (PR-3 §4.0) and the re-derived premise (§0.1 P2,
-  §4 D-1); a slice re-review of PR-1, which treats the D-2 change as a ratified-surface change (PR-1 §0) and covers
-  the rebuilt stop cell (PR-1 §4.4); and PR-2's slice review, on the changed read point.
+  The umbrella's full re-review ran 11-29 at `67d6e0ee` (CRIT 0 / IMP 6, ordering IMPs 2, below PM 1222's
+  terminator) and is folded in Rev 4.1 with PM 1303 / PM 1305. **Order from here (PM 1296)**: (1) the umbrella's
+  full re-review — done, this fold; (2) PR-2's slice review, on the changed read point; (3) PR-1's §4.4 focused
+  re-check (the rebuilt stop cell; the review treats the D-2 change as a ratified-surface change, PR-1 §0); (4) R2 on
+  PR-3, a full review whose scope includes invariant (f) (PR-3 §4.0), the re-derived premise (§0.1 P2, §4 D-1) and the
+  widened helper (PR-3 §4.1).
 - **Order in the VM P4 lane (single driver; PM 1199, PM 1204)**: R-JS-1 → R-JS-2 → R-JS-3 → PR-1 → PR-2 → PR-3
   (PR-3's position after PR-2: PM 1214, §5). The cadence plan work (this fold and the reviews above) runs in R-JS's
   waits; no cadence implementation runs before R-JS-3 lands.
@@ -569,6 +637,12 @@ Not chosen or rejected, recorded so they do not return:
   landing; PR-3 is cut from `origin/main` the day the stacked landing of PR-1 and PR-2 is made (§5). Their landing
   dates are not set here. Any move of these dates (R-JS-3 past 12-10 included) goes to the PM in one line before acting on
   it — PM 1204 (message to the lane, 2026-11-28).
+- File coupling with P0a-1 (branch `vm-stack-guard-p0a1`, which lands first, 12-03): it changes
+  `vm/natives_timer.rs` — `drain_timers` returns `Vec<Result<(), String>>`, and the user-callback fire site formats
+  the error with `VmInner::exception_text` before writing it (read at `566232da`, that branch's head on 11-29:
+  `drain_timers` at `:334`, the fire site `:425-426`) — and the doc lines it adds shift this memo's cites of that
+  file. So every `vm/natives_timer.rs` line cited here is at `01426656` only, and each cadence PR re-reads its
+  anchors at its own base.
 - File coupling with R-JS: none beyond rebasing onto it. Each cadence PR is cut after R-JS-3 lands, so it re-reads its
   anchors on R-JS's code. R-JS lists `vm/gc/roots.rs` among its touched files (R-JS §5) and touches neither
   `vm/gc/collect.rs` nor `VmInner`'s field list (R-JS §1.3.1); no cadence PR touches `vm/gc/roots.rs` or
@@ -576,9 +650,9 @@ Not chosen or rejected, recorded so they do not return:
   for a comment / doc line each, `engine.rs` and `crates/script/elidex-script-session/src/engine.rs` (PR-1 §1); it
   touches neither `vm/mod.rs`, `vm/init.rs` nor `vm/host/abort_statics.rs` (PM 1277). PR-2 touches `vm/natives_timer.rs` and the two timer test files. PR-3
   touches `vm/natives_timer.rs`, `vm/mod.rs` and `vm/init.rs` (the `next_timer_seq` field and init),
-  `vm/host/abort_statics.rs` (`AbortSignal.timeout` calls `reserve_timer` and passes the `seq`), and for its cells
-  the new `vm/tests/tests_timer_fire_order.rs` with its `mod` line in `vm/tests/mod.rs`; it does not touch
-  `vm/tests/tests_timer.rs` (PR-3 §8).
+  `vm/host/abort_statics.rs` (`AbortSignal.timeout` calls `push_timer` in place of its id arithmetic and its
+  construction), and for its cells the new `vm/tests/tests_timer_fire_order.rs` with its `mod` line in
+  `vm/tests/mod.rs`; it does not touch `vm/tests/tests_timer.rs` (PR-3 §8).
 - `#11-vm-timer-nesting-level-clamp` Re-eval-date 2026-11-30: the re-eval records that the narrowing is still to be
   made (it happens at the stacked landing of PR-1 and PR-2, after R-JS-3's 12-10, §6).
 
@@ -595,6 +669,8 @@ Not chosen or rejected, recorded so they do not return:
   comparison), and every `TimerEntry` construction takes a `seq` (PR-3 §9).
 - `rearm_start` and the re-arm `seq` are taken inside `drain_timer_fire_checkpoint`, between `drain_microtasks` and
   `drain_tasks` (PR-2 §8, PR-3 §9).
-- No code comment in `vm/natives_timer.rs` names an open step-4.2 defect with this slot as receiver; the one it
-  names is the residue, with the nesting slot (PR-3 §9).
-- Each PR's own acceptance (PR-1 §8, PR-2 §8, PR-3 §9) green; the `// Readers:` comment unchanged.
+- No code comment in `vm/natives_timer.rs` names an open step-4.2 defect with this slot as receiver; what they name
+  is §1 Out's step-4.2 list, each item with its own receiver (PR-3 §2's re-arm comment for the residue; PR-2 §2's
+  read comment for the two open inputs) (PR-3 §9).
+- Each PR's own acceptance (PR-1 §8, PR-2 §8, PR-3 §9) green; the `// Readers:` comment changed by PR-3 only, which
+  adds `tests_timer_fire_order` to it (PR-3 §9).
