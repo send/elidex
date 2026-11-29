@@ -30,7 +30,7 @@ Counters belong to test builds and distinguish shared entries from newly allocat
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| Engine contract, PM 1306 | Read an ordered version | empty, hit, gap, extremes | private map lookup and cursor | yes, §2 boundary fixtures | no direct user entry |
-| Engine contract, PM 1306 | Update and rebalance | insert/replace, absent removal, deletion with zero/one/two children, single/double rotations | immutable map nodes and version roots | yes, §2 structure and fork fixtures | future layout keys determine operation order |
+| This memo §2 (engine contract, PM 1306) | Read an ordered version | empty, hit, gap, extremes | private map lookup and cursor | yes, §2 boundary fixtures | no direct user entry |
+| This memo §2 (engine contract, PM 1306) | Update and rebalance | insert/replace, absent removal, deletion with zero/one/two children, single/double rotations | immutable map nodes and version roots | yes, §2 structure and fork fixtures | future layout keys determine operation order |
 
 This terminal slice has one observable contract: versions behave as ordered maps within the stated worst-case costs. The BTreeMap oracle exercises the complete artifact independently of P-A0. The later P-A0 delta owns ledger closure, grant creation, heads, selection and C1–C10. The public cursor index performance defect is separately proposed to the page-source program. LC-1c2's three traversal guarantees remain inputs to the later P-A0 delta (PM 1298).
