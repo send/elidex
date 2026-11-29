@@ -80,14 +80,18 @@ pub(super) fn run_reaction(
 ///   `drive_async_coroutine`'s `Err` arm also calls; the generator stays
 ///   suspended.
 /// - `Promise(p)` rejects `p` through [`settle_promise_gated`], so the
-///   resolver's AlreadyResolved record is honoured.
+///   resolver pair's `promiseOrEmpty` record (CreateResolvingFunctions
+///   step 1) is honoured.
 /// - `Stream(id)` errors the stream through
 ///   [`super::host::readable_stream::fail_step`].
 ///
+/// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
+/// step 1.f.i "Assert: handlerResult is not an abrupt completion"); the
+/// failure routed here is a VM-defined resource limit.
+///
 /// Every arm returns its gate's answer.  On [`Settle::AlreadyFinal`] the
 /// owner was already final and its state stays as it is; the error is then
-/// reported (HTML *report an exception*, whose stand-in is stderr) instead
-/// of dropped.  The branch is the gate's answer, not a list of owner states.
+/// reported through [`VmInner::report_exception`] instead of dropped.  The branch is the gate's answer, not a list of owner states.
 /// elidex-internal routing, no spec counterpart (§5.6).
 fn fail_reaction_owner(vm: &mut VmInner, owner: ReactionOwner, error: &VmError) {
     let reason = vm.vm_error_to_thrown(error);

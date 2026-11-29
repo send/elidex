@@ -151,14 +151,17 @@ pub(super) fn settle_promise(
 /// whether the already-resolved gate let it through.
 ///
 /// Idempotent via the promise's `already_resolved` flag — the spec models
-/// this as an `[[AlreadyResolved]]` record shared between the resolve /
-/// reject pair (§27.2.1.3 step 2).  Checking `status == Pending` alone is
+/// this as CreateResolvingFunctions' `promiseOrEmpty` record (step 1)
+/// shared between the resolve / reject pair: the first call empties it
+/// (resolve step 2.c / reject step 4.c) and a later call returns early
+/// (resolve step 2.a / reject step 4.a).  Checking `status == Pending` alone is
 /// not sufficient: when `resolve(p2)` adopts a pending thenable, the
 /// outer promise stays `Pending` until `p2` settles, but any subsequent
 /// resolver call must still be a no-op.
 ///
 /// Promise-value pass-through (`resolve(p2)` where `p2` is a Promise):
-/// the spec (§27.2.1.3.2 PromiseResolveThenableJob) would schedule a
+/// the spec (NewPromiseResolveThenableJob, queued by CreateResolvingFunctions'
+/// resolve step 2.k-l) would schedule a
 /// microtask to call `p2.then(resolve, reject)` asynchronously.  Here we
 /// just register reactions synchronously via `then_impl`, which preserves
 /// the observable "resolve with a pending promise ⇒ stay pending until
@@ -187,8 +190,8 @@ pub(super) fn settle_promise_gated(
         state.already_resolved = true;
     }
 
-    // resolve(thisPromise) — §27.2.1.3.2 step 7: reject with a
-    // SelfResolutionError-ish TypeError (spec step 7.a).
+    // resolve(thisPromise) — CreateResolvingFunctions resolve step 2.d:
+    // reject with a TypeError (step 2.d.i-ii).
     if !is_reject {
         if let JsValue::Object(resolution_id) = value {
             if resolution_id == promise {
@@ -198,8 +201,8 @@ pub(super) fn settle_promise_gated(
                 return Settle::Applied;
             }
             // If resolution is a Promise, wait for it to settle and then
-            // propagate (equivalent to §27.2.1.3.2 thenable assimilation
-            // for the restricted case where the thenable is a real Promise).
+            // propagate (equivalent to NewPromiseResolveThenableJob's
+            // thenable assimilation for the restricted case where the thenable is a real Promise).
             if matches!(vm.get_object(resolution_id).kind, ObjectKind::Promise(_)) {
                 forward_promise(vm, resolution_id, promise);
                 return Settle::Applied;
@@ -638,7 +641,7 @@ fn dispatch_unhandled_rejection_event(
         // WHATWG DOM §2.9 *inner invoke* step 2.13: a listener that throws
         // (or whose entry fails) is reported and the loop continues with the
         // next listener; the `once` removal above and the prune below stand
-        // on every outcome ([`VmInner::report_exception`]).
+        // on every outcome (reported through [`VmInner::report_exception`]).
         if let Err(err) = g.call(
             func_id,
             JsValue::Object(doc_wrapper),

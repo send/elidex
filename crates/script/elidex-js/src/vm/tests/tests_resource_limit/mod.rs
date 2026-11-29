@@ -14,7 +14,7 @@
 //! - [`sink`] — D-16, the failed internal reaction step's owner;
 //! - `boundary` — the engine boundary (D-14, D-15, async start).
 
-use super::super::error::STACK_EXHAUSTED_MSG;
+use super::super::error::{report_count::count as count_reports, STACK_EXHAUSTED_MSG};
 use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
 use super::super::value::{JsValue, ObjectId, VmError, VmErrorKind};
 use super::super::Vm;

@@ -18,7 +18,7 @@ use elidex_script_session::{
 };
 
 use crate::vm::host_data::HostData;
-use crate::vm::value::{JsValue, ObjectKind, VmError};
+use crate::vm::value::{JsValue, ObjectKind};
 use crate::vm::Vm;
 
 /// elidex-js VM backed [`ScriptEngine`] + [`HostDriver`] implementation.
@@ -167,8 +167,11 @@ impl ElidexJsEngine {
 }
 
 /// The one place `EvalResult`'s `outcome.is_err() <=> error.is_some()`
-/// pairing is built: a failure carries its message in `error`.
-fn eval_result(r: Result<(), VmError>) -> EvalResult {
+/// pairing is built: a failure carries its message in `error`.  The message
+/// is [`VmInner::exception_text`] of the failure (one formatter for one
+/// `VmError`), produced by the caller while the thrown value is still live
+/// (`drain_timers` does so at fire time).
+fn eval_result(r: Result<(), String>) -> EvalResult {
     match r {
         Ok(()) => EvalResult {
             outcome: Ok(()),
@@ -176,7 +179,7 @@ fn eval_result(r: Result<(), VmError>) -> EvalResult {
         },
         Err(e) => EvalResult {
             outcome: Err(ScriptFailure),
-            error: Some(e.to_string()),
+            error: Some(e),
         },
     }
 }
@@ -200,7 +203,8 @@ impl ScriptEngine for ElidexJsEngine {
         // here so the bound raw pointers stay valid. `vm.eval` runs the full
         // post-script microtask + task + CE checkpoint internally (HTML §8.1.4.4
         // "clean up after running script").
-        eval_result(self.vm.eval(source).map(|_| ()))
+        let r = self.vm.eval(source).map(|_| ());
+        eval_result(r.map_err(|e| self.vm.inner.exception_text(&e)))
     }
 
     fn call_listener(
@@ -295,7 +299,7 @@ impl ScriptEngine for ElidexJsEngine {
         // if the listener body panicked under `catch_unwind`.
         drop(g);
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
-        // is reported (`VmInner::report_exception`).
+        // is reported through `VmInner::report_exception`.
         called.map(|_| ()).map_err(|err| {
             self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure

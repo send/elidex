@@ -80,7 +80,8 @@ pub trait ScriptEngine {
     ///
     /// Returns `Err(ScriptFailure)` when the listener's call failed; the
     /// engine has reported the error (WHATWG DOM §2.9 *inner invoke* step
-    /// 2.13.1) before returning. A listener that no longer resolves is not
+    /// 2.13.1: *report an exception*; the engine's reporting is scoped in
+    /// `VmInner::report_exception` of `elidex-js`) before returning. A listener that no longer resolves is not
     /// called and returns `Ok(())` (step 2: only listeners whose removed is
     /// false).
     #[must_use = "the dispatch loop consumes the listener's outcome (DOM §2.9 inner invoke step 2.13)"]

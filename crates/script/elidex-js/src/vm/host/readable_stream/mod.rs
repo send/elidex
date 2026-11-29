@@ -507,8 +507,11 @@ pub(crate) fn run_start_step(
 ///
 /// Errors the stream through [`error_stream`] (Streams
 /// *ReadableStreamDefaultControllerError*) and clears `pull_in_flight`,
-/// which is elidex-internal state with no spec step (CallPullIfNeeded
-/// step 8 leaves `[[pulling]]` set and errors the stream).  The clear is a
+/// which is elidex's `[[pulling]]`.  ReadableStreamDefaultControllerCallPullIfNeeded
+/// step 8 (upon rejection of pullPromise) leaves `[[pulling]]` set and only
+/// errors the controller, so clearing it is a deviation; it is unobservable
+/// because an errored stream fails ReadableStreamDefaultControllerShouldCallPull
+/// (step 2, CanCloseOrEnqueue is false).  The clear is a
 /// no-op for a start failure: pull never fires before `start_called`.
 /// Like the `run_*_step` dispatchers it first checks the stream's state
 /// entry, because `error_stream` expects it; a missing entry answers

@@ -90,7 +90,10 @@ impl VmInner {
                 Op::PushConst => {
                     let idx = self.read_u16_op();
                     // B-1 (P0a-1 §5.2): an error is thrown where the
-                    // literal is evaluated (ECMA-262 §17 paragraph 1).
+                    // literal is evaluated (ECMA-262 §17 paragraph 1).  Before
+                    // PR-1 the only error reaching this site is the lazy-regexp
+                    // deviation `#11-vm-regexp-syntax-error-surface` (a
+                    // spec-valid literal never throws here).
                     match self.load_constant(func_id, idx) {
                         Ok(val) => self.stack.push(val),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,

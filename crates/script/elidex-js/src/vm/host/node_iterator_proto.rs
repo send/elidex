@@ -265,7 +265,7 @@ where
         let state = guard
             .get_mut(&iterator_id)
             .ok_or_else(|| detached(method))?;
-        // DOM "filter a node" step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
+        // DOM §6 *filter a node* step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
         if state.active {
             return Err(VmError::dom_exception(
                 invalid_state_sid,

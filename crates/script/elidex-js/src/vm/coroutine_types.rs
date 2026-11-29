@@ -142,8 +142,8 @@ pub enum PromiseCombinatorStep {
 /// - `handled` tracks whether a reject reaction has been attached — the
 ///   end-of-microtask-drain scan in `natives_promise` uses it to decide
 ///   whether to emit an unhandled-rejection warning.
-/// - `already_resolved` models the spec's `[[AlreadyResolved]]` record
-///   (§27.2.1.3 step 2) shared by the resolve/reject pair: once the first
+/// - `already_resolved` models CreateResolvingFunctions' `promiseOrEmpty`
+///   record (step 1) shared by the resolve/reject pair: once the first
 ///   resolver call fires, all later calls become no-ops — even if the
 ///   status is still `Pending` because we adopted a pending thenable.
 pub struct PromiseState {
@@ -197,6 +197,9 @@ pub struct Reaction {
 /// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or
 /// a derived one elidex omits (the stream start / pull steps, the
 /// combinators' element steps), so the derived-promise allocation is elided.
+/// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
+/// step 1.f.i "Assert: handlerResult is not an abrupt completion"); a failed
+/// internal handler call here is a VM-defined resource limit.
 #[derive(Clone, Copy, Debug)]
 pub enum ReactionTarget {
     /// The derived promise the reaction settles with the handler's result.

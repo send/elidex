@@ -326,7 +326,10 @@ fn rl_vm_eval_compile_resource_limit_kind() {
 // ── B-1 / B-2: errors raised inside `run()` are catchable ───────────────────
 
 /// §9 item 1: `regress` rejects `/a{2,1}/`.  The error's class is not
-/// asserted (P0a-1 §5.2 "B-1's test vehicle").
+/// asserted (P0a-1 §5.2 "B-1's test vehicle").  Before PR-1 the only error
+/// reaching `Op::PushConst`'s `load_constant` is this lazy-regexp deviation
+/// (`#11-vm-regexp-syntax-error-surface`; a spec-valid literal never throws
+/// there), so it is the vehicle.
 #[test]
 fn rl_regexp_literal_error_is_catchable() {
     let mut vm = Vm::new();

@@ -47,12 +47,13 @@ to the owner of the subscription.
 `with_call_mode`; `Vm::eval` mapping), `vm/natives_generator.rs` (CP-2: the check first in
 `resume_generator`), `vm/host/wasm/exported_func.rs` and `vm/host/wasm/instance.rs` (CP-3a / CP-3b, the
 named conversion), `vm/dispatch.rs` and `vm/dispatch_objects.rs` (B-1, B-2 routing); `vm/natives_promise.rs`
-(D-15, D-16), `vm/coroutine_types.rs`, `vm/gc/roots.rs`, `vm/gc/trace.rs`, `vm/natives_promise_combinator.rs`,
+(D-15), `vm/natives_promise_reaction.rs` (D-16: the sink `fail_reaction_owner`, `run_reaction`, `subscribe_then`,
+`then_impl_internal`), `vm/coroutine_types.rs`, `vm/gc/roots.rs`, `vm/gc/trace.rs`, `vm/natives_promise_combinator.rs`,
 `vm/host/readable_stream/controller.rs` and `vm/host/readable_stream/mod.rs` (D-16, §5.5); the injection
 hooks in `compile_script`, `parse_json_str`, `stringify_for_structured_shortcut` and
 `dispatch_vm_simple_event` (§4.4), with the removal of L3's `fail_next_abort_dispatch` seam and the move of
 its cell onto that hook (§4.4; L3's files, site list via PM, P0 umbrella §7 L-12); cells in
-`crates/script/elidex-js/src/vm/tests/tests_resource_limit.rs` (NEW). For §4.5: in
+`crates/script/elidex-js/src/vm/tests/tests_resource_limit/{mod,entry,sink,boundary}.rs` (NEW; split by seam, PM 1227). For §4.5: in
 `crates/script/elidex-script-session/src/`, `outcome.rs` (NEW), `engine.rs` (`ScriptEngine`, `EvalResult`),
 `event_dispatch/mod.rs` (`script_dispatch_event_core`: adapts to `call_listener`'s result, no other change),
 `lib.rs` (re-export); `crates/script/elidex-js/src/engine.rs` (`eval`, `call_listener`, `drain_timers`);
@@ -669,7 +670,7 @@ and Security by structure without a second reading.
 
 ## §6. Cells (written first)
 
-New file `crates/script/elidex-js/src/vm/tests/tests_resource_limit.rs` (NEW). Each cell arms §4.4's
+New module `crates/script/elidex-js/src/vm/tests/tests_resource_limit/` (NEW; `mod.rs` holds the helpers, `entry.rs` / `sink.rs` / `boundary.rs` the cells, split by seam, PM 1227). Each cell arms §4.4's
 injection with an `n` taken from `resource_limit::count` on a dry run of the same body.
 
 | Cell | Body | Expect |
@@ -694,12 +695,12 @@ injection with an `n` taken from `resource_limit::count` on a dry run of the sam
 | `rl_ua_dispatch_once_listener_threw_is_removed` | A (`once`) throws | A is gone after the dispatch and its callable is dropped; the error is reported (today dropped) |
 | `rl_unhandledrejection_once_listener_entry_failure_consumed` | `document.addEventListener('unhandledrejection', A, { once: true })`, B (`once`), C; `Promise.reject(1)`; inject `Entry(Call, 1)` for A at the checkpoint's dispatch; then a second `Promise.reject(2)` | first: A not run, B and C run, the error reported; second: C only |
 | `rl_unhandledrejection_once_listener_threw_is_removed` | A (`once`) throws | A is gone; its error is reported (today swallowed) |
-| `rl_eval_result_outcome_kind` | through `ScriptEngine::eval`: inject `Compile(1)`; then a script that throws; then `drain_timers` with `Entry(Call, 1)` at the timer callback | each `outcome == Err(ScriptFailure)`; the Compile case's and the timer case's `error` start with `RangeError` (both are C-1's kind); the thrown script's `error` is present (`Some`) (the thrown value's diagnostic content is `#11-embedder-diagnostic-channel`'s) |
+| `rl_eval_result_outcome_kind` | through `ScriptEngine::eval`: inject `Compile(1)`; then a script that throws; then `drain_timers` with `Entry(Call, 1)` at the timer callback | each `outcome == Err(ScriptFailure)`; each `error` starts with the class — `RangeError` for the Compile and timer cases (both are C-1's kind), the thrown value's class for the thrown script (`Uncaught TypeError: x`, after `exception_text`'s `Uncaught ` marker) |
 | `rl_tree_walker_filter_entry_failure_kind` | `document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, { acceptNode() { return 1 } })`; inject `Entry(Call, 1)` at the filter's call; `nextNode()`; then `nextNode()` | first throws `RangeError` and `currentNode` is unchanged; second returns the first element (the active flag was unset) |
 | `rl_tree_walker_filter_throw_propagates_not_null` | `{ acceptNode() { throw 1 } }`; `nextNode()` | throws `1`; never `null` (the removed arm of §4.5) |
 | `rl_computed_accessor_key_error_is_catchable` | `try { ({ get [{ toString() { throw 1 } }]() {} }) } catch (e) { r = e }`; and with `Entry(Call, 1)` on the `toString` | `r === 1`; with the injection, `r` is a `RangeError` |
 
-⚠ *Erratum 2026-11-28 (PM 1216, `#11-embedder-diagnostic-channel`):* the `rl_eval_result_outcome_kind` row's former Expect — each `error` "starts with the class (`RangeError`, the thrown value's)" — rested on a wrong premise: a thrown value's `EvalResult.error` cannot start with the thrown value's class, because `VmErrorKind::ThrowValue(_)` displays as "Uncaught" (`crates/script/elidex-js/src/vm/error.rs:71`). The cell asserts instead `outcome == Err(ScriptFailure)` for all three cases, a `RangeError` prefix on the Compile case's and the timer case's `error` (both are C-1's kind, which displays as `RangeError`), and `error.is_some()` for the thrown script's. The thrown value's diagnostic content belongs to the receiver `#11-embedder-diagnostic-channel`. This is a ratified-surface change, made in P0a-1's PR.
+⚠ *Erratum withdrawn 2026-11-29 (PM 1297):* its premise was made false by `VmInner::exception_text` (070d8814, this PR); `EvalResult.error` is built through it, one formatter for one `VmError`; PM 1216 superseded on that point only. (A thrown value's text starts `Uncaught <class>: <message>`, the `Uncaught ` marker being `exception_text`'s; the `Display` of `ThrowValue` is not on this path.)
 
 ## §7. Mutants (run on the final head, debug)
 
@@ -714,10 +715,10 @@ injection with an `n` taken from `resource_limit::count` on a dry run of the sam
 | M-P-CP2 | the check after the generator take (marked Running before CP-2) | `rl_cp2_generator_resumable_after_entry_failure` |
 | M-P-CP3a / M-P-CP3b | CP-3 checks after the `HostState` bind / after `Store::new` and the start function | `rl_cp3a_*` / `rl_cp3b_*` if observable; a survivor is recorded as equivalent with the reason (§9 item 2) |
 | M-EV | `Vm::eval` maps to `CompileError` | `rl_vm_eval_compile_resource_limit_kind` |
-| M-D14 | `call_listener` drops the error again (`Ok(())`, no report) | `rl_ua_dispatch_once_listener_entry_failure_consumed` (`Ok` for A); the report half is §9 item 4's |
-| M-D15 | the `unhandledrejection` loop drops the error again | `rl_unhandledrejection_once_listener_threw_is_removed` if the report is observable (§9 item 4); otherwise recorded as not pinned |
+| M-D14 | `call_listener` drops the error again (`Ok(())`, no report) | `rl_ua_dispatch_once_listener_entry_failure_consumed` (`Ok` for A, and the `report_exception` count: 1 for A's failure, 0 for the second dispatch); `rl_ua_dispatch_once_listener_threw_is_removed` (count 1); the report count is pinned by `error::report_count` (§9 item 4 resolved) |
+| M-D15 | the `unhandledrejection` loop drops the error again | `rl_unhandledrejection_once_listener_threw_is_removed` and `rl_unhandledrejection_once_listener_entry_failure_consumed` (the `report_exception` count is 1; pinned by `error::report_count`, §9 item 4 resolved) |
 | M-SINK | `fail_reaction_owner` does nothing (the old `None` arm) | `rl_async_step_call_entry_failure_rejects_wrapper`, `rl_combinator_step_entry_failure_rejects_result`, `rl_stream_pull_step_entry_failure_errors_stream` |
-| M-SINK-FINAL | `fail_reaction_owner` ignores `AlreadyFinal` (no report) | `rl_combinator_step_failure_after_result_settled_reports`, `rl_stream_step_failure_after_close_reports` if the report is observable (§9 item 4); otherwise recorded as not pinned |
+| M-SINK-FINAL | `fail_reaction_owner` ignores `AlreadyFinal` (no report) | `rl_combinator_step_failure_after_result_settled_reports`, `rl_stream_step_failure_after_close_reports` (each asserts one `report_exception`; the non-final owners' cells assert none; pinned by `error::report_count`, §9 item 4 resolved) |
 | M-SINK2 | the async driver's owner sink resumes the generator with a throw instead of rejecting the wrapper (rejected option (d)) | `rl_async_step_call_entry_failure_rejects_wrapper` (`finally` runs) |
 | M-OUT | `outcome` always `Ok` | `rl_eval_result_outcome_kind` |
 | M-BC3 | the null arm restored for `FilterError::Script` | `rl_tree_walker_filter_throw_propagates_not_null` |
@@ -739,7 +740,9 @@ PM 513 (d)): L-2, L-3 (now also D-15's report), L-5, L-6 (now also D-16's cell),
    base once L3's `#11-abort-signal-any-dependent-flattening` PR has landed; the allowlist row is P0a-2b's
    (P0a-2b §7.3).
 4. Whether the stderr report of a listener error (§4.5, engine side; D-15 likewise) is observable in a
-   cell; if not, it is recorded as not pinned (the report channel is `#11-embedder-diagnostic-channel`'s).
+   cell. Resolved at stage 5 (PM 1297): the report's text is not captured (the channel is
+   `#11-embedder-diagnostic-channel`'s), but a test-only counter of `report_exception` calls
+   (`error::report_count`) pins that the report happened.
 5. `#11-event-path-window-missing` PR-A's schedule against P0a-1's (PM 540 (2): P0a-1 first; if P0a-1 is
    late, the PM decides).
 6. Whether the `unhandledrejection` dispatch of `rl_async_start_entry_failure_rejects_wrapper_once_consumed`

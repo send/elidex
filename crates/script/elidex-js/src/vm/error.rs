@@ -100,13 +100,23 @@ impl VmErrorKind {
 }
 
 impl VmInner {
-    /// The "report an exception" stand-in (WHATWG HTML §8.1.4.6 "report an
-    /// exception") for an error that has no caller to surface to: a listener
-    /// that threw, a promise reaction whose owner is already settled.  The
-    /// embedder-side diagnostic channel is deferred to
-    /// `#11-embedder-diagnostic-channel`; until then the report is one
-    /// `[<origin>] <`[`Self::exception_text`]`>` line on stderr.
+    /// The single entry point of HTML *report an exception* (§8.1.4.6) for an
+    /// error that has no caller to surface to: a listener that threw, a
+    /// promise reaction whose owner is already settled, an `unhandledrejection`
+    /// listener that threw.
+    ///
+    /// Implements step 7.3 only in part: the developer-console report, whose
+    /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on
+    /// stderr (the embedder-side channel is `#11-embedder-diagnostic-channel`);
+    /// and a no-script reading of step 2's error information
+    /// ([`Self::exception_text`]; its text format is VM-defined).  Missing:
+    /// step 1 (`notHandled`), steps 3-5 (the running script, muted errors,
+    /// `omitError`), step 6 (error reporting mode and the `ErrorEvent` fired
+    /// at the global, with its `notHandled` result) and step 7.2 (the worker's
+    /// error event) — receiver `#11-html-report-an-exception`.
     pub(crate) fn report_exception(&mut self, origin: &str, error: &VmError) {
+        #[cfg(test)]
+        report_count::bump();
         let text = self.exception_text(error);
         eprintln!("[{origin}] {text}");
     }
@@ -119,14 +129,18 @@ impl VmInner {
     /// `message` are read with
     /// [`coerce::get_property`] and used only when they are data properties
     /// holding a primitive: an accessor or an object-valued property would
-    /// need a getter call or a ToString, so it reads as absent.  Any other
+    /// need a getter call or a ToString, so it reads as absent.  A thrown
+    /// DOMException reads its `name` / `message` from
+    /// `dom_exception_states` (engine feature).  Any other
     /// thrown object falls back to the `Debug` form.
     pub(crate) fn exception_text(&mut self, error: &VmError) -> String {
         let VmErrorKind::ThrowValue(value) = &error.kind else {
             return error.to_string();
         };
         let text = match *value {
-            JsValue::Object(id) => self.error_like_text(id),
+            JsValue::Object(id) => self
+                .dom_exception_text(id)
+                .or_else(|| self.error_like_text(id)),
             primitive => {
                 let id = coerce::to_display_string(self, primitive);
                 Some(self.strings.get_utf8(id))
@@ -154,11 +168,26 @@ impl VmInner {
         }
         let name = name.unwrap_or_else(|| "Error".to_string());
         let message = message.unwrap_or_default();
-        Some(match (name.is_empty(), message.is_empty()) {
-            (true, _) => message,
-            (false, true) => name,
-            (false, false) => format!("{name}: {message}"),
-        })
+        Some(join_name_message(name, message))
+    }
+
+    /// A thrown DOMException's text, read from its engine-side state
+    /// (`dom_exception_states`: its `name` / `message` are prototype accessors,
+    /// which [`Self::error_like_text`] must not call), joined as
+    /// `Error.prototype.toString` joins them.  `None` for any other object.
+    #[cfg(feature = "engine")]
+    fn dom_exception_text(&self, id: ObjectId) -> Option<String> {
+        let state = self.dom_exception_states.get(&id)?;
+        Some(join_name_message(
+            self.strings.get_utf8(state.name),
+            self.strings.get_utf8(state.message),
+        ))
+    }
+
+    #[cfg(not(feature = "engine"))]
+    #[allow(clippy::unused_self)]
+    fn dom_exception_text(&self, _id: ObjectId) -> Option<String> {
+        None
     }
 
     /// Whether `id` carries error data: a VM-built [`ObjectKind::Error`], or
@@ -312,5 +341,37 @@ impl VmError {
             kind: VmErrorKind::DomException { name },
             message: message.into(),
         }
+    }
+}
+
+/// `Error.prototype.toString` (ECMA-262 §20.5.3.4) steps 7-9: an empty part
+/// is dropped.
+fn join_name_message(name: String, message: String) -> String {
+    match (name.is_empty(), message.is_empty()) {
+        (true, _) => message,
+        (false, true) => name,
+        (false, false) => format!("{name}: {message}"),
+    }
+}
+
+/// Test-only count of [`VmInner::report_exception`] calls on this thread, so a
+/// cell can assert a report happened (or, for a non-final owner, did not).
+#[cfg(test)]
+pub(crate) mod report_count {
+    use std::cell::Cell;
+
+    thread_local! {
+        static REPORTS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn bump() {
+        REPORTS.with(|n| n.set(n.get() + 1));
+    }
+
+    /// Run `body` and return its value with the number of reports it made.
+    pub(crate) fn count<R>(body: impl FnOnce() -> R) -> (R, u32) {
+        let before = REPORTS.with(Cell::get);
+        let value = body();
+        (value, REPORTS.with(Cell::get) - before)
     }
 }

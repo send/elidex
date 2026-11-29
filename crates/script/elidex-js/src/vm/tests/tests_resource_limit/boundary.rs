@@ -150,7 +150,8 @@ pub(super) fn script_engine_eval_compile_half() {
 // ── BC-1 / BC-2: `EvalResult::outcome` ─────────────────────────────────
 
 /// Each failed step crosses `ScriptEngine::eval` / `drain_timers` as
-/// `Err(ScriptFailure)`, with the class first in `error`.
+/// `Err(ScriptFailure)`, with the class first in `error` (after
+/// `exception_text`'s `Uncaught ` marker for a thrown value).
 #[test]
 fn rl_eval_result_outcome_kind() {
     let (mut engine, mut session, mut dom, doc, _target) = fixture();
@@ -166,13 +167,12 @@ fn rl_eval_result_outcome_kind() {
         let msg = r.error.expect("message");
         assert!(msg.starts_with("RangeError"), "got {msg}");
 
-        // A script that throws.  The message's class is not asserted:
-        // `VmError`'s `Display` prints a thrown value as
-        // `Uncaught: uncaught throw`, without the value's class (an open
-        // question to the memo's §6 row, raised with stage 2).
+        // A script that throws: `error` is built through
+        // `VmInner::exception_text`, so it carries the thrown value's class.
         let r = ScriptEngine::eval(engine, "throw new TypeError('x')", ctx);
         assert_eq!(r.outcome, Err(ScriptFailure));
-        assert!(r.error.is_some());
+        let msg = r.error.expect("message");
+        assert_eq!(msg, "Uncaught TypeError: x");
 
         // A completed script.
         let r = ScriptEngine::eval(
@@ -200,8 +200,8 @@ fn rl_eval_result_outcome_kind() {
 
 /// Listeners A (`once`), B (`once`), C; A's entry hits the limit.  First
 /// dispatch: A not run and its call returned `Err(ScriptFailure)` (its
-/// `RangeError` reported: not pinned, §9 item 4), B and C run.  Second:
-/// C only (A and B consumed, DOM §2.9 *inner invoke* step 2.5).
+/// `RangeError` reported: one `report_exception`), B and C run.  Second:
+/// C only (A and B consumed, DOM §2.9 *inner invoke* step 2.5), no report.
 #[test]
 fn rl_ua_dispatch_once_listener_entry_failure_consumed() {
     let (mut engine, mut session, mut dom, doc, target) = fixture();
@@ -220,20 +220,22 @@ fn rl_ua_dispatch_once_listener_entry_failure_consumed() {
         let ids = listener_ids(engine, target);
         assert_eq!(ids.len(), 3);
 
-        let first = {
+        let (first, reports) = count_reports(|| {
             let armed = inject(InjectAt::Entry(EntryKind::Call, 1));
             let calls = dispatch_recorded(engine, target, ctx);
             assert!(armed.fired());
             calls
-        };
+        });
         assert_eq!(first, vec![Err(ScriptFailure), Ok(()), Ok(())]);
+        assert_eq!(reports, 1, "A's error is reported once");
         assert_eq!(global_number(engine, "a"), 0.0, "A not run");
         assert_eq!(global_number(engine, "b"), 1.0);
         assert_eq!(global_number(engine, "c"), 1.0);
         assert_eq!(listener_present(engine, target, ids[0]), (false, false));
 
-        let second = dispatch_recorded(engine, target, ctx);
+        let (second, reports) = count_reports(|| dispatch_recorded(engine, target, ctx));
         assert_eq!(second, vec![Ok(())], "C only");
+        assert_eq!(reports, 0, "nothing failed, nothing reported");
         assert_eq!(global_number(engine, "a"), 0.0);
         assert_eq!(global_number(engine, "b"), 1.0);
         assert_eq!(global_number(engine, "c"), 2.0);
@@ -244,8 +246,7 @@ fn rl_ua_dispatch_once_listener_entry_failure_consumed() {
 
 /// A `once` listener that throws is consumed by the throw: removed before
 /// the call (DOM §2.9 *inner invoke* step 2.5), its callable dropped after
-/// it, and the error reported (step 2.13.1; the stderr report is not
-/// pinned, §9 item 4).
+/// it, and the error reported (step 2.13.1: one `report_exception`).
 #[test]
 fn rl_ua_dispatch_once_listener_threw_is_removed() {
     let (mut engine, mut session, mut dom, doc, target) = fixture();
@@ -264,12 +265,13 @@ fn rl_ua_dispatch_once_listener_threw_is_removed() {
         assert_eq!(ids.len(), 2);
         let a_id = ids[0];
 
-        let calls = dispatch_recorded(engine, target, ctx);
+        let (calls, reports) = count_reports(|| dispatch_recorded(engine, target, ctx));
         assert_eq!(
             calls,
             vec![Err(ScriptFailure), Ok(())],
             "A's throw crosses as Err"
         );
+        assert_eq!(reports, 1, "A's throw is reported once");
 
         assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
         assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
@@ -403,9 +405,9 @@ fn rl_tree_walker_filter_throw_propagates_not_null() {
 
 /// Listeners A (`once`), B (`once`), C on the document for
 /// `unhandledrejection`; A's entry hits the limit at the checkpoint's
-/// dispatch.  First rejection: A not run (its `RangeError` reported: not
-/// pinned, §9 item 4), B and C run.  Second: C only (A and B consumed,
-/// DOM §2.9 *inner invoke* step 2.5).
+/// dispatch.  First rejection: A not run (its `RangeError` reported: one
+/// `report_exception`), B and C run.  Second: C only (A and B consumed,
+/// DOM §2.9 *inner invoke* step 2.5), no report.
 #[test]
 fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
     let (mut engine, mut session, mut dom, doc, _target) = fixture();
@@ -430,11 +432,12 @@ fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
         let ids = listener_ids(engine, doc);
         assert_eq!(ids.len(), 3);
 
-        {
+        let ((), reports) = count_reports(|| {
             let armed = inject(InjectAt::Entry(EntryKind::Call, before + 1));
             engine.vm().eval("Promise.reject(1)").unwrap();
             assert!(armed.fired());
-        }
+        });
+        assert_eq!(reports, 1, "A's error is reported once");
         assert_eq!(global_number(engine, "a"), 0.0, "A not run");
         assert_eq!(global_number(engine, "b"), 1.0, "B ran after A failed");
         assert_eq!(global_number(engine, "c"), 1.0, "C ran after A failed");
@@ -444,7 +447,10 @@ fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
             "A is consumed"
         );
 
-        engine.vm().eval("Promise.reject(2)").unwrap();
+        let ((), reports) = count_reports(|| {
+            engine.vm().eval("Promise.reject(2)").unwrap();
+        });
+        assert_eq!(reports, 0, "nothing failed, nothing reported");
         assert_eq!(global_number(engine, "a"), 0.0, "A not run");
         assert_eq!(global_number(engine, "b"), 1.0, "B consumed");
         assert_eq!(global_number(engine, "c"), 2.0, "C only");
@@ -453,8 +459,7 @@ fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
 
 /// A `once` `unhandledrejection` listener that throws: removed before the
 /// call, its callable dropped after it, the next listener still runs, and
-/// the error is reported (not swallowed; the stderr report is not pinned,
-/// §9 item 4).
+/// the error is reported (not swallowed: one `report_exception`).
 #[test]
 fn rl_unhandledrejection_once_listener_threw_is_removed() {
     let (mut engine, mut session, mut dom, doc, _target) = fixture();
@@ -471,7 +476,10 @@ fn rl_unhandledrejection_once_listener_threw_is_removed() {
         let ids = listener_ids(engine, doc);
         assert_eq!(ids.len(), 2);
 
-        engine.vm().eval("Promise.reject(1)").unwrap();
+        let ((), reports) = count_reports(|| {
+            engine.vm().eval("Promise.reject(1)").unwrap();
+        });
+        assert_eq!(reports, 1, "A's throw is reported once");
         assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
         assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
         assert_eq!(

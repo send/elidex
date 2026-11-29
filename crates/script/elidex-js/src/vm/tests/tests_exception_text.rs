@@ -82,6 +82,22 @@ fn non_throw_value_keeps_display_text() {
     assert_eq!(vm.inner.exception_text(&err), "TypeError: x");
 }
 
+/// A DOMException's `name` / `message` are prototype accessors; the text is
+/// read from its engine-side state instead (no getter runs).
+#[cfg(feature = "engine")]
+#[test]
+fn dom_exception_reads_engine_state() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        thrown_text(&mut vm, "throw new DOMException('gone', 'NotFoundError')"),
+        "Uncaught NotFoundError: gone"
+    );
+    assert_eq!(
+        thrown_text(&mut vm, "throw new DOMException('', 'AbortError')"),
+        "Uncaught AbortError"
+    );
+}
+
 #[test]
 fn accessors_and_to_string_are_never_called() {
     let mut vm = Vm::new();
