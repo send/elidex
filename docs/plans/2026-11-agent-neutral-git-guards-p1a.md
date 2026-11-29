@@ -186,7 +186,7 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
   uncommitted edit cannot change it. A `<local-sha>` without the ratchet is told apart by history: cut before the
   ratchet existed → pass with a note; a descendant of the commit that added it (the branch deleted it) → reject
   (§4.5, F). The cost is one ratchet run per distinct pushed commit, plus materialising its tree (§3.2: 8.6 s for one
-  working-tree run; `--rev` unmeasured — the PR measures it).
+  working-tree run; `--rev` 7.3–12.4 s, §4.5).
 - II10 [P1a]. `--no-verify` skips the hook entirely (git-push(1) OPTIONS, §3). Not stoppable from inside git.
 
 **VI — commit decisions** [P1a]. pre-commit, per `git commit`:
@@ -587,7 +587,7 @@ one statement of the rule (II9, I5 and §6 refer here). The running copy (under 
 - **Exit codes**: 0 ok, or no ratchet before its introduction; 1 findings, or the ratchet deleted on the branch;
   2 usage (the orchestrator's own); 3 error. The working-tree mode keeps 0 / 1 / 2.
 - **Cost**: materialising the tree at fca1f6cd is 1957 blobs, 42.9 MB (`git ls-tree -r -l`); the run time of
-  `--rev` is unmeasured, and the PR measures it on one push.
+  `--rev HEAD` took 12.4 s cold and 7.3 s warm (2026-11-29, 90d534bb, Python 3.15.2, git 2.56.1).
 - The module docstring's "reads every tracked file" paragraph gains the `--rev` paragraph.
 
 ### §4.6 Tests
