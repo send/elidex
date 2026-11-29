@@ -29,6 +29,8 @@ impl<K, V> Node<K, V> {
     }
 
     fn rotate_left(&self) -> Arc<Self> {
+        #[cfg(test)]
+        tests::ROTATIONS.set(tests::ROTATIONS.get() + 1);
         visit();
         let pivot = self
             .right
@@ -39,6 +41,8 @@ impl<K, V> Node<K, V> {
     }
 
     fn rotate_right(&self) -> Arc<Self> {
+        #[cfg(test)]
+        tests::ROTATIONS.set(tests::ROTATIONS.get() + 1);
         visit();
         let pivot = self.left.as_ref().expect("right rotation needs left child");
         let right = Self::new(self.entry.clone(), pivot.right.clone(), self.right.clone());

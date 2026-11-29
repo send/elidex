@@ -3,6 +3,7 @@ use std::{cell::Cell, collections::BTreeMap, ops::Bound};
 
 thread_local! {
     pub(super) static ALLOCATIONS: Cell<usize> = const {Cell::new(0)};
+    pub(super) static ROTATIONS: Cell<usize> = const {Cell::new(0)};
     pub(super) static VISITS: Cell<usize> = const {Cell::new(0)};
     static COMPARISONS: Cell<usize> = const {Cell::new(0)};
 }
@@ -278,5 +279,56 @@ fn reads_and_deep_successor_removal_have_height_bounds() {
         assert!((path..=6 * (h + 1)).contains(&ALLOCATIONS.get()));
         assert!(m.get(key).is_none() && old.get(key).is_some());
         assert_eq!(validate(&m.root, None, None).0, n - 1);
+    }
+}
+
+#[test]
+fn deleting_root_with_deep_successor_rotates_a_large_subtree() {
+    for n in [512_usize, 1024] {
+        // The right subtree is perfect except for one extra leftmost leaf.
+        // Taking that successor lowers its height, unbalancing the root.
+        let right_len = n / 4;
+        let root_key = n - right_len - 1;
+        let mut map = OrderedMap::default();
+        map.insert(Key(root_key), root_key);
+        let mut pending =
+            std::collections::VecDeque::from([(root_key + 1, right_len), (0, root_key)]);
+        while let Some((start, len)) = pending.pop_front() {
+            if len == 0 {
+                continue;
+            }
+            let level_width = 1_usize << len.ilog2();
+            let half = level_width / 2;
+            let last_level = len - (level_width - 1);
+            let left_len = half.saturating_sub(1) + last_level.min(half);
+            let key = start + left_len;
+            map.insert(Key(key), key);
+            pending.push_back((key + 1, len - left_len - 1));
+            pending.push_back((start, left_len));
+        }
+        let old = map.clone();
+        let root = old.root.as_ref().unwrap();
+        assert_eq!(root.entry.1, root_key);
+        let pivot = root.left.as_ref().unwrap();
+        let (pivot_size, _) = validate(&root.left, None, None);
+        let budget = 8 * (root.height + 1);
+        assert!(pivot_size > budget);
+        let path =
+            std::iter::successors(root.right.as_deref(), |node| node.left.as_deref()).count();
+        assert!(path >= root.height / 2);
+
+        VISITS.set(0);
+        ROTATIONS.set(0);
+        COMPARISONS.set(0);
+        ALLOCATIONS.set(0);
+        map.remove(&Key(root_key));
+        eprintln!("bindings={n} pivot_size={pivot_size} successor_path={path} rotations={} visits={} budget={budget}", ROTATIONS.get(), VISITS.get());
+        assert!(ROTATIONS.get() > 0);
+        assert!((path + 1..=budget).contains(&VISITS.get()));
+        assert!((1..=root.height).contains(&COMPARISONS.get()));
+        assert!((path..=6 * (root.height + 1)).contains(&ALLOCATIONS.get()));
+        assert_eq!(map.root.as_ref().unwrap().entry.1, pivot.entry.1);
+        assert_eq!(validate(&map.root, None, None).0, n - 1);
+        assert!(old.get(&Key(root_key)).is_some() && map.get(&Key(root_key)).is_none());
     }
 }
