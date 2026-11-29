@@ -1,22 +1,25 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
 **Status**: Rev 2.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
-fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: re-derived on PR-1's
-generation stamp, and the in-callback cell for this PR's own effect on branch (ii) added, PM 1222; umbrella §0.3),
-for `/elidex-plan-review` as a slice under the umbrella. Not ratified. Lane: VM P4. Slot:
+fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: the in-callback cell
+for this PR's own effect on branch (ii) added, PM 1222; Rev 2.2: re-derived on PR-1's drain-local first re-arm,
+which replaces the generation stamp of Rev 2.1's base, PM 1277; umbrella §0.3), for `/elidex-plan-review` as a slice
+under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
-§6). It lands after PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and before PR-3
-(`docs/plans/2026-11-vm-timer-fire-order.md`); umbrella §5.
+§6). It follows PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and precedes PR-3
+(`docs/plans/2026-11-vm-timer-fire-order.md`); umbrella §5. **How PR-1 and this PR reach main is pending** (PM 1277;
+umbrella §5 "Landing shape"): PR-1 does not land on main without this PR, because this PR's clock is what bounds the
+lateness PR-1's stop can cause.
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.1). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.2). It holds the defect (§0), the
 edge-matrix (§2), decision D-1 and its rejected options (§4), the order (§5), the shared helper and determinism rule
 (§5.1), the landing obligations (§6) and the dates (§7). This memo carries D-1's mechanism and does not restate those.
 
 **Invariants touched** (umbrella §2): (a) rooting (the read happens while the entry is in `current_timer`), (b)
 cancellation (the read precedes the re-check), (d) clock, (e) test expectations; pairs a×d, a×e (the #681 cell's
-second drain), b×d, d×e. c×d is not changed: termination stays structural (PR-1's stamp), whatever the time. Of the
+second drain), b×d, d×e. c×d is not changed: termination stays structural (PR-1's stop), whatever the time. Of the
 fire-order pairs (PR-3 §4.0): d×f (this PR's clock is its first half) and e×f (this PR's cells under the `id`
 tie-break).
 
@@ -26,7 +29,7 @@ PR's clock does to it, and what it leaves open, is §3's step-4.2 row; the re-ar
 part this PR closes. The heap's tie-break stays ascending `id` in this PR.
 
 **Base**: written at `01426656`; the PR's base is `origin/main` after PR-1 landed. `natives_timer.rs` lines below are
-at `01426656`; PR-1's sites are named by what they are (the re-arm push, which carries PR-1's stamp; the module doc). The implementation
+at `01426656`; PR-1's sites are named by what they are (the re-arm push, after which PR-1 updates its `first_rearm` local; the module doc). The implementation
 re-reads every anchor at its own base.
 
 ## §1. Scope
@@ -36,7 +39,9 @@ re-reads every anchor at its own base.
 1. **Clock read**: `let rearm_start = Instant::now();` immediately after `let fire_result = self.fire_current_timer();`
    (`:421`), before the `eprintln!` / `results.push` and before `drain_timer_fire_checkpoint` (`:428`), on both
    outcomes of the call. The entry stays in `current_timer` (#681, PM 981); only the clock is read early.
-2. **Deadline**: the re-arm push uses `rearm_start + repeat` instead of `entry.deadline + repeat`.
+2. **Deadline**: the re-arm push uses `rearm_start + repeat` instead of `entry.deadline + repeat`. PR-1's
+   `first_rearm` update reads the key of the entry being pushed, and its stop compares keys through `Ord`, so
+   neither line changes (PR-1 §1.1 "Only `Ord`").
 3. **Doc / comment rewrites** (cite strings in §2): `TimerEntry`'s `repeat` field doc (`:27-28`, "re-queued with
    `deadline + d`"); the time phrase of `drain_timers`' doc; PR-1's deviation sentence in the re-arm comment, replaced
    by the spec statement, and that comment's fire-order sentence, restated for this PR's tree.
@@ -54,7 +59,7 @@ already gated `impl VmInner` (`:267`).
 |---|---|
 | the `rearm_start` read (NEW) | "HTML §8.7 timer initialization steps, step 9.11 re-runs the steps; run steps after a timeout, step 2 takes startTime as the current high resolution time" — read after step 9.7's handler call and before the post-task microtask checkpoint ("HTML §8.1.7.3 processing model, step 2.8"), not at the decision site after it. The clock is the VM's one monotonic `Instant` (umbrella §2 (d)); the entry stays in `current_timer` until the decision (PM 981) |
 | `TimerEntry`'s `repeat` field doc (`:27-28`) | the next deadline is the time the callback returned plus `d` (run steps after a timeout, step 2); no cadence claim of its own |
-| the re-arm comment (`:430-443`, as PR-1 left it) | drops PR-1's deviation sentence; keeps PR-1's cites (9.9–9.12, step 4.3) and points to the `rearm_start` read for the time. Its fire-order sentence stays a **defect against the spec** ("run steps after a timeout, step 4.2"), restated for this tree as PR-3 §4.0 states it (what the clock leaves open: equal deadlines, which `id` decides — in branch (ii), and in branch (iii) against another interval's re-arm with an older `id`) with its receiver, this slot's PR-3 (`docs/plans/2026-11-vm-timer-fire-order.md`) — CLAUDE.md "TODO 先送り禁止": the receiver is named where the deferral is written |
+| the re-arm comment (`:430-443`, as PR-1 left it) | drops PR-1's deviation sentence, and with it the clause that the held re-arm is due through the previous-deadline anchor; keeps PR-1's cites (9.9–9.12) and its statement that the held re-arm is within its new invocation's step-4.1 wait (VM-defined, termination), and points to the `rearm_start` read for the time. Its fire-order sentence stays a **defect against the spec** ("run steps after a timeout, step 4.2"), restated for this tree as PR-3 §4.0 states it (what the clock leaves open: equal deadlines, which `id` decides — in branch (ii), and in branch (iii) against another interval's re-arm with an older `id`) with its receiver, this slot's PR-3 (`docs/plans/2026-11-vm-timer-fire-order.md`) — CLAUDE.md "TODO 先送り禁止": the receiver is named where the deferral is written |
 | `drain_timers` doc (`:311-312`, as PR-1 left it) | the time phrase only: "re-armed at the callback's return time plus the interval"; no new cite |
 
 Step numbers read with `webref body html timer-initialisation-steps`, `webref body html run-steps-after-a-timeout` and
@@ -162,6 +167,11 @@ equal deadline, which `id` gives to R, and whether the deadlines are equal depen
   `rearm_start + 10 ms` with `rearm_start ≥ early`, strictly after B's deadline, so B fires in the same drain as on
   PR-1's clock. The GC cell's second drain keeps its prefix assertion: A's re-arm reading is not after B's, so
   `deadline(A) ≤ deadline(B)`, and a tie pops A, the older `id` (PR-3 §4.0 e×f).
+- PR-1 §4.6's two-interval cell (A 20 ms, B 10 ms, both forced to `early`): A's re-arm is at
+  `rearm_start + 20 ms`, strictly after B's forced deadline, so B fires in the same drain; each interval fires once
+  and the drain ends at whichever re-arm pops first (by the stop if it is due at `early + 35 ms`, by its deadline
+  if not). Its assertions (two results, `A,B`) hold unchanged. PR-1's mutants M9 and M13 are derived on PR-1's tree
+  and are not re-run here.
 - PR-1 §4.4's stop cell: R's re-arm is at `rearm_start + 10 ms`, not after T's deadline (T starts after the read),
   and a tie goes to R's older `id`; if R's re-arm is not due at `far`, the drain ends at it by its deadline. Its
   assertions hold unchanged.
@@ -198,8 +208,8 @@ enlarge the padding on that mutant's side, and a survivor is never accepted as a
 
 | File | Before (after PR-1) | After | Verdict |
 |---|---|---|---|
-| `vm/natives_timer.rs` | ~520 (496 at `01426656`) | ~523 | under 1000 |
-| `vm/tests/tests_timer.rs` | ~420 (287 at `01426656`) | ~490 | under 1000 |
+| `vm/natives_timer.rs` | ~530 (496 at `01426656`) | ~533 | under 1000 |
+| `vm/tests/tests_timer.rs` | ~465 (287 at `01426656`) | ~535 | under 1000 |
 | `vm/tests/tests_timer_checkpoint_gc.rs` | ~135 (78 at `01426656`) | ~137 | under 1000 |
 
 The implementation re-measures at its base.
