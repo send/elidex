@@ -111,7 +111,7 @@ fn empty_selection_has_zero_range_count_and_none_type() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.1: empty selection direction is 'directionless'"
+        "VM empty direction spelling (#11-selection-api-algorithm-conformance)"
     );
     assert_eq!(eval_str(&mut vm, "s.isCollapsed ? 'yes' : 'no'"), "yes");
     assert_eq!(
@@ -396,7 +396,7 @@ fn set_base_and_extent_collapsed_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.2: collapsed setBaseAndExtent is directionless"
+        "VM collapsed direction spelling (#11-selection-api-algorithm-conformance)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();

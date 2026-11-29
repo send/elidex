@@ -1250,6 +1250,7 @@ define_well_known_strings! {
         selection_type_none => "None",
         selection_type_caret => "Caret",
         selection_type_range => "Range",
+        // VM getter spelling (#11-selection-api-algorithm-conformance).
         selection_dir_directionless => "directionless",
         // `selectionchange` event name (Selection API §6.2).
         selectionchange_event => "selectionchange",

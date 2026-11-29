@@ -34,13 +34,9 @@
 //!   attributes read "in the document tree" as: the root is the associated
 //!   document (tree-model `tsel` plan §0.5).
 //!
-//! - `direction` derivation per Selection API §3.1 is tri-state:
-//!   `Forward` / `Backward` / `Directionless`. A collapsed range is
-//!   ALWAYS `Directionless` regardless of the stored bias; the bias kicks
-//!   in only once the range becomes non-collapsed via a direction-setting
-//!   op. `addRange` / `collapse` / `selectAllChildren` clear the bias to
-//!   `Directionless` (their algorithms don't establish a forward/backward
-//!   intent).
+//! - The engine treats collapsed ranges as directionless. Its public getter
+//!   serializes the directionless state as "directionless"; Selection §3
+//!   requires "none" (#11-selection-api-algorithm-conformance).
 //!
 //! # GC interaction
 //!
@@ -68,9 +64,8 @@ use crate::range::{
 // SelectionDirection (Selection API §2 Definition)
 // ---------------------------------------------------------------------------
 
-/// Per Selection API §3.1, `Selection.direction` returns one of three
-/// strings. The collapsed-range case overrides the stored bias to
-/// `Directionless` at read time (see [`SelectionState::current_direction`]).
+/// Internal direction bias. The public directionless spelling differs from
+/// Selection API §3 (#11-selection-api-algorithm-conformance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionDirection {
     /// Anchor precedes focus in tree order (range start = anchor).
@@ -231,8 +226,8 @@ impl SelectionState {
         }
     }
 
-    /// `Selection.direction` per spec §3.1 — collapsed range always
-    /// yields `Directionless`; otherwise the stored bias is returned.
+    /// Collapsed ranges use the engine's directionless state
+    /// (#11-selection-api-algorithm-conformance).
     pub fn current_direction(
         &self,
         registry: &mut LiveRangeRegistry,
@@ -744,8 +739,8 @@ impl SelectionState {
             .unwrap_or(false)
     }
 
-    /// `Selection.toString()` per spec §3.3 — empty string when empty,
-    /// otherwise the contained Range's stringification.
+    /// Uses the contained Range's DOM text. Selection §3 requires rendered text
+    /// (#11-selection-stringifier-rendered-text).
     pub fn to_string(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> String {
         let Some(id) = self.active_range_id else {
             return String::new();
