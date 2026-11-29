@@ -7,17 +7,19 @@ which replaces the generation stamp of Rev 2.1's base, PM 1277; Rev 2.3: the D-2
 folded, accepted by the PM (unnumbered reply 11-29, main-0a) — PR-1's new cells §4.7 / §4.8 checked on this tree
 (§4.4), and the unit "items PR-1b gates" (PM 1286; §1); the leading "Rev 2.1" of this line, left by Rev 2.2,
 corrected; Rev 2.4: clerical fold of the delta re-check (`535e0d17`) and PM 1288 — §8's unit name "items PR-1b gates";
-umbrella §0.3), for `/elidex-plan-review` as a slice
+Rev 2.5: landing shape (S), user decision via PM 1291 — this line, §0's base and §8; umbrella §0.3), for
+`/elidex-plan-review` as a slice
 under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
 §6). It follows PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and precedes PR-3
-(`docs/plans/2026-11-vm-timer-fire-order.md`); umbrella §5. **How PR-1 and this PR reach main is pending** (PM 1277;
-umbrella §5 "Landing shape"): PR-1 does not land on main without this PR, because this PR's clock is what bounds the
-lateness PR-1's stop can cause.
+(`docs/plans/2026-11-vm-timer-fire-order.md`); umbrella §5. **Landing shape (S) stacked** (user decision via
+PM 1291; umbrella §5 "Landing shape"): this PR's PR is opened with PR-1's branch as its base and gets its own full
+review; main receives PR-1 and this PR in one merge, because this PR's clock is what bounds the lateness PR-1's stop
+can cause (PR-1 §1.3 "Bound").
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.3). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.5). It holds the defect (§0), the
 edge-matrix (§2), decision D-1 and its rejected options (§4), the order (§5), the shared helper and determinism rule
 (§5.1), the landing obligations (§6) and the dates (§7). This memo carries D-1's mechanism and does not restate those.
 
@@ -32,7 +34,8 @@ PR-3 as its receiver (PM 1212; PR-3 §4.0, which states the condition and the br
 PR's clock does to it, and what it leaves open, is §3's step-4.2 row; the re-arm comment names it (§2); §4.3 pins the
 part this PR closes. The heap's tie-break stays ascending `id` in this PR.
 
-**Base**: written at `01426656`; the PR's base is `origin/main` after PR-1 landed. `natives_timer.rs` lines below are
+**Base**: written at `01426656`; the PR's base is PR-1's branch (stacked, umbrella §5), so "PR-2's base" below is
+PR-1's tree. `natives_timer.rs` lines below are
 at `01426656`; PR-1's sites are named by what they are (the re-arm push, after which PR-1 updates its `first_rearm` local; the module doc). The implementation
 re-reads every anchor at its own base.
 
@@ -232,5 +235,5 @@ The implementation re-measures at its base.
 - `Ord for TimerEntry` (`:38-45`) and `PartialEq` are unchanged by this PR (the tie-break is PR-3's), and the re-arm
   comment names the open step-4.2 defect with PR-3 as its receiver (§2).
 - §4 cells green; the red records (§4.1, §4.3) and the §5 table in the PR body.
-- At landing: umbrella §6's two PR-2 items — the slot stays open (PR-3 closes it), and there is no PR-1b / L3 action
-  (this PR adds no item PR-1b gates).
+- At the stacked landing (PR-1 + this PR, umbrella §5): umbrella §6's two PR-2 items — the slot stays open (PR-3
+  closes it), and there is no PR-1b / L3 action for this PR (it adds no item PR-1b gates).

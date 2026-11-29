@@ -9,16 +9,19 @@ and its mutant M15, the step-4.2 / step-4.3 split of the waits behind a re-arm (
 (§1.1's update form, §4.8 and M16, §5, §8), and IMP-B ruled by PM 1286: `TimerKey`, its hand-written trait impls
 and `TimerEntry::key` are items PR-1b gates of their own (§1.1; PM 1284 (1), which read them as no site, is
 WITHDRAWN by PM 1286); Rev 4.2: clerical fold of the delta re-check (`535e0d17`) and PM 1288 — §1.3's third
-bullet, and §8's `PartialOrd` hop and base / head split of the O(1) item; umbrella §0.3). For a slice
+bullet, and §8's `PartialOrd` hop and base / head split of the O(1) item; Rev 4.3: landing shape (S), user decision
+via PM 1291 — §1.3 "Bound" states this tree's bound, and the landing-dependent sentences are un-suspended (§1.1,
+§1.3, §3, §3.1, §8); umbrella §0.3). For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
-`docs/plans/2026-11-vm-timer-fire-order.md`). **How PR-1 reaches main is pending** (PM 1277; §1.3 "Bound", umbrella
-§5 "Landing shape").
+`docs/plans/2026-11-vm-timer-fire-order.md`). **Landing shape (S) stacked** (user decision via PM 1291; umbrella §5
+"Landing shape"): this PR's PR is cut from `origin/main`; PR-2's PR has this PR's branch as its base and gets its
+own full review; main receives both in one merge, and this PR is never merged to main alone (§1.3 "Bound").
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.3). It holds the defect (§0), the
-edge-matrix (§2), decision D-2 and its rejected options (§4), the order and the pending landing shape (§5), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.5). It holds the defect (§0), the
+edge-matrix (§2), decision D-2 and its rejected options (§4), the order and the landing shape (§5), the
 shared helper, the forcing technique and the determinism rule (§5.1), the landing obligations (§6) and the dates
 (§7). This memo carries D-2's mechanism and does not restate those.
 
@@ -173,8 +176,8 @@ inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out
 
 They take no gate in this PR while `TimerEntry` has none (ungated today, like the struct and its trait impls, which
 read them). Whichever of PR-1b and this PR lands later puts them under the PR-1b gate (PM 1207's rule, applied to
-this PR's items by PM 1286): if PR-1b is on this PR's base, this PR gates the four itself, beside `TimerEntry`'s own
-gate; otherwise the PM tells L3 at this PR's landing (umbrella §6). PM 1284 (1)'s reading — that they were part of
+this PR's items by PM 1286): if PR-1b is on the base this PR has at the stacked landing (umbrella §5), this PR
+gates the four itself, beside `TimerEntry`'s own gate; otherwise the PM tells L3 at the stacked landing (umbrella §6). PM 1284 (1)'s reading — that they were part of
 the entry type's definition, not a site, and that a gate on `TimerEntry` took them with it — is WITHDRAWN by
 PM 1286: it was false in Rust.
 
@@ -231,12 +234,19 @@ recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the ti
 
 **Bound** (what the stop can hold back, per tree).
 
-- **On this PR's tree alone — PENDING (PM 1277).** PM 1229 reading 2 withdrawn (PM 1277): on PR-1's tree alone
-  lateness is unbounded, (P/r − 1)·t; PR-1 does not land on main without PR-2 — landing shape pending the user's
-  choice (PM 1277). (P is the period between drains, r the repeat, t the time the interval has run; P > r. The
-  worker and service-worker loops drain every 16 ms; the content shell is affected when its turn period exceeds the
-  repeat.) The order in which entries fire is the base's order within one drain, cut at each interval fire; what is
-  unbounded is how late they fire. Nothing else is stated here until the landing shape is ruled.
+- **On this PR's tree alone: unbounded — so this tree never reaches main alone** (the one statement of this bound;
+  PM 1277, which withdrew PM 1229 reading 2; landing shape (S), user decision via PM 1291). For a drain period P
+  greater than the repeat r, the interval fires once per drain, its re-arm at `entry.deadline + repeat` falls
+  further behind real time with every drain and stays the head, and every due entry ordered after it waits: the
+  lateness is (P/r − 1)·t, where t is the time the interval's recorded deadlines have advanced (r per fire), with no
+  upper bound. P > r holds for the worker and service-worker loops whenever r is below their period (they wait a
+  fixed 16 ms between drains, `vm/worker_thread.rs:214`, `vm/sw_thread.rs:235-240`) and for the content shell
+  whenever its turn period exceeds r. Base fires every entry due at the drain's `now` within that drain (the
+  catch-up burst included), so this is a regression from base on a core supported surface. In spec terms it is still lateness — run steps after
+  a timeout, step 4.3 has no upper bound — so the defect is the lost bound, not a violation of step 4.3. The order
+  in which entries fire is the base's order within one drain, cut at each interval fire; what is unbounded is how
+  late they fire. Therefore PR-1's tree never reaches main alone: under (S) main receives PR-1 and PR-2 in one merge
+  (umbrella §5 "Landing shape"), so main goes from base directly to PR-2's tree, whose bound is the next bullet.
 - From PR-2 on the re-arm deadline is `rearm_start + repeat`, and in the shell every reading taken during a drain is
   ≥ the drain's `now` (`engine.rs:344`, `vm/worker_thread.rs:227`, `vm/sw_thread.rs:475` pass `Instant::now()` taken
   at the call). While the 4 ms floor stands, or from PR-3 on, an entry that is due when the drain starts is then
@@ -253,7 +263,8 @@ recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the ti
 - Umbrella §1 Out, "Timers created during a drain still fire in the same drain when due": now "… when due and
   ordered before every re-arm the drain has made". PM 987 framed that bullet (it scopes the structural guarantee to
   re-arms); PM 1220 accepted the narrowing with the condition that the review treats it as a change to that bullet;
-  PM 1222 moves the stop, and with it the narrowing, to this PR. It lands with this PR.
+  PM 1222 moves the stop, and with it the narrowing, to this PR. It lands with this PR, at the stacked landing
+  (umbrella §5, §6).
 - Umbrella §4 D-2: the mechanism and the rejected stamp, pending list, unrooted `Vec` and snapshot.
 - Umbrella §2 (a), (b), (c), a×b, a×c, b×c, c×d, c×e and the `next_timer_deadline` paragraph.
 
@@ -288,7 +299,7 @@ The umbrella's §3 rows this PR touches (labels and anchors as there).
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | nestingLevel > 5 and timeout < 4 → 4 | `MIN_INTERVAL_REPEAT_MS` doc only (value and use unchanged): nesting defect (b), named as a defect against step 6 (§2) | ✗ (out, umbrella §1.1) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.1 | wait until milliseconds have passed | the held re-arm: a new invocation whose wait of `repeat` has not elapsed at `now`; the stop keeps it for a later drain (VM-defined, termination). It is due at `now` only through the step-2 deviation (`entry.deadline + repeat`; PR-2) | ✗ (the step-2 anchor; PR-2) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations (condition and branches: PR-3 §4.0) | a pointer: the row is PR-3 §3's and its owner is PR-3. This PR's effect, as PR-3 §4.0 states per tree: branch (i) is closed by the stop (§1.3: a later-started entry the re-run meets the condition against waits by this step until the re-run completes); branch (ii) is unchanged from base — an open defect against the spec, receiver PR-3, named in the decision comment (§2); branch (iii) holds as at base, up to the residue | ✗ (open in (ii); PR-3) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | the due entries ordered after a held re-arm wait with it (§1.3 "Which wait is which"): an entry that started before the re-run, or after it with no step-4.2 relation to it, waits by its own step 4.3; an entry that started after the re-run and against which the re-run meets the condition waits by its step 4.2 until the re-run completes (the step-4.2 row; branch (i)), and only its wait past that completion is its own step 4.3. Not the re-arm's own hold (the step-4.1 row). How long that wait can be on this PR's tree alone: §1.3 "Bound" (pending) | ✓ | no |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | the due entries ordered after a held re-arm wait with it (§1.3 "Which wait is which"): an entry that started before the re-run, or after it with no step-4.2 relation to it, waits by its own step 4.3; an entry that started after the re-run and against which the re-run meets the condition waits by its step 4.2 until the re-run completes (the step-4.2 row; branch (i)), and only its wait past that completion is its own step 4.3. Not the re-arm's own hold (the step-4.1 row). How long that wait can be: §1.3 "Bound" | ✓ | no |
 | WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | unchanged; the entry stays in `current_timer` through it (#681); earlier re-arms of the drain are in `timer_queue`, a root, through later checkpoints | ✓ | yes |
 
 **Breadth**: K=1 spec, M=8 rows. **Split decision**: single PR (a slice under the umbrella). Rev 3.0's step-13 row
@@ -302,7 +313,8 @@ Umbrella §3.1. This PR removes the catch-up burst (one fire per drain per inter
 grow with the number of timers a page creates (§1.1: O(1) per head, one comparison per re-arm; §8). That is a
 statement about the stop only: each drain the content shell plans is preceded by `next_timer_deadline`, which scans
 the heap (`:285-291`, O(n), as at base), and on this PR's tree alone a late interval takes one drain per fire, so
-the scans multiply with the fires a late drain used to batch — part of the pending bound (§1.3).
+the scans multiply with the fires a late drain used to batch — part of why this tree never reaches main alone
+(§1.3 "Bound").
 
 ## §4. Test plan
 
@@ -639,4 +651,4 @@ for that touch is PR-3 §8's.
   gates (§1.1) are ungated in this PR unless PR-1b is on its base, in which case each is under PR-1b's gate
   (checked by reading the four on `<head>`).
 - The re-arm decision comment names step 4.2's open defect with PR-3 as its receiver (§2).
-- At landing: umbrella §6's PR-1 items for the PM.
+- At the stacked landing (PR-1 + PR-2, umbrella §5): umbrella §6's items for the PM.
