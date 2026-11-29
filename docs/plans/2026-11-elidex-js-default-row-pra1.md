@@ -62,8 +62,15 @@ row has no rustdoc output at all. The engine-less configuration is a declared ro
   (`docs/plans/2026-11-vm-timer-interval-cadence-restart.md`). PM 1212 moved the three `seq` sites from cadence PR-2
   to cadence PR-3; item 7 names them there. History of cadence PR-1's sites: five (the pending list), then three
   (PM 1222's generation stamp: the stamp field, the drain counter, its init), now **none** — PM 1277 replaced the
-  stamp with a local of the drain, so PR-1 adds no field, no counter, no init and no gate. Item 7 names three sites,
+  stamp with a local of the drain, so PR-1 adds no field, no counter, no init and no gate. Item 7 named three sites,
   all cadence PR-3's.
+- **§9 item 7 amended again (2026-11-29), PM 1286** (the cadence D-2 focused re-check's IMP-B; PM 1284 (1) WITHDRAWN
+  by PM 1286): the count's unit is now "items PR-1b gates" — an item that PR-1b's surface gate must name and act on
+  with a `#[cfg]` of its own — and item 7 names them per PR instead of counting sites. Cadence PR-1's four: a
+  `#[cfg]` on `struct TimerEntry` removes neither the separate `TimerKey` nor its impls, and the inherent
+  `impl TimerEntry { fn key }` stops compiling once the type is gated out, so the sentence that a gate on
+  `TimerEntry` took them with it was false in Rust and is removed. Cadence PR-3's two: `TimerEntry::seq` left the
+  list (a field goes with its struct's gate).
 
 ### §0.2 Premises re-measured
 
@@ -905,15 +912,18 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    carries `vm/mod.rs:2641-2642` (`VmInner::timer_queue`'s doc, "driven by the shell on each event-loop tick"), which
    PR-A1 leaves (§1.2): it goes with L3's surface collapse. `vm/globals.rs:106` is inside PR-1b's deletion range
    (`:100-110`) and goes with it. The timer cadence program (`#11-vm-timer-interval-cadence-restart`) adds
-   timer-surface sites to the same population: three, all cadence PR-3's — `TimerEntry::seq` and
-   `VmInner::next_timer_seq` with its init in the `VmInner` literal. They have no gate of their own and follow the
-   timer surface: whichever of PR-1b and cadence PR-3 lands later takes them under the PM 616 (3) / 617 gate
-   (PM 1207's rule, applied by PM 1212; L3 is told at PR-3's landing). Cadence PR-1 and PR-2 add none (PM 1277: PR-1's
-   termination state is a local of the drain; it adds no field, no counter, no init and no interim gate). PR-1 does
-   add `TimerKey` and `TimerEntry::key` to the entry type's own definition, which `Ord for TimerEntry` reads wherever
-   the type compiles: no gate of their own, and a gate on `TimerEntry` and its trait impls takes them with it; L3 is
-   told of that at PR-1's landing (cadence umbrella `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` §1.1,
-   §6).
+   items PR-1b gates (each a `#[cfg]` of its own on PR-1b's surface gate; PM 1286) to the same population. Cadence
+   PR-1's four, in `crates/script/elidex-js/src/vm/natives_timer.rs`: `struct TimerKey` (its derived `Clone`,
+   `Copy`, `PartialEq`, `Eq` go with it), `impl Ord for TimerKey`, `impl PartialOrd for TimerKey`, and the inherent
+   `impl TimerEntry` block holding `fn key`. A `#[cfg]` on `struct TimerEntry` removes none of them: `TimerKey` and
+   its impls would survive, dead in `default`, and `impl TimerEntry { fn key }` would stop compiling. Cadence PR-3's
+   two: `VmInner::next_timer_seq` (`crates/script/elidex-js/src/vm/mod.rs`) and its init in the `VmInner` literal
+   (`crates/script/elidex-js/src/vm/init.rs`); `TimerEntry::seq` is a field of `TimerEntry` and goes with that
+   struct's gate. Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
+   a local of the drain). The items have no gate of their own and follow the timer surface: for each PR, whichever
+   of PR-1b and that PR lands later takes its items under the PM 616 (3) / 617 gate (PM 1207's rule, applied by
+   PM 1212 and PM 1286); L3 is told at that PR's landing if PR-1b has not landed (cadence umbrella
+   `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` §1.1, §6).
 8. §7.2 item 6: ruled by PM 661 (item 5 above for 6.1–6.3; 6.4 is A1-11). No landing action beyond item 5.
 9. PR-time: the force-warn population re-run on PR-A1's head (§5.1). Its totals are in the PR body, and any key not
    among the 792 goes to the PM before landing.

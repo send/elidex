@@ -1,9 +1,14 @@
 # Timer re-arm termination — PR-1 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 4.0 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 4.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order is PR-3's, PM 1212; Rev 3.0: D-2's mechanism was the generation stamp, PM 1222; `0c80d35c`: PM 1229's
 interim note on §1.3, withdrawn below; Rev 4.0: the slice review at `0c80d35c` folded — D-2's mechanism is a
-drain-local first re-arm, PM 1277; the step-4.1 / step-4.3 and step-6 defect wording; umbrella §0.3). For a slice
+drain-local first re-arm, PM 1277; the step-4.1 / step-4.3 and step-6 defect wording; Rev 4.1: the D-2 focused
+re-check at `c7e53641` folded, accepted by the PM (unnumbered reply 11-29, main-0a) — the swapped-repeat cell §4.7
+and its mutant M15, the step-4.2 / step-4.3 split of the waits behind a re-arm (§1.3, §2, §3), the mutant MINs
+(§1.1's update form, §4.8 and M16, §5, §8), and IMP-B ruled by PM 1286: `TimerKey`, its hand-written trait impls
+and `TimerEntry::key` are items PR-1b gates of their own (§1.1; PM 1284 (1), which read them as no site, is
+WITHDRAWN by PM 1286); umbrella §0.3). For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
 `docs/plans/2026-11-vm-timer-fire-order.md`). **How PR-1 reaches main is pending** (PM 1277; §1.3 "Bound", umbrella
@@ -11,7 +16,7 @@ Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.2). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.3). It holds the defect (§0), the
 edge-matrix (§2), decision D-2 and its rejected options (§4), the order and the pending landing shape (§5), the
 shared helper, the forcing technique and the determinism rule (§5.1), the landing obligations (§6) and the dates
 (§7). This memo carries D-2's mechanism and does not restate those.
@@ -45,8 +50,9 @@ holds as at base, up to the residue.
 
 **In**:
 
-1. **The heap's key** in `vm/natives_timer.rs`: `TimerKey` (NEW), `TimerEntry::key` (NEW), and `Ord` / `PartialEq`
-   for `TimerEntry` (`:38-45`, `:52-56`) delegating to it (§1.1). No field is added to `TimerEntry`.
+1. **The heap's key** in `vm/natives_timer.rs`: `TimerKey` (NEW) with its `Ord` and `PartialOrd` impls (NEW),
+   `TimerEntry::key` (NEW, in an inherent `impl TimerEntry`), and `Ord` / `PartialEq` for `TimerEntry` (`:38-45`,
+   `:52-56`) delegating to it (§1.1). No field is added to `TimerEntry`.
 2. **`drain_timers`** (`vm/natives_timer.rs:331-466`): the local `first_rearm`, its update at the re-arm push
    (`:448-454`) and the stop in the readiness test (`:337-343`) (§1.1). The re-arm still goes to `timer_queue`, as
    at base.
@@ -56,8 +62,10 @@ holds as at base, up to the residue.
      unregistered "phase 4 primitive-wrapper polish" deferral); not a termination mechanism.
    - `schedule_timer`'s interval comment (`:144-149`): drop "cannot wedge `drain_timers`"; the floor is that defect,
      termination is the drain's stop.
-   - `drain_timers`' doc (`:311-312`): a drain fires each interval at most once and ends at the first re-arm it
-     made, so entries that are due can remain after it.
+   - `drain_timers`' doc (`:311-312`): a drain fires each interval at most once, so entries that are due can remain
+     after it; it ends at the first re-arm it made while the keys of live entries are distinct, which the id-wrap
+     defect can break (`#11-vm-timer-id-wrap-collision`; §1.1 "Distinct keys"). PR-3's `seq` key removes that
+     condition, and PR-3 drops the qualifier (PR-3 §1 item 2).
    - the peek comment at the loop head (`:334-336`): the stop.
    - the re-arm comment (`:430-443`): the termination statement; its last sentence ("We keep the monotonic `deadline +
      repeat` cadence so callbacks don't drift") becomes a statement of the deviation that names this slot and PR-2 as
@@ -72,10 +80,10 @@ holds as at base, up to the residue.
    - the two caller contracts the stop makes false (slice review A3): the `ScriptEngine::drain_timers` trait doc,
      "Drain and execute all ready timers." (`crates/script/elidex-script-session/src/engine.rs:100`), and the
      implementation's comment, "fire every expired setTimeout/setInterval callback" (`engine.rs:333-341`). Each
-     becomes: one call fires each interval at most once and ends at the first re-arm it made, so ready timers can
-     remain for the next call. No code of either file changes.
-4. **Cells**: the helper, the three re-derived catch-up cells, the GC and cancellation guards, the two-interval
-   cell and the stop cell (§4).
+     becomes: one call fires each interval at most once, so ready timers can remain for the next call (termination
+     only; where the call ends is `drain_timers`' doc). No code of either file changes.
+4. **Cells**: the helper, the three re-derived catch-up cells, the GC and cancellation guards, the two two-interval
+   cells, the self-clearing cell and the stop cell (§4).
 
 Not touched, where Rev 3.0 touched them: `vm/mod.rs`, `vm/init.rs` and `vm/host/abort_statics.rs` (no field, no
 counter, no initialiser; §1.1). Not touched, as in Rev 3.0: `vm/gc/roots.rs` and `vm/gc/collect.rs` (no new root,
@@ -92,9 +100,11 @@ re-arm comment — are PR-2's. The fire order's tie-break (the start-order `seq`
 deadline (`:35-45`), so "pops before" is `Ord`'s "greater": the earlier deadline, then the older `id`. PM 1277's
 "minimum of the re-arms" is the re-arm that pops before the others — the `Ord` maximum.
 
-- **The key.** `TimerKey` (NEW) is a `Copy` struct of the fields the heap orders by — `deadline` and `id` — and it
-  carries the comparison `Ord for TimerEntry` has at base, moved to it unchanged. `TimerEntry::key(&self)` (NEW)
-  builds it, and `Ord` / `PartialEq` for `TimerEntry` become `self.key().cmp(&other.key())` /
+- **The key.** `TimerKey` (NEW) is a struct of the fields the heap orders by — `deadline` and `id` — declared
+  `#[derive(Clone, Copy, PartialEq, Eq)]` (the derived equality is the base `PartialEq for TimerEntry`'s, field by
+  field), with two hand-written impls: `impl Ord for TimerKey`, the comparison `Ord for TimerEntry` has at base,
+  moved to it unchanged, and `impl PartialOrd for TimerKey` (`Some(self.cmp(other))`, as the base `PartialOrd for
+  TimerEntry`). `TimerEntry::key(&self)` (NEW, in an inherent `impl TimerEntry` block) builds it, and `Ord` / `PartialEq` for `TimerEntry` become `self.key().cmp(&other.key())` /
   `self.key() == other.key()`. So the heap and the stop share one comparison, and it is written once.
   Lens: 設計優先 — the existing `Ord` is on `TimerEntry`, and a value outside the heap can use it only as a copied
   entry, which would carry the callback's `ObjectId` and the args outside every root (the a×c class), so the part
@@ -103,9 +113,13 @@ deadline (`:35-45`), so "pops before" is `Ord`'s "greater": the earlier deadline
   No principle picks the copied entry or the hand-written test.
 - **The local.** `drain_timers` declares `first_rearm: Option<TimerKey>`, `None`, before the loop. It is the key of
   the re-arm that pops before every other re-arm this drain has pushed.
-- **The update.** At the re-arm push the drain takes the new entry's key (`TimerEntry::key`, on the entry it is
-  about to push) and keeps the one of it and `first_rearm` that pops before the other (`Ord`'s `max`): one
-  comparison per re-arm, O(1).
+- **The update.** At the re-arm push — in the not-cancelled branch, after the cancellation re-check — the drain
+  takes the new entry's key (`TimerEntry::key`, on the entry it is about to push) and keeps the one of it and
+  `first_rearm` that pops before the other, in this form:
+  `first_rearm = Some(match first_rearm { None => key, Some(f) => f.max(key) });` — `TimerKey`'s `Ord::max`, one
+  comparison per re-arm, O(1). Not `first_rearm.max(Some(key))`: `Option`'s `Ord` puts `None` below every `Some`,
+  so that form's `min` mutant would keep `None` for ever and degenerate to M1 (no stop) instead of testing the
+  comparison (M9, §5).
 - **The stop.** The readiness test becomes: the head exists, `head.deadline <= now`, and `first_rearm` is `None` or
   the head pops strictly before it (`head.key() > first`, through `TimerKey`'s `Ord`). If it fails, the loop ends.
   The test reads the peeked head and the local only: it is O(1) and iterates nothing, whatever the number of timers
@@ -142,13 +156,26 @@ deadline (`:35-45`), so "pops before" is `Ord`'s "greater": the earlier deadline
   (`vm/worker_thread.rs:214`, `:227`; `vm/sw_thread.rs:235-240`, `:475`; `FRAME_INTERVAL` is 16 ms). What that means for
   the entries a drain leaves due is §1.3 "Bound".
 
-**No timer-surface site, no gate** (PM 1277 condition 5). The umbrella's PR-1b rule counts fields of `TimerEntry`
-and of `VmInner` and their initialisers (umbrella §1.1). This PR adds none: no field, no counter, no init, and so no
-interim gate (Rev 3.0's three sites and their `any(test, feature = "engine")` gates do not exist). `first_rearm`
-is a local inside the already gated `impl VmInner` (`:267`). `TimerKey` and `TimerEntry::key` are part of the entry
-type's own definition: `Ord for TimerEntry` reads them wherever `TimerEntry` is compiled, so they are never dead and
-take no gate of their own, and a gate on `TimerEntry` and its trait impls takes them with it. The landing tells L3
-of them in that form (umbrella §6); L3's count of this program's sites is 3, all PR-3's.
+**Items PR-1b gates** (PM 1286; umbrella §1.1 holds the program's list). This PR adds no field to `TimerEntry` or
+`VmInner`, no counter and no initialiser (PM 1277 condition 5; Rev 3.0's stamp field, drain counter and init do not
+exist), and `first_rearm` is a local inside the already gated `impl VmInner` (`:267`). It does add items that
+PR-1b's surface gate (PM 616 (3) / 617) must name and act on, because in Rust a `#[cfg]` on `struct TimerEntry`
+removes neither the separate struct `TimerKey` nor its impls — they would survive, dead in `default` — and the
+inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out. The items, all in
+`crates/script/elidex-js/src/vm/natives_timer.rs`:
+
+1. `struct TimerKey` (its derived `Clone`, `Copy`, `PartialEq`, `Eq` go with the struct's own gate: a `#[cfg]` on
+   an item removes it before its derives expand);
+2. `impl Ord for TimerKey`;
+3. `impl PartialOrd for TimerKey`;
+4. the inherent `impl TimerEntry` block holding `fn key`.
+
+They take no gate in this PR while `TimerEntry` has none (ungated today, like the struct and its trait impls, which
+read them). Whichever of PR-1b and this PR lands later puts them under the PR-1b gate (PM 1207's rule, applied to
+this PR's items by PM 1286): if PR-1b is on this PR's base, this PR gates the four itself, beside `TimerEntry`'s own
+gate; otherwise the PM tells L3 at this PR's landing (umbrella §6). PM 1284 (1)'s reading — that they were part of
+the entry type's definition, not a site, and that a gate on `TimerEntry` took them with it — is WITHDRAWN by
+PM 1286: it was false in Rust.
 
 ### §1.2 Rooting and VM unbind
 
@@ -172,7 +199,11 @@ A drain fires the heap in `Ord` order (`:38-45`: deadline, then ascending `id`) 
 re-armed itself. So a drain is a prefix of one order over all entries, cut at the first re-arm it made; nothing is
 held outside that order.
 
-**Which wait is which** (slice review A4 IMP-1; PR-3 §4.0 words it the same way).
+**Which wait is which** (slice review A4 IMP-1; D-2 focused re-check IMP-A; PR-3 §4.0 words it the same way). Run
+steps after a timeout has three waits: step 4.1 (its own milliseconds), step 4.2 (until the invocations with the same
+orderingIdentifier that started before it and whose milliseconds are ≤ its own "have completed") and step 4.3 (an
+optional implementation-defined further wait) (`webref body html run-steps-after-a-timeout`). Behind a held re-arm R
+they divide as follows.
 
 - **The re-arm's own hold** is VM-defined (termination), not step 4.3. The re-arm stands for a new invocation of run
   steps after a timeout (timer initialization steps, step 9.11 → step 13 → run steps after a timeout, step 2): its
@@ -180,12 +211,19 @@ held outside that order.
   elapsed, and holding the re-arm lies within that wait. The re-arm is due at `now` only through the
   `entry.deadline + repeat` anchor, the step-2 deviation this slot names with PR-2 as its receiver. (With a 0 ms
   repeat, which the floor excludes today, the wait is empty and the hold is that invocation's own step 4.3.)
-- **The due entries ordered after it** wait with it. Each of those is a further wait of that entry's own invocation:
-  its own step 4.3, lateness and never earliness.
+- **An entry that started before R's re-run** (step 4.2 relates nothing of it to R's re-run, which started after
+  it): its wait behind R is its own invocation's step 4.3 — lateness, never earliness.
+- **An entry T that started after R's re-run, and against which R's re-run meets the step-4.2 condition** (R's
+  milliseconds ≤ T's; PR-3 §4.0): T waits by its own step 4.2 until R's re-run has completed, which is the order the
+  stop gives (branch (i), below). That part is required, not a further wait. Only the time T waits past R's
+  completion — in the next drain, behind the entries fired before R — is T's own step 4.3.
+- **An entry T that started after R's re-run, against which R does not meet the condition**: as an entry that started before the re-run —
+  step 4.2 orders nothing between them, and T's wait behind R is its own step 4.3.
 
 **Branch (i)** (PR-3 §4.0; PM 1222). Rev 2.0's pending list kept a due re-arm R outside the heap while a timer T,
 started after R's re-run and due in the same drain, fired. Now R's re-arm is in the heap: if `Ord` puts it before T,
-the drain ends at it and T waits with it. `Ord` puts R first wherever the recorded deadlines do: T's deadline is its
+the drain ends at it and T waits with it — by step 4.2 where R meets the condition against T (the third bullet
+above). `Ord` puts R first wherever the recorded deadlines do: T's deadline is its
 start plus its recorded delay, and a tie goes to R's older `id` (T, first scheduled after R's re-run, has the newer
 one until `next_timer_id` wraps, §1.1 "Distinct keys"). What can still fire T before R is not a wait: it is the
 recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the tie-break itself, which is PR-3's.
@@ -200,11 +238,14 @@ recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the ti
   unbounded is how late they fire. Nothing else is stated here until the landing shape is ruled.
 - From PR-2 on the re-arm deadline is `rearm_start + repeat`, and in the shell every reading taken during a drain is
   ≥ the drain's `now` (`engine.rs:344`, `vm/worker_thread.rs:227`, `vm/sw_thread.rs:475` pass `Instant::now()` taken
-  at the call). An entry that is due when the drain starts is then ordered before every re-arm the drain makes and is
-  never held. Only a timer started during the drain, after a re-run, can be held, and for one drain. While the 4 ms
-  floor stands the re-arm's deadline is ≥ `now + 4 ms`, so in the shell the head that ends a drain is not due anyway;
-  the stop acts under a test's `now` ahead of real time and, in the shell, once the nesting slot lifts the floor.
-  Like termination, the order does not rest on the floor.
+  at the call). While the 4 ms floor stands, or from PR-3 on, an entry that is due when the drain starts is then
+  ordered before every re-arm the drain makes and is never held. The condition matters: once the floor is lifted, a
+  0 ms re-arm's deadline is its `rearm_start`, which can equal `now` on a reading tie, and on PR-2's tree an entry
+  whose deadline is exactly `now`, with a newer `id` than that interval, then pops after the re-arm and is held; PR-3's `seq` puts it
+  first (it started before the re-run). Only a timer started during the drain, after a re-run, can otherwise be
+  held, and for one drain. While the floor stands the re-arm's deadline is ≥ `now + 4 ms`, so in the shell the head
+  that ends a drain is not due anyway; the stop acts under a test's `now` ahead of real time and, in the shell, once
+  the nesting slot lifts the floor. Like termination, the order does not rest on the floor.
 
 **Consequences on the umbrella's text** (made in the umbrella):
 
@@ -219,8 +260,8 @@ recorded values (the residue, `#11-vm-timer-nesting-level-clamp`) — and the ti
 
 | Site | Cite it carries |
 |---|---|
-| `TimerKey` doc and `TimerEntry::key` doc (NEW) | no spec cite (VM-defined): the fields the heap orders by, and the one comparison for the heap and for the drain's stop. Worded so it holds in every configuration the type compiles in, with `VmInner::drain_timers` as a plain code span, not an intra-doc link, as `current_timer`'s doc does (`vm/mod.rs:2627-2629`) (the PM 662 class; R2 F2). The comparison's own comment (`:35-37`) moves with it, unchanged (PR-3 rewrites it) |
-| the stop (the loop's readiness test and its peek comment, `:334-343`) and the `first_rearm` local | VM-defined, stated as such (termination): a drain does not fire a re-arm it made, and ends at the first one. The held re-arm is a new invocation of "HTML §8.7 run steps after a timeout" (timer initialization steps, step 9.11 → step 13): its step-4.1 wait has not elapsed, and it is due only through the previous-deadline anchor (the step-2 deviation, this slot, PR-2). "run steps after a timeout, step 4.3" is cited for the due entries ordered after it only: each waits by its own invocation's step 4.3 (lateness) |
+| `TimerKey` doc and `TimerEntry::key` doc (NEW) | no spec cite (VM-defined): the fields the heap orders by, and the one comparison for the heap and for the drain's stop. No claim that a gate on `TimerEntry` covers them (they are items of their own, §1.1). Worded so it holds in every configuration the type compiles in, with `VmInner::drain_timers` as a plain code span, not an intra-doc link, as `current_timer`'s doc does (`vm/mod.rs:2627-2629`) (the PM 662 class; R2 F2). The comparison's own comment (`:35-37`) moves with it, unchanged (PR-3 rewrites it) |
+| the stop (the loop's readiness test and its peek comment, `:334-343`) and the `first_rearm` local | VM-defined, stated as such (termination): a drain does not fire a re-arm it made; it ends at the first one while the keys of live entries are distinct, which the id-wrap defect can break (receiver `#11-vm-timer-id-wrap-collision`; PR-3's `seq` key removes the condition and PR-3 drops this clause). The held re-arm is a new invocation of "HTML §8.7 run steps after a timeout" (timer initialization steps, step 9.11 → step 13): its step-4.1 wait has not elapsed, and it is due only through the previous-deadline anchor (the step-2 deviation, this slot, PR-2). For the due entries ordered after it, as §1.3 divides them: an entry that started after the re-run and against which the re-run meets the condition (milliseconds ≤ its own) waits by its own "run steps after a timeout, step 4.2" until the re-run completes — the order the stop gives — and only its wait past that completion is its own step 4.3; every other entry behind it waits by its own step 4.3 (lateness) |
 | the re-arm decision comment (`:430-443`) | keeps "HTML §8.7 timer initialization steps, 9.9–9.12" and the 9.2/9.3 folding; states the update of `first_rearm` and that the entry is not fired by this drain — VM-defined (termination), within the new invocation's step-4.1 wait as the stop's row states it, not step 4.3; names the fire order as a **defect against the spec** ("run steps after a timeout, step 4.2") as PR-3 §4.0 states it for this tree — the in-callback order, branch (ii), a defect at base — with its receiver, this slot's PR-3 (`docs/plans/2026-11-vm-timer-fire-order.md`), not the nesting slot (R2 F5; PM 1212); names the remaining deviation (time anchored on the previous deadline; HTML run steps after a timeout, step 2) with this slot and PR-2 |
 | the string-handler comment (`:113-117`) | the receiver `#11-vm-timer-string-handler-dynamic-code` only; no new spec cite (the step cite is the CS lane's) |
 | `MIN_INTERVAL_REPEAT_MS` doc (`:63-69`) | a **defect against the spec**, "HTML §8.7 timer initialization steps, step 6" (the 4 ms clamp applies when nestingLevel is greater than 5; nestingLevel, steps 4 and 10–11, is not tracked): the floor is applied to every re-arm unconditionally, and a nested first schedule gets no clamp. Receiver `#11-vm-timer-nesting-level-clamp`. States that the floor is not a termination mechanism |
@@ -240,13 +281,13 @@ The umbrella's §3 rows this PR touches (labels and anchors as there).
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler | folded re-check at the decision (`:445`), unchanged; the not-cancelled branch pushes to `timer_queue` and updates `first_rearm` | ✓ | yes |
+| WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.9–9.10 | id cleared during the handler | folded re-check at the decision (`:445`), unchanged; the not-cancelled branch pushes to `timer_queue` and updates `first_rearm` (the update is after the re-check: a cancelled re-arm leaves `first_rearm` as it was; §4.8, M16) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 9.2–9.3 (next task) | id cleared by a later fire of the same drain after the re-arm | the entry is in `timer_queue`, lazily cancelled; skipped at its pop in a later drain (`:348-361`) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → re-run with previousId = id | the re-arm push (`:448-454`); its key goes into `first_rearm` (NEW, a local); id kept in `active_timer_ids`; time `entry.deadline + repeat` unchanged (PR-2) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, steps 5–6 | nestingLevel > 5 and timeout < 4 → 4 | `MIN_INTERVAL_REPEAT_MS` doc only (value and use unchanged): nesting defect (b), named as a defect against step 6 (§2) | ✗ (out, umbrella §1.1) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.1 | wait until milliseconds have passed | the held re-arm: a new invocation whose wait of `repeat` has not elapsed at `now`; the stop keeps it for a later drain (VM-defined, termination). It is due at `now` only through the step-2 deviation (`entry.deadline + repeat`; PR-2) | ✗ (the step-2 anchor; PR-2) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations (condition and branches: PR-3 §4.0) | a pointer: the row is PR-3 §3's and its owner is PR-3. This PR's effect, as PR-3 §4.0 states per tree: branch (i) is closed by the stop (§1.3); branch (ii) is unchanged from base — an open defect against the spec, receiver PR-3, named in the decision comment (§2); branch (iii) holds as at base, up to the residue | ✗ (open in (ii); PR-3) | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | the due entries ordered after a held re-arm wait with it: each one's own invocation's further wait. Not the re-arm's own hold (the step-4.1 row). How long that wait can be on this PR's tree alone: §1.3 "Bound" (pending) | ✓ | no |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | ordering among same-orderingIdentifier invocations (condition and branches: PR-3 §4.0) | a pointer: the row is PR-3 §3's and its owner is PR-3. This PR's effect, as PR-3 §4.0 states per tree: branch (i) is closed by the stop (§1.3: a later-started entry the re-run meets the condition against waits by this step until the re-run completes); branch (ii) is unchanged from base — an open defect against the spec, receiver PR-3, named in the decision comment (§2); branch (iii) holds as at base, up to the residue | ✗ (open in (ii); PR-3) | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.3 | optional further implementation-defined wait | the due entries ordered after a held re-arm wait with it (§1.3 "Which wait is which"): an entry that started before the re-run, or after it with no step-4.2 relation to it, waits by its own step 4.3; an entry that started after the re-run and against which the re-run meets the condition waits by its step 4.2 until the re-run completes (the step-4.2 row; branch (i)), and only its wait past that completion is its own step 4.3. Not the re-arm's own hold (the step-4.1 row). How long that wait can be on this PR's tree alone: §1.3 "Bound" (pending) | ✓ | no |
 | WHATWG HTML §8.1.7.3 Processing model | step 2.8 | microtask checkpoint after each task | unchanged; the entry stays in `current_timer` through it (#681); earlier re-arms of the drain are in `timer_queue`, a root, through later checkpoints | ✓ | yes |
 
 **Breadth**: K=1 spec, M=8 rows. **Split decision**: single PR (a slice under the umbrella). Rev 3.0's step-13 row
@@ -351,14 +392,15 @@ The assertions hold on every tree of the program. Under PR-2 R's re-arm is at `r
 If R's re-arm is not due at `far` the drain ends at it all the same, by its deadline. No assertion depends on how
 long the test ran.
 
-**The O(1) stop** is pinned in two parts: this cell, §4.6 and the mutants M9, M13 and M14 pin what the stop does
-(it ends the drain at the first re-arm the drain made, and only there); that it iterates nothing is a mechanical
+**The O(1) stop** is pinned in two parts: this cell, §4.6, §4.7, §4.8 and the mutants M9, M13, M14, M15 and M16 pin
+what the stop does (it ends the drain at the first re-arm the drain made, and only there); that it iterates nothing is a mechanical
 check with a control (§8).
 
 **The 0 ms variant, for the nesting slot.** What the nesting slot owes when it lifts the floor, and why, is stated
 once in PR-3 §4.0 c×f; this paragraph only specifies the variant it names. It is this script with
 `setInterval(…, 0)` and `setTimeout(…, 0)`, added by the nesting slot when it lifts the floor. Expected then: after the first drain at `far`, one result and `seen` is `'R'` (R's
-re-arm is at its start reading, T's at a later or equal one, a tie to R); under M6 it is `'R,T'`. While the floor
+re-arm is at its start reading, T's at a later or equal one, a tie to R); under M6 (§5: no stop, R's re-arm set
+aside outside the heap, so T is the head and fires, and then the heap is empty) it is `'R,T'`. While the floor
 stands that variant is not deterministic (R records 4 ms, T 0 ms: which is first depends on elapsed time — the
 residue, PR-3 §4.0 (iii)), so it is not a cell of this program. M1 is not run on it: with a 0 ms repeat and no stop
 the drain does not end before real time passes `far`.
@@ -373,7 +415,8 @@ item 3). The decision site changes in this PR, so #681's mutant is re-run (M8). 
 ### §4.6 Two intervals in a late drain — the first re-arm is not the first one made (`each_interval_fires_once_when_a_later_re_arm_pops_first`, NEW, `tests_timer.rs`; umbrella §2 c×e)
 
 The other cells make one re-arm per drain, or two that are not due (§4.3). This one makes two due re-arms whose pop order
-is the reverse of the order they were made in, so it pins which re-arm `first_rearm` holds (M9, M13).
+is the reverse of the order they were made in, so it pins which re-arm `first_rearm` holds (M9, M13). Its mirror,
+§4.7, makes them in pop order; each cell kills a mutant the other cannot see.
 
 Read `early = Instant::now()` before the script. Schedule interval A with 20 ms, then B with 10 ms; each callback
 pushes its letter to `seen`. Force both deadlines to `early` (umbrella §5.1). Drain at `early + 35 ms`: A pops first
@@ -389,6 +432,48 @@ The assertions hold on every tree of the program: each interval fires once, what
 `early` is strictly before A's re-arm on PR-2's clock too (`rearm_start + 20 ms`, `rearm_start ≥ early`). Which
 re-arm pops first is tree-dependent and is not asserted; the mutants that depend on it are run on this PR's tree.
 
+### §4.7 Two intervals in a late drain — the first re-arm made pops first (`each_interval_fires_once_when_the_first_re_arm_made_pops_first`, NEW, `tests_timer.rs`; umbrella §2 c×e; D-2 focused re-check IMP-1)
+
+§4.6 with the repeats swapped, so the re-arm made first is also the one that pops first, and a later re-arm that
+does not pop first must not displace it (M15).
+
+Read `early = Instant::now()` before the script. Schedule interval A with 10 ms, then B with 20 ms; each callback
+pushes its letter to `seen`. Force both deadlines to `early` (umbrella §5.1). Drain at `early + 35 ms`: A pops first
+(equal deadlines, the older `id`), fires, and is re-armed at A′ = `early + 10 ms`; `first_rearm` is A′. B, at
+`early`, pops strictly before A′ and fires; B′ = `early + 20 ms`. The update keeps A′ (it pops before B′). The head is
+A′, which does not pop strictly before `first_rearm`: the drain ends. Assert (1) the drain returned exactly two
+results, (2) `seen.join(',') === 'A,B'`, (3) `timer_deadline` is `Some` for both ids.
+
+**Red at base** on (1): six results (`A,B,A,A,B,A`: A at `early`, B at `early`, A at `+10`, then A and B at `+20` (a
+tie to A's older `id`), A at `+30`; the heads at `+40` are not due).
+
+The assertions hold on every tree of the program. On PR-2's clock A′ is at `rearm_start_A + 10 ms` with
+`rearm_start_A ≥ early`, strictly after B's forced `early`, so B fires; B′ is at `rearm_start_B + 20 ms` with
+`rearm_start_B ≥ rearm_start_A`, so A′ pops strictly before B′ and is `first_rearm`; the drain ends at A′ (by the
+stop if it is due at `early + 35 ms`, by its deadline if not). On PR-3's tree the same, with the `early` tie going to
+A's older `seq` (A is created first). Either way two results, `A,B`, both in the queue. The mutant run is on this
+PR's tree.
+
+### §4.8 An interval that clears itself holds nothing back (`an_interval_cleared_in_its_callback_holds_back_nothing`, NEW, `tests_timer.rs`; umbrella §2 b×c)
+
+Pins where the update is made: after the cancellation re-check, on the push (M16). Green at base (a regression guard).
+
+```js
+globalThis.seen = [];
+globalThis.a = setInterval(function () { seen.push('A'); clearInterval(a); }, 10);
+globalThis.b = setTimeout(function () { seen.push('B'); }, 10);
+```
+
+Read `early = Instant::now()` before the script. Force A to `early` and B to `early + 15 ms` (umbrella §5.1). Drain
+at `early + 35 ms`: A fires and clears itself; the re-check at the decision drops it, so nothing is pushed and
+`first_rearm` stays `None`. B is the head, due, and fires. Assert (1) the drain returned exactly two results, (2)
+`seen.join(',') === 'A,B'`, (3) `timer_deadline(a)` and `timer_deadline(b)` are `None`, (4) A's id is in neither
+`active_timer_ids` nor `cancelled_timers` (as §4.2's clearing cell).
+
+The assertions hold on every tree of the program: nothing is re-armed, so neither the re-arm time (PR-2) nor the
+tie-break (PR-3) is read. The mutant run is on this PR's tree, where the dropped re-arm's key would have been
+`early + 10 ms`, before B's forced deadline.
+
 ## §5. Mutation checks (umbrella §5.1 rule)
 
 The kill is the first assertion the mutant fails, numbered as in §4. Each was derived by running the cell's script
@@ -398,13 +483,16 @@ have no subject any more, and their numbers are reused.
 
 | # | Mutant | Expected kill (first failing assertion) |
 |---|---|---|
-| M1 | no stop: the readiness test does not consult `first_rearm` (the base's loop) | §4.2 first cell (1): 4 fires. Also the other two §4.2 cells, §4.6 (1) (six results) and §4.4 (1) |
-| M6 | re-arms are set aside in a drain-local `Vec` and pushed to the heap after the loop (Rev 2.0's list without its root) | §4.3 GC cell (3): A's callback was collected, no third `A`. §4.4 (1): T fires in the first drain, two results (T is due at `far` in a mutant run shorter than a minute: a property of that run, not of an assertion under the fix) |
+| M1 | no stop: the readiness test does not consult `first_rearm` (the base's loop) | §4.2 first cell (1): 4 fires. Also the other two §4.2 cells, §4.6 (1) and §4.7 (1) (six results each) and §4.4 (1) |
+| M6 | the base loop with no stop, and each re-arm set aside in a drain-local `Vec` (not in `timer_queue`, no root) that is pushed to the heap after the loop (Rev 2.0's list without its root; `first_rearm` is not read) | §4.3 GC cell (3): A's callback was collected, no third `A`. §4.4 (1): T fires in the first drain, two results (T is due at `far` in a mutant run shorter than a minute: a property of that run, not of an assertion under the fix) |
 | M7 | `MIN_INTERVAL_REPEAT_MS = 0` | must **survive**: §4.2 zero-delay cell still green (termination without the floor) |
 | M8 | #681's mutant (take the entry from `current_timer` before the checkpoint) | §4.5 cell |
-| M9 | the update keeps the re-arm that pops last instead of the one that pops first (`min` for `max`) | §4.6 (1): six results |
-| M13 | `first_rearm` is set by the drain's first re-arm and never replaced | §4.6 (1): three results |
-| M14 | the loop ends as soon as the drain has re-armed anything (not only when its first re-arm is the head) | §4.3 GC cell (1): B does not fire, one result. §4.3 cancellation cell (1): A is still in `active_timer_ids`. §4.6 (1): one result |
+| M9 | the update keeps the re-arm that pops last instead of the one that pops first: `Some(f) => f.min(key)` for `f.max(key)` in §1.1's form | §4.6 (1): six results. Also §4.7 (1): six results |
+| M13 | `first_rearm` is set by the drain's first re-arm and never replaced (`Some(f) => f`) | §4.6 (1): three results |
+| M14 | the loop ends as soon as the drain has re-armed anything (not only when its first re-arm is the head) | §4.3 GC cell (1): B does not fire, one result. §4.3 cancellation cell (1): A is still in `active_timer_ids`. §4.6 (1) and §4.7 (1): one result |
+| M15 | the update replaces without comparing, so `first_rearm` keeps the last re-arm made (`first_rearm = Some(key)`) | §4.7 (1): three results (A fires twice in one drain) |
+| M16 | the update is made before the cancellation re-check, so a re-arm the re-check drops still sets `first_rearm` | §4.8 (1): one result |
+| M17 | the stop's comparison non-strict (`>=` for `>`) | §4.2 first cell (1): two fires |
 
 **Derivations** (A, B as in each cell; X′ is X's re-arm; "before" is pop order).
 
@@ -415,29 +503,61 @@ have no subject any more, and their numbers are reused.
   §4.4: R′ is not in the heap, so T (due at `far`) is the head and fires: two results, (1).
 - **M7** — zero-delay cell with a 0 ms repeat: the re-arm is at `d`, due at `d + 1 s`; it is `first_rearm`, the head
   does not pop strictly before it, the drain ends with one result. Each drain the same: green.
-- **M9** — §4.6, `E = early`, drain at `E + 35 ms`. A fires; A′ = `E + 20`, kept. B fires (before A′); B′ =
-  `E + 10`; the mutant keeps the later one, A′. B′ is due and before A′: fires (third result) — (1) fails here. The
-  run continues to six results (`A,B,B,A,B,B`), as at base. In the cells with one interval, and in §4.3's (where the
-  second drain's re-arms are not due), the mutant behaves as the fix.
+- **M9** (in §1.1's form, `Some(match first_rearm { None => key, Some(f) => f.min(key) })`; `min` in `TimerKey`'s
+  `Ord` is the key that pops last) — §4.6, `E = early`, drain at `E + 35 ms`. A fires; A′ = `E + 20`, the first key.
+  B fires (before A′); B′ = `E + 10`; `min(A′, B′)` is A′. B′ is due and before A′: fires (third result) — (1) fails
+  here. The run goes on: B″ = `E + 20` (newer `id` than A′), `min` keeps B″; A′ pops before it and fires; A″ =
+  `E + 40` is kept; B″ fires, B‴ = `E + 30`; B‴ fires, B⁗ = `E + 40` (the `min` is B⁗, the newer `id`); the head A″ is
+  not due. Six results (`A,B,B,A,B,B`), as at base. §4.7: A′ = `E + 10`, then B′ = `E + 20` is kept (it pops last);
+  A′ pops before it and fires (third result) — (1) fails — and the run likewise reaches six results. In the cells
+  with one interval, and in §4.3's (where the second drain's re-arms are not due), the mutant behaves as the fix.
+  Had the update been written `first_rearm.max(Some(key))`, its `min` mutant would be `first_rearm.min(Some(key))`,
+  which is `None` at every step (`None < Some`): it would be M1, not a test of the comparison — so §1.1 fixes the
+  form.
 - **M13** — §4.6: `first_rearm` stays A′ = `E + 20`. B′ = `E + 10` is due and before A′: fires (third result) —
   (1) fails. Its re-arm is `E + 20` with the newer `id`, so A′ is then the head and the drain ends: three results.
-  Wherever the first re-arm made is also the first to pop (every other cell), the mutant behaves as the fix.
+  Wherever the first re-arm made is also the first to pop (every other cell, §4.7 included: there `first_rearm` stays
+  A′, which is right), the mutant behaves as the fix. So §4.6 is needed for M13 and §4.7 for M15.
 - **M14** — GC cell, drain at `early`: A fires and is re-armed, the loop ends, B has not fired: one result, (1).
-  Cancellation cell: B never runs `clearInterval(A)`, so A is still active: (1). §4.6: one result, (1). The
+  Cancellation cell: B never runs `clearInterval(A)`, so A is still active: (1). §4.6 and §4.7: one result, (1). The
   one-interval cells do not see it (the head after the re-arm is that re-arm).
+- **M15** — §4.7, drain at `E + 35 ms`: A fires, A′ = `E + 10`, `first_rearm` = A′. B fires, B′ = `E + 20`, and the
+  mutant sets `first_rearm` = B′. A′ pops strictly before B′ and is due: A fires a second time in the drain (third
+  result) — (1) fails, and at-most-once is broken. A″ = `E + 20` replaces `first_rearm`; the head is A″ (the tie with
+  B′ goes to A's older `id`), equal to `first_rearm`: the drain ends with three results (`A,B,A`). §4.6: A′ =
+  `E + 20`, then B′ = `E + 10` replaces it — B′ is also the right key there, so the mutant behaves as the fix; that is
+  why §4.6 alone missed it. The one-interval cells and §4.3 (their second re-arm is not due in the drain) do not see
+  it.
+- **M16** — §4.8, drain at `E + 35 ms`: A fires and clears itself; the mutant sets `first_rearm` to the key the
+  dropped re-arm would have had, `E + 10 ms` with A's `id`, then the re-check drops it. B, at `E + 15 ms`, does not
+  pop strictly before that key: the drain ends with one result — (1). Termination is not at stake (every pushed
+  re-arm still pops after `first_rearm`); what the mutant adds is lateness for B. Every other cell keeps it as the
+  fix: their cancelling fires either have nothing due behind them (§4.2's clearing cell) or cancel a re-arm already
+  pushed (§4.3's cancellation cell). §4.8 is added for it (a cheap cell; the survivor rule, umbrella §5.1, accepts no
+  survivor, and a survivor here would leave the update's place unpinned).
+
+- **M17** — a mutant of its own, not M1 (Rev 4.0 listed it as M1 by the argument that the head never pops after
+  `first_rearm`; that argument assumes the stop, so it was circular). Under `>=` the drain fires the head whose key
+  equals `first_rearm` — its first re-arm — once, and stops at the next one: on §4.2's first cell, drain at
+  `d + 35 ms`, A fires at `d`, A′ = `d + 10` is fired as the equal key, and A″ = `d + 20` pops after the key kept,
+  A′'s: two fires, (1). §4.2's zero-delay cell keeps the floor (repeat 4 ms) and likewise sees two fires at its (1).
+  With a 0 ms repeat (the floor lifted, M7's tree) it would not terminate: each re-arm has the key of the one it
+  replaces (`deadline + 0`, the same `id`), so it is fired as equal for ever.
 
 **Mutants that are one of the above, not run separately** (stated so the comparison's mutants are enumerated):
 
-- the stop's comparison non-strict (`>=` for `>`): the head never pops after `first_rearm` (§1.1), so the test is
-  always true — M1;
 - the comparison reversed (`<` for `>`): never true once a re-arm exists — M14;
 - the key taken from the entry before its deadline is advanced (the popped entry's key): every later head pops after
   it — M14 in these cells;
 - the update never made (`first_rearm` stays `None`) — M1;
-- `!=` for `>` is not a mutant: the two agree because the head never pops after `first_rearm`. The plan asks for
-  `>` so the stop reads as the order it is.
+- `!=` for `>` is not a mutant: the two agree because the head never pops after `first_rearm`, and that holds under
+  `!=` itself (the entry with `first_rearm`'s key is the maximum of the drain's re-arms and stays in the heap until a
+  pop, which `!=` refuses for it, so the head is never below it). The plan asks for `>` so the stop reads as the
+  order it is.
 
-M6 replaces Rev 2.0's mutant of that number (the dropped `GcRoots` mark loop), whose subject no longer exists. M14
+M6 replaces Rev 2.0's mutant of that number (the dropped `GcRoots` mark loop), whose subject no longer exists. M15
+and M16 are new in Rev 4.1 (D-2 focused re-check IMP-1 and MIN 4), and so is M17's number (it was listed as M1).
+M14
 was PR-3's; its subject, the stop, is this PR's. The slice review's finding on Rev 3.0's M9 (its kill site was (1),
 not (2)) is moot: that mutant is gone. M7 is the one "must survive" mutant; every other survivor falls under the
 umbrella §5.1 survivor rule.
@@ -454,7 +574,7 @@ at `01426656` lists, among test files, only `vm/tests/tests_timer.rs` (6) and `v
 | File | Now | After | Verdict |
 |---|---|---|---|
 | `vm/natives_timer.rs` | 496 | ~530 | under 1000 |
-| `vm/tests/tests_timer.rs` | 287 | ~465 | under 1000 |
+| `vm/tests/tests_timer.rs` | 287 | ~535 | under 1000 |
 | `vm/tests/tests_timer_checkpoint_gc.rs` | 78 | ~135 | under 1000 |
 | `engine.rs` | 829 | ~830 | under 1000 (comment only) |
 | `crates/script/elidex-script-session/src/engine.rs` | 722 | ~724 | under 1000 (doc only) |
@@ -483,7 +603,14 @@ for that touch is PR-3 §8's.
   `git show <head>:F | sed -n '/pub(crate) fn drain_timers/,/^    }$/p' | /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -c -E '\.iter\(|\.iter_mut\(|\.into_iter\(|\.drain\(|\.retain\(|(^|[^[:alnum:]_])(for|while) '`
   → 0. Control, the same pipeline at `01426656` with `next_timer_deadline` in place of `drain_timers`: 1 (its
   `.iter()`, `F:287`); and with `drain_timers` at `01426656`: 0 (the base loop iterates nothing either, so the count
-  must stay 0). The update is one `max` per re-arm.
+  must stay 0). The grep covers only `drain_timers`' own body, so the reader also checks that the stop's path calls
+  nothing that iterates: the readiness test calls only `BinaryHeap::peek`, `TimerEntry::key` (a copy of two fields)
+  and `TimerKey`'s `Ord` (`>`), and the update only `TimerEntry::key` and `TimerKey`'s `Ord::max` — the reader opens
+  those three definitions on `<head>`. The other calls of the body — `fire_current_timer`,
+  `drain_timer_fire_checkpoint`, the `AbortSignal.timeout` abort path (`internal_abort_signal`,
+  `build_dom_exception`) and the `cancelled_timers` / `active_timer_ids` removals — run once per popped entry that
+  fires or is skipped, not in the test that decides whether to pop; the reader checks that they stay outside the
+  readiness test, not what they cost (they are as at base).
 - `/usr/bin/grep -n -i 'infinite\|wedge\|drift\|monotonic .deadline' crates/script/elidex-js/src/vm/natives_timer.rs`
   → 0 hits (control at `01426656`: `:66`, `:145`, `:442`, `:443`). Rev 3.0's alternative "cannot drift" matched
   nothing at base (the text is "callbacks don't / drift", split over `:442-443`).
@@ -491,6 +618,8 @@ for that touch is PR-3 §8's.
 - `git grep -n -i 'all ready timers\|every expired' <head> -- crates/script` → 0 hits (control at `01426656`:
   `crates/script/elidex-script-session/src/engine.rs:100` and `crates/script/elidex-js/src/engine.rs:333`).
 - §4 cells green; red-at-base records and the §5 table in the PR body; the `// Readers:` comment and the
-  `#[cfg(any(test, feature = "engine"))] impl VmInner` gate unchanged; the `default` row green (no gate is added).
+  `#[cfg(any(test, feature = "engine"))] impl VmInner` gate unchanged; the `default` row green. The four items PR-1b
+  gates (§1.1) are ungated in this PR unless PR-1b is on its base, in which case each is under PR-1b's gate
+  (checked by reading the four on `<head>`).
 - The re-arm decision comment names step 4.2's open defect with PR-3 as its receiver (§2).
 - At landing: umbrella §6's PR-1 items for the PM.

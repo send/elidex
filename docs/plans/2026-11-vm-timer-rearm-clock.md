@@ -1,9 +1,12 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 2.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 2.3 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: the in-callback cell
 for this PR's own effect on branch (ii) added, PM 1222; Rev 2.2: re-derived on PR-1's drain-local first re-arm,
-which replaces the generation stamp of Rev 2.1's base, PM 1277; umbrella §0.3), for `/elidex-plan-review` as a slice
+which replaces the generation stamp of Rev 2.1's base, PM 1277; Rev 2.3: the D-2 focused re-check at `c7e53641`
+folded, accepted by the PM (unnumbered reply 11-29, main-0a) — PR-1's new cells §4.7 / §4.8 checked on this tree
+(§4.4), and the unit "items PR-1b gates" (PM 1286; §1); the leading "Rev 2.1" of this line, left by Rev 2.2,
+corrected; umbrella §0.3), for `/elidex-plan-review` as a slice
 under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
 §6). It follows PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and precedes PR-3
@@ -13,7 +16,7 @@ lateness PR-1's stop can cause.
 
 ## §0. Frame
 
-**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.2). It holds the defect (§0), the
+**Umbrella**: `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` (Rev 3.3). It holds the defect (§0), the
 edge-matrix (§2), decision D-1 and its rejected options (§4), the order (§5), the shared helper and determinism rule
 (§5.1), the landing obligations (§6) and the dates (§7). This memo carries D-1's mechanism and does not restate those.
 
@@ -47,7 +50,7 @@ re-reads every anchor at its own base.
    by the spec statement, and that comment's fire-order sentence, restated for this PR's tree.
 4. **Cells**: the cadence cell (new), the #681 cell's second drain and the in-callback cell (new) (§4).
 
-This PR adds no timer-surface site to L3 PR-1b's population (umbrella §1.1): `rearm_start` is a local inside the
+This PR adds no item PR-1b gates (umbrella §1.1; PM 1286): `rearm_start` is a local inside the
 already gated `impl VmInner` (`:267`).
 
 **Out** (here): termination, the drain's stop and their cells (PR-1); the fire order's tie-break — the start-order
@@ -172,6 +175,12 @@ equal deadline, which `id` gives to R, and whether the deadlines are equal depen
   and the drain ends at whichever re-arm pops first (by the stop if it is due at `early + 35 ms`, by its deadline
   if not). Its assertions (two results, `A,B`) hold unchanged. PR-1's mutants M9 and M13 are derived on PR-1's tree
   and are not re-run here.
+- PR-1 §4.7's mirror cell (A 10 ms, B 20 ms, both forced to `early`): A's re-arm is at `rearm_start_A + 10 ms`,
+  strictly after B's forced deadline, so B fires; B's re-arm is at `rearm_start_B + 20 ms` with
+  `rearm_start_B ≥ rearm_start_A`, strictly after A's, so A's re-arm is `first_rearm` and the drain ends at it (by
+  the stop if it is due at `early + 35 ms`, by its deadline if not). Its assertions (two results, `A,B`, both in the
+  queue) hold unchanged; M15 is derived on PR-1's tree and is not re-run here.
+- PR-1 §4.8's self-clearing cell: nothing is re-armed, so the new time is not read; its assertions hold unchanged.
 - PR-1 §4.4's stop cell: R's re-arm is at `rearm_start + 10 ms`, not after T's deadline (T starts after the read),
   and a tie goes to R's older `id`; if R's re-arm is not due at `far`, the drain ends at it by its deadline. Its
   assertions hold unchanged.
