@@ -81,7 +81,7 @@ impl std::error::Error for VmError {}
 
 impl VmErrorKind {
     /// The JS error class a kind materialises as in `vm_error_to_thrown`
-    /// (ECMA-262 §20.5.5 NativeError names + `Error`'s subclasses), or
+    /// (ECMA-262 §20.5.5 Native Error Types Used in This Standard), or
     /// `None` for a kind with no such class of its own (`ThrowValue`,
     /// `InternalError`, `CompileError`, `DomException`).  The one mapping
     /// shared by `Display` and `vm_error_to_thrown`.
