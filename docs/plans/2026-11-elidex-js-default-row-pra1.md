@@ -70,7 +70,7 @@ row has no rustdoc output at all. The engine-less configuration is a declared ro
   `#[cfg]` on `struct TimerEntry` removes neither the separate `TimerKey` nor its impls, and the inherent
   `impl TimerEntry { fn key }` stops compiling once the type is gated out, so the sentence that a gate on
   `TimerEntry` took them with it was false in Rust and is removed. Cadence PR-3's two: `TimerEntry::seq` left the
-  list (a field goes with its struct's gate).
+  list (PM 1288; the reason is the cadence umbrella §1.1's).
 
 ### §0.2 Premises re-measured
 
@@ -918,8 +918,8 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    `impl TimerEntry` block holding `fn key`. A `#[cfg]` on `struct TimerEntry` removes none of them: `TimerKey` and
    its impls would survive, dead in `default`, and `impl TimerEntry { fn key }` would stop compiling. Cadence PR-3's
    two: `VmInner::next_timer_seq` (`crates/script/elidex-js/src/vm/mod.rs`) and its init in the `VmInner` literal
-   (`crates/script/elidex-js/src/vm/init.rs`); `TimerEntry::seq` is a field of `TimerEntry` and goes with that
-   struct's gate. Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
+   (`crates/script/elidex-js/src/vm/init.rs`); `TimerEntry::seq` is not one (PM 1288; the reason is the cadence
+   umbrella §1.1's). Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
    a local of the drain). The items have no gate of their own and follow the timer surface: for each PR, whichever
    of PR-1b and that PR lands later takes its items under the PM 616 (3) / 617 gate (PM 1207's rule, applied by
    PM 1212 and PM 1286); L3 is told at that PR's landing if PR-1b has not landed (cadence umbrella

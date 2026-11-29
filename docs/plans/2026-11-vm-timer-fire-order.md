@@ -1,11 +1,12 @@
 # Timer fire order — PR-3 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 2.2 (Rev 1: cut out of PR-1 / PR-2 by PM 1212; Rev 2: holds the fire-order invariant (f) itself and
+**Status**: Rev 2.3 (Rev 1: cut out of PR-1 / PR-2 by PM 1212; Rev 2: holds the fire-order invariant (f) itself and
 adds only the ordering, PM 1222; Rev 2.1: re-derived on PR-1's drain-local first re-arm and its `TimerKey`, which
 replace the generation stamp, PM 1277; the id-wrap slot, PM 1279; Rev 2.2: the D-2 focused re-check at `c7e53641`
 folded, accepted by the PM (unnumbered reply 11-29, main-0a) — the step-4.2 / step-4.3 split in §4.0 c×f and (i),
 PR-1's new cells in §5.4, the id-wrap qualifier this PR drops (§1, §2), and PM 1286's items PR-1b gates (§1, §4.1,
-§9; PM 1284 (1) WITHDRAWN by PM 1286); umbrella §0.3), for `/elidex-plan-review` R1 (a
+§9; PM 1284 (1) WITHDRAWN by PM 1286); Rev 2.3: clerical fold of the delta re-check (`535e0d17`) and PM 1288 — the
+drop of `TimerEntry::seq` from the items PR-1b gates (§1, §4.1); umbrella §0.3), for `/elidex-plan-review` R1 (a
 full review). Not ratified. Lane:
 VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4); this PR closes it (umbrella §6). It lands after
 PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and PR-2 (`docs/plans/2026-11-vm-timer-rearm-clock.md`);
@@ -56,8 +57,8 @@ New in Rev 2: the two-interval tie cell (§5.3).
 
 1. **Start order**: `TimerEntry::seq` (NEW), `VmInner::next_timer_seq` (NEW), its assignment at every `TimerEntry`
    construction, and the heap's key by `seq`: `TimerKey`'s second field and its `Ord` (§4.1). The two items PR-1b gates that this PR adds
-   (`VmInner::next_timer_seq` and its init; the field `seq` goes with `TimerEntry`'s own gate) and their gate rule
-   are in §4.1.
+   (`VmInner::next_timer_seq` and its init; the field `seq` goes with `TimerEntry`'s own gate, PM 1288) and their
+   gate rule are in §4.1.
 2. **Doc / comment rewrites** (cite strings in §2): the tie-break comment above the comparison (`:35-37` at
    `01426656`, moved onto `TimerKey`'s `Ord` by PR-1: "`id` is the tiebreaker for FIFO behaviour"); the fire-order sentence of the re-arm decision comment, where PR-1 and PR-2 name
    (f)'s open parts as defects with this PR as receiver (it becomes the statement of the order, and names what is
@@ -208,8 +209,8 @@ PR, `(deadline, seq)`, and the re-arm `seq` is a local beside `rearm_start` whil
   unobservable there, and compiling `seq` with the heap keeps one `Ord`. The items PR-1b gates that this PR adds
   are two: `VmInner::next_timer_seq` (`crates/script/elidex-js/src/vm/mod.rs`) and its init in the `VmInner`
   literal (`crates/script/elidex-js/src/vm/init.rs`); each needs a `#[cfg]` of its own. `TimerEntry::seq` is not an
-  item: it is a field of `TimerEntry`, which PR-1b gates whole (the heap's element type goes with the heap), and a
-  field goes with its struct's gate, so PR-1b takes no act on it (Rev 2.1 counted it among three "sites"). The
+  item (PM 1288; the reason is umbrella §1.1's, resting on this paragraph's argument above that `seq` is never
+  gated apart from `Ord` and the heap) (Rev 2.1 counted it among three "sites"). The
   program's list, PR-1's four included, is umbrella §1.1's (PM 1286). Whichever of PR-1b and this PR lands later takes
   the two under the PM 616 (3) / 617 gate: if PR-1b is on this PR's base, this PR puts them under PR-1b's surface
   gate itself (and `seq` sits inside the already gated struct; checked at landing, umbrella §6); otherwise the PM

@@ -1,6 +1,6 @@
 # Timer re-arm termination — PR-1 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 4.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 4.2 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order is PR-3's, PM 1212; Rev 3.0: D-2's mechanism was the generation stamp, PM 1222; `0c80d35c`: PM 1229's
 interim note on §1.3, withdrawn below; Rev 4.0: the slice review at `0c80d35c` folded — D-2's mechanism is a
 drain-local first re-arm, PM 1277; the step-4.1 / step-4.3 and step-6 defect wording; Rev 4.1: the D-2 focused
@@ -8,7 +8,8 @@ re-check at `c7e53641` folded, accepted by the PM (unnumbered reply 11-29, main-
 and its mutant M15, the step-4.2 / step-4.3 split of the waits behind a re-arm (§1.3, §2, §3), the mutant MINs
 (§1.1's update form, §4.8 and M16, §5, §8), and IMP-B ruled by PM 1286: `TimerKey`, its hand-written trait impls
 and `TimerEntry::key` are items PR-1b gates of their own (§1.1; PM 1284 (1), which read them as no site, is
-WITHDRAWN by PM 1286); umbrella §0.3). For a slice
+WITHDRAWN by PM 1286); Rev 4.2: clerical fold of the delta re-check (`535e0d17`) and PM 1288 — §1.3's third
+bullet, and §8's `PartialOrd` hop and base / head split of the O(1) item; umbrella §0.3). For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
 `docs/plans/2026-11-vm-timer-fire-order.md`). **How PR-1 reaches main is pending** (PM 1277; §1.3 "Bound", umbrella
@@ -216,7 +217,7 @@ they divide as follows.
 - **An entry T that started after R's re-run, and against which R's re-run meets the step-4.2 condition** (R's
   milliseconds ≤ T's; PR-3 §4.0): T waits by its own step 4.2 until R's re-run has completed, which is the order the
   stop gives (branch (i), below). That part is required, not a further wait. Only the time T waits past R's
-  completion — in the next drain, behind the entries fired before R — is T's own step 4.3.
+  completion is T's own step 4.3.
 - **An entry T that started after R's re-run, against which R does not meet the condition**: as an entry that started before the re-run —
   step 4.2 orders nothing between them, and T's wait behind R is its own step 4.3.
 
@@ -599,18 +600,34 @@ for that touch is PR-3 §8's.
   `git show <head>:F | sed -n '/^impl Ord for TimerEntry/,/^}/p' | /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -c -E 'deadline|\.id'`
   → 0, and the same with `impl PartialEq for TimerEntry` → 0 (controls at `01426656`: 3 and 1). The update and the
   stop compare `TimerKey`s with `max` and `>` and name no field of the key (by reading the three `first_rearm` lines).
-- **The stop is O(1)** (PM 1277 condition 4). The body of `drain_timers` has no iteration besides its own `loop`:
-  `git show <head>:F | sed -n '/pub(crate) fn drain_timers/,/^    }$/p' | /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -c -E '\.iter\(|\.iter_mut\(|\.into_iter\(|\.drain\(|\.retain\(|(^|[^[:alnum:]_])(for|while) '`
-  → 0. Control, the same pipeline at `01426656` with `next_timer_deadline` in place of `drain_timers`: 1 (its
-  `.iter()`, `F:287`); and with `drain_timers` at `01426656`: 0 (the base loop iterates nothing either, so the count
-  must stay 0). The grep covers only `drain_timers`' own body, so the reader also checks that the stop's path calls
-  nothing that iterates: the readiness test calls only `BinaryHeap::peek`, `TimerEntry::key` (a copy of two fields)
-  and `TimerKey`'s `Ord` (`>`), and the update only `TimerEntry::key` and `TimerKey`'s `Ord::max` — the reader opens
-  those three definitions on `<head>`. The other calls of the body — `fire_current_timer`,
-  `drain_timer_fire_checkpoint`, the `AbortSignal.timeout` abort path (`internal_abort_signal`,
-  `build_dom_exception`) and the `cancelled_timers` / `active_timer_ids` removals — run once per popped entry that
-  fires or is skipped, not in the test that decides whether to pop; the reader checks that they stay outside the
-  readiness test, not what they cost (they are as at base).
+- **The stop is O(1)** (PM 1277 condition 4). The body of `drain_timers` has no iteration besides its own `loop`.
+  The pipeline, `P(fn, rev)`:
+  `git show <rev>:F | sed -n '/pub(crate) fn <fn>/,/^    }$/p' | /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -c -E '\.iter\(|\.iter_mut\(|\.into_iter\(|\.drain\(|\.retain\(|(^|[^[:alnum:]_])(for|while) '`.
+  - **Measured at the plan base `01426656`** (the base `drain_timers`, before PR-1; not a measurement of PR-1's
+    body): `P(drain_timers, 01426656)` → 0 (the base loop iterates nothing either, so the count must stay 0); control
+    `P(next_timer_deadline, 01426656)` → 1 (its `.iter()`, `F:287`).
+  - **Acceptance — runs at the implementation head, not the plan base**: `P(drain_timers, <head>)`, on the new body,
+    → expected 0; control `P(next_timer_deadline, <head>)` → expected 1.
+  - The grep covers only `drain_timers`' own body, so the reader also checks that the stop's path calls nothing that
+    iterates: the readiness test calls only `BinaryHeap::peek`, `TimerEntry::key` (a copy of two fields) and
+    `TimerKey`'s `Ord` (`>`), and the update only `TimerEntry::key` and `TimerKey`'s `Ord::max` — the reader opens
+    those three definitions on `<head>`, and `impl PartialOrd for TimerKey` with them: `>` dispatches through
+    `PartialOrd::gt`, the provided method that calls `partial_cmp` (the mechanical form of that hop is the next
+    item). The other calls of the body — `fire_current_timer`, `drain_timer_fire_checkpoint`, the
+    `AbortSignal.timeout` abort path (`internal_abort_signal`, `build_dom_exception`) and the `cancelled_timers` /
+    `active_timer_ids` removals — run once per popped entry that fires or is skipped, not in the test that decides
+    whether to pop; the reader checks that they stay outside the readiness test, not what they cost (they are as at
+    base).
+- **The `PartialOrd` hop of the comparison — runs at the implementation head, not the plan base** (`TimerKey` does
+  not exist at `01426656`, so no control can hit this site there, and none is recorded for it). The stop's `>` on two
+  `TimerKey`s reaches `impl PartialOrd for TimerKey` (`Some(self.cmp(other))`, §1.1) through `PartialOrd::gt`.
+  Hit: `git show <head>:F | sed -n '/^impl PartialOrd for TimerKey/,/^}/p' | /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -c -E 'self\.cmp\(other\)'`
+  → expected 1 (the range selects the impl, and the delegation to `cmp` is the site `PartialOrd::gt` reaches).
+  Negative controls, both expected 0: the same pipeline with the range anchored on a name that must not appear
+  (`/^impl PartialOrd for TimerKeyNoSuch/,/^}/p`, an empty range, so the hit's 1 is this impl's and not a pattern that
+  matches anywhere in `F`); and the iteration pattern of the O(1) item over the hit's range
+  (`'\.iter\(|\.iter_mut\(|\.into_iter\(|\.drain\(|\.retain\(|(^|[^[:alnum:]_])(for|while) '` in place of
+  `self\.cmp\(other\)`).
 - `/usr/bin/grep -n -i 'infinite\|wedge\|drift\|monotonic .deadline' crates/script/elidex-js/src/vm/natives_timer.rs`
   → 0 hits (control at `01426656`: `:66`, `:145`, `:442`, `:443`). Rev 3.0's alternative "cannot drift" matched
   nothing at base (the text is "callbacks don't / drift", split over `:442-443`).

@@ -1,12 +1,13 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 2.3 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 2.4 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: the in-callback cell
 for this PR's own effect on branch (ii) added, PM 1222; Rev 2.2: re-derived on PR-1's drain-local first re-arm,
 which replaces the generation stamp of Rev 2.1's base, PM 1277; Rev 2.3: the D-2 focused re-check at `c7e53641`
 folded, accepted by the PM (unnumbered reply 11-29, main-0a) — PR-1's new cells §4.7 / §4.8 checked on this tree
 (§4.4), and the unit "items PR-1b gates" (PM 1286; §1); the leading "Rev 2.1" of this line, left by Rev 2.2,
-corrected; umbrella §0.3), for `/elidex-plan-review` as a slice
+corrected; Rev 2.4: clerical fold of the delta re-check (`535e0d17`) and PM 1288 — §8's unit name "items PR-1b gates";
+umbrella §0.3), for `/elidex-plan-review` as a slice
 under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
 §6). It follows PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and precedes PR-3
@@ -232,4 +233,4 @@ The implementation re-measures at its base.
   comment names the open step-4.2 defect with PR-3 as its receiver (§2).
 - §4 cells green; the red records (§4.1, §4.3) and the §5 table in the PR body.
 - At landing: umbrella §6's two PR-2 items — the slot stays open (PR-3 closes it), and there is no PR-1b / L3 action
-  (this PR adds no timer-surface site).
+  (this PR adds no item PR-1b gates).
