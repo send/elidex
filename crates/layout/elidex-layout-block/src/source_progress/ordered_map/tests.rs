@@ -9,7 +9,7 @@ thread_local! {
 
 fn validate<K: Ord, V>(root: &Link<K, V>, min: Option<&K>, max: Option<&K>) -> (usize, usize) {
     let Some(node) = root else { return (0, 0) };
-    let k = &node.entry.0;
+    let k = node.entry.0.as_ref();
     assert!(min.is_none_or(|x| x < k) && max.is_none_or(|x| k < x));
     let (lc, lh) = validate(&node.left, min, Some(k));
     let (rc, rh) = validate(&node.right, Some(k), max);
@@ -23,14 +23,8 @@ fn compare(map: &OrderedMap<i32, i32>, oracle: &BTreeMap<i32, i32>) {
     assert_eq!(map.len(), oracle.len());
     for bound in -2..34 {
         assert_eq!(map.get(&bound), oracle.get(&bound));
-        assert_eq!(
-            map.predecessor(&bound).map(|p| (&p.0, &p.1)),
-            oracle.range(..bound).next_back()
-        );
-        assert!(map
-            .range_from(&bound)
-            .map(|p| (&p.0, &p.1))
-            .eq(oracle.range(bound..)));
+        assert_eq!(map.predecessor(&bound), oracle.range(..bound).next_back());
+        assert!(map.range_from(&bound).eq(oracle.range(bound..)));
     }
 }
 
@@ -73,12 +67,9 @@ fn rotations_share_bindings_and_untouched_subtrees() {
         m.insert(order[1], String::from("old"));
         let old = m.clone();
         m.insert(order[2], String::from("new"));
-        assert_eq!(m.root.as_ref().unwrap().entry.0, 2);
+        assert_eq!(*m.root.as_ref().unwrap().entry.0, 2);
         for key in &order[..2] {
-            assert!(std::ptr::eq(
-                old.range_from(key).next().unwrap(),
-                m.range_from(key).next().unwrap()
-            ));
+            assert_shared_binding(&old, &m, key);
         }
     }
     let mut m = OrderedMap::default();
@@ -94,12 +85,9 @@ fn rotations_share_bindings_and_untouched_subtrees() {
     ));
     assert_eq!(ALLOCATIONS.get(), 0);
     m.remove(&4);
-    assert_eq!(m.root.as_ref().unwrap().entry.0, 6);
+    assert_eq!(*m.root.as_ref().unwrap().entry.0, 6);
     assert_eq!(m.get(&7).map(|v| **v), Some(7));
-    assert!(std::ptr::eq(
-        old.range_from(&6).next().unwrap(),
-        m.range_from(&6).next().unwrap()
-    ));
+    assert_shared_binding(&old, &m, &6);
     assert!(Arc::ptr_eq(
         old.root.unwrap().left.as_ref().unwrap(),
         m.root.unwrap().left.as_ref().unwrap()
@@ -168,7 +156,7 @@ fn adversarial_updates_and_early_cursor_have_height_bounds() {
                 let mut cursor = m.range_from(&Key(start));
                 let mut capacity = cursor.path.capacity();
                 for i in 0..limit {
-                    assert_eq!(cursor.next().unwrap().1, start + i);
+                    assert_eq!(*cursor.next().unwrap().1, start + i);
                     capacity = capacity.max(cursor.path.capacity());
                 }
                 drop(cursor);
@@ -207,8 +195,88 @@ fn deletion_rebalances_both_directions_with_outer_inner_and_equal_children() {
         let old = map.clone();
         map.remove(&removed);
         oracle.remove(&removed);
-        assert_eq!(map.root.as_ref().unwrap().entry.0, promoted);
+        assert_eq!(*map.root.as_ref().unwrap().entry.0, promoted);
         assert_eq!(old.get(&removed), Some(&removed));
         compare(&map, &oracle);
+    }
+}
+
+fn assert_shared_binding<K: Ord, V>(old: &OrderedMap<K, V>, new: &OrderedMap<K, V>, key: &K) {
+    let (a, av) = old.range_from(key).next().unwrap();
+    let (b, bv) = new.range_from(key).next().unwrap();
+    assert!(std::ptr::eq(a, b) && std::ptr::eq(av, bv));
+}
+
+#[test]
+fn equal_key_replacement_keeps_the_original_representative() {
+    // Equal strings backed by distinct, live buffers expose which key survives.
+    let mut map = OrderedMap::default();
+    let mut oracle = BTreeMap::new();
+    let lookup = String::from("seven");
+    map.insert(lookup.clone(), 1);
+    oracle.insert(lookup.clone(), 1);
+    let old = map.clone();
+    let original = old.range_from(&lookup).next().unwrap().0;
+    let oracle_id = oracle.first_key_value().unwrap().0.as_ptr();
+    let replacement = lookup.clone();
+    assert_ne!(replacement.as_ptr(), original.as_ptr());
+    map.insert(replacement, 2);
+    oracle.insert(lookup.clone(), 2);
+    let actual = map.range_from(&lookup).next().unwrap();
+    let expected = oracle.first_key_value().unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(expected.0.as_ptr(), oracle_id);
+    assert!(std::ptr::eq(actual.0, original));
+    assert_eq!(old.get(&lookup), Some(&1));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn reads_and_deep_successor_removal_have_height_bounds() {
+    for n in [512, 1024] {
+        let mut m = OrderedMap::default();
+        for i in 1..=n {
+            m.insert(Key(2 * i), i);
+        }
+        let h = height(&m.root);
+        for probe in [0, 2, n, n + 1, 2 * n, 2 * n + 1] {
+            for pred in [false, true] {
+                VISITS.set(0);
+                COMPARISONS.set(0);
+                ALLOCATIONS.set(0);
+                let actual = if pred {
+                    m.predecessor(&Key(probe)).map(|(_, v)| *v)
+                } else {
+                    m.get(&Key(probe)).copied()
+                };
+                assert!((1..=h).contains(&VISITS.get()));
+                assert!((1..=h).contains(&COMPARISONS.get()));
+                assert_eq!(ALLOCATIONS.get(), 0);
+                let expected = if pred {
+                    probe.saturating_sub(1) / 2
+                } else if probe % 2 == 0 {
+                    probe / 2
+                } else {
+                    0
+                };
+                assert_eq!(actual, (expected > 0).then_some(expected));
+            }
+        }
+        let old = m.clone();
+        let root = old.root.as_deref().unwrap();
+        assert!(root.left.is_some());
+        let path =
+            std::iter::successors(root.right.as_deref(), |node| node.left.as_deref()).count();
+        assert!(path >= h / 2);
+        let key = &root.entry.0;
+        VISITS.set(0);
+        COMPARISONS.set(0);
+        ALLOCATIONS.set(0);
+        m.remove(key);
+        assert!((path + 1..=8 * (h + 1)).contains(&VISITS.get()));
+        assert!((1..=h).contains(&COMPARISONS.get()));
+        assert!((path..=6 * (h + 1)).contains(&ALLOCATIONS.get()));
+        assert!(m.get(key).is_none() && old.get(key).is_some());
+        assert_eq!(validate(&m.root, None, None).0, n - 1);
     }
 }

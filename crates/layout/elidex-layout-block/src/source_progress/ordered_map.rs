@@ -2,7 +2,7 @@
 use std::{cmp::Ordering, sync::Arc};
 
 type Link<K, V> = Option<Arc<Node<K, V>>>;
-type Entry<K, V> = Arc<(K, V)>;
+type Entry<K, V> = Arc<(Arc<K>, V)>;
 
 #[derive(Debug)]
 struct Node<K, V> {
@@ -29,6 +29,7 @@ impl<K, V> Node<K, V> {
     }
 
     fn rotate_left(&self) -> Arc<Self> {
+        visit();
         let pivot = self
             .right
             .as_ref()
@@ -38,12 +39,14 @@ impl<K, V> Node<K, V> {
     }
 
     fn rotate_right(&self) -> Arc<Self> {
+        visit();
         let pivot = self.left.as_ref().expect("right rotation needs left child");
         let right = Self::new(self.entry.clone(), pivot.right.clone(), self.right.clone());
         Self::new(pivot.entry.clone(), pivot.left.clone(), Some(right))
     }
 
     fn balanced(entry: Entry<K, V>, mut left: Link<K, V>, mut right: Link<K, V>) -> Arc<Self> {
+        visit();
         if height(&left) > height(&right) + 1 {
             let child = left.as_ref().expect("left-heavy node");
             if height(&child.right) > height(&child.left) {
@@ -62,6 +65,7 @@ impl<K, V> Node<K, V> {
     }
 
     fn take_min(&self) -> (Entry<K, V>, Link<K, V>) {
+        visit();
         let Some(left) = &self.left else {
             return (self.entry.clone(), self.right.clone());
         };
@@ -106,6 +110,7 @@ impl<K: Ord, V> OrderedMap<K, V> {
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
         let mut current = self.root.as_deref();
         while let Some(node) = current {
+            visit();
             match key.cmp(&node.entry.0) {
                 Ordering::Equal => return Some(&node.entry.1),
                 Ordering::Less => current = node.left.as_deref(),
@@ -115,12 +120,13 @@ impl<K: Ord, V> OrderedMap<K, V> {
         None
     }
 
-    pub(crate) fn predecessor(&self, key: &K) -> Option<&(K, V)> {
+    pub(crate) fn predecessor(&self, key: &K) -> Option<(&K, &V)> {
         let mut current = self.root.as_deref();
         let mut previous = None;
         while let Some(node) = current {
-            if node.entry.0 < *key {
-                previous = Some(node.entry.as_ref());
+            visit();
+            if node.entry.0.as_ref() < key {
+                previous = Some((node.entry.0.as_ref(), &node.entry.1));
                 current = node.right.as_deref();
             } else {
                 current = node.left.as_deref();
@@ -129,8 +135,9 @@ impl<K: Ord, V> OrderedMap<K, V> {
         previous
     }
 
+    /// An equal key keeps its original representative and receives the new value.
     pub(crate) fn insert(&mut self, key: K, value: V) {
-        let (root, added) = insert(&self.root, Arc::new((key, value)));
+        let (root, added) = insert(&self.root, key, value);
         self.root = Some(root);
         self.len += usize::from(added);
     }
@@ -147,7 +154,7 @@ impl<K: Ord, V> OrderedMap<K, V> {
         let mut current = self.root.as_deref();
         while let Some(node) = current {
             visit();
-            if node.entry.0 >= *key {
+            if node.entry.0.as_ref() >= key {
                 cursor.path.push(node);
                 current = node.left.as_deref();
             } else {
@@ -158,23 +165,30 @@ impl<K: Ord, V> OrderedMap<K, V> {
     }
 }
 
-fn insert<K: Ord, V>(root: &Link<K, V>, entry: Entry<K, V>) -> (Arc<Node<K, V>>, bool) {
+fn insert<K: Ord, V>(root: &Link<K, V>, key: K, value: V) -> (Arc<Node<K, V>>, bool) {
     let Some(node) = root else {
-        return (Node::new(entry, None, None), true);
+        return (
+            Node::new(Arc::new((Arc::new(key), value)), None, None),
+            true,
+        );
     };
-    let (left, right, added) = match entry.0.cmp(&node.entry.0) {
+    let (left, right, added) = match key.cmp(&node.entry.0) {
         Ordering::Equal => {
             return (
-                Node::new(entry, node.left.clone(), node.right.clone()),
+                Node::new(
+                    Arc::new((node.entry.0.clone(), value)),
+                    node.left.clone(),
+                    node.right.clone(),
+                ),
                 false,
             )
         }
         Ordering::Less => {
-            let (child, added) = insert(&node.left, entry);
+            let (child, added) = insert(&node.left, key, value);
             (Some(child), node.right.clone(), added)
         }
         Ordering::Greater => {
-            let (child, added) = insert(&node.right, entry);
+            let (child, added) = insert(&node.right, key, value);
             (node.left.clone(), Some(child), added)
         }
     };
@@ -184,6 +198,7 @@ fn insert<K: Ord, V>(root: &Link<K, V>, entry: Entry<K, V>) -> (Arc<Node<K, V>>,
 // Outer None signals a missing key, preserving the original root without allocation.
 fn remove<K: Ord, V>(root: &Link<K, V>, key: &K) -> Option<Link<K, V>> {
     let node = root.as_ref()?;
+    visit();
     let (entry, left, right) = match key.cmp(&node.entry.0) {
         Ordering::Less => (
             node.entry.clone(),
@@ -220,7 +235,7 @@ fn visit() {
 }
 
 impl<'a, K, V> Iterator for Cursor<'a, K, V> {
-    type Item = &'a (K, V);
+    type Item = (&'a K, &'a V);
     fn next(&mut self) -> Option<Self::Item> {
         let node = self.path.pop()?;
         visit();
@@ -230,7 +245,7 @@ impl<'a, K, V> Iterator for Cursor<'a, K, V> {
             self.path.push(child);
             current = child.left.as_deref();
         }
-        Some(node.entry.as_ref())
+        Some((node.entry.0.as_ref(), &node.entry.1))
     }
 }
 
