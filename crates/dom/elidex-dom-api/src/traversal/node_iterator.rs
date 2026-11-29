@@ -36,7 +36,7 @@ fn traverse_node_iterator_filtered<F: FilterAction>(
     let mut node = state.reference;
     let mut before = state.pointer_before;
     loop {
-        // Spec §6.1 step 5/6: if direction matches pointer side,
+        // Spec §6.1 *traverse* steps 3.1-3.2: if direction matches pointer side,
         // move pointer first; otherwise candidate is current node.
         let candidate = if next {
             if before {

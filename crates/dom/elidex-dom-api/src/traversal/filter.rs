@@ -140,9 +140,10 @@ pub trait FilterAction {
 // ---------------------------------------------------------------------------
 
 /// Internal `Skip` / `Reject` result that respects the spec's
-/// "filter callback applied AFTER whatToShow filter" ordering (§6.2
-/// "traverse children" steps 1.2-1.3 / "traverse siblings" 1.2-1.3 /
-/// "parentNode" 2.2-2.3).
+/// "filter callback applied AFTER whatToShow filter" ordering (§6
+/// *filter a node* steps 3-6; its callers include §6.2 "traverse
+/// children" step 3.1, "traverse siblings" step 3.2.2 and
+/// "parentNode" step 2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FilterDecision {
     Accept,
@@ -150,8 +151,9 @@ pub(super) enum FilterDecision {
     /// this node.
     Skip,
     /// Equivalent to spec FILTER_REJECT — do not visit this node OR
-    /// any descendant.  Sibling-only walks treat Reject like Skip
-    /// (no subtree available to prune), but tree walks must prune.
+    /// any descendant.  Sibling walks also tell them apart: Skip
+    /// descends into the node's children, Reject does not (§6.2
+    /// "traverse siblings" steps 3.2.4-3.2.5).
     Reject,
 }
 

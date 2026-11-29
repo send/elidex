@@ -412,7 +412,7 @@ pub fn step_with_filter_parent_node<F: FilterAction>(
         let Some(parent) = dom.get_parent(node) else {
             return Ok(None);
         };
-        // Copilot R19: WHATWG DOM §6.2 parentNode steps 2-3 — after
+        // Copilot R19: WHATWG DOM §6.2 parentNode steps 2.1-2.2 — after
         // ascending to `parent`, filter it FIRST.  The walker's
         // root is in-scope: if it passes whatToShow + filter, it
         // is a valid return value.  The loop's `node != root`
@@ -456,7 +456,7 @@ pub fn step_with_filter_previous_node<F: FilterAction>(
         }
         // Walk prev-siblings of `node` (and descend into each through
         // its filtered-last-descendant chain) per spec §6.2
-        // previousNode steps 2-3.
+        // previousNode step 2.2.
         let mut maybe_sibling = dom.get_prev_sibling(node);
         while let Some(mut candidate) = maybe_sibling {
             // Classify candidate.  Reject prunes the subtree (do not
