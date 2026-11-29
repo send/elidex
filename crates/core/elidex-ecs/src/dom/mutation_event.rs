@@ -15,7 +15,7 @@
 //!   enum variants).
 //! - **Synchronous drain at chokepoint**: preserves "next IDL read sees
 //!   adjusted state" semantics (LiveRangeBridge / NodeIterator
-//!   pre-removing-steps correctness; Bevy-style deferred drain would
+//!   pre-remove steps correctness; Bevy-style deferred drain would
 //!   break this).
 //! - **Single `Box<dyn MutationDispatcher>` in `EcsDom`** (NOT a Vec):
 //!   typed composer (`elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) holds all
