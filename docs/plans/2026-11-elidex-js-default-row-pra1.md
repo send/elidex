@@ -71,6 +71,12 @@ row has no rustdoc output at all. The engine-less configuration is a declared ro
   `impl TimerEntry { fn key }` stops compiling once the type is gated out, so the sentence that a gate on
   `TimerEntry` took them with it was false in Rust and is removed. Cadence PR-3's two: `TimerEntry::seq` left the
   list (PM 1288; the reason is the cadence umbrella §1.1's).
+- **§9 item 7 amended again (2026-11-29), PM 1291 / PM 1296** (cadence PR-3's R1 fold, cadence umbrella Rev 4.0):
+  cadence PR-3's items are three — its `(id, seq)` allocation helpers add one inherent `impl VmInner` block in
+  `vm/natives_timer.rs` — so the program adds seven; and item 7 now says which landing tells L3 of cadence PR-1's
+  four: the stacked landing of cadence PR-1 and PR-2 (landing shape (S), PM 1291), since PR-1 never reaches main
+  alone. PM 1296's change of the cadence clock's read point adds no item (a return value of a function inside the
+  already gated `impl VmInner`).
 
 ### §0.2 Premises re-measured
 
@@ -917,12 +923,15 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    `Copy`, `PartialEq`, `Eq` go with it), `impl Ord for TimerKey`, `impl PartialOrd for TimerKey`, and the inherent
    `impl TimerEntry` block holding `fn key`. A `#[cfg]` on `struct TimerEntry` removes none of them: `TimerKey` and
    its impls would survive, dead in `default`, and `impl TimerEntry { fn key }` would stop compiling. Cadence PR-3's
-   two: `VmInner::next_timer_seq` (`crates/script/elidex-js/src/vm/mod.rs`) and its init in the `VmInner` literal
-   (`crates/script/elidex-js/src/vm/init.rs`); `TimerEntry::seq` is not one (PM 1288; the reason is the cadence
-   umbrella §1.1's). Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
+   three: `VmInner::next_timer_seq` (`crates/script/elidex-js/src/vm/mod.rs`), its init in the `VmInner` literal
+   (`crates/script/elidex-js/src/vm/init.rs`), and the inherent `impl VmInner` block in
+   `crates/script/elidex-js/src/vm/natives_timer.rs` that holds the allocation helpers `reserve_timer` and
+   `take_timer_seq` (it reads the counter, so it stops compiling once the field is gated out); `TimerEntry::seq` is
+   not one (PM 1288; the reason is the cadence umbrella §1.1's). Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
    a local of the drain). The items have no gate of their own and follow the timer surface: for each PR, whichever
    of PR-1b and that PR lands later takes its items under the PM 616 (3) / 617 gate (PM 1207's rule, applied by
-   PM 1212 and PM 1286); L3 is told at that PR's landing if PR-1b has not landed (cadence umbrella
+   PM 1212 and PM 1286); L3 is told at that PR's landing if PR-1b has not landed — for cadence PR-1 that landing is
+   the stacked landing of cadence PR-1 and PR-2, which reach main in one merge (PM 1291) — (cadence umbrella
    `docs/plans/2026-11-vm-timer-interval-cadence-restart.md` §1.1, §6).
 8. §7.2 item 6: ruled by PM 661 (item 5 above for 6.1–6.3; 6.4 is A1-11). No landing action beyond item 5.
 9. PR-time: the force-warn population re-run on PR-A1's head (§5.1). Its totals are in the PR body, and any key not
