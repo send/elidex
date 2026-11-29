@@ -288,27 +288,40 @@ def sc_rev_materialise(m):  # nothing of the caller's environment or global conf
         attrs = r.commit("attributes")  # <sha>'s parent; <sha>'s own tree has no .gitattributes, so only the caller can bring it in
         r.git("rm", "-q", "--cached", ".gitattributes")
         sha = r.commit("tree")
-        gl = os.path.join(r.sb.home, "gitconfig")
+        gl, hg = os.path.join(r.sb.home, "gitconfig"), os.path.join(r.sb.home, ".gitconfig")
         want = r.run(sha)[:2]
         callers = ({"GIT_ATTR_SOURCE": attrs},  # attribute source from the environment
                    {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[attr]\n\ttree = %s\n" % attrs},  # attr.tree in the global config
                    {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[core]\n\tautocrlf = true\n"},  # CRLF conversion from the global config
                    {"GIT_DEFAULT_HASH": "sha256"},  # the object format `git init` would pick from the environment
-                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[init]\n\tdefaultObjectFormat = sha256\n"})  # ... and from the global config
+                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[init]\n\tdefaultObjectFormat = sha256\n"},  # ... and from the global config
+                   {"_cfg": "[core]\n\tautocrlf = true\n", "_at": hg})  # ~/.gitconfig, found through HOME when GIT_CONFIG_GLOBAL is unset
         if want[0] != 0:
             return False
         for env in callers:
             env = dict(env)
+            at = env.pop("_at", gl)
             if "_cfg" in env:
-                with open(gl, "w") as fh:
+                with open(at, "w") as fh:
                     fh.write(env.pop("_cfg"))
             same = r.run(sha, env=env)[:2] == want
-            if os.path.exists(gl):
-                os.remove(gl)
+            if os.path.exists(at):
+                os.remove(at)
             if not same:
                 return False
         return True
     return _rev(m, f, files={"b.txt": "x\ny\n"}, src=src)
+
+
+def sc_rev_env_home(m):  # a HOME-dependent git shim must still run: HOME is in the materialisation environment
+    saved, os.environ["HOME"] = os.environ.get("HOME"), "/home/x"
+    try:
+        return m._materialise_env().get("HOME") == "/home/x" and m._materialise_env("g", "i").get("HOME") == "/home/x"
+    finally:
+        if saved is None:
+            del os.environ["HOME"]
+        else:
+            os.environ["HOME"] = saved
 
 
 def sc_rev_sha256(m):  # a sha256 repository: the materialisation uses the repository's object format
@@ -363,6 +376,7 @@ REV_SCENARIOS = {
     "rev_replace": sc_rev_replace, "rev_showsig": sc_rev_showsig, "rev_pathspec_env": sc_rev_pathspec_env,
     "rev_cwd_gone": sc_rev_cwd_gone, "rev_signals": sc_rev_signals, "rev_graft": sc_rev_graft,
     "rev_orphan": sc_rev_orphan, "rev_materialise": sc_rev_materialise, "rev_sha256": sc_rev_sha256,
+    "rev_env_home": sc_rev_env_home,
 }
 
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
@@ -384,7 +398,10 @@ REV_MUTANTS = [
     ("--rev: grafts followed", (('GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null/grafts")', 'GIT_NO_REPLACE_OBJECTS="1")'),), ["rev_graft"]),
     ("--rev: an orphan reads as an exit 3", (("if rc == 1 and not out.strip():", "if False:"),), ["rev_orphan"]),
     ("--rev: an orphan is 'before the ratchet'", (("if rc == 1 and not out.strip():", "if False:"), ('        if rc:\n            raise _RevError("git merge-base %s refs', '        if False:\n            raise _RevError("git merge-base %s refs')), ["rev_orphan"]),
-    ("--rev: the materialisation inherits the caller's environment", (('    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}\n    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")\n', '    env = git_env()\n'),), ["rev_materialise"]),
+    ("--rev: the materialisation inherits the caller's environment", (('    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}\n    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")\n', '    env = git_env()\n'),), ["rev_materialise"]),
+    ("--rev: the caller's global config reaches the materialisation", (('GIT_CONFIG_GLOBAL="/dev/null", ', ""),), ["rev_materialise"]),
+    ("--rev: the caller's global attributes reach the checkout", (('"-c", "core.attributesFile=/dev/null", ', ""),), ["rev_attributes"]),
+    ("--rev: HOME not kept for the materialisation", (('"PATH", "HOME", "TMPDIR"', '"PATH", "TMPDIR"'),), ["rev_env_home"]),
     ("--rev: the materialisation's git dir in the default object format", (('"--template=", "--object-format=" + fmt, gdir]', '"--template=", gdir]'),), ["rev_sha256"]),
     ("--rev: gpg lines read as the commit id", (('"log", "--no-show-signature", ', '"log", '),), ["rev_showsig"]),
     ("--rev: pathspec variables inherited", (("if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}", "if k not in _LOCAL_ENV}"),), ["rev_pathspec_env"]),

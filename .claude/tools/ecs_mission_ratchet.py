@@ -31,8 +31,9 @@ checked by the PM's periodic ledger check, not here (an in-repo registry would d
 `--rev <sha>` (check only; combines with no other flag) judges `<sha>`'s tree instead of the working tree, and
 every verdict input comes from `<sha>`: the running copy only materialises `<sha>`'s tree in a temp dir (a
 checkout's worth, symlinks as symlinks, made through a temp bare git dir that borrows the repository's objects and runs
-in an allowlisted environment (`_materialise_env`) and in the repository's own object format, so nothing of the
-caller's environment or config reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
+in an allowlisted environment (`_materialise_env`) and in the repository's own object format: of the caller's
+environment only PATH, HOME, TMPDIR and the locale pass; the global and system config and attributes, the attribute
+source and every other GIT_* variable are blocked), loads `<sha>`'s own copy of this module from there, overrides exactly two
 locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
 allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
 ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
@@ -150,9 +151,12 @@ def git_env():
 
 def _materialise_env(gdir=None, index=None):
     """The environment of `--rev`'s three materialisation commands (git init --bare, read-tree, checkout-index) and of
-    nothing else: an allowlist, not git_env() minus a list, so only what is named reaches them: PATH, TMPDIR and the
-    locale variables of the caller, no global / system config, no system attributes, and the temp git dir / index."""
-    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}
+    nothing else: an allowlist, not git_env() minus a list. From the caller it keeps PATH, HOME, TMPDIR and the locale
+    variables (HOME so that a git reached through a HOME-dependent shim, asdf / mise style, still runs). The caller's
+    global config and attributes stay out through `GIT_CONFIG_GLOBAL=/dev/null` and, in checkout-index,
+    `-c core.attributesFile=/dev/null` (HOME makes ~/.gitconfig and the default XDG files findable, so these two are
+    what block them); GIT_CONFIG_NOSYSTEM / GIT_ATTR_NOSYSTEM keep the system files out where the sandbox cannot."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}
     env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
     if gdir is not None:
         env["GIT_DIR"] = gdir
