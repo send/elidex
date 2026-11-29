@@ -77,9 +77,15 @@ pub enum NodeFilterResult {
 
 impl NodeFilterResult {
     /// Map an `unsigned short` ([WebIDL] coercion) NodeFilter return
-    /// value to [`NodeFilterResult`]. Per spec §6.3, only `1` (Accept)
-    /// and `2` (Reject) are special; every other value (incl. `0`,
-    /// `-1`/`65535`, `3`, `4`+, `NaN`-clamped) maps to Skip.
+    /// value to [`NodeFilterResult`]: `1` → Accept, `2` → Reject, every
+    /// other value (incl. `0`, `-1`/`65535`, `3`, `4`+, `NaN`-clamped)
+    /// → Skip (DOM §6.3 defines FILTER_ACCEPT 1 / FILTER_REJECT 2 /
+    /// FILTER_SKIP 3).
+    ///
+    /// #11-traversal-filter-nonstandard-results (a): defect against DOM
+    /// §6.2 "traverse children" step 3.3, which descends only when the
+    /// result is exactly FILTER_SKIP; folding `0` / `4`+ into Skip makes
+    /// such a result descend there.
     ///
     /// ## VM-side coercion contract
     ///
@@ -91,9 +97,7 @@ impl NodeFilterResult {
     /// to `Skip` regardless of the source bit pattern — this function
     /// only parses the post-coercion `u16` and does NOT itself perform
     /// coercion. If the VM-side dispatch bypasses coercion (e.g. passes
-    /// the raw `JsValue::Number`), the result enum could be wrong;
-    /// covered by VM-side `tests_traversal::node_filter_coercion_*` in
-    /// the follow-up bindings PR.
+    /// the raw `JsValue::Number`), the result enum could be wrong.
     ///
     /// [WebIDL]: https://webidl.spec.whatwg.org/
     #[must_use]

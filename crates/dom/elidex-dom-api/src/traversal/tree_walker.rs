@@ -226,8 +226,8 @@ pub fn step_with_filter<F: FilterAction>(
                 }
             }
         } else {
-            // The `whatToShow` mask rejected the node; spec §6.2 treats
-            // this as Skip (descend into children).
+            // The `whatToShow` mask rejected the node; DOM §6 *filter a
+            // node* step 3 returns FILTER_SKIP (descend into children).
             node = next;
             skip_subtree = false;
         }
