@@ -285,7 +285,7 @@ def sc_rev_materialise(m):  # the caller's attribute source and global config do
                    "    print(repr(d))\n    return 0 if d == b'x\\ny\\n' else 1\n")
     def f(r):
         r.put(".gitattributes", "*.txt text eol=crlf\n")
-        attrs = r.commit("attributes")  # a commit that is not <sha>'s ancestor: only the caller names it
+        attrs = r.commit("attributes")  # <sha>'s parent; <sha>'s own tree has no .gitattributes, so only the caller can bring it in
         r.git("rm", "-q", "--cached", ".gitattributes")
         sha = r.commit("tree")
         gl = os.path.join(r.sb.home, "gitconfig")

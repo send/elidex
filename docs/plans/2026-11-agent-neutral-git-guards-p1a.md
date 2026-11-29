@@ -437,7 +437,7 @@ git 2.56.1, `HOME` / `GIT_CONFIG_GLOBAL=/dev/null` / `GIT_CONFIG_NOSYSTEM=1` iso
   unrelated commits with `GIT_NO_REPLACE_OBJECTS=1` set; with `GIT_GRAFT_FILE=/dev/null` it exits 1 (git prints a
   deprecation hint). `git ls-tree HEAD -- b.txt` with `GIT_GLOB_PATHSPECS=1` or `GIT_ICASE_PATHSPECS=1`: "pathspec
   magic not supported by this command", exit 128; with the literal / noglob variable: exit 0.
-- (2026-11-28, git 2.56.1) §4.5 step 3's commands on `b.txt` = `x\ny\n`, with a commit (not `<sha>`'s ancestor) holding
+- (2026-11-28, git 2.56.1) §4.5 step 3's commands on `b.txt` = `x\ny\n`, with a commit other than `<sha>` holding
   `.gitattributes` `*.txt text eol=crlf`: without the neutralisers `b.txt` came out `x\r\ny\r\n` under
   `GIT_ATTR_SOURCE=<that commit>`, a global `attr.tree = <that commit>` and a global `core.autocrlf = true`; with them,
   all three and a plain run gave `x\ny\n`.
