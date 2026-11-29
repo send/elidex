@@ -267,6 +267,8 @@ jobs:
   # (raise-only for the program, PM 353); 22 min is 11x the run, so #510's 2x trigger cannot fire.
   # PR #609 (ECS-mission ratchet) added a member and measured its run 42417959074: the one leg
   # 121 s end to end; ceil(4 x 2.02 min) = 9, not above 22, so the value stays 22.
+  # PR #810 (agent-neutral git guards P1a) added three members and measured its run 46225597064:
+  # the one leg 154 s end to end; ceil(4 x 2.57 min) = 11, not above 22, so the value stays 22.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
