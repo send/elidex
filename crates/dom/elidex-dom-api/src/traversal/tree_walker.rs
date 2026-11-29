@@ -485,10 +485,11 @@ pub fn step_with_filter_previous_node<F: FilterAction>(
         let Some(parent) = dom.get_parent(node) else {
             return Ok(None);
         };
-        // Copilot R7: per WHATWG DOM §6.2 previousNode steps 4-5, when
-        // the ancestor walk reaches the walker's root the traversal
-        // terminates without yielding the root itself.  Stop here
-        // before classifying.
+        // #11-treewalker-traverse-siblings-previousnode: defect against
+        // WHATWG DOM §6.2 previousNode(). Step 2.3 tests `node`, not its
+        // parent, against the root; steps 2.4-2.5 then filter the parent,
+        // the root included, and return it on FILTER_ACCEPT. This early
+        // return on `parent == walker.root` never yields the root.
         if parent == walker.root {
             return Ok(None);
         }
