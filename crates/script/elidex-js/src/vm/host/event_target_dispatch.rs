@@ -435,12 +435,10 @@ pub(super) fn invoke_listeners_shared(
             break;
         }
 
-        // §2.9 inner invoke step 2.5: remove `once` listeners BEFORE invocation so
-        // re-entrant dispatch sees them gone (home-dispatched via the
-        // adapter).  The corresponding `listener_store` + AbortSignal
-        // back-ref cleanup happens after `call_value` returns so it also
-        // runs for listeners that were NOT `once` but whose invocation
-        // threw.
+        // DOM §2.9 inner invoke step 2.5 removes a once listener before the
+        // call so re-entrant dispatch skips it. After the call, its callback
+        // and signal back-reference are pruned whether it returned or threw.
+        // A throw alone leaves a non-once listener registered.
         if entry.once {
             home.remove_listener_entry(ctx, entry.id);
         }

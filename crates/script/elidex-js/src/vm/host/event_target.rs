@@ -11,22 +11,11 @@
 //! `Promise.prototype` / `Array.prototype` are structured elsewhere in
 //! the VM.
 //!
-//! ## Method status
+//! ## Methods
 //!
-//! - `addEventListener` — fully implemented (PR3 C7); options-object
-//!   form, capture/once/passive, duplicate check, ECS + listener_store
-//!   wiring.
-//! - `removeEventListener` — fully implemented (PR3 C8); WHATWG
-//!   §2.7 removeEventListener() (type, callback, capture) match + ECS / listener_store
-//!   cleanup, options parsed via `parse_capture_only` (no spurious
-//!   `once`/`passive` getter calls — see PR3 R7).
-//! - `dispatchEvent` — **deferred to PR5a** alongside `Event`
-//!   constructors, which are the only meaningful way to pass a
-//!   JS-constructed event into a synchronous dispatch from script.
-//!   Until then the stub returns `false` (the spec default for
-//!   "event not dispatched"); the method itself is still resolvable
-//!   via the prototype chain, which is enough for scripts that only
-//!   feature-test its existence.
+//! - [`addEventListener`](native_event_target_add_event_listener)
+//! - [`removeEventListener`](native_event_target_remove_event_listener)
+//! - [`dispatchEvent`](native_event_target_dispatch_event)
 
 use super::super::value::{JsValue, NativeContext, VmError};
 #[cfg(feature = "engine")]
@@ -100,17 +89,17 @@ pub(super) fn native_event_target_add_event_listener(
 /// 2. A null callback returns before type conversion and option reads
 ///    (#11-eventtarget-listener-argument-conversion-order). Other callbacks currently must be callable
 ///    (#11-eventtarget-handleevent-object-listener).
-/// 4. `options` (`arg[2]`) supplies capture as a boolean or supplies
+/// 3. `options` (`arg[2]`) supplies capture as a boolean or supplies
 ///    listener options as a dictionary. See `parse_listener_options` for
 ///    the VM's handling of omitted passive and explicit null signal.
-/// 5. DOM §2.7 "add an event listener" step 2: an already-aborted `signal` short-circuits
+/// 4. DOM §2.7 "add an event listener" step 2: an already-aborted `signal` short-circuits
 ///    registration entirely — no ECS write, no listener_store entry,
 ///    no back-ref.
-/// 6. Duplicate check (§2.7 add an event listener step 5): `(type, callback, capture)` —
+/// 5. Duplicate check (§2.7 add an event listener step 5): `(type, callback, capture)` —
 ///    `once` and `passive` are NOT part of the identity tuple.  A
 ///    second `addEventListener` with the same triple is silently
 ///    discarded.
-/// 7. A Node stores listener metadata in its ECS EventListeners component;
+/// 6. A Node stores listener metadata in its ECS EventListeners component;
 ///    a VM target uses vm_event_listeners. Both use HostData::listener_store
 ///    for the JS callback.
 ///    - When `{signal}` is provided: an entry in
