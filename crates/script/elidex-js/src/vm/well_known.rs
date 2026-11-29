@@ -1143,7 +1143,8 @@ define_well_known_strings! {
     }
 
     "Range / StaticRange / Traversal (slot #11-traversal-and-range-pr-a2-bindings)" {
-        // Constructor globals (WHATWG DOM §4.4 / §4.5 / §6.1 / §6.3 / §6.4).
+        // Constructor globals (WHATWG DOM §5.6 Range / §5.5 StaticRange /
+        // §6.2 TreeWalker / §6.1 NodeIterator / §6.3 NodeFilter).
         range_global => "Range",
         static_range_global => "StaticRange",
         tree_walker_global => "TreeWalker",

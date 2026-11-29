@@ -24,7 +24,7 @@ use elidex_dom_api::{NodeIteratorState, Range};
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 
-/// `document.createRange()` — WHATWG DOM §4.4 step 3.
+/// `document.createRange()` — WHATWG DOM §4.5 `createRange()` method steps.
 ///
 /// Returns a new live Range collapsed at `(receiver document, 0)` with
 /// `owner_document = receiver document`.  WebIDL brand check rejects

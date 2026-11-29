@@ -624,7 +624,7 @@ pub(crate) struct VmInner {
     /// readonly props + `collapsed` + `isValid()`.
     #[cfg(feature = "engine")]
     pub(crate) static_range_prototype: Option<ObjectId>,
-    /// `TreeWalker.prototype` (WHATWG DOM §6.4).  Chains to
+    /// `TreeWalker.prototype` (WHATWG DOM §6.2 Interface TreeWalker).  Chains to
     /// `Object.prototype`.  Carries `root` / `whatToShow` / `filter` /
     /// `currentNode` accessors + 7 traversal methods.
     #[cfg(feature = "engine")]

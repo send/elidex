@@ -367,7 +367,7 @@ mod engine_feature {
         /// held jointly with the `MutationBridge` installed on
         /// `EcsDom`.  The shared half lets the bridge's
         /// `after_remove_with_descendants` callback apply WHATWG
-        /// §6.1 pre-removing-steps to every registered iterator
+        /// §6.1 NodeIterator pre-remove steps to every registered iterator
         /// synchronously inside the engine fire site.
         ///
         /// **Lock ordering** (plan-v4 §A-NI-1 Round 2 IMP-3): the
@@ -392,7 +392,7 @@ mod engine_feature {
         /// collision.
         pub(crate) next_node_iterator_id: u64,
         /// VM-local `TreeWalker` state map.  NOT shared with the
-        /// bridge — WHATWG DOM §6.4 has **no** pre-removing-steps
+        /// bridge — WHATWG DOM §6.2 has **no** pre-remove steps
         /// for `TreeWalker` (only §6.1 NodeIterator does); the
         /// walker's `currentNode` is allowed to go stale and
         /// recovers lazily on the next traversal call.  See plan
@@ -551,7 +551,7 @@ mod engine_feature {
         pub(crate) ce_when_defined_promises: HashMap<String, ObjectId>,
     }
 
-    /// VM-local TreeWalker state.  WHATWG DOM §6.4.
+    /// VM-local TreeWalker state.  WHATWG DOM §6.2 Interface TreeWalker.
     ///
     /// Holds NodeFilter callback as opaque `Option<u64>` (ObjectId
     /// bits) per the engine-indep layering precedent in
