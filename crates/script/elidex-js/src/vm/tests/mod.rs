@@ -84,6 +84,7 @@ mod tests_event_target;
 mod tests_events_misc;
 mod tests_events_modern;
 mod tests_events_modern_touch;
+mod tests_exception_text;
 mod tests_fetch;
 mod tests_file_api;
 mod tests_forbidden_headers;

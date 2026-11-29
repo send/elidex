@@ -104,7 +104,7 @@ fn fail_reaction_owner(vm: &mut VmInner, owner: ReactionOwner, error: &VmError) 
     match answer {
         Settle::Applied => {}
         Settle::AlreadyFinal => {
-            error.report_exception("JS Promise Reaction Error");
+            vm.report_exception("JS Promise Reaction Error", error);
         }
     }
 }

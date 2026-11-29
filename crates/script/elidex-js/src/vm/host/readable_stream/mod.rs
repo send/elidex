@@ -501,9 +501,9 @@ pub(crate) fn run_start_step(
     Ok(JsValue::Undefined)
 }
 
-/// Fail a start or pull step of `stream_id` with `reason`: the stream arm
-/// of a failed internal reaction (plan P0a-1 §5.5 "The stream arm lives in
-/// the stream module").
+/// Fail a start or pull step of `stream_id` with `reason`: a pull whose
+/// call threw synchronously, or a start / pull reaction step that failed
+/// (plan P0a-1 §5.5 "The stream arm lives in the stream module").
 ///
 /// Errors the stream through [`error_stream`] (Streams
 /// *ReadableStreamDefaultControllerError*) and clears `pull_in_flight`,
@@ -514,8 +514,9 @@ pub(crate) fn run_start_step(
 /// entry, because `error_stream` expects it; a missing entry answers
 /// [`Settle::AlreadyFinal`], as that algorithm's step 2 would for a stream
 /// that is gone.  Otherwise it answers `error_stream`'s gate.
-// Caller: `natives_promise_reaction::fail_reaction_owner`'s `ReactionOwner::Stream`
-// arm.
+// Callers: `controller::pull_if_needed`'s `Err` arm (the pull call threw
+// synchronously) and `natives_promise_reaction::fail_reaction_owner`'s
+// `ReactionOwner::Stream` arm (a failed reaction step).
 pub(crate) fn fail_step(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> Settle {
     if !vm.readable_stream_states.contains_key(&stream_id) {
         return Settle::AlreadyFinal;

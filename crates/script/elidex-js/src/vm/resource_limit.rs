@@ -17,9 +17,10 @@
 //!
 //! - **Per thread.**  The state is a thread-local, so tests running on
 //!   parallel threads never see each other's injection.
-//! - **One armed failure at a time.**  Arming while another injection is
-//!   armed panics.  `n` counts from the arming, starting at 1; `n == 0`
-//!   panics.
+//! - **One guard at a time.**  Arming while an [`Armed`] guard is alive (its
+//!   injection armed or already fired) panics: dropping the first guard would
+//!   otherwise disarm the second's injection.  `n` counts from the arming,
+//!   starting at 1; `n == 0` panics.
 //! - **Disarms after firing.**  The n-th check fails once; every later check
 //!   passes.  [`Armed::fired`] reports whether it fired.
 //! - **Scoped, so nothing leaks.**  [`inject`] returns an [`Armed`] guard;
@@ -128,6 +129,9 @@ mod injection {
         armed: Option<(CheckKind, u32)>,
         /// The armed failure fired (cleared with the guard).
         fired: bool,
+        /// An [`Armed`] guard is alive (set by [`inject`], cleared when the
+        /// guard drops).
+        live_guard: bool,
         /// An active [`count`]: its kind and the checks seen so far.
         counting: Option<(CheckKind, u32)>,
     }
@@ -206,24 +210,26 @@ mod injection {
                 let mut s = s.borrow_mut();
                 s.armed = None;
                 s.fired = false;
+                s.live_guard = false;
             });
         }
     }
 
-    /// Arm one failure at `at`.  Panics when an injection is already armed
-    /// or when `n == 0`.
+    /// Arm one failure at `at`.  Panics when another [`Armed`] guard is
+    /// alive (armed or fired) or when `n == 0`.
     pub(crate) fn inject(at: InjectAt) -> Armed {
         let (kind, n) = at.split();
         assert!(n >= 1, "inject: n counts from 1 ({at:?})");
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             assert!(
-                s.armed.is_none(),
-                "inject: an injection is already armed ({:?})",
-                s.armed
+                !s.live_guard,
+                "inject: an Armed guard is still alive (armed: {:?}, fired: {})",
+                s.armed, s.fired
             );
             s.armed = Some((kind, n));
             s.fired = false;
+            s.live_guard = true;
         });
         Armed {
             _thread_bound: PhantomData,
@@ -252,5 +258,30 @@ mod injection {
         let seen = STATE.with(|s| s.borrow().counting.map_or(0, |(_, seen)| seen));
         drop(scope);
         (value, seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "an Armed guard is still alive")]
+    fn inject_while_a_fired_guard_is_alive_panics() {
+        let first = inject(InjectAt::Entry(EntryKind::Call, 1));
+        assert!(check_entry(EntryKind::Call).is_err());
+        assert!(first.fired());
+        // The first injection has fired (nothing is armed), but its guard is
+        // alive: a second arming would be disarmed by the first guard's drop.
+        let _second = inject(InjectAt::Entry(EntryKind::Call, 1));
+    }
+
+    #[test]
+    fn inject_after_the_guard_dropped_arms_afresh() {
+        drop(inject(InjectAt::Entry(EntryKind::Call, 1)));
+        let second = inject(InjectAt::Entry(EntryKind::Call, 1));
+        assert!(!second.fired());
+        assert!(check_entry(EntryKind::Call).is_err());
+        assert!(second.fired());
     }
 }

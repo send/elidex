@@ -4,7 +4,8 @@
 //! internal-reaction sink (D-16).
 //!
 //! Each placement cell takes its `n` from `resource_limit::count` on a dry run
-//! of the same body, then arms `resource_limit::inject` with it.
+//! of the same body, then arms `resource_limit::inject` with it; a cell that
+//! arms a body's own outermost entry arms check #1 with no dry run.
 //!
 //! Split by seam to keep each file under the 1000-line convention (PM 1227):
 //! this file holds the shared helpers and fixtures;

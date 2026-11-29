@@ -295,9 +295,9 @@ impl ScriptEngine for ElidexJsEngine {
         // if the listener body panicked under `catch_unwind`.
         drop(g);
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
-        // is reported (`VmError::report_exception`).
+        // is reported (`VmInner::report_exception`).
         called.map(|_| ()).map_err(|err| {
-            err.report_exception("JS Listener Error");
+            self.vm.inner.report_exception("JS Listener Error", &err);
             ScriptFailure
         })
     }

@@ -98,13 +98,10 @@ fn rl_cp1_entry_failure_no_callee_effect() {
     // which counts.
     let promise = eval_object(&mut vm, "Promise");
     let executor = JsValue::Object(eval_object(&mut vm, "(function () { n++; })"));
-    let n = dry_run(call_kind, || {
-        vm.inner
-            .call_construct_native(promise, JsValue::Undefined, &[executor], promise)
-            .unwrap();
-    });
-    vm.eval("n = 0;").unwrap();
     {
+        // Check #1 is `call_construct_native`'s own entry, before the
+        // constructor or its executor runs: a later check fails inside the
+        // executor, which `Promise` catches, so the call would return `Ok`.
         let _armed = inject(InjectAt::Entry(EntryKind::Call, 1));
         assert_resource_limit(
             vm.inner
@@ -112,7 +109,6 @@ fn rl_cp1_entry_failure_no_callee_effect() {
             "call_construct_native",
         );
     }
-    assert!(n >= 1);
     assert!(
         eval_bool(&mut vm, "n === 0"),
         "call_construct_native: the callee did not run"
@@ -121,16 +117,12 @@ fn rl_cp1_entry_failure_no_callee_effect() {
     assert_eq!(vm.inner.stack.len(), stack);
 
     // `run_function`: the script's own entry under `vm.eval`.
-    let n = dry_run(call_kind, || {
-        vm.eval("n++;").unwrap();
-    });
-    vm.eval("n = 0;").unwrap();
     {
-        // The script's own entry is the eval's first Call check.
+        // Check #1 is the script's own entry: `run_function` is the eval's
+        // outermost Call check, ahead of anything the script itself calls.
         let _armed = inject(InjectAt::Entry(EntryKind::Call, 1));
         assert_resource_limit(vm.eval("n++;"), "run_function");
     }
-    assert!(n >= 1);
     assert!(
         eval_bool(&mut vm, "n === 0"),
         "run_function: the script did not run"
