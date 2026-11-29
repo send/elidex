@@ -159,7 +159,7 @@ pub enum ObjectKind {
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
     /// Resolve/reject function bound to a specific Promise capability
-    /// (ECMA-262 §27.2.1.3).  Created synchronously by `new Promise(executor)`
+    /// (ECMA-262 CreateResolvingFunctions).  Created synchronously by `new Promise(executor)`
     /// and handed to the executor; settling is idempotent because subsequent
     /// invocations see `status != Pending` and become no-ops.
     PromiseResolver {
