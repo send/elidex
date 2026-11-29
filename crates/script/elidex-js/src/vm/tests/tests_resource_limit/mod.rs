@@ -16,10 +16,19 @@
 
 use super::super::error::STACK_EXHAUSTED_MSG;
 use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
-use super::super::test_helpers::eval_str;
 use super::super::value::{JsValue, ObjectId, VmError, VmErrorKind};
 use super::super::Vm;
 use crate::compiler::{CompileError, CompileErrorKind};
+
+/// The string a script evaluates to.  Local, not `test_helpers::eval_str`:
+/// that module is `engine`-only, and these cells also build in the
+/// `default` row.
+fn eval_str(vm: &mut Vm, source: &str) -> String {
+    match vm.eval(source).unwrap() {
+        JsValue::String(sid) => vm.inner.strings.get_utf8(sid),
+        other => panic!("expected string from {source:?}, got {other:?}"),
+    }
+}
 
 fn eval_bool(vm: &mut Vm, source: &str) -> bool {
     match vm.eval(source).unwrap() {
