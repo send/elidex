@@ -18,17 +18,11 @@
 //! resolves).  The same pump backs `waitUntil` for install/activate
 //! (`ExtendableEvent` lifetime promises, §4.4.1).
 //!
-//! ## Lifecycle success (spec-faithful, parity-or-better)
+//! ## Lifecycle completion
 //!
-//! `dispatch_script_event` *reports* listener exceptions (it returns
-//! `!defaultPrevented`, not a success flag), so lifecycle success is driven
-//! **solely by the `waitUntil` lifetime promises** (WHATWG SW Install
-//! `#install` / Activate `#activate`): a rejection or a timeout →
-//! `LifecycleComplete{success:false}`; a synchronous handler throw *without*
-//! `waitUntil` → success (the exception is merely reported; it is none of the
-//! Install algorithm's installFailed paths).
-//! This is stricter-correct than boa's `dispatch_sw_event` (which fails the
-//! lifecycle on any handler throw and stubs `waitUntil`).
+//! The dispatcher catches synchronous listener throws (#11-html-report-an-exception).
+//! The lifecycle result follows the waitUntil promises: a rejection or timeout
+//! fails the lifecycle; a synchronous throw alone does not.
 
 #![cfg(feature = "engine")]
 

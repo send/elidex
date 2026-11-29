@@ -127,7 +127,7 @@ fn select_all_children_makes_range() {
     assert_eq!(
         sel.current_direction(&mut reg, &dom),
         SelectionDirection::Directionless,
-        "selectAllChildren does NOT establish direction"
+        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
     );
     assert_eq!(sel.anchor(&mut reg, &dom), Some((p, 0)));
     assert_eq!(sel.focus(&mut reg, &dom), Some((p, 2)));
@@ -199,7 +199,7 @@ fn set_base_and_extent_collapsed_is_directionless() {
     assert_eq!(
         sel.current_direction(&mut reg, &dom),
         SelectionDirection::Directionless,
-        "collapsed setBaseAndExtent should NOT report a direction"
+        "engine stores Directionless; setBaseAndExtent step 7 sets forwards for equal endpoints (#11-selection-select-all-children-steps)"
     );
 }
 
@@ -369,8 +369,8 @@ fn direction_str_round_trip() {
         SelectionDirection::Backward,
         SelectionDirection::Directionless,
     ] {
-        // Just exercise the helper; the actual values are spec
-        // verbatim and asserted in tests_selection.rs.
+        // Check that each spelling is nonempty. The directionless getter spelling
+        // is tracked by #11-selection-api-algorithm-conformance, facet c.
         assert!(!d.as_str().is_empty());
     }
 }
