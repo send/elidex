@@ -1,4 +1,4 @@
-//! `TreeWalker` interface (WHATWG DOM §6.4) — VM thin binding to the
+//! `TreeWalker` interface (WHATWG DOM §6.2 Interface TreeWalker) — VM thin binding to the
 //! engine-independent
 //! `elidex_dom_api::traversal::step_with_filter_*` direction-specific
 //! filter walks.
@@ -7,7 +7,7 @@
 //!
 //! Per CLAUDE.md "Layering mandate", this file performs only
 //! prototype install, brand check, marshalling, and filter-callback
-//! dispatch.  The actual §6.4 traversal algorithms (children /
+//! dispatch.  The actual TreeWalker traversal algorithms (children /
 //! siblings / parentNode / next-node / previous-node) live in
 //! [`elidex_dom_api::traversal`].
 //!
@@ -15,8 +15,8 @@
 //!
 //! - [`super::super::host_data::HostData::tree_walker_states`] —
 //!   `HashMap<u64, TreeWalkerState>` keyed by walker_id.  TreeWalker
-//!   is **not** registered with `MutationBridge` (WHATWG §6.4 has
-//!   no pre-removing-steps).
+//!   is **not** registered with `MutationBridge` (WHATWG DOM §6.2
+//!   TreeWalker has no pre-remove steps; only NodeIterator, §6.1, does).
 //! - [`super::super::host_data::HostData::tree_walker_instances`] —
 //!   reverse lookup table for GC sweep.
 //!
@@ -101,7 +101,7 @@ impl VmInner {
             self.install_native_method(proto_id, name_sid, func, shape::PropertyAttrs::METHOD);
         }
 
-        // Accessors (WHATWG §6.4 has root / whatToShow / filter as
+        // Accessors (WHATWG DOM §6.2 Interface TreeWalker has root / whatToShow / filter as
         // readonly attrs; currentNode is writable).  `root` has no
         // dedicated well-known SID — install via local intern.
         let attrs_ro = shape::PropertyAttrs::WEBIDL_RO_ACCESSOR;

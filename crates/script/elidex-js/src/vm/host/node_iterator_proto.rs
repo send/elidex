@@ -6,7 +6,7 @@
 //! Per CLAUDE.md "Layering mandate", this file performs only
 //! prototype install, brand check, marshalling, and filter callback
 //! dispatch.  The actual §6.1 forward / backward walks +
-//! pre-removing-steps adjustment live in
+//! NodeIterator pre-remove steps adjustment live in
 //! [`elidex_dom_api::traversal`].
 //!
 //! ## State storage
@@ -14,7 +14,7 @@
 //! - [`super::super::host_data::HostData::node_iterator_states_shared`]
 //!   — `Arc<Mutex<HashMap<u64, NodeIteratorState>>>` shared with
 //!   `elidex_dom_api::MutationBridge` so the hook fire-path can
-//!   apply §6.1 pre-removing-steps synchronously.
+//!   apply §6.1 NodeIterator pre-remove steps synchronously.
 //! - [`super::super::host_data::HostData::node_iterator_instances`]
 //!   — reverse lookup table for GC sweep.
 

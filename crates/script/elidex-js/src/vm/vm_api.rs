@@ -254,7 +254,7 @@ impl Vm {
             }
             // D-8 PR-A2 — install `MutationBridge` on `EcsDom` so
             // engine-side mutations adjust live Range boundaries
-            // and NodeIterator pre-removing-steps synchronously.
+            // and NodeIterator pre-remove steps synchronously.
             //
             // Install order (plan-v4 §A-NI-1):
             // 1. Take the existing (initial) `LiveRangeRegistry`

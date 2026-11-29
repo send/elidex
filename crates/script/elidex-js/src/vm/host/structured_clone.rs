@@ -375,7 +375,8 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::TouchList => CloneKind::Unclonable("TouchList"),
         // D-8 PR-A2 — Range / StaticRange / TreeWalker /
         // NodeIterator are not structured-cloneable per WHATWG
-        // DOM §4.4 / §4.5 / §6.1 / §6.4 (no [Serializable] /
+        // DOM §5.6 Interface Range / §5.5 Interface StaticRange / §6.2
+        // Interface TreeWalker / §6.1 Interface NodeIterator (no [Serializable] /
         // [Transferable] IDL extended attributes).
         ObjectKind::Range { .. } => CloneKind::Unclonable("Range"),
         ObjectKind::StaticRange { .. } => CloneKind::Unclonable("StaticRange"),
