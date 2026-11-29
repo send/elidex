@@ -944,7 +944,7 @@ fn settle_gate_applies_once_then_reports_already_final() {
         Settle::Applied
     );
     // CreateResolvingFunctions' resolve step 2.a: the first settle set
-    // promiseOrEmpty.[[Value]] to empty (reject step 3), so this resolve
+    // promiseOrEmpty.[[Value]] to empty (reject step 4.c), so this resolve
     // returns early — the gate's `AlreadyFinal`.
     assert_eq!(
         settle_promise_gated(&mut vm.inner, p, false, JsValue::Number(2.0)),

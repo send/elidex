@@ -112,7 +112,7 @@ No spec defines a resource limit (P0 umbrella §3). The rows are the clauses thi
 | WHATWG DOM §2.9 Dispatching events | *inner invoke* step 2 (listeners whose removed is false), 2.5 (once: remove before the call), 2.13 (call; on a throw, report and continue) | every failure: 2.5 stands, 2.13.1 report | `call_listener` (D-14); `dispatch_unhandled_rejection_event` (D-15) | ✓ | yes |
 | WHATWG HTML §8.1.4.7 Unhandled promise rejections | *notify about rejected promises* step 4.1.2 (fire `unhandledrejection` at the global) | the firing is a DOM §2.9 dispatch; D-15's loop is its elidex form (target: the Document, `#11-unhandledrejection-dispatch-target`) | `dispatch_unhandled_rejection_event` (`natives_promise.rs:565`, `:591`) | ✓ | yes |
 | WHATWG DOM §6 Traversal | *filter* step 6 (on a throw: unset the active flag, rethrow) | every failure propagates, nothing written | `FilterAction::accept` (BC-3) | ✓ | yes |
-| ECMA-262 §27.5.2.1 NewPromiseReactionJob | step 1.e.i (call the handler); 1.f (no capability: 1.f.i asserts the handler's completion is not abrupt); 1.h.i (a capability: an abrupt completion rejects it) | the async driver's reaction has no capability in the spec (Await step 7), so 1.f is spec-exact and a resource limit breaks its assert; the cancel reaction has one in the spec, the promise `cancel()` returns (ReadableStreamCancel step 8, WebIDL *react* step 8), so 1.h.i rejects it, spec-exact; the stream start / pull and combinator reactions have one in the spec (a derived promise elidex omits), so the spec's branch is 1.h.i on a discarded promise, and where each of those failures goes is the principle's choice per owner (§5.5 "The spec's position"): D-16 | `run_reaction` (`natives_promise.rs:665`, call `:689`, `Err` arm `:695-703`) | ✓ | yes |
+| ECMA-262 §27.5.2.1 NewPromiseReactionJob | step 1.e.i (call the handler); 1.f (no capability: 1.f.i asserts the handler's completion is not abrupt); 1.h.i (a capability: an abrupt completion rejects it) | the async driver's reaction has no capability in the spec (Await step 7), so 1.f is spec-exact and a resource limit breaks its assert; the cancel reaction has one in the spec, the promise `cancel()` returns (ReadableStreamCancel step 8, WebIDL *react* step 8), so 1.h.i rejects it, spec-exact; the stream start / pull and combinator reactions have one in the spec (a derived promise elidex omits), so the spec's branch is 1.h.i on a discarded promise, and where each of those failures goes is the principle's choice per owner (§5.5 "The spec's position"): D-16 | `run_reaction` (`natives_promise_reaction.rs`: the handler call and its `Err` arm) | ✓ | yes |
 | WHATWG HTML §8.1.4.6 Runtime script errors | *report an exception* | the report channel (stderr stand-in, P0 umbrella §4 C-3) of `call_listener` (D-14), the `unhandledrejection` loop (D-15) and `fail_reaction_owner`'s `AlreadyFinal` arm (D-16, §5.5 "An owner already final") | `call_listener` (`engine.rs:275`), `dispatch_unhandled_rejection_event` (`natives_promise.rs:591`), `fail_reaction_owner` (NEW) | ✓ | no |
 
 **Breadth**: K=3 specs (ECMA-262, WHATWG HTML, WHATWG DOM), M=7 entries (verified 2026-11-10, Rev 3e, by `python3
@@ -269,7 +269,7 @@ HTML §7.2.5 *shared history push/replace state steps* step 3 rethrows. That is 
   wrapper — the async function's own channel, C-3; P0 umbrella §6 item 5). The initial drive
   (`make_async_coroutine_and_drive`, the async start) and a later step both reach this arm when the resume's
   CP-2 fails. **A later step meets CP-1 first** (Rev 2 A2 IMP-2): the reaction job calls the
-  `AsyncDriverStep` handler through `vm.call` (`natives_promise.rs:689`), and `call_dispatch`'s
+  `AsyncDriverStep` handler through `vm.call` (`run_reaction`, `natives_promise_reaction.rs`), and `call_dispatch`'s
   `AsyncDriverStep` arm (`interpreter_call.rs:183-190`) runs only after that check passed. A failure of
   that CP-1 goes to the subscription's owner, the same wrapper rejection (§5.5).
 - CP-3a / CP-3b: `call_dispatch`'s `WasmExportedFunction` arm (`interpreter_call.rs:248`) inside an
@@ -514,15 +514,14 @@ adapts to the earlier one's form (L3 brand-check Rev 4).
 
 | Id | Site | What the error becomes today | Class | Governing step |
 |---|---|---|---|---|
-| D-16 | `vm/natives_promise.rs` `run_reaction` (`:665`): `vm.call(handler, …)` at `:689` (CP-1); the `Err` arm (`:695-703`) settles only `if let Some(cap) = capability` | with `capability == None` the error is dropped: no report, the owner never settles | D (C-3: dropped at a script-controlled depth, §3.1; P0a-2a §7.2's re-run had it as R on the `Some` arm only) | ECMA-262 NewPromiseReactionJob step 1.f (async driver) and 1.h.i on the promise `cancel()` returns (cancel, ReadableStreamCancel step 8, spec-exact) and on the omitted derived capability (stream start / pull, combinators); per owner, §3.2 |
+| D-16 | `vm/natives_promise.rs` `run_reaction` (`:665`): `vm.call(handler, …)` at `:689` (CP-1); the `Err` arm (`:695-703`) (these cites are at `ce603c74`, the base; `run_reaction` now lives in `natives_promise_reaction.rs`) settles only `if let Some(cap) = capability` | with `capability == None` the error is dropped: no report, the owner never settles | D (C-3: dropped at a script-controlled depth, §3.1; P0a-2a §7.2's re-run had it as R on the `Some` arm only) | ECMA-262 NewPromiseReactionJob step 1.f (async driver) and 1.h.i on the promise `cancel()` returns (cancel, ReadableStreamCancel step 8, spec-exact) and on the omitted derived capability (stream start / pull, combinators); per owner, §3.2 |
 
 The id D-16 is the P0 census series (D-1…D-16); the code comment `D-16 #11-wasm-vm` in
 `interpreter_call.rs` is another series.
 
-**Facts (re-verified on this branch's merge of main).** `run_reaction` takes `capability: Option<ObjectId>`
-(`:669`); the reaction record carries it (`Reaction`, `coroutine_types.rs:183-187`; the microtask
+**Facts (re-verified on this branch's merge of main).** `run_reaction` (`natives_promise_reaction.rs`) takes `capability: Option<ObjectId>`; the reaction record carries it (`Reaction`, `coroutine_types.rs:183-187`; the microtask
 `PromiseReaction`, `natives_promise.rs:39-44`; traced by `gc/roots.rs:416-428` and `gc/trace.rs:284`).
-`subscribe_then` (`natives_promise.rs:883-892`) always passes `None`. `None` subscribers (`git grep -n
+`subscribe_then` (`natives_promise_reaction.rs`) always passes `None`. `None` subscribers (`git grep -n
 'subscribe_then(\|then_impl_internal(' -- crates/script/elidex-js/src` minus definitions and tests):
 - the async driver, `natives_generator.rs:514` (`AsyncDriverStep` fulfil / reject steps, owner: the
   generator `gen`, whose `wrapper` is the async function's promise, `coroutine_types.rs:38`);

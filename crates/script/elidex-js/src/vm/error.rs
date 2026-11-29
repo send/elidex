@@ -100,16 +100,23 @@ impl VmErrorKind {
 }
 
 impl VmInner {
-    /// The single entry point of HTML *report an exception* (§8.1.4.6) for an
-    /// error that has no caller to surface to: a listener that threw, a
-    /// promise reaction whose owner is already settled, an `unhandledrejection`
-    /// listener that threw.
+    /// The entry point of HTML *report an exception* (§8.1.4.6) that P0a-1's
+    /// three callers use, for an error that has no caller to surface to: a
+    /// listener that threw, a promise reaction whose owner is already settled,
+    /// an `unhandledrejection` listener that threw.  Reporters that still
+    /// print directly are the remainder of `#11-html-report-an-exception`: the
+    /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
+    /// timer callback (`natives_timer.rs`), custom-element callbacks
+    /// (`host/custom_elements/flush.rs`), observer callbacks
+    /// (`host/observer_common.rs`) and the `Uncaught (in promise)` line.
     ///
     /// Implements step 7.3 only in part: the developer-console report, whose
     /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on
     /// stderr (the embedder-side channel is `#11-embedder-diagnostic-channel`);
     /// and a no-script reading of step 2's error information
-    /// ([`Self::exception_text`]; its text format is VM-defined).  Missing:
+    /// ([`Self::exception_text`]; its text format is VM-defined).  Step 7.1
+    /// ("set errorInfo[error] to null") is moot for a text-only stand-in: the
+    /// report carries no error object.  Missing:
     /// step 1 (`notHandled`), steps 3-5 (the running script, muted errors,
     /// `omitError`), step 6 (error reporting mode and the `ErrorEvent` fired
     /// at the global, with its `notHandled` result) and step 7.2 (the worker's

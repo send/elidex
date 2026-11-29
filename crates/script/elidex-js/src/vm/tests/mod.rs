@@ -70,6 +70,7 @@ mod tests_element_mutation;
 mod tests_element_subtree_collection;
 mod tests_element_subtree_query;
 mod tests_element_wrapper;
+mod tests_eval_result_root_gc;
 mod tests_event_constructor;
 mod tests_event_extras_constructor;
 mod tests_event_handler_applicability;

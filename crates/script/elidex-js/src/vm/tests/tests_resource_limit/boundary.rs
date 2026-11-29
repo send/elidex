@@ -562,3 +562,22 @@ fn rl_async_start_entry_failure_rejects_wrapper_once_consumed() {
         assert_eq!(global_number(engine, "c"), 0.0, "A not run");
     });
 }
+
+/// `ElidexJsEngine::eval`'s `EvalResult.error` is read through
+/// `exception_text` after `VmInner::eval`'s post-script drains: the thrown
+/// value must survive a collection placed inside them (PM 1301; red without
+/// the root in `VmInner::eval`).
+#[test]
+fn rl_eval_error_text_survives_post_script_drain_gc() {
+    let (mut engine, mut session, mut dom, doc, _target) = fixture();
+    super::super::tests_eval_result_root_gc::install_arm_gc(engine.vm());
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        let src = format!(
+            "{} throw new TypeError('x');",
+            super::super::tests_eval_result_root_gc::QUEUE_GC_MICROTASK
+        );
+        let r = ScriptEngine::eval(engine, &src, ctx);
+        assert_eq!(r.outcome, Err(ScriptFailure));
+        assert_eq!(r.error.as_deref(), Some("Uncaught TypeError: x"));
+    });
+}
