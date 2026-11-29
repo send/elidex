@@ -209,10 +209,9 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
   The hook writes no edition — the edition has one home. No staged `.rustfmt.toml` → reject, only when a blob is to be formatted (the commit removes the
   edition's home; F). `.rustfmt.toml` and the workspace `Cargo.toml` both say `edition = "2021"` today; if they
   ever differ, CI `check` (`cargo fmt --all -- --check`) is the authority and the hook is a pre-filter.
-- VI5 [P1a]. **Merge commits.** An automatic merge runs pre-merge-commit, not pre-commit, and is not checked
-  (this PR installs no pre-merge-commit shim). A conflicted merge concluded with `git commit` runs pre-commit
-  (githooks(5) pre-merge-commit, last paragraph), so its staged blobs are checked. Backstop for automatic merges:
-  CI `check` (`cargo fmt --all -- --check`).
+- VI5 [P1a]. **Merge commits.** An automatic merge runs pre-merge-commit, not pre-commit, and is not checked (this PR installs
+  no pre-merge-commit shim). A conflicted merge concluded with `git commit` runs pre-commit (githooks(5) pre-merge-commit,
+  last paragraph), so its staged blobs are checked. Backstop for automatic merges: CI `check` (`cargo fmt --all -- --check`).
 - VI6 [P1a]. `--no-verify` / `-n` skips the hook (git-commit(1)); not stoppable from inside git.
 
 **III — merge decision order and TOCTOU** [P1b]: P1b memo §2 (steps 1–14, exit codes, III1–III5).
@@ -224,10 +223,9 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
   (wider); the Claude force guard denies the *flag* text (`-f`, `--force`, `--force-with-lease`, line 13) even for a
   fast-forward, and does not match a `+<refspec>` force, while pre-push decides on the ref shape. No cut-over step
   changes line 13 or line 24 (PM 950, PM 964; IV5).
-- IV2 [P1a]. On a Claude `git commit` the Claude fmt hook (line 30) checks the working-tree file of each path the
-  *real* index lists; pre-commit checks the blobs of the index git commits from (VI1). They differ on partial
-  staging and on `git commit <path>` / `git commit -a`. A deliberate skip from a Claude session needs both opt-outs
-  (`# fmt-ok` and VI3's value).
+- IV2 [P1a]. On a Claude `git commit` the Claude fmt hook (line 30) checks the working-tree file of each path the *real* index
+  lists; pre-commit checks the blobs of the index git commits from (VI1). They differ on partial staging and on `git commit
+  <path>` / `git commit -a`. A deliberate skip from a Claude session needs both opt-outs (`# fmt-ok` and VI3's value).
 - IV3, IV4 [P1b]: P1b memo §2.
 - IV5 [both]. **Three coexistences this scope does not end** (PM 893 (1), PM 950, PM 964). This is the strangler state "One
   issue, one way" forbids, so the memo names them instead of hiding them.
@@ -241,12 +239,11 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
     "no override to train onto" and V × F's "a fail-closed layer on merge" do **not** hold; they hold for the whole
     merge path only after `:36`. Owner: the PM, who carries `:36` to the user. Trigger: P1b's merge (from then on
     `merge-pr` exists and the raw path is the second procedure). Not pulled into this scope.
-  - **Force push.** The Claude force guard (`:13`) denies the flag text (`-f`, `--force`,
-    `--force-with-lease`), also on a fast-forward, and does not see a `+<refspec>`; pre-push II5 decides on the ref
-    shape. Both decide, so the stricter answer wins (IV1). Kept by decision (PM 964): no defect against the spec or
-    the elidex principles has been shown for `:13` in this scope, so both halves stay everywhere as today, and from
-    §7.1 step A1 pre-push II5 decides beside the force half. No end in this scope; a defect found later goes to the PM
-    as a slot draft at that time.
+  - **Force push.** The Claude force guard (`:13`) denies the flag text (`-f`, `--force`, `--force-with-lease`), also on a
+    fast-forward, and does not see a `+<refspec>`; pre-push II5 decides on the ref shape. Both decide, so the stricter answer
+    wins (IV1). Kept by decision (PM 964): no defect against the spec or the elidex principles has been shown for `:13` in
+    this scope, so both halves stay everywhere as today, and from §7.1 step A1 pre-push II5 decides beside the force half. No
+    end in this scope; a defect found later goes to the PM as a slot draft at that time.
 
 **V — cut-over order** [both] (§7 has the steps and what is safe in each intermediate state).
 - V1 [P1a]. Nothing is installed before P1a is merged (an installed shim would pass everywhere: I3).
@@ -287,15 +284,13 @@ The P1b rows (`merge-pr`): P1b memo §2.
 
 **T — the test harness** [both] (CI `tools` job, `scripts/python-suites.sh`).
 - T1 [both]. Members are tracked `test_*.py`, found by glob; every test must run and pass (a skip is red).
-- T2 [both]. The offline regime drops every `GIT_*` variable and blocks sockets except `AF_UNIX` — for Python
-  processes. Its stated limit (`scripts/python-suites.sh` header, "THE STATED LIMIT"): a child that "is not
-  Python" is outside the guard. Every `git`, `bash` and `gh` these tests start is such a child; T4 closes that
-  class for these suites by construction.
-- T3 [P1a]. The job declares Python only. A check whose result depends on another runtime's version belongs to a
-  job that declares that runtime (the `tools` job comment). So the pre-commit tests use a **stub rustfmt**, built to
-  the real CLI shape measured in §3.2 (stdin in, formatted text out; exit 1 on a parse error; `--check` on stdin
-  prints a diff and exits 0; `--config-path <dir>` reads the edition from `<dir>/.rustfmt.toml`). The real rustfmt
-  is exercised by the PM's E2E (§7.5).
+- T2 [both]. The offline regime drops every `GIT_*` variable and blocks sockets except `AF_UNIX` — for Python processes. Its
+  stated limit (`scripts/python-suites.sh` header, "THE STATED LIMIT"): a child that "is not Python" is outside the guard.
+  Every `git`, `bash` and `gh` these tests start is such a child; T4 closes that class for these suites by construction.
+- T3 [P1a]. The job declares Python only. A check whose result depends on another runtime's version belongs to a job that
+  declares that runtime (the `tools` job comment). So the pre-commit tests use a **stub rustfmt**, built to the real CLI shape
+  measured in §3.2 (stdin in, formatted text out; exit 1 on a parse error; `--check` on stdin prints a diff and exits 0;
+  `--config-path <dir>` reads the edition from `<dir>/.rustfmt.toml`). The real rustfmt is exercised by the PM's E2E (§7.5).
 - T4 [both]. **Isolation by construction** (`isolated_git.py`, PM 893). Every test process runs with `HOME` = a temp
   dir, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ALLOW_PROTOCOL=file` (git refuses every
   non-file transport: measured `fatal: transport 'ssh' not allowed`, exit 128; local-path and `file://` pushes
@@ -433,14 +428,20 @@ git 2.56.1, `HOME` / `GIT_CONFIG_GLOBAL=/dev/null` / `GIT_CONFIG_NOSYSTEM=1` iso
   `git cat-file -e HEAD:no/such`: exit 128 (so `-e` cannot tell an absent path from an error).
 - (2026-11-28, driver) A ref file that is empty or garbage: `git for-each-ref` warns "ignoring broken ref", exit 0, no
   line (the `show-ref --exists` exit codes are documented: §3).
-- (2026-11-28, git 2.56.1) `<common>/info/grafts` holding "X B" makes `git merge-base --is-ancestor B X` exit 0 for
-  unrelated commits with `GIT_NO_REPLACE_OBJECTS=1` set; with `GIT_GRAFT_FILE=/dev/null` it exits 1 (git prints a
-  deprecation hint). `git ls-tree HEAD -- b.txt` with `GIT_GLOB_PATHSPECS=1` or `GIT_ICASE_PATHSPECS=1`: "pathspec
-  magic not supported by this command", exit 128; with the literal / noglob variable: exit 0.
+- (2026-11-28, git 2.56.1; grafts lines re-measured 2026-11-29) `<common>/info/grafts` holding "X B" makes `git merge-base
+  --is-ancestor B X` exit 0 for unrelated commits with `GIT_NO_REPLACE_OBJECTS=1` set; with `GIT_GRAFT_FILE=/dev/null/grafts`
+  it exits 1. `GIT_GRAFT_FILE=/dev/null` prints the 8-line "hint: Support for <GIT_DIR>/info/grafts is deprecated" on every
+  commit-parsing call (ls-tree, show, diff --cached, log, merge-base, rev-parse ^{commit}) even with no grafts;
+  `/dev/null/grafts` (ENOTDIR) is silent on all six and still ignores a grafts line (`rev-list --count` 2, not 1). `git
+  ls-tree HEAD -- b.txt` with `GIT_GLOB_PATHSPECS=1` or `GIT_ICASE_PATHSPECS=1`: "pathspec magic not supported by this
+  command", exit 128; with the literal / noglob variable: exit 0.
 - (2026-11-28, git 2.56.1) §4.5 step 3's commands on `b.txt` = `x\ny\n`, with a commit other than `<sha>` holding
-  `.gitattributes` `*.txt text eol=crlf`: without the neutralisers `b.txt` came out `x\r\ny\r\n` under
-  `GIT_ATTR_SOURCE=<that commit>`, a global `attr.tree = <that commit>` and a global `core.autocrlf = true`; with them,
-  all three and a plain run gave `x\ny\n`.
+  `.gitattributes` `*.txt text eol=crlf`: with the caller's environment, `b.txt` came out `x\r\ny\r\n` under
+  `GIT_ATTR_SOURCE=<that commit>`, a global `attr.tree = <that commit>` and a global `core.autocrlf = true`; with the
+  allowlisted one, all three and a plain run gave `x\ny\n`.
+- (2026-11-29, git 2.56.1) Before the allowlist, a global `init.defaultObjectFormat = sha256` (and `GIT_DEFAULT_HASH=sha256`)
+  made `--rev` on a sha1 repository exit 3 ("fatal: Not a valid object name" from `read-tree`); after it: the clean verdict,
+  as on a sha256 repository.
 - `git merge --ff-only` that changes a tracked script gives the file a new inode (390470020 → 390470029); a `bash`
   that was running the old file and ran that merge kept executing the old text.
 - `GIT_INDEX_FILE=<tmp> git read-tree HEAD` then `GIT_INDEX_FILE=<tmp> git checkout-index -a --prefix=<dir>/`
@@ -479,7 +480,7 @@ The shim (body in `.claude/tools/githooks/shim.sh`, written by the installer as 
 # elidex-githook-shim (installed by `mise run install-githooks`; source .claude/tools/githooks/shim.sh)
 unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 GIT_NO_REPLACE_OBJECTS=1; export GIT_NO_REPLACE_OBJECTS
-GIT_GRAFT_FILE=/dev/null; export GIT_GRAFT_FILE
+GIT_GRAFT_FILE=/dev/null/grafts; export GIT_GRAFT_FILE
 n=$(basename "$0"); ref=refs/remotes/origin/main; p=.claude/tools/githooks/$n
 r=$(git for-each-ref --format='%(refname) %(objectname)' "$ref") || { echo "elidex githooks: cannot read $ref" >&2; exit 1; }
 c=$(printf '%s\n' "$r" | sed -n "s|^$ref ||p")
@@ -498,7 +499,7 @@ ELIDEX_GITHOOKS_COMMIT=$c; export ELIDEX_GITHOOKS_COMMIT
 exec bash -c "$body" "$n" "$@"
 ```
 
-Before its first git call the shim unsets the four pathspec-magic variables (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`: they change what a pathspec matches, or make `ls-tree` refuse it; PM 1151) and sets `GIT_NO_REPLACE_OBJECTS=1` (a replace ref changes what `merge-base` and `ls-tree` answer; PM 1202) and `GIT_GRAFT_FILE=/dev/null` (so does `info/grafts`, §3.2; PM 1240). It exports `ELIDEX_GITHOOKS_COMMIT=$c`: pre-push reads the ratchet blob from that commit, so both reads come from the one pinned `c`; unset or empty (the T5 direct runs) it reads `origin/main`, the only exception.
+Before its first git call the shim unsets the four pathspec-magic variables (`GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS`, `GIT_ICASE_PATHSPECS`: they change what a pathspec matches, or make `ls-tree` refuse it; PM 1151) and sets `GIT_NO_REPLACE_OBJECTS=1` (a replace ref changes what `merge-base` and `ls-tree` answer; PM 1202) and `GIT_GRAFT_FILE=/dev/null/grafts` (so does `info/grafts`; a path that cannot exist, because `/dev/null` makes git print a hint on every call, §3.2; PM 1240). It exports `ELIDEX_GITHOOKS_COMMIT=$c`: pre-push reads the ratchet blob from that commit, so both reads come from the one pinned `c`; unset or empty (the T5 direct runs) it reads `origin/main`, the only exception.
 
 stdin passes through `exec` to the script (`bash -c` reads the program from its argument, not from stdin). The
 script's `$0` is the hook name. Absence is only an empty answer with exit 0, for the ref confirmed by `show-ref --exists` exit 2 (I3); `for-each-ref` matches a pattern
@@ -529,7 +530,7 @@ As §2 II1–II9, in that order per line; all reasons are collected and printed 
 remedy (FF: "merge, do not rebase or force"; branch: "push from the worktree that has the branch checked out";
 main: "open a PR"). Current branch: `git symbolic-ref -q HEAD`, the full ref compared as is with the remote ref
 (empty = detached; never `--short`, II2). The ratchet is run as in II9, after `python3 -I -c ''` succeeds, its report on stderr; its exit code is mapped as the F table's II9 rows (0 pass, 1 / 2 / 3 reject,
-each with its own message: finding (or a ratchet that failed before judging), usage, error).
+each with its own message: one for exit 1 naming a finding, a deleted ratchet, an unrelated history or a ratchet that failed before judging, then usage, error).
 
 ### §4.3 pre-commit [P1a]
 
@@ -550,19 +551,18 @@ P1b memo §4.4.
 
 ### §4.5 Ratchet `--rev` [P1a]
 
-`ecs_mission_ratchet.py --rev <sha>`, run with its cwd inside the repository (any worktree, or a bare repository);
-check only, no other flag combines with it. **Every verdict input comes from `<sha>`: the running copy only
-orchestrates.** This is the one statement of the rule (II9, I5 and §6 refer here). The running copy (under pre-push,
-`origin/main`'s) does exactly this:
+`ecs_mission_ratchet.py --rev <sha>`, run with its cwd inside the repository (any worktree, or a bare repository); check only,
+no other flag combines with it. **Every verdict input comes from `<sha>`: the running copy only orchestrates.** This is the
+one statement of the rule (II9, I5 and §6 refer here). The running copy (under pre-push, `origin/main`'s) does exactly this:
 1. Locate the repository from the cwd (`git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir`, with `git_env()`, which drops the pathspec-magic variables too; nothing relative to
-   `__file__`, which is `'<stdin>'` under `python3 -`, §3.2). Every git call of `--rev` carries `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null`. Resolve `<sha>` with `rev-parse --verify
+   `__file__`, which is `'<stdin>'` under `python3 -`, §3.2). Every git call of `--rev` carries `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null/grafts`. Resolve `<sha>` with `rev-parse --verify
    <sha>^{commit}`; failure → exit 3.
 2. **No ratchet at `<sha>`** (`git ls-tree --full-tree <sha> -- .claude/tools/ecs_mission_ratchet.py` prints nothing, exit 0):
    `A` = the oldest commit on `refs/remotes/origin/main` that added the file (`git log --no-show-signature --reverse --diff-filter=A
    --format=%H refs/remotes/origin/main -- ':(top)<path>'`, first line; it must be a full hex id, else exit 3). `git merge-base <sha> refs/remotes/origin/main` exit 1 with no output (no common history) → print "no ratchet at `<sha>`, which shares no history with origin/main", exit 1; any other non-zero exit → exit 3. `git merge-base --is-ancestor A <sha>`: exit 1 →
    cut before the ratchet existed, print "no ratchet at `<sha>` (before `<A>`)", exit 0; exit 0 → the branch
    deleted it, print that, exit 1; anything else, or no `A` → exit 3.
-3. **Materialise** `<sha>`'s tree in a temp dir `T` through a temp bare git dir `G` (`git init --bare`) whose `objects/info/alternates` names `<common dir>/objects`: with `GIT_DIR=G`, a temp `GIT_INDEX_FILE`, `GIT_ATTR_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `GIT_ATTR_SOURCE` removed from the environment, `git read-tree <sha>`, then `git --work-tree=T -c core.attributesFile=/dev/null checkout-index -a --prefix=T/`. Neutralised: `G`'s own config, `info/attributes` and refs are empty; the global and system config (`core.autocrlf`, `attr.tree`, filters), the default global attributes file and the caller's attribute source do not apply. So only `<sha>`'s `.gitattributes` (from the temp index) shapes `T`: symlinks as symlinks, bytes as a checkout of `<sha>` in a clean environment writes (measured, §3.2); the real index is not touched. Step 5's path list uses `ls-tree --full-tree`, so the cwd may be any directory of a worktree or a bare repository.
+3. **Materialise** `<sha>`'s tree in a temp dir `T` through a temp bare git dir `G` whose `objects/info/alternates` names `<common dir>/objects`. `G` is `git init --bare --template= --object-format=<fmt>`, `<fmt>` the repository's own (`rev-parse --show-object-format`, with `git()`; failure or empty → exit 3). The three commands (`init`, `read-tree <sha>`, `git --work-tree=T -c core.attributesFile=/dev/null checkout-index -a --prefix=T/`) run in one allowlisted environment (`_materialise_env`: of the caller's only `PATH`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, plus `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1` and, for the last two, `GIT_DIR=G` and a temp `GIT_INDEX_FILE`), nothing else; the real-repository calls stay on `git_env()` (they need the global config, e.g. `safe.directory`). So only `<sha>`'s `.gitattributes` (from the temp index) shapes `T`: symlinks as symlinks, bytes as a checkout of `<sha>` in a clean environment writes (measured, §3.2); the real index is not touched. Step 5's path list uses `ls-tree --full-tree`, so the cwd may be any directory of a worktree or a bare repository.
 4. **Load `<sha>`'s module**: exec `T/.claude/tools/ecs_mission_ratchet.py` into a fresh namespace with
    `__name__ = "ecs_ratchet_rev"` (its `main` does not run on load) and `__file__` = that path (so its
    `DEFAULT_ALLOWLIST` is `T`'s, i.e. `<sha>`'s allowlist).
@@ -690,7 +690,7 @@ case must kill.
 | P1a | `--rev` tree | committed tree clean, an untagged browser mention added only in the working tree → `--rev HEAD` ok | the mention committed, then removed from the working tree only → `--rev HEAD` reports it | read the files from disk (`iter_texts(root)`) instead of `<sha>`'s blobs (both verdicts flip) |
 | P1a | `--rev` allowlist / classifier | `<sha>` whose committed classifier denies an extra word and whose committed allowlist rows cover it → ok | — | set the running module's `denied` into `<sha>`'s namespace (scan misses the word: stale rows); set only the running module's `malformed` (it calls the running `denied`: the rows read "not a normalised deny line"); point `DEFAULT_ALLOWLIST` at the running copy's file (the rows are missing) |
 | P1a | `--rev` SELF_FILES | `<sha>` whose committed `SELF_FILES` lists an extra fixture file full of engine names → ok | — | set the running module's `SELF_FILES` (the fixture's lines become findings) |
-| P1a | `--rev` no ratchet | `<sha>` cut before the ratchet existed → "no ratchet (before `<A>`)", exit 0 | a branch commit that deleted the ratchet → exit 1, also with an `info/grafts` line hiding the commit that added it; an orphan commit without the ratchet → exit 1 "shares no history with origin/main" | exit 0 whenever the file is absent (the deletion passes); exit 1 whenever it is absent (the control fails); the graft variable dropped; the orphan check skipped (exit 3), or with the `merge-base` failure check too ("before it", exit 0) |
+| P1a | `--rev` no ratchet | `<sha>` cut before the ratchet existed → "no ratchet (before `<A>`)", exit 0 | a branch commit that deleted the ratchet → exit 1, also with an `info/grafts` line hiding the commit that added it; an orphan commit without the ratchet → exit 1 "shares no history with origin/main" | exit 0 whenever the file is absent (the deletion passes); exit 1 whenever it is absent (the control fails); `GIT_GRAFT_FILE` dropped (the graft names a pre-ratchet parent, so the verdict flips to exit 0); the orphan check skipped (exit 3), or with the `merge-base` failure check too ("before it", exit 0) |
 | P1a | `--rev` error | — | `<sha>`'s ratchet has a committed syntax error → exit 3, and pre-push rejects with "error", not "finding"; `<sha>`'s `main` returns 2 → exit 3 | let the exception propagate (Python exits 1: a traceback reads as a finding); pass any return value through |
 | P1a | `--rev` symlink | a tracked symlink to a tracked file holding an untagged mention → both modes report it (same verdict) | — | run `checkout-index` under `-c core.symlinks=false` (the link becomes a file holding its target's path: `--rev` misses the mention) |
 | P1a | `--rev` interface | the in-tree module exposes `main`, `repo_root_of`, `tracked_files`, `DEFAULT_ALLOWLIST` (pin) | `<sha>` whose module lacks `tracked_files` → exit 3 | treat a missing name as "no ratchet" (exit 0) |
@@ -710,8 +710,8 @@ case must kill.
 | P1a | VI4 config | staged `.rustfmt.toml` with edition 2021 and a staged `async fn` file → committed (stub reads the edition from `--config-path`) | `.rustfmt.toml` deleted in the index → rejected | `--config-path "$top"` (the working-tree config); `--edition 2021` written in the hook (the stub fails on the edition-2018 fixture) |
 | P1a | VI5 merge | — | conflicted merge concluded with `git commit`, unformatted resolution staged → rejected | exit 0 when `MERGE_HEAD` exists |
 | P1a | D10 env | `rustfmt --version` fails → pass with warning | blob rustfmt cannot parse | treat every rustfmt non-zero as an environment error (bad case passes) |
-| P1a | I3 ref state; shim environment; II9 pin | no ref → pass with the note; each pathspec variable set: good push passes, bad push and an unformatted staged `src/b.rs` rejected; `ELIDEX_GITHOOKS_COMMIT` inside the hook = origin/main's commit; unset → origin/main's ratchet | empty / garbage ref file → "cannot read"; a `--graft` replace ref, and an `info/grafts` line, each making a non-fast-forward look like a child of the remote tip → rejected; pinned commit whose ratchet exits 1 → rejected | `[ $? = 2 ]` → `true`; one variable dropped from the `unset` (flips the case it breaks); drop the `GIT_NO_REPLACE_OBJECTS` line, the export, or the variable in `ratchet_src`; drop the `GIT_GRAFT_FILE` line or its export |
-| P1a | II9 real call; `--rev` environment | the real ratchet with a clean commit and root `random.py` / `shutil.py` exiting 0 on import → pass; `--rev` from a subdirectory and a bare clone = the root's verdict; untracked `.gitattributes`, `info/attributes`, global `core.attributesFile` (`working-tree-encoding`), a replace ref, `log.showSignature=true`, the default global attributes file, `GIT_ATTR_SOURCE`, a global `attr.tree`, a global `core.autocrlf=true` (`T/b.txt` bytes as a clean run), each pathspec variable: the clean verdict | a committed finding → rejected, report on stderr; cwd removed → exit 3; SIGTERM / SIGHUP → temp dir removed | `-I`, `>&2`, `--full-tree` (both), `:(top)`, `--work-tree`, the repository's git dir, `-c core.attributesFile`, replace refs, `GIT_GRAFT_FILE`, `GIT_CONFIG_GLOBAL`, the `GIT_ATTR_SOURCE` removal, `--no-show-signature`, pathspec variables, signal handlers. Unreachable: the full-hex check alone, `GIT_ATTR_NOSYSTEM`, `GIT_CONFIG_NOSYSTEM` (the sandbox sets it) |
+| P1a | I3 ref state; shim environment; II9 pin | no ref → pass with the note; each pathspec variable set: good push passes, bad push and an unformatted staged `src/b.rs` rejected; `ELIDEX_GITHOOKS_COMMIT` inside the hook = origin/main's commit; unset → origin/main's ratchet | empty / garbage ref file → "cannot read"; a `--graft` replace ref, and an `info/grafts` line, each making a non-fast-forward look like a child of the remote tip → rejected; pinned commit whose ratchet exits 1 → rejected | `[ $? = 2 ]` → `true`; one variable dropped from the `unset` (flips the case it breaks); drop the `GIT_NO_REPLACE_OBJECTS` line, the export, or the variable in `ratchet_src`; drop the `GIT_GRAFT_FILE` line or its export; the value back to `/dev/null` (a plain good push and commit through the shim, no grafts: no "hint: Support for" on stderr) |
+| P1a | II9 real call; `--rev` environment | the real ratchet with a clean commit and root `random.py` / `shutil.py` exiting 0 on import → pass; `--rev` from a subdirectory and a bare clone = the root's verdict; untracked `.gitattributes`, `info/attributes`, global `core.attributesFile` (`working-tree-encoding`), a replace ref, `log.showSignature=true`, the default global attributes file, `GIT_ATTR_SOURCE`, a global `attr.tree`, a global `core.autocrlf=true` (`T/b.txt` bytes as a clean run), `GIT_DEFAULT_HASH=sha256` and a global `init.defaultObjectFormat=sha256` (sha1 repository), each pathspec variable: the clean verdict; a sha256 repository: the clean verdict, and the committed mention reported | a committed finding → rejected, report on stderr; cwd removed → exit 3; SIGTERM / SIGHUP → temp dir removed | `-I`, `>&2`, `--full-tree` (both), `:(top)`, `--work-tree`, the repository's git dir, replace refs, `GIT_GRAFT_FILE`, the allowlist builder replaced by `git_env()` (the caller's environment reaches the materialisation), `--object-format=` dropped (sha256 repository), `--no-show-signature`, pathspec variables, signal handlers. Unreachable: the full-hex check alone, and each of `GIT_ATTR_NOSYSTEM`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, `-c core.attributesFile=/dev/null` (the allowlist has no `HOME` / `XDG_CONFIG_HOME`, so git finds no global or system file to read; measured: each survives alone) |
 | P1a | VI2 modes, `:0:`; D12 / I4 extras | a staged regular `.rs`; `1:x.rs` formatted; `--check` lists a removed worktree with its cause, a non-executable shim, an existing hooks path that is not D | a staged `.rs` symlink, file → symlink, symlink → unformatted file; install with no `shim.sh` on origin/main writes nothing | mode check dropped; `ACMRT` → `ACMR`; `":0:$f"` → `":$f"`; drop the cause, `-x`, the equality, the `shim_ok` refusal |
 | both | T4 isolation | a scratch repository under the test's temp dir | the helper is handed the real repository → the test fails | drop the common-dir comparison |
 

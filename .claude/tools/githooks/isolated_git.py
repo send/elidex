@@ -225,9 +225,9 @@ class Sandbox(object):
             raise RuntimeError("git %s failed (%d) in %s: %s" % (" ".join(args), rc, cwd, err))
         return out
 
-    def init(self, path, bare=False):
-        """`git init` a new repository inside the sandbox, then check it."""
+    def init(self, path, bare=False, object_format=None):
+        """`git init` a new repository inside the sandbox (in `object_format`, e.g. sha256, when given), then check it."""
         os.makedirs(path)
-        self.run(["git", "init", "-q", "-b", "main"] + (["--bare"] if bare else []), path, repo=False)
+        self.run(["git", "init", "-q", "-b", "main"] + (["--bare"] if bare else []) + (["--object-format=" + object_format] if object_format else []), path, repo=False)
         self.check(path)
         return path

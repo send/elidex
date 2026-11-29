@@ -33,9 +33,9 @@ class RevRepo:
     `run(rev)` is the hook's call shape in a child process: the ratchet text on stdin, `python3 -I - --rev <rev>`.
     The text is `m`'s (the real module's, or a mutant's SRC_TEXT)."""
 
-    def __init__(self, m, files=None, src=None, rows=(), ratchet=True):
+    def __init__(self, m, files=None, src=None, rows=(), ratchet=True, object_format=None):
         self.m, self.sb = m, iso.Sandbox(__file__)
-        self.root = self.sb.init(self.sb.path("repo"))
+        self.root = self.sb.init(self.sb.path("repo"), object_format=object_format)
         self.put_files(files or {})
         if ratchet:
             self.add_ratchet(src, rows)
@@ -255,14 +255,14 @@ def sc_rev_pathspec_env(m):  # pathspec-magic variables in the caller's environm
 
 def sc_rev_graft(m):  # PM 1240: info/grafts cannot hide the commit that added the ratchet from a branch that deleted it
     def f(r):
-        _before_and_after(r)
+        c0, _ = _before_and_after(r)
         r.git("rm", "-q", mod.RATCHET_REL)
         c2 = r.commit("deletes it")
         if r.run(c2)[0] != 1:
             return False
         os.makedirs(os.path.join(r.root, ".git", "info"), exist_ok=True)
         with open(os.path.join(r.root, ".git", "info", "grafts"), "w") as fh:
-            fh.write(c2 + "\n")  # a graft line naming only the commit makes it parentless: A is no longer its ancestor
+            fh.write("%s %s\n" % (c2, c0))  # c2's only parent becomes c0, which predates the ratchet: followed, A is no longer its ancestor and the verdict flips to "before"
         rc, out, _ = r.run(c2)
         return rc == 1 and "deleted" in out
     return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
@@ -279,7 +279,7 @@ def sc_rev_orphan(m):  # PM 1240 Q4: an orphan without the ratchet shares no his
     return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
 
 
-def sc_rev_materialise(m):  # the caller's attribute source and global config do not reach the checkout's bytes
+def sc_rev_materialise(m):  # nothing of the caller's environment or global config reaches the materialisation: same verdict and bytes
     src = _src() + ("\ndef main(argv):\n    import os\n"
                    "    with open(os.path.join(repo_root_of('.'), 'b.txt'), 'rb') as f:\n        d = f.read()\n"
                    "    print(repr(d))\n    return 0 if d == b'x\\ny\\n' else 1\n")
@@ -292,7 +292,9 @@ def sc_rev_materialise(m):  # the caller's attribute source and global config do
         want = r.run(sha)[:2]
         callers = ({"GIT_ATTR_SOURCE": attrs},  # attribute source from the environment
                    {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[attr]\n\ttree = %s\n" % attrs},  # attr.tree in the global config
-                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[core]\n\tautocrlf = true\n"})  # CRLF conversion from the global config
+                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[core]\n\tautocrlf = true\n"},  # CRLF conversion from the global config
+                   {"GIT_DEFAULT_HASH": "sha256"},  # the object format `git init` would pick from the environment
+                   {"GIT_CONFIG_GLOBAL": gl, "_cfg": "[init]\n\tdefaultObjectFormat = sha256\n"})  # ... and from the global config
         if want[0] != 0:
             return False
         for env in callers:
@@ -307,6 +309,17 @@ def sc_rev_materialise(m):  # the caller's attribute source and global config do
                 return False
         return True
     return _rev(m, f, files={"b.txt": "x\ny\n"}, src=src)
+
+
+def sc_rev_sha256(m):  # a sha256 repository: the materialisation uses the repository's object format
+    def f(r):
+        rc, out, _ = r.run(r.commit("clean"))  # the clean verdict
+        if not (rc == 0 and "ok (0 allowlisted" in out):
+            return False
+        r.put("a.md", LINE + "\n")
+        rc, out, _ = r.run(r.commit("mention"))  # and the committed tree is the one read
+        return rc == 1 and "new untagged browser mention: a.md:1" in out
+    return _rev(m, f, files={"a.md": "ok\n"}, object_format="sha256")
 
 
 def sc_rev_cwd_gone(m):  # the cwd was removed: exit 3, not a traceback read as a finding
@@ -349,7 +362,7 @@ REV_SCENARIOS = {
     "rev_interface": sc_rev_interface, "rev_where": sc_rev_where, "rev_attributes": sc_rev_attributes,
     "rev_replace": sc_rev_replace, "rev_showsig": sc_rev_showsig, "rev_pathspec_env": sc_rev_pathspec_env,
     "rev_cwd_gone": sc_rev_cwd_gone, "rev_signals": sc_rev_signals, "rev_graft": sc_rev_graft,
-    "rev_orphan": sc_rev_orphan, "rev_materialise": sc_rev_materialise,
+    "rev_orphan": sc_rev_orphan, "rev_materialise": sc_rev_materialise, "rev_sha256": sc_rev_sha256,
 }
 
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
@@ -366,14 +379,13 @@ REV_MUTANTS = [
     ("--rev: path list relative to the cwd", (('"--name-only", "--full-tree", sha]', '"--name-only", sha]'),), ["rev_where"]),
     ("--rev: log pathspec relative to the cwd", (('":(top)" + RATCHET_REL', "RATCHET_REL"),), ["rev_where"]),
     ("--rev: checkout in the cwd's work tree", (('"--work-tree=" + tdir, ', ""),), ["rev_attributes", "rev_where"]),
-    ("--rev: checkout with the repository's own git dir", (("GIT_DIR=gdir,", "GIT_DIR=common,"),), ["rev_attributes"]),
-    ("--rev: the user's global attributes file applies", (('"-c", "core.attributesFile=/dev/null", ', ""),), ["rev_attributes"]),
+    ("--rev: checkout with the repository's own git dir", (("_materialise_env(gdir, ", "_materialise_env(common, "),), ["rev_attributes"]),
     ("--rev: replace refs followed", (('GIT_NO_REPLACE_OBJECTS="1", ', ""),), ["rev_replace"]),
-    ("--rev: grafts followed", (('GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null")', 'GIT_NO_REPLACE_OBJECTS="1")'),), ["rev_graft"]),
+    ("--rev: grafts followed", (('GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null/grafts")', 'GIT_NO_REPLACE_OBJECTS="1")'),), ["rev_graft"]),
     ("--rev: an orphan reads as an exit 3", (("if rc == 1 and not out.strip():", "if False:"),), ["rev_orphan"]),
     ("--rev: an orphan is 'before the ratchet'", (("if rc == 1 and not out.strip():", "if False:"), ('        if rc:\n            raise _RevError("git merge-base %s refs', '        if False:\n            raise _RevError("git merge-base %s refs')), ["rev_orphan"]),
-    ("--rev: the caller's global config reaches the checkout", (('GIT_CONFIG_GLOBAL="/dev/null", ', ""),), ["rev_materialise"]),
-    ("--rev: the caller's attribute source reaches the checkout", (('        env.pop("GIT_ATTR_SOURCE", None)\n', ""),), ["rev_materialise"]),
+    ("--rev: the materialisation inherits the caller's environment", (('    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}\n    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")\n', '    env = git_env()\n'),), ["rev_materialise"]),
+    ("--rev: the materialisation's git dir in the default object format", (('"--template=", "--object-format=" + fmt, gdir]', '"--template=", gdir]'),), ["rev_sha256"]),
     ("--rev: gpg lines read as the commit id", (('"log", "--no-show-signature", ', '"log", '),), ["rev_showsig"]),
     ("--rev: pathspec variables inherited", (("if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}", "if k not in _LOCAL_ENV}"),), ["rev_pathspec_env"]),
     ("--rev: no signal handlers", (("old[sig] = signal.signal(sig, _on_signal)", "old[sig] = signal.getsignal(sig)"),), ["rev_signals"]),

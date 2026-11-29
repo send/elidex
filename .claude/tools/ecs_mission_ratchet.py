@@ -31,8 +31,8 @@ checked by the PM's periodic ledger check, not here (an in-repo registry would d
 `--rev <sha>` (check only; combines with no other flag) judges `<sha>`'s tree instead of the working tree, and
 every verdict input comes from `<sha>`: the running copy only materialises `<sha>`'s tree in a temp dir (a
 checkout's worth, symlinks as symlinks, made through a temp bare git dir that borrows the repository's objects and runs
-without the global / system config and GIT_ATTR_SOURCE, so no config, attributes file, filter or replace ref of the
-repository or the caller reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
+in an allowlisted environment (`_materialise_env`) and in the repository's own object format, so nothing of the
+caller's environment or config reaches it), loads `<sha>`'s own copy of this module from there, overrides exactly two
 locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
 allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
 ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
@@ -146,6 +146,19 @@ def git_env():
         _LOCAL_ENV = set(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True,
                                         capture_output=True, text=True, env=clean).stdout.split())
     return {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV and k not in PATHSPEC_VARS}
+
+
+def _materialise_env(gdir=None, index=None):
+    """The environment of `--rev`'s three materialisation commands (git init --bare, read-tree, checkout-index) and of
+    nothing else: an allowlist, not git_env() minus a list, so only what is named reaches them: PATH, TMPDIR and the
+    locale variables of the caller, no global / system config, no system attributes, and the temp git dir / index."""
+    env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE") if k in os.environ}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
+    if gdir is not None:
+        env["GIT_DIR"] = gdir
+    if index is not None:
+        env["GIT_INDEX_FILE"] = index
+    return env
 
 
 def _rev_git(args, cwd, env=None):
@@ -486,7 +499,7 @@ def run_rev(rev):
 
 def _run_rev(rev, cwd):
     def git(args, env=None, at=cwd):  # every `--rev` git call: replace refs and grafts ignored (they change what <sha> names)
-        return _rev_git(args, at, dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null"))
+        return _rev_git(args, at, dict(git_env() if env is None else env, GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null/grafts"))
 
     rc, out, err = git(["rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"])
     lines = out.decode("utf-8", "surrogateescape").split("\n")
@@ -524,20 +537,21 @@ def _run_rev(rev, cwd):
         tdir = os.path.join(tmp, "tree")
         gdir = os.path.join(tmp, "g")
         os.mkdir(tdir)
-        # A bare git dir of our own whose objects are the repository's: its config, info/attributes and refs are
-        # empty, and the two commands below also run without the global / system config and GIT_ATTR_SOURCE, so no
-        # core.autocrlf, attr.tree, filter or attribute source of the pushing environment reaches the checkout;
-        # only <sha>'s .gitattributes (read from the temp index) does.
-        rc, _, err = git(["init", "--bare", "-q", "--template=", gdir], at=tmp)
+        # A bare git dir of our own, in the repository's object format, whose objects are the repository's: the three
+        # materialisation commands run in `_materialise_env()` (an allowlist), so only <sha>'s .gitattributes (read from
+        # the temp index) shapes the checkout. Every other `--rev` git call stays on git_env(): it needs the user's
+        # global config (safe.directory).
+        rc, fmt, err = git(["rev-parse", "--show-object-format"])
+        fmt = fmt.decode("ascii", "replace").strip()
+        if rc or not fmt:
+            raise _RevError("git rev-parse --show-object-format failed: " + err)
+        rc, _, err = git(["init", "--bare", "-q", "--template=", "--object-format=" + fmt, gdir], _materialise_env(), tmp)
         if rc:
             raise _RevError("git init failed: " + err)
         os.makedirs(os.path.join(gdir, "objects", "info"), exist_ok=True)
         with open(os.path.join(gdir, "objects", "info", "alternates"), "wb") as f:
             f.write(os.path.join(common, "objects").encode("utf-8", "surrogateescape") + b"\n")
-        env = git_env()
-        env.update(GIT_DIR=gdir, GIT_INDEX_FILE=os.path.join(tmp, "index"), GIT_ATTR_NOSYSTEM="1",
-                   GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
-        env.pop("GIT_ATTR_SOURCE", None)
+        env = _materialise_env(gdir, os.path.join(tmp, "index"))
         for name, args in (("read-tree", ["read-tree", sha]),
                            ("checkout-index", ["--work-tree=" + tdir, "-c", "core.attributesFile=/dev/null", "checkout-index", "-a", "--prefix=" + tdir + os.sep])):
             rc, _, err = git(args, env, tdir)

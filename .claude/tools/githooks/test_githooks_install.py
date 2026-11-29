@@ -168,10 +168,30 @@ class Shim(Base):
                 f.write("%s %s\n" % (local, remote))  # the push now looks like a descendant of the remote tip
             return sc.run([sc.under_test("pre-push", t), "origin", sc.remote], input="refs/heads/wtb %s refs/heads/wtb %s\n" % (local, remote))
 
-        line = "GIT_GRAFT_FILE=/dev/null; export GIT_GRAFT_FILE\n"
+        line = "GIT_GRAFT_FILE=/dev/null/grafts; export GIT_GRAFT_FILE\n"
         self.row(SCRIPTS["shim.sh"], {"push grafted onto the remote tip": (grafted, "[fast-forward]")}, [
             (line, "", "push grafted onto the remote tip"),
             (line, line.replace("; export GIT_GRAFT_FILE", ""), "push grafted onto the remote tip")])
+
+    def test_graft_file_hint(self):  # git 2.56.1 prints a grafts deprecation hint on every commit-parsing call when GIT_GRAFT_FILE=/dev/null, even with no grafts
+        def quiet(kind):
+            def case(t):
+                sc = self.shimmed(t)
+                sc.write(sc.wt, {"a.txt": "x\n"})
+                sc.git(sc.wt, "add", "a.txt")
+                rc, err = sc.commit_rc(cwd=sc.wt) if kind == "commit" else sc.push("wtb")
+                return rc, err, failed(("the hint is on stderr", "hint: Support for" not in err))
+            return case
+
+        def push(t):
+            sc = self.shimmed(t)
+            sc.commit(sc.wt, "c")
+            rc, err = sc.push("wtb")
+            return rc, err, failed(("the hint is on stderr", "hint: Support for" not in err))
+
+        cases = {"plain good commit": (quiet("commit"), None), "plain good push": (push, None)}
+        self.row(SCRIPTS["shim.sh"], cases, [
+            ("GIT_GRAFT_FILE=/dev/null/grafts", "GIT_GRAFT_FILE=/dev/null", ("plain good commit", "plain good push"))])
 
     def test_q3_commit_exported(self):  # PM 1202 Q3: the hook sees the commit the shim read
         def exported(t):
