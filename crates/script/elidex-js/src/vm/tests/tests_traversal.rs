@@ -4,7 +4,7 @@
 //! Covers: filter callback dispatch + Accept / Skip / Reject;
 //! NodeFilter constant namespace; document factories;
 //! null-filter walker; ToUnsignedShort coercion on return value;
-//! filter re-entrancy InvalidStateError; spec §6.1 pre-removing-steps
+//! filter re-entrancy InvalidStateError; spec §6.1 NodeIterator pre-remove steps
 //! adjustment via mutation hook.
 
 #![cfg(feature = "engine")]
@@ -107,7 +107,7 @@ fn tree_walker_first_child_descends_into_first() {
 
 #[test]
 fn tree_walker_parent_returns_root_when_filter_accepts() {
-    // Copilot R19: WHATWG §6.4 parentNode allows the walker's
+    // Copilot R19: WHATWG DOM §6.2 parentNode() allows the walker's
     // root to be returned when it passes whatToShow + filter.
     // parentNode() steps 2.1–2.2 can return the root itself.
     // The earlier (R7) implementation short-circuited on
@@ -442,7 +442,7 @@ fn tree_walker_current_node_setter_throws_when_detached() {
 
 #[test]
 fn tree_walker_siblings_at_root_return_null() {
-    // Copilot R15: WHATWG §6.4 traverseSiblings step 2 — when
+    // Copilot R15: WHATWG DOM §6.2 "traverse siblings" step 2 — when
     // `currentNode === root`, both `nextSibling()` and
     // `previousSibling()` must return null without escaping the
     // walker's subtree.  Without the early-out, `get_next_sibling`
@@ -543,7 +543,7 @@ fn document_create_walker_rejects_non_object_filter() {
 
 #[test]
 fn node_iterator_replace_child_uses_old_next_as_follower() {
-    // Copilot R20: WHATWG §6.1 pre-removing-steps fire when
+    // Copilot R20: WHATWG DOM §6.1 NodeIterator pre-remove steps fire when
     // `replaceChild` removes `old_child`.  The hook's
     // post-detach invariant requires that
     // `parent.children[removed_index]` is the FIRST FOLLOWER of
@@ -588,7 +588,7 @@ fn node_iterator_replace_child_uses_old_next_as_follower() {
         .unwrap();
     // Iterator's reference must NOT be the replacement node (which
     // sits in oldChild's old slot after replaceChild).  Per spec
-    // pre-removing-steps the follower of oldChild is its
+    // NodeIterator pre-remove steps the follower of oldChild is its
     // pre-replace next sibling (nextSib), OR — for a
     // pointer_before=false iterator at removed_index == 0 — its
     // predecessor (parent_).  Both are correct spec outcomes; the
@@ -600,7 +600,7 @@ fn node_iterator_replace_child_uses_old_next_as_follower() {
             super::super::value::JsValue::Boolean(true)
         ),
         "iterator must not land on the replacement node \
-         (which would be the case if pre-removing-steps saw \
+         (which would be the case if the pre-remove steps saw \
          replacement in old_child's old slot)"
     );
     vm.unbind();
@@ -608,7 +608,7 @@ fn node_iterator_replace_child_uses_old_next_as_follower() {
 
 #[test]
 fn node_iterator_ancestor_of_root_removed_does_not_escape() {
-    // Copilot R18: WHATWG §6.1 pre-removing steps run on every
+    // Copilot R18: WHATWG DOM §6.1 NodeIterator pre-remove steps run on every
     // NodeIterator whose root.node_document matches the removed
     // subtree's document.  When an ANCESTOR of the iterator's
     // root is removed, the `descendants` snapshot includes

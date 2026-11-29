@@ -1,5 +1,6 @@
 //! `document.createRange` / `createTreeWalker` / `createNodeIterator`
-//! factory methods (WHATWG DOM §4.4 / §6.4 / §6.1).
+//! factory methods (WHATWG DOM §4.5 Interface Document; they create a
+//! Range (§5 Ranges), a TreeWalker (§6.2) and a NodeIterator (§6.1)).
 //!
 //! ## Layering
 //!
@@ -23,7 +24,7 @@ use elidex_dom_api::{NodeIteratorState, Range};
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 
-/// `document.createRange()` — WHATWG DOM §4.4 step 3.
+/// `document.createRange()` — WHATWG DOM §4.5 `createRange()` method steps.
 ///
 /// Returns a new live Range collapsed at `(receiver document, 0)` with
 /// `owner_document = receiver document`.  WebIDL brand check rejects
@@ -56,7 +57,7 @@ pub(super) fn native_document_create_range(
 }
 
 /// `document.createTreeWalker(root, whatToShow = SHOW_ALL, filter = null)`
-/// — WHATWG DOM §6.4 createTreeWalker step.  WebIDL brand check
+/// — WHATWG DOM §4.5 `createTreeWalker(root, whatToShow, filter)` method steps.  WebIDL brand check
 /// rejects non-Document receivers (Copilot R2).
 pub(super) fn native_document_create_tree_walker(
     ctx: &mut NativeContext<'_>,
@@ -107,7 +108,7 @@ pub(super) fn native_document_create_tree_walker(
 }
 
 /// `document.createNodeIterator(root, whatToShow = SHOW_ALL, filter = null)`
-/// — WHATWG DOM §6.1 createNodeIterator step.  WebIDL brand check
+/// — WHATWG DOM §4.5 `createNodeIterator(root, whatToShow, filter)` method steps.  WebIDL brand check
 /// rejects non-Document receivers (Copilot R2).
 pub(super) fn native_document_create_node_iterator(
     ctx: &mut NativeContext<'_>,

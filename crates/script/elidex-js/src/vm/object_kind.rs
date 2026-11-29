@@ -1078,7 +1078,7 @@ pub enum ObjectKind {
         /// `Entity` slots.
         bind_epoch: u32,
     },
-    /// `TreeWalker` instance (WHATWG DOM §6.4).  Stateful walker
+    /// `TreeWalker` instance (WHATWG DOM §6.2 Interface TreeWalker).  Stateful walker
     /// over a DOM subtree filtered by `whatToShow` + optional
     /// NodeFilter callback.  State (root / current node / filter
     /// callback ObjectId / active flag) lives in
@@ -1099,7 +1099,7 @@ pub enum ObjectKind {
     #[cfg(feature = "engine")]
     TreeWalker { walker_id: u64 },
     /// `NodeIterator` instance (WHATWG DOM §6.1).  Stateful pre-
-    /// order iterator with WHATWG §6.1 pre-removing-steps
+    /// order iterator with WHATWG DOM §6.1 NodeIterator pre-remove steps
     /// adjustment on DOM mutation.  State lives in
     /// `HostData::node_iterator_states_shared` (`Arc<Mutex<...>>`
     /// shared with `MutationBridge` so hook-fire path can adjust
