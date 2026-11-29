@@ -5,10 +5,6 @@ use elidex_ecs::{EcsDom, Entity};
 use super::filter::{classify, FilterAction, FilterDecision, FilterError, NodeFilterResult};
 use super::{accepts, next_in_preorder, next_in_preorder_skip_subtree, prev_in_preorder};
 
-// ===========================================================================
-// TreeWalker
-// ===========================================================================
-
 /// `TreeWalker` — filtered tree traversal (WHATWG DOM §6.2).
 ///
 /// `current_node` can be moved by the traversal methods. The walker never
@@ -261,7 +257,7 @@ pub fn step_with_filter_last_child<F: FilterAction>(
     traverse_children_filtered(walker, dom, filter, false)
 }
 
-pub(super) fn traverse_children_filtered<F: FilterAction>(
+fn traverse_children_filtered<F: FilterAction>(
     walker: &mut TreeWalker,
     dom: &EcsDom,
     filter: &mut F,
@@ -336,7 +332,7 @@ pub fn step_with_filter_previous_sibling<F: FilterAction>(
     traverse_siblings_filtered(walker, dom, filter, false)
 }
 
-pub(super) fn traverse_siblings_filtered<F: FilterAction>(
+fn traverse_siblings_filtered<F: FilterAction>(
     walker: &mut TreeWalker,
     dom: &EcsDom,
     filter: &mut F,

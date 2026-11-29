@@ -27,7 +27,7 @@ pub fn step_with_filter_node_iterator_previous<F: FilterAction>(
     traverse_node_iterator_filtered(state, dom, filter, false)
 }
 
-pub(super) fn traverse_node_iterator_filtered<F: FilterAction>(
+fn traverse_node_iterator_filtered<F: FilterAction>(
     state: &mut NodeIteratorState,
     dom: &EcsDom,
     filter: &mut F,

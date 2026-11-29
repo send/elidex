@@ -1,13 +1,56 @@
-//! NodeFilter result types and the filter-classification step.
+//! NodeFilter constants and result types (WHATWG DOM §6.3) and the
+//! filter-classification step (§6 *filter a node*).
 
 use elidex_ecs::{EcsDom, Entity};
 
 use super::accepts;
-#[cfg(doc)]
-use super::step_with_filter;
 
 // ---------------------------------------------------------------------------
-// FilterAction trait + step_with_filter (engine-indep algorithm hoist)
+// whatToShow constants (WHATWG DOM §6.3 Interface NodeFilter)
+// ---------------------------------------------------------------------------
+
+/// Show all node types.
+pub const SHOW_ALL: u32 = 0xFFFF_FFFF;
+/// Show only Element nodes.
+pub const SHOW_ELEMENT: u32 = 0x1;
+/// Show only Attr nodes (legacy; Attr is not a Node in modern DOM but
+/// the constant is preserved for spec-conformance).
+pub const SHOW_ATTRIBUTE: u32 = 0x2;
+/// Show only Text nodes.
+pub const SHOW_TEXT: u32 = 0x4;
+/// Show only CDATASection nodes.
+pub const SHOW_CDATA_SECTION: u32 = 0x8;
+/// Show only EntityReference nodes (legacy; never emitted by modern
+/// HTML parsers but the constant is preserved per WHATWG DOM §6.3).
+pub const SHOW_ENTITY_REFERENCE: u32 = 0x10;
+/// Show only Entity nodes (legacy).
+pub const SHOW_ENTITY: u32 = 0x20;
+/// Show only ProcessingInstruction nodes.
+pub const SHOW_PROCESSING_INSTRUCTION: u32 = 0x40;
+/// Show only Comment nodes.
+pub const SHOW_COMMENT: u32 = 0x80;
+/// Show only Document nodes.
+pub const SHOW_DOCUMENT: u32 = 0x100;
+/// Show only DocumentType nodes.
+pub const SHOW_DOCUMENT_TYPE: u32 = 0x200;
+/// Show only DocumentFragment nodes.
+pub const SHOW_DOCUMENT_FRAGMENT: u32 = 0x400;
+/// Show only Notation nodes (legacy).
+pub const SHOW_NOTATION: u32 = 0x800;
+
+// ---------------------------------------------------------------------------
+// NodeFilter result constants (WHATWG DOM §6.3)
+// ---------------------------------------------------------------------------
+
+/// `NodeFilter.FILTER_ACCEPT` — accept the node, return it.
+pub const FILTER_ACCEPT: u16 = 1;
+/// `NodeFilter.FILTER_REJECT` — reject the node AND skip its descendants.
+pub const FILTER_REJECT: u16 = 2;
+/// `NodeFilter.FILTER_SKIP` — skip the node but descend into its children.
+pub const FILTER_SKIP: u16 = 3;
+
+// ---------------------------------------------------------------------------
+// NodeFilterResult / FilterError / FilterAction trait (engine-indep algorithm hoist)
 // ---------------------------------------------------------------------------
 
 /// Outcome of a `NodeFilter` callback per WHATWG DOM §6.3.
@@ -19,7 +62,7 @@ pub enum NodeFilterResult {
     /// Accept this node; return it from the traversal.
     Accept,
     /// Reject this node AND skip its descendants. Per WHATWG DOM §6.3:
-    /// pre-order traversal ([`step_with_filter`]) walks past the
+    /// pre-order traversal ([`step_with_filter`](super::step_with_filter)) walks past the
     /// rejected subtree to the rejected node's next sibling / ancestor
     /// sibling; sibling-only walks (`nextSibling` / `previousSibling`)
     /// skip the rejected node entirely without descending — both rules
@@ -93,7 +136,7 @@ pub trait FilterAction {
 }
 
 // ---------------------------------------------------------------------------
-// Filter-aware direction-specific traversal (WHATWG DOM §6 *filter a node*; §6.1 / §6.2)
+// *filter a node* (WHATWG DOM §6)
 // ---------------------------------------------------------------------------
 
 /// Internal `Skip` / `Reject` result that respects the spec's

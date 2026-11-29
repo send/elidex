@@ -5,49 +5,13 @@
 
 use elidex_ecs::{EcsDom, Entity, NodeKind};
 
-// ---------------------------------------------------------------------------
-// whatToShow constants (WHATWG DOM §6.3 Interface NodeFilter)
-// ---------------------------------------------------------------------------
+mod filter;
+mod node_iterator;
+mod tree_walker;
 
-/// Show all node types.
-pub const SHOW_ALL: u32 = 0xFFFF_FFFF;
-/// Show only Element nodes.
-pub const SHOW_ELEMENT: u32 = 0x1;
-/// Show only Attr nodes (legacy; Attr is not a Node in modern DOM but
-/// the constant is preserved for spec-conformance).
-pub const SHOW_ATTRIBUTE: u32 = 0x2;
-/// Show only Text nodes.
-pub const SHOW_TEXT: u32 = 0x4;
-/// Show only CDATASection nodes.
-pub const SHOW_CDATA_SECTION: u32 = 0x8;
-/// Show only EntityReference nodes (legacy; never emitted by modern
-/// HTML parsers but the constant is preserved per WHATWG DOM §6.3).
-pub const SHOW_ENTITY_REFERENCE: u32 = 0x10;
-/// Show only Entity nodes (legacy).
-pub const SHOW_ENTITY: u32 = 0x20;
-/// Show only ProcessingInstruction nodes.
-pub const SHOW_PROCESSING_INSTRUCTION: u32 = 0x40;
-/// Show only Comment nodes.
-pub const SHOW_COMMENT: u32 = 0x80;
-/// Show only Document nodes.
-pub const SHOW_DOCUMENT: u32 = 0x100;
-/// Show only DocumentType nodes.
-pub const SHOW_DOCUMENT_TYPE: u32 = 0x200;
-/// Show only DocumentFragment nodes.
-pub const SHOW_DOCUMENT_FRAGMENT: u32 = 0x400;
-/// Show only Notation nodes (legacy).
-pub const SHOW_NOTATION: u32 = 0x800;
-
-// ---------------------------------------------------------------------------
-// NodeFilter result constants (WHATWG DOM §6.3)
-// ---------------------------------------------------------------------------
-
-/// `NodeFilter.FILTER_ACCEPT` — accept the node, return it.
-pub const FILTER_ACCEPT: u16 = 1;
-/// `NodeFilter.FILTER_REJECT` — reject the node AND skip its descendants.
-pub const FILTER_REJECT: u16 = 2;
-/// `NodeFilter.FILTER_SKIP` — skip the node but descend into its children.
-pub const FILTER_SKIP: u16 = 3;
+#[cfg(test)]
+#[allow(unused_must_use)]
+mod tests;
 
 /// Map a `NodeKind` to its `whatToShow` bitmask bit.
 fn node_kind_bit(kind: NodeKind) -> u32 {
@@ -141,18 +105,12 @@ fn last_descendant(node: Entity, dom: &EcsDom) -> Entity {
     current
 }
 
-mod filter;
-mod node_iterator;
-// ===========================================================================
-// Tests
-// ===========================================================================
-
-#[cfg(test)]
-#[allow(unused_must_use)]
-mod tests;
-mod tree_walker;
-
-pub use filter::{FilterAction, FilterError, NodeFilterResult};
+pub use filter::{
+    FilterAction, FilterError, NodeFilterResult, FILTER_ACCEPT, FILTER_REJECT, FILTER_SKIP,
+    SHOW_ALL, SHOW_ATTRIBUTE, SHOW_CDATA_SECTION, SHOW_COMMENT, SHOW_DOCUMENT,
+    SHOW_DOCUMENT_FRAGMENT, SHOW_DOCUMENT_TYPE, SHOW_ELEMENT, SHOW_ENTITY, SHOW_ENTITY_REFERENCE,
+    SHOW_NOTATION, SHOW_PROCESSING_INSTRUCTION, SHOW_TEXT,
+};
 pub use node_iterator::{
     adjust_node_iterator_for_removal, step_with_filter_node_iterator_next,
     step_with_filter_node_iterator_previous, NodeIterator, NodeIteratorAdjuster, NodeIteratorState,
