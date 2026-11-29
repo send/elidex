@@ -634,7 +634,9 @@ pub(crate) fn drive_async_coroutine(
         }
         Err(e) => {
             let reason = vm.vm_error_to_thrown(&e);
-            let _ = reject_wrapper(vm, wrapper, reason);
+            // AsyncBlockStart step 1.h's channel, through the resolver's gate
+            // (the same rejection as `reject_async_wrapper`).
+            let _ = super::natives_promise::settle_promise_gated(vm, wrapper, true, reason);
         }
     }
     Ok(())
@@ -649,15 +651,6 @@ fn async_wrapper(vm: &VmInner, gen_id: ObjectId) -> Option<ObjectId> {
     }
 }
 
-/// Reject `wrapper`, an async function's promise, with `reason`
-/// (AsyncBlockStart step 1.h's channel), through the resolver's gate.  The
-/// one rejection of a failed async step: `drive_async_coroutine`'s `Err`
-/// arm (the resume's CP-2) and [`reject_async_wrapper`] (the reaction
-/// job's CP-1, D-16) both call it, so the wrapper's outcome is the same.
-fn reject_wrapper(vm: &mut VmInner, wrapper: ObjectId, reason: JsValue) -> Settle {
-    super::natives_promise::settle_promise_gated(vm, wrapper, true, reason)
-}
-
 /// The async-function owner's sink of a failed reaction step (plan P0a-1
 /// §5.5, `ReactionOwner::AsyncFunction`): reject `gen_id`'s wrapper with
 /// `reason`; the generator stays suspended and is not resumed.  A `gen_id`
@@ -666,7 +659,9 @@ fn reject_wrapper(vm: &mut VmInner, wrapper: ObjectId, reason: JsValue) -> Settl
 /// error (the fail-safe direction for a case no subscriber reaches).
 pub(crate) fn reject_async_wrapper(vm: &mut VmInner, gen_id: ObjectId, reason: JsValue) -> Settle {
     match async_wrapper(vm, gen_id) {
-        Some(wrapper) => reject_wrapper(vm, wrapper, reason),
+        // AsyncBlockStart step 1.h's channel, through the resolver's gate
+        // (the same rejection as `drive_async_coroutine`'s `Err` arm).
+        Some(wrapper) => super::natives_promise::settle_promise_gated(vm, wrapper, true, reason),
         None => Settle::AlreadyFinal,
     }
 }

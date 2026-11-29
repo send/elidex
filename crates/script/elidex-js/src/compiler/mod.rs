@@ -44,7 +44,10 @@ pub enum CompileErrorKind {
     Syntax,
     /// A probe found too little stack while compiling: not a verdict about
     /// the source (ECMA-262 §17 paragraph 3: not an early error).  Mapped to
-    /// `VmErrorKind::ResourceLimit` at every boundary that converts it.
+    /// `VmErrorKind::ResourceLimit` by `VmInner::eval`.  Not yet mapped at
+    /// the other two `compile_script` callers: `native_import_scripts`
+    /// (`vm/host/worker_scope.rs`, P0b-VM-1 D-11) and `lazy_compile_handler`
+    /// (`vm/host/event_handler_attrs.rs`, P0b-L3 D-1).
     ResourceLimit,
 }
 

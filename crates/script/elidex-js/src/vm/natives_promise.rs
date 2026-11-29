@@ -638,14 +638,13 @@ fn dispatch_unhandled_rejection_event(
         // WHATWG DOM §2.9 *inner invoke* step 2.13: a listener that throws
         // (or whose entry fails) is reported and the loop continues with the
         // next listener; the `once` removal above and the prune below stand
-        // on every outcome.  The report is the stderr stand-in until
-        // `#11-embedder-diagnostic-channel`, in `call_listener`'s form.
+        // on every outcome ([`VmError::report_exception`]).
         if let Err(err) = g.call(
             func_id,
             JsValue::Object(doc_wrapper),
             &[JsValue::Object(event_obj_id)],
         ) {
-            eprintln!("[JS unhandledrejection Listener Error] {err:?}");
+            err.report_exception("JS unhandledrejection Listener Error");
         }
         let mut should_break = false;
         if let ObjectKind::Event {

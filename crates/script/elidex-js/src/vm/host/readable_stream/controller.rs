@@ -178,9 +178,8 @@ pub(super) fn pull_if_needed(vm: &mut VmInner, stream_id: ObjectId) {
             drop(g_p);
         }
         Err(err) => {
-            stream_state_mut(vm, stream_id).pull_in_flight = false;
             let reason = vm.vm_error_to_thrown(&err);
-            let _ = error_stream(vm, stream_id, reason);
+            let _ = super::fail_step(vm, stream_id, reason);
         }
     }
 }

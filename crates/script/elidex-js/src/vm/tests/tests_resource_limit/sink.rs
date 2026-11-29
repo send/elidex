@@ -63,7 +63,7 @@ fn rl_async_step_entry_failure_rejects_wrapper() {
         vm.eval("globalThis.w1 = A1();").unwrap();
     });
     assert!(n >= 2, "the dry run reached the step's resume");
-    assert_eq!(eval_string(&mut vm, "String(fin)"), "1", "dry run ran");
+    assert_eq!(eval_str(&mut vm, "String(fin)"), "1", "dry run ran");
     {
         let armed = inject(InjectAt::Entry(EntryKind::Resume, n));
         vm.eval("globalThis.w2 = A2();").unwrap();
@@ -71,7 +71,7 @@ fn rl_async_step_entry_failure_rejects_wrapper() {
     }
     assert_rejected_range_error(&mut vm, "w2");
     assert_eq!(
-        eval_string(&mut vm, "String(fin)"),
+        eval_str(&mut vm, "String(fin)"),
         "1",
         "the body's finally did not run (P0 umbrella §6 item 5)"
     );
@@ -94,7 +94,7 @@ fn rl_async_step_call_entry_failure_rejects_wrapper() {
     }
     assert_rejected_range_error(&mut vm, "w2");
     assert_eq!(
-        eval_string(&mut vm, "String(fin)"),
+        eval_str(&mut vm, "String(fin)"),
         "1",
         "the body's finally did not run (the generator stays suspended)"
     );

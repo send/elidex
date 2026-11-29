@@ -34,8 +34,8 @@ fn rl_identity_predicates() {
     let mut vm = Vm::new();
     let thrown = vm.inner.vm_error_to_thrown(&rl);
     vm.set_global("__e", thrown);
-    assert_eq!(eval_string(&mut vm, "__e.name"), "RangeError");
-    assert_eq!(eval_string(&mut vm, "__e.message"), STACK_EXHAUSTED_MSG);
+    assert_eq!(eval_str(&mut vm, "__e.name"), "RangeError");
+    assert_eq!(eval_str(&mut vm, "__e.message"), STACK_EXHAUSTED_MSG);
     assert!(eval_bool(&mut vm, "__e instanceof Error"));
     // A script's own RangeError thrown as a value is not the kind.
     let own = vm
@@ -67,7 +67,7 @@ fn rl_cp1_entry_failure_no_callee_effect() {
         vm.eval(CP1_BODY).unwrap();
         assert!(armed.fired());
     }
-    assert_eq!(eval_string(&mut vm, "r"), "RangeError");
+    assert_eq!(eval_str(&mut vm, "r"), "RangeError");
     assert!(eval_bool(&mut vm, "n === 0"), "the callee did not run");
     assert_eq!(vm.inner.frames.len(), frames);
     assert_eq!(vm.inner.stack.len(), stack);
@@ -185,7 +185,7 @@ fn rl_cp2_generator_resumable_after_entry_failure() {
             .unwrap();
         assert!(armed.fired());
     }
-    assert_eq!(eval_string(&mut vm, "r1"), "RangeError");
+    assert_eq!(eval_str(&mut vm, "r1"), "RangeError");
     assert!(eval_bool(
         &mut vm,
         "var s = it.next(); s.value === 1 && s.done === false"
@@ -236,76 +236,76 @@ mod wasm {
 
     #[test]
     fn rl_cp3a_wasm_call_entry_failure_retry() {
-        let (mut vm, _session, _dom, _doc) = bound_vm();
-        vm.eval(&format!(
-            "globalThis.m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
+        with_doc_vm(|vm| {
+            vm.eval(&format!(
+                "globalThis.m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
              globalThis.i = new WebAssembly.Instance(m); globalThis.r = undefined;"
-        ))
-        .unwrap();
-        let n = dry_run(CheckKind::Entry(EntryKind::WasmCall), || {
-            vm.eval("i.exports.main();").unwrap();
-        });
-        {
-            let armed = inject(InjectAt::Entry(EntryKind::WasmCall, n));
-            vm.eval(
-                "try { i.exports.main() } catch (e) { \
-                     r = (e instanceof WebAssembly.RuntimeError) ? 'RuntimeError' : e.name }",
-            )
+            ))
             .unwrap();
-            assert!(armed.fired());
-        }
-        assert_eq!(eval_string(&mut vm, "r"), "RangeError");
-        assert!(eval_bool(&mut vm, "i.exports.main() === 42"));
-        vm.unbind();
+            let n = dry_run(CheckKind::Entry(EntryKind::WasmCall), || {
+                vm.eval("i.exports.main();").unwrap();
+            });
+            {
+                let armed = inject(InjectAt::Entry(EntryKind::WasmCall, n));
+                vm.eval(
+                    "try { i.exports.main() } catch (e) { \
+                     r = (e instanceof WebAssembly.RuntimeError) ? 'RuntimeError' : e.name }",
+                )
+                .unwrap();
+                assert!(armed.fired());
+            }
+            assert_eq!(eval_str(vm, "r"), "RangeError");
+            assert!(eval_bool(vm, "i.exports.main() === 42"));
+        });
     }
 
     #[test]
     fn rl_cp3b_instantiate_entry_failure() {
-        let (mut vm, _session, _dom, _doc) = bound_vm();
-        vm.eval(&format!(
-            "globalThis.m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
+        with_doc_vm(|vm| {
+            vm.eval(&format!(
+                "globalThis.m = new WebAssembly.Module({ANSWER_MODULE_BYTES_JS}); \
              globalThis.r = undefined; globalThis.ra = undefined;"
-        ))
-        .unwrap();
-        let kind = CheckKind::Entry(EntryKind::WasmInstantiate);
+            ))
+            .unwrap();
+            let kind = CheckKind::Entry(EntryKind::WasmInstantiate);
 
-        // Sync: `new WebAssembly.Instance(m)`.
-        let n = dry_run(kind, || {
-            vm.eval("new WebAssembly.Instance(m);").unwrap();
-        });
-        {
-            let armed = inject(InjectAt::Entry(EntryKind::WasmInstantiate, n));
-            vm.eval(
-                "try { new WebAssembly.Instance(m) } catch (e) { \
+            // Sync: `new WebAssembly.Instance(m)`.
+            let n = dry_run(kind, || {
+                vm.eval("new WebAssembly.Instance(m);").unwrap();
+            });
+            {
+                let armed = inject(InjectAt::Entry(EntryKind::WasmInstantiate, n));
+                vm.eval(
+                    "try { new WebAssembly.Instance(m) } catch (e) { \
                      r = (e instanceof WebAssembly.RuntimeError) ? 'RuntimeError' : e.name }",
-            )
-            .unwrap();
-            assert!(armed.fired());
-        }
-        assert_eq!(eval_string(&mut vm, "r"), "RangeError");
-        assert!(eval_bool(
-            &mut vm,
-            "new WebAssembly.Instance(m).exports.main() === 42"
-        ));
+                )
+                .unwrap();
+                assert!(armed.fired());
+            }
+            assert_eq!(eval_str(vm, "r"), "RangeError");
+            assert!(eval_bool(
+                vm,
+                "new WebAssembly.Instance(m).exports.main() === 42"
+            ));
 
-        // Async: `WebAssembly.instantiate(m)` rejects.
-        let n = dry_run(kind, || {
-            vm.eval("WebAssembly.instantiate(m);").unwrap();
-        });
-        {
-            let armed = inject(InjectAt::Entry(EntryKind::WasmInstantiate, n));
-            vm.eval(
-                "WebAssembly.instantiate(m).then(() => { ra = 'fulfilled' }, e => { \
+            // Async: `WebAssembly.instantiate(m)` rejects.
+            let n = dry_run(kind, || {
+                vm.eval("WebAssembly.instantiate(m);").unwrap();
+            });
+            {
+                let armed = inject(InjectAt::Entry(EntryKind::WasmInstantiate, n));
+                vm.eval(
+                    "WebAssembly.instantiate(m).then(() => { ra = 'fulfilled' }, e => { \
                      ra = (e instanceof WebAssembly.RuntimeError) ? 'RuntimeError' : e.name });",
-            )
-            .unwrap();
-            assert!(armed.fired());
-        }
-        assert_eq!(eval_string(&mut vm, "ra"), "RangeError");
-        vm.eval("WebAssembly.instantiate(m).then(i => { ra = i.exports.main() });")
-            .unwrap();
-        assert!(eval_bool(&mut vm, "ra === 42"), "an un-injected retry");
-        vm.unbind();
+                )
+                .unwrap();
+                assert!(armed.fired());
+            }
+            assert_eq!(eval_str(vm, "ra"), "RangeError");
+            vm.eval("WebAssembly.instantiate(m).then(i => { ra = i.exports.main() });")
+                .unwrap();
+            assert!(eval_bool(vm, "ra === 42"), "an un-injected retry");
+        });
     }
 }
 

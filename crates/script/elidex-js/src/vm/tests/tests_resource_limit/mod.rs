@@ -15,6 +15,7 @@
 
 use super::super::error::STACK_EXHAUSTED_MSG;
 use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
+use super::super::test_helpers::eval_str;
 use super::super::value::{JsValue, ObjectId, VmError, VmErrorKind};
 use super::super::Vm;
 use crate::compiler::{CompileError, CompileErrorKind};
@@ -23,13 +24,6 @@ fn eval_bool(vm: &mut Vm, source: &str) -> bool {
     match vm.eval(source).unwrap() {
         JsValue::Boolean(b) => b,
         other => panic!("expected bool from {source:?}, got {other:?}"),
-    }
-}
-
-fn eval_string(vm: &mut Vm, source: &str) -> String {
-    match vm.eval(source).unwrap() {
-        JsValue::String(sid) => vm.inner.strings.get_utf8(sid),
-        other => panic!("expected string from {source:?}, got {other:?}"),
     }
 }
 
@@ -58,24 +52,21 @@ fn assert_resource_limit<T: std::fmt::Debug>(result: Result<T, VmError>, what: &
     }
 }
 
-/// A VM bound to a fresh session and document (boxed, so the bound
-/// pointers stay put while the tuple moves).
+/// Run `body` against a fresh VM bound to a fresh document (unbound again on
+/// return or unwind, by `with_bound_vm`'s guard).
 #[cfg(feature = "engine")]
-fn bound_vm() -> (
-    Vm,
-    Box<elidex_script_session::SessionCore>,
-    Box<elidex_ecs::EcsDom>,
-    elidex_ecs::Entity,
-) {
-    let mut vm = Vm::new();
-    let mut session = Box::new(elidex_script_session::SessionCore::new());
-    let mut dom = Box::new(elidex_ecs::EcsDom::new());
-    let doc = dom.create_document_root();
-    #[allow(unsafe_code)]
-    unsafe {
-        super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    (vm, session, dom, doc)
+fn with_doc_vm(body: impl FnOnce(&mut Vm)) {
+    super::super::test_helpers::with_bound_vm(
+        |vm, session, dom, doc| {
+            #[allow(unsafe_code)]
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its
+            // guard unbinds.
+            unsafe {
+                super::super::test_helpers::bind_vm(vm, session, dom, doc);
+            }
+        },
+        body,
+    );
 }
 
 mod entry;

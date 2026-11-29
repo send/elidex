@@ -340,7 +340,7 @@ where
         what_to_show,
     };
 
-    let result: Result<Option<Entity>, VmError> = {
+    let found: Option<Entity> = {
         let mut filter = JsFilter::new(ctx, filter_id);
         // Snapshot the dom pointer separately so the filter borrow
         // and step call don't conflict.
@@ -360,7 +360,7 @@ where
                 }
                 return Err(err);
             }
-            Ok(found) => Ok(found),
+            Ok(found) => found,
         }
     };
 
@@ -373,7 +373,7 @@ where
         }
     }
 
-    match result? {
+    match found {
         Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
         None => Ok(JsValue::Null),
     }

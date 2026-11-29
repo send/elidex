@@ -344,65 +344,59 @@ const TREE: &str = "globalThis.root = document.createElement('div'); \
 /// next step runs the filter again (DOM §6 *filter* step 6).
 #[test]
 fn rl_tree_walker_filter_entry_failure_kind() {
-    let (mut vm, _session, _dom, _doc) = bound_vm();
-    vm.eval(TREE).unwrap();
-    vm.eval(
-        "globalThis.f = { acceptNode() { return 1 } }; \
+    with_doc_vm(|vm| {
+        vm.eval(TREE).unwrap();
+        vm.eval(
+            "globalThis.f = { acceptNode() { return 1 } }; \
          globalThis.w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f); \
          globalThis.cur = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f);",
-    )
-    .unwrap();
-    let body = "try { cur.nextNode() } catch (e) { r = e.name }";
-    // Dry run on a second walker over the same tree: the filter's call is
-    // the body's last Call check.
-    let n = dry_run(CheckKind::Entry(EntryKind::Call), || {
-        vm.eval(body).unwrap();
+        )
+        .unwrap();
+        let body = "try { cur.nextNode() } catch (e) { r = e.name }";
+        // Dry run on a second walker over the same tree: the filter's call is
+        // the body's last Call check.
+        let n = dry_run(CheckKind::Entry(EntryKind::Call), || {
+            vm.eval(body).unwrap();
+        });
+        vm.eval("cur = w; r = undefined;").unwrap();
+        {
+            let armed = inject(InjectAt::Entry(EntryKind::Call, n));
+            vm.eval(body).unwrap();
+            assert!(armed.fired());
+        }
+        assert_eq!(eval_str(vm, "r"), "RangeError");
+        assert!(
+            eval_bool(vm, "w.currentNode === root"),
+            "currentNode unchanged"
+        );
+        assert!(
+            eval_bool(vm, "w.nextNode() === first"),
+            "the active flag was unset: the next step runs the filter"
+        );
     });
-    vm.eval("cur = w; r = undefined;").unwrap();
-    {
-        let armed = inject(InjectAt::Entry(EntryKind::Call, n));
-        vm.eval(body).unwrap();
-        assert!(armed.fired());
-    }
-    assert_eq!(eval_string(&mut vm, "r"), "RangeError");
-    assert!(
-        eval_bool(&mut vm, "w.currentNode === root"),
-        "currentNode unchanged"
-    );
-    assert!(
-        eval_bool(&mut vm, "w.nextNode() === first"),
-        "the active flag was unset: the next step runs the filter"
-    );
-    vm.unbind();
 }
 
 /// A filter that throws: the step rethrows the value, never returns
 /// `null` (the null arms removed by §4.5), for both traversal protos.
 #[test]
 fn rl_tree_walker_filter_throw_propagates_not_null() {
-    let (mut vm, _session, _dom, _doc) = bound_vm();
-    vm.eval(TREE).unwrap();
-    vm.eval(
-        "globalThis.f = { acceptNode() { throw 1 } }; \
+    with_doc_vm(|vm| {
+        vm.eval(TREE).unwrap();
+        vm.eval(
+            "globalThis.f = { acceptNode() { throw 1 } }; \
          try { document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, f).nextNode(); \
                r = 'returned' } catch (e) { r = e }",
-    )
-    .unwrap();
-    assert!(
-        eval_bool(&mut vm, "r === 1"),
-        "TreeWalker: the thrown value"
-    );
-    vm.eval(
-        "r = undefined; \
+        )
+        .unwrap();
+        assert!(eval_bool(vm, "r === 1"), "TreeWalker: the thrown value");
+        vm.eval(
+            "r = undefined; \
          try { document.createNodeIterator(root, NodeFilter.SHOW_ELEMENT, f).nextNode(); \
                r = 'returned' } catch (e) { r = e }",
-    )
-    .unwrap();
-    assert!(
-        eval_bool(&mut vm, "r === 1"),
-        "NodeIterator: the thrown value"
-    );
-    vm.unbind();
+        )
+        .unwrap();
+        assert!(eval_bool(vm, "r === 1"), "NodeIterator: the thrown value");
+    });
 }
 
 // ── D-15: the `unhandledrejection` loop ─────────────────────────────────
@@ -534,7 +528,7 @@ fn rl_async_start_entry_failure_rejects_wrapper_once_consumed() {
         };
         assert_eq!(first, vec![Ok(())], "the call returned the wrapper");
         assert_eq!(
-            eval_string(engine.vm(), "String(r)"),
+            eval_str(engine.vm(), "String(r)"),
             "RangeError",
             "the rejection reached unhandledrejection inside the dispatch"
         );

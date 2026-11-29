@@ -18,7 +18,7 @@ use elidex_script_session::{
 };
 
 use crate::vm::host_data::HostData;
-use crate::vm::value::{JsValue, ObjectKind};
+use crate::vm::value::{JsValue, ObjectKind, VmError};
 use crate::vm::Vm;
 
 /// elidex-js VM backed [`ScriptEngine`] + [`HostDriver`] implementation.
@@ -166,6 +166,21 @@ impl ElidexJsEngine {
     }
 }
 
+/// The one place `EvalResult`'s `outcome.is_err() <=> error.is_some()`
+/// pairing is built: a failure carries its message in `error`.
+fn eval_result(r: Result<(), VmError>) -> EvalResult {
+    match r {
+        Ok(()) => EvalResult {
+            outcome: Ok(()),
+            error: None,
+        },
+        Err(e) => EvalResult {
+            outcome: Err(ScriptFailure),
+            error: Some(e.to_string()),
+        },
+    }
+}
+
 impl Default for ElidexJsEngine {
     fn default() -> Self {
         Self::new()
@@ -178,26 +193,14 @@ impl ScriptEngine for ElidexJsEngine {
         // this browsing context (a sandboxed iframe without `allow-scripts`,
         // §8.1.3.4), the script does not run — a silent success, not an error.
         if !self.scripts_allowed() {
-            return EvalResult {
-                outcome: Ok(()),
-                error: None,
-            };
+            return eval_result(Ok(()));
         }
         // Assume-bound (BATCH-BIND model): the caller's batch bracket
         // (`bind`/`unbind` or `with_bound`) has bound the VM; `_ctx` is ignored
         // here so the bound raw pointers stay valid. `vm.eval` runs the full
         // post-script microtask + task + CE checkpoint internally (HTML §8.1.4.4
         // "clean up after running script").
-        match self.vm.eval(source) {
-            Ok(_) => EvalResult {
-                outcome: Ok(()),
-                error: None,
-            },
-            Err(e) => EvalResult {
-                outcome: Err(ScriptFailure),
-                error: Some(e.to_string()),
-            },
-        }
+        eval_result(self.vm.eval(source).map(|_| ()))
     }
 
     fn call_listener(
@@ -292,11 +295,9 @@ impl ScriptEngine for ElidexJsEngine {
         // if the listener body panicked under `catch_unwind`.
         drop(g);
         // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
-        // is reported. The embedder-side diagnostic channel is deferred to
-        // `#11-embedder-diagnostic-channel`; until then the report is the
-        // stderr stand-in, in `observer_common.rs`'s form.
+        // is reported (`VmError::report_exception`).
         called.map(|_| ()).map_err(|err| {
-            eprintln!("[JS Listener Error] {err:?}");
+            err.report_exception("JS Listener Error");
             ScriptFailure
         })
     }
@@ -352,16 +353,7 @@ impl ScriptEngine for ElidexJsEngine {
             .inner
             .drain_timers(Instant::now())
             .into_iter()
-            .map(|r| match r {
-                Ok(()) => EvalResult {
-                    outcome: Ok(()),
-                    error: None,
-                },
-                Err(e) => EvalResult {
-                    outcome: Err(ScriptFailure),
-                    error: Some(e.to_string()),
-                },
-            })
+            .map(eval_result)
             .collect()
     }
 

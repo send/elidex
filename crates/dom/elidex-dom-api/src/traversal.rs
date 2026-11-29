@@ -394,8 +394,9 @@ pub enum FilterError {
 /// callback interface — `acceptNode(node)` returning a
 /// `FILTER_ACCEPT` / `FILTER_REJECT` / `FILTER_SKIP` constant.
 pub trait FilterAction {
-    /// Invoke the filter for `node`. Returns the parsed result or a
-    /// re-entrancy / propagated-throw error.
+    /// Invoke the filter for `node`. Returns the parsed result, or
+    /// [`FilterError::Script`] when the callback failed (the engine holds
+    /// the error and rethrows it when the traversal step returns).
     fn accept(&mut self, node: Entity) -> Result<NodeFilterResult, FilterError>;
 }
 

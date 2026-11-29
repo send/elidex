@@ -104,9 +104,7 @@ fn fail_reaction_owner(vm: &mut VmInner, owner: ReactionOwner, error: &VmError) 
     match answer {
         Settle::Applied => {}
         Settle::AlreadyFinal => {
-            // HTML §8.1.4.6 "report an exception" stand-in, in
-            // `call_listener`'s form (`#11-embedder-diagnostic-channel`).
-            eprintln!("[JS Promise Reaction Error] {error:?}");
+            error.report_exception("JS Promise Reaction Error");
         }
     }
 }

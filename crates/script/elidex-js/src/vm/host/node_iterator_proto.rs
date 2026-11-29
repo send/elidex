@@ -278,7 +278,7 @@ where
         (state.clone(), state.filter_object_id)
     };
 
-    let result: Result<Option<Entity>, VmError> = {
+    let found: Option<Entity> = {
         let mut filter = JsFilter::new(ctx, filter_id);
         let dom_ptr: *const elidex_ecs::EcsDom = std::ptr::from_ref(filter.ctx.host().dom());
         // SAFETY: stable `&EcsDom` for the duration of this call.
@@ -290,13 +290,13 @@ where
                 commit_state(filter.ctx, iterator_id, &state_snapshot, false);
                 return Err(err);
             }
-            Ok(found) => Ok(found),
+            Ok(found) => found,
         }
     };
 
     commit_state(ctx, iterator_id, &state_snapshot, false);
 
-    match result? {
+    match found {
         Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
         None => Ok(JsValue::Null),
     }

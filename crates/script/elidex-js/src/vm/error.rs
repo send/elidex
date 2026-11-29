@@ -63,11 +63,6 @@ pub enum VmErrorKind {
 impl fmt::Display for VmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let prefix: &str = match &self.kind {
-            VmErrorKind::TypeError => "TypeError",
-            VmErrorKind::ReferenceError => "ReferenceError",
-            VmErrorKind::RangeError | VmErrorKind::ResourceLimit => "RangeError",
-            VmErrorKind::SyntaxError => "SyntaxError",
-            VmErrorKind::UriError => "URIError",
             VmErrorKind::ThrowValue(_) => "Uncaught",
             VmErrorKind::InternalError => "InternalError",
             VmErrorKind::CompileError => "CompileError",
@@ -76,12 +71,43 @@ impl fmt::Display for VmError {
             // instance.  Rust-side logging (swallowed-callback traces)
             // just sees `"DOMException: <message>"`.
             VmErrorKind::DomException { .. } => "DOMException",
+            kind => kind.js_error_class().unwrap_or("Error"),
         };
         write!(f, "{prefix}: {}", self.message)
     }
 }
 
 impl std::error::Error for VmError {}
+
+impl VmErrorKind {
+    /// The JS error class a kind materialises as in `vm_error_to_thrown`
+    /// (ECMA-262 §20.5.5 NativeError names + `Error`'s subclasses), or
+    /// `None` for a kind with no such class of its own (`ThrowValue`,
+    /// `InternalError`, `CompileError`, `DomException`).  The one mapping
+    /// shared by `Display` and `vm_error_to_thrown`.
+    pub(crate) fn js_error_class(&self) -> Option<&'static str> {
+        match self {
+            Self::TypeError => Some("TypeError"),
+            Self::ReferenceError => Some("ReferenceError"),
+            Self::RangeError | Self::ResourceLimit => Some("RangeError"),
+            Self::SyntaxError => Some("SyntaxError"),
+            Self::UriError => Some("URIError"),
+            _ => None,
+        }
+    }
+}
+
+impl VmError {
+    /// The "report an exception" stand-in (WHATWG HTML §8.1.4.6 "report an
+    /// exception") for an error that has no caller to surface to: a listener
+    /// that threw, a promise reaction whose owner is already settled.  The
+    /// embedder-side diagnostic channel is deferred to
+    /// `#11-embedder-diagnostic-channel`; until then the report is one
+    /// `[<origin>] <Debug form>` line on stderr.
+    pub(crate) fn report_exception(&self, origin: &str) {
+        eprintln!("[{origin}] {self:?}");
+    }
+}
 
 impl VmError {
     /// Build a VmError carrying a user-thrown JS value.  Used to propagate

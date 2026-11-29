@@ -178,14 +178,7 @@ impl VmInner {
             #[cfg(feature = "engine")]
             VmErrorKind::DomException { name } => self.build_dom_exception(*name, &error.message),
             kind => {
-                let error_name = match kind {
-                    VmErrorKind::TypeError => "TypeError",
-                    VmErrorKind::ReferenceError => "ReferenceError",
-                    VmErrorKind::RangeError | VmErrorKind::ResourceLimit => "RangeError",
-                    VmErrorKind::SyntaxError => "SyntaxError",
-                    VmErrorKind::UriError => "URIError",
-                    _ => "Error",
-                };
+                let error_name = kind.js_error_class().unwrap_or("Error");
                 let name_id = self.strings.intern(error_name);
                 let msg_id = self.strings.intern(&error.message);
                 // Inherit from `Error.prototype` (§20.5.3) so
