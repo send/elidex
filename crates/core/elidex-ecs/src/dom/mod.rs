@@ -112,6 +112,10 @@ pub struct EcsDom {
     /// counter is the only observation that a link did not walk.
     #[cfg(any(test, feature = "fixtures"))]
     adopt_walks: u64,
+    /// Append-panic fixture countdown (0 = disarmed): see
+    /// [`EcsDom::arm_append_panic_fixture`].
+    #[cfg(any(test, feature = "fixtures"))]
+    append_panic_countdown: u32,
 }
 
 /// Panic-safe Drop guard for [`EcsDom::dispatch_event`]: restores the
@@ -168,6 +172,8 @@ impl EcsDom {
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]
             adopt_walks: 0,
+            #[cfg(any(test, feature = "fixtures"))]
+            append_panic_countdown: 0,
         }
     }
 

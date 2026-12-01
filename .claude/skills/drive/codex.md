@@ -15,6 +15,7 @@ repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する
 |---|---|
 | `SendMessage` で PM へ (`/drive` §2、§3 の 4、§6 の 1、§7) | Orca orchestration: driver → PM は `orca orchestration ask`、PM → driver は `send` / `reply`、作業単位の完了の報告は `worker_done` (PM 913)。成果物は lane dir の file のままで、message は file を指す。lane driver の sandbox の設定 (workspace-write + add-dir) のまま届くかは、pilot の kickoff で確かめる (PM 913)。`orca orchestration` の allow rule が前提 (PM 920) |
 | `ListAgents` で PM を確かめる (`/drive` §1 の 3、§2)、restart 後の session 名 (`/drive` §9 の最後) | kickoff と restart の後に、nonce 付きの `ask` / `reply` を 1 往復させる (PM 913)。restart の後はこの往復で新しい宛先 (Orca の dispatch) を PM に知らせる。返事が無ければ止まる (`/drive` §10 の `止まる理由`) |
+| architect の事実の照会を受ける (`/drive` §2、PM 1359) | Codex lane は `ListAgents` に出ないので、照会は PM の中継 (PM の `send`) で届く。architect から Orca で直接届くかは architect の kickoff で確かめ (`/pm` §9)、確かめられたらその経路で受ける。答えは届いた経路で返す |
 | harness の許可ダイアログ (`/drive` §2) | Codex の承認プロンプト。扱いは `/drive` §2 と同じ |
 | lens の記録・`AskUserQuestion` (`~/.claude/CLAUDE.md`「判断と確認」) | 使わない。user への問いは無く、問いは PM 宛ての message に lens block を書く (`/drive` §2「聞く前に」) |
 | subagent (`~/.claude/CLAUDE.md`「サブエージェント振り分け」) | 無し。driver が自分で作業する。review の fan-out は下の独立 Codex session の gate に回す (PM 994)。`/drive` §9 の項目 5 の「agent」は背景 run だけになり、項目 7 の「agent の昇格」は該当しない |

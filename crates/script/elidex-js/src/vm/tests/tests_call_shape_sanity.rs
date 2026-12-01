@@ -8,10 +8,8 @@
 //! - [`CallableOnly`] (Symbol): a call returns a Symbol and VM admission
 //!   rejects construction. The test checks the TypeError required by §20.4.1.1.
 //! - [`Ordinary`] (Object): both bare-call and `new` succeed.
-//! - [`ConstructorOnly`] (Promise): bare-call throws the canonical
-//!   TypeError emitted at `vm/interpreter_call.rs::call_dispatch` (WebIDL
-//!   §3.7.1 (Interface object) creation algorithm step 1.2 + ECMA-262
-//!   §27.2.3.1 step 1); `new` returns a Promise instance.
+//! - [`ConstructorOnly`] (Promise): ECMA-262 §27.5.3.1 Promise(executor),
+//!   step 1, requires TypeError when NewTarget is undefined.
 //! - [`IllegalConstructor`] (Crypto, FileList, …): BOTH bare-call and
 //!   `new` throw the canonical `"Failed to construct '{name}': Illegal
 //!   constructor"` (WebIDL §3.7.1 (Interface object) creation algorithm
@@ -70,11 +68,7 @@ fn array_both_modes_work() {
 
 #[test]
 fn promise_call_throws_canonical() {
-    // ECMA-262 §27.2.3.1 step 1 — Promise ctor mandate routed through
-    // the single dispatch-side gate.  Pre-Stage 3 this threw
-    // `"Promise constructor cannot be invoked without 'new'"`; post-
-    // Stage 3 it canonicalises to the WebIDL §3.7.1-shape form for
-    // all 66 ctor sites uniformly.
+    // Promise(executor), ECMA-262 §27.5.3.1 step 1. The error message is VM-defined.
     assert_ctor_requires_new("Promise(function(){})", "Promise");
 }
 

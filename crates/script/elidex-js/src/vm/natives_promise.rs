@@ -1,4 +1,4 @@
-//! Promise (ECMA-262 §27.2).
+//! Promise (ECMA-262 §27.5).
 //!
 //! Implements the core Promise state machine — constructor, static
 //! `resolve`/`reject`, and `prototype.then` — with reactions dispatched via
@@ -555,7 +555,7 @@ fn dispatch_unhandled_rejection_event(
     // enters the session event queue or 3-phase dispatch; the loop
     // honours `stopImmediatePropagation` directly.
     //
-    // Initialise `phase` / `current_target` / `dispatch_flag` /
+    // Initialise `phase` / `current_target` /
     // `composed_path` to spec-consistent at-target state so JS
     // observers see `e.eventPhase === 2` (AT_TARGET), `e.currentTarget
     // === document`, and `e.composedPath() === [document]` — matching
@@ -569,7 +569,6 @@ fn dispatch_unhandled_rejection_event(
     event.composed = false;
     event.phase = elidex_plugin::EventPhase::AtTarget;
     event.current_target = Some(document);
-    event.dispatch_flag = true;
     event.composed_path = vec![document];
 
     let doc_wrapper = vm.create_element_wrapper(document);
@@ -709,7 +708,7 @@ fn run_callback(vm: &mut VmInner, func: ObjectId) {
 // Native functions exposed to JS
 // ---------------------------------------------------------------------------
 
-/// `new Promise(executor)` — §27.2.3.1
+/// `new Promise(executor)` — §27.5.3.1
 pub(super) fn native_promise_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -743,28 +742,29 @@ pub(super) fn native_promise_constructor(
     };
 
     let (resolve, reject) = create_resolver_pair(ctx.vm, promise_id);
-    // Executor runs synchronously with `this = undefined` (§27.2.3.1 step 9).
+    // Promise(executor), ECMA-262 §27.5.3.1 step 10: Call with undefined as thisArgument.
     let exec_args = [JsValue::Object(resolve), JsValue::Object(reject)];
     let exec_result = ctx.call_function(executor_id, JsValue::Undefined, &exec_args);
     if let Err(e) = exec_result {
-        // If the executor throws, reject the promise with the thrown value
-        // (spec step 10).  If the promise was already settled (executor
-        // resolved before throwing), this is a no-op.
+        // Promise(executor) (#sec-promise-executor): if the executor call in step 10
+        // completes abruptly, step 11 calls the reject function with the completion value.
         let thrown = ctx.vm.vm_error_to_thrown(&e);
         let _ = settle_promise(ctx.vm, promise_id, true, thrown);
     }
     Ok(JsValue::Object(promise_id))
 }
 
-/// `Promise.resolve(value)` — §27.2.4.7 (ES2021; `Promise.any` shifted
-/// this one down from §27.2.4.5 in earlier editions).
+/// `Promise.resolve` (ECMA-262 §27.5.4.7).
 pub(super) fn native_promise_resolve(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    // Pass-through for Promise instances (§27.2.4.7.1 step 2 when C === %Promise%).
+    // PromiseResolve (§27.5.4.7.1 step 1) reads a promise’s `constructor`; it
+    // returns that promise only if the value matches the supplied constructor.
+    // The VM skips the getter and receiver comparison, suppressing getter errors.
+    // Receiver: VM P4 slice-plan row 9da (`#11-vm-builtin-prototype-static-sweep`).
     if let JsValue::Object(id) = value {
         if matches!(ctx.get_object(id).kind, ObjectKind::Promise(_)) {
             return Ok(value);
@@ -775,8 +775,7 @@ pub(super) fn native_promise_resolve(
     Ok(JsValue::Object(id))
 }
 
-/// `Promise.reject(reason)` — §27.2.4.6 (ES2021; `Promise.any` at §27.2.4.3
-/// shifted `.reject` / `.resolve` down by two).
+/// `Promise.reject` (ECMA-262 §27.5.4.6).
 pub(super) fn native_promise_reject(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
@@ -788,7 +787,7 @@ pub(super) fn native_promise_reject(
     Ok(JsValue::Object(id))
 }
 
-/// `Promise.prototype.then(onFulfilled, onRejected)` — §27.2.5.4
+/// `Promise.prototype.then(onFulfilled, onRejected)` — §27.5.5.4
 pub(super) fn native_promise_prototype_then(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -810,7 +809,7 @@ pub(super) fn native_promise_prototype_then(
     then_impl(ctx.vm, src, on_fulfilled, on_rejected)
 }
 
-/// `Promise.prototype.catch(onRejected)` — §27.2.5.1
+/// `Promise.prototype.catch(onRejected)` — §27.5.5.1
 /// Implemented as sugar for `then(undefined, onRejected)`.
 pub(super) fn native_promise_prototype_catch(
     ctx: &mut NativeContext<'_>,
@@ -831,9 +830,8 @@ pub(super) fn native_promise_prototype_catch(
     then_impl(ctx.vm, src, None, on_rejected)
 }
 
-/// Validate a `then` argument: non-callable values are ignored (treated as
-/// `None` which activates the default passthrough).  Spec §27.2.5.4 steps
-/// 3–4 use `IsCallable(onFulfilled)` the same way.
+/// PerformPromiseThen (ECMA-262 §27.5.5.4.1 steps 3–6) selects each handler
+/// according to whether it is callable.
 fn coerce_then_handler(
     ctx: &NativeContext<'_>,
     val: Option<JsValue>,

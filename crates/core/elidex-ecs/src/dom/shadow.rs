@@ -525,6 +525,70 @@ impl EcsDom {
             .filter(|&host| self.world.contains(host))
     }
 
+    // P2-A private entry points; B supplies the first production callers.
+    #[allow(dead_code)]
+    pub(super) fn checked_structural_children(
+        &self,
+        owner: Entity,
+    ) -> (Vec<Entity>, Result<(), super::tree::StructuralStop>) {
+        let mut children = Vec::new();
+        let result = self.checked_shadow_root(owner).and_then(|root| {
+            self.walk_structural_children(owner, root.unwrap_or(owner), |child| {
+                if self.world.get::<&ShadowRoot>(child).is_err() {
+                    children.push(child);
+                }
+            })
+        });
+        (children, result)
+    }
+
+    fn checked_shadow_root(
+        &self,
+        host: Entity,
+    ) -> Result<Option<Entity>, super::tree::StructuralStop> {
+        let Ok(link) = self.world.get::<&ShadowHost>(host) else {
+            return Ok(None);
+        };
+        let root = link.shadow_root;
+        self.verify_attachment(host, root)?;
+        Ok(Some(root))
+    }
+
+    #[allow(dead_code)] // P2-B inverse traversal.
+    pub(super) fn checked_shadow_host(
+        &self,
+        root: Entity,
+    ) -> Result<Option<Entity>, super::tree::StructuralStop> {
+        let Ok(link) = self.world.get::<&ShadowRoot>(root) else {
+            return Ok(None);
+        };
+        let host = link.host;
+        self.verify_attachment(host, root)?;
+        Ok(Some(host))
+    }
+
+    fn verify_attachment(
+        &self,
+        host: Entity,
+        root: Entity,
+    ) -> Result<(), super::tree::StructuralStop> {
+        let invalid = super::tree::StructuralStop::InvalidRedirect(root);
+        if host == root
+            || self.get_shadow_root(host) != Some(root)
+            || self.shadow_host(root) != Some(host)
+        {
+            return Err(invalid);
+        }
+        let mut attached = false;
+        self.walk_structural_children(host, host, |child| attached |= child == root)
+            .map_err(|_| invalid)?;
+        if attached {
+            Ok(())
+        } else {
+            Err(invalid)
+        }
+    }
+
     /// Returns the composed children for layout/render traversal.
     ///
     /// - Shadow host -> shadow root's children (skip shadow root entity itself)

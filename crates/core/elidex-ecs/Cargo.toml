@@ -18,8 +18,10 @@ url.workspace = true
 elidex-plugin.workspace = true
 
 [features]
-# Test fixtures only: the argumentless (ownerless) node creators. Enabled from
-# `[dev-dependencies]` only — never from a normal or build dependency.
+# Test fixtures only: the argumentless (ownerless) node creators, the adopt-walk
+# counter (`adopt_walks`) and the append-panic countdown
+# (`EcsDom::arm_append_panic_fixture`). Enabled from `[dev-dependencies]` only —
+# never from a normal or build dependency.
 fixtures = []
 
 [lints]

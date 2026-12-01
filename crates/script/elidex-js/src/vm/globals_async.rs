@@ -8,7 +8,7 @@ use super::value::{JsValue, PropertyKey, PropertyValue};
 use super::{NativeFn, VmInner};
 
 impl VmInner {
-    /// Promise constructor + prototype (ECMA-262 §27.2).
+    /// Promise constructor + prototype (ECMA-262 §27.5).
     ///
     /// Registers `Promise` as a constructable native function with static
     /// methods (`resolve`, `reject`, `all`, `allSettled`, `race`, `any`)
@@ -35,7 +35,7 @@ impl VmInner {
         ]);
         self.promise_prototype = Some(proto_id);
 
-        // Promise constructor (`new`-only per ECMA-262 §27.2.3.1 step 1
+        // Promise constructor (`new`-only per ECMA-262 §27.5.3.1 step 1
         // — NewTarget undefined throws TypeError, enforced at dispatch
         // via `CallShape::ConstructorOnly`).
         let ctor_id = self.create_constructor_only_function("Promise", native_promise_constructor);

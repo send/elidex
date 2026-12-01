@@ -13,7 +13,7 @@ const THOROUGH_END_TAGS: &[&str] = &[
     "tbody", "td", "tfoot", "th", "thead", "tr",
 ];
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
     /// §13.2.6.3 "generate implied end tags": while the current node is one of
     /// the implied-end-tag elements, pop it off the stack of open elements.
     pub(super) fn generate_implied_end_tags(&mut self) {

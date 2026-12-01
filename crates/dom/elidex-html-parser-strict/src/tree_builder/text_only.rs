@@ -8,7 +8,7 @@ use crate::tokenizer::states::State;
 use crate::tokenizer::token::TagToken;
 use crate::StrictParseError;
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
     /// Shared body of §13.2.6.2: insert the element, switch the tokenizer into
     /// `raw_state` (RAWTEXT / RCDATA / script data), save the original
     /// insertion mode, then switch to "text".
