@@ -94,16 +94,63 @@ fn textarea_validity_too_long_when_max_length_exceeded() {
 }
 
 #[test]
-fn textarea_max_length_negative_resets_constraint() {
-    // Regression test for C-2 — `maxLength = -1` must clear the
-    // constraint (state.maxlength = None), matching HTML
-    // §4.10.5.1.13 reflection rules.
-    let out = run("var t = document.createElement('textarea'); \
-         t.maxLength = 3; \
-         t.maxLength = -1; \
-         t.value = 'abcdef'; \
-         '' + t.validity.tooLong;");
-    assert_eq!(out, "false");
+fn rejected_length_setters_preserve_validity() {
+    for tag in ["textarea", "input"] {
+        for (property, flag, value) in [
+            ("maxLength", "tooLong", "abcdef"),
+            ("minLength", "tooShort", "a"),
+        ] {
+            let out = run(&format!(
+                "var c = document.createElement('{tag}'); c.{property} = 3; c.value = '{value}';
+                 var before = c.validity.{flag}; var error = 'none';
+                 try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
+                 error + '/' + before + '/' + c.validity.{flag};"
+            ));
+            assert_eq!(out, "IndexSizeError/true/true", "{tag}.{property}");
+        }
+    }
+}
+
+#[test]
+fn reflected_length_getters_parse_html_non_negative_integers() {
+    for tag in ["input", "textarea"] {
+        for (raw, expected) in [
+            (" +5px", 5),
+            ("-0px", 0),
+            ("-2", -1),
+            ("junk", -1),
+            ("2147483647", i32::MAX),
+            ("2147483648", -1),
+        ] {
+            let out = run(&format!(
+                "var c = document.createElement('{tag}');
+                 c.setAttribute('maxlength', '{raw}'); c.setAttribute('minlength', '{raw}');
+                 var values = c.maxLength + '/' + c.minLength;
+                 c.removeAttribute('maxlength'); c.removeAttribute('minlength');
+                 values + '/' + c.maxLength + '/' + c.minLength;"
+            ));
+            assert_eq!(out, format!("{expected}/{expected}/-1/-1"), "{tag} {raw}");
+        }
+    }
+}
+
+#[test]
+fn input_select_size_reflect_html_integers_with_element_defaults() {
+    for (tag, default) in [("input", 20), ("select", 0)] {
+        for (raw, expected) in [
+            (" +5px", 5),
+            ("0", default),
+            ("-1", default),
+            ("2147483647", i32::MAX),
+            ("2147483648", default),
+        ] {
+            let out = run(&format!(
+                "var c = document.createElement('{tag}'); c.setAttribute('size', '{raw}');
+                 var parsed = c.size; c.removeAttribute('size'); parsed + '/' + c.size;"
+            ));
+            assert_eq!(out, format!("{expected}/{default}"), "{tag} {raw}");
+        }
+    }
 }
 
 #[test]

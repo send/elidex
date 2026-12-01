@@ -235,16 +235,16 @@ fn input_required_round_trip() {
 }
 
 #[test]
-fn input_max_length_negative_removes_attribute() {
-    // R19 F1 regression — HTML §6.13.1 reflection rule for
-    // unsigned-long length attrs: negative values clear the
-    // content attribute (IDL getter falls back to default -1)
-    // rather than persist `maxlength="-1"`.
-    let out = run("var i = document.createElement('input'); \
-         i.maxLength = 10; \
-         i.maxLength = -1; \
-         '' + i.hasAttribute('maxlength') + '/' + i.maxLength;");
-    assert_eq!(out, "false/-1");
+fn input_negative_length_setters_preserve_attribute() {
+    // HTML §2.6.1 long setter step 1 throws before step 2 writes.
+    for (property, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
+        let out = run(&format!(
+            "var c = document.createElement('input'); c.setAttribute('{attr}', '003');
+             var error = 'none'; try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
+             error + '/' + c.getAttribute('{attr}') + '/' + c.{property};"
+        ));
+        assert_eq!(out, "IndexSizeError/003/3", "{property}");
+    }
 }
 
 #[test]

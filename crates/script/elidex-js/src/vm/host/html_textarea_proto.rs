@@ -475,25 +475,6 @@ fn native_textarea_set_readonly(
 // Long (i32) reflect — `cols` / `rows` / `maxLength` / `minLength`
 // ---------------------------------------------------------------------------
 
-fn long_get(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    method: &str,
-    attr: &str,
-    default: i32,
-) -> Result<JsValue, VmError> {
-    let Some(entity) = require_textarea_receiver(ctx, this, method)? else {
-        return Ok(JsValue::Number(f64::from(default)));
-    };
-    let v = ctx
-        .host()
-        .dom()
-        .get_attribute(entity, attr)
-        .and_then(|s| s.parse::<i32>().ok())
-        .unwrap_or(default);
-    Ok(JsValue::Number(f64::from(v)))
-}
-
 fn long_set(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -514,15 +495,6 @@ fn long_set(
 /// §2.6.1 "limited to only positive numbers with fallback" rule via the
 /// engine-independent [`parse_positive_with_fallback`] helper (min 1, max
 /// 2147483647, else `default`).
-///
-/// This is the marshalling boundary (read attr → reflect via form-core →
-/// return), NOT the generic whole-string [`long_get`] parse the length
-/// (`maxLength` / `minLength`) getters use: the positive-with-fallback rule
-/// is what value sanitization and layout apply (`from_textarea_element` /
-/// the `rows`/`cols` reconciler arm), so routing the getter through the same
-/// helper keeps `textarea.rows` in agreement with the rendered row/column
-/// count for `rows="5px"` (→ 5) and `rows="0"` (→ default), which the plain
-/// `i32::parse` in `long_get` diverged from.
 fn positive_long_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -575,7 +547,13 @@ fn native_textarea_get_max_length(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    long_get(ctx, this, "maxLength", "maxlength", -1)
+    super::form_state_sync::length_attr_get(
+        ctx,
+        this,
+        "maxLength",
+        "maxlength",
+        require_textarea_receiver,
+    )
 }
 
 fn native_textarea_set_max_length(
@@ -598,7 +576,13 @@ fn native_textarea_get_min_length(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    long_get(ctx, this, "minLength", "minlength", -1)
+    super::form_state_sync::length_attr_get(
+        ctx,
+        this,
+        "minLength",
+        "minlength",
+        require_textarea_receiver,
+    )
 }
 
 fn native_textarea_set_min_length(

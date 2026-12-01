@@ -332,8 +332,7 @@ sel_bool_attr!(
     "autofocus"
 );
 
-// size — long reflect, default 0 (HTML §4.10.7).  Default rendering
-// size is browser-dependent; the IDL value mirrors the attribute.
+// HTML §4.10.7 size reflects an unsigned long with default zero.
 fn native_select_get_size(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -342,12 +341,8 @@ fn native_select_get_size(
     let Some(entity) = require_select_receiver(ctx, this, "size")? else {
         return Ok(JsValue::Number(0.0));
     };
-    let v = ctx
-        .host()
-        .dom()
-        .get_attribute(entity, "size")
-        .and_then(|s| s.parse::<i32>().ok())
-        .unwrap_or(0);
+    let raw = ctx.host().dom().get_attribute(entity, "size");
+    let v = elidex_form::reflected_nonnegative(raw.as_deref(), 0);
     Ok(JsValue::Number(f64::from(v)))
 }
 

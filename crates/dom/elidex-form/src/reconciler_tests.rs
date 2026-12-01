@@ -867,3 +867,46 @@ fn rows_init_and_arm_agree_on_fallback() {
         "arm and init produce identical FCS.rows"
     );
 }
+
+#[test]
+fn numeric_length_constraints_match_at_init_and_reconciliation() {
+    for tag in ["input", "textarea"] {
+        let (mut dom, e) = setup(tag, &[("maxlength", " +5px"), ("minlength", "-0px")]);
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (Some(5), Some(0)));
+        });
+        for attr in ["maxlength", "minlength"] {
+            assert!(dom.set_attribute(e, attr, "2147483648px").did_set);
+        }
+        with_fcs(&dom, e, |s| {
+            assert_eq!(
+                (s.maxlength, s.minlength),
+                (Some(2_147_483_648), Some(2_147_483_648))
+            );
+        });
+        dom.remove_attribute(e, "maxlength");
+        dom.remove_attribute(e, "minlength");
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (None, None));
+        });
+    }
+}
+
+#[test]
+fn numeric_size_init_and_mutation_agree() {
+    for (tag, default) in [("input", 20), ("select", 1)] {
+        let (mut dom, e) = setup(tag, &[("size", "+5px")]);
+        assert_eq!(with_fcs(&dom, e, |s| s.size), 5);
+        assert!(dom.set_attribute(e, "size", " 7px").did_set);
+        assert_eq!(with_fcs(&dom, e, |s| s.size), 7);
+        dom.remove_attribute(e, "size");
+        assert_eq!(with_fcs(&dom, e, |s| s.size), default);
+    }
+    let (mut dom, e) = setup("select", &[("multiple", ""), ("size", "x")]);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 4);
+    dom.remove_attribute(e, "multiple");
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 1);
+    dom.set_attribute(e, "size", "0");
+    dom.set_attribute(e, "multiple", "");
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 0);
+}
