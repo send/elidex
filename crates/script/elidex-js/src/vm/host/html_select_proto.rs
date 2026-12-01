@@ -465,7 +465,7 @@ fn native_select_get_selected_options(
     // is true per HTML §4.10.10.2 — backed by
     // `CollectionFilter::SelectedOptions`, which expresses the full
     // selectedness algorithm: any explicit `selected` attribute
-    // wins, otherwise (non-multiple, display size <= 1) the first
+    // wins, otherwise (non-multiple, display size == 1) the first
     // non-disabled option is the implicit default.  Multi-selects
     // and listbox selects (size > 1) only surface options with
     // explicit `selected`.  No `[SameObject]` cache: the spec

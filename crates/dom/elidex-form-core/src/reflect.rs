@@ -51,7 +51,8 @@ pub fn reflected_nonnegative(value: Option<&str>, default: i32) -> i32 {
         .unwrap_or(default)
 }
 
-/// HTML §2.6.1 positive-with-fallback getter for input size and textarea rows/cols.
+/// Shared HTML §2.6.1 getter for input size (limited to only positive
+/// numbers, default 20) and textarea rows/cols (positive with fallback).
 #[must_use]
 pub fn parse_positive_with_fallback(value: Option<&str>, default: u32) -> u32 {
     parse_nonnegative_integer(value)

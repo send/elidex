@@ -15,35 +15,7 @@ use crate::{FormControlState, SelectOption};
 /// `init_select_options` etc.).
 pub use elidex_dom_api::element::is_option_disabled;
 
-/// HTML §4.10.10.2 "ask for a reset" implicit-default predicate.
-///
-/// Returns `true` when a `<select>`'s implicit default selection (the
-/// first non-disabled option) is in effect: the select must not be
-/// `multiple` AND its display size must be 1.  Display size = parsed
-/// positive `size` attribute, defaulting to 1 when missing / "0" /
-/// invalid.
-///
-/// Four call sites (`selectedIndex` getter / `value` getter /
-/// `init_select_options` / `populate_selected_options`) must agree
-/// on this gate so the surfaces stay consistent.
-#[must_use]
-pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
-    if dom
-        .world()
-        .get::<&Attributes>(select)
-        .is_ok_and(|a| a.contains("multiple"))
-    {
-        return false;
-    }
-    let display_size = dom
-        .world()
-        .get::<&Attributes>(select)
-        .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
-    display_size <= 1
-}
+pub use elidex_dom_api::live_collection::select_uses_implicit_default;
 
 /// Resolve `<select>.selectedIndex` (HTML §4.10.10.2).
 ///
@@ -360,10 +332,8 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
         return;
     }
 
-    // HTML spec §4.10.5: if no option is selected, select the first non-disabled
-    // option — but only for single-select without explicit size > 1.
-    // For `<select multiple>` or `<select size="N">` (N > 1), no auto-selection.
-    if selected_index < 0 && !options.is_empty() && !state.multiple && state.size <= 1 {
+    // HTML §4.10.7 selectedness setting algorithm, step 6.
+    if selected_index < 0 && select_uses_implicit_default(dom, entity) {
         for (i, opt) in options.iter().enumerate() {
             if !opt.disabled {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]

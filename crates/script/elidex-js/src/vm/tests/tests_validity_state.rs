@@ -100,12 +100,50 @@ fn rejected_length_setters_preserve_validity() {
             ("maxLength", "tooLong", "abcdef"),
             ("minLength", "tooShort", "a"),
         ] {
-            let out = run(&format!(
-                "var c = document.createElement('{tag}'); c.{property} = 3; c.value = '{value}';
+            let mut vm = Vm::new();
+            let mut session = SessionCore::new();
+            let mut dom = EcsDom::new();
+            let doc = build_doc(&mut dom);
+            // SAFETY: session and DOM outlive both bindings and are accessed
+            // directly only while the VM is unbound.
+            #[allow(unsafe_code)]
+            unsafe {
+                bind_vm(&mut vm, &mut session, &mut dom, doc);
+            }
+            vm.eval(&format!(
+                "globalThis.c = document.createElement('{tag}'); document.body.appendChild(c);"
+            ))
+            .unwrap();
+            vm.unbind();
+            let control = dom
+                .world()
+                .query::<(elidex_ecs::Entity, &elidex_form::FormControlState)>()
+                .iter()
+                .next()
+                .unwrap()
+                .0;
+            let edit =
+                elidex_form::apply_user_edit(&mut dom, control, |f| f.insert_at_cursor(value))
+                    .unwrap();
+            assert!(edit.changed);
+            // Tighten the limit after the user edit so maxlength cannot truncate it.
+            #[allow(unsafe_code)]
+            unsafe {
+                bind_vm(&mut vm, &mut session, &mut dom, doc);
+            }
+            let result = vm
+                .eval(&format!(
+                    "c.{property} = 3;
                  var before = c.validity.{flag}; var error = 'none';
                  try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
                  error + '/' + before + '/' + c.validity.{flag};"
-            ));
+                ))
+                .unwrap();
+            let JsValue::String(sid) = result else {
+                panic!("expected string, got {result:?}")
+            };
+            let out = vm.inner.strings.get_utf8(sid);
+            vm.unbind();
             assert_eq!(out, "IndexSizeError/true/true", "{tag}.{property}");
         }
     }

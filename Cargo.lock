@@ -1950,6 +1950,7 @@ dependencies = [
  "elidex-css",
  "elidex-custom-elements",
  "elidex-ecs",
+ "elidex-form-core",
  "elidex-plugin",
  "elidex-script-session",
  "elidex-style",

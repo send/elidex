@@ -56,7 +56,7 @@ pub enum CollectionFilter {
     /// option carries `selected`, the **first non-disabled option**
     /// is included as the implicit default — but only when the
     /// owning `<select>` is non-multiple AND its display size is 1
-    /// (parsed from the `size` attribute, missing / "0" / invalid →
+    /// (parsed from the `size` attribute, missing / invalid →
     /// default 1).  Listbox-style selects (`size > 1`) and `multiple`
     /// selects yield an empty collection when no option has
     /// `selected`.  Backs `HTMLSelectElement.selectedOptions` (HTML
@@ -329,28 +329,7 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         }
         return;
     }
-    // Implicit default per HTML §4.10.10.2 ("ask for a reset"):
-    // only non-multiple selects with `display size == 1` pick the
-    // first non-disabled option.  Multi-select OR `<select
-    // size="N">` (N > 1, listbox style) yields an empty
-    // `selectedOptions`.  "Display size" is the parsed `size`
-    // attribute (positive integer) — missing / "0" / invalid →
-    // default 1 (matching `elidex_form::init_select_options`).
-    let multiple = dom
-        .world()
-        .get::<&Attributes>(root)
-        .is_ok_and(|a| a.contains("multiple"));
-    if multiple {
-        return;
-    }
-    let display_size = dom
-        .world()
-        .get::<&Attributes>(root)
-        .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
-    if display_size > 1 {
+    if !select_uses_implicit_default(dom, root) {
         return;
     }
     for opt in &options {
@@ -359,6 +338,16 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
             return;
         }
     }
+}
+
+/// HTML §4.10.7 selectedness setting algorithm, step 6. Only a single
+/// select with display size one implicitly selects its first enabled option.
+#[must_use]
+pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
+    let attrs = dom.world().get::<&Attributes>(select).ok();
+    let multiple = attrs.as_ref().is_some_and(|a| a.contains("multiple"));
+    let size = attrs.as_ref().and_then(|a| a.get("size"));
+    !multiple && elidex_form_core::select_display_size(size, multiple) == 1
 }
 
 /// `DirectChildrenByTagName` walker — direct children of `root`
