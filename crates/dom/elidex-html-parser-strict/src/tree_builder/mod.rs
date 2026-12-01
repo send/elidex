@@ -122,7 +122,8 @@ impl<'d> TreeBuilder<'d> {
     /// a fresh dom this function owns. Strict success always reports an empty
     /// error list, no detected encoding (`&str` input), and
     /// [`ParseTier::Clean`] — strict only reaches this point on conforming
-    /// HTML5 (the `§11.3` Tier-1 happy path).
+    /// HTML5 (the Tier-1 happy path of the design doc's degradation model,
+    /// `docs/design/ja/11-parser-design.md` `§11.3`).
     fn build_document(
         html: &str,
         allow_declarative_shadow: bool,
