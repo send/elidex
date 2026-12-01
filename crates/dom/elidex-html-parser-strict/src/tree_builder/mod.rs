@@ -360,10 +360,10 @@ impl<'d> TreeBuilder<'d> {
     /// each to the current insertion mode, reprocessing across mode switches,
     /// until a mode reaches "stop parsing" (returns `Ok(())`).
     ///
-    /// Shared by document parsing ([`Self::build_document`]) and §13.4 fragment parsing
-    /// ([`Self::build_fragment`]); only what each does with the finished tree
-    /// differs (a [`ParseResult`] vs. the fragment root's detached children),
-    /// not how tokens are driven.
+    /// Shared by document parsing ([`Self::build_document`]) and §13.4
+    /// fragment parsing ([`Self::build_fragment`]); only what each does with
+    /// the finished tree differs (a [`ParseResult`] vs. the fragment root's
+    /// detached children), not how tokens are driven.
     fn drive(&mut self) -> Result<(), StrictParseError> {
         loop {
             // §13.2.5.42 tokenizer feedback: mirror the adjusted current
