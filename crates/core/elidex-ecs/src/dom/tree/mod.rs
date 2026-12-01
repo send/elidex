@@ -17,6 +17,9 @@
 
 mod mutation;
 mod navigation;
+pub(super) use navigation::StructuralStop;
+#[cfg(test)]
+pub(super) use navigation::STRUCTURAL_EDGE_STEPS;
 mod teardown;
 mod walkers;
 

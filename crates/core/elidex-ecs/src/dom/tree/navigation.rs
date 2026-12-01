@@ -8,7 +8,61 @@ use super::super::{ChildrenIter, ChildrenIterRev, EcsDom, MAX_ANCESTOR_DEPTH};
 use crate::components::{NodeKind, ShadowRoot, TagType};
 use hecs::Entity;
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::dom) static STRUCTURAL_EDGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Evidence at the first edge that failed verification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::dom) enum StructuralStop {
+    MissingRelation(Entity),
+    InconsistentLink(Entity),
+    Repeated(Entity),
+    InvalidRedirect(Entity),
+}
+
 impl EcsDom {
+    /// Walk physical edges, including internal roots, in sibling order. An
+    /// incoming edge is admitted before testing its outgoing edge. The caller
+    /// decides whether to expose a verified physical child.
+    pub(in crate::dom) fn walk_structural_children(
+        &self,
+        owner: Entity,
+        parent: Entity,
+        mut admit: impl FnMut(Entity),
+    ) -> Result<(), StructuralStop> {
+        use StructuralStop::{InconsistentLink, MissingRelation, Repeated};
+        let (mut next, last) = self
+            .read_rel(parent, |r| Some((r.first_child, r.last_child)))
+            .ok_or(MissingRelation(parent))?;
+        let mut previous = None;
+        let mut visited = HashSet::new();
+        while let Some(child) = next {
+            #[cfg(test)]
+            STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
+            if child == owner || child == parent || last.is_none() || previous == last {
+                return Err(InconsistentLink(child));
+            }
+            if !visited.insert(child) {
+                return Err(Repeated(child));
+            }
+            let (actual_parent, predecessor, successor) = self
+                .read_rel(child, |r| Some((r.parent, r.prev_sibling, r.next_sibling)))
+                .ok_or(MissingRelation(child))?;
+            if actual_parent != Some(parent) || predecessor != previous {
+                return Err(InconsistentLink(child));
+            }
+            admit(child);
+            previous = Some(child);
+            next = successor;
+        }
+        if previous != last {
+            return Err(InconsistentLink(last.unwrap_or(parent)));
+        }
+        Ok(())
+    }
+
     // ---- Tree navigation ----
 
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
