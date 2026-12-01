@@ -107,7 +107,7 @@ enum FrameThisRepr {
 
 /// `CallFrame::this_env`: the record GetThisEnvironment reaches from this
 /// frame.  Readers go through `VmInner::this_binding`; the collector
-/// through [`FrameThisEnv::gc_edge`].
+/// through `FrameThisEnv::gc_edge`.
 pub struct FrameThisEnv(FrameThisRepr);
 
 impl FrameThisEnv {
