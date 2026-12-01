@@ -18,7 +18,8 @@ Rev 2.4 left at 2.3, corrected; umbrella §0.3); **Rev 3.1 (PM 1303 / PM 1305)**
 the entry and pushes it (§4.1; PM 1305); branch (iii)'s open input from the synchronous `unhandledrejection` dispatch
 (§4.0, §3; PM 1305); one list of what stays open in step 4.2 (§1 Out); the `// Readers:` comment (§1, §2, §9); the
 state-shape reason (§4.1); PM 1206's reason marked superseded (§4.1 "Placement"); the top-level binding of §5.2;
-umbrella §0.3), for `/elidex-plan-review` R2 (a full review). Not ratified. Lane:
+umbrella §0.3); `957db69c` (PR-2 Rev 3.2's sibling edits, no mechanism, cell or mutant change): §5.5 notes that
+PR-2 §4.3b forces no tie, §6 names §4.3b beside §4.3 as M2's kill on PR-2's tree, §8 starts from PR-2's ~745, for `/elidex-plan-review` R2 (a full review). Not ratified. Lane:
 VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4); this PR closes it (umbrella §6). It lands after
 PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and PR-2 (`docs/plans/2026-11-vm-timer-rearm-clock.md`);
 the order PR-1 → PR-2 → PR-3 was ruled by PM 1214 (umbrella §5).

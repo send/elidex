@@ -1,6 +1,6 @@
 # Timer re-arm clock — PR-2 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 3.1 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
+**Status**: Rev 3.3 (plan-review R2 folded, PM 1199; R2's focused re-checks folded, PM 1207; Rev 2.0: the step-4.2
 fire order — the start-order `seq`, its cells and mutants — moved to PR-3, PM 1212; Rev 2.1: the in-callback cell
 for this PR's own effect on branch (ii) added, PM 1222; Rev 2.2: re-derived on PR-1's drain-local first re-arm,
 which replaces the generation stamp of Rev 2.1's base, PM 1277; Rev 2.3: the D-2 focused re-check at `c7e53641`
@@ -21,7 +21,11 @@ both forms and follows the slot that survives its re-eval (§2), the step-9.7 ro
 overflow (§1 item 2, §3, §8), the Bound cell §4.3b that pins PR-1 §1.3 "Bound" on this tree (§4, §5 M2, §7, §8),
 one ground for the in-drain continuation at its sibling sites and its level-(2) reason (§1 item 3, §2), the state
 shape (§1), §4.1b on `with_bound_vm`, the cites of §2 / §3 and §8's landing items; siblings: umbrella §2 c×d, §3
-§8.1.4.7 row, §6, PR-1 §1.3 "Bound", PR-3 §5 / §6 / §8), for
+§8.1.4.7 row, §6, PR-1 §1.3 "Bound", PR-3 §5 / §6 / §8); **Rev 3.3**: focused re-check of `957db69c` folded (the
+one-ground grep, engine.rs:320-322, the §5.1 list) — §1 item 3's command restricted to the three files with its
+exempt lines named and its control re-run (IMP-1), `drain_reactions`' comment joins the rewrite set with §4.13.7
+(§1 item 3, §2; MIN-1), umbrella §5.1 lists §4.3b (MIN-2), §8's item; the headline Rev, which Rev 3.2 left at 3.1,
+corrected, for
 `/elidex-plan-review` as a slice
 under the umbrella. Not ratified. Lane: VM P4. Slot:
 `#11-vm-timer-interval-cadence-restart` (owner VM P4); the slot stays open after this PR (PR-3 closes it, umbrella
@@ -93,24 +97,56 @@ re-reads every anchor at its own base.
    ToNumber"; umbrella §0.2).
    **One ground for the in-drain continuation** (slice review A2 MIN (a); CLAUDE.md "One issue, one way"). The
    checkpoint's doc drops "boa parity" as the ground of the per-fire task / reaction drain (§2); the same behaviour
-   is grounded on boa at three sibling sites in the same crate, which take the same wording (§2's checkpoint-doc
+   is grounded on boa at four sibling sites in the same crate, which take the same wording (§2's checkpoint-doc
    row: a VM-defined in-drain continuation, permitted by "HTML §8.1.7.3 processing model", step 2.1, and kept so a
-   later same-tick timer observes the work an earlier fire enqueued) or point to that doc. Comments and assertion
-   messages only; no behaviour, assertion or test name changes. At `01426656`:
+   later same-tick timer observes the work an earlier fire enqueued) or point to the doc that states it. Comments and
+   assertion messages only; no behaviour, assertion or test name changes. At `01426656`:
    - `crates/script/elidex-js/src/engine.rs:152-161` (`settle_tasks_and_reactions`' doc): the clause "boa gets this
      for free by routing event dispatch and timer callbacks through `eval`" is dropped as a ground; the doc keeps why
      the method exists (the VM fires listeners / timers through the call path, so the queued work would otherwise
      wait for a later `eval`) and states the settle on this turn as the same VM-defined continuation, step 2.1;
+   - `engine.rs:320-322` (`drain_reactions`' comment, the event-dispatch turn's call of the same method; focused
+     re-check of `957db69c`, MIN-1): "boa's `drain_reactions` does exactly this (`drain_queued_events` then CE
+     reactions); the VM reaches both via `settle_tasks_and_reactions`" becomes a pointer to the rewritten `:152-161`
+     doc — one stated ground for the method, at the method. The same line's "(WHATWG HTML §4.13.6)" is stale (§4.13.6
+     is "The customelementregistry attribute"); the rewritten line carries "WHATWG HTML §4.13.7 Custom element
+     reactions" (§2's `drain_reactions` row; `webref heading html 4.13.7`). The rest of the comment (`:314-319`,
+     `:323-328`) is unchanged;
    - `engine.rs:336-338` (`drain_timers`' comment): "matching boa, which runs each ready timer through `eval`" becomes
      a pointer to `drain_timer_fire_checkpoint`'s doc (the continuation and its reason);
    - `crates/script/elidex-js/src/tests_engine_s1a.rs:146` and `:180` (the two cells' comments, "boa runs each ready
      timer through `eval`"): the cell's purpose is stated as the per-fire checkpoint's reason; the provenance tags
      `Codex PR327 R4` / `Codex PR327 R7 (Ihvwj)` are kept and R4's "(boa parity)" goes; `:173` and `:203` (assertion messages ending "(boa parity)" / "per-timer drain, boa
      parity"): the clause becomes "(per-fire checkpoint)".
-   Re-runnable: `git grep -n -i 'boa' <rev> -- crates/script/elidex-js/src | /usr/bin/grep -i -E
-   'timer|ready|per.fire|per-timer'` lists exactly those six lines and `natives_timer.rs:298` at `01426656` (the
-   control), and none of the seven on this PR's head. `engine.rs:320-325` (the dispatch checkpoint's note on boa's
-   `drain_reactions`) is the event-dispatch turn, not the timer's continuation, and is not this item's.
+   Re-runnable (focused re-check of `957db69c`, IMP-1: Rev 3.2's filter `grep -i -E 'timer|ready|per.fire|per-timer'`
+   also matched "already" / "cutover-ready" elsewhere in the crate, so its control was false): restricted to the
+   three files the item touches, with the boa lines that are not this item's excluded by their content —
+
+   ```sh
+   F='crates/script/elidex-js/src/engine.rs crates/script/elidex-js/src/tests_engine_s1a.rs crates/script/elidex-js/src/vm/natives_timer.rs'
+   git grep -n -i boa <rev> -- $F | /usr/bin/grep -v -F -e 'unlike boa' -e 'boa→VM cutover' -e 'boa-vm-cutover-s1-plan'   # (a) this item's lines
+   git grep -n -i boa <rev> -- $F | /usr/bin/grep -F -e 'unlike boa' -e 'boa→VM cutover' -e 'boa-vm-cutover-s1-plan'      # (b) the exempt lines
+   ```
+
+   Control at `01426656` (run 12-01; unfiltered, the same `git grep` prints 11 lines = (a) 8 + (b) 3): (a) prints
+   exactly the eight lines of this item and of `drain_timer_fire_checkpoint`'s doc (§2) —
+
+   ```text
+   01426656:crates/script/elidex-js/src/engine.rs:152:    /// boa gets this for free by routing event dispatch and timer callbacks
+   01426656:crates/script/elidex-js/src/engine.rs:320:        // (WHATWG HTML §4.13.6) their DOM mutations enqueued. boa's
+   01426656:crates/script/elidex-js/src/engine.rs:337:        // reaction drain) **per fired timer** — matching boa, which runs each
+   01426656:crates/script/elidex-js/src/tests_engine_s1a.rs:146:    // Codex PR327 R4 (boa parity): boa runs each ready timer through `eval()`,
+   01426656:crates/script/elidex-js/src/tests_engine_s1a.rs:173:        "drain_timers must settle same-window tasks the timer callback enqueued (boa parity)"
+   01426656:crates/script/elidex-js/src/tests_engine_s1a.rs:180:    // Codex PR327 R7 (Ihvwj): boa runs each ready timer through `eval`, which
+   01426656:crates/script/elidex-js/src/tests_engine_s1a.rs:203:        "the 2nd timer must observe the 1st timer's postMessage (per-timer drain, boa parity)"
+   01426656:crates/script/elidex-js/src/vm/natives_timer.rs:298:    /// timer observes the work an earlier fire enqueued (boa parity: boa runs
+   ```
+
+   and (b) prints the three lines that are not this item's and do not change: `engine.rs:551` ("unlike boa's
+   `None`-when-unset", the URL default), `tests_engine_s1a.rs:1` ("S1a (boa→VM cutover)", the module's provenance)
+   and `:7` (the path `memory/boa-vm-cutover-s1-plan.md`). On this PR's head: (a) prints nothing — the rewrites carry
+   no "boa" (the ground is stated, not attributed) — and (b) prints the same three lines by content (line numbers may
+   move), which is the head-side control that the `git grep` still reads these files.
 4. **Cells**: the two cadence cells (new), the #681 cell's second drain, the in-callback cell (new) and the Bound
    cell (new) (§4).
 
@@ -134,6 +170,7 @@ judge.
 | `TimerEntry`'s `repeat` field doc (`:27-28`) | the next deadline is the time step 9.7 ended — the callback and the microtasks it queued — (run steps after a timeout, step 2) plus `d` (step 3); no cadence claim of its own |
 | the re-arm comment (`:430-443`, as PR-1 left it) | drops PR-1's deviation sentence, and with it the clause that the held re-arm is due through the previous-deadline anchor; keeps PR-1's cites (9.9–9.12, and the cancellation sentence as PR-1 §2 words it) and its statement that the held re-arm is within its new invocation's step-4.1 wait (VM-defined, termination), and points to the `rearm_start` read for the time. Its fire-order sentence stays a **defect against the spec** ("run steps after a timeout, step 4.2"), restated for this tree as PR-3 §4.0 states it (what the clock leaves open: equal deadlines, which `id` decides — in branch (ii), and in branch (iii) against another interval's re-arm with an older `id`) with its receiver, this slot's PR-3 (`docs/plans/2026-11-vm-timer-fire-order.md`) — CLAUDE.md "TODO 先送り禁止": the receiver is named where the deferral is written |
 | `drain_timers` doc (`:311-312`, as PR-1 left it) | the time phrase only: "re-armed at the time its callback and the microtasks it queued ended, plus the interval"; no new cite |
+| `engine.rs` `drain_reactions`' comment (`:320-322` at `01426656`; §1 item 3) | "WHATWG HTML §4.13.7 Custom element reactions" for the reactions the listeners' DOM mutations enqueued, replacing the stale "§4.13.6" (which is "The customelementregistry attribute"; `webref heading html 4.13.7` / `4.13.6`, run 12-01); the boa clause becomes a pointer to `settle_tasks_and_reactions`' doc (`:152-161`, rewritten per §1 item 3), the one stated ground for the in-turn settle; "WHATWG DOM §2.9 Dispatching events" (`:316`) unchanged (`webref heading dom 2.9`) |
 | `vm/tests/tests_timer.rs:68-70` (the string-delay cell's comment) | "Web IDL §3.2.4.5 long → §3.2.4.9 ConvertToInt, step 4: ToNumber" — the conversion is Web IDL's, before timer initialization steps run, not "§8.7 step 2"; with the **defect against the spec** the cell's input does not reach: the VM stops at ToNumber and skips the rest of ConvertToInt (IntegerPart, the modulo-2^32 wrap; PR-3 §4.0 "The `long` conversion"), receiver `#11-webidl-integer-conversion-canonical`. The cell's assertions are unchanged (`'10'` converts to 10 either way) |
 
 Step numbers read with `webref body html timer-initialisation-steps`, `webref body html
@@ -443,8 +480,9 @@ re-measures at its base.
   parameter, `repeat: interval_repeat`, the re-arm's `repeat: Some(repeat)`, `abort_statics.rs`'s `repeat: None`) —
   no new writer of `repeat` — and `interval_repeat` is still `delay.max(…MIN_INTERVAL_REPEAT_MS…)` of a
   `clamp_delay_to_duration` result.
-- One ground for the in-drain continuation (§1 item 3): the `boa` pipeline there prints nothing on `<head>`; at
-  `01426656` it prints its seven lines (the control).
+- One ground for the in-drain continuation (§1 item 3): on `<head>`, command (a) there prints nothing and command (b)
+  prints the three exempt lines (`unlike boa's`, `boa→VM cutover`, `boa-vm-cutover-s1-plan`); at `01426656` (a)
+  prints its eight lines and (b) the same three (the control).
 - The Bound cell (§4.3b) is green on this PR's head, and red on (1) at PR-2's base (PR-1's tree); M2 fails it on (1).
   It pins PR-1 §1.3 "Bound", second bullet, the stated reason for landing shape (S).
 - §4 cells green; the red records (§4.1, §4.1b, §4.3, §4.3b) and the §5 table in the PR body.

@@ -17,7 +17,9 @@ its mutants' kills re-derived (§5); the re-arm comment's cancellation cite is c
 cancellation rows with it; §7's `tests_timer.rs` estimate; the headline Rev, which Rev 4.3 left at 4.2, corrected;
 umbrella §0.3); Rev 4.5 (PM 1303 / PM 1305): the umbrella's full re-review at `67d6e0ee` folded — §1.3's sentence on
 what can still fire T before R points to the umbrella's one list of what stays open in step 4.2 (umbrella §1 Out);
-no mechanism, cell or mutant changes. For a slice
+no mechanism, cell or mutant changes; `957db69c` (PR-2 Rev 3.2's sibling edit): §1.3 "What the stop does to the
+order" points to PR-2 §4.3b, which pins its floor-independence bullet on PR-2's tree; no mechanism, cell or mutant
+changes. For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
 `docs/plans/2026-11-vm-timer-fire-order.md`). **Landing shape (S) stacked** (user decision via PM 1291; umbrella §5
