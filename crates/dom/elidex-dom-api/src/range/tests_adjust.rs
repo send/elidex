@@ -54,7 +54,7 @@ fn adjust_ranges_for_removal_container_is_removed() {
 
 #[test]
 fn adjust_ranges_for_removal_descendant_container_collapses() {
-    // WHATWG DOM §5.5 "remove a node" steps 4-6: boundaries whose
+    // WHATWG DOM §5.6 live range pre-remove steps 4–7: boundaries whose
     // container is an inclusive descendant of the removed node must
     // collapse to (parent, index), not just direct-equality containers.
     let mut dom = EcsDom::new();
@@ -122,10 +122,8 @@ fn adjust_ranges_for_insertion_leaves_other_containers_alone() {
 
 #[test]
 fn adjust_ranges_for_replace_data_collapse_inside_splice() {
-    // WHATWG §4.10 "replace data" step 8: boundary `off ∈ [offset,
-    // offset+count]` collapses to `offset`. Test: text="hello", replace
-    // (offset=1, count=3) with "XYZ"; boundary at off=2 (inside region)
-    // → collapses to 1.
+    // DOM §4.10 “replace data” steps 8–9 move both boundaries inside
+    // `(offset, offset + count]` to the splice offset.
     let mut dom = EcsDom::new();
     let t = dom.create_text_ownerless_fixture("hello");
 
@@ -135,14 +133,14 @@ fn adjust_ranges_for_replace_data_collapse_inside_splice() {
     let mut ranges = [r];
     super::adjust_ranges_for_replace_data(&mut ranges, t, 1, 3, 3);
 
-    // Both boundaries fall inside [1, 4] → collapse to 1.
+    // Both boundaries fall inside (1, 4].
     assert_eq!(ranges[0].start_offset, 1);
     assert_eq!(ranges[0].end_offset, 1);
 }
 
 #[test]
 fn adjust_ranges_for_replace_data_shift_past_splice() {
-    // WHATWG §4.10 step 9: boundary `off > offset+count` shifts by
+    // DOM §4.10 steps 10–11 shift start and end strictly beyond the removed span by
     // `new_data_len - count`. Replace (offset=1, count=3, new_data=3)
     // → boundary at off=5 stays at 5 (delta=0).
     // Replace (offset=1, count=3, new_data=5) → boundary at off=5
@@ -230,7 +228,7 @@ fn adjust_ranges_for_split_text_migrates_past_offset() {
 
 #[test]
 fn adjust_ranges_for_normalize_merge_migrates_merged_child() {
-    // WHATWG §4.5 step 6.4: boundary on merged_child at off migrates to
+    // DOM §4.4 normalize() steps 6.1–6.2: a boundary on merged_child at off moves to
     // (prev, prev_old_len + off). prev_old_len = 5 ("hello").
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());

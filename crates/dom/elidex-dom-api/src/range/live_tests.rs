@@ -258,7 +258,7 @@ fn bridge_after_normalize_merge_migrates_to_prev() {
 
 #[test]
 fn bridge_after_normalize_merge_parent_boundary_at_idx_migrates_to_splice_point() {
-    // Spec §4.5 step 6.4: boundary on `parent` at exactly
+    // DOM §4.4 normalize() steps 6.3–6.4: a boundary on `parent` at exactly
     // `merged_child_index` migrates to `(prev, prev_old_len)` — the
     // merge splice point. The LiveRangeBridge applies ONLY the equality
     // case; boundaries at `off > merged_child_index` are handled by
@@ -315,7 +315,7 @@ fn bridge_after_remove_queues_until_finalize() {
     // `child` is still in the tree (we did NOT actually remove it
     // — we only fire the hook for testing). is_ancestor_or_self
     // (child, grandchild) is true, so the boundary collapses to
-    // (parent, 0) per §5.5 step 4.
+    // (parent, 0) per DOM §5.6 live range pre-remove steps 4–5.
 
     // Boundary inside the subtree to be removed.
     let mut r = Range::new(grandchild);
@@ -327,7 +327,7 @@ fn bridge_after_remove_queues_until_finalize() {
 
     // Apply after_remove synchronously with the snapshot. Since
     // the snapshot includes `child` + `grandchild`, the boundary
-    // on `grandchild` collapses to (parent, 0) per §5.5 step 4.
+    // on `grandchild` collapses to (parent, 0) per DOM §5.6 live range pre-remove steps 4–5.
     bridge.after_remove_with_descendants(child, parent, 0, &[child, grandchild], &dom);
 
     reg.with_range(id, &dom, |range, _| {
@@ -363,7 +363,7 @@ fn destroy_entity_collapses_boundary_on_live_descendant() {
     // `after_remove` hook BEFORE orphaning children, so a Range
     // boundary on a still-live descendant of the destroyed subtree
     // is reached via `is_ancestor_or_self` and collapsed to
-    // `(parent, removed_index)` per WHATWG §5.5 remove step 4.
+    // `(parent, removed_index)` per DOM §5.6 live range pre-remove steps 4–5.
     let (mut reg, bridge) = LiveRangeRegistry::new_pair();
     let mut dom = EcsDom::new();
     dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
