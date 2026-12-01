@@ -509,19 +509,9 @@ impl Range {
             }
         }
 
-        // Spec step 8: if node == referenceNode, advance to its next
-        // sibling.  Step 8 references the original argument `node`
-        // (not a fragment member); a DocumentFragment cannot itself
-        // be a child of `parent` (would already be a cycle, rejected
-        // above), so the comparison is only meaningful for the
-        // single-node case.
-        // Use the EXPOSED next sibling (not raw `get_next_sibling`): if `node`
-        // is the last exposed child of a shadow host, its raw next sibling can
-        // be the host's internal `ShadowRoot`, which would leak into the
-        // `apply_insert_before` record's `nextSibling`. Per §4.8 the ShadowRoot
-        // is not a tree sibling, so the exposed accessor is also spec-correct
-        // for step 8's "node's next sibling" (Codex PR426 R1, same class as the
-        // splitText fix).
+        // DOM §5.6 “insert” step 8 advances the reference only when it is
+        // the node being inserted. Read its next tree sibling: the host's
+        // internal ShadowRoot is in a separate tree (DOM §4.8).
         if !is_fragment && reference_node == Some(node) {
             reference_node = dom.next_exposed_sibling(node);
         }
