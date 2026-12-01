@@ -202,11 +202,8 @@ pub(super) fn native_document_get_elements_by_class_name(
         return Ok(JsValue::Null);
     };
     let class_str = coerce_first_arg_to_string(ctx, args)?;
-    // ASCII whitespace per WHATWG DOM §4.2.6.2 + HTML §2.4.5.3
-    // ("ordered set parser"). Matches the element-side splitter in
-    // `LiveCollection`'s `ByClassNames` matcher; `split_whitespace`
-    // would split on Unicode whitespace (e.g. NBSP) the spec
-    // doesn't recognise as a token boundary.
+    // DOM §4.4 parses classNames with the ordered set parser (DOM §1.2).
+    // Split on ASCII whitespace so NBSP stays within a class name.
     let class_names: Vec<String> = class_str
         .split_ascii_whitespace()
         .map(str::to_owned)
