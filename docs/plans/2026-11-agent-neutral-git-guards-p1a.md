@@ -8,7 +8,7 @@ sources, breadth and measurements of §3, the rung of §5, the E2E sites and set
 of §8, §9, §10 and §11). The P1b slice is `docs/plans/2026-11-agent-neutral-git-guards-p1b.md` (the **P1b memo**), which refers
 here instead of restating. Section numbers are those of the single memo the pair was split from, so a section or
 table row absent here is in the P1b memo, and a reference into it names that memo. Ids (the items of the axes
-I–VI, F and T, D1–D42, Q0–Q5, E1–E24, M1–M7, the steps A0–A3 and B0–B3) are unique across the pair; an id not
+I–VI, F and T, D1–D45, Q0–Q5, E1–E24, M1–M8, the steps A0–A3 and B0–B3) are unique across the pair; an id not
 defined in one memo is defined in the other. A retired id is not reused: PM 950 retired D41, V6, A4 and E20–E23.
 §4.8 (the bypass-guard patch) is a third file since PM 916, `docs/plans/2026-11-agent-neutral-git-guards-p1a-bypass-guard.md` (the **bypass-guard memo**); it keeps its section
 number, and a reference to it here names that memo.
@@ -70,7 +70,7 @@ P1b's files (`merge-pr`, `test_merge_pr.py`): P1b memo §1.
 - Installing the shim into the shared repository, or changing any Claude hook (cut-over, §7, PM / user after merge).
 - The Codex PreToolUse / Stop adapters (PLAN rows 4, 9, 11 = P2).
 - **The repo docs that name the old procedure — one list (this is the only copy; §7 points here). Items 1 and 7 are done by #663 (1c50c3d0); items 2–6 are P3b:**
-  1. DONE by #663: `.claude/skills/drive/codex.md` (PLAN §4). Its interim clauses are rewritten or removed by P1a (§7.1 A0) and P1b (P1b memo §7.2 B0, B3).
+  1. DONE by #663: `.claude/skills/drive/codex.md` (PLAN §4). Its interim clauses are rewritten or removed by P1a (§7.1 A0) and P1b (P1b memo §7.2 B3).
   2. P3b: `CLAUDE.md` Workflow "Git" line (`CLAUDE.md:54` at 6cbe39e3): "CI 全 pass を目視確認してから squash merge
      (… この目視が最終ゲート)" — the check becomes `merge-pr` step 10; the line names `merge-pr` instead.
   3. P3b: `CLAUDE.md` Workflow worktree line (`CLAUDE.md:55`): names `~/.claude/hooks/git-push-branch-guard.sh` as what
@@ -97,7 +97,7 @@ Six axes plus two cross-cutting ones. Each invariant has an id and a slice tag; 
 pair's intersection in one line.
 
 **The server layer, stated once** (referenced from I4 and F): the `main-protection` ruleset covers `main` only
-(deletion, non-fast-forward, pull request); its admin bypass was removed on 11-21 (PM). It has no
+(deletion, non-fast-forward, pull request, which requires review threads resolved since 2026-12-01, PM 1337, P1b memo D45); its admin bypass was removed on 11-21 (PM). It has no
 required-status-check rule. Nothing on the server stops a force push to, or a mismatched push into, a feature branch.
 
 **I — one hooks directory serves every linked worktree and every branch.**
@@ -130,8 +130,8 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
     adapter sees commands only: indirect forms (`include.path` pointing at a file that sets the key, a direct file
     write into `config.worktree`) are not prevented, nor are the shapes whose cwd the Claude guard misreads (bypass-guard
     memo §4.8, "`scan()`'s deny is not widened; its blind spots"). `--check` detects the persistent ones of both kinds.
-  - **The Codex sandbox caveat.** PLAN §6 item 5 (as revised by PM 877) gives the Codex driver's workspace-write
-    sandbox the `.git` common dir. A session that can write there can rewrite a shim in `<common dir>/hooks` or a
+  - **The Codex sandbox caveat.** PLAN §6 item 5 (as revised by PM 877) gave the Codex driver's workspace-write sandbox
+    the `.git` common dir; since PM 1274 (2026-11-29) the lanes run `-s danger-full-access`, with no sandbox at all. A session that can write there can rewrite a shim in `<common dir>/hooks` or a
     worktree's `config.worktree` by a plain file write, which no command adapter sees. Such a write is detected,
     not prevented: `installed(wt)` compares the shim bytes and the resolved hooks path (§4.1), so `--check` lists
     the worktree.
@@ -232,13 +232,13 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
   - **Push branch and fmt (`:24`, `:30`).** Kept by decision (PM 950, user, option D): both Claude hooks run on every
     command as today, and from A1 pre-push / pre-commit decide too; the stricter answer wins (IV1, IV2). No trigger
     and no end in this scope.
-  - **Merge (the stated gap).** Until the `:36` approval (§7.3) a Claude driver can still run a raw
-    `gh pr merge`. Its only guard is `gh-pr-merge-head-guard.sh`, which allows a PR with no Codex assessment and
+  - **Merge (the stated gap; this is its one statement).** While an agent's shell is unsandboxed — every Claude driver, and the Codex lanes since PM 1274 (2026-11-29: `-s danger-full-access`, no `approval_policy`) — no client-side check is a merge gate.
+    The Codex allow and forbidden rules (P1b memo §7.2 B1), the head guard and the go token (P1b memo III4) each guard against accidents in the common typed form only. So, before B3 and after it, a Claude driver or a Codex lane can raw-merge in a form no client rule matches (the measured forms: P1b memo §7.2 B1), and before B3 a Codex lane can also run a plain `gh pr merge`, which no live Codex rule matches. On the forms its trigger matches, the head guard `gh-pr-merge-head-guard.sh` allows a PR with no Codex assessment and
     fails open on any `gh` error (its header, lines 14–16), counts the summary row's `Completed` (its lexime #332
-    branch), honours `# merge-stale-ok` (header lines 18–19), and asks for no go token. So on that path `merge-pr` step 8's
-    "no override to train onto" and V × F's "a fail-closed layer on merge" do **not** hold; they hold for the whole
-    merge path only after `:36`. Owner: the PM, who carries `:36` to the user. Trigger: P1b's merge (from then on
-    `merge-pr` exists and the raw path is the second procedure). Not pulled into this scope.
+    branch), honours `# merge-stale-ok` (header lines 18–19), and asks for no go token. Behind them, what stops a raw merge on the server is the thread rule only (PM 1337; §2 server layer; P1b memo D45): every review thread resolved. The ruleset's "a PR is required" does not stop a `gh pr merge`, which already goes through a PR; CI and the Codex verdict are not enforced there. So on a raw path `merge-pr` step 8's
+    "no override to train onto" and V × F's "a fail-closed layer on merge" do **not** hold, and `:36` (§7.3) would not make them
+    hold for every form: it too reads command text. Owner: the PM, who carries `:36` to the user. Trigger: P1b memo §7.2 B3 (before it `merge-pr` refuses every PR; from then on
+    `merge-pr` merges and the raw path is the second procedure). Not pulled into this scope.
   - **Force push.** The Claude force guard (`:13`) denies the flag text (`-f`, `--force`, `--force-with-lease`), also on a
     fast-forward, and does not see a `+<refspec>`; pre-push II5 decides on the ref shape. Both decide, so the stricter answer
     wins (IV1). Kept by decision (PM 964): no defect against the spec or the elidex principles has been shown for `:13` in
@@ -322,7 +322,7 @@ The P1b rows (`merge-pr`): P1b memo §2.
 | both | IV × F | in IV the stricter answer wins, so a fail-open on one layer is covered by the other where both look |
 | both | IV × T | the tests cannot run the Claude hooks (they live outside the repository), and no E case targets IV: E1–E18 run their push and commit cases from a script file so that the Claude hooks do not see them (§7.5 setup), E19 is `--check`, and E24 is the bypass guard. Under PM 950 IV is the Claude hooks' unchanged behaviour plus the git hooks, observed in real use at §7.1 step A3 (both layers deciding) |
 | P1a | V × VI | pre-commit decides from A1 on; `:30` is unchanged at every step (V2) |
-| both | V × F | each intermediate state of §7 keeps at least one fail-closed layer on push and on commit; on merge only after the `:36` approval — before it, the raw `gh pr merge` path has the fail-open head guard only (IV5, the stated gap) |
+| both | V × F | each intermediate state of §7 keeps at least one fail-closed layer on push and on commit; on merge only `merge-pr`'s own path (from B3): a raw merge has no fail-closed client layer, before or after the `:36` approval — at most the fail-open head guard, and behind it the server (IV5, the stated gap) |
 | both | V × T | the PRs' tests pass with nothing installed; installation is checked by the E2E, never by CI |
 | P1a | VI × F | the only fail-open in VI is rustfmt not running, behind CI `check`; a missing config fails closed (only when a blob is to be formatted) |
 | P1a | VI × T | each VI case is a real `git commit` (with a pathspec, `-a`, partial staging) in a scratch repository, with the stub rustfmt |
@@ -662,9 +662,9 @@ gh / rustfmt documents of §3, and "incident" means a recorded incident in an ex
 | D33 | P1a | `--check` is a standing PM-pass item, through the PM's own invocation; its row in `.claude/skills/pm/SKILL.md` §2 (§4.9) lands in P1a's diff | PM 893 (C9): hand-run git stays possible after P2; round 2 A5 MIN (in the PM procedure before P3); PM 908 (in P1a's diff) |
 | D38 | P1a | the bypass-guard patch (bypass-guard memo §4.8): the whole write grammar of `core.hooksPath` and `GIT_CONFIG_PARAMETERS`; `--file` in scope denies from anywhere | PM 900 (user approved); the PM's A2-scope decision; measured forms (§3.2) |
 | D39 | P1a | P1a break-glass: `--no-verify`, run by the user from the commands and record line the PM prepares (who acts: §7.4); recorded; the fix PR then takes the normal gate (§7.4) | round 2 A3-2 (driver decision); D32's pattern (no override, a recorded hand action); PM 908 (the PM is a Claude session, and the bypass guard denies it `--no-verify`) |
-| D40 | both | the raw-merge gap until `:36` is stated with owner (PM) and trigger (P1b's merge), not closed here | PM 893 (1) (approved scope); round 2 A3-1 (driver decision) |
+| D40 | both | the raw-merge gap (IV5) is stated with owner (PM) and trigger (P1b memo §7.2 B3), not closed here | PM 893 (1) (approved scope); round 2 A3-1 (driver decision) |
 
-The P1b rows (D13–D19, D22–D25, D30–D32, D34–D37, D42): P1b memo §5.
+The P1b rows (D13–D19, D22–D25, D30–D32, D34–D37, D42–D45): P1b memo §5.
 
 ## §6 Control / mutant table
 
@@ -722,13 +722,13 @@ The P1b rows (`merge-pr` steps 1–14, the overlay rule, III1, IV3): P1b memo §
 The repository documents that name the old procedure change in #663 (done) and P3b; their one list is §1 non-goals ("The repo docs
 that name the old procedure"), not restated here. **Where each E2E case runs, stated once**: E1–E18 in
 a scratch `git clone --local` under `$S` (§7.5 setup); E19 and E24 in the shared repository, after A1 (E19) and
-after A2 (E24); M1–M6 against a real open PR (they stop before the merge); M7 is the first real merge after B3.
+after A2 (E24); M1–M6 and M8 against a real open PR (they stop before the merge); M7 is the first real merge after B3.
 
 ### §7.1 P1a cut-over
 
 | step | action | state after it | safe because |
 |---|---|---|---|
-| A0 | P1a merges. Its PR also edits `.claude/skills/drive/codex.md` on `main` (there since #663, 1c50c3d0; PM 935, PM 936), clause by clause, removing only what P1a replaces (the one statement of the rule; the P1b memo §7.2 B0 edit follows it). Row "Claude の PreToolUse / Stop の guard (`~/.claude/settings.json`)": the "P1a 着地まで" label goes, because its clauses stay — `hooks.json` calling Claude's PreToolUse scripts, the Stop adapter (P2), the cut-out amend / force-push script (those scripts remain, §7.3); "P1a の git hook (`pre-push` / `pre-commit`) が入ったらそちらが正" becomes: from A1 (the shim install) pre-push and pre-commit decide too, for every agent. Row "ECS-mission guard (Claude の編集 hook)": the label goes; the PR-body ratchet line (`/drive` §4) and the CI `tools` job stay; "P1a の `pre-push` が入ったらそれも加わる" becomes: from A1, pre-push runs the ratchet on each pushed commit (`--rev`) too. The provenance line ("名前の出所", pinned to this branch's sha) is re-pointed to the memos on `main`; its last sentence, 「下の「P1a / P1b 着地まで」の行は P1a / P1b の PR が外す (PM 935)」, becomes what the PRs do (PM 938): 「下の merge の行 (`/drive` §6 の 4) の暫定の節は P1b の PR が「B3 まで」と書き換え (P1b memo §7.2 B0)、B3 で外す (同 B3)」 (withdrawn, PM 1132). That re-point and a check of these edits are items of the CI/tools landing list (PM 935 Q-H) | scripts on `origin/main`, nothing installed; the §4.9 PM-pass row is in the PM skill and reads `not installed yet` | nothing runs them; Claude hooks unchanged |
+| A0 | P1a merges. Its PR also edits `.claude/skills/drive/codex.md` on `main` (there since #663, 1c50c3d0; PM 935, PM 936), clause by clause, removing only what P1a replaces (the one statement of the rule; the P1b memo §7.2 B3 edit follows it). Row "Claude の PreToolUse / Stop の guard (`~/.claude/settings.json`)": the "P1a 着地まで" label goes, because its clauses stay — `hooks.json` calling Claude's PreToolUse scripts, the Stop adapter (P2), the cut-out amend / force-push script (those scripts remain, §7.3); "P1a の git hook (`pre-push` / `pre-commit`) が入ったらそちらが正" becomes: from A1 (the shim install) pre-push and pre-commit decide too, for every agent. Row "ECS-mission guard (Claude の編集 hook)": the label goes; the PR-body ratchet line (`/drive` §4) and the CI `tools` job stay; "P1a の `pre-push` が入ったらそれも加わる" becomes: from A1, pre-push runs the ratchet on each pushed commit (`--rev`) too. The provenance line ("名前の出所", pinned to this branch's sha) is re-pointed to the memos on `main`; its last sentence, 「下の「P1a / P1b 着地まで」の行は P1a / P1b の PR が外す (PM 935)」, becomes what the PRs do (PM 937 (2)): 「下の merge の行 (`/drive` §6 の 4) の暫定の節は P1b の PR が「B3 まで」と書き換え (P1b memo §7.2 B0)、B3 で外す (同 B3)」 (withdrawn, PM 1132). That re-point and a check of these edits are items of the CI/tools landing list (PM 935 Q-H) | scripts on `origin/main`, nothing installed; the §4.9 PM-pass row is in the PM skill and reads `not installed yet` | nothing runs them; Claude hooks unchanged |
 | A1 | E2E E1–E18 in a scratch clone (§7.5), then user approval (PLAN §6 item 2), then `mise run install-githooks` from the main worktree; it must exit 0; then E19 in the shared repository; from here on the §4.9 row runs `--check` in every PM pass | git hooks + Claude hooks both decide (IV) | conjunctive: each push / commit needs both to allow; every branch is judged by `origin/main`'s rules (I2), so no list of unguarded branches is needed |
 | A2 | global, PM / user: apply the patch of bypass-guard memo §4.8 to `~/.claude/hooks/git-hook-bypass-guard.py` with its tests and mutants — the diff includes the `git_segments()` refactor of `scan()` (PM 922), and is shown to the user before it is applied (that section's application line) — then E24; the §4.9 PM-pass row keeps running `mise run install-githooks -- --check` (standing since A1, D33) | same | I4 is prevented for the direct commands the bypass guard reads (its blind spots listed in its docstring), detected by `--check` for everyone |
 | A3 | one good push and one good commit in a real lane worktree | same | real use, both layers deciding |
@@ -757,8 +757,8 @@ to the user:
 
 | line | today | would become |
 |---|---|---|
-| `:36` | `gh-pr-merge-head-guard.sh` | as PLAN §1 row 6: in elidex, an adapter onto the same core — a raw `gh pr merge <N>` runs `merge-pr --dry-run <N>`'s checks and is denied when they refuse; other repos unchanged. **Proposal (for the PM to take to the user)**: in elidex, deny raw `gh pr merge` outright, naming `merge-pr`. Reason: with the adapter two merge procedures remain (IV5) and the raw one still needs `:42` / `:136` / `:142`; with the deny, `merge-pr` is the one way. Break-glass is not changed by either form (P1b memo §7.4) |
-| `:42` | delete-branch worktree guard | in elidex, inert once raw merges are denied (`merge-pr` writes `--delete-branch=false`); kept as is under the adapter form |
+| `:36` | `gh-pr-merge-head-guard.sh` | as PLAN §1 row 6: in elidex, an adapter onto the same core — a raw `gh pr merge <N>` runs `merge-pr --dry-run <N>`'s checks and is denied when they refuse; other repos unchanged. **Proposal (for the PM to take to the user)**: in elidex, deny raw `gh pr merge` outright, naming `merge-pr`. Reason: with the adapter two merge procedures remain (IV5) and the raw one still needs `:42` / `:136` / `:142`; with the deny, `merge-pr` is the one documented procedure (the deny, like every client-side check, meets only the forms it reads: IV5). Break-glass is not changed by either form (P1b memo §7.4) |
+| `:42` | delete-branch worktree guard | in elidex, inert once `:36` denies the `gh pr merge` text that `:42` also reads (`merge-pr` writes `--delete-branch=false`); kept as is under the adapter form |
 | `:136`, `:142` | PostToolUse sync / cleanup | unchanged entries; the scripts stay (V4). Under the deny form they never fire for elidex merges; under the adapter form they keep serving raw merges. Changed only after `:36` (V3) |
 
 ### §7.4 Break-glass
@@ -843,7 +843,7 @@ hooks. Run cases one at a time; `$S` is deleted at the end.
 | E19 | P1a | after A1, in the shared repository, through the PM's own invocation: `mise run install-githooks -- --check` → exit 0. Negative control through the same invocation, from a script file that installs a backstop first — `trap 'git worktree remove --force $S/neg 2>/dev/null' EXIT`, for an early exit only — then `git worktree add --detach $S/neg origin/main`, `git -C $S/neg config --worktree core.hooksPath $S/alt`, `mise run install-githooks -- --check; rc1=$?` from the main worktree → `rc1` is 1 and the output names `$S/neg`; then, explicitly, `git worktree remove --force $S/neg` and `mise run install-githooks -- --check; rc2=$?` → `rc2` is 0; the script ends with `[ "$rc1" = 1 ] && [ "$rc2" = 0 ]` as its status | as stated; the negative control is the one sanctioned write of the key, undone by the explicit removal (the trap only covers an exit before it) |
 | E24 | P1a | after A2 (the diff, refactor included, applied after the user saw it), in the shared repository: the bypass-guard memo §4.8 E2E line | as that section states |
 
-M1–M7 [P1b]: P1b memo §7.5.
+M1–M8 [P1b]: P1b memo §7.5.
 
 ## §8 Decided (formerly open questions)
 
@@ -884,7 +884,7 @@ No question is open. Each former question was decided by the driver (lens conver
   iterator, `git_segments()`, in the bypass guard, and `scan()` is built on it, its deny not widened and its blind
   spots, zsh's included, listed in the docstring (bypass-guard memo §4.8); the break-glass actor rule rests on PM 908 /
   PM 916 themselves, and `:36` is described by what it does, not as an enforcement (§7.4; P1b memo D32); the codex.md
-  edits are per clause and timed by A1 / B3, line 8 in A0 (its B0 sentence withdrawn, PM 1132) and the "B3 まで" clauses at B3 (§7.1 A0, P1b memo §7.2 B0).
+  edits are per clause and timed by A1 / B3, line 8 in A0 (its B0 sentence withdrawn, PM 1132) and the `pr-merge` clauses at B3 (P1b memo §7.2 B3).
 - [history] Superseded by PM 950, content not kept: PM 893's change of `:24` / `:30`, round 2's A2-3, the second
   caller PM 922 gave the iterator, and the pass-through parts of PM 930, PM 936 and PM 938.
 - **PM 950** (user, option D): no pass-through. The Claude Bash hooks at `:24` / `:30` keep running on every command,
@@ -903,8 +903,8 @@ No engine code. The scripts live under `.claude/tools/` next to the ratchet they
 PM, outside them). The one modified tool is `.claude/tools/ecs_mission_ratchet.py` (P1a, `--rev`; its working-tree
 mode is unchanged).
 
-**One runtime dependency crosses the repository boundary**, with a contract and an owner — tracked → global
-(`merge-pr` → the post-merge scripts): P1b memo §9.
+**Two runtime dependencies cross the repository boundary**, each with a contract and an owner — tracked → global
+(`merge-pr` → the post-merge scripts) and, from B3, global → tracked (the Codex allow rule → `merge-pr`): P1b memo §9.
 
 ## §10 For the PM: PLAN.md corrections
 
@@ -952,7 +952,7 @@ wrong or incomplete:
   running on every command, and the git hooks are added on top (PM 950, user; §7.1); `set:13,36,42,136,142` need a
   further user approval (§7.3).
 - **§1 row 6** (wrapper: "Codex 評価 head == head"): a dry verdict on the head after the last trigger with 0
-  unresolved Codex threads; the summary row's `Completed` is not an assessment (PM 893; P1b memo §2 III step 8).
+  unresolved review threads; the summary row's `Completed` is not an assessment (PM 893, PM 1328; P1b memo §2 III step 8).
 - **§6 item 5** (Codex sandbox: add-dir の `.git` common dir): a session that can write the common dir can rewrite a
   shim or a worktree's `config.worktree` by a file write, which no command adapter sees; it is detected by
   `--check` (bytes and hooks path, §4.1), not prevented (I4).
