@@ -12,14 +12,14 @@ WITHDRAWN by PM 1286); Rev 4.2: clerical fold of the delta re-check (`535e0d17`)
 bullet, and §8's `PartialOrd` hop and base / head split of the O(1) item; Rev 4.3: landing shape (S), user decision
 via PM 1291 — §1.3 "Bound" states this tree's bound, and the landing-dependent sentences are un-suspended (§1.1,
 §1.3, §3, §3.1, §8); **Rev 4.4 (PM 1296)**: the clock premise re-derived (umbrella §0.1 P2) — the stop cell §4.4 is
-rebuilt as a real branch (i) instance (its T, created in a microtask, started before R's re-run: branch (ii)), with
+rebuilt as a real branch (i) instance (Rev 4.3's T, created in a microtask, started before R's re-run: branch (ii); the new T is created by another timer's callback), with
 its mutants' kills re-derived (§5); the re-arm comment's cancellation cite is corrected (§1 item 3, §2) and §3's
 cancellation rows with it; §7's `tests_timer.rs` estimate; the headline Rev, which Rev 4.3 left at 4.2, corrected;
 umbrella §0.3); Rev 4.5 (PM 1303 / PM 1305): the umbrella's full re-review at `67d6e0ee` folded — §1.3's sentence on
 what can still fire T before R points to the umbrella's one list of what stays open in step 4.2 (umbrella §1 Out);
 no mechanism, cell or mutant changes; `957db69c` (PR-2 Rev 3.2's sibling edit): §1.3 "What the stop does to the
 order" points to PR-2 §4.3b, which pins its floor-independence bullet on PR-2's tree; no mechanism, cell or mutant
-changes. For a slice
+changes; unnumbered, keyed to the PR-1 §4.4 focused re-check commit: Status line and §4.4 wording (T's second-drain due-ness stated as a reading tie with R′), no mechanism, cell or mutant changes. For a slice
 re-review under the umbrella. Not ratified. Lane: VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4).
 Implementation order PR-1 → PR-2 → PR-3 (umbrella §5; PR-2 is `docs/plans/2026-11-vm-timer-rearm-clock.md`, PR-3
 `docs/plans/2026-11-vm-timer-fire-order.md`). **Landing shape (S) stacked** (user decision via PM 1291; umbrella §5
@@ -417,7 +417,7 @@ creates T with deadline `t_T + 10 ms`, `t_T ≥ early`. R's re-arm is not after 
 older `id`, so R's re-arm is the head; it is the drain's first re-arm, and the drain ends at it. Assert (1) exactly
 two results, (2) `seen.join(',') === 'R,X'`, (3) `timer_deadline(r)` and `timer_deadline(t)` are both `Some`. Then
 drain at `timer_deadline(r)`, read after the first drain, and assert (4) `seen.slice(0, 3).join(',') === 'R,X,R'`: R's
-re-run fires before T. Whether T also fires in the second drain depends on the tree, so it is not asserted.
+re-run fires before T. T is due in the second drain only on a reading tie with R′ (umbrella §5.1: not asserted).
 
 This is branch (i): R's re-run started before T and meets step 4.2's condition against it (10 ≤ 10); T is due at
 `far`, in a run shorter than a minute; and R cannot fire again in the drain that re-ran it. The stop makes T wait with

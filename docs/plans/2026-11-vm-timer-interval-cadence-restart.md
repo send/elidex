@@ -18,7 +18,7 @@ folded (§0.3).
 list of what stays open in step 4.2 (§1 Out), and PR-3's helper widened to construct and push the heap entry (§1).
 `957db69c` (PR-2 Rev 3.2's sibling edits, no mechanism change): §2 c×d and §5 "Landing shape" point to PR-2 §4.3b,
 §3's §8.1.4.7 row names the checkpoint step's own section, §6's rejection-consequence item reads as a landing check;
-PR-2 Rev 3.3: §5.1 "Forcing deadlines" lists PR-2 §4.3b among its users.
+PR-2 Rev 3.3: §5.1 "Forcing deadlines" lists PR-2 §4.3b among its users; unnumbered, keyed to the PR-1 §4.4 focused re-check commit: §5.1 "Forcing deadlines" also lists PR-1 §4.4 (it forces R and X to `early`), no mechanism change.
 Next, in PM 1296's order (§7): the umbrella's full re-review (done; this fold) → PR-2's slice review → PR-1's §4.4
 focused re-check → `/elidex-plan-review` R2 on PR-3. Not ratified. Lane: VM P4. Slot
 owner: VM P4 (registered PM 984; design
@@ -505,7 +505,7 @@ Not chosen or rejected, recorded so they do not return:
   A spin until `Instant::now()` passes a recorded deadline is an `Instant` ordering, not an elapsed-time bound. No
   assertion depends on whether an entry whose deadline can coincide with another's is also due in the drain; the
   order of coinciding entries is the tie-break's (§2 (e), (f)).
-- **Forcing deadlines** (PR-1 §4.3, PR-2 §4.3b, PR-3 §5; the one statement of the technique): where a cell needs two entries at
+- **Forcing deadlines** (PR-1 §4.3, PR-1 §4.4, PR-2 §4.3b, PR-3 §5; the one statement of the technique): where a cell needs two entries at
   one deadline, or in an order two `schedule_timer` readings cannot guarantee, it sets the deadlines on the heap and
   keeps everything else real. In Rust: `std::mem::take(&mut vm.inner.timer_queue)`, assert the heap holds exactly the
   expected entries (by id), and push each back as `TimerEntry { deadline: <forced>, ..entry }`, so id, callback,
