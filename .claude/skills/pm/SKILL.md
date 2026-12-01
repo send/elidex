@@ -108,7 +108,7 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 | 9 | **overdue triage** (常設) | 行 8 の overdue scan が 1 件以上なら、その pass で triage を始める: reviewer に行ごとの提案 (延長 + 理由 / 着手 / close) を出させ → PM が決め → pmo が適用。budget で延期する時は件数と延期日を §10.2 に載せる (延期できる回数は上の skip の上限)。前 pass より件数が増えた、または件数が不明なら延期しない |
 | 10 | 未 landing の PM 成果物 | landing リスト、PM が約束した報告。§10.2 の一覧と同じもの。期日が今日の項目を確かめる (§10.2、PM 532) |
 | 11 | **githooks の到達** (常設、D33) | A1 (shim の install) 以降: `cd /Users/kazuaki/repos/send.sh/elidex && mise run install-githooks -- --check`。exit 0 → 値 `githooks: installed in every worktree`。exit 1 → 出力が名指す worktree を表に写し、その worktree の lane に理由 (hooks path の迂回か shim の書き換え、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §4.1 の `installed(wt)`) を聞く。worktree を名指さない失敗は `githooks: ERROR` (0 と読まない)。A1 より前は値 `githooks: not installed yet (A1 前)` |
-| 12 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): architect が前の返事に書いた処理済みの sha 以降の着地、台帳の変化 (slot の追加・close・owner の変更)、architect が名指した見張る gate の run の変化 (head が同じでも — 実行中 → 結論、結論の変化、緑の後を含む同じ head の再実行。run の id と attempt 番号を書く)、週の reset ごとに点検の期限。着地も台帳の差も無い pass でも run の変化は載せる。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
+| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): architect が前の返事に書いた処理済みの sha 以降の着地、台帳の変化 (slot の追加・close・owner の変更)、architect が名指した見張る gate の run の変化 (head が同じでも — 実行中 → 結論、結論の変化、緑の後を含む同じ head の再実行。run の id と attempt 番号を書く)、週の reset ごとに点検の期限。着地も台帳の差も無い pass でも run の変化は載せる。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
 
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
