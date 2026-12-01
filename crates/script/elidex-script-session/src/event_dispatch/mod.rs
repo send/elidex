@@ -57,9 +57,11 @@ pub struct DispatchEvent {
     ///
     /// Contains all entities in the event propagation path, including shadow
     /// root entities for composed events. Set by `script_dispatch_event_core()`
-    /// and the VM dispatch walk from [`DispatchPlan::path`]; empty outside a
-    /// dispatch, so `composedPath()` returns an empty list (§2.2 `composedPath()`
-    /// step 3).
+    /// and the VM dispatch walk from [`DispatchPlan::path`]; empty before a
+    /// dispatch and not cleared after it. Script never reads this field after
+    /// dispatch: the VM's `composedPath()` reads the Event object's own path
+    /// slot, which the VM walk clears on return, so it gives an empty list then
+    /// (§2.2 `composedPath()` step 3).
     ///
     /// DOM §2.2 makes each path entry an *event path item* with seven fields:
     /// invocation target, invocation-target-in-shadow-tree, shadow-adjusted
@@ -313,7 +315,7 @@ pub fn script_dispatch_event_core(
         };
         build_dispatch_plan(dom, event)
     };
-    event.composed_path.clone_from(&plan.path);
+    event.composed_path = plan.path;
     let saved_target = event.target;
 
     // Helper: iterate a phase's entries, calling call_listener per listener.
