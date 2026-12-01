@@ -232,11 +232,10 @@ pub(super) fn classify(kind: &ObjectKind) -> CloneKind {
         // unclonable per WASM JS API §5: each wrapper carries an
         // engine-bridge `Wasm{Module,Instance,Memory,Table,Global,Func}`
         // handle whose `WasmStoreHandle` clone (F1 D-ii) belongs to the
-        // owning agent's store (§4.1).  No `[Transferable]` IDL extended
-        // attribute on any of them.  Chrome / Firefox throw
-        // `DataCloneError` on `structuredClone(memory)` etc.; matches
-        // here (the helper turns `Unclonable` into `DataCloneError`
-        // upstream).
+        // owning agent's store (§4.1).  None of the five interfaces carries
+        // `[Serializable]` or `[Transferable]`, so each is a platform object
+        // that HTML StructuredSerializeInternal step 21 rejects with
+        // `DataCloneError` (the helper turns `Unclonable` into it upstream).
         ObjectKind::WasmModule => CloneKind::Unclonable("WebAssembly.Module"),
         ObjectKind::WasmInstance => CloneKind::Unclonable("WebAssembly.Instance"),
         ObjectKind::WasmMemory => CloneKind::Unclonable("WebAssembly.Memory"),
