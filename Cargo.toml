@@ -71,7 +71,7 @@ publish = false
 # minimum (no minimal-versions check). Cargo.lock is canonical for what is
 # built.
 # The advisory gate is `cargo deny check advisories`: the CI `deny` job and
-# the weekly `audit.yml` (who acts on a red run: see `audit.yml`).
+# the weekly `audit.yml` (a red run of either on main: `/pm` §2 row 12).
 # A RUSTSEC fix whose fixed version is inside the requirement arrives as a
 # lock-only PR: a Dependabot security update (enabled 2026-11-21, PM 871) or
 # by hand with `cargo update -p <crate> --precise <version>`. When the fix
