@@ -173,7 +173,7 @@ fn input_default_checked_reset_restores_checked() {
 }
 
 // ---------------------------------------------------------------------------
-// indeterminate (HTML §4.10.5.1.16) — IDL-only, independent of `checked`
+// indeterminate (HTML §4.10.5, #dom-input-indeterminate) — IDL-only, independent of `checked`
 // ---------------------------------------------------------------------------
 
 #[test]
