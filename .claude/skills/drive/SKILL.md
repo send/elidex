@@ -77,7 +77,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
   `feedback_consult-pm-before-asking-user.md`。
 - **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
-- **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える — 資料・場所・観測済みの事実まで。答えるのに新しい調査が要るなら、そう返す (依頼は PM 経由)。照会は依頼でも go でもない (`/architect` §3.2)。
+- **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
 - harness の許可ダイアログは、この session の user が答えるもの。PM 経由で迂回しない。

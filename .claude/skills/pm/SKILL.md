@@ -108,7 +108,7 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 | 9 | **overdue triage** (常設) | 行 8 の overdue scan が 1 件以上なら、その pass で triage を始める: reviewer に行ごとの提案 (延長 + 理由 / 着手 / close) を出させ → PM が決め → pmo が適用。budget で延期する時は件数と延期日を §10.2 に載せる (延期できる回数は上の skip の上限)。前 pass より件数が増えた、または件数が不明なら延期しない |
 | 10 | 未 landing の PM 成果物 | landing リスト、PM が約束した報告。§10.2 の一覧と同じもの。期日が今日の項目を確かめる (§10.2、PM 532) |
 | 11 | **githooks の到達** (常設、D33) | A1 (shim の install) 以降: `cd /Users/kazuaki/repos/send.sh/elidex && mise run install-githooks -- --check`。exit 0 → 値 `githooks: installed in every worktree`。exit 1 → 出力が名指す worktree を表に写し、その worktree の lane に理由 (hooks path の迂回か shim の書き換え、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §4.1 の `installed(wt)`) を聞く。worktree を名指さない失敗は `githooks: ERROR` (0 と読まない)。A1 より前は値 `githooks: not installed yet (A1 前)` |
-| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): architect が前の返事に書いた処理済みの sha 以降の着地、台帳の変化 (slot の追加・close・owner の変更)、architect が名指した見張る gate の run の変化 (head が同じでも — 実行中 → 結論、結論の変化、緑の後を含む同じ head の再実行。run の id と attempt 番号を書く)、週の reset ごとに点検の期限。着地も台帳の差も無い pass でも run の変化は載せる。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
+| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): 載せる中身と同じ head の再実行の扱いは `/architect` §3.3 が正 (ここに書き写さない)。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
 
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
@@ -117,7 +117,7 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 - Claude の budget で plan-review の gate が翌日に延びる時 (PM 948): PM は別の Codex session (読み取り専用の指示、新しい terminal) を起こし、`/elidex-plan-review` と同じ 5 軸で memo を下見させる。下見は advisory で gate に数えない。lane はその指摘を待ち時間のうちに直し、拘束力のある review は直した後の head に、独立 Codex session (PM 994) で回す。gate の規則は変えない。
   下見や gate の指摘の扱いのうち、範囲を広げるもの (PM 959 (4)) は全 lane に効き、`/drive` §5 が正 (PM 948 の下見は Codex driver の lane だけ)。
 - Codex driver の lane は行 6 の lane として扱い、読んだ verdict を Orca で driver に渡す (PM 912 / 913)。
-- architect の second opinion (`/architect` §8、PM 1355): architect が question を書いたら、PM が新しい Codex session を **PM 1355 が指定する model (Astra)** で起こす。起こし方 (Orca の worker-start、spec は PM が書く) は上の gate 依頼の項と同じだが、gate でも下見でもない。session に書かせるのは指定の `$PMD/handoff/architect/second-opinion/…@<版>.answer.md` 1 つで、冒頭に答えた対象の版と自分の model を書かせる。PM は answer を architect に返す。
+- architect の second opinion (`/architect` §8、PM 1355): architect が question を書いたら、PM が新しい Codex session を **PM 1355 が指定する model (Astra)** で起こす。起こし方 (Orca の worker-start、spec は PM が書く) は上の gate 依頼の項と同じだが、gate でも下見でもない。session に書かせる answer file の置き場と中身は `/architect` §8 が正。PM は answer を architect に返す。
 
 ## 3. 役割の境界
 
@@ -130,8 +130,8 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 - 事前合意の終わり方は「→ PM が lens で決める」と書く。「→ user」は上の一覧に当たる時だけ (PM 309)。
 - PM の答えは名指ししたものだけを許可する。driver session の harness 許可ダイアログは PM が答えられない。
 - lane への答えは方向だけ。文面を PM が書かない (PM 282)。
-- **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect の両方に効く)。事前に聞くのは行為の承認、user の決定を覆す改訂、lens が割れた時 — 一覧の正は上の memory (ここに書き写さない)。
-- **architect の裁定** (`/architect` §2・§5.3。verdict と順序の改訂も同じ): `user gate` が `none` → PM が番号を付けて採り、user には事後に報告する。`none` でない → 推奨・提案として user に上げる。PM が技術判断を番号で記録しても、それは gate の当たる効果への go ではない。gate の付いた verdict と順序の改訂は、user の承認まで lane への指示として中継しない。user の答えを architect に返す時は、対象の版 (`r<n>` / `v<n>`) と user が認めた効果 (承認 / 一部承認 / 拒否 / 保留) を書く。architect と PM が割れて残った件は user (`/architect` §5.3)。
+- **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect の判断に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
+- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と PM が割れて残った件は user (`/architect` §5.3)。
 
 ### 3.3 決める前・聞く前 (毎回)
 
@@ -371,7 +371,7 @@ Codex driver の lane では、brief に「repo `CLAUDE.md` → `/drive` → `/d
 
 起動は `orca worktree create --agent claude` / `orca agent launch` (`orca-cli` skill)、Desktop の lane は user が貼る。
 
-architect の kickoff (`/architect` §1): brief は「`/architect` を起動」と次の事実だけを持つ — Fable で起動すること、cwd (elidex の worktree。memory の束縛は `/drive` §1 の 6)、MEMORY Active state 冒頭に置く architect の名 (pmo に書かせる)、Claude 側の subagent の cap (§6)、Codex lane への照会の届け方 (Orca で architect から直接届くかを確かめた結果。届かなければ PM の中継)、初回の点検の期限、分野内の 2 lane の通信の仕組みの決定 (PM 1356。決めるまで PM の中継)。
+architect の kickoff (`/architect` §1): brief は「`/architect` を起動」と、起動時に要る事実だけを持つ。事実の項目は `/architect` §1 が正 (ここに書き写さない)。Fable で起動する。
 
 ## 10. Handoff
 
