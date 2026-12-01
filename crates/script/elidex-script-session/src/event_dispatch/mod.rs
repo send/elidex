@@ -66,10 +66,9 @@ pub struct DispatchEvent {
     ///
     /// Currently we store only the entity list; per-listener filtering and
     /// retargeting is done lazily in `composed_path_for_js()` and
-    /// `apply_retarget()`. This is sufficient for correctness: the retarget
-    /// algorithm produces the same result whether computed eagerly per-entry
-    /// or lazily per-listener. The `relatedTarget` and `touchTargets` fields
-    /// are not yet needed (mouse `relatedTarget` is not yet implemented;
+    /// `apply_retarget()`. The slotted shortcut can preserve the original target
+    /// across an outer shadow root (#11-event-retarget-slotted-nested-shadow).
+    /// The `relatedTarget` and `touchTargets` fields are not yet needed (mouse `relatedTarget` is not yet implemented;
     /// touch events are not supported). When those features are added, this
     /// should be changed to `Vec<PathEntry>` with the full metadata.
     pub composed_path: Vec<Entity>,
@@ -256,6 +255,8 @@ pub struct DispatchPlan {
 }
 
 /// Build a dispatch plan by pre-collecting all listener IDs from the DOM.
+/// DOM §2.9 invoke step 8 instead snapshots each invocation target when reached
+/// (#11-event-dispatch-listener-list-per-invocation).
 ///
 /// This releases the `&EcsDom` borrow *before* any listener callbacks run,
 /// allowing callbacks to safely mutate the DOM via the bridge.
@@ -417,6 +418,8 @@ pub fn dispatch_event(
 
     event.phase = EventPhase::None;
     event.current_target = None;
+    // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
+    // (#11-event-dispatch-post-dispatch-target).
     event.target = saved_target;
     event.original_target = None;
     event.dispatch_flag = false;
@@ -553,6 +556,8 @@ pub fn script_dispatch_event_core(
 
     event.phase = EventPhase::None;
     event.current_target = None;
+    // Unconditional target restoration differs from DOM §2.9 dispatch cleanup
+    // (#11-event-dispatch-post-dispatch-target).
     event.target = saved_target;
     event.original_target = None;
     event.dispatch_flag = false;
@@ -621,20 +626,16 @@ fn is_in_subtree_of(dom: &EcsDom, entity: Entity, root: Entity) -> bool {
     dom.is_ancestor_or_self(root, entity)
 }
 
-/// Apply per-listener retargeting using the WHATWG iterative retarget algorithm.
-///
-/// For each listener invocation, the event target is `retarget(original_target,
-/// listener_entity)`. Slotted elements (light DOM nodes assigned to a slot)
-/// are exempt from retargeting only when the listener is in light DOM context.
-/// Shadow-internal listeners still see the retargeted target.
+/// Apply DOM §4.8 retarget, except for the slotted-target shortcut below
+/// (#11-event-retarget-slotted-nested-shadow).
 pub fn apply_retarget(
     event: &mut DispatchEvent,
     listener_entity: Entity,
     original_target: Entity,
     dom: &EcsDom,
 ) {
-    // M6: Slotted exemption only applies to light DOM listeners.
-    // Shadow-internal listeners should see the retargeted target.
+    // The shortcut can leak the pre-retarget target across an enclosing
+    // shadow root (#11-event-retarget-slotted-nested-shadow).
     if dom.world().get::<&SlottedMarker>(original_target).is_ok() {
         let listener_root = find_tree_root(dom, listener_entity);
         let listener_in_shadow = dom.world().get::<&ShadowRoot>(listener_root).is_ok();

@@ -5,7 +5,7 @@
 //! - Capture / at-target / bubble phase ordering.
 //! - `preventDefault()` + `defaultPrevented` + return value.
 //! - `stopPropagation` / `stopImmediatePropagation`.
-//! - `once` listener auto-removal (before invocation per §2.10 step 15).
+//! - `once` listener auto-removal (before invocation per §2.9 inner invoke step 2.5).
 //! - Re-entrant dispatch throws `InvalidStateError` `DOMException`.
 //! - `addEventListener` from inside a dispatch does NOT add to the
 //!   current plan (snapshot semantics).
@@ -132,9 +132,7 @@ fn dispatch_return_is_not_default_prevented() {
 
 #[test]
 fn default_prevented_reflects_prevent_default_during_and_after() {
-    // WHATWG §2.9: `defaultPrevented` reflects the canceled flag;
-    // once dispatch ends the flag is NOT reset (return value reads
-    // it).  Matches browser semantics.
+    // The DOM §2.2 getter reflects cancellation during and after dispatch.
     assert!(eval_tree_bool(
         "var evt = new Event('p', {cancelable: true});\
          el.addEventListener('p', function (e) { e.preventDefault(); });\
@@ -249,9 +247,8 @@ fn once_listener_fires_once_then_autoremoves() {
 
 #[test]
 fn add_event_listener_during_dispatch_does_not_fire_this_round() {
-    // WHATWG §2.10 step 3: the listener list is frozen at the start
-    // of each phase — listeners added during dispatch execute only
-    // on subsequent dispatches.
+    // The listener added to this same target and phase misses this invocation
+    // (DOM §2.9 invoke step 8; #11-event-dispatch-listener-list-per-invocation).
     let out = eval_tree_number(
         "var n = 0;\
          el.addEventListener('c', function () {\
@@ -382,7 +379,7 @@ fn target_and_current_target_set_during_dispatch() {
 
 #[test]
 fn current_target_is_null_after_dispatch() {
-    // WHATWG §2.9 step 31 — currentTarget restored to null at end.
+    // WHATWG §2.9 dispatch step 8 — currentTarget restored to null at end.
     let out = eval_tree_bool(
         "var evt = new Event('c');\
          el.addEventListener('c', function () {});\
@@ -629,7 +626,7 @@ fn dispatch_ignores_user_delete_of_bubbles_for_phase_walk() {
 
 #[test]
 fn passive_listener_prevent_default_is_silently_ignored() {
-    // WHATWG DOM §2.10 step 15: passive is a per-listener flag.
+    // WHATWG DOM §2.9 inner invoke steps 2.11 and 2.14: passive is a per-listener flag.
     // While a passive listener's callback runs, the event's
     // `in passive listener flag` is set so `preventDefault()`
     // becomes a silent no-op for that call.  After the

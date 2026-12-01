@@ -111,7 +111,7 @@ fn empty_selection_has_zero_range_count_and_none_type() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.1: empty selection direction is 'directionless'"
+        "VM empty direction spelling (#11-selection-api-algorithm-conformance)"
     );
     assert_eq!(eval_str(&mut vm, "s.isCollapsed ? 'yes' : 'no'"), "yes");
     assert_eq!(
@@ -269,7 +269,7 @@ fn select_all_children_covers_full_node() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "selectAllChildren does NOT establish a direction"
+        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_num(&mut vm, "s.anchorOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "s.focusOffset"), 3.0);
@@ -330,7 +330,7 @@ fn extend_collapsed_back_to_anchor_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "collapsed range overrides any stored direction bias"
+        "engine yields directionless; extend step 9 sets forwards on equality (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
@@ -396,7 +396,8 @@ fn set_base_and_extent_collapsed_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.2: collapsed setBaseAndExtent is directionless"
+        "VM returns directionless for equal endpoints; §3 requires forward \
+         (#11-selection-select-all-children-steps; spelling: #11-selection-api-algorithm-conformance facet c)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();

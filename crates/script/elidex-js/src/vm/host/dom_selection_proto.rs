@@ -597,7 +597,8 @@ fn native_selection_get_direction(
     let sid = match d {
         SelectionDirection::Forward => ctx.vm.well_known.selection_dir_forward,
         SelectionDirection::Backward => ctx.vm.well_known.selection_dir_backward,
-        // Spec value is "none"; slot `#11-selection-api-algorithm-conformance`.
+        // For an empty or genuinely directionless selection, §3 returns "none" and the
+        // VM returns "directionless" (#11-selection-api-algorithm-conformance, facet c).
         SelectionDirection::Directionless => ctx.vm.well_known.selection_dir_directionless,
     };
     Ok(JsValue::String(sid))

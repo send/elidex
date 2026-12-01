@@ -81,10 +81,7 @@ impl VmInner {
             ),
             ("composedPath", native_event_composed_path),
         ]);
-        // `defaultPrevented` is an accessor (live getter), not a data
-        // property — WHATWG DOM §2.9 requires it to reflect the current
-        // canceled flag including writes from `preventDefault()` made
-        // inside the same listener body.
+        // DOM §2.2 defaultPrevented reads the event's current canceled flag.
         self.install_accessor_pair(
             proto_id,
             self.well_known.default_prevented,
@@ -773,8 +770,8 @@ fn native_custom_event_get_detail(
 /// Core-9 slot index for `eventPhase` (`0` / `1=CAPTURING` / `2=AT_TARGET` /
 /// `3=BUBBLING`).  WHATWG DOM §2.2.
 pub(crate) const EVENT_SLOT_EVENT_PHASE: usize = 3;
-/// Core-9 slot index for `target`.  Retargeted per-listener during dispatch
-/// (WHATWG DOM §2.5) — restored on dispatch completion.
+/// Target slot. The Node walk restores the original target after dispatch
+/// (#11-event-dispatch-post-dispatch-target).
 pub(crate) const EVENT_SLOT_TARGET: usize = 4;
 /// Core-9 slot index for `currentTarget`.  Advances through the
 /// propagation path; `null` outside a dispatch.
