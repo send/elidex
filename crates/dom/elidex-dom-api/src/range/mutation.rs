@@ -1,4 +1,4 @@
-//! Range content manipulation methods (WHATWG DOM §5.5 "Interface Range").
+//! Range content manipulation methods (WHATWG DOM §5.6 "Interface Range").
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
 use elidex_script_session::{
@@ -67,12 +67,14 @@ impl Range {
         result
     }
 
-    /// Collect the **top-level** nodes contained in this range, in tree
-    /// order, omitting any node whose parent is also contained — i.e. WHATWG
-    /// DOM §5.6 `deleteContents`/`extractContents` `nodesToRemove` = "all the
-    /// nodes contained in this, in tree order, omitting any node whose parent
-    /// is also contained". Shared by [`Self::delete_contents`] and
-    /// [`Self::extract_contents`] so the two cannot diverge.
+    /// Among visited candidates, keep contained nodes whose parent is not also
+    /// contained (DOM §5.6 deleteContents step 4). The walk stops at the end
+    /// container if it encounters it; a range that starts in a child and ends
+    /// in its parent never yields the parent going forward, so the walk runs on
+    /// to the end of the traversal and filters there. If the end container is
+    /// an Element, contained children before its end offset
+    /// can be missed by both deletion and extraction
+    /// (`#11-range-contained-enumeration-end-element`).
     ///
     /// A node is **contained** (DOM §5.6 [`#contained`]) iff its root is the
     /// range's root, AND `(node, 0)` is after the range start, AND
@@ -112,7 +114,7 @@ impl Range {
         }
         let mut top_level: Vec<Entity> = Vec::new();
         for &node in &collected {
-            // DOM §5.5 "contained": (node, 0) strictly after range start and
+            // DOM §5.6 "contained": (node, 0) strictly after range start and
             // (node, length) strictly before range end. Drops the preorder
             // walk's over-collection (pre-start siblings, partial overlaps).
             let contained = compare_points(self.start_container, self.start_offset, node, 0, dom)
@@ -127,7 +129,7 @@ impl Range {
             if !contained {
                 continue;
             }
-            // §5.5 omit-nested: skip any node dominated by an already-kept
+            // §5.6 deleteContents step 4 omit-nested: skip any node dominated by an already-kept
             // node. Preorder guarantees an ancestor is kept before its
             // descendants, so a single forward dominance scan suffices (the
             // spec's "parent is also contained" holds transitively — a kept
@@ -145,19 +147,14 @@ impl Range {
 
     /// Delete the contents of this range.
     ///
-    /// Removes fully-contained top-level nodes (`contained_top_level_nodes`)
-    /// and splices boundary CharacterData nodes. Boundary text splices emit
-    /// their `characterData` record (B1.3-ii) via [`apply_replace_data`], which
-    /// routes Text/CDATASection through [`EcsDom::replace_text_data`] (firing
-    /// `after_replace_data` so OTHER live ranges anchored in the same node
-    /// collapse their boundaries to the deletion start per WHATWG §5.5, not
-    /// merely clamp) and Comment through [`EcsDom::replace_comment_data`]. F5:
-    /// the splice guards accept all CharacterData (Text|CDATASection|Comment),
-    /// not just Text. The cross-container path follows the §5.5 step order
-    /// 9 (start-trunc) → 10 (removals) → 11 (end-trunc) so the emitted records
-    /// are spec-ordered. The cross-container partial-element-ancestor deep-clone
-    /// (extract-only) remains the B1.2d-ii plan §11 carve — it does not affect
-    /// `deleteContents`, which clones nothing.
+    /// Removes nodes returned by `contained_top_level_nodes`, subject to its end-Element
+    /// omission (`#11-range-contained-enumeration-end-element`), and splices Text, CDATASection
+    /// and Comment data via [`apply_replace_data`]. DOM §4.10 “replace data” steps
+    /// 8–11 move boundary points within the deleted span to its start and adjust later
+    /// offsets by the change in length. In the cross-container path, DOM §5.6
+    /// `deleteContents` step 9 truncates the start only if the original start
+    /// node is CharacterData, step 10 removes the nodes, and step 11 truncates
+    /// the end only if the original end node is CharacterData.
     pub fn delete_contents(&mut self, dom: &mut EcsDom) -> Vec<MutationRecord> {
         let mut records = Vec::new();
         if self.collapsed() {
@@ -166,7 +163,7 @@ impl Range {
 
         // Same container, CharacterData node (Text | CDATASection |
         // Comment): splice [start_offset..end_offset] → empty via
-        // `apply_replace_data` (§5.5 deleteContents step 3 = "CharacterData
+        // `apply_replace_data` (§5.6 deleteContents step 3 = "CharacterData
         // node"; routes Text→replace_text_data for live-range fixup /
         // Comment→replace_comment_data). Queues the §4.10 characterData
         // record with the pre-splice full data as oldValue. F5: the guard
@@ -189,7 +186,7 @@ impl Range {
             }
             // Non-text container: remove children in range via the
             // record-producing `apply_remove_child` — one childList removal
-            // record per child (§5.5 deleteContents step 10).
+            // record per child (§5.6 deleteContents step 10).
             let children: Vec<_> = dom.children_iter(self.start_container).collect();
             let end = self.end_offset.min(children.len());
             for &child in &children[self.start_offset..end] {
@@ -199,7 +196,7 @@ impl Range {
             return records;
         }
 
-        // Different containers: §5.5 deleteContents step order is
+        // Different containers: §5.6 deleteContents step order is
         // 9 start-trunc → 10 removals → 11 end-trunc. The records are now
         // observable, so this MUST follow spec order (the pre-B1.3-ii impl
         // did start → end → removals, harmless only while truncs were
@@ -225,7 +222,7 @@ impl Range {
         // Step 10. Remove fully-contained nodes between start and end via
         // the record-producing `apply_remove_child` — one childList removal
         // record per top-level node (`contained_top_level_nodes` applies the
-        // §5.5 omit-nested rule so a nested descendant does not emit its own
+        // §5.6 deleteContents step 4 omit-nested rule so a nested descendant does not emit its own
         // record).
         for node in self.contained_top_level_nodes(dom) {
             if let Some(parent) = dom.get_parent(node) {
@@ -246,6 +243,8 @@ impl Range {
             ));
         }
 
+        // Cross-container deletion uses the original start instead of the point from
+        // DOM §5.6 deleteContents step 8 (`#11-range-delete-extract-new-boundary`).
         self.end_container = self.start_container;
         self.end_offset = self.start_offset;
         records
@@ -263,10 +262,9 @@ impl Range {
     ///
     /// The boundary **Text** splice now emits its `characterData` record
     /// (B1.3-ii, via `apply_replace_data`). Two gaps remain deferred:
-    /// - DOM §5.5 extract steps 17/20 **deep-clone of a *partially*-contained
-    ///   element ancestor** into the fragment — the boundary element instead
-    ///   stays in the live tree and only its contained descendants are removed
-    ///   (observed `apply_remove_child` records). Tracked in B1.2d-ii plan §11.
+    /// - DOM §5.6 “extract” steps 17 and 20 shallow-clone a partially contained
+    ///   ancestor and recursively extract into the clone. This implementation moves
+    ///   contained descendants without that wrapper (`#11-range-extract-partial-ancestor-clone`).
     /// - **Comment / CDATASection** boundary containers: unlike `delete_contents`
     ///   (broadened to all CharacterData in B1.3-ii F5), extract keeps the
     ///   `NodeKind::Text` guards below because the spec clones the boundary node
@@ -306,7 +304,7 @@ impl Range {
                 let end_byte = utf16_offset_to_byte_clamped(&text, self.end_offset);
                 let extracted = text[start_byte..end_byte].to_string();
                 let count = self.end_offset.saturating_sub(self.start_offset);
-                // §5.5 extractContents step 4.4 = replace data on the
+                // §5.6 extractContents step 4.3 = replace data on the
                 // original (oldValue = pre-splice full data) → characterData
                 // record via `apply_replace_data`.
                 records.extend(apply_replace_data(
@@ -330,8 +328,8 @@ impl Range {
             }
 
             // Non-text container: MOVE children in range into the fragment via
-            // a single `apply_append_child` per child (§5.5 extractContents
-            // step 19 "append contained child to fragment" = a move). This
+            // a single `apply_append_child` per child (§5.6 extractContents
+            // step 18 "append contained child to fragment" = a move). This
             // emits the B1.2a 2-record move: an OBSERVED source-removal (target
             // = original parent) + an UNOBSERVED fragment-insertion. F2: replace
             // the remove+append pair with ONE apply_append_child so
@@ -360,8 +358,9 @@ impl Range {
             let tail = text[start_byte..].to_string();
             let total = crate::char_data::utf16_len(&text);
             let count = total.saturating_sub(self.start_offset);
-            // §5.5 extractContents step 16.4 = replace data on the start
-            // node → characterData record (oldValue = pre-splice full data).
+            // When this Text is the first partially contained child, DOM §5.6 “extract”
+            // step 16.3 splices it here. Nested endpoints require recursion in step 17
+            // (`#11-range-extract-partial-ancestor-clone`).
             records.extend(apply_replace_data(
                 dom,
                 self.start_container,
@@ -371,22 +370,20 @@ impl Range {
                 text,
             ));
             if !tail.is_empty() {
-                // *extract* step 16.1: a clone of the original start node
-                // (`owner`, as in step 4.1).
+                // Copy the tail into the outer fragment.
                 let text_node = dom.create_text_with_owner(&tail, owner);
                 let _ = dom.append_child(frag, text_node);
             }
         }
 
         // 2b. Move fully-contained top-level nodes into the fragment
-        //     (`contained_top_level_nodes` applies the §5.5 omit-nested rule,
+        //     (`contained_top_level_nodes` applies the §5.6 deleteContents step 4 omit-nested rule,
         //     shared with `delete_contents`).
         for node in self.contained_top_level_nodes(dom) {
-            // §5.5 extractContents step 18 — MOVE the contained child to the
-            // fragment via a single `apply_append_child` (F2: NOT a
-            // remove_child + append_child pair, so the move source is read
-            // pre-move). Emits the observed source-removal + unobserved
-            // fragment-insertion.
+            // DOM §5.6 “extract” steps 10 and 18 move contained children of the common
+            // ancestor here. This loop also flattens descendants of partially contained
+            // children that steps 17 and 20 extract recursively into shallow clones
+            // (`#11-range-extract-partial-ancestor-clone`).
             records.extend(apply_append_child(dom, frag, node));
         }
 
@@ -400,8 +397,9 @@ impl Range {
                 .unwrap_or_default();
             let end_byte = utf16_offset_to_byte_clamped(&text, self.end_offset);
             let head = text[..end_byte].to_string();
-            // §5.5 extractContents step 19.4 = replace data on the end
-            // node → characterData record (oldValue = pre-splice full data).
+            // When this Text is the last partially contained child, DOM §5.6 “extract”
+            // step 19.3 splices it here. Nested endpoints require recursion in step 20
+            // (`#11-range-extract-partial-ancestor-clone`).
             records.extend(apply_replace_data(
                 dom,
                 self.end_container,
@@ -411,7 +409,7 @@ impl Range {
                 text,
             ));
             if !head.is_empty() {
-                // *extract* step 19.1: a clone of the original end node.
+                // Copy the head into the outer fragment.
                 let owner = dom.node_document_for_new_nodes(self.end_container);
                 let text_node = dom.create_text_with_owner(&head, owner);
                 // Fresh clone appended to the (unobserved) fragment.
@@ -419,35 +417,22 @@ impl Range {
             }
         }
 
-        // Collapse range to start.
+        // Cross-container extraction uses the original start instead of the computed
+        // collapse point (DOM §5.6 “extract”, `#11-range-delete-extract-new-boundary`).
         self.end_container = self.start_container;
         self.end_offset = self.start_offset;
         (frag, records)
     }
 
-    /// WHATWG DOM §5.5 `Range.insertNode` core (steps 2-12).
+    /// WHATWG DOM §5.6 `Range.insertNode` core (steps 2-12).
     ///
-    /// On success returns `Some((parent, new_offset))` matching
-    /// WHATWG §5.5 step 10-11 (referenceNode's index after step 12's
-    /// pre-insert, or parent's length when referenceNode is null) so
-    /// the caller can apply step 13 to the registered live range
-    /// when it was collapsed pre-call.  On rejection (cycle, orphan
-    /// parent) returns `None` and the DOM is NOT mutated.
+    /// Returns the parent, the offset after the inserted nodes, and mutation records.
+    /// DOM §5.6 “insert” steps 10–11 compute this offset before pre-insertion.
+    /// Here it is read from the reference node’s index or the parent’s length afterward.
     ///
-    /// Copilot R13 (#1): the pre-insertion validity check (cycle)
-    /// runs BEFORE the text-node split — the previous impl split
-    /// first and rejected later, leaving a dangling tail in the DOM
-    /// on insertion failure.
-    ///
-    /// Copilot R13 (#2): `&self`, not `&mut self`.  Earlier impls
-    /// drove a snapshot+commit pattern in VM-side
-    /// `native_range_insert_node` that committed stale boundary
-    /// deltas over hook-adjusted live-range entries, losing the
-    /// DOM §4.11 split a Text node steps 7.2 / 7.3 and §4.2.3 insert adjustments.
-    /// The caller is responsible for applying step 13 to the
-    /// **registered** range (not a clone) when the pre-call range
-    /// was collapsed; start and end migrations are handled by the
-    /// engine's `after_split_text` / `after_insert` mutation hooks.
+    /// The cycle check precedes the text split. Full pre-insertion validity is
+    /// tracked by `#11-range-insert-node-validity`. Mutation hooks update registered
+    /// boundaries during the split (DOM §4.11) and insertion (DOM §4.2.3).
     pub fn insert_node(
         &self,
         dom: &mut EcsDom,
@@ -467,12 +452,9 @@ impl Range {
             (r, start_container)
         };
 
-        // Copilot R14: WHATWG §5.5 step 11 — "node's length" for a
-        // DocumentFragment is its child count; for any other node it
-        // is 1.  WHATWG §4.2.3 `insert` fans the fragment's children
-        // out into `parent` and empties the fragment, so materialise
-        // the children list up front and treat it as the canonical
-        // pre-insert node list for steps 6, 10-11, and 12.
+        // DOM §5.6 “insert” step 11 increases the offset by the fragment’s child
+        // count for a DocumentFragment, or by one for any other node. Capture the
+        // children before DOM §4.2.3 insertion empties the fragment.
         //
         // `child_list_uncapped` (NOT `children_iter`, which truncates at
         // `MAX_ANCESTOR_DEPTH`): `apply_*` expands the fragment via the
@@ -489,12 +471,12 @@ impl Range {
         };
 
         // Spec step 6: pre-insertion validity (cycle / self-as-parent).
-        // Per WHATWG §4.2.3 the host-including-inclusive-ancestor
-        // check runs against the ORIGINAL `node` argument too — not
-        // just the fanned-out child list.  Without this, an empty
+        // DOM §4.2.3 pre-insertion validity step 2 checks whether the original
+        // node is a host-including inclusive ancestor of the parent. Checking
+        // only the expanded children would miss an empty
         // DocumentFragment inserted into itself (or a fragment whose
-        // children don't reach back up to the parent) would bypass
-        // the cycle check and silently succeed as a no-op (Copilot
+        // children don't reach back up to the parent), bypassing
+        // the cycle check and silently succeeding as a no-op (Copilot
         // R16).  Run BEFORE step 7's split so a rejection never
         // leaves a dangling tail node.
         if dom.is_ancestor_or_self(node, parent) {
@@ -505,14 +487,10 @@ impl Range {
                 return None;
             }
         }
-        // A `ShadowRoot` is not an insertable node (DOM §4.8 shadow
-        // encapsulation): `apply_insert_before` / `apply_append_child` reject
-        // it (`rejects_shadow_root_insertion`). Mirror that rejection HERE,
-        // before step 7's split — otherwise `Range.insertNode(shadowRoot)` at
-        // a Text boundary splits the text node, *then* gets rejected by the
-        // `apply_*` layer, leaving the DOM mutated while the native reports
-        // `HierarchyRequestError` (violates the rejection guarantee above).
-        // Codex PR418 R1.
+        // Engine restriction (`#11-range-insert-node-validity`): reject every ShadowRoot
+        // before splitting Text. DOM §4.8 makes ShadowRoot a DocumentFragment. An unrelated
+        // host, element parent, and null reference child can pass DOM §5.6 insert step 6
+        // and §4.2.3 pre-insertion validity, allowing insertion of the fragment’s children.
         if dom.is_shadow_root(node) {
             return None;
         }
@@ -536,19 +514,9 @@ impl Range {
             }
         }
 
-        // Spec step 8: if node == referenceNode, advance to its next
-        // sibling.  Step 8 references the original argument `node`
-        // (not a fragment member); a DocumentFragment cannot itself
-        // be a child of `parent` (would already be a cycle, rejected
-        // above), so the comparison is only meaningful for the
-        // single-node case.
-        // Use the EXPOSED next sibling (not raw `get_next_sibling`): if `node`
-        // is the last exposed child of a shadow host, its raw next sibling can
-        // be the host's internal `ShadowRoot`, which would leak into the
-        // `apply_insert_before` record's `nextSibling`. Per §4.8 the ShadowRoot
-        // is not a tree sibling, so the exposed accessor is also spec-correct
-        // for step 8's "node's next sibling" (Codex PR426 R1, same class as the
-        // splitText fix).
+        // DOM §5.6 “insert” step 8 advances the reference only when it is
+        // the node being inserted. Read its next tree sibling: the host's
+        // internal ShadowRoot is in a separate tree (DOM §4.8).
         if !is_fragment && reference_node == Some(node) {
             reference_node = dom.next_exposed_sibling(node);
         }
@@ -613,15 +581,8 @@ impl Range {
 
     /// Clone the contents of this range into a document fragment.
     ///
-    /// Similar to `extract_contents` but does not modify the original DOM.
-    /// Currently a stub that returns `None` so VM-side bindings can
-    /// throw `NotSupportedError` (WebIDL convention for unimplemented
-    /// methods on shipped interfaces). Full impl requires deep-cloning
-    /// DOM nodes (`clone_node_deep` already exists on EcsDom) PLUS the
-    /// partial-selection cases at the start / end of the range that
-    /// `extract_contents` handles for cross-container ranges. Tracked
-    /// at `#11-range-clone-and-surround-contents` defer slot — re-eval
-    /// when first WPT failure cites the absence.
+    /// The VM reports `NotSupportedError` until the DOM §5.6 clone algorithm is
+    /// implemented (`#11-range-full-impl`).
     #[must_use]
     pub fn clone_contents(&self, _dom: &EcsDom) -> Option<Entity> {
         None
@@ -629,35 +590,17 @@ impl Range {
 
     /// Surround the range contents with a new parent node.
     ///
-    /// Currently a stub returning `None` so VM-side bindings can throw
-    /// `InvalidStateError` per WHATWG DOM §5.5 — same defer slot as
-    /// [`Self::clone_contents`].
+    /// The VM reports `NotSupportedError` until the DOM §5.6 `surroundContents`
+    /// algorithm is implemented (`#11-range-full-impl`).
     pub fn surround_contents(&mut self, _dom: &mut EcsDom, _new_parent: Entity) -> Option<()> {
         None
     }
 
-    /// Parse `markup` in the context of this range and return the
-    /// resulting fragment (HTML §8.5.7 createContextualFragment()).
-    ///
-    /// Stub for PR-A: returns `None` so VM-side bindings can throw a
-    /// well-defined error. Full impl requires:
-    /// 1. Resolve context element (start_container if Element, else
-    ///    its parent — Text / Comment / CData boundary contexts).
-    /// 2. Apply the `<html>` → `<body>` rewrite per HTML §8.5.7 step 6 GATED
-    ///    on `dom.is_html_namespace(context)` (see
-    ///    [`elidex_ecs::EcsDom::is_html_namespace`] forward-stub).
-    /// 3. Call `elidex_html_parser::parse_fragment_progressive(markup,
-    ///    context, dom, opts)` (the §11.3 strict-first dispatcher, detached
-    ///    return) — requires `elidex-dom-api` to take an `elidex-html-parser`
-    ///    dependency, which is currently avoided to keep the handler crate
-    ///    parser-independent. The sibling `insertAdjacentHTML` routes parsing
-    ///    through `elidex-script-session::mutation` (the canonical parser
-    ///    boundary); replicating that path here is a clean follow-up.
-    ///
-    /// Tracked at `#11-range-create-contextual-fragment` defer slot —
-    /// the `is_html_namespace` stub + `Range.owner_document` field are
-    /// already in place so the follow-up is purely the parser-call
-    /// wiring.
+    /// HTML §8.5.8 `createContextualFragment()` obtains a trusted input string
+    /// and options. Steps 3–6 choose the context element. A null context, or an
+    /// HTML-namespace `html` element in an HTML document, selects a new HTML
+    /// `body` element. Step 7 returns the fragment parsing result.
+    /// The VM reports NotSupportedError until implemented (`#11-range-full-impl`).
     #[must_use]
     pub fn create_contextual_fragment(&self, _markup: &str, _dom: &mut EcsDom) -> Option<Entity> {
         None

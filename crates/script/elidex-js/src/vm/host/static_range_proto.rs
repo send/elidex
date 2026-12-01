@@ -1,5 +1,4 @@
-//! `StaticRange` interface (WHATWG DOM §5.5) — eager / immutable
-//! AbstractRange holder.
+//! `StaticRange` interface (DOM §5.5). Its boundary points stay fixed as the tree changes.
 //!
 //! ## Layering
 //!
@@ -12,14 +11,17 @@
 //! ## Constructor — eager validation
 //!
 //! `new StaticRange(init)` (spec §5.5 step 1) eagerly throws
-//! `InvalidNodeTypeError` if either container is a `DocumentType` or
-//! `Attr`.  Offsets are coerced via WebIDL `unsigned long`
-//! (`coerce::to_uint32`) per the AbstractRange dictionary.
+//! `InvalidNodeTypeError` if either container is a `DocumentType`. For an
+//! `Attr` container the spec expects the same error, but the VM's Node
+//! conversion rejects an Attr wrapper first with a `TypeError`
+//! (`#11-dom-api-attr-entity-model-unification`, D16 facet; see
+//! `reject_invalid_container`). DOM §5.5 declares both offsets as required
+//! unsigned long members of `StaticRangeInit`.
 //!
 //! ## `isValid()` — lazy validation
 //!
-//! `staticRange.isValid()` (spec §5.5 *is valid* criteria) returns true only if
-//! all of:
+//! The VM exposes DOM §5.5’s prose predicate as a JS method outside the IDL
+//! (`#11-range-interface-prototype-chain`). The predicate requires:
 //! - both containers share a root,
 //! - `startOffset ≤ length(startContainer)`,
 //! - `endOffset ≤ length(endContainer)`, and
@@ -39,8 +41,8 @@ use super::super::value::{
 use super::super::{NativeFn, VmInner};
 
 impl VmInner {
-    /// Allocate `StaticRange.prototype` chained to `Object.prototype`
-    /// and expose the `StaticRange` constructor on `globalThis`.
+    /// Install StaticRange with a direct Object parent. DOM §5.5 and Web IDL §3.7.3
+    /// require NodeRange → AbstractRange (`#11-range-interface-prototype-chain`).
     pub(in crate::vm) fn register_static_range_global(&mut self) {
         let object_proto = self
             .object_prototype
@@ -53,8 +55,9 @@ impl VmInner {
             extensible: true,
         });
 
-        // 4 readonly accessors per AbstractRange + 1 `collapsed`
-        // computed from the 4 + `isValid()` method.
+        // DOM §5.3 AbstractRange declares startOffset, endOffset, and collapsed.
+        // DOM §5.4 NodeRange declares startContainer and endContainer. The VM installs
+        // them here while the parent prototypes are missing (`#11-range-interface-prototype-chain`).
         let accessors: [(_, NativeFn); 5] = [
             (
                 self.well_known.start_container,
@@ -82,9 +85,8 @@ impl VmInner {
             self.install_accessor_pair(proto_id, name_sid, getter, None, attrs);
         }
 
-        // `isValid()` — spec §5.5 *is valid* criteria.  Method (data property)
-        // rather than accessor per WebIDL signature.  No SID dedicated
-        // — intern at install time.
+        // VM-defined exposure of the DOM §5.5 “valid” predicate. No IDL operation
+        // declares isValid(); removal is tracked by `#11-range-interface-prototype-chain`.
         let is_valid_sid = self.strings.intern("isValid");
         self.install_native_method(
             proto_id,
@@ -177,8 +179,10 @@ fn require_static_range_receiver(
 /// `new StaticRange(init)` (WHATWG DOM §5.5).
 ///
 /// Eager step 1: throw `InvalidNodeTypeError` if `init.startContainer`
-/// or `init.endContainer` is a `DocumentType` or `Attr`.  Spec
-/// AbstractRange dictionary fields are required (no defaults).
+/// or `init.endContainer` is a `DocumentType`. An `Attr` container throws a
+/// `TypeError` instead, from the VM's Node conversion, before step 1 runs
+/// (`#11-dom-api-attr-entity-model-unification`, D16 facet). DOM §5.5 declares all
+/// four members of the StaticRangeInit dictionary as required.
 fn native_static_range_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -257,7 +261,9 @@ fn require_dict_member(
     }
 }
 
-/// Spec §5.5 step 1 — reject `DocumentType` / `Attr` container.
+/// Spec §5.5 step 1 — reject a `DocumentType` container (an `Attr` fails
+/// earlier, in `require_node_arg`; D16 facet of
+/// `#11-dom-api-attr-entity-model-unification`).
 fn reject_invalid_container(ctx: &mut NativeContext<'_>, container: Entity) -> Result<(), VmError> {
     let dom = ctx.host().dom();
     let is_doctype = dom.is_document_type(container);

@@ -1,4 +1,4 @@
-//! Range mutating methods + Phase-A stubs (WHATWG DOM §5.5 "Interface Range").
+//! Range mutating methods + Phase-A stubs (WHATWG DOM §5.6 "Interface Range").
 //!
 //! Split from sibling [`super::range_proto`] (Copilot R3 MIN — 1000-line
 //! convention) to keep that module focused on the constructor /
@@ -6,14 +6,10 @@
 //! into `Range.prototype` from `register_range_global` in
 //! `range_proto.rs`.
 //!
-//! The 3 mutating methods (`deleteContents` / `extractContents` /
-//! `insertNode`) snapshot the registered Range, run the engine-indep
-//! mutating impl, then commit the post-op boundary state back via
-//! [`commit_range_after_mutation`] — mutation hooks alone cannot
-//! restore the spec-required collapse on `deleteContents` (§5.5 step
-//! 8).  The 3 stubs (`cloneContents` / `surroundContents` /
-//! `createContextualFragment`) all brand-check `this` then throw
-//! `NotSupportedError` pending the `#11-range-full-impl` slot.
+//! `deleteContents` and `extractContents` commit their snapshot boundaries after
+//! mutation. `insertNode` retains the registered boundaries updated by hooks.
+//! `cloneContents`, `surroundContents`, and `createContextualFragment` are stubs
+//! tracked by `#11-range-full-impl`.
 
 #![cfg(feature = "engine")]
 
@@ -23,14 +19,9 @@ use super::super::value::{JsValue, NativeContext, VmError};
 
 use super::range_proto::{arg_node, detached_range_error, require_range_receiver};
 
-/// Snapshot the registered Range, then commit `mutated` back over it.
-/// Copilot R1: `deleteContents` / `extractContents` / `insertNode`
-/// engine-indep impls perform boundary updates (notably the
-/// post-delete collapse to (newNode, newOffset) per WHATWG §5.5
-/// `deleteContents` step 8) that are NOT recoverable from the
-/// mutation hooks alone — `set_text_data` hooks only clamp offsets to
-/// the new length, missing the spec-required collapse.  Persist the
-/// post-op boundary state explicitly.
+/// Copy the engine’s post-delete or post-extract boundaries to the registered range.
+/// For cross-container operations it collapses to the original start, which can differ
+/// from the boundary DOM §5.6 computes (`#11-range-delete-extract-new-boundary`).
 fn commit_range_after_mutation(
     ctx: &mut NativeContext<'_>,
     id: RangeId,
@@ -159,10 +150,8 @@ pub(super) fn native_range_insert_node(
 
     match outcome {
         None => {
-            // WHATWG §5.5 step 6 (pre-insertion validity) failed
-            // (cycle / orphan parent) — surface as
-            // `HierarchyRequestError`.  No DOM mutation happened
-            // (Copilot R13 #1: validity check runs before split).
+            // Map insertion failure to HierarchyRequestError. The engine implements only
+            // part of DOM §5.6 “insert” step 6 (`#11-range-insert-node-validity`).
             Err(VmError::dom_exception(
                 ctx.vm.well_known.dom_exc_hierarchy_request_error,
                 "Failed to execute 'insertNode' on 'Range': \
@@ -175,12 +164,9 @@ pub(super) fn native_range_insert_node(
             // record(s) before the step-13 boundary commit. The drain is
             // bound to the push (plan §4 F1).
             ctx.vm.commit_notify_records(records);
-            // WHATWG §5.5 step 13: when the range was collapsed,
-            // set the end to (parent, newOffset).  Apply directly
-            // to the registered range so the §5.10/§4.2.3 hook
-            // adjustments to start remain intact.  Non-collapsed
-            // ranges need no explicit commit: hooks already
-            // migrated both boundaries.
+            // DOM §5.6 “insert” step 13 tests whether the range is collapsed after
+            // pre-insertion. This check uses the pre-call state
+            // (`#11-range-insert-node-step13-timing`). Keep the hook-adjusted start.
             if was_collapsed {
                 let host = ctx.host();
                 let (dom, registry) = host.split_dom_and_live_ranges();
@@ -201,8 +187,8 @@ pub(super) fn native_range_insert_node(
 // Stubs: cloneContents / surroundContents / createContextualFragment
 // ---------------------------------------------------------------------------
 
-/// elidex-specific `NotSupportedError` placeholder pending deep-clone
-/// infrastructure; spec returns a `DocumentFragment` per WHATWG §5.5.
+/// VM-defined stub for DOM §5.6 cloneContents(), which returns the result
+/// of cloning the range contents into a DocumentFragment.
 /// Full impl tracked at `#11-range-full-impl`.
 pub(super) fn native_range_clone_contents(
     ctx: &mut NativeContext<'_>,
@@ -217,8 +203,8 @@ pub(super) fn native_range_clone_contents(
     ))
 }
 
-/// elidex-specific `NotSupportedError` placeholder pending deep-clone
-/// infrastructure; spec wraps the contents in `newParent` per WHATWG §5.5.
+/// VM-defined stub for DOM §5.6 surroundContents(). On success, steps 5–7
+/// insert newParent, append the extracted fragment, and select newParent.
 /// Full impl tracked at `#11-range-full-impl`.
 pub(super) fn native_range_surround_contents(
     ctx: &mut NativeContext<'_>,
@@ -226,10 +212,7 @@ pub(super) fn native_range_surround_contents(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let _ = require_range_receiver(ctx, this, "surroundContents")?;
-    // Validate new_parent shape per spec step 2 (Element / Text / Comment /
-    // ProcessingInstruction allowed; Document / DocumentType /
-    // DocumentFragment rejected).  Currently unimplemented past brand
-    // check.
+    // Convert the Node argument before reporting the stub error (`#11-range-full-impl`).
     let _ = arg_node(ctx, args.first().copied(), "surroundContents")?;
     Err(VmError::dom_exception(
         ctx.vm.well_known.dom_exc_not_supported_error,
@@ -239,7 +222,7 @@ pub(super) fn native_range_surround_contents(
 }
 
 /// elidex-specific `NotSupportedError` placeholder pending parser
-/// wiring; spec returns a `DocumentFragment` per WHATWG HTML §8.5.7 step 7.
+/// wiring. HTML §8.5.8 step 7 returns the fragment parsing result.
 /// Full impl tracked at `#11-range-full-impl`.
 pub(super) fn native_range_create_contextual_fragment(
     ctx: &mut NativeContext<'_>,

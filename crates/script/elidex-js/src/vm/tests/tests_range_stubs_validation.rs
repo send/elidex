@@ -59,7 +59,7 @@ fn document_create_range_returns_live_range() {
 }
 
 // ---------------------------------------------------------------------------
-// StaticRange — eager validation + lazy isValid
+// StaticRange construction and VM-defined isValid() exposure (#11-range-interface-prototype-chain).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -149,7 +149,7 @@ fn set_start_throws_on_oversize_offset() {
          globalThis.r = new Range();"
     ))
     .unwrap();
-    // WHATWG §4.4 step 2 — offset > length must throw IndexSizeError.
+    // DOM §5.6 set the start, step 2 — offset > length must throw IndexSizeError.
     // Text 'hello' length is 5; offset 99 must throw.
     let res = vm.eval("r.setStart(t, 99);");
     assert!(res.is_err(), "setStart(t, 99) must throw IndexSizeError");
@@ -333,7 +333,7 @@ fn insert_node_non_collapsed_preserves_hook_adjustments() {
     )
     .unwrap();
     // After insertNode at start (1): t splits into head='h' (length 1) and
-    // tail='ello' (length 4). §5.10 migrates the boundary at (t, 4) — past
+    // tail='ello' (length 4). DOM §4.11 “split” migrates the boundary at (t, 4) — past
     // the split — to (tail, 3).  The start at (t, 1) is == split offset
     // so it stays at (t, 1) on the truncated head (length 1).
     assert_eq!(eval_str(&mut vm, "r.endContainer.data"), "ello");
@@ -365,7 +365,7 @@ fn insert_node_document_fragment_fans_out_children() {
     assert_eq!(eval_str(&mut vm, "root.childNodes[0].tagName"), "A");
     assert_eq!(eval_str(&mut vm, "root.childNodes[1].tagName"), "B");
     assert_eq!(eval_str(&mut vm, "root.childNodes[2].tagName"), "C");
-    // Collapsed pre-call → step 13 sets end = (root, fragment.length = 3).
+    // The VM uses pre-call collapsedness (#11-range-insert-node-step13-timing) to set end = (root, fragment.length = 3).
     assert_eq!(eval_num(&mut vm, "r.startOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "r.endOffset"), 3.0);
     vm.unbind();
@@ -421,7 +421,7 @@ fn insert_node_same_parent_move_offset_corrected() {
     )
     .unwrap();
     // After the move: parent_ = [a, b, c].  b is at index 1, c at 2.
-    // Spec §4.4 step 13: end = (parent_, newOffset) where newOffset
+    // DOM §5.6 “insert” step 13: end = (parent_, newOffset) where newOffset
     // is c's post-insert index = 2.
     assert_eq!(eval_num(&mut vm, "parent_.childNodes.length"), 3.0);
     assert_eq!(eval_str(&mut vm, "parent_.childNodes[1].tagName"), "B");
@@ -433,11 +433,8 @@ fn insert_node_same_parent_move_offset_corrected() {
 
 #[test]
 fn compare_boundary_points_arg_conversion_order() {
-    // Copilot R20: WebIDL §3.7.6 mandates argument conversion in
-    // declared order — `how` is converted first, then
-    // `sourceRange`.  If the second argument is not a Range,
-    // the WebIDL Range brand-check (TypeError) must fire BEFORE
-    // the DOM `how`-validation step (NotSupportedError).
+    // With two arguments, Web IDL §3.7.7 invokes §3.6 to convert `how` and then
+    // `sourceRange` before DOM checks whether `how` is a supported comparison mode.
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
     vm.eval("globalThis.r = new Range();").unwrap();

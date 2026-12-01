@@ -167,7 +167,7 @@ fn range_extract_contents() {
 
 /// Codex PR418 R1 — `deleteContents` over a cross-container range spanning a
 /// nested subtree must emit **one** childList removal record per top-level
-/// contained node (DOM §5.5 omit-nested), NOT an extra record per descendant.
+/// contained node (DOM §5.6 deleteContents step 4), NOT an extra record per descendant.
 /// Before the `contained_top_level_nodes` fix, `<wrap><inner/></wrap>` produced
 /// a spurious second removal record targeting the already-detached `wrap`.
 #[test]
@@ -190,10 +190,10 @@ fn range_delete_contents_omits_nested_removal_records() {
     range.set_end(t2, 0);
     let records = range.delete_contents(&mut dom);
 
-    // §5.5 deleteContents cross-container order = step 9 start-trunc →
+    // §5.6 deleteContents cross-container order = step 9 start-trunc →
     // step 10 removals → step 11 end-trunc. Both boundary nodes are
     // CharacterData, so steps 9/11 each queue a characterData record
-    // (B1.3-ii) — unconditionally per the spec, even though the splice
+    // through DOM §4.10 “replace data” step 4, even though the splice
     // counts here are zero-width. `wrap` is the only top-level removal
     // (`inner` is omitted: its parent `wrap` is also contained).
     assert_eq!(records.len(), 3, "start-trunc + wrap removal + end-trunc");
@@ -215,7 +215,7 @@ fn range_delete_contents_omits_nested_removal_records() {
 /// Codex PR418 R2 — a cross-container range that starts on an **element** with
 /// `start_offset > 0` must not remove (or emit records for) the siblings before
 /// that offset. The preorder candidate walk starts at the container's first
-/// child, so without the DOM §5.5 containment filter `c0` (index 0) would be
+/// child, so without the DOM §5.6 containment filter `c0` (index 0) would be
 /// wrongly removed when the range starts at `root[1]`.
 #[test]
 fn range_delete_contents_excludes_nodes_before_element_start_offset() {
@@ -241,7 +241,7 @@ fn range_delete_contents_excludes_nodes_before_element_start_offset() {
     // record; c1, c2 are the contained top-level removals (step 10); the
     // end container `tail` is a Text (CharacterData) → one step-11
     // end-trunc characterData record (B1.3-ii), zero-width but
-    // unconditional per §5.5 step 11.
+    // unconditional per §5.6 deleteContents step 11.
     assert_eq!(records.len(), 3, "c1 + c2 removals + tail end-trunc");
     assert_eq!(records[0].kind, MutationKind::ChildList);
     assert_eq!(records[0].removed_nodes, vec![c1]);
@@ -262,11 +262,9 @@ fn range_delete_contents_excludes_nodes_before_element_start_offset() {
 // sibling-walk that costs ~24s and only re-asserts the cap constant, which the
 // supported-surface testing policy does not warrant for a by-construction fix.
 
-/// Codex PR418 R1 — `Range.insertNode(shadowRoot)` at a Text boundary must be
-/// rejected (returns `None`) **before** the step-7 text split, leaving the DOM
-/// unmutated. A `ShadowRoot` is not an insertable node (DOM §4.8); the
-/// rejection previously happened in the `apply_*` layer AFTER the split, so the
-/// text node was split while the native reported `HierarchyRequestError`.
+/// This fixture checks the engine restriction `#11-range-insert-node-validity`.
+/// Rejecting a ShadowRoot at a Text boundary must leave the text unsplit. DOM §5.6
+/// insert step 6 checks pre-insertion validity before step 7 splits Text.
 #[test]
 fn range_insert_node_rejects_shadow_root_before_split() {
     let mut dom = EcsDom::new();
@@ -430,8 +428,7 @@ fn range_extract_contents_cross_container() {
 /// `EcsDom::replace_comment_data` now fires `MutationEvent::ReplaceData` (the
 /// container-agnostic live-range fixup `LiveRangeBridge::after_replace_data`),
 /// so a sibling range past the deleted span shifts left by the deleted count
-/// per WHATWG DOM §4.10 "replace data" steps 8-11 — previously it was left at a
-/// stale offset because the Comment splice fired no event.
+/// under DOM §4.10 “replace data” steps 10–11.
 #[test]
 fn comment_delete_contents_adjusts_other_live_ranges() {
     let mut dom = EcsDom::new();
