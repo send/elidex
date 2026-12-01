@@ -192,6 +192,10 @@ pub struct ListenerPlanEntry {
 /// is released before listener functions execute (enabling DOM mutation
 /// from callbacks).
 pub struct DispatchPlan {
+    /// The propagation path `[root, ..., target]` the three phases walk
+    /// (see [`build_propagation_path`]); the same `Vec` the dispatch loops
+    /// store as `event.composed_path`.
+    pub path: Vec<Entity>,
     /// `(entity, capture_listeners)` for capture phase (root → target exclusive).
     pub capture: Vec<(Entity, Vec<ListenerPlanEntry>)>,
     /// `(entity, all_listeners)` for at-target phase.
@@ -210,6 +214,7 @@ pub fn build_dispatch_plan(dom: &EcsDom, event: &DispatchEvent) -> DispatchPlan 
     let path = build_propagation_path(dom, event.target, event.composed);
     if path.is_empty() {
         return DispatchPlan {
+            path,
             capture: Vec::new(),
             at_target: None,
             bubble: Vec::new(),
@@ -244,6 +249,7 @@ pub fn build_dispatch_plan(dom: &EcsDom, event: &DispatchEvent) -> DispatchPlan 
         .collect();
 
     DispatchPlan {
+        path,
         capture,
         at_target,
         bubble,
@@ -299,16 +305,14 @@ pub fn script_dispatch_event_core(
     // when the engine is unbound (`None` — boa's self-binding shell path). Each
     // resolved dom borrow is DROPPED before the next `engine.call_listener` /
     // `engine.run_microtasks` so it never coexists with an engine-method call.
-    let (plan, composed_path) = {
+    let plan = {
         let dom: &mut EcsDom = match engine.bound_dom_mut() {
             Some(d) => d,
             None => ctx.dom,
         };
-        let plan = build_dispatch_plan(dom, event);
-        let composed_path = build_propagation_path(dom, event.target, event.composed);
-        (plan, composed_path)
+        build_dispatch_plan(dom, event)
     };
-    event.composed_path = composed_path;
+    event.composed_path.clone_from(&plan.path);
     let saved_target = event.target;
 
     // Helper: iterate a phase's entries, calling call_listener per listener.
