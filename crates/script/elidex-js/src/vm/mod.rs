@@ -1495,7 +1495,7 @@ pub(crate) struct VmInner {
     /// [`event_prototype`].  Adds `formData` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) formdata_event_prototype: Option<ObjectId>,
-    /// `ToggleEvent.prototype` (HTML §4.11.1.5).  Chains to
+    /// `ToggleEvent.prototype` (HTML §6.5.1).  Chains to
     /// [`event_prototype`].  Adds `newState` / `oldState` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,
