@@ -640,7 +640,7 @@ fn input_step_up_non_finite_n_is_treated_as_zero() {
 
 #[test]
 fn input_step_up_uses_fresh_value_attribute_as_step_base_when_dirty() {
-    // HTML §4.10.5.3.7 step base = the `value` content attribute (when
+    // HTML §4.10.5.3.8 step base = the `value` content attribute (when
     // no `min`).  After the input is dirty, a later `setAttribute(value)`
     // must still update the step base: value 5 on a base-2 / step-10 grid
     // ({2,12,22,…}) snaps up to 12, not 10 (which a stale base-0 grid
