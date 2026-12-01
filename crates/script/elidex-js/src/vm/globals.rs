@@ -423,16 +423,10 @@ impl VmInner {
             // is independent.
             self.register_resize_observer_global();
             self.register_intersection_observer_global();
-            // Range — WHATWG DOM §4.4.  Chains directly to
-            // Object.prototype; no Node-prototype dependency since
-            // boundary containers are stored as Entity refs (wrapped
-            // lazily on accessor reads).  Must run before the Window
-            // splice; ordering relative to MutationObserver does not
-            // matter.
+            // Register Range before the Window splice. The VM skips the NodeRange
+            // prototype required by DOM §5.6 and Web IDL §3.7.3 (`#11-range-interface-prototype-chain`).
             self.register_range_global();
-            // StaticRange — WHATWG DOM §4.5.  Eager / immutable
-            // AbstractRange holder, NOT registered in
-            // LiveRangeRegistry (spec deliberately omits live tracking).
+            // StaticRange (DOM §5.5) has immutable boundaries and needs no live registry.
             self.register_static_range_global();
             // TreeWalker / NodeIterator / NodeFilter — WHATWG DOM §6.
             // Constructor-less interfaces (TreeWalker / NodeIterator

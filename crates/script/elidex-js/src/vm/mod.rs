@@ -604,15 +604,12 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) intersection_observer_prototype: Option<ObjectId>,
-    /// `Range.prototype` (WHATWG DOM §4.4).  Chains to
-    /// `Object.prototype`.  Carries the 23 Range surface members +
-    /// 4 boundary-compare constants.  `None` until
-    /// `register_range_global()` runs.
+    /// The VM gives `Range.prototype` an Object parent, skipping NodeRange
+    /// (DOM §5.6, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) range_prototype: Option<ObjectId>,
-    /// `StaticRange.prototype` (WHATWG DOM §4.5).  Chains to
-    /// `Object.prototype`.  Carries the 5 AbstractRange-derived
-    /// readonly props + `collapsed` + `isValid()`.
+    /// The VM also skips NodeRange for `StaticRange.prototype`
+    /// (DOM §5.5, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) static_range_prototype: Option<ObjectId>,
     /// `TreeWalker.prototype` (WHATWG DOM §6.2 Interface TreeWalker).  Chains to

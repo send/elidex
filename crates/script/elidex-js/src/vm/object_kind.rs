@@ -1042,12 +1042,8 @@ pub enum ObjectKind {
     /// whose key was collected.
     #[cfg(feature = "engine")]
     TouchList,
-    /// `Range` instance (WHATWG DOM §4.4).  Live range whose
-    /// boundaries (`startContainer`/`startOffset` /
-    /// `endContainer`/`endOffset` / `owner_document`) live in the
-    /// engine-indep `LiveRangeRegistry` (registered at
-    /// `document.createRange()` / `new Range()`; unregistered at
-    /// GC sweep).  Carries only the monotonic registry ID inline.
+    /// Live Range (DOM §5.6). The registry holds its two boundary points and the
+    /// VM's fallback document. This wrapper holds the registry ID.
     ///
     /// GC contract: payload-free in trace terms.  The Range struct
     /// holds Entity refs (start/end containers + owner_document)
@@ -1057,10 +1053,11 @@ pub enum ObjectKind {
     /// `LiveRangeRegistry` so the registry doesn't leak.
     #[cfg(feature = "engine")]
     Range { range_id: u64 },
-    /// `StaticRange` instance (WHATWG DOM §4.5).  Eager / immutable
+    /// `StaticRange` instance (WHATWG DOM §5.5). Eager / immutable
     /// boundary holder — NOT registered in `LiveRangeRegistry`,
     /// boundaries are captured at construction time and may become
-    /// invalid as the tree mutates (`isValid()` validates lazily).
+    /// invalid as the tree mutates. The VM exposes the validity predicate through
+    /// `isValid()` (`#11-range-interface-prototype-chain`).
     ///
     /// GC contract: payload-free in trace terms.  Entity bits for
     /// `start_container` / `end_container` are ECS-managed; no
