@@ -554,3 +554,34 @@ names a site that rev 5 deletes, with the reason.
     15.3.9, 15.5.13, 16.2, 16.3.3 and `webref heading css-cascade-5 6.2` give the titles §3 has; `webref body html
     other-elements,-attributes-and-apis` has the five "must treat" sentences; `webref body html bidi-rendering` has
     the four in the `unicode-bidi: isolate` list. No row is added to §3's map and none removed: M = 31, K = 5.
+- **Rev 5.1 (2026-12-02)** — completes PM 1224 item 3 and applies PM 1362 (3); the record part was split off first
+  (`02322e47`, PM 1362 (4)). Base unchanged (`fda881fb`); the facts it adds were re-read at `f648708f`.
+  - *Round 4's independent IMPs.* R4 Ax3 IMP-6: the terminality test gets a second half (a cut's pieces must differ in
+    gate, predecessors or axis), and with it **F4-3p-ecs is cut into F4-3p-tbl and F4-3p-src**; F4-3p-dir, F4-1a and
+    F4-3p-dim stay whole with the cut each rejects stated (§5.1, D-13, k15, §5.3, §9.6 (27)). R4 Ax2 IMP-1: a UA shadow
+    tree has a production writer for the census (CV-details' instantiation); at F4-0's base a UA shadow sheet rule
+    fails the census, and T-WIT's positive UA-shadow case moves to the first UA shadow sheet's PR (§5.2 item 3, I28,
+    T-WIT, §9.4, §9.6 (29)). R4 Ax2 IMP-2: the assigned nodes are P2's to give (`#11-shadow-slot-assignment-flat-tree`;
+    `docs/plans/2026-10-shadow-slot-assignment.md`, #827); the two base defects are named and not pinned (§1.1,
+    T-FACT). R4 Ax2 IMP-3: **D-1 gets a third kind, the forced value**, for HTML §15.4.1's `audio` force; F4-1e (NEW)
+    creates it (D-1, D-5, §1.1, §1.2, I33, T-FORCE, k19, §3, §7.3, §9.4 line 7, §10, §9.6 (28)). R4 Ax1 IMP-1: B21
+    has five number parsers, with `parse_unsigned_long` and its `vm/host` reader, and a recall command (B21, §1.8).
+    R4 Ax4 IMP-1: folded as PM 1225 rules (below).
+  - *Round 4's MINs not moot by rev 5.* Ax1: `FormControlState.kind` mapped (§1.1, §1.8, §5.1's gate question); the
+    `elidex-style → elidex-form-core` edge given to F4-3b; the namespace key is one type with `elidex_ecs::Namespace`
+    (§1.8, §9.4 line 5). Ax2: T-FACT cells for child lists, reparenting and the `img` source; D-5's "the one case" →
+    three; `@media (scripting)` has no input at the base; the subject test's reading of `:not()` and `:is()` (D-2,
+    with Ax4 MIN-3); k14 form (i)'s second writer. Ax3: I32 (G × J); two probe blind spots. Ax4: the Compat probe for
+    `-webkit-font-smoothing`; the "small device" issue quoted; MathML Core §2.1.3 and HTML §15.4.1 rows (M = 33);
+    "(§3.2)" in §1.1; the `dir` mapping's trimming; §1.5's §15.5.5 origin attributed to E26 D7. Ax5: PM 1173 (13) in
+    §9.6 (13). Moot by rev 5: Ax3 MIN-3 (F4-2b), Ax4 MIN-4 (PF-5's `marquee` members), Ax5 MIN-2 – MIN-4 (no pins),
+    Ax5 MIN-1's §8.3 parts (in this file, not edited); moot by PM 1226: Ax3 MIN-4.
+  - *Round 4's seam findings* (C1a, C1b, C2, Ax5 IMP-2, Ax3 IMP-4): answered in the seam memo's §7; the status line
+    points there, and §4.6 already pointed to the seam memo's §4.4 and §4.5.
+  - *PM 1225*: B28, §3.2 (Compatibility Standard §3.4.2 quoted), §3's breadth note, §5.3's F4-3b bullet (the rustdoc
+    cites `#11-css-text-size-adjust-unsupported` and Compat §3.4.2, and does not call the drop spec-correct), §9.6 (12).
+  - *PM 1226 (user)*: recorded in §9.6 (16) with the option text the user saw; F4-1d's wait is removed from D-5, §4.3,
+    §5.1, k16, §5.3 and §10.
+  - *PM 1362*: (1) recorded at §4.4 and §9.6 (24); (3) every ledger cite is slot ID first, each row re-read
+    2026-12-02, drifted lines restated (§0.1, §9.5, §9.8, §9.6 (26)).
+  - *Status*: the "not folded" bullet and §9.6 (25) no longer say anything is pending.
