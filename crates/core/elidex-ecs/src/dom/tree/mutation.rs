@@ -16,6 +16,23 @@ use hecs::Entity;
 impl EcsDom {
     // ---- Tree mutation ----
 
+    /// Fixture: make the `nth` [`append_child`](Self::append_child) call after
+    /// this one panic (`nth == 1` is the very next call; `0` disarms).
+    ///
+    /// For raising a panic inside a build from outside it: nothing outside a
+    /// parse runs inside it (the mutation dispatcher is taken for the window,
+    /// and no markup should panic the builder), so unwind cells arm this and
+    /// let the build's own append fire it. The panic is raised at the very top
+    /// of `append_child`, before any check or mutation, so the unwind starts
+    /// from a consistent tree; the countdown is left at 0 (disarmed) once it
+    /// has fired, so later appends in the same cell do not panic. Used by the
+    /// strict fragment build's unwind cell and by the dispatcher-take guard's
+    /// unwind cells.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn arm_append_panic_fixture(&mut self, nth: u32) {
+        self.append_panic_countdown = nth;
+    }
+
     /// Append `child` as the last child of `parent`.
     ///
     /// `child` is first adopted into `parent`'s node document (DOM §4.2.3
@@ -27,6 +44,13 @@ impl EcsDom {
     /// - `child` is an ancestor of `parent` (would create a cycle).
     #[must_use = "returns false if the operation failed"]
     pub fn append_child(&mut self, parent: Entity, child: Entity) -> bool {
+        #[cfg(any(test, feature = "fixtures"))]
+        if self.append_panic_countdown > 0 {
+            self.append_panic_countdown -= 1;
+            if self.append_panic_countdown == 0 {
+                panic!("append-panic fixture fired (EcsDom::arm_append_panic_fixture)");
+            }
+        }
         if parent == child {
             return false;
         }
