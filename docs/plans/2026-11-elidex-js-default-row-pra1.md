@@ -82,6 +82,10 @@ row has no rustdoc output at all. The engine-less configuration is a declared ro
   (PM 1305), so the `impl VmInner` block holds `push_timer` and `take_timer_seq`; still three items for PR-3, seven
   for the program (PM 1303 (1)). Item 7 also names cadence PR-3's new test file, which joins the timer test files
   that go engine-only with the surface.
+- **§9 item 7 amended again (2026-12-01), keyed to the cadence PR-3 Rev 3.2 commit** (cadence PR-3's R2 at
+  `553c4db5` folded, unnumbered): the same block also holds `push_abort_timeout`, the core helper through which
+  `AbortSignal.timeout` schedules; it carries the `engine` gate of the `pending_timeout_signals` map it writes, so it
+  is not an item PR-1b gates — still three for cadence PR-3, seven for the program.
 
 ### §0.2 Premises re-measured
 
@@ -932,7 +936,8 @@ default 行 rustdoc の PR (11-25) → U0 PR-M1 (11-27).
    (`crates/script/elidex-js/src/vm/init.rs`), and the inherent `impl VmInner` block in
    `crates/script/elidex-js/src/vm/natives_timer.rs` that holds the helpers `push_timer` and `take_timer_seq` (it
    reads the counter, so it stops compiling once the field is gated out; PM 1305 widened the helper from
-   `reserve_timer` without changing the count); `TimerEntry::seq` is
+   `reserve_timer` without changing the count), and also `push_abort_timeout`, which is no item of its own: it is
+   `engine`-gated already, like the `pending_timeout_signals` map it writes (cadence PR-3 Rev 3.2); `TimerEntry::seq` is
    not one (PM 1288; the reason is the cadence umbrella §1.1's). Cadence PR-2 adds none, and PR-1 adds no field, counter or init (PM 1277: its termination state is
    a local of the drain). The items have no gate of their own and follow the timer surface: for each PR, whichever
    of PR-1b and that PR lands later takes its items under the PM 616 (3) / 617 gate (PM 1207's rule, applied by
