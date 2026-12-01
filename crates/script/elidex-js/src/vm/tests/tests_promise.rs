@@ -513,8 +513,9 @@ fn promise_any_empty_rejects_immediately() {
 
 #[test]
 fn promise_any_aggregate_error_has_own_name_matching_ctor_path() {
-    // This fixture checks the VM-defined own name on the rejection from
-    // Promise.any. See PerformPromiseAny (ECMA-262 §27.5.4.3.1).
+    // This fixture pins the VM’s own `name` until NativeError E2
+    // (`#11-vm-native-error-prototypes`). The AggregateError created in either
+    // zero-count branch of PerformPromiseAny (§27.5.4.3.1) inherits `name`.
     assert_eq!(
         eval_global_string(
             "globalThis.out = ''; \

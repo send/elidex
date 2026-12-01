@@ -763,8 +763,10 @@ pub(super) fn native_promise_resolve(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    // PromiseResolve (§27.5.4.7.1 step 1) tests the promise’s constructor identity.
-    // The VM-defined shortcut below tests only its object kind.
+    // PromiseResolve (§27.5.4.7.1 step 1) reads a promise’s `constructor`; it
+    // returns that promise only if the value matches the supplied constructor.
+    // The VM skips the getter and receiver comparison, suppressing getter errors.
+    // Receiver: VM P4 slice-plan row 9da (`#11-vm-builtin-prototype-static-sweep`).
     if let JsValue::Object(id) = value {
         if matches!(ctx.get_object(id).kind, ObjectKind::Promise(_)) {
             return Ok(value);

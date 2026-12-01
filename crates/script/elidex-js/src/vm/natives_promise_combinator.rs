@@ -268,9 +268,10 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     // many rejected inputs), and `obj` is otherwise only held in this
     // Rust local.
     vm.stack.push(JsValue::Object(obj));
-    // PerformPromiseAny (ECMA-262 §27.5.4.3.1) creates an AggregateError
-    // when iteration is done and the remaining count reaches zero. The own
-    // name and message below are VM-defined.
+    // Both zero-count branches of PerformPromiseAny (§27.5.4.3.1) create an
+    // AggregateError and define its own `errors`. Its `name` is inherited.
+    // The VM adds an own `name` here; NativeError E2 owns the correction
+    // (`#11-vm-native-error-prototypes`).
     let name_val = JsValue::String(vm.well_known.aggregate_error);
     vm.define_shaped_property(
         obj,
@@ -456,8 +457,11 @@ fn subscribe(
 // finally
 // ---------------------------------------------------------------------------
 
-/// VM implementation of the callable handlers in `Promise.prototype.finally`
-/// (ECMA-262 §27.5.5.3). The VM-defined path discards a normal callback return value.
+/// For a callable onFinally, Promise.prototype.finally (§27.5.5.3 step 6)
+/// passes its normal return to PromiseResolve and invokes the resulting promise’s
+/// `then`. The VM discards the return, so a returned rejected promise cannot
+/// replace the original outcome. Receiver: VM P4 slice-plan row 9da
+/// (`#11-vm-builtin-prototype-static-sweep`).
 pub(super) fn run_finally_step(
     vm: &mut VmInner,
     on_finally: ObjectId,
