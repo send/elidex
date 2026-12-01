@@ -181,6 +181,8 @@ mod tests_symbol_coercion;
 mod tests_symbol_iter;
 mod tests_template_owner_document;
 mod tests_text_encoding;
+#[cfg(feature = "engine")]
+mod tests_this_environment;
 mod tests_timer;
 mod tests_timer_checkpoint_gc;
 mod tests_to_primitive_fallback;

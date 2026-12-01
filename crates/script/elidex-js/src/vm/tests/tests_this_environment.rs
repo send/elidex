@@ -1,0 +1,406 @@
+//! R-JS-1 cells (`docs/plans/2026-11-vm-native-construct-r-js.md` §4.1,
+//! "Cells"): the this-environment record shared by a non-arrow frame and the
+//! arrows created in it.
+//!
+//! Written first (the #650 practice): the cells that exercise the observable
+//! behaviour compile and run against the base; the cells that inspect the new
+//! types (`FunctionObject::this_env`, `FrameThisEnv::gc_edge`,
+//! `CompiledFunction::observes_this_environment`, §1.3.1) are behind
+//! `#[cfg(any())]` until stage 2 lands them.
+//!
+//! Expectations at the base (plan §2.2 / §4.1): C1-1, C1-2, C1-3, C1-10
+//! red -> green (umbrella E-4: an arrow created before `super()` holds the
+//! pre-allocated receiver, not the value `super()` rebinds); C1-3c, C1-7,
+//! C1-9, C1-12, C1-13 "both" (green before and after); C1-8, C1-11 green
+//! after only.
+
+#![cfg(feature = "engine")]
+
+use elidex_ecs::{Attributes, EcsDom};
+use elidex_script_session::SessionCore;
+
+use super::super::test_helpers::bind_vm;
+use super::super::value::{JsValue, Object, ObjectKind, ThisMode};
+use super::super::{Vm, VmInner};
+
+fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
+    let doc = dom.create_document_root();
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+    assert!(dom.append_child(doc, html));
+    assert!(dom.append_child(html, body));
+    doc
+}
+
+/// Run `f` against a VM bound to a minimal document (`HTMLElement`, `document`
+/// and the host constructors need the binding); unbinds afterwards.
+fn with_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let out = f(&mut vm);
+    vm.unbind();
+    out
+}
+
+/// Evaluate `script` and assert it yields boolean `true`.
+fn assert_true(script: &str, what: &str) {
+    let r = with_vm(|vm| vm.eval(script));
+    match r {
+        Ok(JsValue::Boolean(true)) => {}
+        other => panic!("{what}: expected true, got {other:?}\n  script: {script}"),
+    }
+}
+
+const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return pool.pop() }; ";
+
+/// Arm one collection at the `k`-th `alloc_object` of the next evaluation
+/// (the `tests_coroutine_creation_gc.rs` placement).
+fn arm_gc_at_alloc(vm: &mut Vm, k: usize) {
+    assert!(k >= 1);
+    if k == 1 {
+        vm.inner.force_gc_before_next_alloc = true;
+    } else {
+        vm.inner.gc_bytes_since_last = 0;
+        vm.inner.gc_threshold = k * VmInner::object_alloc_estimate();
+    }
+}
+
+fn armed_gc_fired(vm: &Vm, k: usize) -> bool {
+    if k == 1 {
+        !vm.inner.force_gc_before_next_alloc
+    } else {
+        vm.inner.gc_threshold >= 32768
+    }
+}
+
+/// Number of live arrow-function objects (`ThisMode::Lexical` functions).
+fn live_arrow_count(vm: &Vm) -> usize {
+    vm.inner
+        .objects
+        .iter()
+        .flatten()
+        .filter(|o: &&Object| {
+            matches!(&o.kind, ObjectKind::Function(fo) if fo.this_mode == ThisMode::Lexical)
+        })
+        .count()
+}
+
+// ---------------------------------------------------------------------
+// E-4: an arrow created before `super()` sees the value `super()` binds
+// ---------------------------------------------------------------------
+
+/// C1-1 (red -> green): `HTMLElement`.
+#[test]
+#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
+fn c1_1_arrow_before_super_html_element() {
+    assert_true(
+        "class X extends HTMLElement { constructor(){ const f = () => this; super(); \
+         this.same = f() === this } } \
+         customElements.define('x-one', X); new X().same",
+        "C1-1",
+    );
+}
+
+/// C1-2 (red -> green): `DataTransfer` (`native_data_transfer_constructor`),
+/// a valid (empty) init.
+#[test]
+#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
+fn c1_2_arrow_before_super_data_transfer() {
+    assert_true(
+        "class X extends DataTransfer { constructor(){ const f = () => this; super(); \
+         this.same = f() === this } } new X().same",
+        "C1-2",
+    );
+}
+
+/// C1-3 (red -> green): `Touch`, a minimal valid init.
+#[test]
+#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
+fn c1_3_arrow_before_super_touch() {
+    assert_true(
+        "class X extends Touch { constructor(){ const f = () => this; \
+         super({ identifier: 1, target: document.body }); this.same = f() === this } } \
+         new X().same",
+        "C1-3",
+    );
+}
+
+/// C1-10 (red -> green): pure JS, the parent returns another object.
+#[test]
+#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
+fn c1_10_arrow_before_super_parent_returns_object() {
+    assert_true(
+        "class A { constructor(){ return {tag: 1} } } \
+         class B extends A { constructor(){ const f = () => this; super(); this.r = f() } } \
+         const b = new B(); b.tag === 1 && b.r === b",
+        "C1-10",
+    );
+}
+
+/// C1-3c (both): controls.  Base arrow; nested arrows; and the negative
+/// control — an ordinary nested function has its own this-environment.
+#[test]
+fn c1_3c_controls() {
+    assert_true(
+        "class A { constructor(){ const f = () => this; this.ok = f() === this } } \
+         new A().ok",
+        "C1-3c base",
+    );
+    assert_true(
+        "class A { m(){ return () => () => this } } const a = new A(); a.m()()() === a",
+        "C1-3c nested arrows",
+    );
+    assert_true(
+        "let g; function C(){ g = function(){ return this } } new C(); g() === undefined",
+        "C1-3c negative control (ordinary nested function)",
+    );
+}
+// Mutant (C1-3c, plan §4.1 C1-15): `Op::reads_this_environment(PushThis) = No`
+// turns the base and nested-arrow controls red.
+
+// ---------------------------------------------------------------------
+// C1-6 (Rust): which arrows capture the record
+// ---------------------------------------------------------------------
+
+// enabled in stage 2 (needs §1.3.1 types)
+#[cfg(any())]
+#[test]
+fn c1_6_observing_arrow_captures_once() {
+    with_vm(|vm| {
+        // An arrow whose body has no §9.4.3 consumer: this_env None.
+        let no = vm
+            .eval("globalThis.mkNo = function(){ return () => 1 }; mkNo()")
+            .unwrap();
+        let JsValue::Object(no_id) = no else { panic!() };
+        let ObjectKind::Function(fo) = &vm.inner.get_object(no_id).kind else {
+            panic!()
+        };
+        assert!(fo.this_env.is_none(), "C1-6: no consumer -> this_env None");
+        // Two observing arrows of one frame share one id (`==`).
+        vm.eval("globalThis.mkYes = function(){ return [() => this, () => this] }; globalThis.pair = mkYes.call({});")
+            .unwrap();
+        let ids: Vec<_> = (0..2)
+            .map(|i| {
+                let JsValue::Object(f) = vm.eval(&format!("pair[{i}]")).unwrap() else {
+                    panic!()
+                };
+                let ObjectKind::Function(fo) = &vm.inner.get_object(f).kind else {
+                    panic!()
+                };
+                fo.this_env.expect("C1-6: observing arrow has a cell")
+            })
+            .collect();
+        assert!(ids[0] == ids[1], "C1-6: one cell per frame");
+        // The creating frame's `gc_edge()` is `Value(_)` while no observing
+        // arrow was created in it and `Cell(id)` after: stage 2 probes the
+        // frame through a test-only native run while the frame is live.
+    });
+}
+
+// ---------------------------------------------------------------------
+// GC cells
+// ---------------------------------------------------------------------
+
+/// C1-7 (both; a guard for the new trace edge): the arrow's cell after the
+/// constructor returns.
+/// Mutant: dropping the Function arm's `this_env` mark in `vm/gc/trace.rs`
+/// turns it red (same commit as R-JS-1's stage 2).
+#[test]
+fn c1_7_arrow_cell_survives_after_constructor_returns() {
+    with_vm(|vm| {
+        // The plan's `let f;` does not outlive its eval (neither does `var f;`:
+        // ReferenceError in the second eval), and the collection must run
+        // between the two, so the arrow is published through `globalThis.f`.
+        vm.eval("class A { constructor(){ this.tag = 42; globalThis.f = () => this } } new A();")
+            .expect("setup");
+        vm.inner.collect_garbage();
+        assert_eq!(
+            vm.eval("f().tag === 42").unwrap(),
+            JsValue::Boolean(true),
+            "C1-7"
+        );
+    });
+}
+
+/// C1-8 (GC; green after only — new code, no "before"): the box allocation.
+/// `mk()` hands out an object reachable only through the call; the method
+/// creates an observing arrow; the collection is placed at the first
+/// allocation of the expression (the cell's allocation after stage 2).
+#[test]
+fn c1_8_box_allocation_under_gc() {
+    with_vm(|vm| {
+        vm.eval(&format!(
+            "{POOL} pool.push({{ x: 7, m() {{ const a = () => this.x; return a() }} }});"
+        ))
+        .expect("setup");
+        arm_gc_at_alloc(vm, 1);
+        let r = vm.eval("mk().m()");
+        assert!(armed_gc_fired(vm, 1), "C1-8: no collection was placed");
+        assert_eq!(r.unwrap(), JsValue::Number(7.0), "C1-8");
+    });
+}
+// Note (C1-8): at the base the first allocation is the arrow's function
+// object, so the cell is also green there; it constrains stage 2's new
+// allocation (the cell, rooting order §1.3.3).
+
+/// C1-9 (GC, sole root; design invariant I-7): the suspended generator
+/// frame's `Cell` is the only holder of the record and of the receiver.
+/// The arrow is created (boxing the record) and dropped.
+/// Mutant: the frame classifier's `Cell` arm skipped in `mark_frame` turns
+/// it red (the path suspended frames go through, R-0b).
+#[test]
+fn c1_9_suspended_generator_cell_is_sole_root() {
+    with_vm(|vm| {
+        vm.eval(&format!("{POOL} pool.push({{ tag: 42 }});"))
+            .unwrap();
+        vm.inner.collect_garbage();
+        let arrows_before = live_arrow_count(vm);
+        vm.eval(
+            "globalThis.it = (function* () { void (() => this); yield 1; yield this.tag }) \
+             .call(mk());",
+        )
+        .expect("generator");
+        assert_eq!(
+            vm.eval("it.next().value").unwrap(),
+            JsValue::Number(1.0),
+            "C1-9: first resume creates and drops the arrow"
+        );
+        vm.inner.collect_garbage();
+        // Control: the arrow is unreachable (no holder but the dropped temp).
+        assert_eq!(
+            live_arrow_count(vm),
+            arrows_before,
+            "C1-9 control: the dropped arrow must be collected"
+        );
+        // Enough allocations to reuse a freed slot (the
+        // `tests_coroutine_creation_gc.rs` pattern), then collect again.
+        vm.eval("for (let i = 0; i < 200; i++) { globalThis.junk = { i, j: [i] }; }")
+            .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(
+            vm.eval("it.next().value").unwrap(),
+            JsValue::Number(42.0),
+            "C1-9: receiver read through the cell after GC and slot reuse"
+        );
+    });
+}
+
+// ---------------------------------------------------------------------
+// C1-11 sharing
+// ---------------------------------------------------------------------
+
+/// C1-11 (green after only; red under a per-arrow copy — mutant): two arrows
+/// created before `super()` share one record, so after the constructor
+/// returns both read the same rebound object (the pre-allocation contract's
+/// swap, `overwrite_this_for_pre_allocation`).
+#[test]
+#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
+fn c1_11_two_arrows_share_one_cell() {
+    assert_true(
+        "globalThis.f1 = null; globalThis.f2 = null; \
+         class A { constructor(){ return {tag: 1} } } \
+         class B extends A { constructor(){ globalThis.f1 = () => this; \
+         globalThis.f2 = () => this; super(); } } \
+         const b = new B(); f1() === f2() && f1() === b && b.tag === 1",
+        "C1-11",
+    );
+}
+// Mutant (C1-11): `create_closure` copying the record per arrow instead of
+// sharing one cell turns this red.
+
+// ---------------------------------------------------------------------
+// R-9: observation is defined at emission (C1-12 .. C1-15)
+// ---------------------------------------------------------------------
+
+/// C1-12 (both): computed member key — read in the arrow's own bytecode.
+#[test]
+fn c1_12_computed_member_key() {
+    assert_true(
+        "function o(){ return (() => class { [this.k]() { return 1 } })() } \
+         new (o.call({k: 'm'}))().m() === 1",
+        "C1-12",
+    );
+}
+
+/// C1-13 (both): static computed key.
+#[test]
+fn c1_13_static_computed_key() {
+    assert_true(
+        "function p(){ return (() => class { static [this.k]() { return 2 } })() } \
+         p.call({k: 's'}).s() === 2",
+        "C1-13",
+    );
+}
+
+/// C1-14 (JS part, both): a static field initializer is emitted into the
+/// arrow, so the arrow captures and completes without `VmError::internal`.
+/// The value is today's lexical `this`, not the class (DefineField step 3.a
+/// calls the initializer with the class as receiver): that deviation is
+/// `#11-step9-class-extras`'s, so only completion is asserted.
+#[test]
+fn c1_14_static_field_initializer_completes() {
+    with_vm(|vm| {
+        let r = vm.eval(
+            "function q(){ return (() => class { static x = this })() } \
+             typeof q.call({}) === 'function'",
+        );
+        assert_eq!(r.expect("C1-14: no VmError"), JsValue::Boolean(true));
+    });
+}
+
+// enabled in stage 2 (needs §1.3.1 types)
+#[cfg(any())]
+#[test]
+fn c1_14_instance_field_arrow_is_unobserved() {
+    // An instance field `() => class { x = this }` emits no read in the arrow
+    // (instance initializers are not compiled, `compile_class`'s `Property`
+    // arm): the arrow's `this_env` is `None`.
+    with_vm(|vm| {
+        let f = vm
+            .eval("globalThis.mkI = function(){ return () => class { x = this } }; mkI()")
+            .unwrap();
+        let JsValue::Object(id) = f else { panic!() };
+        let ObjectKind::Function(fo) = &vm.inner.get_object(id).kind else {
+            panic!()
+        };
+        assert!(fo.this_env.is_none(), "C1-14: instance field -> Unobserved");
+    });
+}
+
+// enabled in stage 2 (needs §1.3.1 types)
+#[cfg(any())]
+#[test]
+fn c1_15_controls_emission_rule() {
+    // `() => class { static { this } }` and `() => ({ m(){ return this } })`
+    // leave the arrow Unobserved (the read is in a non-arrow child);
+    // `() => () => this` marks both arrows.
+    // Mutant: `Op::reads_this_environment(PushThis) = No` turns C1-3c red;
+    // mutant: the `Closure` arm ignoring the child's flag leaves the outer
+    // arrow of `() => () => this` unmarked (C1-3c nested arrows red).
+    // Raw-byte default constructors (`synthesize_default_class_ctor`) are
+    // non-arrow functions, whose flag is `false` by definition.
+    with_vm(|vm| {
+        for (src, observed) in [
+            ("() => class { static { this } }", false),
+            ("() => ({ m(){ return this } })", false),
+            ("() => () => this", true),
+        ] {
+            let v = vm
+                .eval(&format!(
+                    "globalThis.mkC = function(){{ return {src} }}; mkC()"
+                ))
+                .unwrap();
+            let JsValue::Object(id) = v else { panic!() };
+            let ObjectKind::Function(fo) = &vm.inner.get_object(id).kind else {
+                panic!()
+            };
+            assert_eq!(fo.this_env.is_some(), observed, "C1-15: `{src}`");
+        }
+    });
+}
