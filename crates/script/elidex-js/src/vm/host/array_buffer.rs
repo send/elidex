@@ -215,16 +215,15 @@ pub(crate) fn array_buffer_byte_length(vm: &VmInner, id: ObjectId) -> usize {
 }
 
 /// `IsDetachedBuffer(arrayBuffer)` per ECMA-262 §25.1.3.4
-/// (anchor `#sec-isdetachedbuffer`).  Spec step 1: "If
-/// `arrayBuffer.[[ArrayBufferData]]` is `null`, return `true`; otherwise
-/// return `false`".  In elidex the `[[ArrayBufferData]]`-null state is
+/// (anchor `#sec-isdetachedbuffer`).  Step 1 returns `true` if
+/// `arrayBuffer.[[ArrayBufferData]]` is `null`. Step 2 returns `false`.  In elidex the `[[ArrayBufferData]]`-null state is
 /// encoded by membership in `VmInner::detached_buffers`.
 pub(crate) fn is_detached_buffer(vm: &VmInner, id: ObjectId) -> bool {
     vm.detached_buffers.contains(&id)
 }
 
 /// `DetachArrayBuffer(arrayBuffer, [, key])` per ECMA-262 §25.1.3.5
-/// (anchor `#sec-detacharraybuffer`).  Effect of spec steps 4-5: sets
+/// (anchor `#sec-detacharraybuffer`).  Effect of spec steps 5–6: sets
 /// `[[ArrayBufferData]]` to `null` + `[[ArrayBufferByteLength]]` to
 /// `0`; in elidex this is encoded as `detached_buffers.insert(id)` +
 /// `body_data.remove(&id)`.  Subsequent
