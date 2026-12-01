@@ -349,6 +349,11 @@ then follow from it. DR-4 is not a fourth thing the spec offers; it is the reach
 | CLAUDE.md *Whole-engine core / compat / deprecated consistency* | **contradicts** (legacy rendering in core) | consistent | consistent | consistent: it is the carve criterion |
 | D-6's UA rule in core modes | "must" | CSS Lists 3 §4.6 "should" + rung 2 | the same | "must", in DR-4's force: rung 1 with a recorded nonconformance, or rung 2 |
 
+⚠ *Annotation 2026-12-02 (PM 1330, a user decision).* The DR-4 row's carve cell above ("the other four equivalences
+… are not decided here") stands as written; three of those equivalences — `listing`, `plaintext`, `xmp`, whose
+`display` is core beside `pre`'s — have since been decided by PM 1330. The record is the annotation to carve (2) at
+`:1924`, in the Amendment record below; this note does not restate it.
+
 **What the table shows.** No reading is consistent with every ratified record as written. DR-2 fits E0, #408 and
 CLAUDE.md, and leaves IBP's applied "must" on core facts without its stated ground in core modes. DR-4 fits IBP,
 #408 and CLAUDE.md, and fits E0's hint half only if every hint is carved; otherwise E0's hint gate and IBP's reach
