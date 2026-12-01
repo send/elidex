@@ -473,7 +473,7 @@ fn to_index_for_array_buffer(
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// `new ArrayBuffer(length)` (ECMA-262 §25.1.2).
+/// `new ArrayBuffer(length)` (ECMA-262 §25.1.4.1).
 fn native_array_buffer_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
