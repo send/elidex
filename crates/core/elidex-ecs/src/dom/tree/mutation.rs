@@ -47,9 +47,10 @@ impl EcsDom {
         #[cfg(any(test, feature = "fixtures"))]
         if self.append_panic_countdown > 0 {
             self.append_panic_countdown -= 1;
-            if self.append_panic_countdown == 0 {
-                panic!("append-panic fixture fired (EcsDom::arm_append_panic_fixture)");
-            }
+            assert!(
+                self.append_panic_countdown != 0,
+                "append-panic fixture fired (EcsDom::arm_append_panic_fixture)"
+            );
         }
         if parent == child {
             return false;
