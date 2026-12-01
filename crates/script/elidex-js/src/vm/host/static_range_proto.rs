@@ -385,22 +385,10 @@ fn native_static_range_is_valid(
     if (f.end_offset as usize) > elidex_dom_api::range::node_length(f.end_container, dom) {
         return Ok(JsValue::Boolean(false));
     }
-    // Clause (d): start ≤ end via boundary compare.  Use a transient
-    // [`Range`] to leverage the existing `compare_boundary_points`
-    // — START_TO_START on (self, self) compares start vs start,
-    // but we want start vs end, so use `compare_point` style via
-    // a synthesized Range whose start = (start_container, start_offset)
-    // and end = (end_container, end_offset).  This route also handles
-    // the cross-tree case correctly because `compare_points` falls
-    // through to `tree_order_cmp`.
+    // DOM §5.5 requires start ≤ end. With the same range as both operands,
+    // END_TO_START compares its start with its end (§5.6 compareBoundaryPoints step 4).
     let r = build_static_range(&f);
-    // Strict "start point is BEFORE OR EQUAL to end point" check —
-    // use the start->start vs end->end primitive: ordering relation
-    // `compare_boundary_points(START_TO_END, other = self)` compares
-    // self.start vs self.end and returns -1, 0, or 1.  spec is
-    // `0 <= ordering <= 0` for an equal collapsed range, `< 0` for
-    // a valid forward range, `> 0` for an inverted (invalid) range.
-    let ordering = r.compare_boundary_points(elidex_dom_api::range::START_TO_END, &r, dom);
+    let ordering = r.compare_boundary_points(elidex_dom_api::range::END_TO_START, &r, dom);
     Ok(JsValue::Boolean(ordering <= 0))
 }
 

@@ -11,7 +11,7 @@ use elidex_ecs::EcsDom;
 use elidex_script_session::SessionCore;
 
 use super::super::test_helpers::{eval_num, eval_str};
-use super::super::Vm;
+use super::super::{JsValue, Vm};
 use super::tests_range::{bind, setup, TREE_SETUP};
 
 // ---------------------------------------------------------------------------
@@ -78,6 +78,26 @@ fn static_range_holds_fields() {
     assert_eq!(eval_num(&mut vm, "sr.endOffset"), 4.0);
     assert_eq!(eval_str(&mut vm, "sr.collapsed ? 'yes' : 'no'"), "no");
     assert_eq!(eval_str(&mut vm, "sr.isValid() ? 'yes' : 'no'"), "yes");
+    vm.unbind();
+}
+
+#[test]
+fn static_range_validity_compares_start_with_end() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(TREE_SETUP).unwrap();
+    // DOM §5.5: the start must be before or equal to the end.
+    for (start, end, valid) in [(1, 4, true), (1, 1, true), (4, 1, false)] {
+        let script = format!(
+            "new StaticRange({{startContainer: t, startOffset: {start}, \
+             endContainer: t, endOffset: {end}}}).isValid()"
+        );
+        assert_eq!(
+            vm.eval(&script).unwrap(),
+            JsValue::Boolean(valid),
+            "{start}..{end}"
+        );
+    }
     vm.unbind();
 }
 
