@@ -11,9 +11,12 @@
 //! ## Constructor — eager validation
 //!
 //! `new StaticRange(init)` (spec §5.5 step 1) eagerly throws
-//! `InvalidNodeTypeError` if either container is a `DocumentType` or
-//! `Attr`. DOM §5.5 declares both offsets as required unsigned long members of
-//! `StaticRangeInit`.
+//! `InvalidNodeTypeError` if either container is a `DocumentType`. For an
+//! `Attr` container the spec expects the same error, but the VM's Node
+//! conversion rejects an Attr wrapper first with a `TypeError`
+//! (`#11-dom-api-attr-entity-model-unification`, D16 facet; see
+//! `reject_invalid_container`). DOM §5.5 declares both offsets as required
+//! unsigned long members of `StaticRangeInit`.
 //!
 //! ## `isValid()` — lazy validation
 //!
@@ -176,7 +179,9 @@ fn require_static_range_receiver(
 /// `new StaticRange(init)` (WHATWG DOM §5.5).
 ///
 /// Eager step 1: throw `InvalidNodeTypeError` if `init.startContainer`
-/// or `init.endContainer` is a `DocumentType` or `Attr`. DOM §5.5 declares all
+/// or `init.endContainer` is a `DocumentType`. An `Attr` container throws a
+/// `TypeError` instead, from the VM's Node conversion, before step 1 runs
+/// (`#11-dom-api-attr-entity-model-unification`, D16 facet). DOM §5.5 declares all
 /// four members of the StaticRangeInit dictionary as required.
 fn native_static_range_constructor(
     ctx: &mut NativeContext<'_>,

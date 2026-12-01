@@ -69,7 +69,10 @@ impl Range {
 
     /// Among visited candidates, keep contained nodes whose parent is not also
     /// contained (DOM §5.6 deleteContents step 4). The walk stops at the end
-    /// container. If it is an Element, contained children before its end offset
+    /// container if it encounters it; a range that starts in a child and ends
+    /// in its parent never yields the parent going forward, so the walk runs on
+    /// to the end of the traversal and filters there. If the end container is
+    /// an Element, contained children before its end offset
     /// can be missed by both deletion and extraction
     /// (`#11-range-contained-enumeration-end-element`).
     ///
@@ -149,7 +152,9 @@ impl Range {
     /// and Comment data via [`apply_replace_data`]. DOM §4.10 “replace data” steps
     /// 8–11 move boundary points within the deleted span to its start and adjust later
     /// offsets by the change in length. In the cross-container path, DOM §5.6
-    /// `deleteContents` steps 9–11 truncate the start, remove nodes, then truncate the end.
+    /// `deleteContents` step 9 truncates the start only if the original start
+    /// node is CharacterData, step 10 removes the nodes, and step 11 truncates
+    /// the end only if the original end node is CharacterData.
     pub fn delete_contents(&mut self, dom: &mut EcsDom) -> Vec<MutationRecord> {
         let mut records = Vec::new();
         if self.collapsed() {

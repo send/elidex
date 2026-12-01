@@ -149,7 +149,13 @@ impl Range {
 /// **inclusive descendant** of it must be adjusted:
 ///
 /// 1. If a boundary container is an inclusive descendant of `node`,
-///    collapse that boundary to `(parent, index)`.
+///    collapse that boundary to `(parent, index)`. Steps 4–5 mean the
+///    inclusive descendant in the node tree (DOM §1.1). This helper's
+///    [`EcsDom::is_ancestor_or_self`] walk follows stored parents through a
+///    shadow root to its host, so it also collapses an endpoint inside the
+///    shadow tree of a removed host, which the spec leaves in place. The
+///    snapshot helper [`adjust_ranges_for_removal_snapshot`] is the spec path
+///    and the one the live-range dispatcher calls.
 /// 2. If a boundary container is `parent` and its offset is greater than
 ///    `index`, decrement the offset.
 ///
@@ -198,10 +204,12 @@ pub fn adjust_ranges_for_removal(
     }
 }
 
-/// DOM §5.6 live range pre-remove steps 4–7, with the same semantics as
-/// [`adjust_ranges_for_removal`] but
-/// driven by a caller-provided `descendants` set instead of an
-/// `EcsDom` ancestor walk.
+/// DOM §5.6 live range pre-remove steps 4–7, driven by a caller-provided
+/// `descendants` set instead of an `EcsDom` ancestor walk. It matches
+/// [`adjust_ranges_for_removal`] except for an endpoint inside the shadow tree
+/// of a removed host: the engine's snapshot holds light-tree (node-tree)
+/// inclusive descendants only, so that endpoint stays, as steps 4–5 require,
+/// whereas the ancestor walk collapses it.
 ///
 /// PR186 R2 #3: `destroy_entity` orphans children BEFORE firing the
 /// `MutationEvent::Remove` event, so an `is_ancestor_or_self`-based
