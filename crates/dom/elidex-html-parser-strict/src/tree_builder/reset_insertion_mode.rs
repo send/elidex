@@ -3,7 +3,7 @@
 use super::parse_state::InsertionMode;
 use super::TreeBuilder;
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
     /// Run the §13.2.4.1 "reset the insertion mode appropriately" 17-step
     /// stack walk, selecting the insertion mode from the open-elements stack.
     ///

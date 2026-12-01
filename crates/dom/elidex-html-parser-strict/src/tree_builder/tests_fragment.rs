@@ -10,6 +10,7 @@
 //! cross-checked against the html5lib `#document` serialization (the
 //! corpus-driven cases live in `tests_html5lib_tree`).
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -699,6 +700,17 @@ fn top_level_declarative_shadow_is_plain_template() {
     assert!(dom.has_tag(inner[0], "p"), "content holds the <p>");
 }
 
+/// A mutation dispatcher that only counts the events it receives.
+struct CountingDispatcher {
+    count: Arc<AtomicUsize>,
+}
+
+impl MutationDispatcher for CountingDispatcher {
+    fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {
+        self.count.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 // ----- the synthetic build fires no mutation events (isolation) -----
 
 #[test]
@@ -708,19 +720,10 @@ fn fragment_build_suppresses_mutation_dispatch() {
     // treats any `Document` root as connected, so consumers (custom elements,
     // observers, Range) would otherwise observe internal fragment nodes the
     // caller has not yet placed, then observe their teardown.
-    struct Recorder {
-        count: Arc<AtomicUsize>,
-    }
-    impl MutationDispatcher for Recorder {
-        fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {
-            self.count.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     let count = Arc::new(AtomicUsize::new(0));
-    dom.set_mutation_dispatcher(Box::new(Recorder {
+    dom.set_mutation_dispatcher(Box::new(CountingDispatcher {
         count: count.clone(),
     }));
 
@@ -738,4 +741,85 @@ fn fragment_build_suppresses_mutation_dispatch() {
         0,
         "no mutation event fires during the isolated synthetic build"
     );
+}
+
+// ----- the build borrows the caller's dom (unwind and return-path restore) -----
+
+#[test]
+fn fragment_build_unwind_keeps_the_callers_document() {
+    // A panic inside the strict build must leave the caller's tree in the
+    // caller's dom (the builder borrows it; it is never moved out). The
+    // append-panic fixture raises the panic at the build's first append
+    // (`begin_detached_fragment` appends once, so nth = 2).
+    // Pins `#11-strict-fragment-parse-unwind-loses-document`.
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let body = dom.create_element_ownerless_fixture("body", Attributes::default());
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let pre = dom.create_element_ownerless_fixture("pre", Attributes::default());
+    assert!(dom.append_child(doc, body));
+    assert!(dom.append_child(body, ctx));
+    assert!(dom.append_child(ctx, pre));
+    let doc_children = dom.children(doc);
+    let ctx_children = dom.children(ctx);
+
+    dom.arm_append_panic_fixture(2);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        parse_fragment_strict("<p></p>", ctx, &mut dom, ParseFragmentOptions::default())
+    }));
+    let payload = outcome.expect_err("the armed append panics inside the build");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or_default();
+    assert!(
+        message.contains("append-panic fixture fired"),
+        "the unwind comes from the fixture, not another panic: {message:?}"
+    );
+
+    assert!(
+        dom.contains(doc),
+        "the caller's document survives the unwind"
+    );
+    assert_eq!(dom.document_root(), Some(doc));
+    assert_eq!(dom.children(doc), doc_children);
+    assert_eq!(dom.children(ctx), ctx_children);
+    assert_eq!(dom.children(body), vec![ctx]);
+    assert_eq!(dom.get_parent(ctx), Some(body));
+
+    // The fixture disarmed itself when it fired.
+    let extra = dom.create_element_ownerless_fixture("span", Attributes::default());
+    assert!(dom.append_child(ctx, extra));
+}
+
+#[test]
+fn fragment_build_restores_dispatcher_on_return() {
+    // The taken dispatcher is put back on both return paths, so the caller's
+    // placement of the returned nodes fires events.
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, ctx));
+    let count = Arc::new(AtomicUsize::new(0));
+    dom.set_mutation_dispatcher(Box::new(CountingDispatcher {
+        count: count.clone(),
+    }));
+
+    for (html, expect_ok) in [("<p>a</p>", true), ("<div><span></div>", false)] {
+        let result = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::default());
+        assert_eq!(result.is_ok(), expect_ok, "{html}");
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "nothing fired inside the window ({html})"
+        );
+        let extra = dom.create_element_ownerless_fixture("span", Attributes::default());
+        assert!(dom.append_child(ctx, extra));
+        assert!(
+            count.load(Ordering::SeqCst) > 0,
+            "the dispatcher is back in the caller's dom ({html})"
+        );
+        count.store(0, Ordering::SeqCst);
+    }
 }
