@@ -312,7 +312,7 @@ fn post_message_without_listener_drops_silently() {
 fn post_message_unclonable_throws_data_clone_error_sync() {
     setup_bound_vm!(vm, session, dom, doc);
     // HTML §9.3.3, window post message steps: serializing a function fails
-    // at step 7, so the caller catches DataCloneError before step 8 queues delivery.
+    // at step 7. The caller catches DataCloneError synchronously, and step 8 is never reached.
     let src = "
         var caught = null;
         try { window.postMessage(function(){}, '*'); }
