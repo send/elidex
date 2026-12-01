@@ -6,7 +6,7 @@ use crate::arena::NodeId;
 use crate::ast::Stmt;
 use crate::atom::Atom;
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
-use crate::bytecode::opcode::Op;
+use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
 use crate::span::Span;
 
@@ -53,6 +53,10 @@ pub struct FunctionCompiler {
     pub ic_slot_count: u16,
     /// Number of call IC slots allocated so far.
     pub call_ic_slot_count: u16,
+    /// Whether an op emitted into this function reads the this-environment
+    /// record, directly or through an arrow child (`push_op`).  Copied into
+    /// `CompiledFunction::observes_this_environment` for arrows only.
+    observes_this_environment: bool,
 }
 
 /// Loop context for break/continue jump patching.
@@ -98,6 +102,7 @@ impl FunctionCompiler {
             finally_stack: Vec::new(),
             ic_slot_count: 0,
             call_ic_slot_count: 0,
+            observes_this_environment: false,
         }
     }
 
@@ -129,9 +134,34 @@ impl FunctionCompiler {
 
     // ── Emit helpers ────────────────────────────────────────────────
 
+    /// Write one op byte; every emit helper writes its op through here.
+    /// Records whether the op reads the this-environment record
+    /// ([`Op::reads_this_environment`]): `Reads` sets the flag; for
+    /// `ByChildConstant` (`Closure`) the flag is set iff the child function
+    /// `operand` names observes the record — and also when `operand` is
+    /// `None` or names no function (unknown -> capture).  Only an arrow
+    /// child carries the flag, so propagation stops at the nearest
+    /// non-arrow function.
+    fn push_op(&mut self, op: Op, operand: Option<u16>) {
+        let reads = match op.reads_this_environment() {
+            ThisEnvRead::Reads => true,
+            ThisEnvRead::No => false,
+            ThisEnvRead::ByChildConstant => {
+                match operand.and_then(|idx| self.constants.get(usize::from(idx))) {
+                    Some(Constant::Function(child)) => child.observes_this_environment,
+                    _ => true,
+                }
+            }
+        };
+        if reads {
+            self.observes_this_environment = true;
+        }
+        self.bytecode.push(op.to_byte());
+    }
+
     /// Emit a zero-operand opcode.
     pub fn emit(&mut self, op: Op) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, None);
     }
 
     /// Emit an opcode with source span tracking.
@@ -142,33 +172,34 @@ impl FunctionCompiler {
 
     /// Emit an opcode with a u8 operand.
     pub fn emit_u8(&mut self, op: Op, val: u8) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, None);
         self.bytecode.push(val);
     }
 
     /// Emit an opcode with a u16 operand (little-endian).
     pub fn emit_u16(&mut self, op: Op, val: u16) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, Some(val));
         self.bytecode.extend_from_slice(&val.to_le_bytes());
     }
 
     /// Emit an opcode with a u16 + u8 operand.
     pub fn emit_u16_u8(&mut self, op: Op, val: u16, flag: u8) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, Some(val));
         self.bytecode.extend_from_slice(&val.to_le_bytes());
         self.bytecode.push(flag);
     }
 
     /// Emit an opcode with a u8 + u16 operand (e.g., Call with argc + call_ic_idx).
     pub fn emit_u8_u16(&mut self, op: Op, val: u8, ic: u16) {
-        self.bytecode.push(op.to_byte());
+        // The u16 is a call IC index, not a constant.
+        self.push_op(op, None);
         self.bytecode.push(val);
         self.bytecode.extend_from_slice(&ic.to_le_bytes());
     }
 
     /// Emit an opcode with two u16 operands.
     pub fn emit_u16_u16(&mut self, op: Op, a: u16, b: u16) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, Some(a));
         self.bytecode.extend_from_slice(&a.to_le_bytes());
         self.bytecode.extend_from_slice(&b.to_le_bytes());
     }
@@ -178,7 +209,7 @@ impl FunctionCompiler {
     /// Emit a jump opcode with a placeholder offset. Returns the
     /// bytecode position of the offset bytes for later patching.
     pub fn emit_jump(&mut self, op: Op) -> u32 {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, None);
         let patch_pos = self.pc();
         self.bytecode.extend_from_slice(&0i16.to_le_bytes());
         patch_pos
@@ -234,7 +265,7 @@ impl FunctionCompiler {
     /// Emit a backward jump to `target`.
     #[allow(clippy::cast_possible_wrap)]
     pub fn emit_jump_to(&mut self, op: Op, target: u32) {
-        self.bytecode.push(op.to_byte());
+        self.push_op(op, None);
         let offset = (target as i32) - (self.pc() as i32) - 2;
         assert!(
             (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
@@ -407,6 +438,7 @@ impl FunctionCompiler {
             has_rest_param: false, // set by caller after compile completes
             is_class_ctor: self.is_class_ctor,
             has_construct: false, // set by `compile_nested_function` from its `FunctionCreation`
+            observes_this_environment: self.is_arrow && self.observes_this_environment,
             ic_slots: vec![None; self.ic_slot_count as usize],
             call_ic_slots: vec![None; self.call_ic_slot_count as usize],
         }

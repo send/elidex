@@ -5,11 +5,21 @@
 //! `vm/interpreter_call.rs` (`call_internal`, `push_js_call_frame`; a
 //! suspended generator frame is re-pushed in `vm/natives_generator.rs`),
 //! and upvalues are allocated by `VmInner::alloc_upvalue` (`vm/shape_ops.rs`).
+//!
+//! The this-environment record (`ThisEnvironment`, its handle `ThisEnvId`,
+//! the frame's view `FrameThisEnv`) is made here and only here: every
+//! field is private to this module, and the one `impl VmInner` block below
+//! holds its allocation (`box_this_environment`) and its accessors
+//! (`docs/plans/2026-11-vm-native-construct-r-js.md` §1.3.1, §1.3.3).
 
 use std::sync::Arc;
 
 use super::coroutine_types::FrameCompletion;
-use super::value::{CallMode, FuncId, JsValue, ObjectId, UpvalueId};
+use super::shape;
+use super::value::{
+    CallMode, FuncId, JsValue, Object, ObjectId, ObjectKind, PropertyStorage, UpvalueId, VmError,
+};
+use super::VmInner;
 
 // ---------------------------------------------------------------------------
 // Upvalue
@@ -29,6 +39,229 @@ pub enum UpvalueState {
     Open { frame_base: usize, slot: u16 },
     /// The variable was captured when the frame was popped.
     Closed(JsValue),
+}
+
+// ---------------------------------------------------------------------------
+// This-environment record
+// ---------------------------------------------------------------------------
+
+/// The non-lexical part of a Function Environment Record's
+/// \[\[ThisBindingStatus\]\] together with its \[\[ThisValue\]\]
+/// (ECMA-262 Function Environment Records, Table 17).  Only `initialized`
+/// exists while every construct frame is bound at entry (the
+/// pre-allocation contract); `uninitialized` lands with its first
+/// constructor.  `lexical` is not a state of this record: a lexical
+/// (arrow) frame holds a handle to its enclosing function's record
+/// instead (`FrameThisEnv::lexical`).
+enum ThisBinding {
+    /// \[\[ThisBindingStatus\]\] is `initialized`; the value is \[\[ThisValue\]\].
+    Initialized(JsValue),
+}
+
+/// The this-part of a Function Environment Record: the record
+/// GetThisEnvironment lands on.  Held inline by a non-arrow call frame
+/// until an arrow that observes it is created in that frame, then boxed
+/// into an `ObjectKind::ThisEnvironment` cell shared by the frame and every
+/// observing arrow (`VmInner::box_this_environment`).
+///
+/// Its field is private and the type has no `Clone`, `Default` or
+/// constructor outside this module, so every record is made here.
+pub struct ThisEnvironment {
+    binding: ThisBinding,
+}
+
+impl ThisEnvironment {
+    /// The value the collector traces from a boxed record (read only).
+    pub(in crate::vm) fn traced_value(&self) -> Option<JsValue> {
+        match &self.binding {
+            ThisBinding::Initialized(v) => Some(*v),
+        }
+    }
+}
+
+/// Handle to a boxed this-environment record: the `ObjectId` of an
+/// `ObjectKind::ThisEnvironment` object.  Built only by
+/// `VmInner::box_this_environment` (the field is private to this module).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThisEnvId(ObjectId);
+
+impl ThisEnvId {
+    /// The handle's one way out, for the collector (`vm/gc/`) only.
+    pub(in crate::vm) fn object_id(self) -> ObjectId {
+        self.0
+    }
+}
+
+/// Storage of a frame's this-environment (private: no code outside this
+/// module builds or matches it).
+enum FrameThisRepr {
+    /// A non-arrow frame's own record, not observed by any arrow yet.
+    Inline(ThisEnvironment),
+    /// A boxed record: a non-arrow frame after an observing arrow was
+    /// created in it, or an observing arrow's frame (its closure's handle).
+    Cell(ThisEnvId),
+    /// An arrow frame whose body has no op that reads the record (the
+    /// compiler's emission rule): reading it is a VM invariant violation.
+    Unobserved,
+}
+
+/// `CallFrame::this_env`: the record GetThisEnvironment reaches from this
+/// frame.  Readers go through `VmInner::this_binding`; the collector
+/// through [`FrameThisEnv::gc_edge`].
+pub struct FrameThisEnv(FrameThisRepr);
+
+impl FrameThisEnv {
+    /// A non-arrow frame bound at entry (OrdinaryCallBindThis, or the
+    /// pre-allocated receiver of a construct frame): `Inline(initialized(v))`.
+    pub(in crate::vm) fn bound(v: JsValue) -> Self {
+        Self(FrameThisRepr::Inline(ThisEnvironment {
+            binding: ThisBinding::Initialized(v),
+        }))
+    }
+
+    /// An arrow frame: its closure's handle, or `Unobserved` when the
+    /// arrow observes no this-environment (no handle).
+    pub(in crate::vm) fn lexical(handle: Option<ThisEnvId>) -> Self {
+        Self(handle.map_or(FrameThisRepr::Unobserved, FrameThisRepr::Cell))
+    }
+
+    /// The collector's classifier: what this frame keeps alive through
+    /// its this-environment.
+    pub(in crate::vm) fn gc_edge(&self) -> ThisEnvEdge {
+        match &self.0 {
+            FrameThisRepr::Inline(r) => match &r.binding {
+                ThisBinding::Initialized(v) => ThisEnvEdge::Value(*v),
+            },
+            FrameThisRepr::Cell(id) => ThisEnvEdge::Cell(*id),
+            FrameThisRepr::Unobserved => ThisEnvEdge::Nothing,
+        }
+    }
+}
+
+/// What a frame's this-environment keeps alive ([`FrameThisEnv::gc_edge`]).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::vm) enum ThisEnvEdge {
+    /// An inline record's value.
+    Value(JsValue),
+    /// A boxed record (the cell object).
+    Cell(ThisEnvId),
+    /// Nothing (an unobserved arrow frame).
+    Nothing,
+}
+
+impl VmInner {
+    /// Box the current frame's this-environment for an arrow that observes
+    /// it (called by `create_closure` only) and return the shared handle.
+    ///
+    /// `Inline(r)`: copy `r`'s value into a fresh record, allocate the cell,
+    /// then set the frame to `Cell(id)`.  The frame stays `Inline` across
+    /// the allocation (which may collect before it inserts), so it roots
+    /// the value; nothing allocates between the insert and the frame
+    /// write.  `Cell(id)`: reuse `id`.  `Unobserved` cannot occur: an arrow
+    /// created in an arrow frame makes that frame's function observe the
+    /// record too (the compiler's `ByChildConstant` propagation).
+    pub(super) fn box_this_environment(&mut self) -> Result<ThisEnvId, VmError> {
+        let frame = self
+            .frames
+            .last()
+            .ok_or_else(|| VmError::internal("box_this_environment: no frame"))?;
+        debug_assert!(
+            !matches!(frame.this_env.0, FrameThisRepr::Unobserved),
+            "box_this_environment: an observing arrow created in an unobserved frame"
+        );
+        let value = match &frame.this_env.0 {
+            FrameThisRepr::Cell(id) => return Ok(*id),
+            FrameThisRepr::Unobserved => {
+                return Err(VmError::internal(
+                    "box_this_environment: an observing arrow created in an unobserved frame",
+                ))
+            }
+            FrameThisRepr::Inline(r) => match &r.binding {
+                ThisBinding::Initialized(v) => *v,
+            },
+        };
+        let fresh = ThisEnvironment {
+            binding: ThisBinding::Initialized(value),
+        };
+        let id = ThisEnvId(self.alloc_object(Object {
+            kind: ObjectKind::ThisEnvironment(fresh),
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: false,
+        }));
+        if let Some(frame) = self.frames.last_mut() {
+            frame.this_env = FrameThisEnv(FrameThisRepr::Cell(id));
+        }
+        Ok(id)
+    }
+
+    /// GetThisBinding on the record `env` reaches.  Outer `Err`: a VM
+    /// invariant violation (an unobserved arrow frame read, or a handle
+    /// that names no record), not a spec exception; inner: GetThisBinding's
+    /// own completion.  Takes the env, not a frame index, so it also reads
+    /// a frame already popped.
+    pub(super) fn this_binding(
+        &self,
+        env: &FrameThisEnv,
+    ) -> Result<Result<JsValue, VmError>, VmError> {
+        debug_assert!(
+            !matches!(env.0, FrameThisRepr::Unobserved),
+            "this_binding: read of an unobserved arrow frame's this-environment"
+        );
+        let record = match &env.0 {
+            FrameThisRepr::Inline(r) => r,
+            FrameThisRepr::Cell(id) => self.this_environment_record(*id)?,
+            FrameThisRepr::Unobserved => {
+                return Err(VmError::internal(
+                    "this_binding: read of an unobserved arrow frame's this-environment",
+                ))
+            }
+        };
+        match &record.binding {
+            ThisBinding::Initialized(v) => Ok(Ok(*v)),
+        }
+    }
+
+    /// Today's swap of the pre-allocated receiver for the value `super()`
+    /// returned, written into the frame's record so the arrows that share
+    /// it see it.  Not BindThisValue (which refuses an initialized record);
+    /// transitional, deleted with the pre-allocation contract.
+    pub(super) fn overwrite_this_for_pre_allocation(
+        &mut self,
+        frame_idx: usize,
+        v: JsValue,
+    ) -> Result<(), VmError> {
+        let cell = match &mut self.frames[frame_idx].this_env.0 {
+            FrameThisRepr::Inline(r) => {
+                r.binding = ThisBinding::Initialized(v);
+                return Ok(());
+            }
+            FrameThisRepr::Cell(id) => *id,
+            FrameThisRepr::Unobserved => {
+                return Err(VmError::internal(
+                    "overwrite_this_for_pre_allocation: unobserved arrow frame",
+                ))
+            }
+        };
+        match &mut self.get_object_mut(cell.0).kind {
+            ObjectKind::ThisEnvironment(r) => {
+                r.binding = ThisBinding::Initialized(v);
+                Ok(())
+            }
+            _ => Err(VmError::internal(
+                "overwrite_this_for_pre_allocation: handle names no this-environment",
+            )),
+        }
+    }
+
+    fn this_environment_record(&self, id: ThisEnvId) -> Result<&ThisEnvironment, VmError> {
+        match &self.get_object(id.0).kind {
+            ObjectKind::ThisEnvironment(r) => Ok(r),
+            _ => Err(VmError::internal(
+                "this-environment handle names no this-environment",
+            )),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -78,8 +311,11 @@ pub struct CallFrame {
     pub upvalue_ids: Arc<[UpvalueId]>,
     /// Upvalues that capture *this* frame's local slots (closed on frame pop).
     pub local_upvalue_ids: Vec<UpvalueId>,
-    /// The `this` value for this call.
-    pub this_value: JsValue,
+    /// The this-environment record GetThisEnvironment reaches from this
+    /// frame: inline for a non-arrow frame until an arrow observes it, a
+    /// shared cell after that and for an observing arrow's frame (see
+    /// [`FrameThisEnv`]).
+    pub this_env: FrameThisEnv,
     /// Active exception handlers (try/catch/finally).
     pub exception_handlers: Vec<HandlerEntry>,
     /// Bit-packed TDZ tracking. Bit N set = slot N is uninitialized (in TDZ).

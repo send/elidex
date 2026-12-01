@@ -147,7 +147,7 @@ const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return p
 
 /// `push_js_call_frame` generator branch: the receiver of a generator method
 /// call is dropped from the stack (`truncate(cleanup_base)`) and is then held
-/// only by the initial frame's `this_value`.
+/// only by the initial frame's `this_env`.
 #[test]
 fn generator_method_receiver_survives_generator_allocation() {
     let setup = format!("{POOL} pool.push({{tag: 7, *m() {{ return this.tag }} }});");
@@ -415,7 +415,7 @@ fn async_awaited_object_survives_await_promise_allocation() {
 /// `actual_args` and the frame's `stack_slice` and a drain-before-alloc order
 /// is hidden behind the `actual_args` push (and vice versa).  The receiver
 /// is the value that is held only by the VM stack below `base` (it leaves
-/// the stack at `truncate(cleanup_base)` and then sits in `this_value`), so
+/// the stack at `truncate(cleanup_base)` and then sits in `this_env`), so
 /// it is what makes the cell sensitive to the drain order.  Each object is
 /// reachable only through the call (`mk()` for all three).
 ///

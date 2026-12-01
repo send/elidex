@@ -3,6 +3,7 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
+use super::frame::{FrameThisEnv, ThisEnvId};
 use super::value::{FuncId, JsCalleeInfo, JsValue, ObjectKind, VmError};
 use super::VmInner;
 
@@ -173,7 +174,7 @@ impl VmInner {
                 func_id: fo.func_id,
                 upvalue_ids: fo.upvalue_ids.clone(),
                 this_mode: fo.this_mode,
-                captured_this: fo.captured_this,
+                this_env: fo.this_env,
                 callee_obj_id: callee_id,
             })
         } else {
@@ -181,18 +182,20 @@ impl VmInner {
         }
     }
 
-    /// §10.2.1.2 OrdinaryCallBindThis: resolve `this` for a call given the
-    /// callee's `ThisMode`.  Arrow functions use their captured `this`;
-    /// strict functions receive the caller-provided receiver verbatim.
+    /// The callee frame's this-environment (OrdinaryCallBindThis): a
+    /// lexical (arrow) callee reaches its closure's record (step 2 returns
+    /// without binding; the arrow has no record of its own); a strict
+    /// callee binds the caller-provided receiver verbatim (step 5: in strict
+    /// code `thisArg` is used as is, no ToObject).
     #[inline]
-    pub(super) fn compute_this_for_call(
+    pub(super) fn this_env_for_call(
         this_mode: super::value::ThisMode,
         receiver: JsValue,
-        captured_this: Option<JsValue>,
-    ) -> JsValue {
+        this_env: Option<ThisEnvId>,
+    ) -> FrameThisEnv {
         match this_mode {
-            super::value::ThisMode::Lexical => captured_this.unwrap_or(JsValue::Undefined),
-            super::value::ThisMode::Strict => receiver,
+            super::value::ThisMode::Lexical => FrameThisEnv::lexical(this_env),
+            super::value::ThisMode::Strict => FrameThisEnv::bound(receiver),
         }
     }
 
@@ -212,7 +215,7 @@ impl VmInner {
             func_id: ic.func_id,
             upvalue_ids: ic.upvalue_ids.clone(),
             this_mode: ic.this_mode,
-            captured_this: ic.captured_this,
+            this_env: ic.this_env,
             callee_obj_id: callee_id,
         })
     }
@@ -234,22 +237,16 @@ impl VmInner {
 
         // IC hit: skip object-table lookup entirely.
         if let Some(callee) = self.try_call_ic(caller_func_id, call_ic_idx, callee_id) {
-            let this = Self::compute_this_for_call(
-                callee.this_mode,
-                JsValue::Undefined,
-                callee.captured_this,
-            );
+            let this =
+                Self::this_env_for_call(callee.this_mode, JsValue::Undefined, callee.this_env);
             self.push_js_call_frame(callee, this, argc, 1, None, super::value::CallMode::Call)?;
             return Ok(());
         }
 
         // IC miss: extract callee info from object.
         if let Some(callee) = self.extract_js_callee(callee_id) {
-            let this = Self::compute_this_for_call(
-                callee.this_mode,
-                JsValue::Undefined,
-                callee.captured_this,
-            );
+            let this =
+                Self::this_env_for_call(callee.this_mode, JsValue::Undefined, callee.this_env);
             self.populate_call_ic(caller_func_id, call_ic_idx, callee_val);
             self.push_js_call_frame(callee, this, argc, 1, None, super::value::CallMode::Call)?;
             return Ok(());
@@ -282,11 +279,8 @@ impl VmInner {
 
         // IC hit: skip object-table lookup entirely.
         if let Some(callee_info) = self.try_call_ic(caller_func_id, call_ic_idx, callee_id) {
-            let this = Self::compute_this_for_call(
-                callee_info.this_mode,
-                receiver,
-                callee_info.captured_this,
-            );
+            let this =
+                Self::this_env_for_call(callee_info.this_mode, receiver, callee_info.this_env);
             self.push_js_call_frame(
                 callee_info,
                 this,
@@ -300,11 +294,8 @@ impl VmInner {
 
         // IC miss: extract callee info from object.
         if let Some(callee_info) = self.extract_js_callee(callee_id) {
-            let this = Self::compute_this_for_call(
-                callee_info.this_mode,
-                receiver,
-                callee_info.captured_this,
-            );
+            let this =
+                Self::this_env_for_call(callee_info.this_mode, receiver, callee_info.this_env);
             self.populate_call_ic(caller_func_id, call_ic_idx, callee);
             self.push_js_call_frame(
                 callee_info,

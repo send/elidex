@@ -259,7 +259,7 @@ pub(crate) fn forged_frame(
         base,
         upvalue_ids: std::sync::Arc::from([] as [super::super::value::UpvalueId; 0]),
         local_upvalue_ids,
-        this_value: super::super::value::JsValue::Undefined,
+        this_env: super::super::frame::FrameThisEnv::bound(super::super::value::JsValue::Undefined),
         exception_handlers: Vec::new(),
         tdz_bits: 0,
         tdz_overflow: Box::default(),

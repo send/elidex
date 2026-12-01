@@ -182,6 +182,7 @@ mod tests {
             has_rest_param: false,
             is_class_ctor: false,
             has_construct: false,
+            observes_this_environment: false,
             ic_slots: Vec::new(),
             call_ic_slots: Vec::new(),
         }

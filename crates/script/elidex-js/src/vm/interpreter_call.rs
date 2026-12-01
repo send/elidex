@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use super::frame::{CallFrame, FrameKind};
+use super::frame::{CallFrame, FrameKind, FrameThisEnv};
 use super::value::{FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, UpvalueId, VmError};
 use super::VmInner;
 
@@ -65,7 +65,7 @@ impl VmInner {
                     let func_id = fo.func_id;
                     let upvalue_ids = fo.upvalue_ids.clone();
                     let resolved_this =
-                        Self::compute_this_for_call(fo.this_mode, effective_this, fo.captured_this);
+                        Self::this_env_for_call(fo.this_mode, effective_this, fo.this_env);
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     return self.call_internal(
                         func_id,
@@ -306,7 +306,7 @@ impl VmInner {
     pub(super) fn call_internal(
         &mut self,
         func_id: FuncId,
-        this: JsValue,
+        this_env: FrameThisEnv,
         args: &[JsValue],
         upvalue_ids: Arc<[UpvalueId]>,
         kind: FrameKind,
@@ -403,7 +403,7 @@ impl VmInner {
             base,
             upvalue_ids,
             local_upvalue_ids: Vec::new(),
-            this_value: this,
+            this_env,
             exception_handlers: Vec::new(),
             tdz_bits,
             tdz_overflow,
@@ -426,7 +426,7 @@ impl VmInner {
         // below `base`, holds the callee object as called, the caller's
         // `this` and `args`; the frame's own `this` and closure are those
         // or reachable from them (a bound function's target and bound
-        // `this`, an arrow's captured `this`).  `actual_args` is a copy of
+        // `this`, an arrow's this-environment cell).  `actual_args` is a copy of
         // `args`; `create_coroutine` roots it across its own allocations.
         // A coroutine frame is always `FrameKind::Function` (the
         // `debug_assert!` above), whatever `kind` was passed.
@@ -475,7 +475,7 @@ impl VmInner {
     pub(crate) fn push_js_call_frame(
         &mut self,
         callee: JsCalleeInfo,
-        this: JsValue,
+        this_env: FrameThisEnv,
         argc: usize,
         cleanup_offset: usize,
         new_instance: Option<ObjectId>,
@@ -573,7 +573,7 @@ impl VmInner {
             base,
             upvalue_ids: callee.upvalue_ids,
             local_upvalue_ids: Vec::new(),
-            this_value: this,
+            this_env,
             exception_handlers: Vec::new(),
             tdz_bits,
             tdz_overflow,

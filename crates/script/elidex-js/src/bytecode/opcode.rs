@@ -388,6 +388,19 @@ pub enum Op {
     Wide,
 }
 
+/// How an op relates to the this-environment record
+/// ([`Op::reads_this_environment`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThisEnvRead {
+    /// The op reads the record (a GetThisEnvironment consumer).
+    Reads,
+    /// The op does not read it.
+    No,
+    /// `Op::Closure`: reads iff the child function its constant operand
+    /// names observes the record.
+    ByChildConstant,
+}
+
 impl Op {
     /// Decode a byte into an opcode, if valid.
     #[must_use]
@@ -406,6 +419,157 @@ impl Op {
     #[must_use]
     pub fn to_byte(self) -> u8 {
         self as u8
+    }
+
+    /// Whether this op reads the active function's this-environment record
+    /// (GetThisEnvironment), classified by the op's spec meaning, not by
+    /// what its dispatch arm reads today.  Exhaustive with no wildcard arm,
+    /// so a new op cannot be added unclassified; an op whose reading is
+    /// uncertain is `Reads` (fail-safe: unknown -> capture).
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn reads_this_environment(self) -> ThisEnvRead {
+        match self {
+            // The GetThisEnvironment consumers: ResolveThisBinding (`this`),
+            // GetNewTarget (`new.target`), SuperCall (steps 1 / 3 / 7:
+            // GetNewTarget, GetSuperConstructor, the record step 9 binds),
+            // and MakeSuperPropertyReference (`super.x` / `super[x]`; the
+            // three stubs read nothing at dispatch today, but the spec
+            // operation calls GetThisEnvironment).
+            Self::PushThis
+            | Self::NewTarget
+            | Self::SuperCall
+            | Self::SuperCallSpread
+            | Self::GetSuperProp
+            | Self::SetSuperProp
+            | Self::GetSuperElem => ThisEnvRead::Reads,
+
+            // Creates the child function its u16 constant names: reads iff
+            // that child is an arrow that observes the record.
+            Self::Closure => ThisEnvRead::ByChildConstant,
+
+            Self::PushUndefined
+            | Self::PushNull
+            | Self::PushTrue
+            | Self::PushFalse
+            | Self::PushI8
+            | Self::PushConst
+            | Self::Dup
+            | Self::Pop
+            | Self::PopCompletion
+            | Self::Swap
+            | Self::PopUnder
+            | Self::GetLocal
+            | Self::SetLocal
+            | Self::CheckTdz
+            | Self::InitLocal
+            | Self::GetUpvalue
+            | Self::SetUpvalue
+            | Self::GetGlobal
+            | Self::SetGlobal
+            | Self::GetProp
+            | Self::SetProp
+            | Self::GetElem
+            | Self::GetElemRef
+            | Self::SetElem
+            | Self::DeleteProp
+            | Self::DeleteElem
+            | Self::GetPrivate
+            | Self::SetPrivate
+            | Self::PrivateIn
+            | Self::Add
+            | Self::Sub
+            | Self::Mul
+            | Self::Div
+            | Self::Mod
+            | Self::Exp
+            | Self::BitAnd
+            | Self::BitOr
+            | Self::BitXor
+            | Self::Shl
+            | Self::Shr
+            | Self::UShr
+            | Self::Eq
+            | Self::NotEq
+            | Self::StrictEq
+            | Self::StrictNotEq
+            | Self::Lt
+            | Self::LtEq
+            | Self::Gt
+            | Self::GtEq
+            | Self::Instanceof
+            | Self::In
+            | Self::Neg
+            | Self::Pos
+            | Self::Not
+            | Self::BitNot
+            | Self::TypeOf
+            | Self::TypeOfGlobal
+            | Self::Void
+            | Self::IncLocal
+            | Self::DecLocal
+            | Self::IncProp
+            | Self::DecProp
+            | Self::IncElem
+            | Self::DecElem
+            | Self::Jump
+            | Self::JumpIfFalse
+            | Self::JumpIfTrue
+            | Self::JumpIfNullish
+            | Self::JumpIfNotNullish
+            | Self::Call
+            | Self::CallMethod
+            | Self::New
+            | Self::CallSpread
+            | Self::NewSpread
+            | Self::Return
+            | Self::ReturnUndefined
+            | Self::CreateObject
+            | Self::DefineProperty
+            | Self::DefineComputedProperty
+            | Self::DefineComputedMethod
+            | Self::DefineGetter
+            | Self::DefineSetter
+            | Self::DefineComputedGetter
+            | Self::DefineComputedSetter
+            | Self::SpreadObject
+            | Self::CreateArray
+            | Self::ArrayPush
+            | Self::ArraySpread
+            | Self::ArrayHole
+            | Self::TemplateConcat
+            | Self::TaggedTemplate
+            | Self::GetIterator
+            | Self::IteratorNext
+            | Self::IteratorClose
+            | Self::IteratorRest
+            | Self::DestructureProp
+            | Self::DestructureElem
+            | Self::ObjectRest
+            | Self::DefaultIfUndefined
+            | Self::PushExceptionHandler
+            | Self::PopExceptionHandler
+            | Self::Throw
+            | Self::ThrowUnsupported
+            | Self::PushException
+            | Self::EndFinally
+            | Self::CreateClass
+            | Self::DefineMethod
+            | Self::DefineField
+            | Self::SetPrototype
+            | Self::AssertConstructor
+            | Self::CreateArguments
+            | Self::Yield
+            | Self::Await
+            | Self::ImportMeta
+            | Self::DynamicImport
+            | Self::Debugger
+            | Self::GetModuleVar
+            | Self::SwitchJump
+            | Self::ForInIterator
+            | Self::ForInNext
+            | Self::Wide => ThisEnvRead::No,
+        }
     }
 
     /// Number of operand bytes following this opcode (excluding Wide prefix).

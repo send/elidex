@@ -3,10 +3,9 @@
 //! arrows created in it.
 //!
 //! Written first (the #650 practice): the cells that exercise the observable
-//! behaviour compile and run against the base; the cells that inspect the new
-//! types (`FunctionObject::this_env`, `FrameThisEnv::gc_edge`,
-//! `CompiledFunction::observes_this_environment`, §1.3.1) are behind
-//! `#[cfg(any())]` until stage 2 lands them.
+//! behaviour compiled and ran against the base; the cells that inspect the
+//! new types (`FunctionObject::this_env`, `FrameThisEnv::gc_edge`, §1.3.1)
+//! were enabled with them (stage 2).
 //!
 //! Expectations at the base (plan §2.2 / §4.1): C1-1, C1-2, C1-3, C1-10
 //! red -> green (umbrella E-4: an arrow created before `super()` holds the
@@ -19,8 +18,9 @@
 use elidex_ecs::{Attributes, EcsDom};
 use elidex_script_session::SessionCore;
 
+use super::super::frame::ThisEnvEdge;
 use super::super::test_helpers::bind_vm;
-use super::super::value::{JsValue, Object, ObjectKind, ThisMode};
+use super::super::value::{JsValue, NativeContext, Object, ObjectKind, ThisMode, VmError};
 use super::super::{Vm, VmInner};
 
 fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
@@ -97,7 +97,6 @@ fn live_arrow_count(vm: &Vm) -> usize {
 
 /// C1-1 (red -> green): `HTMLElement`.
 #[test]
-#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
 fn c1_1_arrow_before_super_html_element() {
     assert_true(
         "class X extends HTMLElement { constructor(){ const f = () => this; super(); \
@@ -110,7 +109,6 @@ fn c1_1_arrow_before_super_html_element() {
 /// C1-2 (red -> green): `DataTransfer` (`native_data_transfer_constructor`),
 /// a valid (empty) init.
 #[test]
-#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
 fn c1_2_arrow_before_super_data_transfer() {
     assert_true(
         "class X extends DataTransfer { constructor(){ const f = () => this; super(); \
@@ -121,7 +119,6 @@ fn c1_2_arrow_before_super_data_transfer() {
 
 /// C1-3 (red -> green): `Touch`, a minimal valid init.
 #[test]
-#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
 fn c1_3_arrow_before_super_touch() {
     assert_true(
         "class X extends Touch { constructor(){ const f = () => this; \
@@ -133,7 +130,6 @@ fn c1_3_arrow_before_super_touch() {
 
 /// C1-10 (red -> green): pure JS, the parent returns another object.
 #[test]
-#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
 fn c1_10_arrow_before_super_parent_returns_object() {
     assert_true(
         "class A { constructor(){ return {tag: 1} } } \
@@ -168,38 +164,98 @@ fn c1_3c_controls() {
 // C1-6 (Rust): which arrows capture the record
 // ---------------------------------------------------------------------
 
-// enabled in stage 2 (needs §1.3.1 types)
-#[cfg(any())]
+std::thread_local! {
+    /// What `__thisEdge()` saw, in call order (test-only probe).
+    static EDGES: std::cell::RefCell<Vec<ThisEnvEdge>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test-only native `__thisEdge()`: records the calling JS frame's
+/// `this_env.gc_edge()` (a native call pushes no frame, so the top frame is
+/// the caller's, live).  Registered by this file only, never by host code.
+fn native_this_edge(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let edge = ctx
+        .vm
+        .frames
+        .last()
+        .map(|f| f.this_env.gc_edge())
+        .ok_or_else(|| VmError::internal("__thisEdge: no calling frame"))?;
+    EDGES.with(|e| e.borrow_mut().push(edge));
+    Ok(JsValue::Undefined)
+}
+
+fn take_edges() -> Vec<ThisEnvEdge> {
+    EDGES.with(|e| std::mem::take(&mut *e.borrow_mut()))
+}
+
+/// The `this_env` of the arrow function `v` names.
+fn arrow_this_env(vm: &Vm, v: JsValue) -> Option<super::super::frame::ThisEnvId> {
+    let JsValue::Object(id) = v else {
+        panic!("not an object: {v:?}")
+    };
+    let ObjectKind::Function(fo) = &vm.inner.get_object(id).kind else {
+        panic!("not a JS function")
+    };
+    assert_eq!(fo.this_mode, ThisMode::Lexical, "not an arrow");
+    fo.this_env
+}
+
+/// C1-6 (Rust): an arrow whose body has no GetThisEnvironment consumer
+/// leaves its `this_env` `None` and the creating frame's `gc_edge()`
+/// `Value(_)`; observing arrows box the record once (`Cell(id)`), and two
+/// of them share one `id` — the frame's.
 #[test]
 fn c1_6_observing_arrow_captures_once() {
     with_vm(|vm| {
-        // An arrow whose body has no §9.4.3 consumer: this_env None.
+        take_edges();
+        let probe = vm
+            .inner
+            .create_native_function("__thisEdge", native_this_edge);
+        vm.set_global("__thisEdge", JsValue::Object(probe));
+
         let no = vm
-            .eval("globalThis.mkNo = function(){ return () => 1 }; mkNo()")
+            .eval(
+                "globalThis.mkNo = function(){ const n = () => 1; __thisEdge(); return n }; \
+                 mkNo.call({})",
+            )
             .unwrap();
-        let JsValue::Object(no_id) = no else { panic!() };
-        let ObjectKind::Function(fo) = &vm.inner.get_object(no_id).kind else {
-            panic!()
-        };
-        assert!(fo.this_env.is_none(), "C1-6: no consumer -> this_env None");
-        // Two observing arrows of one frame share one id (`==`).
-        vm.eval("globalThis.mkYes = function(){ return [() => this, () => this] }; globalThis.pair = mkYes.call({});")
-            .unwrap();
+        assert!(
+            arrow_this_env(vm, no).is_none(),
+            "C1-6: no consumer -> this_env None"
+        );
+        let edges = take_edges();
+        assert!(
+            matches!(edges.as_slice(), [ThisEnvEdge::Value(JsValue::Object(_))]),
+            "C1-6: no observing arrow -> frame stays inline: {edges:?}"
+        );
+
+        vm.eval(
+            "globalThis.mkYes = function(){ __thisEdge(); const a = () => this; __thisEdge(); \
+             const b = () => this; __thisEdge(); return [a, b] }; \
+             globalThis.pair = mkYes.call({});",
+        )
+        .unwrap();
         let ids: Vec<_> = (0..2)
             .map(|i| {
-                let JsValue::Object(f) = vm.eval(&format!("pair[{i}]")).unwrap() else {
-                    panic!()
-                };
-                let ObjectKind::Function(fo) = &vm.inner.get_object(f).kind else {
-                    panic!()
-                };
-                fo.this_env.expect("C1-6: observing arrow has a cell")
+                let f = vm.eval(&format!("pair[{i}]")).unwrap();
+                arrow_this_env(vm, f).expect("C1-6: observing arrow has a cell")
             })
             .collect();
         assert!(ids[0] == ids[1], "C1-6: one cell per frame");
-        // The creating frame's `gc_edge()` is `Value(_)` while no observing
-        // arrow was created in it and `Cell(id)` after: stage 2 probes the
-        // frame through a test-only native run while the frame is live.
+        let edges = take_edges();
+        match edges.as_slice() {
+            [ThisEnvEdge::Value(_), ThisEnvEdge::Cell(c1), ThisEnvEdge::Cell(c2)] => {
+                assert!(
+                    *c1 == ids[0] && *c2 == ids[0],
+                    "C1-6: the frame holds the arrows' cell"
+                );
+            }
+            other => panic!("C1-6: expected Value, Cell, Cell; got {other:?}"),
+        }
     });
 }
 
@@ -300,7 +356,6 @@ fn c1_9_suspended_generator_cell_is_sole_root() {
 /// returns both read the same rebound object (the pre-allocation contract's
 /// swap, `overwrite_this_for_pre_allocation`).
 #[test]
-#[ignore = "red until R-JS-1 stage 2 (§4.1)"]
 fn c1_11_two_arrows_share_one_cell() {
     assert_true(
         "globalThis.f1 = null; globalThis.f2 = null; \
@@ -354,8 +409,7 @@ fn c1_14_static_field_initializer_completes() {
     });
 }
 
-// enabled in stage 2 (needs §1.3.1 types)
-#[cfg(any())]
+/// C1-14 (Rust part).
 #[test]
 fn c1_14_instance_field_arrow_is_unobserved() {
     // An instance field `() => class { x = this }` emits no read in the arrow
@@ -373,8 +427,7 @@ fn c1_14_instance_field_arrow_is_unobserved() {
     });
 }
 
-// enabled in stage 2 (needs §1.3.1 types)
-#[cfg(any())]
+/// C1-15 (Rust): controls of the emission rule.
 #[test]
 fn c1_15_controls_emission_rule() {
     // `() => class { static { this } }` and `() => ({ m(){ return this } })`
