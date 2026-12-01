@@ -17,8 +17,7 @@
 
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::{
-    apply_retarget, build_dispatch_plan, build_propagation_path, DispatchEvent, DispatchFlags,
-    ListenerPlanEntry,
+    apply_retarget, build_dispatch_plan, DispatchEvent, DispatchFlags, ListenerPlanEntry,
 };
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
@@ -108,17 +107,15 @@ pub(super) fn dispatch_script_event(
     local.cancelable = cancelable;
     local.composed = composed;
     local.flags = initial_flags;
-    local.dispatch_flag = true;
 
     // ---- C. Build dispatch plan + composed path ----
     // The VM freezes listeners for the whole dispatch. DOM §2.9 invoke step 8
     // clones each invocation target's list when reached (#11-event-dispatch-listener-list-per-invocation).
     let plan = {
         let dom = ctx.host().dom();
-        let p = build_dispatch_plan(dom, &local);
-        local.composed_path = build_propagation_path(dom, local.target, local.composed);
-        p
+        build_dispatch_plan(dom, &local)
     };
+    local.composed_path = plan.path;
 
     // ---- D. Seed the user event's `composed_path` internal slot ----
     // The VM caches one JS array. DOM §2.2 and WebIDL §3.2.21 require a fresh
