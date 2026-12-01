@@ -519,10 +519,10 @@ adapts to the earlier one's form (L3 brand-check Rev 4).
 The id D-16 is the P0 census series (D-1…D-16); the code comment `D-16 #11-wasm-vm` in
 `interpreter_call.rs` is another series.
 
-**Facts (re-verified on this branch's merge of main).** `run_reaction` (`natives_promise_reaction.rs`) takes `capability: Option<ObjectId>`; the reaction record carries it (`Reaction`, `coroutine_types.rs:183-187`; the microtask
-`PromiseReaction`, `natives_promise.rs:39-44`; traced by `gc/roots.rs:416-428` and `gc/trace.rs:284`).
-`subscribe_then` (`natives_promise_reaction.rs`) always passes `None`. `None` subscribers (`git grep -n
-'subscribe_then(\|then_impl_internal(' -- crates/script/elidex-js/src` minus definitions and tests):
+**Facts (pre-implementation, at the base `ce603c74`; these are the facts P0a-1 changes, not the state at this branch's head).** `run_reaction` (`natives_promise.rs:665`) takes `capability: Option<ObjectId>`; the reaction record carries it (`Reaction`, `coroutine_types.rs:183-186`; the microtask
+`PromiseReaction`, `natives_promise.rs:39-44`; traced by `gc/roots.rs:419` and `gc/trace.rs:284,292`).
+`subscribe_then` (`natives_promise.rs:883`) always passes `None` (`:891`). `None` subscribers (`git grep -n
+'subscribe_then(\|then_impl_internal(' ce603c74 -- crates/script/elidex-js/src` minus definitions and tests; stream paths are under `vm/host/`):
 - the async driver, `natives_generator.rs:514` (`AsyncDriverStep` fulfil / reject steps, owner: the
   generator `gen`, whose `wrapper` is the async function's promise, `coroutine_types.rs:38`);
 - `readable_stream/mod.rs:466` (`ReadableStreamStartStep { stream_id, .. }`, owner: the stream);

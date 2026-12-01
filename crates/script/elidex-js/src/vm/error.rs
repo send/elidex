@@ -108,7 +108,10 @@ impl VmInner {
     /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
     /// timer callback (`natives_timer.rs`), custom-element callbacks
     /// (`host/custom_elements/flush.rs`), observer callbacks
-    /// (`host/observer_common.rs`) and the `Uncaught (in promise)` line.
+    /// (`host/observer_common.rs`), the `Uncaught (in promise)` line, and
+    /// listener throws on the VM dispatch walk (`host/event_target_dispatch.rs`
+    /// `invoke_listeners_shared`: script `dispatchEvent`, IDB, `AbortSignal`),
+    /// which are dropped without a report.
     ///
     /// Implements step 7.3 only in part: the developer-console report, whose
     /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on
