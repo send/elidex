@@ -16,7 +16,7 @@ use super::resolve::FunctionScope;
 #[allow(clippy::struct_excessive_bools)]
 pub struct FunctionCompiler {
     /// Bytecode being built.
-    pub bytecode: Vec<u8>,
+    bytecode: Vec<u8>,
     /// Constant pool being built.
     pub constants: Vec<Constant>,
     /// Source map entries.
@@ -204,6 +204,14 @@ impl FunctionCompiler {
         self.bytecode.extend_from_slice(&b.to_le_bytes());
     }
 
+    /// Whether the last emitted op is a return (`Return` / `ReturnUndefined`).
+    pub fn ends_with_return(&self) -> bool {
+        matches!(
+            self.bytecode.last(),
+            Some(&b) if b == Op::Return as u8 || b == Op::ReturnUndefined as u8
+        )
+    }
+
     // ── Jump helpers ────────────────────────────────────────────────
 
     /// Emit a jump opcode with a placeholder offset. Returns the
@@ -218,7 +226,12 @@ impl FunctionCompiler {
     /// Patch a previously emitted jump offset to point to the current PC.
     #[allow(clippy::cast_possible_wrap)]
     pub fn patch_jump(&mut self, patch_pos: u32) {
-        let target = self.pc();
+        self.patch_jump_to(patch_pos, self.pc());
+    }
+
+    /// Patch a previously emitted jump offset to point to `target`.
+    #[allow(clippy::cast_possible_wrap)]
+    pub fn patch_jump_to(&mut self, patch_pos: u32, target: u32) {
         // Offset is relative to the byte AFTER the jump instruction
         // (opcode byte + 2 offset bytes = 3 bytes total).
         let offset = (target as i32) - (patch_pos as i32) - 2;

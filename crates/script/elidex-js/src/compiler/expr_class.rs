@@ -385,10 +385,7 @@ pub(super) fn compile_class(
                         _ => Op::DefineProperty,
                     };
                     let idx = fc.add_name_u16(name_u16);
-                    fc.emit_u16(define_op, idx);
-                    if matches!(define_op, Op::DefineGetter | Op::DefineSetter) {
-                        fc.bytecode.push(0); // non-enumerable for class
-                    }
+                    emit_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 } else {
                     fc.emit(Op::Dup); // [ctor ctor]
@@ -404,10 +401,7 @@ pub(super) fn compile_class(
                         _ => Op::DefineProperty,
                     };
                     let idx = fc.add_name_u16(name_u16);
-                    fc.emit_u16(define_op, idx);
-                    if matches!(define_op, Op::DefineGetter | Op::DefineSetter) {
-                        fc.bytecode.push(0); // non-enumerable for class
-                    }
+                    emit_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 }
             }
@@ -615,17 +609,16 @@ fn emit_class_member_name_op(
             message: "computed class member keys not yet supported".into(),
         });
     }
-    let is_accessor = matches!(op, Op::DefineGetter | Op::DefineSetter);
     match key {
         PropertyKey::Identifier(name) | PropertyKey::PrivateIdentifier(name) => {
             let name_u16 = prog.interner.get(*name);
             let idx = fc.add_name_u16(name_u16);
-            fc.emit_u16(op, idx);
+            emit_define_op(fc, op, idx);
         }
         PropertyKey::Literal(Literal::String(s)) => {
             let name_u16 = prog.interner.get(*s);
             let idx = fc.add_name_u16(name_u16);
-            fc.emit_u16(op, idx);
+            emit_define_op(fc, op, idx);
         }
         #[allow(
             clippy::cast_possible_truncation,
@@ -639,7 +632,7 @@ fn emit_class_member_name_op(
                 format!("{n}")
             };
             let idx = fc.add_name(&key_str);
-            fc.emit_u16(op, idx);
+            emit_define_op(fc, op, idx);
         }
         _ => {
             return Err(CompileError {
@@ -648,9 +641,15 @@ fn emit_class_member_name_op(
             });
         }
     }
-    // DefineGetter/DefineSetter have a flags byte: class accessors are non-enumerable.
-    if is_accessor {
-        fc.bytecode.push(0);
-    }
     Ok(())
+}
+
+/// Emit a class-member define op with its name operand. DefineGetter /
+/// DefineSetter carry a flags byte: class accessors are non-enumerable (0).
+fn emit_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u16) {
+    if matches!(op, Op::DefineGetter | Op::DefineSetter) {
+        fc.emit_u16_u8(op, name_idx, 0);
+    } else {
+        fc.emit_u16(op, name_idx);
+    }
 }
