@@ -247,8 +247,8 @@ impl<'d> TreeBuilder<'d> {
                 Err(err)
             }
         };
-        // Restore the suppressed dispatcher before handing the dom back, so the
-        // caller's placement of the returned detached nodes fires events.
+        // Restore the suppressed dispatcher before returning, so the caller's
+        // placement of the returned detached nodes fires events.
         if let Some(dispatcher) = saved_dispatcher {
             tb.dom.set_mutation_dispatcher(dispatcher);
         }

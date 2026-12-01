@@ -26,8 +26,8 @@ impl EcsDom {
     /// of `append_child`, before any check or mutation, so the unwind starts
     /// from a consistent tree; the countdown is left at 0 (disarmed) once it
     /// has fired, so later appends in the same cell do not panic. Used by the
-    /// strict fragment build's unwind cell and by the dispatcher-take guard's
-    /// unwind cells.
+    /// strict fragment build's unwind cell
+    /// (`fragment_build_unwind_keeps_the_callers_document`).
     #[cfg(any(test, feature = "fixtures"))]
     pub fn arm_append_panic_fixture(&mut self, nth: u32) {
         self.append_panic_countdown = nth;

@@ -700,6 +700,17 @@ fn top_level_declarative_shadow_is_plain_template() {
     assert!(dom.has_tag(inner[0], "p"), "content holds the <p>");
 }
 
+/// A mutation dispatcher that only counts the events it receives.
+struct CountingDispatcher {
+    count: Arc<AtomicUsize>,
+}
+
+impl MutationDispatcher for CountingDispatcher {
+    fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {
+        self.count.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 // ----- the synthetic build fires no mutation events (isolation) -----
 
 #[test]
@@ -709,19 +720,10 @@ fn fragment_build_suppresses_mutation_dispatch() {
     // treats any `Document` root as connected, so consumers (custom elements,
     // observers, Range) would otherwise observe internal fragment nodes the
     // caller has not yet placed, then observe their teardown.
-    struct Recorder {
-        count: Arc<AtomicUsize>,
-    }
-    impl MutationDispatcher for Recorder {
-        fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {
-            self.count.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
     let mut dom = EcsDom::new();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     let count = Arc::new(AtomicUsize::new(0));
-    dom.set_mutation_dispatcher(Box::new(Recorder {
+    dom.set_mutation_dispatcher(Box::new(CountingDispatcher {
         count: count.clone(),
     }));
 
@@ -786,24 +788,14 @@ fn fragment_build_unwind_keeps_the_callers_document() {
 fn fragment_build_restores_dispatcher_on_return() {
     // The taken dispatcher is put back on both return paths, so the caller's
     // placement of the returned nodes fires events.
-    struct Counter {
-        count: Arc<AtomicUsize>,
-    }
-    impl MutationDispatcher for Counter {
-        fn dispatch(&mut self, _event: &MutationEvent<'_>, _dom: &mut EcsDom) {
-            self.count.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
     assert!(dom.append_child(doc, ctx));
     let count = Arc::new(AtomicUsize::new(0));
-    dom.set_mutation_dispatcher(Box::new(Counter {
+    dom.set_mutation_dispatcher(Box::new(CountingDispatcher {
         count: count.clone(),
     }));
-    assert_eq!(count.load(Ordering::SeqCst), 0);
 
     for (html, expect_ok) in [("<p>a</p>", true), ("<div><span></div>", false)] {
         let result = parse_fragment_strict(html, ctx, &mut dom, ParseFragmentOptions::default());
@@ -813,11 +805,10 @@ fn fragment_build_restores_dispatcher_on_return() {
             0,
             "nothing fired inside the window ({html})"
         );
-        let before = count.load(Ordering::SeqCst);
         let extra = dom.create_element_ownerless_fixture("span", Attributes::default());
         assert!(dom.append_child(ctx, extra));
         assert!(
-            count.load(Ordering::SeqCst) > before,
+            count.load(Ordering::SeqCst) > 0,
             "the dispatcher is back in the caller's dom ({html})"
         );
         count.store(0, Ordering::SeqCst);
