@@ -150,10 +150,8 @@ fn wrap_exported_func(
     let func_id = ctx.vm.alloc_object(Object {
         kind: ObjectKind::WasmExportedFunction,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        // Function exotics chain to Function.prototype per WebIDL
-        // §3.10.16; reuse the standard `function_prototype` if
-        // populated so `typeof f === 'function'` + Function-prototype
-        // methods (`bind` / `call` / `apply`) resolve correctly.
+        // WebAssembly JS API §5.6 creates the exported function with
+        // CreateBuiltinFunction, using the realm's default Function prototype.
         prototype: ctx.vm.function_prototype,
         extensible: true,
     });
@@ -288,6 +286,11 @@ pub(in crate::vm) fn call_wasm_exported_function(
         wasm_args.push(js_value_to_wasm_value(ctx, arg, *ty)?);
     }
 
+    // CP-3a (P0a-1 §4.3): after the storage lookup and the argument
+    // coercions (nested CP-1 entries, each checked), before the HostState
+    // bind and any store / instance mutation.
+    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmCall)?;
+
     // Resolve the document entity BEFORE borrowing `host_data` for
     // the with_session_and_dom call (document() takes &self;
     // with_session_and_dom takes &mut self).
@@ -328,7 +331,7 @@ pub(in crate::vm) fn call_wasm_exported_function(
 /// - `I64`: `ToBigInt64` (§7.1.17) uses `ToBigInt` (§7.1.15), then takes the
 ///   signed low 64 bits. BigInts, booleans and strings accepted by `StringToBigInt`
 ///   are valid primitive inputs. A Number throws TypeError. The VM’s string parser
-///   rejects the empty string where §7.1.16 requires 0n.
+///   rejects the empty string where §7.1.16 requires 0n (#11-vm-strict-bigint-empty-string).
 /// - `F32` / `F64`: `ToNumber`.
 /// - `V128`: synchronous TypeError per F1 F13 (no JS surface to
 ///   construct a v128 value).

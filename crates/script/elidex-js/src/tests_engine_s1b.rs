@@ -214,7 +214,7 @@ fn location_origin_stays_url_derived_for_opaque_document() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "globalThis.lo = location.origin;", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
     assert_eq!(global_string(&mut engine, "lo"), "https://example.com");
 }
@@ -237,7 +237,7 @@ fn window_postmessage_origin_uses_document_origin() {
          window.postMessage(0, '*');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
     assert_eq!(global_string(&mut engine, "got"), "null");
 }
@@ -257,7 +257,7 @@ fn window_postmessage_origin_is_real_origin_when_unsandboxed() {
          window.postMessage(0, '*');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
     assert_eq!(global_string(&mut engine, "got"), "https://example.com");
 }

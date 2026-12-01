@@ -65,11 +65,10 @@ use super::structured_clone::clone_value;
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
-    /// Produced by `window.postMessage(message, targetOrigin)` after
-    /// the origin has been matched.  The stored `data` is the
-    /// already-`structuredClone`d payload; `origin` is the source
-    /// window's origin (WHATWG HTML §9.3.3 step 12 "origin of the
-    /// source's relevant settings").
+    /// The same-window path queues cloned data after comparing targetOrigin.
+    /// It captures the serialized sender origin at enqueue time. HTML §9.3.3
+    /// checks the target origin in queued step 8.1 and reads the sender origin
+    /// in 8.2 (#11-postmessage-target-origin-opaque-compare).
     PostMessage {
         target_window_id: ObjectId,
         data: JsValue,
@@ -103,7 +102,7 @@ pub(crate) enum PendingTask {
     /// (deferred) phase of committing a transaction: set state `finished`,
     /// fire `complete`, and (for an upgrade transaction) clear the open
     /// request's `transaction`. The VM also fires open success here, although
-    /// §4.3 requires a separate task. The synchronous
+    /// §4.3 requires a separate task (#11-vm-idb-upgrade-open-success-same-task). The synchronous
     /// first phase (`state = committing` + the durable backend write) ran
     /// in `txn::commit_transaction`; deferring the event keeps the
     /// auto-commit sweep's map iteration safe (no user JS mid-iteration).
@@ -313,12 +312,9 @@ fn dispatch_file_read(
 /// Build a MessageEvent and dispatch it at `target_window_id`'s
 /// backing entity through the shared `dispatch_script_event` walker.
 ///
-/// Matches WHATWG HTML §9.3.3 step 14 + §2.9 "fire a trusted event
-/// with name `message` at a Window".  Routing through
-/// `dispatch_script_event` gives correct per-listener `{once}` /
-/// `{signal}` / `{passive}` handling for free — the manual walk
-/// that predated this path leaked `{once}` entries and ignored
-/// aborted signals.
+/// HTML §9.3.3 queues a task in step 8. On successful delivery, step 8.7
+/// fires a `message` event at the target Window using MessageEvent (DOM §2.10).
+/// The shared walker handles listener options during dispatch.
 fn dispatch_post_message(
     vm: &mut VmInner,
     target_window_id: ObjectId,
@@ -327,10 +323,7 @@ fn dispatch_post_message(
     last_event_id_sid: StringId,
     source_window_id: Option<ObjectId>,
 ) {
-    // Resolve the target window's backing entity.  If the VM lost
-    // its HostData between enqueue and drain (vm.unbind()), silently
-    // drop — matching WHATWG §9.3.3 step 11 "if the target's
-    // associated Document is not fully active, then abort".
+    // Drop queued delivery if the VM has lost or unbound its host data.
     let Some(host) = vm.host_data.as_deref() else {
         return;
     };
@@ -450,11 +443,8 @@ fn dispatch_post_message(
     let mut ctx = NativeContext::new_call(&mut g);
     let dispatch_result = dispatch_script_event(&mut ctx, event_id, target_entity);
     g.dispatched_events.remove(&event_id);
-    // VM-level errors (allocation failure etc.) are very rare and
-    // swallowed here — the dispatch has already advanced through
-    // as many listeners as possible, and postMessage has no
-    // observable error channel to the enqueuing caller (the task
-    // is an async point, §9.3.3 step 13).
+    // Delivery runs in the task queued by HTML §9.3.3 step 8. This helper
+    // discards VM dispatch errors after removing the temporary GC root.
     let _ = dispatch_result;
 }
 
@@ -584,8 +574,7 @@ pub(super) fn native_window_post_message(
     // 6. Resolve target origin match vs own origin.
     let own_origin_sid = compute_own_origin_sid(ctx.vm);
     if !match_target_origin(ctx, parsed_target.as_ref(), own_origin_sid) {
-        // Silent return (spec §9.3.3 step 9 "if the origin of
-        // targetWindow is not … then return").
+        // The mismatch is dropped before queueing (#11-postmessage-target-origin-opaque-compare).
         return Ok(JsValue::Undefined);
     }
 

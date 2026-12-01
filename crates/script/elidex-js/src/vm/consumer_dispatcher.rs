@@ -42,7 +42,7 @@ pub struct ConsumerDispatcher {
     /// §4.11 Text "split a Text node" step 7, §4.4 Node `normalize()`
     /// steps 6.1–6.4).
     live_range: LiveRangeBridge,
-    /// NodeIterator pre-removing-steps (WHATWG DOM §6.1).
+    /// NodeIterator pre-remove steps (WHATWG DOM §6.1).
     node_iter: NodeIteratorAdjuster,
     /// Base URL maintenance for `<base>` elements (HTML §2.4.3 +
     /// §4.2.3).

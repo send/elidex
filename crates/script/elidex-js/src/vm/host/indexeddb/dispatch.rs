@@ -110,9 +110,8 @@ impl VmInner {
         {
             let mut ctx = NativeContext::new_call(self);
             for db_id in targets {
-                // A throwing handler is contained by the dispatch core
-                // (report-an-exception); the remaining connections still hear
-                // their event.
+                // Dispatch catches listener exceptions and continues to other connections
+                // (#11-html-report-an-exception).
                 let _ = fire_version_change_event(
                     &mut ctx,
                     db_id,
@@ -199,9 +198,8 @@ fn fire_idb_event_with_props(
             threw: o.threw,
             canceled: !o.not_prevented,
         },
-        // A VM-level dispatch failure is rare (listener throws go through
-        // report-an-exception, not `Err`); treat it as "threw" so the
-        // transaction aborts rather than committing under a hidden error.
+        // A listener exception sets o.threw (#11-html-report-an-exception). Treat a VM
+        // dispatch failure as a throw too, so the transaction aborts.
         Err(_) => FireResult {
             threw: true,
             canceled: false,

@@ -447,7 +447,7 @@ pub(super) fn entity(state: &ContentState, id: &str) -> elidex_ecs::Entity {
 /// `eval_script`, asserting the script completed.
 pub(super) fn eval(p: &mut crate::PipelineResult, src: &str) {
     let r = p.eval_script(src);
-    assert!(r.success, "eval failed: {src}: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "eval failed: {src}: {:?}", r.error);
 }
 
 /// A user key press (`keydown`, no modifiers) at the focused element.

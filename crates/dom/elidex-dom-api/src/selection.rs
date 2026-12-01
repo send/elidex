@@ -34,13 +34,11 @@
 //!   attributes read "in the document tree" as: the root is the associated
 //!   document (tree-model `tsel` plan §0.5).
 //!
-//! - `direction` derivation per Selection API §3.1 is tri-state:
-//!   `Forward` / `Backward` / `Directionless`. A collapsed range is
-//!   ALWAYS `Directionless` regardless of the stored bias; the bias kicks
-//!   in only once the range becomes non-collapsed via a direction-setting
-//!   op. `addRange` / `collapse` / `selectAllChildren` clear the bias to
-//!   `Directionless` (their algorithms don't establish a forward/backward
-//!   intent).
+//! - The engine treats collapsed ranges as directionless. Selection §3
+//!   setBaseAndExtent step 7 sets forwards for equal endpoints
+//!   (#11-selection-select-all-children-steps). For a genuinely directionless
+//!   selection the getter returns "directionless" where §3 requires "none"
+//!   (#11-selection-api-algorithm-conformance, facet c).
 //!
 //! # GC interaction
 //!
@@ -65,27 +63,25 @@ use crate::range::{
 };
 
 // ---------------------------------------------------------------------------
-// SelectionDirection (Selection API §3.1)
+// SelectionDirection (Selection API §2 Definition)
 // ---------------------------------------------------------------------------
 
-/// Per Selection API §3.1, `Selection.direction` returns one of three
-/// strings. The collapsed-range case overrides the stored bias to
-/// `Directionless` at read time (see [`SelectionState::current_direction`]).
+/// Internal direction bias. The public directionless spelling differs from
+/// Selection API §3 (#11-selection-api-algorithm-conformance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SelectionDirection {
     /// Anchor precedes focus in tree order (range start = anchor).
     Forward,
     /// Focus precedes anchor in tree order (range start = focus).
     Backward,
-    /// No anchor / focus orientation set — collapsed range, or range set
-    /// by `addRange` / `collapse` / `selectAllChildren` (which don't
-    /// establish a direction per spec).
+    /// Engine state also used for equal setBaseAndExtent endpoints. Selection
+    /// §3 step 7 sets forwards there (#11-selection-select-all-children-steps).
     #[default]
     Directionless,
 }
 
 impl SelectionDirection {
-    /// Stable spec string for `Selection.direction`.
+    /// Getter spelling used by the engine (#11-selection-api-algorithm-conformance, facet c).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -97,10 +93,10 @@ impl SelectionDirection {
 }
 
 // ---------------------------------------------------------------------------
-// SelectionType (Selection API §3.1)
+// SelectionType (Selection API §3)
 // ---------------------------------------------------------------------------
 
-/// Per Selection API §3.1, `Selection.type` returns one of three strings
+/// Per Selection API §3, `Selection.type` returns one of three strings
 /// derived from the current range state. NOT stored; computed at read
 /// time by [`SelectionState::selection_type`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,15 +125,14 @@ impl SelectionType {
 }
 
 // ---------------------------------------------------------------------------
-// SelectionError (spec exceptions)
+// SelectionError
 // ---------------------------------------------------------------------------
 
-/// Spec-defined exception cases surfaced by mutating Selection methods.
-/// The VM-side wrapper maps each variant to the matching `DOMException`.
+/// Errors returned by the selection engine. The different-Range case in
+/// removeRange uses InvalidState (#11-selection-api-algorithm-conformance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionError {
-    /// `node` is a `DocumentType` (Selection API §3.2 collapse / extend
-    /// step 1).
+    /// `node` is a `DocumentType` (DOM §5.6, setting a range boundary point).
     InvalidNodeType,
     /// `offset` exceeds `node`'s length per WHATWG DOM "length of a node".
     IndexSize,
@@ -198,7 +193,7 @@ impl SelectionState {
         self.active_range_id.is_none()
     }
 
-    /// `Selection.isCollapsed` per spec §3.1 — `true` when there is no
+    /// `Selection.isCollapsed` per spec §3 — `true` when there is no
     /// range OR the range is collapsed. Read from the live registry to
     /// reflect any mutation-hook adjustments.
     pub fn is_collapsed(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> bool {
@@ -232,8 +227,9 @@ impl SelectionState {
         }
     }
 
-    /// `Selection.direction` per spec §3.1 — collapsed range always
-    /// yields `Directionless`; otherwise the stored bias is returned.
+    /// A collapsed range overrides the stored direction here, including the
+    /// forwards case for equal setBaseAndExtent endpoints (Selection §3,
+    /// step 7; #11-selection-select-all-children-steps).
     pub fn current_direction(
         &self,
         registry: &mut LiveRangeRegistry,
@@ -432,10 +428,9 @@ impl SelectionState {
     /// steps 1-2, run by the writes of steps 5-7); `node`'s root is not the
     /// range's root → both points to `(node, offset)` (step 5); otherwise
     /// forward / backward through DOM *set the start* / *set the end*
-    /// (steps 6-7). Direction is `Forward` when the new focus follows the
-    /// anchor, `Backward` when it precedes it, and `Directionless` when the
-    /// two points are equal (`direction_between`; the spec's step 9 differs,
-    /// tracked by slot `#11-selection-select-all-children-steps`).
+    /// (steps 6-7). Step 9 sets backwards if the new focus precedes the old
+    /// anchor and forwards otherwise. On equality the engine stores Directionless
+    /// (#11-selection-select-all-children-steps).
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 1 abort.
@@ -491,9 +486,9 @@ impl SelectionState {
     }
 
     /// `Selection.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset)`
-    /// per Selection API §3. Sets anchor and focus simultaneously;
-    /// direction is derived from the tree-order relationship (collapsed →
-    /// `Directionless`).
+    /// sets both boundary points. Selection API §3 step 7 sets backwards
+    /// if focus precedes anchor and forwards otherwise. For equal endpoints
+    /// the engine stores Directionless (#11-selection-select-all-children-steps).
     ///
     /// Per WebIDL §3.7.7 Operations, the VM-side wrapper coerces all four
     /// args in declared order (overload resolution converts left to right)
@@ -548,11 +543,11 @@ impl SelectionState {
 
     /// `Selection.selectAllChildren(parentNode)` per Selection API §3.
     /// Steps: DocumentType → throw (step 1); `parentNode`'s root is not
-    /// the associated document → abort (step 2); then the range is set to
-    /// `(parentNode, 0) → (parentNode, parentNode.length)` (steps 4-5,
-    /// plain "set", not "set the start") and direction cleared to
-    /// `Directionless` (the direction step is the slot
-    /// `#11-selection-select-all-children-steps`'s).
+    /// the associated document → abort (step 2). Step 3 counts the node's
+    /// children. Steps 4–5 set the start and end offsets to zero and that count.
+    /// The engine uses `node_length` for the end offset, so a Text node
+    /// containing `abc` yields 3 where step 3 gives 0. The engine also clears
+    /// the direction where step 7 sets forwards (#11-selection-select-all-children-steps).
     ///
     /// Returns `Ok(true)` when the range was replaced, `Ok(false)` on the
     /// step 2 abort.
@@ -745,8 +740,8 @@ impl SelectionState {
             .unwrap_or(false)
     }
 
-    /// `Selection.toString()` per spec §3.3 — empty string when empty,
-    /// otherwise the contained Range's stringification.
+    /// Uses the contained Range's DOM text. Selection §3 requires rendered text
+    /// (#11-selection-stringifier-rendered-text).
     pub fn to_string(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> String {
         let Some(id) = self.active_range_id else {
             return String::new();
@@ -776,9 +771,9 @@ fn root_is_document(node: Entity, owner_document: Entity, dom: &EcsDom) -> bool 
 }
 
 /// Tree-order comparison wrapper around the private `compare_points`
-/// in [`crate::range`]. Returns the relevant Selection direction
-/// directly: when (a, ao) precedes (b, bo) → `Forward`; equal →
-/// `Directionless` (collapsed); after → `Backward`.
+/// in [`crate::range`]. The engine maps equal points to Directionless. Selection
+/// §3 sets forwards on equality in setBaseAndExtent step 7 and extend step 9
+/// (#11-selection-select-all-children-steps).
 fn direction_between(
     a_node: Entity,
     a_offset: usize,

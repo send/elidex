@@ -8,6 +8,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::resource_limit::{count, inject, CheckKind, InjectAt};
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::tests_abort::{eval_bool, new_vm};
@@ -356,10 +357,11 @@ fn timer_path_kept_dependent_survives_gc_inside_listener() {
 /// (o) "signal abort" steps 5-6 are unconditional: an `Err` from the first
 /// abort step must not skip the dependents' abort steps; the first `Err` is
 /// returned after the loop.  Driven through `internal_abort_signal` (the
-/// timer path's entry); the `Err` comes from the `#[cfg(test)]`
-/// `fail_next_abort_dispatch` seam (`dispatch_vm_simple_event` never returns
-/// `Err` today).  Mutant: `?` on the first `run_abort_steps` (or inside the
-/// loop) — the dependents' listeners do not run.
+/// timer path's entry); the `Err` comes from the test-only injection at
+/// `dispatch_vm_simple_event` (`resource_limit::InjectAt::SimpleEventDispatch`,
+/// P0a-1 §4.4), armed on the first abort dispatch — the source signal's, which
+/// the dependents' follow.  Mutant: `?` on the first `run_abort_steps` (or
+/// inside the loop) — the dependents' listeners do not run.
 #[test]
 fn abort_err_does_not_skip_dependents() {
     let mut vm = new_vm();
@@ -373,7 +375,29 @@ fn abort_err_does_not_skip_dependents() {
     )
     .unwrap();
     let c_signal = signal_id(&mut vm, "c.signal;");
-    vm.inner.fail_next_abort_dispatch = true;
+    // Dry run on a twin VM: the abort performs one dispatch per signal (the
+    // source's first, then each dependent's), so the source's is the 1st.
+    let dispatches = {
+        let mut twin = new_vm();
+        twin.eval(
+            "globalThis.c = new AbortController(); \
+             globalThis.d1 = AbortSignal.any([c.signal]); \
+             globalThis.d2 = AbortSignal.any([c.signal]);",
+        )
+        .unwrap();
+        let twin_signal = signal_id(&mut twin, "c.signal;");
+        let (result, n) = count(CheckKind::SimpleEventDispatch, || {
+            super::super::host::abort::internal_abort_signal(
+                &mut twin.inner,
+                twin_signal,
+                JsValue::Undefined,
+            )
+        });
+        assert!(result.is_ok());
+        n
+    };
+    assert_eq!(dispatches, 3, "the source's dispatch and each dependent's");
+    let armed = inject(InjectAt::SimpleEventDispatch(1));
     let result = super::super::host::abort::internal_abort_signal(
         &mut vm.inner,
         c_signal,
@@ -383,10 +407,8 @@ fn abort_err_does_not_skip_dependents() {
         result.is_err(),
         "the injected Err is returned after the loop"
     );
-    assert!(
-        !vm.inner.fail_next_abort_dispatch,
-        "the one-shot seam fired"
-    );
+    assert!(armed.fired(), "the one-shot seam fired");
+    drop(armed);
     assert!(eval_bool(
         &mut vm,
         "d1.aborted && d2.aborted && c.signal.aborted && ran1 && ran2;"

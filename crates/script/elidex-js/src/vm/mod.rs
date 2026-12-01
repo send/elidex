@@ -53,6 +53,7 @@ mod natives_number;
 mod natives_object;
 mod natives_promise;
 mod natives_promise_combinator;
+mod natives_promise_reaction;
 mod natives_regexp;
 mod natives_string;
 mod natives_string_ext;
@@ -63,6 +64,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
 #[cfg(feature = "engine")]
@@ -281,17 +283,6 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
-    /// Test-only one-shot: when `true`, the next "run the abort steps"
-    /// (`host::abort::run_abort_steps`, step 3) returns an `Err` in place of
-    /// firing the `abort` event, and clears the flag.  The only way to make
-    /// the abort loop's `Err` path reachable while the dispatch core never
-    /// returns `Err` (cell `abort_err_does_not_skip_dependents`, DOM §3.2
-    /// "signal abort" steps 5-6 are unconditional).  Removed when the
-    /// resource-limit slice P0a-1 replaces it with `InjectAt::SimpleEventDispatch(n)`
-    /// (`docs/plans/2026-11-vm-stack-safety-guard-p0a1.md`, paragraph "One
-    /// test-failure seam"; slot `#11-vm-call-depth-guard`).
-    #[cfg(all(test, feature = "engine"))]
-    pub(crate) fail_next_abort_dispatch: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
@@ -624,7 +615,7 @@ pub(crate) struct VmInner {
     /// readonly props + `collapsed` + `isValid()`.
     #[cfg(feature = "engine")]
     pub(crate) static_range_prototype: Option<ObjectId>,
-    /// `TreeWalker.prototype` (WHATWG DOM §6.4).  Chains to
+    /// `TreeWalker.prototype` (WHATWG DOM §6.2 Interface TreeWalker).  Chains to
     /// `Object.prototype`.  Carries `root` / `whatToShow` / `filter` /
     /// `currentNode` accessors + 7 traversal methods.
     #[cfg(feature = "engine")]
@@ -1380,7 +1371,7 @@ pub(crate) struct VmInner {
     ///   map in the common case).
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
-    /// In-flight dispatch flag side table — WHATWG DOM §2.9 step 3
+    /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
     /// rejects re-entrant `dispatchEvent()` on an event that is
     /// already propagating.  Kept out-of-band so `ObjectKind::Event`
     /// stays payload-free.  Membership is cleared at dispatch
@@ -1752,8 +1743,8 @@ pub(crate) struct VmInner {
     /// runs on a given Request / Response, AND by the
     /// `Response.body` / `Request.body` getter the first time it
     /// materialises the lazy stream (Phase-2 simplification —
-    /// spec defers this until an actual chunk is read; M4-13
-    /// spec-polish moves the flag to the reader-read path).  A
+    /// spec defers this until an actual chunk is read;
+    /// #11-vm-fetch-body-disturbed-on-body-getter moves the flag to the reader-read path).  A
     /// second consumer then rejects with `TypeError`.
     ///
     /// `locked` is **not** a separate slot — it is derived from

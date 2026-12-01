@@ -30,13 +30,9 @@ use super::super::value::{JsValue, NativeContext, VmError};
 /// Convert the first argument of an IDL `long` reflect setter to its
 /// content-attribute serialisation (base-10 decimal `i32`).
 ///
-/// Routes through ECMAScript ToNumber per WebIDL §3.10.7 (which fires
-/// `@@toPrimitive` / `valueOf` / `toString` on objects), then
-/// saturates at the i32 bound via the engine-indep helper.  This
-/// matches Chromium / Firefox observable behaviour for
-/// `<ol>.start = 1e20` (= `i32::MAX`) and for
-/// `<ol>.start = {valueOf: () => 5.7}` (= `5`, not `"5.7"` —
-/// `to_number` truncates the fractional part via the saturating cast).
+/// WebIDL §3.2.4.5 converts a `long` modulo 2³² after ToNumber and
+/// truncation. The shared helper saturates on overflow instead
+/// (#11-webidl-integer-conversion-canonical).
 ///
 /// `Symbol` and `BigInt` arguments throw `TypeError` per spec, raised
 /// from `to_number`.
@@ -50,10 +46,9 @@ pub(super) fn serialise_long_idl_arg(
 }
 
 /// Coerce a required IDL `long` argument (e.g. `deleteRow(index)`) to
-/// its `i32` representation per WebIDL §3.10.7 ToNumber + i32
-/// saturation.  Sibling of [`serialise_long_idl_arg`] for callers
-/// that need the integer rather than the serialised string (e.g.
-/// methods whose spec algorithm operates on the integer directly).
+/// its `i32` representation. WebIDL §3.2.4.5 specifies modular conversion.
+/// This uses the same saturating helper as [`serialise_long_idl_arg`]
+/// (#11-webidl-integer-conversion-canonical).
 ///
 /// Used by HTMLTable family mutation method dispatch sites
 /// (`<table>.deleteRow` / `<tr>.insertCell` / etc., slot
@@ -70,10 +65,9 @@ pub(super) fn coerce_long_idl_arg(
 }
 
 /// Coerce an optional IDL `long` argument with default value (e.g.
-/// `insertRow(optional long index = -1)`) to `i32`.  Per WebIDL
-/// §3.10.7, both omitted args (`args.is_empty()`) AND explicit
-/// `undefined` use the default; any other input goes through
-/// ToNumber + i32 saturation.
+/// `insertRow(optional long index = -1)`) to `i32`. WebIDL §3.6 uses the
+/// default for an omitted argument or explicit `undefined`. Other values
+/// use the same saturating conversion as [`coerce_long_idl_arg`].
 pub(super) fn coerce_optional_long_idl_arg(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
@@ -88,16 +82,15 @@ pub(super) fn coerce_optional_long_idl_arg(
 }
 
 /// Coerce a required IDL `double` argument (e.g. `<progress>.value`
-/// setter, `<meter>.value` setter) to its `f64` representation per
-/// WebIDL §3.10.5 ToNumber.  Sibling of [`coerce_long_idl_arg`] for
+/// setter, `<meter>.value` setter) to its `f64` representation.
+/// Sibling of [`coerce_long_idl_arg`] for
 /// floating-point reflect setters (slot `#11-tags-T2d-interactive`).
 ///
-/// Routes through [`to_number`] so `valueOf` / `toString` on object
-/// arguments fires per spec; `Symbol` / `BigInt` raise `TypeError`.
-/// Per WebIDL §3.10.5 the **restricted** `double` IDL type rejects
-/// `NaN` / ±`Infinity` with a `TypeError` — HTML §4.10.14 and
-/// §4.10.15 declare their reflect attributes as plain `double`
-/// (not `unrestricted double`), so the rejection applies.
+/// WebIDL §3.2.7 step 1 calls ToNumber. Object conversion can invoke
+/// user code. `Symbol` and `BigInt` inputs throw `TypeError`.
+/// Step 2 throws `TypeError` for `NaN` and both infinities. HTML
+/// §4.10.13 (`progress`) and §4.10.14 (`meter`) both declare `value`
+/// as `double`, so this finite-value check applies to both setters.
 pub(super) fn coerce_double_idl_arg(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
@@ -106,7 +99,7 @@ pub(super) fn coerce_double_idl_arg(
     let n = to_number(ctx.vm, raw)?;
     if !n.is_finite() {
         return Err(VmError::type_error(
-            "value cannot be converted to a finite double per WebIDL §3.10.5",
+            "value cannot be converted to a finite double per WebIDL §3.2.7",
         ));
     }
     Ok(n)

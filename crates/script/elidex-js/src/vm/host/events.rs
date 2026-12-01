@@ -81,10 +81,7 @@ impl VmInner {
             ),
             ("composedPath", native_event_composed_path),
         ]);
-        // `defaultPrevented` is an accessor (live getter), not a data
-        // property — WHATWG DOM §2.9 requires it to reflect the current
-        // canceled flag including writes from `preventDefault()` made
-        // inside the same listener body.
+        // DOM §2.2 defaultPrevented reads the event's current canceled flag.
         self.install_accessor_pair(
             proto_id,
             self.well_known.default_prevented,
@@ -602,7 +599,7 @@ pub(super) fn install_ctor(
     vm.globals.insert(global_sid, JsValue::Object(ctor));
 }
 
-/// `EventInit` dictionary (WHATWG DOM §2.4).  Defaults: all `false`.
+/// `EventInit` dictionary (WHATWG DOM §2.2).  Defaults: all `false`.
 ///
 /// `pub(crate)` because [`VmInner::create_fresh_event_object`]
 /// exposes it — both the plain `Event` ctor and the specialized
@@ -615,7 +612,7 @@ pub(crate) struct EventInit {
     pub(crate) composed: bool,
 }
 
-/// WHATWG DOM §2.4: parse an `EventInit` dictionary from `val`.
+/// WHATWG DOM §2.2: parse an `EventInit` dictionary from `val`.
 ///
 /// - `undefined` / `null` / missing → all flags `false`.
 /// - Object → read `bubbles`, `cancelable`, `composed` (boolean coercion;
@@ -658,7 +655,7 @@ pub(super) fn parse_event_init(
     }
 }
 
-/// `new Event(type, eventInitDict?)` (WHATWG DOM §2.4).
+/// `new Event(type, eventInitDict?)` (WHATWG DOM §2.5).
 ///
 /// - `type` required; absent → `TypeError`.  Non-string values
 ///   coerce via `ToString` (Symbol throws).
@@ -692,7 +689,7 @@ fn native_event_constructor(
     Ok(JsValue::Object(id))
 }
 
-/// `new CustomEvent(type, customEventInitDict?)` (WHATWG DOM §2.3).
+/// `new CustomEvent(type, customEventInitDict?)` (WHATWG DOM §2.4).
 ///
 /// Extends `EventInit` with `detail: any = null`.  Missing `detail`
 /// defaults to `null` (WHATWG default); an explicit `{detail:
@@ -773,8 +770,8 @@ fn native_custom_event_get_detail(
 /// Core-9 slot index for `eventPhase` (`0` / `1=CAPTURING` / `2=AT_TARGET` /
 /// `3=BUBBLING`).  WHATWG DOM §2.2.
 pub(crate) const EVENT_SLOT_EVENT_PHASE: usize = 3;
-/// Core-9 slot index for `target`.  Retargeted per-listener during dispatch
-/// (WHATWG DOM §2.5) — restored on dispatch completion.
+/// Target slot. The Node walk restores the original target after dispatch
+/// (#11-event-dispatch-post-dispatch-target).
 pub(crate) const EVENT_SLOT_TARGET: usize = 4;
 /// Core-9 slot index for `currentTarget`.  Advances through the
 /// propagation path; `null` outside a dispatch.

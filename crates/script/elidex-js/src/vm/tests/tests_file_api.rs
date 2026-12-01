@@ -658,7 +658,7 @@ fn input_files_default_empty_length_zero() {
 fn file_list_item_nan_returns_first_entry() {
     // Copilot R1 regression: `item(NaN)` was returning null because
     // the bespoke `if !n.is_finite()` guard early-exited.  Per WebIDL
-    // `unsigned long` ToUint32 §3.10.10, NaN → 0 — so on a non-empty
+    // `unsigned long` ToUint32 §3.2.4.6, NaN → 0 — so on a non-empty
     // list `item(NaN)` returns index 0.
     let mut vm = Vm::new();
     assert!(eval_bool(
@@ -1340,7 +1340,7 @@ fn add_event_listener_delivers_full_read_sequence() {
 
 #[test]
 fn add_event_listener_once_fires_only_once() {
-    // {once:true} self-removes after the first dispatch (§2.9 step 15).
+    // DOM §2.9 inner invoke step 2.5 removes a once listener before its first call.
     // Two reads on one reader fire `load` twice; the once listener sees one.
     let mut vm = fr_vm();
     vm.eval(

@@ -281,6 +281,7 @@ pub(super) fn dispatch_vm_event(
     };
     let event_type = ctx.vm.strings.get_utf8(type_sid);
 
+    // Frozen before callbacks (#11-event-dispatch-listener-list-per-invocation).
     let plan = build_vm_dispatch_plan(ctx.vm, target_id, &event_type, bubbles);
 
     // §2.9: `target` is set for the whole dispatch and stays observable
@@ -311,7 +312,7 @@ pub(super) fn dispatch_vm_event(
         threw |= vm_walk_phase(ctx, event_id, &plan.bubble, EventPhase::Bubbling);
     }
 
-    // Finalize (§2.9 steps 27-31): clear `currentTarget` + `eventPhase` +
+    // Finalize (§2.9 dispatch steps 7–10): clear `currentTarget` + `eventPhase` +
     // the propagation flags so a captured event reads "not dispatching"
     // and a re-dispatch starts clean.  `target` stays set;
     // `default_prevented` (the canceled bit the caller inspects) is
@@ -657,6 +658,8 @@ pub(super) fn dispatch_vm_simple_event(
     bubbles: bool,
     cancelable: bool,
 ) -> Result<bool, VmError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::SimpleEventDispatch)?;
     let core_shape = ctx
         .vm
         .precomputed_event_shapes

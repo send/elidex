@@ -50,10 +50,9 @@ pub fn layout_multicol(
     layout_child: ChildLayoutFn,
 ) -> LayoutOutcome {
     let style = elidex_layout_block::get_style(dom, entity);
+    let input = &input.resolve_item(&style);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let is_horizontal = wm.is_horizontal();
-    let font_db = input.font_db;
-    let depth = input.depth;
 
     let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal);
 
@@ -193,14 +192,7 @@ pub fn layout_multicol(
                 } else {
                     None
                 };
-                let layout_env = elidex_layout_block::LayoutEnv {
-                    font_db,
-                    layout_child,
-                    depth,
-                    viewport: input.viewport,
-                    layout_generation: input.layout_generation,
-                    is_probe: input.is_probe,
-                };
+                let layout_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
                 let env = ColumnFillEnv {
                     input,
                     geom: &geom,
@@ -235,7 +227,7 @@ pub fn layout_multicol(
                 let spanner_input = LayoutInput {
                     available_height_if_indefinite: None,
                     containing_width_definite: true,
-                    is_flex_item: false,
+                    item_context: elidex_layout_block::ItemContext::NormalFlow,
                     assigned: elidex_layout_block::UsedAssignment::default(),
                     containing: CssSize {
                         width: if is_horizontal {
@@ -254,6 +246,7 @@ pub fn layout_multicol(
                     font_db: input.font_db,
                     depth: input.depth + 1,
                     float_ctx: None,
+                    scroll_limits: input.scroll_limits,
                     viewport: input.viewport,
                     fragmentainer: None,
                     break_token: None,
@@ -319,14 +312,7 @@ pub fn layout_multicol(
     let is_cb = style.position != Position::Static || is_root || style.has_transform;
     if is_cb {
         let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv {
-            font_db,
-            layout_child,
-            depth,
-            viewport: input.viewport,
-            layout_generation: input.layout_generation,
-            is_probe: input.is_probe,
-        };
+        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         elidex_layout_block::positioned::layout_positioned_children(
             dom,
             entity,

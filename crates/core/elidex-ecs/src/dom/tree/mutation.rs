@@ -197,7 +197,7 @@ impl EcsDom {
         // time, `parent.children[removed_index]` is the first follower of
         // the removed node — earlier impl linked `new_child` into that
         // slot first, so `LiveRangeRegistry` / `MutationBridge` consumers
-        // (NodeIterator pre-removing-steps especially) would pick the
+        // (NodeIterator pre-remove steps especially) would pick the
         // replacement as the follower instead of `old_child`'s real next
         // sibling.
         self.detach(old_child);

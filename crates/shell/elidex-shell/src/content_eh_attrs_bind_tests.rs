@@ -103,7 +103,7 @@ fn click(pipeline: &mut crate::PipelineResult, id: &str) {
 /// `eval_script`, asserting the bracket's script completed.
 fn eval_ok(pipeline: &mut crate::PipelineResult, src: &str) {
     let r = pipeline.eval_script(src);
-    assert!(r.success, "eval failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "eval failed: {:?}", r.error);
 }
 
 // ---- E1 (red, K-4 / K-6): initial-HTML handler delivered at the first bind ----

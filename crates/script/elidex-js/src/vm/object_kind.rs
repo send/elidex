@@ -159,7 +159,7 @@ pub enum ObjectKind {
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
     /// Resolve/reject function bound to a specific Promise capability
-    /// (ECMA-262 §27.2.1.3).  Created synchronously by `new Promise(executor)`
+    /// (ECMA-262 CreateResolvingFunctions).  Created synchronously by `new Promise(executor)`
     /// and handed to the executor; settling is idempotent because subsequent
     /// invocations see `status != Pending` and become no-ops.
     PromiseResolver {
@@ -214,12 +214,7 @@ pub enum ObjectKind {
     /// no-ops when either is `false` (DOM "set the canceled flag" for
     /// passive listeners and non-cancelable events, WHATWG DOM §2.2).
     ///
-    /// `composed_path` is the lazily-built JS array returned by
-    /// `composedPath()` — cached on first call so repeated invocations
-    /// observe identical array identity, per WHATWG DOM §2.9
-    /// (`composedPath()` returns the internal list, so the same Array
-    /// exotic object is returned — exposing a different array each
-    /// call would be spec-non-conforming).
+    /// Cached JS array used by composedPath() (#11-event-composed-path-fresh-array).
     Event {
         default_prevented: bool,
         propagation_stopped: bool,
@@ -1083,7 +1078,7 @@ pub enum ObjectKind {
         /// `Entity` slots.
         bind_epoch: u32,
     },
-    /// `TreeWalker` instance (WHATWG DOM §6.4).  Stateful walker
+    /// `TreeWalker` instance (WHATWG DOM §6.2 Interface TreeWalker).  Stateful walker
     /// over a DOM subtree filtered by `whatToShow` + optional
     /// NodeFilter callback.  State (root / current node / filter
     /// callback ObjectId / active flag) lives in
@@ -1104,7 +1099,7 @@ pub enum ObjectKind {
     #[cfg(feature = "engine")]
     TreeWalker { walker_id: u64 },
     /// `NodeIterator` instance (WHATWG DOM §6.1).  Stateful pre-
-    /// order iterator with WHATWG §6.1 pre-removing-steps
+    /// order iterator with WHATWG DOM §6.1 NodeIterator pre-remove steps
     /// adjustment on DOM mutation.  State lives in
     /// `HostData::node_iterator_states_shared` (`Arc<Mutex<...>>`
     /// shared with `MutationBridge` so hook-fire path can adjust

@@ -311,10 +311,13 @@ impl VmInner {
     /// Fire every timer whose deadline is `<= now`.  Cancelled entries
     /// are skipped; interval entries are re-queued with `deadline + repeat`.
     ///
-    /// Returns one `Result<(), VmError>` **per fired setTimeout/setInterval
+    /// Returns one `Result<(), String>` **per fired setTimeout/setInterval
     /// callback** (in fire order) so the `ScriptEngine::drain_timers` caller
     /// can surface a per-callback `EvalResult`; a single throwing callback is
-    /// recorded as an `Err` and does NOT abort the drain.  `AbortSignal.timeout`
+    /// recorded as an `Err` and does NOT abort the drain.  The `Err` payload
+    /// is [`Self::exception_text`] of the failure, read at fire time: a thrown
+    /// object is not rooted by the returned `Vec`, so the later per-fire
+    /// checkpoints (which may collect) could free it before a caller formats it.  `AbortSignal.timeout`
     /// internal fires are not user callbacks and are excluded from the vector
     /// (they have no `EvalResult`).  `Vec::len()` is the callback count for
     /// callers that only need a tally.
@@ -328,8 +331,8 @@ impl VmInner {
     /// Not re-entrant (the `current_timer` slot is single-occupancy): nothing
     /// the per-fire checkpoint runs calls back into `drain_timers`; both
     /// install sites `debug_assert!` it.
-    pub(crate) fn drain_timers(&mut self, now: Instant) -> Vec<Result<(), VmError>> {
-        let mut results: Vec<Result<(), VmError>> = Vec::new();
+    pub(crate) fn drain_timers(&mut self, now: Instant) -> Vec<Result<(), String>> {
+        let mut results: Vec<Result<(), String>> = Vec::new();
         loop {
             // Peek before popping so that a future-dated head stays
             // scheduled; only entries whose deadline is `<= now` are
@@ -418,10 +421,11 @@ impl VmInner {
                 "drain_timers is not re-entrant: current_timer already occupied"
             );
             self.current_timer = Some(entry);
-            let fire_result = self.fire_current_timer();
-            if let Err(e) = &fire_result {
-                eprintln!("timer callback {timer_id} threw: {e}");
-            }
+            let fire_result = self.fire_current_timer().map_err(|e| {
+                let text = self.exception_text(&e);
+                eprintln!("timer callback {timer_id} threw: {text}");
+                text
+            });
             results.push(fire_result);
             // Per-timer checkpoint: settle this callback's queued work before
             // the next ready timer runs (see [`Self::drain_timer_fire_checkpoint`]).

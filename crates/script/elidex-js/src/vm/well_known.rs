@@ -1143,7 +1143,8 @@ define_well_known_strings! {
     }
 
     "Range / StaticRange / Traversal (slot #11-traversal-and-range-pr-a2-bindings)" {
-        // Constructor globals (WHATWG DOM §4.4 / §4.5 / §6.1 / §6.3 / §6.4).
+        // Constructor globals (WHATWG DOM §5.6 Range / §5.5 StaticRange /
+        // §6.2 TreeWalker / §6.1 NodeIterator / §6.3 NodeFilter).
         range_global => "Range",
         static_range_global => "StaticRange",
         tree_walker_global => "TreeWalker",
@@ -1246,10 +1247,11 @@ define_well_known_strings! {
         select_all_children_method => "selectAllChildren",
         delete_from_document_method => "deleteFromDocument",
         contains_node_method => "containsNode",
-        // SelectionType / direction enum strings (Selection API §3.1).
+        // Selection API §3 type getter strings: None, Caret, Range.
         selection_type_none => "None",
         selection_type_caret => "Caret",
         selection_type_range => "Range",
+        // VM getter spelling (#11-selection-api-algorithm-conformance).
         selection_dir_directionless => "directionless",
         // `selectionchange` event name (Selection API §6.2).
         selectionchange_event => "selectionchange",

@@ -174,7 +174,8 @@ fn promise_constructor_executor_throw_rejects() {
 
 #[test]
 fn promise_idempotent_settle() {
-    // Spec §27.2.1.3: once settled, subsequent resolve/reject are no-ops.
+    // ECMA-262 CreateResolvingFunctions (resolve step 2.a / reject step 4.a):
+    // once settled, subsequent resolve/reject are no-ops.
     assert_eq!(
         eval_global_number(
             "globalThis.x = 0; \
@@ -188,7 +189,7 @@ fn promise_idempotent_settle() {
 
 #[test]
 fn promise_self_resolution_rejects_with_typeerror() {
-    // §27.2.1.3.2 step 7: resolving a promise with itself ⇒ the promise
+    // CreateResolvingFunctions, resolve step 2.d: resolving a promise with itself ⇒ the promise
     // rejects with a fresh TypeError.  Verify both the `.name` and the
     // message shape.
     assert_eq!(
@@ -877,15 +878,16 @@ fn promise_chain_dispatched_in_separate_microtasks() {
     );
 }
 
-// ─── [[AlreadyResolved]] semantics (§27.2.1.3 step 2) ────────────────────
+// ─── promiseOrEmpty semantics (CreateResolvingFunctions resolve 2.a / reject 4.a) ───
 
 #[test]
 fn resolver_reject_after_resolve_of_pending_thenable_is_noop() {
     // `resolve(p)` where p is a pending Promise adopts p: the outer stays
     // Pending until p settles.  Any *subsequent* call to either resolver
     // must be a no-op, even though `status` is still Pending.  Without the
-    // AlreadyResolved flag, the late `reject('late')` would incorrectly
-    // reject the outer promise (spec §27.2.1.3 step 2).
+    // already-resolved flag (the spec's emptied promiseOrEmpty record), the late
+    // `reject('late')` would incorrectly reject the outer promise
+    // (CreateResolvingFunctions, reject step 4.a).
     assert_eq!(
         eval_global_string(
             "globalThis.log = 'pending'; \
@@ -926,4 +928,26 @@ fn promise_ctor_requires_new() {
     // `CallShape::ConstructorOnly`.  Plan-memo
     // `m4-12-pr-vm-native-constructor-only-flag-plan.md` §5 site #66.
     super::assert_ctor_requires_new("Promise(function(){})", "Promise");
+}
+
+// ─── The settle gate (P0a-1 §5.5 "An owner already final") ─────────────
+
+#[test]
+fn settle_gate_applies_once_then_reports_already_final() {
+    use crate::vm::natives_promise::{create_promise, settle_promise_gated, Settle};
+    use crate::vm::value::JsValue;
+
+    let mut vm = crate::vm::Vm::new();
+    let p = create_promise(&mut vm.inner);
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, true, JsValue::Number(1.0)),
+        Settle::Applied
+    );
+    // CreateResolvingFunctions' resolve step 2.a: the first settle set
+    // promiseOrEmpty.[[Value]] to empty (reject step 4.c), so this resolve
+    // returns early — the gate's `AlreadyFinal`.
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, false, JsValue::Number(2.0)),
+        Settle::AlreadyFinal
+    );
 }

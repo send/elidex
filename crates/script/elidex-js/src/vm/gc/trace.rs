@@ -21,7 +21,7 @@ use super::super::frame::Upvalue;
 #[cfg(feature = "engine")]
 use super::super::value::ObjectId;
 use super::super::value::{Object, ObjectKind, PropertyStorage, PropertyValue};
-use super::{mark_frame, mark_object, mark_upvalue, mark_value};
+use super::{mark_frame, mark_object, mark_reaction_target, mark_upvalue, mark_value};
 
 /// Trace the work list: pop enqueued ObjectIds, mark their transitive references.
 ///
@@ -283,17 +283,13 @@ pub(super) fn trace_work_list(
                     if let Some(h) = reaction.handler {
                         mark_object(h, obj_marks, work);
                     }
-                    if let Some(cap) = reaction.capability {
-                        mark_object(cap, obj_marks, work);
-                    }
+                    mark_reaction_target(reaction.target, obj_marks, work);
                 }
                 for reaction in &state.reject_reactions {
                     if let Some(h) = reaction.handler {
                         mark_object(h, obj_marks, work);
                     }
-                    if let Some(cap) = reaction.capability {
-                        mark_object(cap, obj_marks, work);
-                    }
+                    mark_reaction_target(reaction.target, obj_marks, work);
                 }
             }
             ObjectKind::PromiseResolver { promise, .. } => {

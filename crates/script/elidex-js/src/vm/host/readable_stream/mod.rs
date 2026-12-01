@@ -52,11 +52,12 @@
 
 use std::collections::VecDeque;
 
-use super::super::natives_promise::{create_promise, settle_promise, subscribe_then};
+use super::super::natives_promise::{create_promise, settle_promise, Settle};
+use super::super::natives_promise_reaction::subscribe_then;
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    PropertyValue, StringId, VmError,
+    PropertyValue, ReactionOwner, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
 
@@ -416,7 +417,7 @@ pub(super) fn native_readable_stream_constructor(
                 // spec ReadableStreamDefaultControllerError +
                 // throw propagation.
                 let reason = ctx.vm.vm_error_to_thrown(&err);
-                error_stream(ctx.vm, stream_id, reason);
+                let _ = error_stream(ctx.vm, stream_id, reason);
                 return Err(err);
             }
         }
@@ -463,7 +464,13 @@ fn finalize_start(vm: &mut VmInner, stream_id: ObjectId, start_result: JsValue) 
         prototype: on_rejected_proto,
         extensible: true,
     });
-    subscribe_then(&mut g_f, p, on_fulfilled, on_rejected);
+    subscribe_then(
+        &mut g_f,
+        p,
+        on_fulfilled,
+        on_rejected,
+        ReactionOwner::Stream(stream_id),
+    );
     drop(g_f);
     drop(g_p);
 }
@@ -483,7 +490,7 @@ pub(crate) fn run_start_step(
         return Ok(JsValue::Undefined);
     }
     if is_reject {
-        error_stream(vm, stream_id, value);
+        let _ = error_stream(vm, stream_id, value);
         return Ok(JsValue::Undefined);
     }
     {
@@ -492,6 +499,34 @@ pub(crate) fn run_start_step(
     }
     pull_if_needed(vm, stream_id);
     Ok(JsValue::Undefined)
+}
+
+/// Fail a start or pull step of `stream_id` with `reason`: a pull whose
+/// call threw synchronously, or a start / pull reaction step that failed
+/// (plan P0a-1 §5.5 "The stream arm lives in the stream module").
+///
+/// Errors the stream through [`error_stream`] (Streams
+/// *ReadableStreamDefaultControllerError*) and clears `pull_in_flight`,
+/// which is elidex's `[[pulling]]`.  ReadableStreamDefaultControllerCallPullIfNeeded
+/// step 8 (upon rejection of pullPromise) leaves `[[pulling]]` set and only
+/// errors the controller, so clearing it is a deviation; it is unobservable
+/// because an errored stream fails ReadableStreamDefaultControllerShouldCallPull
+/// (step 2, CanCloseOrEnqueue is false).  The clear is a
+/// no-op for a start failure: pull never fires before `start_called`.
+/// Like the `run_*_step` dispatchers it first checks the stream's state
+/// entry, because `error_stream` expects it; a missing entry answers
+/// [`Settle::AlreadyFinal`], as that algorithm's step 2 would for a stream
+/// that is gone.  Otherwise it answers `error_stream`'s gate.
+// Callers: `controller::pull_if_needed`'s `Err` arm (the pull call threw
+// synchronously) and `natives_promise_reaction::fail_reaction_owner`'s
+// `ReactionOwner::Stream` arm (a failed reaction step).
+pub(crate) fn fail_step(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> Settle {
+    if !vm.readable_stream_states.contains_key(&stream_id) {
+        return Settle::AlreadyFinal;
+    }
+    let answer = error_stream(vm, stream_id, reason);
+    stream_state_mut(vm, stream_id).pull_in_flight = false;
+    answer
 }
 
 /// Dispatcher for `ObjectKind::ReadableStreamPullStep`.
@@ -505,7 +540,7 @@ pub(crate) fn run_pull_step(
         return Ok(JsValue::Undefined);
     }
     if is_reject {
-        error_stream(vm, stream_id, value);
+        let _ = error_stream(vm, stream_id, value);
         return Ok(JsValue::Undefined);
     }
     let pull_again = {
@@ -664,7 +699,13 @@ pub(super) fn do_stream_cancel(vm: &mut VmInner, stream_id: ObjectId, reason: Js
                     prototype: on_rejected_proto,
                     extensible: true,
                 });
-                subscribe_then(&mut g_f, inner, on_fulfilled, on_rejected);
+                subscribe_then(
+                    &mut g_f,
+                    inner,
+                    on_fulfilled,
+                    on_rejected,
+                    ReactionOwner::Promise(p),
+                );
                 drop(g_f);
                 drop(g_inner);
             }

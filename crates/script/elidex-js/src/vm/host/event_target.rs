@@ -11,22 +11,11 @@
 //! `Promise.prototype` / `Array.prototype` are structured elsewhere in
 //! the VM.
 //!
-//! ## Method status
+//! ## Methods
 //!
-//! - `addEventListener` — fully implemented (PR3 C7); options-object
-//!   form, capture/once/passive, duplicate check, ECS + listener_store
-//!   wiring.
-//! - `removeEventListener` — fully implemented (PR3 C8); WHATWG
-//!   §2.7.7 (type, callback, capture) match + ECS / listener_store
-//!   cleanup, options parsed via `parse_capture_only` (no spurious
-//!   `once`/`passive` getter calls — see PR3 R7).
-//! - `dispatchEvent` — **deferred to PR5a** alongside `Event`
-//!   constructors, which are the only meaningful way to pass a
-//!   JS-constructed event into a synchronous dispatch from script.
-//!   Until then the stub returns `false` (the spec default for
-//!   "event not dispatched"); the method itself is still resolvable
-//!   via the prototype chain, which is enough for scripts that only
-//!   feature-test its existence.
+//! - [`addEventListener`](native_event_target_add_event_listener)
+//! - [`removeEventListener`](native_event_target_remove_event_listener)
+//! - [`dispatchEvent`](native_event_target_dispatch_event)
 
 use super::super::value::{JsValue, NativeContext, VmError};
 #[cfg(feature = "engine")]
@@ -92,36 +81,27 @@ pub(super) fn native_event_target_add_event_listener(
 
 /// `EventTarget.prototype.addEventListener(type, listener, options)`.
 ///
-/// WHATWG DOM §2.6 / §2.7.  Behaviour:
+/// Registration behavior:
 ///
-/// 1. `this` must be a `HostObject` — extract the entity.  Calls on
-///    non-HostObject receivers are silent no-ops, matching browsers'
-///    "doesn't do anything visible" handling for objects that
-///    feature-test the prototype method.
-/// 2. `type` is `ToString(arg[0])`.
-/// 3. `listener` (`arg[1]`) — `null`/`undefined` returns silently
-///    (spec §2.6 step 2: "If callback is null, then return.").
-///    Otherwise must be callable; non-callable throws `TypeError`.
-/// 4. `options` (`arg[2]`):
-///    - boolean → `capture` flag.
-///    - object → `{capture, once, passive, signal}` properties read.
-///      Missing booleans default to `false`; missing/`null`/`undefined`
-///      `signal` means no AbortSignal is bound.  A non-AbortSignal
-///      `signal` value throws `TypeError` (WebIDL `AbortSignal?`).
-///    - undefined / missing → all flags `false`, no signal.
-/// 5. DOM §2.7 "add an event listener" step 2: an already-aborted `signal` short-circuits
+/// 1. Registration accepts a DOM-backed target or a VM EventTarget such as
+///    EventSource. An ordinary object returns undefined here
+///    (#11-vm-host-receiver-brand-check-unification).
+/// 2. A null callback returns before type conversion and option reads
+///    (#11-eventtarget-listener-argument-conversion-order). Other callbacks currently must be callable
+///    (#11-eventtarget-handleevent-object-listener).
+/// 3. `options` (`arg[2]`) supplies capture as a boolean or supplies
+///    listener options as a dictionary. See `parse_listener_options` for
+///    the VM's handling of omitted passive and explicit null signal.
+/// 4. DOM §2.7 "add an event listener" step 2: an already-aborted `signal` short-circuits
 ///    registration entirely — no ECS write, no listener_store entry,
 ///    no back-ref.
-/// 6. Duplicate check (§2.6 step 4): `(type, callback, capture)` —
+/// 5. Duplicate check (§2.7 add an event listener step 5): `(type, callback, capture)` —
 ///    `once` and `passive` are NOT part of the identity tuple.  A
 ///    second `addEventListener` with the same triple is silently
 ///    discarded.
-/// 7. The new listener is recorded in three places:
-///    - ECS `EventListeners` component on `entity` (metadata: type,
-///      capture, once, passive).
-///    - `HostData::listener_store` (`ListenerId` → JS function
-///      `ObjectId`).  Both are GC-rooted via
-///      `HostData::gc_root_object_ids()`.
+/// 6. A Node stores listener metadata in its ECS EventListeners component;
+///    a VM target uses vm_event_listeners. Both use HostData::listener_store
+///    for the JS callback.
 ///    - When `{signal}` is provided: an entry in
 ///      `abort_signal_states[signal_id].bound_listener_removals`
 ///      plus a reverse-index entry in
@@ -130,8 +110,8 @@ pub(super) fn native_event_target_add_event_listener(
 ///      `{once}` auto-removal can prune the back-ref symmetrically.
 ///
 /// Deferred:
-/// - Object-form callback with `handleEvent` method (§2.7 step 8) —
-///   not yet a hot-path.
+/// - DOM §2.9 inner invoke step 2.13 calls the listener's `handleEvent`
+///   operation. Object listeners are tracked by #11-eventtarget-handleevent-object-listener.
 #[cfg(feature = "engine")]
 pub(super) fn native_event_target_add_event_listener(
     ctx: &mut NativeContext<'_>,
@@ -142,7 +122,7 @@ pub(super) fn native_event_target_add_event_listener(
         return Ok(JsValue::Undefined);
     };
 
-    // Argument 1: callback — null/undefined silently returns.
+    // Null returns before converting type or reading options (#11-eventtarget-listener-argument-conversion-order).
     let callback_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let listener_obj_id = match callback_arg {
         JsValue::Null | JsValue::Undefined => return Ok(JsValue::Undefined),
@@ -179,7 +159,7 @@ pub(super) fn native_event_target_add_event_listener(
         }
     }
 
-    // Duplicate check: WHATWG §2.6 step 4 excludes `once` / `passive`
+    // Duplicate check: WHATWG §2.7 add an event listener step 5 excludes `once` / `passive`
     // from identity, so we look up by (type, capture, callback).
     if find_listener_id(ctx, target, &event_type, options.capture, listener_obj_id).is_some() {
         return Ok(JsValue::Undefined);
@@ -189,7 +169,7 @@ pub(super) fn native_event_target_add_event_listener(
     // component for a `Node`, `vm_event_listeners` for a `VmObject`),
     // lazily creating it.  `None` means a `Node` entity was despawned
     // between receiver resolution and now (insert failed) — skip the
-    // paired `store_listener` so no orphan rooted ObjectId is left.
+    // paired store. Omitted passive reaches the store as false (#11-eventtarget-default-passive-value).
     let listener_id = target.with_listeners_mut_or_insert(ctx, |listeners| {
         listeners.add_with_options(event_type, options.capture, options.once, options.passive)
     });
@@ -357,10 +337,8 @@ pub(super) fn require_receiver(
 /// Parsed listener options — capture / once / passive / signal.
 ///
 /// `signal` — `Some(signal_id)` when the caller passed an
-/// `AbortSignal` via `{signal}`.  When that signal aborts, the
-/// runtime detaches this listener from its host's
-/// `EventListeners` component (see
-/// [`super::abort::AbortSignalState::bound_listener_removals`]).
+/// `AbortSignal` via `{signal}`. Aborting removes the registration from
+/// the target's listener list and prunes the callback and signal back-reference.
 #[cfg(feature = "engine")]
 #[derive(Default)]
 pub(super) struct ListenerOptions {
@@ -370,13 +348,10 @@ pub(super) struct ListenerOptions {
     pub(super) signal: Option<ObjectId>,
 }
 
-/// WHATWG DOM §2.6 step 1 — extract listener flags from the third
-/// argument of add/removeEventListener.
-///
-/// - undefined / missing → all flags false.
-/// - boolean → capture only (legacy form).
-/// - object  → read `capture`, `once`, `passive` as booleans (missing
-///   keys default to false).
+/// DOM §2.7 flattens listener options with capture and once initially false
+/// and passive initially null. Registration step 4 resolves null using the
+/// event type and target. The VM stores false for omitted passive even when
+/// the default passive value should be true (#11-eventtarget-default-passive-value).
 #[cfg(feature = "engine")]
 pub(super) fn parse_listener_options(
     ctx: &mut NativeContext<'_>,
@@ -402,10 +377,9 @@ pub(super) fn parse_listener_options(
                     .get_property_value(opts_id, PropertyKey::String(key_sid))?;
                 *slot = super::super::coerce::to_boolean(ctx.vm, v);
             }
-            // `signal` (WebIDL `AbortSignal? signal`): `null` /
-            // `undefined` / missing key all mean "no signal"; any
-            // other non-AbortSignal value is a WebIDL conversion
-            // failure that throws TypeError, matching browsers.
+            // DOM §2.7 declares the optional dictionary member as `AbortSignal signal`.
+            // Missing or undefined leaves it unset. The VM also accepts explicit
+            // null, rejected by WebIDL §3.2.15 (#11-eventtarget-listener-signal-null-conversion).
             let signal_val = ctx
                 .vm
                 .get_property_value(opts_id, PropertyKey::String(ctx.vm.well_known.signal))?;
@@ -438,7 +412,7 @@ pub(super) fn parse_listener_options(
 /// Extract ONLY the `capture` flag from `removeEventListener`'s
 /// third argument.
 ///
-/// WHATWG DOM §2.7.7's "flatten options" step for removal is
+/// DOM §2.7 removeEventListener() step 1 flattens options for removal. This is
 /// narrower than addEventListener's: it only consults the `capture`
 /// property.  Reading `once` / `passive` (which `parse_listener_options`
 /// does for addEventListener) would be observable through user
@@ -467,7 +441,7 @@ fn parse_capture_only(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<bool,
 /// triple matches the given arguments — returns the id if such a
 /// listener is registered, `None` otherwise.
 ///
-/// Used by both `addEventListener` (`.is_some()` for the §2.6 step 4
+/// Used by both `addEventListener` (`.is_some()` for the §2.7 add an event listener step 5
 /// duplicate check) and `removeEventListener` (the actual id to drop).
 /// Keeping a single helper prevents the two sites from drifting on
 /// what counts as a "match" — historically `removeEventListener`
@@ -533,26 +507,13 @@ pub(super) fn native_event_target_remove_event_listener(
 
 /// `EventTarget.prototype.removeEventListener(type, listener, options)`.
 ///
-/// WHATWG DOM §2.7.7: locate any listener whose (type, callback,
-/// capture) tuple matches and remove it from the entity's
-/// `EventListeners` component, `HostData::listener_store`, and any
-/// `AbortSignal` back-ref pointing at it (the last via the shared
-/// [`super::super::VmInner::remove_listener_and_prune_back_ref`]
-/// helper, which is also called from the `{once}` auto-removal
-/// path).
-///
-/// Behaviour parallels [`native_event_target_add_event_listener`]:
-/// - Non-HostObject `this` → silent no-op.
-/// - `null` / `undefined` callback → silent no-op (§2.7.7 step 2:
-///   "If callback is null, then return.").
-/// - Other non-callable callback → throws `TypeError` (matches
-///   `addEventListener`'s WebIDL `EventListener?` conversion;
-///   silently dropping `el.removeEventListener('click', 42)`
-///   would mask user bugs).
-/// - Options third arg: only `capture` is read from the object form
-///   (`once` / `passive` are not part of identity per §2.6 step 4
-///   and reading them would fire user getters that browsers don't
-///   trigger here — see `parse_capture_only`).
+/// DOM §2.7 removeEventListener() matches type, callback, and capture. The
+/// receiver selects the Node's ECS list or the VM object's listener list.
+/// Removal also prunes the shared callback store and any signal back-reference.
+/// An ordinary object silently returns (#11-vm-host-receiver-brand-check-unification).
+/// As in registration, null returns before the type and options conversions
+/// (#11-eventtarget-listener-argument-conversion-order); object listeners require a callable
+/// (#11-eventtarget-handleevent-object-listener). Only capture is read from removal options.
 #[cfg(feature = "engine")]
 pub(super) fn native_event_target_remove_event_listener(
     ctx: &mut NativeContext<'_>,
@@ -563,9 +524,8 @@ pub(super) fn native_event_target_remove_event_listener(
         return Ok(JsValue::Undefined);
     };
 
-    // WebIDL `EventListener? callback`: null/undefined are explicitly
-    // allowed and become a silent no-op (§2.7.7 step 2); any other
-    // non-callable value is a conversion failure that throws
+    // A null callback skips the observable conversions (#11-eventtarget-listener-argument-conversion-order).
+    // Passing a primitive such as 42 throws
     // `TypeError`, matching `addEventListener` and browser behaviour
     // (silently dropping `el.removeEventListener('click', 42)` would
     // mask user bugs).
@@ -585,14 +545,14 @@ pub(super) fn native_event_target_remove_event_listener(
     let type_sid = super::super::coerce::to_string(ctx.vm, type_arg)?;
     let event_type = ctx.vm.strings.get_utf8(type_sid);
 
-    // Spec §2.7.7: only `capture` is read from options for removal.
+    // Spec §2.7 removeEventListener(): only `capture` is read from options for removal.
     // `parse_listener_options` would also read `once` / `passive`,
     // which would fire user getters / Proxy traps that browsers
     // don't trigger here.
     let capture = parse_capture_only(ctx, args.get(2).copied().unwrap_or(JsValue::Undefined))?;
 
     // Locate the matching listener via the shared (type, capture,
-    // callback) lookup.  WHATWG §2.6 step 4 forbids duplicates so at
+    // callback) lookup.  WHATWG §2.7 add an event listener step 5 forbids duplicates so at
     // most one match exists; if none matches, it's a silent no-op.
     let Some(listener_id) = find_listener_id(ctx, target, &event_type, capture, listener_obj_id)
     else {
@@ -647,16 +607,12 @@ pub(super) fn native_event_target_dispatch_event(
 /// Event identity (`e === e` inside every handler, required by
 /// WHATWG §2.9).
 ///
-/// Returns `true` if no listener called `preventDefault()` and
-/// the event was cancelable; `false` otherwise.  Errors are
-/// surfaced only for the three precondition throws (non-Event arg
-/// → TypeError, dispatch-flag set → `InvalidStateError`
-/// `DOMException`, and the WebIDL receiver brand check is a
-/// silent no-op per elidex's detach-tolerant convention).
+/// Returns true if the event's canceled flag is unset (DOM §2.9 dispatch
+/// step 13), including for a noncancelable event. Invalid event arguments
+/// throw TypeError; redispatch of an event already being dispatched throws
+/// InvalidStateError.
 ///
-/// Listener body throws are caught and ignored — this matches
-/// WHATWG §2.9 inner-invoke "report the exception" and keeps dispatch
-/// advancing through the remainder of the plan.
+/// Listener exceptions are discarded and the walk continues (#11-html-report-an-exception).
 #[cfg(feature = "engine")]
 pub(super) fn native_event_target_dispatch_event(
     ctx: &mut NativeContext<'_>,
@@ -694,7 +650,7 @@ pub(super) fn native_event_target_dispatch_event(
         return Ok(JsValue::Boolean(true));
     };
 
-    // ---- 3. Dispatch-flag check (WHATWG §2.9 step 1) ----
+    // ---- 3. Dispatch-flag check (WHATWG DOM §2.7 dispatchEvent() step 1) ----
     // `dispatched_events` tracks in-flight membership only — the
     // set-and-clear is bracketed across the walk, so a sequential
     // `dispatchEvent(e); dispatchEvent(e);` succeeds both times

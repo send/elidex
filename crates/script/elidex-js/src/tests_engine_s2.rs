@@ -35,7 +35,7 @@ fn bind_engine(engine: &mut ElidexJsEngine, ctx: &mut ScriptContext<'_>) {
 
 fn eval_ok(engine: &mut ElidexJsEngine, ctx: &mut ScriptContext<'_>, script: &str) {
     assert!(
-        ScriptEngine::eval(engine, script, ctx).success,
+        ScriptEngine::eval(engine, script, ctx).outcome.is_ok(),
         "script eval failed: {script}"
     );
 }

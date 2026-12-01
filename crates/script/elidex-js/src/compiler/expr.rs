@@ -8,7 +8,7 @@ use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 use crate::scope::ScopeAnalysis;
 
 use super::expr_assign::{compile_assignment, compile_identifier_load};
@@ -41,6 +41,7 @@ pub(super) fn compile_function_value(
     fc.source_map.add(fc.pc(), expr.span);
     let ExprKind::Function(func) = &expr.kind else {
         return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
             message: format!(
                 "compile_function_value: expected a function expression at {:?}",
                 expr.span
@@ -221,6 +222,7 @@ pub fn compile_expr(
                 // `compile_yield_star` for the full layout + abrupt
                 // completion (return / throw) forwarding.
                 let arg_id = argument.ok_or_else(|| CompileError {
+                    kind: CompileErrorKind::Syntax,
                     message: "yield* requires an operand".into(),
                 })?;
                 compile_yield_star(fc, prog, analysis, func_scopes, arg_id)?;
