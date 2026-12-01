@@ -108,7 +108,6 @@ pub(super) fn dispatch_script_event(
     local.cancelable = cancelable;
     local.composed = composed;
     local.flags = initial_flags;
-    local.dispatch_flag = true;
 
     // ---- C. Build dispatch plan + composed path ----
     // The VM freezes listeners for the whole dispatch. DOM §2.9 invoke step 8

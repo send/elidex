@@ -555,7 +555,7 @@ fn dispatch_unhandled_rejection_event(
     // enters the session event queue or 3-phase dispatch; the loop
     // honours `stopImmediatePropagation` directly.
     //
-    // Initialise `phase` / `current_target` / `dispatch_flag` /
+    // Initialise `phase` / `current_target` /
     // `composed_path` to spec-consistent at-target state so JS
     // observers see `e.eventPhase === 2` (AT_TARGET), `e.currentTarget
     // === document`, and `e.composedPath() === [document]` — matching
@@ -569,7 +569,6 @@ fn dispatch_unhandled_rejection_event(
     event.composed = false;
     event.phase = elidex_plugin::EventPhase::AtTarget;
     event.current_target = Some(document);
-    event.dispatch_flag = true;
     event.composed_path = vec![document];
 
     let doc_wrapper = vm.create_element_wrapper(document);
