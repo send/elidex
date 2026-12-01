@@ -286,6 +286,7 @@ pub fn adjust_ranges_for_text_change(ranges: &mut [Range], node: Entity, new_utf
 /// - Steps 8–9 move a start or end in `(offset, offset + count]` to `offset`.
 /// - Steps 10–11 shift a later start or end by the replacement length minus `count`.
 /// - Boundaries at or before `offset` keep their offsets.
+///
 /// Boundaries on other containers are unaffected.
 ///
 /// `pub(crate)` per the same rationale as
