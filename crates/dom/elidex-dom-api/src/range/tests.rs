@@ -95,6 +95,24 @@ fn range_compare_boundary_points() {
 }
 
 #[test]
+fn range_compare_boundary_points_mixed_modes() {
+    let (dom, _, text, _, _) = build_range_tree();
+    let mut range = Range::new(text);
+    range.set_start(text, 1);
+    range.set_end(text, 4);
+
+    // DOM §5.6 compareBoundaryPoints step 4 selects (end, start) then
+    // (start, end) for these modes. Step 5 returns +1 for after, −1 for before.
+    assert_eq!(
+        (
+            range.compare_boundary_points(START_TO_END, &range, &dom),
+            range.compare_boundary_points(END_TO_START, &range, &dom),
+        ),
+        (1, -1)
+    );
+}
+
+#[test]
 fn range_to_string_same_text_node() {
     let (dom, _root, t1, _, _) = build_range_tree();
     let mut range = Range::new(t1);
