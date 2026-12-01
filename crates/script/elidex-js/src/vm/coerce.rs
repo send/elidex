@@ -623,20 +623,9 @@ pub(crate) fn to_index_u32(
     Ok(as_u32)
 }
 
-/// ECMA-262 §7.1.23 `ToIndex` at full spec width — integer in
-/// `[0, 2^53)` (`Number.MAX_SAFE_INTEGER + 1`), else `RangeError`.
-/// Used by `BigInt.asIntN` / `asUintN` (`bits` argument) and the
-/// `ArrayBuffer` constructor (`length` argument); each caller wraps
-/// this with a thin adapter that handles their site-specific
-/// concerns (`Undefined → 0` on the BigInt path, the `usize::MAX`
-/// safety check on 32-bit hosts in the `ArrayBuffer` path).
-///
-/// Error messages share the
-/// `"{error_prefix}: {what} ..."` shape so callers can mirror V8's
-/// per-API formatting (`"Failed to construct 'ArrayBuffer'"`,
-/// `"BigInt"`, etc.).  The returned value satisfies
-/// `0 <= result < 2^53`, so the `truncated as u64` cast at the
-/// bottom is exact.
+/// `ToIndex` (ECMA-262 §7.1.24) applies `ToIntegerOrInfinity` (§7.1.5)
+/// and throws a `RangeError` if the result falls outside `[0, 2^53 − 1]`.
+/// The full range fits in a `u64`. Callers supply the error-message prefix.
 pub(crate) fn to_index_u64(
     ctx: &mut NativeContext<'_>,
     val: JsValue,

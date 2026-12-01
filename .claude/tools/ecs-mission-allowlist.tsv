@@ -48,10 +48,8 @@ D	#11-core-browser-parity-deviations	crates/net/elidex-net/src/preflight/mod.rs	
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/control_flow.rs	// V8: resolve Atom to string for user-facing error message
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/expr_tests_validation.rs	// ── V8: Break/continue label display ──
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// Error messages mirror V8's
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// `"{error_prefix}: {what} ..."` shape so callers can mirror V8's
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/dispatch.rs	// V8 / SpiderMonkey error text for
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/error.rs	/// matches Chrome's WebIDL surface.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/array_buffer.rs	/// V8-shaped error message and width stays in lockstep with the
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/class_list.rs	/// browsers do not). Returns `None` for non-numeric /
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// Firefox both throw). Placed before the §11.1 step 2 quota
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// detached view, divergent from browser behaviour (Chrome /
@@ -104,7 +102,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_en
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/url/mod.rs	// identity comparison holds (matches V8 + boa precedent).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/websocket.rs	//! TypeError with the Chrome / Firefox parity message
 N	-	crates/script/elidex-js/src/vm/host/worker_scope.rs	("product", "Gecko"),
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_bigint.rs	/// [`super::coerce::to_index_u64`] with the V8-shape error prefix
 D	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_json/mod.rs	/// Release matches V8's ~1000 and was verified to hold for all three walkers
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	// V8's "integer → radix-N" + optional fraction ".xxxx" approximation.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	/// Format a finite number in `radix` (2..=36). Mirrors V8's behavior:

@@ -451,18 +451,9 @@ pub(crate) fn create_typed_array_from_bytes(
     Ok(view_id)
 }
 
-/// ECMA-262 §7.1.23 `ToIndex` narrowed to `usize` for the `ArrayBuffer`
-/// `[[ArrayBufferByteLength]]` slot.  Routes the spec-wide
-/// `[0, 2^53)` arithmetic through [`coerce::to_index_u64`] so the
-/// V8-shaped error message and width stays in lockstep with the
-/// other `ToIndex` callers, then layers a 32-bit-host safety check
-/// on top: the constructor's backing-store allocation
-/// (`vec![0_u8; length]`) needs the length to fit in `usize`, so
-/// reject above-platform-max values up front with a spec-shaped
-/// `RangeError` rather than letting the alloc itself abort the
-/// process on capacity failure.  On 64-bit hosts that branch is
-/// provably dead because the canonical helper already capped the
-/// value at `2^53 − 1 < usize::MAX`.
+/// `ToIndex` (ECMA-262 §7.1.24) converts the requested length through
+/// [`coerce::to_index_u64`]. The backing store uses a VM-defined `usize`
+/// limit. A valid index above `usize::MAX` raises a separate `RangeError`.
 fn to_index_for_array_buffer(
     ctx: &mut NativeContext<'_>,
     val: JsValue,
