@@ -35,12 +35,12 @@ coverage map (§3). The umbrella, PR-1 and PR-2 point here. So this plan's R1 re
 
 **Invariants touched**: (f); (b) cancellation (a cancelled re-arm's unused `seq`), (d) clock (the re-arm `seq` is
 taken at PR-2's `rearm_start` read), (e) test expectations; pairs b×f, d×f (closes branch (ii)'s equal-deadline case
-on top of PR-2's clock), e×f. Not (c): the drain's stop is PR-1's and this PR changes no line of it (§4.2); c×f is
+on top of PR-2's clock, up to §1 Out's open inputs), e×f. Not (c): the drain's stop is PR-1's and this PR changes no line of it (§4.2); c×f is
 stated in §4.0 because it is a pair of (f). a×f does not intersect.
 
 **What this PR adds**: only the ordering — the start-order `seq` with its placement (PM 1199, PM 1206, PM 1296), the
 one function that builds every first-schedule entry with it (PM 1305), and the heap's key and `Ord` by it. It closes the equal-deadline cases of
-branches (ii) and (iii). Branch (i) is closed by PR-1's stop (PM 1222).
+branches (ii) and (iii) (up to §1 Out's open inputs). Branch (i) is closed by PR-1's stop (PM 1222).
 
 **Base**: written at `01426656`; the PR's base is `origin/main` after PR-1 and PR-2 landed. Lines below are at
 `01426656` and paths are under `crates/script/elidex-js/src/` unless absolute. PR-1's and PR-2's sites are named by
@@ -174,7 +174,7 @@ umbrella's §3 points here); they are split by branch.
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 13 | first schedule: run steps after a timeout starts | `schedule_timer` calls `push_timer` (in place of its construction, `:156-166`), which allocates the id and the `seq`, reads the deadline and pushes | ✓ | yes |
 | WHATWG HTML §8.1.4.4 Calling scripts | clean up after running script, step 3 | the microtask checkpoint that closes step 9.7 | `drain_microtasks` in `drain_timer_fire_checkpoint` (unchanged): a timer one of the callback's microtasks creates takes its `seq` there, before the re-run's | ✓ | yes |
 | WHATWG HTML §8.7 Timers | timer initialization steps, step 9.11 | repeat true → the re-run starts | the re-run's `seq` is taken at the `rearm_start` read (PR-2's): inside `drain_timer_fire_checkpoint`, after the microtask drain and before the task drain; it is returned with the clock and carried to the re-arm push | ✓ | yes |
-| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | (ii) the other timer started before R's re-run | the heap's `Ord` (`:38-45` at `01426656`; `TimerKey`'s since PR-1) by deadline, then `seq`: on PR-2's clock `deadline_U ≤ deadline_R`, and a tie pops U (§4.0 d×f; §5.1, §5.2, §5.4; M10, M11, M22). Before this PR: a defect at base and under PR-1; under PR-2 open on the equal deadline. Open under every PR, out: a `timeout` recorded above its `long` value (`#11-webidl-integer-conversion-canonical`); a timer created by a custom element reaction (`#11-ce-reactions-method-scope-drain`) | ✓ (those two inputs are out, §4.0) | yes |
+| WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | (ii) the other timer started before R's re-run | the heap's `Ord` (`:38-45` at `01426656`; `TimerKey`'s since PR-1) by deadline, then `seq`: on PR-2's clock `deadline_U ≤ deadline_R`, and a tie pops U (§4.0 d×f; §5.1, §5.2, §5.4; M10, M11, M22). Before this PR: a defect at base and under PR-1; under PR-2 open on the equal deadline. Residue, out: a `timeout` recorded above its `long` value (`#11-webidl-integer-conversion-canonical`). Open input, out: a timer created by a custom element reaction (`#11-ce-reactions-method-scope-drain`) | ✓ (the residue and the open input are out, umbrella §1 Out, §4.0) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | (iii) the other timer started after R's re-run | `Ord` by `seq`, R's taken at the read: a tie pops R (§4.1 "Placement"; §5.2, M12; against another interval's re-arm, §5.3). Before this PR: held at base and under PR-1; under PR-2 open on an equal deadline against an older-`id` re-arm. Residue (recorded values that do not preserve the spec's ≤): nesting defects (a) / (b) and the `long` conversion, out. Open input, out: a V created by an `unhandledrejection` listener, which the VM dispatches before the read and the spec in a later task (`#11-unhandledrejection-dispatch-target`; §4.0 (iii)) | ✓ (the residue and the open input are out, umbrella §1 Out, §4.0) | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | (i) as (iii), and due in the drain that re-ran R | closed by PR-1's stop (PR-1 §1.3; PR-1 §4.4, M6): the drain ends at R's re-arm when it is the head. This PR changes no line of the stop or of the `first_rearm` update: both compare `TimerKey`s through its `Ord`, so from this PR on the tie that picks the head, and the first re-arm, is decided by `seq` (§4.2) | ✓ | yes |
 | WHATWG HTML §8.7 Timers | run steps after a timeout, step 4.2 | a different orderingIdentifier ("AbortSignal-timeout") | no constraint in the spec; `AbortSignal.timeout` calls `push_timer` (in place of its id arithmetic and its construction, `vm/host/abort_statics.rs:75-87`), like every first schedule | ✓ | yes |
@@ -272,7 +272,7 @@ it. The instance named with each branch is its reachable example, not its defini
   5: spec 2 ≤ 3, recorded 4 > 3), and defect (a) on V's side (R = `setInterval(f, 4)`; V a `setTimeout(g, 0)` first
   scheduled at nesting level > 5, whose spec value is 4 and recorded value 0). The third source is the `long`
   conversion on R's side, with its own receiver (above). **One input stays open under every PR** (PM 1305), as the
-  reactions do in (ii): a V created by an `unhandledrejection` listener. R's callback queues a microtask that
+  reactions do in (ii): a V created by an `unhandledrejection` listener. R's callback, or a microtask it queued,
   rejects a promise with no handler; the spec's microtask checkpoint, step 4, calls notify about rejected promises,
   whose step 4 queues a global task to fire the event (`webref body html notify-about-rejected-promises`), so the
   listener runs after R's re-run and V started after it. The VM fires the event at the end of `drain_microtasks`
@@ -329,7 +329,7 @@ PR, `(deadline, seq)`, and the re-arm `seq` is a local beside `rearm_start` — 
     repeat: Option<Duration>, args: Vec<JsValue>) -> u32` builds and pushes a first schedule's entry. In this order:
     take `next_timer_id`, advance it with `wrapping_add(1)`, insert the id into `active_timer_ids` (as both sites do
     at base, `:156-158`; `vm/host/abort_statics.rs:75-77`); call `take_timer_seq`; read `Instant::now()` and push
-    `TimerEntry { id, seq, deadline: now + delay, callback, repeat, args }` to `timer_queue`; return the id. The
+    `TimerEntry { id, seq, deadline: now + delay, callback, #[cfg(any(test, feature = "engine"))] repeat, args }` to `timer_queue`; return the id. The
     `repeat` parameter carries the field's own gate (Rust allows `#[cfg]` on a parameter), so the signature compiles
     in every configuration the struct does.
 
@@ -345,9 +345,9 @@ PR, `(deadline, seq)`, and the re-arm `seq` is a local beside `rearm_start` — 
   deadline reading are taken in the order the base takes the id and the reading (and the `seq` between them); no JS
   runs between any two of the statements, and nothing allocates on the GC heap there (`push_timer` takes no
   `NativeContext`; its pushes are Rust allocations), so no collection can see the entry or the signal half-recorded.
-  The one move is `AbortSignal.timeout`'s `pending_timeout_signals.insert`, from before the push to after it: nothing
-  between the two reads either structure (only the drain does, and it is not running inside this native's body), so
-  the order is unobservable. The ids, wrap included, are the same sequence as at base. The file's `use
+  The one move is `AbortSignal.timeout`'s `pending_timeout_signals.insert`, from before the push to after it: no
+  code runs between the push and the insert (the structures are read by the drain, by `clearTimeout`, by the GC and
+  by `next_timer_deadline`, none of which runs inside this native's body), so the order is unobservable. The ids, wrap included, are the same sequence as at base. The file's `use
   super::VmInner;` (`:14-15`) is gated `any(test, feature = "engine")` at base; the block compiles wherever
   `schedule_timer` does, so the import loses that gate.
 
@@ -683,13 +683,13 @@ and `T` is `':!crates/script/elidex-js/src/vm/tests'`.
   `drain_timer_fire_checkpoint` or in `vm/host/`, and no assignment outside `take_timer_seq` (no reset). Control for
   the filter at `01426656`: `git grep -n -w current_timer 01426656 -- S/vm/mod.rs | /usr/bin/grep -v -E
   '^[^:]+:[^:]+:[0-9]+:[[:space:]]*//'` keeps the `:2630` field line and drops the doc lines.
-- **One allocator.** `git grep -n -w take_timer_seq -- S T` lists its definition and two calls: in `push_timer` and
-  in `drain_timer_fire_checkpoint`. `git grep -n -w push_timer -- S T` lists its definition and two calls:
+- **One allocator.** `git grep -n -w take_timer_seq -- S T | /usr/bin/grep -v -E '^[^:]+:[0-9]+:[[:space:]]*//'` lists its definition and two calls: in `push_timer` and
+  in `drain_timer_fire_checkpoint`. `git grep -n -w push_timer -- S T | /usr/bin/grep -v -E '^[^:]+:[0-9]+:[[:space:]]*//'` lists its definition and two calls:
   `schedule_timer` and `vm/host/abort_statics.rs`. `git grep -n -w next_timer_id -- S T | /usr/bin/grep -v -E
   '^[^:]+:[0-9]+:[[:space:]]*//'` lists the field, its init and the lines of `push_timer`. `git grep -n -E
   'timer_queue|active_timer_ids|next_timer_id' -- S/vm/host` → 0 hits (the host no longer writes the heap or its
   allocators; control on this PR's base: `vm/host/abort_statics.rs`'s lines). Control at `01426656`
-  (rev form): that last command lists `vm/natives_timer.rs:156`, `:157`, `vm/host/abort_statics.rs:75`, `:76`,
+  (rev form): the `next_timer_id` command lists `vm/natives_timer.rs:156`, `:157`, `vm/host/abort_statics.rs:75`, `:76`,
   `vm/init.rs:836` and `vm/mod.rs:2632` — the two copies the helper replaces.
 - **The placement.** `git show <head>:S/vm/natives_timer.rs | sed -n '/fn drain_timer_fire_checkpoint/,/^    }$/p' |
   /usr/bin/grep -v -E '^[[:space:]]*//' | /usr/bin/grep -o -E

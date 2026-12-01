@@ -166,7 +166,7 @@ the VM as `setup_bound_vm!` does (`vm/tests/tests_post_message.rs:42-54`: `Vm::n
 with `create_document_root`, `bind_vm`; `vm.unbind()` at the end). That macro is local to its file; the cell writes
 its four statements out, and sharing the macro is not this PR's change. The binding is top-level: a fresh bound VM
 has `iframe_depth` 0, and `postMessage` delivers to the window's own queue only there (at a depth above 0 it routes
-to the parent, `tests_engine_s6a.rs:455`); the cell asserts nothing at another depth.
+to the parent, `crates/script/elidex-js/src/tests_engine_s6a.rs:455`); the cell asserts nothing at another depth.
 
 ```js
 window.addEventListener('message', function () {
