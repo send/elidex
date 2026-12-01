@@ -4,7 +4,7 @@ Status: **plan (pre-implementation)**, per-PR slice of the [P0 umbrella](2026-11
 (PM 509; re-sliced from P0a by PM 544; Rev 3: option β, PM 590). `/elidex-plan-review` required before
 code. Owner: VM P4. Base: `ce603c74` for every code anchor below except those in `vm/interpreter.rs` /
 `vm/interpreter_call.rs`, which are read after the `interpreter.rs` prereq split (discharged by #615) on this
-branch's merge of main, and the §5.5 anchors, re-verified on the same merge. Provenance root `H` is the P0
+branch's merge of main. Provenance root `H` is the P0
 umbrella's. The sibling slices [P0a-2a](2026-11-vm-stack-safety-guard-p0a2a.md) (the census checker) and
 [P0a-2b](2026-11-vm-stack-safety-guard-p0a2b.md) (its allowlist and `# pending`) are written against this
 memo's contract and land after it (P0 umbrella §1).
