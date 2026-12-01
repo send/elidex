@@ -27,6 +27,24 @@ override flag*, closed-tree hiding in `composedPath()` (P2's, D11), `relatedTarg
 assignment on the path (P2), the at-target two-pass order — §7.
 
 **Changelog.**
+- *Rev 4.3* (clerical, 2026-12-02; PR-A's §9.0 item 1 at base `20bb10fc`, after #817 P0a-1 `c74d6db8`): every §0.2
+  command re-run against `20bb10fc` except H-23 (PR-B's); the result per row is summarised here. The body's coordinates stay at `47b6c934`; PR-B re-pins at its own base. No decision changes.
+  - PR-A's populations are unchanged in count (H-9 8, H-16 19, H-21 20; §1.1's 4 / 3 / 2); only lines moved.
+  - **H-17 is false at `20bb10fc`**: #817 added a second `ScriptEngine` implementor, the test-only forwarding mock
+    `Recording` (`crates/script/elidex-js/src/vm/tests/tests_resource_limit/boundary.rs`). D-9 is unaffected (it is
+    in `elidex-js`'s tests, not the session crate); §9.1 / §9.2 item 4's `impl.*ScriptEngine for` grep now expects
+    three implementors.
+  - **H-18** (PR-B's): `script_dispatch_event(` has 18 lines; the new one is that mock's call (`boundary.rs`), a 15th
+    test call PR-B's fourth argument reaches.
+  - Count-only drift, claims standing: H-1 (13 → 20; the 7 new lines are in three landed plan memos), H-5
+    (`create_document_node` 5 → 6: `dom/template_owner.rs`, #626; the `document_methods_installed` comment H-5 and
+    H-19 (a) cite was removed by #616), H-14 (more unlanded refs; their hunks against this PR's lines are not
+    re-diffed — PR-A's own diff is the check), H-0 (7 of the 11 cited files changed; the re-measure replaces the
+    byte-identity argument).
+  - §4.3's `retarget` row is already true at the base (`mod.rs` cites DOM §4.8; the `DOM §2.5` grep is 0 at
+    `20bb10fc`, so §9.1 item 4's positive control is gone and the check is the 0 itself).
+  - `call_listener` returns `Result<(), ScriptFailure>` (P0a-1 §4.5): `RecordingEngine` returns `Ok(())`; the loop's
+    consumption of the result is P0a-1's and is not touched.
 - *Clerical (PM 699/778)* (2026-11-18; no rev bump): T3 citations re-pointed to the landed T3 memo (#638
   `84fee8fa`) — D-2, H-4, H-23, §0.3, §8 and the Rev 3.2 N-1 line (pinned to `d15a141c`); the `ScriptEngine` →
   `HostDriver` erratum is fixed in T3 (its DoD item 4); sibling plans' landing status (C1-pre #616 `c7cce8c8`, C0b
@@ -1404,8 +1422,8 @@ sub-items that belong to it; an item absent from a PR's list does not apply to t
    'build_propagation_path' -- crates/script/elidex-js` → 0 (base: `event_target_dispatch.rs:20/:120`). With `<filter>`: `git grep -n
    'build_propagation_path(' -- crates | <filter>` → the definition, one production call (in `build_dispatch_plan`;
    none in `script_dispatch_event_core` or `event_target_dispatch.rs`, D-3) and the three `tests.rs` calls (U-2 / U-3
-   / U-7 arrive with PR-B); `git grep -n 'impl.*ScriptEngine for' -- crates | <filter>` → `ElidexJsEngine` and the
-   test-only `RecordingEngine`. Without `<filter>` (its target is a docstring, so it counts comment lines — §9.0 item
+   / U-7 arrive with PR-B); `git grep -n 'impl.*ScriptEngine for' -- crates | <filter>` → `ElidexJsEngine`, the
+   test-only `RecordingEngine` and #817's test-only `Recording` (`vm/tests/tests_resource_limit/boundary.rs`; Rev 4.3). Without `<filter>` (its target is a docstring, so it counts comment lines — §9.0 item
    4, Rev 4.1 MIN-4): `git grep -n 'DOM §2.5' -- crates/script/elidex-script-session/src/event_dispatch` → 0 (at
    `47b6c934` → `mod.rs:575`, the `retarget` docstring's "WHATWG DOM §2.5" line, §4.3 — the positive
    control). **PR-B's symbols are not moved by PR-A** (Rev 4.1 MIN-3; the base may already hold them if T3 landed
@@ -1454,8 +1472,8 @@ sub-items that belong to it; an item absent from a PR's list does not apply to t
    inside an `impl ActiveDocument` constructor would be a second
    construction the brace grep cannot see); `git grep -n 'fn active_document' -- crates | <filter>` → **three** in
    either landing order (the `HostData` constructor, the `HostDriver` item, its impl; T3's helper is the first of
-   them, D-2); `git grep -n 'impl.*ScriptEngine for' -- crates | <filter>` → `ElidexJsEngine` and the test-only
-   `RecordingEngine` (unchanged from PR-A).
+   them, D-2); `git grep -n 'impl.*ScriptEngine for' -- crates | <filter>` → `ElidexJsEngine`, the test-only
+   `RecordingEngine` and #817's `Recording` (unchanged from PR-A; Rev 4.3).
 5. **The `window_entity` readers are unchanged** — the population is the command, compared base to head with line
    numbers dropped: `git grep -n 'window_entity' <rev> -- crates ':!crates/script/elidex-js/src/vm/tests' | sed -E
    's/^[^:]*:([^:]*):[0-9]+:/\1:/'` for `<rev>` = `origin/main` and `HEAD` (the first field is the rev); `diff` of
