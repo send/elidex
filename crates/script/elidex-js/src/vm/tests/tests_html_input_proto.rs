@@ -875,10 +875,8 @@ fn input_set_selection_range_large_positive_clamps_to_length() {
     assert_eq!(out, "3/3");
 }
 
-// `<input>.formMethod` / `<input>.formEnctype` enumerated reflection
-// (HTML §4.10.5.4) — missing- and invalid-value defaults are both
-// `""` (the no-override sentinel), distinct from `<form>.method` /
-// `<form>.enctype` whose defaults are keywords.
+// HTML §2.6.1 DOMString getter steps 4.1–4.2 reflect the state defined
+// by §4.10.19.6: missing has no state, invalid has a canonical keyword.
 #[test]
 fn input_form_method_default_when_missing_is_empty_string() {
     let out = run("var i = document.createElement('input'); i.formMethod;");
@@ -893,10 +891,10 @@ fn input_form_method_canonicalises_uppercase_to_lowercase() {
 }
 
 #[test]
-fn input_form_method_invalid_falls_back_to_empty_string() {
+fn input_form_method_invalid_reflects_get() {
     let out = run("var i = document.createElement('input'); \
          i.setAttribute('formmethod', 'bogus'); i.formMethod;");
-    assert_eq!(out, "");
+    assert_eq!(out, "get");
 }
 
 #[test]
@@ -913,10 +911,10 @@ fn input_form_enctype_canonicalises_multipart() {
 }
 
 #[test]
-fn input_form_enctype_invalid_falls_back_to_empty_string() {
+fn input_form_enctype_invalid_reflects_urlencoded() {
     let out = run("var i = document.createElement('input'); \
          i.setAttribute('formenctype', 'application/json'); i.formEnctype;");
-    assert_eq!(out, "");
+    assert_eq!(out, "application/x-www-form-urlencoded");
 }
 
 // type-change cleanup (B-7).  `clears_non_numeric_value` follows the HTML

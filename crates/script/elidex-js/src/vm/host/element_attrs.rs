@@ -88,23 +88,7 @@ fn coerce_resolved_attr_name(
         .into_owned())
 }
 
-/// HTML enumerated-attribute reflection helper (WebIDL `attribute
-/// DOMString`, content-attribute is enumerated): read `attr` from
-/// `entity`, lowercase the raw value, and return the canonical
-/// keyword if any of `valid` matches.  Otherwise return `default`.
-///
-/// `default` is the *missing- and invalid-value default*, which the
-/// spec defines per attribute:
-///
-/// - `<form>.method`: default `"get"`,
-/// - `<form>.enctype`: default `"application/x-www-form-urlencoded"`,
-/// - `<form>.autocomplete`: default `"on"`,
-/// - `<button>.type`: default `"submit"`,
-/// - submit-button overrides (`<button>.formMethod` /
-///   `<input>.formMethod` / `<button>.formEnctype` /
-///   `<input>.formEnctype`, HTML §4.10.5.4): default `""` —
-///   distinct from the form-level case, where these surfaces are
-///   "no override" sentinels rather than form defaults.
+/// Marshal an enumerated attribute whose missing and invalid defaults coincide.
 pub(super) fn enumerated_attr_reflect(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
@@ -112,17 +96,13 @@ pub(super) fn enumerated_attr_reflect(
     valid: &[&'static str],
     default: &'static str,
 ) -> super::super::value::StringId {
-    let raw = ctx
-        .host()
-        .dom()
-        .get_attribute(entity, attr)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let canonical: &str = valid
-        .iter()
-        .copied()
-        .find(|v| v == &raw.as_str())
-        .unwrap_or(default);
+    let raw = attr_get(ctx, entity, attr);
+    let canonical = elidex_dom_api::element::enumerated_reflect::canonicalize_enumerated_attr(
+        raw.as_deref(),
+        valid,
+        default,
+        default,
+    );
     ctx.vm.strings.intern(canonical)
 }
 

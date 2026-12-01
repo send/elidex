@@ -489,9 +489,7 @@ input_string_attr!(
     "formaction",
     "formAction"
 );
-// `formEnctype` / `formMethod` enumerated overrides live in
-// `html_input_value.rs` (B-12 — `enumerated_attr_reflect` based,
-// distinct from the raw-string `input_string_attr!` reflects).
+// The enumerated formEnctype and formMethod getters live in html_input_value.rs.
 input_string_attr!(
     native_input_get_form_target,
     native_input_set_form_target,
