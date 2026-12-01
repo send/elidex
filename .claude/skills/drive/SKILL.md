@@ -25,6 +25,7 @@ lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物�
 | push 前の gate の段と各段の判定 | repo `.claude/skills/pre-push/SKILL.md` (review の段は Stage 4 の表) |
 | review / converge / plan-review の手順 | `/external-review` / `/external-converge` / `/elidex-plan-review` / `/elidex-review` |
 | edge-dense の規則 (umbrella + per-PR plan、実装前 plan-review) | repo `CLAUDE.md`「Edge-dense work」 |
+| architect の 4 責務と umbrella の構造 review の中身 | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
 | PM の merge 検証の checklist、比例性の閾値、着地後の台帳の更新 | `/pm` §4 / §2 行 7 / §5 |
 | 台帳・PORTFOLIO・MEMORY Active state の書き方 | `~/.claude/agents/pmo.md` (書くのは pmo、渡すのは PM) |
 | Codex CLI で driver を務める時の道具の差分 (Codex の driver は本 skill と併せて読む) | `.claude/skills/drive/codex.md` |
@@ -75,6 +76,8 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   terminator の帰結 / ratify 済み規則の読み / lane 内の設計の問い / **repo `CLAUDE.md` の文言の承認**。
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
   `feedback_consult-pm-before-asking-user.md`。
+- **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
+- **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
 - harness の許可ダイアログは、この session の user が答えるもの。PM 経由で迂回しない。

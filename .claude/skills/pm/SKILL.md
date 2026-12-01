@@ -25,6 +25,7 @@ PM の仕事は **決める / user に上げる / merge を検証する / 記録
 | 記録の書き方 (backup、行番号は測ったものだけ、一意一致の置換、タグ、台帳の形式) | `~/.claude/agents/pmo.md`「書き方の規則」 |
 | ECS 至上命題の guard の層と状態 | memory `project_ecs-mission-guard.md` |
 | lane driver の手順 (起動・再開、確認の経路、push gate、merge の実行、landing report、handoff 10 項目、止まり方) | repo `.claude/skills/drive/SKILL.md` (`/drive`) |
+| architect の 4 責務 (適合・境界・順序・点検)、umbrella の構造 review、裁定の形と `user gate`、second opinion の版、architect の置き場 (`$AD`) | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
 | repo に依らない判断・確認・検証・測定・止まり方・引き継ぎの一般則 (lens block と `lens-attest.sh`、根拠の段、規則の読みの先例、relay の本文、承認前の全文読み、claim の確かめ、0 件の control、時刻の変換、測定の作法、PID での停止、`止まる理由`、引き継ぎの繰り越し照合) | `~/.claude/CLAUDE.md`「判断と確認」「検証の作法」「並行セッション」「止まり方と引き継ぎ」(PM 736 で `/pm` §12 と `/drive` §8 / §10 から移した) |
 | PR の review の段 (`/code-review` の effort) | repo `.claude/skills/pre-push/SKILL.md` Stage 4 の表 |
 | 定期チェック (homing / browser sweep / overdue scan) の中身と control | `~/.claude/agents/pmo.md`「担当」の定期チェックと、各道具の docstring |
@@ -92,6 +93,7 @@ git -C /Users/kazuaki/repos/send.sh/elidex fetch -q origin && git -C /Users/kazu
 df -h /Users/kazuaki | awk -v a=4 -v u=5 'NR==2{print "avail", $a, "use", $u}'
 gh api --paginate 'repos/send/elidex/code-scanning/alerts?state=open&per_page=100' --jq length | awk -v f=1 '/^[0-9]+$/{s+=$f;n++;next}{bad=1} END{if (bad||!n) print "code-scanning: ERROR (not a count)"; else print "code-scanning open", s}'
 gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' --jq length | awk -v f=1 '/^[0-9]+$/{s+=$f;n++;next}{bad=1} END{if (bad||!n) print "dependabot: ERROR (not a count)"; else print "dependabot open", s}'
+N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.utc).date() - d.timedelta(int(sys.argv[1])))' "$N"); gh run list -R send/elidex --branch main --created ">=$S" -L 1000 --json workflowName,event,status,conclusion,headSha,createdAt,displayTitle --jq 'def ok: IN("success","skipped","neutral"); def key: if .event=="dynamic" then [.workflowName, (.displayTitle | sub(" - Update #[0-9]+$"; ""))] else [.workflowName] end; def done: map(select(.status=="completed" and .conclusion!="cancelled" and (.event | startswith("pull_request") | not))); def red: group_by(key) | map(max_by(.createdAt) | select(.conclusion | ok | not)); ([{workflowName:"W",event:"push",status:"completed",conclusion:"failure",createdAt:"2"}, {workflowName:"W",event:"push",status:"completed",conclusion:"success",createdAt:"1"}, {workflowName:"W",event:"pull_request",status:"completed",conclusion:"success",createdAt:"3"}] | done | red | length) as $ctl | (length) as $got | done as $c | [$c[] | select(.conclusion | ok | not)] as $bad | ($c | red) as $red | if $ctl != 1 then "main-runs: ERROR (control failed)" elif $got==1000 then "main-runs: ERROR (list truncated at 1000)" elif ($c|length)==0 then "main-runs: ERROR (0 completed runs, not a count)" else "main-runs since '"$S"': \($c|length) completed, non-success \($bad|length), red now \($red|length)", ($bad[] | "  \(if IN($red[]) then "RED NOW" else "non-success" end) \(.workflowName) \(.event) \(.conclusion) \(.headSha[0:8]) \(.createdAt) \(.displayTitle)") end' || echo 'main-runs: ERROR (gh run list failed, not a count)'
 ```
 
 | # | 行 | 判定 |
@@ -100,13 +102,15 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 | 2 | budget | §6。値は `state / used_today / 自己 cap / next_reset` (`next_reset` は `status` が出す JST の ISO をそのまま) |
 | 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
-| 5 | inbox | lane message を 1 件ずつ §3 で裁く |
+| 5 | inbox | lane message を 1 件ずつ §3 で裁く。`/architect` 冒頭の 4 責務 (適合・境界・順序・点検) に当たる問いは architect に回す (振り分けの基準は `/architect` §2「architect に回る問い」)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
 | 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) の single-pass Codex を PM が読む (PM 361) |
 | 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user) |
 | 8 | **pmo 定期チェック** | pmo に定期チェック (中身と control は `~/.claude/agents/pmo.md` と道具の docstring) を依頼し、結果と control を表に写す。control が外れた・「未作成」と返った件数は使わない (件数不明として skip の上限に当てる) |
 | 9 | **overdue triage** (常設) | 行 8 の overdue scan が 1 件以上なら、その pass で triage を始める: reviewer に行ごとの提案 (延長 + 理由 / 着手 / close) を出させ → PM が決め → pmo が適用。budget で延期する時は件数と延期日を §10.2 に載せる (延期できる回数は上の skip の上限)。前 pass より件数が増えた、または件数が不明なら延期しない |
 | 10 | 未 landing の PM 成果物 | landing リスト、PM が約束した報告。§10.2 の一覧と同じもの。期日が今日の項目を確かめる (§10.2、PM 532) |
 | 11 | **githooks の到達** (常設、D33) | A1 (shim の install) 以降: `cd /Users/kazuaki/repos/send.sh/elidex && mise run install-githooks -- --check`。exit 0 → 値 `githooks: installed in every worktree`。exit 1 → 出力が名指す worktree を表に写し、その worktree の lane に理由 (hooks path の迂回か shim の書き換え、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §4.1 の `installed(wt)`) を聞く。worktree を名指さない失敗は `githooks: ERROR` (0 と読まない)。A1 より前は値 `githooks: not installed yet (A1 前)` |
+| 12 | **main の失敗** (常設、PM 869) | 上の `main-runs` の行。main の run (push の CI、schedule、Dependabot) を、UTC の日付で `N` 日前から数える。`N` (行頭、今は 8) は workflow の schedule の最長の周期 (今は週 1 回) より長くし、前 pass がそれより前なら、前 pass からの日数を切り上げて 1 足した数にする。数えないもの: cancelled (main では後の push に置き換えられた run) と `pull_request` の run (fork の `main` という名前の branch の PR も `--branch main` に入る)。`red now` = 最新の完了 run が success / skipped / neutral でない workflow の数 (Dependabot は更新ごとに別に数える: ecosystem と対象 crate)、`non-success` = 窓の中のそうした run すべて (各 run を 1 行、`red now` に当たるものは `RED NOW` と付く)。式の中の対照 (赤 → 緑でない順の 2 run と PR の run 1 つで `red now` = 1) が外れたら `ERROR (control failed)`。`red now` が 1 以上 → CI/tools (owner) に triage を依頼。`red now` が 0 でも、前 pass の値に無い `non-success` の行があれば CI/tools に原因 (flaky か、どの commit で直ったか) を聞く。`ERROR` の行は件数でない — 0 と読まない |
+| 13 | **architect への定期通知** (常設) | architect に送る (`/architect` §3.3、PM 1355): 載せる中身と同じ head の再実行の扱いは `/architect` §3.3 が正 (ここに書き写さない)。値 `architect: notified (<処理済みの sha 起点>, gate <N> 件)` |
 
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
@@ -115,6 +119,7 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 - Claude の budget で plan-review の gate が翌日に延びる時 (PM 948): PM は別の Codex session (読み取り専用の指示、新しい terminal) を起こし、`/elidex-plan-review` と同じ 5 軸で memo を下見させる。下見は advisory で gate に数えない。lane はその指摘を待ち時間のうちに直し、拘束力のある review は直した後の head に、独立 Codex session (PM 994) で回す。gate の規則は変えない。
   下見や gate の指摘の扱いのうち、範囲を広げるもの (PM 959 (4)) は全 lane に効き、`/drive` §5 が正 (PM 948 の下見は Codex driver の lane だけ)。
 - Codex driver の lane は行 6 の lane として扱い、読んだ verdict を Orca で driver に渡す (PM 912 / 913)。
+- architect の second opinion (`/architect` §8、PM 1355): architect が question を書いたら、PM が新しい Codex session を **PM 1355 が指定する model (Astra)** で起こす。起こし方 (Orca の worker-start、spec は PM が書く) は上の gate 依頼の項と同じだが、gate でも下見でもない。session に書かせる answer file の置き場と中身は `/architect` §8 が正。PM は answer を architect に返す。
 
 ## 3. 役割の境界
 
@@ -127,6 +132,8 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 - 事前合意の終わり方は「→ PM が lens で決める」と書く。「→ user」は上の一覧に当たる時だけ (PM 309)。
 - PM の答えは名指ししたものだけを許可する。driver session の harness 許可ダイアログは PM が答えられない。
 - lane への答えは方向だけ。文面を PM が書かない (PM 282)。
+- **lens が全行一致した判断は決めて事後に報告する** (PM 1361、PM と architect の判断に効く)。事前に聞くものの一覧の正は memory の `feedback_consult-pm-before-asking-user.md` (ここに書き写さない)。
+- **architect の出力の扱いは種類で分かれる**: 裁定 → `/architect` §5.3、構造 review の verdict → `/architect` §4、依存の順序の改訂 → `/architect` §6。`/architect` §2 の user gate の付いた効果は、user の承認が出るまで効かず、lane への指示として中継しない。user の答えを architect に返す時に書くこと (対象の版と認めた効果) は `/architect` §5.3 が正。architect と PM が割れて残った件は user (`/architect` §5.3)。
 
 ### 3.3 決める前・聞く前 (毎回)
 
@@ -366,6 +373,8 @@ Codex driver の lane では、brief に「repo `CLAUDE.md` → `/drive` → `/d
 
 起動は `orca worktree create --agent claude` / `orca agent launch` (`orca-cli` skill)、Desktop の lane は user が貼る。
 
+architect の kickoff (`/architect` §1): brief は「`/architect` を起動」と、起動時に要る事実だけを持つ。事実の項目は `/architect` §1 が正 (ここに書き写さない)。Fable で起動する。
+
 ## 10. Handoff
 
 ### 10.1 lane handoff
@@ -388,8 +397,8 @@ lane が自分の lane SSoT 冒頭に書く (項目は `/drive` §9)。PM は書
 
 1. **PM の未完了** (§1 step 3 で照合される一覧): 未適用の landing リスト、未 landing の PM 成果物、
    約束した報告、延期した triage (件数と延期日)、§2 で `skipped` になった行 (連続 skip の回数)、
-   pmo に渡せていない「未記録の決定」(§7)、索引の「索引 → 正典」の行 (§7.3)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
-2. PM の session 名、pmo の有無、budget の状態 (次の判断番号は書かない — §7.4)
+   pmo に渡せていない「未記録の決定」(§7)、索引の「索引 → 正典」の行 (§7.3)、architect から受けて PM の返事待ちの artifact (file と受けた日時)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
+2. PM の session 名、architect の session 名、pmo の有無、budget の状態 (次の判断番号は書かない — §7.4)
 3. main の状態 (先頭、今日の着地、赤)
 4. lane → session 名 [ref] → Orca terminal handle、lane ごとの待ちと依存
 5. user の返事待ちの問い (PM が聞いたもの。lane が聞いたものは無いはず — あれば §3.4 違反として直す)
