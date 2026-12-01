@@ -1959,6 +1959,31 @@ sequence (PM 1153)**; this memo does not decide it. **Becomes a slot (PM 1146)**
   was ruled Z (PM 1153) — F-4 moves every element's UA rules and hints onto `HtmlElementHandler` first; any further
   E0 / A0 passage that move changes (for example E0 §2 Axis 1's `get_presentational_hints` "remains in
   `elidex-dom-compat`", or §5 item 5) is F-4's to record, not this paragraph's.
+
+  ⚠ *Annotation 2026-12-02 (PM 1317 (f)2; PM 1330, a user decision; PM 1340 (4)) — carve (2) at `:1924`, "less
+  `dir`'s".* The paragraph above stands as written, the user's words at `:1917` included, and carve (2) is read
+  with this note. *The wording "less `dir`'s" is amended under PM 1168, and that amendment is re-stated under PM 1317
+  and PM 1330, because F-4's model carves the own §15 rules of `dir`, and of `listing`, `plaintext` and `xmp`, with
+  those of every §16.2 element, **less the `display` rule of each of the four, which is core beside `ul`'s (`dir`:
+  PM 1292; PM 1310) or beside `pre`'s (the three: PM 1330)**; the outcome the user ruled is unchanged for `dir` —
+  its rendering is core, through `ul`'s core units and the equivalence HTML §16.3.3 requires — and is the same for
+  the three since PM 1330, through `pre`'s.* The four rules are S-dir's core rules
+  (`docs/plans/2026-12-s-dir-core-display-rule.md` §4.1, on branch `layout-s-dir-plan`, not yet on main).
+  - *`dir`'s `display` — reading A, a named exception (PM 1317 (f)2).* No cell result of the user's sentence
+    changes. The result sentence the user saw (as PM 1168 Q2 quotes it): 「dir は §16.3.3 が現行の仕様として「ul と同じに扱え」と求めているので、core に残ります」.
+    The cell check is the seam memo's §9.4 (12) (`docs/plans/2026-11-compat-member-handoff-seam.md`, on branch
+    `layout-compat-handoff-seam-plan`).
+  - *`listing`, `plaintext`, `xmp` — a user decision (PM 1330).* For the three the result does change: their
+    `display` in `BrowserCore` / `App` goes from carved to `block`. The ground is the user's decision, not
+    PM 1317 (f)2's condition (PM 1340 (4)). The option the user saw (PM text, 2026-12-01; PM 1340 (6)): 「(1) [推奨] 4 つとも core にそろえる。理由: 同じ仕様の文には同じ扱い (core/compat の一貫性、One issue, one way)。11-27 のあなた自身の規則とも一致します。影響: S-1 は 8 要素から 5 要素に減ります。S-dir は dir の 1 規則から 4 規則に広がるか、兄弟の PR がもう 1 つ増えます。」
+    The user's reply: 「全て推奨で問題ないです」. The record of PM 1330 is the S-dir memo's §0.3.
+  - *Beside `display`.* F-4 rev 5 also excepts the four's HTML §15.3.5 `unicode-bidi: isolate` from its carve, as
+    core by the same equivalence (PM 1360); no sheet of #408 holds that rule, and its receiver is
+    `#11-dir-attribute-ua-rule-in-core`. The four's other §15 rules stay carved until a receiver lands them.
+
+  ⚠ *Annotation 2026-12-02 (PM 1362 (1)) — `:1955`, "#408's criterion, with `dir` as its second exception
+  (D-6)".* Read as the annotation above has it: the exceptions are named there (PM 1362 (1), reading B; PM 1174
+  treats `:1955` as `:1924`). The sentence stands as written.
 - `IBP-layout` input lines: P-1's outcome (B) and the designation reading (DR-4, in its rung-1 force), PM 1152 (F-1); `IBP-ua-display` input lines: `menu`
   (F-5); HTML §16.3.3's five equivalences, `dir` among them (F-12); the `summary` rule's unit and pin (F-15), for
   the registration of its slot's member (its counter pair; the rest is F-17's, PM 1148); CV-details input line: the
