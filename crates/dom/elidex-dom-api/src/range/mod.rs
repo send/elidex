@@ -142,92 +142,13 @@ impl Range {
 // Live Range mutation adjustments
 // ---------------------------------------------------------------------------
 
-/// Adjust all live ranges when a child at `index` is removed from `parent`.
+/// Apply DOM §5.6 live range pre-remove steps 4–7 to a removal snapshot.
+/// Steps 4–5 move boundaries on the removed node or its node-tree descendants
+/// to `(parent, index)`. A boundary inside a removed host’s shadow tree stays
+/// in that tree. Steps 6–7 decrement parent offsets strictly after `index`.
 ///
-/// Per WHATWG DOM §5.6 live range pre-remove steps 4–7, when a node is removed
-/// any Range whose boundary point references the removed node OR an
-/// **inclusive descendant** of it must be adjusted:
-///
-/// 1. If a boundary container is an inclusive descendant of `node`,
-///    collapse that boundary to `(parent, index)`. Steps 4–5 mean the
-///    inclusive descendant in the node tree (DOM §1.1). This helper's
-///    [`EcsDom::is_ancestor_or_self`] walk follows stored parents through a
-///    shadow root to its host, so it also collapses an endpoint inside the
-///    shadow tree of a removed host, which the spec leaves in place. The
-///    snapshot helper `adjust_ranges_for_removal_snapshot` has the spec's
-///    semantics for the light-tree `Remove` events the engine fires, and is
-///    the one the live-range dispatcher calls (a removal whose node or parent
-///    is a shadow root fires no `Remove`: `#11-shadow-tree-live-range-tracking`).
-/// 2. If a boundary container is `parent` and its offset is greater than
-///    `index`, decrement the offset.
-///
-/// `dom` is required to walk the descendant relationship for case (1).
-///
-/// **Calling order**: invoke either BEFORE `EcsDom::remove_child` /
-/// `EcsDom::replace_child`, or from within a
-/// [`MutationDispatcher`](elidex_ecs::MutationDispatcher) consumer
-/// handling [`MutationEvent::Remove`](elidex_ecs::MutationEvent::Remove)
-/// (which is the public-API dispatch point that fires once the node has
-/// been detached but its subtree's parent links still point at it). The
-/// descendant walk uses [`EcsDom::is_ancestor_or_self`], which walks
-/// from `descendant`'s parent chain upward — that chain remains intact
-/// at the `Remove` event because the engine only clears the removed
-/// node's OWN parent / sibling links and leaves its `first_child` /
-/// `last_child` (and the descendants' `parent`) alone.
-///
-/// `destroy_entity` differs: it orphans all children before firing the
-/// hook, so the descendant walk does NOT find them — consumers must
-/// lazy-collapse dangling boundaries on next access per the
-/// `destroy_entity` contract.
-pub fn adjust_ranges_for_removal(
-    ranges: &mut [Range],
-    node: Entity,
-    parent: Entity,
-    index: usize,
-    dom: &EcsDom,
-) {
-    for range in ranges.iter_mut() {
-        // Adjust start boundary. `is_ancestor_or_self` is inclusive, so the
-        // direct-equality case (`container == node`) is subsumed.
-        if dom.is_ancestor_or_self(node, range.start_container) {
-            range.start_container = parent;
-            range.start_offset = index;
-        } else if range.start_container == parent && range.start_offset > index {
-            range.start_offset -= 1;
-        }
-
-        // Adjust end boundary.
-        if dom.is_ancestor_or_self(node, range.end_container) {
-            range.end_container = parent;
-            range.end_offset = index;
-        } else if range.end_container == parent && range.end_offset > index {
-            range.end_offset -= 1;
-        }
-    }
-}
-
-/// DOM §5.6 live range pre-remove steps 4–7, driven by a caller-provided
-/// `descendants` set instead of an `EcsDom` ancestor walk. It matches
-/// [`adjust_ranges_for_removal`] except for an endpoint inside the shadow tree
-/// of a removed host: the engine's snapshot holds light-tree (node-tree)
-/// inclusive descendants only, so that endpoint stays, as steps 4–5 require,
-/// whereas the ancestor walk collapses it.
-///
-/// PR186 R2 #3: `destroy_entity` orphans children BEFORE firing the
-/// `MutationEvent::Remove` event, so an `is_ancestor_or_self`-based
-/// descendant walk at the consumer side would miss already-orphaned
-/// descendants.  The engine pre-snapshots the light-tree inclusive-
-/// descendant set before orphaning and hands it to the consumer; the
-/// consumer ([`crate::LiveRangeBridge`], composed via
-/// `elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) uses this snapshot membership check
-/// instead of a tree walk.
-///
-/// `descendants` MUST include `node` itself (inclusive descendants) —
-/// the engine's `collect_inclusive_descendants` helper guarantees
-/// this.
-///
-/// `pub(crate)` because the only driver is the in-crate
-/// [`crate::LiveRangeBridge`] consumer.
+/// The removal event supplies the inclusive descendant snapshot to
+/// [`crate::LiveRangeBridge`] before children are orphaned.
 pub(crate) fn adjust_ranges_for_removal_snapshot(
     ranges: &mut [Range],
     descendants: &[Entity],

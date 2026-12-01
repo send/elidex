@@ -23,7 +23,7 @@ fn adjust_ranges_for_removal_basic() {
 
     let mut ranges = [r];
     // Remove child at index 1 (c1).
-    super::adjust_ranges_for_removal(&mut ranges, c1, parent, 1, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[c1], parent, 1);
 
     // start_offset was 1 (== index), not > index, so unchanged.
     assert_eq!(ranges[0].start_offset, 1);
@@ -43,7 +43,7 @@ fn adjust_ranges_for_removal_container_is_removed() {
     r.set_end(child, 4);
 
     let mut ranges = [r];
-    super::adjust_ranges_for_removal(&mut ranges, child, parent, 0, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[child], parent, 0);
 
     // Both boundaries should collapse to (parent, 0).
     assert_eq!(ranges[0].start_container, parent);
@@ -72,13 +72,43 @@ fn adjust_ranges_for_removal_descendant_container_collapses() {
     r.set_end(inner_text, 4);
 
     let mut ranges = [r];
-    super::adjust_ranges_for_removal(&mut ranges, section, parent, 0, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[section, p, inner_text], parent, 0);
 
     // Both boundaries must collapse to (parent, 0).
     assert_eq!(ranges[0].start_container, parent);
     assert_eq!(ranges[0].start_offset, 0);
     assert_eq!(ranges[0].end_container, parent);
     assert_eq!(ranges[0].end_offset, 0);
+}
+
+#[test]
+fn removing_host_preserves_shadow_tree_boundaries() {
+    let mut dom = EcsDom::new();
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    assert!(dom.append_child(parent, host));
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let text = dom.create_text_ownerless_fixture("hello");
+    assert!(dom.append_child(shadow, text));
+
+    let mut range = Range::new(text);
+    range.set_start(text, 1);
+    range.set_end(text, 4);
+    let id = registry.register(range);
+    assert!(dom.remove_child(parent, host));
+
+    // DOM §5.6 pre-remove steps 4–5 use inclusive descendants in the
+    // host’s node tree. Both boundaries belong to the separate shadow tree.
+    registry
+        .with_range(id, &dom, |range, _| {
+            assert_eq!((range.start_container, range.start_offset), (text, 1));
+            assert_eq!((range.end_container, range.end_offset), (text, 4));
+        })
+        .unwrap();
 }
 
 #[test]
