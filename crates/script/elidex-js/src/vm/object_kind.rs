@@ -155,7 +155,7 @@ pub enum ObjectKind {
     BigIntWrapper(BigIntId),
     /// Wrapper object for Symbol primitives.
     SymbolWrapper(SymbolId),
-    /// A Promise (ECMA-262 §27.2).  Holds the state machine (status + result)
+    /// A Promise (ECMA-262 §27.5).  Holds the state machine (status + result)
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
     /// Resolve/reject function bound to a specific Promise capability
@@ -169,7 +169,7 @@ pub enum ObjectKind {
         is_reject: bool,
     },
     /// Aggregator state for `Promise.all` / `Promise.allSettled` / `Promise.any`
-    /// (ECMA-262 §27.2.4.1 / §27.2.4.2 / §27.2.4.3).  Shared across every
+    /// (ECMA-262 §27.5.4.1 / §27.5.4.2 / §27.5.4.3).  Shared across every
     /// per-item step; holds the output promise, the values vec (fulfilled
     /// results for all, `{status,value/reason}` objects for allSettled,
     /// rejection reasons for any), and the remaining counter.

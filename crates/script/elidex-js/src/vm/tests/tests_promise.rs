@@ -1,4 +1,4 @@
-//! Promise tests (ECMA-262 §27.2).
+//! Promise tests (ECMA-262 §27.5).
 //!
 //! Covers the commit-1 surface: Promise constructor, static `resolve`/`reject`,
 //! `prototype.then`/`catch`, and microtask-driven reaction dispatch at
@@ -513,12 +513,8 @@ fn promise_any_empty_rejects_immediately() {
 
 #[test]
 fn promise_any_aggregate_error_has_own_name_matching_ctor_path() {
-    // Regression for PR2.5 round 7: `build_aggregate_error` (used by
-    // Promise.any's internal rejection) now installs own `.name` as
-    // METHOD, matching what `new AggregateError(...)` produces via
-    // the constructor path.  Per §27.2.4.3 step 3.c Promise.any
-    // invokes `Construct(%AggregateError%, ...)`, so this parity is
-    // observable via own-property reflection.
+    // This fixture checks the VM-defined own name on the rejection from
+    // Promise.any. See PerformPromiseAny (ECMA-262 §27.5.4.3.1).
     assert_eq!(
         eval_global_string(
             "globalThis.out = ''; \
@@ -782,7 +778,7 @@ fn promise_finally_runs_on_reject_and_preserves_reason() {
 
 #[test]
 fn promise_finally_throw_overrides_reason() {
-    // Spec §27.2.5.3: if `onFinally` itself throws, the derived promise
+    // Spec §27.5.5.3: if `onFinally` itself throws, the derived promise
     // rejects with that error, overriding the original outcome.
     assert_eq!(
         eval_global_number(
@@ -923,10 +919,7 @@ fn resolver_second_resolve_is_noop() {
 
 #[test]
 fn promise_ctor_requires_new() {
-    // ECMA-262 §27.2.3.1 step 1 — Promise ctor mandate is structurally
-    // identical to WebIDL §3.7.1 step 1.2, unified under
-    // `CallShape::ConstructorOnly`.  Plan-memo
-    // `m4-12-pr-vm-native-constructor-only-flag-plan.md` §5 site #66.
+    // Promise(executor), ECMA-262 §27.5.3.1 step 1: an undefined NewTarget throws TypeError.
     super::assert_ctor_requires_new("Promise(function(){})", "Promise");
 }
 

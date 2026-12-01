@@ -162,10 +162,8 @@ pub(crate) fn assert_throws_preserves_bool(
     );
 }
 
-/// Assert that the bare-call expression `expr` throws the canonical
-/// `CallShape::ConstructorOnly` TypeError emitted at
-/// `vm/interpreter_call.rs::call_dispatch` (WebIDL §3.7.1 step 1.2 +
-/// ECMA-262 §27.2.3.1 step 1).
+/// Assert the VM-defined error message for a bare constructor call. For
+/// Promise(executor), ECMA-262 §27.5.3.1 step 1 requires TypeError.
 ///
 /// `interface` is the WebIDL Interface name (or core-VM ctor name —
 /// e.g. `"Promise"`) that appears between the single quotes in the

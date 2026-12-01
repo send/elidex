@@ -98,11 +98,8 @@ impl VmInner {
                     //     guards any construct-mode entry, so do NOT add a
                     //     `!mode.is_construct()` guard to it.)
                     match nf.shape {
-                        // WebIDL §3.7.1 (Interface object) creation algorithm
-                        // step 1.2 + ECMA-262 §27.2.3.1 step 1: `new`-only ctor
-                        // invoked bare (without `new`). Sibling of the ECMA-262
-                        // §10.2.1 step 4 `is_class_ctor && !mode.is_construct()`
-                        // gate at `push_js_call_frame`.
+                        // ConstructorOnly rejects bare calls. For Promise(executor), ECMA-262
+                        // §27.5.3.1 step 1 throws TypeError when NewTarget is undefined.
                         super::value::CallShape::ConstructorOnly if !mode.is_construct() => {
                             let name = self.strings.get_utf8(nf.name);
                             return Err(VmError::type_error(format!(
