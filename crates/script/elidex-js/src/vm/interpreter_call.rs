@@ -169,8 +169,9 @@ impl VmInner {
                     current_id = next_id;
                 }
                 ObjectKind::PromiseResolver { promise, is_reject } => {
-                    // ECMA-262 §27.2.1.3.1 / §27.2.1.3.2: invoking a Promise
-                    // resolve/reject function drops its capability slot.  GC
+                    // ECMA-262 CreateResolvingFunctions: invoking a Promise
+                    // resolve/reject function empties its promiseOrEmpty record
+                    // (resolve step 2.c / reject step 4.c).  GC
                     // must not run inside the native body since we're about
                     // to mutate the target promise and enqueue reactions.
                     let promise = *promise;

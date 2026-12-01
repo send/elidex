@@ -2,6 +2,7 @@
 //! filter-classification step (§6 *filter a node*).
 
 use elidex_ecs::{EcsDom, Entity};
+use elidex_script_session::ScriptFailure;
 
 use super::accepts;
 
@@ -115,12 +116,9 @@ impl NodeFilterResult {
 /// surface it via `Result`.
 #[derive(Debug)]
 pub enum FilterError {
-    /// The JS callback was already running for this traversal —
-    /// per WHATWG DOM §6 "is active" (*filter a node* step 1), re-entrant
-    /// invocation throws `InvalidStateError`.
-    AlreadyActive,
-    /// The JS callback threw — propagated up the traversal step.
-    Throw,
+    /// The callback failed; the engine holds the error and propagates it
+    /// when the traversal step returns (DOM §6 *filter a node* step 6).
+    Script(ScriptFailure),
 }
 
 /// Callback dispatch trait for filtered traversal.
@@ -134,8 +132,9 @@ pub enum FilterError {
 /// callback interface — `acceptNode(node)` returning a
 /// `FILTER_ACCEPT` / `FILTER_REJECT` / `FILTER_SKIP` constant.
 pub trait FilterAction {
-    /// Invoke the filter for `node`. Returns the parsed result or a
-    /// re-entrancy / propagated-throw error.
+    /// Invoke the filter for `node`. Returns the parsed result, or
+    /// [`FilterError::Script`] when the callback failed (the engine holds
+    /// the error and rethrows it when the traversal step returns).
     fn accept(&mut self, node: Entity) -> Result<NodeFilterResult, FilterError>;
 }
 

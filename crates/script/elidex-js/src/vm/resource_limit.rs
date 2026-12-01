@@ -1,0 +1,287 @@
+//! The resource-limit check site (P0a-1 §4.2 / §4.3,
+//! `docs/plans/2026-11-vm-stack-safety-guard-p0a1.md`) and its test-only
+//! injection (§4.4).
+//!
+//! [`check_entry`] is the one check site of the four VM entries
+//! ([`EntryKind`]): each entry calls it as its first statement (CP-3a after
+//! its argument coercions) and propagates its error.  There is no wrapper and
+//! no rewrite of the entry's result.  The probe itself (`ensure_stack`) is
+//! PR-1's / PR-1b's; until then the body is the `#[cfg(test)]` injection only,
+//! and a non-test build returns `Ok(())`.
+//!
+//! # Test-only injection
+//!
+//! [`inject`] arms one failure: the n-th check of one [`CheckKind`] on the
+//! current thread fails with C-1's kind ([`VmError::resource_limit`], or
+//! [`CompileErrorKind::ResourceLimit`] for [`CheckKind::Compile`]).  The rules:
+//!
+//! - **Per thread.**  The state is a thread-local, so tests running on
+//!   parallel threads never see each other's injection.
+//! - **One guard at a time.**  Arming while an [`Armed`] guard is alive (its
+//!   injection armed or already fired) panics: dropping the first guard would
+//!   otherwise disarm the second's injection.  `n` counts from the arming,
+//!   starting at 1; `n == 0` panics.
+//! - **Disarms after firing.**  The n-th check fails once; every later check
+//!   passes.  [`Armed::fired`] reports whether it fired.
+//! - **Scoped, so nothing leaks.**  [`inject`] returns an [`Armed`] guard;
+//!   dropping it (at the end of the test, or by unwinding from a failed
+//!   assertion) disarms and forgets the fired flag, so a later test on the
+//!   same thread (`--test-threads=1`) starts clean.  [`count`] restores its
+//!   state on exit the same way.
+//! - **Counting.**  [`count`] runs a body and returns how many checks of a
+//!   kind it performed, so a cell derives `n` from a dry run of the same body
+//!   instead of guessing it.  Counting and an armed injection are
+//!   independent; counts do not nest.
+//!
+//! The boundary hooks ([`compile_hook`], [`hook`]) sit at the entry of
+//! `compile_script`, `parse_json_str`, `stringify_for_structured_shortcut` and
+//! `dispatch_vm_simple_event`, each as one `#[cfg(test)]`-attributed statement.
+//! They are not production probe sites.
+
+use super::value::VmError;
+#[cfg(test)]
+use crate::compiler::{CompileError, CompileErrorKind};
+
+/// The four VM entries that carry a choke-point check (P0a-1 §4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryKind {
+    /// CP-1: `VmInner::with_call_mode`.
+    Call,
+    /// CP-2: `VmInner::resume_generator`.
+    Resume,
+    /// CP-3a: `call_wasm_exported_function`.  Its callers are behind
+    /// `engine`, like the wasm host module.
+    #[cfg_attr(not(feature = "engine"), allow(dead_code))]
+    WasmCall,
+    /// CP-3b: `instantiate_module`.  Its callers are behind `engine`.
+    #[cfg_attr(not(feature = "engine"), allow(dead_code))]
+    WasmInstantiate,
+}
+
+/// The one check site of the four entries (P0a-1 §4.2).  At P0a-1 its body
+/// is the test-only injection; a non-test build returns `Ok(())`.
+#[inline]
+pub(crate) fn check_entry(kind: EntryKind) -> Result<(), VmError> {
+    #[cfg(test)]
+    hook(CheckKind::Entry(kind))?;
+    #[cfg(not(test))]
+    let _ = kind;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) use injection::*;
+
+#[cfg(test)]
+mod injection {
+    use std::cell::RefCell;
+    use std::marker::PhantomData;
+
+    use super::{CompileError, CompileErrorKind, EntryKind, VmError};
+
+    /// A kind of check: one of the four entries, or one of the four boundary
+    /// hooks.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum CheckKind {
+        Entry(EntryKind),
+        /// The entry of `compile_script`.
+        Compile,
+        /// The entry of `parse_json_str`.
+        JsonParse,
+        /// The entry of `stringify_for_structured_shortcut`.
+        JsonStringify,
+        /// The entry of `dispatch_vm_simple_event`.
+        SimpleEventDispatch,
+    }
+
+    /// Where an injected failure lands: the n-th check (from 1, counted from
+    /// the arming) of that kind on this thread.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum InjectAt {
+        Entry(EntryKind, u32),
+        Compile(u32),
+        // Armed by the consumer slices' cells (P0b; P0a-1 §4.4).
+        #[allow(dead_code)]
+        JsonParse(u32),
+        // Armed by the consumer slices' cells (P0b; P0a-1 §4.4).
+        #[allow(dead_code)]
+        JsonStringify(u32),
+        // Its hook and its cell are behind `engine`.
+        #[cfg_attr(not(feature = "engine"), allow(dead_code))]
+        SimpleEventDispatch(u32),
+    }
+
+    impl InjectAt {
+        fn split(self) -> (CheckKind, u32) {
+            match self {
+                Self::Entry(k, n) => (CheckKind::Entry(k), n),
+                Self::Compile(n) => (CheckKind::Compile, n),
+                Self::JsonParse(n) => (CheckKind::JsonParse, n),
+                Self::JsonStringify(n) => (CheckKind::JsonStringify, n),
+                Self::SimpleEventDispatch(n) => (CheckKind::SimpleEventDispatch, n),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct State {
+        /// The armed failure: its kind and the checks left until it fires.
+        armed: Option<(CheckKind, u32)>,
+        /// The armed failure fired (cleared with the guard).
+        fired: bool,
+        /// An [`Armed`] guard is alive (set by [`inject`], cleared when the
+        /// guard drops).
+        live_guard: bool,
+        /// An active [`count`]: its kind and the checks seen so far.
+        counting: Option<(CheckKind, u32)>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::default();
+    }
+
+    /// Record one check of `kind`; true when the armed failure fires here.
+    fn record(kind: CheckKind) -> bool {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some((k, seen)) = s.counting.as_mut() {
+                if *k == kind {
+                    *seen += 1;
+                }
+            }
+            match s.armed {
+                Some((k, left)) if k == kind => {
+                    if left == 1 {
+                        s.armed = None;
+                        s.fired = true;
+                        true
+                    } else {
+                        s.armed = Some((k, left - 1));
+                        false
+                    }
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// The hook of a check whose failure is a [`VmError`] (the entries and
+    /// the three VM boundary hooks).
+    pub(crate) fn hook(kind: CheckKind) -> Result<(), VmError> {
+        if record(kind) {
+            Err(VmError::resource_limit())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The hook at the entry of `compile_script`.
+    pub(crate) fn compile_hook() -> Result<(), CompileError> {
+        if record(CheckKind::Compile) {
+            Err(CompileError {
+                kind: CompileErrorKind::ResourceLimit,
+                message: super::super::error::STACK_EXHAUSTED_MSG.to_string(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The guard of an armed injection.  Dropping it disarms the injection
+    /// and clears the fired flag.  Not `Send`: the state it guards is this
+    /// thread's.
+    #[must_use = "dropping the guard disarms the injection"]
+    pub(crate) struct Armed {
+        _thread_bound: PhantomData<*const ()>,
+    }
+
+    impl Armed {
+        /// Whether the armed failure has fired.  Takes the guard so the
+        /// question is asked of a live injection on this thread.
+        #[allow(clippy::unused_self)]
+        pub(crate) fn fired(&self) -> bool {
+            STATE.with(|s| s.borrow().fired)
+        }
+    }
+
+    impl Drop for Armed {
+        fn drop(&mut self) {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.armed = None;
+                s.fired = false;
+                s.live_guard = false;
+            });
+        }
+    }
+
+    /// Arm one failure at `at`.  Panics when another [`Armed`] guard is
+    /// alive (armed or fired) or when `n == 0`.
+    pub(crate) fn inject(at: InjectAt) -> Armed {
+        let (kind, n) = at.split();
+        assert!(n >= 1, "inject: n counts from 1 ({at:?})");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            assert!(
+                !s.live_guard,
+                "inject: an Armed guard is still alive (armed: {:?}, fired: {})",
+                s.armed, s.fired
+            );
+            s.armed = Some((kind, n));
+            s.fired = false;
+            s.live_guard = true;
+        });
+        Armed {
+            _thread_bound: PhantomData,
+        }
+    }
+
+    /// Restores the counting slot when [`count`] exits, unwinding included.
+    struct CountScope;
+
+    impl Drop for CountScope {
+        fn drop(&mut self) {
+            STATE.with(|s| s.borrow_mut().counting = None);
+        }
+    }
+
+    /// Run `body` and return its value with the number of checks of `kind`
+    /// it performed.  Panics when a count is already active.
+    pub(crate) fn count<R>(kind: CheckKind, body: impl FnOnce() -> R) -> (R, u32) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            assert!(s.counting.is_none(), "count: counts do not nest");
+            s.counting = Some((kind, 0));
+        });
+        let scope = CountScope;
+        let value = body();
+        let seen = STATE.with(|s| s.borrow().counting.map_or(0, |(_, seen)| seen));
+        drop(scope);
+        (value, seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "an Armed guard is still alive")]
+    fn inject_while_a_fired_guard_is_alive_panics() {
+        let first = inject(InjectAt::Entry(EntryKind::Call, 1));
+        assert!(check_entry(EntryKind::Call).is_err());
+        assert!(first.fired());
+        // The first injection has fired (nothing is armed), but its guard is
+        // alive: a second arming would be disarmed by the first guard's drop.
+        let _second = inject(InjectAt::Entry(EntryKind::Call, 1));
+    }
+
+    #[test]
+    fn inject_after_the_guard_dropped_arms_afresh() {
+        drop(inject(InjectAt::Entry(EntryKind::Call, 1)));
+        let second = inject(InjectAt::Entry(EntryKind::Call, 1));
+        assert!(!second.fired());
+        assert!(check_entry(EntryKind::Call).is_err());
+        assert!(second.fired());
+    }
+}

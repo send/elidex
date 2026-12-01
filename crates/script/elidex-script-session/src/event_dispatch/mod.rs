@@ -8,6 +8,7 @@ use elidex_ecs::{EcsDom, Entity, ShadowRoot, ShadowRootMode, SlottedMarker, MAX_
 use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
+use crate::outcome::ScriptFailure;
 
 /// Mutable dispatch state flags, set by event handler methods
 /// (`preventDefault`, `stopPropagation`, `stopImmediatePropagation`).
@@ -503,7 +504,11 @@ pub fn script_dispatch_event_core(
                     }
                 }
 
-                engine.call_listener(
+                // DOM §2.9 *inner invoke* step 2.13: a listener that throws
+                // is reported and the loop continues. On `Err` the engine has
+                // already reported it, so nothing differs from `Ok`: the once
+                // removal above (step 2.5) stands.
+                let _: Result<(), ScriptFailure> = engine.call_listener(
                     entry.id,
                     event,
                     *entity,

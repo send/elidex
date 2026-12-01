@@ -423,6 +423,8 @@ pub(in crate::vm) fn stringify_for_structured_shortcut(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
 ) -> Result<Option<String>, VmError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::JsonStringify)?;
     stringify_impl(ctx, value, JsValue::Undefined, JsValue::Undefined, true)
 }
 

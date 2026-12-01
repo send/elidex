@@ -28,6 +28,7 @@ use elidex_dom_api::traversal::{
 };
 use elidex_dom_api::NodeIteratorState;
 use elidex_ecs::Entity;
+use elidex_script_session::ScriptFailure;
 
 use super::super::shape;
 use super::super::value::{
@@ -264,6 +265,7 @@ where
         let state = guard
             .get_mut(&iterator_id)
             .ok_or_else(|| detached(method))?;
+        // DOM §6 *filter a node* step 1; moves to elidex-dom-api under #11-traversal-filter-active-flag-in-host.
         if state.active {
             return Err(VmError::dom_exception(
                 invalid_state_sid,
@@ -276,31 +278,27 @@ where
         (state.clone(), state.filter_object_id)
     };
 
-    let result = {
+    let found: Option<Entity> = {
         let mut filter = JsFilter::new(ctx, filter_id);
         let dom_ptr: *const elidex_ecs::EcsDom = std::ptr::from_ref(filter.ctx.host().dom());
         // SAFETY: stable `&EcsDom` for the duration of this call.
         let dom = unsafe { &*dom_ptr };
-        let step_result = step(&mut state_snapshot, dom, &mut filter);
-        if let Some(err) = filter.take_pending_error() {
-            // Write back active-flag clear before propagating throw.
-            commit_state(filter.ctx, iterator_id, &state_snapshot, false);
-            return Err(err);
+        match step(&mut state_snapshot, dom, &mut filter) {
+            // DOM §6 *filter* step 6: unset the active flag and rethrow.
+            Err(FilterError::Script(ScriptFailure)) => {
+                let err = filter.take_script_error();
+                commit_state(filter.ctx, iterator_id, &state_snapshot, false);
+                return Err(err);
+            }
+            Ok(found) => found,
         }
-        step_result
     };
 
     commit_state(ctx, iterator_id, &state_snapshot, false);
 
-    match result {
-        Ok(Some(e)) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
-        // `FilterError::Throw` arm shares this body — the filter's
-        // pending_error was already surfaced before reaching here.
-        Ok(None) | Err(FilterError::Throw) => Ok(JsValue::Null),
-        Err(FilterError::AlreadyActive) => Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_state_error,
-            format!("Failed to execute '{method}' on 'NodeIterator': filter is already active."),
-        )),
+    match found {
+        Some(e) => Ok(JsValue::Object(ctx.vm.create_element_wrapper(e))),
+        None => Ok(JsValue::Null),
     }
 }
 

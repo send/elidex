@@ -13,10 +13,11 @@
 //! - [`create_promise`] — public helper used by the constructor.
 //! - Registration lives in [`globals::register_promise_global`].
 
+use super::natives_promise_reaction::{run_reaction, then_impl_internal};
 use super::shape;
 use super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseState, PromiseStatus,
-    PropertyStorage, Reaction, ReactionKind, VmError,
+    PropertyStorage, Reaction, ReactionKind, ReactionTarget, VmError,
 };
 use super::VmInner;
 
@@ -30,16 +31,17 @@ use super::VmInner;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Microtask {
     /// A pending Promise reaction: run `handler(resolution)` (or propagate
-    /// the resolution directly if `handler` is `None`) and settle `capability`
-    /// accordingly.  `capability` is `None` for reactions whose derived
-    /// promise is never observed (the async-function driver and Promise
-    /// combinator per-item subscribers), which skips allocation of that
-    /// otherwise-wasted Promise.  Mirrors ECMA-262 §27.2.1.3
-    /// `NewPromiseReactionJob`.
+    /// the resolution directly if `handler` is `None`) and settle `target`
+    /// accordingly.  `target` is [`ReactionTarget::Internal`] for reactions
+    /// whose derived promise is never observed (the async-function driver,
+    /// the stream start / pull / cancel steps and the Promise combinator
+    /// per-item subscribers), which skips allocation of that otherwise-wasted
+    /// Promise and names the owner a failed handler call settles.  Mirrors
+    /// ECMA-262 `NewPromiseReactionJob`.
     PromiseReaction {
         kind: ReactionKind,
         handler: Option<ObjectId>,
-        capability: Option<ObjectId>,
+        target: ReactionTarget,
         resolution: JsValue,
     },
     /// A bare callback enqueued via `globalThis.queueMicrotask(fn)`
@@ -105,57 +107,105 @@ pub(super) fn create_resolver_pair(vm: &mut VmInner, promise: ObjectId) -> (Obje
     (resolve, reject)
 }
 
+/// The answer of an owner-settling gate: whether the settle took effect.
+///
+/// Each owner channel has a gate that makes a settle a no-op once the owner
+/// is final: [`settle_promise_gated`]'s already-resolved check
+/// (ECMA-262 CreateResolvingFunctions, the resolve function's step 2.a and
+/// the reject function's step 4.a: "If promiseOrEmpty.[[Value]] is empty,
+/// return undefined"), `host::readable_stream`'s `error_stream` on a stream
+/// that is not readable (Streams *ReadableStreamDefaultControllerError*
+/// step 2) and `readable_stream::fail_step`'s missing-entry guard.  The spec
+/// returns early there; this type returns that early return as a value, so
+/// a caller holding a failure can report it instead of losing it when the
+/// owner is already final (plan P0a-1 §5.5 "An owner already final").
+/// elidex-internal: no spec counterpart (§5.6).
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settle {
+    /// The gate let the settle through: the owner was not final and the
+    /// settle has been applied (for a promise, it is settled or locked in
+    /// to the promise it adopted).
+    Applied,
+    /// The gate's early return: the owner was already final and nothing
+    /// changed.
+    AlreadyFinal,
+}
+
 /// Settle `promise` from an external `PromiseResolver` invocation.
 ///
-/// Idempotent via the promise's `already_resolved` flag — the spec models
-/// this as an `[[AlreadyResolved]]` record shared between the resolve /
-/// reject pair (§27.2.1.3 step 2).  Checking `status == Pending` alone is
-/// not sufficient: when `resolve(p2)` adopts a pending thenable, the
-/// outer promise stays `Pending` until `p2` settles, but any subsequent
-/// resolver call must still be a no-op.
-///
-/// Promise-value pass-through (`resolve(p2)` where `p2` is a Promise):
-/// the spec (§27.2.1.3.2 PromiseResolveThenableJob) would schedule a
-/// microtask to call `p2.then(resolve, reject)` asynchronously.  Here we
-/// just register reactions synchronously via `then_impl`, which preserves
-/// the observable "resolve with a pending promise ⇒ stay pending until
-/// that promise settles" invariant.  Arbitrary thenables are not yet
-/// assimilated — see the PR2 plan "Test262 alignment" note.
+/// The native-facing wrapper over [`settle_promise_gated`]: the resolver
+/// natives return `undefined` whether or not the gate applied the settle,
+/// so the gate's answer is discarded here.
 pub(super) fn settle_promise(
     vm: &mut VmInner,
     promise: ObjectId,
     is_reject: bool,
     value: JsValue,
 ) -> Result<JsValue, VmError> {
+    let _ = settle_promise_gated(vm, promise, is_reject, value);
+    Ok(JsValue::Undefined)
+}
+
+/// The gated core of [`settle_promise`]: settle `promise` and answer
+/// whether the already-resolved gate let it through.
+///
+/// Idempotent via the promise's `already_resolved` flag — the spec models
+/// this as CreateResolvingFunctions' `promiseOrEmpty` record (step 1)
+/// shared between the resolve / reject pair: the first call empties it
+/// (resolve step 2.c / reject step 4.c) and a later call returns early
+/// (resolve step 2.a / reject step 4.a).  Checking `status == Pending` alone is
+/// not sufficient: when `resolve(p2)` adopts a pending thenable, the
+/// outer promise stays `Pending` until `p2` settles, but any subsequent
+/// resolver call must still be a no-op.
+///
+/// Promise-value pass-through (`resolve(p2)` where `p2` is a Promise):
+/// the spec (NewPromiseResolveThenableJob, queued by CreateResolvingFunctions'
+/// resolve step 2.k-l) would schedule a
+/// microtask to call `p2.then(resolve, reject)` asynchronously.  Here we
+/// just register reactions synchronously via `then_impl`, which preserves
+/// the observable "resolve with a pending promise ⇒ stay pending until
+/// that promise settles" invariant.  Arbitrary thenables are not yet
+/// assimilated — see the PR2 plan "Test262 alignment" note.
+///
+/// `promise` not being a Promise answers `AlreadyFinal`: nothing was
+/// settled, so a caller holding a failure takes its report branch (the
+/// fail-safe direction for a case no caller is expected to reach).
+pub(super) fn settle_promise_gated(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    is_reject: bool,
+    value: JsValue,
+) -> Settle {
     // AlreadyResolved check: once any resolver call has fired (either
     // settling directly or adopting a pending thenable), subsequent calls
     // become no-ops even while `status` is still `Pending`.
     {
         let ObjectKind::Promise(state) = &mut vm.get_object_mut(promise).kind else {
-            return Ok(JsValue::Undefined);
+            return Settle::AlreadyFinal;
         };
         if state.already_resolved {
-            return Ok(JsValue::Undefined);
+            return Settle::AlreadyFinal;
         }
         state.already_resolved = true;
     }
 
-    // resolve(thisPromise) — §27.2.1.3.2 step 7: reject with a
-    // SelfResolutionError-ish TypeError (spec step 7.a).
+    // resolve(thisPromise) — CreateResolvingFunctions resolve step 2.d:
+    // reject with a TypeError (step 2.d.i-ii).
     if !is_reject {
         if let JsValue::Object(resolution_id) = value {
             if resolution_id == promise {
                 let err = VmError::type_error("Chaining cycle detected for promise");
                 let reason = vm.vm_error_to_thrown(&err);
                 reject_promise(vm, promise, reason);
-                return Ok(JsValue::Undefined);
+                return Settle::Applied;
             }
             // If resolution is a Promise, wait for it to settle and then
-            // propagate (equivalent to §27.2.1.3.2 thenable assimilation
-            // for the restricted case where the thenable is a real Promise).
+            // propagate (equivalent to NewPromiseResolveThenableJob's
+            // thenable assimilation for the restricted case where the thenable is a real Promise).
             if matches!(vm.get_object(resolution_id).kind, ObjectKind::Promise(_)) {
                 forward_promise(vm, resolution_id, promise);
-                return Ok(JsValue::Undefined);
+                return Settle::Applied;
             }
         }
     }
@@ -165,11 +215,11 @@ pub(super) fn settle_promise(
     } else {
         fulfill_promise(vm, promise, value);
     }
-    Ok(JsValue::Undefined)
+    Settle::Applied
 }
 
 /// Transition `promise` to Fulfilled and queue each fulfill reaction.
-fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
+pub(super) fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
     let reactions = {
         let obj = vm.get_object_mut(promise);
         let ObjectKind::Promise(state) = &mut obj.kind else {
@@ -196,7 +246,7 @@ fn fulfill_promise(vm: &mut VmInner, promise: ObjectId, value: JsValue) {
 /// Also tracks unhandled rejections: if no reject reactions were attached
 /// when we settle, add the promise to `VmInner::pending_rejections` so the
 /// end-of-drain check can warn about it.
-fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
+pub(super) fn reject_promise(vm: &mut VmInner, promise: ObjectId, reason: JsValue) {
     let (reactions, unhandled) = {
         let obj = vm.get_object_mut(promise);
         let ObjectKind::Promise(state) = &mut obj.kind else {
@@ -238,7 +288,7 @@ fn forward_promise(vm: &mut VmInner, src: ObjectId, dst: ObjectId) {
     let relay = |kind| Reaction {
         kind,
         handler: None,
-        capability: Some(dst),
+        target: ReactionTarget::Capability(dst),
     };
     match status {
         PromiseStatus::Fulfilled => enqueue_reaction(vm, relay(ReactionKind::Fulfill), result),
@@ -253,11 +303,11 @@ fn forward_promise(vm: &mut VmInner, src: ObjectId, dst: ObjectId) {
 }
 
 /// Enqueue a single reaction as a PromiseReaction microtask.
-fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
+pub(super) fn enqueue_reaction(vm: &mut VmInner, reaction: Reaction, resolution: JsValue) {
     vm.microtask_queue.push_back(Microtask::PromiseReaction {
         kind: reaction.kind,
         handler: reaction.handler,
-        capability: reaction.capability,
+        target: reaction.target,
         resolution,
     });
 }
@@ -323,10 +373,10 @@ fn drain_queue_pass(vm: &mut VmInner) {
             Microtask::PromiseReaction {
                 kind,
                 handler,
-                capability,
+                target,
                 resolution,
             } => {
-                run_reaction(vm, kind, handler, capability, resolution);
+                run_reaction(vm, kind, handler, target, resolution);
             }
             Microtask::Callback { func } => {
                 run_callback(vm, func);
@@ -588,12 +638,17 @@ fn dispatch_unhandled_rejection_event(
         // outlives the call, whose own `args` rooting ends on return:
         // the flag sync reads the event object after it).
         let mut g = vm.push_temp_root(JsValue::Object(event_obj_id));
-        // Errors swallowed — dispatch is a fire-and-forget host hook.
-        let _ = g.call(
+        // WHATWG DOM §2.9 *inner invoke* step 2.13: a listener that throws
+        // (or whose entry fails) is reported and the loop continues with the
+        // next listener; the `once` removal above and the prune below stand
+        // on every outcome (reported through [`VmInner::report_exception`]).
+        if let Err(err) = g.call(
             func_id,
             JsValue::Object(doc_wrapper),
             &[JsValue::Object(event_obj_id)],
-        );
+        ) {
+            g.report_exception("JS unhandledrejection Listener Error", &err);
+        }
         let mut should_break = false;
         if let ObjectKind::Event {
             default_prevented,
@@ -647,60 +702,6 @@ fn dispatch_unhandled_rejection_event(
 fn run_callback(vm: &mut VmInner, func: ObjectId) {
     if let Err(e) = vm.call(func, JsValue::Undefined, &[]) {
         eprintln!("queueMicrotask callback threw: {e}");
-    }
-}
-
-/// Execute a single PromiseReaction (ECMA-262 §27.2.1.3 NewPromiseReactionJob).
-///
-/// - If the reaction has a handler, call `handler(resolution)`:
-///   - success ⇒ resolve `capability` with the return value
-///   - throw ⇒ reject `capability` with the thrown value
-/// - No handler ⇒ propagate the resolution directly: Fulfill-kind
-///   resolves the capability; Reject-kind rejects it (spec default
-///   passthrough behaviour).
-/// - `capability` is `None` for internal subscribers (async-function
-///   driver / combinator per-item reactions) that never observe the
-///   derived promise — the handler runs for its side effect and the
-///   result is discarded.
-fn run_reaction(
-    vm: &mut VmInner,
-    kind: ReactionKind,
-    handler: Option<ObjectId>,
-    capability: Option<ObjectId>,
-    resolution: JsValue,
-) {
-    let Some(handler) = handler else {
-        // Default passthrough — Fulfill propagates the resolution, Reject
-        // propagates as a rejection reason.  This path is how
-        // `forward_promise` relays a settled source to an outer promise
-        // whose resolver has already fired (so `already_resolved` is set);
-        // the gate in `settle_promise` would reject the relay.
-        // `forward_promise` always supplies a capability; the `None`
-        // branch here is defensive.
-        if let Some(cap) = capability {
-            if kind == ReactionKind::Reject {
-                reject_promise(vm, cap, resolution);
-            } else {
-                fulfill_promise(vm, cap, resolution);
-            }
-        }
-        return;
-    };
-    match vm.call(handler, JsValue::Undefined, &[resolution]) {
-        Ok(value) => {
-            if let Some(cap) = capability {
-                let _ = settle_promise(vm, cap, false, value);
-            }
-        }
-        Err(e) => {
-            if let Some(cap) = capability {
-                let thrown = vm.vm_error_to_thrown(&e);
-                let _ = settle_promise(vm, cap, true, thrown);
-            }
-            // No capability → internal caller (async driver, combinator
-            // subscribe) owns any error semantics; handlers for those
-            // paths are fn-pointer natives that drive their own state.
-        }
     }
 }
 
@@ -875,22 +876,6 @@ pub(super) fn native_queue_microtask(
     Ok(JsValue::Undefined)
 }
 
-/// Thin wrapper around [`then_impl`] for callers that already hold the
-/// fulfil/reject handler ObjectIds (e.g. async-function driver
-/// continuations).  Skips the derived-promise allocation — the internal
-/// handlers settle the wrapper Promise directly, so the capability
-/// would be immediately unreachable anyway.
-pub(super) fn subscribe_then(
-    vm: &mut VmInner,
-    src: ObjectId,
-    on_fulfilled: ObjectId,
-    on_rejected: ObjectId,
-) {
-    // `then_impl_internal` only errors if the src isn't a Promise;
-    // callers here are expected to have verified that already.
-    let _ = then_impl_internal(vm, src, Some(on_fulfilled), Some(on_rejected), None);
-}
-
 /// User-visible `.then` entry: always allocates a derived Promise and
 /// returns it as the result of the call.
 pub(super) fn then_impl(
@@ -900,62 +885,12 @@ pub(super) fn then_impl(
     on_rejected: Option<ObjectId>,
 ) -> Result<JsValue, VmError> {
     let capability = create_promise(vm);
-    then_impl_internal(vm, src, on_fulfilled, on_rejected, Some(capability))?;
+    then_impl_internal(
+        vm,
+        src,
+        on_fulfilled,
+        on_rejected,
+        ReactionTarget::Capability(capability),
+    )?;
     Ok(JsValue::Object(capability))
-}
-
-/// Internal entry: registers reactions against `src`, optionally with a
-/// derived Promise `capability` that settles on each reaction's result.
-/// `capability = None` elides the wasted Promise allocation for internal
-/// subscribers (async driver continuations, Promise combinator per-item
-/// reactions) that don't observe the derived promise.
-///
-/// The capability-bearing path is the user-visible `.then` / `.catch` /
-/// `.finally`; those go through [`then_impl`] which always supplies
-/// `Some`.
-pub(super) fn then_impl_internal(
-    vm: &mut VmInner,
-    src: ObjectId,
-    on_fulfilled: Option<ObjectId>,
-    on_rejected: Option<ObjectId>,
-    capability: Option<ObjectId>,
-) -> Result<(), VmError> {
-    let fulfill_r = Reaction {
-        kind: ReactionKind::Fulfill,
-        handler: on_fulfilled,
-        capability,
-    };
-    let reject_r = Reaction {
-        kind: ReactionKind::Reject,
-        handler: on_rejected,
-        capability,
-    };
-
-    // Inspect the source promise's status; if still Pending, attach
-    // reactions.  Otherwise queue the matching reaction immediately so that
-    // `.then` on an already-settled promise still fires asynchronously.
-    let (status, resolution) = {
-        let ObjectKind::Promise(state) = &mut vm.get_object_mut(src).kind else {
-            unreachable!("then_impl_internal caller verified Promise kind");
-        };
-        // Mark as handled once any reject reaction is attached so the
-        // end-of-drain unhandled-rejection scan doesn't warn.
-        if on_rejected.is_some() {
-            state.handled = true;
-        }
-        match state.status {
-            PromiseStatus::Pending => {
-                state.fulfill_reactions.push(fulfill_r);
-                state.reject_reactions.push(reject_r);
-                (PromiseStatus::Pending, JsValue::Undefined)
-            }
-            other => (other, state.result),
-        }
-    };
-    match status {
-        PromiseStatus::Fulfilled => enqueue_reaction(vm, fulfill_r, resolution),
-        PromiseStatus::Rejected => enqueue_reaction(vm, reject_r, resolution),
-        PromiseStatus::Pending => {}
-    }
-    Ok(())
 }

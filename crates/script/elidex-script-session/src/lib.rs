@@ -23,6 +23,7 @@ mod host_effects;
 mod identity_map;
 mod mutation;
 mod navigation;
+mod outcome;
 pub mod scripting;
 mod session;
 mod types;
@@ -63,6 +64,7 @@ pub use navigation::{
     NavigationRequest, NavigationType, OpenTabRequest, SerializedState, WindowOpenDisposition,
     WindowOpenIntent,
 };
+pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
 pub use session::{CssomSheetState, SessionCore};
 pub use types::{ComponentKind, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState};

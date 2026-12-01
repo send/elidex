@@ -29,7 +29,33 @@ use stmt::compile_stmt;
 /// Compilation error.
 #[derive(Debug)]
 pub struct CompileError {
+    pub kind: CompileErrorKind,
     pub message: String,
+}
+
+/// The kind of a [`CompileError`] (P0 umbrella §4 C-1,
+/// `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileErrorKind {
+    /// A verdict about the source: a parse or scope error, a construct the
+    /// compiler rejects, or a cap determined by the input (the parser's
+    /// source-size / AST-node limits and `MAX_NESTING_DEPTH` — the same
+    /// source fails the same way at any depth; P0a-1 §4.1 item 4).
+    Syntax,
+    /// A probe found too little stack while compiling: not a verdict about
+    /// the source (ECMA-262 §17 paragraph 3: not an early error).  Mapped to
+    /// `VmErrorKind::ResourceLimit` by `VmInner::eval`.  Not yet mapped at
+    /// the other two `compile_script` callers: `native_import_scripts`
+    /// (`vm/host/worker_scope.rs`, P0b-VM-1 D-11) and `lazy_compile_handler`
+    /// (`vm/host/event_handler_attrs.rs`, P0b-L3 D-1).
+    ResourceLimit,
+}
+
+impl CompileError {
+    /// True for [`CompileErrorKind::ResourceLimit`] only.
+    pub fn is_resource_limit(&self) -> bool {
+        self.kind == CompileErrorKind::ResourceLimit
+    }
 }
 
 impl std::fmt::Display for CompileError {
@@ -140,15 +166,19 @@ pub fn compile(
 
 /// Convenience: parse + analyze + compile in one step.
 pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::compile_hook()?;
     let output = crate::parse_script(source);
     if !output.errors.is_empty() {
         return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
             message: format!("parse errors: {:?}", output.errors),
         });
     }
     let analysis = crate::analyze_scopes(&output.program);
     if !analysis.errors.is_empty() {
         return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
             message: format!("scope errors: {:?}", analysis.errors),
         });
     }

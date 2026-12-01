@@ -129,7 +129,7 @@ pub(crate) fn create_body_backed_stream(vm: &mut VmInner, bytes: Vec<u8>) -> Obj
             "Failed to materialise body stream: payload exceeds 4 GiB Uint8Array view limit",
         );
         let reason = g_c.vm_error_to_thrown(&err);
-        error_stream(&mut g_c, stream_id, reason);
+        let _ = error_stream(&mut g_c, stream_id, reason);
     } else if bytes_len == 0 {
         finalize_close(&mut g_c, stream_id);
     }

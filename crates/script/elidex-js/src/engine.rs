@@ -14,7 +14,7 @@ use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
     IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ParentMessage,
-    ScriptContext, ScriptEngine, StorageChange, WindowOpenIntent,
+    ScriptContext, ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
 };
 
 use crate::vm::host_data::HostData;
@@ -166,6 +166,24 @@ impl ElidexJsEngine {
     }
 }
 
+/// The one place `EvalResult`'s `outcome.is_err() <=> error.is_some()`
+/// pairing is built: a failure carries its message in `error`.  The message
+/// is [`VmInner::exception_text`] of the failure (one formatter for one
+/// `VmError`), produced by the caller while the thrown value is still live
+/// (`drain_timers` does so at fire time).
+fn eval_result(r: Result<(), String>) -> EvalResult {
+    match r {
+        Ok(()) => EvalResult {
+            outcome: Ok(()),
+            error: None,
+        },
+        Err(e) => EvalResult {
+            outcome: Err(ScriptFailure),
+            error: Some(e),
+        },
+    }
+}
+
 impl Default for ElidexJsEngine {
     fn default() -> Self {
         Self::new()
@@ -178,26 +196,15 @@ impl ScriptEngine for ElidexJsEngine {
         // this browsing context (a sandboxed iframe without `allow-scripts`,
         // §8.1.3.4), the script does not run — a silent success, not an error.
         if !self.scripts_allowed() {
-            return EvalResult {
-                success: true,
-                error: None,
-            };
+            return eval_result(Ok(()));
         }
         // Assume-bound (BATCH-BIND model): the caller's batch bracket
         // (`bind`/`unbind` or `with_bound`) has bound the VM; `_ctx` is ignored
         // here so the bound raw pointers stay valid. `vm.eval` runs the full
         // post-script microtask + task + CE checkpoint internally (HTML §8.1.4.4
         // "clean up after running script").
-        match self.vm.eval(source) {
-            Ok(_) => EvalResult {
-                success: true,
-                error: None,
-            },
-            Err(e) => EvalResult {
-                success: false,
-                error: Some(e.to_string()),
-            },
-        }
+        let r = self.vm.eval(source).map(|_| ());
+        eval_result(r.map_err(|e| self.vm.inner.exception_text(&e)))
     }
 
     fn call_listener(
@@ -208,7 +215,7 @@ impl ScriptEngine for ElidexJsEngine {
         passive: bool,
         is_handler: bool,
         _ctx: &mut ScriptContext<'_>,
-    ) {
+    ) -> Result<(), ScriptFailure> {
         // Fail-loud BATCH-BIND contract, for every listener kind: dispatch runs
         // assuming bound (see the `ElidexJsEngine` BATCH-BIND doc). The batch-bind bracket in
         // pipeline.rs relies on this assert, independent of whether a
@@ -241,10 +248,10 @@ impl ScriptEngine for ElidexJsEngine {
         //    step 2, which processes only listeners "whose removed is
         //    false").
         let Some(host) = self.vm.host_data() else {
-            return;
+            return Ok(());
         };
         let Some(listener_obj_id) = host.get_listener(listener_id) else {
-            return;
+            return Ok(());
         };
 
         // 2. Build target / currentTarget wrappers via the cached
@@ -272,7 +279,7 @@ impl ScriptEngine for ElidexJsEngine {
                 .inner
                 .create_event_object(event, target_wrapper, current_wrapper, passive);
         let mut g = self.vm.push_temp_root(JsValue::Object(event_obj_id));
-        let _ = g.call(
+        let called = g.call(
             listener_obj_id,
             JsValue::Object(current_wrapper),
             &[JsValue::Object(event_obj_id)],
@@ -290,6 +297,13 @@ impl ScriptEngine for ElidexJsEngine {
         }
         // `g` drops here; restores stack to pre-push length, even
         // if the listener body panicked under `catch_unwind`.
+        drop(g);
+        // WHATWG DOM §2.9 *inner invoke* step 2.13.1: a listener that throws
+        // is reported through `VmInner::report_exception`.
+        called.map(|_| ()).map_err(|err| {
+            self.vm.inner.report_exception("JS Listener Error", &err);
+            ScriptFailure
+        })
     }
 
     fn remove_listener(&mut self, listener_id: ListenerId) {
@@ -343,16 +357,7 @@ impl ScriptEngine for ElidexJsEngine {
             .inner
             .drain_timers(Instant::now())
             .into_iter()
-            .map(|r| match r {
-                Ok(()) => EvalResult {
-                    success: true,
-                    error: None,
-                },
-                Err(e) => EvalResult {
-                    success: false,
-                    error: Some(e.to_string()),
-                },
-            })
+            .map(eval_result)
             .collect()
     }
 
