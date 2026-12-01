@@ -24,16 +24,23 @@ unnumbered, keyed to the PR-3 Rev 3.2 commit (PR-3 R2 at `553c4db5` folded, PR-3
 stays in `vm/host/`; §1 Out names which review its "R1" / "R2" findings are; §1.1's PR-1b row says the helper is not
 an item PR-1b gates (still three for PR-3, seven in all); §6 cites the rejection dispatch by function name and the
 PR-1b check's block with the helper; §7 names every file P0a-1 (#817) shares with PR-3.
+Unnumbered, keyed to the commit of PR-3 Rev 3.3 (PM 1321, PM 1322, the focused re-check of `553c4db5..6c6220cf`):
+**PM 1321** adds the slice PR-4 after PR-3 — `AbortSignal.timeout`'s entry out of the setTimeout/setInterval id space,
+receiver of `#11-abortsignal-timeout-shares-timer-id-space` (the list below, §1 Out, §1.1, §5, §6, §7); **PM 1322**
+fixes the stacked-landing mechanics (§5 "Landing shape"); re-check MIN-1 → §7 names `vm/host/abort.rs`; MIN-3 → §4
+D-1 (the report after a throwing handler; wording only, (A″) not reopened); P0a-1 landed as `c74d6db8` (§7).
 Next, in PM 1296's order (§7): the umbrella's full re-review (done; this fold) → PR-2's slice review → PR-1's §4.4
 focused re-check → `/elidex-plan-review` R2 on PR-3. Not ratified. Lane: VM P4. Slot
 owner: VM P4 (registered PM 984; design
-frame PM 987). Edge-dense (§2 and PR-3 §4.0: six coupled invariants), so the work is an umbrella plus three per-PR
-plans, each reviewed before code (CLAUDE.md "Edge-dense work"; `/elidex-plan-review` "When to invoke", the base case
+frame PM 987). Edge-dense (§2 and PR-3 §4.0: six coupled invariants), so the work is an umbrella plus per-PR
+plans (three written, PR-4's to come, PM 1321), each reviewed before code (CLAUDE.md "Edge-dense work"; `/elidex-plan-review` "When to invoke", the base case
 for a per-PR slice under an approved umbrella):
 
 - **PR-1** — re-arm termination (D-2): `docs/plans/2026-11-vm-timer-rearm-termination.md`.
 - **PR-2** — re-arm clock (D-1): `docs/plans/2026-11-vm-timer-rearm-clock.md`.
 - **PR-3** — fire order (HTML run steps after a timeout, step 4.2; invariant (f)): `docs/plans/2026-11-vm-timer-fire-order.md`.
+- **PR-4** — `AbortSignal.timeout`'s own key, out of the setTimeout/setInterval id space (PM 1321; §5): its per-PR plan
+  is not written yet.
 
 This umbrella holds what the PRs share and states it once: the defect, the spec basis, the §2 edge-matrix for
 invariants (a)–(e), the two decisions at umbrella altitude, the split and its order, the shared test rule, the landing
@@ -123,7 +130,9 @@ timer initialization steps, step 6 (nesting defect (b), §1.1), not a terminatio
 
 **In**: the cadence (D-1, PR-2), drain termination for re-arms with the drain's stop (D-2, PR-1) and the fire order
 of the timer heap (invariant (f), PR-3 §4.0: the start-order tie-break), with the doc / comment rewrites that state
-any of them, the re-derived cells and the new cells. The file-level lists are in each per-PR plan's §1.
+any of them, the re-derived cells and the new cells. The file-level lists are in each per-PR plan's §1. After PR-3,
+the slice PR-4 (PM 1321; §5) fixes `#11-abortsignal-timeout-shares-timer-id-space` (§1 Out); its scope is §5's
+paragraph and its file list will be its own plan's.
 
 The program is core VM: no engine-independent timer crate exists to route through (`git grep -l -i
 'setInterval\|TimerQueue\|timer_queue' -- crates` hits only `crates/script/elidex-js/src`), so the Layering mandate
@@ -189,6 +198,13 @@ are written only in `vm/natives_timer.rs`; no algorithm moves into `vm/host/` an
   and does not depend on ids (PR-3 §4.1). Not fixed by this program. Receiver: the registered slot
   `#11-vm-timer-id-wrap-collision` (owner VM P4; PM 1279); what the PM re-points on its row at the stacked landing
   and at PR-3's landing is in §6.
+- **`AbortSignal.timeout` in the setTimeout/setInterval id space** (pre-existing; PM 1321): its id comes from
+  `next_timer_id` and enters `active_timer_ids` (`vm/host/abort_statics.rs:75-77`), so `clearTimeout(id)`
+  (`cancel_timer`, `vm/natives_timer.rs:221-231`) cancels it — a defect against DOM `timeout(milliseconds)` step 3 →
+  HTML run steps after a timeout (a fresh timerKey, step 1, written only to the map of active timers, step 3), with
+  `clearTimeout` removing only from the map of setTimeout and setInterval IDs. Out of PR-1 – PR-3 (PR-3 moves the lines
+  unchanged into `push_abort_timeout` and its docs name the defect, PR-3 §2); receiver the slot
+  `#11-abortsignal-timeout-shares-timer-id-space` (owner VM P4) and the slice PR-4 (§5).
 - **String handlers** (step 9.8): out; §3 row (R1 A4-4).
 - **`VmInner` sub-struct** (a `TimerState` grouping): the registered slot `#11-vm-inner-substruct-decomposition`
   (PM 517, owner VM P4, Re-eval-date 2026-12-15). Whether that decomposition is a touch-time split or a design program
@@ -205,6 +221,7 @@ are written only in `vm/natives_timer.rs`; no algorithm moves into `vm/host/` an
 | `#11-vm-timer-oneshot-self-clear-cancelled-leak` | unchanged; separate PR |
 | L3 brand-check PR-1b (timer surface engine-only) | PR-1b's ruled population: "gating the whole timer surface (the globals, the heap and its `VmInner` fields) out of `default`" — PM 616 (3) / 617, recorded in `docs/plans/2026-11-elidex-js-default-row-pra1.md` §2.1, with that memo's hand-offs to L3 in its §9 item 7 (`VmInner::timer_queue`'s doc, `vm/globals.rs:100-110`). The coupling is **semantic**: this program adds to that population items PR-1b gates — the unit of every count here: an item (a Rust item, a field or an initialiser) that PR-1b's surface gate must name and act on with a `#[cfg]` of its own (PM 1286). Per PR: **PR-1's four**, all in `crates/script/elidex-js/src/vm/natives_timer.rs` — `struct TimerKey` (NEW; its derived `Clone`, `Copy`, `PartialEq`, `Eq` go with the struct's own gate), `impl Ord for TimerKey` (NEW), `impl PartialOrd for TimerKey` (NEW), and the inherent `impl TimerEntry` block holding `fn key` (NEW) (PR-1 §1.1). In Rust a `#[cfg]` on `struct TimerEntry` removes neither the separate struct `TimerKey` nor its impls — they would survive, dead in `default` — and the inherent `impl TimerEntry { fn key }` stops compiling once the type is gated out, so PR-1b gates them as items of their own (PM 1286; PM 1284 (1)'s reading, that they were part of the entry type's definition and no site, is WITHDRAWN by PM 1286). PR-1's termination state is a local of the drain, inside the gated `impl VmInner` (PM 1277): no field, no counter, no init. **PR-2's none** (`rearm_start` is a local inside the same `impl`). **PR-3's three** — `VmInner::next_timer_seq` (NEW, `crates/script/elidex-js/src/vm/mod.rs`), its init in the `VmInner` literal (`crates/script/elidex-js/src/vm/init.rs`), and the inherent `impl VmInner` block (NEW, `crates/script/elidex-js/src/vm/natives_timer.rs`) that holds the helpers `push_timer` and `take_timer_seq` (PR-3 §4.1; the block reads the counter, so once the field is gated it does not compile ungated — the Rust fact of PR-1's `impl TimerEntry` block; Rev 3.5 counted two, before the helper, R1 A1 MIN; Rev 4.1 widens the helper from `reserve_timer` to `push_timer`, PM 1305, which changes the block's content and not the count; so does PR-3 Rev 3.2's `push_abort_timeout` in the same block, which is not an item PR-1b gates: it carries the `engine` gate of the `pending_timeout_signals` map it writes, so it is outside `default` already and PR-1b's surface gate takes no act on it, as on `AbortSignal.timeout`'s file below). Seven in all (PM 1303 (1); the count of six under PM 1288 is superseded on the count, its ruling on `TimerEntry::seq` stands). `TimerEntry::seq` (NEW, PR-3) is not one (PM 1288; PM 1286 (2) allowed the drop with a stated reason): `seq` is never gated apart from `Ord` and the heap (PR-3 §4.1), and a field carries no `#[cfg]` of its own that PR-1b would place, so it goes with `TimerEntry`'s gate and PR-1b takes no act on it (Rev 3.2 counted it, as it counted three PR-3 sites). Not items either, for the same reason one level up: the lines inside the timer code that read or write them — `schedule_timer`'s call of `push_timer`, which PR-1b's surface gate takes with `schedule_timer` whole (the globals' scheduler, pushing to the heap the gate removes), as it takes at base the `next_timer_id` take / increment and the construction that the helper replaces (`vm/natives_timer.rs:156-166`), which A1-10 does not list either; the drain's lines (the `first_rearm` local, its update, the stop, and the checkpoint's `rearm_start` read and `seq` take), inside the already gated `impl VmInner` (`vm/natives_timer.rs:267`); and `AbortSignal.timeout`'s call of `push_abort_timeout` (`vm/host/abort_statics.rs`), whose file is outside `default` already (`#![cfg(feature = "engine")]`, `:18`). The items have no gate of their own until PR-1b (ungated, like `TimerEntry`, its trait impls and `next_timer_id`, which read or sit beside them). For each PR's items, whichever of PR-1b and that PR lands later takes them under the PM 616 (3) / 617 gate (PM 1207's rule, applied to PR-3's items by PM 1212 and to PR-1's by PM 1286): if PR-1b is on the PR's base, the PR gates its items itself (PR-1 §1.1, PR-3 §4.1; checked at its landing, §6); otherwise the PM tells L3 at that PR's landing the named items (§6; for PR-1, the stacked landing of PR-1 and PR-2, whose base is the one that counts, §5). The PR-A1 memo's §9 item 7 carries the same list. PM 1199 re-ruled PM 1139 (2): Rev 2.1's reading (no `cfg` gate added, so a textual rebase only, R1 A5-5) is withdrawn. The nesting slot's Coupling clause ("順は PR-1b の後 (PR-A1 の暫定の gate が畳まれた後)") is not inherited by the clauses PR-1 takes over: PM 1199 orders the cadence PRs against PR-1b by "whichever lands later", not after it |
 | `#11-vm-timer-id-wrap-collision` (registered, owner VM P4; PM 1279) | the id-wrap defect against timer initialization steps, step 3 (§1 Out): an id handed out while still in use, and the id 0, which is not "greater than zero". Pre-existing and not changed by any PR of this program; PR-1 states which of its claims holds only up to it (PR-1 §1.1), and PR-3's `seq` key does not depend on ids; the PM re-points the row at the stacked landing (its trigger) and at PR-3's landing (its Where, `VmInner::push_timer`) (§6) |
+| `#11-abortsignal-timeout-shares-timer-id-space` (owner VM P4; PM 1321) | `AbortSignal.timeout`'s id in the setTimeout/setInterval id space (§1 Out). Fixed by PR-4 (§5), not by PR-1 – PR-3; PR-3 names it in `push_timer`'s and `push_abort_timeout`'s docs. Related: `#11-abortsignal-timeout-retention`, `#11-vm-timer-id-wrap-collision` |
 | CS cite-sweep lane, timer unit | the six `§8.7 step N` cites of `vm/natives_timer.rs` routed by PM 984 (§0.2). `:63` leaves the unit's population (six → five): PR-1 rewrites that doc. The CS lane keeps `:31`, `:84`, `:113`, `:127`, `:470`. PR-1 also appends the string-handler receiver to the `:113-117` comment (PR-1 §1 item 3) without touching its step cite, so that overlap is textual. PR-3 adds `TimerEntry::seq` (NEW) to the struct whose `args` doc (`:31`) carries another of the CS lane's cites; it does not touch that line, so that overlap is textual too (a rebase for whichever lands second; R1 A5 MIN). PM 1199 told the CS lane; its SSoT records it (`/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/codex-lanes/cs/ssot.md`, the "Next unit" entry) |
 
 ## §2. Coupled invariants (edge-dense enumeration; the one statement for (a)–(e))
@@ -323,9 +340,11 @@ whole checkpoint; (B) not read: the drain's `now` argument; (C) an injected VM c
 - **(A″) chosen** (PM 1296). `rearm_start` is read inside `drain_timer_fire_checkpoint` (`:302-309`), after
   `drain_microtasks` and before `drain_tasks`, and the function returns it. Spec: run steps after a timeout step 2
   reads the time inside the re-run, which step 9.11 performs after step 9.7; step 9.7 ends with the microtask
-  checkpoint of "clean up after running script", and no later task runs before step 9.11 (§0.1 P2). `drain_microtasks`
+  checkpoint of "clean up after running script" (or, for a throwing handler, with the report after it, Web IDL invoke
+  a callback function step 13.6.2), and no later task runs before step 9.11 (§0.1 P2). `drain_microtasks`
   is that checkpoint in the VM and `drain_tasks` runs later tasks, so the read is where the spec's re-run starts:
-  between the checkpoint that closes step 9.7 and the first later task. Two defects at base move work across that
+  between the checkpoint that closes step 9.7 (or, for a throwing handler, the report after it, Web IDL invoke a
+  callback function step 13.6.2) and the first later task. Two defects at base move work across that
   point, and neither moves the read (the two bullets below): reactions the spec runs inside step 9.7 run after it,
   and an `unhandledrejection` dispatch the spec runs in a later task runs before it. PR-3's re-arm `seq` is taken at
   the same point (PR-3 §4.1 "Placement"). The entry is still in `current_timer` at the read and stays there through
@@ -445,6 +464,9 @@ drain", which does not depend on where the re-arm time comes from, so PR-2 chang
 (D-1), and the re-arm `seq`'s placement is that read (PM 1206's conclusion; its reason — that the re-run starts
 before the callback's microtasks — is superseded by PM 1296, which moved the read; PR-3 §4.1 "Placement"). So PR-3's
 base needs PR-2, and PR-2's needs PR-1.
+
+**→ PR-4** (PM 1321, option (c)): after PR-3, the edge PR-3 → PR-4. PR-3 makes the abort path's scheduling local to
+one core site (`VmInner::push_abort_timeout`, PR-3 §4.1); PR-4 fixes the defect there.
 The whole chain runs after R-JS-3 (PM 1204, §7).
 
 - **PR-1** (`docs/plans/2026-11-vm-timer-rearm-termination.md`): invariants (a), (b), (c), (e); pairs a×b, a×c,
@@ -466,10 +488,19 @@ The whole chain runs after R-JS-3 (PM 1204, §7).
   `seq`; the tie cell, the placement cell, which holds branches (ii) and (iii) on one tie, the two-interval tie cell
   and the cross-drain tie cell). Owns the start-order `seq`, its allocation helper and its tie-break, those four cells
   and the fire-order doc rewrites. It changes no line of the drain's stop.
+- **PR-4** (per-PR plan not written yet; PM 1321): the fix of `#11-abortsignal-timeout-shares-timer-id-space`
+  (§1 Out). `AbortSignal.timeout`'s heap entry gets its own key, outside `active_timer_ids` and the
+  setTimeout/setInterval id space, so `clearTimeout` / `clearInterval` cannot reach it (DOM `timeout(milliseconds)`
+  step 3 → HTML run steps after a timeout steps 1 and 3; `clearTimeout(id)` removes only from the map of setTimeout
+  and setInterval IDs); the readers of that entry — the drain and `cancel_timer` — are updated with it. It has its own
+  per-PR plan and its own `/elidex-plan-review` before code, and its own cancel × abort cells. Lens (PM 1321): TODO
+  先送り禁止 → the defect has a receiver and a scheduled slice; Edge-dense work → its own plan, not a fifth axis on
+  PR-3; One issue, one way / Ideal over pragmatic → fixed inside the program, at the site PR-3 makes local.
 
 PR-2's base contains PR-1, and PR-3's contains both. PR-1 is cut from `origin/main`; PR-2's PR has PR-1's branch as
 its base ("Landing shape" below); PR-3 is cut from `origin/main` after the stacked landing has put PR-1 and PR-2 on
-it. (Rev 3.1's "each is cut from `origin/main` after its predecessor landed" now holds for PR-3 only.)
+it. (Rev 3.1's "each is cut from `origin/main` after its predecessor landed" now holds for PR-3 and PR-4 only:
+PR-4 is cut from `origin/main` after PR-3 landed.)
 
 ### Landing shape of PR-1 and PR-2 — (S) stacked (user decision via PM 1291)
 
@@ -483,8 +514,22 @@ base directly to PR-2's tree.
 - **PR-2's PR** is opened with PR-1's branch as its base and gets its own full review (its per-PR plan review as §7
   lists); its review range is its base, PR-1's branch, so each review sees only its own PR's change.
 - **One merge** after both reviews carries both into main — the stacked landing, to which §6's obligations for PR-1
-  and PR-2 attach. **The mechanic is decided at landing with the PM** (for instance PR-2 retargeted to main after
-  PR-1 is reviewed, then one squash merge); whatever it is, it meets the requirement above.
+  and PR-2 attach.
+
+**Mechanics (PM 1322, decision)**:
+
+1. PR-1's PR is opened against main, PR-2's against PR-1's branch; each gets its own full `/pre-push` gate and its
+   own `@codex review` on its own head (the review base is the PR's `baseRefName`).
+2. When both are clean, PR-2 is merged into PR-1's branch with a merge commit (not a squash, not a rebase), on the
+   PM's "merge at head <PR-2 sha>".
+3. PR-1's head is then that merge commit. Read `git show --remerge-diff <merge>`: empty → the gates stand; non-empty
+   → the PM decides a re-gate. CI runs on the new head, and one `@codex review` on that exact head.
+4. The PM's §4 on PR-1 at that head, then "merge at head <sha>": PR-1 is squash-merged into main as one commit, so
+   main never holds PR-1 alone (the worker regression of PR-1's tree, PM 1277; "Why the shape matters" above).
+5. No retarget of PR-2 to main, no `--auto`. PR-3 then opens against main.
+
+Lens (PM 1322): One issue, one way → one landing commit for the pair; Supported-surface testing → no window in which
+PR-1 alone regresses workers.
 
 Not chosen or rejected, recorded so they do not return:
 
@@ -599,8 +644,9 @@ Not chosen or rejected, recorded so they do not return:
     (a) / (b) → `#11-vm-timer-nesting-level-clamp`; the `timeout` conversion →
     `#11-webidl-integer-conversion-canonical`; timers created by custom element reactions →
     `#11-ce-reactions-method-scope-drain`; timers created by an `unhandledrejection` listener →
-    `#11-unhandledrejection-dispatch-target`; id reuse → `#11-vm-timer-id-wrap-collision`." (The PM fills in the PR
-    number and the sha, and the reactions' slot ID that survives its 12-01 re-eval, above.)
+    `#11-unhandledrejection-dispatch-target`; id reuse → `#11-vm-timer-id-wrap-collision`; `AbortSignal.timeout`'s
+    id in the setTimeout/setInterval id space → `#11-abortsignal-timeout-shares-timer-id-space` (cadence PR-4)." (The
+    PM fills in the PR number and the sha, and the reactions' slot ID that survives its 12-01 re-eval, above.)
   - PR-1b check (§1.1; PM 1207's rule, applied to PR-3 by PM 1212): if PR-1b is on PR-3's base, check that PR-3's
     three items (`VmInner::next_timer_seq` in `vm/mod.rs`, its init in the `VmInner` literal in `vm/init.rs`, and the
     `impl VmInner` block in `vm/natives_timer.rs` that holds `push_timer`, `take_timer_seq` and the `engine`-gated
@@ -616,10 +662,13 @@ Not chosen or rejected, recorded so they do not return:
     defect (PR-3 §2). PR-3 removes what this program's text hung on it — PR-1's "ends exactly at its first re-arm"
     held only up to the id-wrap defect, and the `seq` key removes that (PR-3 §1 item 3) — so the row keeps
     cancellation (two live entries answering to one id) and adds step 3's "greater than zero" half (§1 Out). Its
-    trigger, which the stacked landing pointed at this landing, is consumed here; no cadence PR follows, and the PM
-    sets the next one.
+    trigger, which the stacked landing pointed at this landing, is consumed here, and the PM sets the next one; the
+    cadence PR that follows, PR-4 (§5), takes `AbortSignal.timeout` out of the id space and does not fix the wrap.
   - No edit of the nesting slot's row at this landing: its cross-reference to the stop's cell was added at the stacked
     landing.
+- **PR-4's landing** (PM 1321): its obligations are its own per-PR plan's, toward
+  `#11-abortsignal-timeout-shares-timer-id-space`; this slot is already closed then (PR-4 is not among its receivers,
+  the close text above names the other slot).
 - The step-9.8 string-handler defect (§3) is not this program's: its receiver is
   `#11-vm-timer-string-handler-dynamic-code` (PM 1139). No landing of this program edits that slot.
 - PR bodies: each PR's red/green records and mutation table (its plan's test and mutation sections); PR-1's body
@@ -641,26 +690,26 @@ Not chosen or rejected, recorded so they do not return:
   PR-3, a full review whose scope includes invariant (f) (PR-3 §4.0), the re-derived premise (§0.1 P2, §4 D-1) and the
   widened helper (PR-3 §4.1).
 - **Order in the VM P4 lane (single driver; PM 1199, PM 1204)**: R-JS-1 → R-JS-2 → R-JS-3 → PR-1 → PR-2 → PR-3
-  (PR-3's position after PR-2: PM 1214, §5). The cadence plan work (this fold and the reviews above) runs in R-JS's
+  → PR-4 (PR-3's position after PR-2: PM 1214; PR-4's after PR-3: PM 1321; §5). The cadence plan work (this fold and the reviews above) runs in R-JS's
   waits; no cadence implementation runs before R-JS-3 lands.
-- **Dates (PM 1204)**: P0a-1 lands 12-03, R-JS-1 12-05, R-JS-2 12-07, R-JS-3 12-10. These dates supersede the table
+- **Dates (PM 1204)**: P0a-1 landed 12-01 as `c74d6db8` (PR #817; planned for 12-03), R-JS-1 12-05, R-JS-2 12-07, R-JS-3 12-10. These dates supersede the table
   in the R-JS memo's §8 (`docs/plans/2026-11-vm-native-construct-r-js.md`) until that memo is re-dated; the pointer
   to that memo stands only for what R-JS-1 … R-JS-3 are and for its §8 rules (a) and (b). R-JS-1 is cut on P0a-1's
   landing (rule (a)); each later R-JS child is cut the day its predecessor lands (rule (b)). PR-1 is cut from
   `origin/main` the day R-JS-3 lands; PR-2's PR is opened on PR-1's branch (stacked, §5), so it waits for no
   landing; PR-3 is cut from `origin/main` the day the stacked landing of PR-1 and PR-2 is made (§5). Their landing
-  dates are not set here. Any move of these dates (R-JS-3 past 12-10 included) goes to the PM in one line before acting on
+  dates are not set here. PR-4's plan, plan-review, cut and landing dates: TBD by the PM (PM 1321 sets none). Any move of these dates (R-JS-3 past 12-10 included) goes to the PM in one line before acting on
   it — PM 1204 (message to the lane, 2026-11-28).
-- File coupling with P0a-1 (PR #817, branch `vm-stack-guard-p0a1`, which lands first, 12-03): it changes
-  `vm/natives_timer.rs` — `drain_timers` returns `Vec<Result<(), String>>`, and the user-callback fire site formats
-  the error with `VmInner::exception_text` before writing it (read at `566232da`, that branch's head on 11-29:
-  `drain_timers` at `:334`, the fire site `:425-426`) — and the doc lines it adds shift this memo's cites of that
-  file. Of the other files the cadence PRs touch or cite, it also changes (`git diff --stat
-  origin/main...origin/vm-stack-guard-p0a1 -- crates/script/elidex-js/src/vm/`, at that branch's head `1e4c7576`,
-  12-01): `vm/mod.rs` (the field docs PR-3 rewrites shift by 9 lines), `vm/init.rs` (two lines removed above
-  `next_timer_id: 1`), `vm/tests/mod.rs` (three `mod` lines added, beside which PR-3 adds its own) and
-  `vm/natives_promise.rs` (the `process_pending_rejections` call in `drain_microtasks`, cited in §0.1, §3, §4 D-1 and §6,
-  moves from `:292` to `:342`), and files under `vm/gc/` with no line naming a timer field; not
+- File coupling with P0a-1 (PR #817, landed on main as `c74d6db8`, 2026-12-01; each cadence PR's base includes
+  it): it changes `vm/natives_timer.rs` — `drain_timers` returns `Vec<Result<(), String>>`, and the user-callback fire
+  site formats the error with `VmInner::exception_text` before writing it (read at `566232da`, that branch's head on
+  11-29: `drain_timers` at `:334`, the fire site `:425-426`) — and the doc lines it adds shift this memo's cites of
+  that file. Of the other files the cadence PRs touch or cite, it also changes (`git diff --stat c74d6db8^ c74d6db8 --
+  crates/script/elidex-js/src/vm/`): `vm/mod.rs` (the field docs PR-3 rewrites shift by 9 lines), `vm/init.rs` (two
+  lines removed above `next_timer_id: 1`), `vm/tests/mod.rs` (three `mod` lines added, beside which PR-3 adds its own),
+  `vm/natives_promise.rs` (the `process_pending_rejections` call in `drain_microtasks`, cited in §0.1, §3, §4 D-1 and
+  §6, moves from `:292` to `:342`) and `vm/host/abort.rs` (four lines removed in `run_abort_steps`, above the doc
+  comment PR-3 §9 cites at `:744`), and files under `vm/gc/` with no line naming a timer field; not
   `vm/host/abort_statics.rs` (PR-3 §0). So every line cited here is at `01426656` only, and each cadence PR re-reads
   its anchors at its own base.
 - File coupling with R-JS: none beyond rebasing onto it. Each cadence PR is cut after R-JS-3 lands, so it re-reads its
@@ -692,5 +741,6 @@ Not chosen or rejected, recorded so they do not return:
 - No code comment in `vm/natives_timer.rs` names an open step-4.2 defect with this slot as receiver; what they name
   is §1 Out's step-4.2 list, each item with its own receiver (PR-3 §2's re-arm comment for the residue; PR-2 §2's
   read comment for the two open inputs) (PR-3 §9).
+- PR-4's acceptance is its own per-PR plan's (§5; PM 1321), not this section's.
 - Each PR's own acceptance (PR-1 §8, PR-2 §8, PR-3 §9) green; the `// Readers:` comment changed by PR-3 only, which
   adds `tests_timer_fire_order` to it (PR-3 §9).

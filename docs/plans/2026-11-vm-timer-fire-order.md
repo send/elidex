@@ -1,6 +1,6 @@
 # Timer fire order — PR-3 (per-PR plan, cadence umbrella §5)
 
-**Status**: Rev 3.2 (Rev 1: cut out of PR-1 / PR-2 by PM 1212; Rev 2: holds the fire-order invariant (f) itself and
+**Status**: Rev 3.3 (Rev 1: cut out of PR-1 / PR-2 by PM 1212; Rev 2: holds the fire-order invariant (f) itself and
 adds only the ordering, PM 1222; Rev 2.1: re-derived on PR-1's drain-local first re-arm and its `TimerKey`, which
 replace the generation stamp, PM 1277; the id-wrap slot, PM 1279; Rev 2.2: the D-2 focused re-check at `c7e53641`
 folded, accepted by the PM (unnumbered reply 11-29, main-0a) — the step-4.2 / step-4.3 split in §4.0 c×f and (i),
@@ -20,7 +20,10 @@ the entry and pushes it (§4.1; PM 1305); branch (iii)'s open input from the syn
 state-shape reason (§4.1); PM 1206's reason marked superseded (§4.1 "Placement"); the top-level binding of §5.2;
 umbrella §0.3); `957db69c` (PR-2 Rev 3.2's sibling edits, no mechanism, cell or mutant change): §5.5 notes that
 PR-2 §4.3b forces no tie, §6 names §4.3b beside §4.3 as M2's kill on PR-2's tree, §8 starts from PR-2's ~745;
-**Rev 3.2**: PR-3 R2 at `553c4db5` folded (§0.3; next, the focused re-check of the `push_abort_timeout` move).
+**Rev 3.2**: PR-3 R2 at `553c4db5` folded (§0.3); **Rev 3.3 (PM 1321 + the focused re-check of
+`553c4db5..6c6220cf`)**: §0.4 — `AbortSignal.timeout`'s id named as a defect against the spec with its slot
+`#11-abortsignal-timeout-shares-timer-id-space` and its receiver, the cadence slice PR-4 after this PR (§1 Out, §2, §7);
+the GC rows made true at base (§2); P0a-1 landed as `c74d6db8`, and `vm/host/abort.rs` named in its coupling (§0).
 Not ratified. Lane:
 VM P4. Slot: `#11-vm-timer-interval-cadence-restart` (owner VM P4); this PR closes it (umbrella §6). It lands after
 PR-1 (`docs/plans/2026-11-vm-timer-rearm-termination.md`) and PR-2 (`docs/plans/2026-11-vm-timer-rearm-clock.md`);
@@ -53,15 +56,17 @@ it), the drain's `first_rearm` local and its stop (PR-1's), the re-arm push, the
 `drain_timer_fire_checkpoint`, between its microtask drain and its task drain, returned to the drain), the re-arm
 decision comment. The implementation re-reads every anchor at its own base.
 
-**File coupling with P0a-1** (PR #817, branch `vm-stack-guard-p0a1`, which lands first; umbrella §7): of the files
-this PR touches or cites, #817 changes `vm/natives_timer.rs` (`drain_timers`' return type and its doc, whose id-wrap
-qualifier this PR drops, §1 item 3), `vm/mod.rs` (the cites of `pending_timeout_signals`' and `next_timer_id`'s docs
-shift by 9 lines), `vm/init.rs` (two lines removed above `next_timer_id: 1`), `vm/tests/mod.rs` (three `mod` lines
-added; this PR adds a fourth) and `vm/natives_promise.rs` (the `process_pending_rejections` call at the end of
-`drain_microtasks`, cited in §4.0 (iii), moves from `:292` to `:342`); it also changes files under `vm/gc/`, which
-§4.1 "Unbind" cites as a directory, with no line naming a timer field. Measured with `git diff --stat
-origin/main...origin/vm-stack-guard-p0a1 -- crates/script/elidex-js/src/vm/` at that branch's head `1e4c7576`. It
-does not touch `vm/host/abort_statics.rs`. So every line cited here is at `01426656` only.
+**File coupling with P0a-1** (PR #817, landed on main as `c74d6db8`, 2026-12-01; umbrella §7): this PR's
+implementation base includes it. Of the files this PR touches or cites, `c74d6db8` changes `vm/natives_timer.rs`
+(`drain_timers`' return type and its doc, whose id-wrap qualifier this PR drops, §1 item 3), `vm/mod.rs` (the cites of
+`pending_timeout_signals`' and `next_timer_id`'s docs shift by 9 lines), `vm/init.rs` (two lines removed above
+`next_timer_id: 1`), `vm/tests/mod.rs` (three `mod` lines added; this PR adds a fourth), `vm/natives_promise.rs` (the
+`process_pending_rejections` call at the end of `drain_microtasks`, cited in §4.0 (iii), moves from `:292` to `:342`)
+and `vm/host/abort.rs` (four lines removed in `run_abort_steps`, above the doc comment §9 cites at `:744`, which is
+rev-form at `01426656` only); it also changes files under `vm/gc/`, which §4.1 "Unbind" cites as a directory, with no
+line naming a timer field. Measured with `git diff --stat c74d6db8^ c74d6db8 -- crates/script/elidex-js/src/vm/`. It
+does not touch `vm/host/abort_statics.rs`. So every line cited here is at `01426656` only, and the implementation
+re-reads each at its own base.
 
 **Where the parts came from and went** (PM 1212, PM 1222):
 
@@ -144,6 +149,31 @@ folded; none is declined.
 | A5 MIN (3): the P0a-1 coupling names only `vm/natives_timer.rs` | §0 "File coupling with P0a-1"; umbrella §6 (the site by function name) and §7 |
 | A3 note (out of axis): "(R1 A3-2 / A5-3; R2 F17)" in §8 and "(R1 A3-3)" in the umbrella | both are the umbrella's own reviews (plan-review R1 at `5df42aa4`, R2 at `daa83752`; umbrella §0.3 Rev 2 / 2.2): named so in §8 and umbrella §1 Out |
 
+### §0.4 PM 1321 and the focused re-check of `553c4db5..6c6220cf` — what Rev 3.3 folds
+
+**PM 1321** (decision, option (c)): the `AbortSignal.timeout` id-space defect gets the slot
+`#11-abortsignal-timeout-shares-timer-id-space` (owner VM P4, registered by the PMO) and a planned cadence slice, PR-4,
+after this PR (umbrella §5). The defect against the spec: DOM §3.2 `timeout(milliseconds)` method steps, step 3, runs
+HTML §8.7 run steps after a timeout, which takes a fresh timerKey (step 1) and writes only the map of active timers
+(step 3); `clearTimeout(id)` removes only from the map of setTimeout and setInterval IDs. At `01426656`
+`AbortSignal.timeout` takes its id from `next_timer_id` and enters `active_timer_ids` (`vm/host/abort_statics.rs:75-77`),
+so `cancel_timer` (`vm/natives_timer.rs:221-231`) cancels it — a fresh VM running
+`const s = AbortSignal.timeout(0); clearTimeout(1);` never aborts `s`. This PR moves those lines into
+`push_abort_timeout` and keeps the behaviour (§7); its docs name the defect, its slot and PR-4, and claim no
+setTimeout/setInterval id for the abort path. Related slots: `#11-abortsignal-timeout-retention`,
+`#11-vm-timer-id-wrap-collision`.
+
+| Finding / ruling | Disposition |
+|---|---|
+| PM 1321: the abort path's id is no setTimeout/setInterval id | §2 `push_timer` row ("alike" removed), `push_abort_timeout` row, `next_timer_id` row; §1 Out; §4.1 "Where it lives"; §7 |
+| re-check MIN-1: the P0a-1 coupling omits `vm/host/abort.rs` (four lines removed above the §9 cite `:744`) | §0 "File coupling with P0a-1" (P0a-1 now landed as `c74d6db8`); umbrella §7 |
+| re-check MIN-2: `pending_timeout_signals`' GC contract says "traced in `mark_roots`", false at base; the stand-in's reachability after a cancel unstated | §2 `pending_timeout_signals` row and `push_abort_timeout` row |
+| re-check MIN-3: "step 9.7 ends with the microtask checkpoint" in umbrella §4 D-1 | umbrella §4 D-1 (wording only; this memo's sites were folded in Rev 3.2, §0.3 A4 MIN (1)) |
+
+Lens (PM 1321): TODO 先送り禁止 → the defect has a receiver and a scheduled slice; Edge-dense → PR-4's own plan, not a
+fifth axis on this PR; One issue, one way / Ideal over pragmatic → fixed inside the program, at the site this PR makes
+local (`push_abort_timeout`).
+
 ## §1. Scope
 
 **In** (in `vm/natives_timer.rs` unless named):
@@ -182,8 +212,10 @@ folded; none is declined.
 stays open in step 4.2, umbrella §1 Out's one list — the residue (nesting defects (a) / (b),
 `#11-vm-timer-nesting-level-clamp`; the `long` conversion, `#11-webidl-integer-conversion-canonical`) and the open
 inputs (custom element reactions, `#11-ce-reactions-method-scope-drain`; `unhandledrejection`,
-`#11-unhandledrejection-dispatch-target`), whose cases are §4.0 (ii) / (iii); everything the umbrella's §1 lists as
-Out.
+`#11-unhandledrejection-dispatch-target`), whose cases are §4.0 (ii) / (iii); `AbortSignal.timeout`'s id in the
+setTimeout/setInterval id space, a defect against DOM `timeout(milliseconds)` step 3 / HTML run steps after a timeout
+(`#11-abortsignal-timeout-shares-timer-id-space`), which the cadence slice PR-4 fixes after this PR (PM 1321, §0.4;
+this PR moves the lines unchanged into `push_abort_timeout`); everything the umbrella's §1 lists as Out.
 
 ## §2. Cite strings per new or rewritten site
 
@@ -193,16 +225,16 @@ Out.
 | `TimerEntry::seq` doc (NEW) | the start order of the run-steps-after-a-timeout invocation the entry stands for, taken where the invocation starts: in `push_timer` for `schedule_timer` / `AbortSignal.timeout`; for a re-arm, at the `rearm_start` read inside `drain_timer_fire_checkpoint` — after the microtask drain that ends "HTML §8.7 timer initialization steps, step 9.7" (with the checkpoint, or, for a throwing handler, with the report after it, Web IDL invoke a callback function step 13.6.2; `#11-html-report-an-exception`) and before any later task, which is where step 9.11's re-run starts (the read's own comment carries the Web IDL / "clean up after running script" cites, PR-2 §2). No claim that anything pops the heap (the field compiles in `default`, where nothing drains) |
 | `VmInner::next_timer_seq` doc (NEW) | no spec cite: the next `TimerEntry::seq`; advanced only by `take_timer_seq`, never reset (not on `Vm::unbind` either) and never reused; true in every configuration it compiles in (the PR-1 §2 rule for a timer field's doc) |
 | `VmInner::take_timer_seq` doc (NEW) | no spec cite (VM-defined): returns the counter and advances it; the only reader and writer of `next_timer_seq` |
-| `VmInner::push_timer` doc (NEW) | "HTML §8.7 timer initialization steps, step 3" for the id, with the **defect against the spec** the base carries and this PR does not change: the id comes from a wrapping counter, so after 2^32 − 1 schedules it can be 0 (not "greater than zero") or an id still in use; receiver `#11-vm-timer-id-wrap-collision`. The `seq` is the invocation's start order (the row above). The deadline: step 13 starts run steps after a timeout; the deadline is startTime (run steps after a timeout, step 2), read here as `Instant::now()`, plus the delay (step 3), which the caller converted. **Precondition** (VM-defined; R2 A3 IMP): `delay` ≤ `MAX_DELAY_MICROS` microseconds, the bound under which `Instant::now() + delay` cannot overflow and panic (the bound's doc, `:73-79`); `push_timer` does not clamp, and every caller passes a `delay` from `clamp_delay_to_duration` (`:93-100`), which saturates at that bound — `schedule_timer` (`:136`) and, through `push_abort_timeout`, `AbortSignal.timeout` (`vm/host/abort_statics.rs:67`) (§4.1, §9). States that the function is the one place a first schedule's entry is built and pushed, for `setTimeout` / `setInterval` and `AbortSignal.timeout` alike (the latter through `push_abort_timeout`, with its own orderingIdentifier, DOM §3.2 `timeout(milliseconds)` method steps, step 3) |
-| `VmInner::push_abort_timeout` doc (NEW, `#[cfg(feature = "engine")]`) | "DOM §3.2 `timeout(milliseconds)` method steps, step 3": run steps after a timeout given the signal's global and "AbortSignal-timeout" — scheduled through `push_timer` like every first schedule (its precondition on `delay` is this function's too). Records the pairing, the timer id → the signal, in `pending_timeout_signals`, which the drain, `clearTimeout` and the GC read; this is the map's only writer. **The stand-in** (VM-defined; the text of `vm/host/abort_statics.rs:70-74`, moved here): the entry's callback slot carries the signal itself, so no native function is allocated for it, and it is never dispatched — the drain looks the id up in `pending_timeout_signals` before it would invoke a callback and takes the internal abort path instead (`:373-377` at `01426656`; a cancelled entry is dropped before that, `:348-359`), so the slot is read only as a GC edge to the signal, which the map roots as well |
+| `VmInner::push_timer` doc (NEW) | "HTML §8.7 timer initialization steps, step 3" for the id, with the **defect against the spec** the base carries and this PR does not change: the id comes from a wrapping counter, so after 2^32 − 1 schedules it can be 0 (not "greater than zero") or an id still in use; receiver `#11-vm-timer-id-wrap-collision`. The `seq` is the invocation's start order (the row above). The deadline: step 13 starts run steps after a timeout; the deadline is startTime (run steps after a timeout, step 2), read here as `Instant::now()`, plus the delay (step 3), which the caller converted. **Precondition** (VM-defined; R2 A3 IMP): `delay` ≤ `MAX_DELAY_MICROS` microseconds, the bound under which `Instant::now() + delay` cannot overflow and panic (the bound's doc, `:73-79`); `push_timer` does not clamp, and every caller passes a `delay` from `clamp_delay_to_duration` (`:93-100`), which saturates at that bound — `schedule_timer` (`:136`) and, through `push_abort_timeout`, `AbortSignal.timeout` (`vm/host/abort_statics.rs:67`) (§4.1, §9). States that the function is the one place a first schedule's entry is built and pushed: for `setTimeout` / `setInterval`, and for `AbortSignal.timeout` through `push_abort_timeout` (its own orderingIdentifier, DOM §3.2 `timeout(milliseconds)` method steps, step 3). The id it returns is a setTimeout/setInterval id for the first two only: that `AbortSignal.timeout`'s entry takes its id from the same counter and enters `active_timer_ids` is a **defect against** DOM §3.2 `timeout(milliseconds)` step 3 → HTML §8.7 run steps after a timeout (a fresh timerKey, step 1, written only to the map of active timers, step 3; `clearTimeout(id)` removes only from the map of setTimeout and setInterval IDs), so `clearTimeout` can cancel it; slot `#11-abortsignal-timeout-shares-timer-id-space`, fixed by the cadence slice PR-4 (PM 1321) |
+| `VmInner::push_abort_timeout` doc (NEW, `#[cfg(feature = "engine")]`) | "DOM §3.2 `timeout(milliseconds)` method steps, step 3": run steps after a timeout given the signal's global and "AbortSignal-timeout" — scheduled through `push_timer` like every first schedule (its precondition on `delay` is this function's too). Its id is taken from `next_timer_id` and enters `active_timer_ids` (as at base, `vm/host/abort_statics.rs:75-77`), so `clearTimeout(id)` (`cancel_timer`, `vm/natives_timer.rs:221-231`) cancels it: a **defect against** that step 3 and HTML §8.7 run steps after a timeout (a fresh timerKey, step 1, entered only into the map of active timers, step 3; `clearTimeout` removes only from the map of setTimeout and setInterval IDs) — slot `#11-abortsignal-timeout-shares-timer-id-space`, fixed by the cadence slice PR-4 (PM 1321). Records the pairing, the timer id → the signal, in `pending_timeout_signals`, which the drain, `clearTimeout` and the GC read; this is the map's only writer. **The stand-in** (VM-defined; the text of `vm/host/abort_statics.rs:70-74`, moved here): the entry's callback slot carries the signal itself, so no native function is allocated for it, and it is never dispatched — the drain looks the id up in `pending_timeout_signals` before it would invoke a callback and takes the internal abort path instead (`:373-377` at `01426656`; a cancelled entry is dropped before that, `:348-359`), so the slot is read only as a GC edge to the signal. **Reachability** (VM-defined): the heap entry's callback slot keeps the signal reachable until the entry pops — `mark_roots` marks every `timer_queue` entry (`vm/gc/roots.rs:431-433` at `01426656`) — including after a `clearTimeout` that cancels it: `cancel_timer` removes the map entry at once, but the cancelled heap entry stays until the drain pops it (relates to `#11-abortsignal-timeout-retention`); while the map holds the id, `keepalive_survivors` keeps the signal as well (the `pending_timeout_signals` row) |
 | `vm/host/abort_statics.rs` module doc (`:12-16`) | rewritten (no new cite): the factories compose the signal's allocation, the scheduling of `timeout(ms)` through the core `VmInner::push_abort_timeout`, and the engine-independent "create a dependent abort signal" of `elidex_dom_api::abort`; "timer scheduling" is no longer this file's |
 | `native_abort_signal_static_timeout`'s doc (`:52-57`) | rewritten (its DOM §3.2 cite kept): the timer is scheduled by `VmInner::push_abort_timeout`, in place of "managed via `VmInner::pending_timeout_signals`"; on fire the VM aborts the signal without invoking any JS callback (unchanged) |
 | the overflow comment above the clamp (`vm/host/abort_statics.rs:65-66`) | rewritten (no spec cite): the shared `clamp_delay_to_duration` is what meets `push_abort_timeout`'s (and `push_timer`'s) precondition, so `AbortSignal.timeout(Number.MAX_VALUE)` cannot overflow the deadline; the sum itself is no longer in this file |
 | the placeholder comment (`vm/host/abort_statics.rs:70-74`) | removed with the lines it stood over; its content, the stand-in, is `push_abort_timeout`'s doc (the row above) |
 | `vm/natives_timer.rs` module doc, "the `impl VmInner` block below" (`:7`) | rewritten (no new cite): "the drain methods of the gated `impl VmInner` block below (the one under the `// Readers:` comment)" — this PR adds a second, ungated `impl VmInner` block, the helpers' |
 | `schedule_timer`'s doc (`:102-105`) | rewritten (no new cite): it converts the handler, the delay and the interval period and schedules through `push_timer`, which allocates the id and the `seq` and builds and pushes the entry ("allocates an id, pushes a `TimerEntry`" is `push_timer`'s now); the `repeat` sentences are kept |
-| `VmInner::pending_timeout_signals` doc (`vm/mod.rs:1362-1369`) | rewritten (no spec cite; false at base: the id is not "returned by `schedule_timer`", and the callback slot holds no "sentinel no-op function"): keyed by the timer id `push_abort_timeout` allocates through `push_timer`; the callback slot carries the signal itself, never dispatched, and the drain consults this map before it would invoke the callback; the "PR5a C8 plumbing" tag goes. The GC contract (`:1371-1380`) is unchanged |
-| `VmInner::next_timer_id` doc (`vm/mod.rs:2631`) | rewritten (no new cite): "Monotonically-increasing IDs returned by `setTimeout` / `setInterval`" is false — the counter wraps, and `AbortSignal.timeout` takes ids from it too. Now: the next timer id, taken and advanced (`wrapping_add`) only by `push_timer`; it wraps after 2^32 − 1 schedules, the defect `push_timer`'s doc names (`#11-vm-timer-id-wrap-collision`) |
+| `VmInner::pending_timeout_signals` doc (`vm/mod.rs:1362-1369`) | rewritten (no spec cite; false at base: the id is not "returned by `schedule_timer`", and the callback slot holds no "sentinel no-op function"): keyed by the timer id `push_abort_timeout` allocates through `push_timer`; the callback slot carries the signal itself, never dispatched, and the drain consults this map before it would invoke the callback; the "PR5a C8 plumbing" tag goes. The GC contract (`:1371-1380`) is also false at base in its first bullet: the values are not "traced in `mark_roots`" (`mark_roots` says so itself, `vm/gc/roots.rs:442-447` at `01426656`) — the signal is kept by `keepalive_survivors` (`vm/gc/keepalive.rs:282`), which `collect_garbage` calls between `mark_roots` and `trace_work_list` (`vm/gc/collect.rs:1231`); the rewrite says so. Its other two bullets (removal on fire / cancel, the sweep's prune) stay |
+| `VmInner::next_timer_id` doc (`vm/mod.rs:2631`) | rewritten (no new cite): "Monotonically-increasing IDs returned by `setTimeout` / `setInterval`" is false — the counter wraps, and `AbortSignal.timeout` takes ids from it too (a defect against the spec, `#11-abortsignal-timeout-shares-timer-id-space`, PR-4; the `push_abort_timeout` row). Now: the next timer id, taken and advanced (`wrapping_add`) only by `push_timer`; it wraps after 2^32 − 1 schedules, the defect `push_timer`'s doc names (`#11-vm-timer-id-wrap-collision`) |
 | `drain_timer_fire_checkpoint`'s doc and its read comment (as PR-2 left them) | the returned pair: the `seq` is taken with the clock, at the same point and for the same reason (PR-2 §2's cites, unchanged); a fire that does not re-arm leaves it unused |
 | `drain_timers`' doc and the stop's comment (as PR-1 left them) | drop the id-wrap qualifier on "ends at the first re-arm it made" (no new spec cite; VM-defined, as PR-1 wrote it): the `seq` key is unique among live entries (§4.1) |
 | the re-arm decision comment (as PR-2 left it) | drops PR-1's / PR-2's sentence naming (f)'s open parts as defects with this PR as receiver; keeps their cites (9.9–9.12 with PR-1's cancellation sentence; the held re-arm within its step-4.1 wait); states that a re-arm is ordered from its `seq` and deadline on; names what is left as **defects against the spec**, each with its receiver: "run steps after a timeout, step 4.2" where the recorded values do not preserve the spec's ≤ — from the unconditional floor and the missing nested clamp, `#11-vm-timer-nesting-level-clamp`; from the `timeout` not being converted to a `long`, `#11-webidl-integer-conversion-canonical` — and points to the read comment for the two open inputs (reactions, `unhandledrejection`; PR-2 §2), so the comments name umbrella §1 Out's list once |
@@ -495,8 +527,10 @@ PR, `(deadline, seq)`, and the re-arm `seq` is a local beside `rearm_start` — 
     is new — the defect this PR closes. Not from the deadline: two invocations can share one, which is the case the
     tie-break exists for.
   - *Where it lives.* On the entry, the invocation's record in the heap, beside `id` and `deadline`; the counter on
-    `VmInner`, beside `next_timer_id`, the VM's other timer allocator. The VM keeps one timer heap and one id space
-    (`timer_queue`, `next_timer_id`), and the start order is counted over the same population.
+    `VmInner`, beside `next_timer_id`, the VM's other timer allocator. The VM keeps one timer heap and one id counter
+    (`timer_queue`, `next_timer_id`), and the start order is counted over the same population. (That
+    `AbortSignal.timeout` shares the id counter is the defect `#11-abortsignal-timeout-shares-timer-id-space`,
+    which PR-4 fixes, PM 1321.)
   - *ECS.* Neither is keyed by an entity nor holds one. No per-entity state is introduced, so no ECS component is in
     question and the Side-store→component rule has nothing to judge (as umbrella §4 D-2 says of PR-1's local). Why
     the heap itself is VM state and no component: its entries hold the callback's and the args' VM `ObjectId`s,
@@ -736,9 +770,10 @@ under the umbrella §5.1 survivor rule.
 
 `cargo test -p elidex-js --all-features` (no other test schedules an interval; PR-1 §6). The tie-break change does not
 reorder entries that are never re-armed: `push_timer` allocates a first schedule's id and `seq` together, for
-`schedule_timer` and `AbortSignal.timeout` alike, so their orders agree (until `next_timer_id` wraps, which no test reaches); only a re-armed
+`schedule_timer` and for `AbortSignal.timeout` (through `push_abort_timeout`), so their orders agree (until `next_timer_id` wraps, which no test reaches); only a re-armed
 interval, which keeps its id and takes a new `seq`, can move. `AbortSignal.timeout`'s existing tests (`vm/tests/tests_abort_statics.rs`) cover its call of
-`push_abort_timeout` (its ids, its deadline and its `pending_timeout_signals` entry are as at base). Before push: `cargo fmt --all`,
+`push_abort_timeout` (its ids, its deadline and its `pending_timeout_signals` entry are as at base; its id staying in
+the setTimeout/setInterval id space is the defect PR-4 fixes, `#11-abortsignal-timeout-shares-timer-id-space`). Before push: `cargo fmt --all`,
 `mise run ci`, `/pre-push`.
 
 ## §8. 1000-line verdicts (before = PR-2 §7's estimates; after = estimate)
