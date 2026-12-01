@@ -112,13 +112,9 @@ pub(super) fn native_bigint_value_of(
     }
 }
 
-/// Coerce a value to a non-negative integer index (ECMA-262 §7.1.23
-/// `ToIndex`).  `Undefined → 0` is the per-method default the
-/// `BigInt.asIntN` / `asUintN` callers rely on (their `bits` arg
-/// is the only consumer); the spec arithmetic itself routes through
-/// [`super::coerce::to_index_u64`] with the V8-shape error prefix
-/// `"BigInt"` so the rejection message matches the rest of the
-/// engine's `ToIndex` surface.
+/// `ToIndex` (ECMA-262 §7.1.24) converts the `bits` argument of
+/// `BigInt.asIntN` and `BigInt.asUintN`. The fast path returns the
+/// specified zero for `undefined`. Other values use [`super::coerce::to_index_u64`].
 fn to_index(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<u64, VmError> {
     if matches!(val, JsValue::Undefined) {
         return Ok(0);
