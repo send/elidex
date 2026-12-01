@@ -349,11 +349,6 @@ then follow from it. DR-4 is not a fourth thing the spec offers; it is the reach
 | CLAUDE.md *Whole-engine core / compat / deprecated consistency* | **contradicts** (legacy rendering in core) | consistent | consistent | consistent: it is the carve criterion |
 | D-6's UA rule in core modes | "must" | CSS Lists 3 §4.6 "should" + rung 2 | the same | "must", in DR-4's force: rung 1 with a recorded nonconformance, or rung 2 |
 
-⚠ *Annotation 2026-12-02 (PM 1330, a user decision).* The DR-4 row's carve cell above ("the other four equivalences
-… are not decided here") stands as written; three of those equivalences — `listing`, `plaintext`, `xmp`, whose
-`display` is core beside `pre`'s — have since been decided by PM 1330. The record is the annotation to carve (2) at
-`:1924`, in the Amendment record below; this note does not restate it.
-
 **What the table shows.** No reading is consistent with every ratified record as written. DR-2 fits E0, #408 and
 CLAUDE.md, and leaves IBP's applied "must" on core facts without its stated ground in core modes. DR-4 fits IBP,
 #408 and CLAUDE.md, and fits E0's hint half only if every hint is carved; otherwise E0's hint gate and IBP's reach
@@ -1985,6 +1980,8 @@ sequence (PM 1153)**; this memo does not decide it. **Becomes a slot (PM 1146)**
   - *Beside `display`.* F-4 rev 5 also excepts the four's HTML §15.3.5 `unicode-bidi: isolate` from its carve, as
     core by the same equivalence (PM 1360); no sheet of #408 holds that rule, and its receiver is
     `#11-dir-attribute-ua-rule-in-core`. The four's other §15 rules stay carved until a receiver lands them.
+  - *The DR-4 row at `:343`.* Its carve cell ("the other four equivalences of §16.3.3 are not decided here") stands
+    as written; three of those equivalences — `listing`, `plaintext`, `xmp` — are decided by PM 1330, as above.
 
   ⚠ *Annotation 2026-12-02 (PM 1362 (1)) — `:1955`, "#408's criterion, with `dir` as its second exception
   (D-6)".* Read as the annotation above has it: the exceptions are named there (PM 1362 (1), reading B; PM 1174
