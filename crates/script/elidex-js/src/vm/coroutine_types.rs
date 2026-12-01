@@ -86,7 +86,8 @@ pub struct SuspendedFrame {
     pub upvalue_slots: Vec<(UpvalueId, u16)>,
 }
 
-/// Shared state for a Promise combinator (§27.2.4.1–3).  `values` doubles
+/// Shared VM state for Promise.all, Promise.allSettled and Promise.any
+/// (ECMA-262 §27.5.4). `values` doubles
 /// as the output array for `all`/`allSettled` and as the rejection-reasons
 /// array for `any`; a single field keeps the variant compact.
 pub struct PromiseCombinatorState {
@@ -131,7 +132,7 @@ pub enum PromiseCombinatorStep {
     AnyReject { state: ObjectId, index: u32 },
 }
 
-/// State of a Promise (ECMA-262 §27.2.6).
+/// State of a Promise (ECMA-262 §27.5.6).
 ///
 /// - `status` is the `[[PromiseState]]` internal slot.
 /// - `result` is the `[[PromiseResult]]` (fulfilment value or rejection reason).
@@ -155,8 +156,7 @@ pub struct PromiseState {
     pub already_resolved: bool,
 }
 
-/// `[[PromiseState]]` (ECMA-262 §27.2.6): Pending until the first resolve/reject,
-/// then latched to Fulfilled or Rejected.
+/// `[[PromiseState]]` (ECMA-262 §27.5.6, Properties of Promise Instances).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromiseStatus {
     Pending,
@@ -171,7 +171,7 @@ pub enum ReactionKind {
     Reject,
 }
 
-/// A PromiseReaction Record (ECMA-262 §27.2.1.2).
+/// A PromiseReaction Record (ECMA-262 §27.5.1.2).
 ///
 /// - `handler` is the user callback; `None` indicates the default passthrough
 ///   (identity for Fulfill, rethrow for Reject) used when `.then()` omits an

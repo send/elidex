@@ -329,7 +329,7 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
-    /// Promise.prototype object (§27.2.5).
+    /// Promise.prototype object (§27.5.5).
     pub(crate) promise_prototype: Option<ObjectId>,
     /// Microtask queue (HTML §8.1.7.1 Definitions).  Drained at HTML
     /// §8.1.7.3 microtask checkpoints (end of `eval`, end of each event
