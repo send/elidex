@@ -51,7 +51,11 @@ mod classify;
 mod clone;
 
 use classify::{classify, CloneKind};
-use clone::*;
+use clone::{
+    alloc_wrapper, clone_array, clone_array_buffer, clone_blob, clone_crypto_key, clone_data_view,
+    clone_error, clone_ordinary, clone_regexp, clone_typed_array, data_clone_error,
+    is_error_like_proto,
+};
 
 // ---------------------------------------------------------------------------
 // Public entry point
