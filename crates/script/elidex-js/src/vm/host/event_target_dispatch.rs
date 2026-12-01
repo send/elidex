@@ -615,9 +615,9 @@ pub(super) fn dispatch_simple_event(
 /// extending the slot Vec with the two ToggleEvent-specific payload
 /// values (`newState`, `oldState`).
 ///
-/// Used by the `<details>.open` setter (HTML §4.11.1.5) — both for
-/// the self-fire on state change and for each sibling closed by
-/// multi-disclosure exclusion.
+/// HTML §4.11.1 queues a toggle event task when the open attribute is added
+/// or removed, including when group exclusivity closes another details element.
+/// The VM dispatches directly from the setter (#11-details-toggle-task-scheduling).
 ///
 /// Per spec the `toggle` event is `bubbles=false`, `cancelable=false`.
 /// `is_trusted=true` since this is a UA-fired event (the setter is

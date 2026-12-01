@@ -377,10 +377,8 @@ fn details_open_setter_fires_toggle_event() {
 
 #[test]
 fn details_open_setter_idempotent_no_double_fire() {
-    // State unchanged → no event (HTML §4.11.1.5 — both attribute
-    // write and ToggleEvent fire skipped when prior == new).  Lesson
-    // #209 (state-machine reset-hook companion) — verify the
-    // pristine-mode path stays a no-op.
+    // HTML §4.11.1 queues a toggle event task only when the open attribute
+    // changes presence. These repeated writes leave the element open.
     let out = run("var d = document.createElement('details'); \
          d.open = true; \
          var count = 0; \
