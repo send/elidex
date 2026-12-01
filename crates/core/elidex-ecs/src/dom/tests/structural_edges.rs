@@ -51,6 +51,7 @@ fn missing_relations_stop_at_the_first_unverified_entity() {
         let p = elem(&mut dom, "div");
         let a = append(&mut dom, p);
         let b = append(&mut dom, p);
+        append(&mut dom, p); // Keep a healthy tail beyond the missing relation.
         let missing = [p, a, b][offset];
         dom.world.remove_one::<TreeRelation>(missing).unwrap();
         let prefix = if offset == 2 { vec![a] } else { vec![] };
@@ -155,6 +156,12 @@ fn redirect_rejects_either_protected_identity() {
             } else {
                 dom.world.get::<&mut TreeRelation>(r).unwrap().first_child = Some(target);
             }
+            if use_host {
+                // Satisfy the incoming edge checks so only requester exclusion rejects H.
+                let mut incoming = dom.world.get::<&mut TreeRelation>(h).unwrap();
+                incoming.parent = Some(r);
+                incoming.prev_sibling = later.then_some(a);
+            }
             assert_eq!(
                 dom.checked_structural_children(h),
                 (
@@ -171,12 +178,17 @@ fn malformed_redirect_rejected_before_descent() {
     let mut dom = EcsDom::new();
     let p = elem(&mut dom, "div");
     let h = elem(&mut dom, "div");
-    assert!(dom.append_child(p, h));
     let r = dom.attach_shadow(h, ShadowRootMode::Open).unwrap();
     let other = dom.attach_shadow(p, ShadowRootMode::Open).unwrap();
-    for target in [p, h, other] {
+    assert!(dom.append_child(other, h));
+    for (target, public_children, inverse) in [
+        (p, vec![], None),
+        (h, vec![], None),
+        (other, vec![h], Some(p)),
+    ] {
         dom.world.get::<&mut ShadowHost>(h).unwrap().shadow_root = target;
-        assert_eq!(dom.composed_children(h), dom.children(target));
+        assert_eq!(dom.composed_children(h), public_children);
+        assert_eq!(dom.checked_shadow_host(target), Ok(inverse));
         assert_eq!(
             dom.checked_structural_children(h),
             (vec![], Err(InvalidRedirect(target)))
@@ -194,6 +206,23 @@ fn malformed_redirect_rejected_before_descent() {
         dom.checked_structural_children(h),
         (vec![], Err(InvalidRedirect(r)))
     );
+}
+
+#[test]
+fn physically_attached_root_must_name_its_requesting_host() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let other_host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let child = append(&mut dom, root);
+    assert_eq!(dom.checked_structural_children(host), (vec![child], Ok(())));
+    dom.world.get::<&mut ShadowRoot>(root).unwrap().host = other_host;
+    assert_eq!(dom.composed_children(host), vec![child]);
+    assert_eq!(
+        dom.checked_structural_children(host),
+        (vec![], Err(InvalidRedirect(root)))
+    );
+    assert_eq!(dom.checked_shadow_host(root), Err(InvalidRedirect(root)));
 }
 
 #[test]
@@ -261,6 +290,10 @@ fn wide_lists_have_one_step_per_physical_edge() {
         let mut dom = EcsDom::new();
         let host = elem(&mut dom, "div");
         let lights = wide_children(&mut dom, host, width);
+        assert_eq!(dom.children(host), lights[..MAX_ANCESTOR_DEPTH]);
+        let (verified, completion) = dom.checked_structural_children(host);
+        assert_eq!(verified, lights);
+        assert_eq!(completion, Ok(()));
         let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
         let nested = dom.attach_shadow(lights[0], ShadowRootMode::Open).unwrap();
         let first = append(&mut dom, root);
