@@ -115,7 +115,10 @@ impl Normalize {
                         .get::<&TextContent>(prev)
                         .map(|t| t.0.clone())
                         .unwrap_or_default();
-                    // DOM §4.4 normalize() steps 6.1–6.2: capture
+                    // For this nonempty Text sibling, DOM §4.4 normalize() steps 6.1–6.2
+                    // migrate endpoints from the merged Text. The engine skips that migration
+                    // and steps 6.3–6.4 for an empty next sibling after nonempty Text
+                    // (`#11-normalize-empty-text-boundary-migration`). Capture
                     // prev_text_val's UTF-16 length BEFORE the merge so
                     // Range live-tracking can migrate boundaries on
                     // `child` to `(prev, prev_old_len + off)`. Fire the

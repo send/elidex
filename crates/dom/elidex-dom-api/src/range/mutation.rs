@@ -67,12 +67,11 @@ impl Range {
         result
     }
 
-    /// Collect the **top-level** nodes contained in this range, in tree
-    /// order, omitting any node whose parent is also contained — i.e. WHATWG
-    /// DOM §5.6 `deleteContents` step 4’s `nodesToRemove` = "all the
-    /// nodes contained in this, in tree order, omitting any node whose parent
-    /// is also contained". Shared by [`Self::delete_contents`] and
-    /// [`Self::extract_contents`] so the two cannot diverge.
+    /// Among visited candidates, keep contained nodes whose parent is not also
+    /// contained (DOM §5.6 deleteContents step 4). The walk stops at the end
+    /// container. If it is an Element, contained children before its end offset
+    /// can be missed by both deletion and extraction
+    /// (`#11-range-contained-enumeration-end-element`).
     ///
     /// A node is **contained** (DOM §5.6 [`#contained`]) iff its root is the
     /// range's root, AND `(node, 0)` is after the range start, AND
@@ -145,7 +144,8 @@ impl Range {
 
     /// Delete the contents of this range.
     ///
-    /// Removes fully contained top-level nodes and splices boundary Text, CDATASection
+    /// Removes nodes returned by `contained_top_level_nodes`, subject to its end-Element
+    /// omission (`#11-range-contained-enumeration-end-element`), and splices Text, CDATASection
     /// and Comment data via [`apply_replace_data`]. DOM §4.10 “replace data” steps
     /// 8–11 move boundary points within the deleted span to its start and adjust later
     /// offsets by the change in length. In the cross-container path, DOM §5.6
