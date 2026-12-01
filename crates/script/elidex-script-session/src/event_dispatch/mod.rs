@@ -58,10 +58,11 @@ pub struct DispatchEvent {
     /// Contains all entities in the event propagation path, including shadow
     /// root entities for composed events. Set by `script_dispatch_event_core()`
     /// and the VM dispatch walk from [`DispatchPlan::path`]; empty before a
-    /// dispatch and not cleared after it. Script never reads this field after
-    /// dispatch: the VM's `composedPath()` reads the Event object's own path
-    /// slot, which the VM walk clears on return, so it gives an empty list then
-    /// (§2.2 `composedPath()` step 3).
+    /// dispatch and not cleared after it. Script does not read this field: the
+    /// VM's `composedPath()` reads the Event object's own path slot, seeded
+    /// from it. The script `dispatchEvent` walk clears that slot on return, so
+    /// a kept Event then gives an empty list (§2.2 `composedPath()` step 3); the
+    /// Event objects a UA dispatch creates per listener keep theirs.
     ///
     /// DOM §2.2 makes each path entry an *event path item* with seven fields:
     /// invocation target, invocation-target-in-shadow-tree, shadow-adjusted
