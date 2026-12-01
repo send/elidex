@@ -606,7 +606,8 @@ entry on top (umbrella §5.1).
   `seq` is taken, so neither M12 nor M22 changes this cell.
 - PR-2 §4.1 and §4.1b (cadence): one interval and a timer three hours out; nothing is due together. PR-2 §4.2 (#681's
   cell): one interval. PR-2 §4.3 (the in-callback cell): U and W are strictly before the re-run, and a tie between U
-  and W goes to U, created first, under `seq` as under `id`.
+  and W goes to U, created first, under `seq` as under `id`. PR-2 §4.3b (the Bound cell): B's forced deadline is
+  strictly between A's forced one and A's re-arm; nothing ties.
 
 ## §6. Mutation checks (umbrella §5.1 rule)
 
@@ -639,7 +640,7 @@ entry on top (umbrella §5.1).
 - **M23** — the newest `seq` pops first: §5.1 R′ before U; §5.2 V before R′ and U (begins `R,V`); §5.3 S′ before R′;
   §5.4 R′ before W.
 
-M2 is not re-run here: PR-2 §4.3 kills it deterministically on PR-2's own tree. M9, M13–M17 (the first-re-arm rule,
+M2 is not re-run here: PR-2 §4.3 and §4.3b kill it deterministically on PR-2's own tree. M9, M13–M17 (the first-re-arm rule,
 its update and the stop) are PR-1's (PR-1 §5); PR-1 §4.6 and §4.7, on which M9, M13 and M15 are killed, assert one
 fire per interval and no order between the two re-arms, so `seq` does not change them. M4, M5 and M18 (the clock's
 read point) are PR-2's; M12 and M22 are their counterparts for the `seq` taken at the same point. A survivor falls
@@ -659,7 +660,7 @@ interval, which keeps its id and takes a new `seq`, can move. `AbortSignal.timeo
 | File | Before (after PR-2) | After | Verdict |
 |---|---|---|---|
 | `vm/natives_timer.rs` | ~545 (496 at `01426656`) | ~590 | under 1000 |
-| `vm/tests/tests_timer.rs` | ~720 (287 at `01426656`) | ~720 | not touched: this PR's four cells would take it to about 950, so they go to a file of their own, which is a cohesion seam and not a line-count cut — the fire-order cells share the tie forcing and nothing else in that file uses it (CLAUDE.md "1000-line debt = touch-time split"; Rev 2.4 put them in `tests_timer.rs` on an estimate of ~535, R1 A5 MIN) |
+| `vm/tests/tests_timer.rs` | ~745 (287 at `01426656`) | ~745 | not touched: this PR's four cells would take it to about 975, so they go to a file of their own, which is a cohesion seam and not a line-count cut — the fire-order cells share the tie forcing and nothing else in that file uses it (CLAUDE.md "1000-line debt = touch-time split"; Rev 2.4 put them in `tests_timer.rs` on an estimate of ~535, R1 A5 MIN) |
 | `vm/tests/tests_timer_fire_order.rs` | — (NEW) | ~260 | under 1000 |
 | `vm/tests/mod.rs` | 217 (at `01426656`) | +1 | under 1000 (one `mod` line) |
 | `vm/host/abort_statics.rs` | 155 (at `01426656`; PR-1 and PR-2 do not touch it) | ~146 | under 1000 |

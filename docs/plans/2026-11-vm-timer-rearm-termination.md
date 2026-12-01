@@ -267,7 +267,7 @@ tie-break itself, which is PR-3's.
   first (it started before the re-run). Only a timer started during the drain, after a re-run, can otherwise be
   held, and for one drain. While the floor stands the re-arm's deadline is ≥ `now + 4 ms`, so in the shell the head
   that ends a drain is not due anyway; the stop acts under a test's `now` ahead of real time and, in the shell, once
-  the nesting slot lifts the floor. Like termination, the order does not rest on the floor.
+  the nesting slot lifts the floor. Like termination, the order does not rest on the floor. PR-2 §4.3b pins this bullet on PR-2's tree (an entry due when the drain starts, behind an interval whose recorded deadline lags a real `now` by more than its repeat, fires in that drain).
 
 **Consequences on the umbrella's text** (made in the umbrella):
 
