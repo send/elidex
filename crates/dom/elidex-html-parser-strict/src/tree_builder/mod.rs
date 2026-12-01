@@ -118,7 +118,7 @@ impl<'d> TreeBuilder<'d> {
     }
 
     /// Document parse, WHATWG HTML §13.2.6 Tree construction (the body
-    /// [`Self::build`] and [`Self::build_with_declarative_shadow`] share), into
+    /// [`Self::build`] and the test seam `build_with_declarative_shadow` share), into
     /// a fresh dom this function owns. Strict success always reports an empty
     /// error list, no detected encoding (`&str` input), and
     /// [`ParseTier::Clean`] — strict only reaches this point on conforming

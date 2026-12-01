@@ -767,7 +767,16 @@ fn fragment_build_unwind_keeps_the_callers_document() {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         parse_fragment_strict("<p></p>", ctx, &mut dom, ParseFragmentOptions::default())
     }));
-    assert!(outcome.is_err(), "the armed append panics inside the build");
+    let payload = outcome.expect_err("the armed append panics inside the build");
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or_default();
+    assert!(
+        message.contains("append-panic fixture fired"),
+        "the unwind comes from the fixture, not another panic: {message:?}"
+    );
 
     assert!(
         dom.contains(doc),
