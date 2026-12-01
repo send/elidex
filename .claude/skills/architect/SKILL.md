@@ -211,7 +211,7 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
 - 裁定 (user gate が none) | 推奨 (それ以外): <案>。根拠: <段>
 - 棄却した案と理由: …
 - 影響: 分野 / 持ち主 / 改訂の要る plan・slot / dependency-order の変化
-- user gate: none | action (<一覧の項目>) | overturn (PM <N>) | split (<割れた原則>) — §2。none 以外は user の承認まで効かない
+- user gate: none | <§2 に当たる根拠を名前で全部 — 一覧のうち行為の承認なら action (<項目>)、覆すなら overturn (PM <N>)、割れたなら split (<割れた原則>)、他の項目はその語そのまま> — §2。none 以外は user の承認まで効かない
 - second opinion: 不要 | 要 (§8 のどの条件か) → question / answer の file (対象の版 = 上の版)、相違点ごとの採否と理由
 - 確かめたもの: <コマンドと出力の要点、照会の問いと答え>
 - PM に求めること: gate none → 採否の記録 / lane への relay / slot の登録。それ以外 → user に上げること (文案の前提は claim)
@@ -321,7 +321,8 @@ MEMORY Active state の architect の名、Claude 側の subagent の cap (§9)�
   `…@<版>.answer.md` 1 つで、冒頭に答えた対象の版と自分の model を書く。PM が結果を architect に返す。
 - **使い方**: answer は advisory な claim。使う前に、冒頭の版が対象の今の版と同じことと、model が PM 1355 の指定であることを
   確かめる — どちらかが違う answer は second opinion に数えず、「PM の再手配待ち」にする。相違は **architect が解く** —
-  相違点ごとに採る / 採らないと理由を対象の artifact に書き、そのうえで §5.3 の道で PM に渡す。second opinion と違うこと自体は
+  相違点ごとに採る / 採らないと理由を対象の artifact に書き、そのうえで artifact を持ち主の手順の出口に戻す — 裁定は §5.3、構造 review の
+  verdict は §4 の出口、依存の順序の改訂は §6 (公開と通知)。§5.3 の裁定の処分 (番号を付けた採用) が効くのは裁定だけ。second opinion と違うこと自体は
   user に上がらない (上がるのは §2 の user gate と §5.3 の不一致だけ)。
 - 1 つの版につき 1 回。版が上がって案が変わり、なお「要る時」に当たれば、その版で取り直す (理由の追記だけなら取り直さない)。
   取り直しは同じ対象につき 1 回まで — 2 つ目の answer の後にも案を改めたら、版は上げ、取り直さずに、最後の answer の版との差を

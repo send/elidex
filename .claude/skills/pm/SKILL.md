@@ -101,7 +101,7 @@ gh api --paginate 'repos/send/elidex/dependabot/alerts?state=open&per_page=100' 
 | 2 | budget | §6。値は `state / used_today / 自己 cap / next_reset` (`next_reset` は `status` が出す JST の ISO をそのまま) |
 | 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
-| 5 | inbox | lane message を 1 件ずつ §3 で裁く。`/architect` 冒頭の 4 責務 (適合・境界・順序・点検) に当たる問いは architect に回す (振り分けの基準は `/architect` §2「architect に回る問い」)。architect の返事は §3.1 の architect の裁定の項で扱う |
+| 5 | inbox | lane message を 1 件ずつ §3 で裁く。`/architect` 冒頭の 4 責務 (適合・境界・順序・点検) に当たる問いは architect に回す (振り分けの基準は `/architect` §2「architect に回る問い」)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
 | 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) の single-pass Codex を PM が読む (PM 361) |
 | 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user) |
 | 8 | **pmo 定期チェック** | pmo に定期チェック (中身と control は `~/.claude/agents/pmo.md` と道具の docstring) を依頼し、結果と control を表に写す。control が外れた・「未作成」と返った件数は使わない (件数不明として skip の上限に当てる) |
