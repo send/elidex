@@ -747,9 +747,8 @@ pub(super) fn native_promise_constructor(
     let exec_args = [JsValue::Object(resolve), JsValue::Object(reject)];
     let exec_result = ctx.call_function(executor_id, JsValue::Undefined, &exec_args);
     if let Err(e) = exec_result {
-        // If the executor throws, reject the promise with the thrown value
-        // (spec step 10).  If the promise was already settled (executor
-        // resolved before throwing), this is a no-op.
+        // Promise(executor) (#sec-promise-executor): if the executor call in step 10
+        // completes abruptly, step 11 calls the reject function with the completion value.
         let thrown = ctx.vm.vm_error_to_thrown(&e);
         let _ = settle_promise(ctx.vm, promise_id, true, thrown);
     }
