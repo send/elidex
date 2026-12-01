@@ -275,12 +275,12 @@ fn push_color_attr(
 /// Parse a presentational hint using the HTML §2.3.6 legacy color rules.
 #[must_use]
 fn parse_html_color(value: &str) -> Option<CssColor> {
-    // #11-dom-compat-legacy-color-whitespace-empty-order
-    // Defect against HTML §2.3.6 steps 1–2: trim() also strips non-ASCII
-    // whitespace, and the empty check rejects whitespace-only input after trimming.
-    // Step 1 tests the original input. Step 10 pads an empty remainder to black.
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("transparent") {
+    // Step 1 tests the original input before step 2 strips ASCII whitespace.
+    if value.is_empty() {
+        return None;
+    }
+    let trimmed = value.trim_ascii();
+    if trimmed.eq_ignore_ascii_case("transparent") {
         return None;
     }
 
@@ -306,11 +306,11 @@ fn parse_html_color(value: &str) -> Option<CssColor> {
     }
 
     // Steps 6–19 handle the remaining input.
-    legacy_color_algorithm(trimmed)
+    Some(legacy_color_algorithm(trimmed))
 }
 
 /// Convert the remaining input to RGB components (HTML §2.3.6 steps 6–19).
-fn legacy_color_algorithm(input: &str) -> Option<CssColor> {
+fn legacy_color_algorithm(input: &str) -> CssColor {
     // Steps 6–9 work on one byte per code point, so every count below is a
     // code-point count. Hex digits and '#' keep their own byte; every other
     // code point becomes '0' now (step 9 would map it to '0' anyway, and step 8
@@ -335,14 +335,9 @@ fn legacy_color_algorithm(input: &str) -> Option<CssColor> {
     // Step 7: keep at most the first 128 code points.
     digits.truncate(128);
 
-    // #11-dom-compat-legacy-color-whitespace-empty-order
-    // Step 8 removes a leading '#'. Defect: rejecting an empty remainder here
-    // skips step 10, which pads it to three zeros.
+    // Step 8 removes a leading '#'. Step 10 pads an empty remainder.
     if digits.first() == Some(&b'#') {
         digits.remove(0);
-    }
-    if digits.is_empty() {
-        return None;
     }
 
     // Step 9: the only non-hex code points left are '#'s that step 8 did not
@@ -395,12 +390,7 @@ fn legacy_color_algorithm(input: &str) -> Option<CssColor> {
         u8::from_str_radix(hex_str, 16).unwrap_or(0)
     };
 
-    Some(CssColor::new(
-        parse2(r_start),
-        parse2(g_start),
-        parse2(b_start),
-        255,
-    ))
+    CssColor::rgb(parse2(r_start), parse2(g_start), parse2(b_start))
 }
 
 /// Push dir attribute → direction + unicode-bidi CSS declarations (WHATWG §15.3.5).
@@ -835,14 +825,31 @@ mod tests {
     fn parse_html_color_transparent_returns_none() {
         assert!(parse_html_color("transparent").is_none());
         assert!(parse_html_color("TRANSPARENT").is_none());
+        assert!(parse_html_color("\t\nTrAnSpArEnT\x0c\r ").is_none());
     }
 
     #[test]
     fn parse_html_color_empty_returns_none() {
         assert!(parse_html_color("").is_none());
-        // #11-dom-compat-legacy-color-whitespace-empty-order
-        // Records the post-trim empty-input defect in parse_html_color.
-        assert!(parse_html_color("   ").is_none());
+    }
+
+    #[test]
+    fn parse_html_color_whitespace_only_is_black() {
+        assert_eq!(parse_html_color(" \t\n\x0c\r"), Some(CssColor::BLACK));
+    }
+
+    #[test]
+    fn parse_html_color_lone_hash_is_black() {
+        assert_eq!(parse_html_color("#"), Some(CssColor::BLACK));
+    }
+
+    #[test]
+    fn parse_html_color_strips_only_infra_ascii_whitespace() {
+        // Step 2 preserves NBSP and vertical tab. Steps 9–11 map each
+        // prefix to zero and pad the digits to "00ed00".
+        for input in ["\u{a0}red", "\x0bred"] {
+            assert_eq!(parse_html_color(input), Some(CssColor::rgb(0, 0xed, 0)));
+        }
     }
 
     #[test]
