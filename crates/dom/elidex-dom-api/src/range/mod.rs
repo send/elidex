@@ -154,8 +154,10 @@ impl Range {
 ///    [`EcsDom::is_ancestor_or_self`] walk follows stored parents through a
 ///    shadow root to its host, so it also collapses an endpoint inside the
 ///    shadow tree of a removed host, which the spec leaves in place. The
-///    snapshot helper [`adjust_ranges_for_removal_snapshot`] is the spec path
-///    and the one the live-range dispatcher calls.
+///    snapshot helper `adjust_ranges_for_removal_snapshot` has the spec's
+///    semantics for the light-tree `Remove` events the engine fires, and is
+///    the one the live-range dispatcher calls (a removal whose node or parent
+///    is a shadow root fires no `Remove`: `#11-shadow-tree-live-range-tracking`).
 /// 2. If a boundary container is `parent` and its offset is greater than
 ///    `index`, decrement the offset.
 ///

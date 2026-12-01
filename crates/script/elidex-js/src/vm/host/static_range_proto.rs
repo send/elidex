@@ -261,7 +261,9 @@ fn require_dict_member(
     }
 }
 
-/// Spec §5.5 step 1 — reject `DocumentType` / `Attr` container.
+/// Spec §5.5 step 1 — reject a `DocumentType` container (an `Attr` fails
+/// earlier, in `require_node_arg`; D16 facet of
+/// `#11-dom-api-attr-entity-model-unification`).
 fn reject_invalid_container(ctx: &mut NativeContext<'_>, container: Entity) -> Result<(), VmError> {
     let dom = ctx.host().dom();
     let is_doctype = dom.is_document_type(container);
