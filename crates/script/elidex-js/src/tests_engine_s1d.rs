@@ -101,7 +101,9 @@ fn drive<E: ScriptEngine + HostDriver>(engine: &mut E, ctx: &mut ScriptContext<'
     // touches `c.session`/`c.dom` directly (`with_bound` contract).
     unsafe {
         engine.with_bound(ctx, |e, c| {
-            assert!(ScriptEngine::eval(e, "globalThis.driven = true;", c).success);
+            assert!(ScriptEngine::eval(e, "globalThis.driven = true;", c)
+                .outcome
+                .is_ok());
             e.deliver_mutation_records(&[]);
             e.deliver_resize_observations();
             e.deliver_intersection_observations();
@@ -143,15 +145,14 @@ fn next_timer_deadline_returns_min_and_skips_cancelled() {
 
     // Schedule a near (1s) and a far (100s) timer; neither fires during the test.
     let t0 = Instant::now();
-    assert!(
-        ScriptEngine::eval(
-            &mut engine,
-            "globalThis.near = setTimeout(() => {}, 1000);
+    assert!(ScriptEngine::eval(
+        &mut engine,
+        "globalThis.near = setTimeout(() => {}, 1000);
          setTimeout(() => {}, 100000);",
-            &mut ctx,
-        )
-        .success
-    );
+        &mut ctx,
+    )
+    .outcome
+    .is_ok());
 
     // The accessor returns the MIN deadline — the 1s timer, not the heap-head
     // 100s one.
@@ -164,7 +165,11 @@ fn next_timer_deadline_returns_min_and_skips_cancelled() {
     // Cancel the near timer: `clearTimeout` only marks it (lazy-cancel), leaving
     // its entry in the heap until a drain. The accessor MUST skip the cancelled
     // entry and report the still-live 100s timer — not the cancelled head.
-    assert!(ScriptEngine::eval(&mut engine, "clearTimeout(globalThis.near);", &mut ctx).success);
+    assert!(
+        ScriptEngine::eval(&mut engine, "clearTimeout(globalThis.near);", &mut ctx)
+            .outcome
+            .is_ok()
+    );
     let far = engine
         .next_timer_deadline()
         .expect("the 100s timer is still live");
@@ -223,15 +228,14 @@ fn install_network_handle_then_tick_network_settles_fetch() {
 
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
-    assert!(
-        ScriptEngine::eval(
-            &mut engine,
-            "globalThis.body = 'unset';
+    assert!(ScriptEngine::eval(
+        &mut engine,
+        "globalThis.body = 'unset';
          fetch('http://example.com/data').then(r => r.text()).then(t => { globalThis.body = t; });",
-            &mut ctx,
-        )
-        .success
-    );
+        &mut ctx,
+    )
+    .outcome
+    .is_ok());
 
     // `HostDriver::tick_network` fuses fetch settlement + the microtask
     // checkpoint; loop until the pending fetch settles (mirrors the VM

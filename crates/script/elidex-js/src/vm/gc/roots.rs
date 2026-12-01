@@ -16,7 +16,7 @@ use super::super::value::StringId;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
-use super::{mark_frame, mark_object, mark_value};
+use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 
 /// Snapshot of all GC root sets, borrowed immutably from `VmInner`.
 pub(super) struct GcRoots<'a> {
@@ -376,21 +376,20 @@ pub(super) fn mark_roots(
     }
 
     // (f) Pending microtasks.  Reactions reference their handler function
-    // object, the derived (capability) promise to settle, and the resolution
+    // object, their target (the derived capability promise to settle, or the
+    // internal owner a failed handler call settles), and the resolution
     // value — all of which may be otherwise unreachable while the task waits.
     let mark_microtask = |task: &Microtask, obj_marks: &mut [u64], work: &mut Vec<u32>| match task {
         Microtask::PromiseReaction {
             handler,
-            capability,
+            target,
             resolution,
             ..
         } => {
             if let Some(h) = handler {
                 mark_object(*h, obj_marks, work);
             }
-            if let Some(cap) = capability {
-                mark_object(*cap, obj_marks, work);
-            }
+            mark_reaction_target(*target, obj_marks, work);
             mark_value(*resolution, obj_marks, work);
         }
         Microtask::Callback { func } => {

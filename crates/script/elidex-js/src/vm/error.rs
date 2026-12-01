@@ -6,7 +6,15 @@
 
 use std::fmt;
 
-use super::value::{JsValue, StringId};
+use super::coerce::{self, PropertyResult};
+use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
+use super::VmInner;
+
+/// The message of a [`VmErrorKind::ResourceLimit`] error, and of the
+/// `RangeError` it materialises as (P0 umbrella §4 C-3,
+/// `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).  VM-defined wording:
+/// no spec defines a resource limit.
+pub const STACK_EXHAUSTED_MSG: &str = "Maximum call stack size exceeded";
 
 /// An error raised during VM execution.
 #[derive(Debug)]
@@ -30,6 +38,15 @@ pub enum VmErrorKind {
     InternalError,
     /// Compilation error.
     CompileError,
+    /// A resource limit: a probe found too little stack for the step it
+    /// guards, and the step was interrupted there (a throw completion; P0
+    /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
+    /// Built only by [`VmError::resource_limit`]; nothing rewrites it, so
+    /// [`VmError::is_resource_limit`] holds until a consumer surfaces it
+    /// (C-3).  `vm_error_to_thrown` materialises it as a `RangeError` with
+    /// `STACK_EXHAUSTED_MSG`.  Not a spec error kind: no spec defines a
+    /// resource limit (VM-defined).
+    ResourceLimit,
     /// A DOMException (WHATWG WebIDL §3.14).  The `name` field holds
     /// the interned spec name (e.g. `"SyntaxError"`,
     /// `"HierarchyRequestError"`) — distinct from JS `SyntaxError`
@@ -48,11 +65,6 @@ pub enum VmErrorKind {
 impl fmt::Display for VmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let prefix: &str = match &self.kind {
-            VmErrorKind::TypeError => "TypeError",
-            VmErrorKind::ReferenceError => "ReferenceError",
-            VmErrorKind::RangeError => "RangeError",
-            VmErrorKind::SyntaxError => "SyntaxError",
-            VmErrorKind::UriError => "URIError",
             VmErrorKind::ThrowValue(_) => "Uncaught",
             VmErrorKind::InternalError => "InternalError",
             VmErrorKind::CompileError => "CompileError",
@@ -61,12 +73,175 @@ impl fmt::Display for VmError {
             // instance.  Rust-side logging (swallowed-callback traces)
             // just sees `"DOMException: <message>"`.
             VmErrorKind::DomException { .. } => "DOMException",
+            kind => kind.js_error_class().unwrap_or("Error"),
         };
         write!(f, "{prefix}: {}", self.message)
     }
 }
 
 impl std::error::Error for VmError {}
+
+impl VmErrorKind {
+    /// The JS error class a kind materialises as in `vm_error_to_thrown`
+    /// (ECMA-262 §20.5.5 Native Error Types Used in This Standard), or
+    /// `None` for a kind with no such class of its own (`ThrowValue`,
+    /// `InternalError`, `CompileError`, `DomException`).  The one mapping
+    /// shared by `Display` and `vm_error_to_thrown`.
+    pub(crate) fn js_error_class(&self) -> Option<&'static str> {
+        match self {
+            Self::TypeError => Some("TypeError"),
+            Self::ReferenceError => Some("ReferenceError"),
+            Self::RangeError | Self::ResourceLimit => Some("RangeError"),
+            Self::SyntaxError => Some("SyntaxError"),
+            Self::UriError => Some("URIError"),
+            _ => None,
+        }
+    }
+}
+
+impl VmInner {
+    /// The entry point of HTML *report an exception* (§8.1.4.6) that P0a-1's
+    /// three callers use, for an error that has no caller to surface to: a
+    /// listener that threw, a promise reaction whose owner is already settled,
+    /// an `unhandledrejection` listener that threw.  Reporters that still
+    /// print directly are the remainder of `#11-html-report-an-exception`: the
+    /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
+    /// timer callback (`natives_timer.rs`), custom-element callbacks
+    /// (`host/custom_elements/flush.rs`), observer callbacks
+    /// (`host/observer_common.rs`), the `Uncaught (in promise)` line, and
+    /// listener throws on the VM dispatch walk (`host/event_target_dispatch.rs`
+    /// `invoke_listeners_shared`: script `dispatchEvent`, IDB, `AbortSignal`),
+    /// which are dropped without a report.
+    ///
+    /// Implements step 7.3 only in part: the developer-console report, whose
+    /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on
+    /// stderr (the embedder-side channel is `#11-embedder-diagnostic-channel`);
+    /// and a no-script reading of step 2's error information
+    /// ([`Self::exception_text`]; its text format is VM-defined).  Step 7.1
+    /// ("set errorInfo[error] to null") is moot for a text-only stand-in: the
+    /// report carries no error object.  Missing:
+    /// step 1 (`notHandled`), steps 3-5 (the running script, muted errors,
+    /// `omitError`), step 6 (error reporting mode and the `ErrorEvent` fired
+    /// at the global, with its `notHandled` result) and step 7.2 (the worker's
+    /// error event) — receiver `#11-html-report-an-exception`.
+    pub(crate) fn report_exception(&mut self, origin: &str, error: &VmError) {
+        #[cfg(test)]
+        report_count::bump();
+        let text = self.exception_text(error);
+        eprintln!("[{origin}] {text}");
+    }
+
+    /// The diagnostic text of `error`, running NO user script (the report
+    /// path must not re-enter the script that just failed).  A non-`ThrowValue`
+    /// error is its `Display` text.  A thrown primitive is formatted directly.
+    /// A thrown Error-like object ([`Self::is_error_like`]) renders as
+    /// ECMA-262 `Error.prototype.toString` does, except that `name` /
+    /// `message` are read with
+    /// [`coerce::get_property`] and used only when they are data properties
+    /// holding a primitive: an accessor or an object-valued property would
+    /// need a getter call or a ToString, so it reads as absent.  A thrown
+    /// DOMException reads its `name` / `message` from
+    /// `dom_exception_states` (engine feature).  Any other
+    /// thrown object falls back to the `Debug` form.
+    pub(crate) fn exception_text(&mut self, error: &VmError) -> String {
+        let VmErrorKind::ThrowValue(value) = &error.kind else {
+            return error.to_string();
+        };
+        let text = match *value {
+            JsValue::Object(id) => self
+                .dom_exception_text(id)
+                .or_else(|| self.error_like_text(id)),
+            primitive => {
+                let id = coerce::to_display_string(self, primitive);
+                Some(self.strings.get_utf8(id))
+            }
+        };
+        match text {
+            Some(text) => format!("Uncaught {text}"),
+            None => format!("{error:?}"),
+        }
+    }
+
+    /// `Error.prototype.toString` (ECMA-262 §20.5.3.4 steps 3–9) over the
+    /// no-script reads of [`Self::exception_text`]; `None` for an object that
+    /// is not Error-like ([`Self::is_error_like`]) or whose `name` and
+    /// `message` are both unreadable (accessors: a DOMException), where the
+    /// spec's default `"Error"` would misname it.
+    fn error_like_text(&mut self, id: ObjectId) -> Option<String> {
+        if !self.is_error_like(id) {
+            return None;
+        }
+        let name = self.data_property_text(id, self.well_known.name);
+        let message = self.data_property_text(id, self.well_known.message);
+        if name.is_none() && message.is_none() {
+            return None;
+        }
+        let name = name.unwrap_or_else(|| "Error".to_string());
+        let message = message.unwrap_or_default();
+        Some(join_name_message(name, message))
+    }
+
+    /// A thrown DOMException's text, read from its engine-side state
+    /// (`dom_exception_states`: its `name` / `message` are prototype accessors,
+    /// which [`Self::error_like_text`] must not call), joined as
+    /// `Error.prototype.toString` joins them.  `None` for any other object.
+    #[cfg(feature = "engine")]
+    fn dom_exception_text(&self, id: ObjectId) -> Option<String> {
+        let state = self.dom_exception_states.get(&id)?;
+        Some(join_name_message(
+            self.strings.get_utf8(state.name),
+            self.strings.get_utf8(state.message),
+        ))
+    }
+
+    #[cfg(not(feature = "engine"))]
+    #[allow(clippy::unused_self)]
+    fn dom_exception_text(&self, _id: ObjectId) -> Option<String> {
+        None
+    }
+
+    /// Whether `id` carries error data: a VM-built [`ObjectKind::Error`], or
+    /// an object with `Error.prototype` on its prototype chain (what the
+    /// `Error` constructors allocate).  A plain prototype walk: no
+    /// `Symbol.hasInstance`, no trap.
+    fn is_error_like(&self, id: ObjectId) -> bool {
+        let object_of = |id: ObjectId| self.objects.get(id.0 as usize).and_then(Option::as_ref);
+        let Some(obj) = object_of(id) else {
+            return false;
+        };
+        if matches!(obj.kind, ObjectKind::Error { .. }) {
+            return true;
+        }
+        let Some(error_prototype) = self.error_prototype else {
+            return false;
+        };
+        let mut current = obj.prototype;
+        for _ in 0..coerce::PROTO_CHAIN_LIMIT {
+            match current {
+                Some(p) if p == error_prototype => return true,
+                Some(p) => current = object_of(p).and_then(|o| o.prototype),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The text of `id`'s `key` property when it is a data property holding a
+    /// primitive other than `undefined`; `None` for an accessor, an
+    /// object-valued property, or an absent one.  Calls no getter and no
+    /// `toString` ([`coerce::get_property`] returns a getter uncalled, and
+    /// `to_display_string` runs script only for an object, excluded here).
+    fn data_property_text(&mut self, id: ObjectId, key: StringId) -> Option<String> {
+        match coerce::get_property(self, id, PropertyKey::String(key))? {
+            PropertyResult::Data(JsValue::Empty | JsValue::Undefined | JsValue::Object(_))
+            | PropertyResult::Getter(_) => None,
+            PropertyResult::Data(primitive) => {
+                let id = coerce::to_display_string(self, primitive);
+                Some(self.strings.get_utf8(id))
+            }
+        }
+    }
+}
 
 impl VmError {
     /// Build a VmError carrying a user-thrown JS value.  Used to propagate
@@ -133,6 +308,23 @@ impl VmError {
         }
     }
 
+    /// The resource-limit error (P0 umbrella §4 C-1): kind
+    /// [`VmErrorKind::ResourceLimit`], message `STACK_EXHAUSTED_MSG`.
+    pub fn resource_limit() -> Self {
+        Self {
+            kind: VmErrorKind::ResourceLimit,
+            message: STACK_EXHAUSTED_MSG.to_string(),
+        }
+    }
+
+    /// True for a [`VmErrorKind::ResourceLimit`] error only — the one test a
+    /// consumer applies (P0 umbrella §4 "Applying it").  A script's own
+    /// `RangeError` (kind `RangeError`, or a thrown `RangeError` object as
+    /// `ThrowValue`) is not one.
+    pub fn is_resource_limit(&self) -> bool {
+        matches!(self.kind, VmErrorKind::ResourceLimit)
+    }
+
     pub fn uri_error(message: impl Into<String>) -> Self {
         Self {
             kind: VmErrorKind::UriError,
@@ -159,5 +351,37 @@ impl VmError {
             kind: VmErrorKind::DomException { name },
             message: message.into(),
         }
+    }
+}
+
+/// `Error.prototype.toString` (ECMA-262 §20.5.3.4) steps 7-9: an empty part
+/// is dropped.
+fn join_name_message(name: String, message: String) -> String {
+    match (name.is_empty(), message.is_empty()) {
+        (true, _) => message,
+        (false, true) => name,
+        (false, false) => format!("{name}: {message}"),
+    }
+}
+
+/// Test-only count of [`VmInner::report_exception`] calls on this thread, so a
+/// cell can assert a report happened (or, for a non-final owner, did not).
+#[cfg(test)]
+pub(crate) mod report_count {
+    use std::cell::Cell;
+
+    thread_local! {
+        static REPORTS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    pub(super) fn bump() {
+        REPORTS.with(|n| n.set(n.get() + 1));
+    }
+
+    /// Run `body` and return its value with the number of reports it made.
+    pub(crate) fn count<R>(body: impl FnOnce() -> R) -> (R, u32) {
+        let before = REPORTS.with(Cell::get);
+        let value = body();
+        (value, REPORTS.with(Cell::get) - before)
     }
 }

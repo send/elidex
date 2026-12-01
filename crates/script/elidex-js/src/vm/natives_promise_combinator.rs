@@ -4,13 +4,13 @@
 //! `natives_promise`; this file owns the aggregator-style combinators
 //! which share an ObjectKind-variant-based closure pattern.
 
-use super::natives_promise::{
-    create_promise, create_resolver_pair, settle_promise, then_impl, then_impl_internal,
-};
+use super::natives_promise::{create_promise, create_resolver_pair, settle_promise, then_impl};
+use super::natives_promise_reaction::then_impl_internal;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
     CombinatorKind, JsValue, NativeContext, Object, ObjectId, ObjectKind, PromiseCombinatorState,
-    PromiseCombinatorStep, PropertyKey, PropertyStorage, PropertyValue, VmError,
+    PromiseCombinatorStep, PropertyKey, PropertyStorage, PropertyValue, ReactionOwner,
+    ReactionTarget, VmError,
 };
 use super::VmInner;
 
@@ -356,7 +356,7 @@ fn run_combinator(
         None => {
             // race: attach outer resolve/reject to every input.
             for item in items {
-                subscribe(ctx, item, resolve, reject)?;
+                subscribe(ctx, item, resolve, reject, result)?;
             }
         }
         Some(k) => {
@@ -409,7 +409,7 @@ fn run_combinator(
                         ),
                     ),
                 };
-                subscribe(ctx, item, on_fulfilled_id, on_rejected_id)?;
+                subscribe(ctx, item, on_fulfilled_id, on_rejected_id, result)?;
             }
         }
     }
@@ -419,12 +419,14 @@ fn run_combinator(
 
 /// `item.then(on_fulfilled, on_rejected)` after `Promise.resolve(item)`
 /// normalisation.  Used by every combinator to wire per-item reactions
-/// onto the outer state machine.
+/// onto the outer state machine.  `result` is the combinator's result
+/// promise: the owner a failed element step rejects (plan P0a-1 §5.5).
 fn subscribe(
     ctx: &mut NativeContext<'_>,
     item: JsValue,
     on_fulfilled: ObjectId,
     on_rejected: ObjectId,
+    result: ObjectId,
 ) -> Result<(), VmError> {
     // Normalise non-promise inputs via Promise.resolve.
     let promise_id = if let JsValue::Object(id) = item {
@@ -442,13 +444,14 @@ fn subscribe(
     };
     // Combinator per-item subscribers never observe the derived promise
     // (settlement flows through the combinator state, not through a
-    // `.then` chain), so we skip the capability allocation.
+    // `.then` chain), so we skip the capability allocation; a failed
+    // element step rejects the result promise instead.
     then_impl_internal(
         ctx.vm,
         promise_id,
         Some(on_fulfilled),
         Some(on_rejected),
-        None,
+        ReactionTarget::Internal(ReactionOwner::Promise(result)),
     )?;
     Ok(())
 }

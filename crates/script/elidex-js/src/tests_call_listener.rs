@@ -78,7 +78,10 @@ fn first_green_listener_calls_prevent_default() {
         register_listener(engine, "function (e) { e.preventDefault(); }", listener_id);
         // Drive call_listener. The VM impl ignores `ctx` (assume-bound: it
         // reaches the DOM through the bound VM).
-        engine.call_listener(listener_id, &mut event, target, false, false, ctx);
+        assert_eq!(
+            engine.call_listener(listener_id, &mut event, target, false, false, ctx),
+            Ok(())
+        );
     });
 
     assert!(
@@ -128,13 +131,16 @@ fn call_listener_lazy_compiles_inline_handler() {
             "inline handler must not be compiled before first dispatch"
         );
 
-        engine.call_listener(
-            listener_id,
-            &mut event,
-            target,
-            false,
-            /* is_handler */ true,
-            ctx,
+        assert_eq!(
+            engine.call_listener(
+                listener_id,
+                &mut event,
+                target,
+                false,
+                /* is_handler */ true,
+                ctx,
+            ),
+            Ok(())
         );
 
         assert_eq!(
@@ -185,13 +191,16 @@ fn call_listener_skips_inline_handler_when_scripting_disabled() {
 
     let mut event = DispatchEvent::new("click", target);
     with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
-        engine.call_listener(
-            listener_id,
-            &mut event,
-            target,
-            false,
-            /* is_handler */ true,
-            ctx,
+        assert_eq!(
+            engine.call_listener(
+                listener_id,
+                &mut event,
+                target,
+                false,
+                /* is_handler */ true,
+                ctx,
+            ),
+            Ok(())
         );
 
         // The inline handler was never compiled (no callable stored) and never ran.
@@ -230,13 +239,16 @@ fn passive_listener_prevent_default_is_silently_ignored() {
         // gates preventDefault into a silent no-op (WHATWG DOM §2.9 inner
         // invoke step 2.11 sets the in passive listener flag; §2.2 set the
         // canceled flag then no-ops).
-        engine.call_listener(
-            listener_id,
-            &mut event,
-            target,
-            /* passive */ true,
-            /* is_handler */ false,
-            ctx,
+        assert_eq!(
+            engine.call_listener(
+                listener_id,
+                &mut event,
+                target,
+                /* passive */ true,
+                /* is_handler */ false,
+                ctx,
+            ),
+            Ok(())
         );
     });
 
@@ -262,7 +274,10 @@ fn stop_propagation_syncs_to_dispatch_flags() {
             "function (e) { e.stopImmediatePropagation(); }",
             listener_id,
         );
-        engine.call_listener(listener_id, &mut event, target, false, false, ctx);
+        assert_eq!(
+            engine.call_listener(listener_id, &mut event, target, false, false, ctx),
+            Ok(())
+        );
     });
 
     assert!(
@@ -296,7 +311,10 @@ fn current_target_is_the_this_binding_for_the_listener() {
             listener_id,
         );
 
-        engine.call_listener(listener_id, &mut event, target, false, false, ctx);
+        assert_eq!(
+            engine.call_listener(listener_id, &mut event, target, false, false, ctx),
+            Ok(())
+        );
 
         let m = engine
             .vm()
@@ -338,7 +356,10 @@ fn microtask_scheduled_inside_listener_fires_on_next_run_microtasks() {
             listener_id,
         );
 
-        engine.call_listener(listener_id, &mut event, target, false, false, ctx);
+        assert_eq!(
+            engine.call_listener(listener_id, &mut event, target, false, false, ctx),
+            Ok(())
+        );
 
         // Inside the listener body the microtask is queued but not yet
         // run — verify it is still pending right after `call_listener`.
@@ -381,13 +402,16 @@ fn missing_listener_id_silently_no_ops() {
 
     let mut event = DispatchEvent::new("click", target);
     with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
-        engine.call_listener(
-            ListenerId::from_raw(999),
-            &mut event,
-            target,
-            false,
-            /* is_handler */ false,
-            ctx,
+        assert_eq!(
+            engine.call_listener(
+                ListenerId::from_raw(999),
+                &mut event,
+                target,
+                false,
+                /* is_handler */ false,
+                ctx,
+            ),
+            Ok(())
         );
     });
 
@@ -440,9 +464,15 @@ fn call_listener_foreign_document_node_raw_gated_callback_runs() {
             .unwrap();
 
         let mut click = DispatchEvent::new("click", foreign);
-        engine.call_listener(raw_id, &mut click, foreign, false, true, ctx);
+        assert_eq!(
+            engine.call_listener(raw_id, &mut click, foreign, false, true, ctx),
+            Ok(())
+        );
         let mut down = DispatchEvent::new("mousedown", foreign);
-        engine.call_listener(callback_id, &mut down, foreign, false, true, ctx);
+        assert_eq!(
+            engine.call_listener(callback_id, &mut down, foreign, false, true, ctx),
+            Ok(())
+        );
 
         assert!(
             engine

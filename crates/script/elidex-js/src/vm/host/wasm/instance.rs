@@ -154,6 +154,12 @@ pub(super) fn instantiate_module(
     import_object_arg: JsValue,
     target: Option<ObjectId>,
 ) -> Result<ObjectId, JsValue> {
+    // CP-3b (P0a-1 §4.3): first, before the ImportObject build, the lazy
+    // `vm_wasm_runtime()` init, `Store::new` and the start function.  The
+    // error is materialised by `vm_error_to_thrown` (a RangeError), never
+    // by `wasm_error_to_js_value`.
+    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmInstantiate)
+        .map_err(|e| ctx.vm.vm_error_to_thrown(&e))?;
     // Build ImportObject from JS record-of-records.  Stage 3 walks
     // the user dict but rejects non-empty cases via the engine-bridge
     // guard; the JS-side walk catches non-Object `importObject` (per

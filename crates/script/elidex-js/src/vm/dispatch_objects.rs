@@ -224,15 +224,25 @@ impl VmInner {
     /// Define a computed-key getter or setter accessor (class accessor,
     /// ECMA-262 §15.4.5 MethodDefinitionEvaluation `get` / `set` productions).
     /// Stack: `[object key closure]` → `[object]`.
-    pub(crate) fn op_define_computed_accessor(&mut self, is_getter: bool) -> Result<(), VmError> {
+    pub(crate) fn op_define_computed_accessor(
+        &mut self,
+        is_getter: bool,
+        entry_frame_depth: usize,
+    ) -> Result<(), VmError> {
         let closure = self.pop()?;
         let key_val = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
-            let pk = self.make_property_key(key_val)?;
-            // Class elements are non-enumerable: §15.4.5 takes `enumerable` as
-            // an argument and §15.7.13 ClassElementEvaluation passes `false`.
-            self.define_accessor_impl(obj_id, pk, fn_id, is_getter, false)?;
+            // B-2 (P0a-1 §5.2): the key's error is thrown where the element
+            // is evaluated (ECMA-262 §17 paragraph 1), like
+            // `op_define_computed_property`.
+            match self.make_property_key(key_val) {
+                // Class elements are non-enumerable: §15.4.5 takes `enumerable`
+                // as an argument and §15.7.13 ClassElementEvaluation passes
+                // `false`.
+                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, false)?,
+                Err(e) => self.throw_error(e, entry_frame_depth)?,
+            }
         }
         Ok(())
     }

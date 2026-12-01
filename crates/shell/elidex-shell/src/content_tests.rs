@@ -530,7 +530,7 @@ fn detached_iframe_with_srcdoc_set_loads_only_on_insertion() {
     let r = state.pipeline.eval_script(
         "globalThis.f = document.createElement('iframe'); f.srcdoc = '<p>detached</p>';",
     );
-    assert!(r.success, "setup JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
 
     let f = iframe_entity(&state);
     assert!(
@@ -555,7 +555,7 @@ fn detached_iframe_with_srcdoc_set_loads_only_on_insertion() {
     // Insert into the connected tree → the walk now reaches the iframe, so it
     // loads.
     let r = state.pipeline.eval_script("document.body.appendChild(f);");
-    assert!(r.success, "insert JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "insert JS failed: {:?}", r.error);
     assert!(
         state.pipeline.dom.is_connected(f),
         "iframe should be connected after insertion"
@@ -581,7 +581,7 @@ fn iframe_under_detached_parent_loads_only_when_parent_connected() {
          f.srcdoc = '<p>nested</p>';\
          d.appendChild(f);",
     );
-    assert!(r.success, "setup JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
 
     let f = iframe_entity(&state);
     let _d = state
@@ -604,7 +604,7 @@ fn iframe_under_detached_parent_loads_only_when_parent_connected() {
     // Connect the parent subtree. The walk now reaches the nested iframe, so it
     // loads.
     let r = state.pipeline.eval_script("document.body.appendChild(d);");
-    assert!(r.success, "connect JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "connect JS failed: {:?}", r.error);
     assert!(
         state.pipeline.dom.is_connected(f),
         "iframe should be connected after its ancestor is inserted"
@@ -642,7 +642,7 @@ fn lazy_iframe_srcdoc_change_while_offscreen_re_defers() {
          f.srcdoc = '<p>v1</p>';\
          document.body.appendChild(f);",
     );
-    assert!(r.success, "setup JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
 
     let f = iframe_entity(&state);
     assert!(
@@ -710,7 +710,7 @@ fn lazy_iframe_srcdoc_change_while_offscreen_re_defers() {
     // new srcdoc at the attribute write — so the later `check_lazy_iframes` load
     // reads the fresh `v2` without any eager force-load here.
     let r = state.pipeline.eval_script("f.srcdoc = '<p>v2</p>';");
-    assert!(r.success, "srcdoc-change JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "srcdoc-change JS failed: {:?}", r.error);
 
     let srcdoc_changed = iframe::rescan_iframes_by_diff(&mut state);
     assert!(
@@ -762,7 +762,7 @@ fn connected_iframe_append_loads() {
          f.srcdoc = '<p>loaded</p>';\
          document.body.appendChild(f);",
     );
-    assert!(r.success, "setup JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
 
     let f = iframe_entity(&state);
     assert!(
@@ -815,7 +815,7 @@ fn iframe_inherits_parent_device_facts_at_build() {
          f.srcdoc = '<p>child</p>';\
          document.body.appendChild(f);",
     );
-    assert!(r.success, "setup JS failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "setup JS failed: {:?}", r.error);
     let f = iframe_entity(&state);
     let changed = iframe::rescan_iframes_by_diff(&mut state);
     assert!(changed, "the iframe must load on insertion");

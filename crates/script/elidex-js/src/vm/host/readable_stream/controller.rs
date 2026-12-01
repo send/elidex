@@ -9,10 +9,10 @@
 //! `controller_close` drains then finalises (with the reader's
 //! `closed` Promise resolved here too).
 
-use super::super::super::natives_promise::settle_promise;
+use super::super::super::natives_promise::{settle_promise, Settle};
 use super::super::super::shape::PropertyAttrs;
 use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, ReactionOwner, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
 use super::{stream_state, stream_state_mut, ReadableStreamState, ReadableStreamStateKind};
@@ -167,19 +167,19 @@ pub(super) fn pull_if_needed(vm: &mut VmInner, stream_id: ObjectId) {
                 prototype: on_rejected_proto,
                 extensible: true,
             });
-            super::super::super::natives_promise::subscribe_then(
+            super::super::super::natives_promise_reaction::subscribe_then(
                 &mut g_f,
                 p,
                 on_fulfilled,
                 on_rejected,
+                ReactionOwner::Stream(stream_id),
             );
             drop(g_f);
             drop(g_p);
         }
         Err(err) => {
-            stream_state_mut(vm, stream_id).pull_in_flight = false;
             let reason = vm.vm_error_to_thrown(&err);
-            error_stream(vm, stream_id, reason);
+            let _ = super::fail_step(vm, stream_id, reason);
         }
     }
 }
@@ -226,12 +226,12 @@ fn controller_enqueue(
                 let err =
                     VmError::range_error("size algorithm returned a non-finite or negative number");
                 let reason = vm.vm_error_to_thrown(&err);
-                error_stream(vm, stream_id, reason);
+                let _ = error_stream(vm, stream_id, reason);
                 return Err(err);
             }
             Err(err) => {
                 let reason = vm.vm_error_to_thrown(&err);
-                error_stream(vm, stream_id, reason);
+                let _ = error_stream(vm, stream_id, reason);
                 return Err(err);
             }
         }
@@ -286,15 +286,20 @@ fn controller_error(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) {
     if state.state != ReadableStreamStateKind::Readable {
         return;
     }
-    error_stream(vm, stream_id, reason);
+    let _ = error_stream(vm, stream_id, reason);
 }
 
 /// Internal: transition stream to Errored, drop any queued chunks,
 /// reject pending reads (Stage 1b) + reader.closed.
-pub(super) fn error_stream(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) {
+///
+/// Answers the gate of Streams *ReadableStreamDefaultControllerError*
+/// step 2: a stream whose state is not "readable" is left as it is and
+/// answers [`Settle::AlreadyFinal`]; otherwise it is errored and answers
+/// [`Settle::Applied`].  Expects the stream's state entry to exist.
+pub(super) fn error_stream(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) -> Settle {
     let state = stream_state_mut(vm, stream_id);
     if state.state != ReadableStreamStateKind::Readable {
-        return;
+        return Settle::AlreadyFinal;
     }
     state.state = ReadableStreamStateKind::Errored;
     state.stored_error = reason;
@@ -302,6 +307,7 @@ pub(super) fn error_stream(vm: &mut VmInner, stream_id: ObjectId, reason: JsValu
     state.queue_total_size = 0.0;
     // Stage 1b: reject pending reads, reject reader.closed.
     reject_pending_reads(vm, stream_id, reason);
+    Settle::Applied
 }
 
 /// Internal: transition stream to Closed (queue is empty).
@@ -528,5 +534,40 @@ impl VmInner {
         // module is split — `PropertyKey` is used transitively
         // through helper traits but no direct reference here.
         let _ = PropertyKey::String(self.well_known.error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::super::natives_promise::Settle;
+    use super::super::super::super::value::JsValue;
+    use super::super::ReadableStreamStateKind;
+    use super::error_stream;
+    use crate::vm::Vm;
+
+    /// `error_stream`'s gate (ReadableStreamDefaultControllerError step 2):
+    /// a stream that is no longer readable answers `AlreadyFinal` and keeps
+    /// its state.
+    #[test]
+    fn error_stream_on_closed_stream_is_already_final() {
+        let mut vm = Vm::new();
+        let JsValue::Object(stream_id) = vm
+            .eval("globalThis.s = new ReadableStream({ start(c) { c.close(); } }); s;")
+            .unwrap()
+        else {
+            panic!("expected the stream object");
+        };
+        assert_eq!(
+            vm.inner.readable_stream_states[&stream_id].state,
+            ReadableStreamStateKind::Closed
+        );
+        assert_eq!(
+            error_stream(&mut vm.inner, stream_id, JsValue::Number(1.0)),
+            Settle::AlreadyFinal
+        );
+        assert_eq!(
+            vm.inner.readable_stream_states[&stream_id].state,
+            ReadableStreamStateKind::Closed
+        );
     }
 }

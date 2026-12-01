@@ -13,7 +13,7 @@ use super::expr_member::compile_member_property;
 use super::expr_ops::compound_op_to_opcode;
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 
 /// Compile an identifier load (read).
 pub(super) fn compile_identifier_load(
@@ -80,6 +80,7 @@ fn compile_identifier_store(
                 // Check for const assignment (ECMA-262 §13.15.2 — TypeError).
                 if info.kind == BindingKind::Const {
                     return Err(CompileError {
+                        kind: CompileErrorKind::Syntax,
                         message: format!(
                             "Assignment to constant variable '{}'",
                             prog.interner.get_utf8(atom)
@@ -437,6 +438,7 @@ fn compile_member_assignment(
     // admissibility gate above.
     let MemberProp::Identifier(prop_name) = property else {
         return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
             message: "member assignment target passed the admissibility gate but has no lowering"
                 .into(),
         });

@@ -6,7 +6,7 @@ use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
@@ -144,6 +144,7 @@ pub(super) fn compile_nested_function(
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx =
         find_func_scope_for_span(analysis, func_scopes, func.span).ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
             message: format!("no function scope found for span {:?}", func.span),
         })?;
 
@@ -281,6 +282,7 @@ pub(super) fn compile_arrow_function(
     let child_func_idx =
         find_func_scope_for_span(analysis, func_scopes, arrow.span).ok_or_else(|| {
             CompileError {
+                kind: CompileErrorKind::Syntax,
                 message: format!("no function scope found for arrow span {:?}", arrow.span),
             }
         })?;
