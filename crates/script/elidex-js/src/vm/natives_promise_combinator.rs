@@ -279,6 +279,7 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
         PropertyValue::Data(name_val),
         PropertyAttrs::METHOD,
     );
+    // The diagnostic text is VM-defined.
     let message_val = JsValue::String(vm.strings.intern("All promises were rejected"));
     vm.define_shaped_property(
         obj,
@@ -287,7 +288,9 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
         PropertyAttrs::METHOD,
     );
     let errors_arr = vm.create_array_object(errors);
-    // `.errors` = `{W, ¬E, C}` per §20.5.7.3; `METHOD` attrs match.
+    // PerformPromiseAny (ECMA-262 §27.5.4.3.1) defines an own, writable,
+    // non-enumerable, configurable `errors` property when iterator exhaustion
+    // or a rejection handler brings the remaining count to zero.
     vm.define_shaped_property(
         obj,
         PropertyKey::String(vm.well_known.errors),
