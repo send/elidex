@@ -420,7 +420,7 @@ fn native_formdata_event_constructor(
 }
 
 // ---------------------------------------------------------------------------
-// ToggleEvent (HTML §4.11.1.5)
+// ToggleEvent (HTML §6.5.1)
 // ---------------------------------------------------------------------------
 
 fn native_toggle_event_constructor(

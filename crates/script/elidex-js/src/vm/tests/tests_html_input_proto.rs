@@ -378,9 +378,8 @@ fn input_set_range_text_replaces_selection() {
 
 #[test]
 fn input_set_selection_range_throws_for_non_text_type() {
-    // setSelectionRange / selectionStart / setRangeText do NOT apply to
-    // the number or date/time states → InvalidStateError (their
-    // apply-lists exclude those APIs, HTML §4.10.5.1.x).
+    // HTML §4.10.20: setSelectionRange() throws InvalidStateError for a Number
+    // input. Reading selectionStart on that input returns null.
     let out = run("var i = document.createElement('input'); \
          i.type = 'number'; \
          try { i.setSelectionRange(0, 1); 'no-throw'; } \
@@ -640,7 +639,7 @@ fn input_step_up_non_finite_n_is_treated_as_zero() {
 
 #[test]
 fn input_step_up_uses_fresh_value_attribute_as_step_base_when_dirty() {
-    // HTML §4.10.5.3.7 step base = the `value` content attribute (when
+    // HTML §4.10.5.3.8 step base = the `value` content attribute (when
     // no `min`).  After the input is dirty, a later `setAttribute(value)`
     // must still update the step base: value 5 on a base-2 / step-10 grid
     // ({2,12,22,…}) snaps up to 12, not 10 (which a stale base-0 grid
@@ -819,7 +818,7 @@ fn input_brand_check_throws_on_non_input_receiver() {
 
 // ---------------------------------------------------------------------------
 // R25 regressions — WebIDL `unsigned long` (ToUint32) coercion for
-// the Selection API mixin (HTML §4.10.20).  Negative inputs
+// the HTMLInputElement text selection APIs (HTML §4.10.20).  Negative inputs
 // must wrap to (2³² + n) and then clamp to value.len(), NOT clamp
 // to 0 immediately (which would change the user-visible
 // behaviour from "selection at end of value" to "selection at
