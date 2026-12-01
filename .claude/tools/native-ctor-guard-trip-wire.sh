@@ -129,6 +129,9 @@ echo "trip-wire #5: this-environment handle's one way out (ThisEnvId::object_id 
 # sample lines of each reference shape, must hit — a wire that cannot fire is
 # not green.  Scratch dir + relative pathspec (`--no-index` refuses a path
 # outside the enclosing repo).
+# The scan's pattern + flags, defined once: the control and the scan both use
+# this array, so a change to it is exercised by the self-test.
+objid_grep_args=(-n -w object_id)
 objid_control() { # $1 = sample line that MUST match
   local dir rc
   if ! dir="$(mktemp -d)" || [ -z "$dir" ] || [ ! -d "$dir" ]; then
@@ -136,7 +139,7 @@ objid_control() { # $1 = sample line that MUST match
     return 1
   fi
   printf '%s\n' "$1" > "$dir/control.rs"
-  ( cd "$dir" && git grep --no-index -n -w object_id -- control.rs ) >/dev/null 2>&1
+  ( cd "$dir" && git grep --no-index "${objid_grep_args[@]}" -- control.rs ) >/dev/null 2>&1
   rc=$?
   rm -rf "$dir"
   if [ "$rc" -ne 0 ]; then
@@ -153,7 +156,7 @@ objid_control 'ThisEnvId::object_id(&h)' || objid_ok=1
 if [ "$objid_ok" -ne 0 ]; then
   fail=1
 else
-  objid_hits=$(cd "$ROOT" && git grep -n -w object_id -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/gc/' 2>/dev/null \
+  objid_hits=$(cd "$ROOT" && git grep "${objid_grep_args[@]}" -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/gc/' 2>/dev/null \
     | strip_comments \
     | grep -v -E '^crates/script/elidex-js/src/vm/frame\.rs:[0-9]+:.*fn object_id\(' || true)
   if [ -n "$objid_hits" ]; then

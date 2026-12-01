@@ -224,7 +224,6 @@ impl FunctionCompiler {
     }
 
     /// Patch a previously emitted jump offset to point to the current PC.
-    #[allow(clippy::cast_possible_wrap)]
     pub fn patch_jump(&mut self, patch_pos: u32) {
         self.patch_jump_to(patch_pos, self.pc());
     }
@@ -276,16 +275,9 @@ impl FunctionCompiler {
     }
 
     /// Emit a backward jump to `target`.
-    #[allow(clippy::cast_possible_wrap)]
     pub fn emit_jump_to(&mut self, op: Op, target: u32) {
-        self.push_op(op, None);
-        let offset = (target as i32) - (self.pc() as i32) - 2;
-        assert!(
-            (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
-            "jump offset {offset} out of i16 range"
-        );
-        self.bytecode
-            .extend_from_slice(&(offset as i16).to_le_bytes());
+        let patch_pos = self.emit_jump(op);
+        self.patch_jump_to(patch_pos, target);
     }
 
     // ── Constant pool ───────────────────────────────────────────────
@@ -397,20 +389,14 @@ impl FunctionCompiler {
     }
 
     /// Patch all pending continue jumps to a specific target PC.
-    #[allow(clippy::cast_possible_wrap)]
     pub fn patch_continue_jumps_to(&mut self, target: u32) {
-        if let Some(ctx) = self.loop_stack.last_mut() {
-            let patches = std::mem::take(&mut ctx.continue_patches);
-            for patch_pos in patches {
-                let offset = (target as i32) - (patch_pos as i32) - 2;
-                assert!(
-                    (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
-                    "jump offset {offset} out of i16 range"
-                );
-                let bytes = (offset as i16).to_le_bytes();
-                self.bytecode[patch_pos as usize] = bytes[0];
-                self.bytecode[(patch_pos + 1) as usize] = bytes[1];
-            }
+        let patches = self
+            .loop_stack
+            .last_mut()
+            .map(|ctx| std::mem::take(&mut ctx.continue_patches))
+            .unwrap_or_default();
+        for patch_pos in patches {
+            self.patch_jump_to(patch_pos, target);
         }
     }
 

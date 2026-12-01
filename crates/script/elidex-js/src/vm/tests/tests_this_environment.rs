@@ -16,66 +16,48 @@
 #![cfg(feature = "engine")]
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_script_session::SessionCore;
 
 use super::super::frame::ThisEnvEdge;
-use super::super::test_helpers::bind_vm;
+use super::super::test_helpers::{bind_vm, with_bound_vm};
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, ThisMode, VmError};
-use super::super::{Vm, VmInner};
+use super::super::Vm;
+use super::{arm_gc_at_alloc, armed_gc_fired, POOL};
 
-fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
-    let doc = dom.create_document_root();
+/// Append the minimal `html` / `body` tree under the document root `doc`.
+fn build_doc(dom: &mut EcsDom, doc: elidex_ecs::Entity) {
     let html = dom.create_element_ownerless_fixture("html", Attributes::default());
     let body = dom.create_element_ownerless_fixture("body", Attributes::default());
     assert!(dom.append_child(doc, html));
     assert!(dom.append_child(html, body));
-    doc
 }
 
-/// Run `f` against a VM bound to a minimal document (`HTMLElement`, `document`
-/// and the host constructors need the binding); unbinds afterwards.
-fn with_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    let out = f(&mut vm);
-    vm.unbind();
-    out
+/// Run `body` against a VM bound to a minimal document (`HTMLElement`,
+/// `document` and the host constructors need the binding); unbinds afterwards
+/// (also on panic, through [`with_bound_vm`]'s guard).
+fn with_vm(body: impl FnOnce(&mut Vm)) {
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            build_doc(dom, doc);
+            #[allow(unsafe_code)]
+            // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+            // unbinds, and nothing touches them through a Rust reference after this
+            // call returns (the closure's `&mut` borrows end here).
+            unsafe {
+                bind_vm(vm, session, dom, doc);
+            }
+        },
+        body,
+    );
 }
 
 /// Evaluate `script` and assert it yields boolean `true`.
 fn assert_true(script: &str, what: &str) {
-    let r = with_vm(|vm| vm.eval(script));
+    let mut r = None;
+    with_vm(|vm| r = Some(vm.eval(script)));
+    let r = r.expect("with_vm ran the body");
     match r {
         Ok(JsValue::Boolean(true)) => {}
         other => panic!("{what}: expected true, got {other:?}\n  script: {script}"),
-    }
-}
-
-const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return pool.pop() }; ";
-
-/// Arm one collection at the `k`-th `alloc_object` of the next evaluation
-/// (the `tests_coroutine_creation_gc.rs` placement).
-fn arm_gc_at_alloc(vm: &mut Vm, k: usize) {
-    assert!(k >= 1);
-    if k == 1 {
-        vm.inner.force_gc_before_next_alloc = true;
-    } else {
-        vm.inner.gc_bytes_since_last = 0;
-        vm.inner.gc_threshold = k * VmInner::object_alloc_estimate();
-    }
-}
-
-fn armed_gc_fired(vm: &Vm, k: usize) -> bool {
-    if k == 1 {
-        !vm.inner.force_gc_before_next_alloc
-    } else {
-        vm.inner.gc_threshold >= 32768
     }
 }
 
@@ -419,11 +401,10 @@ fn c1_14_instance_field_arrow_is_unobserved() {
         let f = vm
             .eval("globalThis.mkI = function(){ return () => class { x = this } }; mkI()")
             .unwrap();
-        let JsValue::Object(id) = f else { panic!() };
-        let ObjectKind::Function(fo) = &vm.inner.get_object(id).kind else {
-            panic!()
-        };
-        assert!(fo.this_env.is_none(), "C1-14: instance field -> Unobserved");
+        assert!(
+            arrow_this_env(vm, f).is_none(),
+            "C1-14: instance field -> Unobserved"
+        );
     });
 }
 
@@ -449,11 +430,7 @@ fn c1_15_controls_emission_rule() {
                     "globalThis.mkC = function(){{ return {src} }}; mkC()"
                 ))
                 .unwrap();
-            let JsValue::Object(id) = v else { panic!() };
-            let ObjectKind::Function(fo) = &vm.inner.get_object(id).kind else {
-                panic!()
-            };
-            assert_eq!(fo.this_env.is_some(), observed, "C1-15: `{src}`");
+            assert_eq!(arrow_this_env(vm, v).is_some(), observed, "C1-15: `{src}`");
         }
     });
 }

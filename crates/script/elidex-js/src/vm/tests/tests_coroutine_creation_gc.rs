@@ -30,31 +30,8 @@
 //! was the one in the window); the placement itself is witnessed by these
 //! cells failing on the pre-fix code.
 
-use crate::vm::{JsValue, Vm, VmError, VmInner};
-
-/// Arm one collection at the `k`-th `alloc_object` of the next evaluation.
-fn arm_gc_at_alloc(vm: &mut Vm, k: usize) {
-    assert!(k >= 1);
-    if k == 1 {
-        vm.inner.force_gc_before_next_alloc = true;
-    } else {
-        // alloc i (1-based) collects iff (i-1)·E + E >= k·E, i.e. i >= k.
-        vm.inner.gc_bytes_since_last = 0;
-        vm.inner.gc_threshold = k * VmInner::object_alloc_estimate();
-    }
-}
-
-/// True once the armed collection has run.
-fn armed_gc_fired(vm: &Vm, k: usize) -> bool {
-    if k == 1 {
-        !vm.inner.force_gc_before_next_alloc
-    } else {
-        // `collect_garbage` resets the threshold to at least 32768 (the
-        // inline floor in `vm/gc/collect.rs`; not shared here so this fix
-        // does not touch that >1000-line file).
-        vm.inner.gc_threshold >= 32768
-    }
-}
+use super::{arm_gc_at_alloc, armed_gc_fired};
+use crate::vm::{JsValue, Vm, VmError};
 
 /// Evaluate `setup`, arm a collection at the `k`-th allocation, evaluate `expr`.
 fn eval_with_gc_at(setup: &str, k: usize, expr: &str) -> (Vm, Result<JsValue, VmError>) {

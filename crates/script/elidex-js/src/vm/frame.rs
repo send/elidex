@@ -129,9 +129,9 @@ impl FrameThisEnv {
     /// its this-environment.
     pub(in crate::vm) fn gc_edge(&self) -> ThisEnvEdge {
         match &self.0 {
-            FrameThisRepr::Inline(r) => match &r.binding {
-                ThisBinding::Initialized(v) => ThisEnvEdge::Value(*v),
-            },
+            FrameThisRepr::Inline(r) => r
+                .traced_value()
+                .map_or(ThisEnvEdge::Nothing, ThisEnvEdge::Value),
             FrameThisRepr::Cell(id) => ThisEnvEdge::Cell(*id),
             FrameThisRepr::Unobserved => ThisEnvEdge::Nothing,
         }
@@ -161,20 +161,17 @@ impl VmInner {
     /// created in an arrow frame makes that frame's function observe the
     /// record too (the compiler's `ByChildConstant` propagation).
     pub(super) fn box_this_environment(&mut self) -> Result<ThisEnvId, VmError> {
+        const UNOBSERVED: &str =
+            "box_this_environment: an observing arrow created in an unobserved frame";
         let frame = self
             .frames
             .last()
             .ok_or_else(|| VmError::internal("box_this_environment: no frame"))?;
-        debug_assert!(
-            !matches!(frame.this_env.0, FrameThisRepr::Unobserved),
-            "box_this_environment: an observing arrow created in an unobserved frame"
-        );
         let value = match &frame.this_env.0 {
             FrameThisRepr::Cell(id) => return Ok(*id),
             FrameThisRepr::Unobserved => {
-                return Err(VmError::internal(
-                    "box_this_environment: an observing arrow created in an unobserved frame",
-                ))
+                debug_assert!(false, "{UNOBSERVED}");
+                return Err(VmError::internal(UNOBSERVED));
             }
             FrameThisRepr::Inline(r) => match &r.binding {
                 ThisBinding::Initialized(v) => *v,
@@ -204,17 +201,14 @@ impl VmInner {
         &self,
         env: &FrameThisEnv,
     ) -> Result<Result<JsValue, VmError>, VmError> {
-        debug_assert!(
-            !matches!(env.0, FrameThisRepr::Unobserved),
-            "this_binding: read of an unobserved arrow frame's this-environment"
-        );
+        const UNOBSERVED: &str =
+            "this_binding: read of an unobserved arrow frame's this-environment";
         let record = match &env.0 {
             FrameThisRepr::Inline(r) => r,
             FrameThisRepr::Cell(id) => self.this_environment_record(*id)?,
             FrameThisRepr::Unobserved => {
-                return Err(VmError::internal(
-                    "this_binding: read of an unobserved arrow frame's this-environment",
-                ))
+                debug_assert!(false, "{UNOBSERVED}");
+                return Err(VmError::internal(UNOBSERVED));
             }
         };
         match &record.binding {
@@ -231,31 +225,36 @@ impl VmInner {
         frame_idx: usize,
         v: JsValue,
     ) -> Result<(), VmError> {
-        let cell = match &mut self.frames[frame_idx].this_env.0 {
-            FrameThisRepr::Inline(r) => {
-                r.binding = ThisBinding::Initialized(v);
-                return Ok(());
+        let record = match &mut self.frames[frame_idx].this_env.0 {
+            FrameThisRepr::Inline(r) => r,
+            FrameThisRepr::Cell(id) => {
+                let id = *id;
+                self.this_environment_record_mut(id)?
             }
-            FrameThisRepr::Cell(id) => *id,
             FrameThisRepr::Unobserved => {
                 return Err(VmError::internal(
                     "overwrite_this_for_pre_allocation: unobserved arrow frame",
                 ))
             }
         };
-        match &mut self.get_object_mut(cell.0).kind {
-            ObjectKind::ThisEnvironment(r) => {
-                r.binding = ThisBinding::Initialized(v);
-                Ok(())
-            }
-            _ => Err(VmError::internal(
-                "overwrite_this_for_pre_allocation: handle names no this-environment",
-            )),
-        }
+        record.binding = ThisBinding::Initialized(v);
+        Ok(())
     }
 
     fn this_environment_record(&self, id: ThisEnvId) -> Result<&ThisEnvironment, VmError> {
         match &self.get_object(id.0).kind {
+            ObjectKind::ThisEnvironment(r) => Ok(r),
+            _ => Err(VmError::internal(
+                "this-environment handle names no this-environment",
+            )),
+        }
+    }
+
+    fn this_environment_record_mut(
+        &mut self,
+        id: ThisEnvId,
+    ) -> Result<&mut ThisEnvironment, VmError> {
+        match &mut self.get_object_mut(id.0).kind {
             ObjectKind::ThisEnvironment(r) => Ok(r),
             _ => Err(VmError::internal(
                 "this-environment handle names no this-environment",
