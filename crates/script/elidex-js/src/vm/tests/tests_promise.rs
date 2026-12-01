@@ -600,9 +600,8 @@ fn aggregate_error_prototype_chain() {
 
 #[test]
 fn aggregate_error_accepts_any_iterable() {
-    // Per §20.5.7.1 step 3, the first argument is iterated via the
-    // iterator protocol — any iterable (including generator output)
-    // works.
+    // AggregateError (ECMA-262 §20.5.7.1.1 step 5) calls GetIterator(errors, sync)
+    // and passes the iterator record to IteratorToList. Here the generator yields 'a' and 'b'.
     assert_eq!(
         eval_string(
             "function* g() { yield 'a'; yield 'b'; } \
@@ -640,9 +639,8 @@ fn aggregate_error_message_own_property_is_non_enumerable() {
 
 #[test]
 fn aggregate_error_errors_own_property_is_non_enumerable() {
-    // §20.5.7.3: `.errors` on an AggregateError instance is
-    // `{writable, configurable, ¬enumerable}`.  Covers both the
-    // constructor path and (indirectly) the Promise.any build path.
+    // AggregateError (ECMA-262 §20.5.7.1.1 step 6) defines the new instance’s
+    // own errors property as writable, configurable, and non-enumerable.
     assert!(eval_bool(
         "Object.getOwnPropertyDescriptor(new AggregateError([1,2]), 'errors').writable \
          && Object.getOwnPropertyDescriptor(new AggregateError([1,2]), 'errors').configurable \
@@ -699,9 +697,8 @@ fn error_call_with_explicit_receiver_does_not_mutate_it() {
 
 #[test]
 fn aggregate_error_callable_without_new() {
-    // §20.5.7.1 step 1-2: AggregateError is callable — calling without
-    // `new` must still produce a fresh AggregateError instance, not
-    // return undefined or pollute globalThis.
+    // AggregateError (ECMA-262 §20.5.7.1.1 steps 1–2) uses the active function
+    // as newTarget on a bare call and allocates a fresh object with OrdinaryCreateFromConstructor.
     assert!(eval_bool(
         "var e = AggregateError([1, 2], 'm'); \
          e instanceof AggregateError && e instanceof Error \
