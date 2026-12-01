@@ -12,7 +12,7 @@
 use elidex_bidi::{first_strong_direction, ParagraphLevel};
 use elidex_css::Declaration;
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::{CssColor, CssValue, LengthUnit};
+use elidex_plugin::{named_color, CssColor, CssValue, LengthUnit};
 
 /// CSS box sides, used for border and padding property generation.
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
@@ -284,34 +284,9 @@ fn parse_html_color(value: &str) -> Option<CssColor> {
         return None;
     }
 
-    // #11-dom-compat-legacy-color-named-colors
-    // Defect against step 4: this table covers only a subset of CSS named colors.
-    let named = [
-        ("black", CssColor::BLACK),
-        ("white", CssColor::WHITE),
-        ("red", CssColor::RED),
-        ("green", CssColor::new(0, 128, 0, 255)),
-        ("blue", CssColor::BLUE),
-        ("yellow", CssColor::new(255, 255, 0, 255)),
-        ("aqua", CssColor::new(0, 255, 255, 255)),
-        ("cyan", CssColor::new(0, 255, 255, 255)),
-        ("fuchsia", CssColor::new(255, 0, 255, 255)),
-        ("magenta", CssColor::new(255, 0, 255, 255)),
-        ("silver", CssColor::new(192, 192, 192, 255)),
-        ("gray", CssColor::new(128, 128, 128, 255)),
-        ("grey", CssColor::new(128, 128, 128, 255)),
-        ("maroon", CssColor::new(128, 0, 0, 255)),
-        ("olive", CssColor::new(128, 128, 0, 255)),
-        ("purple", CssColor::new(128, 0, 128, 255)),
-        ("teal", CssColor::new(0, 128, 128, 255)),
-        ("navy", CssColor::new(0, 0, 128, 255)),
-        ("orange", CssColor::new(255, 165, 0, 255)),
-        ("lime", CssColor::new(0, 255, 0, 255)),
-    ];
-    for (name, color) in &named {
-        if trimmed.eq_ignore_ascii_case(name) {
-            return Some(*color);
-        }
+    // Step 4 matches CSS named colors.
+    if let Some(color) = named_color(trimmed) {
+        return Some(color);
     }
 
     // Step 5 expands #RGB. The #RRGGBB fast path gives the same RGB as steps 6–19.
@@ -745,6 +720,10 @@ mod tests {
     fn parse_html_color_named() {
         assert_eq!(parse_html_color("red"), Some(CssColor::RED));
         assert_eq!(parse_html_color("WHITE"), Some(CssColor::WHITE));
+        // HTML §2.3.6 step 4 matches CSS named colors ASCII case-insensitively.
+        assert_eq!(parse_html_color("GoLd"), Some(CssColor::rgb(255, 215, 0)));
+        // The CSS2 system color Menu falls through to the numeric steps (0e0000).
+        assert_eq!(parse_html_color("Menu"), Some(CssColor::rgb(14, 0, 0)));
     }
 
     #[test]
