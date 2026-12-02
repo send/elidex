@@ -791,3 +791,24 @@ fn reactivated_manual_input_is_live_before_republication() {
     ));
     assert_eq!(result, "ok");
 }
+
+#[test]
+fn slot_attribute_publishes_newly_eligible_manual_member() {
+    assert_eq!(
+        run("
+        var host = document.createElement('div');
+        document.body.appendChild(host);
+        var root = host.attachShadow({mode:'open', slotAssignment:'manual'});
+        var slot = document.createElement('slot');
+        root.appendChild(slot);
+        var child = document.createElement('span');
+        slot.assign(child);
+        host.appendChild(child);
+        var before = slot.assignedNodes().length;
+        child.setAttribute('slot', 'x');
+        var after = slot.assignedNodes();
+        before === 0 && after.length === 1 && after[0] === child ? 'ok' : 'wrong';
+    "),
+        "ok"
+    );
+}

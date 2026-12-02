@@ -733,3 +733,33 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
         assert!(dom.assigned_nodes(duplicate, false).is_empty());
     }
 }
+
+#[test]
+fn slot_attribute_publishes_newly_eligible_manual_member() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let child = elem(&mut dom, "span");
+    assert!(dom.slot_assign(slot, vec![child]).unwrap().is_empty());
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(host, child)),
+        (true, vec![])
+    );
+    assert_eq!(dom.current_assigned_slot(child, false), Some(slot));
+    assert_eq!(dom.historical_assigned_slot(child), None);
+    assert!(dom.assigned_nodes(slot, false).is_empty());
+    let (_, changed) = dom.with_slot_changes(|dom| dom.set_attribute(child, "slot", "x"));
+    assert_eq!(dom.assigned_nodes(slot, false), vec![child]);
+    assert_eq!(changed, vec![slot]);
+    assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+}

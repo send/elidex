@@ -81,28 +81,20 @@ impl EcsDom {
         changed
     }
 
-    fn assign_named_child(&mut self, child: Entity) -> Vec<Entity> {
-        if let Some(parent) = self.get_parent(child) {
-            if let Some(root) = self.get_shadow_root(parent) {
-                if self
-                    .world
-                    .get::<&ShadowRoot>(root)
-                    .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
-                {
-                    if let Ok(mut projection) = self.slot_projection(parent) {
-                        if let Some(slot) = projection.slot_for(child) {
-                            let (nodes, status) = projection.take_bucket(slot);
-                            let mut changed = Vec::new();
-                            if status.is_ok() {
-                                self.publish_bucket(slot, nodes, &mut changed);
-                            }
-                            return changed;
-                        }
-                    }
-                }
-            }
+    /// DOM §4.2.2.4: find a slot for this child, then assign its slottables.
+    fn assign_slot_for_child(&mut self, host: Entity, child: Entity) -> Vec<Entity> {
+        let Ok(mut projection) = self.slot_projection(host) else {
+            return vec![];
+        };
+        let Some(slot) = projection.slot_for(child) else {
+            return vec![];
+        };
+        let (nodes, status) = projection.take_bucket(slot);
+        let mut changed = Vec::new();
+        if status.is_ok() {
+            self.publish_bucket(slot, nodes, &mut changed);
         }
-        vec![]
+        changed
     }
 
     pub(in crate::dom) fn slot_attribute_changed(
@@ -125,8 +117,10 @@ impl EcsDom {
                 let changes = self.publish_one_slot(old_slot);
                 self.note_slot_changes(changes);
             }
-            let changes = self.assign_named_child(node);
-            self.note_slot_changes(changes);
+            if let Some(host) = self.get_parent(node) {
+                let changes = self.assign_slot_for_child(host, node);
+                self.note_slot_changes(changes);
+            }
         }
     }
 
@@ -143,8 +137,15 @@ impl EcsDom {
             return;
         }
         if insert {
-            let changes = self.assign_named_child(child);
-            self.note_slot_changes(changes);
+            // DOM §4.2.3 insert step 7.4 applies only to named assignment.
+            if self.get_shadow_root(parent).is_some_and(|root| {
+                self.world
+                    .get::<&ShadowRoot>(root)
+                    .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
+            }) {
+                let changes = self.assign_slot_for_child(parent, child);
+                self.note_slot_changes(changes);
+            }
         } else if let Some(slot) = self.historical_assigned_slot(child) {
             let changes = self.publish_one_slot(slot);
             self.note_slot_changes(changes);
