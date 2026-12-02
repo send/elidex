@@ -489,3 +489,58 @@ fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
         }
     }
 }
+
+#[test]
+fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
+    for preceding in [9_999, 10_000] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let element = |dom: &mut EcsDom, tag| {
+            dom.create_element_ownerless_fixture(tag, Attributes::default())
+        };
+        let host = element(&mut dom, "section");
+        let wrapper = element(&mut dom, "div");
+        let empty = element(&mut dom, "slot");
+        dom.set_attribute(empty, "name", "empty");
+        let slot = element(&mut dom, "slot");
+        let assigned = element(&mut dom, "p");
+        let fallback = element(&mut dom, "b");
+        for (parent, last) in [(wrapper, slot), (empty, fallback)] {
+            assert!(dom.append_child(parent, last));
+            let mut first = last;
+            for _ in 0..preceding {
+                let sibling = element(&mut dom, "i");
+                assert!(dom.insert_before(parent, sibling, first));
+                first = sibling;
+            }
+        }
+        assert!(dom.append_child(body, host));
+        assert!(dom.append_child(host, assigned));
+        let root =
+            setup_shadow_with_style(&mut dom, host, "::slotted(p) {color:red} b {color:red}");
+        assert!(dom.append_child(root, wrapper));
+        assert!(dom.append_child(root, empty));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![assigned]);
+        assert!(dom.assigned_nodes(empty, false).is_empty());
+        let visits = std::cell::Cell::new([0, 0]);
+        resolve_styles_with_compat(
+            &mut dom,
+            &[],
+            &[],
+            &|node, _| {
+                let [a, f] = visits.get();
+                visits.set([
+                    a + usize::from(node == assigned),
+                    f + usize::from(node == fallback),
+                ]);
+                vec![]
+            },
+            Size::new(800., 600.),
+            elidex_css::media::Medium::Screen,
+            None,
+        );
+        assert_eq!(visits.get(), [1, 1], "{preceding} preceding siblings");
+        for node in [assigned, fallback] {
+            assert_eq!(get_style(&dom, node).color, CssColor::RED);
+        }
+    }
+}

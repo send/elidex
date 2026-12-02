@@ -244,7 +244,8 @@ impl EcsDom {
             .filter(|&host| self.world.contains(host))
     }
 
-    pub(super) fn checked_structural_children(
+    /// Verified child prefix after shadow-host redirection, before slot substitution.
+    pub fn checked_structural_children(
         &self,
         owner: Entity,
     ) -> (Vec<Entity>, Result<(), super::tree::StructuralStop>) {

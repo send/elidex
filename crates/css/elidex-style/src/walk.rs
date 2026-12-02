@@ -361,7 +361,8 @@ fn walk_node(
                 );
             }
         } else {
-            for child in dom.children(entity) {
+            let (children, _) = dom.checked_structural_children(entity);
+            for child in children {
                 walk_node(dom, child, sheets, shadow, None, &style, state);
             }
         }
