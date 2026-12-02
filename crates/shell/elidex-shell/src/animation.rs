@@ -422,12 +422,8 @@ pub(crate) fn anim_event_to_payload(event: &AnimationEvent) -> (&'static str, Ev
 /// shadow children inherit from their host. Use this frame's slot distribution.
 fn inheritance_parent(dom: &elidex_ecs::EcsDom, entity: Entity) -> Option<Entity> {
     let parent = dom.get_parent(entity)?;
-    if let Some(root) = dom.get_shadow_root(parent) {
-        if let Ok(marker) = dom.world().get::<&elidex_ecs::SlottedMarker>(entity) {
-            if dom.find_tree_root(marker.slot) == root {
-                return Some(marker.slot);
-            }
-        }
+    if let Some(slot) = dom.current_assigned_slot(entity, false) {
+        return Some(slot);
     }
     Some(dom.shadow_host(parent).unwrap_or(parent))
 }

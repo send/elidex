@@ -23,6 +23,9 @@ mod geometry;
 mod mutation_event;
 mod node_document;
 pub mod shadow;
+mod slot;
+pub use slot::{ComposedTraversal, SlotProjection, SummarySlots};
+pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
 mod text_util;
@@ -66,6 +69,7 @@ enum DispatcherSlot {
 /// See the module-level documentation for tree invariant guarantees.
 pub struct EcsDom {
     world: World,
+    slot_change_trace: Option<Vec<Entity>>,
     /// Cached document root entity, set by [`create_document_root()`](Self::create_document_root).
     document_root: Option<Entity>,
     /// Optional mutation event dispatcher.  Fires synchronously from
@@ -164,6 +168,7 @@ impl EcsDom {
     pub fn new() -> Self {
         Self {
             world: World::new(),
+            slot_change_trace: None,
             document_root: None,
             dispatcher: DispatcherSlot::Absent,
             dispatch_depth: 0,

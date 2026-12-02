@@ -317,26 +317,6 @@ pub struct ShadowHost {
     pub shadow_root: Entity,
 }
 
-/// Slot assignment for distributed nodes.
-///
-/// Attached to `<slot>` entities in the shadow tree.
-/// Contains the list of light DOM nodes distributed to this slot.
-#[derive(Debug, Default)]
-pub struct SlotAssignment {
-    /// Light DOM nodes assigned to this slot, in order.
-    pub assigned_nodes: Vec<Entity>,
-}
-
-/// Marker attached to light DOM nodes that have been distributed to a slot.
-///
-/// Added by `distribute_slots()` for O(1) slotted-element checks in
-/// selector matching and event retargeting.
-#[derive(Clone, Copy, Debug)]
-pub struct SlottedMarker {
-    /// Slot supplying the distributed element’s inherited style (CSS Shadow 1 §4.1).
-    pub slot: Entity,
-}
-
 /// Forward-link from a `<template>` element to its associated **template
 /// contents** `DocumentFragment` (HTML §4.12.3, slot
 /// `#11-template-parser-content`).

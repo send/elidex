@@ -474,10 +474,7 @@ fn shadow_cascade_slotted_participates() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Mark p as slotted.
-    dom.world_mut()
-        .insert_one(p, elidex_ecs::SlottedMarker { slot })
-        .unwrap();
+    assert_eq!(dom.current_assigned_slot(p, false), Some(slot));
 
     let shadow_sheet = parse_stylesheet("::slotted(p) { font-weight: bold; }", Origin::Author);
     let winners = ordinary_winners(
@@ -516,9 +513,7 @@ fn outer_rule_beats_slotted_rule() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    dom.world_mut()
-        .insert_one(p, elidex_ecs::SlottedMarker { slot })
-        .unwrap();
+    assert_eq!(dom.current_assigned_slot(p, false), Some(slot));
 
     let outer = parse_stylesheet("p { font-weight: normal; }", Origin::Author);
     let shadow_sheet = parse_stylesheet("::slotted(p) { font-weight: bold; }", Origin::Author);
@@ -640,9 +635,7 @@ fn important_slotted_beats_normal_outer() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    dom.world_mut()
-        .insert_one(p, elidex_ecs::SlottedMarker { slot })
-        .unwrap();
+    assert_eq!(dom.current_assigned_slot(p, false), Some(slot));
 
     let outer = parse_stylesheet("p { font-weight: normal; }", Origin::Author);
     let shadow_sheet = parse_stylesheet(

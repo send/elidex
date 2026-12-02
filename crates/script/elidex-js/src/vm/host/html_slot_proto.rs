@@ -3,14 +3,10 @@
 //! Members:
 //! - `name` accessor — reflects the `name` content attribute (string,
 //!   default `""`).
-//! - `assign(...nodes)` — manual-mode slot assignment.  Each argument is
-//!   WebIDL-union-coerced to `(Element or Text)`; non-matching arguments
-//!   throw `TypeError` per spec §4.2.2.5 step 1.  Engine validation
-//!   errors (`NotManualMode`, `NotHostChild`, ...) are silent no-ops to
-//!   match browser behaviour.
-//! - `assignedNodes(options?)` — returns a fresh Array of distributed
-//!   nodes.  `options.flatten=true` currently degrades to the
-//!   non-flatten path (deferred to slot `#11-shadow-slot-flatten`).
+//! - `assign(...nodes)` — record ordered manual input after converting every
+//!   WebIDL Element-or-Text argument (HTML §4.12.4).
+//! - `assignedNodes(options?)` — fresh arrays of stored direct assignment or
+//!   live shallow expansion. Recursive flattening belongs to `#11-shadow-slot-flatten`.
 //! - `assignedElements(options?)` — same as `assignedNodes` filtered to
 //!   Element nodes.
 //!
@@ -22,12 +18,9 @@
 //!
 //! ## Deferred
 //!
-//! `slotchange` currently fires only on explicit `slot.assign()` —
-//! named-mode redistribution detection (light-DOM mutation triggering
-//! re-distribution) is deferred to
-//! `#11-shadow-slotchange-named-mode-detection`.  `assignedNodes`
-//! `flatten=true` (nested-slot recursive expansion) degrades to the
-//! non-flatten path, deferred to `#11-shadow-slot-flatten`.
+//! VM signal scheduling for native mutations belongs to
+//! `#11-slotchange-signal-scheduling`. This binding schedules changes from
+//! the synchronous manual assignment call.
 //!
 //! ## Layering
 //!
@@ -143,7 +136,7 @@ fn require_slot_receiver(
     else {
         return Ok(None);
     };
-    if !ctx.host().tag_matches_ascii_case(entity, "slot") {
+    if !ctx.host().dom_shared().is_slot_element(entity) {
         return Err(VmError::type_error(format!(
             "Failed to execute '{method}' on 'HTMLSlotElement': Illegal invocation"
         )));
@@ -224,7 +217,10 @@ fn coerce_element_or_text(ctx: &NativeContext<'_>, value: JsValue) -> Result<Ent
                 .to_string(),
         )
     })?;
-    if !matches!(kind, NodeKind::Element | NodeKind::Text) {
+    if !matches!(
+        kind,
+        NodeKind::Element | NodeKind::Text | NodeKind::CdataSection
+    ) {
         return Err(VmError::type_error(
             "Failed to execute 'assign' on 'HTMLSlotElement': \
              argument is not of type (Element or Text)"
@@ -242,9 +238,7 @@ fn slot_assign(
     let Some(slot) = require_slot_receiver(ctx, this, "assign")? else {
         return Ok(JsValue::Undefined);
     };
-    // WebIDL union coercion happens BEFORE engine validation per
-    // spec §4.2.2.5 step 1 — any non-Element/Text argument is a
-    // TypeError observable to script.
+    // Web IDL §3.2.25: convert each (Element or Text) before running assign.
     let mut nodes: Vec<Entity> = Vec::with_capacity(args.len());
     for &arg in args {
         nodes.push(coerce_element_or_text(ctx, arg)?);
@@ -252,21 +246,23 @@ fn slot_assign(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Undefined);
     }
-    // Engine validation errors (`NotASlot` is impossible here per
-    // brand check, `NoShadowRoot` / `NotManualMode` / `NotHostChild`
-    // / `InvalidNodeKind`) are silent no-ops to match Chrome /
-    // Firefox.  The spec's `manually assigned nodes` slot is only
-    // observable through `assignedNodes()`, which `slot_assign`'s
-    // failure path correctly leaves untouched.
-    // WHATWG DOM §4.2.2.5 "signal a slot change": signal every slot
-    // whose `assigned_nodes` list changed.  The engine returns the
-    // receiver AND any other slots from which the new nodes had to
-    // be removed (spec step 3).  Engine validation failures (`Err`)
-    // produce no observable mutation and therefore no event.
-    if let Ok(changed_slots) = ctx.host().dom().slot_assign(slot, nodes) {
-        for changed in changed_slots {
-            ctx.vm.signal_slot_change(changed);
-        }
+    // HTML §4.12.4 publishes before the binding signals the changed slots.
+    let changed_slots = ctx
+        .host()
+        .with_session_and_dom(|session, dom| session.assign_slot(dom, slot, nodes))
+        .map_err(|error| {
+            let reason = match error {
+                elidex_ecs::SlotAssignError::NotASlot => "Illegal invocation",
+                elidex_ecs::SlotAssignError::InvalidNodeKind => {
+                    "argument is not a slottable Element or Text"
+                }
+            };
+            VmError::type_error(format!(
+                "Failed to execute 'assign' on 'HTMLSlotElement': {reason}"
+            ))
+        })?;
+    for changed in changed_slots {
+        ctx.vm.signal_slot_change(changed);
     }
     Ok(JsValue::Undefined)
 }

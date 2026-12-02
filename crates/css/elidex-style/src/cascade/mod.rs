@@ -405,7 +405,10 @@ fn collect_shadow_rules<'a>(
             .filter(|sel| {
                 sel.pseudo_element.is_none()
                     && selector_filter(sel)
-                    && sel.matches_in_context(entity, dom, Some(host))
+                    && match context {
+                        TreeContext::Slot => sel.matches_assigned_member(entity, dom, host),
+                        _ => sel.matches_in_context(entity, dom, Some(host)),
+                    }
             })
             .map(|sel| sel.specificity)
             .max();

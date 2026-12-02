@@ -1,8 +1,7 @@
 //! Selector matching: right-to-left component matching against the DOM.
 
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, SlottedMarker, TagType,
-    TextContent,
+    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
 use super::traverse::{is_root_element, prev_element_sibling};
@@ -15,6 +14,7 @@ pub(super) fn match_components(
     entity: Entity,
     dom: &EcsDom,
     host: Option<Entity>,
+    assigned: Option<Entity>,
 ) -> bool {
     if idx >= components.len() {
         return true;
@@ -35,7 +35,7 @@ pub(super) fn match_components(
                 if dom.world().get::<&ShadowRoot>(ancestor).is_ok() {
                     return false;
                 }
-                if match_components(components, idx + 1, ancestor, dom, host) {
+                if match_components(components, idx + 1, ancestor, dom, host, assigned) {
                     return true;
                 }
                 current = dom.get_parent(ancestor);
@@ -50,14 +50,14 @@ pub(super) fn match_components(
             if dom.world().get::<&ShadowRoot>(parent).is_ok() {
                 return false;
             }
-            match_components(components, idx + 1, parent, dom, host)
+            match_components(components, idx + 1, parent, dom, host, assigned)
         }
         SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity)
-            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host)),
+            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host, assigned)),
         SelectorComponent::GeneralSibling => {
             let mut current = prev_element_sibling(dom, entity);
             while let Some(sib) = current {
-                if match_components(components, idx + 1, sib, dom, host) {
+                if match_components(components, idx + 1, sib, dom, host, assigned) {
                     return true;
                 }
                 current = prev_element_sibling(dom, sib);
@@ -66,18 +66,18 @@ pub(super) fn match_components(
         }
         SelectorComponent::Not(ref inner) => {
             let inner_matched = match_compound_forward(inner, entity, dom, host);
-            !inner_matched && match_components(components, idx + 1, entity, dom, host)
+            !inner_matched && match_components(components, idx + 1, entity, dom, host, assigned)
         }
         // ::slotted(selector) — matches slotted light DOM elements that match inner selector.
         SelectorComponent::Slotted(ref inner) => {
-            is_slotted(entity, dom)
+            (assigned == Some(entity) || is_slotted(entity, dom))
                 && match_compound_forward(inner, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host)
+                && match_components(components, idx + 1, entity, dom, host, assigned)
         }
         // Simple selectors -- delegate to shared helper.
         other => {
             match_simple(other, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host)
+                && match_components(components, idx + 1, entity, dom, host, assigned)
         }
     }
 }
@@ -416,10 +416,10 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
 
 /// Check if an entity is a slotted element (assigned to a slot).
 ///
-/// O(1) lookup via `SlottedMarker` component, which is attached to
-/// assigned nodes by `distribute_slots()`.
+/// CSS Shadow 1 §3.2.4 uses flattened assignment. Until slice C, this
+/// compatibility input reads DOM §4.2.2.3 direct assignment.
 fn is_slotted(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world().get::<&SlottedMarker>(entity).is_ok()
+    dom.current_assigned_slot(entity, false).is_some()
 }
 
 /// Check if an attribute value matches the given matcher.

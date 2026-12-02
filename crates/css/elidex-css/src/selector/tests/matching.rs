@@ -574,18 +574,7 @@ fn slotted_matches_assigned_node() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Assign light to slot.
-    dom.world_mut()
-        .insert_one(
-            slot,
-            elidex_ecs::SlotAssignment {
-                assigned_nodes: vec![light],
-            },
-        )
-        .unwrap();
-    dom.world_mut()
-        .insert_one(light, elidex_ecs::SlottedMarker { slot })
-        .unwrap();
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
 
     let sel = parse_sel("::slotted(p)").unwrap();
     assert!(sel.matches(light, &dom));

@@ -264,18 +264,7 @@ fn slotted_element_not_retargeted() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Assign light to slot.
-    dom.world_mut()
-        .insert_one(
-            slot,
-            elidex_ecs::SlotAssignment {
-                assigned_nodes: vec![light],
-            },
-        )
-        .unwrap();
-    dom.world_mut()
-        .insert_one(light, elidex_ecs::SlottedMarker { slot })
-        .unwrap();
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
 
     add_listener(&mut dom, root, "click", false);
 
@@ -448,4 +437,30 @@ fn custom_event_defaults_composed_false() {
 
     let composed = DispatchEvent::new_composed("click", target);
     assert!(composed.composed, "UA events should be composed=true");
+}
+
+#[test]
+fn cleared_assignment_preserves_existing_event_history_input() {
+    let (mut dom, outer, _, shadow, _) = setup_shadow_dom(elidex_ecs::ShadowRootMode::Open);
+    let host = elem(&mut dom, "section");
+    assert!(dom.append_child(shadow, host));
+    let sr = dom
+        .attach_shadow_with_init(
+            host,
+            elidex_ecs::ShadowInit {
+                slot_assignment: elidex_ecs::SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    let x = elem(&mut dom, "span");
+    assert!(dom.append_child(sr, slot));
+    assert!(dom.append_child(host, x));
+    dom.slot_assign(slot, vec![x]).unwrap();
+    dom.slot_assign(slot, vec![]).unwrap();
+    assert_eq!(dom.current_assigned_slot(x, false), None);
+    let mut event = DispatchEvent::new_composed("click", x);
+    apply_retarget(&mut event, outer, x, &dom);
+    assert_eq!(event.target, x);
 }

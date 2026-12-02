@@ -519,14 +519,7 @@ fn destroy_slot_clears_assignment() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Manually attach SlotAssignment.
-    let _ = dom.world_mut().insert_one(
-        slot,
-        SlotAssignment {
-            assigned_nodes: vec![light],
-        },
-    );
-
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
     dom.destroy_entity(slot);
     assert!(!dom.contains(slot));
     // Light child is still alive — just no longer assigned.
@@ -544,23 +537,10 @@ fn destroy_assigned_node_leaves_no_dangling() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    let _ = dom.world_mut().insert_one(
-        slot,
-        SlotAssignment {
-            assigned_nodes: vec![light],
-        },
-    );
-    let _ = dom
-        .world_mut()
-        .insert_one(light, crate::SlottedMarker { slot });
-
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
     dom.destroy_entity(light);
     assert!(!dom.contains(light));
-    // SlotAssignment still references the destroyed entity (stale ref).
-    // This is documented behavior — redistribute should be called after mutations.
-    let assign = dom.world().get::<&SlotAssignment>(slot).unwrap();
-    assert_eq!(assign.assigned_nodes.len(), 1);
-    assert!(!dom.contains(assign.assigned_nodes[0]));
+    assert!(dom.assigned_nodes(slot, false).is_empty());
 }
 
 #[test]
@@ -599,4 +579,56 @@ fn composed_children_fallback_after_shadow_root_destroy() {
     dom.destroy_entity(sr);
     // After destroy: ShadowHost cleaned up, falls through to normal children.
     assert_eq!(dom.composed_children(host), vec![light_child]);
+}
+
+#[test]
+fn hard_shadow_teardown_clears_surviving_slot() {
+    for destroy_host in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let slot = elem(&mut dom, "slot");
+        let light = elem(&mut dom, "span");
+        assert!(dom.append_child(root, slot));
+        assert!(dom.append_child(host, light));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+        assert!(dom.destroy_entity(if destroy_host { host } else { root }));
+        assert!(dom.contains(slot) && dom.contains(light));
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+        assert!(dom.destroy_entity(light));
+        assert!(!dom.contains(light));
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+    }
+}
+
+#[test]
+fn hard_shadow_teardown_preserves_manual_intent_on_reattachment() {
+    for destroy_host in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let init = || ShadowInit {
+            slot_assignment: SlotAssignmentMode::Manual,
+            ..Default::default()
+        };
+        let root = dom.attach_shadow_with_init(host, init()).unwrap();
+        let wrapper = elem(&mut dom, "div");
+        let slot = elem(&mut dom, "slot");
+        let light = elem(&mut dom, "span");
+        assert!(dom.append_child(root, wrapper));
+        assert!(dom.append_child(wrapper, slot));
+        assert!(dom.append_child(host, light));
+        dom.slot_assign(slot, vec![light]).unwrap();
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+        let (destroyed, changes) =
+            dom.with_slot_changes(|dom| dom.destroy_entity(if destroy_host { host } else { root }));
+        assert!(destroyed);
+        assert_eq!(changes, vec![slot]);
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+
+        let replacement = elem(&mut dom, "div");
+        let root = dom.attach_shadow_with_init(replacement, init()).unwrap();
+        assert!(dom.append_child(replacement, light));
+        assert!(dom.append_child(root, wrapper));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+    }
 }
