@@ -418,17 +418,10 @@ fn native_es_get_with_credentials(
 // `close()`
 // ---------------------------------------------------------------------------
 
-/// `EventSource.prototype.close()` per WHATWG HTML §9.2
-/// "EventSource interface".
-///
-/// Idempotent: if already CLOSED, no-op.  Otherwise transitions
-/// readyState to CLOSED and emits `EventSourceClose(conn_id)` so
-/// the broker terminates the SSE I/O thread (no auto-reconnect
-/// after a JS-initiated close, distinct from the transient-error
-/// reconnect path).
-///
-/// No event fires for the JS-initiated close path (SSE has no
-/// CloseEvent equivalent — `close` is purely a terminator).
+/// HTML §9.2.2 requires close() to abort this EventSource's fetches and set
+/// readyState to CLOSED. The VM marks a live connection CLOSED and, when a
+/// network handle is installed, sends EventSourceClose to the broker.
+/// A repeated call on a CLOSED connection returns immediately.
 fn native_es_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
