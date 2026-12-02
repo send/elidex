@@ -210,17 +210,15 @@ pub(super) fn require_event_source_this(
 // Constructor — `new EventSource(url, init?)`
 // ---------------------------------------------------------------------------
 
-/// `new EventSource(url, init?)` per WHATWG HTML §9.2.1.
+/// `new EventSource(url, init?)` (HTML §9.2.2).
 ///
-/// Steps:
-/// 1. Coerce `url` arg via `ToString`; parse via
-///    `vm.navigation.current_url.join(.)` so relative inputs like
-///    `"/events"` resolve against the active document base URL
-///    (the spec's "API base URL of the entry settings object" —
-///    SSE explicitly supports this, in contrast with the WebSocket
-///    ctor which uses absolute-URL parsing only).  SyntaxError on
-///    parse failure.
-/// 2. Read `init.withCredentials` dict member (WebIDL §3.10
+/// VM construction steps:
+/// 1. Convert the URL argument to a string and resolve it against
+///    `vm.navigation.current_url`. Constructor steps 2–3 specify the
+///    relevant settings object as the parsing context. On parse failure
+///    step 4 requires a SyntaxError DOMException. The VM raises an ECMAScript
+///    SyntaxError (#11-host-syntaxerror-domexception).
+/// 2. Read `init.withCredentials` dict member (WebIDL §3.2.17
 ///    dictionary semantics: undefined / null init → empty dict,
 ///    primitive non-Object init → TypeError; Object init →
 ///    `ToBoolean(Get(init, "withCredentials"))` defaulting to
@@ -257,13 +255,7 @@ fn native_event_source_constructor(
     })?;
     let url_sid = super::super::coerce::to_string(ctx.vm, url_arg)?;
     let url_str = ctx.vm.strings.get_utf8(url_sid);
-    // SSE supports relative URLs against the document base — use
-    // `Url::join` (which handles both absolute and relative inputs)
-    // rather than `Url::parse` (absolute-only) per WHATWG HTML
-    // §9.2.1 "Let urlRecord be the result of encoding-parsing a
-    // URL given url, relative to settings".  Diverges from the WS
-    // ctor (`websocket.rs`) which deliberately uses absolute-URL
-    // parsing because the WS scheme has no document-base concept.
+    // Resolve the input against the VM's current navigation URL.
     let url = ctx.vm.navigation.current_url.join(&url_str).map_err(|e| {
         VmError::syntax_error(format!(
             "Failed to construct 'EventSource': The URL '{url_str}' is invalid: {e}"
@@ -333,8 +325,8 @@ fn native_event_source_constructor(
     Ok(JsValue::Object(inst_id))
 }
 
-/// Parse the optional `init` dict argument per WHATWG HTML §9.2.1
-/// + WebIDL §3.10 dictionary coercion.
+/// Parse the optional `init` dict argument using Web IDL §3.2.17. HTML §9.2.2
+/// declares EventSourceInit and its withCredentials default.
 ///
 /// - `undefined` / `null` / missing → default `EventSourceInit { withCredentials: false }`.
 /// - Object → read `withCredentials` via the prototype chain
