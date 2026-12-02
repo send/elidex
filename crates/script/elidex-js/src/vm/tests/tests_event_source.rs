@@ -487,13 +487,9 @@ fn message_event_origin_is_event_source_url_origin() {
 
 #[test]
 fn message_event_origin_reflects_final_url_after_redirect() {
-    // WHATWG HTML §9.2 "Dispatch the event": `MessageEvent.origin`
-    // is the serialization of the FINAL URL's origin (i.e. after
-    // all HTTP 3xx redirects).  The broker's `connect_sse_stream`
-    // follows redirects internally and surfaces the resolved URL
-    // through `SseEvent::Connected { final_url }`; the dispatcher
-    // refreshes `state.origin_sid` from it so post-Connected
-    // message events observe the redirect-changed origin.
+    // HTML §9.2.6 dispatch step 5 sets origin from the final stream URL.
+    // This fixture supplies the redirected URL in Connected and checks the
+    // origin of the next message.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._origin = null; \
