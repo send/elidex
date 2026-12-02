@@ -136,8 +136,8 @@ impl VmInner {
     }
 
     /// Install `innerHTML` / `outerHTML` accessors + `setHTMLUnsafe`
-    /// and `getHTML` methods on `Element.prototype` (WHATWG HTML
-    /// §4.4.5 / §4.4.6 / §4.4.7).  ShadowRoot's parallel set installs
+    /// and `getHTML` methods on `Element.prototype` (HTML §8.5, DOM parsing
+    /// and serialization APIs).  ShadowRoot's parallel set installs
     /// from [`super::shadow_root_proto`]; the shared native bodies
     /// live in [`super::dom_inner_html`].
     fn install_element_inner_html(&mut self, proto_id: ObjectId) {
