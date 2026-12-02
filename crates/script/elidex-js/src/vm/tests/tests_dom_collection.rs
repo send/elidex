@@ -151,6 +151,7 @@ fn html_collection_named_item_accepts_html_names_and_foreign_ids() {
         var parent = document.createElement('div');
         var html = document.createElement('div');
         html.setAttribute('name', 'htmlName');
+        html.setAttribute('id', '');
         var svg = document.body.children.item(0);
         svg.setAttribute('name', 'svgName');
         svg.setAttribute('id', 'svgId');
@@ -175,6 +176,66 @@ fn html_collection_named_item_accepts_html_names_and_foreign_ids() {
         },
     );
     assert_eq!(out, "true,true,true,true,true,true,true");
+}
+
+#[test]
+fn named_item_computed_visibility_respects_ordinary_properties() {
+    let out = run(r"
+        var p = document.createElement('div');
+        var child = document.createElement('div');
+        p.appendChild(child);
+        var c = p.children;
+        child.setAttribute('name', 'item');
+        var nameHidden = c['item'] === Object.getPrototypeOf(c).item;
+        child.setAttribute('name', 'visible');
+        child.id = 'item';
+        var idHidden = c['item'] === Object.getPrototypeOf(c).item;
+        var visible = c['visible'] === child;
+        [nameHidden, idHidden, visible, c.namedItem('item') === child].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
+}
+
+#[test]
+fn named_item_distinguishes_surrogate_and_replacement_character() {
+    let out = run(r"
+        var s = document.createElement('select');
+        var o = document.createElement('option');
+        o.id = '\uFFFD';
+        s.appendChild(o);
+        var c = s.options;
+        [c.namedItem('\uD800') === null, c['\uD800'] === undefined,
+         s.namedItem('\uD800') === null, c.namedItem('\uFFFD') === o].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
+}
+
+#[test]
+fn named_item_select_requires_argument_and_prunes_option_list() {
+    let out = run(r"
+        var s = document.createElement('select');
+        var o = document.createElement('option');
+        o.id = 'undefined';
+        s.appendChild(o);
+        var threw = false;
+        try { s.namedItem(); } catch (e) { threw = e.name === 'TypeError'; }
+        var tags = ['select','hr','option','datalist','selectedcontent','optgroup'];
+        for (var i = 0; i < tags.length; i++) {
+            var parent = document.createElement(tags[i]);
+            s.appendChild(parent);
+            if (tags[i] === 'optgroup') {
+                var nested = document.createElement('optgroup');
+                parent.appendChild(nested);
+                parent = nested;
+            }
+            var hidden = document.createElement('option');
+            hidden.id = 'hidden';
+            parent.appendChild(hidden);
+        }
+        [threw, s.namedItem(undefined) === o, s.namedItem('hidden') === null,
+         s.options.length === 2].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
 }
 
 #[test]

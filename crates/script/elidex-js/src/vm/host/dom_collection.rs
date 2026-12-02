@@ -564,19 +564,29 @@ fn native_collection_named_item(
     // rejects non-HTMLCollection kinds.
     let (id, _is_html_collection) =
         require_collection_receiver(ctx, this, "namedItem", "HTMLCollection")?;
-    // WebIDL `getter Element? namedItem(DOMString name)` (DOM §4.2.10.2) —
-    // REQUIRED argument; a zero-arg call throws `TypeError` (it does not
-    // return null).
+    collection_named_item(ctx, id, args)
+}
+
+pub(super) fn collection_named_item(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
     let Some(arg) = args.first().copied() else {
-        return Err(VmError::type_error(
-            "Failed to execute 'namedItem' on 'HTMLCollection': 1 argument required, but only 0 present.",
-        ));
+        return Err(VmError::type_error("Failed to execute 'namedItem' on 'HTMLCollection': 1 argument required, but only 0 present."));
     };
-    let key_sid = super::super::coerce::to_string(ctx.vm, arg)?;
-    let key = ctx.vm.strings.get_utf8(key_sid);
-    let result = with_collection(ctx, id, None, |dom, collection| {
-        elidex_dom_api::live_collection::named_item(dom, collection.snapshot(dom), &key)
-    });
+    let sid = super::super::coerce::to_string(ctx.vm, arg)?;
+    let vm = &mut *ctx.vm;
+    let key = vm.strings.get(sid);
+    let result = vm
+        .host_data
+        .as_deref()
+        .filter(|h| h.is_bound())
+        .and_then(|h| {
+            vm.live_collection_states
+                .get_mut(&id)?
+                .named_item(h.dom_shared(), key)
+        });
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
 }
 
@@ -687,14 +697,6 @@ pub(crate) fn try_indexed_get(
     key: JsValue,
 ) -> Option<Entity> {
     let is_html_collection = matches!(vm.get_object(id).kind, ObjectKind::HtmlCollection);
-    let coll = vm.live_collection_states.get_mut(&id)?;
-    // The API LiveCollection handles every variant uniformly —
-    // `Snapshot` returns its frozen list, every other filter
-    // re-walks (or hits the cache) against `dom`. The Stacked-
-    // Borrows-friendly slice borrow lives inside the API for the
-    // duration of this call.
-    let entities = coll.snapshot(dom);
-
     match key {
         JsValue::Number(n) if n.is_finite() => {
             let trunc = n.trunc();
@@ -703,7 +705,7 @@ pub(crate) fn try_indexed_get(
             } else {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let idx = trunc as usize;
-                entities.get(idx).copied()
+                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
             }
         }
         JsValue::String(sid) => {
@@ -716,17 +718,34 @@ pub(crate) fn try_indexed_get(
             let key_units = vm.strings.get(sid);
             if let Some(idx_u32) = super::super::coerce_format::parse_array_index_u32(key_units) {
                 let idx = idx_u32 as usize;
-                entities.get(idx).copied()
+                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
             } else if !is_html_collection {
                 // Non-canonical-index string on a NodeList → no
                 // named-property path (WHATWG; see HTMLCollection-
                 // only `namedItem` below).
                 None
             } else {
-                let key = vm.strings.get_utf8(sid);
-                elidex_dom_api::live_collection::named_item(dom, entities, &key)
+                if !named_property_visible(vm, id, sid) {
+                    return None;
+                }
+                vm.live_collection_states
+                    .get_mut(&id)?
+                    .named_item(dom, key_units)
             }
         }
         _ => None,
     }
+}
+
+/// Web IDL named property visibility, steps 2–5, for HTMLCollection.
+pub(super) fn named_property_visible(
+    vm: &VmInner,
+    id: ObjectId,
+    sid: super::super::value::StringId,
+) -> bool {
+    vm.get_object(id)
+        .storage
+        .get(PropertyKey::String(sid), &vm.shapes)
+        .is_none()
+        && !super::named_property_exotic::key_on_prototype_chain(vm, id, sid)
 }

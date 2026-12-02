@@ -636,18 +636,14 @@ fn native_select_named_item(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = require_select_receiver(ctx, this, "namedItem")? else {
-        return Ok(JsValue::Null);
-    };
-    let target_str = super::dom_bridge::coerce_first_arg_to_string(ctx, args)?;
-    let mut opts = elidex_dom_api::LiveCollection::new(
+    let entity = require_select_receiver(ctx, this, "namedItem")?;
+    let id = super::dom_collection::cached_form_collection(
+        ctx.vm,
         entity,
         elidex_dom_api::CollectionFilter::Options,
-        elidex_dom_api::CollectionKind::HtmlCollection,
+        super::dom_collection::FormCollectionCache::Options,
     );
-    let dom = ctx.host().dom();
-    let result = elidex_dom_api::live_collection::named_item(dom, opts.snapshot(dom), &target_str);
-    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
+    super::dom_collection::collection_named_item(ctx, id, args)
 }
 
 /// `select.add(option, before?)` — HTML §4.10.7 (`#dom-select-add`),

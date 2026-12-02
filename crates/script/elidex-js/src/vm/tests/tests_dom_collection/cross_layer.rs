@@ -233,3 +233,32 @@ fn live_collection_post_unbind_silent() {
     assert!(out == "silent" || out == "gone", "got {out}");
     vm.unbind();
 }
+
+#[test]
+fn named_item_sees_both_ends_of_wide_collections() {
+    let out = run_with_setup(
+        r"
+        var p = document.body;
+        var first = p.firstChild;
+        var last = p.lastChild;
+        var all = p.getElementsByTagName('div');
+        [p.children.namedItem('last') === last, all.namedItem('dup') === first].join(',');
+    ",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let last = dom.create_element_ownerless_fixture("div", Attributes::default());
+            dom.set_attribute(last, "id", "last");
+            dom.set_attribute(last, "name", "dup");
+            assert!(dom.append_child(body, last));
+            let mut front = last;
+            for _ in 0..10_000 {
+                let element = dom.create_element_ownerless_fixture("div", Attributes::default());
+                assert!(dom.insert_before(body, element, front));
+                front = element;
+            }
+            dom.set_attribute(front, "name", "dup");
+        },
+    );
+    assert_eq!(out, "true,true");
+}
