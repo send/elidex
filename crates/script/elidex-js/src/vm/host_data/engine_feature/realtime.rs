@@ -30,10 +30,7 @@ pub enum BinaryType {
 ///
 /// Lives on HostData (not VmInner) because the broker handle's
 /// per-conn_id state dies on `Vm::unbind`; JS-visible state has
-/// to die with it.  `transition_to` enforces WHATWG §9.3 state
-/// monotonicity (CONNECTING → OPEN → CLOSING → CLOSED, no
-/// backward moves, no CONNECTING → CLOSED direct without an
-/// intermediate CLOSING — same-state is a no-op).
+/// to die with it. See [`Self::transition_to`] for the allowed state changes.
 #[derive(Debug)]
 pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
@@ -69,12 +66,9 @@ pub struct WebSocketState {
 }
 
 impl WebSocketState {
-    /// Apply a `readyState` transition.  Per WHATWG §9.3 the
-    /// state machine is strictly monotonic — once OPEN the
-    /// only legal next states are CLOSING / CLOSED, and once
-    /// CLOSING the only legal next state is CLOSED.  Same-state
-    /// transitions are accepted as no-ops (idempotent
-    /// `close()` calls land here).
+    /// Accept repeated states and forward transitions, including CONNECTING
+    /// directly to CLOSED. WebSockets §4 sets CLOSED in the connection-closed
+    /// task regardless of the previous state. This VM guard rejects backward moves.
     ///
     /// Returns `Err(&'static str)` on an illegal transition
     /// AND fires a `debug_assert!` — the wrong direction is
@@ -84,14 +78,6 @@ impl WebSocketState {
     /// event after `Vm::unbind` snapshotted the state).
     pub fn transition_to(&mut self, new: elidex_api_ws::WsReadyState) -> Result<(), &'static str> {
         use elidex_api_ws::WsReadyState::{Closed, Closing, Connecting, Open};
-        // Legal transitions per WHATWG §9.3 (CONNECTING →
-        // anything; OPEN → forward-or-same; CLOSING →
-        // forward-or-same; CLOSED → CLOSED only).  Same-state
-        // pairs are idempotent no-ops folded into each arm.
-        // Wildcard `_` returns `false` for backward /
-        // terminal-exit pairs (Open→Connecting, Closing→
-        // Connecting / Open, Closed→Connecting / Open /
-        // Closing).
         let ok = matches!(
             (self.ready_state, new),
             (Connecting, _)
