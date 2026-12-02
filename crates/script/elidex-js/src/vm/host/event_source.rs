@@ -218,11 +218,10 @@ pub(super) fn require_event_source_this(
 ///    relevant settings object as the parsing context. On parse failure
 ///    step 4 requires a SyntaxError DOMException. The VM raises an ECMAScript
 ///    SyntaxError (#11-host-syntaxerror-domexception).
-/// 2. Read `init.withCredentials` dict member (WebIDL §3.2.17
-///    dictionary semantics: undefined / null init → empty dict,
-///    primitive non-Object init → TypeError; Object init →
-///    `ToBoolean(Get(init, "withCredentials"))` defaulting to
-///    `false`).
+/// 2. Convert the init dictionary (Web IDL §3.2.17). A null or undefined
+///    EventSourceInit gets the default `withCredentials: false`. For an
+///    object, read withCredentials and convert it to boolean, using the
+///    same default if the value is undefined. Other primitives raise TypeError.
 /// 3. Allocate `conn_id` via `HostData::alloc_sse_conn_id()`.
 /// 4. Promote `this` to `ObjectKind::EventSource`; insert
 ///    `EventSourceState { ready_state: Connecting, url, origin_sid,
