@@ -135,3 +135,59 @@ fn manual_transfer_compacts_each_source_once_in_survivor_order() {
         assert_eq!(dom.assigned_nodes(b, false), vec![x, y]);
     }
 }
+
+#[test]
+fn destroying_unlinked_shadow_endpoint_retires_its_surviving_redirect() {
+    for destroy_root in [true, false] {
+        let mut dom = EcsDom::new();
+        let (host, root, _) = manual_host(&mut dom);
+        let light = elem(&mut dom, "p");
+        assert!(dom.append_child(host, light));
+        assert!(dom.remove_child(host, root));
+        if destroy_root {
+            assert!(dom.destroy_entity(root));
+            assert_eq!(dom.checked_composed_children(host), (vec![light], Ok(())));
+            assert!(dom.attach_shadow(host, ShadowRootMode::Open).is_ok());
+        } else {
+            assert!(dom.destroy_entity(host));
+            assert!(!dom.is_shadow_root(root));
+        }
+    }
+}
+
+#[test]
+fn traversal_reads_each_slot_ancestor_once_on_complete_and_failed_paths() {
+    use crate::dom::slot::ANCESTRY_READS;
+    for size in [128, 256, 512] {
+        let mut dom = EcsDom::new();
+        let slots: Vec<_> = (0..size).map(|_| elem(&mut dom, "slot")).collect();
+        let fallback = elem(&mut dom, "b");
+        assert!(dom.append_child(slots[size - 1], fallback));
+        for pair in slots.windows(2).rev() {
+            assert!(dom.append_child(pair[0], pair[1]));
+        }
+        for unrelated in [false, true] {
+            if unrelated {
+                manual_host(&mut dom);
+            }
+            for cyclic in [false, true] {
+                dom.world.get::<&mut TreeRelation>(slots[0]).unwrap().parent =
+                    cyclic.then_some(slots[1]);
+                let mut pass = ComposedTraversal::default();
+                ANCESTRY_READS.with(|reads| reads.set(0));
+                for (index, &slot) in slots.iter().enumerate() {
+                    let children = pass.children(&dom, slot);
+                    if cyclic {
+                        assert!(children.is_empty());
+                    } else {
+                        assert_eq!(
+                            children,
+                            vec![slots.get(index + 1).copied().unwrap_or(fallback)]
+                        );
+                    }
+                }
+                assert_eq!(ANCESTRY_READS.with(std::cell::Cell::get), size);
+            }
+        }
+    }
+}

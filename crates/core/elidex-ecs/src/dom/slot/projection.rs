@@ -54,6 +54,8 @@ impl SlotProjection {
 #[derive(Default)]
 pub struct ComposedTraversal {
     slots: HashMap<Entity, Bucket>,
+    ancestry: HashMap<Entity, Result<Entity, StructuralStop>>,
+    projected_roots: HashSet<Entity>,
 }
 
 impl ComposedTraversal {
@@ -64,16 +66,31 @@ impl ComposedTraversal {
             let Ok(projection) = dom.slot_projection(owner) else {
                 return Vec::new();
             };
+            if let Some(root) = dom.get_shadow_root(owner) {
+                self.projected_roots.insert(root);
+            }
             self.slots.extend(projection.buckets);
             return dom.checked_structural_children(owner).0;
+        }
+        if dom.is_slot_element(owner) && !self.slots.contains_key(&owner) {
+            let Ok(root) = dom.trace_assignment_root(owner, Some(&mut self.ancestry)) else {
+                return Vec::new();
+            };
+            if dom.is_shadow_root(root) {
+                if self.projected_roots.insert(root) {
+                    if let Ok(projection) = dom.projection_for_root(root) {
+                        self.slots.extend(projection.buckets);
+                    }
+                }
+                if !self.slots.contains_key(&owner) {
+                    return Vec::new();
+                }
+            }
         }
         if let Some((direct, completion)) = self.slots.get(&owner) {
             if !direct.is_empty() || completion.is_err() {
                 return direct.clone();
             }
-        }
-        if dom.is_slot_element(owner) && !self.slots.contains_key(&owner) {
-            return dom.checked_composed_children(owner).0;
         }
         dom.checked_structural_children(owner).0
     }

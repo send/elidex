@@ -6,7 +6,7 @@ use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
 pub use mutation::SummarySlots;
 pub use projection::{ComposedTraversal, SlotProjection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// HTML §4.12.4: ordered manual intent is independent of present eligibility.
 #[derive(Default)]
@@ -22,6 +22,8 @@ struct SlotAssignment {
 thread_local! {
     #[cfg(test)]
     pub(in crate::dom) static MANUAL_SOURCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[cfg(test)]
+    pub(in crate::dom) static ANCESTRY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BUCKET_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NAME_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -213,22 +215,47 @@ impl EcsDom {
     }
 
     fn assignment_tree_root(&self, start: Entity) -> Result<Entity, StructuralStop> {
+        self.trace_assignment_root(start, None)
+    }
+
+    fn trace_assignment_root(
+        &self,
+        start: Entity,
+        mut cache: Option<&mut HashMap<Entity, Result<Entity, StructuralStop>>>,
+    ) -> Result<Entity, StructuralStop> {
         let mut current = start;
-        let mut seen = HashSet::new();
-        loop {
-            if !seen.insert(current) {
-                return Err(StructuralStop::Repeated(current));
+        let mut path = indexmap::IndexSet::new();
+        let result = loop {
+            if let Some(result) = cache.as_deref().and_then(|roots| roots.get(&current)) {
+                break *result;
+            }
+            if !path.insert(current) {
+                // Each cycle member would first repeat itself when used as
+                // the starting point. Earlier nodes enter at 'current'.
+                if let Some(roots) = cache.as_deref_mut() {
+                    let entry = path.get_index_of(&current).expect("repeated path member");
+                    for &member in path.iter().skip(entry) {
+                        roots.insert(member, Err(StructuralStop::Repeated(member)));
+                    }
+                }
+                break Err(StructuralStop::Repeated(current));
             }
             if self.is_shadow_root(current) {
-                return Ok(current);
+                break Ok(current);
             }
-            let parent = self
-                .read_rel(current, |r| Some(r.parent))
-                .ok_or(StructuralStop::MissingRelation(current))?;
-            let Some(parent) = parent else {
-                return Ok(current);
-            };
-            current = parent;
+            #[cfg(test)]
+            ANCESTRY_READS.with(|n| n.set(n.get() + 1));
+            match self.read_rel(current, |r| Some(r.parent)) {
+                Some(Some(parent)) => current = parent,
+                Some(None) => break Ok(current),
+                None => break Err(StructuralStop::MissingRelation(current)),
+            }
+        };
+        if let Some(roots) = cache {
+            for entity in path {
+                roots.entry(entity).or_insert(result);
+            }
         }
+        result
     }
 }

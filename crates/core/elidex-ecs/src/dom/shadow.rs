@@ -311,6 +311,12 @@ impl EcsDom {
         self.walk_attached_host(host, root, |_| {}).map(|_| ())
     }
 
+    pub(super) fn reciprocal_shadow_links(&self, host: Entity, root: Entity) -> bool {
+        host != root
+            && self.get_shadow_root(host) == Some(root)
+            && self.shadow_host(root) == Some(host)
+    }
+
     /// The host/root edge itself needs a verified incoming prefix. The
     /// remaining light-child edges carry independent completion evidence.
     pub(super) fn walk_attached_host(
@@ -320,10 +326,7 @@ impl EcsDom {
         mut admit: impl FnMut(Entity),
     ) -> Result<Result<(), super::StructuralStop>, super::StructuralStop> {
         let invalid = super::StructuralStop::InvalidRedirect(root);
-        if host == root
-            || self.get_shadow_root(host) != Some(root)
-            || self.shadow_host(root) != Some(host)
-        {
+        if !self.reciprocal_shadow_links(host, root) {
             return Err(invalid);
         }
         let mut attached = false;

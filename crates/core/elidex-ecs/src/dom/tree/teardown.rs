@@ -72,7 +72,8 @@ impl EcsDom {
             .get::<&crate::components::ShadowHost>(entity)
             .ok()
             .map(|sh| sh.shadow_root);
-        // Only the paired host/root may invalidate its slots and remove its redirect.
+        // Publishing needs a physical attachment. A surviving reciprocal pointer
+        // must also be retired when the physical edge was unlinked earlier.
         for (host, root) in shadow_host_of
             .map(|host| (host, entity))
             .into_iter()
@@ -80,6 +81,8 @@ impl EcsDom {
         {
             if self.verify_attachment(host, root).is_ok() {
                 self.clear_shadow_assignments(root);
+            }
+            if self.reciprocal_shadow_links(host, root) {
                 if root == entity {
                     let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
                 } else {
