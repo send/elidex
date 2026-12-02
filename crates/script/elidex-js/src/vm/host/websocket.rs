@@ -280,7 +280,7 @@ pub(super) fn require_websocket_this(
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
 ///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
 /// 3. `elidex_api_ws::validate_ws_url(&url)` checks the scheme and fragment
-///    (WebSockets §3.1 constructor steps 6–7) and applies a VM-defined SSRF
+///    (WebSockets §3.1 constructor steps 6–7) and applies an engine-local SSRF
 ///    check. The VM raises an ECMAScript SyntaxError for validation failures.
 ///    Steps 6–7 require a SyntaxError DOMException (#11-host-syntaxerror-domexception).
 /// 4. Parse `protocols` arg (`DOMString | sequence<DOMString>`) and
@@ -785,8 +785,12 @@ impl Frame {
 
 /// WebSockets §3.1 close(code, reason) validates the arguments before
 /// branching on connection state in step 3.
-/// - Step 1 accepts a supplied code of 1000 or 3000 through 4999 after
-///   unsigned short conversion. Other codes raise an InvalidAccessError DOMException.
+/// - Web IDL ConvertToInt step 7 clamps the `[Clamp] unsigned short` code
+///   to 0..=65535 and rounds to the nearest integer, with ties going to even.
+///   Close step 1 accepts 1000 and 3000..=4999 and raises InvalidAccessError
+///   for any other supplied code. The VM's `to_uint16` truncates and wraps
+///   modulo 65536, so it rejects 999.5 as 999 where the binding accepts it
+///   as 1000 (#11-webidl-integer-conversion-canonical).
 /// - Step 2 checks the UTF-8 length of a supplied reason. Above 123 bytes,
 ///   the VM raises an ECMAScript SyntaxError where step 2.2 requires a
 ///   SyntaxError DOMException (#11-host-syntaxerror-domexception).
@@ -809,13 +813,8 @@ fn native_ws_close(
     let id = require_websocket_this(ctx, this, "close")?;
 
     // ---- Code arg coercion + range check ----
-    // WebIDL `unsigned short` semantics — `ToNumber` then modulo-2^16
-    // truncation, no `[EnforceRange]`.  But the spec close algorithm
-    // says: "If code is present, but is neither an integer equal to
-    // 1000 nor an integer in the range 3000 to 4999, inclusive, throw
-    // an InvalidAccessError DOMException."  Coerce to u16 via
-    // ToUint16, then check the literal value (post-mod-2^16) against
-    // the spec's allowed ranges.
+    // This conversion lacks the binding's clamp and ties-to-even rounding
+    // (#11-webidl-integer-conversion-canonical).
     let (code, code_provided) = match args.first().copied() {
         None | Some(JsValue::Undefined) => (1000_u16, false),
         Some(v) => (super::super::coerce::to_uint16(ctx.vm, v)?, true),
