@@ -72,9 +72,23 @@ impl ComposedTraversal {
             self.slots.extend(projection.buckets);
             return dom.checked_structural_children(owner).0;
         }
+        self.assigned_children(dom, owner)
+            .unwrap_or_else(|| dom.checked_structural_children(owner).0)
+    }
+
+    /// Read the layout compatibility vector while sharing live slot evidence.
+    pub fn compatibility_children(&mut self, dom: &EcsDom, owner: Entity) -> Vec<Entity> {
+        if let Some(root) = dom.get_shadow_root(owner) {
+            return dom.children(root);
+        }
+        self.assigned_children(dom, owner)
+            .unwrap_or_else(|| dom.children(owner))
+    }
+
+    fn assigned_children(&mut self, dom: &EcsDom, owner: Entity) -> Option<Vec<Entity>> {
         if dom.is_slot_element(owner) && !self.slots.contains_key(&owner) {
             let Ok(root) = dom.trace_assignment_root(owner, Some(&mut self.ancestry)) else {
-                return Vec::new();
+                return Some(Vec::new());
             };
             if dom.is_shadow_root(root) {
                 if self.projected_roots.insert(root) {
@@ -83,16 +97,16 @@ impl ComposedTraversal {
                     }
                 }
                 if !self.slots.contains_key(&owner) {
-                    return Vec::new();
+                    return Some(Vec::new());
                 }
             }
         }
         if let Some((direct, completion)) = self.slots.get(&owner) {
             if !direct.is_empty() || completion.is_err() {
-                return direct.clone();
+                return Some(direct.clone());
             }
         }
-        dom.checked_structural_children(owner).0
+        None
     }
 }
 

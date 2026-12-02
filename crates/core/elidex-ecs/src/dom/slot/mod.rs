@@ -39,7 +39,9 @@ impl EcsDom {
         ]
     }
 
-    pub(super) fn is_slot_element(&self, node: Entity) -> bool {
+    /// Whether this element implements the HTML slot interface.
+    #[must_use]
+    pub fn is_slot_element(&self, node: Entity) -> bool {
         self.is_html_namespace(node)
             && self.with_tag_name(node, |tag| {
                 tag.is_some_and(|tag| tag.eq_ignore_ascii_case("slot"))

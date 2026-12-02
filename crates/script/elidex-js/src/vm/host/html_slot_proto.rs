@@ -136,7 +136,7 @@ fn require_slot_receiver(
     else {
         return Ok(None);
     };
-    if !ctx.host().tag_matches_ascii_case(entity, "slot") {
+    if !ctx.host().dom_shared().is_slot_element(entity) {
         return Err(VmError::type_error(format!(
             "Failed to execute '{method}' on 'HTMLSlotElement': Illegal invocation"
         )));
@@ -238,9 +238,7 @@ fn slot_assign(
     let Some(slot) = require_slot_receiver(ctx, this, "assign")? else {
         return Ok(JsValue::Undefined);
     };
-    // WebIDL union coercion happens BEFORE engine validation per
-    // spec §4.2.2.5 step 1 — any non-Element/Text argument is a
-    // TypeError observable to script.
+    // Web IDL §3.2.25: convert each (Element or Text) before running assign.
     let mut nodes: Vec<Entity> = Vec::with_capacity(args.len());
     for &arg in args {
         nodes.push(coerce_element_or_text(ctx, arg)?);
@@ -249,13 +247,22 @@ fn slot_assign(
         return Ok(JsValue::Undefined);
     }
     // HTML §4.12.4 publishes before the binding signals the changed slots.
-    if let Ok(changed_slots) = ctx
+    let changed_slots = ctx
         .host()
         .with_session_and_dom(|session, dom| session.assign_slot(dom, slot, nodes))
-    {
-        for changed in changed_slots {
-            ctx.vm.signal_slot_change(changed);
-        }
+        .map_err(|error| {
+            let reason = match error {
+                elidex_ecs::SlotAssignError::NotASlot => "Illegal invocation",
+                elidex_ecs::SlotAssignError::InvalidNodeKind => {
+                    "argument is not a slottable Element or Text"
+                }
+            };
+            VmError::type_error(format!(
+                "Failed to execute 'assign' on 'HTMLSlotElement': {reason}"
+            ))
+        })?;
+    for changed in changed_slots {
+        ctx.vm.signal_slot_change(changed);
     }
     Ok(JsValue::Undefined)
 }

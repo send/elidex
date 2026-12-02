@@ -812,3 +812,38 @@ fn slot_attribute_publishes_newly_eligible_manual_member() {
         "ok"
     );
 }
+
+#[test]
+fn borrowed_slot_methods_reject_foreign_slot_local_name() {
+    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let foreign = dom.create_element_ns(
+        "slot",
+        elidex_ecs::Namespace::Svg,
+        Default::default(),
+        dom.node_document_for_new_nodes(doc),
+    );
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(foreign);
+    vm.set_global("foreign", JsValue::Object(wrapper));
+    let result = vm
+        .eval(
+            "
+        var s = document.createElement('slot'), text = document.createTextNode('x');
+        var count = 0;
+        try { s.assign.call(foreign, text); } catch(e) { if (e.name === 'TypeError') count++; }
+        try { s.assignedNodes.call(foreign); } catch(e) { if (e.name === 'TypeError') count++; }
+        try { s.assignedElements.call(foreign); } catch(e) { if (e.name === 'TypeError') count++; }
+        count === 3 && typeof foreign.assign === 'undefined'
+    ",
+        )
+        .unwrap();
+    vm.unbind();
+    assert_eq!(result, JsValue::Boolean(true));
+}

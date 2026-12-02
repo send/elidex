@@ -891,3 +891,44 @@ fn tolerant_foreign_content_not_marked_custom() {
         "foreign-namespace element must not be marked custom on the tolerant path"
     );
 }
+
+#[test]
+fn tolerant_parser_insertion_updates_declared_summary_slots() {
+    use elidex_ecs::{ShadowInit, SlotAssignmentMode, SummarySlots};
+    let mut dom = EcsDom::new();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let primary = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let secondary = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    assert!(dom.insert_children_before(root, &[primary, secondary], None));
+    assert!(dom.set_summary_slots(host, SummarySlots { primary, secondary }));
+    let rc = html5ever::parse_fragment(
+        RcDom::default(),
+        ParseOpts::default(),
+        html5ever::QualName::new(None, html5ever::ns!(html), "section".into()),
+        Vec::new(),
+        true,
+    )
+    .one("<summary></summary><span></span><summary></summary>");
+    let container = rc.document.children.borrow()[0].clone();
+    convert::convert_children(&container, host, &mut dom, ParseFragmentOptions::default());
+    let children = dom.children(host);
+    assert_eq!(children.len(), 3);
+    assert_eq!(dom.assigned_nodes(primary, false), vec![children[0]]);
+    assert_eq!(dom.assigned_nodes(secondary, false), children[1..]);
+    assert!(dom.remove_child(host, children[0]));
+    assert_eq!(dom.assigned_nodes(primary, false), vec![children[2]]);
+    assert!(dom.append_child(host, children[0]));
+    assert_eq!(
+        dom.assigned_nodes(secondary, false),
+        vec![children[1], children[0]]
+    );
+}

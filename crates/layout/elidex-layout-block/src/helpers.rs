@@ -1,6 +1,6 @@
 //! Shared layout helpers used across layout algorithm crates.
 
-use elidex_ecs::{EcsDom, Entity, ImageData};
+use elidex_ecs::{ComposedTraversal, EcsDom, Entity, ImageData};
 use elidex_plugin::{
     AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
     WritingMode, WritingModeContext,
@@ -358,8 +358,9 @@ pub fn resolve_explicit_height(
 /// Combines `EcsDom::composed_children()` and `flatten_contents()` into a single call.
 #[must_use]
 pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
-    let raw = dom.composed_children(entity);
-    flatten_contents(dom, &raw)
+    let mut pass = ComposedTraversal::default();
+    let raw = pass.compatibility_children(dom, entity);
+    flatten_contents_impl(dom, &raw, 0, &mut pass)
 }
 
 /// Flatten `display: contents` entities in a child list.
@@ -373,18 +374,23 @@ pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 /// Recursion is capped at `MAX_LAYOUT_DEPTH` to prevent stack overflow.
 #[must_use]
 pub fn flatten_contents(dom: &EcsDom, children: &[Entity]) -> Vec<Entity> {
-    flatten_contents_impl(dom, children, 0)
+    flatten_contents_impl(dom, children, 0, &mut ComposedTraversal::default())
 }
 
-fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u32) -> Vec<Entity> {
+pub(crate) fn flatten_contents_impl(
+    dom: &EcsDom,
+    children: &[Entity],
+    depth: u32,
+    pass: &mut ComposedTraversal,
+) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
         return result;
     }
     for &child in children {
         if try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents) {
-            let grandchildren = dom.composed_children(child);
-            result.extend(flatten_contents_impl(dom, &grandchildren, depth + 1));
+            let grandchildren = pass.compatibility_children(dom, child);
+            result.extend(flatten_contents_impl(dom, &grandchildren, depth + 1, pass));
         } else {
             result.push(child);
         }
@@ -460,4 +466,46 @@ pub(crate) fn replaced_size(
             }
         })
     })
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    #[test]
+    fn flattened_layout_shares_one_projection_across_sibling_slots() {
+        for n in [16, 32] {
+            let mut dom = EcsDom::new();
+            let element = |dom: &mut EcsDom, tag| {
+                dom.create_element_ownerless_fixture(tag, Default::default())
+            };
+            let host = element(&mut dom, "section");
+            let root = dom
+                .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+                .unwrap();
+            let mut expected = Vec::new();
+            for i in 0..n {
+                let slot = element(&mut dom, "slot");
+                let child = element(&mut dom, "span");
+                dom.set_attribute(slot, "name", &i.to_string());
+                dom.set_attribute(child, "slot", &i.to_string());
+                dom.world_mut()
+                    .insert_one(
+                        slot,
+                        ComputedStyle {
+                            display: Display::Contents,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert!(dom.append_child(root, slot));
+                assert!(dom.append_child(host, child));
+                expected.push(child);
+            }
+            let before = dom.slot_work_fixture();
+            assert_eq!(composed_children_flat(&dom, host), expected);
+            let after = dom.slot_work_fixture();
+            assert_eq!(after[1] - before[1], 2 * n);
+            assert_eq!(after[2], before[2]);
+        }
+    }
 }

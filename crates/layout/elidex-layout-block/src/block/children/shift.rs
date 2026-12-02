@@ -149,6 +149,7 @@ fn shift_descendants_inner(
     exclude_subtrees: Option<&HashSet<Entity>>,
     is_probe: bool,
 ) {
+    let mut pass = elidex_ecs::ComposedTraversal::default();
     let mut stack: Vec<Entity> = children.to_vec();
     while let Some(child) = stack.pop() {
         // A pruned subtree root (a born-absolute mid-break atomic, C-2): skip the
@@ -219,6 +220,6 @@ fn shift_descendants_inner(
             }
         }
         // Always walk descendants regardless of block_only filter.
-        stack.extend(dom.composed_children(child));
+        stack.extend(pass.compatibility_children(dom, child));
     }
 }

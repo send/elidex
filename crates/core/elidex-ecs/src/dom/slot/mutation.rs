@@ -196,18 +196,7 @@ impl EcsDom {
 
     /// Install the UA's declared first-summary assignment (HTML §15.5.5).
     pub fn set_summary_slots(&mut self, host: Entity, slots: SummarySlots) -> bool {
-        let Ok(Some(root)) = self.checked_shadow_root(host) else {
-            return false;
-        };
-        if slots.primary == slots.secondary
-            || ![slots.primary, slots.secondary]
-                .into_iter()
-                .all(|s| self.is_slot_element(s) && self.slot_tree_root(s) == Ok(Some(root)))
-            || !self
-                .world
-                .get::<&ShadowRoot>(root)
-                .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Manual)
-        {
+        if self.summary_slot_root(host, slots).is_none() {
             return false;
         }
         if self.world.insert_one(host, slots).is_err() {
@@ -215,6 +204,22 @@ impl EcsDom {
         }
         self.evaluate_summary_slots(host);
         true
+    }
+
+    fn summary_slot_root(&self, host: Entity, slots: SummarySlots) -> Option<Entity> {
+        let root = self.checked_shadow_root(host).ok()??;
+        if slots.primary == slots.secondary
+            || self.world.get::<&ShadowRoot>(root).ok()?.slot_assignment
+                != SlotAssignmentMode::Manual
+        {
+            return None;
+        }
+        let mut discovered = SlotProjection::default();
+        self.discover_slots(host, root, true, &mut discovered);
+        [slots.primary, slots.secondary]
+            .into_iter()
+            .all(|s| discovered.buckets.contains_key(&s))
+            .then_some(root)
     }
 
     pub(in crate::dom) fn evaluate_summary_slots(&mut self, host: Entity) {
@@ -228,7 +233,7 @@ impl EcsDom {
                 .insert_one(host, SummaryEvaluations(count + 1))
                 .expect("declared host");
         }
-        let Some(root) = self.get_shadow_root(host) else {
+        let Some(root) = self.summary_slot_root(host, slots) else {
             return;
         };
         let mut primary = vec![];
@@ -246,12 +251,6 @@ impl EcsDom {
             }
         });
         if completion != Ok(Ok(())) {
-            return;
-        }
-        if ![slots.primary, slots.secondary]
-            .into_iter()
-            .all(|slot| self.is_slot_element(slot) && self.slot_tree_root(slot) == Ok(Some(root)))
-        {
             return;
         }
         self.set_manual_input(slots.primary, primary);

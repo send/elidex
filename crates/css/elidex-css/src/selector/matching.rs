@@ -416,7 +416,8 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
 
 /// Check if an entity is a slotted element (assigned to a slot).
 ///
-/// Use the current direct-assignment relation (CSS Shadow 1 §2.2.4).
+/// CSS Shadow 1 §3.2.4 uses flattened assignment. Until slice C, this
+/// compatibility input reads DOM §4.2.2.3 direct assignment.
 fn is_slotted(entity: Entity, dom: &EcsDom) -> bool {
     dom.current_assigned_slot(entity, false).is_some()
 }

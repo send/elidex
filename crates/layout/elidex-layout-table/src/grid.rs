@@ -277,8 +277,9 @@ pub(crate) fn build_cell_grid(dom: &EcsDom, rows: &[RowInfo]) -> (Vec<CellInfo>,
     let mut occupancy: Vec<Vec<bool>> = vec![Vec::new(); num_rows];
     let mut max_col = 0_usize;
 
+    let mut pass = elidex_ecs::ComposedTraversal::default();
     for (r, row_info) in rows.iter().enumerate().take(num_rows) {
-        let row_children = dom.composed_children(row_info.entity);
+        let row_children = pass.compatibility_children(dom, row_info.entity);
         let mut col = 0_usize;
 
         for &child in &row_children {

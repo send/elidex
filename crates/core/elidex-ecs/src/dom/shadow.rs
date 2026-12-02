@@ -348,22 +348,6 @@ impl EcsDom {
     /// - Otherwise -> normal `children()`
     #[must_use]
     pub fn composed_children(&self, entity: Entity) -> Vec<Entity> {
-        // If entity is a shadow host, return shadow tree content.
-        // Verify shadow root still exists (stale reference safety).
-        if let Ok(sh) = self.world.get::<&ShadowHost>(entity) {
-            if self.world.contains(sh.shadow_root) {
-                return self.children(sh.shadow_root);
-            }
-            // Stale shadow root -- fall through to normal children.
-        }
-
-        if self.is_slot_element(entity) {
-            let (nodes, complete) = self.direct_slot_children(entity);
-            if !nodes.is_empty() || complete.is_err() {
-                return nodes;
-            }
-        }
-
-        self.children(entity)
+        super::ComposedTraversal::default().compatibility_children(self, entity)
     }
 }

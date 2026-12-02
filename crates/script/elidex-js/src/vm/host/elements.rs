@@ -455,7 +455,7 @@ impl VmInner {
         if host.tag_matches_ascii_case(entity, "meter") {
             return self.html_meter_prototype;
         }
-        if host.tag_matches_ascii_case(entity, "slot") {
+        if host.is_bound() && host.dom_shared().is_slot_element(entity) {
             return self.html_slot_prototype;
         }
         None
