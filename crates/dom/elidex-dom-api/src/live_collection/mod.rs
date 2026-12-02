@@ -226,9 +226,7 @@ impl LiveCollection {
     /// `Vec`'s capacity and the underlying allocation.
     ///
     /// `populate_into` writes directly into `self.cached_snapshot`
-    /// after `clear()`, avoiding any intermediate `Vec<Entity>`.
-    /// Once the result set stabilises at its high-water mark,
-    /// subsequent miss-path refreshes are allocation-free.
+    /// after `clear()`. Walkers may allocate temporary traversal storage.
     fn refresh(&mut self, dom: &EcsDom) {
         let LiveCollection {
             filter,
@@ -265,9 +263,7 @@ impl LiveCollection {
                 populate_direct_children_with_tags(root, dom, tags, out);
             }
             CollectionFilter::TableRows => {
-                out.extend(crate::element::table_mutation::collect_table_rows(
-                    root, dom,
-                ));
+                crate::element::table_mutation::populate_table_rows(root, dom, out);
             }
             // All other filters: pre-order traversal of the subtree.
             // Shadow boundaries are respected because the child
