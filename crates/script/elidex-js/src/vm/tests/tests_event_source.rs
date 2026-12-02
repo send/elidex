@@ -597,11 +597,9 @@ fn message_event_origin_refreshes_on_reconnect_with_different_redirect() {
 
 #[test]
 fn last_event_id_sticky_across_messages() {
-    // §9.2.6 step 11: broker's `take_event` emits the cumulative
-    // sticky value per event.  The VM-side state mirrors the
-    // broker so a `addEventListener` listener that fires AFTER an
-    // event without `id:` still sees the previous sticky value
-    // delivered as `e.lastEventId`.
+    // HTML §9.2.6 dispatch step 1 retains the last event ID buffer and
+    // step 5 uses the resulting string for lastEventId. The fixture injects
+    // the same broker-supplied ID twice and checks both delivered events.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._ids = []; \
@@ -618,9 +616,7 @@ fn last_event_id_sticky_across_messages() {
                 last_event_id: "evt-1".to_string(),
             },
         );
-        // Second event WITHOUT `id:` line — broker emits the
-        // cumulative sticky value "evt-1" again, so the VM still
-        // sees "evt-1" on the second dispatch.
+        // Model the broker payload for a subsequent event without an id field.
         inject_sse_event_and_tick(
             vm,
             0,
