@@ -613,12 +613,15 @@ fn ancestor_table(row: Entity, dom: &EcsDom) -> Option<Entity> {
     // Walk: row's parent (might be table directly, or thead/tbody/tfoot).
     // If it's a section, walk up once more to reach the table.
     let parent = dom.get_parent(row)?;
-    if tag_eq_ci(dom, parent, "table") {
+    if is_html_tag(dom, parent, "table") {
         return Some(parent);
     }
-    if tag_is_any_of(dom, parent, &["thead", "tbody", "tfoot"]) {
+    if ["thead", "tbody", "tfoot"]
+        .iter()
+        .any(|tag| is_html_tag(dom, parent, tag))
+    {
         let grand = dom.get_parent(parent)?;
-        if tag_eq_ci(dom, grand, "table") {
+        if is_html_tag(dom, grand, "table") {
             return Some(grand);
         }
     }

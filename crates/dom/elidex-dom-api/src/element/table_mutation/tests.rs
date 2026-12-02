@@ -148,6 +148,27 @@ fn table_rows_excludes_foreign_rows_and_sections() {
 }
 
 #[test]
+fn table_rows_row_index_requires_html_table_ancestor() {
+    let mut dom = EcsDom::new();
+    let table = dom.create_element_ns(
+        "table",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    let direct = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(table, direct));
+    let first = dom.create_element_ownerless_fixture("thead", Attributes::default());
+    let second = dom.create_element_ownerless_fixture("thead", Attributes::default());
+    assert!(dom.append_child(table, first));
+    assert!(dom.append_child(table, second));
+    let row = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(second, row));
+    assert_eq!(row_index(row, &dom), -1);
+    assert_eq!(row_index(direct, &dom), -1);
+}
+
+#[test]
 fn table_rows_insert_attaches_populated_implicit_tbody() {
     use elidex_ecs::{MutationDispatcher, MutationEvent};
 
@@ -173,13 +194,15 @@ fn table_rows_insert_attaches_populated_implicit_tbody() {
 fn table_rows_insert_uses_last_tbody_beyond_ten_thousand_children() {
     let mut dom = EcsDom::new();
     let table = make_table(&mut dom);
-    let first = create_tbody(table, &mut dom);
+    let last = create_tbody(table, &mut dom);
+    let mut front = last;
     for _ in 0..10_000 {
         let comment = dom.create_comment_ownerless_fixture("");
-        assert!(dom.append_child(table, comment));
+        assert!(dom.insert_before(table, comment, front));
+        front = comment;
     }
-    let last = dom.create_element_ownerless_fixture("tbody", Attributes::default());
-    assert!(dom.append_child(table, last));
+    let first = dom.create_element_ownerless_fixture("tbody", Attributes::default());
+    assert!(dom.insert_before(table, first, front));
     let row = insert_row_into_table(table, &mut dom, 0).unwrap();
     assert_eq!(dom.get_parent(row), Some(last));
     assert!(dom.child_list_uncapped(first).is_empty());
