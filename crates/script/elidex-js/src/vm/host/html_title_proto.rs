@@ -1,12 +1,8 @@
 //! `HTMLTitleElement.prototype` intrinsic — per-tag prototype layer
 //! for `<title>` wrappers (HTML §4.2.2, slot `#11-tags-T2b-passive`).
 //!
-//! Surfaces the `text` IDL attribute, which per HTML §4.2.2 is an
-//! alias for `Node.textContent`.  Pattern matches T2a's
-//! `<a>.text` / `<script>.text` accessor: thin marshalling shim that
-//! routes through `textContent.get` / `textContent.set` dom-api
-//! handlers (the underlying replace-all-children algorithm lives
-//! engine-indep in `elidex_dom_api::node::text_content`).
+//! HTML §4.2.2: the text getter returns child text content. The setter
+//! string-replaces all children, as does the element textContent setter.
 //!
 //! ## Layering
 //!
@@ -69,10 +65,11 @@ fn title_get_text(
     let Some(entity) = require_title_receiver(ctx, this, "text")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    if ctx.host_if_bound().is_none() {
+    let Some(host) = ctx.host_if_bound() else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
-    }
-    invoke_dom_api(ctx, "textContent.get", entity, &[])
+    };
+    let text = elidex_dom_api::char_data::child_text_content(entity, host.dom());
+    Ok(JsValue::String(ctx.vm.strings.intern(&text)))
 }
 
 fn title_set_text(
