@@ -489,7 +489,7 @@ pub(super) fn native_window_post_message(
     let target_origin_str = ctx.vm.strings.get_utf8(target_origin);
     let parsed_target = validate_target_origin(ctx.vm, &target_origin_str)?;
 
-    // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer after parsing
+    // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer after resolving
     // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
     // VM defect: even valid nonempty lists are rejected with DataCloneError
     // (#11-history-state-structured-serialize-fidelity).
