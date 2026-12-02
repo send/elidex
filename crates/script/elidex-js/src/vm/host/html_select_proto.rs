@@ -332,7 +332,8 @@ sel_bool_attr!(
     "autofocus"
 );
 
-// HTML §4.10.7 size reflects an unsigned long with default zero.
+// size — long reflect, default 0 (HTML §4.10.7).  Default rendering
+// size is browser-dependent; the IDL value mirrors the attribute.
 fn native_select_get_size(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -341,8 +342,12 @@ fn native_select_get_size(
     let Some(entity) = require_select_receiver(ctx, this, "size")? else {
         return Ok(JsValue::Number(0.0));
     };
-    let raw = ctx.host().dom().get_attribute(entity, "size");
-    let v = elidex_form::reflected_nonnegative(raw.as_deref(), 0);
+    let v = ctx
+        .host()
+        .dom()
+        .get_attribute(entity, "size")
+        .and_then(|s| s.parse::<i32>().ok())
+        .unwrap_or(0);
     Ok(JsValue::Number(f64::from(v)))
 }
 
@@ -461,18 +466,8 @@ fn native_select_get_selected_options(
             ));
         return Ok(JsValue::Object(id));
     };
-    // Live `HTMLCollection` of options whose effective selectedness
-    // is true per HTML §4.10.10.2 — backed by
-    // `CollectionFilter::SelectedOptions`, which expresses the full
-    // selectedness algorithm: any explicit `selected` attribute
-    // wins, otherwise (non-multiple, display size == 1) the first
-    // non-disabled option is the implicit default.  Multi-selects
-    // and listbox selects (size > 1) only surface options with
-    // explicit `selected`.  No `[SameObject]` cache: the spec
-    // doesn't require identity preservation here, and the wrapper
-    // is cheap (filter walks only on length/item access, snapshot
-    // via the inclusive-descendants-version cache like other live
-    // collections).
+    // HTML §4.10.7: selectedOptions filters the select's list of options
+    // by selectedness. The live collection evaluates that filter on access.
     let coll = elidex_dom_api::LiveCollection::new(
         entity,
         elidex_dom_api::CollectionFilter::SelectedOptions,

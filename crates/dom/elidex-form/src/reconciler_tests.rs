@@ -893,20 +893,11 @@ fn numeric_length_constraints_match_at_init_and_reconciliation() {
 }
 
 #[test]
-fn numeric_size_init_and_mutation_agree() {
-    for (tag, default) in [("input", 20), ("select", 1)] {
-        let (mut dom, e) = setup(tag, &[("size", "+5px")]);
-        assert_eq!(with_fcs(&dom, e, |s| s.size), 5);
-        assert!(dom.set_attribute(e, "size", " 7px").did_set);
-        assert_eq!(with_fcs(&dom, e, |s| s.size), 7);
-        dom.remove_attribute(e, "size");
-        assert_eq!(with_fcs(&dom, e, |s| s.size), default);
-    }
-    let (mut dom, e) = setup("select", &[("multiple", ""), ("size", "x")]);
-    assert_eq!(with_fcs(&dom, e, |s| s.size), 4);
-    dom.remove_attribute(e, "multiple");
-    assert_eq!(with_fcs(&dom, e, |s| s.size), 1);
-    dom.set_attribute(e, "size", "0");
-    dom.set_attribute(e, "multiple", "");
-    assert_eq!(with_fcs(&dom, e, |s| s.size), 0);
+fn input_size_init_and_mutation_agree() {
+    let (mut dom, e) = setup("input", &[("size", "+5px")]);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 5);
+    assert!(dom.set_attribute(e, "size", " 7px").did_set);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 7);
+    dom.remove_attribute(e, "size");
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 20);
 }

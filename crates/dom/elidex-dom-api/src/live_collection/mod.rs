@@ -50,21 +50,8 @@ pub enum CollectionFilter {
     /// `HTMLSelectElement.options` (HTML §4.10.10.2).  `<optgroup>`
     /// nesting is handled implicitly by the descendant traversal.
     Options,
-    /// Match descendant `<option>` elements that are *effectively*
-    /// selected per HTML §4.10.10.2 ("ask for a reset"): any option
-    /// with the `selected` content attribute set is included; if no
-    /// option carries `selected`, the **first non-disabled option**
-    /// is included as the implicit default — but only when the
-    /// owning `<select>` is non-multiple AND its display size is 1
-    /// (parsed from the `size` attribute, missing / invalid →
-    /// default 1).  Listbox-style selects (`size > 1`) and `multiple`
-    /// selects yield an empty collection when no option has
-    /// `selected`.  Backs `HTMLSelectElement.selectedOptions` (HTML
-    /// §4.10.7.4) — must be live so callers holding the collection
-    /// across mutations see updated state.  Implementation lives in
-    /// the private `populate_selected_options` walker (the
-    /// per-entity matcher path can't express this rule because it
-    /// requires whole-list inspection to find the implicit default).
+    /// HTML §4.10.7: filter the select's list of options by selectedness.
+    /// The live collection reflects changes on subsequent length/item access.
     SelectedOptions,
     /// Match *direct* children of the root whose tag matches any of
     /// the given names (ASCII-case-insensitive).  Empty vec yields
@@ -329,7 +316,28 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         }
         return;
     }
-    if !select_uses_implicit_default(dom, root) {
+    // Implicit default per HTML §4.10.10.2 ("ask for a reset"):
+    // only non-multiple selects with `display size == 1` pick the
+    // first non-disabled option.  Multi-select OR `<select
+    // size="N">` (N > 1, listbox style) yields an empty
+    // `selectedOptions`.  "Display size" is the parsed `size`
+    // attribute (positive integer) — missing / "0" / invalid →
+    // default 1 (matching `elidex_form::init_select_options`).
+    let multiple = dom
+        .world()
+        .get::<&Attributes>(root)
+        .is_ok_and(|a| a.contains("multiple"));
+    if multiple {
+        return;
+    }
+    let display_size = dom
+        .world()
+        .get::<&Attributes>(root)
+        .ok()
+        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
+        .filter(|&n| n > 0)
+        .unwrap_or(1);
+    if display_size > 1 {
         return;
     }
     for opt in &options {
@@ -338,16 +346,6 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
             return;
         }
     }
-}
-
-/// HTML §4.10.7 selectedness setting algorithm, step 6. Only a single
-/// select with display size one implicitly selects its first enabled option.
-#[must_use]
-pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
-    let attrs = dom.world().get::<&Attributes>(select).ok();
-    let multiple = attrs.as_ref().is_some_and(|a| a.contains("multiple"));
-    let size = attrs.as_ref().and_then(|a| a.get("size"));
-    !multiple && elidex_form_core::select_display_size(size, multiple) == 1
 }
 
 /// `DirectChildrenByTagName` walker — direct children of `root`

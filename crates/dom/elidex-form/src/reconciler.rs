@@ -111,21 +111,6 @@ fn recorrect_range(fcs: &mut FormControlState) {
     }
 }
 
-fn reconcile_multiple(fcs: &mut FormControlState, dom: &EcsDom, node: Entity, multiple: bool) {
-    fcs.multiple = multiple;
-    match fcs.kind {
-        // HTML §4.10.7 uses the current multiple flag for the default display size.
-        FormControlKind::Select => {
-            fcs.size =
-                crate::select_display_size(dom.get_attribute(node, "size").as_deref(), multiple);
-        }
-        // HTML §4.10.5.1.5 runs email value sanitization on every multiple change,
-        // including when the live value is dirty.
-        FormControlKind::Email => fcs.settle_value(),
-        _ => {}
-    }
-}
-
 /// WHATWG DOM §4.9 attribute change steps — partial re-derivation of
 /// [`FormControlState`] fields based on attribute name.  `new_value`
 /// `None` = removed (reset to default); `Some(v)` = set to `v`.
@@ -278,23 +263,35 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         // flag, so 0b maintains only the default half — the half `reset_value`
         // (elidex-form-core) consumes.
         "checked" => fcs.default_checked = new_value.is_some(),
-        "multiple" => reconcile_multiple(&mut fcs, dom, node, new_value.is_some()),
+        "multiple" => {
+            fcs.multiple = new_value.is_some();
+            // HTML §4.10.5.1.5 (Email state): "When the multiple attribute
+            // is set or removed, the user agent must run the value
+            // sanitization algorithm" — the Email state switches between
+            // single (strip+trim) and comma-list sanitization, so the
+            // stored value must be re-sanitized.  This trigger is
+            // EMAIL-SPECIFIC (it lives in the Email-state section): `multiple`
+            // does not affect any other kind's sanitization, so gating on
+            // Email avoids an irrelevant re-sanitize (e.g. a `multiple`
+            // toggle must not clamp a range value that an earlier min/max
+            // change deliberately left out of range — min/max are not
+            // sanitization triggers).  Runs unconditionally on the live
+            // value (NOT gated on `!dirty_value`, unlike the `value`-arm):
+            // a dirty `" x , y "` must become single-mode `"x , y"` when
+            // `multiple` is removed.
+            if fcs.kind == FormControlKind::Email {
+                fcs.settle_value();
+            }
+        }
 
-        // HTML §4.10.19.3–4 length constraints.
+        // HTML §4.10.19.3–4: missing or unparseable lengths impose no constraint.
         "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(new_value),
         "minlength" => fcs.minlength = crate::parse_nonnegative_integer(new_value),
 
-        "size" if fcs.kind == FormControlKind::Select => {
-            fcs.size = crate::select_display_size(new_value, fcs.multiple);
-        }
-        "size"
-            if dom
-                .world()
-                .get::<&TagType>(node)
-                .is_ok_and(|tag| tag.0 == "input") =>
-        {
+        "size" if dom.has_tag(node, "input") => {
             fcs.size = crate::parse_positive_with_fallback(new_value, 20);
         }
+        "size" => fcs.size = new_value.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".
         "placeholder" => fcs.placeholder = new_value.unwrap_or("").to_string(),

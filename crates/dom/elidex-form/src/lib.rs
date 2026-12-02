@@ -41,9 +41,8 @@ pub use elidex_form_core::{
     form_control_key_input_action, is_constraint_validation_candidate, is_fieldset_disabled,
     is_in_first_legend, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, resolve_input_list, sanitize_for_type_change, select_all,
-    select_display_size, validate_control, FormControlKind, FormControlState, KeyAction,
-    SelectOption, SelectionDirection, StepError, ValidityState, ValueMode, ValueSetAction,
-    MAX_PATTERN_LENGTH,
+    validate_control, FormControlKind, FormControlState, KeyAction, SelectOption,
+    SelectionDirection, StepError, ValidityState, ValueMode, ValueSetAction, MAX_PATTERN_LENGTH,
 };
 
 pub use fieldset::propagate_fieldset_disabled;

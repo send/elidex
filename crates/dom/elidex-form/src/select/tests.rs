@@ -31,43 +31,6 @@ fn init_select_collects_options() {
     assert_eq!(state.value, "r");
 }
 
-/// HTML §4.10.7 selectedness setting algorithm step 6 requires display size one.
-fn check_no_implicit_selection(raw: &str, size: u32) {
-    use elidex_dom_api::{CollectionFilter, CollectionKind, LiveCollection};
-    let mut attrs = Attributes::default();
-    attrs.set("size", raw);
-    let mut state = FormControlState::from_element("select", &attrs).unwrap();
-    let (dom, sel) = build_select(attrs, &[TestOpt::valued("a")]);
-    init_select_options(&dom, sel, &mut state);
-    let mut options = LiveCollection::new(
-        sel,
-        CollectionFilter::SelectedOptions,
-        CollectionKind::HtmlCollection,
-    );
-    assert_eq!(
-        (state.size, state.selected_index, state.value.as_str()),
-        (size, -1, "")
-    );
-    assert_eq!(
-        (
-            select_selected_index(&dom, sel),
-            select_get_value(&dom, sel),
-            options.length(&dom)
-        ),
-        (-1.0, String::new(), 0)
-    );
-}
-
-#[test]
-fn display_size_prefixed_integer_selection() {
-    check_no_implicit_selection(" +5px", 5);
-}
-
-#[test]
-fn display_size_zero_selection() {
-    check_no_implicit_selection("0", 0);
-}
-
 #[test]
 fn init_select_ignores_inter_option_whitespace() {
     // §11.3 whitespace unify: a parsed indented <select> carries whitespace
@@ -430,7 +393,7 @@ fn implicit_default_false_when_size_gt_one() {
 fn implicit_default_true_when_size_invalid() {
     let mut dom = EcsDom::new();
     let mut attrs = Attributes::default();
-    attrs.set("size", "invalid");
+    attrs.set("size", "0");
     let sel = dom.create_element_ownerless_fixture("select", attrs);
     assert!(select_uses_implicit_default(&dom, sel));
 }

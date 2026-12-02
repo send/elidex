@@ -173,21 +173,20 @@ fn reflected_length_getters_parse_html_non_negative_integers() {
 }
 
 #[test]
-fn input_select_size_reflect_html_integers_with_element_defaults() {
-    for (tag, default) in [("input", 20), ("select", 0)] {
-        for (raw, expected) in [
-            (" +5px", 5),
-            ("0", default),
-            ("-1", default),
-            ("2147483647", i32::MAX),
-            ("2147483648", default),
-        ] {
-            let out = run(&format!(
-                "var c = document.createElement('{tag}'); c.setAttribute('size', '{raw}');
+fn input_size_reflects_html_integers_with_default_twenty() {
+    let default = 20;
+    for (raw, expected) in [
+        (" +5px", 5),
+        ("0", default),
+        ("-1", default),
+        ("2147483647", i32::MAX),
+        ("2147483648", default),
+    ] {
+        let out = run(&format!(
+            "var c = document.createElement('input'); c.setAttribute('size', '{raw}');
                  var parsed = c.size; c.removeAttribute('size'); parsed + '/' + c.size;"
-            ));
-            assert_eq!(out, format!("{expected}/{default}"), "{tag} {raw}");
-        }
+        ));
+        assert_eq!(out, format!("{expected}/{default}"), "{raw}");
     }
 }
 

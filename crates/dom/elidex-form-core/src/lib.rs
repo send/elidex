@@ -37,7 +37,7 @@ pub use input::{
 };
 pub use reflect::{
     parse_nonnegative_integer, parse_positive_with_fallback, reflected_nonnegative,
-    select_display_size, MAX_PATTERN_LENGTH,
+    MAX_PATTERN_LENGTH,
 };
 pub use selection::{collapse_selection, delete_selection, extend_selection, select_all};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
@@ -942,13 +942,18 @@ impl FormControlState {
     /// Parse `<select>` element attributes.
     fn from_select_element(attrs: &Attributes) -> Self {
         let multiple = attrs.contains("multiple");
+        // HTML spec §4.10.5: default size is 4 for multiple, 1 for single.
+        let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
             name: attrs.get("name").unwrap_or("").to_string(),
             required: attrs.contains("required"),
             multiple,
-            size: select_display_size(attrs.get("size"), multiple),
+            size: attrs
+                .get("size")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default_size),
             ..Self::default()
         }
     }

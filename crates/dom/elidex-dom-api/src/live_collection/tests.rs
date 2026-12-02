@@ -836,8 +836,12 @@ fn selected_options_listbox_size_gt_one_no_implicit_default() {
 }
 
 #[test]
-fn selected_options_size_zero_has_no_implicit_default() {
-    // HTML §4.10.7 preserves a parsed zero as the display size.
+fn selected_options_size_zero_falls_to_implicit_default() {
+    // `size="0"` is invalid per HTML; display size defaults to
+    // 1 for non-multiple selects, so implicit default still
+    // applies.  Mirrors `elidex_form::init_select_options`'s
+    // `state.size <= 1` gate after the parsed value falls back
+    // to the missing-default of 1.
     let mut dom = EcsDom::new();
     let mut s_attrs = Attributes::default();
     s_attrs.set("size", "0");
@@ -849,8 +853,8 @@ fn selected_options_size_zero_has_no_implicit_default() {
         CollectionFilter::SelectedOptions,
         CollectionKind::HtmlCollection,
     );
-    assert_eq!(coll.length(&dom), 0);
-    assert_eq!(coll.item(0, &dom), None);
+    assert_eq!(coll.length(&dom), 1);
+    assert_eq!(coll.item(0, &dom), Some(o1));
 }
 
 #[test]

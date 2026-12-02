@@ -27,20 +27,8 @@ pub(crate) fn compile_pattern_regex(p: &str) -> Option<Arc<regex::Regex>> {
 /// magnitudes so every representable string length can be compared with them.
 #[must_use]
 pub fn parse_nonnegative_integer(value: Option<&str>) -> Option<usize> {
-    let input = value?.trim_ascii_start();
-    let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
-    let end = unsigned
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(unsigned.len());
-    let digits = &unsigned[..end];
-    if digits.is_empty() {
-        return None;
-    }
-    let magnitude = digits.parse::<usize>().unwrap_or(usize::MAX);
-    if input.starts_with('-') && magnitude != 0 {
-        return None;
-    }
-    Some(magnitude)
+    elidex_plugin::html_integer::parse_html_nonnegative_integer(value?)
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 /// HTML §2.6.1 getter for reflected non-negative integers through 2147483647.
@@ -59,13 +47,4 @@ pub fn parse_positive_with_fallback(value: Option<&str>, default: u32) -> u32 {
         .and_then(|n| u32::try_from(n).ok())
         .filter(|&n| (1..=2_147_483_647).contains(&n))
         .unwrap_or(default)
-}
-
-/// HTML §4.10.7 select display size. An unparseable or absent size uses the
-/// multiple-dependent default. A parsed zero is an explicit size.
-#[must_use]
-pub fn select_display_size(value: Option<&str>, multiple: bool) -> u32 {
-    parse_nonnegative_integer(value).map_or(if multiple { 4 } else { 1 }, |n| {
-        u32::try_from(n).unwrap_or(u32::MAX)
-    })
 }
