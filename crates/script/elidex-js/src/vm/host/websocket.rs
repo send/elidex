@@ -1,4 +1,4 @@
-//! `WebSocket` interface (WHATWG WebSockets §9.3) — VM thin binding
+//! `WebSocket` interface (WHATWG WebSockets §3.1) — VM thin binding
 //! to the renderer-side `NetworkHandle` broker.
 //!
 //! ## Layering
@@ -228,7 +228,7 @@ impl VmInner {
 
 /// Install the 4 readyState constants (CONNECTING=0 / OPEN=1 /
 /// CLOSING=2 / CLOSED=3) on both the WebSocket constructor object
-/// and `WebSocket.prototype` per WHATWG WebSockets §9.3.4 IDL.
+/// and `WebSocket.prototype` per the WebSockets §3.1 interface definition.
 ///
 /// Per MIN-3 (plan v1.1): instances do NOT receive own-property
 /// copies — they inherit through the proto chain.  Two install
