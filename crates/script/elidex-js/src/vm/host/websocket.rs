@@ -54,8 +54,8 @@
 //!   ArrayBufferView)` IDL union. The VM rejects unbranded objects where
 //!   WebIDL §3.2.25 uses the string arm (#11-websocket-send-string-union-fallback). State semantics:
 //!   throw `InvalidStateError` ONLY on CONNECTING; CLOSING/CLOSED
-//!   silently discard the transmission BUT still increment
-//!   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
+//!   skip transmission. Each nonthrowing send counts the payload bytes toward
+//!   `bufferedAmount` (WebSockets §3.1, send step 2).
 //! - `close(code?, reason?)` — code u16 ∈ {1000} ∪ \[3000,4999\]
 //!   (`InvalidAccessError` otherwise), reason ≤ 123 UTF-8 bytes
 //!   (`SyntaxError` otherwise), idempotent if CLOSING/CLOSED.
@@ -665,8 +665,8 @@ fn native_ws_set_binary_type(
 /// - `CONNECTING` → throw `InvalidStateError` BEFORE any coercion
 ///   (spec step 1 runs before step 2 "extract bytes").
 /// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
-/// - `CLOSING` / `CLOSED` → silently DROP the transmission but STILL
-///   increment `bufferedAmount` by the payload byte length (send step 2).
+/// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
+///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
