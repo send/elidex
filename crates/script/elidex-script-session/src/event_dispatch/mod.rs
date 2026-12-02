@@ -4,7 +4,7 @@
 //! function traverses the propagation path and invokes listeners via a
 //! callback, keeping the implementation engine-independent.
 
-use elidex_ecs::{EcsDom, Entity, ShadowRoot, ShadowRootMode, SlottedMarker, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, ShadowRoot, ShadowRootMode, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, EventPhase};
 
 use crate::event_listener::{EventListeners, ListenerId};
@@ -636,7 +636,7 @@ pub fn apply_retarget(
 ) {
     // The shortcut can leak the pre-retarget target across an enclosing
     // shadow root (#11-event-retarget-slotted-nested-shadow).
-    if dom.world().get::<&SlottedMarker>(original_target).is_ok() {
+    if dom.historical_assigned_slot(original_target).is_some() {
         let listener_root = find_tree_root(dom, listener_entity);
         let listener_in_shadow = dom.world().get::<&ShadowRoot>(listener_root).is_ok();
         if !listener_in_shadow {

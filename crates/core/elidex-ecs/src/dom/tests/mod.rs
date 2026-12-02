@@ -2,7 +2,7 @@ use super::shadow::VALID_SHADOW_HOST_TAGS;
 use super::*;
 use crate::components::{
     AttrData, Attributes, CommentData, DocTypeData, Namespace, NodeKind, ShadowHost, ShadowRoot,
-    ShadowRootMode, SlotAssignment, SlotAssignmentMode, TextContent, TreeRelation,
+    ShadowRootMode, SlotAssignmentMode, TextContent, TreeRelation,
 };
 use crate::dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 

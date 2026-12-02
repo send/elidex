@@ -519,14 +519,7 @@ fn destroy_slot_clears_assignment() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Manually attach SlotAssignment.
-    let _ = dom.world_mut().insert_one(
-        slot,
-        SlotAssignment {
-            assigned_nodes: vec![light],
-        },
-    );
-
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
     dom.destroy_entity(slot);
     assert!(!dom.contains(slot));
     // Light child is still alive — just no longer assigned.
@@ -544,23 +537,10 @@ fn destroy_assigned_node_leaves_no_dangling() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    let _ = dom.world_mut().insert_one(
-        slot,
-        SlotAssignment {
-            assigned_nodes: vec![light],
-        },
-    );
-    let _ = dom
-        .world_mut()
-        .insert_one(light, crate::SlottedMarker { slot });
-
+    assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
     dom.destroy_entity(light);
     assert!(!dom.contains(light));
-    // SlotAssignment still references the destroyed entity (stale ref).
-    // This is documented behavior — redistribute should be called after mutations.
-    let assign = dom.world().get::<&SlotAssignment>(slot).unwrap();
-    assert_eq!(assign.assigned_nodes.len(), 1);
-    assert!(!dom.contains(assign.assigned_nodes[0]));
+    assert!(dom.assigned_nodes(slot, false).is_empty());
 }
 
 #[test]

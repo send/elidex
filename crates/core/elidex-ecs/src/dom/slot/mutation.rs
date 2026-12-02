@@ -1,0 +1,277 @@
+//! DOM §§4.2.2.1–4, 4.2.3: direct-list publication at mutation boundaries.
+use super::{AssignedSlotHistory, EcsDom, ManualNodes, ManualSlot, SlotAssignment, SlotProjection};
+use crate::{Entity, PseudoElementMarker, ShadowRoot, SlotAssignmentMode};
+
+/// HTML §15.5.5: declared slots for the first summary and remaining light children.
+#[derive(Clone, Copy)]
+pub struct SummarySlots {
+    pub primary: Entity,
+    pub secondary: Entity,
+}
+
+#[cfg(any(test, feature = "fixtures"))]
+#[derive(Default)]
+struct SummaryEvaluations(usize);
+
+impl EcsDom {
+    /// Fixture count of UA assignment evaluations of this host.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn summary_evaluations_fixture(&self, host: Entity) -> usize {
+        self.world
+            .get::<&SummaryEvaluations>(host)
+            .map_or(0, |count| count.0)
+    }
+
+    fn publish_bucket(&mut self, slot: Entity, nodes: Vec<Entity>, changed: &mut Vec<Entity>) {
+        if self
+            .world
+            .get::<&SlotAssignment>(slot)
+            .map_or(!nodes.is_empty(), |old| old.assigned_nodes != nodes)
+        {
+            changed.push(slot);
+        }
+        for &node in &nodes {
+            let _ = self.world.insert_one(node, AssignedSlotHistory(slot));
+        }
+        #[cfg(any(test, feature = "fixtures"))]
+        super::BUCKET_WRITES.with(|n| n.set(n.get() + 1));
+        let _ = self.world.insert_one(
+            slot,
+            SlotAssignment {
+                assigned_nodes: nodes,
+            },
+        );
+    }
+
+    fn publish_projection(&mut self, projection: SlotProjection) -> Vec<Entity> {
+        let mut changed = Vec::new();
+        for (slot, (nodes, status)) in projection.buckets {
+            if status.is_ok() {
+                self.publish_bucket(slot, nodes, &mut changed);
+            }
+        }
+        changed
+    }
+
+    pub(super) fn publish_slot_tree(&mut self, node: Entity) -> Vec<Entity> {
+        let Ok(root) = self.assignment_tree_root(node) else {
+            return vec![];
+        };
+        if self.is_shadow_root(root) {
+            return self
+                .shadow_host(root)
+                .and_then(|host| self.slot_projection(host).ok())
+                .map_or_else(Vec::new, |projection| self.publish_projection(projection));
+        }
+        self.publish_detached_slots(root)
+    }
+
+    fn publish_detached_slots(&mut self, root: Entity) -> Vec<Entity> {
+        let mut projection = SlotProjection::default();
+        self.discover_slots(root, root, true, &mut projection);
+        self.publish_projection(projection)
+    }
+
+    fn publish_one_slot(&mut self, slot: Entity) -> Vec<Entity> {
+        let (nodes, status) = self.direct_slot_children(slot);
+        let mut changed = Vec::new();
+        if status.is_ok() {
+            self.publish_bucket(slot, nodes, &mut changed);
+        }
+        changed
+    }
+
+    fn assign_named_child(&mut self, child: Entity) -> Vec<Entity> {
+        if let Some(parent) = self.get_parent(child) {
+            if let Some(root) = self.get_shadow_root(parent) {
+                if self
+                    .world
+                    .get::<&ShadowRoot>(root)
+                    .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Named)
+                {
+                    if let Ok(mut projection) = self.slot_projection(parent) {
+                        if let Some(slot) = projection.slot_for(child) {
+                            let (nodes, status) = projection.take_bucket(slot);
+                            let mut changed = Vec::new();
+                            if status.is_ok() {
+                                self.publish_bucket(slot, nodes, &mut changed);
+                            }
+                            return changed;
+                        }
+                    }
+                }
+            }
+        }
+        vec![]
+    }
+
+    pub(in crate::dom) fn slot_attribute_changed(
+        &mut self,
+        node: Entity,
+        name: &str,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) {
+        if old.unwrap_or_default() == new.unwrap_or_default() {
+            return;
+        }
+        // DOM §§4.2.2.1–2. Attribute names at this chokepoint have null namespace.
+        // The non-null writer belongs to #11-attribute-namespace-model.
+        if name == "name" && self.is_slot_element(node) {
+            let changes = self.publish_slot_tree(node);
+            self.note_slot_changes(changes);
+        } else if name == "slot" && self.is_slottable(node) {
+            if let Some(old_slot) = self.historical_assigned_slot(node) {
+                let changes = self.publish_one_slot(old_slot);
+                self.note_slot_changes(changes);
+            }
+            let changes = self.assign_named_child(node);
+            self.note_slot_changes(changes);
+        }
+    }
+
+    pub(in crate::dom) fn slot_link_changed(
+        &mut self,
+        parent: Entity,
+        child: Entity,
+        insert: bool,
+    ) {
+        if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
+            return;
+        }
+        if self.world.query::<&ShadowRoot>().iter().next().is_none() {
+            return;
+        }
+        if insert {
+            let changes = self.assign_named_child(child);
+            self.note_slot_changes(changes);
+        } else if let Some(slot) = self.historical_assigned_slot(child) {
+            let changes = self.publish_one_slot(slot);
+            self.note_slot_changes(changes);
+        }
+        if self.is_slot_element(parent)
+            && matches!(self.slot_tree_root(parent), Ok(Some(_)))
+            && self.assigned_nodes(parent, false).is_empty()
+        {
+            self.note_slot_changes(vec![parent]);
+        }
+        if matches!(self.slot_tree_root(parent), Ok(Some(_))) {
+            let changes = self.publish_slot_tree(parent);
+            self.note_slot_changes(changes);
+            if !insert {
+                // Publish the now-detached subtree's slots as well (DOM remove 10).
+                let changes = self.publish_detached_slots(child);
+                self.note_slot_changes(changes);
+            }
+        }
+    }
+
+    pub(in crate::dom) fn slot_children_changed(&mut self, parent: Entity, child: Entity) {
+        if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
+            return;
+        }
+        self.evaluate_summary_slots(parent);
+    }
+
+    /// Install the UA's declared first-summary assignment (HTML §15.5.5).
+    pub fn set_summary_slots(&mut self, host: Entity, slots: SummarySlots) -> bool {
+        let Some(root) = self.get_shadow_root(host) else {
+            return false;
+        };
+        if slots.primary == slots.secondary
+            || ![slots.primary, slots.secondary]
+                .into_iter()
+                .all(|s| self.is_slot_element(s) && self.slot_tree_root(s) == Ok(Some(root)))
+            || !self
+                .world
+                .get::<&ShadowRoot>(root)
+                .is_ok_and(|r| r.slot_assignment == SlotAssignmentMode::Manual)
+        {
+            return false;
+        }
+        if self.world.insert_one(host, slots).is_err() {
+            return false;
+        }
+        self.evaluate_summary_slots(host);
+        true
+    }
+
+    pub(in crate::dom) fn evaluate_summary_slots(&mut self, host: Entity) {
+        let Some(slots) = self.world.get::<&SummarySlots>(host).ok().map(|s| *s) else {
+            return;
+        };
+        #[cfg(any(test, feature = "fixtures"))]
+        {
+            let count = self.summary_evaluations_fixture(host);
+            self.world
+                .insert_one(host, SummaryEvaluations(count + 1))
+                .expect("declared host");
+        }
+        let mut primary = vec![];
+        let mut secondary = vec![];
+        if self
+            .walk_structural_children(host, host, |child| {
+                if self.is_slottable(child) {
+                    if primary.is_empty()
+                        && self.is_html_namespace(child)
+                        && self.has_tag(child, "summary")
+                    {
+                        primary.push(child);
+                    } else {
+                        secondary.push(child);
+                    }
+                }
+            })
+            .is_err()
+        {
+            return;
+        }
+        let Some(root) = self.get_shadow_root(host) else {
+            return;
+        };
+        if ![slots.primary, slots.secondary]
+            .into_iter()
+            .all(|slot| self.is_slot_element(slot) && self.slot_tree_root(slot) == Ok(Some(root)))
+        {
+            return;
+        }
+        self.set_manual_input(slots.primary, primary);
+        self.set_manual_input(slots.secondary, secondary);
+        let changed = self.publish_slot_tree(root);
+        self.note_slot_changes(changed);
+    }
+
+    fn note_slot_changes(&mut self, changes: Vec<Entity>) {
+        if let Some(trace) = &mut self.slot_change_trace {
+            trace.extend(changes);
+        }
+    }
+
+    /// Capture ordered signal identities produced synchronously inside one DOM operation.
+    /// No native notifications are retained across operations (VM P4 owns scheduling).
+    pub fn with_slot_changes<R>(&mut self, op: impl FnOnce(&mut Self) -> R) -> (R, Vec<Entity>) {
+        let outer = self.slot_change_trace.replace(Vec::new());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(self)));
+        let changes = std::mem::replace(&mut self.slot_change_trace, outer).unwrap_or_default();
+        if let Some(parent) = &mut self.slot_change_trace {
+            parent.extend_from_slice(&changes);
+        }
+        match result {
+            Ok(r) => (r, changes),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    pub(in crate::dom) fn forget_manual_links(&mut self, node: Entity) {
+        if let Ok(owner) = self.world.remove_one::<ManualSlot>(node) {
+            if let Ok(mut members) = self.world.get::<&mut ManualNodes>(owner.0) {
+                members.0.retain(|&n| n != node);
+            }
+        }
+        if let Ok(manual) = self.world.remove_one::<ManualNodes>(node) {
+            for child in manual.0 {
+                let _ = self.world.remove_one::<ManualSlot>(child);
+            }
+        }
+    }
+}

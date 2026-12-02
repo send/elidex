@@ -52,7 +52,15 @@ impl Selector {
             // is equivalent to `*::before` -- matches any element.
             return self.pseudo_element.is_some();
         }
-        match_components(&self.components, 0, entity, dom, host)
+        match_components(&self.components, 0, entity, dom, host, None)
+    }
+
+    /// Match a slotted rule while walking a member already admitted by the
+    /// host's direct projection. Other subjects reached by a combinator
+    /// still require an independent membership check.
+    #[must_use]
+    pub fn matches_assigned_member(&self, entity: Entity, dom: &EcsDom, host: Entity) -> bool {
+        match_components(&self.components, 0, entity, dom, Some(host), Some(entity))
     }
 
     /// Check if this selector contains `:host` or `:host()`.

@@ -19,7 +19,8 @@ pub mod inherit;
 pub mod page;
 mod pseudo;
 pub mod resolve;
-pub mod slot;
+#[cfg(test)]
+mod slot;
 pub mod ua;
 mod walk;
 

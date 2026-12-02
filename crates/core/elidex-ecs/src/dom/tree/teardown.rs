@@ -96,6 +96,10 @@ impl EcsDom {
         };
 
         self.detach(entity);
+        if let Some(parent) = parent {
+            self.slot_children_changed(parent, entity);
+        }
+        self.forget_manual_links(entity);
 
         // Fire BEFORE orphaning children + despawn so:
         //  - the shadow-root suppression check inside `fire_after_remove`
