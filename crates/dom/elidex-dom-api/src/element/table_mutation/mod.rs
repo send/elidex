@@ -282,37 +282,32 @@ fn set_section_impl(
 // Row collection (`<table>.rows` per HTML §4.9.1)
 // ---------------------------------------------------------------------------
 
-/// Spec-ordered `<table>.rows` — same algorithm as the `TableRows`
-/// LiveCollection walker, but materialised to a `Vec<Entity>` for
-/// the `insertRow` / `deleteRow` algorithms (which need indexable
-/// access without going through the wrapper-cache infra).
+/// HTML §4.9.1 (`#dom-table-rows`): head rows, direct and body rows,
+/// then foot rows, in tree order within each group.
+pub(crate) fn populate_table_rows(table: Entity, dom: &EcsDom, rows: &mut Vec<Entity>) {
+    let children = dom.child_list_uncapped(table);
+    for section in ["thead", "tbody", "tfoot"] {
+        for &child in &children {
+            if is_html_tag(dom, child, section) {
+                rows.extend(
+                    dom.child_list_uncapped(child)
+                        .into_iter()
+                        .filter(|&row| is_html_tag(dom, row, "tr")),
+                );
+            } else if section == "tbody" && is_html_tag(dom, child, "tr") {
+                rows.push(child);
+            }
+        }
+    }
+}
+
+fn is_html_tag(dom: &EcsDom, element: Entity, tag: &str) -> bool {
+    dom.is_html_namespace(element) && dom.has_tag(element, tag)
+}
+
 fn collect_table_rows(table: Entity, dom: &EcsDom) -> Vec<Entity> {
     let mut rows = Vec::new();
-    if let Some(thead) = dom.first_child_with_tag(table, "thead") {
-        for tr in dom.children_iter(thead) {
-            if tag_eq_ci(dom, tr, "tr") {
-                rows.push(tr);
-            }
-        }
-    }
-    for child in dom.children_iter(table) {
-        if tag_eq_ci(dom, child, "tr") {
-            rows.push(child);
-        } else if tag_eq_ci(dom, child, "tbody") {
-            for tr in dom.children_iter(child) {
-                if tag_eq_ci(dom, tr, "tr") {
-                    rows.push(tr);
-                }
-            }
-        }
-    }
-    if let Some(tfoot) = dom.first_child_with_tag(table, "tfoot") {
-        for tr in dom.children_iter(tfoot) {
-            if tag_eq_ci(dom, tr, "tr") {
-                rows.push(tr);
-            }
-        }
-    }
+    populate_table_rows(table, dom, &mut rows);
     rows
 }
 
@@ -360,22 +355,20 @@ pub fn insert_row_into_table(
         )));
     }
     let new_tr = create_table_element(dom, table, "tr");
-    // Step 3: empty + no <tbody> → create implicit tbody, append tr to it.
-    let has_tbody = dom.children_iter(table).any(|c| tag_eq_ci(dom, c, "tbody"));
-    if rows.is_empty() && !has_tbody {
-        let tbody = create_table_element(dom, table, "tbody");
-        let _ = dom.append_child(table, tbody);
-        let _ = dom.append_child(tbody, new_tr);
-        return Ok(new_tr);
-    }
-    // Step 4: empty (table has tbody but no rows) → append to last <tbody>.
     if rows.is_empty() {
-        let last_tbody = dom
-            .children_iter(table)
-            .filter(|c| tag_eq_ci(dom, *c, "tbody"))
-            .last()
-            .expect("has_tbody implies last tbody exists");
-        let _ = dom.append_child(last_tbody, new_tr);
+        // Steps 3–4: use the last HTML tbody, or attach a populated one.
+        let body = dom
+            .child_list_uncapped(table)
+            .into_iter()
+            .rev()
+            .find(|&child| is_html_tag(dom, child, "tbody"));
+        if let Some(body) = body {
+            let _ = dom.append_child(body, new_tr);
+        } else {
+            let body = create_table_element(dom, table, "tbody");
+            let _ = dom.append_child(body, new_tr);
+            let _ = dom.append_child(table, body);
+        }
         return Ok(new_tr);
     }
     // Step 5: index == -1 OR index == len → append to parent of last row.
@@ -410,9 +403,7 @@ pub fn delete_row_from_table(
     let len = rows.len();
     let target_idx = if index == -1 {
         if len == 0 {
-            return Err(index_size_error(
-                "deleteRow: cannot delete from an empty table",
-            ));
+            return Ok(());
         }
         len - 1
     } else {
@@ -622,12 +613,15 @@ fn ancestor_table(row: Entity, dom: &EcsDom) -> Option<Entity> {
     // Walk: row's parent (might be table directly, or thead/tbody/tfoot).
     // If it's a section, walk up once more to reach the table.
     let parent = dom.get_parent(row)?;
-    if tag_eq_ci(dom, parent, "table") {
+    if is_html_tag(dom, parent, "table") {
         return Some(parent);
     }
-    if tag_is_any_of(dom, parent, &["thead", "tbody", "tfoot"]) {
+    if ["thead", "tbody", "tfoot"]
+        .iter()
+        .any(|tag| is_html_tag(dom, parent, tag))
+    {
         let grand = dom.get_parent(parent)?;
-        if tag_eq_ci(dom, grand, "table") {
+        if is_html_tag(dom, grand, "table") {
             return Some(grand);
         }
     }
