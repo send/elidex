@@ -367,9 +367,8 @@ fn onmessage_fires_for_default_message_event_type() {
 
 #[test]
 fn onmessage_does_not_fire_for_named_events() {
-    // §9.2 "Dispatch the event": `event: notification` named
-    // events fire only to `addEventListener("notification", ...)`,
-    // NOT to `onmessage`.
+    // HTML §9.2.6 dispatch step 6 uses a nonempty event type buffer as the type.
+    // The injected notification therefore does not match the message handler.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._count = 0; \
@@ -1025,11 +1024,9 @@ fn add_event_listener_on_non_event_source_is_silent_no_op() {
 
 #[test]
 fn named_event_delivers_to_add_event_listener_only_not_onmessage() {
-    // WHATWG HTML §9.2.6: a server `event: notify` line fires a
-    // MessageEvent of type "notify" — delivered to
-    // addEventListener("notify") but NOT to onmessage (which is the
-    // "message"-type EventHandler listener).  Emergent from dispatching
-    // the parsed type at the shared core.
+    // The injected notify type corresponds to HTML §9.2.6 dispatch step 6.
+    // DOM §2.9 matches the notify listener by type. The message handler
+    // has a different type (HTML §9.2.2).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._named = []; globalThis._msg = 0; \
