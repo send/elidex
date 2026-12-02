@@ -55,8 +55,7 @@
 //!   WebIDL §3.2.25 uses the string arm (#11-websocket-send-string-union-fallback). State semantics:
 //!   throw `InvalidStateError` ONLY on CONNECTING; CLOSING/CLOSED
 //!   silently discard the transmission BUT still increment
-//!   `bufferedAmount` by the encoded byte length (per WHATWG §9.3.4
-//!   step 2-3).
+//!   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 //! - `close(code?, reason?)` — code u16 ∈ {1000} ∪ \[3000,4999\]
 //!   (`InvalidAccessError` otherwise), reason ≤ 123 UTF-8 bytes
 //!   (`SyntaxError` otherwise), idempotent if CLOSING/CLOSED.
@@ -656,7 +655,7 @@ fn native_ws_set_binary_type(
 // `send(data)` — `(USVString or Blob or ArrayBuffer or ArrayBufferView)`
 // ---------------------------------------------------------------------------
 
-/// `WebSocket.prototype.send(data)` per WHATWG WebSockets §9.3.4.
+/// `WebSocket.prototype.send(data)` per WebSockets §3.1.
 ///
 /// WebIDL §3.2.25 resolves `send`'s Blob and buffer members before the
 /// USVString fallback. The VM rejects plain objects before string conversion
@@ -667,9 +666,7 @@ fn native_ws_set_binary_type(
 ///   (spec step 1 runs before step 2 "extract bytes").
 /// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
 /// - `CLOSING` / `CLOSED` → silently DROP the transmission but STILL
-///   increment `bufferedAmount` per spec §9.3.4 step 2-3 (the spec
-///   says the data is "queued" even when no longer transmitted, so
-///   observers can detect undelivered bytes).
+///   increment `bufferedAmount` by the payload byte length (send step 2).
 fn native_ws_send(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -767,10 +764,8 @@ fn native_ws_send(
         }
     };
 
-    // Only OPEN actually transmits.  CLOSING/CLOSED keep the
-    // bufferedAmount increment above but do NOT emit a broker command
-    // (matches §9.3.4 step 3: "do not queue/transmit, but DO
-    // increase bufferedAmount").
+    // WebSockets §3.1, send step 2 counts the payload bytes even when
+    // transmission is skipped. Only OPEN sends a broker command here.
     if matches!(ready_state, elidex_api_ws::WsReadyState::Open) {
         if let (Some(conn_id), Some(handle)) = (conn_id, ctx.vm.network_handle.as_ref()) {
             let cmd = match frame {
