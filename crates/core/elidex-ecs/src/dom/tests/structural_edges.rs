@@ -36,10 +36,18 @@ fn ordinary_and_selected_fallback_protect_owner_at_first_and_later_edges() {
             rel.parent = Some(owner);
             rel.prev_sibling = prior;
             drop(rel);
-            assert_eq!(
-                dom.checked_composed_children(owner),
-                (prior.into_iter().collect(), Err(InconsistentLink(owner)))
-            );
+            // The already-selected physical branch rejects the forged incoming
+            // edge. A fresh slot lookup must first prove its ancestry.
+            let physical = (prior.into_iter().collect(), Err(InconsistentLink(owner)));
+            assert_eq!(dom.checked_structural_children(owner), physical);
+            if tag == "slot" {
+                assert_eq!(
+                    dom.checked_composed_children(owner),
+                    (vec![], Err(Repeated(owner)))
+                );
+            } else {
+                assert_eq!(dom.checked_composed_children(owner), physical);
+            }
         }
     }
 }

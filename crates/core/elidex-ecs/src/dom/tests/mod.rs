@@ -25,6 +25,7 @@ mod mutation_hook_specialised;
 mod namespace;
 mod node_kind;
 mod shadow_dom;
+mod slot_attachment;
 mod splice_utf16;
 mod structural_edges;
 mod template_owner;

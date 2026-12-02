@@ -72,16 +72,20 @@ impl EcsDom {
             .get::<&crate::components::ShadowHost>(entity)
             .ok()
             .map(|sh| sh.shadow_root);
-        if let Some(root) = shadow_root_of.or(shadow_host_of.map(|_| entity)) {
-            self.clear_shadow_assignments(root);
-        }
-        // If destroying a shadow root, remove ShadowHost from the host.
-        if let Some(host) = shadow_host_of {
-            let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
-        }
-        // If destroying a shadow host, remove ShadowRoot from the shadow root.
-        if let Some(sr) = shadow_root_of {
-            let _ = self.world.remove_one::<ShadowRoot>(sr);
+        // Only the paired host/root may invalidate its slots and remove its redirect.
+        for (host, root) in shadow_host_of
+            .map(|host| (host, entity))
+            .into_iter()
+            .chain(shadow_root_of.map(|root| (entity, root)))
+        {
+            if self.verify_attachment(host, root).is_ok() {
+                self.clear_shadow_assignments(root);
+                if root == entity {
+                    let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
+                } else {
+                    let _ = self.world.remove_one::<ShadowRoot>(root);
+                }
+            }
         }
 
         // Capture parent + pre-removal index + pre-detach connectedness for the

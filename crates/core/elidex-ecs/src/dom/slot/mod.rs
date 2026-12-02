@@ -20,6 +20,8 @@ struct SlotAssignment {
 
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
+    #[cfg(test)]
+    pub(in crate::dom) static MANUAL_SOURCE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BUCKET_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NAME_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -76,20 +78,28 @@ impl EcsDom {
             }
         }
         let mut seen = HashSet::new();
+        let mut previous_slots = HashSet::new();
         let mut manual = Vec::new();
         for node in nodes {
             if !seen.insert(node) {
                 continue;
             }
             if let Ok(previous) = self.world.remove_one::<ManualSlot>(node) {
-                if let Ok(mut old) = self.world.get::<&mut ManualNodes>(previous.0) {
-                    old.0.retain(|&candidate| candidate != node);
-                }
+                previous_slots.insert(previous.0);
             }
             self.world
                 .insert_one(node, ManualSlot(slot))
                 .expect("validated slottable");
             manual.push(node);
+        }
+        for previous in previous_slots {
+            if let Ok(mut old) = self.world.get::<&mut ManualNodes>(previous) {
+                old.0.retain(|candidate| {
+                    #[cfg(test)]
+                    MANUAL_SOURCE_VISITS.with(|count| count.set(count.get() + 1));
+                    !seen.contains(candidate)
+                });
+            }
         }
         self.world
             .insert_one(slot, ManualNodes(manual))
@@ -125,24 +135,12 @@ impl EcsDom {
         &self,
         slot: Entity,
     ) -> (Vec<Entity>, Result<(), StructuralStop>) {
-        if self
-            .world
-            .query::<&crate::ShadowRoot>()
-            .iter()
-            .next()
-            .is_none()
-        {
-            return (Vec::new(), Ok(()));
-        }
         let root = match self.slot_tree_root(slot) {
             Ok(Some(root)) => root,
             Ok(None) => return (vec![], Ok(())),
             Err(err) => return (vec![], Err(err)),
         };
-        let Some(host) = self.shadow_host(root) else {
-            return (vec![], Err(StructuralStop::InvalidRedirect(root)));
-        };
-        match self.slot_projection(host) {
+        match self.projection_for_root(root) {
             Ok(mut projection) => projection.take_bucket(slot),
             Err(err) => (vec![], Err(err)),
         }

@@ -629,3 +629,29 @@ fn second_pass_replaces_after_beyond_wide_slot_fallback() {
         }
     }
 }
+
+#[test]
+fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
+    let (mut dom, _, html, body) = build_simple_dom();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    let wrong = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.insert_children_before(body, &[wrong, host], None));
+    let ballast = format!("/*{}*/", " ".repeat(510_000));
+    let root = setup_shadow_with_style(&mut dom, host, &ballast);
+    let style = dom.create_element_ownerless_fixture("style", Attributes::default());
+    let rule = dom.create_text_ownerless_fixture(":host {color:red}");
+    assert!(dom.append_child(style, rule));
+    assert!(dom.append_child(root, style));
+    dom.world_mut()
+        .insert_one(wrong, elidex_ecs::ShadowHost { shadow_root: root })
+        .unwrap();
+    resolve_styles(&mut dom, &[], Size::new(800., 600.));
+    assert_ne!(get_style(&dom, wrong).color, CssColor::RED);
+    assert_eq!(get_style(&dom, host).color, CssColor::RED);
+    // The document element uses the same check during preliminary root resolution.
+    dom.world_mut()
+        .insert_one(html, elidex_ecs::ShadowHost { shadow_root: root })
+        .unwrap();
+    resolve_styles(&mut dom, &[], Size::new(800., 600.));
+    assert_ne!(get_style(&dom, html).color, CssColor::RED);
+}

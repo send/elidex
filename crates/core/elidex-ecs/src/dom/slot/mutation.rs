@@ -59,8 +59,8 @@ impl EcsDom {
         };
         if self.is_shadow_root(root) {
             return self
-                .shadow_host(root)
-                .and_then(|host| self.slot_projection(host).ok())
+                .projection_for_root(root)
+                .ok()
                 .map_or_else(Vec::new, |projection| self.publish_projection(projection));
         }
         self.publish_projection(self.detached_slot_projection(root))
@@ -161,7 +161,9 @@ impl EcsDom {
             }
         }
         if self.is_slot_element(parent)
-            && matches!(self.slot_tree_root(parent), Ok(Some(_)))
+            && self.slot_tree_root(parent).is_ok_and(|root| {
+                root.is_some_and(|root| matches!(self.checked_shadow_host(root), Ok(Some(_))))
+            })
             && self.assigned_nodes(parent, false).is_empty()
         {
             self.note_slot_changes(vec![parent]);
@@ -194,7 +196,7 @@ impl EcsDom {
 
     /// Install the UA's declared first-summary assignment (HTML §15.5.5).
     pub fn set_summary_slots(&mut self, host: Entity, slots: SummarySlots) -> bool {
-        let Some(root) = self.get_shadow_root(host) else {
+        let Ok(Some(root)) = self.checked_shadow_root(host) else {
             return false;
         };
         if slots.primary == slots.secondary
@@ -226,28 +228,26 @@ impl EcsDom {
                 .insert_one(host, SummaryEvaluations(count + 1))
                 .expect("declared host");
         }
-        let mut primary = vec![];
-        let mut secondary = vec![];
-        if self
-            .walk_structural_children(host, host, |child| {
-                if self.is_slottable(child) {
-                    if primary.is_empty()
-                        && self.is_html_namespace(child)
-                        && self.has_tag(child, "summary")
-                    {
-                        primary.push(child);
-                    } else {
-                        secondary.push(child);
-                    }
-                }
-            })
-            .is_err()
-        {
-            return;
-        }
         let Some(root) = self.get_shadow_root(host) else {
             return;
         };
+        let mut primary = vec![];
+        let mut secondary = vec![];
+        let completion = self.walk_attached_host(host, root, |child| {
+            if self.is_slottable(child) {
+                if primary.is_empty()
+                    && self.is_html_namespace(child)
+                    && self.has_tag(child, "summary")
+                {
+                    primary.push(child);
+                } else {
+                    secondary.push(child);
+                }
+            }
+        });
+        if completion != Ok(Ok(())) {
+            return;
+        }
         if ![slots.primary, slots.secondary]
             .into_iter()
             .all(|slot| self.is_slot_element(slot) && self.slot_tree_root(slot) == Ok(Some(root)))

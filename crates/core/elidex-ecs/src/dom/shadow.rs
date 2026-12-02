@@ -277,7 +277,8 @@ impl EcsDom {
         (children, result)
     }
 
-    pub(super) fn checked_shadow_root(
+    /// Validate the host redirect before reading data owned by its shadow tree.
+    pub fn checked_shadow_root(
         &self,
         host: Entity,
     ) -> Result<Option<Entity>, super::tree::StructuralStop> {
@@ -301,13 +302,13 @@ impl EcsDom {
         Ok(Some(host))
     }
 
-    fn verify_attachment(
+    pub(super) fn verify_attachment(
         &self,
         host: Entity,
         root: Entity,
     ) -> Result<(), super::tree::StructuralStop> {
-        self.walk_attached_host(host, root, |_| {})?
-            .map_err(|_| super::StructuralStop::InvalidRedirect(root))
+        // A stop after the root was admitted belongs to the light-child list.
+        self.walk_attached_host(host, root, |_| {}).map(|_| ())
     }
 
     /// The host/root edge itself needs a verified incoming prefix. The

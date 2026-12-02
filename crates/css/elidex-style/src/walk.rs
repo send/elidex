@@ -435,7 +435,7 @@ fn walk_shadow_tree(
 }
 
 fn host_stylesheet(dom: &EcsDom, host: Entity, total_css: &mut usize) -> Option<Stylesheet> {
-    let root = dom.get_shadow_root(host)?;
+    let root = dom.checked_shadow_root(host).ok()??;
     Some(parse_stylesheet(
         &collect_shadow_styles(dom, root, total_css),
         Origin::Author,

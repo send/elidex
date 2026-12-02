@@ -82,11 +82,28 @@ impl ComposedTraversal {
 impl EcsDom {
     /// DOM §4.2.2.3 find slottables for every slot of a single validated host.
     pub fn slot_projection(&self, host: Entity) -> Result<SlotProjection, StructuralStop> {
-        let mut projection = SlotProjection::default();
         let Ok(link) = self.world.get::<&crate::ShadowHost>(host) else {
-            return Ok(projection);
+            return Ok(SlotProjection::default());
         };
-        let root = link.shadow_root;
+        self.projection_for_attachment(host, link.shadow_root)
+    }
+
+    pub(super) fn projection_for_root(
+        &self,
+        root: Entity,
+    ) -> Result<SlotProjection, StructuralStop> {
+        let host = self
+            .shadow_host(root)
+            .ok_or(StructuralStop::InvalidRedirect(root))?;
+        self.projection_for_attachment(host, root)
+    }
+
+    fn projection_for_attachment(
+        &self,
+        host: Entity,
+        root: Entity,
+    ) -> Result<SlotProjection, StructuralStop> {
+        let mut projection = SlotProjection::default();
         let mut light = Vec::new();
         let light_status = self.walk_attached_host(host, root, |node| {
             if self.is_slottable(node) {
