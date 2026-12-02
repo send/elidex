@@ -75,17 +75,12 @@
 //! WebSocket inherits from EventTarget (WebSockets §3.1). Its prototype
 //! chains to EventTarget.prototype, where instances find `addEventListener`.
 //!
-//! ### Spec divergence note: `close()` with no code argument
+//! ### Closing handshake with neither code nor reason
 //!
-//! WHATWG §9.3.4 specifies that calling `close()` with no `code`
-//! argument should produce a close frame with no body (the remote
-//! observes `CloseEvent.code == 1005`).  The broker's
-//! `WsCommand::Close(u16, String)` requires a `u16`, so Phase 1
-//! always sends `Close(1000, "")` for the bare `close()` case.  This
-//! is a wire-visible divergence — the remote sees code 1000 instead
-//! of "no status received".  Full §9.3.4 fidelity would require the
-//! broker to support a no-body close variant; tracked separately if
-//! WPT calls it out.
+//! When starting the closing handshake, WebSockets §3.1 close step 3
+//! requires an empty Close message body if both arguments are absent.
+//! The broker command carries a mandatory status code, so the VM supplies
+//! 1000 for bare `close()` (#11-websocket-close-absent-status).
 
 #![cfg(feature = "engine")]
 
@@ -804,10 +799,8 @@ impl Frame {
 ///   `WsEvent::Closed{code, reason, was_clean}` back through
 ///   `dispatch_realtime_event`.
 ///
-/// Spec divergence: when `code` is omitted, this Phase 1 impl sends
-/// `Close(1000, "")` (see module-level doc).  Wire-observable code on
-/// the remote will be 1000, not the spec's "no status received"
-/// (1005).
+/// For the bare-call status code defect, see the module's closing-handshake
+/// note (#11-websocket-close-absent-status).
 fn native_ws_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
