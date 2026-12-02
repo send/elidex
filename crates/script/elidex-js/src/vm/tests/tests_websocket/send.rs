@@ -50,8 +50,8 @@ fn send_during_open_increments_buffered_amount() {
 
 #[test]
 fn send_during_closing_silent_discards_but_increments_buffered_amount() {
-    // CRIT-2 regression test: CLOSING/CLOSED → silent + still
-    // increment bufferedAmount per WHATWG §9.3.4 step 2-3.
+    // WebSockets §3.1, send step 2: a nonthrowing send during CLOSING
+    // still counts the UTF-8 bytes of the string.
     with_ws_vm(false, |vm| {
         vm.eval("globalThis.s = new WebSocket('ws://example.com/socket');")
             .unwrap();

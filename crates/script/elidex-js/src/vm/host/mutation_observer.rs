@@ -722,7 +722,7 @@ const MAX_ATTRIBUTE_FILTER_LEN: f64 = 65_536.0;
 /// For this array-like path, NaN and nonpositive lengths become zero and
 /// positive lengths are truncated, as in ECMA-262 ToLength. ToLength caps
 /// the result at 2^53 − 1. The VM instead throws RangeError when the
-/// truncated length exceeds its local limit of 65,536.
+/// truncated length exceeds the VM-defined limit of 65,536.
 fn parse_attribute_filter(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
