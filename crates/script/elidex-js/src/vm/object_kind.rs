@@ -1387,12 +1387,9 @@ pub enum ObjectKind {
     /// data-class as `wasm_module_storage`).
     #[cfg(feature = "engine")]
     CryptoKey,
-    /// `WebSocket` instance (WHATWG WebSockets §9.3).  Payload-free
-    /// brand; the per-instance state (4-state `readyState` + URL +
-    /// negotiated protocol/extensions + `bufferedAmount` +
-    /// `binaryType` + broker `conn_id` + `on{open,message,error,close}`
-    /// handler `ObjectId`s) lives in
-    /// `HostData::websocket_states` keyed by this `ObjectId`.
+    /// Payload-free brand for the WebSocket interface (WebSockets §3.1).
+    /// `HostData::websocket_states` holds the connection state for this
+    /// `ObjectId`. Handler registrations live in `VmInner::vm_event_listeners`.
     /// Reverse lookup from broker `conn_id` → `ObjectId` lives in
     /// `HostData::ws_conn_to_object` so the network drain (extended
     /// `VmInner::tick_network`) can route `WsEvent`s back to the
@@ -1403,8 +1400,7 @@ pub enum ObjectKind {
     /// gate / broker open all happen at construction time.  No
     /// "illegal constructor" stub (unlike `Crypto`).
     ///
-    /// GC contract: trace fan-out marks the 4 `on*` handler
-    /// `ObjectId`s held in the side-table entry; sweep tail prunes
+    /// The listener store roots the callbacks. The sweep prunes
     /// `websocket_states` + `ws_conn_to_object` for collected
     /// instances and emits a `RendererToNetwork::WebSocketClose` to
     /// the broker so the I/O thread terminates.  Side-tables are
