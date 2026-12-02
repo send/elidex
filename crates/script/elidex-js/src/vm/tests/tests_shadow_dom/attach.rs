@@ -823,7 +823,7 @@ fn borrowed_slot_methods_reject_foreign_slot_local_name() {
     let foreign = dom.create_element_ns(
         "slot",
         elidex_ecs::Namespace::Svg,
-        Default::default(),
+        elidex_ecs::Attributes::default(),
         dom.node_document_for_new_nodes(doc),
     );
     #[allow(unsafe_code)]

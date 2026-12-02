@@ -476,7 +476,7 @@ mod slot_tests {
         for n in [16, 32] {
             let mut dom = EcsDom::new();
             let element = |dom: &mut EcsDom, tag| {
-                dom.create_element_ownerless_fixture(tag, Default::default())
+                dom.create_element_ownerless_fixture(tag, elidex_ecs::Attributes::default())
             };
             let host = element(&mut dom, "section");
             let root = dom
