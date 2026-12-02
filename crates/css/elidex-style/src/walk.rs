@@ -5,8 +5,8 @@ use elidex_css::{parse_stylesheet, Declaration, Origin, PseudoElement, Styleshee
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, ShadowRoot, SlotProjection,
-    TagType, TextContent, MAX_ANCESTOR_DEPTH,
+    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, SlotProjection, TagType,
+    TextContent, MAX_ANCESTOR_DEPTH,
 };
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
@@ -466,17 +466,13 @@ fn collect_shadow_styles_recursive(
     if depth > MAX_WALK_DEPTH {
         return;
     }
-    for child in dom.children(entity) {
+    for child in dom.checked_physical_children(entity).0 {
         if total_css + css.len() >= MAX_SHADOW_CSS_SIZE {
             return;
         }
-        // Stop at nested shadow roots — their styles belong to their own scope.
-        if dom.world().get::<&ShadowRoot>(child).is_ok() {
-            continue;
-        }
         if dom.has_tag(child, "style") {
             // Only authored text contributes to the sheet on a subsequent style pass.
-            for text_child in dom.children(child) {
+            for text_child in dom.checked_physical_children(child).0 {
                 if is_generated_pseudo(dom, text_child) {
                     continue;
                 }

@@ -249,13 +249,30 @@ impl EcsDom {
         &self,
         owner: Entity,
     ) -> (Vec<Entity>, Result<(), super::tree::StructuralStop>) {
+        match self.checked_shadow_root(owner) {
+            Ok(root) => self.visible_child_prefix(owner, root.unwrap_or(owner)),
+            Err(stop) => (Vec::new(), Err(stop)),
+        }
+    }
+
+    /// Verified physical children in tree order, excluding internal shadow-root edges.
+    pub fn checked_physical_children(
+        &self,
+        parent: Entity,
+    ) -> (Vec<Entity>, Result<(), super::tree::StructuralStop>) {
+        self.visible_child_prefix(parent, parent)
+    }
+
+    fn visible_child_prefix(
+        &self,
+        owner: Entity,
+        parent: Entity,
+    ) -> (Vec<Entity>, Result<(), super::tree::StructuralStop>) {
         let mut children = Vec::new();
-        let result = self.checked_shadow_root(owner).and_then(|root| {
-            self.walk_structural_children(owner, root.unwrap_or(owner), |child| {
-                if self.world.get::<&ShadowRoot>(child).is_err() {
-                    children.push(child);
-                }
-            })
+        let result = self.walk_structural_children(owner, parent, |child| {
+            if !self.is_shadow_root(child) {
+                children.push(child);
+            }
         });
         (children, result)
     }

@@ -544,3 +544,44 @@ fn cascade_reaches_last_assigned_and_fallback_child_in_wide_shadow_trees() {
         }
     }
 }
+
+#[test]
+fn scoped_sheet_reads_wide_physical_children_without_crossing_nested_roots() {
+    for preceding in [9_999, 10_000] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let element = |dom: &mut EcsDom, tag| {
+            dom.create_element_ownerless_fixture(tag, Attributes::default())
+        };
+        let host = element(&mut dom, "section");
+        let nested = element(&mut dom, "div");
+        let slot = element(&mut dom, "slot");
+        let p = element(&mut dom, "p");
+        let b = element(&mut dom, "b");
+        let late_style = element(&mut dom, "style");
+        let text = dom.create_text_ownerless_fixture("::slotted(p) {color:red}");
+        assert!(dom.append_child(late_style, text));
+        assert!(dom.append_child(nested, late_style));
+        let early_style = element(&mut dom, "style");
+        let late_text = dom.create_text_ownerless_fixture("::slotted(b) {color:red}");
+        assert!(dom.append_child(early_style, late_text));
+        let mut first_element = late_style;
+        let mut first_text = late_text;
+        for _ in 0..preceding {
+            let sibling = element(&mut dom, "i");
+            assert!(dom.insert_before(nested, sibling, first_element));
+            first_element = sibling;
+            let empty = dom.create_text_ownerless_fixture("");
+            assert!(dom.insert_before(early_style, empty, first_text));
+            first_text = empty;
+        }
+        setup_shadow_with_style(&mut dom, nested, "::slotted(p) {color:blue !important}");
+        assert!(dom.append_child(body, host));
+        assert!(dom.insert_children_before(host, &[p, b], None));
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        assert!(dom.insert_children_before(root, &[slot, early_style, nested], None));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![p, b]);
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        let colors = [p, b].map(|node| get_style(&dom, node).color);
+        assert_eq!(colors, [CssColor::RED; 2], "{preceding} preceding siblings");
+    }
+}
