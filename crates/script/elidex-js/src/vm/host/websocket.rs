@@ -284,9 +284,10 @@ pub(super) fn require_websocket_this(
 ///    SyntaxError on parse failure (§9.3.1 "throw a SyntaxError").
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
 ///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
-/// 3. `elidex_api_ws::validate_ws_url(&url)` — scheme check (ws/wss
-///    only), fragment rejection (§9.3.1 step 7), engine-local SSRF
-///    gate.  Any failure → SyntaxError.
+/// 3. `elidex_api_ws::validate_ws_url(&url)` checks the scheme and fragment
+///    (WebSockets §3.1 constructor steps 6–7) and applies a VM-defined SSRF
+///    check. The VM raises an ECMAScript SyntaxError for validation failures.
+///    Steps 6–7 require a SyntaxError DOMException (#11-host-syntaxerror-domexception).
 /// 4. Parse `protocols` arg (`DOMString | sequence<DOMString>`) and
 ///    validate it with `elidex_api_ws::validate_ws_protocols` (WebSockets
 ///    §3.1 constructor step 9).  Empty / non-token / duplicate → SyntaxError.

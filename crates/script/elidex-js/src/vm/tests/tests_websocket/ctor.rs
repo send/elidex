@@ -73,7 +73,8 @@ fn ctor_rejects_unsupported_scheme() {
 
 #[test]
 fn ctor_rejects_fragment() {
-    // WHATWG §9.3.1 step 7: SyntaxError on fragment.
+    // WebSockets §3.1 constructor step 7 rejects a non-null fragment.
+    // This assertion checks the diagnostic text.
     with_ws_vm(false, |vm| {
         let err = vm
             .eval("new WebSocket('ws://example.com/socket#frag');")
