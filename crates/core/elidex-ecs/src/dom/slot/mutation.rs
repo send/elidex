@@ -63,13 +63,13 @@ impl EcsDom {
                 .and_then(|host| self.slot_projection(host).ok())
                 .map_or_else(Vec::new, |projection| self.publish_projection(projection));
         }
-        self.publish_detached_slots(root)
+        self.publish_projection(self.detached_slot_projection(root))
     }
 
-    fn publish_detached_slots(&mut self, root: Entity) -> Vec<Entity> {
+    fn detached_slot_projection(&self, root: Entity) -> SlotProjection {
         let mut projection = SlotProjection::default();
         self.discover_slots(root, root, true, &mut projection);
-        self.publish_projection(projection)
+        projection
     }
 
     fn publish_one_slot(&mut self, slot: Entity) -> Vec<Entity> {
@@ -156,12 +156,20 @@ impl EcsDom {
         {
             self.note_slot_changes(vec![parent]);
         }
-        if matches!(self.slot_tree_root(parent), Ok(Some(_))) {
-            let changes = self.publish_slot_tree(parent);
-            self.note_slot_changes(changes);
-            if !insert {
-                // Publish the now-detached subtree's slots as well (DOM remove 10).
-                let changes = self.publish_detached_slots(child);
+        if insert {
+            if matches!(self.slot_tree_root(parent), Ok(Some(_))) {
+                let changes = self.publish_slot_tree(parent);
+                self.note_slot_changes(changes);
+            }
+        } else {
+            // DOM remove step 10 / move step 16: only an inclusive slot
+            // descendant triggers tree assignment. Reuse the discovered
+            // slots when publishing the detached tree after the old tree.
+            let detached = self.detached_slot_projection(child);
+            if !detached.buckets.is_empty() {
+                let changes = self.publish_slot_tree(parent);
+                self.note_slot_changes(changes);
+                let changes = self.publish_projection(detached);
                 self.note_slot_changes(changes);
             }
         }

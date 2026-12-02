@@ -763,3 +763,66 @@ fn slot_attribute_publishes_newly_eligible_manual_member() {
     assert_eq!(changed, vec![slot]);
     assert_eq!(dom.historical_assigned_slot(child), Some(slot));
 }
+
+#[test]
+fn removing_shadow_child_publishes_tree_only_for_inclusive_slot_descendants() {
+    for moving in [false, true] {
+        for contains_slot in [false, true] {
+            let mut dom = EcsDom::new();
+            let host = elem(&mut dom, "div");
+            let root = dom
+                .attach_shadow_with_init(
+                    host,
+                    ShadowInit {
+                        slot_assignment: SlotAssignmentMode::Manual,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let slot = elem(&mut dom, "slot");
+            let removed = elem(&mut dom, "span");
+            if contains_slot {
+                let nested = elem(&mut dom, "slot");
+                assert!(dom.append_child(removed, nested));
+            }
+            assert!(dom.insert_children_before(root, &[slot, removed], None));
+            let x = elem(&mut dom, "p");
+            dom.slot_assign(slot, vec![x]).unwrap();
+            assert!(dom.append_child(host, x));
+            assert!(dom.assigned_nodes(slot, false).is_empty());
+            assert_eq!(dom.current_assigned_slot(x, false), Some(slot));
+            assert_eq!(dom.historical_assigned_slot(x), None);
+            let expected: Vec<_> = contains_slot.then_some(x).into_iter().collect();
+            let check_unlink = |dom: &EcsDom| {
+                assert_eq!(dom.assigned_nodes(slot, false), expected);
+                assert_eq!(
+                    dom.historical_assigned_slot(x),
+                    contains_slot.then_some(slot)
+                );
+            };
+            if moving {
+                let (ok, changes) = dom.with_slot_changes(|dom| {
+                    dom.move_for_slot_steps(removed, root, Some(slot), |dom| {
+                        if dom.get_parent(removed).is_none() {
+                            check_unlink(dom);
+                        }
+                    })
+                });
+                assert!(ok);
+                assert_eq!(changes, vec![slot]);
+                assert_eq!(dom.assigned_nodes(slot, false), vec![x]);
+            } else {
+                let (ok, changes) = dom.with_slot_changes(|dom| dom.remove_child(root, removed));
+                assert!(ok);
+                check_unlink(&dom);
+                assert_eq!(
+                    changes,
+                    contains_slot
+                        .then_some(slot)
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
