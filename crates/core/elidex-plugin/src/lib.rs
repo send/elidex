@@ -12,6 +12,7 @@ pub mod css_resolve;
 mod error;
 mod event_types;
 pub mod handlers;
+pub mod html_integer;
 pub mod ipc_channel;
 mod js_value;
 mod layout_types;

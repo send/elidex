@@ -1720,6 +1720,7 @@ name = "elidex-api-canvas"
 version = "0.1.0"
 dependencies = [
  "elidex-ecs",
+ "elidex-plugin",
  "elidex-web-canvas",
  "hecs",
 ]

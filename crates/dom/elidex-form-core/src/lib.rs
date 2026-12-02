@@ -35,7 +35,10 @@ pub use input::{
     apply_step, form_control_key_input, form_control_key_input_action, resolve_input_list,
     sanitize_for_type_change, KeyAction, StepError,
 };
-pub use reflect::{parse_positive_with_fallback, MAX_PATTERN_LENGTH};
+pub use reflect::{
+    input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
+    reflected_nonnegative, MAX_PATTERN_LENGTH,
+};
 pub use selection::{collapse_selection, delete_selection, extend_selection, select_all};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
 pub use value_mode::{ValueMode, ValueSetAction};
@@ -865,13 +868,14 @@ impl FormControlState {
             value,
             checked,
             default_checked: checked,
+            size: input_visible_size(attrs.get("size")),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
             placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
             name: attrs.get("name").unwrap_or("").to_string(),
             required: attrs.contains("required"),
-            minlength: attrs.get("minlength").and_then(|v| v.parse().ok()),
-            maxlength: attrs.get("maxlength").and_then(|v| v.parse().ok()),
+            minlength: parse_nonnegative_integer(attrs.get("minlength")),
+            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
             pattern: attrs.get("pattern").map(String::from),
             cached_pattern_regex: attrs.get("pattern").map(compile_pattern_regex),
             form_owner: attrs.get("form").map(String::from),
@@ -929,8 +933,8 @@ impl FormControlState {
             cols: parse_positive_with_fallback(attrs.get("cols"), 20),
             name: attrs.get("name").unwrap_or("").to_string(),
             required: attrs.contains("required"),
-            minlength: attrs.get("minlength").and_then(|v| v.parse().ok()),
-            maxlength: attrs.get("maxlength").and_then(|v| v.parse().ok()),
+            minlength: parse_nonnegative_integer(attrs.get("minlength")),
+            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
             ..Self::default()
         }
     }
