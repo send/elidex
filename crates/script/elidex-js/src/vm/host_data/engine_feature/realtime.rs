@@ -39,17 +39,11 @@ pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
     /// `WebSocket.readyState` integer).
     pub ready_state: elidex_api_ws::WsReadyState,
-    /// Constructor URL after normalization + validation (so
-    /// `ws.url` echoes back the post-promotion `ws://` /
-    /// `wss://` form per WHATWG §9.3.4 step 2 "URL serializer").
+    /// Serialized WebSocket URL returned by the url getter (WebSockets §3.1).
     pub url: String,
-    /// Pre-interned WebSocket-URL origin (per WHATWG §9.3.7 the
-    /// `MessageEvent.origin` for incoming frames is the server's
-    /// origin, NOT the page origin).  Cached once at
-    /// constructor time so per-message dispatch reads a
-    /// `StringId` from the side-table rather than re-parsing
-    /// `url` + serialising the origin on every event.  Opaque
-    /// origins serialise to the literal `"null"`.
+    /// Serialized origin of the WebSocket URL. Message dispatch uses this
+    /// cached string for MessageEvent.origin (WebSockets §4, received-message
+    /// task step 3).
     pub origin_sid: StringId,
     /// Negotiated sub-protocol — `""` until `WsEvent::Connected`
     /// supplies the value, then frozen.
