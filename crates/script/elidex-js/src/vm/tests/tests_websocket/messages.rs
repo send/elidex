@@ -39,8 +39,9 @@ fn onmessage_fires_with_string_data_message_event() {
 
 #[test]
 fn onmessage_origin_is_ws_url_origin_not_page_origin() {
-    // WebSockets §4, message-received task step 3: origin is the serialized
-    // origin of the WebSocket URL. The fixture uses a separate page origin.
+    // Dispatch of the injected message during CONNECTING is VM-defined.
+    // WebSockets §4 message-received step 1 would return here. For an OPEN
+    // socket, step 3 sets origin to the serialized WebSocket URL origin.
     with_ws_vm(false, |vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -73,8 +74,9 @@ fn onmessage_data_is_blob_when_binary_type_is_blob() {
         inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![1, 2, 3, 4]));
         assert_eval_bool(vm, "_dataKind", true);
         assert_eval_number(vm, "_size", 4.0);
-        // WebSockets §4, message-received task step 2 creates the Blob from raw
-        // bytes. Its undetermined media type reads as "" (File API §3.2).
+        // Dispatch during CONNECTING is VM-defined. WebSockets §4 message-received
+        // step 1 would return here. For an OPEN socket in blob mode, step 2
+        // uses the raw bytes. An undetermined Blob type reads as "" (File API §3.2).
         assert_eval_string(vm, "_mime", "");
     });
 }
@@ -176,8 +178,9 @@ fn onerror_fires_plain_event() {
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_string(vm, "_evts[0].t", "error");
         assert_eval_bool(vm, "_evts[0].tg", true);
-        // WebSockets §4, connection-closed task step 2 fires a plain error
-        // event. Reading message yields undefined for this broker error.
+        // WebSockets §4 connection-closed step 2 fires error for a required
+        // connection failure or a socket closed after being flagged as full.
+        // This fixture injects the failure directly to check the plain Event shape.
         assert_eval_bool(vm, "_evts[0].msg === undefined", true);
     });
 }
