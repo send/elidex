@@ -826,3 +826,46 @@ fn removing_shadow_child_publishes_tree_only_for_inclusive_slot_descendants() {
         }
     }
 }
+
+#[test]
+fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publication() {
+    for mode in [SlotAssignmentMode::Named, SlotAssignmentMode::Manual] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom
+            .attach_shadow_with_init(
+                host,
+                ShadowInit {
+                    slot_assignment: mode,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let slot = elem(&mut dom, "slot");
+        assert!(dom.append_child(root, slot));
+        let [x, y, z] = std::array::from_fn(|_| elem(&mut dom, "p"));
+        assert!(dom.insert_children_before(host, &[x, y, z], None));
+        dom.slot_assign(slot, vec![x, y, z]).unwrap();
+        assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
+        dom.world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (vec![x, y], Err(StructuralStop::Repeated(x))),
+            "{mode:?}"
+        );
+        for member in [x, y] {
+            assert_eq!(dom.current_assigned_slot(member, false), Some(slot));
+        }
+        assert_eq!(dom.current_assigned_slot(z, false), None);
+        let writes = dom.slot_work_fixture()[2];
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![x, y, z])),
+            (Ok(vec![]), vec![])
+        );
+        assert_eq!(dom.slot_work_fixture()[2], writes);
+        assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
+        for member in [x, y, z] {
+            assert_eq!(dom.historical_assigned_slot(member), Some(slot));
+        }
+    }
+}

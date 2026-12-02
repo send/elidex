@@ -108,7 +108,9 @@ impl EcsDom {
                     continue;
                 };
                 for &child in &nodes.0 {
-                    if light_status.is_err_and(|stop| stop.entity() == child) {
+                    // A repeated edge can point back into the verified prefix.
+                    let verified = reachable.contains(&child);
+                    if !verified && light_status.is_err_and(|stop| stop.entity() == child) {
                         *status = light_status;
                         break;
                     }
@@ -144,7 +146,7 @@ impl EcsDom {
                         _ => {}
                     }
                     if child == slot
-                        || !reachable.contains(&child)
+                        || !verified
                         || self.world.get::<&ManualSlot>(child).map(|s| s.0) != Ok(slot)
                     {
                         *status = Err(light_status
