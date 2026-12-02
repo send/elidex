@@ -13,12 +13,10 @@ use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
 /// Called before generating new pseudo-elements to avoid stale entities
 /// from a previous style resolution pass.
 pub(crate) fn remove_pseudo_entities(dom: &mut EcsDom, parent: Entity) {
-    let pseudo_children: Vec<Entity> = dom
-        .children_iter(parent)
-        .filter(|&child| dom.world().get::<&PseudoElementMarker>(child).is_ok())
-        .collect();
-    for pe in pseudo_children {
-        let _ = dom.destroy_entity(pe);
+    for child in dom.checked_physical_children(parent).0 {
+        if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+            let _ = dom.destroy_entity(child);
+        }
     }
 }
 

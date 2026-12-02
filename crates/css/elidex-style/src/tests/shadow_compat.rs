@@ -364,7 +364,8 @@ fn generated_links_leave_summary_assignment_and_publication_untouched() {
         }
         for entity in [host, primary] {
             let generated: Vec<_> = dom
-                .children(entity)
+                .checked_physical_children(entity)
+                .0
                 .into_iter()
                 .filter(|&child| {
                     dom.world()
@@ -583,5 +584,48 @@ fn scoped_sheet_reads_wide_physical_children_without_crossing_nested_roots() {
         resolve_styles(&mut dom, &[], Size::new(800., 600.));
         let colors = [p, b].map(|node| get_style(&dom, node).color);
         assert_eq!(colors, [CssColor::RED; 2], "{preceding} preceding siblings");
+    }
+}
+
+#[test]
+fn second_pass_replaces_after_beyond_wide_slot_fallback() {
+    for width in [9_999, 10_000] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        let mut first = None;
+        for _ in 0..width {
+            let text = dom.create_text_ownerless_fixture("fallback");
+            assert!(dom.insert_children_before(slot, &[text], first));
+            first = Some(text);
+        }
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(&mut dom, host, "slot::after { content:'after' }");
+        assert!(dom.append_child(root, slot));
+
+        let writes = dom.slot_work_fixture()[2];
+        let mut previous = None;
+        for _ in 0..2 {
+            let (_, signals) =
+                dom.with_slot_changes(|dom| resolve_styles(dom, &[], Size::new(800., 600.)));
+            assert!(signals.is_empty());
+            assert_eq!(dom.slot_work_fixture()[2], writes);
+            assert!(dom.assigned_nodes(slot, false).is_empty());
+            let (children, status) = dom.checked_physical_children(slot);
+            assert_eq!(status, Ok(()));
+            let generated: Vec<_> = children
+                .into_iter()
+                .filter(|&node| {
+                    dom.world()
+                        .get::<&elidex_ecs::PseudoElementMarker>(node)
+                        .is_ok()
+                })
+                .collect();
+            if let Some(old) = previous {
+                assert!(!dom.contains(old), "stale ::after at width {width}");
+            }
+            assert_eq!(generated.len(), 1);
+            previous = Some(generated[0]);
+        }
     }
 }
