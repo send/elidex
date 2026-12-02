@@ -36,8 +36,8 @@ pub use input::{
     sanitize_for_type_change, KeyAction, StepError,
 };
 pub use reflect::{
-    parse_nonnegative_integer, parse_positive_with_fallback, reflected_nonnegative,
-    MAX_PATTERN_LENGTH,
+    input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
+    reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
 pub use selection::{collapse_selection, delete_selection, extend_selection, select_all};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
@@ -868,7 +868,7 @@ impl FormControlState {
             value,
             checked,
             default_checked: checked,
-            size: parse_positive_with_fallback(attrs.get("size"), 20),
+            size: input_visible_size(attrs.get("size")),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
             placeholder: attrs.get("placeholder").unwrap_or("").to_string(),

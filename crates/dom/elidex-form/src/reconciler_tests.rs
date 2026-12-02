@@ -901,3 +901,18 @@ fn input_size_init_and_mutation_agree() {
     dom.remove_attribute(e, "size");
     assert_eq!(with_fcs(&dom, e, |s| s.size), 20);
 }
+
+#[test]
+fn input_visible_size_preserves_positive_values_above_idl_maximum() {
+    let raw = "2147483648";
+    let (initial, input) = setup("input", &[("size", raw)]);
+    let (mut changed, target) = setup("input", &[]);
+    assert!(changed.set_attribute(target, "size", raw).did_set);
+    assert_eq!(
+        (
+            with_fcs(&initial, input, |s| s.size),
+            with_fcs(&changed, target, |s| s.size)
+        ),
+        (2_147_483_648, 2_147_483_648)
+    );
+}

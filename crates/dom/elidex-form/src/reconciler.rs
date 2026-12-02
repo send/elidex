@@ -289,7 +289,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         "minlength" => fcs.minlength = crate::parse_nonnegative_integer(new_value),
 
         "size" if dom.has_tag(node, "input") => {
-            fcs.size = crate::parse_positive_with_fallback(new_value, 20);
+            fcs.size = elidex_form_core::input_visible_size(new_value);
         }
         "size" => fcs.size = new_value.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
 

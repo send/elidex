@@ -48,3 +48,13 @@ pub fn parse_positive_with_fallback(value: Option<&str>, default: u32) -> u32 {
         .filter(|&n| (1..=2_147_483_647).contains(&n))
         .unwrap_or(default)
 }
+
+/// HTML §4.10.5.3.2 visible character count from the input size content
+/// attribute. Positive counts saturate at the component's u32 storage bound.
+#[must_use]
+pub fn input_visible_size(value: Option<&str>) -> u32 {
+    value
+        .and_then(elidex_plugin::html_integer::parse_html_u32)
+        .filter(|&size| size > 0)
+        .unwrap_or(20)
+}
