@@ -39,11 +39,8 @@ fn onmessage_fires_with_string_data_message_event() {
 
 #[test]
 fn onmessage_origin_is_ws_url_origin_not_page_origin() {
-    // Regression: WHATWG §9.3.7 requires the MessageEvent.origin to
-    // be the WebSocket URL's origin (the SERVER's origin), NOT the
-    // page's origin.  The page is at http://example.com but the WS
-    // is to ws://different.example.org so the two are visibly
-    // distinct.
+    // WebSockets §4, message-received task step 3: origin is the serialized
+    // origin of the WebSocket URL. The fixture uses a separate page origin.
     with_ws_vm(false, |vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -76,8 +73,8 @@ fn onmessage_data_is_blob_when_binary_type_is_blob() {
         inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![1, 2, 3, 4]));
         assert_eval_bool(vm, "_dataKind", true);
         assert_eval_number(vm, "_size", 4.0);
-        // WHATWG §9.3.7: Blob `type` is the empty string for WS
-        // binary messages (no spec-mandated MIME).
+        // WebSockets §4, message-received task step 2 creates the Blob from raw
+        // bytes. Its undetermined media type reads as "" (File API §3.2).
         assert_eval_string(vm, "_mime", "");
     });
 }
@@ -179,9 +176,8 @@ fn onerror_fires_plain_event() {
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_string(vm, "_evts[0].t", "error");
         assert_eval_bool(vm, "_evts[0].tg", true);
-        // Plain Event has no `message` field — accessing it returns
-        // undefined (NOT the broker's error string, intentionally
-        // opaque per WHATWG §9.3.7).
+        // WebSockets §4, connection-closed task step 2 fires a plain error
+        // event. Reading message yields undefined for this broker error.
         assert_eval_bool(vm, "_evts[0].msg === undefined", true);
     });
 }
