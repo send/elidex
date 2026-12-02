@@ -580,3 +580,55 @@ fn composed_children_fallback_after_shadow_root_destroy() {
     // After destroy: ShadowHost cleaned up, falls through to normal children.
     assert_eq!(dom.composed_children(host), vec![light_child]);
 }
+
+#[test]
+fn hard_shadow_teardown_clears_surviving_slot() {
+    for destroy_host in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let slot = elem(&mut dom, "slot");
+        let light = elem(&mut dom, "span");
+        assert!(dom.append_child(root, slot));
+        assert!(dom.append_child(host, light));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+        assert!(dom.destroy_entity(if destroy_host { host } else { root }));
+        assert!(dom.contains(slot) && dom.contains(light));
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+        assert!(dom.destroy_entity(light));
+        assert!(!dom.contains(light));
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+    }
+}
+
+#[test]
+fn hard_shadow_teardown_preserves_manual_intent_on_reattachment() {
+    for destroy_host in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let init = || ShadowInit {
+            slot_assignment: SlotAssignmentMode::Manual,
+            ..Default::default()
+        };
+        let root = dom.attach_shadow_with_init(host, init()).unwrap();
+        let wrapper = elem(&mut dom, "div");
+        let slot = elem(&mut dom, "slot");
+        let light = elem(&mut dom, "span");
+        assert!(dom.append_child(root, wrapper));
+        assert!(dom.append_child(wrapper, slot));
+        assert!(dom.append_child(host, light));
+        dom.slot_assign(slot, vec![light]).unwrap();
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+        let (destroyed, changes) =
+            dom.with_slot_changes(|dom| dom.destroy_entity(if destroy_host { host } else { root }));
+        assert!(destroyed);
+        assert_eq!(changes, vec![slot]);
+        assert!(dom.assigned_nodes(slot, false).is_empty());
+
+        let replacement = elem(&mut dom, "div");
+        let root = dom.attach_shadow_with_init(replacement, init()).unwrap();
+        assert!(dom.append_child(replacement, light));
+        assert!(dom.append_child(root, wrapper));
+        assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
+    }
+}

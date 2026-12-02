@@ -72,6 +72,13 @@ impl EcsDom {
         projection
     }
 
+    /// Hard teardown severs a shadow attachment without unlinking each slot.
+    pub(in crate::dom) fn clear_shadow_assignments(&mut self, root: Entity) {
+        let projection = self.detached_slot_projection(root);
+        let changes = self.publish_projection(projection);
+        self.note_slot_changes(changes);
+    }
+
     fn publish_one_slot(&mut self, slot: Entity) -> Vec<Entity> {
         let (nodes, status) = self.direct_slot_children(slot);
         let mut changed = Vec::new();
@@ -133,6 +140,12 @@ impl EcsDom {
         if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
             return;
         }
+        if !insert {
+            if let Some(slot) = self.historical_assigned_slot(child) {
+                let changes = self.publish_one_slot(slot);
+                self.note_slot_changes(changes);
+            }
+        }
         if self.world.query::<&ShadowRoot>().iter().next().is_none() {
             return;
         }
@@ -146,9 +159,6 @@ impl EcsDom {
                 let changes = self.assign_slot_for_child(parent, child);
                 self.note_slot_changes(changes);
             }
-        } else if let Some(slot) = self.historical_assigned_slot(child) {
-            let changes = self.publish_one_slot(slot);
-            self.note_slot_changes(changes);
         }
         if self.is_slot_element(parent)
             && matches!(self.slot_tree_root(parent), Ok(Some(_)))

@@ -72,6 +72,9 @@ impl EcsDom {
             .get::<&crate::components::ShadowHost>(entity)
             .ok()
             .map(|sh| sh.shadow_root);
+        if let Some(root) = shadow_root_of.or(shadow_host_of.map(|_| entity)) {
+            self.clear_shadow_assignments(root);
+        }
         // If destroying a shadow root, remove ShadowHost from the host.
         if let Some(host) = shadow_host_of {
             let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
