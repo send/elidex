@@ -122,10 +122,8 @@ fn ctor_accepts_absolute_https_url() {
 
 #[test]
 fn ctor_resolves_relative_url_against_document_base() {
-    // WHATWG HTML §9.2.1 — relative-URL resolution against the
-    // settings object's API base URL.  Base is
-    // `https://example.com/page/` (trailing slash); `/events`
-    // resolves to `https://example.com/events`.
+    // HTML §9.2.2 constructor steps 2–3 resolve the URL relative to the
+    // relevant settings object. Here /events resolves at the fixture origin.
     with_es_vm(|vm| {
         vm.eval("globalThis.s = new EventSource('/events');")
             .expect("relative URL resolves");
