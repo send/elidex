@@ -150,11 +150,8 @@ impl VmInner {
     }
 }
 
-/// Install the 3 readyState constants (CONNECTING=0 / OPEN=1 /
-/// CLOSED=2) on both the EventSource constructor object and
-/// `EventSource.prototype` per WHATWG HTML §9.2 IDL.  Note SSE
-/// has no `CLOSING` — the spec models a 3-state machine where
-/// transient errors loop back to CONNECTING during reconnect.
+/// Install the EventSource readyState constants declared in HTML §9.2.2 on
+/// the interface object and prototype (Web IDL §§3.7.1 and 3.7.3).
 fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global_sid: StringId) {
     let Some(JsValue::Object(ctor_id)) = vm.globals.get(&global_sid).copied() else {
         return;
@@ -162,10 +159,8 @@ fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global
     let constants: [(StringId, u8); 3] = [
         (vm.well_known.ws_connecting_const, 0),
         (vm.well_known.ws_open_const, 1),
-        // CLOSED is value 2 on SSE (3-state machine), value 3 on
-        // WS — same well-known string, different per-interface
-        // numeric value.  Spec-mandated per WHATWG HTML §9.2 IDL
-        // (CONNECTING=0, OPEN=1, CLOSED=2).
+        // EventSource.CLOSED is 2 (HTML §9.2.2). WebSocket.CLOSED uses the
+        // same property name with value 3 (WebSockets §3.1).
         (vm.well_known.ws_closed_const, 2),
     ];
     for (name_sid, value) in constants {
