@@ -408,7 +408,7 @@ fn dispatch_post_message(
     let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
     // HTML §9.3.3 step 8.3 selects the incumbent window's WindowProxy, and
     // step 8.7 sets the message event's source to it. The same-window producer
-    // supplies its window here. A missing source ID falls back to null locally.
+    // supplies its window here. A missing source ID yields null (VM-defined).
     // `ports` is a fresh empty
     // Array until MessagePort lands (plan §Deferred #16);
     // allocating per dispatch keeps identity fresh per event,
