@@ -788,16 +788,13 @@ impl Frame {
 // `close(code?, reason?)`
 // ---------------------------------------------------------------------------
 
-/// `WebSocket.prototype.close(code?, reason?)` per WHATWG WebSockets
-/// §9.3.4.
-///
-/// Validation (runs BEFORE the state check so a CLOSING/CLOSED
-/// receiver still surfaces a bad-arg `InvalidAccessError` /
-/// `SyntaxError` — close() steps 1–2 precede the step 3 state check):
-/// - `code` `u16`, if present, must equal 1000 or fall in 3000..=4999.
-///   Anything else → `InvalidAccessError` (per §9.3.4 step 1).
-/// - `reason` `USVString`, if present, must be ≤ 123 **UTF-8 bytes**
-///   (NOT char count) → `SyntaxError` otherwise.
+/// WebSockets §3.1 close(code, reason) validates the arguments before
+/// branching on connection state in step 3.
+/// - Step 1 accepts a supplied code of 1000 or 3000 through 4999 after
+///   unsigned short conversion. Other codes raise an InvalidAccessError DOMException.
+/// - Step 2 checks the UTF-8 length of a supplied reason. Above 123 bytes,
+///   the VM raises an ECMAScript SyntaxError where step 2.2 requires a
+///   SyntaxError DOMException (#11-host-syntaxerror-domexception).
 ///
 /// After validation:
 /// - If already `CLOSING` or `CLOSED`, no-op (idempotent).
