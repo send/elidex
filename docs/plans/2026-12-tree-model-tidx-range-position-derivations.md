@@ -719,8 +719,13 @@ The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended
   ruling (PM 1384: no new accessor) → A. **The lines split between A and B** (Ideal over pragmatic against the
   ratified scope), so this memo keeps A, adds no accessor, and asks: does plan-review hold A with R-1's report
   rule, or return the scope to the PM for B?
-- Open for the PM: the widened text of facet (g) (§0.2 row 6, §13 IMP 1: the declared surface of change 3 grew
-  from one caller to two), the `childNodes` facet proposal (§0.2 row 11), the (c) mark on
+  **Resolution order (PM, 2026-12-03):** A goes to plan-review as planned. If R-1 / R-1b's medians exceed the
+  threshold (head median > 2 × base median, or > 250 ms), the PM decides B as a revision of PM 1384: Ideal over
+  pragmatic chooses B once a measurement shows the weight. This resolves the split without escalation to the user.
+- Decided by the PM (2026-12-03): facet (g) of `#11-selection-api-algorithm-conformance` is widened to
+  `setBaseAndExtent` (pmo appends it; §0.2 row 6, §13 IMP 1) and the `childNodes` facet is registered on
+  `#11-capped-walker-deep-element-processing` (pmo; §0.2 row 11); tidx's slice is unchanged.
+- Open for the PM: the (c) mark on
   `#11-live-range-bridge-wide-sibling-index` (§8), the facet of §0.2 row 5, and F-1's record once executed.
 - Lens splits: none in §0.3 item 3 or P-1 (every line on one side); one in OQ-3, asked above.
 
