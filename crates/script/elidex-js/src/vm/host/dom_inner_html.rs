@@ -1,7 +1,7 @@
 //! `Element` / `ShadowRoot` `innerHTML`, `outerHTML`, `setHTMLUnsafe`,
 //! and `getHTML` natives (HTML §8.5, DOM parsing and serialization APIs).
 //!
-//! The four members shared between Element and ShadowRoot routes through
+//! The innerHTML getter and setter, setHTMLUnsafe, and getHTML route through
 //! shared `*_for` helpers parameterised by a brand-check function
 //! pointer; only Element exposes `outerHTML` (per spec ShadowRoot has
 //! none — it is a DocumentFragment-rooted tree without a containing
