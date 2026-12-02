@@ -393,8 +393,8 @@ pub(super) fn native_element_get_attribute_names(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(entity) = entity_from_this(ctx, this) else {
-        // WHATWG §4.9.2 getAttributeNames — returns a list; we return
-        // an empty Array for unbound / non-HostObject receivers.
+        // DOM §4.9 defines Element.getAttributeNames(). This VM branch returns
+        // an empty Array when the receiver has no bound entity (VM-defined).
         return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
     };
     let names: Vec<String> = {
@@ -729,7 +729,7 @@ pub(super) fn native_element_toggle_attribute(
     let name = coerce_resolved_attr_name(ctx, entity, args)?;
 
     // `force` (second arg): undefined = toggle, true = ensure present,
-    // false = ensure absent.  WHATWG §4.9.2 toggleAttribute.
+    // false = ensure absent.  DOM §4.9, Element.toggleAttribute().
     let force: Option<bool> = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined => None,
         v => Some(super::super::coerce::to_boolean(ctx.vm, v)),
