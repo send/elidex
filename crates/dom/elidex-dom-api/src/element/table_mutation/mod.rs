@@ -282,34 +282,21 @@ fn set_section_impl(
 // Row collection (`<table>.rows` per HTML §4.9.1)
 // ---------------------------------------------------------------------------
 
-/// Spec-ordered `<table>.rows` — same algorithm as the `TableRows`
-/// LiveCollection walker, but materialised to a `Vec<Entity>` for
-/// the `insertRow` / `deleteRow` algorithms (which need indexable
-/// access without going through the wrapper-cache infra).
-fn collect_table_rows(table: Entity, dom: &EcsDom) -> Vec<Entity> {
+/// HTML §4.9.1 (`#dom-table-rows`): head rows, direct and body rows,
+/// then foot rows, in tree order within each group.
+pub(crate) fn collect_table_rows(table: Entity, dom: &EcsDom) -> Vec<Entity> {
+    let children = dom.child_list_uncapped(table);
     let mut rows = Vec::new();
-    if let Some(thead) = dom.first_child_with_tag(table, "thead") {
-        for tr in dom.children_iter(thead) {
-            if tag_eq_ci(dom, tr, "tr") {
-                rows.push(tr);
-            }
-        }
-    }
-    for child in dom.children_iter(table) {
-        if tag_eq_ci(dom, child, "tr") {
-            rows.push(child);
-        } else if tag_eq_ci(dom, child, "tbody") {
-            for tr in dom.children_iter(child) {
-                if tag_eq_ci(dom, tr, "tr") {
-                    rows.push(tr);
-                }
-            }
-        }
-    }
-    if let Some(tfoot) = dom.first_child_with_tag(table, "tfoot") {
-        for tr in dom.children_iter(tfoot) {
-            if tag_eq_ci(dom, tr, "tr") {
-                rows.push(tr);
+    for section in ["thead", "tbody", "tfoot"] {
+        for &child in &children {
+            if tag_eq_ci(dom, child, section) {
+                rows.extend(
+                    dom.child_list_uncapped(child)
+                        .into_iter()
+                        .filter(|&row| tag_eq_ci(dom, row, "tr")),
+                );
+            } else if section == "tbody" && tag_eq_ci(dom, child, "tr") {
+                rows.push(child);
             }
         }
     }

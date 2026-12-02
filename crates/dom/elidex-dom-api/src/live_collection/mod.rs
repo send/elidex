@@ -264,7 +264,11 @@ impl LiveCollection {
             CollectionFilter::DirectChildrenByTagName(tags) => {
                 populate_direct_children_with_tags(root, dom, tags, out);
             }
-            CollectionFilter::TableRows => populate_table_rows(root, dom, out),
+            CollectionFilter::TableRows => {
+                out.extend(crate::element::table_mutation::collect_table_rows(
+                    root, dom,
+                ));
+            }
             // All other filters: pre-order traversal of the subtree.
             // Shadow boundaries are respected because the child
             // iterators used by `traverse_descendants` skip
@@ -367,52 +371,6 @@ fn populate_direct_children_with_tags(
         let child_tag = tt.0.as_str();
         if tags.iter().any(|t| child_tag.eq_ignore_ascii_case(t)) {
             out.push(child);
-        }
-    }
-}
-
-/// `<table>.rows` walker per HTML §4.9.1: append all `<tr>` direct
-/// children of the **first** `<thead>` direct child (in tree order),
-/// then walk the table's direct children appending direct `<tr>`s and
-/// expanding `<tbody>` direct children's `<tr>`s, then append all
-/// `<tr>` direct children of the **first** `<tfoot>` direct child.
-///
-/// `thead`/`tfoot` themselves do NOT appear in the output — only
-/// their direct `<tr>` children (HTML §4.9.1 explicitly walks
-/// "rows of the table").  Multiple `<thead>` / `<tfoot>` direct
-/// children: HTML §4.9.1 specifies only the **first** `<thead>` and
-/// the **first** `<tfoot>` participate (additional ones are
-/// non-conforming and ignored).
-fn populate_table_rows(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
-    // Collect thead's direct <tr> children first.
-    let thead = dom.first_child_with_tag(root, "thead");
-    if let Some(thead) = thead {
-        for tr in dom.children_iter(thead) {
-            if matches_tag_ascii_ci(tr, "tr", dom) {
-                out.push(tr);
-            }
-        }
-    }
-    // Walk root's direct children: collect direct <tr>, expand <tbody>'s direct <tr>.
-    // <thead>/<tfoot> are skipped here (handled separately).
-    for child in dom.children_iter(root) {
-        if matches_tag_ascii_ci(child, "tr", dom) {
-            out.push(child);
-        } else if matches_tag_ascii_ci(child, "tbody", dom) {
-            for tr in dom.children_iter(child) {
-                if matches_tag_ascii_ci(tr, "tr", dom) {
-                    out.push(tr);
-                }
-            }
-        }
-    }
-    // Collect tfoot's direct <tr> children last.
-    let tfoot = dom.first_child_with_tag(root, "tfoot");
-    if let Some(tfoot) = tfoot {
-        for tr in dom.children_iter(tfoot) {
-            if matches_tag_ascii_ci(tr, "tr", dom) {
-                out.push(tr);
-            }
         }
     }
 }
