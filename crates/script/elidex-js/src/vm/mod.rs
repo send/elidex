@@ -688,13 +688,9 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) websocket_prototype: Option<ObjectId>,
-    /// `EventSource.prototype` (WHATWG HTML §9.2).  Chains
-    /// directly to `Object.prototype` (same scope decision as
-    /// `websocket_prototype`; the per-instance addEventListener
-    /// shim is a minimal CRIT-3 fold, not the full EventTarget
-    /// surface).  Carries readyState / url / withCredentials
-    /// accessors, close / addEventListener / removeEventListener
-    /// methods, and 3 `on*` handler getter/setter pairs.
+    /// `EventSource.prototype` inherits from `EventTarget.prototype` (HTML §9.2.2).
+    /// It holds the readyState, url and withCredentials accessors, the close
+    /// method and the three event handler accessors. Listener methods are inherited.
     /// `CONNECTING` / `OPEN` / `CLOSED` IDL constants installed
     /// on both the prototype and the `EventSource` constructor.
     /// `None` until `register_event_source_global()` runs.
