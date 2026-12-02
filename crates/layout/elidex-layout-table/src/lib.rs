@@ -71,7 +71,11 @@ fn cell_baseline(cell_lb: &LayoutBox) -> f32 {
 ///
 /// CSS 2.1 §17.2.1 Stage 2 Rule 3: any child of a table-row that is not a
 /// table-cell generates an anonymous table-cell wrapper.
-fn wrap_non_cell_content_in_rows(dom: &mut EcsDom, all_rows: &[RowInfo]) {
+fn wrap_non_cell_content_in_rows(
+    dom: &mut EcsDom,
+    all_rows: &[RowInfo],
+    pass: &mut elidex_ecs::ComposedTraversal,
+) {
     for row_info in all_rows {
         grid::wrap_non_matching_children(
             dom,
@@ -79,6 +83,7 @@ fn wrap_non_cell_content_in_rows(dom: &mut EcsDom, all_rows: &[RowInfo]) {
             Display::TableCell,
             Display::TableCell,
             "td",
+            pass,
         );
     }
 }
@@ -366,7 +371,8 @@ pub fn layout_table(
     }
 
     // Collect all rows (from row groups + direct rows).
-    let all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
+    let mut pass = elidex_ecs::ComposedTraversal::default();
+    let all_rows = collect_all_rows(dom, &row_groups, &direct_rows, &mut pass);
 
     // Identify thead/tfoot row groups for repetition in continuation fragments
     // (CSS 2.1 §17.5.4).
@@ -390,10 +396,10 @@ pub fn layout_table(
     });
 
     // Wrap non-cell content in rows (CSS 2.1 §17.2.1 Stage 2 Rule 3).
-    wrap_non_cell_content_in_rows(dom, &all_rows);
+    wrap_non_cell_content_in_rows(dom, &all_rows, &mut pass);
 
     // Build cell grid from rows.
-    let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows);
+    let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows, &mut pass);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells

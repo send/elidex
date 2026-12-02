@@ -55,6 +55,7 @@ pub fn build_paged_display_lists(
         // Build display list from the fragment's layout box.
         if !fragment.is_blank {
             let mut ctx = PaintContext {
+                traversal: elidex_ecs::ComposedTraversal::default(),
                 dom,
                 font_db,
                 font_cache: &mut font_cache,
@@ -224,6 +225,7 @@ pub fn build_paged_display_lists_interleaved(
             let continuations = collect_continuation_entities(prev_token);
 
             let mut ctx = PaintContext {
+                traversal: elidex_ecs::ComposedTraversal::default(),
                 dom: &*dom,
                 font_db,
                 font_cache: &mut font_cache,

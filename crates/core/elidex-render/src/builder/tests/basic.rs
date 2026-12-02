@@ -261,3 +261,102 @@ fn whitespace_only_text_node_skipped() {
     // Whitespace-only text should produce no display items.
     assert!(dl.0.is_empty());
 }
+
+/// Each block slot remains a separate node in the composed walk. Only assigned
+/// children have a background, and their disjoint boxes identify paint order.
+fn sibling_block_slots(n: u16) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) {
+    use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox};
+
+    let block = ComputedStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let (mut dom, host) = setup_block_element(block.clone(), LayoutBox::default());
+    let root = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let mut members = Vec::new();
+    for i in 0..n {
+        let name = i.to_string();
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.set_attribute(slot, "name", &name);
+        dom.set_attribute(child, "slot", &name);
+        assert!(dom.append_child(root, slot));
+        assert!(dom.append_child(host, child));
+        let bounds = LayoutBox {
+            content: Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 10.0),
+            ..Default::default()
+        };
+        dom.world_mut()
+            .insert(slot, (block.clone(), bounds.clone()))
+            .unwrap();
+        dom.world_mut()
+            .insert(
+                child,
+                (
+                    ComputedStyle {
+                        background_color: CssColor::RED,
+                        ..block.clone()
+                    },
+                    bounds,
+                ),
+            )
+            .unwrap();
+        members.push(child);
+    }
+    (dom, members)
+}
+
+#[test]
+fn hit_test_sibling_block_slots_uses_linear_projection_work() {
+    for n in [16, 32] {
+        let (dom, members) = sibling_block_slots(n);
+        let before = dom.slot_work_fixture();
+        let hit = elidex_layout::hit_test(
+            &dom,
+            elidex_plugin::Point::new(f32::from(n) * 10.0 - 5.0, 5.0),
+        );
+        let after = dom.slot_work_fixture();
+        assert_eq!(hit.map(|result| result.entity), members.last().copied());
+        let lookups = after[1] - before[1];
+        assert!(
+            lookups <= 2 * usize::from(n),
+            "{n} slots: {lookups} name lookups"
+        );
+        assert_eq!(after[2], before[2]);
+    }
+}
+
+#[test]
+fn paint_sibling_block_slots_uses_linear_projection_work() {
+    let fonts = elidex_text::FontDatabase::new();
+    for n in [16, 32] {
+        let (dom, _) = sibling_block_slots(n);
+        let before = dom.slot_work_fixture();
+        let list = build_display_list(&dom, &fonts);
+        let after = dom.slot_work_fixture();
+        let rects: Vec<_> = list
+            .0
+            .iter()
+            .filter_map(|item| match item {
+                crate::display_list::DisplayItem::SolidRect { rect, color }
+                    if *color == elidex_plugin::CssColor::RED =>
+                {
+                    Some(*rect)
+                }
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<_> = (0..n)
+            .map(|i| Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 10.0))
+            .collect();
+        assert_eq!(rects, expected);
+        let lookups = after[1] - before[1];
+        assert!(
+            lookups <= 2 * usize::from(n),
+            "{n} slots: {lookups} name lookups"
+        );
+        assert_eq!(after[2], before[2]);
+    }
+}

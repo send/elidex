@@ -167,16 +167,6 @@ fn composed_children_slot_assigned() {
     let slot = elem(&mut dom, "slot");
     dom.append_child(sr, slot);
 
-    // Assign light child to slot.
-    dom.world_mut()
-        .insert_one(
-            slot,
-            SlotAssignment {
-                assigned_nodes: vec![light],
-            },
-        )
-        .unwrap();
-
     let composed = dom.composed_children(slot);
     assert_eq!(composed, vec![light]);
 }
@@ -187,16 +177,6 @@ fn composed_children_slot_fallback() {
     let slot = elem(&mut dom, "slot");
     let fallback = dom.create_text_ownerless_fixture("fallback");
     dom.append_child(slot, fallback);
-
-    // Empty SlotAssignment — should return slot's own children (fallback).
-    dom.world_mut()
-        .insert_one(
-            slot,
-            SlotAssignment {
-                assigned_nodes: vec![],
-            },
-        )
-        .unwrap();
 
     let composed = dom.composed_children(slot);
     assert_eq!(composed, vec![fallback]);
@@ -385,7 +365,7 @@ fn slot_assign_manual_mode_success() {
 }
 
 #[test]
-fn slot_assign_named_mode_rejects() {
+fn slot_assign_named_mode_preserves_named_distribution() {
     let mut dom = EcsDom::new();
     let host = elem(&mut dom, "div");
     let sr = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
@@ -393,10 +373,7 @@ fn slot_assign_named_mode_rejects() {
     assert!(dom.append_child(sr, slot));
     let a = elem(&mut dom, "span");
     assert!(dom.append_child(host, a));
-    assert_eq!(
-        dom.slot_assign(slot, vec![a]),
-        Err(SlotAssignError::NotManualMode)
-    );
+    assert_eq!(dom.slot_assign(slot, vec![a]), Ok(vec![]));
 }
 
 #[test]
@@ -426,19 +403,13 @@ fn slot_assign_validation_errors() {
         Err(SlotAssignError::NotASlot)
     );
 
-    // NotHostChild — the node is NOT a child of the host
+    // Ineligible nodes may acquire manual intent before insertion.
     let stray = elem(&mut dom, "span");
-    assert_eq!(
-        dom.slot_assign(slot, vec![stray]),
-        Err(SlotAssignError::NotHostChild)
-    );
+    assert_eq!(dom.slot_assign(slot, vec![stray]), Ok(vec![]));
 
-    // NoShadowRoot — the slot isn't inside a shadow tree
+    // A detached slot also accepts manual intent.
     let orphan_slot = elem(&mut dom, "slot");
-    assert_eq!(
-        dom.slot_assign(orphan_slot, vec![]),
-        Err(SlotAssignError::NoShadowRoot)
-    );
+    assert_eq!(dom.slot_assign(orphan_slot, vec![]), Ok(vec![]));
 }
 
 #[test]
@@ -510,4 +481,391 @@ fn removing_light_child_of_shadow_root_clears_focus() {
         !still_focused,
         "focus reset runs even when the Remove event is shadow-suppressed"
     );
+}
+
+#[test]
+fn manual_reinsert_separates_live_membership_from_publication() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    let x = elem(&mut dom, "span");
+    let y = elem(&mut dom, "span");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(host, x));
+    assert!(dom.append_child(host, y));
+    dom.slot_assign(slot, vec![x, y]).unwrap();
+    assert!(dom.remove_child(host, x));
+    assert_eq!(dom.composed_children(slot), vec![y]);
+    assert_eq!(dom.assigned_nodes(slot, false), vec![y]);
+    assert!(dom.append_child(host, x));
+    assert_eq!(dom.assigned_nodes(slot, false), vec![y]);
+    assert_eq!(dom.assigned_nodes(slot, true), vec![x, y]);
+}
+
+fn summary_host(dom: &mut EcsDom, doc: Entity) -> (Entity, Entity, Entity) {
+    let host = elem(dom, "div");
+    assert!(dom.append_child(doc, host));
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let primary = elem(dom, "slot");
+    let secondary = elem(dom, "slot");
+    assert!(dom.insert_children_before(root, &[primary, secondary], None));
+    assert!(dom.set_summary_slots(host, crate::SummarySlots { primary, secondary }));
+    (host, primary, secondary)
+}
+
+#[test]
+fn summary_assignment_at_old_and_new_move_points() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (h1, p1, s1) = summary_host(&mut dom, doc);
+    let (h2, p2, s2) = summary_host(&mut dom, doc);
+    let a = elem(&mut dom, "summary");
+    let b = elem(&mut dom, "summary");
+    let c = elem(&mut dom, "summary");
+    assert!(dom.insert_children_before(h1, &[a, b], None));
+    assert!(dom.append_child(h2, c));
+    let mut phases = Vec::new();
+    let (ok, changes) = dom.with_slot_changes(|dom| {
+        dom.move_for_slot_steps(a, h2, Some(c), |dom| {
+            for slot in [p1, s1, p2, s2] {
+                assert_eq!(
+                    dom.assigned_nodes(slot, false),
+                    dom.checked_composed_children(slot).0
+                );
+            }
+            phases.push((
+                [p1, s1, p2, s2].map(|slot| dom.assigned_nodes(slot, false)),
+                dom.current_assigned_slot(a, false),
+            ));
+        })
+    });
+    assert!(ok);
+    assert_eq!(
+        phases,
+        vec![
+            ([vec![b], vec![], vec![c], vec![]], None),
+            ([vec![b], vec![], vec![a], vec![c]], Some(p2))
+        ]
+    );
+    // Unlink removes a from p1 before the UA rule assigns b there.
+    assert_eq!(changes, vec![p1, p1, s1, p2, s2]);
+    let mut reordered = Vec::new();
+    let (ok, _) = dom.with_slot_changes(|dom| {
+        dom.move_for_slot_steps(a, h2, None, |dom| {
+            reordered.push((dom.assigned_nodes(p2, false), dom.assigned_nodes(s2, false)));
+        })
+    });
+    assert!(ok);
+    assert_eq!(reordered, vec![(vec![c], vec![]), (vec![c], vec![a])]);
+    let (ok, changes) = dom.with_slot_changes(|dom| {
+        dom.move_for_slot_steps(a, h1, Some(c), |_| panic!("invalid move"))
+    });
+    assert!(!ok);
+    assert!(changes.is_empty());
+}
+
+#[test]
+fn changing_light_slot_publishes_old_slot_first() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let a = elem(&mut dom, "slot");
+    let b = elem(&mut dom, "slot");
+    dom.set_attribute(b, "name", "b");
+    assert!(dom.insert_children_before(root, &[a, b], None));
+    let x = elem(&mut dom, "span");
+    dom.set_attribute(x, "slot", "b");
+    assert!(dom.append_child(host, x));
+    let (_, trace) = dom.with_slot_changes(|dom| dom.remove_attribute(x, "slot"));
+    assert_eq!(trace, vec![b, a]);
+    assert_eq!(dom.assigned_nodes(a, false), vec![x]);
+    let (_, trace) =
+        dom.with_slot_changes(|dom| dom.set_attribute_without_dispatch(x, "slot", "b"));
+    assert_eq!(trace, vec![a, b]);
+    let (_, trace) = dom.with_slot_changes(|dom| dom.set_attribute(x, "slot", "b"));
+    assert!(trace.is_empty());
+    let (_, trace) = dom.with_slot_changes(|dom| dom.set_attribute(a, "name", "b"));
+    assert_eq!(trace, vec![a, b]);
+}
+
+#[test]
+fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication() {
+    for break_first in [false, true] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom
+            .attach_shadow_with_init(
+                host,
+                ShadowInit {
+                    slot_assignment: SlotAssignmentMode::Manual,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let s = elem(&mut dom, "slot");
+        let other = elem(&mut dom, "slot");
+        assert!(dom.insert_children_before(root, &[s, other], None));
+        let z = elem(&mut dom, "p");
+        let x = elem(&mut dom, "p");
+        let y = elem(&mut dom, "p");
+        assert!(dom.insert_children_before(host, &[z, x, y], None));
+        dom.slot_assign(s, vec![x, y]).unwrap();
+        let bad = if break_first { x } else { y };
+        let previous = dom.get_prev_sibling(bad);
+        dom.world
+            .get::<&mut TreeRelation>(bad)
+            .unwrap()
+            .prev_sibling = None;
+        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![other]));
+        let (prefix, stop) = dom.checked_composed_children(s);
+        assert_eq!(prefix, if break_first { vec![] } else { vec![x] });
+        assert_eq!(stop, Err(StructuralStop::InconsistentLink(bad)));
+        assert_eq!(dom.assigned_nodes(s, false), vec![x, y]);
+        for member in [x, y] {
+            assert_eq!(dom.historical_assigned_slot(member), Some(s));
+        }
+        dom.world
+            .get::<&mut TreeRelation>(bad)
+            .unwrap()
+            .prev_sibling = previous;
+        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![]));
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.remove_child(host, y)),
+            (true, vec![s])
+        );
+    }
+}
+
+#[test]
+fn manual_transfer_across_roots_moves_intent_before_prior_publication() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut hosts = Vec::new();
+    for _ in 0..2 {
+        let h = elem(&mut dom, "div");
+        assert!(dom.append_child(doc, h));
+        let root = dom
+            .attach_shadow_with_init(
+                h,
+                ShadowInit {
+                    slot_assignment: SlotAssignmentMode::Manual,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let s = elem(&mut dom, "slot");
+        assert!(dom.append_child(root, s));
+        hosts.push((h, s));
+    }
+    let [(h1, s1), (h2, s2)] = hosts[..] else {
+        unreachable!()
+    };
+    let x = elem(&mut dom, "span");
+    assert!(dom.append_child(h1, x));
+    assert_eq!(dom.slot_assign(s1, vec![x]), Ok(vec![s1]));
+    assert_eq!(dom.slot_assign(s2, vec![x]), Ok(vec![]));
+    assert_eq!(dom.assigned_nodes(s1, false), vec![x]);
+    assert_eq!(dom.current_assigned_slot(x, false), None);
+    assert_eq!(dom.historical_assigned_slot(x), Some(s1));
+    assert!(dom.append_child(h2, x));
+    assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
+    assert!(dom.assigned_nodes(s1, false).is_empty());
+    assert!(dom.assigned_nodes(s2, false).is_empty());
+}
+
+#[test]
+fn named_publication_accounts_for_each_physical_edge_and_first_name() {
+    for (names, wrappers) in [(16, 16), (32, 32), (16, 32)] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+        let mut first = None;
+        for n in 0..names {
+            let name = n.to_string();
+            let slot = elem(&mut dom, "slot");
+            dom.set_attribute(slot, "name", &name);
+            assert!(dom.append_child(root, slot));
+            let member = elem(&mut dom, "div");
+            dom.set_attribute(member, "slot", &name);
+            assert!(dom.append_child(host, member));
+            first.get_or_insert((slot, member));
+        }
+        let (slot, member) = first.unwrap();
+        let duplicate = elem(&mut dom, "slot");
+        dom.set_attribute(duplicate, "name", "0");
+        assert!(dom.append_child(root, duplicate));
+        let nested = elem(&mut dom, "div");
+        assert!(dom.append_child(root, nested));
+        let nested_root = dom.attach_shadow(nested, ShadowRootMode::Open).unwrap();
+        let hidden = elem(&mut dom, "slot");
+        assert!(dom.append_child(nested_root, hidden));
+        for _ in 0..wrappers {
+            let child = elem(&mut dom, "span");
+            assert!(dom.append_child(root, child));
+        }
+        let before = dom.slot_work_fixture();
+        assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
+        let after = dom.slot_work_fixture();
+        let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
+        eprintln!("publication names={names} wrappers={wrappers} edges={edges} lookups={lookups} writes={writes}");
+        assert_eq!(lookups, names * 2 + 1);
+        assert_eq!(writes, names + 1);
+        assert!(edges >= 2 * names + wrappers && edges <= 3 * (names * 2 + wrappers + 4));
+        assert_eq!(dom.current_assigned_slot(member, true), None);
+        assert_eq!(dom.current_assigned_slot(member, false), Some(slot));
+        assert!(dom.assigned_nodes(duplicate, false).is_empty());
+    }
+}
+
+#[test]
+fn slot_attribute_publishes_newly_eligible_manual_member() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "div");
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let child = elem(&mut dom, "span");
+    assert!(dom.slot_assign(slot, vec![child]).unwrap().is_empty());
+    assert_eq!(
+        dom.with_slot_changes(|dom| dom.append_child(host, child)),
+        (true, vec![])
+    );
+    assert_eq!(dom.current_assigned_slot(child, false), Some(slot));
+    assert_eq!(dom.historical_assigned_slot(child), None);
+    assert!(dom.assigned_nodes(slot, false).is_empty());
+    let (_, changed) = dom.with_slot_changes(|dom| dom.set_attribute(child, "slot", "x"));
+    assert_eq!(dom.assigned_nodes(slot, false), vec![child]);
+    assert_eq!(changed, vec![slot]);
+    assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+}
+
+#[test]
+fn removing_shadow_child_publishes_tree_only_for_inclusive_slot_descendants() {
+    for moving in [false, true] {
+        for contains_slot in [false, true] {
+            let mut dom = EcsDom::new();
+            let host = elem(&mut dom, "div");
+            let root = dom
+                .attach_shadow_with_init(
+                    host,
+                    ShadowInit {
+                        slot_assignment: SlotAssignmentMode::Manual,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let slot = elem(&mut dom, "slot");
+            let removed = elem(&mut dom, "span");
+            if contains_slot {
+                let nested = elem(&mut dom, "slot");
+                assert!(dom.append_child(removed, nested));
+            }
+            assert!(dom.insert_children_before(root, &[slot, removed], None));
+            let x = elem(&mut dom, "p");
+            dom.slot_assign(slot, vec![x]).unwrap();
+            assert!(dom.append_child(host, x));
+            assert!(dom.assigned_nodes(slot, false).is_empty());
+            assert_eq!(dom.current_assigned_slot(x, false), Some(slot));
+            assert_eq!(dom.historical_assigned_slot(x), None);
+            let expected: Vec<_> = contains_slot.then_some(x).into_iter().collect();
+            let check_unlink = |dom: &EcsDom| {
+                assert_eq!(dom.assigned_nodes(slot, false), expected);
+                assert_eq!(
+                    dom.historical_assigned_slot(x),
+                    contains_slot.then_some(slot)
+                );
+            };
+            if moving {
+                let (ok, changes) = dom.with_slot_changes(|dom| {
+                    dom.move_for_slot_steps(removed, root, Some(slot), |dom| {
+                        if dom.get_parent(removed).is_none() {
+                            check_unlink(dom);
+                        }
+                    })
+                });
+                assert!(ok);
+                assert_eq!(changes, vec![slot]);
+                assert_eq!(dom.assigned_nodes(slot, false), vec![x]);
+            } else {
+                let (ok, changes) = dom.with_slot_changes(|dom| dom.remove_child(root, removed));
+                assert!(ok);
+                check_unlink(&dom);
+                assert_eq!(
+                    changes,
+                    contains_slot
+                        .then_some(slot)
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publication() {
+    for mode in [SlotAssignmentMode::Named, SlotAssignmentMode::Manual] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "div");
+        let root = dom
+            .attach_shadow_with_init(
+                host,
+                ShadowInit {
+                    slot_assignment: mode,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let slot = elem(&mut dom, "slot");
+        assert!(dom.append_child(root, slot));
+        let [x, y, z] = std::array::from_fn(|_| elem(&mut dom, "p"));
+        assert!(dom.insert_children_before(host, &[x, y, z], None));
+        dom.slot_assign(slot, vec![x, y, z]).unwrap();
+        assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
+        dom.world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (vec![x, y], Err(StructuralStop::Repeated(x))),
+            "{mode:?}"
+        );
+        for member in [x, y] {
+            assert_eq!(dom.current_assigned_slot(member, false), Some(slot));
+        }
+        assert_eq!(dom.current_assigned_slot(z, false), None);
+        let writes = dom.slot_work_fixture()[2];
+        assert_eq!(
+            dom.with_slot_changes(|dom| dom.slot_assign(slot, vec![x, y, z])),
+            (Ok(vec![]), vec![])
+        );
+        assert_eq!(dom.slot_work_fixture()[2], writes);
+        assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
+        for member in [x, y, z] {
+            assert_eq!(dom.historical_assigned_slot(member), Some(slot));
+        }
+    }
 }

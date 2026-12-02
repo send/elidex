@@ -226,6 +226,7 @@ impl EcsDom {
             self.reconcile_attribute_derived_components(entity, name);
             self.rev_version(entity);
             self.sync_cached_attr_value(entity, name, value);
+            self.slot_attribute_changed(entity, name, old_value.as_deref(), Some(value));
         }
         (did_set, old_value)
     }
@@ -318,6 +319,7 @@ impl EcsDom {
         // attribute-filtered live collections — distinct from the
         // observable mutation record gated here.
         if old_value.is_some() {
+            self.slot_attribute_changed(entity, name, old_value.as_deref(), None);
             let event = MutationEvent::AttributeChange {
                 node: entity,
                 name,

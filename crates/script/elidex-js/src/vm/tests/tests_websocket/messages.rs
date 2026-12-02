@@ -39,11 +39,9 @@ fn onmessage_fires_with_string_data_message_event() {
 
 #[test]
 fn onmessage_origin_is_ws_url_origin_not_page_origin() {
-    // Regression: WHATWG §9.3.7 requires the MessageEvent.origin to
-    // be the WebSocket URL's origin (the SERVER's origin), NOT the
-    // page's origin.  The page is at http://example.com but the WS
-    // is to ws://different.example.org so the two are visibly
-    // distinct.
+    // Dispatch of the injected message during CONNECTING is VM-defined.
+    // WebSockets §4 message-received step 1 would return here. For an OPEN
+    // socket, step 3 sets origin to the serialized WebSocket URL origin.
     with_ws_vm(false, |vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -76,8 +74,9 @@ fn onmessage_data_is_blob_when_binary_type_is_blob() {
         inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![1, 2, 3, 4]));
         assert_eval_bool(vm, "_dataKind", true);
         assert_eval_number(vm, "_size", 4.0);
-        // WHATWG §9.3.7: Blob `type` is the empty string for WS
-        // binary messages (no spec-mandated MIME).
+        // Dispatch during CONNECTING is VM-defined. WebSockets §4 message-received
+        // step 1 would return here. For an OPEN socket in blob mode, step 2
+        // uses the raw bytes. An undetermined Blob type reads as "" (File API §3.2).
         assert_eval_string(vm, "_mime", "");
     });
 }
@@ -179,9 +178,9 @@ fn onerror_fires_plain_event() {
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_string(vm, "_evts[0].t", "error");
         assert_eval_bool(vm, "_evts[0].tg", true);
-        // Plain Event has no `message` field — accessing it returns
-        // undefined (NOT the broker's error string, intentionally
-        // opaque per WHATWG §9.3.7).
+        // WebSockets §4 connection-closed step 2 fires error for a required
+        // connection failure or a socket closed after being flagged as full.
+        // This fixture injects the failure directly to check the plain Event shape.
         assert_eval_bool(vm, "_evts[0].msg === undefined", true);
     });
 }

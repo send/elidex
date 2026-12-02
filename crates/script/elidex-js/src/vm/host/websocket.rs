@@ -54,8 +54,8 @@
 //!   ArrayBufferView)` IDL union. The VM rejects unbranded objects where
 //!   WebIDL §3.2.25 uses the string arm (#11-websocket-send-string-union-fallback). State semantics:
 //!   throw `InvalidStateError` ONLY on CONNECTING; CLOSING/CLOSED
-//!   silently discard the transmission BUT still increment
-//!   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
+//!   skip transmission. Each nonthrowing send counts the payload bytes toward
+//!   `bufferedAmount` (WebSockets §3.1, send step 2).
 //! - `close(code?, reason?)` — code u16 ∈ {1000} ∪ \[3000,4999\]
 //!   (`InvalidAccessError` otherwise), reason ≤ 123 UTF-8 bytes
 //!   (`SyntaxError` otherwise), idempotent if CLOSING/CLOSED.
@@ -72,22 +72,8 @@
 //!   `tick_network` → `dispatch_realtime_event` (see
 //!   `vm/host/fetch_tick.rs` + `vm/host/websocket_dispatch.rs`).
 //!
-//! ### Asymmetry with EventSource: no `addEventListener` in this PR
-//!
-//! WebSocket inherits `EventTarget` per WHATWG §9.3, so spec-correct
-//! `ws.addEventListener("message", cb)` should work — but this PR
-//! ships the minimal shim ONLY on
-//! [`super::event_source`] because SSE's named-event delivery
-//! (`event: notification\ndata: ...`) is silently lost without it
-//! (spec-violating user-data loss).  WebSocket's surface is
-//! covered by `onopen` / `onmessage` / `onerror` / `onclose` alone
-//! — losing the listener registry only drops the redundant
-//! handler-mode access, not protocol-level data.  Full
-//! `EventTarget` integration for both surfaces is tracked as
-//! defer slot `#11-realtime-event-listeners`.
-//!
-//! Phase 3 (EventSource) and Phase 4 (constants / cross-cutting
-//! polish) land in follow-up commits on the same branch.
+//! WebSocket inherits from EventTarget (WebSockets §3.1). Its prototype
+//! chains to EventTarget.prototype, where instances find `addEventListener`.
 //!
 //! ### Spec divergence note: `close()` with no code argument
 //!
@@ -665,8 +651,8 @@ fn native_ws_set_binary_type(
 /// - `CONNECTING` → throw `InvalidStateError` BEFORE any coercion
 ///   (spec step 1 runs before step 2 "extract bytes").
 /// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
-/// - `CLOSING` / `CLOSED` → silently DROP the transmission but STILL
-///   increment `bufferedAmount` by the payload byte length (send step 2).
+/// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
+///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

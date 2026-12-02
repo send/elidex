@@ -13,11 +13,11 @@ fn ordinary_and_selected_fallback_protect_owner_at_first_and_later_edges() {
         for after_first in [false, true] {
             let mut dom = EcsDom::new();
             let owner = elem(&mut dom, tag);
-            assert_eq!(dom.checked_structural_children(owner), (vec![], Ok(())));
+            assert_eq!(dom.checked_composed_children(owner), (vec![], Ok(())));
             let first = append(&mut dom, owner);
             let tail = append(&mut dom, owner);
             assert_eq!(
-                dom.checked_structural_children(owner),
+                dom.checked_composed_children(owner),
                 (vec![first, tail], Ok(()))
             );
             let prior = after_first.then_some(first);
@@ -36,10 +36,18 @@ fn ordinary_and_selected_fallback_protect_owner_at_first_and_later_edges() {
             rel.parent = Some(owner);
             rel.prev_sibling = prior;
             drop(rel);
-            assert_eq!(
-                dom.checked_structural_children(owner),
-                (prior.into_iter().collect(), Err(InconsistentLink(owner)))
-            );
+            // The already-selected physical branch rejects the forged incoming
+            // edge. A fresh slot lookup must first prove its ancestry.
+            let physical = (prior.into_iter().collect(), Err(InconsistentLink(owner)));
+            assert_eq!(dom.checked_structural_children(owner), physical);
+            if tag == "slot" {
+                assert_eq!(
+                    dom.checked_composed_children(owner),
+                    (vec![], Err(Repeated(owner)))
+                );
+            } else {
+                assert_eq!(dom.checked_composed_children(owner), physical);
+            }
         }
     }
 }
@@ -56,7 +64,7 @@ fn missing_relations_stop_at_the_first_unverified_entity() {
         dom.world.remove_one::<TreeRelation>(missing).unwrap();
         let prefix = if offset == 2 { vec![a] } else { vec![] };
         assert_eq!(
-            dom.checked_structural_children(p),
+            dom.checked_composed_children(p),
             (prefix, Err(MissingRelation(missing)))
         );
     }
@@ -81,7 +89,7 @@ fn broken_backlinks_never_admit_the_candidate() {
             drop(rel);
             let prefix = if first { vec![] } else { vec![a] };
             assert_eq!(
-                dom.checked_structural_children(p),
+                dom.checked_composed_children(p),
                 (prefix, Err(InconsistentLink(candidate)))
             );
         }
@@ -119,7 +127,7 @@ fn endpoints_and_repeat_preserve_precise_prefix() {
             }
         };
         assert_eq!(
-            dom.checked_structural_children(p),
+            dom.checked_composed_children(p),
             (expected.0, Err(expected.1))
         );
     }
@@ -133,11 +141,11 @@ fn open_and_closed_redirects_keep_light_and_shadow_lists_distinct() {
         let r = dom.attach_shadow(h, mode).unwrap();
         let light = append(&mut dom, h);
         assert_eq!(dom.children(h), vec![light]);
-        assert_eq!(dom.checked_structural_children(h), (vec![], Ok(())));
+        assert_eq!(dom.checked_composed_children(h), (vec![], Ok(())));
         assert_eq!(dom.checked_shadow_host(r), Ok(Some(h)));
         let a = append(&mut dom, r);
         let b = append(&mut dom, r);
-        assert_eq!(dom.checked_structural_children(h), (vec![a, b], Ok(())));
+        assert_eq!(dom.checked_composed_children(h), (vec![a, b], Ok(())));
     }
 }
 
@@ -163,7 +171,7 @@ fn redirect_rejects_either_protected_identity() {
                 incoming.prev_sibling = later.then_some(a);
             }
             assert_eq!(
-                dom.checked_structural_children(h),
+                dom.checked_composed_children(h),
                 (
                     if later { vec![a] } else { vec![] },
                     Err(InconsistentLink(target))
@@ -190,7 +198,7 @@ fn malformed_redirect_rejected_before_descent() {
         assert_eq!(dom.composed_children(h), public_children);
         assert_eq!(dom.checked_shadow_host(target), Ok(inverse));
         assert_eq!(
-            dom.checked_structural_children(h),
+            dom.checked_composed_children(h),
             (vec![], Err(InvalidRedirect(target)))
         );
         assert_eq!(dom.checked_shadow_host(r), Err(InvalidRedirect(r)));
@@ -203,7 +211,7 @@ fn malformed_redirect_rejected_before_descent() {
     drop(links);
     assert_eq!(dom.checked_shadow_host(r), Err(InvalidRedirect(r)));
     assert_eq!(
-        dom.checked_structural_children(h),
+        dom.checked_composed_children(h),
         (vec![], Err(InvalidRedirect(r)))
     );
 }
@@ -215,11 +223,11 @@ fn physically_attached_root_must_name_its_requesting_host() {
     let other_host = elem(&mut dom, "section");
     let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let child = append(&mut dom, root);
-    assert_eq!(dom.checked_structural_children(host), (vec![child], Ok(())));
+    assert_eq!(dom.checked_composed_children(host), (vec![child], Ok(())));
     dom.world.get::<&mut ShadowRoot>(root).unwrap().host = other_host;
     assert_eq!(dom.composed_children(host), vec![child]);
     assert_eq!(
-        dom.checked_structural_children(host),
+        dom.checked_composed_children(host),
         (vec![], Err(InvalidRedirect(root)))
     );
     assert_eq!(dom.checked_shadow_host(root), Err(InvalidRedirect(root)));
@@ -233,7 +241,7 @@ fn absent_and_present_stale_redirects() {
     let r = dom.attach_shadow(h, ShadowRootMode::Open).unwrap();
     dom.destroy_entity(r);
     assert!(dom.world.get::<&ShadowHost>(h).is_err());
-    assert_eq!(dom.checked_structural_children(h), (vec![light], Ok(())));
+    assert_eq!(dom.checked_composed_children(h), (vec![light], Ok(())));
     assert_eq!(dom.composed_children(h), vec![light]);
     let replacement = elem(&mut dom, "div");
     assert_eq!(replacement.id(), r.id());
@@ -244,7 +252,7 @@ fn absent_and_present_stale_redirects() {
     assert_eq!(dom.world.get::<&ShadowHost>(h).unwrap().shadow_root, r);
     assert_eq!(dom.composed_children(h), vec![light]);
     assert_eq!(
-        dom.checked_structural_children(h),
+        dom.checked_composed_children(h),
         (vec![], Err(InvalidRedirect(r)))
     );
 }
@@ -257,13 +265,13 @@ fn filtered_internal_node_is_counted_for_order_and_cycle_detection() {
     let light = append(&mut dom, host);
     // Exercise the physical-list projection, including its internal first entry.
     dom.world.remove_one::<ShadowHost>(host).unwrap();
-    assert_eq!(dom.checked_structural_children(host), (vec![light], Ok(())));
+    assert_eq!(dom.checked_composed_children(host), (vec![light], Ok(())));
     dom.world
         .get::<&mut TreeRelation>(root)
         .unwrap()
         .next_sibling = Some(root);
     assert_eq!(
-        dom.checked_structural_children(host),
+        dom.checked_composed_children(host),
         (vec![], Err(Repeated(root)))
     );
 }
@@ -291,14 +299,14 @@ fn wide_lists_have_one_step_per_physical_edge() {
         let host = elem(&mut dom, "div");
         let lights = wide_children(&mut dom, host, width);
         assert_eq!(dom.children(host), lights[..MAX_ANCESTOR_DEPTH]);
-        let (verified, completion) = dom.checked_structural_children(host);
+        let (verified, completion) = dom.checked_composed_children(host);
         assert_eq!(verified, lights);
         assert_eq!(completion, Ok(()));
         let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
         let nested = dom.attach_shadow(lights[0], ShadowRootMode::Open).unwrap();
         let first = append(&mut dom, root);
         STRUCTURAL_EDGE_STEPS.with(|count| count.set(0));
-        assert_eq!(dom.checked_structural_children(host), (vec![first], Ok(())));
+        assert_eq!(dom.checked_composed_children(host), (vec![first], Ok(())));
         assert_eq!(STRUCTURAL_EDGE_STEPS.with(std::cell::Cell::get), width + 2);
         // An internal root before the cap consumes one physical step in the public list.
         let owner = lights[0];
@@ -307,7 +315,7 @@ fn wide_lists_have_one_step_per_physical_edge() {
         let visible = wide_children(&mut dom, owner, width);
         STRUCTURAL_EDGE_STEPS.with(|count| count.set(0));
         assert_eq!(dom.children(owner), visible[..MAX_ANCESTOR_DEPTH - 1]);
-        assert_eq!(dom.checked_structural_children(owner), (visible, Ok(())));
+        assert_eq!(dom.checked_composed_children(owner), (visible, Ok(())));
         assert_eq!(STRUCTURAL_EDGE_STEPS.with(std::cell::Cell::get), width + 1);
     }
 }

@@ -127,54 +127,21 @@ pub fn convert_arg_source_records(dom: &EcsDom, node: Entity) -> Vec<MutationRec
 /// step-4.2 fragment record
 /// (`addedNodes`=«», `removedNodes`=nodes; queued even when the enclosing insert
 /// is suppressed — the step "intentionally does not pay attention to
-/// suppressObservers"), then move each child into the tree via `link_each` (the
-/// step-7 "for each node in nodes" per-node relink, which runs the per-node
-/// insertion steps + custom-element reactions through the `EcsDom` primitive).
-///
-/// Returns `None` for an **empty** fragment (count 0 → §4.2.3 insert step 3
-/// early return: no records at all), or when **no** child actually relinked.
-/// `link_each` performs the append or insert-before the caller needs, returning
-/// whether the per-node relink succeeded, and is the One-issue-one-way home for
-/// the fragment-children move (the canonical record-producing expansion — the
-/// record-free `insert_node_expanding_fragment` that previously lived in
-/// `elidex-dom-api` was retired onto this in B1.2b).
-///
-/// The records are built from the children that **actually relinked** (not the raw
-/// step-1 snapshot): the per-node `EcsDom` primitive rejects a relink whose child
-/// would create a cycle / is destroyed, in which case that child stays in the
-/// fragment and must NOT appear in `addedNodes`/`removedNodes`. Callers run the
-/// §4.2.3 step-2 ancestor check (`is_ancestor_or_self(fragment, parent)`) BEFORE
-/// calling this, so no child can be an ancestor of `parent` and every child
-/// relinks (`moved == nodes`); the per-child filter is then defence-in-depth that
-/// keeps the records truthful by construction rather than trusting that invariant.
+/// suppressObservers"). ECS validates the full destination batch, runs each
+/// insertion's steps, then the destination's children-changed steps once.
+/// Empty fragments and invalid batches produce no records.
 fn expand_fragment(
     dom: &mut EcsDom,
     fragment: Entity,
-    mut link_each: impl FnMut(&mut EcsDom, Entity) -> bool,
+    parent: Entity,
+    reference: Option<Entity>,
 ) -> Option<(MutationRecord, Vec<Entity>)> {
-    // step 1, static snapshot — `child_list_uncapped` (NOT `children_iter`, which
-    // truncates at MAX_ANCESTOR_DEPTH): §4.2.3 operates on ALL the fragment's
-    // children, so a >cap fragment must not silently drop its tail.
-    let nodes: Vec<Entity> = dom.child_list_uncapped(fragment);
-    if nodes.is_empty() {
-        return None; // step 3: count 0 → return
-    }
-    // step 7: per-node adopt + insert + insertion steps + CE reactions. Keep only
-    // the children that actually relinked, so the records reflect the real moves.
-    let mut moved = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        if link_each(dom, node) {
-            moved.push(node);
-        }
-    }
-    if moved.is_empty() {
-        return None; // nothing relinked → no records
-    }
+    let nodes = dom.insert_fragment_children(parent, fragment, reference)?;
     let frag_record = MutationRecord {
-        removed_nodes: moved.clone(), // step 4.2: only the children actually removed
+        removed_nodes: nodes.clone(), // step 4.2: all validated fragment children
         ..empty_record(MutationKind::ChildList, fragment)
     };
-    Some((frag_record, moved))
+    Some((frag_record, nodes))
 }
 
 /// A `ShadowRoot` entity is bound to its host by the unique, immovable host edge
@@ -221,9 +188,7 @@ pub fn apply_append_child(dom: &mut EcsDom, parent: Entity, child: Entity) -> Ve
         // step 6 = parent's last child, captured BEFORE the move (`children_iter_rev`
         // skips internal `ShadowRoot`, §4.8). `nextSibling` is null for an append.
         let prev_sibling = dom.children_iter_rev(parent).next();
-        let Some((frag_record, nodes)) =
-            expand_fragment(dom, child, |d, n| d.append_child(parent, n))
-        else {
+        let Some((frag_record, nodes)) = expand_fragment(dom, child, parent, None) else {
             return Vec::new(); // empty fragment → §4.2.3 step 3
         };
         let dest = MutationRecord {
@@ -314,8 +279,7 @@ pub fn apply_insert_before(
         // = step 6 = `ref_child`'s previous sibling, captured BEFORE the move;
         // `nextSibling` = `ref_child` (the insert reference child).
         let prev_sibling = dom.prev_exposed_sibling(ref_child);
-        let Some((frag_record, nodes)) =
-            expand_fragment(dom, new_child, |d, n| d.insert_before(parent, n, ref_child))
+        let Some((frag_record, nodes)) = expand_fragment(dom, new_child, parent, Some(ref_child))
         else {
             return Vec::new(); // empty fragment → §4.2.3 step 3
         };
@@ -461,10 +425,7 @@ pub fn apply_replace_child(
         // steps 8–9: nodes = fragment's children; insert each before referenceChild
         // (or append when oldChild was last). Step 9's insert is suppressObservers,
         // so its destination record is withheld; its step-4.2 fragment record is not.
-        let frag_and_nodes = expand_fragment(dom, new_child, |d, n| match reference_child {
-            Some(rc) => d.insert_before(parent, n, rc),
-            None => d.append_child(parent, n),
-        });
+        let frag_and_nodes = expand_fragment(dom, new_child, parent, reference_child);
         // step 10: one coalesced record (addedNodes = expanded children, removedNodes
         // = «oldChild»). Build it inside each arm so the expanded `nodes` move in (no
         // extra clone). For an empty fragment `addedNodes` is «» but the record is
@@ -578,7 +539,7 @@ pub fn apply_replace_all(
             // `expand_fragment` is the canonical snapshot+relink+moved-filter home
             // (#387 `child_list_uncapped`/never-truncate discipline); its step-4.2
             // fragment record (`frag` emptied) is NOT suppressed, so emit it.
-            match expand_fragment(dom, n, |d, c| d.append_child(parent, c)) {
+            match expand_fragment(dom, n, parent, None) {
                 Some((frag_record, moved)) => {
                     records.push(frag_record);
                     moved

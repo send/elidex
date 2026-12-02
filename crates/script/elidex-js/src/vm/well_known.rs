@@ -1407,8 +1407,8 @@ define_well_known_strings! {
         // Method names + attributes unique to the realtime surface.
         // `send` is the WebSocket.prototype method; `extensions` is the
         // post-handshake attribute (per-frame extensions negotiated via
-        // `Sec-WebSocket-Extensions`).  `open_event_type` is the UA-fired
-        // event type string for `WsEvent::Connected` (WHATWG §9.3 step 4).
+        // `Sec-WebSocket-Extensions`). WebSockets §4 fires open in step 4
+        // of the connection-established task.
         ws_send_method => "send",
         ws_extensions => "extensions",
         ws_open_event_type => "open",

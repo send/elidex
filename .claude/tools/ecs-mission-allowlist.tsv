@@ -77,9 +77,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/d
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// Firefox / Safari):
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// must therefore throw synchronously (verified on Chrome /
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/headers/mod.rs	/// matching Chromium's wording.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/html_slot_proto.rs	// / `InvalidNodeKind`) are silent no-ops to match Chrome /
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/html_slot_proto.rs	// Firefox. The spec's `manually assigned nodes` slot is only
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/html_slot_proto.rs	//! match browser behaviour.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/intersection_observer.rs	// SyntaxError matching the Chrome / Firefox shape.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/intersection_observer.rs	// to construct 'IntersectionObserver'" shape (Chrome parity);
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/multipart.rs	//! This matches Chromium / Firefox's "random boundary, no body

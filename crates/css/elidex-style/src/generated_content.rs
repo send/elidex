@@ -45,13 +45,25 @@ pub fn resolve_generated_content(dom: &mut EcsDom) {
     // scope (CSS Lists 3 §4.3) must not leak across them.
     for root in find_roots(dom) {
         let mut state = CounterState::new();
-        resolve_tree(dom, root, &mut state, 0);
+        resolve_tree(
+            dom,
+            root,
+            &mut state,
+            &mut elidex_ecs::ComposedTraversal::default(),
+            0,
+        );
     }
 }
 
 /// Document-order recursion: drive the counter machine and resolve generated
 /// content for `entity`, then recurse into composed children.
-fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, depth: usize) {
+fn resolve_tree(
+    dom: &mut EcsDom,
+    entity: Entity,
+    state: &mut CounterState,
+    traversal: &mut elidex_ecs::ComposedTraversal,
+    depth: usize,
+) {
     // Match the cap convention of the other document-order walks (render's `walk`,
     // layout) — `> MAX` with an initial depth of 0 — so generated-content
     // resolution covers exactly the depths layout/render process (not one shallower).
@@ -80,8 +92,8 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
             )
         })
     else {
-        for child in dom.composed_children(entity) {
-            resolve_tree(dom, child, state, depth + 1);
+        for child in traversal.children(dom, entity) {
+            resolve_tree(dom, child, state, traversal, depth + 1);
         }
         return;
     };
@@ -112,8 +124,8 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // current scope without pushing one or processing this element's counters
     // (matches layout/render `composed_children_flat` contents-flattening).
     if display == Display::Contents {
-        for child in dom.composed_children(entity) {
-            resolve_tree(dom, child, state, depth + 1);
+        for child in traversal.children(dom, entity) {
+            resolve_tree(dom, child, state, traversal, depth + 1);
         }
         return;
     }
@@ -162,8 +174,8 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
 
     // Recurse children in composed document order (::before is the first child,
     // ::after the last — so each resolves with the right counter state).
-    for child in dom.composed_children(entity) {
-        resolve_tree(dom, child, state, depth + 1);
+    for child in traversal.children(dom, entity) {
+        resolve_tree(dom, child, state, traversal, depth + 1);
     }
 
     state.pop_scope();

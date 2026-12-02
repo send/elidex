@@ -677,10 +677,7 @@ pub(crate) struct VmInner {
     /// singletons (many keys), so only the prototype is a root.
     #[cfg(feature = "engine")]
     pub(crate) crypto_key_prototype: Option<ObjectId>,
-    /// `WebSocket.prototype` (WHATWG WebSockets §9.3).  Chains
-    /// directly to `Object.prototype` (NOT `EventTarget.prototype`
-    /// in this PR — addEventListener delivery for non-Entity
-    /// EventTargets is deferred to `#11-realtime-event-listeners`).
+    /// `WebSocket.prototype` inherits from `EventTarget.prototype` (WebSockets §3.1).
     /// Carries readyState / url / protocol / extensions /
     /// bufferedAmount / binaryType accessors, send / close
     /// methods, and 4 `on*` handler getter/setter pairs.

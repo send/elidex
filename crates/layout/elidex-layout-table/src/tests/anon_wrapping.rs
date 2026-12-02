@@ -691,3 +691,48 @@ fn anonymous_row_inherits_parent_style() {
     // Non-inherited properties should be default.
     assert_eq!(anon_style.display, Display::TableRow);
 }
+
+#[test]
+fn assigned_table_cells_share_projection_across_no_wrap_rows() {
+    for n in [16, 32] {
+        let mut dom = EcsDom::new();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        let root = dom
+            .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+            .unwrap();
+        let mut rows = Vec::new();
+        let mut expected = Vec::new();
+        for i in 0..n {
+            let name = i.to_string();
+            let row = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let cell = dom.create_element_ownerless_fixture("td", Attributes::default());
+            dom.set_attribute(row, "name", &name);
+            dom.set_attribute(cell, "slot", &name);
+            assert!(dom.append_child(root, row));
+            assert!(dom.append_child(host, cell));
+            for (node, display) in [(row, Display::TableRow), (cell, Display::TableCell)] {
+                dom.world_mut()
+                    .insert_one(
+                        node,
+                        ComputedStyle {
+                            display,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            rows.push(row);
+            expected.push(cell);
+        }
+        let before = dom.slot_work_fixture();
+        let mut pass = elidex_ecs::ComposedTraversal::default();
+        let rows = crate::collect_all_rows(&mut dom, &[], &rows, &mut pass);
+        crate::wrap_non_cell_content_in_rows(&mut dom, &rows, &mut pass);
+        let (cells, columns, height) = crate::build_cell_grid(&dom, &rows, &mut pass);
+        let after = dom.slot_work_fixture();
+        assert_eq!((columns, height), (1, n));
+        assert_eq!(cells.iter().map(|c| c.entity).collect::<Vec<_>>(), expected);
+        assert_eq!(after[1] - before[1], 2 * n);
+        assert_eq!(after[2], before[2]);
+    }
+}

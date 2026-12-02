@@ -366,3 +366,32 @@ fn calculated_flex_basis_samples_in_the_targets_length_context() {
         }
     }
 }
+
+#[test]
+fn inheritance_parent_tracks_direct_assignment_after_clear() {
+    use elidex_ecs::{Attributes, EcsDom, ShadowInit, SlotAssignmentMode};
+    let mut dom = EcsDom::new();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let fallback = dom.create_text_ownerless_fixture("fallback");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(slot, fallback));
+    assert!(dom.append_child(host, child));
+    assert_eq!(super::inheritance_parent(&dom, fallback), Some(slot));
+    assert_eq!(dom.current_assigned_slot(fallback, false), None);
+    dom.slot_assign(slot, vec![child]).unwrap();
+    assert_eq!(super::inheritance_parent(&dom, child), Some(slot));
+    dom.slot_assign(slot, vec![]).unwrap();
+    assert_eq!(dom.historical_assigned_slot(child), Some(slot));
+    assert_eq!(super::inheritance_parent(&dom, child), Some(host));
+}

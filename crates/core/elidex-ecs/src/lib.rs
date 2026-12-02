@@ -32,8 +32,8 @@ pub use components::{
     DocumentBaseUrl, ElementState, IframeData, ImageData, InertTemplateDocument, InlineFlow,
     InlineFlowLine, InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet,
     ListItemMarker, LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignment,
-    SlotAssignmentMode, SlottedMarker, TagType, TemplateContents, TextContent,
+    PseudoElementMarker, ScrollState, ShadowHost, ShadowRoot, ShadowRootMode, SlotAssignmentMode,
+    TagType, TemplateContents, TextContent,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,
@@ -42,8 +42,9 @@ pub use dom::equality::{
 };
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
-    AdoptedContents, AttributeWrite, CloneScope, EcsDom, FragmentView, MutationDispatcher,
-    MutationEvent, NewNodeOwner, ScreenGeometry, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
+    AdoptedContents, AttributeWrite, CloneScope, ComposedTraversal, EcsDom, FragmentView,
+    MutationDispatcher, MutationEvent, NewNodeOwner, ScreenGeometry, SlotProjection,
+    StructuralStop, SummarySlots, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 
