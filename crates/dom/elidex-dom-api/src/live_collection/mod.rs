@@ -71,6 +71,19 @@ pub enum CollectionFilter {
     TableRows,
 }
 
+/// DOM §4.2.10.2 (`#dom-htmlcollection-nameditem`), steps 1–2.
+#[must_use]
+pub fn named_item(dom: &EcsDom, elements: &[Entity], key: &str) -> Option<Entity> {
+    if key.is_empty() {
+        return None;
+    }
+    elements.iter().copied().find(|&element| {
+        dom.with_attribute(element, "id", |value| value == Some(key))
+            || (dom.is_html_namespace(element)
+                && dom.with_attribute(element, "name", |value| value == Some(key)))
+    })
+}
+
 /// Whether the collection behaves as an `HTMLCollection` or a `NodeList`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectionKind {

@@ -645,17 +645,9 @@ fn native_select_named_item(
         elidex_dom_api::CollectionFilter::Options,
         elidex_dom_api::CollectionKind::HtmlCollection,
     );
-    let snap = opts.snapshot(ctx.host().dom()).to_vec();
-    for opt in &snap {
-        let id_match =
-            ctx.host().dom().get_attribute(*opt, "id").as_deref() == Some(target_str.as_str());
-        let name_match =
-            ctx.host().dom().get_attribute(*opt, "name").as_deref() == Some(target_str.as_str());
-        if id_match || name_match {
-            return Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, Some(*opt)));
-        }
-    }
-    Ok(JsValue::Null)
+    let dom = ctx.host().dom();
+    let result = elidex_dom_api::live_collection::named_item(dom, opts.snapshot(dom), &target_str);
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
 }
 
 /// `select.add(option, before?)` — HTML §4.10.7 (`#dom-select-add`),

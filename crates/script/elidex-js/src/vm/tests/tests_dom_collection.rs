@@ -6,8 +6,7 @@
 //! - live semantics for HTMLCollection (every read re-traverses).
 //! - static semantics for `querySelectorAll` (snapshot at call
 //!   time).
-//! - `length` / `item` / `namedItem` (with HTML tag allowlist for
-//!   the name fallback) / `forEach` / indexed property access /
+//! - `length` / `item` / `namedItem` / `forEach` / indexed property access /
 //!   `[Symbol.iterator]`.
 //! - `document.getElementsByName` (new — live NodeList, WHATWG
 //!   §3.1.5).
@@ -31,10 +30,15 @@ fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 }
 
 fn run(script: &str) -> String {
+    run_with_setup(script, |_, _| {})
+}
+
+fn run_with_setup(script: &str, setup: impl FnOnce(&mut EcsDom, elidex_ecs::Entity)) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
+    setup(&mut dom, doc);
 
     #[allow(unsafe_code)]
     unsafe {
@@ -125,18 +129,52 @@ fn html_collection_indexed_access() {
 }
 
 #[test]
-fn html_collection_named_item_prefers_id_then_name_allowlist() {
-    let out = run("var p = document.createElement('div'); \
-         var a = document.createElement('form'); a.setAttribute('name', 'foo'); \
-         var b = document.createElement('div'); b.setAttribute('id', 'foo'); \
-         var c = document.createElement('div'); c.setAttribute('name', 'bar'); \
-         p.appendChild(a); p.appendChild(b); p.appendChild(c); \
-         document.body.appendChild(p); \
-         var byIdOverName = p.children.namedItem('foo'); \
-         var divWithNameIgnored = p.children.namedItem('bar'); \
-         (byIdOverName === b && divWithNameIgnored === null) ? 'ok' \
-             : 'fail:' + (byIdOverName === b) + '/' + (divWithNameIgnored === null);");
-    assert_eq!(out, "ok");
+fn html_collection_named_item_returns_first_match_in_collection_order() {
+    let out = run(r"
+        var parent = document.createElement('div');
+        var first = document.createElement('form');
+        first.setAttribute('name', 'shared');
+        var later = document.createElement('div');
+        later.id = 'shared';
+        parent.appendChild(first);
+        parent.appendChild(later);
+        var children = parent.children;
+        [children.namedItem('shared') === first, children['shared'] === first].join(',');
+    ");
+    assert_eq!(out, "true,true");
+}
+
+#[test]
+fn html_collection_named_item_accepts_html_names_and_foreign_ids() {
+    let out = run_with_setup(
+        r"
+        var parent = document.createElement('div');
+        var html = document.createElement('div');
+        html.setAttribute('name', 'htmlName');
+        var svg = document.body.children.item(0);
+        svg.setAttribute('name', 'svgName');
+        svg.setAttribute('id', 'svgId');
+        parent.appendChild(html);
+        parent.appendChild(svg);
+        var children = parent.children;
+        [children.namedItem('htmlName') === html, children['htmlName'] === html,
+         children.namedItem('svgName') === null, children['svgName'] === undefined,
+         children.namedItem('svgId') === svg, children['svgId'] === svg,
+         children.namedItem('') === null].join(',');
+    ",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let svg = dom.create_element_ns(
+                "a",
+                elidex_ecs::Namespace::Svg,
+                Attributes::default(),
+                elidex_ecs::NewNodeOwner::ownerless_fixture(),
+            );
+            assert!(dom.append_child(body, svg));
+        },
+    );
+    assert_eq!(out, "true,true,true,true,true,true,true");
 }
 
 #[test]

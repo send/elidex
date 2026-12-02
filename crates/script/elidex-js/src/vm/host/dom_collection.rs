@@ -67,29 +67,6 @@ use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 
 // -------------------------------------------------------------------------
-// Named item tag allowlist (HTMLCollection only)
-// -------------------------------------------------------------------------
-
-/// Tags whose `name` attribute contributes to
-/// `HTMLCollection.namedItem` lookup per WHATWG §4.2.10.2.1
-/// step 2.2.  `id` matching applies to every Element regardless of
-/// tag; the `name` fallback is restricted to this list so
-/// `<div name="foo">` does NOT surface via `namedItem("foo")`.
-///
-/// Compared via `eq_ignore_ascii_case` against static literals — no
-/// owned lowercase copy is allocated per call (namedItem resolution
-/// invokes this in its inner loop on every indexed access).
-pub(super) fn tag_allows_name_lookup(tag: &str) -> bool {
-    const NAMED_ITEM_TAGS: [&str; 15] = [
-        "a", "area", "button", "form", "fieldset", "iframe", "img", "input", "object", "output",
-        "select", "textarea", "map", "meta", "embed",
-    ];
-    NAMED_ITEM_TAGS
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
-}
-
-// -------------------------------------------------------------------------
 // Prototype registration
 // -------------------------------------------------------------------------
 
@@ -474,8 +451,7 @@ fn with_collection<R>(
 
 /// Resolve the backing entity list for a live collection receiver as
 /// an owned `Vec`. Used by methods that need to hand the slice to JS
-/// (`@@iterator`, `forEach`) or iterate while holding `&mut ctx.vm`
-/// (`namedItem`, which calls `create_element_wrapper`); fast-path
+/// (`@@iterator`, `forEach`); fast-path
 /// methods like `length` / `item(i)` should use [`with_collection`]
 /// directly to avoid the per-call clone.
 fn resolve_receiver_entities(ctx: &mut NativeContext<'_>, id: ObjectId) -> Vec<Entity> {
@@ -598,28 +574,10 @@ fn native_collection_named_item(
     };
     let key_sid = super::super::coerce::to_string(ctx.vm, arg)?;
     let key = ctx.vm.strings.get_utf8(key_sid);
-    if key.is_empty() {
-        return Ok(JsValue::Null);
-    }
-    let entities = resolve_receiver_entities(ctx, id);
-    // Pass 1 — id match wins over name match (WHATWG §4.2.10.2 step 2.1).
-    let mut name_hit: Option<Entity> = None;
-    for &e in &entities {
-        let dom = ctx.host().dom();
-        if dom.with_attribute(e, "id", |v| v == Some(key.as_str())) {
-            return Ok(JsValue::Object(ctx.vm.create_element_wrapper(e)));
-        }
-        if name_hit.is_none()
-            && dom.with_tag_name(e, |t| t.is_some_and(tag_allows_name_lookup))
-            && dom.with_attribute(e, "name", |v| v == Some(key.as_str()))
-        {
-            name_hit = Some(e);
-        }
-    }
-    Ok(match name_hit {
-        Some(e) => JsValue::Object(ctx.vm.create_element_wrapper(e)),
-        None => JsValue::Null,
-    })
+    let result = with_collection(ctx, id, None, |dom, collection| {
+        elidex_dom_api::live_collection::named_item(dom, collection.snapshot(dom), &key)
+    });
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
 }
 
 // Per-interface `@@iterator` wrappers.
@@ -765,25 +723,8 @@ pub(crate) fn try_indexed_get(
                 // only `namedItem` below).
                 None
             } else {
-                // HTMLCollection legacy named property access
-                // (WHATWG HTML §4.2.10): `id` attribute first, then
-                // `name` restricted to the tag allowlist.
-                let key_str = vm.strings.get_utf8(sid);
-                let mut name_hit: Option<Entity> = None;
-                let mut id_hit: Option<Entity> = None;
-                for &e in entities {
-                    if dom.with_attribute(e, "id", |v| v == Some(key_str.as_str())) {
-                        id_hit = Some(e);
-                        break;
-                    }
-                    if name_hit.is_none()
-                        && dom.with_tag_name(e, |t| t.is_some_and(tag_allows_name_lookup))
-                        && dom.with_attribute(e, "name", |v| v == Some(key_str.as_str()))
-                    {
-                        name_hit = Some(e);
-                    }
-                }
-                id_hit.or(name_hit)
+                let key = vm.strings.get_utf8(sid);
+                elidex_dom_api::live_collection::named_item(dom, entities, &key)
             }
         }
         _ => None,
