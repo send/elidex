@@ -156,7 +156,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         return;
     }
 
-    let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(node) else {
+    let Ok(mut fcs) = dom.world().get::<&mut FormControlState>(node) else {
         return;
     };
 
@@ -284,15 +284,13 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             }
         }
 
-        // Numeric length attributes (HTML §4.10.5.3.1 maxlength/
-        // minlength).  `None` ⇒ unset, parse-failure ⇒ unset.
-        "maxlength" => fcs.maxlength = new_value.and_then(|s| s.parse::<usize>().ok()),
-        "minlength" => fcs.minlength = new_value.and_then(|s| s.parse::<usize>().ok()),
+        // HTML §4.10.19.3–4: missing or unparseable lengths impose no constraint.
+        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(new_value),
+        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(new_value),
 
-        // HTML §4.10.5.3.2 "The `size` attribute" (input) / §4.10.7
-        // (select).  u32 field; parse-failure / removal ⇒ 0 (concrete
-        // defaults are applied at `from_element` time per element
-        // type; dynamic mutations use the raw parsed value).
+        "size" if dom.has_tag(node, "input") => {
+            fcs.size = elidex_form_core::input_visible_size(new_value);
+        }
         "size" => fcs.size = new_value.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".

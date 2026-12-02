@@ -113,7 +113,7 @@ impl VmInner {
             None,
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        // innerHTML mixin: HTML §4.4.5 / §4.4.6 / §4.4.7 — the shared
+        // ShadowRoot markup APIs (HTML §8.5). The shared
         // native bodies (closure-keyed brand checks) live in
         // [`super::dom_inner_html`].
         self.install_accessor_pair(

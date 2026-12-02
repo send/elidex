@@ -88,23 +88,7 @@ fn coerce_resolved_attr_name(
         .into_owned())
 }
 
-/// HTML enumerated-attribute reflection helper (WebIDL `attribute
-/// DOMString`, content-attribute is enumerated): read `attr` from
-/// `entity`, lowercase the raw value, and return the canonical
-/// keyword if any of `valid` matches.  Otherwise return `default`.
-///
-/// `default` is the *missing- and invalid-value default*, which the
-/// spec defines per attribute:
-///
-/// - `<form>.method`: default `"get"`,
-/// - `<form>.enctype`: default `"application/x-www-form-urlencoded"`,
-/// - `<form>.autocomplete`: default `"on"`,
-/// - `<button>.type`: default `"submit"`,
-/// - submit-button overrides (`<button>.formMethod` /
-///   `<input>.formMethod` / `<button>.formEnctype` /
-///   `<input>.formEnctype`, HTML §4.10.5.4): default `""` —
-///   distinct from the form-level case, where these surfaces are
-///   "no override" sentinels rather than form defaults.
+/// Marshal an enumerated attribute whose missing and invalid defaults coincide.
 pub(super) fn enumerated_attr_reflect(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
@@ -112,17 +96,13 @@ pub(super) fn enumerated_attr_reflect(
     valid: &[&'static str],
     default: &'static str,
 ) -> super::super::value::StringId {
-    let raw = ctx
-        .host()
-        .dom()
-        .get_attribute(entity, attr)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let canonical: &str = valid
-        .iter()
-        .copied()
-        .find(|v| v == &raw.as_str())
-        .unwrap_or(default);
+    let raw = attr_get(ctx, entity, attr);
+    let canonical = elidex_dom_api::element::enumerated_reflect::canonicalize_enumerated_attr(
+        raw.as_deref(),
+        valid,
+        default,
+        default,
+    );
     ctx.vm.strings.intern(canonical)
 }
 
@@ -413,8 +393,8 @@ pub(super) fn native_element_get_attribute_names(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(entity) = entity_from_this(ctx, this) else {
-        // WHATWG §4.9.2 getAttributeNames — returns a list; we return
-        // an empty Array for unbound / non-HostObject receivers.
+        // DOM §4.9 defines Element.getAttributeNames(). This VM branch returns
+        // an empty Array when the receiver has no bound entity (VM-defined).
         return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
     };
     let names: Vec<String> = {
@@ -749,7 +729,7 @@ pub(super) fn native_element_toggle_attribute(
     let name = coerce_resolved_attr_name(ctx, entity, args)?;
 
     // `force` (second arg): undefined = toggle, true = ensure present,
-    // false = ensure absent.  WHATWG §4.9.2 toggleAttribute.
+    // false = ensure absent.  DOM §4.9, Element.toggleAttribute().
     let force: Option<bool> = match args.get(1).copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined => None,
         v => Some(super::super::coerce::to_boolean(ctx.vm, v)),

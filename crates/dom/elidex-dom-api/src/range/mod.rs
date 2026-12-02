@@ -1,4 +1,4 @@
-//! `Range` implementation (WHATWG DOM §5.5).
+//! `Range` implementation (WHATWG DOM §5.6).
 //!
 //! Represents a contiguous portion of the DOM tree. Provides methods for
 //! manipulating the range boundaries and extracting/deleting content.
@@ -63,11 +63,8 @@ pub struct Range {
     pub end_container: Entity,
     /// The offset within the end container.
     pub end_offset: usize,
-    /// WHATWG DOM §4.4 — Range has a fixed associated document, set at
-    /// construction. Used by `LiveRangeRegistry` as the dangling-collapse
-    /// fallback target when both boundary containers become unreachable
-    /// post-destroy (e.g. the entire boundary subtree was destroyed in a
-    /// single mutation).
+    /// Engine fallback document. The registry checks each boundary independently after
+    /// destruction and redirects a missing container here if the document still exists.
     ///
     /// Legacy two-arg [`Range::new`] sets `owner_document = node` for
     /// back-compat with tests that pre-date this field — callers that
@@ -97,8 +94,7 @@ impl Range {
     }
 
     /// Create a new range with both endpoints at `(node, 0)` and an
-    /// explicit `owner_document` (WHATWG DOM §4.4 "node document" of the
-    /// Range).
+    /// explicit fallback document for the live range registry.
     #[must_use]
     pub fn new_with_owner(node: Entity, owner_document: Entity) -> Self {
         Self {
@@ -143,85 +139,16 @@ impl Range {
 }
 
 // ---------------------------------------------------------------------------
-// Live Range updates (WHATWG DOM §5.5)
+// Live Range mutation adjustments
 // ---------------------------------------------------------------------------
 
-/// Adjust all live ranges when a child at `index` is removed from `parent`.
+/// Apply DOM §5.6 live range pre-remove steps 4–7 to a removal snapshot.
+/// Steps 4–5 move boundaries on the removed node or its node-tree descendants
+/// to `(parent, index)`. A boundary inside a removed host’s shadow tree stays
+/// in that tree. Steps 6–7 decrement parent offsets strictly after `index`.
 ///
-/// Per WHATWG DOM §5.5 "remove a node" steps 4-6, when a node is removed
-/// any Range whose boundary point references the removed node OR an
-/// **inclusive descendant** of it must be adjusted:
-///
-/// 1. If a boundary container is an inclusive descendant of `node`,
-///    collapse that boundary to `(parent, index)`.
-/// 2. If a boundary container is `parent` and its offset is greater than
-///    `index`, decrement the offset.
-///
-/// `dom` is required to walk the descendant relationship for case (1).
-///
-/// **Calling order**: invoke either BEFORE `EcsDom::remove_child` /
-/// `EcsDom::replace_child`, or from within a
-/// [`MutationDispatcher`](elidex_ecs::MutationDispatcher) consumer
-/// handling [`MutationEvent::Remove`](elidex_ecs::MutationEvent::Remove)
-/// (which is the public-API dispatch point that fires once the node has
-/// been detached but its subtree's parent links still point at it). The
-/// descendant walk uses [`EcsDom::is_ancestor_or_self`], which walks
-/// from `descendant`'s parent chain upward — that chain remains intact
-/// at the `Remove` event because the engine only clears the removed
-/// node's OWN parent / sibling links and leaves its `first_child` /
-/// `last_child` (and the descendants' `parent`) alone.
-///
-/// `destroy_entity` differs: it orphans all children before firing the
-/// hook, so the descendant walk does NOT find them — consumers must
-/// lazy-collapse dangling boundaries on next access per the
-/// `destroy_entity` contract.
-pub fn adjust_ranges_for_removal(
-    ranges: &mut [Range],
-    node: Entity,
-    parent: Entity,
-    index: usize,
-    dom: &EcsDom,
-) {
-    for range in ranges.iter_mut() {
-        // Adjust start boundary. `is_ancestor_or_self` is inclusive, so the
-        // direct-equality case (`container == node`) is subsumed.
-        if dom.is_ancestor_or_self(node, range.start_container) {
-            range.start_container = parent;
-            range.start_offset = index;
-        } else if range.start_container == parent && range.start_offset > index {
-            range.start_offset -= 1;
-        }
-
-        // Adjust end boundary.
-        if dom.is_ancestor_or_self(node, range.end_container) {
-            range.end_container = parent;
-            range.end_offset = index;
-        } else if range.end_container == parent && range.end_offset > index {
-            range.end_offset -= 1;
-        }
-    }
-}
-
-/// Snapshot-driven removal adjustment per WHATWG DOM §5.5 remove
-/// step 4-6, identical semantics to [`adjust_ranges_for_removal`] but
-/// driven by a caller-provided `descendants` set instead of an
-/// `EcsDom` ancestor walk.
-///
-/// PR186 R2 #3: `destroy_entity` orphans children BEFORE firing the
-/// `MutationEvent::Remove` event, so an `is_ancestor_or_self`-based
-/// descendant walk at the consumer side would miss already-orphaned
-/// descendants.  The engine pre-snapshots the light-tree inclusive-
-/// descendant set before orphaning and hands it to the consumer; the
-/// consumer ([`crate::LiveRangeBridge`], composed via
-/// `elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) uses this snapshot membership check
-/// instead of a tree walk.
-///
-/// `descendants` MUST include `node` itself (inclusive descendants) —
-/// the engine's `collect_inclusive_descendants` helper guarantees
-/// this.
-///
-/// `pub(crate)` because the only driver is the in-crate
-/// [`crate::LiveRangeBridge`] consumer.
+/// The removal event supplies the inclusive descendant snapshot to
+/// [`crate::LiveRangeBridge`] before children are orphaned.
 pub(crate) fn adjust_ranges_for_removal_snapshot(
     ranges: &mut [Range],
     descendants: &[Entity],
@@ -247,11 +174,9 @@ pub(crate) fn adjust_ranges_for_removal_snapshot(
 
 /// Adjust all live ranges when a child is inserted at `index` in `parent`.
 ///
-/// Per WHATWG DOM §5.5 "insert a node" steps, Range boundaries at
-/// `(parent, offset)` where `offset > index` need their offset
-/// incremented by 1 (strict comparison; boundaries at exactly `index`
-/// stay where they are so a Range collapsed at the insertion point
-/// continues to bracket the inserted node from the start).
+/// DOM §4.2.3 “insert” increases parent offsets strictly after the insertion
+/// index by the number of inserted nodes. This hook handles one child per call.
+/// Both boundaries exactly at the index stay before the inserted child.
 ///
 /// Live consumer (`LiveRangeRegistry` in `range/live.rs`) of the
 /// `after_insert` hook. `pub(crate)` because the only external entry
@@ -271,8 +196,8 @@ pub(crate) fn adjust_ranges_for_insertion(ranges: &mut [Range], parent: Entity, 
 
 /// Adjust all live ranges when text data changes in a character data node.
 ///
-/// Per WHATWG DOM §5.5 step for "replace data", if a boundary container is
-/// the modified node and its offset exceeds the new length, clamp it.
+/// The internal TextChange event from `EcsDom::set_text_data` clamps offsets.
+/// Assigning CharacterData.data uses DOM §4.10 “replace data” over the full span.
 pub fn adjust_ranges_for_text_change(ranges: &mut [Range], node: Entity, new_utf16_len: usize) {
     for range in ranges.iter_mut() {
         if range.start_container == node && range.start_offset > new_utf16_len {
@@ -289,11 +214,9 @@ pub fn adjust_ranges_for_text_change(ranges: &mut [Range], node: Entity, new_utf
 /// `node`'s data (WHATWG DOM §4.10 "replace data" steps 8-11).
 ///
 /// For each boundary whose container is `node`:
-/// - If `off ∈ [offset, offset + count]` → collapse boundary to `offset`
-///   (boundary fell inside the spliced region; clamp to splice start).
-/// - If `off > offset + count` → `off += new_data_len - count` (boundary
-///   past the spliced region; shift by net length delta).
-/// - Otherwise: boundary lies before the splice region; unchanged.
+/// - Steps 8–9 move a start or end in `(offset, offset + count]` to `offset`.
+/// - Steps 10–11 shift a later start or end by the replacement length minus `count`.
+/// - Boundaries at or before `offset` keep their offsets.
 ///
 /// Boundaries on other containers are unaffected.
 ///
@@ -316,15 +239,7 @@ pub(crate) fn adjust_ranges_for_replace_data(
         if off >= offset && off <= end {
             offset
         } else if off > end {
-            // Spec §4.10 step 9-11: pure arithmetic `off += new_data_len -
-            // count`, no clamp. Split into grow / shrink branches to use
-            // saturating ops on `usize`. Precondition `off > offset +
-            // count` guarantees the shrink arm cannot underflow past
-            // `offset + new_data_len`, so saturating_sub returning 0
-            // would require `offset + count < count - new_data_len` i.e.
-            // `offset < -new_data_len` which is impossible for unsigned
-            // offsets — no clamp is needed to preserve the
-            // past-the-spliced-region invariant.
+            // DOM §4.10 steps 10–11 shift offsets strictly beyond the removed span.
             if new_data_len >= count {
                 off.saturating_add(new_data_len - count)
             } else {
@@ -383,7 +298,7 @@ pub(crate) fn adjust_ranges_for_split_text(
 }
 
 /// Adjust all live ranges when `Node.normalize()` merges `merged_child`
-/// into `prev` (WHATWG DOM §4.5 "normalize" step 6.4).
+/// into `prev` (DOM §4.4 normalize() steps 6.1–6.4).
 ///
 /// **Ordering invariant** (mirrors
 /// [`MutationEvent::NormalizeMerge`](elidex_ecs::MutationEvent::NormalizeMerge)
@@ -454,9 +369,11 @@ pub(crate) fn adjust_ranges_for_normalize_merge(
 
 /// Convert a UTF-16 offset to a byte offset, clamping to string length.
 ///
-/// Range offsets are specified in UTF-16 code units per WHATWG DOM §5.
-/// This helper converts to byte offsets for Rust string slicing, clamping
-/// to string boundaries if the offset exceeds the string length.
+/// DOM §5.2 bounds a boundary offset by its container’s length. Under DOM §4.2,
+/// CharacterData uses UTF-16 code units, while an element uses its child count.
+/// For a CharacterData offset inside a surrogate pair, this VM-defined conversion
+/// returns the end of the string, losing the DOM §5.2 boundary used for slicing
+/// (`#11-dom-text-code-unit-fidelity`).
 fn utf16_offset_to_byte_clamped(s: &str, utf16_offset: usize) -> usize {
     let len16 = utf16_len(s);
     let clamped = utf16_offset.min(len16);
@@ -489,7 +406,7 @@ pub fn node_length(node: Entity, dom: &EcsDom) -> usize {
     dom.children_iter(node).count()
 }
 
-/// Compare two boundary points per DOM spec §5.2.
+/// Compare boundary points in the same tree (DOM §5.2, boundary point position).
 /// Returns -1 (a before b), 0 (equal), or 1 (a after b).
 pub(crate) fn compare_points(
     a_container: Entity,

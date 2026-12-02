@@ -160,21 +160,11 @@ pub fn has_dirty_canvas(dom: &EcsDom) -> bool {
 /// HTML §2.3.4.2 uses integer parsing and rejects negative results. The
 /// default is 300 for width and 150 for height when missing or unparseable.
 ///
-/// Defect (#11-canvas-dimension-parse-signed-zero-and-overflow): this parser
-/// returns the default for `"-0"`, which HTML parses as zero. HTML specifies
-/// no upper bound. Saturating larger integers to `u32::MAX` is VM-defined.
+/// Dimensions beyond u32 saturate at the existing bitmap storage bound.
 fn parse_canvas_dim(value: Option<&str>, default: u32) -> u32 {
-    let Some(s) = value else {
-        return default;
-    };
-    let s = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    let s = s.strip_prefix('+').unwrap_or(s);
-    let digits = s.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 {
-        return default;
-    }
-    // `digits` counts ASCII digits, each 1 byte, so the byte slice is valid.
-    s[..digits].parse::<u32>().unwrap_or(u32::MAX)
+    value
+        .and_then(elidex_plugin::html_integer::parse_html_u32)
+        .unwrap_or(default)
 }
 
 /// [`MutationEvent`] consumer resetting a canvas bitmap when its `width`/
@@ -263,6 +253,13 @@ mod tests {
             parse_canvas_dim(Some("px100"), DEFAULT_WIDTH),
             DEFAULT_WIDTH
         );
+    }
+
+    #[test]
+    fn dimensions_accept_signed_zero() {
+        let mut dom = EcsDom::new();
+        let e = canvas(&mut dom, "-0", " -000px");
+        assert_eq!(canvas_dimensions(&dom, e), (0, 0));
     }
 
     #[test]

@@ -14,8 +14,8 @@ name: Security Audit
 # open. cargo-deny checks the dependency graph against deny.toml, the same check
 # ci.yml's `deny` job runs as part of `cargo deny check`.
 #
-# Known defect: a red scheduled run notifies no one who acts on it
-# (`#11-ci-scheduled-failure-unrouted`).
+# A red run here notifies no one by itself: the PM pass finds it (`/pm` §2
+# row 12, the failures on main) and routes it to the CI/tools lane.
 
 on:
   schedule:

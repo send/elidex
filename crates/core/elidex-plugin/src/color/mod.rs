@@ -190,10 +190,15 @@ static NAMED_COLORS: &[(&str, CssColor)] = &[
     ("yellowgreen", CssColor::rgb(154, 205, 50)),
 ];
 
-/// Look up a CSS named color from an already-lowercased name.
-fn named_color_lower(lower: &str) -> Option<CssColor> {
+/// Look up an ASCII case-insensitive CSS Color 4 §6.1 named color.
+#[must_use]
+pub fn named_color(name: &str) -> Option<CssColor> {
     NAMED_COLORS
-        .binary_search_by_key(&lower, |(n, _)| n)
+        .binary_search_by(|(keyword, _)| {
+            keyword
+                .bytes()
+                .cmp(name.bytes().map(|b| b.to_ascii_lowercase()))
+        })
         .ok()
         .map(|i| NAMED_COLORS[i].1)
 }
@@ -207,11 +212,10 @@ pub fn parse_color(input: &mut Parser) -> Result<CssColor, ()> {
     let token = input.next().map_err(|_| ())?;
     match token {
         cssparser::Token::Ident(ref name) => {
-            let lower = name.to_ascii_lowercase();
-            if lower == "transparent" {
+            if name.eq_ignore_ascii_case("transparent") {
                 return Ok(CssColor::TRANSPARENT);
             }
-            named_color_lower(&lower).ok_or(())
+            named_color(name).ok_or(())
         }
         cssparser::Token::IDHash(ref hash) | cssparser::Token::Hash(ref hash) => {
             parse_hex_color(hash.as_ref())

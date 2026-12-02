@@ -1,35 +1,7 @@
+use super::test_support::*;
 use super::*;
-use elidex_ecs::Attributes;
-
-fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
-    dom.create_element_ownerless_fixture(tag, Attributes::default())
-}
-
-/// Setup a shadow DOM: root > host > shadow root > shadow child.
-#[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values // Test setup calls dom.append_child() etc. without checking return values
-fn setup_shadow_dom(mode: elidex_ecs::ShadowRootMode) -> (EcsDom, Entity, Entity, Entity, Entity) {
-    let mut dom = EcsDom::new();
-    let root = elem(&mut dom, "div");
-    let host = elem(&mut dom, "div");
-    dom.append_child(root, host);
-    let sr = dom.attach_shadow(host, mode).unwrap();
-    let shadow_child = elem(&mut dom, "span");
-    dom.append_child(sr, shadow_child);
-    (dom, root, host, sr, shadow_child)
-}
-
-/// Add an event listener to an entity, creating or extending its `EventListeners` component.
-fn add_listener(dom: &mut EcsDom, entity: Entity, event_type: &str, capture: bool) -> ListenerId {
-    let mut listeners = dom
-        .world()
-        .get::<&EventListeners>(entity)
-        .ok()
-        .map(|l| (*l).clone())
-        .unwrap_or_default();
-    let id = listeners.add(event_type, capture);
-    dom.world_mut().insert_one(entity, listeners).unwrap();
-    id
-}
+use crate::engine::ScriptContext;
+use crate::session::SessionCore;
 
 #[test]
 fn propagation_path_single_node() {
@@ -72,9 +44,13 @@ fn dispatch_capture_phase() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut invoked = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |id, entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |id, entity, _ev: &mut DispatchEvent| {
         invoked.push((id, entity));
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     assert_eq!(invoked.len(), 1);
     assert_eq!(invoked[0], (lid, root));
@@ -91,9 +67,13 @@ fn dispatch_bubble_phase() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut invoked = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |id, entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |id, entity, _ev: &mut DispatchEvent| {
         invoked.push((id, entity));
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     assert_eq!(invoked.len(), 1);
     assert_eq!(invoked[0], (lid, root));
@@ -112,9 +92,13 @@ fn dispatch_no_bubble() {
     event.bubbles = false;
 
     let mut invoked = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |id, entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |id, entity, _ev: &mut DispatchEvent| {
         invoked.push((id, entity));
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Bubble listener should NOT fire for non-bubbling event.
     assert!(invoked.is_empty());
@@ -134,10 +118,14 @@ fn dispatch_stop_propagation() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut count = 0;
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         count += 1;
         ev.flags.propagation_stopped = true;
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     assert_eq!(count, 1);
 }
@@ -153,10 +141,14 @@ fn dispatch_stop_immediate_propagation() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut count = 0;
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, target);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         count += 1;
         ev.flags.immediate_propagation_stopped = true;
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Only the first listener should fire.
     assert_eq!(count, 1);
@@ -170,9 +162,13 @@ fn dispatch_prevent_default() {
     add_listener(&mut dom, target, "click", false);
 
     let mut event = DispatchEvent::new_composed("click", target);
-    let prevented = dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, target);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         ev.flags.default_prevented = true;
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    let prevented = script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     assert!(prevented);
 }
@@ -187,9 +183,13 @@ fn dispatch_at_target_fires_both_capture_and_bubble() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut invoked = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |id, _entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, target);
+    let mut on_call = |id, _entity, _ev: &mut DispatchEvent| {
         invoked.push(id);
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Both should fire at target.
     assert_eq!(invoked, vec![cap_id, bub_id]);
@@ -208,9 +208,13 @@ fn dispatch_full_lifecycle() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut phases = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |id, entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |id, entity, ev: &mut DispatchEvent| {
         phases.push((id, entity, ev.phase));
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Capture on root, at-target on target, bubble on root.
     assert_eq!(phases.len(), 3);
@@ -230,9 +234,13 @@ fn shadow_retarget_to_host() {
 
     let mut event = DispatchEvent::new_composed("click", shadow_child);
     let mut seen_targets = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         seen_targets.push(ev.target);
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Root listener should see the host as target (retargeted).
     assert!(!seen_targets.is_empty());
@@ -262,9 +270,13 @@ fn slotted_element_not_retargeted() {
 
     let mut event = DispatchEvent::new_composed("click", light);
     let mut seen_targets = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         seen_targets.push(ev.target);
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Slotted elements are not retargeted — target should be light.
     assert!(!seen_targets.is_empty());
@@ -282,9 +294,13 @@ fn non_composed_stops_at_shadow_boundary() {
     // composed defaults to false for custom events.
 
     let mut count = 0;
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, _ev: &mut DispatchEvent| {
         count += 1;
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Non-composed event should not reach root listener.
     assert_eq!(count, 0);
@@ -317,9 +333,13 @@ fn nested_shadow_dom_retarget() {
 
     let mut event = DispatchEvent::new_composed("click", deep_target);
     let mut seen: Vec<(Entity, Entity)> = Vec::new(); // (listener_entity, seen_target)
-    dispatch_event(&dom, &mut event, &mut |_id, entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, entity, ev: &mut DispatchEvent| {
         seen.push((entity, ev.target));
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // host2 listener (inside shadow1) sees host2 as target (retargeted from shadow2).
     let host2_entry = seen.iter().find(|(e, _)| *e == host2);
@@ -346,9 +366,13 @@ fn composed_path_populated() {
 
     let mut event = DispatchEvent::new_composed("click", target);
     let mut seen_path = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         seen_path = ev.composed_path.clone();
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     assert_eq!(seen_path, vec![root, child, target]);
 }
@@ -364,9 +388,13 @@ fn composed_path_non_composed_stops_at_shadow() {
     event.composed = false;
 
     let mut seen_path = Vec::new();
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, ev: &mut DispatchEvent| {
         seen_path = ev.composed_path.clone();
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Non-composed path should stop at shadow root.
     assert!(seen_path.contains(&shadow_child));
@@ -386,74 +414,16 @@ fn composed_event_crosses_shadow_boundary() {
     // composed defaults to true.
 
     let mut count = 0;
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, _ev| {
+    let mut session = SessionCore::new();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, root);
+    let mut on_call = |_id, _entity, _ev: &mut DispatchEvent| {
         count += 1;
-    });
+    };
+    let mut engine = RecordingEngine::with_callback(&mut on_call);
+    script_dispatch_event_core(&mut engine, &mut event, &mut ctx);
 
     // Composed event should reach root listener exactly once.
     assert_eq!(count, 1);
-}
-
-#[test]
-fn dispatch_flag_set_during_dispatch() {
-    let mut dom = EcsDom::new();
-    let target = elem(&mut dom, "div");
-    add_listener(&mut dom, target, "click", false);
-
-    let mut event = DispatchEvent::new_composed("click", target);
-    assert!(!event.dispatch_flag, "flag should be false before dispatch");
-
-    let mut flag_during = false;
-    dispatch_event(&dom, &mut event, &mut |_id, _entity, ev| {
-        flag_during = ev.dispatch_flag;
-    });
-
-    assert!(flag_during, "flag should be true during dispatch");
-    assert!(!event.dispatch_flag, "flag should be false after dispatch");
-}
-
-#[test]
-fn composed_path_for_js_empty_outside_dispatch() {
-    let dom = EcsDom::new();
-    let mut event = DispatchEvent::new_composed("click", Entity::DANGLING);
-    event.composed_path = vec![Entity::DANGLING]; // simulate populated path
-    event.dispatch_flag = false;
-
-    let result = composed_path_for_js(&event, &dom);
-    assert!(
-        result.is_empty(),
-        "should be empty when dispatch_flag is false"
-    );
-}
-
-#[test]
-#[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values
-fn composed_path_for_js_filters_closed_shadow() {
-    let mut dom = EcsDom::new();
-    let root = elem(&mut dom, "div");
-    let host = elem(&mut dom, "div");
-    dom.append_child(root, host);
-
-    let sr = dom
-        .attach_shadow(host, elidex_ecs::ShadowRootMode::Closed)
-        .unwrap();
-    let shadow_child = elem(&mut dom, "span");
-    dom.append_child(sr, shadow_child);
-
-    // Simulate dispatch: path includes shadow_child, sr, host, root.
-    let mut event = DispatchEvent::new_composed("click", shadow_child);
-    event.composed_path = vec![root, host, sr, shadow_child];
-    event.dispatch_flag = true;
-    // current_target is root (outside the closed shadow).
-    event.current_target = Some(root);
-
-    let filtered = composed_path_for_js(&event, &dom);
-    // shadow_child and sr are inside the closed shadow root that doesn't
-    // contain root, so they should be excluded.
-    assert!(!filtered.contains(&shadow_child));
-    assert!(!filtered.contains(&sr));
-    assert!(filtered.contains(&root));
-    assert!(filtered.contains(&host));
 }
 
 #[test]

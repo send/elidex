@@ -132,7 +132,7 @@ fn delete_contents_delivers_removal_record_per_child() {
     )
     .unwrap();
 
-    // One removal record per top-level removed child (§5.5 deleteContents
+    // One removal record per top-level removed child (§5.6 deleteContents
     // step 10), all targeting root.
     assert_eq!(vm.eval("records.length").unwrap(), JsValue::Number(2.0));
     assert_eq!(
@@ -184,7 +184,7 @@ fn selection_delete_from_document_delivers_removal_records() {
     )
     .unwrap();
 
-    // Same childList removal records as the Range native path (§5.5
+    // Same childList removal records as the Range native path (§5.6
     // deleteContents step 10) — one per top-level removed child, targeting
     // root, in tree order.
     assert_eq!(vm.eval("records.length").unwrap(), JsValue::Number(2.0));
@@ -320,7 +320,7 @@ fn extract_creates_transient_observer_on_detached_subtree() {
 }
 
 /// Scenario 5 — a Range wholly inside a single Text node delivers exactly ONE
-/// `characterData` record (§5.5 deleteContents step 3.1 = "replace data" on the
+/// `characterData` record (§5.6 deleteContents step 3.1 = "replace data" on the
 /// start CharacterData node). B1.3-ii flipped this from the pre-slice ZERO:
 /// the intra-Text splice now routes through `apply_replace_data` and queues a
 /// characterData record on the Text node. `characterDataOldValue:true` exposes
@@ -402,7 +402,7 @@ fn intra_single_comment_delete_contents_delivers_one_character_data_record() {
 }
 
 /// Scenario 7 (B1.3-ii) — `deleteContents` cross-container delivers records in
-/// §5.5 order: step 9 start-trunc (characterData) → step 10 removal(s)
+/// §5.6 order: step 9 start-trunc (characterData) → step 10 removal(s)
 /// (childList) → step 11 end-trunc (characterData). Locks the reorder (the
 /// pre-slice impl did start → end → removals, harmless only while truncs were
 /// record-silent).
@@ -463,7 +463,7 @@ fn cross_container_delete_contents_records_in_spec_order() {
 }
 
 /// Scenario 8 (B1.3-ii) — `extractContents` same-container Text delivers one
-/// characterData splice record (§5.5 extract step 4.4) on the original node.
+/// characterData splice record (§5.6 extract step 4.3) on the original node.
 #[test]
 fn intra_text_extract_contents_delivers_one_character_data_record() {
     let mut vm = Vm::new();
@@ -495,7 +495,7 @@ fn intra_text_extract_contents_delivers_one_character_data_record() {
 }
 
 /// Scenario 9 (B1.3-ii) — `Range.insertNode` at a **Text boundary** splits the
-/// text node (§5.5 step 7) BEFORE the step-12 insert, so the split's two
+/// text node (§5.6 “insert” step 7) BEFORE the step-12 insert, so the split's two
 /// records (childList new-tail + characterData head-trunc) precede the insert
 /// record(s).
 #[test]

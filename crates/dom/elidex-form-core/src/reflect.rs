@@ -23,43 +23,38 @@ pub(crate) fn compile_pattern_regex(p: &str) -> Option<Arc<regex::Regex>> {
         .map(Arc::new)
 }
 
-/// Reflect `value` as an HTML non-negative integer under the §2.6.1
-/// "limited to only positive numbers with fallback" reflection rule
-/// (`#limited-to-only-non-negative-numbers-greater-than-zero-with-fallback`;
-/// the anchor slug predates the dfn's rename from "non-negative numbers
-/// greater than zero"): the returned value is in `[1, 2147483647]` (HTML
-/// §2.6.1 getter steps: minimum 1, maximum 2147483647), otherwise (absent /
-/// invalid / `0` / negative / above-maximum / overflow) return `default`.
-///
-/// Parsing follows HTML "rules for parsing non-negative integers"
-/// (§2.3.4.2, `#rules-for-parsing-non-negative-integers`): **skip leading
-/// ASCII whitespace, consume an optional leading `+`, take the leading
-/// ASCII-digit run, and ignore trailing junk**. This deliberately differs
-/// from [`str::parse`] (which requires the WHOLE string to be a valid
-/// integer) so that `rows=" 5"` and `rows="5px"` both reflect `5` — the
-/// value browsers use — instead of falling back to the default. A leading
-/// `-` (or any non-digit first character) leaves an empty digit run → the
-/// fallback, matching the non-negative rule that rejects negatives.
-///
-/// Single-sourced reflection shared by `from_textarea_element` (createElement
-/// init), the `rows`/`cols` reconciler arms, and the textarea `rows`/`cols`
-/// IDL getters (HTML §4.10.11 `rows`/`cols`, `ReflectPositiveWithFallback`).
+/// HTML §2.3.4.2 rules for parsing non-negative integers. Saturate large
+/// magnitudes so every representable string length can be compared with them.
+#[must_use]
+pub fn parse_nonnegative_integer(value: Option<&str>) -> Option<usize> {
+    elidex_plugin::html_integer::parse_html_nonnegative_integer(value?)
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+}
+
+/// HTML §2.6.1 getter for reflected non-negative integers through 2147483647.
+#[must_use]
+pub fn reflected_nonnegative(value: Option<&str>, default: i32) -> i32 {
+    parse_nonnegative_integer(value)
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(default)
+}
+
+/// Shared HTML §2.6.1 getter for input size (limited to only positive
+/// numbers, default 20) and textarea rows/cols (positive with fallback).
 #[must_use]
 pub fn parse_positive_with_fallback(value: Option<&str>, default: u32) -> u32 {
-    let Some(s) = value else { return default };
-    // "Rules for parsing non-negative integers" (§2.3.4.2): skip leading
-    // ASCII whitespace, drop an optional leading `+`, then take the leading
-    // ASCII-digit run (trailing junk is ignored). `char::is_ascii_whitespace`
-    // is exactly HTML's ASCII whitespace set (space, \t, \n, \x0C, \r).
-    let s = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    let s = s.strip_prefix('+').unwrap_or(s);
-    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    // §2.6.1 getter steps 5-6: return the parsed value only when it is in the
-    // inclusive range [1, 2147483647] (minimum 1 for "…positive numbers with
-    // fallback", maximum 2147483647); otherwise fall back to `default`.
-    s[..end]
-        .parse::<u32>()
-        .ok()
+    parse_nonnegative_integer(value)
+        .and_then(|n| u32::try_from(n).ok())
         .filter(|&n| (1..=2_147_483_647).contains(&n))
         .unwrap_or(default)
+}
+
+/// HTML §4.10.5.3.2 visible character count from the input size content
+/// attribute. Positive counts saturate at the component's u32 storage bound.
+#[must_use]
+pub fn input_visible_size(value: Option<&str>) -> u32 {
+    value
+        .and_then(elidex_plugin::html_integer::parse_html_u32)
+        .filter(|&size| size > 0)
+        .unwrap_or(20)
 }

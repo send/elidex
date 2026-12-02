@@ -834,6 +834,18 @@ fn delete_forward_marks_dirty() {
 // -- Slice 0b: shared positive-with-fallback reflection helper -----------
 
 #[test]
+fn nonnegative_integer_preserves_large_constraints_and_only_skips_ascii_whitespace() {
+    for raw in ["+", "-12px", "\u{000b}4", "\u{00a0}4"] {
+        assert_eq!(parse_nonnegative_integer(Some(raw)), None);
+    }
+    assert_eq!(parse_nonnegative_integer(Some("-000px")), Some(0));
+    assert_eq!(
+        parse_nonnegative_integer(Some("99999999999999999999999999px")),
+        Some(usize::MAX)
+    );
+}
+
+#[test]
 fn parse_positive_with_fallback_takes_positive_else_default() {
     // §2.6.1 "limited to only positive numbers with fallback": absent /
     // non-numeric / `0` / negative all fall back to the default; a valid

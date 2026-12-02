@@ -55,6 +55,27 @@ pub fn canonicalize_enumerated_attr(
 // Canonical-value tables (HTML §"reflect" enumerated-attribute set)
 // ---------------------------------------------------------------------------
 
+/// HTML §4.10.19.6 method keywords and invalid-value default.
+pub const FORM_METHOD_DEFAULT: &str = "get";
+pub const FORM_METHOD_VALUES: &[&str] = &[FORM_METHOD_DEFAULT, "post", "dialog"];
+
+/// HTML §4.10.19.6 encoding keywords and invalid-value default.
+pub const FORM_ENCTYPE_DEFAULT: &str = "application/x-www-form-urlencoded";
+pub const FORM_ENCTYPE_VALUES: &[&str] =
+    &[FORM_ENCTYPE_DEFAULT, "multipart/form-data", "text/plain"];
+
+/// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formMethod`.
+/// A missing override has no state and reflects as the empty string.
+pub fn reflect_form_method_override(raw: Option<&str>) -> &'static str {
+    canonicalize_enumerated_attr(raw, FORM_METHOD_VALUES, "", FORM_METHOD_DEFAULT)
+}
+
+/// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formEnctype`.
+/// A missing override has no state and reflects as the empty string.
+pub fn reflect_form_enctype_override(raw: Option<&str>) -> &'static str {
+    canonicalize_enumerated_attr(raw, FORM_ENCTYPE_VALUES, "", FORM_ENCTYPE_DEFAULT)
+}
+
 /// `referrerPolicy` IDL attribute (HTML §2.5.5 referrer policy).
 ///
 /// Missing default = `""` (empty), invalid default = `""` (empty).
@@ -157,6 +178,15 @@ pub const OL_TYPE_VALUES: &[&str] = &["1", "a", "A", "i", "I"];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn present_empty_submission_overrides_reflect_invalid_defaults() {
+        assert_eq!(reflect_form_method_override(Some("")), "get");
+        assert_eq!(
+            reflect_form_enctype_override(Some("")),
+            "application/x-www-form-urlencoded"
+        );
+    }
 
     #[test]
     fn referrer_policy_canonicalises_match() {

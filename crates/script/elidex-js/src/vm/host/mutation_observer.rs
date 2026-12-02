@@ -719,11 +719,10 @@ const MAX_ATTRIBUTE_FILTER_LEN: f64 = 65_536.0;
 /// `Symbol.iterator`-protocol support is tracked at
 /// `#11-mutation-observer-extras`.
 ///
-/// `length` conversion uses ToLength (ECMA-262 §7.1.21), not ToUint32:
-/// negative / NaN clamps to 0; oversize values RangeError (avoids
-/// the prior `length: -1` → ToUint32 wrap → 4 GiB `Vec::with_capacity`
-/// abort).  No pre-allocation: the index-loop pushes incrementally
-/// so even a giant `length` only allocates as items are read.
+/// For this array-like path, NaN and nonpositive lengths become zero and
+/// positive lengths are truncated, as in ECMA-262 ToLength. ToLength caps
+/// the result at 2^53 − 1. The VM instead throws RangeError when the
+/// truncated length exceeds its local limit of 65,536.
 fn parse_attribute_filter(
     ctx: &mut NativeContext<'_>,
     value: JsValue,

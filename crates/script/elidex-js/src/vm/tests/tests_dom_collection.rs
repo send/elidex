@@ -791,12 +791,8 @@ fn forms_uppercase_tag_seen_via_document_forms() {
 
 #[test]
 fn get_elements_by_class_name_tokenizes_on_ascii_whitespace() {
-    // WHATWG DOM §4.2.6.2 + HTML §2.4.5.3: classNames is parsed as
-    // an "ordered set of unique space-separated tokens" using ASCII
-    // whitespace. NBSP (U+00A0) is a token character, not a
-    // separator. The element-side matcher already uses
-    // `split_ascii_whitespace`; the caller-side splitter must agree
-    // or class names containing NBSP fail to match.
+    // The DOM §1.2 ordered set parser splits the §4.4 class-name query on
+    // ASCII whitespace. U+00A0 stays in one class name. U+0020 separates two.
     let out = run("var el = document.createElement('div'); \
          el.className = 'foo\\xa0bar'; \
          document.body.appendChild(el); \

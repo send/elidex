@@ -346,7 +346,7 @@ fn e8_shadow_direct_clone_keeps_idl_handler_across_binds() {
 }
 
 // ---- C8e (iv) (IBP-sandbox N1; D-N4's fail direction): the plan side of the UA
-// path. `PipelineResult::dispatch_event` → session `dispatch_event` →
+// path. `PipelineResult::dispatch_event` → `script_dispatch_event_core` →
 // `call_listener` with the plan's `is_handler` (derived from the entry's kind) must
 // reach the reconcile: a handler set by `setAttribute` and never read or
 // dispatched before compiles at the UA dispatch, and after `removeAttribute` a
