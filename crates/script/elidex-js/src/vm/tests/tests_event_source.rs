@@ -665,10 +665,9 @@ fn add_event_listener_fires_named_event() {
 
 #[test]
 fn add_event_listener_for_message_fires_alongside_onmessage() {
-    // §9.2 "Dispatch the event": message events fire BOTH onmessage AND
-    // addEventListener("message", ...) listeners (the on* handler
-    // is the implicit `addEventListener("message", ...)` per
-    // EventHandler IDL §8.1.8.1).
+    // HTML §9.2.6 dispatch step 8 dispatches at an EventSource whose state
+    // is not CLOSED. Both the active onmessage handler (HTML §8.1.8.1) and
+    // the registered message listener match this injected event (DOM §2.9).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._who = []; \
