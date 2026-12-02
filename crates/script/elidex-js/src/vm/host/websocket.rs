@@ -283,7 +283,7 @@ pub(super) fn require_websocket_this(
 /// 1. Coerce `url` arg via `ToString`; parse via `url::Url::parse` —
 ///    SyntaxError on parse failure (§9.3.1 "throw a SyntaxError").
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
-///    `https`→`wss` promotion (§9.3.1 step 6).
+///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
 /// 3. `elidex_api_ws::validate_ws_url(&url)` — scheme check (ws/wss
 ///    only), fragment rejection (§9.3.1 step 7), engine-local SSRF
 ///    gate.  Any failure → SyntaxError.

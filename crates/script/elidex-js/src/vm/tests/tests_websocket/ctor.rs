@@ -28,7 +28,7 @@ fn ctor_accepts_wss_url() {
 
 #[test]
 fn ctor_promotes_http_to_ws() {
-    // WHATWG §9.3.1 step 6: `http://` → `ws://`, `https://` → `wss://`.
+    // WebSockets §3.1 constructor step 4 changes the HTTP scheme to ws.
     with_ws_vm(false, |vm| {
         vm.eval("globalThis.s = new WebSocket('http://example.com/socket');")
             .expect("http promotes to ws");
