@@ -269,6 +269,8 @@ jobs:
   # 121 s end to end; ceil(4 x 2.02 min) = 9, not above 22, so the value stays 22.
   # PR #810 (agent-neutral git guards P1a) added three members and measured its run 46225597064:
   # the one leg 154 s end to end; ceil(4 x 2.57 min) = 11, not above 22, so the value stays 22.
+  # PR #859 (P-i-1) added the C1-C5 pins to an existing member and measured its run 47076042828:
+  # the one leg 195 s end to end; ceil(4 x 3.25 min) = 13, not above 22, so the value stays 22.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
@@ -308,6 +310,8 @@ jobs:
   # of being skipped with its needs. `needs:` lists every other job of this
   # workflow; the C-pins of `scripts/test_python_suites_ci.py` (the `tools`
   # job) fail when it does not.
+  # `timeout-minutes`: PR #859's run 47076042828 measured this job at 4 s end
+  # to end (one step, nothing installed); 5 is a margin, not a measurement.
   ci-result:
     name: CI result
     if: always()
