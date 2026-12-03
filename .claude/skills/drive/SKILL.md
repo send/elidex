@@ -79,9 +79,10 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   `feedback_consult-pm-before-asking-user.md`。
 - **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
 - **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
-- **PM への報告は 1 行の要旨と file の path**: 詳細 (表、log、finding の一覧、案) は driver が書ける場所 (§0 の
-  lane SSoT と自分の PR・branch・plan memo。Codex driver は lane dir) か、既にある artifact (gate file、PM が
-  置き場を指定した file) に置き、message はその path を指す。PM の context には送った本文が残るため。go を求める報告の
+- **PM への報告は 1 行の要旨と file の path**: 新しく書く詳細 (表、log、finding の一覧、案) は driver が書ける
+  場所 (§0 の lane SSoT と自分の PR・branch・plan memo、PM が書き先として指定した file。Codex driver は lane dir)
+  に書き、message はその path を指す。詳細が既にある artifact (gate file 等) にあれば、その path を指すだけで
+  追記しない (Codex driver が gate file に disposition を書くのは `codex.md` §1 のまま)。PM の context には送った本文が残るため。go を求める報告の
   必須項目 (§3 の 4、§6 の 1、§7) は今までどおり本文に書く。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
