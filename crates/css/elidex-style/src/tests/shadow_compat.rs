@@ -695,3 +695,58 @@ fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert_ne!(get_style(&dom, html).color, CssColor::RED);
 }
+
+#[test]
+fn pseudo_edits_preserve_a_damaged_assignments_stop_inside_style_walk() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    assert!(dom.append_child(body, host));
+    let root = setup_shadow_with_style(
+        &mut dom,
+        host,
+        "slot::after {content:'after'} ::slotted(p) {color:red}",
+    );
+    let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let fallback = dom.create_element_ownerless_fixture("em", Attributes::default());
+    assert!(dom.append_child(slot, fallback));
+    assert!(dom.append_child(root, slot));
+    let members = [0, 1].map(|_| {
+        let p = dom.create_element_ownerless_fixture("p", Attributes::default());
+        assert!(dom.append_child(host, p));
+        p
+    });
+    dom.set_slot_predecessor_fixture(members[1], None);
+    dom.prepare_slot_projections();
+    for replacement in [false, true] {
+        if replacement {
+            // The previous ::after is reachable, but its outgoing edge to the
+            // new sibling is not reciprocal when the style writer removes it.
+            let tail = dom.create_element_ownerless_fixture("i", Attributes::default());
+            assert!(dom.append_child(slot, tail));
+            dom.set_slot_predecessor_fixture(tail, None);
+            let (prefix, stop) = dom.checked_physical_children(slot);
+            assert!(dom
+                .world()
+                .get::<&elidex_ecs::PseudoElementMarker>(*prefix.last().unwrap())
+                .is_ok());
+            assert_eq!(
+                stop,
+                Err(elidex_ecs::StructuralStop::InconsistentLink(tail))
+            );
+            dom.prepare_slot_projections();
+        }
+        let before = dom.slot_projection_work_fixture()[0];
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert!(dom.slot_projection_work_fixture()[0] > before);
+        assert_eq!(get_style(&dom, members[0]).color, CssColor::RED);
+        assert!(dom.world().get::<&ComputedStyle>(members[1]).is_err());
+        assert!(dom.world().get::<&ComputedStyle>(fallback).is_err());
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (
+                vec![members[0]],
+                Err(elidex_ecs::StructuralStop::InconsistentLink(members[1]))
+            )
+        );
+    }
+}

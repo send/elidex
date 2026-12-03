@@ -86,9 +86,17 @@ impl EcsDom {
     }
 
     fn publish_one_slot(&mut self, slot: Entity) -> Vec<Entity> {
-        let (nodes, status) = self.direct_slot_children(slot);
+        let nodes = match self.slot_tree_root(slot) {
+            Ok(Some(root)) => self.writer_projection(root).ok().and_then(|projection| {
+                projection
+                    .copy_members(self, slot)
+                    .and_then(|(nodes, status)| status.ok().map(|()| nodes))
+            }),
+            Ok(None) => Some(Vec::new()),
+            Err(_) => None,
+        };
         let mut changed = Vec::new();
-        if status.is_ok() {
+        if let Some(nodes) = nodes {
             self.publish_bucket(slot, nodes, &mut changed);
         }
         changed

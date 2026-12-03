@@ -83,15 +83,14 @@ impl EcsDom {
         for (slot, nodes) in inputs {
             self.set_manual_input(slot, nodes, &mut changed_slots);
         }
-        let hosts: HashSet<_> = changed_slots
+        let roots: HashSet<_> = changed_slots
             .into_iter()
-            .filter_map(|slot| {
-                let root = self.slot_tree_root(slot).ok()??;
-                self.checked_shadow_host(root).ok()?
-            })
+            .filter_map(|slot| self.slot_tree_root(slot).ok().flatten())
             .collect();
-        for host in hosts {
-            self.advance_slot_host_version(host);
+        for root in roots {
+            if let Ok(Some(host)) = self.checked_shadow_host(root) {
+                self.advance_slot_host_version(host);
+            }
         }
     }
 

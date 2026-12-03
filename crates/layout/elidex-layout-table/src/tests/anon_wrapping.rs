@@ -772,8 +772,10 @@ fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
     for (row, member) in rows.iter().zip(members) {
         assert_eq!(dom.checked_composed_children(*row), (vec![member], Ok(())));
     }
+    let shared = dom.slot_reader_work_fixture()[1];
     let all_rows = crate::collect_all_rows(&mut dom, &[], &rows);
     crate::wrap_non_cell_content_in_rows(&mut dom, &all_rows);
+    assert_eq!(dom.slot_reader_work_fixture()[1], shared);
     let wrapper = dom.get_parent(members[0]).unwrap();
     assert!(dom.world().get::<&AnonymousTableMarker>(wrapper).is_ok());
     assert_eq!(dom.get_parent(wrapper), Some(rows[0]));
@@ -793,4 +795,19 @@ fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
         [wrapper, members[1]]
     );
     assert_eq!(dom.slot_reader_work_fixture(), readers);
+    dom.rev_version(host);
+    assert_eq!(
+        dom.checked_composed_children(rows[0]),
+        (vec![wrapper], Ok(()))
+    );
+    assert_eq!(
+        dom.checked_composed_children(rows[1]),
+        (vec![members[1]], Ok(()))
+    );
+    let (fresh, fresh_columns, fresh_height) = crate::build_cell_grid(&dom, &all_rows);
+    assert_eq!((fresh_columns, fresh_height), (columns, height));
+    assert_eq!(
+        fresh.iter().map(|c| c.entity).collect::<Vec<_>>(),
+        [wrapper, members[1]]
+    );
 }

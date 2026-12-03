@@ -153,10 +153,14 @@ impl EcsDom {
         // they do not hold dangling references to the destroyed entity.
         // Runs AFTER the hook fire so the descendant walk above sees
         // intact parent chains.
+        self.invalidate_slot_routes(entity);
+        self.invalidate_projection_source(entity);
         let first_child = self.read_rel(entity, |rel| rel.first_child);
         let mut child = first_child;
         while let Some(c) = child {
             let next = self.read_rel(c, |rel| rel.next_sibling);
+            self.invalidate_slot_routes(c);
+            self.invalidate_projection_source(c);
             self.clear_rel(c);
             child = next;
         }

@@ -73,6 +73,11 @@ fn script_appends_share_assignment_work_across_query_and_paint() {
                         assert_eq!(work(&pipeline), [builds + 1, installs + 1, temporary]);
                     }
                 }
+                // Invalidate the attachment and compare the same JS identities after
+                // a fresh production derivation, outside the measured phase.
+                let host = pipeline.dom.find_by_id(pipeline.document, "host").unwrap();
+                pipeline.dom.rev_version(host);
+                eval(&mut pipeline, &format!("window.checkMembers({count})"));
             }
         }
     }

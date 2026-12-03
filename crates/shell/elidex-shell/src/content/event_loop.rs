@@ -438,6 +438,8 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
         // §4.3.8: any DOM-tree mutation this turn (worker/timer/dispatch-driven) moved the
         // document-root version — restore the needs_render signal the boa per-drain bools carried.
+        #[cfg(test)]
+        tests::PRE_VERSION_RENDER.with(|sample| sample.set(Some(needs_render)));
         if state
             .pipeline
             .dom
@@ -544,6 +546,10 @@ mod tests {
 
     use crate::build_pipeline_interactive;
 
+    thread_local! {
+        pub(super) static PRE_VERSION_RENDER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
     #[test]
     fn script_only_slot_assignment_redraws_the_current_frame() {
         use super::super::test_support::{build_test_content_state, count_display_lists};
@@ -624,7 +630,9 @@ mod tests {
             assert!(!state.pipeline.animation_engine.has_active());
             assert!(!state.pipeline.runtime.has_pending_scroll());
             assert!(!state.pipeline.has_dirty_canvas());
+            PRE_VERSION_RENDER.with(|sample| sample.set(None));
             assert!(super::pump_turn(&mut state, &mut frame).is_continue());
+            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
             assert_eq!(count_display_lists(&browser), usize::from(changed[2]));
             assert_eq!(red_top(&state), expected_y);
             assert_eq!(state.last_render_dom_version, after[2]);

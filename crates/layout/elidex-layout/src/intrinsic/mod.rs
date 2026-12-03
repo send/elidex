@@ -118,20 +118,16 @@ mod tests {
                 }
                 dom.prepare_slot_projections();
                 let count = n * members;
-                for minimum in [true, false] {
-                    let [before_builds, before_buckets, before_ids] =
-                        dom.slot_projection_work_fixture();
-                    let sizes = compute_intrinsic_sizes(&mut dom, host, &test_env(&fonts));
-                    if minimum {
-                        assert_eq!(sizes.min_content, f32::from(count));
-                    } else {
-                        assert_eq!(sizes.max_content, f32::from(count * (count + 1) / 2));
-                    }
-                    let [builds, buckets, ids] = dom.slot_projection_work_fixture();
-                    assert_eq!(builds, before_builds);
-                    assert_eq!(buckets - before_buckets, usize::from(n));
-                    assert_eq!(ids - before_ids, usize::from(count));
-                }
+
+                let [before_builds, before_buckets, before_ids] =
+                    dom.slot_projection_work_fixture();
+                let sizes = compute_intrinsic_sizes(&mut dom, host, &test_env(&fonts));
+                assert_eq!(sizes.min_content, f32::from(count));
+                assert_eq!(sizes.max_content, f32::from(count * (count + 1) / 2));
+                let [builds, buckets, ids] = dom.slot_projection_work_fixture();
+                assert_eq!(builds, before_builds);
+                assert_eq!(buckets - before_buckets, usize::from(n));
+                assert_eq!(ids - before_ids, usize::from(count));
             }
         }
     }

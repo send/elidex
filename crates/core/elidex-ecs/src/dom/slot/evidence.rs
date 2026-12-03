@@ -6,9 +6,12 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
+    static ROOT_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INSTALLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SHARED_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+struct PendingProjection;
 
 struct PreparedProjection {
     host: Entity,
@@ -21,8 +24,19 @@ struct PreparedProjection {
 struct ProjectionDependents(HashSet<Entity>);
 
 impl EcsDom {
+    pub(in crate::dom) fn mark_projection_dirty(&mut self, root: Entity) {
+        if self.is_shadow_root(root) {
+            if let Ok(mut prepared) = self.world.get::<&mut PreparedProjection>(root) {
+                prepared.version = None;
+            }
+            self.world
+                .insert_one(root, PendingProjection)
+                .expect("live root");
+        }
+    }
+
     pub(in crate::dom) fn restamp_slot_projection(
-        &self,
+        &mut self,
         host: Entity,
         new_version: u64,
         require_complete: bool,
@@ -31,22 +45,22 @@ impl EcsDom {
             return;
         };
         if let Ok(mut prepared) = self.world.get::<&mut PreparedProjection>(root) {
-            if self.projection_is_current(host, root, &prepared)
+            if self.reciprocal_shadow_links(host, root)
+                && self.stamp_is_current(host, &prepared)
                 && (!require_complete || prepared.projection.as_ref().is_ok_and(|p| p.complete))
             {
                 prepared.version = Some(new_version);
+                return;
             }
         }
+        self.mark_projection_dirty(root);
     }
 
-    fn projection_is_current(
-        &self,
-        host: Entity,
-        root: Entity,
-        prepared: &PreparedProjection,
-    ) -> bool {
-        prepared.host == host
-            && self.reciprocal_shadow_links(host, root)
+    fn stamp_is_current(&self, host: Entity, prepared: &PreparedProjection) -> bool {
+        // Bulk unlink coalesces version bumps. Writers can still publish a
+        // surviving slot while its host has the pre-unlink version.
+        !self.version_propagation_suppressed
+            && prepared.host == host
             && Some(self.inclusive_descendants_version(host)) == prepared.version
     }
 
@@ -58,8 +72,11 @@ impl EcsDom {
         let host = self
             .shadow_host(root)
             .ok_or(StructuralStop::InvalidRedirect(root))?;
+        if !self.reciprocal_shadow_links(host, root) {
+            return Err(StructuralStop::InvalidRedirect(root));
+        }
         if let Ok(prepared) = self.world.get::<&PreparedProjection>(root) {
-            if self.projection_is_current(host, root, &prepared) {
+            if self.stamp_is_current(host, &prepared) {
                 return prepared
                     .projection
                     .as_deref()
@@ -104,23 +121,31 @@ impl EcsDom {
     }
 
     pub(in crate::dom) fn invalidate_projection_source(&mut self, source: Entity) {
-        if let Ok(deps) = self.world.get::<&ProjectionDependents>(source) {
-            for &root in &deps.0 {
-                if let Ok(mut prepared) = self.world.get::<&mut PreparedProjection>(root) {
-                    prepared.version = None;
-                }
-            }
+        let roots: Vec<_> = self
+            .world
+            .get::<&ProjectionDependents>(source)
+            .map(|deps| deps.0.iter().copied().collect())
+            .unwrap_or_default();
+        for root in roots {
+            self.mark_projection_dirty(root);
         }
     }
 
     pub(super) fn prepare_root_projection(&mut self, root: Entity) {
+        #[cfg(any(test, feature = "fixtures"))]
+        ROOT_INSPECTIONS.with(|c| c.set(c.get() + 1));
+        let _ = self.world.remove_one::<PendingProjection>(root);
         let Some(host) = self.shadow_host(root) else {
             return;
         };
+        if !self.reciprocal_shadow_links(host, root) {
+            self.retire_root_projection(root);
+            return;
+        }
         if self
             .world
             .get::<&PreparedProjection>(root)
-            .is_ok_and(|p| self.projection_is_current(host, root, &p))
+            .is_ok_and(|p| self.stamp_is_current(host, &p))
         {
             return;
         }
@@ -154,7 +179,8 @@ impl EcsDom {
                     for &candidate in &intent.0 {
                         if self.contains(candidate) {
                             sources.insert(candidate);
-                            sources.extend(self.get_parent(candidate));
+                            sources
+                                .extend(self.get_parent(candidate).filter(|&p| self.contains(p)));
                         }
                     }
                 }
@@ -185,6 +211,17 @@ impl EcsDom {
             .expect("live root");
     }
 
+    /// Damage or repair a single incoming sibling edge through the fixture writer.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn set_slot_predecessor_fixture(&mut self, node: Entity, predecessor: Option<Entity>) {
+        self.edit_slot_topology_fixture(node, |world| {
+            world
+                .get::<&mut crate::components::TreeRelation>(node)
+                .unwrap()
+                .prev_sibling = predecessor;
+        });
+    }
+
     /// Bracket a deliberately malformed topology edit with invalidation of its old and new inputs.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn edit_slot_topology_fixture(
@@ -203,10 +240,10 @@ impl EcsDom {
         for source in [Some(node), self.get_parent(node)].into_iter().flatten() {
             self.invalidate_projection_source(source);
             if let Some(root) = self.get_shadow_root(source) {
-                self.retire_root_projection(root);
+                self.mark_projection_dirty(root);
             }
             if let Ok(Some(root)) = self.slot_tree_root(source) {
-                self.retire_root_projection(root);
+                self.mark_projection_dirty(root);
             }
         }
         self.rev_version(node);
@@ -221,12 +258,19 @@ impl EcsDom {
         ]
     }
 
+    /// Attachments inspected by exclusive preparation on this thread.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn slot_root_inspections_fixture(&self) -> usize {
+        ROOT_INSPECTIONS.with(std::cell::Cell::get)
+    }
+
     /// Prepare attachments before handing the DOM to shared rendering readers.
     pub fn prepare_slot_projections(&mut self) {
         self.prepare_pending_routes();
         let roots: Vec<_> = self
             .world
-            .query::<(Entity, &crate::ShadowRoot)>()
+            .query::<(Entity, &PendingProjection)>()
             .iter()
             .map(|(root, _)| root)
             .collect();

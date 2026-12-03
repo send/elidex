@@ -211,6 +211,7 @@ impl EcsDom {
             },
         );
 
+        self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
     }
 

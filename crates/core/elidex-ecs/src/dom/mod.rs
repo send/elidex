@@ -777,7 +777,11 @@ impl EcsDom {
             if depth > MAX_ANCESTOR_DEPTH && !overflow_path.insert(e) {
                 break;
             }
-            if change != ProjectionChange::Invalidate {
+            if change == ProjectionChange::Invalidate {
+                if let Some(root) = self.get_shadow_root(e) {
+                    self.mark_projection_dirty(root);
+                }
+            } else {
                 self.restamp_slot_projection(
                     e,
                     new_version,

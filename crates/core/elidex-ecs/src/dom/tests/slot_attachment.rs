@@ -20,7 +20,7 @@ fn manual_host(dom: &mut EcsDom) -> (Entity, Entity, Entity) {
 #[test]
 fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     let mut dom = EcsDom::new();
-    let (_, r1, s1) = manual_host(&mut dom);
+    let (h1, r1, s1) = manual_host(&mut dom);
     let (h2, _, s2) = manual_host(&mut dom);
     let x = elem(&mut dom, "p");
     assert!(dom.append_child(h2, x));
@@ -36,6 +36,18 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
         dom.checked_composed_children(s1),
         (vec![], Err(StructuralStop::InvalidRedirect(r1)))
     );
+    dom.prepare_slot_projections();
+    let builds = dom.slot_projection_work_fixture()[0];
+    let readers = dom.slot_reader_work_fixture();
+    for _ in 0..2 {
+        assert!(dom.assigned_nodes_exclusive(s1, true).is_empty());
+        assert_eq!(
+            dom.checked_composed_children(s1).1,
+            Err(StructuralStop::InvalidRedirect(r1))
+        );
+    }
+    assert_eq!(dom.slot_reader_work_fixture(), readers);
+    assert_eq!(dom.slot_projection_work_fixture()[0], builds);
     let writes = dom.slot_work_fixture()[2];
     assert_eq!(
         dom.with_slot_changes(|dom| dom.slot_assign(s1, vec![])),
@@ -43,6 +55,10 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     );
     assert_eq!(dom.slot_work_fixture()[2], writes);
     assert!(dom.assigned_nodes(s2, false).is_empty());
+    dom.edit_slot_topology_fixture(r1, |w| {
+        w.get::<&mut ShadowRoot>(r1).unwrap().host = h1;
+    });
+    assert_eq!(dom.checked_composed_children(s1), (vec![], Ok(())));
 }
 
 #[test]
@@ -494,19 +510,30 @@ fn broken_foreign_parent_invalidates_every_subscribing_attachment() {
             world.get::<&mut TreeRelation>(broken).unwrap().prev_sibling =
                 (!damaged).then_some(first);
         });
-        for &(_, slot, _, local) in &owners {
-            if damaged {
-                assert_eq!(
-                    dom.checked_composed_children(slot),
-                    (vec![], Err(StructuralStop::InconsistentLink(broken)))
-                );
-                assert_eq!(dom.current_assigned_slot(local, false), None);
-            } else {
-                assert_eq!(dom.checked_composed_children(slot), (vec![local], Ok(())));
-                assert_eq!(dom.current_assigned_slot(local, false), Some(slot));
+        let writes = dom.slot_work_fixture()[2];
+        for prepared in [false, true] {
+            if prepared {
+                dom.prepare_slot_projections();
             }
+            let reader_work = dom.slot_reader_work_fixture();
+            for &(_, slot, _, local) in &owners {
+                let expected = if damaged {
+                    (vec![], Err(StructuralStop::InconsistentLink(broken)))
+                } else {
+                    (vec![local], Ok(()))
+                };
+                assert_eq!(dom.checked_composed_children(slot), expected);
+                assert_eq!(dom.flat_tree_parent(local), (!damaged).then_some(slot));
+                assert_eq!(
+                    dom.current_assigned_slot(local, false),
+                    (!damaged).then_some(slot)
+                );
+            }
+            if prepared {
+                assert_eq!(dom.slot_reader_work_fixture(), reader_work);
+            }
+            assert_eq!(dom.slot_work_fixture()[2], writes);
         }
-        dom.prepare_slot_projections();
     }
     for &(host, slot, candidate, local) in &owners {
         assert!(dom.append_child(host, candidate));
