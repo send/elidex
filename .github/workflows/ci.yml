@@ -297,18 +297,17 @@ jobs:
       - name: Run the Python suites
         run: bash scripts/python-suites.sh
 
-  # The one job a required-status-check rule names: it passes when every job
-  # above passed or was skipped, and fails otherwise. Whether a rule names it
-  # is the ruleset's setting, not this file's.
-  # Why one job, not the jobs themselves: the matrix legs report as
+  # The aggregate result a required-status-check rule can name (whether one
+  # does is the ruleset's setting): it passes when every job above passed or
+  # was skipped. One job, not the jobs themselves: the matrix legs report as
   # "Check, Test, Lint (<os>)", so a rule listing jobs must list every leg and
   # silently stops checking one that is renamed or added; this name is fixed.
   # Skipped counts as passed: `check`, `doc` and `deny` are skipped only by the
   # path filter (a `changes` failure, which also skips them, fails here on
-  # `changes` itself). `cancelled` fails. `if: always()` makes it report after
-  # a failure instead of being skipped with its needs. `trip-wires` and `tools`
-  # stay ungated; listing them here gates nothing, it only reads their result.
-  # Every job of this workflow is in `needs:`; a job added above is added there.
+  # `changes` itself). `if: always()` makes it report after a failure instead
+  # of being skipped with its needs. `needs:` lists every other job of this
+  # workflow; `scripts/test_ci_result_needs.py` (the `tools` job) fails when
+  # it does not.
   ci-result:
     name: CI result
     if: always()
@@ -321,5 +320,4 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          bad=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')
-          if [ -n "$bad" ]; then echo "not passed: $bad"; exit 1; fi
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
