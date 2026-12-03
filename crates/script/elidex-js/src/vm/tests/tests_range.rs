@@ -1,6 +1,6 @@
-//! Integration tests for `Range` (WHATWG DOM §5.5): constructor, boundary
+//! Integration tests for `Range` (WHATWG DOM §5.6): constructor, boundary
 //! setters, live-range tracking, compare and point queries. The stub,
-//! `createRange`, `StaticRange` (§5.4), validation and coercion tests are in
+//! `createRange`, `StaticRange` (§5.5), validation and coercion tests are in
 //! `tests_range_stubs_validation.rs`.
 //!
 //! Slot `#11-traversal-and-range-pr-a2-bindings`.
@@ -236,7 +236,7 @@ fn is_point_in_range_basic() {
 fn is_point_in_range_cross_root_returns_false_not_throw() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
-    // Copilot R4 — WHATWG §4.4 step ORDER: root check (step 1)
+    // Copilot R4 — WHATWG DOM §5.6 step ORDER: root check (step 1)
     // precedes doctype rejection (step 2).  A cross-tree node, even
     // if it were a doctype, must return false rather than throw.
     // Here we use a regular element from a DETACHED tree.
@@ -298,7 +298,7 @@ fn detach_brand_check_throws_on_non_range() {
 fn set_start_after_end_collapses_end() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
-    // Copilot R2 — WHATWG §4.4 setStart step 4: if new start is
+    // Copilot R2 — WHATWG DOM §5.6 set the start: if new start is
     // after end, collapse end to (node, offset).
     vm.eval(&format!(
         "{TREE_SETUP}\
@@ -316,7 +316,7 @@ fn set_start_after_end_collapses_end() {
 fn set_end_before_start_collapses_start() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
-    // WHATWG §4.4 setEnd step 4 mirror.
+    // WHATWG DOM §5.6 set the end.
     vm.eval(&format!(
         "{TREE_SETUP}\
          globalThis.r = new Range(); r.setStart(t, 3); r.setEnd(t, 5);\
@@ -420,7 +420,7 @@ fn delete_contents_collapses_range() {
          r.deleteContents();"
     ))
     .unwrap();
-    // WHATWG §4.4 deleteContents step 3: range collapses to (start_container, start_offset).
+    // WHATWG DOM §5.6 deleteContents step 3: range collapses to (start_container, start_offset).
     assert_eq!(eval_num(&mut vm, "r.startOffset"), 1.0);
     assert_eq!(eval_num(&mut vm, "r.endOffset"), 1.0);
     assert_eq!(eval_str(&mut vm, "r.collapsed ? 'yes' : 'no'"), "yes");

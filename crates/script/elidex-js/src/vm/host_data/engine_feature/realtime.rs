@@ -30,26 +30,17 @@ pub enum BinaryType {
 ///
 /// Lives on HostData (not VmInner) because the broker handle's
 /// per-conn_id state dies on `Vm::unbind`; JS-visible state has
-/// to die with it.  `transition_to` enforces WHATWG §9.3 state
-/// monotonicity (CONNECTING → OPEN → CLOSING → CLOSED, no
-/// backward moves, no CONNECTING → CLOSED direct without an
-/// intermediate CLOSING — same-state is a no-op).
+/// to die with it. See [`Self::transition_to`] for the allowed state changes.
 #[derive(Debug)]
 pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
     /// `WebSocket.readyState` integer).
     pub ready_state: elidex_api_ws::WsReadyState,
-    /// Constructor URL after normalization + validation (so
-    /// `ws.url` echoes back the post-promotion `ws://` /
-    /// `wss://` form per WHATWG §9.3.4 step 2 "URL serializer").
+    /// Serialized WebSocket URL returned by the url getter (WebSockets §3.1).
     pub url: String,
-    /// Pre-interned WebSocket-URL origin (per WHATWG §9.3.7 the
-    /// `MessageEvent.origin` for incoming frames is the server's
-    /// origin, NOT the page origin).  Cached once at
-    /// constructor time so per-message dispatch reads a
-    /// `StringId` from the side-table rather than re-parsing
-    /// `url` + serialising the origin on every event.  Opaque
-    /// origins serialise to the literal `"null"`.
+    /// Serialized origin of the WebSocket URL. Message dispatch uses this
+    /// cached string for MessageEvent.origin (WebSockets §4, received-message
+    /// task step 3).
     pub origin_sid: StringId,
     /// Negotiated sub-protocol — `""` until `WsEvent::Connected`
     /// supplies the value, then frozen.
@@ -75,12 +66,9 @@ pub struct WebSocketState {
 }
 
 impl WebSocketState {
-    /// Apply a `readyState` transition.  Per WHATWG §9.3 the
-    /// state machine is strictly monotonic — once OPEN the
-    /// only legal next states are CLOSING / CLOSED, and once
-    /// CLOSING the only legal next state is CLOSED.  Same-state
-    /// transitions are accepted as no-ops (idempotent
-    /// `close()` calls land here).
+    /// Accept repeated states and forward transitions, including CONNECTING
+    /// directly to CLOSED. WebSockets §4 sets CLOSED in the connection-closed
+    /// task regardless of the previous state. This VM guard rejects backward moves.
     ///
     /// Returns `Err(&'static str)` on an illegal transition
     /// AND fires a `debug_assert!` — the wrong direction is
@@ -90,14 +78,6 @@ impl WebSocketState {
     /// event after `Vm::unbind` snapshotted the state).
     pub fn transition_to(&mut self, new: elidex_api_ws::WsReadyState) -> Result<(), &'static str> {
         use elidex_api_ws::WsReadyState::{Closed, Closing, Connecting, Open};
-        // Legal transitions per WHATWG §9.3 (CONNECTING →
-        // anything; OPEN → forward-or-same; CLOSING →
-        // forward-or-same; CLOSED → CLOSED only).  Same-state
-        // pairs are idempotent no-ops folded into each arm.
-        // Wildcard `_` returns `false` for backward /
-        // terminal-exit pairs (Open→Connecting, Closing→
-        // Connecting / Open, Closed→Connecting / Open /
-        // Closing).
         let ok = matches!(
             (self.ready_state, new),
             (Connecting, _)

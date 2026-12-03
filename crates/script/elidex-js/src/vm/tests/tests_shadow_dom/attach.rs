@@ -725,3 +725,125 @@ fn assigned_nodes_rejects_non_object_options_arg() {
          (a.length === 0 && b.length === 0 && c.length === 0) ? 'ok' : 'fail';");
     assert_eq!(out_null, "ok");
 }
+
+#[test]
+fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
+    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let source = dom.create_document_node();
+    // PM 1380: #11-domparser-xml-real-parsing owns script creation of CDATA.
+    let cdata = dom.create_text_with_owner("value", dom.node_document_for_new_nodes(source));
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    assert_eq!(dom.node_document(cdata), Some(source));
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(cdata);
+    vm.set_global("cdata", JsValue::Object(wrapper));
+    let result=vm.eval(r"
+        var host = document.createElement('div');
+        document.body.appendChild(host);
+        var root = host.attachShadow({mode:'open',slotAssignment:'manual'});
+        var slot = document.createElement('slot');
+        root.appendChild(slot);
+        host.appendChild(cdata);
+        slot.assign(cdata);
+        var failed = false;
+        try { slot.assign(document.createElement('p'), document.createComment('late')); }
+        catch (e) { failed = e.name === 'TypeError'; }
+        var manual = slot.assignedNodes()[0] === cdata && slot.assignedElements().length === 0;
+        var named = document.createElement('div');
+        document.body.appendChild(named);
+        var defaultSlot = document.createElement('slot');
+        named.attachShadow({mode:'open'}).appendChild(defaultSlot);
+        named.appendChild(cdata);
+        failed && manual && defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0
+    ").unwrap();
+    vm.unbind();
+    assert_eq!(dom.node_document(cdata), Some(doc));
+    assert_eq!(result, JsValue::Boolean(true));
+}
+
+#[test]
+fn reactivated_manual_input_is_live_before_republication() {
+    let result = run(&format!(
+        "{}{}",
+        super::MANUAL_SLOT_PRELUDE,
+        "
+        var text = document.createTextNode('value');
+        host.appendChild(text);
+        slot.assign(child,child,text);
+        host.removeChild(child);
+        host.appendChild(child);
+        var stored = slot.assignedNodes();
+        var live = slot.assignedNodes({flatten:true});
+        var elements = slot.assignedElements({flatten:true});
+        stored.length === 1 && stored[0] === text && live.length === 2 &&
+          live[0] === child && live[1] === text && slot.assignedElements().length === 0 &&
+          elements.length === 1 && elements[0] === child ? 'ok' : 'wrong'
+    "
+    ));
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn slot_attribute_publishes_newly_eligible_manual_member() {
+    assert_eq!(
+        run("
+        var host = document.createElement('div');
+        document.body.appendChild(host);
+        var root = host.attachShadow({mode:'open', slotAssignment:'manual'});
+        var slot = document.createElement('slot');
+        root.appendChild(slot);
+        var child = document.createElement('span');
+        slot.assign(child);
+        host.appendChild(child);
+        var before = slot.assignedNodes().length;
+        child.setAttribute('slot', 'x');
+        var after = slot.assignedNodes();
+        before === 0 && after.length === 1 && after[0] === child ? 'ok' : 'wrong';
+    "),
+        "ok"
+    );
+}
+
+#[test]
+fn borrowed_slot_methods_reject_foreign_slot_local_name() {
+    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    let foreign = dom.create_element_ns(
+        "slot",
+        elidex_ecs::Namespace::Svg,
+        elidex_ecs::Attributes::default(),
+        dom.node_document_for_new_nodes(doc),
+    );
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(foreign);
+    vm.set_global("foreign", JsValue::Object(wrapper));
+    let result = vm
+        .eval(
+            "
+        var s = document.createElement('slot'), text = document.createTextNode('x');
+        var count = 0;
+        try { s.assign.call(foreign, text); } catch(e) { if (e.name === 'TypeError') count++; }
+        try { s.assignedNodes.call(foreign); } catch(e) { if (e.name === 'TypeError') count++; }
+        try { s.assignedElements.call(foreign); } catch(e) { if (e.name === 'TypeError') count++; }
+        count === 3 && typeof foreign.assign === 'undefined'
+    ",
+        )
+        .unwrap();
+    vm.unbind();
+    assert_eq!(result, JsValue::Boolean(true));
+}

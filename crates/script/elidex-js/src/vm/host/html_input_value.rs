@@ -33,6 +33,9 @@
 // parent `html_input_proto.rs`.
 #![allow(clippy::items_after_statements)]
 
+use elidex_dom_api::element::enumerated_reflect::{
+    reflect_form_enctype_override, reflect_form_method_override,
+};
 use elidex_form::{FormControlState, ValueMode, ValueSetAction};
 
 use super::super::value::{JsValue, NativeContext, VmError};
@@ -462,12 +465,7 @@ pub(super) fn native_input_step_down(
 }
 
 // -------------------------------------------------------------------------
-// formMethod / formEnctype — HTML §4.10.5.4 enumerated-attribute
-// submit-button overrides.  Same keyword sets as `<form>.method` /
-// `<form>.enctype`, but missing- and invalid-value defaults are both
-// `""` (the no-override sentinel — the form-level value wins when
-// the override is absent / invalid).  Distinct from the raw-string
-// reflects in `html_input_proto.rs::input_string_attr!`.
+// formMethod / formEnctype — HTML §4.10.19.6 submission overrides.
 // -------------------------------------------------------------------------
 
 pub(super) fn native_input_get_form_enctype(
@@ -479,18 +477,12 @@ pub(super) fn native_input_get_form_enctype(
     let Some(entity) = require_input_receiver(ctx, this, "formEnctype")? else {
         return Ok(JsValue::String(empty));
     };
-    let sid = super::element_attrs::enumerated_attr_reflect(
-        ctx,
-        entity,
-        "formenctype",
-        &[
-            "application/x-www-form-urlencoded",
-            "multipart/form-data",
-            "text/plain",
-        ],
-        "",
-    );
-    Ok(JsValue::String(sid))
+    let raw = super::element_attrs::attr_get(ctx, entity, "formenctype");
+    Ok(JsValue::String(
+        ctx.vm
+            .strings
+            .intern(reflect_form_enctype_override(raw.as_deref())),
+    ))
 }
 
 pub(super) fn native_input_set_form_enctype(
@@ -517,14 +509,12 @@ pub(super) fn native_input_get_form_method(
     let Some(entity) = require_input_receiver(ctx, this, "formMethod")? else {
         return Ok(JsValue::String(empty));
     };
-    let sid = super::element_attrs::enumerated_attr_reflect(
-        ctx,
-        entity,
-        "formmethod",
-        &["get", "post", "dialog"],
-        "",
-    );
-    Ok(JsValue::String(sid))
+    let raw = super::element_attrs::attr_get(ctx, entity, "formmethod");
+    Ok(JsValue::String(
+        ctx.vm
+            .strings
+            .intern(reflect_form_method_override(raw.as_deref())),
+    ))
 }
 
 pub(super) fn native_input_set_form_method(

@@ -604,15 +604,12 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) intersection_observer_prototype: Option<ObjectId>,
-    /// `Range.prototype` (WHATWG DOM §4.4).  Chains to
-    /// `Object.prototype`.  Carries the 23 Range surface members +
-    /// 4 boundary-compare constants.  `None` until
-    /// `register_range_global()` runs.
+    /// The VM gives `Range.prototype` an Object parent, skipping NodeRange
+    /// (DOM §5.6, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) range_prototype: Option<ObjectId>,
-    /// `StaticRange.prototype` (WHATWG DOM §4.5).  Chains to
-    /// `Object.prototype`.  Carries the 5 AbstractRange-derived
-    /// readonly props + `collapsed` + `isValid()`.
+    /// The VM also skips NodeRange for `StaticRange.prototype`
+    /// (DOM §5.5, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) static_range_prototype: Option<ObjectId>,
     /// `TreeWalker.prototype` (WHATWG DOM §6.2 Interface TreeWalker).  Chains to
@@ -680,10 +677,7 @@ pub(crate) struct VmInner {
     /// singletons (many keys), so only the prototype is a root.
     #[cfg(feature = "engine")]
     pub(crate) crypto_key_prototype: Option<ObjectId>,
-    /// `WebSocket.prototype` (WHATWG WebSockets §9.3).  Chains
-    /// directly to `Object.prototype` (NOT `EventTarget.prototype`
-    /// in this PR — addEventListener delivery for non-Entity
-    /// EventTargets is deferred to `#11-realtime-event-listeners`).
+    /// `WebSocket.prototype` inherits from `EventTarget.prototype` (WebSockets §3.1).
     /// Carries readyState / url / protocol / extensions /
     /// bufferedAmount / binaryType accessors, send / close
     /// methods, and 4 `on*` handler getter/setter pairs.
@@ -694,13 +688,9 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) websocket_prototype: Option<ObjectId>,
-    /// `EventSource.prototype` (WHATWG HTML §9.2).  Chains
-    /// directly to `Object.prototype` (same scope decision as
-    /// `websocket_prototype`; the per-instance addEventListener
-    /// shim is a minimal CRIT-3 fold, not the full EventTarget
-    /// surface).  Carries readyState / url / withCredentials
-    /// accessors, close / addEventListener / removeEventListener
-    /// methods, and 3 `on*` handler getter/setter pairs.
+    /// `EventSource.prototype` inherits from `EventTarget.prototype` (HTML §9.2.2).
+    /// It holds the readyState, url and withCredentials accessors, the close
+    /// method and the three event handler accessors. Listener methods are inherited.
     /// `CONNECTING` / `OPEN` / `CLOSED` IDL constants installed
     /// on both the prototype and the `EventSource` constructor.
     /// `None` until `register_event_source_global()` runs.
@@ -1495,7 +1485,7 @@ pub(crate) struct VmInner {
     /// [`event_prototype`].  Adds `formData` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) formdata_event_prototype: Option<ObjectId>,
-    /// `ToggleEvent.prototype` (HTML §4.11.1.5).  Chains to
+    /// `ToggleEvent.prototype` (HTML §6.5.1).  Chains to
     /// [`event_prototype`].  Adds `newState` / `oldState` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,

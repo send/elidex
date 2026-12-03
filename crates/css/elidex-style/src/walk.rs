@@ -5,15 +5,14 @@ use elidex_css::{parse_stylesheet, Declaration, Origin, PseudoElement, Styleshee
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, ShadowRoot, SlotAssignment,
-    TagType, TextContent, MAX_ANCESTOR_DEPTH,
+    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, SlotProjection, TagType,
+    TextContent, MAX_ANCESTOR_DEPTH,
 };
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
 use crate::cascade::{collect_and_cascade, get_inline_declarations, ElementSheets, ShadowCascade};
 use crate::pseudo::{generate_pseudo_entity, remove_pseudo_entities};
 use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
-use crate::slot::distribute_slots;
 
 /// Maximum recursion depth for style tree walks.
 const MAX_WALK_DEPTH: usize = MAX_ANCESTOR_DEPTH;
@@ -343,15 +342,14 @@ fn walk_node(
     state.ctx = saved_ctx.with_em_and_root(style.font_size, root_font_size);
     state.depth += 1;
     if let Some(sheet) = own_sheet {
-        distribute_slots(dom, entity);
         walk_shadow_tree(dom, entity, sheets, shadow, &sheet, &style, state);
     } else {
         let assignment = shadow.and_then(|scope| {
-            let assigned = dom.world().get::<&SlotAssignment>(entity).ok()?;
-            (!assigned.assigned_nodes.is_empty()).then(|| (scope, assigned.assigned_nodes.clone()))
+            let (nodes, status) = scope.projection.members(dom, entity)?;
+            (!nodes.is_empty() || status.is_err()).then_some((scope, nodes))
         });
         if let Some((scope, nodes)) = assignment {
-            for node in nodes {
+            for &node in nodes {
                 walk_node(
                     dom,
                     node,
@@ -363,7 +361,8 @@ fn walk_node(
                 );
             }
         } else {
-            for child in dom.children(entity) {
+            let (children, _) = dom.checked_structural_children(entity);
+            for child in children {
                 walk_node(dom, child, sheets, shadow, None, &style, state);
             }
         }
@@ -375,6 +374,7 @@ fn walk_node(
 
 /// Context for shadow tree walking, bundling stylesheet references.
 struct ShadowWalkContext<'a> {
+    projection: SlotProjection,
     host: Entity,
     outer_scope: Option<&'a ShadowWalkContext<'a>>,
     /// UA + shadow-internal stylesheets.
@@ -401,13 +401,14 @@ fn walk_shadow_tree(
     host_style: &ComputedStyle,
     state: &mut WalkState<'_>,
 ) {
-    let Some(shadow_root) = dom.get_shadow_root(host) else {
+    let Ok(projection) = dom.slot_projection(host) else {
         return;
     };
 
     // Build shadow stylesheet list: UA + shadow-internal only.
     let ua = crate::ua::ua_stylesheet();
     let shadow_ctx = ShadowWalkContext {
+        projection,
         host,
         outer_scope,
         shadow_sheets: ElementSheets {
@@ -419,7 +420,7 @@ fn walk_shadow_tree(
     };
 
     // Walk shadow root's children with shadow stylesheets.
-    let children = dom.children(shadow_root);
+    let (children, _) = dom.checked_composed_children(host);
     for child in children {
         walk_node(
             dom,
@@ -434,7 +435,7 @@ fn walk_shadow_tree(
 }
 
 fn host_stylesheet(dom: &EcsDom, host: Entity, total_css: &mut usize) -> Option<Stylesheet> {
-    let root = dom.get_shadow_root(host)?;
+    let root = dom.checked_shadow_root(host).ok()??;
     Some(parse_stylesheet(
         &collect_shadow_styles(dom, root, total_css),
         Origin::Author,
@@ -465,17 +466,13 @@ fn collect_shadow_styles_recursive(
     if depth > MAX_WALK_DEPTH {
         return;
     }
-    for child in dom.children(entity) {
+    for child in dom.checked_physical_children(entity).0 {
         if total_css + css.len() >= MAX_SHADOW_CSS_SIZE {
             return;
         }
-        // Stop at nested shadow roots — their styles belong to their own scope.
-        if dom.world().get::<&ShadowRoot>(child).is_ok() {
-            continue;
-        }
         if dom.has_tag(child, "style") {
             // Only authored text contributes to the sheet on a subsequent style pass.
-            for text_child in dom.children(child) {
+            for text_child in dom.checked_physical_children(child).0 {
                 if is_generated_pseudo(dom, text_child) {
                     continue;
                 }

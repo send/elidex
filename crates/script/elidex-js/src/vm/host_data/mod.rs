@@ -346,8 +346,7 @@ mod engine_feature {
         // -------------------------------------------------------------
         // D-8 PR-A2: Range / TreeWalker / NodeIterator live state
         // -------------------------------------------------------------
-        /// HostData-side `LiveRangeRegistry` (WHATWG DOM §4.4 +
-        /// §5.5).  Shares the `Arc<Mutex<HashMap<RangeId, Range>>>`
+        /// HostData-side `LiveRangeRegistry` (DOM §5.6 live ranges).  Shares the `Arc<Mutex<HashMap<RangeId, Range>>>`
         /// hash with the `MutationBridge` installed via
         /// `EcsDom::set_mutation_hook` at `Vm::bind`.  Hook fires
         /// from engine-side mutations (insert / remove / text-change /

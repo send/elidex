@@ -23,7 +23,7 @@ fn adjust_ranges_for_removal_basic() {
 
     let mut ranges = [r];
     // Remove child at index 1 (c1).
-    super::adjust_ranges_for_removal(&mut ranges, c1, parent, 1, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[c1], parent, 1);
 
     // start_offset was 1 (== index), not > index, so unchanged.
     assert_eq!(ranges[0].start_offset, 1);
@@ -43,7 +43,7 @@ fn adjust_ranges_for_removal_container_is_removed() {
     r.set_end(child, 4);
 
     let mut ranges = [r];
-    super::adjust_ranges_for_removal(&mut ranges, child, parent, 0, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[child], parent, 0);
 
     // Both boundaries should collapse to (parent, 0).
     assert_eq!(ranges[0].start_container, parent);
@@ -54,7 +54,7 @@ fn adjust_ranges_for_removal_container_is_removed() {
 
 #[test]
 fn adjust_ranges_for_removal_descendant_container_collapses() {
-    // WHATWG DOM §5.5 "remove a node" steps 4-6: boundaries whose
+    // WHATWG DOM §5.6 live range pre-remove steps 4–7: boundaries whose
     // container is an inclusive descendant of the removed node must
     // collapse to (parent, index), not just direct-equality containers.
     let mut dom = EcsDom::new();
@@ -72,13 +72,43 @@ fn adjust_ranges_for_removal_descendant_container_collapses() {
     r.set_end(inner_text, 4);
 
     let mut ranges = [r];
-    super::adjust_ranges_for_removal(&mut ranges, section, parent, 0, &dom);
+    super::adjust_ranges_for_removal_snapshot(&mut ranges, &[section, p, inner_text], parent, 0);
 
     // Both boundaries must collapse to (parent, 0).
     assert_eq!(ranges[0].start_container, parent);
     assert_eq!(ranges[0].start_offset, 0);
     assert_eq!(ranges[0].end_container, parent);
     assert_eq!(ranges[0].end_offset, 0);
+}
+
+#[test]
+fn removing_host_preserves_shadow_tree_boundaries() {
+    let mut dom = EcsDom::new();
+    let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(make_range_only_test_dispatcher(bridge));
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    assert!(dom.append_child(parent, host));
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let text = dom.create_text_ownerless_fixture("hello");
+    assert!(dom.append_child(shadow, text));
+
+    let mut range = Range::new(text);
+    range.set_start(text, 1);
+    range.set_end(text, 4);
+    let id = registry.register(range);
+    assert!(dom.remove_child(parent, host));
+
+    // DOM §5.6 pre-remove steps 4–5 use inclusive descendants in the
+    // host’s node tree. Both boundaries belong to the separate shadow tree.
+    registry
+        .with_range(id, &dom, |range, _| {
+            assert_eq!((range.start_container, range.start_offset), (text, 1));
+            assert_eq!((range.end_container, range.end_offset), (text, 4));
+        })
+        .unwrap();
 }
 
 #[test]
@@ -122,10 +152,8 @@ fn adjust_ranges_for_insertion_leaves_other_containers_alone() {
 
 #[test]
 fn adjust_ranges_for_replace_data_collapse_inside_splice() {
-    // WHATWG §4.10 "replace data" step 8: boundary `off ∈ [offset,
-    // offset+count]` collapses to `offset`. Test: text="hello", replace
-    // (offset=1, count=3) with "XYZ"; boundary at off=2 (inside region)
-    // → collapses to 1.
+    // DOM §4.10 “replace data” steps 8–9 move both boundaries inside
+    // `(offset, offset + count]` to the splice offset.
     let mut dom = EcsDom::new();
     let t = dom.create_text_ownerless_fixture("hello");
 
@@ -135,14 +163,14 @@ fn adjust_ranges_for_replace_data_collapse_inside_splice() {
     let mut ranges = [r];
     super::adjust_ranges_for_replace_data(&mut ranges, t, 1, 3, 3);
 
-    // Both boundaries fall inside [1, 4] → collapse to 1.
+    // Both boundaries fall inside (1, 4].
     assert_eq!(ranges[0].start_offset, 1);
     assert_eq!(ranges[0].end_offset, 1);
 }
 
 #[test]
 fn adjust_ranges_for_replace_data_shift_past_splice() {
-    // WHATWG §4.10 step 9: boundary `off > offset+count` shifts by
+    // DOM §4.10 steps 10–11 shift start and end strictly beyond the removed span by
     // `new_data_len - count`. Replace (offset=1, count=3, new_data=3)
     // → boundary at off=5 stays at 5 (delta=0).
     // Replace (offset=1, count=3, new_data=5) → boundary at off=5
@@ -230,7 +258,7 @@ fn adjust_ranges_for_split_text_migrates_past_offset() {
 
 #[test]
 fn adjust_ranges_for_normalize_merge_migrates_merged_child() {
-    // WHATWG §4.5 step 6.4: boundary on merged_child at off migrates to
+    // DOM §4.4 normalize() steps 6.1–6.2: a boundary on merged_child at off moves to
     // (prev, prev_old_len + off). prev_old_len = 5 ("hello").
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());

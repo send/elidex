@@ -150,11 +150,8 @@ impl VmInner {
     }
 }
 
-/// Install the 3 readyState constants (CONNECTING=0 / OPEN=1 /
-/// CLOSED=2) on both the EventSource constructor object and
-/// `EventSource.prototype` per WHATWG HTML §9.2 IDL.  Note SSE
-/// has no `CLOSING` — the spec models a 3-state machine where
-/// transient errors loop back to CONNECTING during reconnect.
+/// Install the EventSource readyState constants declared in HTML §9.2.2 on
+/// the interface object and prototype (Web IDL §§3.7.1 and 3.7.3).
 fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global_sid: StringId) {
     let Some(JsValue::Object(ctor_id)) = vm.globals.get(&global_sid).copied() else {
         return;
@@ -162,10 +159,8 @@ fn install_sse_readystate_constants(vm: &mut VmInner, proto_id: ObjectId, global
     let constants: [(StringId, u8); 3] = [
         (vm.well_known.ws_connecting_const, 0),
         (vm.well_known.ws_open_const, 1),
-        // CLOSED is value 2 on SSE (3-state machine), value 3 on
-        // WS — same well-known string, different per-interface
-        // numeric value.  Spec-mandated per WHATWG HTML §9.2 IDL
-        // (CONNECTING=0, OPEN=1, CLOSED=2).
+        // EventSource.CLOSED is 2 (HTML §9.2.2). WebSocket.CLOSED uses the
+        // same property name with value 3 (WebSockets §3.1).
         (vm.well_known.ws_closed_const, 2),
     ];
     for (name_sid, value) in constants {
@@ -215,17 +210,15 @@ pub(super) fn require_event_source_this(
 // Constructor — `new EventSource(url, init?)`
 // ---------------------------------------------------------------------------
 
-/// `new EventSource(url, init?)` per WHATWG HTML §9.2.1.
+/// `new EventSource(url, init?)` (HTML §9.2.2).
 ///
-/// Steps:
-/// 1. Coerce `url` arg via `ToString`; parse via
-///    `vm.navigation.current_url.join(.)` so relative inputs like
-///    `"/events"` resolve against the active document base URL
-///    (the spec's "API base URL of the entry settings object" —
-///    SSE explicitly supports this, in contrast with the WebSocket
-///    ctor which uses absolute-URL parsing only).  SyntaxError on
-///    parse failure.
-/// 2. Read `init.withCredentials` dict member (WebIDL §3.10
+/// VM construction steps:
+/// 1. Convert the URL argument to a string and resolve it against
+///    `vm.navigation.current_url`. Constructor steps 2–3 specify the
+///    relevant settings object as the parsing context. On parse failure
+///    step 4 requires a SyntaxError DOMException. The VM raises an ECMAScript
+///    SyntaxError (#11-host-syntaxerror-domexception).
+/// 2. Read `init.withCredentials` dict member (WebIDL §3.2.17
 ///    dictionary semantics: undefined / null init → empty dict,
 ///    primitive non-Object init → TypeError; Object init →
 ///    `ToBoolean(Get(init, "withCredentials"))` defaulting to
@@ -262,13 +255,7 @@ fn native_event_source_constructor(
     })?;
     let url_sid = super::super::coerce::to_string(ctx.vm, url_arg)?;
     let url_str = ctx.vm.strings.get_utf8(url_sid);
-    // SSE supports relative URLs against the document base — use
-    // `Url::join` (which handles both absolute and relative inputs)
-    // rather than `Url::parse` (absolute-only) per WHATWG HTML
-    // §9.2.1 "Let urlRecord be the result of encoding-parsing a
-    // URL given url, relative to settings".  Diverges from the WS
-    // ctor (`websocket.rs`) which deliberately uses absolute-URL
-    // parsing because the WS scheme has no document-base concept.
+    // Resolve the input against the VM's current navigation URL.
     let url = ctx.vm.navigation.current_url.join(&url_str).map_err(|e| {
         VmError::syntax_error(format!(
             "Failed to construct 'EventSource': The URL '{url_str}' is invalid: {e}"
@@ -338,8 +325,8 @@ fn native_event_source_constructor(
     Ok(JsValue::Object(inst_id))
 }
 
-/// Parse the optional `init` dict argument per WHATWG HTML §9.2.1
-/// + WebIDL §3.10 dictionary coercion.
+/// Parse the optional `init` dict argument using Web IDL §3.2.17. HTML §9.2.2
+/// declares EventSourceInit and its withCredentials default.
 ///
 /// - `undefined` / `null` / missing → default `EventSourceInit { withCredentials: false }`.
 /// - Object → read `withCredentials` via the prototype chain
@@ -431,17 +418,10 @@ fn native_es_get_with_credentials(
 // `close()`
 // ---------------------------------------------------------------------------
 
-/// `EventSource.prototype.close()` per WHATWG HTML §9.2
-/// "EventSource interface".
-///
-/// Idempotent: if already CLOSED, no-op.  Otherwise transitions
-/// readyState to CLOSED and emits `EventSourceClose(conn_id)` so
-/// the broker terminates the SSE I/O thread (no auto-reconnect
-/// after a JS-initiated close, distinct from the transient-error
-/// reconnect path).
-///
-/// No event fires for the JS-initiated close path (SSE has no
-/// CloseEvent equivalent — `close` is purely a terminator).
+/// HTML §9.2.2 requires close() to abort this EventSource's fetches and set
+/// readyState to CLOSED. The VM marks a live connection CLOSED and, when a
+/// network handle is installed, sends EventSourceClose to the broker.
+/// A repeated call on a CLOSED connection returns immediately.
 fn native_es_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

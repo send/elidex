@@ -100,14 +100,15 @@ fn has_direct_block_child(dom: &EcsDom, children: &[Entity]) -> bool {
 /// returned key — the key is what render reads off, so it must match render.)
 fn positioned_subflow_key(
     dom: &EcsDom,
-    child: Entity,
+    children: &[Entity],
+    pass: &mut elidex_ecs::ComposedTraversal,
     style: &ComputedStyle,
     root_horizontal: bool,
 ) -> Option<Entity> {
     if style.writing_mode.is_horizontal() != root_horizontal {
         return None;
     }
-    let flat = crate::composed_children_flat(dom, child);
+    let flat = crate::helpers::flatten_contents_impl(dom, children, 0, pass);
     if has_direct_block_child(dom, &flat) {
         return None;
     }
@@ -165,6 +166,7 @@ pub(crate) fn collect_inline_items(
         &mut candidate_keys,
         root_horizontal,
         track_source,
+        &mut elidex_ecs::ComposedTraversal::default(),
     );
     collapse_inline_whitespace(&mut items, track_source);
     apply_text_transforms(&mut items);
@@ -241,6 +243,7 @@ fn collect_inline_items_inner(
     // differs gets no sub-flow (render would read it with the wrong axis).
     root_horizontal: bool,
     track_source: bool,
+    pass: &mut elidex_ecs::ComposedTraversal,
 ) {
     if depth >= MAX_LAYOUT_DEPTH {
         return;
@@ -307,7 +310,7 @@ fn collect_inline_items_inner(
             // element's raw direct children are candidate `InlineFlow` keys (any
             // could become a run-start `run[0]` in some pass) — record before
             // recursing so the caller can clear stale flows on them.
-            let grandchildren = dom.composed_children(child);
+            let grandchildren = pass.compatibility_children(dom, child);
             candidate_keys.extend_from_slice(&grandchildren);
             // CSS 2 §9.4.3: a relative/sticky positioned inline stays in-flow in the
             // IFC, but render paints its whole subtree in Layer 6 via `walk(child)`.
@@ -317,7 +320,7 @@ fn collect_inline_items_inner(
             // case `positioned_subflow_key` returns `None` and it falls to render's
             // legacy path. A non-positioned inline stays in the enclosing group.
             let child_group = if matches!(style.position, Position::Relative | Position::Sticky) {
-                positioned_subflow_key(dom, child, &style, root_horizontal)
+                positioned_subflow_key(dom, &grandchildren, pass, &style, root_horizontal)
             } else {
                 group_key
             };
@@ -341,6 +344,7 @@ fn collect_inline_items_inner(
                 candidate_keys,
                 root_horizontal,
                 track_source,
+                pass,
             );
         } else if let Ok(tc) = dom.world().get::<&TextContent>(child) {
             // Text node: produce a run with the parent element's style. Neither bidi

@@ -287,15 +287,16 @@ fn textarea_selection_end_setter_round_trip() {
 }
 
 #[test]
-fn textarea_max_length_negative_removes_attribute() {
-    // R19 F1 regression — same as input.maxLength: negative
-    // values clear the `maxlength` content attribute per
-    // HTML §6.13.1 reflection rules.
-    let out = run("var t = document.createElement('textarea'); \
-         t.maxLength = 5; \
-         t.maxLength = -1; \
-         '' + t.hasAttribute('maxlength') + '/' + t.maxLength;");
-    assert_eq!(out, "false/-1");
+fn textarea_negative_length_setters_preserve_attribute() {
+    // HTML §2.6.1 long setter step 1 throws before step 2 writes.
+    for (property, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
+        let out = run(&format!(
+            "var c = document.createElement('textarea'); c.setAttribute('{attr}', '003');
+             var error = 'none'; try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
+             error + '/' + c.getAttribute('{attr}') + '/' + c.{property};"
+        ));
+        assert_eq!(out, "IndexSizeError/003/3", "{property}");
+    }
 }
 
 #[test]

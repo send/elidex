@@ -7,12 +7,6 @@ fn parse(css: &str) -> Result<CssColor, ()> {
     parse_color(&mut parser)
 }
 
-/// Look up a CSS named color (case-insensitive).
-pub fn named_color(name: &str) -> Option<CssColor> {
-    let lower = name.to_ascii_lowercase();
-    named_color_lower(&lower)
-}
-
 #[test]
 fn named_color_red() {
     assert_eq!(parse("red"), Ok(CssColor::RED));

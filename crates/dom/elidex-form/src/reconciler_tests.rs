@@ -867,3 +867,52 @@ fn rows_init_and_arm_agree_on_fallback() {
         "arm and init produce identical FCS.rows"
     );
 }
+
+#[test]
+fn numeric_length_constraints_match_at_init_and_reconciliation() {
+    for tag in ["input", "textarea"] {
+        let (mut dom, e) = setup(tag, &[("maxlength", " +5px"), ("minlength", "-0px")]);
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (Some(5), Some(0)));
+        });
+        for attr in ["maxlength", "minlength"] {
+            assert!(dom.set_attribute(e, attr, "2147483648px").did_set);
+        }
+        with_fcs(&dom, e, |s| {
+            assert_eq!(
+                (s.maxlength, s.minlength),
+                (Some(2_147_483_648), Some(2_147_483_648))
+            );
+        });
+        dom.remove_attribute(e, "maxlength");
+        dom.remove_attribute(e, "minlength");
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (None, None));
+        });
+    }
+}
+
+#[test]
+fn input_size_init_and_mutation_agree() {
+    let (mut dom, e) = setup("input", &[("size", "+5px")]);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 5);
+    assert!(dom.set_attribute(e, "size", " 7px").did_set);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 7);
+    dom.remove_attribute(e, "size");
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 20);
+}
+
+#[test]
+fn input_visible_size_preserves_positive_values_above_idl_maximum() {
+    let raw = "2147483648";
+    let (initial, input) = setup("input", &[("size", raw)]);
+    let (mut changed, target) = setup("input", &[]);
+    assert!(changed.set_attribute(target, "size", raw).did_set);
+    assert_eq!(
+        (
+            with_fcs(&initial, input, |s| s.size),
+            with_fcs(&changed, target, |s| s.size)
+        ),
+        (2_147_483_648, 2_147_483_648)
+    );
+}

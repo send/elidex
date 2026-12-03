@@ -13,6 +13,9 @@
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::VmInner;
+use elidex_dom_api::element::enumerated_reflect::{
+    reflect_form_enctype_override, reflect_form_method_override,
+};
 
 use elidex_ecs::{Entity, NodeKind};
 
@@ -204,11 +207,6 @@ button_string_attr!(
     "formaction",
     "formAction"
 );
-// `<button>.formEnctype` — HTML §4.10.5.4 enumerated-attribute
-// override.  Same keyword set as `<form>.enctype`, but missing-value
-// AND invalid-value defaults are both `""` (the empty string is the
-// "no override" sentinel — the form-level enctype wins when the
-// content attribute is absent or invalid).
 fn native_button_get_form_enctype(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -218,18 +216,12 @@ fn native_button_get_form_enctype(
     let Some(entity) = require_button_receiver(ctx, this, "formEnctype")? else {
         return Ok(JsValue::String(empty));
     };
-    let sid = super::element_attrs::enumerated_attr_reflect(
-        ctx,
-        entity,
-        "formenctype",
-        &[
-            "application/x-www-form-urlencoded",
-            "multipart/form-data",
-            "text/plain",
-        ],
-        "",
-    );
-    Ok(JsValue::String(sid))
+    let raw = super::element_attrs::attr_get(ctx, entity, "formenctype");
+    Ok(JsValue::String(
+        ctx.vm
+            .strings
+            .intern(reflect_form_enctype_override(raw.as_deref())),
+    ))
 }
 
 fn native_button_set_form_enctype(
@@ -247,9 +239,6 @@ fn native_button_set_form_enctype(
     Ok(JsValue::Undefined)
 }
 
-// `<button>.formMethod` — HTML §4.10.5.4 enumerated-attribute
-// override.  Same keyword set as `<form>.method`, but missing- and
-// invalid-value defaults are both `""` (see `formEnctype` above).
 fn native_button_get_form_method(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -259,14 +248,12 @@ fn native_button_get_form_method(
     let Some(entity) = require_button_receiver(ctx, this, "formMethod")? else {
         return Ok(JsValue::String(empty));
     };
-    let sid = super::element_attrs::enumerated_attr_reflect(
-        ctx,
-        entity,
-        "formmethod",
-        &["get", "post", "dialog"],
-        "",
-    );
-    Ok(JsValue::String(sid))
+    let raw = super::element_attrs::attr_get(ctx, entity, "formmethod");
+    Ok(JsValue::String(
+        ctx.vm
+            .strings
+            .intern(reflect_form_method_override(raw.as_deref())),
+    ))
 }
 
 fn native_button_set_form_method(

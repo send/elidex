@@ -489,9 +489,7 @@ input_string_attr!(
     "formaction",
     "formAction"
 );
-// `formEnctype` / `formMethod` enumerated overrides live in
-// `html_input_value.rs` (B-12 — `enumerated_attr_reflect` based,
-// distinct from the raw-string `input_string_attr!` reflects).
+// The enumerated formEnctype and formMethod getters live in html_input_value.rs.
 input_string_attr!(
     native_input_get_form_target,
     native_input_set_form_target,
@@ -713,7 +711,13 @@ fn native_input_get_max_length(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    long_get_with_default(ctx, this, "maxLength", "maxlength", -1)
+    super::form_state_sync::length_attr_get(
+        ctx,
+        this,
+        "maxLength",
+        "maxlength",
+        require_input_receiver,
+    )
 }
 
 fn native_input_set_max_length(
@@ -736,7 +740,13 @@ fn native_input_get_min_length(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    long_get_with_default(ctx, this, "minLength", "minlength", -1)
+    super::form_state_sync::length_attr_get(
+        ctx,
+        this,
+        "minLength",
+        "minlength",
+        require_input_receiver,
+    )
 }
 
 fn native_input_set_min_length(
@@ -754,13 +764,27 @@ fn native_input_set_min_length(
     )
 }
 
-input_long_attr!(
-    native_input_get_size,
-    native_input_set_size,
-    "size",
-    "size",
-    20
-);
+fn native_input_get_size(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(entity) = require_input_receiver(ctx, this, "size")? else {
+        return Ok(JsValue::Number(20.0));
+    };
+    let raw = ctx.host().dom().get_attribute(entity, "size");
+    Ok(JsValue::Number(f64::from(
+        elidex_form::parse_positive_with_fallback(raw.as_deref(), 20),
+    )))
+}
+
+fn native_input_set_size(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    long_set(ctx, this, args, "size", "size")
+}
 input_long_attr!(
     native_input_get_width,
     native_input_set_width,

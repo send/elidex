@@ -406,3 +406,5 @@ mod tests;
 #[cfg(test)]
 #[allow(unused_must_use)] // see `tests`
 mod tests_replace_all;
+#[cfg(test)]
+mod tests_slot_batch;

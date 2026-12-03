@@ -8,20 +8,30 @@ use super::super::{ChildrenIter, ChildrenIterRev, EcsDom, MAX_ANCESTOR_DEPTH};
 use crate::components::{NodeKind, ShadowRoot, TagType};
 use hecs::Entity;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fixtures"))]
 thread_local! {
     pub(in crate::dom) static STRUCTURAL_EDGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Evidence at the first edge that failed verification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::dom) enum StructuralStop {
+pub enum StructuralStop {
     MissingRelation(Entity),
     InconsistentLink(Entity),
     Repeated(Entity),
     InvalidRedirect(Entity),
 }
 
+impl StructuralStop {
+    pub(in crate::dom) fn entity(self) -> Entity {
+        match self {
+            Self::MissingRelation(node)
+            | Self::InconsistentLink(node)
+            | Self::Repeated(node)
+            | Self::InvalidRedirect(node) => node,
+        }
+    }
+}
 impl EcsDom {
     /// Walk physical edges, including internal roots, in sibling order. An
     /// incoming edge is admitted before testing its outgoing edge. The caller
@@ -39,7 +49,7 @@ impl EcsDom {
         let mut previous = None;
         let mut visited = HashSet::new();
         while let Some(child) = next {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "fixtures"))]
             STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
             if child == owner || child == parent || last.is_none() || previous == last {
                 return Err(InconsistentLink(child));

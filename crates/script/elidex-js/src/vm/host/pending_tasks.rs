@@ -406,8 +406,10 @@ fn dispatch_post_message(
         .expect("precomputed_event_shapes built during VM init")
         .message;
     let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-    // `source` is `null` when the producer did not identify a
-    // window (WHATWG HTML §9.3.3 step 8).  `ports` is a fresh empty
+    // HTML §9.3.3 step 8.3 selects the incumbent window's WindowProxy, and
+    // step 8.7 sets the message event's source to it. The same-window producer
+    // supplies its window here. A missing source ID yields null (VM-defined).
+    // `ports` is a fresh empty
     // Array until MessagePort lands (plan §Deferred #16);
     // allocating per dispatch keeps identity fresh per event,
     // since each MessageEvent has its own ports FrozenArray.  Allocate the Array BEFORE
@@ -487,11 +489,10 @@ pub(super) fn native_window_post_message(
     let target_origin_str = ctx.vm.strings.get_utf8(target_origin);
     let parsed_target = validate_target_origin(ctx.vm, &target_origin_str)?;
 
-    // 4. transfer validation — Phase 2 accepts only `undefined` / `null` /
-    //    `[]`.  Non-empty list → DataCloneError (transfer semantics not yet
-    //    wired).  This is the spec's "not all items are transferable" case,
-    //    raised inside StructuredSerializeWithTransfer (§9.3.3 step 7) — hence
-    //    AFTER the targetOrigin parse above, never before it.
+    // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer after resolving
+    // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
+    // VM defect: even valid nonempty lists are rejected with DataCloneError
+    // (#11-history-state-structured-serialize-fidelity).
     validate_transfer(ctx, transfer_val)?;
 
     // 4b. iframe→parent routing (S5-6a, B16 — WHATWG HTML §9.3.3 Posting
@@ -514,12 +515,10 @@ pub(super) fn native_window_post_message(
         .as_deref()
         .map_or(0, super::super::host_data::HostData::iframe_depth);
     if iframe_depth > 0 {
-        // Serialize the message FIRST (§9.3.3 step 7 — StructuredSerialize,
-        // here the boa-parity `ToString` wire form — precedes the origin-gate
-        // return at step 8.1): the conversion's side effects and throws (e.g. a
-        // throwing `toString`) must surface even when the message is ultimately
-        // undeliverable / dropped.  Matches the top-level path (clone before
-        // match) below.
+        // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer before the
+        // receiving window checks the origin at step 8.1. VM defect: the
+        // iframe-to-parent path converts the message to a string for transport
+        // (#11-history-state-structured-serialize-fidelity).
         let data_sid = coerce::to_string(ctx.vm, message)?;
         let data = ctx.vm.strings.get_utf8(data_sid);
         // §9.3.3 RESOLVES `targetOrigin` at send time; the payload carries an

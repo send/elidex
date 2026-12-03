@@ -76,7 +76,7 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
         return None;
     }
     debug_assert!(query.scroll.is_finite(), "scroll offset must be finite");
-    let mut result = None;
+    let mut pass = HitTestPass::default();
     let ctx = TransformContext {
         cumulative: IDENTITY,
         perspective: Perspective::default(),
@@ -84,9 +84,15 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
         in_transform: false,
     };
     for root in dom.root_entities() {
-        hit_test_subtree(dom, root, query, &mut result, 0, ctx);
+        hit_test_subtree(dom, root, query, &mut pass, 0, ctx);
     }
-    result
+    pass.result
+}
+
+#[derive(Default)]
+struct HitTestPass {
+    traversal: elidex_ecs::ComposedTraversal,
+    result: Option<HitTestResult>,
 }
 
 /// Recursively walk the subtree rooted at `entity`.
@@ -97,7 +103,7 @@ fn hit_test_subtree(
     dom: &EcsDom,
     entity: Entity,
     query: &HitTestQuery,
-    result: &mut Option<HitTestResult>,
+    pass: &mut HitTestPass,
     depth: u32,
     ctx: TransformContext,
 ) {
@@ -163,7 +169,7 @@ fn hit_test_subtree(
             hit
         };
         if bb.contains(test_pt) {
-            *result = Some(HitTestResult { entity });
+            pass.result = Some(HitTestResult { entity });
         }
     }
 
@@ -187,9 +193,9 @@ fn hit_test_subtree(
         || dom.get_parent(entity).is_none();
 
     if is_sc {
-        hit_test_sc_layers(dom, entity, query, result, depth, child_ctx);
+        hit_test_sc_layers(dom, entity, query, pass, depth, child_ctx);
     } else {
-        hit_test_non_sc(dom, entity, query, result, depth, child_ctx);
+        hit_test_non_sc(dom, entity, query, pass, depth, child_ctx);
     }
 }
 
@@ -199,30 +205,31 @@ fn hit_test_sc_layers(
     dom: &EcsDom,
     entity: Entity,
     query: &HitTestQuery,
-    result: &mut Option<HitTestResult>,
+    pass: &mut HitTestPass,
     depth: u32,
     ctx: TransformContext,
 ) {
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = pass.traversal.compatibility_children(dom, entity);
+    let children = elidex_layout_block::flatten_contents(dom, &children);
     let parent_display = elidex_layout_block::try_get_style(dom, entity).map(|s| s.display);
     let layers = collect_sc_participants(dom, &children, parent_display);
 
     // Layer 2: negative z (z ascending → last wins for same z).
     for &child in &layers.negative_z {
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 3: in-flow blocks.
     for &child in &layers.in_flow_blocks {
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 4: floats.
     for &child in &layers.floats {
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 5: inline (DOM order, non-positioned).
     for &child in &layers.all_children {
         if !is_positioned(dom, child) && !is_block_or_float(dom, child) {
-            hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+            hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
         }
     }
     // Layer 6: positioned auto + z:0 (DOM order interleave).
@@ -234,11 +241,11 @@ fn hit_test_sc_layers(
         .collect();
     layer6.sort_by(|&a, &b| dom.tree_order_cmp(a, b));
     for &child in &layer6 {
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
     // Layer 7: positive z (z ascending).
     for &child in &layers.positive_z {
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
 }
 
@@ -247,16 +254,17 @@ fn hit_test_non_sc(
     dom: &EcsDom,
     entity: Entity,
     query: &HitTestQuery,
-    result: &mut Option<HitTestResult>,
+    pass: &mut HitTestPass,
     depth: u32,
     ctx: TransformContext,
 ) {
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
+    let children = pass.traversal.compatibility_children(dom, entity);
+    let children = elidex_layout_block::flatten_contents(dom, &children);
     for child in children {
         if is_positioned(dom, child) {
             continue;
         }
-        hit_test_subtree(dom, child, query, result, depth + 1, ctx);
+        hit_test_subtree(dom, child, query, pass, depth + 1, ctx);
     }
 }
 
