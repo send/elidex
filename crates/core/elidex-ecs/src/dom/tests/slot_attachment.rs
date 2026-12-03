@@ -30,7 +30,7 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     assert!(dom.assigned_nodes(s2, false).is_empty());
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
     dom.edit_slot_topology_fixture(r1, |world| {
-        world.get::<&mut ShadowRoot>(r1).unwrap().host = h2
+        world.get::<&mut ShadowRoot>(r1).unwrap().host = h2;
     });
     assert_eq!(
         dom.checked_composed_children(s1),
@@ -60,7 +60,7 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
         secondary,
     };
     dom.edit_slot_topology_fixture(h1, |world| {
-        world.get::<&mut ShadowHost>(h1).unwrap().shadow_root = r2
+        world.get::<&mut ShadowHost>(h1).unwrap().shadow_root = r2;
     });
     assert!(!dom.set_summary_slots(h1, slots));
     dom.world.insert_one(h1, slots).unwrap();
@@ -93,7 +93,7 @@ fn slot_ancestry_errors_suppress_fallback_independently_of_other_roots() {
         );
         assert_eq!(dom.flat_tree_parent(fallback), Some(slot));
         dom.edit_slot_topology_fixture(ancestor, |world| {
-            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = Some(ancestor)
+            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = Some(ancestor);
         });
         assert_eq!(
             dom.checked_composed_children(slot),
@@ -101,7 +101,7 @@ fn slot_ancestry_errors_suppress_fallback_independently_of_other_roots() {
         );
         assert_eq!(dom.flat_tree_parent(fallback), None);
         dom.edit_slot_topology_fixture(ancestor, |world| {
-            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = None
+            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = None;
         });
     }
 }
@@ -224,13 +224,13 @@ fn summary_slots_require_downward_membership_before_mutating_intent() {
     assert!(dom.append_child(h2, x));
     dom.slot_assign(primary, vec![x]).unwrap();
     dom.edit_slot_topology_fixture(primary, |world| {
-        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r1)
+        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r1);
     });
     assert!(!dom.set_summary_slots(h1, slots));
     let summary = elem(&mut dom, "summary");
     assert!(dom.append_child(h1, summary));
     dom.edit_slot_topology_fixture(primary, |world| {
-        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r2)
+        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r2);
     });
     assert_eq!(dom.current_assigned_slot(x, false), Some(primary));
     assert_eq!(dom.assigned_nodes(primary, false), vec![x]);
@@ -348,10 +348,12 @@ fn assignment_is_current_at_each_observable_link_phase() {
     use crate::dom::{MutationDispatcher, MutationEvent};
     use std::sync::{Arc, Mutex};
 
+    type ObservedPhase = (u64, Vec<Entity>);
+
     struct PhaseObserver {
         host: Entity,
         slot: Entity,
-        observed: Arc<Mutex<Vec<(u64, Vec<Entity>)>>>,
+        observed: Arc<Mutex<Vec<ObservedPhase>>>,
     }
 
     impl MutationDispatcher for PhaseObserver {

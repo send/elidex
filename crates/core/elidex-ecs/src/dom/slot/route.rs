@@ -216,7 +216,7 @@ mod tests {
                 assert!(edges < n * 2);
             }
             dom.despawn_subtree(slots[0]);
-            for subscribers in dom.world.query::<&RouteChildren>().iter() {
+            for subscribers in &mut dom.world.query::<&RouteChildren>() {
                 assert!(subscribers.0.iter().all(|&node| dom.contains(node)));
             }
         }

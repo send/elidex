@@ -92,7 +92,7 @@ fn registry_dispatched_live_slot_reader_prepares_at_the_midpoint() {
 
     struct ReadMembership;
     impl DomApiHandler for ReadMembership {
-        fn method_name(&self) -> &str {
+        fn method_name(&self) -> &'static str {
             "getAttribute"
         }
 

@@ -460,7 +460,7 @@ fn inline_accessibility_after_hashchange_prepares_only_for_an_active_adapter() {
         let (mut state, _browser) =
             build_test_content_state_with_url("<section id='host'></section>", base());
         let setup = state.pipeline.eval_script(&format!(
-            r#"
+            r"
             var host = document.getElementById('host');
             var root = host.attachShadow({{mode:'open', slotAssignment:'manual'}});
             var extra = document.createElement('b');
@@ -474,7 +474,7 @@ fn inline_accessibility_after_hashchange_prepares_only_for_an_active_adapter() {
             window.addEventListener('hashchange', function() {{
                 Promise.resolve().then(function() {{ host.appendChild(extra); }});
             }});
-        "#
+        "
         ));
         assert!(setup.error.is_none(), "{:?}", setup.error);
         let host = state
