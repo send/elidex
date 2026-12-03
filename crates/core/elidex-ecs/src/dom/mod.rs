@@ -371,27 +371,30 @@ impl EcsDom {
         self.world.contains(entity)
     }
 
-    /// Check if an entity is editable via `contenteditable`, considering ancestor inheritance.
-    ///
-    /// Per HTML 6.6.1: `contenteditable` is inherited. An element with
-    /// `contenteditable="true"` (or empty string) makes itself and its descendants
-    /// editable. `contenteditable="false"` overrides the inherited state.
+    /// HTML §6.8.1: an invalid or missing contenteditable keyword inherits.
+    /// The empty value, True and Plaintext-Only states are editable.
     #[must_use]
     pub fn is_contenteditable(&self, entity: Entity) -> bool {
         let mut current = Some(entity);
-        for _ in 0..MAX_ANCESTOR_DEPTH {
-            let Some(e) = current else { break };
-            let attr = self
-                .world
-                .get::<&Attributes>(e)
-                .ok()
-                .and_then(|a| a.get("contenteditable").map(String::from));
-            match attr.as_deref() {
-                Some("true" | "") => return true,
-                Some("false") => return false,
-                _ => {}
+        for _ in 0..=MAX_ANCESTOR_DEPTH {
+            let Some(node) = current else { break };
+            let editable = self.with_attribute(node, "contenteditable", |raw| {
+                let value = raw?;
+                if value.is_empty()
+                    || value.eq_ignore_ascii_case("true")
+                    || value.eq_ignore_ascii_case("plaintext-only")
+                {
+                    Some(true)
+                } else if value.eq_ignore_ascii_case("false") {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+            if let Some(editable) = editable {
+                return editable;
             }
-            current = self.get_parent(e);
+            current = self.get_parent(node);
         }
         false
     }

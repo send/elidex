@@ -7,7 +7,7 @@
 //! brand check, marshalling). Ancestor-walk algorithms over the DOM
 //! tree are engine-independent and live here.
 
-use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity};
 
 /// Resolve `isContentEditable` for `entity` (HTML §6.8.1).
 ///
@@ -18,47 +18,18 @@ use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 /// The walk returns false if it finds no explicit state.
 ///
 /// Defect (#11-ancestor-walk-depth-cap-default): after checking the element,
-/// the walker visits at most [`MAX_ANCESTOR_DEPTH`] parent edges. It returns
+/// the walker visits at most [`elidex_ecs::MAX_ANCESTOR_DEPTH`] parent edges. It returns
 /// `false` if it exhausts that limit before reaching an editable ancestor.
 /// HTML §6.8.1 applies inheritance at every depth.
 #[must_use]
 pub fn is_content_editable(dom: &EcsDom, entity: Entity) -> bool {
-    if let Some(b) = match_contenteditable(dom, entity) {
-        return b;
-    }
-    let mut cur = dom.get_parent(entity);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let Some(e) = cur else {
-            return false;
-        };
-        if let Some(b) = match_contenteditable(dom, e) {
-            return b;
-        }
-        cur = dom.get_parent(e);
-    }
-    false
-}
-
-fn match_contenteditable(dom: &EcsDom, entity: Entity) -> Option<bool> {
-    dom.with_attribute(entity, "contenteditable", |raw| {
-        let value = raw?;
-        if value.is_empty()
-            || value.eq_ignore_ascii_case("true")
-            || value.eq_ignore_ascii_case("plaintext-only")
-        {
-            Some(true)
-        } else if value.eq_ignore_ascii_case("false") {
-            Some(false)
-        } else {
-            None
-        }
-    })
+    dom.is_contenteditable(entity)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::{Attributes, EcsDom};
+    use elidex_ecs::{Attributes, EcsDom, MAX_ANCESTOR_DEPTH};
 
     fn dom_with_chain(states: &[Option<&str>]) -> (EcsDom, Vec<Entity>) {
         // Build a parent → ... → leaf chain, with each entry assigning
