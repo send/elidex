@@ -176,7 +176,8 @@ pub enum ObjectKind {
     /// rejection reasons for any), and the remaining counter.
     PromiseCombinatorState(PromiseCombinatorState),
     /// A boxed this-environment record (the this-part of a Function
-    /// Environment Record), shared by a non-arrow call frame and the arrows
+    /// Environment Record, or its VM-defined stand-in for the global / module
+    /// one at the script entry frame), shared by a non-arrow call frame and the arrows
     /// created in it that observe it (`vm/frame.rs`).  Internal: never a
     /// `JsValue`, reached only through a `ThisEnvId` handle.
     ThisEnvironment(ThisEnvironment),

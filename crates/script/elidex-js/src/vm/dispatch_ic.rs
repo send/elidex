@@ -184,7 +184,9 @@ impl VmInner {
 
     /// The callee frame's this-environment (OrdinaryCallBindThis): a
     /// lexical (arrow) callee reaches its closure's record (step 2 returns
-    /// without binding; the arrow has no record of its own); a strict
+    /// without binding: the arrow's own Function Environment Record is
+    /// `lexical`, which GetThisEnvironment skips, so the VM allocates no
+    /// record for it — VM-defined representation); a strict
     /// callee binds the caller-provided receiver verbatim (step 5: in strict
     /// code `thisArg` is used as is, no ToObject).
     #[inline]

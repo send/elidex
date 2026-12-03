@@ -870,7 +870,8 @@ impl VmInner {
 
         // An arrow that observes the this-environment (the compiler's flag,
         // `false` for every non-arrow function) shares the enclosing
-        // function's record: box it now (or reuse the cell).  The cell is
+        // record (a function's, or the script / eval entry frame's): box it
+        // now (or reuse the cell).  The cell is
         // held by the frame before the function object's allocation below.
         let this_env = if observes_this_environment {
             debug_assert!(

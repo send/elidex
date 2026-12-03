@@ -29,6 +29,10 @@
 #       the accessors.  Word match on `object_id` outside `vm/gc/`, minus the
 #       definition line and comments; fail-safe (another type's `object_id`
 #       trips it too).  A standing positive control proves the pattern fires.
+#       The rest of umbrella §4.6's wire #5 is not here yet: R-JS-2 adds the
+#       `new_instance` / `pre_alloc_instance` → 0 check with its control
+#       mutant (plan §1.2 R-JS-2 row, §4.2), and R-JS-3 extends it (§1.2
+#       R-JS-3 row, §4.3).
 #
 # Doc-comment mentions (//, ///, //!) describing the historic pattern in
 # `vm/interpreter_call.rs::call_dispatch` (dispatch-gate doc), `vm/shape_ops.rs:291`

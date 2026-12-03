@@ -30,7 +30,7 @@
 //! was the one in the window); the placement itself is witnessed by these
 //! cells failing on the pre-fix code.
 
-use super::{arm_gc_at_alloc, armed_gc_fired};
+use super::{arm_gc_at_alloc, armed_gc_fired, POOL};
 use crate::vm::{JsValue, Vm, VmError};
 
 /// Evaluate `setup`, arm a collection at the `k`-th allocation, evaluate `expr`.
@@ -119,8 +119,6 @@ fn assert_global_number(vm: &Vm, name: &str, expected: f64, what: &str) {
         what,
     );
 }
-
-const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return pool.pop() }; ";
 
 /// `push_js_call_frame` generator branch: the receiver of a generator method
 /// call is dropped from the stack (`truncate(cleanup_base)`) and is then held

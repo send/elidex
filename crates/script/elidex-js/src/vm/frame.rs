@@ -51,9 +51,13 @@ pub enum UpvalueState {
 /// exists while every construct frame is bound at entry (the
 /// pre-allocation contract); `uninitialized` lands with its first
 /// constructor in R-JS-3 (`docs/plans/2026-11-vm-native-construct-r-js.md`
-/// §1.3.1, slot `#11-vm-derived-constructor-this-binding`).  `lexical` is not a state of this record: a lexical
-/// (arrow) frame holds a handle to its enclosing function's record
-/// instead (`FrameThisEnv::lexical`).
+/// §1.3.1, slot `#11-vm-derived-constructor-this-binding`).  Until then two
+/// throws are missing, defects against the spec owned by that slot:
+/// GetThisBinding step 2 (`this` before `super()` in a derived constructor
+/// throws a ReferenceError) and BindThisValue step 2 (a second `super()`
+/// throws a ReferenceError).  `lexical` is not a state of this record: a
+/// lexical (arrow) frame holds a handle to its enclosing record instead
+/// (`FrameThisEnv::lexical`).
 enum ThisBinding {
     /// \[\[ThisBindingStatus\]\] is `initialized`; the value is \[\[ThisValue\]\].
     Initialized(JsValue),
@@ -64,6 +68,11 @@ enum ThisBinding {
 /// until an arrow that observes it is created in that frame, then boxed
 /// into an `ObjectKind::ThisEnvironment` cell shared by the frame and every
 /// observing arrow (`VmInner::box_this_environment`).
+///
+/// The script / eval entry frame (`run_function`) holds one too, standing
+/// in for the global or module this-binding (ECMA-262 Global / Module
+/// Environment Records, which GetThisEnvironment also lands on): one record
+/// type for every environment whose HasThisBinding is true is VM-defined.
 ///
 /// Its field is private and the type has no `Clone`, `Default` or
 /// constructor outside this module, so every record is made here.
@@ -112,8 +121,9 @@ enum FrameThisRepr {
 pub struct FrameThisEnv(FrameThisRepr);
 
 impl FrameThisEnv {
-    /// A non-arrow frame bound at entry (OrdinaryCallBindThis, or the
-    /// pre-allocated receiver of a construct frame): `Inline(initialized(v))`.
+    /// A non-arrow frame bound at entry (OrdinaryCallBindThis, the
+    /// pre-allocated receiver of a construct frame, or the script / eval
+    /// entry frame's `this`, see `ThisEnvironment`): `Inline(initialized(v))`.
     pub(in crate::vm) fn bound(v: JsValue) -> Self {
         Self(FrameThisRepr::Inline(ThisEnvironment {
             binding: ThisBinding::Initialized(v),

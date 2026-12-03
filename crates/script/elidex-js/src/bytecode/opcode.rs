@@ -435,7 +435,8 @@ impl Op {
             // GetNewTarget, GetSuperConstructor, the record step 9 binds),
             // and MakeSuperPropertyReference (`super.x` / `super[x]`; the
             // three stubs read nothing at dispatch today, but the spec
-            // operation calls GetThisEnvironment).
+            // operation calls GetThisEnvironment; the stubs are slot
+            // `#11-step9-class-extras`).
             Self::PushThis
             | Self::NewTarget
             | Self::SuperCall
