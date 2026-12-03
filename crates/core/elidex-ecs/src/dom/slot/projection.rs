@@ -15,7 +15,7 @@ type Bucket = (Vec<Entity>, Result<(), StructuralStop>);
 /// Direct membership derived for one shadow tree in one DOM state.
 /// A caller sharing it across readers must end the pass at the next real DOM mutation.
 #[derive(Default)]
-pub struct SlotProjection {
+pub(super) struct SlotProjection {
     pub(super) buckets: IndexMap<Entity, Bucket>,
     inverse: HashMap<Entity, Entity>,
     discovery_stop: Option<StructuralStop>,
@@ -57,22 +57,6 @@ impl SlotProjection {
     }
 }
 
-/// Compatibility adapter for callers that traverse a shared DOM.
-#[derive(Default)]
-pub struct ComposedTraversal;
-
-impl ComposedTraversal {
-    /// Verified direct children in the current DOM phase.
-    pub fn children(&mut self, dom: &EcsDom, owner: Entity) -> Vec<Entity> {
-        dom.checked_composed_children(owner).0
-    }
-
-    /// Layout-compatible children in the current DOM phase.
-    pub fn compatibility_children(&mut self, dom: &EcsDom, owner: Entity) -> Vec<Entity> {
-        dom.composed_children(owner)
-    }
-}
-
 impl EcsDom {
     /// Counts root constructions, bucket copies and copied member IDs, excluding stored-list writes.
     #[cfg(any(test, feature = "fixtures"))]
@@ -82,14 +66,6 @@ impl EcsDom {
             BUCKET_COPIES.with(std::cell::Cell::get),
             MEMBER_COPIES.with(std::cell::Cell::get),
         ]
-    }
-
-    /// DOM §4.2.2.3 find slottables for every slot of a single validated host.
-    pub fn slot_projection(&self, host: Entity) -> Result<SlotProjection, StructuralStop> {
-        let Ok(link) = self.world.get::<&crate::ShadowHost>(host) else {
-            return Ok(SlotProjection::default());
-        };
-        self.projection_for_attachment(host, link.shadow_root)
     }
 
     pub(super) fn projection_for_root(

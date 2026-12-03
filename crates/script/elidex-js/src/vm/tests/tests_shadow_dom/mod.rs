@@ -84,3 +84,79 @@ pub(super) const FIND_GETTER_PRELUDE: &str = "function findGetter(obj, prop) { \
          } \
          return null; \
      } ";
+
+#[test]
+fn registry_dispatched_live_slot_reader_prepares_at_the_midpoint() {
+    use elidex_plugin::JsValue as ApiValue;
+    use elidex_script_session::{DomApiError, DomApiHandler};
+
+    struct ReadMembership;
+    impl DomApiHandler for ReadMembership {
+        fn method_name(&self) -> &str {
+            "getAttribute"
+        }
+
+        fn invoke(
+            &self,
+            slot: elidex_ecs::Entity,
+            _: &[ApiValue],
+            _: &mut SessionCore,
+            dom: &mut EcsDom,
+        ) -> Result<ApiValue, DomApiError> {
+            let before = dom.slot_projection_work_fixture()[0];
+            let [installs, temporary] = dom.slot_reader_work_fixture();
+            let members = dom.assigned_nodes_exclusive(slot, true);
+            let root = dom.get_parent(slot).unwrap();
+            let host = dom.shadow_host(root).unwrap();
+            assert_eq!(members, dom.checked_physical_children(host).0);
+            let after = dom.slot_projection_work_fixture()[0];
+            let [published, shared] = dom.slot_reader_work_fixture();
+            assert_eq!(after - before, published - installs);
+            assert_eq!(shared, temporary);
+            Ok(ApiValue::String(format!(
+                "{}:{before}:{after}:{shared}",
+                members.len()
+            )))
+        }
+    }
+
+    for n in [16, 32] {
+        let mut vm = Vm::new();
+        // Reuse a JS method already dispatched through invoke_dom_api. Only this VM's
+        // registry maps that method to the fixture reader.
+        std::rc::Rc::get_mut(&mut vm.inner.dom_registry)
+            .unwrap()
+            .register_static("getAttribute", Box::new(ReadMembership));
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let doc = build_doc(&mut dom);
+        // SAFETY: all three bound values outlive eval and are accessed through the VM.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        let result = vm
+            .eval(&format!(
+                r"
+            var host = document.createElement('div'); document.body.appendChild(host);
+            var root = host.attachShadow({{mode:'open',slotAssignment:'manual'}});
+            var slot = document.createElement('slot'); root.appendChild(slot);
+            var members = [];
+            for (var i=0; i<{n}; i++) members.push(document.createElement('i'));
+            slot.assign(...members);
+            function read() {{ return slot.getAttribute('fixture').split(':').map(Number); }}
+            var warm = read();
+            for (var i=0; i<{n}/2; i++) host.appendChild(members[i]);
+            var mid = read(), again = read();
+            for (var i={n}/2; i<{n}; i++) host.appendChild(members[i]);
+            var end = read();
+            warm[0]===0 && mid[0]==={n}/2 && mid[1]===warm[2] && mid[2]===mid[1]+1 &&
+            again.join(':')===[mid[0],mid[2],mid[2],mid[3]].join(':') &&
+            end[0]==={n} && end[1]===mid[2] && end[2]===end[1]+1 && end[3]===warm[3]
+        "
+            ))
+            .unwrap();
+        assert!(matches!(result, JsValue::Boolean(true)), "{result:?}");
+        vm.unbind();
+    }
+}

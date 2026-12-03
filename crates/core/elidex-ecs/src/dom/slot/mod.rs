@@ -7,7 +7,7 @@ mod route;
 use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
 pub use mutation::SummarySlots;
-pub use projection::{ComposedTraversal, SlotProjection};
+use projection::SlotProjection;
 use std::collections::HashSet;
 
 /// HTML §4.12.4: ordered manual intent is independent of present eligibility.

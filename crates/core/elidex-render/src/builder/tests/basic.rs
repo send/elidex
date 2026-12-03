@@ -314,17 +314,17 @@ fn hit_test_sibling_block_slots_uses_linear_projection_work() {
     for n in [16, 32] {
         let (dom, members) = sibling_block_slots(n);
         let before = dom.slot_work_fixture();
+        let readers = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
         let hit = elidex_layout::hit_test(
             &dom,
             elidex_plugin::Point::new(f32::from(n) * 10.0 - 5.0, 5.0),
         );
         let after = dom.slot_work_fixture();
         assert_eq!(hit.map(|result| result.entity), members.last().copied());
-        let lookups = after[1] - before[1];
-        assert!(
-            lookups <= 2 * usize::from(n),
-            "{n} slots: {lookups} name lookups"
-        );
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(after[2], before[2]);
     }
 }
@@ -335,6 +335,8 @@ fn paint_sibling_block_slots_uses_linear_projection_work() {
     for n in [16, 32] {
         let (dom, _) = sibling_block_slots(n);
         let before = dom.slot_work_fixture();
+        let readers = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
         let list = build_display_list(&dom, &fonts);
         let after = dom.slot_work_fixture();
         let rects: Vec<_> = list
@@ -353,11 +355,9 @@ fn paint_sibling_block_slots_uses_linear_projection_work() {
             .map(|i| Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 10.0))
             .collect();
         assert_eq!(rects, expected);
-        let lookups = after[1] - before[1];
-        assert!(
-            lookups <= 2 * usize::from(n),
-            "{n} slots: {lookups} name lookups"
-        );
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(after[2], before[2]);
     }
 }

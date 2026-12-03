@@ -24,7 +24,7 @@ mod mutation_event;
 mod node_document;
 pub mod shadow;
 mod slot;
-pub use slot::{ComposedTraversal, SlotProjection, SummarySlots};
+pub use slot::SummarySlots;
 pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
