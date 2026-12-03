@@ -1,4 +1,6 @@
-"""Reader and CI-wiring pins (R1-R9, N4-N8, ...) for scripts/python-suites.sh.
+"""Reader and CI-wiring pins (R1-R9, N4-N8, ...) for scripts/python-suites.sh, and the
+`ci-result` pins (C1-C5: the aggregate job "CI result" exists, `needs:` every other job, runs
+`if: always()`, and its verdict step is not masked).
 
 Reads `.github/workflows/ci.yml` through the text reader and `mise.toml` through the `tomllib`
 reader in `python_suites_readers.py`; fixtures for them are below. N4-N8 are the pins of the
@@ -419,6 +421,91 @@ class TestReaderPins(unittest.TestCase):
         # The same table defined twice does not parse.
         dup = mise_fixture(extra='\n[tasks.tools-test]\nrun = "true"\n')
         self.assertTrue(mise_problems(dup)[0].startswith("mise.toml does not parse:"), dup)
+
+
+# The aggregate job "CI result" (`ci-result`): a required-status-check rule can name it, and it
+# passes when every job it `needs:` passed or was skipped. A job missing from `needs:` is never
+# read, so its failure would leave "CI result" green; `if: always()` keeps it from being skipped
+# (rather than failed) when a needed job fails; the verdict step must not be masked.
+
+AGGREGATE = "ci-result"
+VERDICT = """echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null"""
+
+
+def ci_result_problems(text):
+    """The defects of the aggregate job in a workflow text, as strings."""
+    wf = Workflow(text)
+    job = wf.job(AGGREGATE)
+    if job is None:
+        return ["no %r job" % AGGREGATE]
+    problems = []
+    needs = job.get("needs")
+    listed = [needs] if isinstance(needs, str) else list(needs or [])
+    others = set(wf.jobs) - {AGGREGATE}
+    missing = sorted(others - set(listed))
+    unknown = sorted(set(listed) - others)
+    if missing:
+        problems.append("needs: is missing %s" % ", ".join(missing))
+    if unknown:
+        problems.append("needs: names no such job %s" % ", ".join(unknown))
+    cond = str(job.get("if", "")).strip()
+    if cond.startswith("${{") and cond.endswith("}}"):
+        cond = cond[3:-2].strip()
+    if cond != "always()":
+        problems.append("if: is not always() (got %r)" % cond)
+    steps = list(job.get("steps") or [])
+    if "continue-on-error" in job or any("continue-on-error" in st for st in steps):
+        problems.append("continue-on-error masks the verdict")
+    # The reader keeps a block scalar's indentation; compare the last non-blank line, stripped.
+    last = [[ln.strip() for ln in str(st["run"]).splitlines() if ln.strip()][-1:] for st in steps if "run" in st]
+    if [VERDICT] not in last:
+        problems.append("no step ends with the unmasked verdict line")
+    return problems
+
+
+AGG_STEP = "    steps:\n      - run: |\n          echo x\n          %s\n"
+
+
+def agg_job(name, extra="", verdict=VERDICT):
+    return "  %s:\n    runs-on: ubuntu-latest\n%s" % (name, extra) + AGG_STEP % verdict
+
+
+def agg_workflow(*jobs):
+    return "name: CI\n\n" + ON_OK + "\njobs:\n" + "".join(jobs)
+
+
+AGG_OK = agg_job(AGGREGATE, "    if: always()\n    needs: [a, b]\n")
+
+
+class TestCiResultPins(unittest.TestCase):
+    def test_C1_live_ci_yml(self):
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(ci_result_problems(text), [])
+        self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"), agg_job("b"), AGG_OK)), [])
+
+    def test_C2_needs_is_every_other_job(self):
+        # The defect the pin exists for: a job added without adding it to needs:.
+        extra = agg_workflow(agg_job("a"), agg_job("b"), agg_job("c"), AGG_OK)
+        self.assertEqual(ci_result_problems(extra), ["needs: is missing c"])
+        stray = agg_workflow(agg_job("a"), agg_job(AGGREGATE, "    if: always()\n    needs: [a, b]\n"))
+        self.assertEqual(ci_result_problems(stray), ["needs: names no such job b"])
+
+    def test_C3_if_always(self):
+        bare = agg_workflow(agg_job("a"), agg_job("b"), agg_job(AGGREGATE, "    needs: [a, b]\n"))
+        self.assertEqual(ci_result_problems(bare), ["if: is not always() (got '')"])
+        wrapped = agg_job(AGGREGATE, "    if: ${{ always() }}\n    needs: [a, b]\n")
+        self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"), agg_job("b"), wrapped)), [])
+
+    def test_C4_verdict_unmasked(self):
+        masked = agg_job(AGGREGATE, "    if: always()\n    needs: [a, b]\n", VERDICT + " || true")
+        self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"), agg_job("b"), masked)),
+                         ["no step ends with the unmasked verdict line"])
+        coe = agg_job(AGGREGATE, "    if: always()\n    continue-on-error: true\n    needs: [a, b]\n")
+        self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"), agg_job("b"), coe)),
+                         ["continue-on-error masks the verdict"])
+
+    def test_C5_absent_aggregate(self):
+        self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"))), ["no 'ci-result' job"])
 
 
 if __name__ == "__main__":
