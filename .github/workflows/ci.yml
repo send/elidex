@@ -302,8 +302,9 @@ jobs:
   # The aggregate result the `main-protection` ruleset names as its required
   # status check (the list is the ruleset's setting): it passes when every job
   # above passed or was skipped. One job, not the jobs themselves: the matrix
-  # legs report as "Check, Test, Lint (<os>)", so a rule listing jobs must list every leg and
-  # silently stops checking one that is renamed or added; this name is fixed.
+  # legs report as "Check, Test, Lint (<os>)", so a rule listing jobs must list
+  # every leg and silently stops checking one that is renamed or added; this
+  # name is fixed.
   # Skipped counts as passed: `check`, `doc` and `deny` are skipped only by the
   # path filter (a `changes` failure, which also skips them, fails here on
   # `changes` itself). `if: always()` makes it report after a failure instead
