@@ -101,6 +101,8 @@ pub struct EcsDom {
     /// render. Cleared + rebuilt each layout pass. See
     /// [`crate::FragmentTree`].
     fragment_tree: crate::FragmentTree,
+    /// Last inclusive-descendant version issued, including for detached trees.
+    descendants_version: u64,
     /// When set, [`rev_version`](Self::rev_version) is a no-op. Scoped on by
     /// [`despawn_subtree`](Self::despawn_subtree) so the per-node version bump
     /// (which walks all ancestors, O(depth)) does not turn a complete teardown
@@ -180,6 +182,7 @@ impl EcsDom {
             dispatcher: DispatcherSlot::Absent,
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
+            descendants_version: 0,
             version_propagation_suppressed: false,
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]
@@ -742,8 +745,7 @@ impl EcsDom {
     /// via `elidex-dom-api` handlers) sets the same new version counter on `entity`
     /// and all its ancestors up to the root.
     ///
-    /// The new version is computed as `max(entity_version, doc_root_version) + 1`,
-    /// ensuring a globally monotonic value across the entire tree.
+    /// Each mutation receives a fresh version even when its ancestors are detached.
     pub fn rev_version(&mut self, entity: Entity) {
         self.advance_descendants_version(entity, ProjectionChange::Invalidate);
     }
@@ -759,12 +761,8 @@ impl EcsDom {
         if self.version_propagation_suppressed {
             return;
         }
-        // Compute a single new version: max of entity and doc_root versions + 1.
-        let entity_ver = self.read_rel(entity, |rel| rel.inclusive_descendants_version);
-        let doc_root_ver = self.document_root.map_or(0, |dr| {
-            self.read_rel(dr, |rel| rel.inclusive_descendants_version)
-        });
-        let new_version = entity_ver.max(doc_root_ver).wrapping_add(1);
+        self.descendants_version = self.descendants_version.wrapping_add(1);
+        let new_version = self.descendants_version;
 
         // Set the same version on entity and all ancestors.
         // When the parent chain ends at a ShadowRoot (no parent), jump to the
