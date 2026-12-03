@@ -68,8 +68,8 @@ impl VmInner {
     /// `addEventListener` / `removeEventListener` / `dispatchEvent` are
     /// inherited from `EventTarget.prototype`, not installed here.
     ///
-    /// SSE lacks a `CLOSING` constant per WHATWG HTML §9.2 (3-state
-    /// machine, not 4) — `CLOSING` is WebSocket-only.
+    /// HTML §9.2.2 defines the `readyState` constants as `CONNECTING` (0),
+    /// `OPEN` (1), and `CLOSED` (2).
     ///
     /// # Panics
     ///
