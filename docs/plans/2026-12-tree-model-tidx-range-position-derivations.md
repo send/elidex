@@ -1,12 +1,15 @@
 # Tree model tidx — Range's position and length derivations count one uncapped tree-child list (per-PR plan-memo)
 
-**Status.** Draft R2 (2026-12-03). The architect's structural review PASSED at `13c4d111` (r1,
+**Status.** Draft R3 (2026-12-03). The architect's structural review PASSED at `13c4d111` (r1,
 `handoff/architect/reviews/2026-12-tree-model-tidx-range-position-derivations.md-13c4d111.md`). R1 applied PM 1386
-(scope, OQ-1 / OQ-2) and answered that review's four plan-review items (§0.2 rows 2 and 10, §2 CAP × LIVE, §11 R-1,
-§11 Q-S1). R2 applies an advisory pre-review of R1 (PM 948, on `2b84196c`; every finding has a disposition in §13).
-The six sites and the edit are unchanged; R2 corrects what the memo declares about them: the reach of declared
-change 3 (§0.3, **widened: for the PM**, §13 IMP 1), the base behaviour past the cap (§0.2 row 2, §2), H8's
-expected value, and the cost measurement (§11 R-1). Next: `/elidex-plan-review`. `tidx` is a provisional slice name
+(scope, OQ-1 / OQ-2) and answered that review's four plan-review items. R2 applied an advisory pre-review of R1
+(PM 948, on `2b84196c`; §13); R2.1 recorded the PM's 12-03 resolutions. `/elidex-plan-review` then ran in full on
+R2.1 (`5573a0d9`). **R3 answers its findings (§14) and applies PM 1398.** The six sites and the edit are unchanged;
+R3 corrects what the memo declares about them: every receiver's status as the ledger has it (all registered but
+one, §0.2), the writers bounded by `index_in_parent` (§0.2 row 2, §2 CAP × LIVE), OQ-3's trigger for B (PM 1398:
+§10 item 7, §11 R-1, §12), the receiver of the interim cost (`#11-range-position-read-full-scan`, PM 1398: decided,
+not yet in the ledger), and the citations of §3. The plan PR now also carries the umbrella's PM 1384 erratum (§8).
+Next: the re-check of R3 that the plan-review's Step 5 asks for (the driver's). `tidx` is a provisional slice name
 (PM 1384).
 
 Slice **`tidx`** of the umbrella
@@ -14,8 +17,11 @@ Slice **`tidx`** of the umbrella
 (ratified, PR #648). Added by **PM 1384** (2026-12-03), ordered **before `ta`**: tp → tsel → tq → **tidx** → ta.
 Census: [2026-11-tree-model-census.md](2026-11-tree-model-census.md) (C-3). Format precedent: the `tq` plan
 ([2026-11-tree-model-tq-range-contained-walk.md](2026-11-tree-model-tq-range-contained-walk.md), #660; code #670
-`398df797`). Base: `origin/main` `4b2c3e7c` (2026-12-03); every code fact below was read there. **No cargo command
-was run for this memo** (machine-wide CI queue): each "today" value is a reading of the code, marked *predicted*, and
+`398df797`). Base: `origin/main` `4b2c3e7c` (2026-12-03); every code fact below was read there, except the facts
+R3 adds (§0.2 row 2's writers), read at this branch's `5573a0d9`, which merges `origin/main` `7490a59f`. Of the
+files this memo cites, that merge changes one, `live_collection/mod.rs` (#854), which is cited by symbol
+(`git diff --name-only 4b2c3e7c 5573a0d9`, each path looked up in this memo → 1; control: `range/mod.rs` is cited
+and is not in the diff). **No cargo command was run for this memo** (machine-wide CI queue): each "today" value is a reading of the code, marked *predicted*, and
 is measured red-first by the code PR (§10 item 2). Owner lane: L3 DOM/form. Implementer: DOM-Codex after ratify
 (PM 1356 / 1358).
 
@@ -30,7 +36,8 @@ for `tidx`, not for `tc`); `tc` later renames these reads, as it does `tq`'s (PM
 
 Stated in the umbrella and only referred to here: the rule (§1), the child side and its rename (§1.3), the pair
 matrix (§2), the program order (§5.1), the slots (§7.1). This memo adds the population, the edit, the declared
-changes, the cells and the mutants.
+changes, the cells and the mutants. The umbrella's own text about `tidx` (its slice row, order, pairs and slots) is
+the PM 1384 erratum this plan PR carries (§8).
 
 ## §0. Scope
 
@@ -55,8 +62,10 @@ the same-container span helper with both offsets clamped, replacing the three sp
 `insert_node`'s reference child (row 5) and Selection's `node_fully_contained` (row 6), all reading the uncapped
 list (§12 OQ-1, resolved).
 
-Plus two doc comments, so no comment keeps reading true over a different list: the three functions' own comments
-(they cite WHATWG DOM §1.1 *index*, §4.2 *length*, §5.2 *position* and name the one list), and the root-clause
+Plus doc comments in two places, so no comment keeps reading true over a different list: the comments of the three
+functions and of the new helper (a **target**, §4.1 and §10 item 5: each will cite the definition it implements and
+name the one list. At base only `node_length`'s cites the spec, §4.2 *length*; `child_index`'s and
+`child_index_in_ancestor`'s cite nothing), and the root-clause
 bullet of `contained_top_level_nodes` (`range/mutation.rs:84-94`), whose last clause says the exclusion of
 shadow-start candidates rests on `child_index_in_ancestor` counting the stored shadow root "so this holds only until
 that slot changes the count". `tidx` is that change; §4.3 shows the exclusion does not rest on that count, and the
@@ -66,17 +75,18 @@ clause is rewritten to name what it does rest on. Plus the cells of §7. Nothing
 
 | # | Not changed by `tidx` | Receiver |
 |---|---|---|
-| 1 | `tree_order_cmp`'s `sibling_order` stops after 100,000 steps and answers "after" (`crates/core/elidex-ecs/src/dom/tree/walkers.rs:308-324`, the cut at `:318`); `compare_points` reaches it for two containers neither of which is an ancestor of the other (`range/mod.rs:441`), so past 100,000 siblings it can misorder two boundary points | `#11-tree-order-sibling-order-step-cap` (ledger `project_open-defer-slots.md:1869`, registered 2026-12-03; its text names `sibling_order`'s 100,000-step cut and, among what it reaches, `compare_points`' neither-ancestor branch). It is a different cap from `#11-index-in-parent-sibling-cap`'s (ledger `:1868`; `MAX_ANCESTOR_DEPTH` at `navigation.rs:138`), as that slot's text records |
-| 2 | Removing or inserting a child that has more than 10,000 **stored** preceding siblings fires no `MutationEvent` (`index_in_parent` returns `None`, `navigation.rs:125-144`: a stored shadow root spends one step of the budget and is left out of the index; the fire sites skip, `crates/core/elidex-ecs/src/dom/tree/mutation.rs:127`, `:198`), so a live range's offsets are not adjusted. **This silent result exists at base; `tidx` adds a direct way to reach it.** Base already lets script hold an offset past the capped length without any explicit offset argument, by two writers that never consult `node_length`: (i) live adjustment (inserts at the front fire with a small index and move the offsets up: F-1, §6); (ii) `insertNode`'s step-13 offset, computed from the uncapped list (`range/mutation.rs:573-577`) and written into the registered range by the VM (`crates/script/elidex-js/src/vm/host/range_proto_mutation.rs:173-176`): a collapsed range at `(p, 10000)` on a 10,000-child `p` ends at `(p, 10001)` after one `insertNode`. What base does refuse is an **explicit** offset past the capped length: the `IndexSizeError` of `Range.setStart` / `setEnd` (`range_proto.rs:511`), `comparePoint` / `isPointInRange` (`range/boundary.rs:167`, `:206`) and `Selection.collapse` / `setPosition` / `extend` / `setBaseAndExtent` (`selection.rs:362`, `:452`, `:515-516`). From `tidx` those calls accept an offset up to the real length, so the stale state needs one call where base needs a drift. The stale state itself, derived from the code, not executed: 10,005 children, range `(p, 10003)`-`(p, 10004)`, remove the child at index 10,001 → the range still reads `(p, 10003)`-`(p, 10004)`; the adjusted range is `(p, 10002)`-`(p, 10003)`. It is not the first wrong answer at this width: base answers `selectNodeContents`' end as 10,000 and a late child's index as 0 (§0.3 item 2) | `#11-live-range-bridge-wide-sibling-index` (ledger `:1036`, which carries this consequence as a PM 1371 (c) candidate, 2026-12-03; its wording is corrected by the landing item of §8). `tidx` makes the Range reads total on a stale offset (row 4's clamp, cells W8 / W8b); it does not restore the right offset, and no cell pins the shifted range (the value is that slot's defect, not a contract). §2 CAP × LIVE states the pair |
+| 1 | `tree_order_cmp`'s `sibling_order` stops after 100,000 steps and answers "after" (`crates/core/elidex-ecs/src/dom/tree/walkers.rs:308-324`, the cut at `:318`); `compare_points` reaches it for two containers neither of which is an ancestor of the other (`range/mod.rs:441`), so past 100,000 siblings it can misorder two boundary points | `#11-tree-order-sibling-order-step-cap` (registered 2026-12-03; ledger read 2026-12-03: its text names `sibling_order`'s 100,000-step cut and, among what it reaches, `compare_points`' neither-ancestor branch). It is a different cap from `#11-index-in-parent-sibling-cap`'s (`MAX_ANCESTOR_DEPTH` at `navigation.rs:138`), as that slot's text records |
+| 2 | Past 10,000 **stored** preceding siblings `EcsDom::index_in_parent` answers `None` (`navigation.rs:125-144`: a stored shadow root spends one step of the budget and is left out of the index), and **every writer that takes its index from it drops the live-range update**. (a) No `MutationEvent::Insert`: `link_child_batch`, the linking step under `append_child`, `insert_before` and the batch inserts (`crates/core/elidex-ecs/src/dom/tree/mutation.rs:127`), and `replace_child`'s insert of the new child, which fires only with the old child's index (`:309-310`). (b) No `MutationEvent::Remove`: `remove_child` (`:198`), `replace_child` for the old child (`:279`), `detach_with_hook`, the removal half of a move (`:788`), `destroy_entity` (`tree/teardown.rs:102`). (c) `MutationEvent::SplitText` fires with `node_index: None` (`split_text_at_offset`, `crates/dom/elidex-dom-api/src/char_data/split_text.rs:164`), and `LiveRangeBridge::after_split_text` (`range/live.rs`) then skips the top-up of WHATWG DOM §4.11 *split a Text node* steps 7.4–7.5; the node-side moves of steps 7.2–7.3 still run, and the new node's own insert is (a). (d) `MutationEvent::NormalizeMerge` fires with `merged_child_index: None` (`normalize_entity`, `node_methods/core.rs:138`, through `fire_normalize_merge`), and `after_normalize_merge` then skips §4.4 `normalize()` steps 6.3–6.4, which move a boundary to **another container** (from `(parent, index)` to `(node, length)`), not only to another offset; the merged child's removal is (b). These are the four variants that carry a sibling index: two carry it as an `Option` (`git grep -n 'Option<usize>' -- crates/core/elidex-ecs/src/dom/mutation_event.rs` → 2, `node_index` and `merged_child_index`), and `Insert.index` / `Remove.removed_index` are `usize`, so their events are skipped instead (R3; read at `5573a0d9`, where `crates/core/elidex-ecs`, `split_text.rs`, `node_methods/core.rs` and `range/live.rs` are as at `4b2c3e7c`). So a live range's offset, and under (d) its container, is not adjusted. **This silent result exists at base; `tidx` adds a direct way to reach it.** Base already lets script hold an offset past the capped length without any explicit offset argument, by two writers that never consult `node_length`: (i) live adjustment (inserts at the front fire with a small index and move the offsets up: F-1, §6); (ii) `insertNode`'s newOffset (*insert* steps 10–11, written by step 13), computed from the uncapped list (`range/mutation.rs:573-577`) and written into the registered range by the VM (`crates/script/elidex-js/src/vm/host/range_proto_mutation.rs:173-176`): a collapsed range at `(p, 10000)` on a 10,000-child `p` ends at `(p, 10001)` after one `insertNode`. What base does refuse is an **explicit** offset past the capped length: the `IndexSizeError` of `Range.setStart` / `setEnd` (`range_proto.rs:511`), `comparePoint` / `isPointInRange` (`range/boundary.rs:167`, `:206`) and `Selection.collapse` / `setPosition` / `extend` / `setBaseAndExtent` (`selection.rs:362`, `:452`, `:515-516`). From `tidx` those calls accept an offset up to the real length, so the stale state needs one call where base needs a drift. The stale state itself, derived from the code, not executed: 10,005 children, range `(p, 10003)`-`(p, 10004)`, remove the child at index 10,001 → the range still reads `(p, 10003)`-`(p, 10004)`; the adjusted range is `(p, 10002)`-`(p, 10003)`. It is not the first wrong answer at this width: base answers `selectNodeContents`' end as 10,000 and a late child's index as 0 (§0.3 item 2) | `#11-live-range-bridge-wide-sibling-index` (registered; ledger read 2026-12-03: it carries this consequence as a "PM 1371 (c) candidate (2026-12-03, architect review of tidx 13c4d111)", for remove / insert only; the landing item of §8 corrects that wording and adds (c) and (d)). `tidx` makes the Range reads total on a stale offset (row 4's clamp, cells W8 / W8b); it does not restore the right offset, and no cell pins the shifted range (the value is that slot's defect, not a contract). §2 CAP × LIVE states the pair |
 | 3 | The upward step: `get_parent` climbs from a shadow root to its host, in `child_index_in_ancestor` (`range/mod.rs:455`), in `is_ancestor_or_self` (the two tests of `compare_points`, `:428`, `:435`), in `next_in_preorder_global` (`:495`) and in the setters' `get_parent(node)` (`range/boundary.rs:76`, `:84`, `:92`, `:100`: `setStartAfter(shadowRoot)` takes the host as the parent) | `ta` (the climb is re-typed, `Flip::Tr` (NEW: `ta`)), then `tr` (flipped); the null-parent step of the setters: RC-1b (ruling Q-3) |
 | 4 | `EcsDom::index_in_parent`'s own cap | `#11-index-in-parent-sibling-cap`. `tidx` does not touch it: none of the six sites calls it (`git grep -n -P '\bindex_in_parent\(' 4b2c3e7c -- crates/dom/elidex-dom-api/src/range crates/dom/elidex-dom-api/src/selection.rs` → 0; control: the same pattern over `crates/core/elidex-ecs/src/dom/tree/mutation.rs` → 4), it is elidex-ecs's event index with its own population (`git grep -c 'index_in_parent(' 4b2c3e7c -- crates`, summed → 15 lines, the ledger's count, verified 2026-12-03), and its remedy (uncap, or a distinguishable error) changes the `MutationEvent` contract, which is that slot's design |
-| 5 | The depth caps on the same path: `is_ancestor`, `ancestor_chain` and `find_tree_root` stop after `MAX_ANCESTOR_DEPTH` ancestors | **facet proposed to the PM (L3, 2026-12-03)** for `#11-capped-walker-deep-element-processing` (the depth-and-breadth bounding rule); not registered. Read 2026-12-03 (ledger `:1037`): the slot's text names `for_each_shadow_inclusive_descendant` and its callers, `find_tree_root_composed`, and `find_tree_root` only as the climb of Selection's `root_is_document` (its tsel amendment). It names neither `is_ancestor` nor `ancestor_chain`, nor Range's `find_tree_root` gates (§12 Q-S2, answered) |
-| 6 | What Selection does with a comparison across a shadow boundary, at its two callers of `direction_between` (`git grep -n -w direction_between 4b2c3e7c -- crates` → 3: the definition `selection.rs:777`, the calls `:465`, `:529`). **`extend`**: the comparison runs before the root test (`:465`, `:467`) and its result is stored (`:484`); the range is set to the focus either way, so only the stored direction depends on it. **`setBaseAndExtent`**: there is no root test in the caller (`:520-529`: both nodes only have to be in the document's shadow-including tree); the comparison picks the order of the two writes (`:531-537`), each setter collapses the range at the point written last when the roots differ (`range/boundary.rs:45-70`), and so the comparison decides **which tree holds the resulting collapsed range**, and through `range_in_document_tree` (`selection.rs:321-336`) the value of `rangeCount`, `type` and `getRangeAt(0)` (§0.3 item 3) | facet (g) of `#11-selection-api-algorithm-conformance` (ledger `:1797`, "Facet (g) (2026-12-03, PM 1386 OQ-2; L3 draft)"). **As registered it names `extend`'s direction only.** The `setBaseAndExtent` half is not in its text: a widened text is drafted for the PM with R2's report (§13 IMP 1; L3 routes it), and until the PM registers it the `setBaseAndExtent` half has a receiver in proposal only. Not `tidx`'s to fix: both values are undefined by the spec, and a root test before the comparison is that facet's remedy (a change to Selection's algorithm, outside PM 1384 / 1386) |
-| 7 | `insert_node`'s step-13 offset (`range/mutation.rs:573-577`) and the fragment's child list (`:468`) | already on `child_list_uncapped`; unchanged. RC-1a rewrites `insert_node` |
+| 5 | The depth caps on the same path: `is_ancestor`, `ancestor_chain` and `find_tree_root` stop after `MAX_ANCESTOR_DEPTH` ancestors | The depth facet of `#11-capped-walker-deep-element-processing` (**registered**; ledger read 2026-12-03: "Facet (2026-12-03, tidx plan §0.2 row 5; L3 draft, code reading only, not executed)", which names `EcsDom::is_ancestor`, `ancestor_chain` and `find_tree_root` and what they reach in Range and Selection). Its trigger reads "a PR touching these three walkers or compare_points, this slot's cap rule, tree-model ta / tr". **For `tidx` the trigger fires**, on its `compare_points` arm: `tidx` rewrites `child_index_in_ancestor`, which is `compare_points`' index step and has no other caller (§5.1), so the PR changes what `compare_points` computes although `compare_points`' own lines and the three climbs are untouched (a trigger is read by what a PR changes, not by which function's lines move). Disposition: recorded, not absorbed. `tidx` changes no climb and no depth bound (the facet's text: "tidx does not touch these climbs"), so the facet keeps its remedy and its other triggers; the firing is recorded at landing (§8) |
+| 6 | What Selection does with a comparison across a shadow boundary, at its two callers of `direction_between` (`git grep -n -w direction_between 4b2c3e7c -- crates` → 3: the definition `selection.rs:777`, the calls `:465`, `:529`). **`extend`**: the comparison runs before the root test (`:465`, `:467`) and its result is stored (`:484`); the range is set to the focus either way, so only the stored direction depends on it. **`setBaseAndExtent`**: there is no root test in the caller (`:520-529`: both nodes only have to be in the document's shadow-including tree); the comparison picks the order of the two writes (`:531-537`), each setter collapses the range at the point written last when the roots differ (`range/boundary.rs:45-70`), and so the comparison decides **which tree holds the resulting collapsed range**, and through `range_in_document_tree` (`selection.rs:321-336`) the value of `rangeCount`, `type` and `getRangeAt(0)` (§0.3 item 3) | facet (g) of `#11-selection-api-algorithm-conformance` (**registered, both halves**; ledger read 2026-12-03: "Facet (g) (2026-12-03, PM 1386 OQ-2; L3 draft)" names `extend`'s cross-root direction, and "Facet (g) extended (2026-12-03, tidx R2 1e21bb2d §0.2 row 6 / §0.3 item 3; …)" names `setBaseAndExtent()` steps 5 / 7, the tree that holds the range with `rangeCount` / `type` / `getRangeAt(0)`, and `containsNode(node, false)` not checking the range's root). Not `tidx`'s to fix: both values are undefined by the spec, and a root test before the comparison is that facet's remedy (a change to Selection's algorithm, outside PM 1384 / 1386) |
+| 7 | `insert_node`'s newOffset (*insert* steps 10–11, written by step 13; `range/mutation.rs:573-577`) and the fragment's child list (`:468`) | already on `child_list_uncapped`; unchanged. RC-1a rewrites `insert_node` |
 | 8 | Replacing the walk and its `compare_points` filter by the index partition; reversed / cross-tree input before the first write | RC-1a (ruling Q-1 item 2) |
 | 9 | The renaming of these reads into the program's one child set | `tc` (umbrella §1.3) |
-| 10 | Which entities the list holds. `child_list_uncapped` leaves out `ShadowRoot` entities only, so the anonymous table entities the table fixup puts into the DOM tree and the generated-content Text entities the style pass puts there are counted in Range's index and length, at base and from `tidx` alike. "One tree-child list" in this memo is the list the six conversions of §0.1 read; it is the author's child list only after the receiver's exit | `#11-render-constructs-in-dom-tree` (ledger `:2006`, registered 2026-12-03, PM 1383; exit: "no path creates, enumerates or moves a render-only entity as an ordinary DOM node"). The insertion sites are that slot's (not re-read for this memo) |
-| 11 | `childNodes` (and every other reader of the capped iterator). The `ChildNodes` filter (`crates/script/elidex-js/src/vm/host/node_proto.rs:414`) enumerates through `collect_direct_children` (`crates/dom/elidex-dom-api/src/live_collection/mod.rs:259`, `:429`: `children_iter`), which stops after 10,000 stored siblings. So from `tidx` a valid Range offset can exceed `childNodes.length` on a wide node (`selectNodeContents(p)` on 10,002 children: `endOffset` 10,002, `p.childNodes.length` 10,000). The spec has one list for both (WHATWG DOM §4.4 `childNodes`: "a NodeList rooted at this matching only children"; §4.2 *length*: "the number of node's children"). At base the two agree at 10,000 for an explicit offset and already disagree after a drift (row 2) | **No registered receiver found** (ledger read 2026-12-03: no slot names `children_iter`'s sibling cap as `childNodes` shows it; `tc`'s one set keeps a capped iterator beside the uncapped list, umbrella §1.3). Proposed to the PM with R2's report as a facet of `#11-capped-walker-deep-element-processing` (the bounding rule for a well-formed tree), §13 MIN 1. `tidx` does not touch the collection |
+| 10 | Which entities the list holds. `child_list_uncapped` leaves out `ShadowRoot` entities only, so the anonymous table entities the table fixup puts into the DOM tree and the generated-content Text entities the style pass puts there are counted in Range's index and length, at base and from `tidx` alike. "One tree-child list" in this memo is the list the six conversions of §0.1 read; it is the author's child list only after the receiver's exit | `#11-render-constructs-in-dom-tree` (registered 2026-12-03, PM 1383; ledger read 2026-12-03; exit: "no path creates, enumerates or moves a render-only entity as an ordinary DOM node"). The insertion sites are that slot's (not re-read for this memo) |
+| 11 | `childNodes` (and every other reader of the capped iterator). The `ChildNodes` filter (`CollectionFilter::ChildNodes`, built in `crates/script/elidex-js/src/vm/host/node_proto.rs`) enumerates through `collect_direct_children` (`crates/dom/elidex-dom-api/src/live_collection/mod.rs`, a loop over `children_iter`; cited by symbol because #854 moved the file's lines after `4b2c3e7c`), which stops after 10,000 stored siblings. So from `tidx` a valid Range offset can exceed `childNodes.length` on a wide node (`selectNodeContents(p)` on 10,002 children: `endOffset` 10,002, `p.childNodes.length` 10,000). The spec has one list for both (WHATWG DOM §4.4 `childNodes`: "a NodeList rooted at this matching only children"; §4.2 *length*: "the number of node's children"). At base the two agree at 10,000 for an explicit offset and already disagree after a drift (row 2) | The `childNodes` facet of `#11-capped-walker-deep-element-processing` (**registered**; ledger read 2026-12-03: "Facet (2026-12-03, tidx R2 MIN 1; L3 draft)": `childNodes` stops at 10,000 stored siblings, and after `tidx` `selectNodeContents(p).endOffset` exceeds `p.childNodes.length`). `tc`'s one set keeps a capped iterator beside the uncapped list (umbrella §1.3), so the facet outlives `tc`. `tidx` does not touch the collection; that the disagreement is reachable by an explicit offset from `tidx` is recorded at landing (§8) |
+| 12 | The cost of the reads. Each of the six sites now walks the parent's whole stored child list and allocates (`EcsDom::child_list_uncapped`: a `Vec` and a `HashSet` per call), so the setters, `compare_points`, `intersectsNode` and Selection's reads go from O(position of the child) to O(the parent's children) (§11 R-1) | `#11-range-position-read-full-scan` (Owner L3; **decided by PM 1398**, 2026-12-03; not in the ledger when read on 2026-12-03: its text is drafted with R3's report and pmo registers it). The cost is interim: it lasts until `tc` gives the one set a non-allocating uncapped read (a new accessor is outside `tidx`, PM 1384). Its trigger: R-1's measured values, or `tc`'s plan |
 
 ### §0.3 The declared behaviour changes
 
@@ -137,9 +147,10 @@ Every observable API these reach is listed in §3.1.
 
 ## §1. Shape and verdict
 
-One PR: three functions and one private helper in `range/mod.rs` (502 lines), four call sites and one doc comment
-in `range/mutation.rs` (608), one line in `selection.rs` (842); unit cells in a new file; VM cells in a new file. No
-`vm/host/` code, no elidex-ecs code, no component, no new type.
+One code PR: three functions and one private helper in `range/mod.rs` (502 lines), four call sites and one doc
+comment in `range/mutation.rs` (608), one line in `selection.rs` (842); unit cells in a new file; VM cells in a new
+file. No `vm/host/` code, no elidex-ecs code, no component, no new type. Before it, the plan PR (docs only): this
+memo and the umbrella file, which takes the PM 1384 erratum (§8).
 
 It meets the edge-dense trigger (CLAUDE.md *Edge-dense work*): CHILD × ORD, CHILD × RANGE, CAP × OFFSET and
 CAP × LIVE of §2 intersect in the six sites. So `/elidex-plan-review` runs on this memo before the code, and the
@@ -147,15 +158,16 @@ slice is then a terminal unit (one PR, not split further), as `tq` was.
 
 ## §2. Coupled invariants of this slice
 
-The matrix is umbrella §2. `tidx` takes the Range half of two of its rows and adds two pairs the umbrella does not
-have (the cap axis; the umbrella holds the cap fixed, §7.1 `#11-live-range-bridge-wide-sibling-index`).
+The matrix is umbrella §2. `tidx` takes the Range half of two of its rows and adds two pairs for the cap axis,
+which the umbrella held fixed until its PM 1384 erratum (§8) gave it the rows IDX × LEN × SPAN and CAP × LIVE in
+short form; they are stated in full here.
 
 | Pair | Intersection in `tidx` |
 |---|---|
-| CHILD × ORD (umbrella §2: "the index counts tree children only (D13 (a))", owner `tc`) | the Range and Selection indices count tree children from `tidx`; the umbrella's `tc` cell ("index of a host's children with a shadow root attached before and after them") is delivered for Range here (cells H1-H8 on three stored shapes), and `tc` keeps it for the rest of the child side |
+| CHILD × ORD (umbrella §2: "the index counts tree children only (D13 (a))"; owner `tc`, and `tidx` for Range and Selection by the erratum) | the Range and Selection indices count tree children from `tidx`; the umbrella's `tc` cell ("index of a host's children with a shadow root attached before and after them") is delivered for Range here (cells H1-H8 on three stored shapes), and `tc` keeps it for the rest of the child side |
 | CHILD × RANGE (umbrella §2; `tq` took the walk) | `compare_points`' index step joins the walk on tree children; the climb halves (`is_ancestor_or_self`, `get_parent`) stay `tr`'s, so a pair across a shadow boundary is still reached (§0.3 item 3) |
-| IDX × LEN × SPAN (new; "CAP × OFFSET" in §1) | an offset is valid iff `offset ≤ node_length`; `child_index + 1` must be ≤ `node_length`; the child at an offset must be `list[offset]`. All three hold only if the three reads use one list. Base breaks it past 10,000 stored siblings (length 10,000, a late child's index 0, `compare_points`' count and `insertNode`'s step-13 offset uncapped, `insertNode`'s reference child capped: at offset exactly 10,000 on a wider node the offset passes validation and the node is appended instead of inserted before the child at that index, cell W9b) and on a host (the comparison's index against the others; a stored shadow root spending one step of the cap, cell W10) |
-| CAP × LIVE (new) | The coupled pair: *an offset a boundary may hold* and *the children whose insert / remove reports an index* (bounded by `index_in_parent`: 10,000 stored preceding siblings). A live offset is right only if every child before it reports. **Base does not hold the pair**: the first half has three writers, and only one is bounded. (1) An explicit offset, validated against `node_length`: bounded at the capped length, refused beyond (`IndexSizeError`; the calls of §0.2 row 2). (2) Live adjustment: unbounded (F-1). (3) `insertNode` step 13: unbounded (the uncapped list). So a silently stale live range is reachable at base through (2) or (3). `tidx` moves (1) to the real length (rank (1): §4.2 *length* has no bound) and leaves the second half where it is, so the same stale state is reachable by one explicit call (§0.2 row 2: a refusal on the direct path becomes a silent result; the indirect paths were silent already). `tidx` cannot close the pair: the second half is the `MutationEvent` contract (§0.2 row 4). It names the owner (`#11-live-range-bridge-wide-sibling-index`) and keeps the fail-safe direction: every read of rows 4-6 is total on an offset beyond the list (empty span, `None`, `false`); none indexes without a clamp |
+| IDX × LEN × SPAN (new; "CAP × OFFSET" in §1) | an offset is valid iff `offset ≤ node_length`; `child_index + 1` must be ≤ `node_length`; the child at an offset must be `list[offset]`. All three hold only if the three reads use one list. Base breaks it past 10,000 stored siblings (length 10,000, a late child's index 0, `compare_points`' count and `insertNode`'s newOffset (*insert* steps 10–11, written by step 13) uncapped, `insertNode`'s reference child capped: at offset exactly 10,000 on a wider node the offset passes validation and the node is appended instead of inserted before the child at that index, cell W9b) and on a host (the comparison's index against the others; a stored shadow root spending one step of the cap, cell W10) |
+| CAP × LIVE (new) | The coupled pair: *an offset a boundary may hold* and *the children whose mutation reports an index*. The second half is bounded by `index_in_parent` (10,000 stored preceding siblings) for every writer of §0.2 row 2: insert, remove (with replace, move and destroy), the parent-side top-up of `splitText` and the parent-side migration of `normalize()`, which also rewrites a container. A live boundary is right only if every child before it reports. **Base does not hold the pair**: the first half has three writers, and only one is bounded. (1) An explicit offset, validated against `node_length`: bounded at the capped length, refused beyond (`IndexSizeError`; the calls of §0.2 row 2). (2) Live adjustment: unbounded (F-1). (3) `insertNode`'s newOffset (*insert* steps 10–11, written by step 13): unbounded (the uncapped list). So a silently stale live range is reachable at base through (2) or (3). `tidx` moves (1) to the real length (rank (1): §4.2 *length* has no bound) and leaves the second half where it is, so the same stale state is reachable by one explicit call (§0.2 row 2: a refusal on the direct path becomes a silent result; the indirect paths were silent already). `tidx` cannot close the pair: the second half is the `MutationEvent` contract (§0.2 row 4). It names the owner (`#11-live-range-bridge-wide-sibling-index`) and keeps the fail-safe direction: every read of rows 4-6 is total on an offset beyond the list (empty span, `None`, `false`); none indexes without a clamp |
 
 ## §3. Spec coverage map
 
@@ -172,8 +184,9 @@ have (the cap axis; the umbrella holds the cap fixed, §7.1 `#11-live-range-brid
 | WHATWG DOM §5.6 Interface Range | `compareBoundaryPoints` step 5; `comparePoint` steps 3-5; `isPointInRange` steps 3-4; `intersectsNode` steps 4-5 | each "position of … relative to …" / "before start" / "after end"; `intersectsNode` step 4 "Let offset be node's index." | `range/boundary.rs:151-291` | ✗ (their root, doctype and `how` steps are unchanged; `compareBoundaryPoints` step 2 is in the host, `range_proto.rs:727`) | yes |
 | WHATWG DOM §5.6 Interface Range | *contained*: "(node, 0) is after range's start, and (node, node's length) is before range's end" | the two position clauses | the filter of `contained_top_level_nodes` (`range/mutation.rs:120-126`), unchanged in text; its values change with `compare_points` and `node_length` | ✗ (the root clause: `tq` / `tr`; the walk itself: RC-1a) | yes |
 | SELECTION API §3 Selection interface | `containsNode()`: "start of its range is before or visually equivalent to the first boundary point in the node and end of its range is after or visually equivalent to the last boundary point in the node" | `allowPartialContainment` false / true | `node_fully_contained` (`selection.rs:814-834`) / `intersects_node` | ✗ ("visually equivalent" and the boundary points of the node: `#11-selection-api-algorithm-conformance`, named in the function's comment) | yes |
-| SELECTION API §3 Selection interface | `setBaseAndExtent()` steps 1, 2, 5, 7; `extend()` steps 6, 7, 9; `setPosition()` ("an alias … of collapse()") | "longer than … length"; step 2 "not a shadow-including inclusive ancestor of anchorNode or focusNode" (so a pair across a shadow boundary passes); "If anchor is before focus"; "If newFocus is before oldAnchor" | `set_base_and_extent` (`selection.rs:515-541`), `extend` (`:452-484`), `collapse` (`:362`) through `node_length` and `direction_between` (`:777`) | ✗ (`setBaseAndExtent` steps 5 / 7 and `extend` step 9 for points in two trees: no spec value, §0.2 row 6) | yes |
-| WHATWG DOM §5.6 Interface Range | *insert* steps 4, 10, 13 | step 4 "the child of range's start node whose index is range's start offset if there is such a child; otherwise null"; step 10 "parent's length if referenceNode is null; otherwise referenceNode's index" | `insert_node`: step 4 `range/mutation.rs:450-451` (row 5); step 10 `:573-577`, unchanged | ✗ (step 6 validity: `#11-range-insert-node-validity`; step 13's timing: `#11-range-insert-node-step13-timing`; both named at `range_proto_mutation.rs:154`, `:169`) | yes |
+| SELECTION API §3 Selection interface | `setBaseAndExtent()` steps 1, 2, 5, 7; `collapse()` step 3; `extend()` steps 5, 6, 7, 9; `setPosition()` ("The method must be an alias, and behave identically, to collapse().") | the offset bound: `setBaseAndExtent()` step 1 "If anchorOffset is longer than anchorNode's length or if focusOffset is longer than focusNode's length" and `collapse()` step 3 "if offset is longer than node's length"; `extend()` has no offset step of its own, its bound is WHATWG DOM §5.6 *set the start or end* step 2, reached through its steps 5-7. `setBaseAndExtent()` step 2 "not a shadow-including inclusive ancestor of anchorNode or focusNode" (so a pair across a shadow boundary passes) and step 5 "If anchor is before focus". `extend()` step 5 "If node's root is not the same as the this's range's root, set the start newRange's start and end to newFocus." and step 9 "If newFocus is before oldAnchor" | `set_base_and_extent` (`selection.rs:515-541`), `extend` (`:452-484`), `collapse` (`:362`) through `node_length` and `direction_between` (`:777`) | ✗ (`setBaseAndExtent` steps 5 / 7 and `extend` step 9 for points in two trees: no spec value, §0.2 row 6) | yes |
+| SELECTION API §3 Selection interface | `selectAllChildren()` steps 3, 5 | step 3 "Let newRange be a new range and childCount be the number of children of node."; step 5 "Set newRange's end to (node, childCount)." | `select_all_children` (`selection.rs:554`; the end offset from `node_length`, `:567`) | ✗ (for a CharacterData node `node_length` is the data length, not the child count, and step 7's direction is not set: `#11-selection-select-all-children-steps`, named in the function's comment. `tidx` changes the value only where the stored child list passes the cap) | yes |
+| WHATWG DOM §5.6 Interface Range | *insert* steps 4, 10–11, 13 | step 4 "the child of range's start node whose index is range's start offset if there is such a child; otherwise null"; newOffset: step 10 "parent's length if referenceNode is null; otherwise referenceNode's index", step 11 "Increase newOffset by node's length if node is a DocumentFragment node; otherwise 1."; step 13 writes it ("set range's end to (parent, newOffset)") | `insert_node`: step 4 `range/mutation.rs:450-451` (row 5); newOffset `:573-577`, unchanged | ✗ (step 6 validity: `#11-range-insert-node-validity`; step 13's timing: `#11-range-insert-node-step13-timing`; both named at `range_proto_mutation.rs:154`, `:169`) | yes |
 | WHATWG DOM §5.6 Interface Range | `deleteContents()` step 4 | "all the nodes that are contained in this, in tree order, omitting any node whose parent is also contained in this" | same container: the span (`range/mutation.rs:190-192`, row 4); else `contained_top_level_nodes` | ✗ (steps 5-8, the final boundary, unchanged: RC-1a) | yes |
 | WHATWG DOM §5.6 Interface Range | *extract* steps 7, 10, 17, 18 | step 10 "all children of commonAncestor that are contained in range"; step 18 "append contained child to fragment"; step 17 a non-CharacterData first partially contained child: "Let clone be a clone of firstPartiallyContainedChild." / "Append subfragment to clone." | same container: the span (`range/mutation.rs:337-339`, row 4); else the walk (`:382-387`) | ✗ (steps 17 and 20 are not implemented: the contained descendants of a partially contained child are moved into the fragment without the clone, **a defect against the spec**, `#11-range-extract-partial-ancestor-clone`, named at `range/mutation.rs:265-267`, `:383-386`; no cell of §7 asserts the flattened shape, H8) | yes |
 | WHATWG DOM §5.6 Interface Range | stringification behavior steps 2, 4 | step 4 "the concatenation of the data of all Text nodes that are contained in this, in tree order" | `to_string`'s same-container span (`range/mutation.rs:30-31`, row 4); the cross-container walk reads no index | ✗ (steps 3 and 5, the boundary Text nodes, unchanged) | yes |
@@ -195,10 +208,15 @@ dom-selection-setposition` (both `# source: ED rendered via spec-generator (2026
 `dfn selection-api containsNode` → §3 Selection interface
 `#dom-selection-containsnode`; `body selection-api dom-selection-containsnode` and `body selection-api
 dom-selection-extend` (both answered with `# source: ED rendered via spec-generator (2026-12-02)`, so the quotes
-carry no raw-cache marker); `coverage-map dom 5.2 dom 5.6 dom 4.2 dom 1.1 dom 4.2.2 selection-api 3` → spec=2,
+carry no raw-cache marker); R3: `body selection-api dom-selection-collapse`, `body selection-api
+dom-selection-selectallchildren`, and `dom-selection-setposition` / `dom-selection-setbaseandextent` /
+`dom-selection-extend` again for the step numbers (all `# source: ED rendered via spec-generator (2026-12-03)`),
+`body dom concept-range-insert` again (steps 10–13), `body dom concept-text-split` (`dfn dom "split a Text node"` →
+§4.11 Interface Text; steps 7.1–7.5) and `body dom dom-node-normalize` (`dfn dom normalize` → §4.4 Interface Node;
+steps 6.1–6.4), both for §0.2 row 2; `coverage-map dom 5.2 dom 5.6 dom 4.2 dom 1.1 dom 4.2.2 selection-api 3` → spec=2,
 "ok → single PR scope".
 
-**Breadth**: K=2 specs (DOM, Selection API), M=16 rows. **Split decision**: single PR (a terminal slice).
+**Breadth**: K=2 specs (DOM, Selection API), M=17 rows. **Split decision**: single PR (a terminal slice).
 
 ### §3.1 User-input touch audit
 
@@ -259,6 +277,35 @@ The sketch fixes the reads, the two not-found values and the clamp policy, not t
 both give the empty span (W8, W8b). Clamping each offset to the length on its own would pass W8 and panic on the
 reversed pair, so W8b is the cell that tells the two apart. The helper returns an owned list, so the DOM borrow is
 released before the callers mutate; it copies the selected children once (R1's sketch copied them twice).
+
+**The clamp's value is elidex-defined** (A2 MIN of the plan-review). An offset pair that is not a correct range
+(an offset past the list, or a start past the end) has no rank (1) value: §5.2 gives a correct boundary point an
+offset "between 0 and the boundary point's node's length, inclusive", *set the start or end* step 4 never leaves a
+start after an end, and `deleteContents()`, *extract* and the stringification behavior are written for such a
+range only. Decided by rank (2), lens (CLAUDE.md *Design philosophy* / *Design discipline*), options: (A) total,
+and empty when the start is at or past the clamped end; (B) base's slice, which panics; (C) an error returned from
+the three operations; (D) swap a reversed pair and operate on it:
+- Security by structure (a script-reachable panic is not a result) → A or C; rejects B.
+- One issue, one way (one helper, one value for every non-correct pair) → A; rejects C (a second, error path in
+  three callers) and D (a second meaning of the pair).
+- Ideal over pragmatic (spec-faithful: the three algorithms throw nothing for a range and touch only nodes the
+  range designates; and the ideal is that no such pair exists, which is the owner of §0.2 row 2's and RC-1a's
+  validation before the first write: A adds nothing they must undo, and RC-1a deletes the helper) → A; rejects C
+  (a script-observable exception the spec's algorithms do not have) and D (it removes or returns nodes the range
+  does not designate).
+- ECS-native first → neutral.
+
+All lines choose A, so it is decided here, not asked. W8 and W8b pin it as elidex-defined (§7).
+
+**Doc comments (target; §10 item 5).** Each comment cites the definition its function implements, by the numbers
+webref gives, and names `child_list_uncapped` as the one list:
+
+| Function | Cites |
+|---|---|
+| `child_index` | WHATWG DOM §1.1 Trees, *index*; and what its 0 means after `tidx` (below) |
+| `node_length` | §4.2 Node tree, *length* (steps 2-3; kept from base) |
+| `child_index_in_ancestor` | §5.2 Boundary points, *position* step 4 (steps 4.1–4.3: the inclusive ancestor of nodeB that is a child of nodeA, and that child's index) |
+| `children_between_offsets` | the same-container case (the start node is the end node and is not a CharacterData node) of §5.6 `deleteContents()` step 4, *extract* step 10 and the stringification behavior step 4: the children whose index is in [start offset, end offset) are the nodes steps 4 and 10 select, and their Text inclusive descendants are the Text nodes the stringification concatenates. The clamp is marked **elidex-defined** for a pair that is not a correct range (above), per CLAUDE.md *Spec citation* (a value the engine decided is not attributed to the spec) |
 
 `child_index`'s `unwrap_or(0)` is kept as it is: after `tidx` it is reached only by a `child` that is not a tree child of `parent` (a shadow root, §0.3
 item 3 and §0.2 row 3; or a corrupted chain), no longer by a child past the cap.
@@ -359,7 +406,7 @@ Property: a non-test line of `range/*.rs` or `selection.rs` that calls a child-s
 | `range/mutation.rs:450` | `insert_node` reference | yes | row 5 |
 | `range/mutation.rs:468` | `insert_node`, the fragment's children | no (a node list) | unchanged, already uncapped |
 | `range/mutation.rs:521` | `insert_node`, self-reference advance | no | unchanged |
-| `range/mutation.rs:573` | `insert_node` step-13 offset | yes | unchanged, already uncapped (§0.2 row 7) |
+| `range/mutation.rs:573` | `insert_node`'s newOffset (*insert* steps 10–11, written by step 13) | yes | unchanged, already uncapped (§0.2 row 7) |
 | `selection.rs:825` | `node_fully_contained` | yes | row 6 |
 
 The VM host files of Range and Selection hold none: the same pattern over
@@ -408,8 +455,8 @@ embedder is §11 Q-S1.
 
 ## §7. Cells and mutants
 
-Expected values are spec values (§3, rank (1)) except X1, X2 and E10 (properties, §0.3 item 3), W8 and W8b (an
-elidex definition for an offset pair no correct range has: total, empty) and X3 (a pin of an unchanged answer).
+Expected values are spec values (§3, rank (1)) except X1, X2 and E10 (properties, §0.3 item 3), W8 and W8b (**elidex-defined**:
+an offset pair no correct range has gets a total, empty result; the lens that chooses it is in §4.1) and X3 (a pin of an unchanged answer).
 None is taken from another implementation, and **none asserts a known defect as the result**: H8's range has a
 partially contained child, where the engine's fragment shape differs from the spec's (`#11-range-extract-partial-ancestor-clone`),
 so H8 asserts only what the spec result and the engine's result share.
@@ -534,44 +581,61 @@ two new files (a cohesive unit each: the position and length derivations); `sele
   is `tr`'s and facet (g)'s to define. So `tr` removes the value `tidx` changes; it does not by itself give the
   cross-root Selection calls a defined result.
 - **`tidx` → facet (g)** (`#11-selection-api-algorithm-conformance`). `tidx`'s landing changes two undefined
-  Selection results (§0.3 item 3); the facet owns their definition. Its registered text covers one of the two
+  Selection results (§0.3 item 3); the facet owns their definition, and its registered text covers both
   (§0.2 row 6).
+- **`tidx` → `#11-range-position-read-full-scan`** (PM 1398). With option A landed (§12 OQ-3) the reads cost a
+  full scan of the parent's child list (§11 R-1); the slot receives that interim cost until `tc` provides a
+  non-allocating uncapped read. `tidx` hands it R-1's measured values (§0.2 row 12).
 
-**Proposed umbrella §5 row** (for #648's slice table, between `tq` and `ta`; a proposal quoted here — this memo
-edits no other plan; L3 carries it as an umbrella erratum):
+**The umbrella's PM 1384 erratum is carried by this plan PR** (L3's decision, agreed by the PM; R2 quoted a
+proposed row here and edited no other plan). In
+[the umbrella](2026-11-tree-model-shadow-root-is-a-root-umbrella.md), each change marked "erratum, tidx plan PR"
+and listed in its Changelog (dated 2026-12-03, no rev bump, as the `tq` and `tsel` plan PRs did): the PM 747 Q-2
+and PM 758 Q-16 lines and a new PM 1384 line (RC-1a waits on `tidx`, which satisfies D13 (a)'s input contract
+first; `tc` renames the reads later, the PM 820 shape); §2 CHILD × ORD and CHILD × RANGE, and the two cap pairs
+IDX × LEN × SPAN and CAP × LIVE; §3.1's `tidx` entry; §5's `tidx` row between `tq` and `ta`, the `ta` row's Deps
+and the `tc` row's Slot cell; §5.1's order (tq → tidx → ta); §7.1's rows for
+`#11-range-compare-points-shadow-index` (closed by `tidx`) and `#11-live-range-bridge-wide-sibling-index` (its
+consequence reachable by an explicit offset from `tidx`), and a row for `#11-range-position-read-full-scan`; §7.4
+("At `tc`" → "At `tidx`"). **Not changed by this PR**: the umbrella's `tr` row and §7.2's Range contents paragraph
+("RC-1 lands after `tc`"); the RC-1 plan PR carries those and lands after `tidx`, so until then that paragraph is
+read with the PM 1384 line above it.
 
-> | **tidx** | **Range's position and length derivations count one uncapped tree-child list** (PM 1384; amends PM 747 Q-2). `child_index_in_ancestor` (the index step of `compare_points`), `child_index` and `node_length`, with the same-container child span, `insert_node`'s reference child and Selection's `node_fully_contained`, all read `EcsDom::child_list_uncapped`; no new accessor; the climbs are untouched (`ta`, `tr`). Declared behaviour changes: boundary comparisons on a shadow host use the tree-child index (D13 (a)); a node with more than 10,000 children has its real length, index and offset span; one spec-undefined cross-root comparison changes value. **Per-PR plan-review: required** (CHILD × ORD, CHILD × RANGE and the cap pairs intersect). The cross-root comparison is reached by `Selection.extend` (the direction) and `Selection.setBaseAndExtent` (which tree holds the range, so `rangeCount`). | `elidex-dom-api` `range/mod.rs`, `range/mutation.rs`, `selection.rs`; cells in two new test files | closes `#11-range-compare-points-shadow-index` (D13 (a)) | — | tq (same file; no code dependency). `ta` follows it in order; RC-1a (Range contents program) depends on it |
-
-The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended by PM 1384: RC-1a lands after
-`tidx`"), §5.1's order (tq → tidx → ta), the `tc` row's Slot cell and §7.1's row (the closing slice `tc` → `tidx`),
-§7.2's Range hand-off, §7.4 ("At `tc`" → "At `tidx`"), and §2 CHILD × ORD's owner for the Range cell.
-
-**Landing items** (proposals for the PM / pmo):
+**Landing items** (for the PM / pmo at the code PR's landing). Every receiver below is registered, or decided
+and awaiting pmo (`#11-range-position-read-full-scan`); no item asks for a registration.
 
 - `#11-range-compare-points-shadow-index`: "closed by `tidx` (<sha>, <date>); PM 1384 amends PM 747 Q-2 / PM 758
   Q-16 (closing slice `tc` → `tidx`)".
 - `#11-live-range-bridge-wide-sibling-index`: append the consequence of §0.2 row 2 with the landing sha: "from
   `tidx` (<sha>, <date>) an explicit Range or Selection offset past 10,000 (`setStart` / `setEnd`, `comparePoint` /
   `isPointInRange`, `collapse` / `setPosition` / `extend` / `setBaseAndExtent`) is valid where it was an
-  `IndexSizeError`; removing or inserting a child with more than 10,000 stored preceding siblings and before the
-  boundary fires no event, so a live range stays off by one with no error (silent wrong; derived, not executed).
-  This state was already reachable before `tidx` without an explicit offset: by live adjustment past the capped
-  length, and by `insertNode`'s step-13 offset (`range/mutation.rs:573-577`). The Range reads are total on such an
-  offset (`tidx` W8, W8b); the offset itself is this slot's." The slot already carries the pre-landing form as a
-  PM 1371 (c) candidate (ledger `:1036`, 2026-12-03); that form says the offsets "become valid instead of
-  IndexSizeError" without the two base writers, which this item corrects. The (c) mark is the PM's.
-- `#11-selection-api-algorithm-conformance` facet (g): its trigger "tidx landing" fires at <sha>. Its text is to
-  be widened to `setBaseAndExtent` first (§0.2 row 6; the draft is in R2's report, the PM registers it).
-- `children_iter`'s sibling cap as `childNodes` shows it (§0.2 row 11): a facet proposal for
-  `#11-capped-walker-deep-element-processing`, if the PM registers it; `tidx` does not depend on it.
-- `#11-capped-walker-deep-element-processing`: the facet of §0.2 row 5 (the three climbs under Range's comparison),
-  if the PM registers it; `tidx` does not depend on it.
+  `IndexSizeError`. A mutation of a child with more than 10,000 stored preceding siblings still reports no index,
+  so a live range is left stale with no error (silent wrong; derived, not executed), for every writer bounded by
+  `EcsDom::index_in_parent`: `MutationEvent::Insert` and `MutationEvent::Remove` are not fired (insert; remove,
+  replace, move, destroy), `MutationEvent::SplitText` carries `node_index: None` and the top-up of DOM *split a
+  Text node* steps 7.4–7.5 is skipped, and `MutationEvent::NormalizeMerge` carries `merged_child_index: None` and
+  the migration of `normalize()` steps 6.3–6.4 is skipped, which leaves a boundary in the wrong container, not
+  only at the wrong offset. This state was already reachable before `tidx` without an explicit offset: by live
+  adjustment past the capped length, and by `insertNode`'s newOffset (*insert* steps 10–11, written by step 13;
+  `range/mutation.rs:573-577`). The Range reads are total on such an offset (`tidx` W8, W8b); the offset itself is
+  this slot's." The slot already carries the pre-landing form as a PM 1371 (c) candidate (ledger read
+  2026-12-03); that form says the offsets "become valid instead of IndexSizeError" without the two base writers,
+  and names remove / insert only; this item corrects both. The (c) mark is the PM's.
+- `#11-selection-api-algorithm-conformance` facet (g): record that its trigger "tidx landing" fired at <sha>.
+- `#11-capped-walker-deep-element-processing`, the depth facet (§0.2 row 5): record that its trigger fired at
+  <sha> on the `compare_points` arm (`tidx` rewrites the index step; no climb and no bound changes), disposition
+  "not absorbed".
+- `#11-capped-walker-deep-element-processing`, the `childNodes` facet (§0.2 row 11): record that its "after tidx"
+  condition holds from <sha> (an explicit offset can exceed `childNodes.length`).
+- `#11-range-position-read-full-scan`: record R-1a's and R-1b's measured values (§11 R-1) on the slot at <sha>;
+  they are its trigger's input.
 - F-1 (§6): the executed result of W7b / E9 at base goes to the PM with the PR; the PM decides whether the base
   panic needs a record of its own. `tidx` fixes the path.
 
 ## §9. Gate
 
-1. The architect's structural review: PASSED at `13c4d111` (r1). Then `/elidex-plan-review` in full on this memo.
+1. The architect's structural review: PASSED at `13c4d111` (r1). `/elidex-plan-review` ran in full on R2.1
+   (`5573a0d9`); R3 answers its findings (§14), and the re-check of R3 (the skill's Step 5) is the driver's.
 2. Scope: rows 4-6 are in (PM 1386).
 3. Then one code PR by DOM-Codex from a worktree on `origin/main` that contains `tq` (#670): the edits of §0.1 and
    the cells of §7, nothing else. Its first step is F-1's red cells (§6); a result that differs from the prediction
@@ -595,6 +659,8 @@ The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended
      code).
    - `git diff origin/main --stat` names only `range/mod.rs`, `range/mutation.rs`, `selection.rs`,
      `selection_tests.rs`, the two new test files and `vm/tests/mod.rs`.
+   - The plan PR, before it (branch `tree-model-tidx-plan`): `git diff origin/main --stat` names only this memo and
+     `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` (the PM 1384 erratum, §8).
 2. Red-first, in two steps. (a) W7b and E9 (F-1) are written and run at the PR's base before anything else, and
    the executed result is in the PR body; a result that differs from §6's prediction stops the PR and returns the
    memo to `/elidex-plan-review`. (b) Every other H, W, E and X cell of §7 is run at the base and its result
@@ -603,17 +669,22 @@ The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended
 3. `cargo test -p elidex-dom-api --all-features`, `cargo test -p elidex-js --all-features`: no existing cell changes
    its expectation (§5.3's reading, now measured); then `mise run ci`.
 4. M1-M8 and M5b each observed red on the cells §7 names, at the final head.
-5. The comments: the three functions cite WHATWG DOM §1.1 *index*, §4.2 *length*, §5.2 *position* by the numbers
-   webref gives and name `child_list_uncapped` as the one list; `child_index`'s comment says what its 0 means after
+5. The comments: `child_index`, `node_length`, `child_index_in_ancestor` and `children_between_offsets` each cite
+   what §4.1's table maps to them (WHATWG DOM §1.1 *index*; §4.2 *length*; §5.2 *position* step 4; §5.6
+   `deleteContents()` step 4, *extract* step 10 and the stringification behavior step 4 in the same-container
+   case, with the clamp marked elidex-defined for a pair that is not a correct range), by the numbers webref
+   gives, and name `child_list_uncapped` as the one list; `child_index`'s comment says what its 0 means after
    `tidx`; the root-clause bullet of `contained_top_level_nodes` no longer names `child_index_in_ancestor`'s count
    (§4.3).
 6. The anchors of this memo and §7.1's counts are re-measured on the code PR's base; a file that would cross 1000
    gets its cells in a new file.
-7. Cost, in the PR body: the wall time of the wide cells (unit, E8, E9; debug profile), and the two measurements
-   of §11 R-1: R-1a (one cross-container `deleteContents` over a 5,000-child parent) and R-1b (the early-child and
-   late-child `compare_point` loops on a prebuilt 5,000-child parent), each at base and head, with its command,
-   profile, `rustc --version` and the three runs of each side. R-1b's numbers go to the PM before landing in every
-   case; R-1a's when its threshold is exceeded. The PR carries no optimisation of its own.
+7. Cost, in the PR body: the wall time of the wide cells (unit, E8, E9; debug profile), and the two measurements of
+   §11 R-1: R-1a (one cross-container `deleteContents` over a 5,000-child parent, end to end) and R-1b (the
+   early-child and late-child `compare_point` loops on a prebuilt 5,000-child parent), each at base and head, with
+   its command, profile, `rustc --version` and the three runs of each side. The trigger for option B of §12 OQ-3
+   (PM 1398): R-1a: head median > 2 × base median, or head median > 250 ms. R-1b: head median > 250 ms only (its
+   ratio is structural and is not a trigger). Every value of both is reported to the PM in every case. The PR carries no
+   optimisation of its own, and the values are recorded on `#11-range-position-read-full-scan` at landing (§8).
 
 ## §11. Premises found wrong or not foreseen
 
@@ -657,19 +728,28 @@ The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended
     range is `(p, 0)`-`(body, i)` with `i` the index after `p`, `p` holding 5,000 Text children (every child of `p`
     is a candidate and is compared through the index step). It also times the omit-nested dominance scan
     (`range/mutation.rs:137-140`), which is quadratic at both sides and unchanged, so its ratio understates the
-    index step's own change; R-1b isolates that. **Threshold**: head median > 2 × base median, **or** head median
-    > 250 ms. Expectation, unmeasured: likely exceeded.
+    index step's own change; R-1b isolates that. It is the end-to-end measurement, so both of its numbers are
+    triggers (below). Expectation, unmeasured: likely exceeded.
   - **R-1b, the comparison that survives RC-1a**: a prebuilt `p` with 5,000 Text children and a range
     `(p, 1)`-`(p, 2)`; 1,000 calls of `compare_point(c, 0)` with `c` the first child, and the same loop with `c`
     the last child (base scans to the child in both loops, so the pair separates the scan from the allocation).
-    No ratio threshold: for the first child the head is slower by a factor that grows with n by construction, so a
-    ratio decides nothing. The four medians (per-call time, first and last child, base and head) go to the PM
-    **in every case**.
+    Its ratio is structural: for the first child the head is slower by a factor that grows with n by
+    construction, so the ratio decides nothing and is **not** a trigger; only its absolute time is. R-1b's median
+    is the median over the three runs of one timed 1,000-call loop (each of the two loops is judged on its own);
+    the per-call time is that divided by 1,000 and is reported beside it. (The unit, the loop and not the single
+    call, is this memo's reading of "absolute median" in PM 1398; it is reported to the PM with R3.)
+  - **Trigger for option B of §12 OQ-3 (PM (12-03), application corrected by PM 1398; thresholds unchanged)**: R-1a:
+    head median > 2 × base median, or head median > 250 ms. R-1b: head median > 250 ms only (its ratio is structural
+    and is not a trigger). Every value of both is reported to the PM in every case.
   - **Rule (unchanged)**: the driver reports to the PM before landing; the code PR does not optimise on its own (no
     cache, no new accessor, no change to the filter, no lowering of n). A remedy is a scope change (PM 1384
     excludes an accessor) and is the PM's to decide, with the choices the memo can see being: land as measured;
     order RC-1a directly behind `tidx` (removes the filter's share only); or bring `tc`'s non-allocating read
     forward (§12 OQ-3).
+  - **Receiver of the interim cost (PM 1398)**: `#11-range-position-read-full-scan` (Owner L3). With A landed,
+    the setters, `compare_points`, `intersectsNode` and Selection's reads go from O(position) to O(the parent's
+    children) until `tc` provides a non-allocating uncapped read; the slot's trigger is R-1's measured values or
+    `tc`'s plan (§0.2 row 12, §8).
 - **Q-S1 (answered by reading at `4b2c3e7c`; not run): a panic inside a native is neither caught as a script
   exception nor a process abort. It unwinds out of the VM and ends the thread that runs the script.**
   1. No profile sets `panic = "abort"`: `git grep -n -E 'panic *=' -- '*.toml'` → 0 (control: `debug *=` over the
@@ -702,34 +782,43 @@ The same erratum would change, in the umbrella: the PM 747 line (`:49`, "amended
   `children_between_offsets` with the start clamped too, replacing the three spans of `range/mutation.rs`;
   `insert_node`'s reference child; Selection's `node_fully_contained`; all on the uncapped list.
 - **OQ-2: resolved (PM 1386).** The receiver of §0.2 row 6 is facet (g) of
-  `#11-selection-api-algorithm-conformance` (registered; ledger `:1797`).
+  `#11-selection-api-algorithm-conformance` (registered, both halves; ledger read 2026-12-03, §0.2 row 6).
 - **Q-S1: answered** in §11 (a panic unwinds out of the VM and ends the content thread; two residues named there).
 - **Q-S2: answered.** The slot's text does not name `is_ancestor` or `ancestor_chain`, and names `find_tree_root`
-  only for Selection's `root_is_document` (§0.2 row 5). A facet is proposed to the PM (L3, 2026-12-03); the PM
-  decides the registration.
+  only for Selection's `root_is_document`. That was the slot's text before 12-03; the depth facet that names
+  the three climbs is now registered on it (ledger read 2026-12-03; §0.2 row 5).
 - **OQ-3 (for `/elidex-plan-review`; R2, from the pre-review's IMP 4): is `child_list_uncapped` the right read for
   the index and the length, given R-1?** Options: (A) as planned: the existing accessor, the cost measured and
-  reported (R-1a, R-1b). (B) a non-allocating uncapped read in `elidex-ecs` (an iterator with the same cycle
-  guard, or an index that stops at the child): **a new accessor, which PM 1384 excludes**; it is `tc`'s one set
-  brought forward. (C) count with existing accessors that stop early (`prev_exposed_sibling`,
-  `navigation.rs:233-242`, from the child to the front): no allocation, but it has no cycle guard and it is a
-  second derivation beside the list. Lens: One issue, one way → A or B, rejects C (two derivations of one index);
-  ECS-native first (a reader names its relation) → A or B; Security by structure (termination on a corrupted
-  chain) → A or B, rejects C; Ideal over pragmatic → B (the ideal is the non-allocating one set); the PM's scope
-  ruling (PM 1384: no new accessor) → A. **The lines split between A and B** (Ideal over pragmatic against the
-  ratified scope), so this memo keeps A, adds no accessor, and asks: does plan-review hold A with R-1's report
-  rule, or return the scope to the PM for B?
-  **Resolution order (PM, 2026-12-03):** A goes to plan-review as planned. If R-1 / R-1b's medians exceed the
-  threshold (head median > 2 × base median, or > 250 ms), the PM decides B as a revision of PM 1384: Ideal over
-  pragmatic chooses B once a measurement shows the weight. This resolves the split without escalation to the user.
-- Decided by the PM (2026-12-03): facet (g) of `#11-selection-api-algorithm-conformance` is widened to
-  `setBaseAndExtent` (pmo appends it; §0.2 row 6, §13 IMP 1) and the `childNodes` facet is registered on
-  `#11-capped-walker-deep-element-processing` (pmo; §0.2 row 11); tidx's slice is unchanged.
-- Open for the PM: the (c) mark on
-  `#11-live-range-bridge-wide-sibling-index` (§8), the facet of §0.2 row 5, and F-1's record once executed.
-- Lens splits: none in §0.3 item 3 or P-1 (every line on one side); one in OQ-3, asked above.
+  reported (R-1a, R-1b). (B) a non-allocating uncapped read in `elidex-ecs` (an iterator with the same cycle guard,
+  or an index that stops at the child): **a new accessor, which PM 1384 excludes**; it is `tc`'s one set brought
+  forward. (C) count with existing accessors that stop early (`prev_exposed_sibling`, `navigation.rs:233-242`, from
+  the child to the front): no allocation, but it has no cycle guard and it is a second derivation beside the list.
+  Lens: One issue, one way → A or B, rejects C (two derivations of one index); ECS-native first (a reader names its
+  relation) → A or B; Security by structure (termination on a corrupted chain) → A or B, rejects C; Ideal over
+  pragmatic → B (the ideal is the non-allocating one set); the PM's scope ruling (PM 1384: no new accessor) → A.
+  **The lines split between A and B** (Ideal over pragmatic against the ratified scope), so this memo keeps A, adds
+  no accessor, and asks: does plan-review hold A with R-1's report rule, or return the scope to the PM for B?
+  **Resolution (PM (12-03), application corrected by PM 1398):** A goes to plan-review as planned and lands as A.
+  The trigger for B: R-1a: head median > 2 × base median, or head median > 250 ms. R-1b: head median > 250 ms only
+  (its ratio is structural and is not a trigger). Every value of both is reported to the PM in every case. If a
+  trigger is met, the PM decides B as a revision of PM 1384: Ideal over pragmatic chooses B once a measurement shows
+  the weight. The thresholds are those of 12-03; PM 1398 corrects their application (R-1b's ratio is structural,
+  §11 R-1). While A stands, the interim cost has a receiver, `#11-range-position-read-full-scan` (PM 1398; §0.2 row 12).
+  This resolves the split without escalation to the user.
+- Decided by the PM (12-03, relayed without a number) and registered by pmo (ledger read 2026-12-03): facet (g)
+  of `#11-selection-api-algorithm-conformance` is widened to `setBaseAndExtent` (§0.2 row 6, §13 IMP 1) and the
+  `childNodes` facet is on `#11-capped-walker-deep-element-processing` (§0.2 row 11); tidx's slice is unchanged.
+  The same ledger read finds the depth facet of §0.2 row 5 registered on that slot too.
+- Decided by PM 1398 (2026-12-03), awaiting pmo: the slot `#11-range-position-read-full-scan` (its ledger text is
+  drafted with R3's report).
+- Open for the PM: the (c) mark on `#11-live-range-bridge-wide-sibling-index` (§8), F-1's record once executed,
+  and the unit of R-1b's 250 ms (§11 R-1: this memo reads it as the 1,000-call loop).
+- Lens splits: none in §0.3 item 3, P-1 or §4.1's clamp (every line on one side); one in OQ-3, resolved above.
 
 ## §13. Pre-review dispositions (Codex PM 948 on `2b84196c`)
+
+This is R2's record. Where it says a receiver is "proposed" or "for the PM", the registration has since happened
+(§0.2 rows 5, 6, 11; §14).
 
 Input: `handoff/l3/tidx-preview-2b84196c.md` (advisory, not a gate): REVISE, 0 CRIT / 4 IMP (1 STRUCTURAL) /
 5 MIN / 2 FP. Each claim was checked against the code at `4b2c3e7c` (`git show 4b2c3e7c:<path>`) and the spec
@@ -739,12 +828,34 @@ Input: `handoff/l3/tidx-preview-2b84196c.md` (advisory, not a gate): REVISE, 0 C
 |---|---|---|---|
 | IMP 1 (STRUCTURAL): a cross-root comparison can change which tree owns the Selection | **real → fixed in the declaration; the hand-off is for the PM** | `selection.rs:520-541` (no root test before `direction_between`), `range/boundary.rs:45-70` (collapse at the point written last), `selection.rs:321-336` (`rangeCount`'s test), `walkers.rs:408-426` (`find_tree_root` stops at a shadow root while `is_ancestor` climbs through it). The pre-review's example re-derived: stored `[a, b, sr]`, `setBaseAndExtent(h, 1, t, 0)`: base forward → collapsed in the shadow tree, `rangeCount` 0; `tidx` backward → collapsed at `(h, 1)`, 1. `containsNode`: reached, answer unchanged (proof in §0.3 item 3) | §0.2 row 6, §0.3 item 3, §3 (the Selection row), §3.1, §5.1 table, cells X2 / X3 / E10, M1, §8 (edges, umbrella row, landing item), §12. **No code or site was added** (the six sites and PM 1384 / 1386's scope are unchanged). What grew is the declared observable surface of change 3 and the text facet (g) needs: the widened facet text is drafted in R2's report for the PM, not registered here |
 | IMP 2: H8 makes a known extraction defect an acceptance requirement | **real → fixed** | *extract* steps 7, 17, 18 (webref `body dom concept-range-extract`): `h` is the first partially contained child of `body`, so the spec fragment is `[clone of h [b]]`; base flattens (`range/mutation.rs:265-267`, `:383-386`, `#11-range-extract-partial-ancestor-clone`) | H8 rewritten to what both results share (`b` moved into the fragment's subtree, `a` stays); §7 preamble; four §3 rows added (*insert*, `deleteContents`, *extract*, stringification) with their lookups |
-| IMP 3: CAP × LIVE conflates explicit offset validation with offsets script can already produce | **real → fixed** | `range/mutation.rs:573-577` with `range_proto_mutation.rs:173-176` (step-13 offset from the uncapped list, written to the registered range); `range/mutation.rs:450-451` (capped reference at offset exactly 10,000); `dom/mod.rs:912-921` (a stored shadow root spends a step); `navigation.rs:130-141` | §0.2 row 2, §0.3 item 2, §2 (IDX × LEN × SPAN, CAP × LIVE), cells W9b / W10 and E8's last step, M2 / M3 / M8, §8 landing text. The live-event receiver is unchanged (PM 1386) |
+| IMP 3: CAP × LIVE conflates explicit offset validation with offsets script can already produce | **real → fixed** | `range/mutation.rs:573-577` with `range_proto_mutation.rs:173-176` (newOffset, *insert* steps 10–11, from the uncapped list, written to the registered range by step 13); `range/mutation.rs:450-451` (capped reference at offset exactly 10,000); `dom/mod.rs:912-921` (a stored shadow root spends a step); `navigation.rs:130-141` | §0.2 row 2, §0.3 item 2, §2 (IDX × LEN × SPAN, CAP × LIVE), cells W9b / W10 and E8's last step, M2 / M3 / M8, §8 landing text. The live-event receiver is unchanged (PM 1386) |
 | IMP 4: R-1 measures only the consumer scheduled for deletion | **real → fixed; one question raised** | `range/mod.rs:385-387`, `:461-469` (stop at the child, no allocation); `navigation.rs:348-362` (full scan, `Vec` + `HashSet`); `range/mutation.rs:137-140` (the unchanged dominance scan) | §11 R-1 (the paths by class, R-1a kept, R-1b added, report rule kept), §10 item 7, §12 OQ-3 (an accessor that avoids the full allocation is a plan-review question; none is added) |
-| MIN 1: scope "one list" to the six conversions | **real → fixed; receiver proposed** | `node_proto.rs:414`; `live_collection/mod.rs:259`, `:429` (`children_iter`) | §0.2 rows 10 and 11, §5.1 closing paragraph, §8 landing item. No registered receiver exists for the collection's cap: a facet is proposed to the PM (report) |
+| MIN 1: scope "one list" to the six conversions | **real → fixed; receiver proposed** | `node_proto.rs:414`; `collect_direct_children` in `live_collection/mod.rs` (`children_iter`; by symbol, the lines moved with #854) | §0.2 rows 10 and 11, §5.1 closing paragraph, §8 landing item. No registered receiver exists for the collection's cap: a facet is proposed to the PM (report) |
 | MIN 2: W8 cannot distinguish the two clamp policies | **real → fixed** | the sketch of §4.1; base `children[start..end.min(len)]` | cell W8b, mutant M5b, §4.1 |
 | MIN 3: qualify the root-clause comment | **real → fixed** | `walkers.rs:268-269`, `:291-303` (entity-bit order for chains with different last entries) | §4.3 (two premises), §5.1 table (the *contained* filter row) |
 | MIN 4: the public alias and inherited cells are described too broadly | **real → fixed** | `dom_selection_proto.rs:120-128` (`setPosition` installs `native_selection_collapse`); `2026-11-range-contents-program.md:1430-1431` | §3 and §3.1 (`setPosition`), §5.3 and cell D13 (the literal checks, pinned), the VM heading (E1-E10) |
 | MIN 5: the span sketch copies the selected entities twice | **real → fixed** | the sketch of §4.1 | §4.1 (`truncate` + `drain`, one allocation), §0.1 row 4 |
 | FP (the pre-review's own): layering / ECS ownership | **agree (not a finding)** | `shadow.rs:202` (the shadow root is a linked entity), `navigation.rs:356` (the accessor reads the marker), `range/mod.rs:400-405` (the component branches first) | §4.2, unchanged |
 | FP (the pre-review's own): live adjustment versus observer records | **agree (not a finding)**; its test-shape note is taken | `tree/mutation.rs:198-206` (the event is conditional), `child_list.rs:320-342` (the record is built after a successful removal), `selection.rs:676-688` (snapshot, then mutate) | §7 "Live-registry cells" |
+
+## §14. Plan-review dispositions (`/elidex-plan-review` on R2.1, `5573a0d9`)
+
+Each finding was checked against the ledger (`project_open-defer-slots.md`, read 2026-12-03), the code at
+`5573a0d9` or the spec (webref, §3 Lookups) before it was acted on. No cargo command was run. Decisions applied
+with them: PM 1398 (OQ-3's trigger; the slot `#11-range-position-read-full-scan`) and L3's decision, agreed by the
+PM, that this plan PR carries the umbrella's PM 1384 erratum.
+
+| Finding | Verdict | Evidence read | Where |
+|---|---|---|---|
+| A5 IMP / A3 MIN: the receivers' status is stale | **real → fixed** | the ledger: `#11-selection-api-algorithm-conformance` carries "Facet (g) extended (2026-12-03, …)" with `setBaseAndExtent()` steps 5 / 7; `#11-capped-walker-deep-element-processing` carries "Facet (2026-12-03, tidx plan §0.2 row 5; …)" (the three climbs) and "Facet (2026-12-03, tidx R2 MIN 1; …)" (`childNodes`) | Status; §0.2 rows 5, 6, 11; §8 (edge, landing items: firing records only); §12. Row 5's trigger: **fires** for `tidx` on the `compare_points` arm, recorded and not absorbed (§0.2 row 5) |
+| A2 IMP: the writers bounded by `index_in_parent` are more than insert / remove | **real → fixed** | `mutation_event.rs` (`SplitText.node_index` and `NormalizeMerge.merged_child_index` are `Option<usize>`; `git grep -n 'Option<usize>'` → 2); `split_text.rs:164`, `node_methods/core.rs:138` (the index from `index_in_parent`); `range/live.rs` `after_split_text` / `after_normalize_merge` (the `Some` guards); `tree/mutation.rs:127`, `:198`, `:279`, `:788`, `teardown.rs:102` (the skipped `Insert` / `Remove`); webref `body dom concept-text-split` (steps 7.4–7.5), `body dom dom-node-normalize` (steps 6.3–6.4) | §0.2 row 2, §2 CAP × LIVE, §8 landing text for `#11-live-range-bridge-wide-sibling-index`; the umbrella's CAP × LIVE row |
+| A2 MIN: which line chooses W8 / W8b's "total, empty" | **real → fixed** | §5.2's correct-boundary-point sentence and *set the start or end* step 4 (no rank (1) value for a non-correct pair) | §4.1 (lens, all lines on A; marked elidex-defined), §7 preamble |
+| A4 MIN 1: the `setPosition()` quote | **real → fixed** | webref `body selection-api dom-selection-setposition`: "The method must be an alias, and behave identically, to collapse()." | §3 (the Selection row) |
+| A4 MIN 2: where "longer than … length" lives; `extend()` step 5 | **real → fixed** | webref: `setBaseAndExtent()` step 1, `collapse()` step 3; `extend()` has no offset step (its bound is DOM §5.6 *set the start or end* step 2), and its step 5 is the root-differs branch | §3 (the Selection row) |
+| A4 MIN 3: no row for `selectAllChildren()` | **real → fixed** | webref `body selection-api dom-selection-selectallchildren` (steps 3, 5); `selection.rs:554`, `:567` (`select_all_children` through `node_length`) | §3 (new row; M = 17) |
+| A4 MIN 4: the docstring requirement omits `children_between_offsets` and does not map definitions to functions; "they cite" is not true at base | **real → fixed** | `range/mod.rs:383-407`, `:448-452` at `4b2c3e7c` (only `node_length`'s comment cites the spec); webref `body dom dom-range-deletecontents` step 4, `concept-range-extract` step 10, `dom-range-stringifier` step 4 | §0.1 (a target), §4.1 (the table), §10 item 5 |
+| A4 MIN 5: `insertNode`'s offset is steps 10–11, written by step 13 | **real → fixed** | webref `body dom concept-range-insert` steps 10, 11, 13 | one wording, "newOffset (*insert* steps 10–11, written by step 13)": §0.2 rows 2 and 7, §2 (both cap pairs), §3 (the *insert* row), §5.2, §8, §13 IMP 3 |
+| A3 IMP / A5 IMP: OQ-3's trigger | **decided by PM 1398 → applied** | PM 1398 (12-03): R-1a ratio or 250 ms; R-1b 250 ms only; every value reported | §10 item 7, §11 R-1 (R-1a, R-1b, the trigger line), §12 OQ-3, in the same words. One reading is this memo's and goes to the PM: R-1b's 250 ms is taken on the 1,000-call loop |
+| PM 1398: the interim cost has no receiver | **decided → applied** | PM 1398; the ledger has no such slot yet (searched by name 2026-12-03 → 0; control: `#11-index-in-parent-sibling-cap` is found by the same search) | §0.2 row 12, §8 (edge, landing item), §11 R-1, §12; the umbrella's §7.1 row. The ledger text is in R3's report |
+| A5 MIN: ledger line numbers; `live_collection/mod.rs` lines; PM numbers | **real → fixed** | the ledger's lines move with every append; `git diff --name-only 4b2c3e7c 5573a0d9` (the one cited file that moved) | ledger slots cited by name with the read date (§0.2, §8, §12); `collect_direct_children` by symbol (§0.2 row 11, §13 MIN 1); PM 1384 / 1386 / 1398 named, and the unnumbered 12-03 relays marked as such (§12) |
+| L3 (agreed by the PM): the umbrella's PM 1384 erratum travels with this PR | **applied** | the umbrella at `5573a0d9` (§2, §3.1, §5, §5.1, §7.1, §7.4, the rulings list, the Changelog convention of the `tq` / `tsel` errata) | §1, §8, §10 item 1; the umbrella file. Its `tr` row and §7.2's Range contents paragraph are left to the RC-1 plan PR |
