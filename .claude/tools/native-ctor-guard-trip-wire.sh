@@ -156,10 +156,16 @@ objid_control 'ThisEnvId::object_id(&h)' || objid_ok=1
 if [ "$objid_ok" -ne 0 ]; then
   fail=1
 else
-  objid_hits=$(cd "$ROOT" && git grep "${objid_grep_args[@]}" -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/gc/' 2>/dev/null \
-    | strip_comments \
-    | grep -v -E '^crates/script/elidex-js/src/vm/frame\.rs:[0-9]+:.*fn object_id\(' || true)
-  if [ -n "$objid_hits" ]; then
+  objid_scan=$(cd "$ROOT" && git grep "${objid_grep_args[@]}" -- crates/script/elidex-js/src ':!crates/script/elidex-js/src/vm/gc/' 2>/dev/null \
+    | strip_comments || true)
+  objid_def='^crates/script/elidex-js/src/vm/frame\.rs:[0-9]+:.*fn object_id\('
+  objid_hits=$(printf '%s\n' "$objid_scan" | grep -v -E "$objid_def" | grep -v '^$' || true)
+  # In-tree positive control: the scan must see the definition it exempts.
+  # Without it, a moved or mistyped pathspec scans nothing and reads as OK.
+  if ! printf '%s\n' "$objid_scan" | grep -q -E "$objid_def"; then
+    red "FAIL: wire #5 scanned no definition of ThisEnvId::object_id in vm/frame.rs — the scan's population is empty or moved; fix the pathspec."
+    fail=1
+  elif [ -n "$objid_hits" ]; then
     red "FAIL (ThisEnvId::object_id used outside vm/gc/ — the handle's one way out is the collector; read the record through the this-environment accessors, plan §1.3.1)"
     echo "$objid_hits"
     fail=1

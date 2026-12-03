@@ -50,7 +50,8 @@ pub enum UpvalueState {
 /// (ECMA-262 Function Environment Records, Table 17).  Only `initialized`
 /// exists while every construct frame is bound at entry (the
 /// pre-allocation contract); `uninitialized` lands with its first
-/// constructor.  `lexical` is not a state of this record: a lexical
+/// constructor in R-JS-3 (`docs/plans/2026-11-vm-native-construct-r-js.md`
+/// §1.3.1, slot `#11-vm-derived-constructor-this-binding`).  `lexical` is not a state of this record: a lexical
 /// (arrow) frame holds a handle to its enclosing function's record
 /// instead (`FrameThisEnv::lexical`).
 enum ThisBinding {
@@ -219,7 +220,9 @@ impl VmInner {
     /// Today's swap of the pre-allocated receiver for the value `super()`
     /// returned, written into the frame's record so the arrows that share
     /// it see it.  Not BindThisValue (which refuses an initialized record);
-    /// transitional, deleted with the pre-allocation contract.
+    /// transitional, deleted with the pre-allocation contract in R-JS-3
+    /// (`docs/plans/2026-11-vm-native-construct-r-js.md` §1.3.3, where
+    /// `bind_this` replaces it; slot `#11-vm-derived-constructor-this-binding`).
     pub(super) fn overwrite_this_for_pre_allocation(
         &mut self,
         frame_idx: usize,
