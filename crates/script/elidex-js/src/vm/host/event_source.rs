@@ -25,7 +25,8 @@
 //!
 //! ## addEventListener scope
 //!
-//! HTML §9.2 allows named server-sent events. EventSource inherits
+//! HTML §9.2.6 dispatch steps 5–6 use `message` as the default event type and
+//! replace it when the event type buffer is nonempty. EventSource inherits
 //! `addEventListener` and `removeEventListener` from EventTarget.
 //! Shared registration reads the listener options and checks for duplicates
 //! by type, callback, and capture (DOM §2.7).
