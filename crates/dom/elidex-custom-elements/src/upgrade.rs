@@ -230,54 +230,9 @@ fn set_state(dom: &mut EcsDom, entity: Entity, new_state: CEState) {
     }
 }
 
-/// DOM §4.9 "create an element" step 5.1.4.10: when a matching
-/// autonomous definition is found **at creation** with the synchronous
-/// custom elements flag set, the result's *is value* is set to **null**.
-/// With **no definition at creation** (defined later, upgraded later)
-/// the element is created with the given is value (step 6.2's
-/// create-an-element-internal call with `is`) and keeps it through the
-/// upgrade. Engine hosts call this on the
-/// defined-at-creation route, immediately before invoking/enqueuing
-/// the upgrade; the upgrade machinery itself must NOT clear the slot
-/// (that would also strip async-created elements, diverging from
-/// spec).
-///
-/// The clear is gated on the registered definition actually MATCHING
-/// as autonomous for this element (HTML §4.13.3 "look up a custom
-/// element definition" requires the definition's local name to equal
-/// the element's): a customized-built-in definition that merely
-/// shares the name (e.g. `define('plastic-button', C, {extends:
-/// 'button'})` vs `createElement('plastic-button', {is})`) does NOT
-/// match, so create-an-element takes the no-definition branch and the
-/// is value is retained. No-op for customized built-ins (step 4
-/// passes the is value through untouched) and for entities without a
-/// `CustomElementState`.
-pub fn clear_is_value_for_sync_autonomous(
-    registry: &crate::CustomElementRegistry,
-    dom: &mut elidex_ecs::EcsDom,
-    entity: hecs::Entity,
-) {
-    let local_name = match dom.world().get::<&elidex_ecs::TagType>(entity) {
-        Ok(tag) => tag.0.clone(),
-        Err(_) => return,
-    };
-    if let Ok(mut state) = dom
-        .world_mut()
-        .get::<&mut crate::CustomElementState>(entity)
-    {
-        if sync_autonomous_definition_matches(registry, &state.definition_name, &local_name) {
-            state.is_value = None;
-        }
-    }
-}
-
-/// The decision half of [`clear_is_value_for_sync_autonomous`] (single
-/// home — hosts that cannot hold the registry guard and a mutable DOM
-/// borrow simultaneously phase the read/decide/clear steps but must
-/// route the decision through here): true iff the element is an
-/// autonomous candidate (definition keyed on the tag) AND the
-/// registered definition matches this local name as autonomous per
-/// HTML §4.13.3 lookup semantics.
+/// HTML §4.13.3 definition lookup: an autonomous definition must match
+/// the element's local name. DOM §4.9 uses this decision when creating
+/// an element with a null is value.
 #[must_use]
 pub fn sync_autonomous_definition_matches(
     registry: &crate::CustomElementRegistry,
@@ -304,6 +259,24 @@ mod tests {
         let _ = dom
             .world_mut()
             .insert_one(entity, CustomElementState::undefined(definition_name));
+    }
+
+    #[test]
+    fn same_name_builtin_definition_does_not_match_an_autonomous_candidate() {
+        let mut registry = CustomElementRegistry::new();
+        registry
+            .define(CustomElementDefinition::new(
+                "plastic-button".to_owned(),
+                1,
+                vec![],
+                Some("button".to_owned()),
+            ))
+            .unwrap();
+        assert!(!sync_autonomous_definition_matches(
+            &registry,
+            "plastic-button",
+            "plastic-button"
+        ));
     }
 
     #[test]
@@ -530,79 +503,6 @@ mod clone_creation_pass_tests {
         let candidates =
             apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
         assert!(candidates.is_empty());
-        let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(state.is_value(), Some("other-el"));
-    }
-}
-
-#[cfg(test)]
-mod sync_is_clear_tests {
-    use super::*;
-    use crate::registry::CustomElementDefinition;
-
-    fn dom_with_marked_element(tag: &str, is: &str) -> (EcsDom, Entity) {
-        let mut dom = EcsDom::new();
-        let el = dom.create_element_ownerless_fixture(tag, Attributes::default());
-        dom.world_mut()
-            .insert_one(
-                el,
-                CustomElementState::for_created_element(tag, Some(is), elidex_ecs::Namespace::Html)
-                    .unwrap(),
-            )
-            .unwrap();
-        (dom, el)
-    }
-
-    #[test]
-    fn clears_for_matching_autonomous_definition() {
-        let mut registry = CustomElementRegistry::new();
-        registry
-            .define(CustomElementDefinition::new(
-                "my-el".to_string(),
-                1,
-                vec![],
-                None,
-            ))
-            .unwrap();
-        let (mut dom, el) = dom_with_marked_element("my-el", "other-el");
-        clear_is_value_for_sync_autonomous(&registry, &mut dom, el);
-        let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(
-            state.is_value(),
-            None,
-            "DOM create-an-element step 5.1.4.10 clears"
-        );
-    }
-
-    #[test]
-    fn name_sharing_builtin_definition_does_not_clear() {
-        // Codex PR331 R6: a customized-built-in definition merely
-        // sharing the name does NOT match the §4.13.3 lookup for this
-        // local name — the element keeps its creation-time is value.
-        let mut registry = CustomElementRegistry::new();
-        registry
-            .define(CustomElementDefinition::new(
-                "plastic-button".to_string(),
-                1,
-                vec![],
-                Some("button".to_string()),
-            ))
-            .unwrap();
-        let (mut dom, el) = dom_with_marked_element("plastic-button", "other-el");
-        clear_is_value_for_sync_autonomous(&registry, &mut dom, el);
-        let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(
-            state.is_value(),
-            Some("other-el"),
-            "no matching definition for this local name — is value retained"
-        );
-    }
-
-    #[test]
-    fn unregistered_name_does_not_clear() {
-        let registry = CustomElementRegistry::new();
-        let (mut dom, el) = dom_with_marked_element("my-el", "other-el");
-        clear_is_value_for_sync_autonomous(&registry, &mut dom, el);
         let state = dom.world().get::<&CustomElementState>(el).unwrap();
         assert_eq!(state.is_value(), Some("other-el"));
     }
