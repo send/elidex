@@ -1,4 +1,4 @@
-//! `EventSource` interface (WHATWG HTML §9.2) — VM thin binding to
+//! `EventSource` interface (WHATWG HTML §9.2.2) — VM thin binding to
 //! the renderer-side `NetworkHandle` broker.
 //!
 //! ## Layering
