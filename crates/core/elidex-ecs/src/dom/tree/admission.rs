@@ -108,9 +108,9 @@ impl EcsDom {
     }
 
     pub(super) fn verified_unlink(&self, node: Entity) -> bool {
-        let prev = self.get_prev_sibling(node);
-        let next = self.get_next_sibling(node);
-        let Some(parent) = self.get_parent(node) else {
+        let (parent, prev, next) =
+            self.read_rel(node, |rel| (rel.parent, rel.prev_sibling, rel.next_sibling));
+        let Some(parent) = parent else {
             return prev.is_none() && next.is_none();
         };
         parent != node

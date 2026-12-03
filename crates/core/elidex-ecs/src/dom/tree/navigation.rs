@@ -13,6 +13,11 @@ thread_local! {
     pub(in crate::dom) static STRUCTURAL_EDGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SIBLING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Evidence at the first edge that failed verification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StructuralStop {
@@ -102,41 +107,27 @@ impl EcsDom {
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
     #[must_use]
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
+        #[cfg(test)]
+        SIBLING_VISITS.with(|n| n.set(n.get() + 1));
         self.read_rel(entity, |rel| rel.prev_sibling)
     }
 
     /// Returns the **exposed** (light-tree) index of `entity` in its
     /// parent's child list, or `None` if `entity` has no parent OR the
-    /// sibling walk hits the corruption guard [`MAX_ANCESTOR_DEPTH`].
-    ///
-    /// Walks the `prev_sibling` chain to count predecessors (O(siblings)).
-    /// Shadow-root siblings are **skipped** so the count matches the
-    /// indices yielded by [`Self::children_iter`] / [`Self::children`],
-    /// which excludes [`ShadowRoot`] entities from the exposed child
-    /// list. Used by [`MutationEvent`](super::super::MutationEvent) fire sites
-    /// to capture the pre-mutation index without paying the O(n²) cost
-    /// of `children_iter(parent).count()`.
-    ///
-    /// `None` on depth-cap is intentional: dispatcher consumers (e.g.
-    /// Range live-tracking) depend on the returned index for
-    /// correctness, so signalling corruption is safer than handing them
-    /// a truncated count.
+    /// predecessor chain is cyclic. Shadow roots are excluded from the index.
     #[must_use]
     pub fn index_in_parent(&self, entity: Entity) -> Option<usize> {
         self.get_parent(entity)?;
         let mut index = 0usize;
         let mut current = self.get_prev_sibling(entity);
-        let mut depth = 0;
+        let mut remaining = self.world.len();
         while let Some(prev) = current {
+            remaining = remaining.checked_sub(1)?;
             // Skip shadow-root siblings — they are not exposed as DOM
             // children, so light-tree consumers see the host's
             // remaining children with the lower index.
             if self.world.get::<&ShadowRoot>(prev).is_err() {
                 index += 1;
-            }
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                return None;
             }
             current = self.get_prev_sibling(prev);
         }

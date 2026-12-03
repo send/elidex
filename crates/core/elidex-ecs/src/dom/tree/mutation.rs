@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use super::super::mutation_event::{AdoptedContents, MutationEvent};
-use super::super::EcsDom;
+use super::super::{DispatcherSlot, EcsDom};
 use super::TemplateContentsWalk;
 use crate::components::{AttrEntityCache, ShadowRoot};
 use crate::{ElementState, NodeKind};
@@ -188,12 +188,21 @@ impl EcsDom {
         detached: bool,
     ) -> usize {
         let mut has_real_child = false;
+        // Preserve the dispatch re-entry check even while the dispatcher is taken.
+        let fire_insert =
+            matches!(self.dispatcher, DispatcherSlot::Installed(_)) || self.dispatch_depth != 0;
+        let mut next_index = None;
         for (i, &child) in children.iter().enumerate() {
             if detached && self.get_parent(child).is_some() {
                 self.invalidate_world_projections();
                 return i;
             }
-            let was_connected = self.is_connected(child);
+            let was_connected = fire_insert && self.is_connected(child);
+            // Moving a sibling from before the insertion point can shift its index.
+            if self.get_parent(child) == Some(parent) {
+                next_index = None;
+            }
+
             if !self.admit_gap(parent, reference)
                 || !self.adopt_for_insert(child, parent)
                 || !self.admit_gap(parent, reference)
@@ -207,8 +216,11 @@ impl EcsDom {
                 None => self.read_rel(parent, |rel| rel.last_child),
             };
             self.link_node(parent, child, previous, reference);
-            if let Some(index) = self.index_in_parent(child) {
-                self.fire_after_insert(child, parent, index, was_connected);
+            if fire_insert {
+                if let Some(index) = next_index.or_else(|| self.index_in_parent(child)) {
+                    next_index = Some(index + usize::from(!self.is_shadow_root(child)));
+                    self.fire_after_insert(child, parent, index, was_connected);
+                }
             }
             if self
                 .world
@@ -268,6 +280,55 @@ impl EcsDom {
         true
     }
 
+    /// Remove the given nodes in reverse order, observing each removal just before
+    /// detachment so its individual childList record captures the current siblings.
+    pub fn remove_children_reversed(
+        &mut self,
+        nodes: &[Entity],
+        mut observe: impl FnMut(&Self, Entity),
+    ) {
+        // Each parent has its own cursor. For nodes supplied in tree order, the
+        // backward walks for a parent cover disjoint runs of siblings.
+        let mut cursors = HashMap::new();
+        for &node in nodes.iter().rev() {
+            let Some(parent) = self.get_parent(node) else {
+                continue;
+            };
+            let index = cursors
+                .remove(&parent)
+                .and_then(|(previous, following_index)| {
+                    self.index_walking_back(previous, following_index, node)
+                })
+                .or_else(|| self.index_in_parent(node));
+            if let Some(i) = index {
+                cursors.insert(parent, (self.get_prev_sibling(node), i));
+            }
+            if !self.admit_move_source(node) {
+                return;
+            }
+            observe(self, node);
+            self.remove_child_at(parent, node, index);
+        }
+    }
+
+    fn index_walking_back(
+        &self,
+        mut previous: Option<Entity>,
+        mut following_index: usize,
+        node: Entity,
+    ) -> Option<usize> {
+        for _ in 0..self.world.len() {
+            let sibling = previous?;
+            following_index =
+                following_index.checked_sub(usize::from(!self.is_shadow_root(sibling)))?;
+            if sibling == node {
+                return Some(following_index);
+            }
+            previous = self.get_prev_sibling(sibling);
+        }
+        None
+    }
+
     /// Remove `child` from `parent`.
     ///
     /// Returns `false` if either entity is destroyed or `child` is not a
@@ -283,7 +344,11 @@ impl EcsDom {
         if !self.admit_move_source(child) {
             return false;
         }
-        let removed_index = self.index_in_parent(child);
+        self.remove_child_at(parent, child, self.index_in_parent(child));
+        true
+    }
+
+    fn remove_child_at(&mut self, parent: Entity, child: Entity, removed_index: Option<usize>) {
         // Pre-detach connectedness for `MutationEvent::Remove.
         // was_connected` (HTML §4.13.6 Custom Element
         // `disconnectedCallback` transition gate).
@@ -292,19 +357,10 @@ impl EcsDom {
         if let Some(idx) = removed_index {
             self.fire_after_remove(child, parent, idx, was_connected);
         } else if was_connected {
-            // `index_in_parent` capped out — a focused child with more than
-            // MAX_ANCESTOR_DEPTH previous siblings in a wide-but-valid DOM — so
-            // `fire_after_remove`, and the §2.1.4 focused-area reset it carries,
-            // were skipped. The reset must still run: removing the focused element
-            // has to clear `ElementState::FOCUS` regardless of sibling count, else
-            // reattaching the node resurrects `activeElement` + keyboard routing.
-            // The reset is connectedness-driven (needs no index); mirrors
-            // `destroy_entity`'s `defer_focus_clear`. (`clear_focus_if_disconnected`
-            // is idempotent — a no-op when the focus holder stays connected.)
+            // A corrupt sibling chain has no index, but focus still needs resetting.
             self.clear_focus_if_disconnected();
         }
         self.slot_children_changed(parent, child);
-        true
     }
 
     /// Insert `new_child` before `ref_child` under `parent`, adopting it into
@@ -400,7 +456,7 @@ impl EcsDom {
         if let Some(idx) = old_index {
             self.fire_after_remove(old_child, parent, idx, old_child_was_connected);
         } else if old_child_was_connected {
-            // index_in_parent capped out (wide DOM) → fire_after_remove skipped;
+            // cyclic sibling chain → fire_after_remove skipped;
             // run the §2.1.4 focused-area reset directly (see `remove_child`).
             self.clear_focus_if_disconnected();
         }

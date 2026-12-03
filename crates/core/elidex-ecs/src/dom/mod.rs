@@ -309,8 +309,7 @@ impl EcsDom {
     /// Fire [`MutationEvent::SplitText`] from a caller in another crate.
     /// WHATWG DOM §4.11 Interface Text "split a Text node" step 7 — call
     /// it only when `node` has a parent (`parent` / `node_index` are its
-    /// parent and pre-split index). `node_index` is `None` under the sibling
-    /// cap — see [`MutationEvent::SplitText`].
+    /// parent and pre-split index). A corrupt predecessor chain yields `None` — see [`MutationEvent::SplitText`].
     ///
     /// **Caller ordering contract**: MUST be invoked AFTER `new_node`
     /// has been inserted as a sibling of `node` but BEFORE `node`'s
@@ -732,14 +731,15 @@ impl EcsDom {
         // shadow host and continue propagating, so that LiveCollections rooted
         // at the host see the version change.
         let mut current = Some(entity);
-        let mut depth = 0;
-        let mut overflow_path = std::collections::HashSet::new();
         while let Some(e) = current {
-            // Deep valid trees still reach the document. Pay for cycle detection
-            // only after the normal fast path's ancestor budget has been spent.
-            if depth > MAX_ANCESTOR_DEPTH && !overflow_path.insert(e) {
+            let Ok(rel) = self.world.get::<&TreeRelation>(e) else {
+                break;
+            };
+            if rel.inclusive_descendants_version == new_version {
                 break;
             }
+            let parent = rel.parent;
+            drop(rel);
             if change == ProjectionChange::Invalidate {
                 if let Some(root) = self.get_shadow_root(e) {
                     self.mark_projection_dirty(root);
@@ -754,18 +754,12 @@ impl EcsDom {
             self.update_rel(e, |rel| {
                 rel.inclusive_descendants_version = new_version;
             });
-            let parent = self
-                .world
-                .get::<&TreeRelation>(e)
-                .ok()
-                .and_then(|rel| rel.parent);
             current = if parent.is_some() {
                 parent
             } else {
                 // No parent -- if this is a ShadowRoot, jump to host.
                 self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host)
             };
-            depth += 1;
         }
     }
 

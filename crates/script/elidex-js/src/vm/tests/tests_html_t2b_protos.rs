@@ -479,19 +479,17 @@ fn ol_type_canonical_keywords_all_pass_through() {
 }
 
 #[test]
-fn ol_type_invalid_returns_empty() {
+fn ol_type_reflects_unknown_content_and_idl_values_verbatim() {
     let out = run("var ol = document.createElement('ol'); \
-         ol.setAttribute('type', 'X'); \
-         (ol.type === '') ? 'empty' : 'not-empty:' + ol.type;");
-    assert_eq!(out, "empty");
+         ol.setAttribute('type', ' X '); \
+         var fromContent = ol.type; \
+         ol.type = 'Mixed'; \
+         [fromContent, ol.getAttribute('type'), ol.type].join('|');");
+    assert_eq!(out, " X |Mixed|Mixed");
 }
 
 #[test]
 fn ol_type_case_sensitive_lowercase_uppercase_distinct() {
-    // The shared `canonicalize_enumerated_attr` (used by T2a
-    // referrerPolicy etc.) is ASCII-case-insensitive — that would
-    // collapse "A" → "a".  T2b's `canonicalize_limited_to_known_values`
-    // is case-sensitive so the spec'd distinction is preserved.
     let out = run("var ol = document.createElement('ol'); \
          ol.setAttribute('type', 'A'); \
          var upperPath = ol.type; \

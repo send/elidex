@@ -188,10 +188,10 @@ jobs:
   # construction, for these wires and for any wire added later whose path coverage
   # nobody re-derives.
   #
-  # What this does and does not buy: it makes a drifted allowlist RED on the PR. It
-  # does not block the merge — the `main-protection` ruleset carries no
-  # required-status-check rule, so merging still rests on the CLAUDE.md convention of
-  # eyeballing CI before squashing.
+  # What this buys: a drifted allowlist makes this job RED on the PR, and the PR
+  # cannot merge while it is, because `ci-result` (the last job) fails with it and the
+  # `main-protection` ruleset names that job as a required status check. Which checks
+  # are required is the ruleset's setting, not this file's; this only traces the path.
   trip-wires:
     name: Layering trip-wires
     # The K2 wire's fixture self-tests are the first thing in this job whose
@@ -276,10 +276,10 @@ jobs:
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
   # what it checks and what it cannot see are in `ecs_mission_ratchet.py`'s docstring.
   #
-  # What this does and does not buy: a failing suite is RED on the PR. It does not
-  # block the merge -- the `main-protection` ruleset carries no
-  # required-status-check rule -- so merging still rests on the CLAUDE.md
-  # convention of eyeballing CI before squashing.
+  # What this buys: a failing suite makes this job RED on the PR, and the PR cannot
+  # merge while it is, through `ci-result` (the last job), which the
+  # `main-protection` ruleset names as a required status check -- the same path as
+  # `trip-wires` above, whose comment says where the required list lives.
   tools:
     name: Python suites
     timeout-minutes: 22
@@ -299,11 +299,12 @@ jobs:
       - name: Run the Python suites
         run: bash scripts/python-suites.sh
 
-  # The aggregate result a required-status-check rule can name (whether one
-  # does is the ruleset's setting): it passes when every job above passed or
-  # was skipped. One job, not the jobs themselves: the matrix legs report as
-  # "Check, Test, Lint (<os>)", so a rule listing jobs must list every leg and
-  # silently stops checking one that is renamed or added; this name is fixed.
+  # The aggregate result the `main-protection` ruleset names as its required
+  # status check (the list is the ruleset's setting): it passes when every job
+  # above passed or was skipped. One job, not the jobs themselves: the matrix
+  # legs report as "Check, Test, Lint (<os>)", so a rule listing jobs must list
+  # every leg: an added leg is silently not required, and a renamed one leaves
+  # its old name pending, which blocks every merge. This name is fixed.
   # Skipped counts as passed: `check`, `doc` and `deny` are skipped only by the
   # path filter (a `changes` failure, which also skips them, fails here on
   # `changes` itself). `if: always()` makes it report after a failure instead
