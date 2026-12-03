@@ -1,5 +1,5 @@
 # R-JS — ECMAScript `[[Construct]]`, the this-binding and SuperCall (per-PR plan, native-construct umbrella §4.2)
-Status: **plan (pre-implementation), Rev 3.4.3** (Rev 3.4.3: §5 `structured_clone.rs` row (PM 1341); Rev 3.4.2: R-JS-1 re-anchored at `29f47113` (clerical; no design change), §4.1 / §5 / §10; C3: R-0b's landing re-stated per umbrella Rev 1.8, PM 944, §13; Rev 3.4 folds the targeted A3 MINs per PM 904; local cites re-pointed per PM 899 / PM 904, §13; Rev 3.3: re-check at `2dcce2e2` folded per PM 899, §12; Rev 3.2.1 moved §13's tables to a tracked companion, §13; re-check at `b8029ab9` folded per PM 892 with an additions ledger, §13; re-check at `58b666a6` folded per PM 886, §13; plan-review R1 at `bee45988` folded, §13; PM 883 D1 / D2 / IMPs; PM 880 in Rev 2),
+Status: **plan (pre-implementation), Rev 3.4.4** (Rev 3.4.4: §5 `structured_clone.rs` row — no split, Slice F stays canonical (PM 1415, replacing PM 1341's in-PR split); §9 slot `#11-wasm-module-serializable`; Rev 3.4.3: §5 `structured_clone.rs` row (PM 1341); Rev 3.4.2: R-JS-1 re-anchored at `29f47113` (clerical; no design change), §4.1 / §5 / §10; C3: R-0b's landing re-stated per umbrella Rev 1.8, PM 944, §13; Rev 3.4 folds the targeted A3 MINs per PM 904; local cites re-pointed per PM 899 / PM 904, §13; Rev 3.3: re-check at `2dcce2e2` folded per PM 899, §12; Rev 3.2.1 moved §13's tables to a tracked companion, §13; re-check at `b8029ab9` folded per PM 892 with an additions ledger, §13; re-check at `58b666a6` folded per PM 886, §13; plan-review R1 at `bee45988` folded, §13; PM 883 D1 / D2 / IMPs; PM 880 in Rev 2),
 for `/elidex-plan-review` (edge-dense: §2). Owner: VM P4. Umbrella:
 `docs/plans/2026-11-vm-native-construct-contract.md` (ratified at #643 `b46a030c`, PM 811 / PM 818). This memo is the
 derivation the repo ledger row `#11-vm-derived-constructor-this-binding` (`docs/plans/2026-07-vm-p4-slot-ledger.md`,
@@ -772,7 +772,7 @@ row has no site and D-4 reads `construct`'s `Err` (both reported to its owner); 
 | `vm/gc/trace.rs` | 1265 | R-JS-1: the Function arm's `this_env` mark and the `ThisEnvironment` arm | R-0b's seam is on main (umbrella §9.1 step 3); the remainder is the exempt `ObjectKind` match (umbrella §7) |
 | `vm/dispatch.rs` | 1105 (1110 at `29f47113`, +5; verdict unchanged) | R-JS-1/3: `Op::PushThis`; R-JS-2: `complete_inline_frame` leaves (net −17) and the three entry-frame return sites call the step | no prereq split: the opcode match is exempt and the file shrinks (umbrella §7) |
 | `vm/tests/tests_custom_elements.rs` | 1321 | R-JS-3: comment lines only | no seam for this touch; new cells go to `tests_construct_upgrade.rs` |
-| `vm/host/structured_clone.rs` | 1032 at `29f47113` | R-JS-1: one forced `ThisEnvironment` arm in the exhaustive `classify` match | **split as a pure-move commit inside R-JS-1** (PM 1341; precedent PM 1227 (2)): `structured_clone/{mod.rs, classify.rs, clone.rs}` along the entry / the flat `classify` case table / the per-kind `clone_*` helpers. §5 omitted this file at Rev 3.4.1 — a ratified-surface miss: §10 S-1's population contained it |
+| `vm/host/structured_clone.rs` | 1032 at `29f47113` | R-JS-1: one forced `ThisEnvironment` arm in the exhaustive `classify` match | **touched without a split** (PM 1415): the arm lands in `classify`'s flat case table, which CLAUDE.md's 1000-line rule excludes from touch-time splitting. The file's one canonical split stays VM-P4 Slice F (`#11-vm-structured-clone-file-split`, slice-plan row F), with its own seam and plan-review, next after R-JS-1 and before E1. (Rev 3.4.3 had split it inside R-JS-1 per PM 1341, a second decision surface for the same split; withdrawn.) §5 omitted this file at Rev 3.4.1 — a ratified-surface miss: §10 S-1's population contained it |
 
 Under 1000 and touched: `vm/value.rs` 968 (field renames, net 0), `vm/ops.rs` 939, `bytecode/opcode.rs` 577,
 `vm/natives_generator.rs` 671 (at `378633f6`), `compiler/expr_class.rs` 653, `vm/gc/roots.rs` 618, `vm/interpreter_call.rs` 613 (at `378633f6`, after #653),
@@ -903,6 +903,10 @@ of P0a-1 past 11-28 moves all three (rule (a)).
   landing (C2): rows `:248`, `:254` (`#11-vm-call-depth-guard`), `:257`
   (`#11-vm-native-callback-reentry-single-loop`) re-pointed from `construct_synchronous` to `VmInner::construct`.
 - **D-17b R4 G4-2** (`extends_null_default_ctor_is_base`): superseded by C-3 at R-JS-2.
+- **PM ledger, new slot** (PM 1415; carved by R-JS-1's Stage 5 review): `#11-wasm-module-serializable` — Defect: [spec]
+  WebAssembly Web API §3 Serialization makes `Module` `[Serializable]` in web user agents; `structuredClone(wasmModule)`
+  throws `DataCloneError` (`vm/host/structured_clone.rs` `classify`, `ObjectKind::WasmModule` arm) where the serialization
+  steps succeed with forStorage false. Owner: VM P4. **Re-eval-date**: 2027-01-15.
 
 **Umbrella items left for a later revision** (R1 A3 MIN): none. R-0b §5.4's re-pointing to `mark_frame` was made by
 the umbrella's Rev 1.8; S-3's cite by #654 itself (C-7); "R-JS = three children" by Rev 1.7 (RS-5).
