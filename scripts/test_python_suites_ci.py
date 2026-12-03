@@ -1,5 +1,6 @@
 """Reader and CI-wiring pins (R1-R9, N4-N8, ...) for scripts/python-suites.sh, and the
-`ci-result` pins (C1-C5: the aggregate job "CI result" reads every other job).
+`ci-result` pins (C1-C5: the aggregate job "CI result" exists, `needs:` every other job, runs
+`if: always()`, and its verdict step is not masked).
 
 Reads `.github/workflows/ci.yml` through the text reader and `mise.toml` through the `tomllib`
 reader in `python_suites_readers.py`; fixtures for them are below. N4-N8 are the pins of the
