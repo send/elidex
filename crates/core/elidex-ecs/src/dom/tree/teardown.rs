@@ -227,16 +227,30 @@ impl EcsDom {
         }
         // Snapshot the full shadow-inclusive descendant set (uncapped in depth
         // and breadth — teardown must reach every node or it leaks).
-        let mut nodes: Vec<Entity> = Vec::new();
-        self.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
-            nodes.push(e);
-        });
-        // The only live-tree effect of tearing the subtree out is on the root's
-        // *external* parent (if any) — its child list loses `root`, so live
-        // collections rooted at/above it must invalidate. Capture it now (its
-        // version is bumped once, after the walk); every other version bump is
-        // internal to the doomed subtree and is suppressed below.
+        let mut nodes = Vec::new();
+        let mut shadow_trees = std::collections::HashMap::new();
+        // Its external parent receives one version bump when the whole unlink finishes.
         let root_parent = self.get_parent(root);
+        let outer_tree = root_parent.and_then(|parent| self.slot_tree_root(parent).ok().flatten());
+        self.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
+            let parent = self.get_parent(e);
+            // The walk visits parents first. Carry their physical shadow-tree
+            // identity once, without walking ancestors for each deferred bump.
+            let parent_tree = if e == root {
+                outer_tree
+            } else {
+                parent.and_then(|p| shadow_trees.get(&p).copied())
+            };
+            let tree = if self.is_shadow_root(e) {
+                Some(e)
+            } else {
+                parent_tree
+            };
+            if let Some(tree) = tree {
+                shadow_trees.insert(e, tree);
+            }
+            nodes.push((e, parent_tree));
+        });
         // Event-free structural teardown: take the dispatcher out for the whole
         // walk so no node's `destroy_entity` fires a (mis-ordered, partial)
         // `MutationEvent::Remove`. Restored before returning.
@@ -255,7 +269,18 @@ impl EcsDom {
         // Deepest-first: children precede their parents, so each
         // `destroy_entity` runs before its parent orphans it (cheaper, and the
         // collected set is already frozen against the link mutations).
-        for &entity in nodes.iter().rev() {
+        for (entity, parent_tree) in nodes.into_iter().rev() {
+            // This unlink can change the parent's light list and the enclosing
+            // tree's slot discovery before historical assignments are published.
+            if let Some(root) = self
+                .get_parent(entity)
+                .and_then(|p| self.get_shadow_root(p))
+            {
+                self.mark_projection_dirty(root);
+            }
+            if let Some(root) = parent_tree {
+                self.mark_projection_dirty(root);
+            }
             let _ = self.destroy_entity(entity);
         }
         self.focus_clear_suppressed = false;

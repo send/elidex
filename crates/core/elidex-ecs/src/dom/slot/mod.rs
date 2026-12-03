@@ -96,6 +96,9 @@ impl EcsDom {
 
     fn advance_slot_host_version(&mut self, host: Entity) {
         if self.version_propagation_suppressed {
+            if let Some(root) = self.get_shadow_root(host) {
+                self.mark_projection_dirty(root);
+            }
             let _ = self.world.insert_one(host, DeferredSlotVersion);
         } else {
             self.rev_version(host);
@@ -267,7 +270,10 @@ impl EcsDom {
             .then_some(owner)
     }
 
-    fn slot_tree_root(&self, start: Entity) -> Result<Option<Entity>, StructuralStop> {
+    pub(in crate::dom) fn slot_tree_root(
+        &self,
+        start: Entity,
+    ) -> Result<Option<Entity>, StructuralStop> {
         let root = self
             .prepared_route(start)
             .unwrap_or_else(|| self.assignment_tree_root(start))?;

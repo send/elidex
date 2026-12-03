@@ -698,6 +698,12 @@ fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
 
 #[test]
 fn pseudo_edits_preserve_a_damaged_assignments_stop_inside_style_walk() {
+    for verified in [0, 1] {
+        observe_partial_assignment_during_pseudo_replacement(verified);
+    }
+}
+
+fn observe_partial_assignment_during_pseudo_replacement(verified: usize) {
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
     assert!(dom.append_child(body, host));
@@ -715,7 +721,8 @@ fn pseudo_edits_preserve_a_damaged_assignments_stop_inside_style_walk() {
         assert!(dom.append_child(host, p));
         p
     });
-    dom.set_slot_predecessor_fixture(members[1], None);
+    let broken = members[verified];
+    dom.set_slot_predecessor_fixture(broken, Some(broken));
     dom.prepare_slot_projections();
     for replacement in [false, true] {
         if replacement {
@@ -738,15 +745,64 @@ fn pseudo_edits_preserve_a_damaged_assignments_stop_inside_style_walk() {
         let before = dom.slot_projection_work_fixture()[0];
         resolve_styles(&mut dom, &[], Size::new(800., 600.));
         assert!(dom.slot_projection_work_fixture()[0] > before);
-        assert_eq!(get_style(&dom, members[0]).color, CssColor::RED);
+        if verified == 0 {
+            assert!(dom.world().get::<&ComputedStyle>(members[0]).is_err());
+        } else {
+            assert_eq!(get_style(&dom, members[0]).color, CssColor::RED);
+        }
         assert!(dom.world().get::<&ComputedStyle>(members[1]).is_err());
         assert!(dom.world().get::<&ComputedStyle>(fallback).is_err());
         assert_eq!(
             dom.checked_composed_children(slot),
             (
-                vec![members[0]],
-                Err(elidex_ecs::StructuralStop::InconsistentLink(members[1]))
+                members[..verified].to_vec(),
+                Err(elidex_ecs::StructuralStop::InconsistentLink(broken))
             )
+        );
+    }
+}
+
+#[test]
+fn only_a_broken_pseudo_gap_invalidates_a_complete_assignment_in_the_walk() {
+    let sheet = parse_stylesheet("p::after {content:'generated'}", Origin::Author);
+    for damaged in [false, true] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(&mut dom, host, "::slotted(b) {color:red}");
+        let [(first, member), (second, peer)] = ["p", "b"].map(|tag| {
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            dom.set_attribute(slot, "name", tag);
+            dom.set_attribute(child, "slot", tag);
+            assert!(dom.append_child(root, slot));
+            assert!(dom.append_child(host, child));
+            (slot, child)
+        });
+        resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+        let pseudo = dom.get_first_child(member).unwrap();
+        assert!(dom
+            .world()
+            .get::<&elidex_ecs::PseudoElementMarker>(pseudo)
+            .is_ok());
+        let tail = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(member, tail));
+        if damaged {
+            dom.set_slot_predecessor_fixture(tail, None);
+        }
+        // The gap is below a light member and outside shadow-slot discovery.
+        // Both slot buckets are still complete before the writer runs.
+        dom.prepare_slot_projections();
+        assert_eq!(dom.checked_composed_children(first), (vec![member], Ok(())));
+        assert_eq!(dom.checked_composed_children(second), (vec![peer], Ok(())));
+        dom.world_mut().remove_one::<ComputedStyle>(peer).unwrap();
+        let before = dom.slot_projection_work_fixture()[0];
+        resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+        assert!(!dom.contains(pseudo));
+        assert_eq!(get_style(&dom, peer).color, CssColor::RED);
+        assert_eq!(
+            dom.slot_projection_work_fixture()[0] - before,
+            usize::from(damaged)
         );
     }
 }

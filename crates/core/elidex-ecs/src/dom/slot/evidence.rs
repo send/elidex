@@ -57,11 +57,7 @@ impl EcsDom {
     }
 
     fn stamp_is_current(&self, host: Entity, prepared: &PreparedProjection) -> bool {
-        // Bulk unlink coalesces version bumps. Writers can still publish a
-        // surviving slot while its host has the pre-unlink version.
-        !self.version_propagation_suppressed
-            && prepared.host == host
-            && Some(self.inclusive_descendants_version(host)) == prepared.version
+        prepared.host == host && Some(self.inclusive_descendants_version(host)) == prepared.version
     }
 
     pub(super) fn read_direct_projection<T>(
