@@ -13,6 +13,11 @@ thread_local! {
     pub(in crate::dom) static STRUCTURAL_EDGE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SIBLING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Evidence at the first edge that failed verification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StructuralStop {
@@ -102,6 +107,8 @@ impl EcsDom {
     /// Returns the previous sibling of `entity`, or `None` if it is the first sibling or does not exist.
     #[must_use]
     pub fn get_prev_sibling(&self, entity: Entity) -> Option<Entity> {
+        #[cfg(test)]
+        SIBLING_VISITS.with(|n| n.set(n.get() + 1));
         self.read_rel(entity, |rel| rel.prev_sibling)
     }
 

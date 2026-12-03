@@ -194,6 +194,52 @@ impl EcsDom {
         true
     }
 
+    /// Remove the given nodes in reverse order, observing each removal just before
+    /// detachment so its individual childList record captures the current siblings.
+    pub fn remove_children_reversed(
+        &mut self,
+        nodes: &[Entity],
+        mut observe: impl FnMut(&Self, Entity),
+    ) {
+        // Each parent has its own cursor. For nodes supplied in tree order, the
+        // backward walks for a parent cover disjoint runs of siblings.
+        let mut cursors = HashMap::new();
+        for &node in nodes.iter().rev() {
+            let Some(parent) = self.get_parent(node) else {
+                continue;
+            };
+            let index = cursors
+                .remove(&parent)
+                .and_then(|(previous, following_index)| {
+                    self.index_walking_back(previous, following_index, node)
+                })
+                .or_else(|| self.index_in_parent(node));
+            if let Some(i) = index {
+                cursors.insert(parent, (self.get_prev_sibling(node), i));
+            }
+            observe(self, node);
+            self.remove_child_at(parent, node, index);
+        }
+    }
+
+    fn index_walking_back(
+        &self,
+        mut previous: Option<Entity>,
+        mut following_index: usize,
+        node: Entity,
+    ) -> Option<usize> {
+        for _ in 0..self.world.len() {
+            let sibling = previous?;
+            following_index =
+                following_index.checked_sub(usize::from(!self.is_shadow_root(sibling)))?;
+            if sibling == node {
+                return Some(following_index);
+            }
+            previous = self.get_prev_sibling(sibling);
+        }
+        None
+    }
+
     /// Remove `child` from `parent`.
     ///
     /// Returns `false` if either entity is destroyed or `child` is not a
@@ -206,7 +252,11 @@ impl EcsDom {
         if !self.is_child_of(child, parent) {
             return false;
         }
-        let removed_index = self.index_in_parent(child);
+        self.remove_child_at(parent, child, self.index_in_parent(child));
+        true
+    }
+
+    fn remove_child_at(&mut self, parent: Entity, child: Entity, removed_index: Option<usize>) {
         // Pre-detach connectedness for `MutationEvent::Remove.
         // was_connected` (HTML §4.13.6 Custom Element
         // `disconnectedCallback` transition gate).
@@ -220,7 +270,6 @@ impl EcsDom {
             self.clear_focus_if_disconnected();
         }
         self.slot_children_changed(parent, child);
-        true
     }
 
     /// Insert `new_child` before `ref_child` under `parent`, adopting it into

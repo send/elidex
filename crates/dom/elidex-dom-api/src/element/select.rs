@@ -36,8 +36,8 @@
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, DomApiError, DomApiErrorKind,
-    DomApiHandler, JsObjectRef, SessionCore,
+    apply_append_child, apply_insert_before, apply_remove_child, apply_remove_children_reversed,
+    DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef, SessionCore,
 };
 
 use super::tree::hierarchy_error;
@@ -321,14 +321,9 @@ impl DomApiHandler for OptionsSetLength {
         } else if target < current {
             // step 3: remove the last (current − target) nodes from their parents —
             // per-node removal (the spec loops), so each is a distinct record.
-            let snapshot: Vec<Entity> = opts.snapshot(dom).to_vec();
-            for &opt in snapshot[target..].iter().rev() {
-                if let Some(parent) = dom.get_parent(opt) {
-                    if let Some(record) = apply_remove_child(dom, parent, opt) {
-                        session.push_notify_record(record);
-                    }
-                }
-            }
+            apply_remove_children_reversed(dom, &opts.snapshot(dom)[target..], |record| {
+                session.push_notify_record(record);
+            });
         }
         Ok(JsValue::Undefined)
     }

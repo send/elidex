@@ -342,6 +342,19 @@ pub fn apply_remove_child(
     })
 }
 
+/// Remove nodes from last to first, emitting one childList record per removal.
+pub fn apply_remove_children_reversed(
+    dom: &mut EcsDom,
+    nodes: &[Entity],
+    mut emit: impl FnMut(MutationRecord),
+) {
+    dom.remove_children_reversed(nodes, |dom, node| {
+        if let Some(record) = source_removal_record(dom, node) {
+            emit(record);
+        }
+    });
+}
+
 /// DOM §4.5 `adoptNode(node)` step 3 (`#dom-document-adoptnode`): *adopt*
 /// `node` into `document` through [`EcsDom::adopt`] and return the records
 /// it queues — the source-parent removal record when `node` is parented

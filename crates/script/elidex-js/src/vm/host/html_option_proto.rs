@@ -25,8 +25,8 @@
 //! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
 //!   approximation; dirty-tracked semantics land with
 //!   `elidex-form::OptionState`).
-//! - `index` — read-only index of this option in the parent
-//!   `<select>` / `<datalist>`'s flat option list (-1 if no parent).
+//! - `index` — read-only position in the select element’s list of options,
+//!   or zero if this option belongs to no such list.
 //! - `form` — read-only walks up via the parent `<select>` and
 //!   uses `elidex_form::find_form_ancestor`.
 

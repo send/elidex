@@ -212,12 +212,11 @@ fn option_index_zero_when_nested_optgroup_excludes_option() {
 }
 
 #[test]
-fn option_index_recognises_optgroup_under_datalist() {
-    // R8 F2 regression — optgroup nesting under datalist is also
-    // valid per HTML §4.10.9 / §4.10.10.
+fn option_in_optgroup_under_datalist_has_no_select_index() {
     let out = run("var dl = document.createElement('datalist'); \
          var g = document.createElement('optgroup'); \
          var o = document.createElement('option'); \
+         g.appendChild(document.createElement('option')); \
          g.appendChild(o); \
          dl.appendChild(g); \
          '' + o.index;");

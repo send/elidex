@@ -18,6 +18,8 @@
 mod mutation;
 mod navigation;
 pub use navigation::StructuralStop;
+#[cfg(test)]
+pub(super) use navigation::SIBLING_VISITS;
 #[cfg(any(test, feature = "fixtures"))]
 pub(super) use navigation::STRUCTURAL_EDGE_STEPS;
 mod teardown;
