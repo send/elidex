@@ -293,6 +293,7 @@ impl LiveCollection {
 
 /// HTML list of options, step 3. Carry optgroup ancestry through intervening elements.
 fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
+    let select_rules = dom.has_tag(root, "select") && dom.is_html_namespace(root);
     let mut stack: Vec<_> = dom
         .child_list_uncapped(root)
         .into_iter()
@@ -304,10 +305,10 @@ fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
             let prune = dom.with_tag_name(node, |tag| match tag {
                 Some("option") => {
                     out.push(node);
-                    true
+                    select_rules
                 }
-                Some("select" | "hr" | "datalist" | "selectedcontent") => true,
-                Some("optgroup") => std::mem::replace(&mut in_group, true),
+                Some("select" | "hr" | "datalist" | "selectedcontent") => select_rules,
+                Some("optgroup") if select_rules => std::mem::replace(&mut in_group, true),
                 _ => false,
             });
             if prune {

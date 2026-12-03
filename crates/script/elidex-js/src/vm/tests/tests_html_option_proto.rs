@@ -160,9 +160,9 @@ fn option_selected_aliased_to_default() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn option_index_minus_one_when_no_select_parent() {
+fn option_index_zero_when_no_select_parent() {
     let out = run("var o = document.createElement('option'); '' + o.index;");
-    assert_eq!(out, "-1");
+    assert_eq!(out, "0");
 }
 
 #[test]
@@ -202,15 +202,7 @@ fn option_index_recognises_datalist_parent() {
 }
 
 #[test]
-fn option_index_walks_through_nested_optgroups() {
-    // R18 F1 regression — HTML disallows nested `<optgroup>` but
-    // JS `appendChild` can construct one.  `option.index` should
-    // walk arbitrarily-deep optgroup ancestors until finding the
-    // enclosing `<select>` / `<datalist>` container, not return
-    // -1 just because the immediate / grandparent container check
-    // fails.  `walk_options` already recurses through nested
-    // optgroups, so once the container is found the index is
-    // computed correctly.
+fn option_index_zero_when_nested_optgroup_excludes_option() {
     let out = run("var s = document.createElement('select'); \
          var g1 = document.createElement('optgroup'); \
          var g2 = document.createElement('optgroup'); \

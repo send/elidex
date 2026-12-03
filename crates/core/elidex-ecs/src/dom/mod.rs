@@ -102,6 +102,8 @@ pub struct EcsDom {
     /// version bump on the root's *external* parent — is applied once after the
     /// walk.
     version_propagation_suppressed: bool,
+    /// Last mutation stamp issued across connected and detached trees.
+    mutation_version: u64,
     /// When set, [`destroy_entity`](Self::destroy_entity)'s no-dispatcher
     /// §2.1.4 focused-area reset ([`EcsDom::clear_focus_if_disconnected`], a full
     /// `ElementState` world query) is skipped. Scoped on by
@@ -174,6 +176,7 @@ impl EcsDom {
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             version_propagation_suppressed: false,
+            mutation_version: 0,
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]
             adopt_walks: 0,
@@ -732,47 +735,31 @@ impl EcsDom {
     /// mutation on `entity` (child add/remove, text content change, attribute change
     /// via `elidex-dom-api` handlers) sets the same new version counter on `entity`
     /// and all its ancestors up to the root.
-    ///
-    /// The new version is computed as `max(entity_version, doc_root_version) + 1`,
-    /// ensuring a globally monotonic value across the entire tree.
     pub fn rev_version(&mut self, entity: Entity) {
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
         // where every bump would target a doomed node and walk its ancestors.
         if self.version_propagation_suppressed {
             return;
         }
-        // Compute a single new version: max of entity and doc_root versions + 1.
-        let entity_ver = self.read_rel(entity, |rel| rel.inclusive_descendants_version);
-        let doc_root_ver = self.document_root.map_or(0, |dr| {
-            self.read_rel(dr, |rel| rel.inclusive_descendants_version)
-        });
-        let new_version = entity_ver.max(doc_root_ver).wrapping_add(1);
+        self.mutation_version = self.mutation_version.wrapping_add(1);
+        let new_version = self.mutation_version;
 
         // Set the same version on entity and all ancestors.
         // When the parent chain ends at a ShadowRoot (no parent), jump to the
         // shadow host and continue propagating, so that LiveCollections rooted
         // at the host see the version change.
         let mut current = Some(entity);
-        let mut depth = 0;
         while let Some(e) = current {
-            self.update_rel(e, |rel| {
-                rel.inclusive_descendants_version = new_version;
-            });
-            let parent = self
-                .world
-                .get::<&TreeRelation>(e)
-                .ok()
-                .and_then(|rel| rel.parent);
-            current = if parent.is_some() {
-                parent
-            } else {
-                // No parent -- if this is a ShadowRoot, jump to host.
-                self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host)
+            let Ok(mut rel) = self.world.get::<&mut TreeRelation>(e) else {
+                break;
             };
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
+            if rel.inclusive_descendants_version == new_version {
                 break;
             }
+            rel.inclusive_descendants_version = new_version;
+            current = rel
+                .parent
+                .or_else(|| self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host));
         }
     }
 

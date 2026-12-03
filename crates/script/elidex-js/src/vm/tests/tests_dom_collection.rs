@@ -211,6 +211,77 @@ fn named_item_distinguishes_surrogate_and_replacement_character() {
 }
 
 #[test]
+fn named_item_detached_select_refreshes_after_nested_insert() {
+    let out = run(r"
+        var select = document.createElement('select');
+        var group = document.createElement('optgroup');
+        var option = document.createElement('option');
+        select.appendChild(group);
+        option.id = 'new';
+        var options = select.options;
+        var empty = select.namedItem('new') === null && options.length === 0;
+        group.appendChild(option);
+        [empty, select.namedItem('new') === option, options.namedItem('new') === option].join(',');
+    ");
+    assert_eq!(out, "true,true,true");
+}
+
+#[test]
+fn named_item_option_index_matches_filtered_list() {
+    let out = run(r"
+        var select = document.createElement('select');
+        var outer = document.createElement('optgroup');
+        var inner = document.createElement('optgroup');
+        inner.appendChild(document.createElement('option'));
+        outer.appendChild(inner);
+        select.appendChild(outer);
+        var option = document.createElement('option');
+        option.id = 'x';
+        select.appendChild(option);
+        [select.namedItem('x') === option, select.options.item(0) === option, option.index].join(',');
+    ");
+    assert_eq!(out, "true,true,0");
+}
+
+#[test]
+fn named_item_filters_foreign_options_but_descends_foreign_select() {
+    let out = run_with_setup(
+        r"
+        var select = document.body.firstChild;
+        var expected = select.lastChild.firstChild;
+        [select.options.length, select.options.namedItem('x') === expected,
+         select.namedItem('x') === expected].join(',');
+    ",
+        |dom, doc| {
+            use elidex_ecs::{Namespace, NewNodeOwner};
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let select = dom.create_element_ownerless_fixture("select", Attributes::default());
+            assert!(dom.append_child(body, select));
+            let foreign = dom.create_element_ns(
+                "option",
+                Namespace::Svg,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            let wrapper = dom.create_element_ns(
+                "select",
+                Namespace::Svg,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            let option = dom.create_element_ownerless_fixture("option", Attributes::default());
+            dom.set_attribute(foreign, "id", "x");
+            dom.set_attribute(option, "id", "x");
+            assert!(dom.append_child(select, foreign));
+            assert!(dom.append_child(select, wrapper));
+            assert!(dom.append_child(wrapper, option));
+        },
+    );
+    assert_eq!(out, "1,true,true");
+}
+
+#[test]
 fn named_item_select_requires_argument_and_prunes_option_list() {
     let out = run(r"
         var s = document.createElement('select');
