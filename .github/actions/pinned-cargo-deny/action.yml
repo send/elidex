@@ -1,0 +1,25 @@
+name: Pinned cargo-deny
+description: >-
+  Install the one cargo-deny version both deny checks run (ci.yml `deny`,
+  audit.yml `audit`).
+
+# One place for the version, as `pinned-rust-toolchain` is for the toolchain:
+# two workflows that each named a version could drift apart, and the scheduled
+# advisories run would then judge deny.toml with a different cargo-deny than the
+# PR check that admitted it.
+#
+# Pinned, not `@latest`: an unpinned install takes whatever was released last,
+# so a cargo-deny release that changes a check's default or its reading of
+# deny.toml turns a PR red with no change in this repository (the deny job on
+# 2026-12-03 installed "cargo-deny@latest" and got 0.22.2). A version bump is
+# then a change of its own, made here, and its PR runs both checks.
+#
+# 0.22.2 is the version the deny job installed and passed with on main's run of
+# 2026-12-03 (run 47180213726); this PR's own run re-checks it.
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-deny
+      uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-deny@0.22.2

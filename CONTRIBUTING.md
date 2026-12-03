@@ -9,7 +9,8 @@ Thanks for your interest in contributing!
    `rust-toolchain.toml` (moved up to each new stable rather than held at a
    minimum: no MSRV during development — [ADR #36](docs/design/en/28-adr.md)), [mise](https://mise.jdx.dev/),
    [cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest --locked`),
-   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), and Python at the version
+   [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) at the version `.github/actions/pinned-cargo-deny`
+   pins (`cargo install cargo-deny@<that version> --locked`; CI's two deny checks install it), and Python at the version
    `.tool-versions` pins (`mise install` installs it; `mise run tools-test` runs the Python suites with it and
    refuses any other version; the pin moves only under the bump rule in `docs/plans/2026-10-python-pin-umbrella.md` §4.1).
 3. Run `mise run ci` to verify everything works locally.
