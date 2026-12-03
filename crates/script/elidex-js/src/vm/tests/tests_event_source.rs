@@ -13,13 +13,10 @@
 //! - `close()` idempotency + `EventSourceClose(conn_id)` emit.
 //! - `onopen` / `onmessage` / `onerror` handler accessor pairs
 //!   (callable-only retention).
-//! - `addEventListener` / `removeEventListener` / `dispatchEvent`
-//!   inherited from `EventTarget.prototype` and routed through the
-//!   shared §2.9 VmObject core (`#11-realtime-event-listeners`):
-//!   named-event routing (`onmessage` NOT fired for named events) +
-//!   `message`-type both-fire fan-out (§9.2.6) + capture / once /
-//!   {signal} support + non-callable listener TypeError + the F10
-//!   single-home structural guard (no bespoke own `addEventListener`).
+//! - Listener methods inherited from EventTarget (HTML §9.2.2). The fixtures
+//!   inject `notify` and `message` events and check which callbacks run:
+//!   `notify` reaches its registered listener, while `message` matches both
+//!   the active `onmessage` handler and a registered message listener (DOM §2.9).
 //! - `MessageEvent` slot population (data / origin / lastEventId
 //!   sticky / source / ports) including the lastEventId
 //!   accumulator semantics across multiple events.
