@@ -422,7 +422,10 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
             after[1] - before[1],
             after[2] - before[2]
         );
-        assert_eq!(after[1] - before[1], 4 * names);
+        assert_eq!(
+            after[1], before[1],
+            "style reuses the published named assignment"
+        );
         assert_eq!(after[2], before[2]);
         assert!(
             edges >= wrappers + names * 2 && edges <= 6 * (wrappers + names * 2 + 5),

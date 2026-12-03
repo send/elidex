@@ -441,3 +441,90 @@ fn addressbar_cross_document_nav_fires_unload() {
         "beforeunload blocked the nav BEFORE any fetch (no NavigationFailed)"
     );
 }
+
+#[test]
+fn inline_accessibility_after_hashchange_prepares_only_for_an_active_adapter() {
+    #[derive(Default)]
+    struct Adapter {
+        active: bool,
+        tree: Option<accesskit::TreeUpdate>,
+    }
+
+    impl crate::app::inline::ActiveAccessibilityAdapter for Adapter {
+        fn update_if_active(&mut self, update: impl FnOnce() -> accesskit::TreeUpdate) {
+            self.tree = self.active.then(update);
+        }
+    }
+
+    for n in [16, 32] {
+        let (mut state, _browser) =
+            build_test_content_state_with_url("<section id='host'></section>", base());
+        let setup = state.pipeline.eval_script(&format!(
+            r#"
+            var host = document.getElementById('host');
+            var root = host.attachShadow({{mode:'open', slotAssignment:'manual'}});
+            var extra = document.createElement('b');
+            for (var i=0; i<{n}; i++) {{
+                var slot = document.createElement('slot');
+                root.appendChild(slot);
+                var member = document.createElement('span');
+                host.appendChild(member);
+                if (i+1==={n}) slot.assign(member, extra); else slot.assign(member);
+            }}
+            window.addEventListener('hashchange', function() {{
+                Promise.resolve().then(function() {{ host.appendChild(extra); }});
+            }});
+        "#
+        ));
+        assert!(setup.error.is_none(), "{:?}", setup.error);
+        let host = state
+            .pipeline
+            .dom
+            .find_by_id(state.pipeline.document, "host")
+            .unwrap();
+        let root = state.pipeline.dom.get_shadow_root(host).unwrap();
+        let slots = state.pipeline.dom.children(root);
+        assert_eq!(slots.len(), n);
+        assert!(handle_navigate(
+            &mut state,
+            &url("https://example.com/#update"),
+            HistoryCursorOp::Push,
+            None
+        ));
+        let members: Vec<_> = state.pipeline.dom.checked_physical_children(host).0;
+        assert_eq!(
+            members.len(),
+            n + 1,
+            "listener microtask appended the pending member"
+        );
+        let mut adapter = Adapter::default();
+        let before = state.pipeline.dom.slot_reader_work_fixture();
+        let builds = state.pipeline.dom.slot_projection_work_fixture()[0];
+        state.pipeline.update_inline_accessibility(&mut adapter);
+        assert!(adapter.tree.is_none());
+        assert_eq!(state.pipeline.dom.slot_reader_work_fixture(), before);
+        assert_eq!(state.pipeline.dom.slot_projection_work_fixture()[0], builds);
+        adapter.active = true;
+        for _ in 0..2 {
+            state.pipeline.update_inline_accessibility(&mut adapter);
+            let tree = adapter.tree.as_ref().unwrap();
+            for (i, slot) in slots.iter().enumerate() {
+                let id = elidex_a11y::entity_to_node_id(*slot);
+                let node = &tree.nodes.iter().find(|(key, _)| *key == id).unwrap().1;
+                let mut expected = vec![elidex_a11y::entity_to_node_id(members[i])];
+                if i + 1 == n {
+                    expected.push(elidex_a11y::entity_to_node_id(members[n]));
+                }
+                assert_eq!(node.children(), expected.as_slice());
+            }
+            assert_eq!(
+                state.pipeline.dom.slot_reader_work_fixture(),
+                [before[0] + 1, before[1]]
+            );
+            assert_eq!(
+                state.pipeline.dom.slot_projection_work_fixture()[0],
+                builds + 1
+            );
+        }
+    }
+}

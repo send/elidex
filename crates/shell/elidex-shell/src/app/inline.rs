@@ -13,6 +13,29 @@ use super::hover;
 use super::render::handle_redraw;
 use super::App;
 
+pub(crate) trait ActiveAccessibilityAdapter {
+    fn update_if_active(&mut self, update: impl FnOnce() -> accesskit::TreeUpdate);
+}
+
+impl ActiveAccessibilityAdapter for accesskit_winit::Adapter {
+    fn update_if_active(&mut self, update: impl FnOnce() -> accesskit::TreeUpdate) {
+        accesskit_winit::Adapter::update_if_active(self, update);
+    }
+}
+
+impl crate::PipelineResult {
+    pub(crate) fn update_inline_accessibility(
+        &mut self,
+        adapter: &mut impl ActiveAccessibilityAdapter,
+    ) {
+        adapter.update_if_active(|| {
+            self.dom.prepare_slot_projections();
+            let focus = elidex_dom_api::focus::current_focus(&self.dom, self.document);
+            elidex_a11y::build_tree_update(&self.dom, self.document, focus)
+        });
+    }
+}
+
 impl App {
     pub(super) fn handle_window_event_inline(
         &mut self,
@@ -169,13 +192,9 @@ impl App {
         };
         // Inline redraw may reuse a display list built before the last DOM mutation.
         if let (Some(state), Some(interactive)) = (&mut self.render_state, &mut self.interactive) {
-            state.a11y_adapter.update_if_active(|| {
-                let document = interactive.pipeline.document;
-                let dom = &mut interactive.pipeline.dom;
-                dom.prepare_slot_projections();
-                let focus = elidex_dom_api::focus::current_focus(dom, document);
-                elidex_a11y::build_tree_update(dom, document, focus)
-            });
+            interactive
+                .pipeline
+                .update_inline_accessibility(&mut state.a11y_adapter);
         }
 
         if let Some(action) = chrome_action {
