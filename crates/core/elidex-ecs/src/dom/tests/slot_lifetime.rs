@@ -79,6 +79,82 @@ fn bulk_removal_updates_slot_discovery_in_the_enclosing_shadow_tree() {
 }
 
 #[test]
+fn bulk_teardown_unlinks_a_slot_reached_through_a_foreign_child_edge() {
+    check_foreign_slot_unlink(ForeignSlotRemoval::Bulk);
+}
+
+#[test]
+fn bulk_teardown_orphans_a_slot_reached_twice_through_a_foreign_child_edge() {
+    check_foreign_slot_unlink(ForeignSlotRemoval::BulkWithSharedChild);
+}
+
+#[test]
+fn single_node_teardown_orphans_a_slot_reached_through_a_foreign_child_edge() {
+    check_foreign_slot_unlink(ForeignSlotRemoval::Single);
+}
+
+#[derive(Clone, Copy)]
+enum ForeignSlotRemoval {
+    Bulk,
+    BulkWithSharedChild,
+    Single,
+}
+
+fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let wrapper = elem(&mut dom, "div");
+    let first = elem(&mut dom, "slot");
+    let second = elem(&mut dom, "slot");
+    let member = elem(&mut dom, "span");
+    let container = elem(&mut dom, "div");
+    assert!(dom.append_child(root, wrapper));
+    assert!(dom.append_child(wrapper, first));
+    assert!(dom.append_child(root, second));
+    assert!(dom.append_child(host, member));
+    let point_at_slot = |dom: &mut EcsDom, node| {
+        dom.edit_slot_topology_fixture(node, |world| {
+            let mut links = world.get::<&mut TreeRelation>(node).unwrap();
+            links.first_child = Some(first);
+            links.last_child = Some(first);
+        });
+    };
+    if matches!(removal, ForeignSlotRemoval::BulkWithSharedChild) {
+        // The second alias is reclaimed before the slot reached via the first.
+        for _ in 0..2 {
+            let alias = elem(&mut dom, "div");
+            assert!(dom.append_child(container, alias));
+            point_at_slot(&mut dom, alias);
+        }
+    } else {
+        point_at_slot(&mut dom, container);
+    }
+    dom.prepare_slot_projections();
+    assert_eq!(dom.current_assigned_slot(member, false), Some(first));
+
+    match removal {
+        ForeignSlotRemoval::Bulk | ForeignSlotRemoval::BulkWithSharedChild => {
+            assert!(dom.despawn_subtree(container));
+            assert!(!dom.contains(first));
+        }
+        ForeignSlotRemoval::Single => {
+            assert!(dom.destroy_entity(container));
+            assert!(dom.contains(first));
+            assert_eq!(dom.get_parent(first), None);
+        }
+    }
+    assert_eq!(
+        (
+            dom.assigned_nodes(second, false),
+            dom.checked_composed_children(second),
+            dom.current_assigned_slot(member, false),
+        ),
+        (vec![member], (vec![member], Ok(())), Some(second)),
+    );
+}
+
+#[test]
 fn detached_foreign_candidate_is_reconsidered_after_the_removal_callback() {
     observe_parent_teardown(false);
 }

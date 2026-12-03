@@ -159,9 +159,20 @@ impl EcsDom {
         let mut child = first_child;
         while let Some(c) = child {
             let next = self.read_rel(c, |rel| rel.next_sibling);
-            self.invalidate_slot_routes(c);
-            self.invalidate_projection_source(c);
-            self.clear_rel(c);
+            if let Some(parent) = self.get_parent(c).filter(|&p| p != entity) {
+                // The child survives as an orphan. Unlink it from its recorded
+                // parent so that parent's surviving assignments are published.
+                if self.version_propagation_suppressed {
+                    let tree = self.slot_tree_root(parent).ok().flatten();
+                    self.invalidate_teardown_parent(Some(parent), tree);
+                }
+                self.detach(c);
+                self.slot_children_changed(parent, c);
+            } else {
+                self.invalidate_slot_routes(c);
+                self.invalidate_projection_source(c);
+                self.clear_rel(c);
+            }
             child = next;
         }
 
@@ -231,24 +242,21 @@ impl EcsDom {
         let mut shadow_trees = std::collections::HashMap::new();
         // Its external parent receives one version bump when the whole unlink finishes.
         let root_parent = self.get_parent(root);
-        let outer_tree = root_parent.and_then(|parent| self.slot_tree_root(parent).ok().flatten());
         self.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
-            let parent = self.get_parent(e);
-            // The walk visits parents first. Carry their physical shadow-tree
-            // identity once, without walking ancestors for each deferred bump.
-            let parent_tree = if e == root {
-                outer_tree
-            } else {
-                parent.and_then(|p| shadow_trees.get(&p).copied())
-            };
+            // Remember even a known absence of a shadow tree. Only a parent
+            // outside the visited prefix needs its own ancestry lookup.
+            let parent_tree = self.get_parent(e).and_then(|p| {
+                shadow_trees
+                    .get(&p)
+                    .copied()
+                    .unwrap_or_else(|| self.slot_tree_root(p).ok().flatten())
+            });
             let tree = if self.is_shadow_root(e) {
                 Some(e)
             } else {
                 parent_tree
             };
-            if let Some(tree) = tree {
-                shadow_trees.insert(e, tree);
-            }
+            shadow_trees.insert(e, tree);
             nodes.push((e, parent_tree));
         });
         // Event-free structural teardown: take the dispatcher out for the whole
@@ -270,17 +278,7 @@ impl EcsDom {
         // `destroy_entity` runs before its parent orphans it (cheaper, and the
         // collected set is already frozen against the link mutations).
         for (entity, parent_tree) in nodes.into_iter().rev() {
-            // This unlink can change the parent's light list and the enclosing
-            // tree's slot discovery before historical assignments are published.
-            if let Some(root) = self
-                .get_parent(entity)
-                .and_then(|p| self.get_shadow_root(p))
-            {
-                self.mark_projection_dirty(root);
-            }
-            if let Some(root) = parent_tree {
-                self.mark_projection_dirty(root);
-            }
+            self.invalidate_teardown_parent(self.get_parent(entity), parent_tree);
             let _ = self.destroy_entity(entity);
         }
         self.focus_clear_suppressed = false;
@@ -297,6 +295,17 @@ impl EcsDom {
             self.set_mutation_dispatcher(dispatcher);
         }
         true
+    }
+
+    // With version propagation suppressed, invalidate both the parent's light
+    // list and the enclosing tree's slot discovery before unlink publication.
+    fn invalidate_teardown_parent(&mut self, parent: Option<Entity>, parent_tree: Option<Entity>) {
+        if let Some(root) = parent.and_then(|p| self.get_shadow_root(p)) {
+            self.mark_projection_dirty(root);
+        }
+        if let Some(root) = parent_tree {
+            self.mark_projection_dirty(root);
+        }
     }
 
     /// Set up a WHATWG HTML §13.4 throwaway fragment build — the prologue
