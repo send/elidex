@@ -7,26 +7,13 @@
 //! event-allocation + dispatch paths don't bloat the user-facing
 //! module.  Mirrors the [`super::websocket_dispatch`] split.
 //!
-//! ## Dispatch through the shared §2.9 VmObject core
+//! ## Event types and listeners
 //!
-//! Every event fires through the shared seam
-//! ([`super::event_target_dispatch_vm::dispatch_vm_simple_event`] for
-//! plain `open` / `error`, [`super::event_target_dispatch_vm::fire_vm_message_event`]
-//! for `message` / named events).  The seam walks the unified
-//! `vm_event_listeners` home, so `on*` handlers + every
-//! `addEventListener` listener (with capture / once / passive /
-//! `{signal}`) fire off one event object, and the GC-root / dispatch-
-//! flag discipline lives there — not here.
-//!
-//! ## §9.2.6 "message vs named" fan-out is emergent
-//!
-//! `onmessage` is an `EventHandler`-kind listener of type `"message"`;
-//! `addEventListener("foo", cb)` is a `Normal`-kind listener of type
-//! `"foo"`.  Dispatching a `MessageEvent` of the parsed `event_type`
-//! at the shared core therefore delivers a default (`message`) event to
-//! `onmessage` + `addEventListener("message")`, and a named event only
-//! to `addEventListener(name)` — exactly WHATWG HTML §9.2.6 without a
-//! hand-coded fan-out.
+//! HTML §9.2.6 dispatch steps 5–6 select the MessageEvent type. The VM
+//! passes the broker's event type to the shared DOM §2.9 dispatcher.
+//! Listener matching uses that type for both handler attributes and
+//! addEventListener registrations. For example, a stream event named
+//! `open` can reach both `onopen` and listeners registered for `open`.
 //!
 //! ## Side-table mutation ordering
 //!
