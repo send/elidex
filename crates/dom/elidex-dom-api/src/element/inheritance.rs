@@ -1,11 +1,5 @@
-//! Element inheritance algorithms — ancestor-walk predicates that
-//! resolve effective state from contributing ancestors.
-//!
-//! Hoisted from `elidex-js` VM host layer per the M4-12 architectural
-//! drift recovery slot `#11-tags-T1-v2-drift-hoist` (D-5): vm/host/
-//! must contain only engine-bound responsibilities (prototype install,
-//! brand check, marshalling). Ancestor-walk algorithms over the DOM
-//! tree are engine-independent and live here.
+//! The DOM getter delegates to [`EcsDom::is_contenteditable`], which also
+//! supplies the inherited editing state for CSS :read-write and :read-only.
 
 use elidex_ecs::{EcsDom, Entity};
 
