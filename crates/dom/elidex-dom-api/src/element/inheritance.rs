@@ -14,11 +14,8 @@ use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 /// The walker checks the element and its ancestors for a `contenteditable`
 /// attribute. It recognizes the empty string, `true` and `plaintext-only` as
 /// editable, matching keywords ASCII case-insensitively. An explicit `false`
-/// stops the walk. Reaching the root without an attribute returns `false`.
-///
-/// Defect (#11-contenteditable-invalid-keyword-inherits): the walker also
-/// stops at an invalid keyword and returns `false`. HTML §6.8.1 gives invalid
-/// and missing values the Inherit state, so both should continue the walk.
+/// stops the walk. Invalid and missing values inherit from the parent.
+/// The walk returns false if it finds no explicit state.
 ///
 /// Defect (#11-ancestor-walk-depth-cap-default): after checking the element,
 /// the walker visits at most [`MAX_ANCESTOR_DEPTH`] parent edges. It returns
@@ -44,11 +41,17 @@ pub fn is_content_editable(dom: &EcsDom, entity: Entity) -> bool {
 
 fn match_contenteditable(dom: &EcsDom, entity: Entity) -> Option<bool> {
     dom.with_attribute(entity, "contenteditable", |raw| {
-        raw.map(|s| {
-            s.eq_ignore_ascii_case("true")
-                || s.eq_ignore_ascii_case("plaintext-only")
-                || s.is_empty()
-        })
+        let value = raw?;
+        if value.is_empty()
+            || value.eq_ignore_ascii_case("true")
+            || value.eq_ignore_ascii_case("plaintext-only")
+        {
+            Some(true)
+        } else if value.eq_ignore_ascii_case("false") {
+            Some(false)
+        } else {
+            None
+        }
     })
 }
 
@@ -131,13 +134,17 @@ mod tests {
     }
 
     #[test]
-    fn unknown_value_short_circuits_as_false_diverging_from_spec() {
-        // HTML §6.8.1 gives the child the Inherit state, so it should inherit
-        // the editable parent. This assertion records the current early return
-        // (#11-contenteditable-invalid-keyword-inherits).
-        let (dom, entities) = dom_with_chain(&[Some("true"), Some("bogus")]);
-        let leaf = *entities.last().unwrap();
-        assert!(!is_content_editable(&dom, leaf));
+    fn invalid_keywords_inherit_the_nearest_explicit_state() {
+        let (dom, nodes) = dom_with_chain(&[
+            Some("true"),
+            Some("bogus"),
+            None,
+            Some("FALSE"),
+            Some(" true "),
+        ]);
+        assert!(is_content_editable(&dom, nodes[1]));
+        assert!(is_content_editable(&dom, nodes[2]));
+        assert!(!is_content_editable(&dom, nodes[4]));
     }
 
     #[test]
