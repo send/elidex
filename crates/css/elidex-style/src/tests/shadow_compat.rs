@@ -642,16 +642,12 @@ fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
     let rule = dom.create_text_ownerless_fixture(":host {color:red}");
     assert!(dom.append_child(style, rule));
     assert!(dom.append_child(root, style));
-    dom.world_mut()
-        .insert_one(wrong, elidex_ecs::ShadowHost { shadow_root: root })
-        .unwrap();
+    dom.set_shadow_redirect_fixture(wrong, root);
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert_ne!(get_style(&dom, wrong).color, CssColor::RED);
     assert_eq!(get_style(&dom, host).color, CssColor::RED);
     // The document element uses the same check during preliminary root resolution.
-    dom.world_mut()
-        .insert_one(html, elidex_ecs::ShadowHost { shadow_root: root })
-        .unwrap();
+    dom.set_shadow_redirect_fixture(html, root);
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert_ne!(get_style(&dom, html).color, CssColor::RED);
 }

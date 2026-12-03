@@ -5,7 +5,6 @@
 //! convention (cleanup tranche 2).  The cloning surface is a
 //! self-contained subgroup of `EcsDom` methods:
 //!
-//! - [`EcsDom::clone_attributes`] — single-entity attribute copy
 //! - [`EcsDom::clone_character_data`] — single-entity Text / Comment payload copy
 //! - [`EcsDom::clone_subtree`] — recursive deep clone (`cloneNode(true)`)
 //! - [`EcsDom::clone_node_shallow`] — shallow clone (`cloneNode(false)`)
@@ -50,29 +49,6 @@ use super::{EcsDom, NewNodeOwner};
 
 impl EcsDom {
     // ---- Node cloning (WHATWG DOM §4.4) ----
-
-    /// Copy every attribute from `src` to `dst`, creating an
-    /// [`Attributes`] component on `dst` if one does not exist.
-    /// No-op if `src` has no attributes or if either entity has been
-    /// destroyed.
-    pub fn clone_attributes(&mut self, src: Entity, dst: Entity) {
-        if !self.all_exist(&[src, dst]) {
-            return;
-        }
-        let snapshot: Option<Attributes> = self
-            .world
-            .get::<&Attributes>(src)
-            .ok()
-            .map(|attrs| (*attrs).clone());
-        let Some(attrs) = snapshot else { return };
-        if self.world.get::<&Attributes>(dst).is_ok() {
-            if let Ok(mut existing) = self.world.get::<&mut Attributes>(dst) {
-                *existing = attrs;
-            }
-        } else {
-            let _ = self.world.insert_one(dst, attrs);
-        }
-    }
 
     /// Copy character data from `src` to `dst`.  Only acts when both
     /// entities share the same character-data [`NodeKind`] —

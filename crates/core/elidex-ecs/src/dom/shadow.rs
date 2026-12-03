@@ -226,6 +226,15 @@ impl EcsDom {
             .filter(|&sr| self.world.contains(sr))
     }
 
+    /// Install an intentionally invalid host redirect for structural-integrity fixtures.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
+        self.world
+            .insert_one(host, ShadowHost { shadow_root: root })
+            .expect("fixture host exists");
+        self.rev_version(host);
+    }
+
     /// Returns the host element of a `ShadowRoot` entity (WHATWG DOM
     /// `ShadowRoot.host`), or `None` if `entity` is not a shadow root.
     ///

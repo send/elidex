@@ -312,7 +312,7 @@ pub struct ShadowRoot {
 ///
 /// Attached to elements that have had `attachShadow()` called on them.
 #[derive(Clone, Copy, Debug)]
-pub struct ShadowHost {
+pub(crate) struct ShadowHost {
     /// The shadow root entity.
     pub shadow_root: Entity,
 }
