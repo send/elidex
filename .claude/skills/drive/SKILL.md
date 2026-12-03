@@ -185,8 +185,9 @@ lane SSoT の冒頭に、次の 10 項目を書く (冒頭が今これでない�
   変わった所だけ更新する。idle の間に auto-compaction が走る。
 - 走っている agent・背景 run がある間は clear しない。`/clear` `/restart` は user の操作。
 - restart の後は session 名が変わる (ref は同じ)。新しい名を PM に知らせる。
-- **PR の land の後は restart してよい区切り** (任意): landing report (§7) を送る前に 10 項目を更新し、report に
-  「restart してよい」の 1 行を入れる。restart するかは PM が決め、打つのは user (上の bullet)。restart の後は §1 から始める。
+- **PR の land の後は restart してよい区切り** (任意): landing report (§7) を送る前に 10 項目を更新し、項目 5
+  (走っている agent・背景 run) が空で、上の bullet の clear しない条件に当たらない時だけ、report に「restart して
+  よい」の 1 行を入れる。走っているものがあれば report はそのまま送り、項目 5 の run を名指す。restart するかは PM が決め、打つのは user (上の bullet)。restart の後は §1 から始める。
 
 ## 10. 止まり方
 
