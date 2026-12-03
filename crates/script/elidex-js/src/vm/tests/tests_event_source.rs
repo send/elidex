@@ -999,13 +999,11 @@ fn add_event_listener_on_non_event_source_is_silent_no_op() {
 }
 
 // ---------------------------------------------------------------------------
-// Shared §2.9 EventTarget integration (#11-realtime-event-listeners)
+// EventSource listener integration (#11-realtime-event-listeners)
 //
-// EventSource's bespoke `addEventListener` + per-instance
-// `event_listeners` registry were replaced by inherited
-// `EventTarget.prototype` methods routing through the shared VmObject
-// dispatch core.  Named events + the §9.2.6 "message vs named" fan-out
-// are now emergent; capture / once / passive / {signal} work for free.
+// These fixtures inject broker events with an explicit type. HTML §9.2.6
+// dispatch steps 5–6 select the type during stream processing. DOM §2.9
+// matches listeners against that type when the VM delivers the event.
 // ---------------------------------------------------------------------------
 
 #[test]
