@@ -2,7 +2,7 @@
 
 Codex CLI session が `/drive` の lane driver を務める時 (PM 872 / 873) の、**道具の差分だけ**を置く。手順と規則の正は
 `/drive` (`.claude/skills/drive/SKILL.md`) と repo `CLAUDE.md` のままで、本 file は書き写さない。読む順は
-repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
+repo `CLAUDE.md` (origin/main の版、`/drive` §1 の 4) → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
 
 名前の出所: git hook の名前は CI/tools の P1 plan memo
 (`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` と `…-p1b.md`、main に着地済み: #677 `d7ea1784`) から取った。memo が変わったら本 file を直す。merge は P1b の `merge-pr` / go token でなく、global の `~/.codex/bin/pr-merge` (PM 1003)。

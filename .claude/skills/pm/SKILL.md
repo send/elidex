@@ -70,7 +70,10 @@ driver が持つのは自分の lane SSoT (`$MEM/project_*.md` の冒頭 block) 
 5. **pmo は PM pass ごとに起こして終える**: pass (§2) ごとに `subagent_type: pmo` で 1 体起こし、その pass の
    記録 (§3.5) と行 8 の定期チェックを 1 つの依頼で渡し、報告を受けたら終える (`SendMessage` で生かし続けない —
    長く生かした pmo は 1 call ごとに積もった context を読み直す)。同時に 2 体を並べない。pass の間に決めたことは
-   次の pass の pmo にまとめて渡し、それまでは §7 の「未記録の決定」と同じ形で turn の本文に残す。日の区切りに
+   決めた時に番号を振り (§7.4)、次の pass の pmo にまとめて渡すまで §7 の「未記録の決定」の形で turn の本文に
+   残す。報告の後に PM の判断が要る項目 (行 9 の triage、「PM 判断待ち」で返った項目) は、PM が決めた後、同じ
+   pass の中で新しい pmo を 1 体起こして適用と pass の表の残りを渡す (pass の表を `$PF` に書くのはその pass の
+   最後の pmo)。日の区切りに
    1 体起こし、`$PF`・台帳・MEMORY Active state を突き合わせて食い違いを報告させる (書き換えは PM が決めてから)。
    pmo が上限報告 (65 ターン前後) で終えたら、その報告と成果物を渡して新しい pmo を 1 体起こす (global 規則の
    「上限は引き継ぎ境界」)。pmo を起こせない時の扱いは §7。
@@ -337,7 +340,8 @@ python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/portfolio_archive.
 `/usr/bin/grep -oE 'Next decision: [0-9]+' /Users/kazuaki/repos/send.sh/elidex-pm-trial/PORTFOLIO-2026-10-26.md | tail -n 1`。
 出力が空なら番号を決めず、pmo に本体と直前の移送を確かめさせる。archive・索引・glob (`PORTFOLIO-*.md`) からは読まない
 (archive も `Next decision:` を含み、glob では本体より後ろに並ぶ)。§7.2 の道具は最後の番号の行を本体に残し、移送の前後で同じことを確かめる。
-番号は渡す時に決める。MEMORY Active state と handoff block は番号を持たず、ここを指す。
+番号は決めた時に振る: 上の読みの数に、turn の本文に残っている「未記録の決定」(まだ pmo に渡していないもの、§1 の 5 / §7)
+の件数を足した数。pmo にはその番号のまま渡す。MEMORY Active state と handoff block は番号を持たず、ここを指す。
 
 ## 8. Pre-flight (提案・指示・slot 文面を出す前の 1 行チェック)
 
@@ -374,7 +378,7 @@ merge の分担、PR body の ratchet の行、landing report、handoff、止ま
 
 brief と `/drive` が食い違ったら `/drive` が正 — 食い違いは brief の誤りとして直す。
 
-Codex driver の lane では、brief に「repo `CLAUDE.md` → `/drive` → `/drive` の `codex.md` の順に読む」と書く。起動は sandbox の flag を渡せる形で、`orca terminal create --worktree path:<lane root> --command "<codex のフルパス> -s workspace-write --add-dir <lane dir> -C <lane root>"` の後に `orca orchestration worker-start --terminal <handle> --keep-open --spec …` (`worker-start --agent codex` は flag を渡せないので使わない、PM 935)。lane SSoT の置き場は `codex.md` で、`$MEM` の lane の file の冒頭に、それを指す pointer の 1 行を pmo に書かせる (PM 912)。
+Codex driver の lane では、brief に「repo `CLAUDE.md` (origin/main の版、`/drive` §1 の 4) → `/drive` → `/drive` の `codex.md` の順に読む」と書く。起動は sandbox の flag を渡せる形で、`orca terminal create --worktree path:<lane root> --command "<codex のフルパス> -s workspace-write --add-dir <lane dir> -C <lane root>"` の後に `orca orchestration worker-start --terminal <handle> --keep-open --spec …` (`worker-start --agent codex` は flag を渡せないので使わない、PM 935)。lane SSoT の置き場は `codex.md` で、`$MEM` の lane の file の冒頭に、それを指す pointer の 1 行を pmo に書かせる (PM 912)。
 
 起動は `orca worktree create --agent claude` / `orca agent launch` (`orca-cli` skill)、Desktop の lane は user が貼る。
 
