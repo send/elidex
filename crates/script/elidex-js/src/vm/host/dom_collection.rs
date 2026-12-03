@@ -67,29 +67,6 @@ use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 
 // -------------------------------------------------------------------------
-// Named item tag allowlist (HTMLCollection only)
-// -------------------------------------------------------------------------
-
-/// Tags whose `name` attribute contributes to
-/// `HTMLCollection.namedItem` lookup per WHATWG §4.2.10.2.1
-/// step 2.2.  `id` matching applies to every Element regardless of
-/// tag; the `name` fallback is restricted to this list so
-/// `<div name="foo">` does NOT surface via `namedItem("foo")`.
-///
-/// Compared via `eq_ignore_ascii_case` against static literals — no
-/// owned lowercase copy is allocated per call (namedItem resolution
-/// invokes this in its inner loop on every indexed access).
-pub(super) fn tag_allows_name_lookup(tag: &str) -> bool {
-    const NAMED_ITEM_TAGS: [&str; 15] = [
-        "a", "area", "button", "form", "fieldset", "iframe", "img", "input", "object", "output",
-        "select", "textarea", "map", "meta", "embed",
-    ];
-    NAMED_ITEM_TAGS
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
-}
-
-// -------------------------------------------------------------------------
 // Prototype registration
 // -------------------------------------------------------------------------
 
@@ -474,8 +451,7 @@ fn with_collection<R>(
 
 /// Resolve the backing entity list for a live collection receiver as
 /// an owned `Vec`. Used by methods that need to hand the slice to JS
-/// (`@@iterator`, `forEach`) or iterate while holding `&mut ctx.vm`
-/// (`namedItem`, which calls `create_element_wrapper`); fast-path
+/// (`@@iterator`, `forEach`); fast-path
 /// methods like `length` / `item(i)` should use [`with_collection`]
 /// directly to avoid the per-call clone.
 fn resolve_receiver_entities(ctx: &mut NativeContext<'_>, id: ObjectId) -> Vec<Entity> {
@@ -588,38 +564,30 @@ fn native_collection_named_item(
     // rejects non-HTMLCollection kinds.
     let (id, _is_html_collection) =
         require_collection_receiver(ctx, this, "namedItem", "HTMLCollection")?;
-    // WebIDL `getter Element? namedItem(DOMString name)` (DOM §4.2.10.2) —
-    // REQUIRED argument; a zero-arg call throws `TypeError` (it does not
-    // return null).
+    collection_named_item(ctx, id, args)
+}
+
+pub(super) fn collection_named_item(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
     let Some(arg) = args.first().copied() else {
-        return Err(VmError::type_error(
-            "Failed to execute 'namedItem' on 'HTMLCollection': 1 argument required, but only 0 present.",
-        ));
+        return Err(VmError::type_error("Failed to execute 'namedItem' on 'HTMLCollection': 1 argument required, but only 0 present."));
     };
-    let key_sid = super::super::coerce::to_string(ctx.vm, arg)?;
-    let key = ctx.vm.strings.get_utf8(key_sid);
-    if key.is_empty() {
-        return Ok(JsValue::Null);
-    }
-    let entities = resolve_receiver_entities(ctx, id);
-    // Pass 1 — id match wins over name match (WHATWG §4.2.10.2 step 2.1).
-    let mut name_hit: Option<Entity> = None;
-    for &e in &entities {
-        let dom = ctx.host().dom();
-        if dom.with_attribute(e, "id", |v| v == Some(key.as_str())) {
-            return Ok(JsValue::Object(ctx.vm.create_element_wrapper(e)));
-        }
-        if name_hit.is_none()
-            && dom.with_tag_name(e, |t| t.is_some_and(tag_allows_name_lookup))
-            && dom.with_attribute(e, "name", |v| v == Some(key.as_str()))
-        {
-            name_hit = Some(e);
-        }
-    }
-    Ok(match name_hit {
-        Some(e) => JsValue::Object(ctx.vm.create_element_wrapper(e)),
-        None => JsValue::Null,
-    })
+    let sid = super::super::coerce::to_string(ctx.vm, arg)?;
+    let vm = &mut *ctx.vm;
+    let key = vm.strings.get(sid);
+    let result = vm
+        .host_data
+        .as_deref()
+        .filter(|h| h.is_bound())
+        .and_then(|h| {
+            vm.live_collection_states
+                .get_mut(&id)?
+                .named_item(h.dom_shared(), key)
+        });
+    Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, result))
 }
 
 // Per-interface `@@iterator` wrappers.
@@ -729,14 +697,6 @@ pub(crate) fn try_indexed_get(
     key: JsValue,
 ) -> Option<Entity> {
     let is_html_collection = matches!(vm.get_object(id).kind, ObjectKind::HtmlCollection);
-    let coll = vm.live_collection_states.get_mut(&id)?;
-    // The API LiveCollection handles every variant uniformly —
-    // `Snapshot` returns its frozen list, every other filter
-    // re-walks (or hits the cache) against `dom`. The Stacked-
-    // Borrows-friendly slice borrow lives inside the API for the
-    // duration of this call.
-    let entities = coll.snapshot(dom);
-
     match key {
         JsValue::Number(n) if n.is_finite() => {
             let trunc = n.trunc();
@@ -745,7 +705,7 @@ pub(crate) fn try_indexed_get(
             } else {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let idx = trunc as usize;
-                entities.get(idx).copied()
+                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
             }
         }
         JsValue::String(sid) => {
@@ -758,34 +718,34 @@ pub(crate) fn try_indexed_get(
             let key_units = vm.strings.get(sid);
             if let Some(idx_u32) = super::super::coerce_format::parse_array_index_u32(key_units) {
                 let idx = idx_u32 as usize;
-                entities.get(idx).copied()
+                vm.live_collection_states.get_mut(&id)?.item(idx, dom)
             } else if !is_html_collection {
                 // Non-canonical-index string on a NodeList → no
                 // named-property path (WHATWG; see HTMLCollection-
                 // only `namedItem` below).
                 None
             } else {
-                // HTMLCollection legacy named property access
-                // (WHATWG HTML §4.2.10): `id` attribute first, then
-                // `name` restricted to the tag allowlist.
-                let key_str = vm.strings.get_utf8(sid);
-                let mut name_hit: Option<Entity> = None;
-                let mut id_hit: Option<Entity> = None;
-                for &e in entities {
-                    if dom.with_attribute(e, "id", |v| v == Some(key_str.as_str())) {
-                        id_hit = Some(e);
-                        break;
-                    }
-                    if name_hit.is_none()
-                        && dom.with_tag_name(e, |t| t.is_some_and(tag_allows_name_lookup))
-                        && dom.with_attribute(e, "name", |v| v == Some(key_str.as_str()))
-                    {
-                        name_hit = Some(e);
-                    }
+                if !named_property_visible(vm, id, sid) {
+                    return None;
                 }
-                id_hit.or(name_hit)
+                vm.live_collection_states
+                    .get_mut(&id)?
+                    .named_item(dom, key_units)
             }
         }
         _ => None,
     }
+}
+
+/// Web IDL named property visibility, steps 2–5, for HTMLCollection.
+pub(super) fn named_property_visible(
+    vm: &VmInner,
+    id: ObjectId,
+    sid: super::super::value::StringId,
+) -> bool {
+    vm.get_object(id)
+        .storage
+        .get(PropertyKey::String(sid), &vm.shapes)
+        .is_none()
+        && !super::named_property_exotic::key_on_prototype_chain(vm, id, sid)
 }

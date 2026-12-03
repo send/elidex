@@ -716,29 +716,17 @@ fn tabindex_with_trailing_junk_grants_focusability() {
 }
 
 #[test]
-fn removal_clears_focus_in_wide_dom_past_index_cap() {
-    // Regression (Codex R12 F3): the removal focus-clear rode inside
-    // `fire_after_remove`, which `remove_child` calls only when
-    // `index_in_parent` returns `Some`. `index_in_parent` returns `None` past
-    // `MAX_ANCESTOR_DEPTH` previous siblings (a wide-but-valid DOM), so the
-    // §2.1.4 reset was skipped and reattach resurrected `activeElement`. The
-    // clear is now run via the `else` fallback independent of the index.
+fn removal_clears_focus_in_wide_dom() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
     let parent = connect_el(&mut dom, doc, "div");
-    // MAX_ANCESTOR_DEPTH + 1 leading siblings so the focused child's
-    // `index_in_parent` walk exceeds the cap and returns `None`.
-    for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
-        let sib = dom.create_element_ownerless_fixture("span", Attributes::default());
-        let _ = dom.append_child(parent, sib);
-    }
+    let siblings: Vec<_> = (0..=elidex_ecs::MAX_ANCESTOR_DEPTH)
+        .map(|_| dom.create_element_ownerless_fixture("span", Attributes::default()))
+        .collect();
+    assert!(dom.insert_children_before(parent, &siblings, None));
     let focused = dom.create_element_ownerless_fixture("input", Attributes::default());
     let _ = dom.append_child(parent, focused);
-    assert_eq!(
-        dom.index_in_parent(focused),
-        None,
-        "the focused child is past the index cap (precondition for the bug)"
-    );
+    assert_eq!(dom.index_in_parent(focused), Some(siblings.len()));
     set_focus_bit(&mut dom, Some(focused));
     assert_eq!(current_focus(&dom, doc), Some(focused));
 
@@ -747,10 +735,7 @@ fn removal_clears_focus_in_wide_dom_past_index_cap() {
         .world()
         .get::<&ElementState>(focused)
         .is_ok_and(|s| s.contains(ElementState::FOCUS));
-    assert!(
-        !still_set,
-        "wide-DOM removal clears the FOCUS bit even when index_in_parent is None"
-    );
+    assert!(!still_set, "wide-DOM removal clears the FOCUS bit");
 }
 
 // ---- §6.6.4 get the focusable area / focus delegate (PR-A1) ----

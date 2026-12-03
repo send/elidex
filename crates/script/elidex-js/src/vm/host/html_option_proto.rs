@@ -25,8 +25,8 @@
 //! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
 //!   approximation; dirty-tracked semantics land with
 //!   `elidex-form::OptionState`).
-//! - `index` — read-only index of this option in the parent
-//!   `<select>` / `<datalist>`'s flat option list (-1 if no parent).
+//! - `index` — read-only position in the select element’s list of options,
+//!   or zero if this option belongs to no such list.
 //! - `form` — read-only walks up via the parent `<select>` and
 //!   uses `elidex_form::find_form_ancestor`.
 
@@ -339,13 +339,8 @@ fn native_option_get_index(
     let Some(entity) = require_option_receiver(ctx, this, "index")? else {
         return Ok(JsValue::Number(-1.0));
     };
-    // HTML §4.10.10 `option.index` algorithm hoisted to
-    // `elidex_form::find_option_index_in_tree` per CLAUDE.md
-    // "Layering mandate" — the ancestor walk + descendant counter
-    // is engine-independent and was previously a `walk_options`
-    // recursion + `find_options_container` ancestor walk inline
-    // here.
-    let idx = elidex_form::find_option_index_in_tree(ctx.host().dom(), entity).unwrap_or(-1);
+    // HTML #concept-option-index gives zero for options outside a list.
+    let idx = elidex_form::find_option_index_in_tree(ctx.host().dom(), entity).unwrap_or(0);
     Ok(JsValue::Number(f64::from(idx)))
 }
 
