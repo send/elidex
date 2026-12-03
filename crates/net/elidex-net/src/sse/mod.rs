@@ -40,9 +40,8 @@ impl SseId {
 pub enum SseEvent {
     /// HTTP connection established with `text/event-stream` content type.
     Connected {
-        /// URL after all HTTP 3xx redirects have been resolved.  Renderer
-        /// feeds this to WHATWG HTML §9.2 "Dispatch the event"
-        /// `MessageEvent.origin` serialization.
+        /// Final stream URL after redirects. HTML §9.2.6 dispatch step 5 uses
+        /// its origin for MessageEvent.origin.
         final_url: url::Url,
     },
     /// Server-sent event received.

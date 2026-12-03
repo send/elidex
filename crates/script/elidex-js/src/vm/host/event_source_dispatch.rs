@@ -116,11 +116,9 @@ pub(super) fn dispatch_sse_event(
         if matches!(state.ready_state, SseReadyState::Closed) {
             return;
         }
-        // Broker emits the cumulative sticky value per WHATWG §9.2.6 step 11 —
-        // unconditional propagation (independent of any listener) matches both
-        // `id:\n` (empty resets) and the multi-event accumulator.  Updated in
-        // place (reuse the buffer) so a high-volume stream avoids a per-event
-        // String realloc; `fire_vm_message_event` also reads it (`&str`) below.
+        // Copy the cumulative ID supplied with this broker event. HTML §9.2.6
+        // dispatch step 1 retains the parser's ID buffer across events, and
+        // step 5 initializes lastEventId from the event source's ID string.
         state.last_event_id.clear();
         state.last_event_id.push_str(last_event_id);
         state.origin_sid

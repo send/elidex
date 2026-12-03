@@ -365,9 +365,8 @@ fn onmessage_fires_for_default_message_event_type() {
 
 #[test]
 fn onmessage_does_not_fire_for_named_events() {
-    // §9.2 "Dispatch the event": `event: notification` named
-    // events fire only to `addEventListener("notification", ...)`,
-    // NOT to `onmessage`.
+    // HTML §9.2.6 dispatch step 6 uses a nonempty event type buffer as the type.
+    // The injected notification therefore does not match the message handler.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._count = 0; \
@@ -486,13 +485,9 @@ fn message_event_origin_is_event_source_url_origin() {
 
 #[test]
 fn message_event_origin_reflects_final_url_after_redirect() {
-    // WHATWG HTML §9.2 "Dispatch the event": `MessageEvent.origin`
-    // is the serialization of the FINAL URL's origin (i.e. after
-    // all HTTP 3xx redirects).  The broker's `connect_sse_stream`
-    // follows redirects internally and surfaces the resolved URL
-    // through `SseEvent::Connected { final_url }`; the dispatcher
-    // refreshes `state.origin_sid` from it so post-Connected
-    // message events observe the redirect-changed origin.
+    // HTML §9.2.6 dispatch step 5 sets origin from the final stream URL.
+    // This fixture supplies the redirected URL in Connected and checks the
+    // origin of the next message.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -600,11 +595,9 @@ fn message_event_origin_refreshes_on_reconnect_with_different_redirect() {
 
 #[test]
 fn last_event_id_sticky_across_messages() {
-    // §9.2.6 step 11: broker's `take_event` emits the cumulative
-    // sticky value per event.  The VM-side state mirrors the
-    // broker so a `addEventListener` listener that fires AFTER an
-    // event without `id:` still sees the previous sticky value
-    // delivered as `e.lastEventId`.
+    // HTML §9.2.6 dispatch step 1 retains the last event ID buffer and
+    // step 5 uses the resulting string for lastEventId. The fixture injects
+    // the same broker-supplied ID twice and checks both delivered events.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._ids = []; \
@@ -621,9 +614,7 @@ fn last_event_id_sticky_across_messages() {
                 last_event_id: "evt-1".to_string(),
             },
         );
-        // Second event WITHOUT `id:` line — broker emits the
-        // cumulative sticky value "evt-1" again, so the VM still
-        // sees "evt-1" on the second dispatch.
+        // Model the broker payload for a subsequent event without an id field.
         inject_sse_event_and_tick(
             vm,
             0,
@@ -672,10 +663,9 @@ fn add_event_listener_fires_named_event() {
 
 #[test]
 fn add_event_listener_for_message_fires_alongside_onmessage() {
-    // §9.2 "Dispatch the event": message events fire BOTH onmessage AND
-    // addEventListener("message", ...) listeners (the on* handler
-    // is the implicit `addEventListener("message", ...)` per
-    // EventHandler IDL §8.1.8.1).
+    // HTML §9.2.6 dispatch step 8 dispatches at an EventSource whose state
+    // is not CLOSED. Both the active onmessage handler (HTML §8.1.8.1) and
+    // the registered message listener match this injected event (DOM §2.9).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._who = []; \
@@ -1023,11 +1013,9 @@ fn add_event_listener_on_non_event_source_is_silent_no_op() {
 
 #[test]
 fn named_event_delivers_to_add_event_listener_only_not_onmessage() {
-    // WHATWG HTML §9.2.6: a server `event: notify` line fires a
-    // MessageEvent of type "notify" — delivered to
-    // addEventListener("notify") but NOT to onmessage (which is the
-    // "message"-type EventHandler listener).  Emergent from dispatching
-    // the parsed type at the shared core.
+    // The injected notify type corresponds to HTML §9.2.6 dispatch step 6.
+    // DOM §2.9 matches the notify listener by type. The message handler
+    // has a different type (HTML §9.2.2).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._named = []; globalThis._msg = 0; \
