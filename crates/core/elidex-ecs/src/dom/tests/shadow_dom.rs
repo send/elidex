@@ -748,14 +748,21 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
             let child = elem(&mut dom, "span");
             assert!(dom.append_child(root, child));
         }
-        let before = dom.slot_work_fixture();
-        assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
-        let after = dom.slot_work_fixture();
-        let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
-        eprintln!("publication names={names} wrappers={wrappers} edges={edges} lookups={lookups} writes={writes}");
-        assert_eq!(lookups, names * 2 + 1);
-        assert_eq!(writes, names + 1);
-        assert!(edges >= 2 * names + wrappers && edges <= 3 * (names * 2 + wrappers + 4));
+        for cold in [false, true] {
+            if cold {
+                dom.retire_root_projection(root);
+            }
+            let before = dom.slot_work_fixture();
+            assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
+            let after = dom.slot_work_fixture();
+            let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
+            assert_eq!(lookups, if cold { names * 2 + 1 } else { 0 });
+            assert_eq!(writes, names + 1);
+            if cold {
+                assert!(edges >= 2 * names + wrappers);
+            }
+            assert!(edges <= 3 * (names * 2 + wrappers + 4));
+        }
         assert_eq!(dom.current_assigned_slot(member, true), None);
         assert_eq!(dom.current_assigned_slot(member, false), Some(slot));
         assert!(dom.assigned_nodes(duplicate, false).is_empty());
