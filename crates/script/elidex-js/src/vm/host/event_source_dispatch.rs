@@ -99,13 +99,9 @@ pub(super) fn dispatch_sse_event(
         let Some(state) = hd.event_source_states.get_mut(&instance) else {
             return;
         };
-        // A message must NOT fire on a CLOSED source (§9.2.6 / §9.2.9) — mirrors
-        // the `dispatch_sse_connected` / `fire_sse_error` CLOSED guards (Codex
-        // R2b-B). Without this a buffered event still in the NetworkHandle at the
-        // time the user `close()`d (or a fatal error CLOSED the source) would fire
-        // on the closed EventSource. Pairs with `es_keepalive` never rooting a
-        // CLOSED source on `has_queued_task` (R2b-A): the queued task is dropped
-        // here, so the wrapper is safely collectible.
+        // HTML §9.2.6 dispatch step 8 checks readyState when the queued task
+        // runs. Drop the queued message if close() or a fatal error closed
+        // the source before delivery.
         if matches!(state.ready_state, SseReadyState::Closed) {
             return;
         }
