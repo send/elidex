@@ -100,63 +100,7 @@ impl EcsDom {
             == SlotAssignmentMode::Manual;
         let by_name = self.discover_slots(host, root, manual, &mut projection);
         if manual {
-            let reachable: HashSet<_> = light.into_iter().collect();
-            let mut other_parents = HashMap::new();
-            for (&slot, (admitted, status)) in &mut projection.buckets {
-                let Ok(nodes) = self.world.get::<&ManualNodes>(slot) else {
-                    continue;
-                };
-                for &child in &nodes.0 {
-                    // A repeated edge can point back into the verified prefix.
-                    let verified = reachable.contains(&child);
-                    if !verified && light_status.is_err_and(|stop| stop.entity() == child) {
-                        *status = light_status;
-                        break;
-                    }
-                    match self.get_parent(child) {
-                        None if self
-                            .world
-                            .get::<&crate::components::TreeRelation>(child)
-                            .is_ok() =>
-                        {
-                            continue
-                        }
-                        Some(parent) if parent != host => {
-                            let (siblings, stop) =
-                                other_parents.entry(parent).or_insert_with(|| {
-                                    let mut children = HashSet::new();
-                                    let stop = self.walk_structural_children(parent, parent, |n| {
-                                        children.insert(n);
-                                    });
-                                    (children, stop)
-                                });
-                            if siblings.contains(&child) {
-                                continue;
-                            }
-                            *status = Err(stop
-                                .err()
-                                .unwrap_or(StructuralStop::InconsistentLink(child)));
-                            break;
-                        }
-                        None => {
-                            *status = Err(StructuralStop::MissingRelation(child));
-                            break;
-                        }
-                        _ => {}
-                    }
-                    if child == slot
-                        || !verified
-                        || self.world.get::<&ManualSlot>(child).map(|s| s.0) != Ok(slot)
-                    {
-                        *status = Err(light_status
-                            .err()
-                            .unwrap_or(StructuralStop::InconsistentLink(child)));
-                        break;
-                    }
-                    admitted.push(child);
-                    projection.inverse.insert(child, slot);
-                }
-            }
+            self.project_manual_members(host, light, light_status, &mut projection);
         } else {
             for &slot in by_name.values() {
                 projection
@@ -188,6 +132,72 @@ impl EcsDom {
                 .all(|(_, status)| status.is_ok());
         Ok(projection)
     }
+
+    fn project_manual_members(
+        &self,
+        host: Entity,
+        light: Vec<Entity>,
+        light_status: Result<(), StructuralStop>,
+        projection: &mut SlotProjection,
+    ) {
+        let reachable: HashSet<_> = light.into_iter().collect();
+        let mut other_parents = HashMap::new();
+        for (&slot, (admitted, status)) in &mut projection.buckets {
+            let Ok(nodes) = self.world.get::<&ManualNodes>(slot) else {
+                continue;
+            };
+            for &child in &nodes.0 {
+                // A repeated edge can point back into the verified prefix.
+                let verified = reachable.contains(&child);
+                if !verified && light_status.is_err_and(|stop| stop.entity() == child) {
+                    *status = light_status;
+                    break;
+                }
+                match self.get_parent(child) {
+                    None if self
+                        .world
+                        .get::<&crate::components::TreeRelation>(child)
+                        .is_ok() =>
+                    {
+                        continue
+                    }
+                    Some(parent) if parent != host => {
+                        let (siblings, stop) = other_parents.entry(parent).or_insert_with(|| {
+                            let mut children = HashSet::new();
+                            let stop = self.walk_structural_children(parent, parent, |n| {
+                                children.insert(n);
+                            });
+                            (children, stop)
+                        });
+                        if siblings.contains(&child) {
+                            continue;
+                        }
+                        *status = Err(stop
+                            .err()
+                            .unwrap_or(StructuralStop::InconsistentLink(child)));
+                        break;
+                    }
+                    None => {
+                        *status = Err(StructuralStop::MissingRelation(child));
+                        break;
+                    }
+                    _ => {}
+                }
+                if child == slot
+                    || !verified
+                    || self.world.get::<&ManualSlot>(child).map(|s| s.0) != Ok(slot)
+                {
+                    *status = Err(light_status
+                        .err()
+                        .unwrap_or(StructuralStop::InconsistentLink(child)));
+                    break;
+                }
+                admitted.push(child);
+                projection.inverse.insert(child, slot);
+            }
+        }
+    }
+
     pub(super) fn discover_slots(
         &self,
         host: Entity,
