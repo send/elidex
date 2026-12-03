@@ -262,24 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn same_name_builtin_definition_does_not_match_an_autonomous_candidate() {
-        let mut registry = CustomElementRegistry::new();
-        registry
-            .define(CustomElementDefinition::new(
-                "plastic-button".to_owned(),
-                1,
-                vec![],
-                Some("button".to_owned()),
-            ))
-            .unwrap();
-        assert!(!sync_autonomous_definition_matches(
-            &registry,
-            "plastic-button",
-            "plastic-button"
-        ));
-    }
-
-    #[test]
     fn customized_builtin_upgrades_only_matching_base_local_name() {
         // Codex #329 R5 (P2): the parser marks any `is=`-bearing element as a
         // candidate, but a customized built-in upgrades only when its local
@@ -354,6 +336,26 @@ mod clone_creation_pass_tests {
             )
             .unwrap();
         el
+    }
+
+    #[test]
+    fn clone_keeps_is_when_same_name_builtin_definition_does_not_match() {
+        let mut registry = CustomElementRegistry::new();
+        registry
+            .define(CustomElementDefinition::new(
+                "plastic-button".to_owned(),
+                1,
+                vec![],
+                Some("button".to_owned()),
+            ))
+            .unwrap();
+        let mut dom = EcsDom::new();
+        let el = marked(&mut dom, "plastic-button", Some("other-el"));
+        let candidates =
+            apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
+        assert!(candidates.is_empty());
+        let state = dom.world().get::<&CustomElementState>(el).unwrap();
+        assert_eq!(state.is_value(), Some("other-el"));
     }
 
     #[test]
