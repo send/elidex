@@ -544,6 +544,93 @@ mod tests {
 
     use crate::build_pipeline_interactive;
 
+    #[test]
+    fn script_only_slot_assignment_redraws_the_current_frame() {
+        use super::super::test_support::{build_test_content_state, count_display_lists};
+        use elidex_plugin::CssColor;
+        use elidex_render::DisplayItem;
+        let (mut state, browser) = build_test_content_state(
+            "<section id='a'><b id='x' style='display:block;background:red;width:12px;height:12px'></b></section><section id='b'></section>",
+            "",
+        );
+        let setup = state.pipeline.eval_script(r"
+            function slots(host) {
+                var r = host.attachShadow({mode:'open',slotAssignment:'manual'});
+                var s = document.createElement('slot'); r.appendChild(s);
+                var gap = document.createElement('div'); gap.style.height = '40px'; r.appendChild(gap);
+                var t = document.createElement('slot'); r.appendChild(t);
+                return [s,t];
+            }
+            window.x = document.getElementById('x');
+            window.aSlots = slots(document.getElementById('a'));
+            window.bSlots = slots(document.getElementById('b'));
+            window.aSlots[0].assign(window.x);
+        ");
+        assert!(setup.error.is_none(), "{:?}", setup.error);
+        state.re_render();
+        count_display_lists(&browser);
+        let hosts = ["a", "b"].map(|id| {
+            state
+                .pipeline
+                .dom
+                .find_by_id(state.pipeline.document, id)
+                .unwrap()
+        });
+        let versions = |state: &super::ContentState| {
+            [hosts[0], hosts[1], state.pipeline.document]
+                .map(|e| state.pipeline.dom.inclusive_descendants_version(e))
+        };
+        let red_top = |state: &super::ContentState| {
+            state
+                .pipeline
+                .display_list
+                .iter()
+                .find_map(|item| match item {
+                    DisplayItem::SolidRect { rect, color } if *color == CssColor::RED => {
+                        Some(rect.origin.y)
+                    }
+                    _ => None,
+                })
+        };
+        let initial_y = red_top(&state).expect("the initial frame paints the assigned child");
+        let mut frame = std::time::Instant::now();
+        for (script, changed, expected_y) in [
+            (
+                "window.aSlots[1].assign(window.x)",
+                [true, false, true],
+                Some(initial_y + 40.),
+            ),
+            (
+                "window.aSlots[1].assign(window.x)",
+                [false, false, false],
+                Some(initial_y + 40.),
+            ),
+            (
+                "window.bSlots[0].assign(window.x)",
+                [true, true, true],
+                None,
+            ),
+        ] {
+            let before = versions(&state);
+            assert_eq!(before[2], state.last_render_dom_version);
+            let result = state.pipeline.eval_script(script);
+            assert!(result.error.is_none(), "{:?}", result.error);
+            let after = versions(&state);
+            assert_eq!(
+                std::array::from_fn::<_, 3, _>(|i| before[i] != after[i]),
+                changed
+            );
+            assert!(state.pipeline.runtime.next_timer_deadline().is_none());
+            assert!(!state.pipeline.animation_engine.has_active());
+            assert!(!state.pipeline.runtime.has_pending_scroll());
+            assert!(!state.pipeline.has_dirty_canvas());
+            assert!(super::pump_turn(&mut state, &mut frame).is_continue());
+            assert_eq!(count_display_lists(&browser), usize::from(changed[2]));
+            assert_eq!(red_top(&state), expected_y);
+            assert_eq!(state.last_render_dom_version, after[2]);
+        }
+    }
+
     /// Regression (S5-6b flip): a turn whose ONLY visible effect is a
     /// `window.scrollTo` moves NO DOM-tree version, so the event loop's
     /// inclusive-descendants version-delta render-dirty check (event_loop.rs
