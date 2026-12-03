@@ -5,7 +5,7 @@
 //! - per-element brand-check + prototype identity
 //! - HTMLHeading shared across h1-h6 (single prototype)
 //! - HTMLQuote shared across blockquote+q
-//! - `<title>.text` textContent alias (round-trip + replaces children)
+//! - `<title>.text` child text getter and replace-all setter
 //! - `<base>.href` URL-resolve-fallback-to-raw + plain `<base>.target`
 //! - `<meta>` 6 string-reflect (incl. camelCase IDL → hyphen attr)
 //! - `<style>.{media,type}` reflect + `<style>.sheet` wrapper identity
@@ -151,7 +151,7 @@ fn p_does_not_match_picture_substring() {
 }
 
 // =====================================================================
-// HTMLTitleElement.text — textContent alias
+// HTMLTitleElement.text — child text getter and replace-all setter
 // =====================================================================
 
 #[test]
@@ -160,6 +160,17 @@ fn title_text_get_returns_text_content() {
          t.textContent = 'My Page'; \
          t.text;");
     assert_eq!(out, "My Page");
+}
+
+#[test]
+fn title_text_reads_only_direct_text_children() {
+    let out = run("var t = document.createElement('title'); \
+         t.appendChild(document.createTextNode(' first ')); \
+         var span = document.createElement('span'); span.textContent = 'nested'; \
+         t.appendChild(span); t.appendChild(document.createComment('comment')); \
+         t.appendChild(document.createTextNode(' last ')); \
+         t.text;");
+    assert_eq!(out, " first  last ");
 }
 
 #[test]

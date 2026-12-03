@@ -75,17 +75,12 @@
 //! WebSocket inherits from EventTarget (WebSockets §3.1). Its prototype
 //! chains to EventTarget.prototype, where instances find `addEventListener`.
 //!
-//! ### Spec divergence note: `close()` with no code argument
+//! ### Closing handshake with neither code nor reason
 //!
-//! WHATWG §9.3.4 specifies that calling `close()` with no `code`
-//! argument should produce a close frame with no body (the remote
-//! observes `CloseEvent.code == 1005`).  The broker's
-//! `WsCommand::Close(u16, String)` requires a `u16`, so Phase 1
-//! always sends `Close(1000, "")` for the bare `close()` case.  This
-//! is a wire-visible divergence — the remote sees code 1000 instead
-//! of "no status received".  Full §9.3.4 fidelity would require the
-//! broker to support a no-body close variant; tracked separately if
-//! WPT calls it out.
+//! When starting the closing handshake, WebSockets §3.1 close step 3
+//! requires an empty Close message body if both arguments are absent.
+//! The broker command carries a mandatory status code, so the VM supplies
+//! 1000 for bare `close()` (#11-websocket-close-absent-status).
 
 #![cfg(feature = "engine")]
 
@@ -283,10 +278,11 @@ pub(super) fn require_websocket_this(
 /// 1. Coerce `url` arg via `ToString`; parse via `url::Url::parse` —
 ///    SyntaxError on parse failure (§9.3.1 "throw a SyntaxError").
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
-///    `https`→`wss` promotion (§9.3.1 step 6).
-/// 3. `elidex_api_ws::validate_ws_url(&url)` — scheme check (ws/wss
-///    only), fragment rejection (§9.3.1 step 7), engine-local SSRF
-///    gate.  Any failure → SyntaxError.
+///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
+/// 3. `elidex_api_ws::validate_ws_url(&url)` checks the scheme and fragment
+///    (WebSockets §3.1 constructor steps 6–7) and applies an engine-local SSRF
+///    check. The VM raises an ECMAScript SyntaxError for validation failures.
+///    Steps 6–7 require a SyntaxError DOMException (#11-host-syntaxerror-domexception).
 /// 4. Parse `protocols` arg (`DOMString | sequence<DOMString>`) and
 ///    validate it with `elidex_api_ws::validate_ws_protocols` (WebSockets
 ///    §3.1 constructor step 9).  Empty / non-token / duplicate → SyntaxError.
@@ -787,16 +783,17 @@ impl Frame {
 // `close(code?, reason?)`
 // ---------------------------------------------------------------------------
 
-/// `WebSocket.prototype.close(code?, reason?)` per WHATWG WebSockets
-/// §9.3.4.
-///
-/// Validation (runs BEFORE the state check so a CLOSING/CLOSED
-/// receiver still surfaces a bad-arg `InvalidAccessError` /
-/// `SyntaxError` — close() steps 1–2 precede the step 3 state check):
-/// - `code` `u16`, if present, must equal 1000 or fall in 3000..=4999.
-///   Anything else → `InvalidAccessError` (per §9.3.4 step 1).
-/// - `reason` `USVString`, if present, must be ≤ 123 **UTF-8 bytes**
-///   (NOT char count) → `SyntaxError` otherwise.
+/// WebSockets §3.1 close(code, reason) validates the arguments before
+/// branching on connection state in step 3.
+/// - Web IDL ConvertToInt step 7 clamps the `[Clamp] unsigned short` code
+///   to 0..=65535 and rounds to the nearest integer, with ties going to even.
+///   Close step 1 accepts 1000 and 3000..=4999 and raises InvalidAccessError
+///   for any other supplied code. The VM's `to_uint16` truncates and wraps
+///   modulo 65536, so it rejects 999.5 as 999 where the binding accepts it
+///   as 1000 (#11-webidl-integer-conversion-canonical).
+/// - Step 2 checks the UTF-8 length of a supplied reason. Above 123 bytes,
+///   the VM raises an ECMAScript SyntaxError where step 2.2 requires a
+///   SyntaxError DOMException (#11-host-syntaxerror-domexception).
 ///
 /// After validation:
 /// - If already `CLOSING` or `CLOSED`, no-op (idempotent).
@@ -806,10 +803,8 @@ impl Frame {
 ///   `WsEvent::Closed{code, reason, was_clean}` back through
 ///   `dispatch_realtime_event`.
 ///
-/// Spec divergence: when `code` is omitted, this Phase 1 impl sends
-/// `Close(1000, "")` (see module-level doc).  Wire-observable code on
-/// the remote will be 1000, not the spec's "no status received"
-/// (1005).
+/// For the bare-call status code defect, see the module's closing-handshake
+/// note (#11-websocket-close-absent-status).
 fn native_ws_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -818,13 +813,8 @@ fn native_ws_close(
     let id = require_websocket_this(ctx, this, "close")?;
 
     // ---- Code arg coercion + range check ----
-    // WebIDL `unsigned short` semantics — `ToNumber` then modulo-2^16
-    // truncation, no `[EnforceRange]`.  But the spec close algorithm
-    // says: "If code is present, but is neither an integer equal to
-    // 1000 nor an integer in the range 3000 to 4999, inclusive, throw
-    // an InvalidAccessError DOMException."  Coerce to u16 via
-    // ToUint16, then check the literal value (post-mod-2^16) against
-    // the spec's allowed ranges.
+    // This conversion lacks the binding's clamp and ties-to-even rounding
+    // (#11-webidl-integer-conversion-canonical).
     let (code, code_provided) = match args.first().copied() {
         None | Some(JsValue::Undefined) => (1000_u16, false),
         Some(v) => (super::super::coerce::to_uint16(ctx.vm, v)?, true),

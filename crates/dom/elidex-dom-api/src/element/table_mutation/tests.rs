@@ -120,6 +120,104 @@ fn insert_row_implicit_tbody() {
 }
 
 #[test]
+fn table_rows_excludes_foreign_rows_and_sections() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    let table = make_table(&mut dom);
+    create_thead(table, &mut dom);
+    let second = dom.create_element_ownerless_fixture("thead", Attributes::default());
+    assert!(dom.append_child(table, second));
+    let mut foreign = |tag| {
+        dom.create_element_ns(
+            tag,
+            Namespace::Svg,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        )
+    };
+    let decoy = foreign("tr");
+    let section = foreign("thead");
+    let real = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    let hidden = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(second, decoy));
+    assert!(dom.append_child(second, real));
+    assert!(dom.append_child(table, section));
+    assert!(dom.append_child(section, hidden));
+    assert_eq!(row_index(real, &dom), 0);
+    assert_eq!(row_index(hidden, &dom), -1);
+}
+
+#[test]
+fn table_rows_row_index_requires_html_table_ancestor() {
+    let mut dom = EcsDom::new();
+    let table = dom.create_element_ns(
+        "table",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    let direct = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(table, direct));
+    let first = dom.create_element_ownerless_fixture("thead", Attributes::default());
+    let second = dom.create_element_ownerless_fixture("thead", Attributes::default());
+    assert!(dom.append_child(table, first));
+    assert!(dom.append_child(table, second));
+    let row = dom.create_element_ownerless_fixture("tr", Attributes::default());
+    assert!(dom.append_child(second, row));
+    assert_eq!(row_index(row, &dom), -1);
+    assert_eq!(row_index(direct, &dom), -1);
+}
+
+#[test]
+fn table_rows_insert_attaches_populated_implicit_tbody() {
+    use elidex_ecs::{MutationDispatcher, MutationEvent};
+
+    struct CheckInsertion;
+    impl MutationDispatcher for CheckInsertion {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if let MutationEvent::Insert { node, .. } = *event {
+                if dom.has_tag(node, "tbody") {
+                    assert!(dom.first_child_with_tag(node, "tr").is_some());
+                }
+            }
+        }
+    }
+
+    let mut dom = EcsDom::new();
+    let table = make_table(&mut dom);
+    dom.set_mutation_dispatcher(Box::new(CheckInsertion));
+    let row = insert_row_into_table(table, &mut dom, -1).unwrap();
+    assert!(dom.has_tag(dom.get_parent(row).unwrap(), "tbody"));
+}
+
+#[test]
+fn table_rows_insert_uses_last_tbody_beyond_ten_thousand_children() {
+    let mut dom = EcsDom::new();
+    let table = make_table(&mut dom);
+    let last = create_tbody(table, &mut dom);
+    let mut front = last;
+    for _ in 0..10_000 {
+        let comment = dom.create_comment_ownerless_fixture("");
+        assert!(dom.insert_before(table, comment, front));
+        front = comment;
+    }
+    let first = dom.create_element_ownerless_fixture("tbody", Attributes::default());
+    assert!(dom.insert_before(table, first, front));
+    let row = insert_row_into_table(table, &mut dom, 0).unwrap();
+    assert_eq!(dom.get_parent(row), Some(last));
+    assert!(dom.child_list_uncapped(first).is_empty());
+}
+
+#[test]
+fn table_rows_delete_minus_one_on_empty_table_succeeds() {
+    let mut dom = EcsDom::new();
+    let table = make_table(&mut dom);
+    delete_row_from_table(table, &mut dom, -1).unwrap();
+    assert!(dom.child_list_uncapped(table).is_empty());
+    assert!(delete_row_from_table(table, &mut dom, 0).is_err());
+}
+
+#[test]
 fn insert_row_bounds_check() {
     let mut dom = EcsDom::new();
     let table = make_table(&mut dom);

@@ -373,6 +373,44 @@ fn title_child_text_only() {
 }
 
 #[test]
+fn title_child_text_reads_beyond_ten_thousand_siblings() {
+    let mut dom = EcsDom::new();
+    let title = dom.create_element_ownerless_fixture("title", Attributes::default());
+    for _ in 0..10_000 {
+        let comment = dom.create_comment_ownerless_fixture("");
+        dom.append_child(title, comment);
+    }
+    let last = dom.create_text_ownerless_fixture("last");
+    dom.append_child(title, last);
+    assert_eq!(child_text_content(title, &dom), "last");
+}
+
+#[test]
+fn title_child_text_excludes_generated_prefix() {
+    use elidex_css::{parse_stylesheet, Origin};
+    use elidex_ecs::{PseudoElementMarker, TextContent};
+    use elidex_plugin::Size;
+
+    let (mut dom, doc, _) = setup_document();
+    let html = dom.first_child_with_tag(doc, "html").unwrap();
+    let body = dom.first_child_with_tag(html, "body").unwrap();
+    let title = dom.create_element_ownerless_fixture("title", Attributes::default());
+    dom.append_child(body, title);
+    let page = dom.create_text_ownerless_fixture("Page");
+    dom.append_child(title, page);
+    let css = parse_stylesheet(
+        "title { display: block } title::before { content: 'Prefix' }",
+        Origin::Author,
+    );
+    elidex_style::resolve_styles(&mut dom, &[&css], Size::new(800.0, 600.0));
+
+    let prefix = dom.children_iter(title).next().unwrap();
+    assert!(dom.world().get::<&PseudoElementMarker>(prefix).is_ok());
+    assert_eq!(dom.world().get::<&TextContent>(prefix).unwrap().0, "Prefix");
+    assert_eq!(child_text_content(title, &dom), "Page");
+}
+
+#[test]
 fn body_frameset() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();
