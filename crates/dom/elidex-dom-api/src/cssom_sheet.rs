@@ -204,7 +204,7 @@ pub(crate) fn flush_sheet_mutation(
         // (`sheet_version`'s component-first branch), NOT
         // `inclusive_descendants_version`, so this bump cannot dirty the
         // per-owner compare.
-        dom.rev_version(sheet_entity);
+        dom.rev_version_preserving_assignment(sheet_entity);
         if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
             state.snapshot_version = new_version;
         }

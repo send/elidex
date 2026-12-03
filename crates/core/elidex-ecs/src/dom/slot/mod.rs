@@ -1,17 +1,20 @@
 //! Direct slot membership and its DOM publication (DOM §§4.2.2.3–4).
+mod evidence;
 mod mutation;
 mod projection;
+mod route;
 
 use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
 pub use mutation::SummarySlots;
 pub use projection::{ComposedTraversal, SlotProjection};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// HTML §4.12.4: ordered manual intent is independent of present eligibility.
 #[derive(Default)]
 struct ManualNodes(Vec<Entity>);
 struct ManualSlot(Entity);
+struct DeferredSlotVersion;
 struct AssignedSlotHistory(Entity);
 
 struct SlotAssignment {
@@ -88,7 +91,29 @@ impl EcsDom {
             })
             .collect();
         for host in hosts {
+            self.advance_slot_host_version(host);
+        }
+    }
+
+    fn advance_slot_host_version(&mut self, host: Entity) {
+        if self.version_propagation_suppressed {
+            let _ = self.world.insert_one(host, DeferredSlotVersion);
+        } else {
             self.rev_version(host);
+        }
+    }
+
+    pub(in crate::dom) fn finish_slot_teardown(&mut self, parent: Option<Entity>) {
+        let mut owners: HashSet<_> = self
+            .world
+            .query::<(Entity, &DeferredSlotVersion)>()
+            .iter()
+            .map(|(host, _)| host)
+            .collect();
+        owners.extend(parent);
+        for owner in owners {
+            let _ = self.world.remove_one::<DeferredSlotVersion>(owner);
+            self.rev_version(owner);
         }
     }
 
@@ -160,7 +185,9 @@ impl EcsDom {
         {
             return None;
         }
-        self.slot_projection(host).ok()?.slot_for(node)
+        self.read_direct_projection(root, |projection| projection.slot_for(node))
+            .ok()
+            .flatten()
     }
 
     pub(super) fn direct_slot_children(
@@ -172,10 +199,12 @@ impl EcsDom {
             Ok(None) => return (vec![], Ok(())),
             Err(err) => return (vec![], Err(err)),
         };
-        match self.projection_for_root(root) {
-            Ok(mut projection) => projection.take_bucket(slot),
-            Err(err) => (vec![], Err(err)),
-        }
+        self.read_direct_projection(root, |projection| {
+            projection
+                .copy_members(self, slot)
+                .unwrap_or_else(|| (vec![], Err(StructuralStop::InconsistentLink(slot))))
+        })
+        .unwrap_or_else(|stop| (vec![], Err(stop)))
     }
 
     /// HTML §4.12.4 assignedNodes. Recursive slot expansion belongs to
@@ -240,52 +269,13 @@ impl EcsDom {
     }
 
     fn slot_tree_root(&self, start: Entity) -> Result<Option<Entity>, StructuralStop> {
-        let root = self.assignment_tree_root(start)?;
+        let root = self
+            .prepared_route(start)
+            .unwrap_or_else(|| self.assignment_tree_root(start))?;
         Ok(self.is_shadow_root(root).then_some(root))
     }
 
     fn assignment_tree_root(&self, start: Entity) -> Result<Entity, StructuralStop> {
-        self.trace_assignment_root(start, None)
-    }
-
-    fn trace_assignment_root(
-        &self,
-        start: Entity,
-        mut cache: Option<&mut HashMap<Entity, Result<Entity, StructuralStop>>>,
-    ) -> Result<Entity, StructuralStop> {
-        let mut current = start;
-        let mut path = indexmap::IndexSet::new();
-        let result = loop {
-            if let Some(result) = cache.as_deref().and_then(|roots| roots.get(&current)) {
-                break *result;
-            }
-            if !path.insert(current) {
-                // Each cycle member would first repeat itself when used as
-                // the starting point. Earlier nodes enter at 'current'.
-                if let Some(roots) = cache.as_deref_mut() {
-                    let entry = path.get_index_of(&current).expect("repeated path member");
-                    for &member in path.iter().skip(entry) {
-                        roots.insert(member, Err(StructuralStop::Repeated(member)));
-                    }
-                }
-                break Err(StructuralStop::Repeated(current));
-            }
-            if self.is_shadow_root(current) {
-                break Ok(current);
-            }
-            #[cfg(test)]
-            ANCESTRY_READS.with(|n| n.set(n.get() + 1));
-            match self.read_rel(current, |r| Some(r.parent)) {
-                Some(Some(parent)) => current = parent,
-                Some(None) => break Ok(current),
-                None => break Err(StructuralStop::MissingRelation(current)),
-            }
-        };
-        if let Some(roots) = cache {
-            for entity in path {
-                roots.entry(entity).or_insert(result);
-            }
-        }
-        result
+        self.trace_slot_route(start).0
     }
 }

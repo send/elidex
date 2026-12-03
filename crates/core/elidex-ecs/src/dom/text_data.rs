@@ -47,7 +47,7 @@ impl EcsDom {
             text.clone_into(&mut tc.0);
             len
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         let event = MutationEvent::TextChange {
             node: entity,
             new_utf16_len,
@@ -110,7 +110,7 @@ impl EcsDom {
             spliced.clone_into(&mut tc.0);
             (new_len, clamped_count)
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         // WHATWG DOM §4.10 "replace data" clamps `count` to `length −
         // offset` (step 3); the live-range adjustment steps (8-11) then
         // operate on that clamped span (`end - offset`), not the caller's
@@ -175,7 +175,7 @@ impl EcsDom {
             spliced.clone_into(&mut cd.0);
             (new_len, clamped_count)
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         let event = MutationEvent::ReplaceData {
             node: entity,
             offset_utf16,

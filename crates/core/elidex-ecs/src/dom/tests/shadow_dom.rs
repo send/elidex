@@ -875,7 +875,9 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
         assert!(dom.insert_children_before(host, &[x, y, z], None));
         dom.slot_assign(slot, vec![x, y, z]).unwrap();
         assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
-        dom.world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+        dom.edit_slot_topology_fixture(y, |world| {
+            world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x)
+        });
         assert_eq!(
             dom.checked_composed_children(slot),
             (vec![x, y], Err(StructuralStop::Repeated(x))),

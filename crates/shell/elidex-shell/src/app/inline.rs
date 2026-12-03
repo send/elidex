@@ -86,7 +86,12 @@ impl App {
 
             let content_pos = client_pos.to_f32() - Vector::y_only(crate::chrome::CHROME_HEIGHT);
             let new_chain = if content_pos.y >= 0.0 {
-                elidex_layout::hit_test(&interactive.pipeline.dom, content_pos)
+                interactive
+                    .pipeline
+                    .hit_test(&elidex_layout::HitTestQuery {
+                        point: content_pos,
+                        scroll: elidex_plugin::Vector::<f32>::ZERO,
+                    })
                     .map(|hit| hover::collect_hover_chain(&interactive.pipeline.dom, hit.entity))
                     .unwrap_or_default()
             } else {
@@ -162,15 +167,15 @@ impl App {
                 handle_redraw(state, &DisplayList::default(), None, false, false)
             }
         };
-        // Update accessibility tree after rendering.
-        if let (Some(state), Some(interactive)) = (&mut self.render_state, &self.interactive) {
-            let dom = &interactive.pipeline.dom;
-            let document = interactive.pipeline.document;
-            // Focused element from the canonical FOCUS bit (connectedness-filtered).
-            let focus = elidex_dom_api::focus::current_focus(dom, document);
-            state
-                .a11y_adapter
-                .update_if_active(|| elidex_a11y::build_tree_update(dom, document, focus));
+        // Inline redraw may reuse a display list built before the last DOM mutation.
+        if let (Some(state), Some(interactive)) = (&mut self.render_state, &mut self.interactive) {
+            state.a11y_adapter.update_if_active(|| {
+                let document = interactive.pipeline.document;
+                let dom = &mut interactive.pipeline.dom;
+                dom.prepare_slot_projections();
+                let focus = elidex_dom_api::focus::current_focus(dom, document);
+                elidex_a11y::build_tree_update(dom, document, focus)
+            });
         }
 
         if let Some(action) = chrome_action {

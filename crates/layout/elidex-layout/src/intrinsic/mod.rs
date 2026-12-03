@@ -63,6 +63,80 @@ mod tests {
     }
 
     #[test]
+    fn wrapping_flex_intrinsics_copy_only_each_projected_bucket() {
+        let fonts = FontDatabase::new();
+        for n in [16_u16, 32] {
+            for members in [1_u16, 2] {
+                let mut dom = EcsDom::new();
+                let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+                dom.world_mut()
+                    .insert_one(
+                        host,
+                        ComputedStyle {
+                            display: Display::Flex,
+                            flex_wrap: FlexWrap::Wrap,
+                            flex_direction: FlexDirection::Row,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let root = dom
+                    .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+                    .unwrap();
+                for index in 0..n {
+                    let name = index.to_string();
+                    let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+                    dom.set_attribute(slot, "name", &name);
+                    dom.world_mut()
+                        .insert_one(
+                            slot,
+                            ComputedStyle {
+                                display: Display::Contents,
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    assert!(dom.append_child(root, slot));
+                    for member in 0..members {
+                        let child =
+                            dom.create_element_ownerless_fixture("div", Attributes::default());
+                        dom.set_attribute(child, "slot", &name);
+                        dom.world_mut()
+                            .insert_one(
+                                child,
+                                ComputedStyle {
+                                    display: Display::Block,
+                                    width: Dimension::Length(f32::from(
+                                        index * members + member + 1,
+                                    )),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        assert!(dom.append_child(host, child));
+                    }
+                }
+                dom.prepare_slot_projections();
+                let count = n * members;
+                for minimum in [true, false] {
+                    let [before_builds, before_buckets, before_ids] =
+                        dom.slot_projection_work_fixture();
+                    let sizes = compute_intrinsic_sizes(&mut dom, host, &test_env(&fonts));
+                    if minimum {
+                        assert_eq!(sizes.min_content, f32::from(count));
+                    } else {
+                        assert_eq!(sizes.max_content, f32::from(count * (count + 1) / 2));
+                    }
+                    let [builds, buckets, ids] = dom.slot_projection_work_fixture();
+                    assert_eq!(builds, before_builds);
+                    assert_eq!(buckets - before_buckets, usize::from(n));
+                    assert_eq!(ids - before_ids, usize::from(count));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn flex_row_nowrap_intrinsic() {
         let mut dom = EcsDom::new();
         let flex = dom.create_element_ownerless_fixture("div", Attributes::default());

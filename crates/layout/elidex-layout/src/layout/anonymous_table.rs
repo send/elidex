@@ -106,6 +106,7 @@ fn wrap_table_internal_in_tables(dom: &mut EcsDom, parent: Entity) {
             let _ = dom.insert_before(parent, c, anon);
         }
         let _ = dom.remove_child(parent, anon);
+        dom.prepare_slot_projections();
     }
 
     // Re-walk and wrap consecutive table-internal runs.
@@ -169,4 +170,5 @@ fn wrap_run_with_display(
     for &child in children {
         let _ = dom.append_child(wrapper, child);
     }
+    dom.prepare_slot_projections();
 }

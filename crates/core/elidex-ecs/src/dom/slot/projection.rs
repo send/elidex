@@ -3,6 +3,13 @@ use crate::{Entity, ShadowRoot};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 
+#[cfg(any(test, feature = "fixtures"))]
+thread_local! {
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static BUCKET_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static MEMBER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 type Bucket = (Vec<Entity>, Result<(), StructuralStop>);
 
 /// Direct membership derived for one shadow tree in one DOM state.
@@ -12,6 +19,7 @@ pub struct SlotProjection {
     pub(super) buckets: IndexMap<Entity, Bucket>,
     inverse: HashMap<Entity, Entity>,
     discovery_stop: Option<StructuralStop>,
+    pub(super) complete: bool,
 }
 
 impl SlotProjection {
@@ -31,86 +39,51 @@ impl SlotProjection {
             })
     }
 
+    pub(super) fn copy_members(&self, dom: &EcsDom, slot: Entity) -> Option<Bucket> {
+        self.members(dom, slot).map(|(members, status)| {
+            #[cfg(any(test, feature = "fixtures"))]
+            {
+                BUCKET_COPIES.with(|n| n.set(n.get() + 1));
+                MEMBER_COPIES.with(|n| n.set(n.get() + members.len()));
+            }
+            (members.to_vec(), status)
+        })
+    }
+
     /// The direct slot whose traversal actually admitted this child.
     #[must_use]
     pub fn slot_for(&self, child: Entity) -> Option<Entity> {
         self.inverse.get(&child).copied()
     }
-
-    pub(super) fn take_bucket(&mut self, slot: Entity) -> Bucket {
-        self.buckets.swap_remove(&slot).unwrap_or_else(|| {
-            (
-                vec![],
-                Err(self
-                    .discovery_stop
-                    .unwrap_or(StructuralStop::InconsistentLink(slot))),
-            )
-        })
-    }
 }
 
-/// Direct slot buckets already encountered by a composed walk of a stable DOM.
-/// The walk may update computed style or generated text while using the buckets.
+/// Compatibility adapter for callers that traverse a shared DOM.
 #[derive(Default)]
-pub struct ComposedTraversal {
-    slots: HashMap<Entity, Bucket>,
-    ancestry: HashMap<Entity, Result<Entity, StructuralStop>>,
-    projected_roots: HashSet<Entity>,
-}
+pub struct ComposedTraversal;
 
 impl ComposedTraversal {
-    /// Read the current owner's children, deriving each host's assignment when
-    /// entering its shadow tree. A failed bucket suppresses fallback.
+    /// Verified direct children in the current DOM phase.
     pub fn children(&mut self, dom: &EcsDom, owner: Entity) -> Vec<Entity> {
-        if dom.world.get::<&crate::ShadowHost>(owner).is_ok() {
-            let Ok(projection) = dom.slot_projection(owner) else {
-                return Vec::new();
-            };
-            if let Some(root) = dom.get_shadow_root(owner) {
-                self.projected_roots.insert(root);
-            }
-            self.slots.extend(projection.buckets);
-            return dom.checked_structural_children(owner).0;
-        }
-        self.assigned_children(dom, owner)
-            .unwrap_or_else(|| dom.checked_structural_children(owner).0)
+        dom.checked_composed_children(owner).0
     }
 
-    /// Read the layout compatibility vector while sharing live slot evidence.
+    /// Layout-compatible children in the current DOM phase.
     pub fn compatibility_children(&mut self, dom: &EcsDom, owner: Entity) -> Vec<Entity> {
-        if let Some(root) = dom.get_shadow_root(owner) {
-            return dom.children(root);
-        }
-        self.assigned_children(dom, owner)
-            .unwrap_or_else(|| dom.children(owner))
-    }
-
-    fn assigned_children(&mut self, dom: &EcsDom, owner: Entity) -> Option<Vec<Entity>> {
-        if dom.is_slot_element(owner) && !self.slots.contains_key(&owner) {
-            let Ok(root) = dom.trace_assignment_root(owner, Some(&mut self.ancestry)) else {
-                return Some(Vec::new());
-            };
-            if dom.is_shadow_root(root) {
-                if self.projected_roots.insert(root) {
-                    if let Ok(projection) = dom.projection_for_root(root) {
-                        self.slots.extend(projection.buckets);
-                    }
-                }
-                if !self.slots.contains_key(&owner) {
-                    return Some(Vec::new());
-                }
-            }
-        }
-        if let Some((direct, completion)) = self.slots.get(&owner) {
-            if !direct.is_empty() || completion.is_err() {
-                return Some(direct.clone());
-            }
-        }
-        None
+        dom.composed_children(owner)
     }
 }
 
 impl EcsDom {
+    /// Counts root constructions, bucket copies and copied member IDs, excluding stored-list writes.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn slot_projection_work_fixture(&self) -> [usize; 3] {
+        [
+            BUILDS.with(std::cell::Cell::get),
+            BUCKET_COPIES.with(std::cell::Cell::get),
+            MEMBER_COPIES.with(std::cell::Cell::get),
+        ]
+    }
+
     /// DOM §4.2.2.3 find slottables for every slot of a single validated host.
     pub fn slot_projection(&self, host: Entity) -> Result<SlotProjection, StructuralStop> {
         let Ok(link) = self.world.get::<&crate::ShadowHost>(host) else {
@@ -135,6 +108,8 @@ impl EcsDom {
         root: Entity,
     ) -> Result<SlotProjection, StructuralStop> {
         let mut projection = SlotProjection::default();
+        #[cfg(any(test, feature = "fixtures"))]
+        BUILDS.with(|n| n.set(n.get() + 1));
         let mut light = Vec::new();
         let light_status = self.walk_attached_host(host, root, |node| {
             if self.is_slottable(node) {
@@ -229,6 +204,12 @@ impl EcsDom {
                 }
             }
         }
+        projection.complete = light_status.is_ok()
+            && projection.discovery_stop.is_none()
+            && projection
+                .buckets
+                .values()
+                .all(|(_, status)| status.is_ok());
         Ok(projection)
     }
     pub(super) fn discover_slots(

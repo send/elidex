@@ -724,15 +724,17 @@ fn assigned_table_cells_share_projection_across_no_wrap_rows() {
             rows.push(row);
             expected.push(cell);
         }
+        dom.prepare_slot_projections();
         let before = dom.slot_work_fixture();
-        let mut pass = elidex_ecs::ComposedTraversal::default();
-        let rows = crate::collect_all_rows(&mut dom, &[], &rows, &mut pass);
-        crate::wrap_non_cell_content_in_rows(&mut dom, &rows, &mut pass);
-        let (cells, columns, height) = crate::build_cell_grid(&dom, &rows, &mut pass);
+        let readers = dom.slot_reader_work_fixture();
+        let rows = crate::collect_all_rows(&mut dom, &[], &rows);
+        crate::wrap_non_cell_content_in_rows(&mut dom, &rows);
+        let (cells, columns, height) = crate::build_cell_grid(&dom, &rows);
         let after = dom.slot_work_fixture();
         assert_eq!((columns, height), (1, n));
         assert_eq!(cells.iter().map(|c| c.entity).collect::<Vec<_>>(), expected);
-        assert_eq!(after[1] - before[1], 2 * n);
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
         assert_eq!(after[2], before[2]);
     }
 }

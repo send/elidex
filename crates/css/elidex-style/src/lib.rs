@@ -344,6 +344,7 @@ pub fn resolve_styles_with_compat(
     medium: Medium,
     _registry: Option<&CssPropertyRegistry>,
 ) -> ViewportOverflow {
+    dom.prepare_slot_projections();
     let sheets = style_sheets(author_stylesheets, extra_ua_sheets);
     apply_document_style(
         dom,

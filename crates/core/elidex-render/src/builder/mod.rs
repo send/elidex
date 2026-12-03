@@ -149,7 +149,6 @@ pub fn build_display_list_with_scroll(
     }
 
     let mut ctx = PaintContext {
-        traversal: elidex_ecs::ComposedTraversal::default(),
         dom,
         font_db,
         font_cache: &mut font_cache,

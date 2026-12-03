@@ -305,6 +305,7 @@ fn sibling_block_slots(n: u16) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) 
             .unwrap();
         members.push(child);
     }
+    dom.prepare_slot_projections();
     (dom, members)
 }
 

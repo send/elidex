@@ -336,7 +336,9 @@ impl EcsDom {
         if let Some(doc) = self.validate_owner_document(stamp) {
             builder.add(AssociatedDocument(doc));
         }
-        self.world.spawn(builder.build())
+        let cloned = self.world.spawn(builder.build());
+        self.enroll_slot_route(cloned);
+        cloned
     }
 
     /// Clone each child of `src` under `dst`, then every descendant

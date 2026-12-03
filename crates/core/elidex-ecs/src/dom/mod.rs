@@ -61,6 +61,13 @@ enum DispatcherSlot {
     Taken,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectionChange {
+    Invalidate,
+    Unchanged,
+    VerifiedPseudoEdit,
+}
+
 /// ECS-backed DOM storage.
 ///
 /// Each DOM node is an `Entity` in the `hecs::World`, with component data
@@ -425,11 +432,13 @@ impl EcsDom {
         attrs: Attributes,
         owner: NewNodeOwner,
     ) -> Entity {
-        self.spawn_node(
+        let entity = self.spawn_node(
             NodeKind::Element,
             (TagType(tag.into()), attrs, TreeRelation::default()),
             owner,
-        )
+        );
+        self.enroll_slot_route(entity);
+        entity
     }
 
     /// Create a foreign-namespace element node (SVG / MathML).
@@ -736,6 +745,15 @@ impl EcsDom {
     /// The new version is computed as `max(entity_version, doc_root_version) + 1`,
     /// ensuring a globally monotonic value across the entire tree.
     pub fn rev_version(&mut self, entity: Entity) {
+        self.advance_descendants_version(entity, ProjectionChange::Invalidate);
+    }
+
+    /// Notify live collections of a change that preserves physical links and slot inputs.
+    pub fn rev_version_preserving_assignment(&mut self, entity: Entity) {
+        self.advance_descendants_version(entity, ProjectionChange::Unchanged);
+    }
+
+    fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
         // where every bump would target a doomed node and walk its ancestors.
         if self.version_propagation_suppressed {
@@ -754,7 +772,20 @@ impl EcsDom {
         // at the host see the version change.
         let mut current = Some(entity);
         let mut depth = 0;
+        let mut overflow_path = std::collections::HashSet::new();
         while let Some(e) = current {
+            // Deep valid trees still reach the document. Pay for cycle detection
+            // only after the normal fast path's ancestor budget has been spent.
+            if depth > MAX_ANCESTOR_DEPTH && !overflow_path.insert(e) {
+                break;
+            }
+            if change != ProjectionChange::Invalidate {
+                self.restamp_slot_projection(
+                    e,
+                    new_version,
+                    change == ProjectionChange::VerifiedPseudoEdit,
+                );
+            }
             self.update_rel(e, |rel| {
                 rel.inclusive_descendants_version = new_version;
             });
@@ -770,9 +801,6 @@ impl EcsDom {
                 self.world.get::<&ShadowRoot>(e).ok().map(|sr| sr.host)
             };
             depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                break;
-            }
         }
     }
 

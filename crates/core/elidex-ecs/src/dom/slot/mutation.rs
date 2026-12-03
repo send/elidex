@@ -58,10 +58,20 @@ impl EcsDom {
             return vec![];
         };
         if self.is_shadow_root(root) {
-            return self
-                .projection_for_root(root)
-                .ok()
-                .map_or_else(Vec::new, |projection| self.publish_projection(projection));
+            let Some(host) = self.shadow_host(root) else {
+                return vec![];
+            };
+            let projection = self.projection_for_root(root);
+            let mut changed = Vec::new();
+            if let Ok(projection) = &projection {
+                for (&slot, (nodes, status)) in &projection.buckets {
+                    if status.is_ok() {
+                        self.publish_bucket(slot, nodes.clone(), &mut changed);
+                    }
+                }
+            }
+            self.install_root_projection(host, root, projection);
+            return changed;
         }
         self.publish_projection(self.detached_slot_projection(root))
     }
@@ -90,17 +100,19 @@ impl EcsDom {
 
     /// DOM §4.2.2.4: find a slot for this child, then assign its slottables.
     fn assign_slot_for_child(&mut self, host: Entity, child: Entity) -> Vec<Entity> {
-        let Ok(mut projection) = self.slot_projection(host) else {
+        let Some(root) = self.get_shadow_root(host) else {
             return vec![];
         };
-        let Some(slot) = projection.slot_for(child) else {
-            return vec![];
-        };
-        let (nodes, status) = projection.take_bucket(slot);
+        let projection = self.projection_for_root(root);
         let mut changed = Vec::new();
-        if status.is_ok() {
-            self.publish_bucket(slot, nodes, &mut changed);
+        if let Ok(evidence) = &projection {
+            if let Some(slot) = evidence.slot_for(child) {
+                if let Some((members, Ok(()))) = evidence.members(self, slot) {
+                    self.publish_bucket(slot, members.to_vec(), &mut changed);
+                }
+            }
         }
+        self.install_root_projection(host, root, projection);
         changed
     }
 
@@ -283,6 +295,11 @@ impl EcsDom {
         if let Ok(owner) = self.world.remove_one::<ManualSlot>(node) {
             if let Ok(mut members) = self.world.get::<&mut ManualNodes>(owner.0) {
                 members.0.retain(|&n| n != node);
+            }
+            if let Ok(Some(root)) = self.slot_tree_root(owner.0) {
+                if let Some(host) = self.shadow_host(root) {
+                    self.advance_slot_host_version(host);
+                }
             }
         }
         if let Ok(manual) = self.world.remove_one::<ManualNodes>(node) {

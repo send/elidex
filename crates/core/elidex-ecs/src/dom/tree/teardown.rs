@@ -86,6 +86,8 @@ impl EcsDom {
                 if root == entity {
                     let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
                 } else {
+                    self.invalidate_slot_routes(root);
+                    self.retire_root_projection(root);
                     let _ = self.world.remove_one::<ShadowRoot>(root);
                 }
             }
@@ -105,6 +107,9 @@ impl EcsDom {
             None
         };
 
+        self.invalidate_slot_routes(entity);
+        self.retire_root_projection(entity);
+        self.invalidate_projection_source(entity);
         self.detach(entity);
         if let Some(parent) = parent {
             self.slot_children_changed(parent, entity);
@@ -257,10 +262,8 @@ impl EcsDom {
         // nothing); this single sweep covers any holder that became disconnected
         // by the teardown without re-scanning the world per node.
         self.clear_focus_if_disconnected();
-        // The single surviving version effect: the root's external parent.
-        if let Some(parent) = root_parent {
-            self.rev_version(parent);
-        }
+        // Publish once for each surviving manual owner and the root's external parent.
+        self.finish_slot_teardown(root_parent);
         if let Some(dispatcher) = saved_dispatcher {
             self.set_mutation_dispatcher(dispatcher);
         }

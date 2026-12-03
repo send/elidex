@@ -141,7 +141,6 @@ pub(crate) fn collect_all_rows(
     dom: &mut EcsDom,
     row_groups: &[Entity],
     direct_rows: &[Entity],
-    pass: &mut elidex_ecs::ComposedTraversal,
 ) -> Vec<RowInfo> {
     let mut rows: Vec<RowInfo> = Vec::new();
 
@@ -151,10 +150,10 @@ pub(crate) fn collect_all_rows(
     for groups in [&headers, &bodies, &footers] {
         for &rg in groups {
             // CSS 2.1 §17.2.1 Stage 2 Rule 2: wrap non-row children in anonymous rows.
-            wrap_non_matching_children(dom, rg, Display::TableRow, Display::TableRow, "tr", pass);
+            wrap_non_matching_children(dom, rg, Display::TableRow, Display::TableRow, "tr");
 
             // Re-read children after potential wrapping.
-            let rg_children = pass.compatibility_children(dom, rg);
+            let rg_children = dom.composed_children(rg);
             let group_start = rows.len();
             for &child in &rg_children {
                 let child_style = elidex_layout_block::get_style(dom, child);
@@ -207,9 +206,8 @@ pub(crate) fn wrap_non_matching_children(
     keep_display: Display,
     wrap_display: Display,
     wrap_tag: &str,
-    pass: &mut elidex_ecs::ComposedTraversal,
 ) {
-    let children = pass.compatibility_children(dom, parent);
+    let children = dom.composed_children(parent);
     let mut needs_wrap = false;
     for &child in &children {
         let cs = elidex_layout_block::get_style(dom, child);
@@ -225,7 +223,7 @@ pub(crate) fn wrap_non_matching_children(
     let mut pool = collect_anonymous_pool(dom, &children, wrap_display);
 
     // Wrapping reparents children. Later rows must see the new assignment.
-    *pass = elidex_ecs::ComposedTraversal::default();
+
     let mut run: Vec<Entity> = Vec::new();
     for &child in &children {
         let cs = elidex_layout_block::get_style(dom, child);
@@ -247,6 +245,7 @@ pub(crate) fn wrap_non_matching_children(
             let _ = dom.append_child(anon, c);
         }
     }
+    dom.prepare_slot_projections();
 }
 
 // ---------------------------------------------------------------------------
@@ -263,11 +262,7 @@ pub(crate) fn wrap_non_matching_children(
 /// `rowspan=0` is resolved to span the remaining rows in the cell's row group
 /// (WHATWG §4.9.11), using the `group_end_row` from each `RowInfo`.
 #[must_use]
-pub(crate) fn build_cell_grid(
-    dom: &EcsDom,
-    rows: &[RowInfo],
-    pass: &mut elidex_ecs::ComposedTraversal,
-) -> (Vec<CellInfo>, usize, usize) {
+pub(crate) fn build_cell_grid(dom: &EcsDom, rows: &[RowInfo]) -> (Vec<CellInfo>, usize, usize) {
     let mut cells = Vec::new();
     let mut num_rows = rows.len().min(MAX_TABLE_ROWS);
     // Budget check: limit rows so occupancy grid stays within memory budget.
@@ -285,7 +280,7 @@ pub(crate) fn build_cell_grid(
     let mut max_col = 0_usize;
 
     for (r, row_info) in rows.iter().enumerate().take(num_rows) {
-        let row_children = pass.compatibility_children(dom, row_info.entity);
+        let row_children = dom.composed_children(row_info.entity);
         let mut col = 0_usize;
 
         for &child in &row_children {

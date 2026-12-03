@@ -269,6 +269,14 @@ pub struct PipelineResult {
 }
 
 impl PipelineResult {
+    fn hit_test(
+        &mut self,
+        query: &elidex_layout::HitTestQuery,
+    ) -> Option<elidex_layout::HitTestResult> {
+        self.dom.prepare_slot_projections();
+        elidex_layout::hit_test_with_scroll(&self.dom, query)
+    }
+
     /// Dispatch a DOM event through the propagation path.
     ///
     /// Returns `true` if `preventDefault()` was called.

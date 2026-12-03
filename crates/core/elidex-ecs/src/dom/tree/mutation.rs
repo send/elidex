@@ -531,6 +531,33 @@ impl EcsDom {
         self.adopt_walks
     }
 
+    /// Check both incoming links at one physical sibling boundary.
+    fn verified_gap(&self, parent: Entity, prev: Option<Entity>, next: Option<Entity>) -> bool {
+        let forward = prev.map_or_else(
+            || self.read_rel(parent, |r| r.first_child == next),
+            |p| self.read_rel(p, |r| r.parent == Some(parent) && r.next_sibling == next),
+        );
+        let backward = next.map_or_else(
+            || self.read_rel(parent, |r| r.last_child == prev),
+            |n| self.read_rel(n, |r| r.parent == Some(parent) && r.prev_sibling == prev),
+        );
+        forward && backward && (prev.is_none() || prev != next)
+    }
+
+    fn publish_link_version(&mut self, parent: Entity, node: Entity, verified_pseudo: bool) {
+        self.invalidate_slot_routes(node);
+        if verified_pseudo {
+            self.advance_descendants_version(
+                parent,
+                crate::dom::ProjectionChange::VerifiedPseudoEdit,
+            );
+        } else {
+            self.rev_version(parent);
+            self.invalidate_projection_source(parent);
+            self.invalidate_projection_source(node);
+        }
+    }
+
     /// Place `node` into `parent`'s child list between `prev` and `next`.
     ///
     /// Updates all affected sibling pointers and parent's first/last child.
@@ -545,6 +572,8 @@ impl EcsDom {
             self.node_kind(node).is_some(),
             "link_node: invariant violated — a tree child must carry a NodeKind (spawn nodes via the creators / spawn_node(kind, ..))"
         );
+        let pseudo = self.can_preserve_pseudo_projection(node, parent)
+            && self.verified_gap(parent, prev, next);
         self.update_rel(node, |rel| {
             rel.parent = Some(parent);
             rel.prev_sibling = prev;
@@ -562,7 +591,13 @@ impl EcsDom {
         } else {
             self.update_rel(parent, |rel| rel.last_child = Some(node));
         }
-        self.rev_version(parent);
+        self.publish_link_version(
+            parent,
+            node,
+            pseudo
+                && self.verified_gap(parent, prev, Some(node))
+                && self.verified_gap(parent, Some(node), next),
+        );
         self.slot_link_changed(parent, node, true);
     }
 
@@ -571,9 +606,10 @@ impl EcsDom {
         let (parent, prev, next) = self.read_rel(entity, |rel| {
             (rel.parent, rel.prev_sibling, rel.next_sibling)
         });
-        if parent.is_none() {
-            return;
-        }
+        let Some(parent) = parent else { return };
+        let pseudo = self.can_preserve_pseudo_projection(entity, parent)
+            && self.verified_gap(parent, prev, Some(entity))
+            && self.verified_gap(parent, Some(entity), next);
 
         if let Some(prev_entity) = prev {
             self.update_rel(prev_entity, |rel| rel.next_sibling = next);
@@ -583,22 +619,21 @@ impl EcsDom {
             self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
         }
 
-        if let Some(parent_entity) = parent {
-            self.update_rel(parent_entity, |rel| {
-                if rel.first_child == Some(entity) {
-                    rel.first_child = next;
-                }
-                if rel.last_child == Some(entity) {
-                    rel.last_child = prev;
-                }
-            });
-        }
-
+        self.update_rel(parent, |rel| {
+            if rel.first_child == Some(entity) {
+                rel.first_child = next;
+            }
+            if rel.last_child == Some(entity) {
+                rel.last_child = prev;
+            }
+        });
         self.clear_rel(entity);
-        if let Some(parent) = parent {
-            self.rev_version(parent);
-            self.slot_link_changed(parent, entity, false);
-        }
+        self.publish_link_version(
+            parent,
+            entity,
+            pseudo && self.verified_gap(parent, prev, next),
+        );
+        self.slot_link_changed(parent, entity, false);
     }
 
     /// Centralized `MutationEvent::Insert` fire site for tree mutations.
