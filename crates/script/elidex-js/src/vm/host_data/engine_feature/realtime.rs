@@ -120,10 +120,9 @@ pub struct EventSourceState {
     pub origin_sid: StringId,
     /// `init.withCredentials` echo.
     pub with_credentials: bool,
-    /// Sticky lastEventId — broker emits cumulative value per
-    /// HTML §9.2 (IMP-5).  Tracked here so the JS surface
-    /// `lastEventId` accessor (not in this PR — handler-only)
-    /// + reconnect's `Last-Event-ID` header are kept in sync.
+    /// Most recent cumulative last event ID received from the broker for a
+    /// live source. HTML §9.2.6 dispatch steps 1 and 5 carry this value into
+    /// MessageEvent.lastEventId.
     pub last_event_id: String,
     /// Broker connection ID — paired with HostData's
     /// `sse_conn_to_object` reverse map.
@@ -138,21 +137,12 @@ pub struct EventSourceState {
 }
 
 impl EventSourceState {
-    /// Apply an SSE `readyState` transition.  Legal moves:
-    /// - `Connecting → Open` (handshake completed)
-    /// - `Open → Connecting` (transient `SseEvent::Error`,
-    ///   auto-reconnect IMP-3)
-    /// - `Connecting → Closed` / `Open → Closed` (JS
-    ///   `close()` or `SseEvent::FatalError`)
-    /// - Same-state = idempotent
-    ///
-    /// Illegal moves trip `debug_assert!` and return Err.
+    /// The VM accepts any next state from CONNECTING or OPEN, including a
+    /// return to CONNECTING on reconnection (HTML §9.2.3). CLOSED can only
+    /// repeat. Leaving CLOSED trips a debug assertion in debug builds and
+    /// returns an error when debug assertions are disabled.
     pub fn transition_to(&mut self, new: elidex_api_ws::SseReadyState) -> Result<(), &'static str> {
         use elidex_api_ws::SseReadyState::{Closed, Connecting, Open};
-        // Legal transitions per WHATWG HTML §9.2 — CONNECTING
-        // and OPEN can flow to any state (OPEN→CONNECTING is
-        // the legitimate auto-reconnect path on transient
-        // `SseEvent::Error` per IMP-3), CLOSED is terminal.
         let ok = matches!(
             (self.ready_state, new),
             (Connecting | Open, _) | (Closed, Closed)
