@@ -86,7 +86,7 @@ impl EcsDom {
             return None;
         }
         for &node in &children {
-            self.detach_with_hook(node, None);
+            self.detach_with_hook(node);
         }
         self.link_child_batch(parent, &children, reference);
         Some(children)
@@ -123,7 +123,6 @@ impl EcsDom {
                 None => self.read_rel(parent, |rel| rel.last_child),
             };
             self.link_node(parent, child, previous, reference);
-            self.rev_version(parent);
             if let Some(index) = self.index_in_parent(child) {
                 self.fire_after_insert(child, parent, index, was_connected);
             }
@@ -169,7 +168,6 @@ impl EcsDom {
             reference
         };
         self.detach(node);
-        self.rev_version(old_parent);
         self.slot_children_changed(old_parent, node);
         observe(self);
         let previous = match reference {
@@ -177,7 +175,6 @@ impl EcsDom {
             None => self.get_last_child(parent),
         };
         self.link_node(parent, node, previous, reference);
-        self.rev_version(parent);
         self.slot_children_changed(parent, node);
         observe(self);
         true
@@ -201,7 +198,6 @@ impl EcsDom {
         // `disconnectedCallback` transition gate).
         let was_connected = self.is_connected(child);
         self.detach(child);
-        self.rev_version(parent);
         if let Some(idx) = removed_index {
             self.fire_after_remove(child, parent, idx, was_connected);
         } else if was_connected {
@@ -305,7 +301,6 @@ impl EcsDom {
         self.slot_children_changed(parent, old_child);
         // Now link `new_child` into the slot `old_child` used to occupy.
         self.link_node(parent, new_child, old_prev, old_next);
-        self.rev_version(parent);
 
         if let Some(idx) = old_index {
             self.fire_after_insert(new_child, parent, idx, new_child_was_connected);
@@ -353,7 +348,7 @@ impl EcsDom {
                 .is_some_and(|kind| kind.is_node() && kind != NodeKind::Document),
             "adopt: only a non-Document Node can be adopted (callers reject the rest first)"
         );
-        self.adopt_into(node, Some(document), None);
+        self.adopt_into(node, Some(document));
     }
 
     /// *Adopt* inside the primitives (DOM §4.2.3 *insert* step 7.1, *replace*
@@ -365,12 +360,11 @@ impl EcsDom {
     /// child's stamp as it is.
     fn adopt_for_insert(&mut self, child: Entity, parent: Entity) {
         let target = self.node_document_for_new_nodes(parent).document();
-        self.adopt_into(child, target, Some(parent));
+        self.adopt_into(child, target);
     }
 
     /// *Adopt* steps 1–3 shared by [`Self::adopt`] and the primitives: read
-    /// oldDocument, remove `node` (`new_parent` is the hook's insertion
-    /// target, if any), then walk iff `target` is `Some` and differs, and
+    /// oldDocument, remove `node`, then walk iff `target` is `Some` and differs, and
     /// fire [`MutationEvent::Adopt`] iff the root's pair is `Some` — after
     /// the walk and before returning to the primitive, so before its link
     /// and [`MutationEvent::Insert`].
@@ -380,8 +374,8 @@ impl EcsDom {
     /// removal does not touch the stamp. The root's pair is
     /// `(node_document(node), document)`: a node without a live node document
     /// is re-homed silently (no event; every segment under it is `None`).
-    fn adopt_into(&mut self, node: Entity, target: Option<Entity>, new_parent: Option<Entity>) {
-        self.detach_with_hook(node, new_parent);
+    fn adopt_into(&mut self, node: Entity, target: Option<Entity>) {
+        self.detach_with_hook(node);
         let Some(document) = target else {
             return;
         };
@@ -568,6 +562,7 @@ impl EcsDom {
         } else {
             self.update_rel(parent, |rel| rel.last_child = Some(node));
         }
+        self.rev_version(parent);
         self.slot_link_changed(parent, node, true);
     }
 
@@ -601,6 +596,7 @@ impl EcsDom {
 
         self.clear_rel(entity);
         if let Some(parent) = parent {
+            self.rev_version(parent);
             self.slot_link_changed(parent, entity, false);
         }
     }
@@ -769,19 +765,12 @@ impl EcsDom {
     /// "If node has a parent, then remove node"). Returns `false` when
     /// `child` has no parent (nothing to detach).
     ///
-    /// `new_parent` is the parent the caller is about to re-link `child`
-    /// into (`None` for a standalone [`Self::adopt`]). When `old_parent ==
-    /// new_parent` the caller's post-link
-    /// `rev_version(new_parent)` already covers the bump, so the
-    /// version-tracking call here is skipped to avoid a redundant
-    /// ancestor-walk per same-parent move.
-    ///
     /// Per the light-tree-only contract of `MutationDispatcher`, the
     /// `Remove` event is suppressed when `child` is itself a shadow
     /// root — shadow roots have a `TreeRelation.parent` set to the host
     /// (via the internal `attach_shadow → append_child` plumbing), but
     /// are not exposed as DOM children.
-    fn detach_with_hook(&mut self, child: Entity, new_parent: Option<Entity>) -> bool {
+    fn detach_with_hook(&mut self, child: Entity) -> bool {
         let Some(old_parent) = self.get_parent(child) else {
             return false;
         };
@@ -790,12 +779,6 @@ impl EcsDom {
         // rationale as the public `remove_child` path.
         let was_connected = self.is_connected(child);
         self.detach(child);
-        // Only bump the old parent's version when it differs from the
-        // new parent. Same-parent moves rely on the caller's
-        // post-link `rev_version(new_parent)`.
-        if Some(old_parent) != new_parent {
-            self.rev_version(old_parent);
-        }
         if let Some(idx) = old_index {
             self.fire_after_remove(child, old_parent, idx, was_connected);
         } else if was_connected {

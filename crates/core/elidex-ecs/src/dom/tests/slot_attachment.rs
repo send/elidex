@@ -320,3 +320,66 @@ fn manual_transfer_invalidates_both_hosts_without_a_physical_move() {
         stable
     );
 }
+
+#[test]
+fn assignment_is_current_at_each_observable_link_phase() {
+    use crate::dom::{MutationDispatcher, MutationEvent};
+    use std::sync::{Arc, Mutex};
+
+    struct PhaseObserver {
+        host: Entity,
+        slot: Entity,
+        observed: Arc<Mutex<Vec<(u64, Vec<Entity>)>>>,
+    }
+
+    impl MutationDispatcher for PhaseObserver {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            let (node, inserted) = match *event {
+                MutationEvent::Insert { parent, node, .. } if parent == self.host => (node, true),
+                MutationEvent::Remove { parent, node, .. } if parent == self.host => (node, false),
+                _ => return,
+            };
+            let live = dom.assigned_nodes(self.slot, true);
+            assert_eq!(live, dom.assigned_nodes(self.slot, false));
+            assert_eq!(live.contains(&node), inserted);
+            assert_eq!(
+                dom.current_assigned_slot(node, false),
+                inserted.then_some(self.slot)
+            );
+            self.observed
+                .lock()
+                .unwrap()
+                .push((dom.inclusive_descendants_version(self.host), live));
+        }
+    }
+
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let a = elem(&mut dom, "i");
+    let b = elem(&mut dom, "b");
+    let c = elem(&mut dom, "em");
+    assert!(dom.insert_children_before(host, &[a, b], None));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let before = dom.inclusive_descendants_version(host);
+    dom.set_mutation_dispatcher(Box::new(PhaseObserver {
+        host,
+        slot,
+        observed: observed.clone(),
+    }));
+    assert!(dom.append_child(host, a));
+    assert!(dom.replace_child(host, c, b));
+    assert!(dom.destroy_entity(a));
+
+    let phases = observed.lock().unwrap();
+    let expected = [vec![b], vec![b, a], vec![a], vec![c, a], vec![c]];
+    assert_eq!(phases.len(), expected.len());
+    let mut last = before;
+    for ((version, live), expected) in phases.iter().zip(expected) {
+        assert!(*version > last);
+        assert_eq!(*live, expected);
+        last = *version;
+    }
+}

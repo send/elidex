@@ -167,11 +167,6 @@ impl EcsDom {
             self.clear_focus_if_disconnected();
         }
 
-        // Bump version on parent after successful removal.
-        if let Some(p) = parent {
-            self.rev_version(p);
-        }
-
         if let Some(inert) = inert_template_document {
             let _ = self.destroy_entity(inert);
         }
