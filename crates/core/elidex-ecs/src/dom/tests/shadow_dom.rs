@@ -664,10 +664,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         let fallback = elem(&mut dom, "em");
         assert!(dom.append_child(s, fallback));
         dom.prepare_slot_projections();
-        let (_, signals) = dom.with_slot_changes(|dom| {
+        let ((), signals) = dom.with_slot_changes(|dom| {
             dom.edit_slot_topology_fixture(bad, |world| {
                 world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = None;
-            })
+            });
         });
         assert!(signals.is_empty());
         let (prefix, stop) = dom.checked_composed_children(s);
@@ -683,10 +683,10 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
             (!break_first).then_some(s)
         );
         assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![other]));
-        let (_, signals) = dom.with_slot_changes(|dom| {
+        let ((), signals) = dom.with_slot_changes(|dom| {
             dom.edit_slot_topology_fixture(bad, |world| {
                 world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = previous;
-            })
+            });
         });
         assert!(signals.is_empty());
         assert_eq!(dom.checked_composed_children(s), (vec![x, y], Ok(())));
