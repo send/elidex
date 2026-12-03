@@ -531,6 +531,34 @@ fn summary_host(dom: &mut EcsDom, doc: Entity) -> (Entity, Entity, Entity) {
 }
 
 #[test]
+fn changing_summary_slot_roles_advances_the_host_version_once() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (host, first, rest) = summary_host(&mut dom, doc);
+    let summary = elem(&mut dom, "summary");
+    let content = elem(&mut dom, "div");
+    assert!(dom.insert_children_before(host, &[summary, content], None));
+    let swapped = crate::SummarySlots {
+        primary: rest,
+        secondary: first,
+    };
+    let before = dom.inclusive_descendants_version(doc);
+    let (ok, changes) = dom.with_slot_changes(|dom| dom.set_summary_slots(host, swapped));
+    assert!(ok);
+    assert_eq!(changes, vec![first, rest]);
+    assert_eq!(dom.assigned_nodes(first, false), vec![content]);
+    assert_eq!(dom.assigned_nodes(rest, false), vec![summary]);
+    let after = dom.inclusive_descendants_version(doc);
+    assert_eq!(after, before + 1);
+    assert_eq!(dom.inclusive_descendants_version(host), after);
+
+    let (ok, changes) = dom.with_slot_changes(|dom| dom.set_summary_slots(host, swapped));
+    assert!(ok);
+    assert!(changes.is_empty());
+    assert_eq!(dom.inclusive_descendants_version(doc), after);
+}
+
+#[test]
 fn summary_assignment_at_old_and_new_move_points() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();

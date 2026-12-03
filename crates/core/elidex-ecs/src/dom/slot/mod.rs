@@ -67,7 +67,7 @@ impl EcsDom {
         if nodes.iter().any(|&node| !self.is_slottable(node)) {
             return Err(SlotAssignError::InvalidNodeKind);
         }
-        self.set_manual_input(slot, nodes);
+        self.set_manual_inputs([(slot, nodes)]);
         let changes = self.publish_slot_tree(slot);
         if let Some(trace) = &mut self.slot_change_trace {
             trace.extend_from_slice(&changes);
@@ -75,11 +75,35 @@ impl EcsDom {
         Ok(changes)
     }
 
-    fn set_manual_input(&mut self, slot: Entity, nodes: Vec<Entity>) {
-        if let Ok(old) = self.world.remove_one::<ManualNodes>(slot) {
-            for node in old.0 {
-                let _ = self.world.remove_one::<ManualSlot>(node);
-            }
+    fn set_manual_inputs(&mut self, inputs: impl IntoIterator<Item = (Entity, Vec<Entity>)>) {
+        let mut changed_slots = HashSet::new();
+        for (slot, nodes) in inputs {
+            self.set_manual_input(slot, nodes, &mut changed_slots);
+        }
+        let hosts: HashSet<_> = changed_slots
+            .into_iter()
+            .filter_map(|slot| {
+                let root = self.slot_tree_root(slot).ok()??;
+                self.checked_shadow_host(root).ok()?
+            })
+            .collect();
+        for host in hosts {
+            self.rev_version(host);
+        }
+    }
+
+    fn set_manual_input(
+        &mut self,
+        slot: Entity,
+        nodes: Vec<Entity>,
+        changed_slots: &mut HashSet<Entity>,
+    ) {
+        let old = self
+            .world
+            .remove_one::<ManualNodes>(slot)
+            .unwrap_or_default();
+        for &node in &old.0 {
+            let _ = self.world.remove_one::<ManualSlot>(node);
         }
         let mut seen = HashSet::new();
         let mut previous_slots = HashSet::new();
@@ -96,7 +120,11 @@ impl EcsDom {
                 .expect("validated slottable");
             manual.push(node);
         }
+        if old.0 != manual {
+            changed_slots.insert(slot);
+        }
         for previous in previous_slots {
+            changed_slots.insert(previous);
             if let Ok(mut old) = self.world.get::<&mut ManualNodes>(previous) {
                 old.0.retain(|candidate| {
                     #[cfg(test)]

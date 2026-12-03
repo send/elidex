@@ -253,8 +253,7 @@ impl EcsDom {
         if completion != Ok(Ok(())) {
             return;
         }
-        self.set_manual_input(slots.primary, primary);
-        self.set_manual_input(slots.secondary, secondary);
+        self.set_manual_inputs([(slots.primary, primary), (slots.secondary, secondary)]);
         let changed = self.publish_slot_tree(root);
         self.note_slot_changes(changed);
     }

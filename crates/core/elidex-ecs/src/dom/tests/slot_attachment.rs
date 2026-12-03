@@ -284,3 +284,39 @@ fn adopted_cdata_is_a_direct_member_in_both_assignment_modes() {
         assert_eq!(dom.current_assigned_slot(cdata, false), Some(slot));
     }
 }
+
+#[test]
+fn manual_transfer_invalidates_both_hosts_without_a_physical_move() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let (old_host, _, old_slot) = manual_host(&mut dom);
+    let (new_host, _, new_slot) = manual_host(&mut dom);
+    assert!(dom.append_child(document, old_host));
+    assert!(dom.append_child(document, new_host));
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(old_host, child));
+    dom.slot_assign(old_slot, vec![child]).unwrap();
+    assert_eq!(dom.current_assigned_slot(child, false), Some(old_slot));
+
+    let owners = [old_host, new_host, document];
+    let before = owners.map(|owner| dom.inclusive_descendants_version(owner));
+    dom.slot_assign(new_slot, vec![child]).unwrap();
+    assert_eq!(dom.get_parent(child), Some(old_host));
+    assert_eq!(dom.current_assigned_slot(child, false), None);
+    assert!(dom.assigned_nodes(old_slot, true).is_empty());
+    assert!(dom.assigned_nodes(new_slot, true).is_empty());
+    for (owner, version) in owners.into_iter().zip(before) {
+        assert_ne!(
+            dom.inclusive_descendants_version(owner),
+            version,
+            "{owner:?}"
+        );
+    }
+
+    let stable = owners.map(|owner| dom.inclusive_descendants_version(owner));
+    dom.slot_assign(new_slot, vec![child, child]).unwrap();
+    assert_eq!(
+        owners.map(|owner| dom.inclusive_descendants_version(owner)),
+        stable
+    );
+}
