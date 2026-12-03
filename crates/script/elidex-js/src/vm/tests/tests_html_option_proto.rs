@@ -160,9 +160,9 @@ fn option_selected_aliased_to_default() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn option_index_minus_one_when_no_select_parent() {
+fn option_index_zero_when_no_select_parent() {
     let out = run("var o = document.createElement('option'); '' + o.index;");
-    assert_eq!(out, "-1");
+    assert_eq!(out, "0");
 }
 
 #[test]
@@ -189,28 +189,17 @@ fn option_index_traverses_optgroup() {
 }
 
 #[test]
-fn option_index_recognises_datalist_parent() {
-    // R8 F2 regression — HTML §4.10.10.2: option.index counts
-    // position in the select.options / datalist.options list, so
-    // a datalist parent must also yield a valid index.
+fn option_index_zero_outside_select_list_even_in_datalist() {
     let out = run("var dl = document.createElement('datalist'); \
          var o1 = document.createElement('option'); \
          var o2 = document.createElement('option'); \
          dl.appendChild(o1); dl.appendChild(o2); \
-         o1.index + '/' + o2.index;");
-    assert_eq!(out, "0/1");
+         dl.options.length + '/' + o1.index + '/' + o2.index;");
+    assert_eq!(out, "2/0/0");
 }
 
 #[test]
-fn option_index_walks_through_nested_optgroups() {
-    // R18 F1 regression — HTML disallows nested `<optgroup>` but
-    // JS `appendChild` can construct one.  `option.index` should
-    // walk arbitrarily-deep optgroup ancestors until finding the
-    // enclosing `<select>` / `<datalist>` container, not return
-    // -1 just because the immediate / grandparent container check
-    // fails.  `walk_options` already recurses through nested
-    // optgroups, so once the container is found the index is
-    // computed correctly.
+fn option_index_zero_when_nested_optgroup_excludes_option() {
     let out = run("var s = document.createElement('select'); \
          var g1 = document.createElement('optgroup'); \
          var g2 = document.createElement('optgroup'); \
@@ -223,12 +212,11 @@ fn option_index_walks_through_nested_optgroups() {
 }
 
 #[test]
-fn option_index_recognises_optgroup_under_datalist() {
-    // R8 F2 regression — optgroup nesting under datalist is also
-    // valid per HTML §4.10.9 / §4.10.10.
+fn option_in_optgroup_under_datalist_has_no_select_index() {
     let out = run("var dl = document.createElement('datalist'); \
          var g = document.createElement('optgroup'); \
          var o = document.createElement('option'); \
+         g.appendChild(document.createElement('option')); \
          g.appendChild(o); \
          dl.appendChild(g); \
          '' + o.index;");
