@@ -1133,12 +1133,10 @@ fn ready_state_getter_on_non_event_source_throws() {
 
 #[test]
 fn unobserved_named_sse_events_do_not_intern_type_or_id() {
-    // Regression (`#11-realtime-event-listeners`, Copilot R2 / IMPORTANT): a
-    // page listening only to `onmessage` does NOT observe named events
-    // (§9.2.6).  Their server-controlled `event:` type, `id:`, and `data:`
-    // strings must be interned only past the listener gate — otherwise a named
-    // keepalive stream with unique ids grows the permanent `StringPool`
-    // unboundedly under server control (entries are never freed).
+    // The page registers only onmessage (type "message", HTML §9.2.2).
+    // None of the injected keepalive types match it (DOM §2.9, inner invoke).
+    // The VM listener check should therefore leave the string pool at its
+    // original size across all six deliveries (#11-realtime-event-listeners).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis.s = new EventSource('/events'); \
