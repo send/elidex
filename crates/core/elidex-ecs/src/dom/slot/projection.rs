@@ -18,7 +18,7 @@ type Bucket = (Vec<Entity>, Result<(), StructuralStop>);
 pub(super) struct SlotProjection {
     pub(super) buckets: IndexMap<Entity, Bucket>,
     inverse: HashMap<Entity, Entity>,
-    discovery_stop: Option<StructuralStop>,
+    pub(super) discovery_stop: Option<StructuralStop>,
     pub(super) complete: bool,
 }
 

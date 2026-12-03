@@ -639,6 +639,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retiring_physically_detached_root_schedules_idle_redraw() {
+        use super::super::test_support::{build_test_content_state, count_display_lists};
+        for bulk in [false, true] {
+            let (mut state, browser) =
+                build_test_content_state("<section id='host'><b></b></section>", "");
+            let document = state.pipeline.document;
+            let dom = &mut state.pipeline.dom;
+            let host = dom.find_by_id(document, "host").unwrap();
+            let root = dom
+                .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+                .unwrap();
+            assert!(dom.remove_child(host, root));
+            state.re_render();
+            count_display_lists(&browser);
+            let dom = &mut state.pipeline.dom;
+            let before = dom.inclusive_descendants_version(document);
+            assert_eq!(state.last_render_dom_version, before);
+            assert!(if bulk {
+                dom.despawn_subtree(root)
+            } else {
+                dom.destroy_entity(root)
+            });
+            let after = dom.inclusive_descendants_version(document);
+            assert!(after > before);
+            let mut frame = std::time::Instant::now();
+            PRE_VERSION_RENDER.with(|sample| sample.set(None));
+            assert!(super::pump_turn(&mut state, &mut frame).is_continue());
+            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(count_display_lists(&browser), 1);
+            assert_eq!(state.last_render_dom_version, after);
+        }
+    }
+
     /// Regression (S5-6b flip): a turn whose ONLY visible effect is a
     /// `window.scrollTo` moves NO DOM-tree version, so the event loop's
     /// inclusive-descendants version-delta render-dirty check (event_loop.rs

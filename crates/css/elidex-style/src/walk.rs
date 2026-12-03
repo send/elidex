@@ -148,7 +148,7 @@ fn resolve_and_attach_style(
     // Remove stale pseudo-element entities from previous resolution
     // BEFORE cascade, so :empty and other structural pseudo-classes
     // don't see generated content children.
-    remove_pseudo_entities(dom, entity);
+    let pseudos_removed = remove_pseudo_entities(dom, entity);
 
     let (mut style, anim_style) = compute_element_style(
         dom,
@@ -180,7 +180,7 @@ fn resolve_and_attach_style(
     }
 
     // Only generate pseudo-elements for visible elements.
-    if style.display != Display::None {
+    if pseudos_removed && style.display != Display::None {
         for pseudo in [PseudoElement::Before, PseudoElement::After] {
             generate_pseudo_entity(
                 dom,

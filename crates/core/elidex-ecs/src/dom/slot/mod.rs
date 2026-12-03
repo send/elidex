@@ -83,6 +83,10 @@ impl EcsDom {
         for (slot, nodes) in inputs {
             self.set_manual_input(slot, nodes, &mut changed_slots);
         }
+        if self.projection_recovery_pending && !changed_slots.is_empty() {
+            self.invalidate_world_projections();
+            return;
+        }
         let roots: HashSet<_> = changed_slots
             .into_iter()
             .filter_map(|slot| self.slot_tree_root(slot).ok().flatten())

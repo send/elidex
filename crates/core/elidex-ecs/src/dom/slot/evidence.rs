@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
     static ROOT_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RECOVERY_SWEEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INSTALLATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SHARED_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -24,6 +25,27 @@ struct PreparedProjection {
 struct ProjectionDependents(HashSet<Entity>);
 
 impl EcsDom {
+    /// A disputed edge cannot establish which document or subscriber survived.
+    pub(in crate::dom) fn invalidate_world_projections(&mut self) {
+        #[cfg(any(test, feature = "fixtures"))]
+        RECOVERY_SWEEPS.with(|count| count.set(count.get() + 1));
+        self.projection_recovery_pending = true;
+        self.descendants_version = self.descendants_version.wrapping_add(1);
+        let stamp = self.descendants_version;
+        let nodes: Vec<_> = self.world.iter().map(|e| e.entity()).collect();
+        for node in nodes {
+            self.update_rel(node, |r| r.inclusive_descendants_version = stamp);
+            let _ = self.world.remove_one::<PreparedProjection>(node);
+            let _ = self.world.remove_one::<ProjectionDependents>(node);
+            self.discard_slot_routes(node);
+            if self.is_shadow_root(node) {
+                self.world
+                    .insert_one(node, PendingProjection)
+                    .expect("live root");
+            }
+        }
+    }
+
     pub(in crate::dom) fn mark_projection_dirty(&mut self, root: Entity) {
         if self.is_shadow_root(root) {
             if self.version_propagation_suppressed {
@@ -94,6 +116,12 @@ impl EcsDom {
             .map(|projection| read(&projection))
     }
 
+    /// Remove installed evidence and its subscriptions for a cold reader fixture.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn retire_root_projection_fixture(&mut self, root: Entity) {
+        self.retire_root_projection(root);
+    }
+
     pub(in crate::dom) fn retire_root_projection(&mut self, root: Entity) {
         let Ok(old) = self.world.remove_one::<PreparedProjection>(root) else {
             return;
@@ -131,6 +159,7 @@ impl EcsDom {
             .map(|deps| deps.0.iter().copied().collect())
             .unwrap_or_default();
         for root in roots {
+            self.rev_version(root);
             self.mark_projection_dirty(root);
         }
     }
@@ -253,6 +282,13 @@ impl EcsDom {
         self.rev_version(node);
     }
 
+    /// Count exceptional world invalidations separately from local reader work.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn projection_recovery_sweeps_fixture(&self) -> usize {
+        RECOVERY_SWEEPS.with(std::cell::Cell::get)
+    }
+
     /// Fixture counts of exclusive installations and temporary shared derivations.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn slot_reader_work_fixture(&self) -> [usize; 2] {
@@ -280,6 +316,20 @@ impl EcsDom {
             .collect();
         for root in roots {
             self.prepare_root_projection(root);
+        }
+        if self.projection_recovery_pending {
+            self.projection_recovery_pending = !self
+                .world
+                .query::<(Entity, &crate::ShadowRoot)>()
+                .iter()
+                .all(|(root, _)| {
+                    self.world.get::<&PreparedProjection>(root).is_ok_and(|p| {
+                        self.stamp_is_current(p.host, &p)
+                            && p.projection
+                                .as_ref()
+                                .is_ok_and(|view| view.discovery_stop.is_none())
+                    })
+                });
         }
     }
 

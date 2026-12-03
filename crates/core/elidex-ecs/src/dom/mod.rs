@@ -37,11 +37,11 @@ pub use geometry::{FragmentView, ScreenGeometry};
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
 pub(crate) use text_util::splice_utf16;
-pub use tree::TemplateContentsWalk;
+pub use tree::{FragmentInsertion, TemplateContentsWalk};
 
 use crate::components::{
     AssociatedDocument, AttrData, Attributes, CommentData, DocTypeData, DocumentBaseUrl, Namespace,
-    NodeKind, ShadowRoot, TagType, TemplateContents, TextContent, TreeRelation,
+    NodeKind, ShadowRoot, TagType, TextContent, TreeRelation,
 };
 use hecs::{Entity, World};
 use std::borrow::Cow;
@@ -75,6 +75,8 @@ enum ProjectionChange {
 ///
 /// See the module-level documentation for tree invariant guarantees.
 pub struct EcsDom {
+    #[cfg(any(test, feature = "fixtures"))]
+    after_physical_unlink: Option<UnlinkObservation>,
     world: World,
     slot_change_trace: Option<Vec<Entity>>,
     /// Cached document root entity, set by [`create_document_root()`](Self::create_document_root).
@@ -103,6 +105,8 @@ pub struct EcsDom {
     fragment_tree: crate::FragmentTree,
     /// Last inclusive-descendant version issued, including for detached trees.
     descendants_version: u64,
+    last_dispatch_edit: u64,
+    projection_recovery_pending: bool,
     /// When set, [`rev_version`](Self::rev_version) is a no-op. Scoped on by
     /// [`despawn_subtree`](Self::despawn_subtree) so the per-node version bump
     /// (which walks all ancestors, O(depth)) does not turn a complete teardown
@@ -130,6 +134,9 @@ pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     append_panic_countdown: u32,
 }
+
+#[cfg(any(test, feature = "fixtures"))]
+type UnlinkObservation = Box<dyn FnOnce(&EcsDom, Entity) + Send + Sync>;
 
 /// Panic-safe Drop guard for [`EcsDom::dispatch_event`]: restores the
 /// taken-out dispatcher back into `dom.dispatcher` AND decrements the
@@ -176,6 +183,8 @@ impl EcsDom {
     /// Create a new, empty DOM.
     pub fn new() -> Self {
         Self {
+            #[cfg(any(test, feature = "fixtures"))]
+            after_physical_unlink: None,
             world: World::new(),
             slot_change_trace: None,
             document_root: None,
@@ -183,6 +192,8 @@ impl EcsDom {
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             descendants_version: 0,
+            last_dispatch_edit: 0,
+            projection_recovery_pending: false,
             version_propagation_suppressed: false,
             focus_clear_suppressed: false,
             #[cfg(any(test, feature = "fixtures"))]
@@ -287,7 +298,11 @@ impl EcsDom {
         // Disjoint borrows of the guard's two fields: the callback gets the
         // dom, the guard keeps the dispatcher to restore.
         if let Some(d) = guard.pending.as_mut() {
+            let before = guard.dom.descendants_version;
             d.dispatch(event, guard.dom);
+            if before != guard.dom.descendants_version {
+                guard.dom.last_dispatch_edit = guard.dom.descendants_version;
+            }
         }
     }
 
@@ -619,63 +634,6 @@ impl EcsDom {
         )
     }
 
-    /// HTML §4.12.3 establishing steps 1–3: give `template` its associated
-    /// **template contents** `DocumentFragment`, returning the fragment entity.
-    ///
-    /// Spawns a fresh detached [`NodeKind::DocumentFragment`] and forward-links
-    /// it via a [`TemplateContents`] component on `template`. Every
-    /// `<template>`-element creation site (both parser tiers, `createElement`,
-    /// and the clone post-pass) routes through this single helper so the
-    /// fragment / linkage / owner-document semantics stay identical across
-    /// tiers (the One-issue-one-way cross-tier consistency anchor) — only the
-    /// *redirect plumbing* (strict `template_content_targets` map vs tolerant
-    /// `template_contents` recursion) differs.
-    ///
-    /// `owner_doc` carries the template's node document. Step 1 maps it through
-    /// [`Self::appropriate_template_contents_owner_document`] here, the one
-    /// place a contents' node document is computed; step 2 creates the fragment
-    /// with that node document (its *host* is not modelled,
-    /// `#11-template-contents-host-link`); step 3 links it. A `None` owner (a
-    /// documentless context, an orphan clone) gives an orphan fragment. The
-    /// parser tiers and `createElement` pass
-    /// [`node_document_for_new_nodes(template)`](Self::node_document_for_new_nodes),
-    /// the clone post-pass the document its copy was made with.
-    pub fn attach_template_contents(
-        &mut self,
-        template: Entity,
-        owner_doc: NewNodeOwner,
-    ) -> Entity {
-        // Called exactly once per `<template>` creation (both parser tiers,
-        // `createElement`, clone post-pass). Re-attaching would orphan the
-        // prior fragment (no longer reachable by despawn/adopt), so enforce
-        // the single-attach contract in debug rather than silently leaking.
-        debug_assert!(
-            self.template_contents_fragment(template).is_none(),
-            "attach_template_contents called twice on the same <template> \
-             (would orphan the prior content fragment)"
-        );
-        let owner = owner_doc.document().map_or(owner_doc, |document| {
-            let inert = self.appropriate_template_contents_owner_document(document);
-            self.node_document_for_new_nodes(inert)
-        });
-        let fragment = self.create_document_fragment_with_owner(owner);
-        let _ = self
-            .world
-            .insert_one(template, TemplateContents { fragment });
-        fragment
-    }
-
-    /// The content `DocumentFragment` linked to `template` by
-    /// [`attach_template_contents`](Self::attach_template_contents), or `None`
-    /// if `template` is not a `<template>` element with associated content.
-    #[must_use]
-    pub fn template_contents_fragment(&self, template: Entity) -> Option<Entity> {
-        self.world
-            .get::<&TemplateContents>(template)
-            .ok()
-            .map(|t| t.fragment)
-    }
-
     /// Create an ownerless comment node.
     ///
     /// Test fixture: an ownerless node, which production code cannot create
@@ -756,6 +714,10 @@ impl EcsDom {
     }
 
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
+        if self.projection_recovery_pending && change != ProjectionChange::Unchanged {
+            self.invalidate_world_projections();
+            return;
+        }
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
         // where most targets will disappear before their ancestors need a bump.
         if self.version_propagation_suppressed {

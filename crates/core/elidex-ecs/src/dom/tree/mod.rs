@@ -15,7 +15,9 @@
 //! four submodules — and by sibling `dom` modules such as `tree_clone` (hence
 //! `pub(super)`, which from here resolves to the `dom` module).
 
+mod admission;
 mod mutation;
+pub use mutation::FragmentInsertion;
 mod navigation;
 pub use navigation::StructuralStop;
 #[cfg(any(test, feature = "fixtures"))]

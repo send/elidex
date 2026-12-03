@@ -23,6 +23,12 @@ thread_local! {
 }
 
 impl EcsDom {
+    pub(super) fn discard_slot_routes(&mut self, node: Entity) {
+        let _ = self.world.remove_one::<SlotRoute>(node);
+        let _ = self.world.remove_one::<RouteChildren>(node);
+        self.enroll_slot_route(node);
+    }
+
     pub(in crate::dom) fn enroll_slot_route(&mut self, slot: Entity) {
         if self.is_slot_element(slot) {
             self.world.insert_one(slot, PendingRoute).expect("new slot");

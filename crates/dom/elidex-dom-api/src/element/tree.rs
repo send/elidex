@@ -4,34 +4,13 @@
 use elidex_ecs::{EcsDom, Entity, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, apply_replace_child, DomApiError,
-    DomApiErrorKind, DomApiHandler, JsObjectRef, MutationRecord, SessionCore,
+    apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
+    apply_replace_child_checked, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef,
+    MutationRecord, SessionCore,
 };
 
 use crate::child_node::{ensure_pre_insertion_validity, ensure_replace_validity};
 use crate::util::{not_found_error, require_object_ref_arg, require_string_arg};
-
-// The `apply_*` childList builders expand a `DocumentFragment` into its children
-// (WHATWG DOM §4.2.3 "insert" step 1) and return an **empty** record list for an
-// *empty* fragment — a valid no-op (§4.2.3 step 3), NOT a failure. They also
-// return an empty list for a genuine failure (cycle / self-ancestor / bad
-// reference child). The handlers below disambiguate via [`is_empty_fragment_noop`].
-
-/// Whether an empty `apply_*` record list for `child` inserted under `parent` is a
-/// valid **empty-`DocumentFragment` no-op** (§4.2.3 insert step 3) rather than a
-/// hierarchy failure.
-///
-/// A genuinely empty fragment is a no-op ONLY when it would pass §4.2.3 "ensure
-/// pre-insertion validity" step 2: it must not be `parent` itself nor a
-/// host-including inclusive ancestor of `parent` — so `frag.appendChild(frag)`
-/// still throws. A non-empty fragment never reaches the empty-list branch unless
-/// it was rejected (cycle ⇒ ancestor-of-`parent`), which the same predicate
-/// catches; the explicit emptiness check keeps the intent legible.
-fn is_empty_fragment_noop(dom: &EcsDom, parent: Entity, child: Entity) -> bool {
-    dom.is_document_fragment(child)
-        && dom.children_iter(child).next().is_none()
-        && !dom.is_ancestor_or_self(child, parent)
-}
 
 // ---------------------------------------------------------------------------
 // appendChild
@@ -65,20 +44,15 @@ impl DomApiHandler for AppendChild {
         // destination); a DocumentFragment yields two (the §4.2.3 step-4.2 fragment
         // record + the destination record carrying the expanded children). Records
         // are staged for §4.3 microtask delivery.
-        let records = apply_append_child(dom, this, child_entity);
-        if records.is_empty() {
-            // Empty list = failure (cycle / invalid parent) EXCEPT a valid empty
-            // DocumentFragment no-op (§4.2.3 insert step 3).
-            if is_empty_fragment_noop(dom, this, child_entity) {
-                return Ok(JsValue::ObjectRef(child_ref));
-            }
-            return Err(DomApiError {
-                kind: DomApiErrorKind::HierarchyRequestError,
-                message: "appendChild: hierarchy request error (cycle or invalid parent)".into(),
-            });
-        }
+        let (complete, records) = apply_insertion(dom, this, child_entity, None);
         for record in records {
             session.push_notify_record(record);
+        }
+        if !complete {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::HierarchyRequestError,
+                message: "insertion could not complete".into(),
+            });
         }
         Ok(JsValue::ObjectRef(child_ref))
     }
@@ -117,21 +91,15 @@ impl DomApiHandler for InsertBefore {
             // null reference child = append (WHATWG DOM §4.2.3 pre-insert).
             // §4.2.3 ensure-pre-insertion-validity (child = null).
             ensure_pre_insertion_validity(this, new_entity, None, dom)?;
-            let records = apply_append_child(dom, this, new_entity);
-            if records.is_empty() {
-                // Empty = failure EXCEPT a valid empty DocumentFragment no-op
-                // (§4.2.3 step 3); a null ref needs no reference-child check.
-                if is_empty_fragment_noop(dom, this, new_entity) {
-                    return Ok(JsValue::ObjectRef(new_ref));
-                }
-                return Err(DomApiError {
-                    kind: DomApiErrorKind::HierarchyRequestError,
-                    message: "insertBefore: hierarchy request error (cycle or invalid parent)"
-                        .into(),
-                });
-            }
+            let (complete, records) = apply_insertion(dom, this, new_entity, None);
             for record in records {
                 session.push_notify_record(record);
+            }
+            if !complete {
+                return Err(DomApiError {
+                    kind: DomApiErrorKind::HierarchyRequestError,
+                    message: "insertion could not complete".into(),
+                });
             }
             return Ok(JsValue::ObjectRef(new_ref));
         }
@@ -145,25 +113,15 @@ impl DomApiHandler for InsertBefore {
         // NotFoundError when refChild is not a child of this (distinct from the
         // identity-map "refChild not found" above = arg is not a live wrapper).
         ensure_pre_insertion_validity(this, new_entity, Some(ref_entity), dom)?;
-        let records = apply_insert_before(dom, this, new_entity, ref_entity);
-        if records.is_empty() {
-            // Empty = failure (invalid reference child or cycle) EXCEPT a valid
-            // empty DocumentFragment inserted before a *valid* reference child
-            // (§4.2.3 step 3). A bad reference child is always an error, even for an
-            // empty fragment — so the no-op additionally requires ref ∈ parent.
-            if is_empty_fragment_noop(dom, this, new_entity)
-                && dom.get_parent(ref_entity) == Some(this)
-            {
-                return Ok(JsValue::ObjectRef(new_ref));
-            }
-            return Err(DomApiError {
-                kind: DomApiErrorKind::HierarchyRequestError,
-                message: "insertBefore: hierarchy request error (invalid reference child or cycle)"
-                    .into(),
-            });
-        }
+        let (complete, records) = apply_insertion(dom, this, new_entity, Some(ref_entity));
         for record in records {
             session.push_notify_record(record);
+        }
+        if !complete {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::HierarchyRequestError,
+                message: "insertion could not complete".into(),
+            });
         }
         Ok(JsValue::ObjectRef(new_ref))
     }
@@ -283,17 +241,17 @@ impl DomApiHandler for ReplaceChild {
         // an *empty* fragment still removes oldChild and yields one coalesced
         // record (added=«», removed=[old]) — so the empty list below is always a
         // genuine failure here (no fragment no-op short-circuit, unlike append).
-        let records = apply_replace_child(dom, this, new_entity, old_entity);
-        if records.is_empty() {
+        let (complete, records) = apply_replace_child_checked(dom, this, new_entity, old_entity);
+        for record in records {
+            session.push_notify_record(record);
+        }
+        if !complete {
             return Err(DomApiError {
                 kind: DomApiErrorKind::HierarchyRequestError,
                 message: "replaceChild: hierarchy request error (cycle, invalid kind, \
                           or self/ancestor receiver)"
                     .into(),
             });
-        }
-        for record in records {
-            session.push_notify_record(record);
         }
         Ok(JsValue::ObjectRef(old_ref))
     }
@@ -587,7 +545,15 @@ pub fn validate_attribute_name(name: &str) -> Result<(), DomApiError> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_empty_fragment_noop;
+    use super::apply_insertion;
+    fn is_empty_fragment_noop(
+        dom: &mut EcsDom,
+        parent: elidex_ecs::Entity,
+        child: elidex_ecs::Entity,
+    ) -> bool {
+        let (ok, records) = apply_insertion(dom, parent, child, None);
+        ok && records.is_empty()
+    }
     use elidex_ecs::{Attributes, EcsDom};
 
     // Codex PR387 R1 F1/F3: the empty-fragment-vs-failure disambiguation must
@@ -598,7 +564,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
         let frag = dom.create_document_fragment_ownerless_fixture();
-        assert!(is_empty_fragment_noop(&dom, parent, frag));
+        assert!(is_empty_fragment_noop(&mut dom, parent, frag));
     }
 
     #[test]
@@ -606,7 +572,7 @@ mod tests {
         // `frag.appendChild(frag)` — inclusive-ancestor of itself → hierarchy error.
         let mut dom = EcsDom::new();
         let frag = dom.create_document_fragment_ownerless_fixture();
-        assert!(!is_empty_fragment_noop(&dom, frag, frag));
+        assert!(!is_empty_fragment_noop(&mut dom, frag, frag));
     }
 
     #[test]
@@ -617,7 +583,7 @@ mod tests {
         let frag = dom.create_document_fragment_ownerless_fixture();
         let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
         let _ = dom.append_child(frag, parent);
-        assert!(!is_empty_fragment_noop(&dom, parent, frag));
+        assert!(!is_empty_fragment_noop(&mut dom, parent, frag));
     }
 
     #[test]
@@ -625,6 +591,6 @@ mod tests {
         let mut dom = EcsDom::new();
         let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
         let elem = dom.create_element_ownerless_fixture("span", Attributes::default());
-        assert!(!is_empty_fragment_noop(&dom, parent, elem));
+        assert!(!is_empty_fragment_noop(&mut dom, parent, elem));
     }
 }

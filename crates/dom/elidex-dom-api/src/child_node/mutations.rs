@@ -14,8 +14,8 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, apply_replace_all,
-    apply_replace_child, DomApiError, DomApiHandler, MutationRecord, SessionCore,
+    apply_insertion, apply_remove_child, apply_replace_all_checked, apply_replace_child_checked,
+    DomApiError, DomApiHandler, MutationRecord, SessionCore,
 };
 
 use super::{
@@ -39,13 +39,14 @@ fn route_insert(
     node: Entity,
     ref_child: Option<Entity>,
     is_temp: bool,
-) {
-    let records = match ref_child {
-        Some(r) => apply_insert_before(dom, parent, node, r),
-        None => apply_append_child(dom, parent, node),
-    };
+) -> Result<(), DomApiError> {
+    let (complete, records) = apply_insertion(dom, parent, node, ref_child);
     push_records(session, records);
+    if !complete {
+        return Err(super::hierarchy_error("insertion could not complete"));
+    }
     destroy_temp_fragment(dom, node, is_temp);
+    Ok(())
 }
 
 /// Push every record produced by an `apply_*` builder to the session.
@@ -99,7 +100,7 @@ impl DomApiHandler for Before {
         // nodes (changing the sibling chain). The exclude list ensures that nodes
         // about to be moved are skipped during the walk.
         let viable_prev = viable_prev_sibling(this, &nodes, dom);
-        let (node, is_temp) = convert_nodes_into_node(this, nodes, session, dom);
+        let (node, is_temp) = convert_nodes_into_node(this, parent, nodes, session, dom)?;
 
         // Re-derive actual_ref from viable_prev AFTER conversion, using the
         // now-stable tree. viable_prev itself was not moved (it's not in the
@@ -113,7 +114,7 @@ impl DomApiHandler for Before {
         };
 
         ensure_pre_insertion_validity(parent, node, actual_ref, dom)?;
-        route_insert(session, dom, parent, node, actual_ref, is_temp);
+        route_insert(session, dom, parent, node, actual_ref, is_temp)?;
         Ok(JsValue::Undefined)
     }
 }
@@ -148,10 +149,10 @@ impl DomApiHandler for After {
 
         // Compute viable_next BEFORE convert, same rationale as Before.
         let ref_sibling = viable_next_sibling(this, &nodes, dom);
-        let (node, is_temp) = convert_nodes_into_node(this, nodes, session, dom);
+        let (node, is_temp) = convert_nodes_into_node(this, parent, nodes, session, dom)?;
 
         ensure_pre_insertion_validity(parent, node, ref_sibling, dom)?;
-        route_insert(session, dom, parent, node, ref_sibling, is_temp);
+        route_insert(session, dom, parent, node, ref_sibling, is_temp)?;
         Ok(JsValue::Undefined)
     }
 }
@@ -225,21 +226,25 @@ impl DomApiHandler for ReplaceWith {
 
         // step 3: viableNextSibling captured BEFORE convert (which reparents the args).
         let ref_sibling = viable_next_sibling(this, &nodes, dom);
-        let (node, is_temp) = convert_nodes_into_node(this, nodes, session, dom);
+        let (node, is_temp) = convert_nodes_into_node(this, parent, nodes, session, dom)?;
 
         if dom.get_parent(this) == Some(parent) {
             // step 5: this is still under parent → "replace this with node within
             // parent" = the §4.2.3 replace algorithm = ONE coalesced record (plus a
             // fragment record when node is the temp fragment), via `apply_replace_child`.
             ensure_replace_validity(parent, node, this, dom)?;
-            push_records(session, apply_replace_child(dom, parent, node, this));
+            let (complete, records) = apply_replace_child_checked(dom, parent, node, this);
+            push_records(session, records);
+            if !complete {
+                return Err(super::hierarchy_error("replaceWith could not complete"));
+            }
             destroy_temp_fragment(dom, node, is_temp);
         } else {
             // step 6: this was moved out of parent by the node conversion (this was a
             // descendant of an arg) → pre-insert node before viableNextSibling.
             // (`route_insert` frees the temp fragment after expanding it.)
             ensure_pre_insertion_validity(parent, node, ref_sibling, dom)?;
-            route_insert(session, dom, parent, node, ref_sibling, is_temp);
+            route_insert(session, dom, parent, node, ref_sibling, is_temp)?;
         }
         Ok(JsValue::Undefined)
     }
@@ -269,14 +274,14 @@ impl DomApiHandler for Prepend {
             return Ok(JsValue::Undefined);
         }
 
-        let (node, is_temp) = convert_nodes_into_node(this, nodes, session, dom);
+        let (node, is_temp) = convert_nodes_into_node(this, this, nodes, session, dom)?;
         // First EXPOSED child (`children_iter` skips an internal `ShadowRoot`, §4.8) so
         // `prepend` on a shadow host with no light children inserts before null (append)
         // rather than before the shadow root — which would leak into the record's
         // `nextSibling`. (Codex PR393 R2.)
         let first_child = dom.children_iter(this).next();
         ensure_pre_insertion_validity(this, node, first_child, dom)?;
-        route_insert(session, dom, this, node, first_child, is_temp);
+        route_insert(session, dom, this, node, first_child, is_temp)?;
         Ok(JsValue::Undefined)
     }
 }
@@ -305,9 +310,9 @@ impl DomApiHandler for Append {
             return Ok(JsValue::Undefined);
         }
 
-        let (node, is_temp) = convert_nodes_into_node(this, nodes, session, dom);
+        let (node, is_temp) = convert_nodes_into_node(this, this, nodes, session, dom)?;
         ensure_pre_insertion_validity(this, node, None, dom)?;
-        route_insert(session, dom, this, node, None, is_temp);
+        route_insert(session, dom, this, node, None, is_temp)?;
         Ok(JsValue::Undefined)
     }
 }
@@ -336,7 +341,7 @@ impl DomApiHandler for ReplaceChildren {
         let converted = if nodes.is_empty() {
             None
         } else {
-            Some(convert_nodes_into_node(this, nodes, session, dom)) // (entity, is_temp)
+            Some(convert_nodes_into_node(this, this, nodes, session, dom)?) // (entity, is_temp)
         };
         let node = converted.map(|(n, _)| n);
 
@@ -348,7 +353,11 @@ impl DomApiHandler for ReplaceChildren {
 
         // step 3: replace all with node within this — remove all children +
         // insert node with suppressObservers, yielding ONE coalesced record.
-        push_records(session, apply_replace_all(dom, this, node));
+        let (complete, records) = apply_replace_all_checked(dom, this, node);
+        push_records(session, records);
+        if !complete {
+            return Err(super::hierarchy_error("replaceChildren could not complete"));
+        }
         // Free the transient multi-arg wrapper after replace-all emptied it.
         if let Some((n, is_temp)) = converted {
             destroy_temp_fragment(dom, n, is_temp);

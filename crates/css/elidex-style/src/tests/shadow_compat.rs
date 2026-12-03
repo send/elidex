@@ -798,7 +798,13 @@ fn only_a_broken_pseudo_gap_invalidates_a_complete_assignment_in_the_walk() {
         dom.world_mut().remove_one::<ComputedStyle>(peer).unwrap();
         let before = dom.slot_projection_work_fixture()[0];
         resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
-        assert!(!dom.contains(pseudo));
+        assert_eq!(dom.contains(pseudo), damaged);
+        if damaged {
+            assert_eq!(dom.get_first_child(member), Some(pseudo));
+            assert_eq!(dom.get_next_sibling(pseudo), Some(tail));
+            assert_eq!(dom.get_last_child(member), Some(tail));
+            assert_eq!(dom.get_prev_sibling(tail), None);
+        }
         assert_eq!(get_style(&dom, peer).color, CssColor::RED);
         assert_eq!(
             dom.slot_projection_work_fixture()[0] - before,

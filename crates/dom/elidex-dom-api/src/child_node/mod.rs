@@ -18,7 +18,7 @@ pub use selectors::{Closest, Matches};
 use elidex_ecs::{EcsDom, Entity, NodeKind};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    convert_arg_source_records, DomApiError, DomApiErrorKind, JsObjectRef, SessionCore,
+    apply_insertion, DomApiError, DomApiErrorKind, JsObjectRef, SessionCore,
 };
 
 use crate::util::not_found_error;
@@ -336,44 +336,43 @@ pub(crate) fn collect_nodes(
 /// destination records are irrelevant, BUT the spec also queues unsuppressed **source**
 /// records the observer DOES see — an already-parented arg's §4.5 adopt source-parent
 /// removal, and a `DocumentFragment` arg's §4.2.3 step-4.2 fragment record — so those
-/// are pushed to `session` here ([`convert_arg_source_records`], captured pre-move).
+/// are pushed to `session` here (captured by the insertion operation).
 /// (The single-node case returns the arg directly and lets `apply_*` produce its
 /// records, so no source push is needed there.)
 pub(crate) fn convert_nodes_into_node(
     this: Entity,
+    destination: Entity,
     nodes: Vec<Entity>,
     session: &mut SessionCore,
     dom: &mut EcsDom,
-) -> (Entity, bool) {
+) -> Result<(Entity, bool), DomApiError> {
+    if nodes
+        .iter()
+        .any(|&node| dom.is_host_including_ancestor_or_self(node, destination))
+    {
+        return Err(hierarchy_error(
+            "insertion would create a host-including cycle",
+        ));
+    }
     if nodes.len() == 1 {
-        return (nodes[0], false);
+        return Ok((nodes[0], false));
     }
     // §4.2.6 *convert nodes into a node* step 3: a new DocumentFragment whose
     // node document is `this`'s node document.
     let owner = dom.node_document_for_new_nodes(this);
     let fragment = dom.create_document_fragment_with_owner(owner);
     for node in nodes {
-        // Queue the unsuppressed source records (adopt removal / fragment record)
-        // BEFORE the raw move detaches the arg (which would destroy the pre-move
-        // sibling/child state the records capture).
-        for record in convert_arg_source_records(dom, node) {
-            session.push_notify_record(record);
-        }
-        // A `DocumentFragment` arg is expanded one level by hand (the raw
-        // `EcsDom::append_child` does not expand) so the wrapper stays flat — a
-        // fragment's children are never fragments (B1.2-fragment "never nests"); without
-        // this `append(frag1, frag2)` would nest fragments under the wrapper.
-        if dom.is_document_fragment(node) {
-            for child in dom.child_list_uncapped(node) {
-                let ok = dom.append_child(fragment, child);
-                debug_assert!(ok, "append_child to fresh fragment should not fail");
+        let (complete, records) = apply_insertion(dom, fragment, node, None);
+        for record in records {
+            if record.target != fragment {
+                session.push_notify_record(record);
             }
-        } else {
-            let ok = dom.append_child(fragment, node);
-            debug_assert!(ok, "append_child to fresh fragment should not fail");
+        }
+        if !complete {
+            return Err(hierarchy_error("could not move argument into the fragment"));
         }
     }
-    (fragment, true)
+    Ok((fragment, true))
 }
 
 /// Walk next siblings of `entity`, skipping any in `exclude`. Returns the first

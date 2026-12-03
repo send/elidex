@@ -85,7 +85,7 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
     assert_eq!(
         dom.with_slot_changes(|dom| dom.destroy_entity(h1)),
-        (true, vec![])
+        (false, vec![])
     );
     assert_eq!(dom.assigned_nodes(s2, false), vec![x]);
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
