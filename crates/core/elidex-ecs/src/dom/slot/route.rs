@@ -15,6 +15,13 @@ struct RouteChildren(HashSet<Entity>);
 
 struct PendingRoute;
 
+#[cfg(test)]
+thread_local! {
+    static REGISTERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REMOVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INVALIDATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl EcsDom {
     pub(in crate::dom) fn enroll_slot_route(&mut self, slot: Entity) {
         if self.is_slot_element(slot) {
@@ -92,6 +99,8 @@ impl EcsDom {
                 .expect("live route node");
             let _ = self.world.remove_one::<PendingRoute>(node);
             if let Some(parent) = parent.filter(|&parent| self.contains(parent)) {
+                #[cfg(test)]
+                REGISTERED.with(|c| c.set(c.get() + 1));
                 if let Ok(mut children) = self.world.get::<&mut RouteChildren>(parent) {
                     children.0.insert(node);
                     continue;
@@ -113,7 +122,11 @@ impl EcsDom {
             let Ok(route) = self.world.remove_one::<SlotRoute>(current) else {
                 continue;
             };
+            #[cfg(test)]
+            INVALIDATED.with(|c| c.set(c.get() + 1));
             if let Some(parent) = route.parent {
+                #[cfg(test)]
+                REMOVED.with(|c| c.set(c.get() + 1));
                 let empty =
                     self.world
                         .get::<&mut RouteChildren>(parent)
@@ -129,6 +142,110 @@ impl EcsDom {
                 pending.extend(children.0);
             }
             self.enroll_slot_route(current);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::TreeRelation;
+    use crate::Attributes;
+
+    #[test]
+    fn independently_started_slot_routes_share_suffixes_after_moves() {
+        for n in [16, 32] {
+            let mut dom = EcsDom::new();
+            let mut chain = |tag| -> Vec<_> {
+                let nodes: Vec<_> = (0..n)
+                    .map(|_| dom.create_element_ownerless_fixture(tag, Attributes::default()))
+                    .collect();
+                for pair in nodes.windows(2) {
+                    assert!(dom.append_child(pair[0], pair[1]));
+                }
+                nodes
+            };
+            let slots = chain("slot");
+            let wrappers = chain("div");
+            let counts = || {
+                [
+                    REGISTERED.with(std::cell::Cell::get),
+                    REMOVED.with(std::cell::Cell::get),
+                    INVALIDATED.with(std::cell::Cell::get),
+                ]
+            };
+            for phase in 0..3 {
+                let baseline = counts();
+                match phase {
+                    1 => assert!(dom.append_child(wrappers[n - 1], slots[0])),
+                    2 => assert!(dom.remove_child(wrappers[n - 1], slots[0])),
+                    _ => {}
+                }
+                let before = super::super::ANCESTRY_READS.with(std::cell::Cell::get);
+                for slot in slots.iter().rev() {
+                    dom.prepare_slot_route(*slot);
+                }
+                let warmed = super::super::ANCESTRY_READS.with(std::cell::Cell::get);
+                assert!(warmed - before <= n * 2);
+                let after_prepare = counts();
+                for i in 0..3 {
+                    assert!(after_prepare[i] - baseline[i] <= 2 * n);
+                }
+                let expected = if phase == 1 { wrappers[0] } else { slots[0] };
+                for &slot in &slots {
+                    assert_eq!(dom.trace_slot_route(slot).0, Ok(expected));
+                }
+                assert_eq!(
+                    super::super::ANCESTRY_READS.with(std::cell::Cell::get),
+                    warmed
+                );
+                assert_eq!(counts(), after_prepare);
+                let edges = dom
+                    .world
+                    .query::<&SlotRoute>()
+                    .iter()
+                    .filter(|r| r.parent.is_some())
+                    .count();
+                let inverse: usize = dom
+                    .world
+                    .query::<&RouteChildren>()
+                    .iter()
+                    .map(|c| c.0.len())
+                    .sum();
+                assert_eq!(edges, inverse);
+                assert!(edges < n * 2);
+            }
+            dom.despawn_subtree(slots[0]);
+            for subscribers in dom.world.query::<&RouteChildren>().iter() {
+                assert!(subscribers.0.iter().all(|&node| dom.contains(node)));
+            }
+        }
+    }
+
+    #[test]
+    fn cycle_stop_depends_on_the_route_entry() {
+        let mut dom = EcsDom::new();
+        let [a, b, tail] = std::array::from_fn(|_| {
+            dom.create_element_ownerless_fixture("slot", Attributes::default())
+        });
+        for (node, parent) in [(a, b), (b, a), (tail, b)] {
+            dom.edit_slot_topology_fixture(node, |world| {
+                world.get::<&mut TreeRelation>(node).unwrap().parent = Some(parent);
+            });
+        }
+        for (node, entry) in [(tail, b), (a, a), (b, b)] {
+            dom.prepare_slot_route(node);
+            assert_eq!(
+                dom.prepared_route(node),
+                Some(Err(StructuralStop::Repeated(entry)))
+            );
+        }
+        dom.edit_slot_topology_fixture(a, |world| {
+            world.get::<&mut TreeRelation>(a).unwrap().parent = None;
+        });
+        for node in [a, b, tail] {
+            dom.prepare_slot_route(node);
+            assert_eq!(dom.prepared_route(node), Some(Ok(a)));
         }
     }
 }
