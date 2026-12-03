@@ -46,16 +46,9 @@ use super::event_target_dispatch_vm::{dispatch_vm_simple_event, fire_vm_message_
 
 /// Handle `SseEvent::Connected { final_url }`.
 ///
-/// Order per WHATWG HTML §9.2.3 step "announce the connection":
-/// transition state → refresh `MessageEvent.origin` from the final
-/// URL per §9.2.6 "Dispatch the event" → fire `Event("open")` through
-/// the shared core.  Per-state matrix: `Connecting→Open` is the
-/// first-handshake announce, `Open→Open` is the legitimate idempotent
-/// path after the broker's auto-reconnect cycle; only the terminal
-/// `Closed` state short-circuits (JS-side `close()` raced ahead).
-///
-/// The origin refresh runs on every `Connected` so auto-reconnect
-/// cycles that land on a different final URL observe the new origin.
+/// HTML §9.2.3 announces a connection by setting OPEN and firing open
+/// unless the source is CLOSED. Before firing open, the VM caches the
+/// final stream URL's origin for later message events (HTML §9.2.6 step 5).
 pub(super) fn dispatch_sse_connected(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,

@@ -114,17 +114,9 @@ pub struct EventSourceState {
     /// Constructor URL after parse + relative-resolution.  No
     /// scheme promotion (SSE is HTTP-only).
     pub url: String,
-    /// Pre-interned origin used as `MessageEvent.origin` on
-    /// every dispatched server event.  Seeded at constructor
-    /// time from the ctor URL's origin as a defensive default
-    /// for the (unreachable-in-practice) pre-Connected window,
-    /// then refreshed at every `Connected` dispatch
-    /// (`vm::host::event_source_dispatch::dispatch_sse_connected`)
-    /// from the post-redirect final URL's origin per WHATWG
-    /// HTML §9.2 "Dispatch the event".  Opaque-origin
-    /// serialisation returns the literal `"null"`, but SSE's
-    /// HTTP(S) scheme gate (`connect.rs`) makes that path
-    /// unreachable in practice.
+    /// Origin used for MessageEvent.origin (HTML §9.2.6 dispatch step 5).
+    /// The VM seeds it from the constructor URL and refreshes it from the
+    /// final stream URL when it accepts a Connected notification.
     pub origin_sid: StringId,
     /// `init.withCredentials` echo.
     pub with_credentials: bool,
