@@ -5,10 +5,10 @@
 (scope, OQ-1 / OQ-2) and answered that review's four plan-review items. R2 applied an advisory pre-review of R1
 (PM 948, on `2b84196c`; §13); R2.1 recorded the PM's 12-03 resolutions. `/elidex-plan-review` then ran in full on
 R2.1 (`5573a0d9`). **R3 answers its findings (§14) and applies PM 1398.** The six sites and the edit are unchanged;
-R3 corrects what the memo declares about them: every receiver's status as the ledger has it (all registered but
-one, §0.2), the writers bounded by `index_in_parent` (§0.2 row 2, §2 CAP × LIVE), OQ-3's trigger for B (PM 1398:
-§10 item 7, §11 R-1, §12), the receiver of the interim cost (`#11-range-position-read-full-scan`, PM 1398: decided,
-not yet in the ledger), and the citations of §3. The plan PR now also carries the umbrella's PM 1384 erratum (§8).
+R3 corrects what the memo declares about them: every receiver's status as the ledger has it (all registered,
+§0.2), the writers bounded by `index_in_parent` (§0.2 row 2, §2 CAP × LIVE), OQ-3's trigger for B (PM 1398:
+§10 item 7, §11 R-1, §12), the receiver of the interim cost (`#11-range-position-read-full-scan`, PM 1398: registered
+2026-12-03, Re-eval 2026-12-31), and the citations of §3. The plan PR now also carries the umbrella's PM 1384 erratum (§8).
 Next: the re-check of R3 that the plan-review's Step 5 asks for (the driver's). `tidx` is a provisional slice name
 (PM 1384).
 
@@ -86,7 +86,7 @@ clause is rewritten to name what it does rest on. Plus the cells of §7. Nothing
 | 9 | The renaming of these reads into the program's one child set | `tc` (umbrella §1.3) |
 | 10 | Which entities the list holds. `child_list_uncapped` leaves out `ShadowRoot` entities only, so the anonymous table entities the table fixup puts into the DOM tree and the generated-content Text entities the style pass puts there are counted in Range's index and length, at base and from `tidx` alike. "One tree-child list" in this memo is the list the six conversions of §0.1 read; it is the author's child list only after the receiver's exit | `#11-render-constructs-in-dom-tree` (registered 2026-12-03, PM 1383; ledger read 2026-12-03; exit: "no path creates, enumerates or moves a render-only entity as an ordinary DOM node"). The insertion sites are that slot's (not re-read for this memo) |
 | 11 | `childNodes` (and every other reader of the capped iterator). The `ChildNodes` filter (`CollectionFilter::ChildNodes`, built in `crates/script/elidex-js/src/vm/host/node_proto.rs`) enumerates through `collect_direct_children` (`crates/dom/elidex-dom-api/src/live_collection/mod.rs`, a loop over `children_iter`; cited by symbol because #854 moved the file's lines after `4b2c3e7c`), which stops after 10,000 stored siblings. So from `tidx` a valid Range offset can exceed `childNodes.length` on a wide node (`selectNodeContents(p)` on 10,002 children: `endOffset` 10,002, `p.childNodes.length` 10,000). The spec has one list for both (WHATWG DOM §4.4 `childNodes`: "a NodeList rooted at this matching only children"; §4.2 *length*: "the number of node's children"). At base the two agree at 10,000 for an explicit offset and already disagree after a drift (row 2) | The `childNodes` facet of `#11-capped-walker-deep-element-processing` (**registered**; ledger read 2026-12-03: "Facet (2026-12-03, tidx R2 MIN 1; L3 draft)": `childNodes` stops at 10,000 stored siblings, and after `tidx` `selectNodeContents(p).endOffset` exceeds `p.childNodes.length`). `tc`'s one set keeps a capped iterator beside the uncapped list (umbrella §1.3), so the facet outlives `tc`. `tidx` does not touch the collection; that the disagreement is reachable by an explicit offset from `tidx` is recorded at landing (§8) |
-| 12 | The cost of the reads. Each of the six sites now walks the parent's whole stored child list and allocates (`EcsDom::child_list_uncapped`: a `Vec` and a `HashSet` per call), so the setters, `compare_points`, `intersectsNode` and Selection's reads go from O(position of the child) to O(the parent's children) (§11 R-1) | `#11-range-position-read-full-scan` (Owner L3; **decided by PM 1398**, 2026-12-03; not in the ledger when read on 2026-12-03: its text is drafted with R3's report and pmo registers it). The cost is interim: it lasts until `tc` gives the one set a non-allocating uncapped read (a new accessor is outside `tidx`, PM 1384). Its trigger: R-1's measured values, or `tc`'s plan |
+| 12 | The cost of the reads. Each of the six sites now walks the parent's whole stored child list and allocates (`EcsDom::child_list_uncapped`: a `Vec` and a `HashSet` per call), so the setters, `compare_points`, `intersectsNode` and Selection's reads go from O(position of the child) to O(the parent's children) (§11 R-1) | `#11-range-position-read-full-scan` (Owner L3; **decided by PM 1398**, 2026-12-03; registered 2026-12-03, PM 1398, Re-eval 2026-12-31, from R3's report text). The cost is interim: it lasts until `tc` gives the one set a non-allocating uncapped read (a new accessor is outside `tidx`, PM 1384). Its trigger: R-1's measured values, or `tc`'s plan |
 
 ### §0.3 The declared behaviour changes
 
@@ -601,8 +601,8 @@ consequence reachable by an explicit offset from `tidx`), and a row for `#11-ran
 ("RC-1 lands after `tc`"); the RC-1 plan PR carries those and lands after `tidx`, so until then that paragraph is
 read with the PM 1384 line above it.
 
-**Landing items** (for the PM / pmo at the code PR's landing). Every receiver below is registered, or decided
-and awaiting pmo (`#11-range-position-read-full-scan`); no item asks for a registration.
+**Landing items** (for the PM / pmo at the code PR's landing). Every receiver below is registered (ledger read
+2026-12-03, incl. `#11-range-position-read-full-scan`, PM 1398); no item asks for a registration.
 
 - `#11-range-compare-points-shadow-index`: "closed by `tidx` (<sha>, <date>); PM 1384 amends PM 747 Q-2 / PM 758
   Q-16 (closing slice `tc` → `tidx`)".
@@ -809,8 +809,8 @@ and awaiting pmo (`#11-range-position-read-full-scan`); no item asks for a regis
   of `#11-selection-api-algorithm-conformance` is widened to `setBaseAndExtent` (§0.2 row 6, §13 IMP 1) and the
   `childNodes` facet is on `#11-capped-walker-deep-element-processing` (§0.2 row 11); tidx's slice is unchanged.
   The same ledger read finds the depth facet of §0.2 row 5 registered on that slot too.
-- Decided by PM 1398 (2026-12-03), awaiting pmo: the slot `#11-range-position-read-full-scan` (its ledger text is
-  drafted with R3's report).
+- Registered (PM 1398, 2026-12-03, Re-eval 2026-12-31): the slot `#11-range-position-read-full-scan` (text from
+  R3's report).
 - Open for the PM: the (c) mark on `#11-live-range-bridge-wide-sibling-index` (§8), F-1's record once executed,
   and the unit of R-1b's 250 ms (§11 R-1: this memo reads it as the 1,000-call loop).
 - Lens splits: none in §0.3 item 3, P-1 or §4.1's clamp (every line on one side); one in OQ-3, resolved above.
@@ -828,7 +828,7 @@ Input: `handoff/l3/tidx-preview-2b84196c.md` (advisory, not a gate): REVISE, 0 C
 |---|---|---|---|
 | IMP 1 (STRUCTURAL): a cross-root comparison can change which tree owns the Selection | **real → fixed in the declaration; the hand-off is for the PM** | `selection.rs:520-541` (no root test before `direction_between`), `range/boundary.rs:45-70` (collapse at the point written last), `selection.rs:321-336` (`rangeCount`'s test), `walkers.rs:408-426` (`find_tree_root` stops at a shadow root while `is_ancestor` climbs through it). The pre-review's example re-derived: stored `[a, b, sr]`, `setBaseAndExtent(h, 1, t, 0)`: base forward → collapsed in the shadow tree, `rangeCount` 0; `tidx` backward → collapsed at `(h, 1)`, 1. `containsNode`: reached, answer unchanged (proof in §0.3 item 3) | §0.2 row 6, §0.3 item 3, §3 (the Selection row), §3.1, §5.1 table, cells X2 / X3 / E10, M1, §8 (edges, umbrella row, landing item), §12. **No code or site was added** (the six sites and PM 1384 / 1386's scope are unchanged). What grew is the declared observable surface of change 3 and the text facet (g) needs: the widened facet text is drafted in R2's report for the PM, not registered here |
 | IMP 2: H8 makes a known extraction defect an acceptance requirement | **real → fixed** | *extract* steps 7, 17, 18 (webref `body dom concept-range-extract`): `h` is the first partially contained child of `body`, so the spec fragment is `[clone of h [b]]`; base flattens (`range/mutation.rs:265-267`, `:383-386`, `#11-range-extract-partial-ancestor-clone`) | H8 rewritten to what both results share (`b` moved into the fragment's subtree, `a` stays); §7 preamble; four §3 rows added (*insert*, `deleteContents`, *extract*, stringification) with their lookups |
-| IMP 3: CAP × LIVE conflates explicit offset validation with offsets script can already produce | **real → fixed** | `range/mutation.rs:573-577` with `range_proto_mutation.rs:173-176` (newOffset, *insert* steps 10–11, from the uncapped list, written to the registered range by step 13); `range/mutation.rs:450-451` (capped reference at offset exactly 10,000); `dom/mod.rs:912-921` (a stored shadow root spends a step); `navigation.rs:130-141` | §0.2 row 2, §0.3 item 2, §2 (IDX × LEN × SPAN, CAP × LIVE), cells W9b / W10 and E8's last step, M2 / M3 / M8, §8 landing text. The live-event receiver is unchanged (PM 1386) |
+| IMP 3: CAP × LIVE conflates explicit offset validation with offsets script can already produce | **real → fixed** | `range/mutation.rs:573-577` with `range_proto_mutation.rs:173-176` (newOffset (*insert* steps 10–11, written by step 13), from the uncapped list); `range/mutation.rs:450-451` (capped reference at offset exactly 10,000); `dom/mod.rs:912-921` (a stored shadow root spends a step); `navigation.rs:130-141` | §0.2 row 2, §0.3 item 2, §2 (IDX × LEN × SPAN, CAP × LIVE), cells W9b / W10 and E8's last step, M2 / M3 / M8, §8 landing text. The live-event receiver is unchanged (PM 1386) |
 | IMP 4: R-1 measures only the consumer scheduled for deletion | **real → fixed; one question raised** | `range/mod.rs:385-387`, `:461-469` (stop at the child, no allocation); `navigation.rs:348-362` (full scan, `Vec` + `HashSet`); `range/mutation.rs:137-140` (the unchanged dominance scan) | §11 R-1 (the paths by class, R-1a kept, R-1b added, report rule kept), §10 item 7, §12 OQ-3 (an accessor that avoids the full allocation is a plan-review question; none is added) |
 | MIN 1: scope "one list" to the six conversions | **real → fixed; receiver proposed** | `node_proto.rs:414`; `collect_direct_children` in `live_collection/mod.rs` (`children_iter`; by symbol, the lines moved with #854) | §0.2 rows 10 and 11, §5.1 closing paragraph, §8 landing item. No registered receiver exists for the collection's cap: a facet is proposed to the PM (report) |
 | MIN 2: W8 cannot distinguish the two clamp policies | **real → fixed** | the sketch of §4.1; base `children[start..end.min(len)]` | cell W8b, mutant M5b, §4.1 |
