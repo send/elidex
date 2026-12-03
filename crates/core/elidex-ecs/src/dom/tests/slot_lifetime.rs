@@ -102,7 +102,9 @@ enum ForeignSlotRemoval {
 
 fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
     let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
     let host = elem(&mut dom, "section");
+    assert!(dom.append_child(document, host));
     let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let wrapper = elem(&mut dom, "div");
     let first = elem(&mut dom, "slot");
@@ -132,6 +134,7 @@ fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
     }
     dom.prepare_slot_projections();
     assert_eq!(dom.current_assigned_slot(member, false), Some(first));
+    let versions = [wrapper, host, document].map(|node| dom.inclusive_descendants_version(node));
 
     match removal {
         ForeignSlotRemoval::Bulk | ForeignSlotRemoval::BulkWithSharedChild => {
@@ -152,6 +155,99 @@ fn check_foreign_slot_unlink(removal: ForeignSlotRemoval) {
         ),
         (vec![member], (vec![member], Ok(())), Some(second)),
     );
+    for (node, before) in [wrapper, host, document].into_iter().zip(versions) {
+        assert!(dom.inclusive_descendants_version(node) > before);
+    }
+}
+
+#[test]
+fn teardown_does_not_splice_an_unrelated_hosts_light_children() {
+    for (bulk, foreign_next) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut dom = EcsDom::new();
+        let host = elem(&mut dom, "section");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        let slot = elem(&mut dom, "slot");
+        let light = [elem(&mut dom, "i"), elem(&mut dom, "b")];
+        assert!(dom.append_child(root, slot));
+        for node in light {
+            assert!(dom.append_child(host, node));
+        }
+
+        let wrapper = elem(&mut dom, "div");
+        let first = elem(&mut dom, "slot");
+        let alias = elem(&mut dom, "div");
+        assert!(dom.append_child(wrapper, first));
+        dom.edit_slot_topology_fixture(alias, |w| {
+            let mut links = w.get::<&mut TreeRelation>(alias).unwrap();
+            links.first_child = Some(first);
+            links.last_child = Some(first);
+        });
+        dom.edit_slot_topology_fixture(first, |w| {
+            let mut links = w.get::<&mut TreeRelation>(first).unwrap();
+            if foreign_next {
+                links.next_sibling = Some(light[1]);
+            } else {
+                links.prev_sibling = Some(light[0]);
+            }
+        });
+        dom.prepare_slot_projections();
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (light.to_vec(), Ok(()))
+        );
+        assert!(if bulk {
+            // Even the requested root can have an unverified sibling outside the snapshot.
+            dom.despawn_subtree(first)
+        } else {
+            dom.destroy_entity(alias)
+        });
+        assert_eq!(dom.children(host), light);
+        assert_eq!(dom.read_rel(light[1], |r| r.prev_sibling), Some(light[0]));
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (light.to_vec(), Ok(()))
+        );
+        assert_eq!(dom.children(wrapper), []);
+        assert_eq!(dom.read_rel(wrapper, |r| r.last_child), None);
+    }
+}
+
+#[test]
+fn bulk_teardown_advances_a_surviving_projection_subscribers_document() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let host = elem(&mut dom, "section");
+    assert!(dom.append_child(document, host));
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    let foreign = elem(&mut dom, "div");
+    let candidate = elem(&mut dom, "b");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(foreign, candidate));
+    dom.slot_assign(slot, vec![candidate]).unwrap();
+    // The candidate survives. Its parent's removal dirties the subscribed
+    // projection without changing manual intent or touching the host tree.
+    dom.edit_slot_topology_fixture(foreign, |world| {
+        let mut links = world.get::<&mut TreeRelation>(foreign).unwrap();
+        links.first_child = None;
+        links.last_child = None;
+    });
+    dom.prepare_slot_projections();
+    let before = dom.inclusive_descendants_version(document);
+    assert!(dom.despawn_subtree(foreign));
+    assert_eq!(
+        dom.checked_composed_children(slot),
+        (vec![], Err(StructuralStop::MissingRelation(foreign)))
+    );
+    assert!(dom.inclusive_descendants_version(document) > before);
 }
 
 #[test]

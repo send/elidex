@@ -26,6 +26,14 @@ struct ProjectionDependents(HashSet<Entity>);
 impl EcsDom {
     pub(in crate::dom) fn mark_projection_dirty(&mut self, root: Entity) {
         if self.is_shadow_root(root) {
+            if self.version_propagation_suppressed {
+                if let Some(host) = self
+                    .shadow_host(root)
+                    .filter(|&h| self.reciprocal_shadow_links(h, root))
+                {
+                    self.defer_teardown_version(host);
+                }
+            }
             if let Ok(mut prepared) = self.world.get::<&mut PreparedProjection>(root) {
                 prepared.version = None;
             }

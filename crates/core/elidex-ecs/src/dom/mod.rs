@@ -757,8 +757,9 @@ impl EcsDom {
 
     fn advance_descendants_version(&mut self, entity: Entity, change: ProjectionChange) {
         // Suppressed during a complete-subtree teardown (`despawn_subtree`),
-        // where every bump would target a doomed node and walk its ancestors.
+        // where most targets will disappear before their ancestors need a bump.
         if self.version_propagation_suppressed {
+            self.defer_teardown_version(entity);
             return;
         }
         self.descendants_version = self.descendants_version.wrapping_add(1);

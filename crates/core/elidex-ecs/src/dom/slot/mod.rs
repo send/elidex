@@ -14,7 +14,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 struct ManualNodes(Vec<Entity>);
 struct ManualSlot(Entity);
-struct DeferredSlotVersion;
+struct DeferredTeardownVersion;
 struct AssignedSlotHistory(Entity);
 
 struct SlotAssignment {
@@ -99,22 +99,24 @@ impl EcsDom {
             if let Some(root) = self.get_shadow_root(host) {
                 self.mark_projection_dirty(root);
             }
-            let _ = self.world.insert_one(host, DeferredSlotVersion);
-        } else {
-            self.rev_version(host);
         }
+        self.rev_version(host);
     }
 
-    pub(in crate::dom) fn finish_slot_teardown(&mut self, parent: Option<Entity>) {
-        let mut owners: HashSet<_> = self
+    pub(in crate::dom) fn defer_teardown_version(&mut self, owner: Entity) {
+        let _ = self.world.insert_one(owner, DeferredTeardownVersion);
+    }
+
+    pub(in crate::dom) fn finish_slot_teardown(&mut self) {
+        // Despawn drops doomed nodes' markers. Each surviving target is walked once.
+        let owners: Vec<_> = self
             .world
-            .query::<(Entity, &DeferredSlotVersion)>()
+            .query::<(Entity, &DeferredTeardownVersion)>()
             .iter()
-            .map(|(host, _)| host)
+            .map(|(owner, _)| owner)
             .collect();
-        owners.extend(parent);
         for owner in owners {
-            let _ = self.world.remove_one::<DeferredSlotVersion>(owner);
+            let _ = self.world.remove_one::<DeferredTeardownVersion>(owner);
             self.rev_version(owner);
         }
     }

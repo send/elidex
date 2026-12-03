@@ -532,7 +532,12 @@ impl EcsDom {
     }
 
     /// Check both incoming links at one physical sibling boundary.
-    fn verified_gap(&self, parent: Entity, prev: Option<Entity>, next: Option<Entity>) -> bool {
+    pub(super) fn verified_gap(
+        &self,
+        parent: Entity,
+        prev: Option<Entity>,
+        next: Option<Entity>,
+    ) -> bool {
         let forward = prev.map_or_else(
             || self.read_rel(parent, |r| r.first_child == next),
             |p| self.read_rel(p, |r| r.parent == Some(parent) && r.next_sibling == next),
@@ -607,9 +612,13 @@ impl EcsDom {
             (rel.parent, rel.prev_sibling, rel.next_sibling)
         });
         let Some(parent) = parent else { return };
-        let pseudo = self.can_preserve_pseudo_projection(entity, parent)
-            && self.verified_gap(parent, prev, Some(entity))
-            && self.verified_gap(parent, Some(entity), next);
+        let incoming = self.verified_gap(parent, prev, Some(entity));
+        let outgoing = self.verified_gap(parent, Some(entity), next);
+        let pseudo = incoming && outgoing && self.can_preserve_pseudo_projection(entity, parent);
+        // Only splice reciprocal neighbors of this parent, including when
+        // choosing the replacement for one of its verified endpoints.
+        let prev = prev.filter(|_| incoming);
+        let next = next.filter(|_| outgoing);
 
         if let Some(prev_entity) = prev {
             self.update_rel(prev_entity, |rel| rel.next_sibling = next);

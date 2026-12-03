@@ -158,8 +158,14 @@ impl EcsDom {
         let first_child = self.read_rel(entity, |rel| rel.first_child);
         let mut child = first_child;
         while let Some(c) = child {
-            let next = self.read_rel(c, |rel| rel.next_sibling);
-            if let Some(parent) = self.get_parent(c).filter(|&p| p != entity) {
+            let parent = self.get_parent(c);
+            // Follow a damaged sibling link within the dying parent's list,
+            // but do not cross into a foreign list through an unverified edge.
+            let next = self.read_rel(c, |rel| rel.next_sibling).filter(|&n| {
+                self.get_parent(n) == Some(entity)
+                    || parent.is_some_and(|p| self.verified_gap(p, Some(c), Some(n)))
+            });
+            if let Some(parent) = parent.filter(|&p| p != entity) {
                 // The child survives as an orphan. Unlink it from its recorded
                 // parent so that parent's surviving assignments are published.
                 if self.version_propagation_suppressed {
@@ -240,8 +246,6 @@ impl EcsDom {
         // and breadth — teardown must reach every node or it leaks).
         let mut nodes = Vec::new();
         let mut shadow_trees = std::collections::HashMap::new();
-        // Its external parent receives one version bump when the whole unlink finishes.
-        let root_parent = self.get_parent(root);
         self.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
             // Remember even a known absence of a shadow tree. Only a parent
             // outside the visited prefix needs its own ancestry lookup.
@@ -266,7 +270,7 @@ impl EcsDom {
         // Suppress per-node version propagation: `destroy_entity` ends with
         // `rev_version(parent)`, which walks all ancestors (O(depth)); per node
         // that is O(n²) for a maliciously deep subtree — the rollback path this
-        // primitive is built for. Every such bump targets a doomed node anyway.
+        // primitive is built for. Only targets surviving the batch need a walk.
         self.version_propagation_suppressed = true;
         // Likewise suppress the per-node §2.1.4 focused-area reset: every
         // `destroy_entity` here takes the no-dispatcher branch (the dispatcher
@@ -289,8 +293,7 @@ impl EcsDom {
         // nothing); this single sweep covers any holder that became disconnected
         // by the teardown without re-scanning the world per node.
         self.clear_focus_if_disconnected();
-        // Publish once for each surviving manual owner and the root's external parent.
-        self.finish_slot_teardown(root_parent);
+        self.finish_slot_teardown();
         if let Some(dispatcher) = saved_dispatcher {
             self.set_mutation_dispatcher(dispatcher);
         }
