@@ -634,6 +634,47 @@ fn second_pass_replaces_after_beyond_wide_slot_fallback() {
 }
 
 #[test]
+fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
+    for n in [16, 32] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            "slot::after { content:'after' } ::slotted(p) { color:red }",
+        );
+        let mut members = Vec::new();
+        for i in 0..n {
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let member = dom.create_element_ownerless_fixture("p", Attributes::default());
+            dom.set_attribute(slot, "name", &i.to_string());
+            dom.set_attribute(member, "slot", &i.to_string());
+            assert!(dom.append_child(root, slot));
+            assert!(dom.append_child(host, member));
+            members.push((slot, member));
+        }
+        for _ in 0..2 {
+            let before = dom.slot_projection_work_fixture()[0];
+            let readers = dom.slot_reader_work_fixture();
+            let edges = dom.slot_work_fixture()[0];
+            resolve_styles(&mut dom, &[], Size::new(800., 600.));
+            assert!(dom.slot_work_fixture()[0] - edges <= 32 * n);
+            for &(slot, member) in &members {
+                assert_eq!(get_style(&dom, member).color, CssColor::RED);
+                assert_eq!(dom.checked_composed_children(slot), (vec![member], Ok(())));
+                assert!(dom.checked_physical_children(slot).0.iter().any(|&node| dom
+                    .world()
+                    .get::<&elidex_ecs::PseudoElementMarker>(node)
+                    .is_ok()));
+            }
+            assert_eq!(dom.slot_projection_work_fixture()[0], before);
+            assert_eq!(dom.slot_reader_work_fixture(), readers);
+        }
+    }
+}
+
+#[test]
 fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
     let (mut dom, _, html, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
