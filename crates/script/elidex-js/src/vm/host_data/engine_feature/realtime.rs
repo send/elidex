@@ -120,10 +120,9 @@ pub struct EventSourceState {
     pub origin_sid: StringId,
     /// `init.withCredentials` echo.
     pub with_credentials: bool,
-    /// Sticky lastEventId — broker emits cumulative value per
-    /// HTML §9.2 (IMP-5).  Tracked here so the JS surface
-    /// `lastEventId` accessor (not in this PR — handler-only)
-    /// + reconnect's `Last-Event-ID` header are kept in sync.
+    /// Most recent cumulative last event ID received from the broker for a
+    /// live source. HTML §9.2.6 dispatch steps 1 and 5 carry this value into
+    /// MessageEvent.lastEventId.
     pub last_event_id: String,
     /// Broker connection ID — paired with HostData's
     /// `sse_conn_to_object` reverse map.
