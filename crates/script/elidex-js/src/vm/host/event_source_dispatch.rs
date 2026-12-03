@@ -108,15 +108,9 @@ pub(super) fn dispatch_sse_event(
 
 /// Handle `SseEvent::Error(_)`.
 ///
-/// Per WHATWG HTML §9.2.3 "Processing model" (both the handshake-time
-/// failure and the mid-stream "reestablish the connection" path) — a
-/// transient network error transitions the readyState BACKWARDS to
-/// `CONNECTING` because the broker is auto-reconnecting; the next
-/// successful handshake fires `SseEvent::Connected` and snaps it back to
-/// `Open`.  This is spec-mandated; do NOT mistake it for a forward-only
-/// state machine.  The error string is discarded at the
-/// [`super::fetch_tick`] arm (server-internals opacity); the interface is
-/// a plain `Event("error")` per §9.2.3 (NOT an `ErrorEvent`).
+/// HTML §9.2.3 reestablishes the connection by queuing a task that sets
+/// CONNECTING before firing error, unless the source is already CLOSED.
+/// This handler receives the broker's transient error notification.
 pub(super) fn dispatch_sse_error(ctx: &mut NativeContext<'_>, instance: ObjectId) {
     fire_sse_error(ctx, instance, SseReadyState::Connecting);
 }
