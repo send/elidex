@@ -146,11 +146,10 @@ jobs:
 
       - uses: ./.github/actions/pinned-rust-toolchain
 
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny
+      # No rust-cache: `cargo deny check` compiles nothing (it reads `cargo
+      # metadata` and the advisory database). On run 47180213726 the cache step
+      # restored 121 MB to save no build, and the check itself took 4 s.
+      - uses: ./.github/actions/pinned-cargo-deny
 
       - name: Check licenses and vulnerabilities
         run: cargo deny check
