@@ -135,6 +135,10 @@ fn registry_dispatched_live_slot_reader_prepares_at_the_midpoint() {
         unsafe {
             bind_vm(&mut vm, &mut session, &mut dom, doc);
         }
+        let arguments = (0..n)
+            .map(|i| format!("members[{i}]"))
+            .collect::<Vec<_>>()
+            .join(",");
         let result = vm
             .eval(&format!(
                 r"
@@ -143,7 +147,7 @@ fn registry_dispatched_live_slot_reader_prepares_at_the_midpoint() {
             var slot = document.createElement('slot'); root.appendChild(slot);
             var members = [];
             for (var i=0; i<{n}; i++) members.push(document.createElement('i'));
-            slot.assign(...members);
+            slot.assign({arguments});
             function read() {{ return slot.getAttribute('fixture').split(':').map(Number); }}
             var warm = read();
             for (var i=0; i<{n}/2; i++) host.appendChild(members[i]);
