@@ -1,5 +1,5 @@
-//! D-12 `#11-net-ws-sse` Phase 3 — `EventSource` JS thin binding
-//! tests (WHATWG HTML §9.2).
+//! Tests for the EventSource binding (HTML §9.2.2) and the VM's delivery of
+//! broker connection notifications and stream events (HTML §§9.2.3 and 9.2.6).
 //!
 //! Coverage:
 //! - Constructor success path + URL relative-resolution against the
