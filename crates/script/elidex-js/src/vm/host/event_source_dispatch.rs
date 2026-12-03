@@ -17,12 +17,9 @@
 //!
 //! ## Side-table mutation ordering
 //!
-//! State transitions (`transition_to(Open)` / `transition_to(Closed)`
-//! / `transition_to(Connecting)`) and `last_event_id` / `origin_sid`
-//! updates run BEFORE the event-fire so handlers observing
-//! `es.readyState === EventSource.OPEN` / reading `e.lastEventId` from
-//! inside the `open` / `message` callback see the post-mutation values
-//! (HTML §9.2.3: e.g. "announce the connection" sets readyState, then fires `open`).
+//! HTML §9.2.3 sets readyState before firing the connection's open or
+//! error event. The VM updates the state before calling the shared
+//! dispatcher so the handler can read the new readyState.
 
 #![cfg(feature = "engine")]
 
