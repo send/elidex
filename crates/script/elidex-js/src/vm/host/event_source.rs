@@ -1,4 +1,4 @@
-//! `EventSource` interface (WHATWG HTML §9.2) — VM thin binding to
+//! `EventSource` interface (WHATWG HTML §9.2.2) — VM thin binding to
 //! the renderer-side `NetworkHandle` broker.
 //!
 //! ## Layering
@@ -25,7 +25,8 @@
 //!
 //! ## addEventListener scope
 //!
-//! HTML §9.2 allows named server-sent events. EventSource inherits
+//! HTML §9.2.6 dispatch steps 5–6 use `message` as the default event type and
+//! replace it when the event type buffer is nonempty. EventSource inherits
 //! `addEventListener` and `removeEventListener` from EventTarget.
 //! Shared registration reads the listener options and checks for duplicates
 //! by type, callback, and capture (DOM §2.7).
@@ -40,12 +41,10 @@
 //!
 //! ### `MessageEvent.origin` semantics
 //!
-//! `MessageEvent.origin` tracks the post-redirect URL per WHATWG
-//! HTML §9.2.6 "Dispatch the event" — see
-//! [`super::super::host_data::EventSourceState::origin_sid`] for
-//! the refresh path (re-derived from
-//! [`elidex_net::sse::SseEvent::Connected`]'s `final_url` payload
-//! at every handshake / auto-reconnect cycle).
+//! HTML §9.2.6 dispatch step 5 sets `MessageEvent.origin` to the origin of the
+//! stream's final URL after redirects. On an accepted `Connected` notification,
+//! the VM caches the serialized origin in
+//! [`super::super::host_data::EventSourceState::origin_sid`].
 
 #![cfg(feature = "engine")]
 
@@ -69,8 +68,8 @@ impl VmInner {
     /// `addEventListener` / `removeEventListener` / `dispatchEvent` are
     /// inherited from `EventTarget.prototype`, not installed here.
     ///
-    /// SSE lacks a `CLOSING` constant per WHATWG HTML §9.2 (3-state
-    /// machine, not 4) — `CLOSING` is WebSocket-only.
+    /// HTML §9.2.2 defines the `readyState` constants as `CONNECTING` (0),
+    /// `OPEN` (1), and `CLOSED` (2).
     ///
     /// # Panics
     ///
