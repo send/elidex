@@ -1,6 +1,6 @@
 # F-4 umbrella plan-memo — the record (status history, §8, superseded §9.6 items, changelog)
 
-The record part of `docs/plans/2026-11-ua-defaults-in-html-element-handlers.md` (the F-4 umbrella plan-memo for `#11-ua-defaults-in-html-element-handlers`), moved **verbatim** from its rev 5 (`22a57d65`) by a touch-time split (CLAUDE.md *1000-line debt = touch-time split*). The live design stays in that memo. Section and item numbers are the memo's: an unqualified § number below names the memo's section, except §8 – §8.6, §9.6 items (14), (17) and (19) – (21), and the changelog, which are in this file.
+The record part of `docs/plans/2026-11-ua-defaults-in-html-element-handlers.md` (the F-4 umbrella plan-memo for `#11-ua-defaults-in-html-element-handlers`), moved **verbatim** from its rev 5 (`22a57d65`) by a touch-time split (CLAUDE.md *1000-line debt = touch-time split*). The live design stays in that memo. Section and item numbers are the memo's: an unqualified § number below names the memo's section, except §8 – §8.5, §9.6 items (14), (17) and (19) – (21), and the changelog, which are in this file. **Rev 5.3 moved two operative tables back to the memo**, byte-identical: OQ-1's table of each deleted facet's home (the memo's §8.0) and §8.6's lead paragraph and table (the memo's §8.6); a pointer stands where each was.
 
 ## Status history (the memo's preamble: rev 4.1 and rev 4)
 
@@ -64,11 +64,8 @@ F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8
   re-greps at its base), classified as a canonical mechanism elsewhere or as an ad hoc registry / hard-coded branch,
   which would be a Plugin-first defect independent of F-4. This answers SQ-2 (§9.7):
 
-  | Facet | Concern | Where it lives today | Class | Slot |
-  |---|---|---|---|---|
-  | `create_element` / `ElementData` (the plugin `Attributes` alias is its parameter type) | creating an element and its intrinsic data | The spawn: `EcsDom::create_element_with_owner` (`crates/core/elidex-ecs/src/dom/mod.rs:411`) and `create_element_ns` (`:434`), tag-agnostic. The creation-time derivation of intrinsic components: `derive_created_element_components` (`crates/dom/elidex-custom-elements/src/created_element.rs:56`), the one projection both creation paths call (the parser, `crates/dom/elidex-html-parser/src/element_init.rs:109`; `createElement`, `crates/dom/elidex-dom-api/src/document.rs:219`). Its per-kind part is a hard-coded tag test: `iframe_data: (local_name == "iframe").then(…)` (`created_element.rs:71`) | The algorithm is canonical: one derivation, both paths, namespace-gated (`:64`). The **per-element-kind dispatch is a hard-coded branch, a Plugin-first defect** (narrow: one tag today) | §9.8 PF-1 |
-  | `parse_behavior` / `ParseBehavior` (`Normal`, `Void`, `RawText`, `EscapableRawText`) | how a tag parses | The strict tier's tree builder dispatches on the tag name in each insertion mode, as HTML §13.2.6.4.7 *The "in body" insertion mode* does (for example the void arm `"area" \| "br" \| "embed" \| "img" \| "keygen" \| "wbr"`, `crates/dom/elidex-html-parser-strict/src/tree_builder/modes/in_body.rs:166`). The generic raw-text / RCDATA algorithms are at `tree_builder/text_only.rs:34`, `:43`, and the fragment case's tokenizer states (HTML §13.4 *Parsing HTML fragments*) at `tree_builder/mod.rs:285`–`:289`, HTML-namespace-gated (`:280`). The tolerant tier is html5ever (`crates/dom/elidex-html-parser/Cargo.toml`). The serializer's lists (HTML §13.3 *Serializing HTML fragments*) are `VOID_ELEMENTS` (`crates/dom/elidex-dom-api/src/element/markup.rs:263`) and `RAW_TEXT_ELEMENTS` (`:22`) | **Canonical mechanism elsewhere.** Tag-keyed parse behaviour is the parsing algorithm's own closed dispatch. HTML defines it per insertion mode and per token, not per element kind: `noscript` depends on the scripting flag, `textarea` drops a leading newline, `plaintext` never exits. An element the parser does not name is "any other start tag" whatever a plugin declares. One `ParseBehavior` value per handler cannot express the algorithm and may not change it. Not a Plugin-first defect | none. Incidental spec defects, not Plugin-first, are routed as §9.8 PF-3 |
-  | `accessibility_role` / `AccessibilityRole` (seven roles) | an element's default role (HTML-AAM) | `tag_to_role` (`crates/dom/elidex-a11y/src/roles.rs:13`), a `match` on the tag string: 26 arms, 25 tag arms plus the default (`sed -n 14,42p` of the file, `grep -c '=>'` → 26). `determine_role` (`crates/dom/elidex-a11y/src/tree.rs:150`) has further tag tests: `img` / `alt` (`:163`), `a` without `href` (`:175`), and the context-dependent `header` / `footer` / `section` / `form` arms (`:181`–`:211`) | **Ad hoc hard-coded branch: a Plugin-first defect.** A per-element-kind fact held in a tag `match`, off the seam | §9.8 PF-2 |
+  *(The table that stood here — Facet / Concern / Where it lives today / Class / Slot, three rows — is in the memo, its
+  §8.0, since rev 5.3: F4-1a re-greps it, so it is an operative input and not record. Moved byte-identical.)*
 - **OQ-2 — existing mappings whose status is current but which are compat-gated today.** Two families (§1.3's last
   two rows): `width` / `height` on the six embedded-content elements, and the `dir` attribute. D-5 says their layer
   is core.
@@ -304,24 +301,11 @@ units "stay after the equivalences land" fits (a) and (c). So this memo does not
 memo is written to what all three share: F4-2b lands every listed member whose unit decides a value at its base.
 It blocks F4-2b's plan, for the members an equivalence has reached, and nothing else.
 
-### §8.6 What rev 5 carries from the two sibling memos, by row (the record)
+### §8.6 What rev 5 carries from the two sibling memos, by row — in the memo since rev 5.3
 
-The decisions are the user's (PM 1224, PM 1292, PM 1310, PM 1330) and the PM's (PM 1317, PM 1320 (2), PM 1340, PM
-1353, PM 1357, PM 1360). Each row's text is its memo's; this table says only where it is carried. "n/a" means the row
-names a site that rev 5 deletes, with the reason.
-
-| Row | Carried in |
-|---|---|
-| S-dir memo §7 **RD-1** — the form for an obsolete element's core rule at F4-1b, for four subjects | D-5 (the §16.3.3 core set; the lens); D-6 (a); I30, I31; F4-1b's row (§5.1) and its obligations (§5.3); T-REJ; §9.6 (22) |
-| **RD-2** — D-16's freeze exception for the four; the census's record of them | D-16 (the second half's first exception); §5.2's pinned sets and c25; F4-0's row |
-| **RD-3** — the edge S-dir → F4-0 | F4-0's row (§5.1); k18; D-13 |
-| **RD-4** — the cells | c23, c24, c25 (§5.2); §1.3's rows; D-6's "Which own units land"; §9.6 (2) (W-DIR, the `dir` witness, the sentence on Appendix G's population); §9.8 PF-7's T-EQ line. `:2520`–`:2521` (§8.5): n/a as an edit — the section is the record of a question with no subject, headed so |
-| **RD-5** — the hand-overs | §9.2's LC-3 line; D-5's yield rule and D-6; §9.8 PF-7 |
-| **RD-6** — the amendment of the list-counter memo, withdrawn for `display` | §4.4 (the lead paragraph, (ii) – (iv), the rows marked rev 5); §9.4's input line 5; §4.2 |
-| **RD-7** — the annotation of `:1924`; §3's rows | §4.4's annotation; §8.2's PM 1168 Q2 row reads with it; §3's rows for §15.3.3 and §15.3.7 |
-| **RD-7a** — D-6 (a)'s exception widened to §15.3.5's `isolate` (PM 1360) | D-6 (a); D-5 (the set's second property); §3's row for §15.3.5; §4.5; §9.5 |
-| Seam memo §8.1 **RD-8** — every compat count | §1.3's member row (five); §5.2's pinned sets (eight subjects, eight shadow-tree witnesses) and c5, c23, c24; D-12 (Δ8 retired); F4-2a's row and obligations (the four absence assertions); I31; §10 |
-| Seam memo §8.1, the other rows — seam text removed or re-pointed; Δ1 conditional; the additions | §4.6 (the pointer and the list of what is owed); the header; §0.1, §0.2; D-8, D-12, D-13, D-16; §1.1, §1.5; §2 (K withdrawn, I24, I27, I14); §3; §4.3; §5.1 – §5.3; §6.2; §7.3; §8.4, §8.5; §9.2 – §9.4, §9.6, §9.8, §9.9; §10 |
+*(This section's lead paragraph and its table are in the memo, its §8.6, since rev 5.3: §10 checks the rows as a
+completion condition, so the map is an operative input and not record. Moved byte-identical; the heading there drops
+"(the record)".)*
 
 ## §9.6 — the superseded items (the memo's §9.6; numbers kept)
 
@@ -595,3 +579,53 @@ names a site that rev 5 deletes, with the reason.
   - *The annotation of IBP `:1186`*: owed at F4-1e's landing, written by the PM / pmo in IBP's idiom, outside this
     memo's approval record set (§9.3). IBP is not edited.
   - *Inputs and status*: PM 1377 added to §0.2 and to §10's list of folded rulings; header and status line at rev 5.2.
+- **Rev 5.3 (2026-12-03)** — folds plan-review round 5 (on `86906d7a`; raw 0 CRIT / 6 IMP / 18 MIN over five axes,
+  five unique IMPs, no structural finding, so PM 1174's terminator did not fire). No ruling is overturned and none is
+  asked for. **Base: unchanged (`fda881fb`, re-read at `f648708f`), with a drift record at origin/main `99032917`**
+  (§0.3a). The reason is in the memo's status line: a `file:line` is re-grepped by each slice at its own base, so
+  re-anchoring it makes nothing true at a landing, while a state claim that routes work is acted on from the memo
+  without a re-grep, so each of those was re-measured at `99032917` and restated. 23 of the 71 paths rev 5.2 cited changed
+  between `fda881fb` and `99032917`; §0.3a Dr-9 lists them and says what was not re-measured.
+  - *Cluster C1 — the integer parsers* (Ax1 IMP-1 = Ax5 IMP-1; Ax1 MIN-2). #847 (`c332ce1a`) landed
+    `elidex_plugin::html_integer` and re-pointed four of B21's five copies. §0.3a Dr-1 (the measurement, the readers
+    with the delegating functions, the two inline `vm/host` getters and their existing slot); B21's pointer; §1.8's
+    integer row rewritten (reused, exists; fit with LC-3's `start` / `value` checked against the module's text);
+    §5.1's F4-3b bullet; §5.3's F4-3b known inputs (`parse_attr_f32`, the one copy left); §9.2 (e); §9.8 PF-4; §10.
+  - *Cluster C2 — the forced value's condition* (Ax2 IMP-1, IMP-2; Ax3 IMP-1; Ax2 MIN-1, MIN-3; Ax3 MIN-1; Ax4
+    MIN-1, MIN-2; Ax1 MIN-1). **`ElementFact` has one creator, F4-3b, and F4-1e follows F4-3b** (D-1 with the lens
+    over three orders; k19 rewritten; §5.1's row, its terminality bullets and its "no dead window" paragraph, which
+    now lists three members; D-4; D-13; §1.1's sketch; §9.4 line 7; §9.6 (30)). **The forced value is the computed
+    value (CSS Cascade 5 §4.4), written after `adjust_display`** (D-1 with the lens; §1.2; I33; §1.8's two new rows;
+    §3's new row; T-REJ's new cell; §9.6 (31)). The condition's definition is cited (HTML §4.8.11.13). **I34** (the
+    condition's inputs are in the dependency set; I10 and I11 reworded) and **I35** (I22's and I32's rule for a
+    condition input; the F9-stamp case) are new; T-FORCE has production-writer cells and a dynamic cell, T-DEP reads
+    forced values; §5.2's Sources line; §5.3's F4-1e bullet rewritten; §0.6 gains the idiom row; §10.
+  - *Cluster C3 — receivers that moved* (Ax5 IMP-2; Ax5 MIN-1 – MIN-5). The generated-content defect's receiver is
+    `#11-render-constructs-in-dom-tree` (PM 1383, PM 1385), and P2's slice B is on main (#850), so rev 5.1's two P2
+    defects are gone (§0.3a Dr-2, Dr-3; §1.1, two bullets; T-FACT; §5.3 F4-3p-dir and F4-3p-tbl; §9.5). One line
+    each for `#11-enginemode-full-session-threading` (§9.5; §5.3 F4-1b) and the tree-model census rows (§5.3; §9.5).
+    The three legacy-colour slots are closed (§0.3a Dr-4; §1.8; §3.1; §9.5). The list-counter memo's annotations
+    landed with #839, and its lines after `:1961` are restated for main (§0.1; §0.3a Dr-5; §4.4; §9.3). Counts and
+    sizes at `99032917` (§0.3a Dr-6; §5.2; §5.3).
+  - *Cluster C4 — completeness* (Ax3 MIN-2 – MIN-5; Ax2 MIN-2; Ax4 MIN-3). §10 is the one completion condition and
+    the slot closes on it, not at F4-3b (§5.1, §10). `#11-img-responsive-source-selection` is cited, and `img`'s
+    dimension attribute source is stated as recorded state whose writer chooses its representation (§1.1's row and
+    "The homes"; T-FACT; §9.5). The IBP `:1186` annotation's trigger is an obligation of F4-1e's landing report
+    (§5.3). §3's "cited without a row" list is completed, and §2.3.4.4 gets a row (M = 35). **Two operative tables
+    moved from this file back to the memo, byte-identical** (the memo's §8.0 and §8.6): the five lines of OQ-1's
+    table, and §8.6's lead paragraph and table; only §8.6's heading changed, losing "(the record)". Pointers stand
+    where they were, and this file's lead paragraph says so.
+  - *Finding → where it is folded.* Ax1 IMP-1 → C1. Ax1 MIN-1 → §1.8 (the forced-value step row), D-1. Ax1 MIN-2 →
+    §0.3a Dr-1, §9.5, §9.6 (33). Ax2 IMP-1 → D-1, k19, §5.1. Ax2 IMP-2 → I35, §5.3 F4-1e, T-FORCE, §5.2 Sources. Ax2
+    MIN-1 → I10, I11, I34, T-DEP. Ax2 MIN-2 → §1.1's `img` row. Ax2 MIN-3 → §0.6. Ax3 IMP-1 → I34, I35, T-FORCE.
+    Ax3 MIN-1 → §5.1 "No dead window". Ax3 MIN-2 → §5.1, §10. Ax3 MIN-3 → §1.1, §9.5. Ax3 MIN-4 → §5.3 F4-1e. Ax3
+    MIN-5 → §8.0, §8.6. Ax4 MIN-1 → D-1, §3, §5.3 F4-1e. Ax4 MIN-2 → D-1, §1.2, I33, §3. Ax4 MIN-3 → §3 (Breadth; the
+    §2.3.4.4 row). Ax5 IMP-1 → C1. Ax5 IMP-2 → §1.1, T-FACT, §9.5. Ax5 MIN-1 → §0.1, §4.4, §9.3. Ax5 MIN-2 → §9.5,
+    §5.3 F4-1b. Ax5 MIN-3 → §5.3 (F4-3p-dir, F4-3p-tbl), §9.5. Ax5 MIN-4 → §0.3a Dr-2, Dr-6, Dr-9, §5.2. Ax5 MIN-5 →
+    §0.3a Dr-4, §1.8, §3.1, §9.5. **False positives, not folded**: Ax5 FP-1 (PF-4 – PF-6 are unregistered by design,
+    PM 1176); Ax5 FP-2 (ledger line drift; the slot ID is the reference, PM 1362 (3) — §0.1 now says the lines
+    drifted again by 2026-12-03).
+  - *For the PM* (§9.6 (30), (33)): an append to `#11-form-numeric-attr-html-integer-parsing`; `element_subject`'s tag
+    list, a classification off the seam with no ledger row; a receiver F4-1e's census may need for an entry without
+    F9's stamp; the pointer lines of §9.5; the edge F4-3b → F4-1e for `dependency-order.md`; PF-4's proposed text.
+  - *Inputs and status*: header and status line at rev 5.3; §9.6 (30) – (33).
