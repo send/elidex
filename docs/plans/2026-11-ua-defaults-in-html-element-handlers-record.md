@@ -585,3 +585,13 @@ names a site that rev 5 deletes, with the reason.
   - *PM 1362*: (1) recorded at §4.4 and §9.6 (24); (3) every ledger cite is slot ID first, each row re-read
     2026-12-02, drifted lines restated (§0.1, §9.5, §9.8, §9.6 (26)).
   - *Status*: the "not folded" bullet and §9.6 (25) no longer say anything is pending.
+- **Rev 5.2 (2026-12-03)** — folds **PM 1377 (USER DECISION, 2026-12-02), option (a)**, and nothing else. Base
+  unchanged (`fda881fb`).
+  - *PM 1377 (user)*: HTML §15.4.1's `audio` force is D-1's forced value on F-4's handler, and the force part of IBP's
+    ratified F15 Home (`:1186`) moves to F-4 at F4-1e's landing; the content of the force is unchanged. §9.6 (28) is
+    re-grounded as the user's decision, with the option text the user saw and the reason the PM took it to the user
+    (PM 1224 (2)); "Reported, not asked" is removed there. The move is cited to PM 1377 instead of this memo at D-1,
+    §7.3 (2), §9.4 (its first bullet and line 7) and §10.
+  - *The annotation of IBP `:1186`*: owed at F4-1e's landing, written by the PM / pmo in IBP's idiom, outside this
+    memo's approval record set (§9.3). IBP is not edited.
+  - *Inputs and status*: PM 1377 added to §0.2 and to §10's list of folded rulings; header and status line at rev 5.2.

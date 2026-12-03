@@ -5,11 +5,19 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 5.1, 2026-12-02 (rev 5 is `22a57d65`, rev 4.1 `b70053aa`,
-rev 4 `8cfc69e6`).
+its own plan-memo and `/elidex-plan-review` before code. Rev 5.2, 2026-12-03 (rev 5.1 is `3df66f29`, rev 5 `22a57d65`,
+rev 4.1 `b70053aa`, rev 4 `8cfc69e6`).
 Branch
 `layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
-for rev 4, and not moved by rev 5 or rev 5.1; rev 3 was written at `c1c71c31`, revs 1 – 2 at `301eae83`). **Docs only.**
+for rev 4, and not moved by rev 5, rev 5.1 or rev 5.2; rev 3 was written at `c1c71c31`, revs 1 – 2 at `301eae83`). **Docs only.**
+
+**Status (rev 5.2).** Rev 5.2 folds one ruling and nothing else: **PM 1377 (USER DECISION, 2026-12-02), option
+(a)**. HTML §15.4.1's `audio` force goes on F-4's handler as D-1's third kind, the forced value, and the force part
+of IBP's ratified F15 Home (IBP `:1186`) moves to F-4 at F4-1e's landing. The content of the force is unchanged;
+only its home moves. Rev 5.1 had reported this in §9.6 (28) as not asked; the PM took it to the user because it
+changes IBP's ratified record (PM 1224 (2)). §9.6 (28) records it with the option text the user saw; D-1, §7.3 (2),
+§9.4, §9.3 (the annotation of IBP `:1186`, owed at F4-1e's landing) and §10 cite it. Rev 5.1's status follows,
+unchanged.
 
 **Status (rev 5.1).** Rev 5.1 completes PM 1224 item 3 and applies PM 1362 (3). It folds round 4's findings that are
 independent of the seam (the six IMPs, and every MIN rev 5 did not make moot), **PM 1225** (F4-3b's `DROP_PROPERTIES`
@@ -210,6 +218,10 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
   (§9.6 (16), where the option text is quoted). PM 1362 (2026-12-02): (1) the list-counter memo's `:1955` is annotated
   by reading B (§4.4, §9.6 (24)); (2) rev 5.1 folds PM 1224 item 3's rest, then a full round 5; (3) ledger cites are
   slot ID first (§0.1); (4) the record part moved to the record file first, as a pure move (`02322e47`).
+- **PM 1377 (USER DECISION, 2026-12-02; rev 5.2)** — option (a): HTML §15.4.1's `audio` force is D-1's forced value
+  on F-4's handler, and the force part of IBP's ratified F15 Home (`:1186`) moves to F-4 at F4-1e's landing; the
+  content of the force is unchanged, only its home moves. The option text the user saw is quoted in §9.6 (28), and
+  nowhere else.
 
 ### §0.3 Facts measured at `fda881fb`
 
@@ -300,7 +312,9 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   its population. No force exists at this base (§5.2, Sources), so that population is empty unless
   `IBP-ua-display`, whose F15 repair the `audio` force is (IBP `:1186`), has built it first, in the form its own plan
   picks; F4-1e then moves it, as one source (I14). If `IBP-ua-display` lands after F4-1e, it writes the force as a
-  forced value on `audio`'s handler. *Rung 1*: HTML §15.4.1 states the force. *Rung 2*: Plugin-first (a fact of the
+  forced value on `audio`'s handler. This home is **PM 1377's (user; rev 5.2)**: the force part of IBP's F15 Home
+  moves to F-4 at F4-1e's landing, and the content of the force is unchanged (§7.3 (2), §9.6 (28)). *Rung 1*:
+  HTML §15.4.1 states the force. *Rung 2*: Plugin-first (a fact of the
   element kind on its handler, not a tag branch outside the seam); One issue, one way (one home for every UA default
   of a kind); 設計優先 (a reader and a pinned population, the deprecation record's idiom, D-5).
 - **D-2 — a UA rule belongs to its subject element; the spec's selector lists are split by subject.** Each rule
@@ -2548,10 +2562,12 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   `HtmlElementHandler` handlers: core handlers in `elidex-plugin`, compat handlers and overlays in
   `elidex-dom-compat`, and the global contribution for rules with no element subject. The Home's quoted part is its
   first clause; its next, "a computed-value force for a non-exposing `audio`", changes at F4-1e's landing to a forced
-  value on `audio`'s handler (D-1; rev 5.1, R4 Ax2 IMP-3). Rules `IBP-ua-display` lands
+  value on `audio`'s handler (D-1; rev 5.1, R4 Ax2 IMP-3). **That part is decided by PM 1377 (user; rev 5.2)**, not
+  by this memo: the content of the force is unchanged, only its home moves (§9.6 (28)). Rules `IBP-ua-display` lands
   before F4-1 are written in the sheets and moved by F4-1, and the census ratchet (§5.2) makes them visible. Rules it
-  lands after F4-1 are written as units. This is recorded in IBP's idiom by the PM's decision. IBP is not edited by
-  this program. (3) IBP `:1365`, `:1200`, `:174`–`:176` and E26's c5 are kept verbatim. (4) LC-3 – LC-6 wait for
+  lands after F4-1 are written as units. This is recorded in IBP's idiom by the PM's decision; for the force part,
+  the annotation of `:1186` is owed at F4-1e's landing (§9.3). IBP is not edited by this program. (3) IBP `:1365`,
+  `:1200`, `:174`–`:176` and E26's c5 are kept verbatim. (4) LC-3 – LC-6 wait for
   `IBP-classify` through F4-1 (k6, k7), which is the PM 1153 strain named above, accepted by the ruling.
 - **The window under B (PM 1163 P6; PM 1167 item 1; PM 1174; R1 Ax5 IMP-1 (b)).** If `IBP-ua-display` or
   CV-details lands before F4-2a, the old compat sheet still does not reach shadow trees (B7), so a compat rule
@@ -2656,7 +2672,12 @@ landings ledger names §4.3 and PM 1153 beside the first record's pointer; the l
 names §4.4, with the two annotations of its user-ruling record (`:1924`, as amended in rev 5 — the text is the seam
 memo's §9.4 (12) and (14) — and `:1955`, §9.6 (24)). **No IBP record and no line-box umbrella row is owed by this
 memo** (rev 5; the seam memo's §9.2): rev 4.1's record of §4.6 "as a reading under PM 1174" and its pin record after
-A164 are withdrawn with form B. **One line is added to this memo's approval record set** (the seam memo's §8.1, R1 U3;
+A164 are withdrawn with form B. **One IBP record is owed later, at F4-1e's landing, and not with this memo's
+approval** (rev 5.2; PM 1377 (user)): the annotation of IBP `:1186` that its F15 Home's force part, "a computed-value
+force for a non-exposing `audio`", is from then a forced value on `audio`'s handler (D-1), the content of the force
+unchanged. The PM / pmo writes it, in IBP's idiom, as the rest of F15's Home change is recorded by the PM's decision
+(§7.3 (2)); this program does not edit IBP, and the annotation is not in this memo's approval record set (§9.6 (13)).
+**One line is added to this memo's approval record set** (the seam memo's §8.1, R1 U3;
 OQ-S1's condition, PM 1236): re-point the two S-1 comments that name PF-5 through this plan — the doc comment of
 `LEGACY_UA_CSS` (`legacy_ua.rs`) and the `<marquee>` line under "Phase 4 deferred items"
 (`elidex-dom-compat/src/lib.rs`) — to PF-5's registered slot ID. No such line is owed for PF-7: its slot is registered
@@ -2669,11 +2690,12 @@ written, points to
 - IBP, under Order B (ruled, PM 1162): `:1365`, `:1200` and `:174`–`:176` are **kept**. Order A's amendment of them
   (§7.2) is not taken. F15's Home (`:1186`) changes to the handlers' units at F4-1b's landing (§7.3), and, for its
   "computed-value force for a non-exposing `audio`", to a forced value on `audio`'s handler at F4-1e's (D-1; rev
-  5.1).
+  5.1; decided by PM 1377 (user), rev 5.2: the content of the force is unchanged, only its home moves).
   Nothing else in IBP changes. E12, Appendix G's population and `IBP-ua-display`'s
   obligations stand as ratified; how they apply to the compat members is the seam memo's (§4.6). F15's Home change is
   recorded in IBP's idiom by
-  the PM's decision. IBP is not edited by this program.
+  the PM's decision; for the force part, PM 1377's, with the annotation of `:1186` owed at F4-1e's landing (§9.3).
+  IBP is not edited by this program.
 - `IBP-classify` input lines (OQ-3 B; §7.3; R1 Ax3 IMP-4, Ax5 IMP-1 (a) — rev 1.1 had the first line only). The
   registry it connects must admit, or its plan says which it declines so that F4-1b can state the reshape:
   1. **D-3** — a global contribution beside the per-element entries, keyed by namespace (D-8).
@@ -2722,7 +2744,8 @@ written, points to
 
   A line rev 5.1 adds (R4 Ax2 IMP-3), numbered after rev 4.1's six:
   7. Its computed-value force for a non-exposing `audio` (HTML §15.4.1; its F15, `:1186`) is a **forced value**
-     (D-1). If it lands after F4-1e, it writes the force as data on `audio`'s handler. If before, the form is its own
+     (D-1; PM 1377 (user), rev 5.2). If it lands after F4-1e, it writes the force as data on `audio`'s handler. If
+     before, the form is its own
      plan's, the census gives it a cell for each value of its condition (§5.2, Sources), and F4-1e moves it. Its
      plan's choice of form is not constrained by this line (PM 1243).
 - E26 / CV-details input lines: the UA shadow sheet is declared by `details`' handler (D-11); c5 stands as written
@@ -3022,11 +3045,17 @@ written, points to
     `audio` force is a UA default outside §15.2's two positions, so rev 4.1's "no third" was false. It gets one home
     on the element kind's handler and one creator, F4-1e, with a reader and a pinned population, which is D-3's form
     for the global contribution. It touches a ratified record of another program: IBP's F15 Home (`:1186`) names the
-    force, and §7.3 / §9.4 now move that part of the Home at F4-1e's landing, recorded in IBP's idiom by the PM's
-    decision as the rest of the Home is (§7.3 (2)). The form `IBP-ua-display` builds the force in before F4-1e stays
-    its plan's (PM 1243). Lens: *Plugin-first* and *One issue, one way* (no tag branch outside the seam; one home)
-    pick it; *設計優先* and the no-dead-window rule are met by D-3's idiom; no principle picks a home outside the
-    handler. Reported, not asked.
+    force. Rev 5.1 reported this as not asked; because it changes IBP's ratified record, the PM took it to the user
+    (PM 1224 (2)). **Decided by the user (PM 1377 (USER DECISION), 2026-12-02; folded in rev 5.2)**: option (a), the
+    PM's recommendation. HTML §15.4.1's `audio` force goes on F-4's handler as D-1's third kind, the forced value, and
+    the force part of IBP's ratified F15 Home moves to F-4 at F4-1e's landing. The text the user saw:
+    「F-4 の handler に移す。F-4 の『1 つの持ち主、1 つの作り手』の形に揃い、lens (plugin-first、One issue, one way) は全部こちら。移るのは置き場所だけで、強制するという中身は変わらない」
+    The content of the force is unchanged; only its home moves. §7.3 and §9.4 move that part of the Home at
+    F4-1e's landing, recorded in IBP's idiom by the PM's decision as the rest of the Home is (§7.3 (2)); the
+    annotation of `:1186` is owed at F4-1e's landing and written by the PM / pmo (§9.3). The form `IBP-ua-display`
+    builds the force in before F4-1e stays its plan's (PM 1243). The lens rev 5.1 gave, which the option text
+    restates: *Plugin-first* and *One issue, one way* (no tag branch outside the seam; one home) pick it; *設計優先*
+    and the no-dead-window rule are met by D-3's idiom; no principle picks a home outside the handler.
 29. **An input line for CV-details** (§9.4; R4 Ax2 IMP-1). T-WIT's positive UA-shadow case cannot pass at F4-0's
     base, which has no UA shadow tree writer and no matcher support for a UA-origin `:host` compound. It moves to the
     PR that lands the first UA shadow sheet, which is CV-details' (or F4-1b's, if it moves one). That PR already
@@ -3217,7 +3246,8 @@ unchanged.
   UA-shadow case is a test from the first UA shadow sheet's PR (§9.4).
 - A value HTML §15 forces "irrespective of CSS rules" is a forced value on its element's handler (D-1; I33),
   created by F4-1e with its cascade step and a pinned population; `audio`'s, if `IBP-ua-display` has landed it, is
-  one (rev 5.1).
+  one (rev 5.1). Its home there is PM 1377's (user; rev 5.2), and the annotation of IBP `:1186` is the PM's / pmo's
+  at F4-1e's landing (§9.3).
 - A unit's status is the one source of its layer, beside the rows of the §16.3.3 core set while one exists (a test
   pins them; none is left once LC-3 and PF-7's receiver have landed, and the set is then deleted): the core build and
   the compat install each reject a
@@ -3240,7 +3270,8 @@ unchanged.
   pmo's to apply, after this memo's approval (PM 1176), and no pin record is among them. OQ-1 – OQ-3's outcomes (rev
   1.1, PM 1162), P1 – P6's (rev 2, PM 1163), those of PM 1164 (A), PM 1167 and PM 1168 Q2 – Q5 (rev 3), those of PM
   1174 and PM 1195 (A5) (rev 4) and those of PM 1211 (rev 4.1) are folded, as superseded for the compat members by PM
-  1224 (rev 5), and those of PM 1225 and PM 1226 (user) (rev 5.1); the two sibling memos' rows are carried (the
+  1224 (rev 5), those of PM 1225 and PM 1226 (user) (rev 5.1) and that of PM 1377 (user) (rev 5.2); the two
+  sibling memos' rows are carried (the
   record file's §8.6); and design doc 07 §7.6 carries the sentence the user approved (PM 1226 (user)), in the wording
   F4-1d's plan settled. §9.8's proposed slot texts (PF-4 – PF-6), §9.5's proposals and §9.9's re-pointings are the PM's /
   pmo's to apply; PF-7 is registered.
