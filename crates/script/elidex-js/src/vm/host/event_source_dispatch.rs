@@ -61,14 +61,10 @@ pub(super) fn dispatch_sse_connected(
 
 /// Handle `SseEvent::Event { event_type, data, last_event_id }`.
 ///
-/// Per WHATWG HTML §9.2.6 "Dispatch the event": update sticky
-/// `last_event_id` from the broker's cumulative value
-/// (`elidex_net::sse::SseParserState::take_event` always emits the
-/// current buffer per §9.2.6), then dispatch a `MessageEvent` named
-/// `event_type` with `data` / `origin` (post-redirect URL origin,
-/// refreshed at each `Connected`) / `lastEventId` (sticky cumulative)
-/// at the shared core.  The §9.2.6 "message vs named" fan-out falls
-/// out of the dispatch (see module doc) — no hand-coding here.
+/// HTML §9.2.6 dispatch steps 1 and 5 use the persistent ID buffer to
+/// initialize lastEventId. On delivery, the VM copies the broker's
+/// cumulative ID and passes it, the cached stream origin, the data and
+/// the broker's event type to the shared MessageEvent dispatcher.
 pub(super) fn dispatch_sse_event(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
