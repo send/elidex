@@ -2,6 +2,7 @@
 use super::{EcsDom, ManualNodes, SlotProjection, StructuralStop};
 use crate::Entity;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
@@ -12,7 +13,7 @@ thread_local! {
 struct PreparedProjection {
     host: Entity,
     version: Option<u64>,
-    projection: Result<SlotProjection, StructuralStop>,
+    projection: Result<Arc<SlotProjection>, StructuralStop>,
     sources: HashSet<Entity>,
 }
 
@@ -59,7 +60,11 @@ impl EcsDom {
             .ok_or(StructuralStop::InvalidRedirect(root))?;
         if let Ok(prepared) = self.world.get::<&PreparedProjection>(root) {
             if self.projection_is_current(host, root, &prepared) {
-                return prepared.projection.as_ref().map(read).map_err(|stop| *stop);
+                return prepared
+                    .projection
+                    .as_deref()
+                    .map(read)
+                    .map_err(|stop| *stop);
             }
         }
         #[cfg(any(test, feature = "fixtures"))]
@@ -123,7 +128,19 @@ impl EcsDom {
         self.install_root_projection(host, root, projection);
     }
 
-    pub(super) fn install_root_projection(
+    pub(super) fn writer_projection(
+        &mut self,
+        root: Entity,
+    ) -> Result<Arc<SlotProjection>, StructuralStop> {
+        self.prepare_root_projection(root);
+        self.world
+            .get::<&PreparedProjection>(root)
+            .map_err(|_| StructuralStop::InvalidRedirect(root))?
+            .projection
+            .clone()
+    }
+
+    fn install_root_projection(
         &mut self,
         host: Entity,
         root: Entity,
@@ -161,7 +178,7 @@ impl EcsDom {
                 PreparedProjection {
                     host,
                     version,
-                    projection,
+                    projection: projection.map(Arc::new),
                     sources,
                 },
             )

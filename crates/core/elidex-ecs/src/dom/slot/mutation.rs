@@ -58,10 +58,7 @@ impl EcsDom {
             return vec![];
         };
         if self.is_shadow_root(root) {
-            let Some(host) = self.shadow_host(root) else {
-                return vec![];
-            };
-            let projection = self.projection_for_root(root);
+            let projection = self.writer_projection(root);
             let mut changed = Vec::new();
             if let Ok(projection) = &projection {
                 for (&slot, (nodes, status)) in &projection.buckets {
@@ -70,7 +67,6 @@ impl EcsDom {
                     }
                 }
             }
-            self.install_root_projection(host, root, projection);
             return changed;
         }
         self.publish_projection(self.detached_slot_projection(root))
@@ -103,7 +99,7 @@ impl EcsDom {
         let Some(root) = self.get_shadow_root(host) else {
             return vec![];
         };
-        let projection = self.projection_for_root(root);
+        let projection = self.writer_projection(root);
         let mut changed = Vec::new();
         if let Ok(evidence) = &projection {
             if let Some(slot) = evidence.slot_for(child) {
@@ -112,7 +108,6 @@ impl EcsDom {
                 }
             }
         }
-        self.install_root_projection(host, root, projection);
         changed
     }
 
