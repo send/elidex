@@ -1,5 +1,5 @@
-//! D-12 `#11-net-ws-sse` Phase 3 — `EventSource` JS thin binding
-//! tests (WHATWG HTML §9.2).
+//! Tests for the EventSource binding (HTML §9.2.2) and the VM's delivery of
+//! broker connection notifications and stream events (HTML §§9.2.3 and 9.2.6).
 //!
 //! Coverage:
 //! - Constructor success path + URL relative-resolution against the
@@ -13,13 +13,10 @@
 //! - `close()` idempotency + `EventSourceClose(conn_id)` emit.
 //! - `onopen` / `onmessage` / `onerror` handler accessor pairs
 //!   (callable-only retention).
-//! - `addEventListener` / `removeEventListener` / `dispatchEvent`
-//!   inherited from `EventTarget.prototype` and routed through the
-//!   shared §2.9 VmObject core (`#11-realtime-event-listeners`):
-//!   named-event routing (`onmessage` NOT fired for named events) +
-//!   `message`-type both-fire fan-out (§9.2.6) + capture / once /
-//!   {signal} support + non-callable listener TypeError + the F10
-//!   single-home structural guard (no bespoke own `addEventListener`).
+//! - Listener methods inherited from EventTarget (HTML §9.2.2). The fixtures
+//!   inject `notify` and `message` events and check which callbacks run:
+//!   `notify` reaches its registered listener, while `message` matches both
+//!   the active `onmessage` handler and a registered message listener (DOM §2.9).
 //! - `MessageEvent` slot population (data / origin / lastEventId
 //!   sticky / source / ports) including the lastEventId
 //!   accumulator semantics across multiple events.
@@ -1002,13 +999,11 @@ fn add_event_listener_on_non_event_source_is_silent_no_op() {
 }
 
 // ---------------------------------------------------------------------------
-// Shared §2.9 EventTarget integration (#11-realtime-event-listeners)
+// EventSource listener integration (#11-realtime-event-listeners)
 //
-// EventSource's bespoke `addEventListener` + per-instance
-// `event_listeners` registry were replaced by inherited
-// `EventTarget.prototype` methods routing through the shared VmObject
-// dispatch core.  Named events + the §9.2.6 "message vs named" fan-out
-// are now emergent; capture / once / passive / {signal} work for free.
+// These fixtures inject broker events with an explicit type. HTML §9.2.6
+// dispatch steps 5–6 select the type during stream processing. DOM §2.9
+// matches listeners against that type when the VM delivers the event.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1138,12 +1133,10 @@ fn ready_state_getter_on_non_event_source_throws() {
 
 #[test]
 fn unobserved_named_sse_events_do_not_intern_type_or_id() {
-    // Regression (`#11-realtime-event-listeners`, Copilot R2 / IMPORTANT): a
-    // page listening only to `onmessage` does NOT observe named events
-    // (§9.2.6).  Their server-controlled `event:` type, `id:`, and `data:`
-    // strings must be interned only past the listener gate — otherwise a named
-    // keepalive stream with unique ids grows the permanent `StringPool`
-    // unboundedly under server control (entries are never freed).
+    // The page registers only onmessage (type "message", HTML §9.2.2).
+    // None of the injected keepalive types match it (DOM §2.9, inner invoke).
+    // The VM listener check should therefore leave the string pool at its
+    // original size across all six deliveries (#11-realtime-event-listeners).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis.s = new EventSource('/events'); \
