@@ -43,8 +43,9 @@ Thanks for your interest in contributing!
 Pull requests are tested on Ubuntu, macOS, and Windows. CI checks (the
 clippy / test / doc steps run with `--all-features` so feature-gated code
 paths like `#![cfg(feature = "engine")]` are exercised; `cargo fmt --check`
-and `cargo deny check` don't depend on feature selection and so don't need
-the flag; the one deliberate exception is the default-features clippy,
+doesn't depend on feature selection, and `cargo deny check` takes its feature
+selection from `deny.toml` (`[graph] all-features`), so neither needs the
+flag; the one deliberate exception is the default-features clippy,
 which verifies production builds compile with no dev-only feature on —
 rationale in the step's comment in `.github/workflows/ci.yml`):
 
