@@ -324,8 +324,8 @@ pub(crate) fn collect_nodes(
 ///
 /// **Side effects**: When multiple nodes are provided, all are reparented under
 /// a newly created `DocumentFragment`. Callers must compute any position-dependent
-/// values (e.g., `viable_prev_sibling`) **after** calling this function, because
-/// the DOM tree changes during reparenting.
+/// anchors (e.g., `viable_prev_sibling`) before conversion, then resolve the
+/// insertion position in the resulting tree.
 ///
 /// Returns `(entity, is_temp)` where `is_temp` is true if a temporary
 /// `DocumentFragment` was created.
@@ -341,19 +341,10 @@ pub(crate) fn collect_nodes(
 /// records, so no source push is needed there.)
 pub(crate) fn convert_nodes_into_node(
     this: Entity,
-    destination: Entity,
     nodes: Vec<Entity>,
     session: &mut SessionCore,
     dom: &mut EcsDom,
 ) -> Result<(Entity, bool), DomApiError> {
-    if nodes
-        .iter()
-        .any(|&node| dom.is_host_including_ancestor_or_self(node, destination))
-    {
-        return Err(hierarchy_error(
-            "insertion would create a host-including cycle",
-        ));
-    }
     if nodes.len() == 1 {
         return Ok((nodes[0], false));
     }
@@ -362,6 +353,12 @@ pub(crate) fn convert_nodes_into_node(
     let owner = dom.node_document_for_new_nodes(this);
     let fragment = dom.create_document_fragment_with_owner(owner);
     for node in nodes {
+        // DOM §4.2.6 conversion step 4 appends to this fragment. Each caller
+        // validates the resulting node against its eventual parent afterwards.
+        if let Err(error) = ensure_pre_insertion_validity(fragment, node, None, dom) {
+            mutations::destroy_temp_fragment(dom, fragment, true);
+            return Err(error);
+        }
         let (complete, records) = apply_insertion(dom, fragment, node, None);
         for record in records {
             if record.target != fragment {
