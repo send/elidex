@@ -41,12 +41,10 @@
 //!
 //! ### `MessageEvent.origin` semantics
 //!
-//! `MessageEvent.origin` tracks the post-redirect URL per WHATWG
-//! HTML §9.2.6 "Dispatch the event" — see
-//! [`super::super::host_data::EventSourceState::origin_sid`] for
-//! the refresh path (re-derived from
-//! [`elidex_net::sse::SseEvent::Connected`]'s `final_url` payload
-//! at every handshake / auto-reconnect cycle).
+//! HTML §9.2.6 dispatch step 5 sets `MessageEvent.origin` to the origin of the
+//! stream's final URL after redirects. On an accepted `Connected` notification,
+//! the VM caches the serialized origin in
+//! [`super::super::host_data::EventSourceState::origin_sid`].
 
 #![cfg(feature = "engine")]
 
