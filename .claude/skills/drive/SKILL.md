@@ -53,9 +53,10 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
    (§9 の 10 項目) を読む。worktree のパスはこの block が持つので、worktree は読んでから使う。冒頭が 10 項目の
    block でない時 (移行期) は、今の冒頭から 10 項目に組み直して PM に報告する (§9)。
 3. **PM を確かめる**: PM の session 名 (§0) を `ListAgents` で確かめる。無ければ user に直接聞く (§2 の唯一の例外)。
-4. **repo `CLAUDE.md` を Read で通読する** (grep の断片や要約で代えない)。context に読み込まれた版は session
-   起動時のものなので、自分の worktree の版を読み、`git -C <worktree> diff HEAD origin/main -- CLAUDE.md` が
-   空でなければ origin/main の版 (`git show origin/main:CLAUDE.md`) も読む。
+4. **repo `CLAUDE.md` を origin/main の版で通読する** (grep の断片や要約で代えない):
+   `git -C /Users/kazuaki/repos/send.sh/elidex show origin/main:CLAUDE.md`。context に読み込まれた版は session を
+   起動した checkout の起動時の版で、古い branch の worktree で起動した session では古い規則になる。規則を引く時も
+   この版で引く (`/pm` §1 の 1 と同じ形)。
 5. **block は claim — git と突き合わせる**:
    `git -C <worktree> log -1 --format=%h`、`git -C <worktree> status --short`、
    `git -C <worktree> log --oneline origin/main..HEAD`、`git -C <worktree> ls-remote origin <branch>`。
@@ -78,6 +79,9 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   `feedback_consult-pm-before-asking-user.md`。
 - **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
 - **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
+- **PM への報告は 1 行の要旨と file の path**: 詳細 (表、log、finding の一覧、案) は lane SSoT・`$PMD/handoff/` の
+  file・gate file に書き、message はその path を指す。PM の context には送った本文が残るため。go を求める報告の
+  必須項目 (§3 の 4、§6 の 1、§7) は今までどおり本文に書く。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
 - harness の許可ダイアログは、この session の user が答えるもの。PM 経由で迂回しない。
@@ -179,6 +183,8 @@ lane SSoT の冒頭に、次の 10 項目を書く (冒頭が今これでない�
   変わった所だけ更新する。idle の間に auto-compaction が走る。
 - 走っている agent・背景 run がある間は clear しない。`/clear` `/restart` は user の操作。
 - restart の後は session 名が変わる (ref は同じ)。新しい名を PM に知らせる。
+- **PR の land の後は restart してよい区切り** (任意): landing report (§7) を送り 10 項目を更新したら、その旨を
+  報告に 1 行足す。restart するかは PM が決め、打つのは user (上の bullet)。restart の後は §1 から始める。
 
 ## 10. 止まり方
 

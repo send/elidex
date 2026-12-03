@@ -36,6 +36,7 @@ repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する
 
 - 作業単位の頭で `create_goal` を呼ぶ。objective の完了条件は「PM への Orca orchestration の報告 (`ask` か `worker_done`) を送ったこと」。
 - 待ち (CI、gate、CI の slot) で turn を終えない。同じ単位かその次の分類を続ける。報告の後に `update_goal(status: complete)` を呼び、次の単位は PM が送る。
+- **session は作業単位 (または PR) ごとに新しく起こす**: resume で 1 本の session を何日も続けない。単位の区切りで lane SSoT (`ssot.md`、`/drive` §9 の 10 項目) を更新してから終え、次の session は PM が起こし (起動の形は `/pm` §9)、`/drive` §1 の 2 で `ssot.md` から始める。長い session に溜まった context を次の単位に持ち越さないため (12-04 の L1 の事象、`$PMD/handoff/pmo-queue.md` の 12-04 の行)。
 - Orca の spec の先頭の `/goal` は goal mode を始めない (11-24 に測定)。始めるのは tool call。`paused` / `blocked` は tool の説明が許す時だけ。
 
 ## 3. CS lane の comment-only PR (PM 996 / 997)

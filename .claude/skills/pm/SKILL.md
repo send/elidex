@@ -67,10 +67,13 @@ driver が持つのは自分の lane SSoT (`$MEM/project_*.md` の冒頭 block) 
 4. `ListAgents` で lane → session 名 → ref を確かめ、handoff の lane map と食い違えば直す (Codex driver の lane は `ListAgents` に出ない — `/drive` の `codex.md` の nonce の往復で確かめる)。
    `/restart` 後は ref 同じ・名前が変わる、fresh session は両方変わる (旧名宛は届かない)。
    PM 自身が新しい session なら、MEMORY Active state 冒頭の PM 名の更新を pmo に渡し、全 lane に通知。
-5. **pmo**: `ListAgents` に `pmo` がいて応答すればそれを使う。いなければ `subagent_type: pmo` で 1 体
-   起こし、以後は `SendMessage(to: "pmo")` で続ける (2 体目を並べない)。pmo が上限報告 (65 ターン前後)
-   で終えたら、その報告と成果物を渡して新しい pmo を 1 体起こす (global 規則の「上限は引き継ぎ境界」)。
-   pmo を起こせない時の扱いは §7。
+5. **pmo は PM pass ごとに起こして終える**: pass (§2) ごとに `subagent_type: pmo` で 1 体起こし、その pass の
+   記録 (§3.5) と行 8 の定期チェックを 1 つの依頼で渡し、報告を受けたら終える (`SendMessage` で生かし続けない —
+   長く生かした pmo は 1 call ごとに積もった context を読み直す)。同時に 2 体を並べない。pass の間に決めたことは
+   次の pass の pmo にまとめて渡し、それまでは §7 の「未記録の決定」と同じ形で turn の本文に残す。日の区切りに
+   1 体起こし、`$PF`・台帳・MEMORY Active state を突き合わせて食い違いを報告させる (書き換えは PM が決めてから)。
+   pmo が上限報告 (65 ターン前後) で終えたら、その報告と成果物を渡して新しい pmo を 1 体起こす (global 規則の
+   「上限は引き継ぎ境界」)。pmo を起こせない時の扱いは §7。
 6. memory dir の束縛: lane が `/Users/kazuaki/repos/send.sh/elidex` の worktree でない checkout で
    動いていたら、その session の auto-memory は `$MEM` に束縛されない → lane は `/drive` §1 の 6 で確かめ、
    `$MEM` の絶対パスで書く (確かめ方の正は `/drive` §1)。
@@ -279,6 +282,8 @@ merge のコマンド、head が動いていた時) は `/drive` §6。
 - pmo への依頼文と、例外として PM 自身が書く本文 (§3.5 例外 1 の commit message 等) は、backtick や `$()` を
   含むので quoted heredoc (`<<'EOF'`) か Python file で作る。`echo "…"` / `printf "…"` に渡さない (10-31、
   ID が空文字に化けた)。scratch は scratchpad に残し、作ってすぐ消さない。
+- **lane への長い指示は file で渡す**: 数行を超える指示・表・前提の一覧は `$PMD/handoff/` の file に書き、message は
+  1 行の要旨と path にする (送った本文は PM の context に残る)。lane からの報告も 1 行と path で受ける (`/drive` §2)。
 - ブラウザ名を含む行は必ずタグ付き (一覧は repo `CLAUDE.md`)。Bash で書いた行は hook が見ないので、書いた
   pass で browser sweep (§2 行 8) を回させる。sweep の対象は memory dir と PM folder (`$PMD/*.md`、
   `$PMD/handoff/**/*.md`) の md (PM 468)。archive と索引は `$PMD/*.md` なので対象に入る。
