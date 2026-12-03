@@ -262,3 +262,18 @@ fn named_item_sees_both_ends_of_wide_collections() {
     );
     assert_eq!(out, "true,true");
 }
+
+#[test]
+fn options_length_shrink_adjusts_range_in_last_wide_option() {
+    let out = run(r"
+        var select = document.createElement('select');
+        document.body.appendChild(select);
+        select.options.length = 10002;
+        var range = document.createRange();
+        range.setStart(select.options.item(10001), 0);
+        range.collapse(true);
+        select.options.length = 10001;
+        [range.startContainer === select, range.startOffset].join(',');
+    ");
+    assert_eq!(out, "true,10001");
+}

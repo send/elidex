@@ -189,16 +189,13 @@ fn option_index_traverses_optgroup() {
 }
 
 #[test]
-fn option_index_recognises_datalist_parent() {
-    // R8 F2 regression — HTML §4.10.10.2: option.index counts
-    // position in the select.options / datalist.options list, so
-    // a datalist parent must also yield a valid index.
+fn option_index_zero_outside_select_list_even_in_datalist() {
     let out = run("var dl = document.createElement('datalist'); \
          var o1 = document.createElement('option'); \
          var o2 = document.createElement('option'); \
          dl.appendChild(o1); dl.appendChild(o2); \
-         o1.index + '/' + o2.index;");
-    assert_eq!(out, "0/1");
+         dl.options.length + '/' + o1.index + '/' + o2.index;");
+    assert_eq!(out, "2/0/0");
 }
 
 #[test]

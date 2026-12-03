@@ -509,6 +509,28 @@ fn index_in_parent_walks_prev_sibling_chain() {
 }
 
 #[test]
+fn batch_insert_recomputes_position_after_a_same_parent_detach() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let first = elem(&mut dom, "a");
+    let reference = elem(&mut dom, "b");
+    let fresh = elem(&mut dom, "c");
+    assert!(dom.insert_children_before(parent, &[first, reference], None));
+    let events = install_mock(&mut dom);
+    assert!(dom.insert_children_before(parent, &[fresh, first], Some(reference)));
+    let inserts: Vec<_> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match event {
+            MockEvent::Insert { node, index, .. } => Some((*node, *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inserts, [(fresh, 1), (first, 1)]);
+}
+
+#[test]
 fn set_text_data_bumps_inclusive_descendants_version() {
     // `set_text_data` is the canonical Text/CData write path and MUST
     // bump `inclusive_descendants_version` itself so callers (and

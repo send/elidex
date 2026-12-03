@@ -160,7 +160,7 @@ pub fn split_text_at_offset(
     let mut records: Vec<MutationRecord> = Vec::new();
     if let Some(parent) = dom.get_parent(entity) {
         // Pre-split index of `entity` (spec "node's index", steps 7.4–7.5);
-        // `None` under the sibling cap (see `MutationEvent::SplitText`).
+        // `None` for a corrupt sibling chain (see `MutationEvent::SplitText`).
         let node_index = dom.index_in_parent(entity);
         // Resolve the insert reference via the EXPOSED next sibling, NOT the
         // raw `get_next_sibling`: `attach_shadow` links the host's `ShadowRoot`
@@ -512,18 +512,11 @@ mod tests {
         assert_eq!(bounds(&mut reg, id2, &dom), (parent, 4, parent, 4));
     }
 
-    /// Sibling-cap case (slot `#11-index-in-parent-sibling-cap`): with more
-    /// than `MAX_ANCESTOR_DEPTH` preceding siblings `index_in_parent` gives
-    /// up (None). The split must still succeed and migrate node-side, as
-    /// before the `parent`/`node_index` event change.
+    /// A split beyond 10,000 siblings still migrates the node-side endpoint.
     #[test]
-    fn parented_split_under_sibling_cap_still_succeeds_and_migrates() {
+    fn parented_split_in_wide_tree_migrates_endpoint() {
         let mut dom = EcsDom::new();
         let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
-        // `index_in_parent` gives up once the preceding-sibling walk exceeds
-        // MAX_ANCESTOR_DEPTH, so `t` needs MAX_ANCESTOR_DEPTH + 1 preceding
-        // siblings. Build in linear time: append `t`, then prepend each
-        // sibling (each insert's own `index_in_parent` stops at once).
         let t = dom.create_text_ownerless_fixture("0123456789");
         assert!(dom.append_child(parent, t));
         for _ in 0..=elidex_ecs::MAX_ANCESTOR_DEPTH {
@@ -531,17 +524,29 @@ mod tests {
             let first = dom.get_first_child(parent).expect("parent has t");
             assert!(dom.insert_before(parent, c, first));
         }
-        assert!(dom.index_in_parent(t).is_none(), "premise: cap reached");
+        assert_eq!(
+            dom.index_in_parent(t),
+            Some(elidex_ecs::MAX_ANCESTOR_DEPTH + 1)
+        );
         let (mut reg, bridge) = LiveRangeRegistry::new_pair();
         dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
         let mut r = Range::new(t);
         r.set_start(t, 2);
         r.set_end(t, 8);
         let id = reg.register(r);
+        let after_text = elidex_ecs::MAX_ANCESTOR_DEPTH + 2;
+        let mut after = Range::new(parent);
+        after.set_start(parent, after_text);
+        after.set_end(parent, after_text);
+        let after_id = reg.register(after);
 
-        let (n, _records) = split_text_at_offset(t, 5, &mut dom).expect("split ok under cap");
+        let (n, _records) = split_text_at_offset(t, 5, &mut dom).expect("split in wide tree");
 
         assert_eq!(bounds(&mut reg, id, &dom), (t, 2, n, 3));
+        assert_eq!(
+            bounds(&mut reg, after_id, &dom),
+            (parent, after_text + 1, parent, after_text + 1)
+        );
     }
 
     /// Codex PR426 R1 — splitting the last EXPOSED light child of a shadow host

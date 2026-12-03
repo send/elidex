@@ -304,12 +304,10 @@ impl DomApiHandler for OptionsSetLength {
             let n = target - current;
             let owner = dom.node_document_for_new_nodes(select);
             let fragment = dom.create_document_fragment_with_owner(owner);
-            for _ in 0..n {
-                let opt = dom.create_element_with_owner("option", Attributes::default(), owner);
-                // Raw append to the (unobserved) fragment — no record needed; the
-                // single observed record is produced by the fragment→select append.
-                let _ = dom.append_child(fragment, opt);
-            }
+            let options: Vec<_> = (0..n)
+                .map(|_| dom.create_element_with_owner("option", Attributes::default(), owner))
+                .collect();
+            let _ = dom.insert_children_before(fragment, &options, None);
             let records = apply_append_child(dom, select, fragment);
             for record in records {
                 session.push_notify_record(record);

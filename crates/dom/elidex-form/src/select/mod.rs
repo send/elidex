@@ -213,30 +213,24 @@ pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
     None
 }
 
-/// HTML option index: position in its container's options collection.
+/// HTML §4.10.10 option index: position in a select element's list of options.
 #[must_use]
 pub fn find_option_index_in_tree(dom: &EcsDom, option: Entity) -> Option<i32> {
     use elidex_dom_api::{CollectionFilter, CollectionKind, LiveCollection};
 
-    let mut parent = dom.get_parent(option);
-    while let Some(node) = parent {
-        if dom.is_html_namespace(node)
-            && (dom.has_tag(node, "select") || dom.has_tag(node, "datalist"))
-        {
-            let mut options = LiveCollection::new(
-                node,
-                CollectionFilter::Options,
-                CollectionKind::HtmlCollection,
-            );
-            return options
-                .snapshot(dom)
-                .iter()
-                .position(|&e| e == option)
-                .map(|i| i32::try_from(i).unwrap_or(i32::MAX));
-        }
-        parent = dom.get_parent(node);
-    }
-    None
+    let select = std::iter::successors(dom.get_parent(option), |&node| dom.get_parent(node))
+        .take(dom.world().len() as usize)
+        .take_while(|&node| !dom.is_shadow_root(node))
+        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "select"))?;
+    LiveCollection::new(
+        select,
+        CollectionFilter::Options,
+        CollectionKind::HtmlCollection,
+    )
+    .snapshot(dom)
+    .iter()
+    .position(|&node| node == option)
+    .map(|index| i32::try_from(index).unwrap_or(i32::MAX))
 }
 
 /// If the most recently appended option carries `selected` AND no

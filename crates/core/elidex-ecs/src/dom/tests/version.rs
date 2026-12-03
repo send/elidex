@@ -17,6 +17,8 @@ fn version_propagates_through_a_deep_detached_tree() {
         assert!(dom.append_child(parent, root));
         root = parent;
     }
+    assert!(dom.is_ancestor_or_self(root, leaf));
+    assert!(!dom.append_child(leaf, root));
     let before = dom.inclusive_descendants_version(root);
     dom.rev_version(leaf);
     assert!(dom.inclusive_descendants_version(root) > before);
