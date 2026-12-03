@@ -306,8 +306,8 @@ jobs:
   # path filter (a `changes` failure, which also skips them, fails here on
   # `changes` itself). `if: always()` makes it report after a failure instead
   # of being skipped with its needs. `needs:` lists every other job of this
-  # workflow; `scripts/test_ci_result_needs.py` (the `tools` job) fails when
-  # it does not.
+  # workflow; the C-pins of `scripts/test_python_suites_ci.py` (the `tools`
+  # job) fail when it does not.
   ci-result:
     name: CI result
     if: always()
