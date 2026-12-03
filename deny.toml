@@ -1,10 +1,10 @@
 # The graph cargo-deny checks is built with every feature of every workspace
 # member: the graph the local CI's cargo tasks build (`mise.toml`: every
-# compiling task of `ci` but `check-default` passes `--all-features`). Today the default-feature graph is
-# the same set (717 packages either way, 2026-12-04), because members enable each
-# other's optional features; this makes it so by setting rather than by that
-# coincidence, so a dependency behind a feature no member enables by default is
-# still checked.
+# compiling task of `ci` but `check-default` passes `--all-features`). Today the
+# default-feature graph is the same set (717 packages either way, 2026-12-04),
+# because members enable each other's optional features; this makes it so by
+# setting rather than by that coincidence, so a dependency behind a feature no
+# member enables by default is still checked.
 [graph]
 all-features = true
 
