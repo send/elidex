@@ -71,32 +71,6 @@ fn source_removal_record(dom: &EcsDom, node: Entity) -> Option<MutationRecord> {
     })
 }
 
-/// Assemble the §4.3.2 childList record list: the source-parent removal of
-/// `node` (when `source` is `Some`, i.e. a move) **precedes** the `primary`
-/// (destination / coalesced) record, matching the WHATWG adopt→insert order.
-/// One source of truth for the move two-record shape (One-issue-one-way).
-fn move_record_list(
-    source: MoveSource,
-    node: Entity,
-    primary: MutationRecord,
-) -> Vec<MutationRecord> {
-    match source {
-        Some((old_parent, previous_sibling, next_sibling, parent_was_connected)) => {
-            vec![
-                source_removal_record_from(
-                    old_parent,
-                    node,
-                    previous_sibling,
-                    next_sibling,
-                    parent_was_connected,
-                ),
-                primary,
-            ]
-        }
-        None => vec![primary],
-    }
-}
-
 /// Source-side `MutationRecord`s the spec queues when "convert nodes into a node"
 /// (WHATWG DOM §4.2.6 step 4) appends `node` into the transient (unobserved) wrapper
 /// `DocumentFragment` — the wrapper's own destination records are unobserved, but the
@@ -135,13 +109,17 @@ fn expand_fragment(
     fragment: Entity,
     parent: Entity,
     reference: Option<Entity>,
-) -> Option<(MutationRecord, Vec<Entity>)> {
-    let nodes = dom.insert_fragment_children(parent, fragment, reference)?;
-    let frag_record = MutationRecord {
-        removed_nodes: nodes.clone(), // step 4.2: all validated fragment children
-        ..empty_record(MutationKind::ChildList, fragment)
+) -> (bool, Vec<MutationRecord>, Vec<Entity>) {
+    let batch = dom.insert_fragment_phases(parent, fragment, reference);
+    let records = if batch.removed.is_empty() {
+        Vec::new()
+    } else {
+        vec![MutationRecord {
+            removed_nodes: batch.removed,
+            ..empty_record(MutationKind::ChildList, fragment)
+        }]
     };
-    Some((frag_record, nodes))
+    (batch.complete, records, batch.inserted)
 }
 
 /// A `ShadowRoot` entity is bound to its host by the unique, immovable host edge
@@ -166,152 +144,73 @@ fn rejects_shadow_root_insertion(dom: &EcsDom, node: Entity) -> bool {
 /// both runtimes produce the identical record shape — one record source
 /// (One-issue-one-way).
 pub fn apply_append_child(dom: &mut EcsDom, parent: Entity, child: Entity) -> Vec<MutationRecord> {
-    if rejects_shadow_root_insertion(dom, child) {
-        return Vec::new();
-    }
-    // §4.2.3 insertion "if parent is connected" for the dest record's
-    // `connectedCallback` gate. Capture up front (appending children never
-    // changes `parent`'s own connectedness, so this equals insertion-time).
-    let parent_was_connected = dom.is_connected(parent);
-    if dom.is_document_fragment(child) {
-        // §4.2.3 ensure pre-insertion validity step 2: a fragment that is a
-        // host-including inclusive ancestor of `parent` (incl. `parent` itself, e.g.
-        // `frag.appendChild(frag)`) is a HierarchyRequestError — reject ATOMICALLY
-        // before moving any child. Without this a non-empty cyclic fragment would
-        // move its non-cyclic children, skip the cyclic one, and report success
-        // (partial mutation). Empty list → the handler maps it to a hierarchy error.
-        if dom.is_ancestor_or_self(child, parent) {
-            return Vec::new();
-        }
-        // DocumentFragment: §4.2.3 "insert" expands the fragment's children into
-        // `parent` (the fragment itself is never linked). `previousSibling` =
-        // step 6 = parent's last child, captured BEFORE the move (`children_iter_rev`
-        // skips internal `ShadowRoot`, §4.8). `nextSibling` is null for an append.
-        let prev_sibling = dom.children_iter_rev(parent).next();
-        let Some((frag_record, nodes)) = expand_fragment(dom, child, parent, None) else {
-            return Vec::new(); // empty fragment → §4.2.3 step 3
-        };
-        let dest = MutationRecord {
-            added_nodes: nodes,
-            previous_sibling: prev_sibling,
-            parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent) // step 8
-        };
-        return vec![frag_record, dest]; // step 4.2 record THEN step 8 record
-    }
-    // Move-vs-fresh source of truth: `child`'s old parent + siblings, captured
-    // **before** the relink destroys them (`Some` ⇒ move, `None` ⇒ fresh).
-    let source = capture_move_source(dom, child);
-    // Destination `previousSibling` per DOM §4.2.3 insert **step 6**
-    // (`previousSibling` = parent's last child for an append) — captured **before**
-    // the adopt at step 7.1, NOT after the relink. For `appendChild(<current last
-    // child>)` (a no-position-change same-parent move) this is the moved node
-    // itself: a spec-mandated self-sibling, NOT a bug (Codex PR384 R1). The append
-    // reference child is null, so `nextSibling` is null. `children_iter_rev` skips
-    // internal `ShadowRoot` entities so the captured sibling matches the DOM-visible
-    // chain (§4.8 encapsulation), same as `prev_exposed_sibling` for insert/replace.
-    let prev_sibling = dom.children_iter_rev(parent).next();
-    if !dom.append_child(parent, child) {
-        return Vec::new();
-    }
-    let dest = MutationRecord {
-        added_nodes: vec![child],
-        previous_sibling: prev_sibling,
-        parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
-    };
-    move_record_list(source, child, dest)
+    apply_insertion(dom, parent, child, None).1
 }
 
-/// Insert `new_child` before `ref_child` under `parent` through the `EcsDom`
-/// chokepoint and build the §4.3.2 childList record list — empty on failure, one
-/// for a fresh node, **two** for a move (source-parent removal + destination
-/// insertion). Shared by the deferred-flush path and the VM `insertBefore`
-/// handler.
+/// Insert before an existing child and return the records earned by the move.
 pub fn apply_insert_before(
     dom: &mut EcsDom,
     parent: Entity,
-    new_child: Entity,
-    ref_child: Entity,
+    child: Entity,
+    reference: Entity,
 ) -> Vec<MutationRecord> {
-    // A shadow root is not a movable node (see `rejects_shadow_root_insertion`).
-    if rejects_shadow_root_insertion(dom, new_child) {
-        return Vec::new();
+    apply_insertion(dom, parent, child, Some(reference)).1
+}
+
+/// DOM §4.2.3 pre-insert and insert. An empty fragment is a successful no-op.
+/// A rejection after a completed source removal retains its record.
+pub fn apply_insertion(
+    dom: &mut EcsDom,
+    parent: Entity,
+    child: Entity,
+    reference: Option<Entity>,
+) -> (bool, Vec<MutationRecord>) {
+    if rejects_shadow_root_insertion(dom, child)
+        || reference.is_some_and(|r| dom.get_parent(r) != Some(parent))
+    {
+        return (false, Vec::new());
     }
-    // §4.2.3 "ensure pre-insertion validity" step 3 (NotFoundError): referenceChild
-    // (`child`) must be a child of `parent` — run from pre-insert step 1, BEFORE the
-    // pre-insert step-3 self-reference advance below and before any move. So
-    // `insertBefore(orphan, orphan)` / `insertBefore(otherChild, otherChild)` fail
-    // (empty list → the handler maps it to an error) instead of being treated as a
-    // valid self-reference no-op. Also the up-front guard the fragment path needs
-    // (`EcsDom::insert_before` would reject a bad `ref_child`, but the per-node
-    // closure ignores that). (Codex PR393 R2.)
-    if dom.get_parent(ref_child) != Some(parent) {
-        return Vec::new();
-    }
-    // §4.2.3 pre-insert step 3: "if referenceChild is node, set referenceChild to
-    // node's next sibling" — a self-reference (`insertBefore(x, x)`,
-    // `first.before(first)`, `parent.prepend(parent.firstChild)`) where `x ∈ parent`
-    // (now established) is a no-position-change move, NOT an error. `EcsDom::insert_before`
-    // rejects `new_child == ref_child` outright, so apply the spec advance here (the
-    // single canonical home, shared by node_proto + the ChildNode/ParentNode mixin
-    // path) before the rejection swallows the move + its records. Advancing to the next
-    // exposed sibling (or appending when `new_child` is last) yields the spec-mandated
-    // self-sibling move records (B1.2a). `next != new_child`, so no infinite loop.
-    if new_child == ref_child {
-        return match dom.next_exposed_sibling(new_child) {
-            Some(next) => apply_insert_before(dom, parent, new_child, next),
-            None => apply_append_child(dom, parent, new_child),
-        };
-    }
-    // §4.2.3 insertion "if parent is connected" for the dest record's
-    // `connectedCallback` gate (inserting children never changes `parent`'s own
-    // connectedness, so this equals insertion-time). See `apply_append_child`.
-    let parent_was_connected = dom.is_connected(parent);
-    if dom.is_document_fragment(new_child) {
-        // §4.2.3 step 2 (atomic, before any move): a fragment that is a
-        // host-including inclusive ancestor of `parent` is a HierarchyRequestError.
-        // See `apply_append_child`. (`ref_child ∈ parent` already established above.)
-        if dom.is_ancestor_or_self(new_child, parent) {
-            return Vec::new();
+    let reference = if reference == Some(child) {
+        if !dom.admit_move_source(child) {
+            return (false, Vec::new());
         }
-        // DocumentFragment: expand its children before `ref_child`. `previousSibling`
-        // = step 6 = `ref_child`'s previous sibling, captured BEFORE the move;
-        // `nextSibling` = `ref_child` (the insert reference child).
-        let prev_sibling = dom.prev_exposed_sibling(ref_child);
-        let Some((frag_record, nodes)) = expand_fragment(dom, new_child, parent, Some(ref_child))
-        else {
-            return Vec::new(); // empty fragment → §4.2.3 step 3
-        };
-        let dest = MutationRecord {
-            added_nodes: nodes,
-            previous_sibling: prev_sibling,
-            next_sibling: Some(ref_child),
-            parent_was_connected,
-            ..empty_record(MutationKind::ChildList, parent) // step 8
-        };
-        return vec![frag_record, dest];
-    }
-    // Move-vs-fresh SoT + source-removal context, captured before the relink.
-    let source = capture_move_source(dom, new_child);
-    // Destination `previousSibling` per DOM §4.2.3 insert **step 6** = `ref_child`'s
-    // previous sibling, captured **before** the adopt — so for an
-    // `insertBefore(node, node.nextSibling)` no-op move it is the moved node itself
-    // (spec-mandated self-sibling, Codex PR384 R1), not its post-move predecessor.
-    // `nextSibling` is `ref_child` (the insert reference child). `prev_exposed_sibling`
-    // skips a closed `ShadowRoot` (a real ECS sibling filtered from the DOM view, §4.8).
-    let prev_sibling = dom.prev_exposed_sibling(ref_child);
-    if !dom.insert_before(parent, new_child, ref_child) {
-        return Vec::new();
-    }
-    let dest = MutationRecord {
-        added_nodes: vec![new_child],
-        previous_sibling: prev_sibling,
-        next_sibling: Some(ref_child),
-        parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
+        dom.next_exposed_sibling(child)
+    } else {
+        reference
     };
-    move_record_list(source, new_child, dest)
+    let previous_sibling = reference.map_or_else(
+        || dom.children_iter_rev(parent).next(),
+        |r| dom.prev_exposed_sibling(r),
+    );
+    let parent_was_connected = dom.is_connected(parent);
+    let (complete, mut records, added_nodes) = if dom.is_document_fragment(child) {
+        expand_fragment(dom, child, parent, reference)
+    } else {
+        let source = source_removal_record(dom, child);
+        let inserted = match reference {
+            Some(next) => dom.insert_before(parent, child, next),
+            None => dom.append_child(parent, child),
+        };
+        let records = source
+            .filter(|r| inserted || dom.get_parent(child) != Some(r.target))
+            .into_iter()
+            .collect();
+        (
+            inserted,
+            records,
+            if inserted { vec![child] } else { Vec::new() },
+        )
+    };
+    if !added_nodes.is_empty() {
+        records.push(MutationRecord {
+            added_nodes,
+            previous_sibling,
+            next_sibling: reference,
+            parent_was_connected,
+            ..empty_record(MutationKind::ChildList, parent)
+        });
+    }
+    (complete, records)
 }
 
 /// Remove `child` from `parent` through the `EcsDom` chokepoint and build the
@@ -366,10 +265,23 @@ pub fn apply_remove_children_reversed(
 /// `HierarchyRequestError`) are the caller's (`elidex-dom-api`'s
 /// `AdoptNode`); `node` reaching here is neither.
 pub fn apply_adopt_node(dom: &mut EcsDom, node: Entity, document: Entity) -> Vec<MutationRecord> {
+    apply_adopt_node_checked(dom, node, document).1
+}
+
+/// Report failed adoption independently of whether a source record was earned.
+pub fn apply_adopt_node_checked(
+    dom: &mut EcsDom,
+    node: Entity,
+    document: Entity,
+) -> (bool, Vec<MutationRecord>) {
     // Captured before the write: the removal destroys the siblings.
     let record = source_removal_record(dom, node);
-    dom.adopt(node, document);
-    record.into_iter().collect()
+    let complete = dom.adopt(node, document);
+    let records = record
+        .filter(|r| dom.get_parent(node) != Some(r.target))
+        .into_iter()
+        .collect();
+    (complete, records)
 }
 
 /// Replace `old_child` with `new_child` under `parent` through the `EcsDom`
@@ -390,11 +302,27 @@ pub fn apply_replace_child(
     new_child: Entity,
     old_child: Entity,
 ) -> Vec<MutationRecord> {
+    apply_replace_child_checked(dom, parent, new_child, old_child).1
+}
+
+/// Report completed records independently of admission of the final link.
+pub fn apply_replace_child_checked(
+    dom: &mut EcsDom,
+    parent: Entity,
+    new_child: Entity,
+    old_child: Entity,
+) -> (bool, Vec<MutationRecord>) {
     // A shadow root is not a movable node (see `rejects_shadow_root_insertion`) —
     // reject before removing `old_child`, so a failed `replaceChild(shadowRoot, old)`
     // leaves the tree intact.
     if rejects_shadow_root_insertion(dom, new_child) {
-        return Vec::new();
+        return (false, Vec::new());
+    }
+    if new_child == old_child {
+        return (
+            dom.get_parent(old_child) == Some(parent) && dom.admit_move_source(old_child),
+            Vec::new(),
+        );
     }
     // DOM "remove" step 12 `isParentConnected` for the coalesced record's
     // `removedNodes = «old_child»` disconnected gate: `parent`'s connectedness
@@ -406,21 +334,24 @@ pub fn apply_replace_child(
         // §4.2.3 replace step 1 (ensure pre-insert validity step 2; atomic, before
         // removing oldChild): a fragment that is a host-including inclusive
         // ancestor of `parent` is a HierarchyRequestError. See `apply_append_child`.
-        if dom.is_ancestor_or_self(new_child, parent) {
-            return Vec::new();
+        if dom.is_host_including_ancestor_or_self(new_child, parent) {
+            return (false, Vec::new());
         }
         // Deferred-flush safety: `apply_mutation(Mutation::ReplaceChild)` skips the
         // dom-api handler's oldChild∈parent precheck, and this branch bypasses
         // `EcsDom::replace_child` (which would otherwise validate), so re-check here
         // (replace step 1: ensure pre-insert validity step 3).
         if dom.get_parent(old_child) != Some(parent) {
-            return Vec::new();
+            return (false, Vec::new());
         }
         // step 2: referenceChild = oldChild's next sibling. Step 3's
         // "if referenceChild is node" adjustment cannot fire — a fragment is
         // detached, never a sibling of oldChild (a fragment is never a live child;
         // the only producer of a live fragment child is the legacy variadic path,
         // converged in B1.2b — see PR #387 Codex R1 F4 defer).
+        if dom.admit_child_list(new_child).is_none() || dom.admit_child_list(parent).is_none() {
+            return (false, Vec::new());
+        }
         let reference_child = dom.next_exposed_sibling(old_child);
         // step 4: previousSibling = oldChild's previous sibling (pre-removal).
         let previous_sibling = dom.prev_exposed_sibling(old_child);
@@ -429,11 +360,13 @@ pub fn apply_replace_child(
         // this re-homes the fragment and its children before step 7; the
         // children's own insertions at step 9 then find them in place.
         if let Some(document) = dom.node_document(parent) {
-            dom.adopt(new_child, document);
+            if !dom.adopt(new_child, document) {
+                return (false, Vec::new());
+            }
         }
         // step 7: remove oldChild (suppressObservers — no standalone record).
         if !dom.remove_child(parent, old_child) {
-            return Vec::new();
+            return (false, Vec::new());
         }
         // steps 8–9: nodes = fragment's children; insert each before referenceChild
         // (or append when oldChild was last). Step 9's insert is suppressObservers,
@@ -451,13 +384,9 @@ pub fn apply_replace_child(
             parent_was_connected,
             ..empty_record(MutationKind::ChildList, parent)
         };
-        return match frag_and_nodes {
-            // Order: step 9's fragment record (insert 4.2) THEN step 10's coalesced.
-            Some((frag_record, nodes)) => vec![frag_record, coalesced(nodes)],
-            // Empty fragment: no fragment record (nested insert returned at step 3),
-            // but oldChild was still removed, so the coalesced record stands alone.
-            None => vec![coalesced(Vec::new())],
-        };
+        let (complete, mut records, nodes) = frag_and_nodes;
+        records.push(coalesced(nodes));
+        return (complete, records);
     }
     // Coalesced-record siblings (steps 2–4), captured pre-removal, old_child-relative:
     //  - previousSibling = step 4 = old_child's prev. NO adjustment exists, so this
@@ -480,19 +409,30 @@ pub fn apply_replace_child(
     // here while the spec queues two (`#11-replace-child-self-records`: Chromium
     // unmeasured, C0a memo section 7); this context is simply discarded in that case.
     let source = capture_move_source(dom, new_child);
-    if !dom.replace_child(parent, new_child, old_child) {
-        return Vec::new();
+    let (removed, inserted) = dom.replace_child_phases(parent, new_child, old_child);
+    let mut records = Vec::new();
+    if let Some((old_parent, prev, next, connected)) = source {
+        if inserted || dom.get_parent(new_child) != Some(old_parent) {
+            records.push(source_removal_record_from(
+                old_parent, new_child, prev, next, connected,
+            ));
+        }
     }
-    let coalesced = MutationRecord {
-        added_nodes: vec![new_child],
-        removed_nodes: vec![old_child],
-        previous_sibling: coalesced_prev,
-        next_sibling: coalesced_next,
-        parent_was_connected,
-        ..empty_record(MutationKind::ChildList, parent)
-    };
-    // Order: source-removal (from step 6's adopt) THEN coalesced (step 10).
-    move_record_list(source, new_child, coalesced)
+    if removed {
+        records.push(MutationRecord {
+            added_nodes: if inserted {
+                vec![new_child]
+            } else {
+                Vec::new()
+            },
+            removed_nodes: vec![old_child],
+            previous_sibling: coalesced_prev,
+            next_sibling: coalesced_next,
+            parent_was_connected,
+            ..empty_record(MutationKind::ChildList, parent)
+        });
+    }
+    (inserted, records)
 }
 
 /// WHATWG DOM §4.2.3 "replace all" (`#concept-node-replace-all`): remove **all** of
@@ -519,46 +459,70 @@ pub fn apply_replace_all(
     parent: Entity,
     node: Option<Entity>,
 ) -> Vec<MutationRecord> {
-    // A shadow root is not a movable node (see `rejects_shadow_root_insertion`) —
-    // reject BEFORE the remove-all so `replaceChildren(shadowRoot)` leaves the parent
-    // intact rather than clearing it then failing.
-    if node.is_some_and(|n| rejects_shadow_root_insertion(dom, n)) {
-        return Vec::new();
+    apply_replace_all_checked(dom, parent, node).1
+}
+
+/// Result of replace-all together with records earned before a rejected phase.
+pub fn apply_replace_all_checked(
+    dom: &mut EcsDom,
+    parent: Entity,
+    node: Option<Entity>,
+) -> (bool, Vec<MutationRecord>) {
+    if node.is_some_and(|n| {
+        rejects_shadow_root_insertion(dom, n) || dom.is_host_including_ancestor_or_self(n, parent)
+    }) {
+        return (false, Vec::new());
     }
-    // step 1: removedNodes = parent's children. `child_list_uncapped` (NOT
-    // `children`/`children_iter`, which truncate at MAX_ANCESTOR_DEPTH) so a >cap
-    // parent does not silently drop its removedNodes tail (the #387 discipline).
-    let removed_nodes: Vec<Entity> = dom.child_list_uncapped(parent);
-    // step-12 `isParentConnected` for the combined record's `removedNodes`
-    // disconnected gate: `parent`'s connectedness is unchanged by clearing its
-    // children, captured before the remove-all.
+    let Some(original) = dom.admit_child_list(parent) else {
+        return (false, Vec::new());
+    };
+    if let Some(n) = node {
+        if !dom.admit_move_source(n)
+            || (dom.is_document_fragment(n) && dom.admit_child_list(n).is_none())
+        {
+            return (false, Vec::new());
+        }
+    }
     let parent_was_connected = dom.is_connected(parent);
-    // step 5: remove all children, in tree order, suppressObservers (no per-child
-    // record). `removed_nodes` is a static snapshot, so removing as we go is safe.
-    for &child in &removed_nodes {
-        let ok = dom.remove_child(parent, child);
-        debug_assert!(
-            ok,
-            "replace all: child from child_list_uncapped must be removable"
-        );
+    let mut removed_nodes = Vec::with_capacity(original.len());
+    let mut complete = true;
+    for (index, &child) in original.iter().enumerate() {
+        let dispatch = dom.last_dispatch_edit();
+        if !dom.admit_removal_front(parent, child, original.get(index + 1).copied())
+            || !dom.remove_child(parent, child)
+        {
+            complete = false;
+            break;
+        }
+        removed_nodes.push(child);
+        if dispatch != dom.last_dispatch_edit()
+            && !dom.admit_pending_children(parent, &original[index + 1..])
+        {
+            complete = false;
+            break;
+        }
+    }
+    if complete
+        && !dom
+            .admit_child_list(parent)
+            .is_some_and(|children| children.is_empty())
+    {
+        complete = false;
     }
     // step 6 insert: the unsuppressed source records (fragment step-4.2 record /
     // adopt source-parent removal) precede the step-7 combined record.
     let mut records: Vec<MutationRecord> = Vec::new();
-    let added_nodes: Vec<Entity> = match node {
+    let added_nodes: Vec<Entity> = match node.filter(|_| complete) {
         None => Vec::new(),
         Some(n) if dom.is_document_fragment(n) => {
             // Fragment: its children move into parent (the fragment is never linked).
             // `expand_fragment` is the canonical snapshot+relink+moved-filter home
             // (#387 `child_list_uncapped`/never-truncate discipline); its step-4.2
             // fragment record (`frag` emptied) is NOT suppressed, so emit it.
-            match expand_fragment(dom, n, parent, None) {
-                Some((frag_record, moved)) => {
-                    records.push(frag_record);
-                    moved
-                }
-                None => Vec::new(),
-            }
+            let (finished, source, moved) = expand_fragment(dom, n, parent, None);
+            complete = finished;
+            records.extend(source);
+            moved
         }
         Some(n) => {
             // adopt source-parent removal (unsuppressed) for an already-parented node,
@@ -568,6 +532,7 @@ pub fn apply_replace_all(
                 records.extend(source);
                 vec![n]
             } else {
+                complete = false;
                 Vec::new()
             }
         }
@@ -581,5 +546,5 @@ pub fn apply_replace_all(
             ..empty_record(MutationKind::ChildList, parent)
         });
     }
-    records
+    (complete, records)
 }

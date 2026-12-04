@@ -211,6 +211,7 @@ impl EcsDom {
             },
         );
 
+        self.mark_projection_dirty(shadow_root_entity);
         Ok(shadow_root_entity)
     }
 
@@ -224,6 +225,16 @@ impl EcsDom {
             .ok()
             .map(|sh| sh.shadow_root)
             .filter(|&sr| self.world.contains(sr))
+    }
+
+    /// Install an intentionally invalid host redirect for structural-integrity fixtures.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn set_shadow_redirect_fixture(&mut self, host: Entity, root: Entity) {
+        self.edit_slot_topology_fixture(host, |world| {
+            world
+                .insert_one(host, ShadowHost { shadow_root: root })
+                .expect("fixture host exists");
+        });
     }
 
     /// Returns the host element of a `ShadowRoot` entity (WHATWG DOM
@@ -348,6 +359,15 @@ impl EcsDom {
     /// - Otherwise -> normal `children()`
     #[must_use]
     pub fn composed_children(&self, entity: Entity) -> Vec<Entity> {
-        super::ComposedTraversal::default().compatibility_children(self, entity)
+        if let Some(root) = self.get_shadow_root(entity) {
+            return self.children(root);
+        }
+        if self.is_slot_element(entity) {
+            let (members, status) = self.direct_slot_children(entity);
+            if !members.is_empty() || status.is_err() {
+                return members;
+            }
+        }
+        self.children(entity)
     }
 }

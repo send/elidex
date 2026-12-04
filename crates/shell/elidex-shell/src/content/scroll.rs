@@ -5,7 +5,7 @@
 //! scrolling only; element-level scroll containers will be added in Step 5.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout::{hit_test_with_scroll, HitTestQuery};
+use elidex_layout::HitTestQuery;
 use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Rect, Vector};
 
 use super::ContentState;
@@ -31,7 +31,7 @@ pub(super) fn handle_wheel(state: &mut ContentState, delta: Vector<f64>, point: 
 
     let so = state.viewport_scroll.scroll_offset;
     let query = HitTestQuery { point, scroll: so };
-    let hit = hit_test_with_scroll(&state.pipeline.dom, &query);
+    let hit = state.pipeline.hit_test(&query);
     let target = hit.map_or(ScrollTarget::Viewport, |h| {
         find_scroll_target(&state.pipeline.dom, h.entity)
     });

@@ -328,12 +328,8 @@ fn u22_adopt_attr_stamps_only_the_attr() {
     );
 }
 
-// ---- U21 (guard; D-3 (c)): a contents cycle (`tpl` inside its own contents
-// `f`, which the pre-insert validator accepts today,
-// `#11-template-contents-host-link`) — `adopt(f, D)` terminates and records
-// no segment for its own root ----
 #[test]
-fn u21_contents_cycle_root_is_not_a_segment() {
+fn template_link_rejects_host_including_cycle_before_adoption() {
     let mut dom = EcsDom::new();
     let docs = docs(&mut dom);
     let tpl = dom.create_element_with_owner(
@@ -342,11 +338,36 @@ fn u21_contents_cycle_root_is_not_a_segment() {
         dom.node_document_for_new_nodes(docs.x),
     );
     let f = dom.attach_template_contents(tpl, dom.node_document_for_new_nodes(docs.x));
-    assert!(dom.append_child(f, tpl), "the primitive allows the cycle");
+    let desc = dom.create_element_with_owner(
+        "div",
+        Attributes::default(),
+        dom.node_document_for_new_nodes(f),
+    );
+    assert!(dom.append_child(f, desc));
+    let nodes = [tpl, f, desc];
+    let before = nodes.map(|n| {
+        (
+            dom.get_parent(n),
+            dom.node_document(n),
+            dom.inclusive_descendants_version(n),
+        )
+    });
+    let log = install_adopt_log(&mut dom);
+    for parent in [f, desc] {
+        assert!(!dom.append_child(parent, tpl));
+        assert_eq!(
+            nodes.map(|n| (
+                dom.get_parent(n),
+                dom.node_document(n),
+                dom.inclusive_descendants_version(n)
+            )),
+            before
+        );
+        assert!(take(&log).is_empty());
+    }
     // `attach_template_contents` stamps `f` with the contents' owner document
     // of `docs.x` (C1 D-C3), so the root record's old document is `f(docs.x)`.
     let inert_x = dom.appropriate_template_contents_owner_document(docs.x);
-    let log = install_adopt_log(&mut dom);
     dom.adopt(f, docs.d);
     assert_eq!(
         take(&log),
@@ -356,5 +377,5 @@ fn u21_contents_cycle_root_is_not_a_segment() {
             contents: Vec::new(),
         }]
     );
-    assert_eq!([f, tpl].map(|n| dom.node_document(n)), [Some(docs.d); 2]);
+    assert_eq!([f, desc].map(|n| dom.node_document(n)), [Some(docs.d); 2]);
 }

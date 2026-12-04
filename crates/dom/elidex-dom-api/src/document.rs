@@ -5,8 +5,8 @@ use elidex_css::{parse_selector_from_str, Selector};
 use elidex_ecs::{Attributes, EcsDom, Entity, NodeKind, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_adopt_node, ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef,
-    SessionCore,
+    apply_adopt_node_checked, ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler,
+    JsObjectRef, SessionCore,
 };
 
 use crate::util::{not_found_error, require_object_ref_arg, require_string_arg};
@@ -312,7 +312,7 @@ impl DomApiHandler for CreateTextNode {
 /// template's contents) included: the method has no exclusion for it. The
 /// only record is the source-parent removal's when `node` is parented
 /// (DOM §4.2.3 *remove* step 16, `#concept-node-remove`; through
-/// [`apply_adopt_node`]). `[CEReactions]` (HTML §4.13.6, `#cereactions`):
+/// [`apply_adopt_node_checked`]). `[CEReactions]` (HTML §4.13.6, `#cereactions`):
 /// the `Adopted` / `Disconnected` reactions the adopt enqueues drain at the
 /// engine's next reaction checkpoint.
 pub struct AdoptNode;
@@ -349,8 +349,15 @@ impl DomApiHandler for AdoptNode {
             });
         }
         // Step 3.
-        for record in apply_adopt_node(dom, node, this) {
+        let (complete, records) = apply_adopt_node_checked(dom, node, this);
+        for record in records {
             session.push_notify_record(record);
+        }
+        if !complete {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::HierarchyRequestError,
+                message: "adoptNode could not complete".into(),
+            });
         }
         // Step 4.
         Ok(JsValue::ObjectRef(node_ref))

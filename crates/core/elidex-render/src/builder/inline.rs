@@ -152,7 +152,7 @@ pub(crate) fn emit_inline_run(
         return;
     };
 
-    let segments = collect_styled_inline_text(ctx.dom, run, &parent_style, 0, &mut ctx.traversal);
+    let segments = collect_styled_inline_text(ctx.dom, run, &parent_style, 0);
     if segments.is_empty() {
         return;
     }
@@ -182,7 +182,6 @@ fn collect_styled_inline_text(
     entities: &[Entity],
     parent_style: &ComputedStyle,
     depth: u32,
-    pass: &mut elidex_ecs::ComposedTraversal,
 ) -> Vec<StyledTextSegment> {
     if depth >= MAX_INLINE_DEPTH {
         return Vec::new();
@@ -214,13 +213,12 @@ fn collect_styled_inline_text(
                 continue;
             }
             // Inline element: use this element's style for its children.
-            let children: Vec<Entity> = pass.compatibility_children(dom, entity);
+            let children: Vec<Entity> = dom.composed_children(entity);
             segments.extend(collect_styled_inline_text(
                 dom,
                 &children,
                 &style,
                 depth + 1,
-                pass,
             ));
             continue;
         }

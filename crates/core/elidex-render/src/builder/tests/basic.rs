@@ -264,7 +264,10 @@ fn whitespace_only_text_node_skipped() {
 
 /// Each block slot remains a separate node in the composed walk. Only assigned
 /// children have a background, and their disjoint boxes identify paint order.
-fn sibling_block_slots(n: u16) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) {
+fn sibling_block_slots(
+    n: u16,
+    wrapper_depth: usize,
+) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) {
     use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox};
 
     let block = ComputedStyle {
@@ -282,14 +285,37 @@ fn sibling_block_slots(n: u16) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) 
         let child = dom.create_element_ownerless_fixture("span", Attributes::default());
         dom.set_attribute(slot, "name", &name);
         dom.set_attribute(child, "slot", &name);
-        assert!(dom.append_child(root, slot));
+        let mut owner = root;
+        for _ in 0..wrapper_depth {
+            let wrapper = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(owner, wrapper));
+            dom.world_mut()
+                .insert_one(
+                    wrapper,
+                    ComputedStyle {
+                        display: Display::Contents,
+                        ..block.clone()
+                    },
+                )
+                .unwrap();
+            owner = wrapper;
+        }
+        assert!(dom.append_child(owner, slot));
         assert!(dom.append_child(host, child));
         let bounds = LayoutBox {
             content: Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 10.0),
             ..Default::default()
         };
+        let slot_style = if wrapper_depth == 0 {
+            block.clone()
+        } else {
+            ComputedStyle {
+                display: Display::Contents,
+                ..block.clone()
+            }
+        };
         dom.world_mut()
-            .insert(slot, (block.clone(), bounds.clone()))
+            .insert(slot, (slot_style, bounds.clone()))
             .unwrap();
         dom.world_mut()
             .insert(
@@ -305,25 +331,26 @@ fn sibling_block_slots(n: u16) -> (elidex_ecs::EcsDom, Vec<elidex_ecs::Entity>) 
             .unwrap();
         members.push(child);
     }
+    dom.prepare_slot_projections();
     (dom, members)
 }
 
 #[test]
 fn hit_test_sibling_block_slots_uses_linear_projection_work() {
     for n in [16, 32] {
-        let (dom, members) = sibling_block_slots(n);
+        let (dom, members) = sibling_block_slots(n, 0);
         let before = dom.slot_work_fixture();
+        let readers = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
         let hit = elidex_layout::hit_test(
             &dom,
             elidex_plugin::Point::new(f32::from(n) * 10.0 - 5.0, 5.0),
         );
         let after = dom.slot_work_fixture();
         assert_eq!(hit.map(|result| result.entity), members.last().copied());
-        let lookups = after[1] - before[1];
-        assert!(
-            lookups <= 2 * usize::from(n),
-            "{n} slots: {lookups} name lookups"
-        );
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(after[2], before[2]);
     }
 }
@@ -332,8 +359,10 @@ fn hit_test_sibling_block_slots_uses_linear_projection_work() {
 fn paint_sibling_block_slots_uses_linear_projection_work() {
     let fonts = elidex_text::FontDatabase::new();
     for n in [16, 32] {
-        let (dom, _) = sibling_block_slots(n);
+        let (dom, _) = sibling_block_slots(n, 0);
         let before = dom.slot_work_fixture();
+        let readers = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
         let list = build_display_list(&dom, &fonts);
         let after = dom.slot_work_fixture();
         let rects: Vec<_> = list
@@ -352,11 +381,75 @@ fn paint_sibling_block_slots_uses_linear_projection_work() {
             .map(|i| Rect::new(f32::from(i) * 10.0, 0.0, 10.0, 10.0))
             .collect();
         assert_eq!(rects, expected);
-        let lookups = after[1] - before[1];
-        assert!(
-            lookups <= 2 * usize::from(n),
-            "{n} slots: {lookups} name lookups"
-        );
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
         assert_eq!(after[2], before[2]);
+    }
+}
+
+#[test]
+fn formatter_hit_and_paint_share_a_phase_after_geometry_changes() {
+    use elidex_plugin::{CssColor, LayoutBox, Point};
+    let fonts = elidex_text::FontDatabase::new();
+    for (n, depth) in [(16, 1), (32, 1), (16, 2), (32, 2)] {
+        let (dom, members) = sibling_block_slots(n, depth);
+        let (mut oracle, expected) = sibling_block_slots(n, depth);
+        for offset in [0., 5.] {
+            for (tree, nodes) in [(&dom, &members), (&oracle, &expected)] {
+                for &node in nodes {
+                    tree.world()
+                        .get::<&mut LayoutBox>(node)
+                        .unwrap()
+                        .content
+                        .origin
+                        .y = offset;
+                }
+            }
+            let observe = |tree: &elidex_ecs::EcsDom, nodes: &[elidex_ecs::Entity]| {
+                let ordered = nodes
+                    .iter()
+                    .flat_map(|&node| {
+                        let slot = tree.current_assigned_slot(node, false).unwrap();
+                        elidex_layout_block::composed_children_flat(
+                            tree,
+                            tree.get_parent(slot).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let hit =
+                    elidex_layout::hit_test(tree, Point::new(f32::from(n) * 10. - 5., offset + 1.))
+                        .unwrap()
+                        .entity;
+                let rects = build_display_list(tree, &fonts)
+                    .0
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        crate::DisplayItem::SolidRect { rect, color } if color == CssColor::RED => {
+                            Some(rect)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (ordered, hit, rects)
+            };
+            let host = oracle.get_parent(expected[0]).unwrap();
+            oracle.rev_version(host);
+            let reference = observe(&oracle, &expected);
+            let before = dom.slot_work_fixture();
+            let builds = dom.slot_projection_work_fixture()[0];
+            let readers = dom.slot_reader_work_fixture();
+            let result = observe(&dom, &members);
+            let after = dom.slot_work_fixture();
+            assert_eq!(result, reference);
+            assert_eq!(result.0, members);
+            assert_eq!(result.1, *members.last().unwrap());
+            assert_eq!(result.2.len(), usize::from(n));
+            assert!(result.2.iter().all(|r| r.origin.y == offset));
+            assert!(after[0] - before[0] <= 32 * usize::from(n) * depth);
+            assert_eq!(after[1..], before[1..]);
+            assert_eq!(dom.slot_projection_work_fixture()[0], builds);
+            assert_eq!(dom.slot_reader_work_fixture(), readers);
+        }
     }
 }

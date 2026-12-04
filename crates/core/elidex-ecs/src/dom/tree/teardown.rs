@@ -13,7 +13,6 @@
 //! tree-mutation family.
 
 use super::super::{DispatcherSlot, EcsDom};
-use super::walkers::TemplateContentsWalk;
 use crate::components::{Attributes, FragmentParseRoot, ShadowRoot};
 use crate::dom::MutationDispatcher;
 use hecs::Entity;
@@ -32,7 +31,7 @@ impl EcsDom {
     ///
     /// Inert template document cleanup: destroying a Document destroys its
     /// associated inert template document (HTML §4.12.3, linked by
-    /// [`AssociatedInertTemplateDocument`](crate::AssociatedInertTemplateDocument)),
+    /// its private document association),
     /// so the rule never returns a destroyed one while its Document lives. A
     /// node whose node document was that inert document reads `None` through
     /// [`Self::node_document`]'s liveness check. No spec counterpart (the
@@ -61,9 +60,10 @@ impl EcsDom {
         if !self.contains(entity) {
             return false;
         }
-        // Read before the despawn takes the link with `entity`.
-        let inert_template_document = self.linked_inert_template_document(entity);
-
+        if !self.version_propagation_suppressed && !self.verified_single_target(entity) {
+            self.invalidate_world_projections();
+            return false;
+        }
         // Clean up shadow DOM cross-references before despawn.
         // Extract references first to avoid borrow conflicts.
         let shadow_host_of = self.world.get::<&ShadowRoot>(entity).ok().map(|sr| sr.host);
@@ -74,23 +74,17 @@ impl EcsDom {
             .map(|sh| sh.shadow_root);
         // Publishing needs a physical attachment. A surviving reciprocal pointer
         // must also be retired when the physical edge was unlinked earlier.
-        for (host, root) in shadow_host_of
-            .map(|host| (host, entity))
-            .into_iter()
-            .chain(shadow_root_of.map(|root| (entity, root)))
-        {
+        let shadow_pairs = || {
+            shadow_host_of
+                .map(|host| (host, entity))
+                .into_iter()
+                .chain(shadow_root_of.map(|root| (entity, root)))
+        };
+        for (host, root) in shadow_pairs() {
             if self.verify_attachment(host, root).is_ok() {
                 self.clear_shadow_assignments(root);
             }
-            if self.reciprocal_shadow_links(host, root) {
-                if root == entity {
-                    let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
-                } else {
-                    let _ = self.world.remove_one::<ShadowRoot>(root);
-                }
-            }
         }
-
         // Capture parent + pre-removal index + pre-detach connectedness for the
         // Remove hook before detach (same `was_connected` gating rationale as
         // `remove_child`). These feed ONLY `fire_after_remove`, so when no
@@ -105,6 +99,9 @@ impl EcsDom {
             None
         };
 
+        self.invalidate_slot_routes(entity);
+        self.retire_root_projection(entity);
+        self.invalidate_projection_source(entity);
         self.detach(entity);
         if let Some(parent) = parent {
             self.slot_children_changed(parent, entity);
@@ -144,19 +141,56 @@ impl EcsDom {
             true
         };
 
+        if fire.is_some()
+            && (self.get_parent(entity).is_some() || !self.verified_single_target(entity))
+        {
+            self.invalidate_world_projections();
+            return false;
+        }
+        if let Some(fragment) = self.template_contents_fragment(entity) {
+            let _ = self
+                .world
+                .remove_one::<crate::components::TemplateHost>(fragment);
+        }
+        // Read before the despawn takes the link with `entity`.
+        let inert_template_document = self.linked_inert_template_document(entity);
+
+        self.release_inert_association(entity, inert_template_document);
+
+        for (host, root) in shadow_pairs() {
+            if self.reciprocal_shadow_links(host, root) {
+                if root == entity {
+                    let _ = self.world.remove_one::<crate::components::ShadowHost>(host);
+                    self.rev_version(host);
+                } else {
+                    self.invalidate_slot_routes(root);
+                    self.retire_root_projection(root);
+                    let _ = self.world.remove_one::<ShadowRoot>(root);
+                    self.rev_version(root);
+                }
+            }
+        }
+
         // Orphan all children: clear their parent and sibling links so
         // they do not hold dangling references to the destroyed entity.
         // Runs AFTER the hook fire so the descendant walk above sees
         // intact parent chains.
+        self.invalidate_slot_routes(entity);
+        self.invalidate_projection_source(entity);
         let first_child = self.read_rel(entity, |rel| rel.first_child);
         let mut child = first_child;
         while let Some(c) = child {
-            let next = self.read_rel(c, |rel| rel.next_sibling);
+            let next = self.get_next_sibling(c);
+            self.invalidate_slot_routes(c);
+            self.invalidate_projection_source(c);
             self.clear_rel(c);
             child = next;
         }
 
         let _ = self.world.despawn(entity);
+        if self.projection_recovery_pending {
+            self.invalidate_world_projections();
+        }
 
         // Deferred §2.1.4 focused-area reset (no-dispatcher / parentless-root
         // path): with `entity` now despawned and its children orphaned, a focused
@@ -165,11 +199,6 @@ impl EcsDom {
         // connected). The dispatcher path already reset focus in `fire_after_remove`.
         if defer_focus_clear && !self.focus_clear_suppressed {
             self.clear_focus_if_disconnected();
-        }
-
-        // Bump version on parent after successful removal.
-        if let Some(p) = parent {
-            self.rev_version(p);
         }
 
         if let Some(inert) = inert_template_document {
@@ -223,16 +252,14 @@ impl EcsDom {
         }
         // Snapshot the full shadow-inclusive descendant set (uncapped in depth
         // and breadth — teardown must reach every node or it leaks).
-        let mut nodes: Vec<Entity> = Vec::new();
-        self.for_each_uncapped_shadow_inclusive(root, TemplateContentsWalk::Include, &mut |e| {
-            nodes.push(e);
-        });
-        // The only live-tree effect of tearing the subtree out is on the root's
-        // *external* parent (if any) — its child list loses `root`, so live
-        // collections rooted at/above it must invalidate. Capture it now (its
-        // version is bumped once, after the walk); every other version bump is
-        // internal to the doomed subtree and is suppressed below.
-        let root_parent = self.get_parent(root);
+        let Some(nodes) = self.verified_subtree(root).filter(|_| {
+            self.world
+                .get::<&crate::components::TemplateHost>(root)
+                .is_err()
+        }) else {
+            self.invalidate_world_projections();
+            return false;
+        };
         // Event-free structural teardown: take the dispatcher out for the whole
         // walk so no node's `destroy_entity` fires a (mis-ordered, partial)
         // `MutationEvent::Remove`. Restored before returning.
@@ -240,7 +267,7 @@ impl EcsDom {
         // Suppress per-node version propagation: `destroy_entity` ends with
         // `rev_version(parent)`, which walks all ancestors (O(depth)); per node
         // that is O(n²) for a maliciously deep subtree — the rollback path this
-        // primitive is built for. Every such bump targets a doomed node anyway.
+        // primitive is built for. Only targets surviving the batch need a walk.
         self.version_propagation_suppressed = true;
         // Likewise suppress the per-node §2.1.4 focused-area reset: every
         // `destroy_entity` here takes the no-dispatcher branch (the dispatcher
@@ -251,7 +278,8 @@ impl EcsDom {
         // Deepest-first: children precede their parents, so each
         // `destroy_entity` runs before its parent orphans it (cheaper, and the
         // collected set is already frozen against the link mutations).
-        for &entity in nodes.iter().rev() {
+        for (entity, parent_tree) in nodes.into_iter().rev() {
+            self.invalidate_teardown_parent(self.get_parent(entity), parent_tree);
             let _ = self.destroy_entity(entity);
         }
         self.focus_clear_suppressed = false;
@@ -262,14 +290,22 @@ impl EcsDom {
         // nothing); this single sweep covers any holder that became disconnected
         // by the teardown without re-scanning the world per node.
         self.clear_focus_if_disconnected();
-        // The single surviving version effect: the root's external parent.
-        if let Some(parent) = root_parent {
-            self.rev_version(parent);
-        }
+        self.finish_slot_teardown();
         if let Some(dispatcher) = saved_dispatcher {
             self.set_mutation_dispatcher(dispatcher);
         }
         true
+    }
+
+    // With version propagation suppressed, invalidate both the parent's light
+    // list and the enclosing tree's slot discovery before unlink publication.
+    fn invalidate_teardown_parent(&mut self, parent: Option<Entity>, parent_tree: Option<Entity>) {
+        if let Some(root) = parent.and_then(|p| self.get_shadow_root(p)) {
+            self.mark_projection_dirty(root);
+        }
+        if let Some(root) = parent_tree {
+            self.mark_projection_dirty(root);
+        }
     }
 
     /// Set up a WHATWG HTML §13.4 throwaway fragment build — the prologue
@@ -356,10 +392,20 @@ impl EcsDom {
     ///
     /// WHATWG HTML §13.4 *HTML fragment parsing algorithm*
     /// (`#html-fragment-parsing-algorithm`) steps 6–7.
-    pub fn finish_detached_fragment(&mut self, root: Entity, document: Entity) -> Vec<Entity> {
-        let children = self.child_list_uncapped(root);
-        let _ = self.destroy_entity(root);
-        let _ = self.destroy_entity(document);
-        children
+    pub fn finish_detached_fragment(
+        &mut self,
+        root: Entity,
+        document: Entity,
+    ) -> Option<Vec<Entity>> {
+        if self.get_parent(root) != Some(document)
+            || self.admit_child_list(document)? != [root]
+            || !self.verified_ownership(document)
+            || !self.verified_ownership(root)
+        {
+            self.invalidate_world_projections();
+            return None;
+        }
+        let children = self.admit_child_list(root)?;
+        (self.destroy_entity(root) && self.destroy_entity(document)).then_some(children)
     }
 }

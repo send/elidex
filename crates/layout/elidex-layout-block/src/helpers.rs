@@ -1,6 +1,6 @@
 //! Shared layout helpers used across layout algorithm crates.
 
-use elidex_ecs::{ComposedTraversal, EcsDom, Entity, ImageData};
+use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
     AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
     WritingMode, WritingModeContext,
@@ -358,9 +358,8 @@ pub fn resolve_explicit_height(
 /// Combines `EcsDom::composed_children()` and `flatten_contents()` into a single call.
 #[must_use]
 pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
-    let mut pass = ComposedTraversal::default();
-    let raw = pass.compatibility_children(dom, entity);
-    flatten_contents_impl(dom, &raw, 0, &mut pass)
+    let raw = dom.composed_children(entity);
+    flatten_contents_impl(dom, &raw, 0)
 }
 
 /// Flatten `display: contents` entities in a child list.
@@ -374,23 +373,18 @@ pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 /// Recursion is capped at `MAX_LAYOUT_DEPTH` to prevent stack overflow.
 #[must_use]
 pub fn flatten_contents(dom: &EcsDom, children: &[Entity]) -> Vec<Entity> {
-    flatten_contents_impl(dom, children, 0, &mut ComposedTraversal::default())
+    flatten_contents_impl(dom, children, 0)
 }
 
-pub(crate) fn flatten_contents_impl(
-    dom: &EcsDom,
-    children: &[Entity],
-    depth: u32,
-    pass: &mut ComposedTraversal,
-) -> Vec<Entity> {
+pub(crate) fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u32) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
         return result;
     }
     for &child in children {
         if try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents) {
-            let grandchildren = pass.compatibility_children(dom, child);
-            result.extend(flatten_contents_impl(dom, &grandchildren, depth + 1, pass));
+            let grandchildren = dom.composed_children(child);
+            result.extend(flatten_contents_impl(dom, &grandchildren, depth + 1));
         } else {
             result.push(child);
         }
@@ -501,10 +495,13 @@ mod slot_tests {
                 assert!(dom.append_child(host, child));
                 expected.push(child);
             }
+            dom.prepare_slot_projections();
             let before = dom.slot_work_fixture();
+            let readers = dom.slot_reader_work_fixture();
             assert_eq!(composed_children_flat(&dom, host), expected);
             let after = dom.slot_work_fixture();
-            assert_eq!(after[1] - before[1], 2 * n);
+            assert_eq!(after[1], before[1]);
+            assert_eq!(dom.slot_reader_work_fixture(), readers);
             assert_eq!(after[2], before[2]);
         }
     }

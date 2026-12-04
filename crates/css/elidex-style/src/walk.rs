@@ -5,8 +5,8 @@ use elidex_css::{parse_stylesheet, Declaration, Origin, PseudoElement, Styleshee
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, SlotProjection, TagType,
-    TextContent, MAX_ANCESTOR_DEPTH,
+    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, TagType, TextContent,
+    MAX_ANCESTOR_DEPTH,
 };
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
@@ -148,7 +148,7 @@ fn resolve_and_attach_style(
     // Remove stale pseudo-element entities from previous resolution
     // BEFORE cascade, so :empty and other structural pseudo-classes
     // don't see generated content children.
-    remove_pseudo_entities(dom, entity);
+    let pseudos_removed = remove_pseudo_entities(dom, entity);
 
     let (mut style, anim_style) = compute_element_style(
         dom,
@@ -180,7 +180,7 @@ fn resolve_and_attach_style(
     }
 
     // Only generate pseudo-elements for visible elements.
-    if style.display != Display::None {
+    if pseudos_removed && style.display != Display::None {
         for pseudo in [PseudoElement::Before, PseudoElement::After] {
             generate_pseudo_entity(
                 dom,
@@ -345,11 +345,11 @@ fn walk_node(
         walk_shadow_tree(dom, entity, sheets, shadow, &sheet, &style, state);
     } else {
         let assignment = shadow.and_then(|scope| {
-            let (nodes, status) = scope.projection.members(dom, entity)?;
+            let (nodes, status) = dom.scoped_slot_members(scope.root, entity)?;
             (!nodes.is_empty() || status.is_err()).then_some((scope, nodes))
         });
         if let Some((scope, nodes)) = assignment {
-            for &node in nodes {
+            for node in nodes {
                 walk_node(
                     dom,
                     node,
@@ -374,7 +374,7 @@ fn walk_node(
 
 /// Context for shadow tree walking, bundling stylesheet references.
 struct ShadowWalkContext<'a> {
-    projection: SlotProjection,
+    root: Entity,
     host: Entity,
     outer_scope: Option<&'a ShadowWalkContext<'a>>,
     /// UA + shadow-internal stylesheets.
@@ -401,14 +401,14 @@ fn walk_shadow_tree(
     host_style: &ComputedStyle,
     state: &mut WalkState<'_>,
 ) {
-    let Ok(projection) = dom.slot_projection(host) else {
+    let Some(root) = dom.get_shadow_root(host) else {
         return;
     };
 
     // Build shadow stylesheet list: UA + shadow-internal only.
     let ua = crate::ua::ua_stylesheet();
     let shadow_ctx = ShadowWalkContext {
-        projection,
+        root,
         host,
         outer_scope,
         shadow_sheets: ElementSheets {

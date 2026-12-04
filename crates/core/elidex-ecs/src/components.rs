@@ -312,7 +312,7 @@ pub struct ShadowRoot {
 ///
 /// Attached to elements that have had `attachShadow()` called on them.
 #[derive(Clone, Copy, Debug)]
-pub struct ShadowHost {
+pub(crate) struct ShadowHost {
     /// The shadow root entity.
     pub shadow_root: Entity,
 }
@@ -348,10 +348,14 @@ pub struct ShadowHost {
 /// this component is in the deliberate-non-copy row, so a shallow clone
 /// never aliases the source fragment.
 #[derive(Clone, Copy, Debug)]
-pub struct TemplateContents {
+pub(crate) struct TemplateContents {
     /// The associated content `DocumentFragment` entity.
     pub fragment: Entity,
 }
+
+/// Owning template of a contents fragment.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TemplateHost(pub Entity);
 
 /// Forward-link from a Document to its **associated inert template
 /// document** (HTML §4.12.3 *associated inert template document*,
@@ -366,7 +370,7 @@ pub struct TemplateContents {
 /// destroys its inert document, [`destroy_entity`](crate::EcsDom::destroy_entity)).
 /// Not copied by a clone (a cloned Document gets its own on first need).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AssociatedInertTemplateDocument(pub Entity);
+pub(crate) struct AssociatedInertTemplateDocument(pub Entity);
 
 /// Marks a Document "created by this algorithm" (HTML §4.12.3 *appropriate
 /// template contents owner document* step 1.1.1): an inert template document,
@@ -374,7 +378,7 @@ pub struct AssociatedInertTemplateDocument(pub Entity);
 /// [`is_inert_template_document`](crate::EcsDom::is_inert_template_document).
 /// Not copied by a clone (a clone of it is an ordinary Document).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InertTemplateDocument;
+pub(crate) struct InertTemplateDocument(pub Entity);
 
 /// Marker set on `<dialog>` entities by `dialog.showModal()`, cleared
 /// by `dialog.close()` (HTML §4.11.4, slot `#11-tags-T2d-interactive`).

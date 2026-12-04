@@ -20,7 +20,7 @@ fn manual_host(dom: &mut EcsDom) -> (Entity, Entity, Entity) {
 #[test]
 fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     let mut dom = EcsDom::new();
-    let (_, r1, s1) = manual_host(&mut dom);
+    let (h1, r1, s1) = manual_host(&mut dom);
     let (h2, _, s2) = manual_host(&mut dom);
     let x = elem(&mut dom, "p");
     assert!(dom.append_child(h2, x));
@@ -29,11 +29,25 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     assert!(dom.append_child(h2, x));
     assert!(dom.assigned_nodes(s2, false).is_empty());
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
-    dom.world.get::<&mut ShadowRoot>(r1).unwrap().host = h2;
+    dom.edit_slot_topology_fixture(r1, |world| {
+        world.get::<&mut ShadowRoot>(r1).unwrap().host = h2;
+    });
     assert_eq!(
         dom.checked_composed_children(s1),
         (vec![], Err(StructuralStop::InvalidRedirect(r1)))
     );
+    dom.prepare_slot_projections();
+    let builds = dom.slot_projection_work_fixture()[0];
+    let readers = dom.slot_reader_work_fixture();
+    for _ in 0..2 {
+        assert!(dom.assigned_nodes_exclusive(s1, true).is_empty());
+        assert_eq!(
+            dom.checked_composed_children(s1).1,
+            Err(StructuralStop::InvalidRedirect(r1))
+        );
+    }
+    assert_eq!(dom.slot_reader_work_fixture(), readers);
+    assert_eq!(dom.slot_projection_work_fixture()[0], builds);
     let writes = dom.slot_work_fixture()[2];
     assert_eq!(
         dom.with_slot_changes(|dom| dom.slot_assign(s1, vec![])),
@@ -41,6 +55,10 @@ fn wrong_root_backlink_cannot_read_or_publish_another_root() {
     );
     assert_eq!(dom.slot_work_fixture()[2], writes);
     assert!(dom.assigned_nodes(s2, false).is_empty());
+    dom.edit_slot_topology_fixture(r1, |w| {
+        w.get::<&mut ShadowRoot>(r1).unwrap().host = h1;
+    });
+    assert_eq!(dom.checked_composed_children(s1), (vec![], Ok(())));
 }
 
 #[test]
@@ -57,7 +75,9 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
         primary: s2,
         secondary,
     };
-    dom.world.get::<&mut ShadowHost>(h1).unwrap().shadow_root = r2;
+    dom.edit_slot_topology_fixture(h1, |world| {
+        world.get::<&mut ShadowHost>(h1).unwrap().shadow_root = r2;
+    });
     assert!(!dom.set_summary_slots(h1, slots));
     dom.world.insert_one(h1, slots).unwrap();
     let child = elem(&mut dom, "summary");
@@ -65,7 +85,7 @@ fn wrong_host_redirect_cannot_overwrite_summary_or_clear_foreign_slots() {
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
     assert_eq!(
         dom.with_slot_changes(|dom| dom.destroy_entity(h1)),
-        (true, vec![])
+        (false, vec![])
     );
     assert_eq!(dom.assigned_nodes(s2, false), vec![x]);
     assert_eq!(dom.current_assigned_slot(x, false), Some(s2));
@@ -88,13 +108,17 @@ fn slot_ancestry_errors_suppress_fallback_independently_of_other_roots() {
             (vec![fallback], Ok(()))
         );
         assert_eq!(dom.flat_tree_parent(fallback), Some(slot));
-        dom.world.get::<&mut TreeRelation>(ancestor).unwrap().parent = Some(ancestor);
+        dom.edit_slot_topology_fixture(ancestor, |world| {
+            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = Some(ancestor);
+        });
         assert_eq!(
             dom.checked_composed_children(slot),
             (vec![], Err(StructuralStop::Repeated(ancestor)))
         );
         assert_eq!(dom.flat_tree_parent(fallback), None);
-        dom.world.get::<&mut TreeRelation>(ancestor).unwrap().parent = None;
+        dom.edit_slot_topology_fixture(ancestor, |world| {
+            world.get::<&mut TreeRelation>(ancestor).unwrap().parent = None;
+        });
     }
 }
 
@@ -171,14 +195,24 @@ fn traversal_reads_each_slot_ancestor_once_on_complete_and_failed_paths() {
                 manual_host(&mut dom);
             }
             for cyclic in [false, true] {
-                dom.world.get::<&mut TreeRelation>(slots[0]).unwrap().parent =
-                    cyclic.then_some(slots[1]);
-                let mut pass = ComposedTraversal::default();
+                dom.edit_slot_topology_fixture(slots[0], |world| {
+                    world.get::<&mut TreeRelation>(slots[0]).unwrap().parent =
+                        cyclic.then_some(slots[1]);
+                });
+                dom.prepare_slot_projections();
                 ANCESTRY_READS.with(|reads| reads.set(0));
                 for (index, &slot) in slots.iter().enumerate() {
-                    let children = pass.children(&dom, slot);
+                    let (children, completion) = dom.checked_composed_children(slot);
                     if cyclic {
                         assert!(children.is_empty());
+                        assert_eq!(
+                            completion,
+                            Err(StructuralStop::Repeated(if index == 0 {
+                                slots[0]
+                            } else {
+                                slots[1]
+                            }))
+                        );
                     } else {
                         assert_eq!(
                             children,
@@ -186,7 +220,7 @@ fn traversal_reads_each_slot_ancestor_once_on_complete_and_failed_paths() {
                         );
                     }
                 }
-                assert_eq!(ANCESTRY_READS.with(std::cell::Cell::get), size);
+                assert_eq!(ANCESTRY_READS.with(std::cell::Cell::get), 0);
             }
         }
     }
@@ -205,11 +239,15 @@ fn summary_slots_require_downward_membership_before_mutating_intent() {
     let x = elem(&mut dom, "p");
     assert!(dom.append_child(h2, x));
     dom.slot_assign(primary, vec![x]).unwrap();
-    dom.world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r1);
+    dom.edit_slot_topology_fixture(primary, |world| {
+        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r1);
+    });
     assert!(!dom.set_summary_slots(h1, slots));
     let summary = elem(&mut dom, "summary");
     assert!(dom.append_child(h1, summary));
-    dom.world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r2);
+    dom.edit_slot_topology_fixture(primary, |world| {
+        world.get::<&mut TreeRelation>(primary).unwrap().parent = Some(r2);
+    });
     assert_eq!(dom.current_assigned_slot(x, false), Some(primary));
     assert_eq!(dom.assigned_nodes(primary, false), vec![x]);
 }
@@ -282,5 +320,228 @@ fn adopted_cdata_is_a_direct_member_in_both_assignment_modes() {
         assert_eq!(dom.node_document(cdata), Some(doc));
         assert_eq!(dom.assigned_nodes(slot, false), vec![cdata]);
         assert_eq!(dom.current_assigned_slot(cdata, false), Some(slot));
+    }
+}
+
+#[test]
+fn manual_transfer_invalidates_both_hosts_without_a_physical_move() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let (old_host, _, old_slot) = manual_host(&mut dom);
+    let (new_host, _, new_slot) = manual_host(&mut dom);
+    assert!(dom.append_child(document, old_host));
+    assert!(dom.append_child(document, new_host));
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(old_host, child));
+    dom.slot_assign(old_slot, vec![child]).unwrap();
+    assert_eq!(dom.current_assigned_slot(child, false), Some(old_slot));
+
+    let owners = [old_host, new_host, document];
+    let before = owners.map(|owner| dom.inclusive_descendants_version(owner));
+    dom.slot_assign(new_slot, vec![child]).unwrap();
+    assert_eq!(dom.get_parent(child), Some(old_host));
+    assert_eq!(dom.current_assigned_slot(child, false), None);
+    assert!(dom.assigned_nodes(old_slot, true).is_empty());
+    assert!(dom.assigned_nodes(new_slot, true).is_empty());
+    for (owner, version) in owners.into_iter().zip(before) {
+        assert_ne!(
+            dom.inclusive_descendants_version(owner),
+            version,
+            "{owner:?}"
+        );
+    }
+
+    let stable = owners.map(|owner| dom.inclusive_descendants_version(owner));
+    dom.slot_assign(new_slot, vec![child, child]).unwrap();
+    assert_eq!(
+        owners.map(|owner| dom.inclusive_descendants_version(owner)),
+        stable
+    );
+}
+
+#[test]
+fn assignment_is_current_at_each_observable_link_phase() {
+    use crate::dom::{MutationDispatcher, MutationEvent};
+    use std::sync::{Arc, Mutex};
+
+    type ObservedPhase = (u64, Vec<Entity>);
+
+    struct PhaseObserver {
+        host: Entity,
+        slot: Entity,
+        observed: Arc<Mutex<Vec<ObservedPhase>>>,
+    }
+
+    impl MutationDispatcher for PhaseObserver {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            let (node, inserted) = match *event {
+                MutationEvent::Insert { parent, node, .. } if parent == self.host => (node, true),
+                MutationEvent::Remove { parent, node, .. } if parent == self.host => (node, false),
+                _ => return,
+            };
+            let live = dom.assigned_nodes(self.slot, true);
+            assert_eq!(live, dom.assigned_nodes(self.slot, false));
+            assert_eq!(live.contains(&node), inserted);
+            assert_eq!(
+                dom.current_assigned_slot(node, false),
+                inserted.then_some(self.slot)
+            );
+            self.observed
+                .lock()
+                .unwrap()
+                .push((dom.inclusive_descendants_version(self.host), live));
+        }
+    }
+
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let slot = elem(&mut dom, "slot");
+    assert!(dom.append_child(root, slot));
+    let a = elem(&mut dom, "i");
+    let b = elem(&mut dom, "b");
+    let c = elem(&mut dom, "em");
+    assert!(dom.insert_children_before(host, &[a, b], None));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let before = dom.inclusive_descendants_version(host);
+    dom.set_mutation_dispatcher(Box::new(PhaseObserver {
+        host,
+        slot,
+        observed: observed.clone(),
+    }));
+    assert!(dom.append_child(host, a));
+    assert!(dom.replace_child(host, c, b));
+    assert!(dom.destroy_entity(a));
+
+    let phases = observed.lock().unwrap();
+    let expected = [vec![b], vec![b, a], vec![a], vec![c, a], vec![c]];
+    assert_eq!(phases.len(), expected.len());
+    let mut last = before;
+    for ((version, live), expected) in phases.iter().zip(expected) {
+        assert!(*version > last);
+        assert_eq!(*live, expected);
+        last = *version;
+    }
+}
+
+#[test]
+fn dirty_shared_slot_read_does_not_install_or_replace_stored_assignment() {
+    let mut dom = EcsDom::new();
+    let (host, _, slot) = manual_host(&mut dom);
+    let x = elem(&mut dom, "span");
+    assert!(dom.append_child(host, x));
+    dom.slot_assign(slot, vec![x]).unwrap();
+    assert_eq!(dom.assigned_nodes_exclusive(slot, true), [x]);
+    let [installs, shared] = dom.slot_reader_work_fixture();
+
+    assert!(dom.set_attribute(x, "class", "hot").did_set);
+    assert_eq!(dom.assigned_nodes(slot, true), [x]);
+    assert_eq!(dom.slot_reader_work_fixture(), [installs, shared]);
+
+    assert!(dom.remove_child(host, x));
+    assert!(dom.append_child(host, x));
+    let [installs, shared] = dom.slot_reader_work_fixture();
+    assert!(dom.assigned_nodes(slot, false).is_empty());
+    assert_eq!(dom.current_assigned_slot(x, false), Some(slot));
+    assert_eq!(dom.assigned_nodes(slot, true), [x]);
+    assert_eq!(dom.slot_reader_work_fixture(), [installs, shared + 2]);
+    assert_eq!(dom.assigned_nodes_exclusive(slot, true), [x]);
+    assert_eq!(dom.assigned_nodes(slot, true), [x]);
+    assert_eq!(dom.slot_reader_work_fixture(), [installs + 1, shared + 2]);
+    assert!(dom.assigned_nodes(slot, false).is_empty());
+}
+
+#[test]
+fn hidden_slot_tracks_its_wrapper_across_an_attachment() {
+    let mut dom = EcsDom::new();
+    let (_, root, _) = manual_host(&mut dom);
+    let wrapper = elem(&mut dom, "div");
+    let hidden = elem(&mut dom, "slot");
+    let fallback = elem(&mut dom, "i");
+    assert!(dom.append_child(wrapper, hidden));
+    assert!(dom.append_child(hidden, fallback));
+    dom.edit_slot_topology_fixture(wrapper, |world| {
+        let mut relation = world.get::<&mut TreeRelation>(wrapper).unwrap();
+        relation.first_child = None;
+        relation.last_child = None;
+    });
+    dom.prepare_slot_projections();
+    assert_eq!(
+        dom.checked_composed_children(hidden),
+        (vec![fallback], Ok(()))
+    );
+    assert!(dom.append_child(root, wrapper));
+    dom.prepare_slot_projections();
+    assert_eq!(
+        dom.checked_composed_children(hidden),
+        (vec![], Err(StructuralStop::InconsistentLink(hidden)))
+    );
+    assert!(dom.remove_child(root, wrapper));
+    dom.prepare_slot_projections();
+    assert_eq!(
+        dom.checked_composed_children(hidden),
+        (vec![fallback], Ok(()))
+    );
+}
+
+#[test]
+fn broken_foreign_parent_invalidates_every_subscribing_attachment() {
+    let mut dom = EcsDom::new();
+    let foreign = elem(&mut dom, "div");
+    let first = elem(&mut dom, "i");
+    assert!(dom.append_child(foreign, first));
+    let owners: Vec<_> = (0..2)
+        .map(|_| {
+            let (host, _, slot) = manual_host(&mut dom);
+            let candidate = elem(&mut dom, "span");
+            let local = elem(&mut dom, "b");
+            let fallback = elem(&mut dom, "em");
+            assert!(dom.append_child(foreign, candidate));
+            assert!(dom.append_child(host, local));
+            assert!(dom.append_child(slot, fallback));
+            dom.slot_assign(slot, vec![candidate, local]).unwrap();
+            (host, slot, candidate, local)
+        })
+        .collect();
+    dom.prepare_slot_projections();
+    let broken = owners[0].2;
+    for damaged in [true, false] {
+        dom.edit_slot_topology_fixture(broken, |world| {
+            world.get::<&mut TreeRelation>(broken).unwrap().prev_sibling =
+                (!damaged).then_some(first);
+        });
+        let writes = dom.slot_work_fixture()[2];
+        for prepared in [false, true] {
+            if prepared {
+                dom.prepare_slot_projections();
+            }
+            let reader_work = dom.slot_reader_work_fixture();
+            for &(_, slot, _, local) in &owners {
+                let expected = if damaged {
+                    (vec![], Err(StructuralStop::InconsistentLink(broken)))
+                } else {
+                    (vec![local], Ok(()))
+                };
+                assert_eq!(dom.checked_composed_children(slot), expected);
+                assert_eq!(dom.flat_tree_parent(local), (!damaged).then_some(slot));
+                assert_eq!(
+                    dom.current_assigned_slot(local, false),
+                    (!damaged).then_some(slot)
+                );
+            }
+            if prepared {
+                assert_eq!(dom.slot_reader_work_fixture(), reader_work);
+            }
+            assert_eq!(dom.slot_work_fixture()[2], writes);
+        }
+    }
+    for &(host, slot, candidate, local) in &owners {
+        assert!(dom.append_child(host, candidate));
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (vec![candidate, local], Ok(()))
+        );
+        dom.destroy_entity(candidate);
+        assert_eq!(dom.checked_composed_children(slot), (vec![local], Ok(())));
     }
 }

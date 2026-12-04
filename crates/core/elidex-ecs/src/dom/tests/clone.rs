@@ -3,13 +3,15 @@
 use super::*;
 
 #[test]
-fn clone_attributes_copies_all_keys() {
+fn shallow_clone_has_an_independent_attribute_list() {
     let mut dom = EcsDom::new();
     let src = elem(&mut dom, "div");
-    let dst = elem(&mut dom, "div");
     assert!(dom.set_attribute(src, "id", "hero").did_set);
     assert!(dom.set_attribute(src, "class", "big").did_set);
-    dom.clone_attributes(src, dst);
+    let dst = dom
+        .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
+        .unwrap();
+    assert!(dom.set_attribute(src, "id", "changed").did_set);
     assert_eq!(dom.get_attribute(dst, "id"), Some("hero".to_owned()));
     assert_eq!(dom.get_attribute(dst, "class"), Some("big".to_owned()));
 }

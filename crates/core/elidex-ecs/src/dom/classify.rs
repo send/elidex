@@ -52,7 +52,7 @@ impl EcsDom {
     /// programmatically appended to a template element (e.g. via
     /// `template.appendChild(base)`) must not affect the host document's base
     /// URL. (Parsed template *content* lands in the detached
-    /// [`TemplateContents`](crate::TemplateContents) fragment, which no
+    /// template contents fragment, which no
     /// light-tree walk reaches anyway; this predicate covers the light-child
     /// case the fragment model does not.)
     ///

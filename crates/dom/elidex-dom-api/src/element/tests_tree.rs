@@ -669,3 +669,51 @@ fn replace_child_self_replace_orphan_throws_not_found() {
     // `replace_child_self_replace_is_noop` above — it still passes after the
     // validator is re-ordered before the short-circuit = the F1 regression proof.)
 }
+
+#[test]
+fn public_replace_child_publishes_the_outgoing_open_roots_version_before_link() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    for warm in [false, true] {
+        let (mut dom, host, fresh, mut session) = setup();
+        let doc = dom.create_document_root();
+        assert!(dom.append_child(doc, host));
+        let root = dom
+            .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+            .unwrap();
+        let child = dom.create_element_ownerless_fixture("b", Attributes::default());
+        assert!(dom.append_child(root, child));
+        if warm {
+            dom.prepare_slot_projections();
+        } else {
+            dom.retire_root_projection_fixture(root);
+        }
+        let before = dom.inclusive_descendants_version(root);
+        assert_eq!(dom.flat_tree_parent(child), Some(host));
+        let observed = Arc::new(AtomicBool::new(false));
+        let witness = observed.clone();
+        dom.observe_next_unlink_fixture(move |dom, removed| {
+            assert_eq!(removed, root);
+            assert!(dom.inclusive_descendants_version(root) > before);
+            assert_eq!(dom.flat_tree_parent(child), None);
+            assert_eq!(dom.get_parent(fresh), None);
+            witness.store(true, Ordering::Relaxed);
+        });
+        let args = [
+            (fresh, ComponentKind::Element),
+            (root, ComponentKind::DocumentFragment),
+        ]
+        .map(|(node, kind)| JsValue::ObjectRef(session.get_or_create_wrapper(node, kind).to_raw()));
+        ReplaceChild
+            .invoke(host, &args, &mut session, &mut dom)
+            .unwrap();
+        assert!(observed.load(Ordering::Relaxed));
+        assert!(dom.inclusive_descendants_version(root) > before);
+        assert_eq!(dom.flat_tree_parent(child), None);
+        assert_eq!(dom.get_shadow_root(host), Some(root));
+        assert_eq!(dom.get_parent(fresh), Some(host));
+    }
+}

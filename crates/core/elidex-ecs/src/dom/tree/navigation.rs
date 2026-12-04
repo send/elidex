@@ -415,7 +415,7 @@ impl EcsDom {
     /// (`attach_shadow` parents it to its host), so it too is unaffected.
     ///
     /// Also excludes the inert template document (HTML §4.12.3, the
-    /// [`InertTemplateDocument`](crate::InertTemplateDocument) marker), for the
+    /// inert template document marker), for the
     /// same reason: a script can give it children
     /// (`tpl.content.ownerDocument.append(…)`), and HTML §4.12.3 creates it with
     /// a null browsing context "so that they aren't in a browsing context and
