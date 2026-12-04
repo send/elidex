@@ -1162,3 +1162,29 @@ fn unobserved_named_sse_events_do_not_intern_type_or_id() {
         );
     });
 }
+
+#[test]
+fn event_field_routes_empty_absent_and_named_types() {
+    let events = elidex_net::sse::parse_sse_events_for_test(
+        "event: notify\nevent:\ndata: explicit-empty\n\n\
+         event: notify\ndata: named\n\n\
+         data: omitted\n\n",
+    );
+
+    with_es_vm(|vm| {
+        vm.eval(
+            "globalThis.seen = []; globalThis.s = new EventSource('/events'); \
+             s.onmessage = e => seen.push('message=' + e.type + '/' + e.data); \
+             s.addEventListener('notify', e => seen.push('notify=' + e.type + '/' + e.data));",
+        )
+        .unwrap();
+        for event in events {
+            inject_sse_event_and_tick(vm, 0, event);
+        }
+        assert_eval_string(
+            vm,
+            "seen.join(',')",
+            "message=message/explicit-empty,notify=notify/named,message=message/omitted",
+        );
+    });
+}

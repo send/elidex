@@ -173,12 +173,22 @@ impl SseParserState {
         }
     }
 
+    /// Process one complete line, emitting an event at a block boundary.
+    fn process_line(&mut self, line: &str) -> Option<SseEvent> {
+        if !line.is_empty() {
+            self.process_field(line);
+            return None;
+        }
+        if self.has_pending_event() {
+            return Some(self.take_event());
+        }
+        // HTML §9.2.6 dispatch step 2 clears the type when there is no data.
+        self.event_type = "message".to_string();
+        None
+    }
+
     /// Process a single SSE field line (WHATWG §9.2.6).
     fn process_field(&mut self, line: &str) {
-        if line.is_empty() {
-            return; // Empty line = dispatch event (handled by caller).
-        }
-
         // Lines starting with ':' are comments — ignore.
         if line.starts_with(':') {
             return;
@@ -199,7 +209,10 @@ impl SseParserState {
 
         match field {
             "event" => {
-                self.event_type = value.to_string();
+                // HTML §9.2.6 dispatch steps 5–6 use "message" when the
+                // final event field is empty, even after an earlier named field.
+                let event_type = if value.is_empty() { "message" } else { value };
+                event_type.clone_into(&mut self.event_type);
             }
             "data" => {
                 if !self.data_buf.is_empty() {
@@ -239,6 +252,17 @@ impl SseParserState {
             last_event_id: self.last_event_id.clone(),
         }
     }
+}
+
+/// Parse complete SSE lines for renderer listener fixtures.
+#[cfg(feature = "test-hooks")]
+#[must_use]
+pub fn parse_sse_events_for_test(stream: &str) -> Vec<SseEvent> {
+    let mut parser = SseParserState::new(None);
+    stream
+        .lines()
+        .filter_map(|line| parser.process_line(line))
+        .collect()
 }
 
 /// Maximum SSE line size (1 MiB). Lines exceeding this are skipped.
@@ -435,19 +459,10 @@ async fn sse_io_loop(
                         vec![content]
                     };
                     for sub in sub_lines {
-                        if sub.is_empty() {
-                            // Empty line: dispatch if data pending, else reset event_type.
-                            if parser.has_pending_event() {
-                                // Only exit on Disconnected — Full is non-fatal for data events.
-                                if evt_tx.send(parser.take_event()).is_err() {
-                                    return;
-                                }
-                            } else {
-                                // §9.2.6 step 1: reset event type even if no data.
-                                parser.event_type = "message".to_string();
+                        if let Some(event) = parser.process_line(sub) {
+                            if evt_tx.send(event).is_err() {
+                                return;
                             }
-                        } else {
-                            parser.process_field(sub);
                         }
                     }
                 }
