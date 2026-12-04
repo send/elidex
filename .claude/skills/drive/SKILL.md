@@ -124,8 +124,13 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   「次に出たら user へ」を既定の終わり方にしない。
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
   その場で直さず PM への範囲の問いにする (§2)。
+- **trigger を投稿したら見張りを張る** (user 12-05): `@codex review` を投稿したら、同じ turn で背景の見張りを
+  張る — `Monitor` の until-loop で、その head への reviewer の bot の review か comment (dry・findings・error の
+  どれでも) を待つ。`止まる理由` には見張りの task、head、trigger の時刻を書く。見張りの無い「review 待ち」で turn を
+  終えない。見張りが知らせたら、同じ turn で `/external-review` を回し、merge の go の依頼 (§6 の 1) まで進める。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
-  single-pass の verdict の poll を PM に頼む (PM 361)。
+  single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が持ち、driver は trigger の head と時刻を
+  PM に送る。
 
 ## 6. Merge (PM 110)
 
