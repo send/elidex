@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+\set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \unset IFS; \shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null
 # elidex pre-push hook. Plans of record: docs/plans/2026-11-agent-neutral-git-guards-p1a.md
 # (§2 II1-II9, §4.2, the F table) and, for the ratchet's launch (II9 as amended),
 # docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md (§4.2-§4.4). The installed shim runs
@@ -23,9 +24,11 @@
 #      rm does not leave it behind; a removal that fails is reported) -- HUP, INT and TERM exit 1
 #      through the EXIT trap -- holding that commit's .tool-versions, scripts/python_pin.py and the
 #      ratchet at their tracked paths; a commit, blob or file that cannot be read or written rejects
-#      (O7), and so does a read of <tmp>/admit.err that fails;
+#      (O7), and so does a read of <tmp>/admit.err that fails; that file is read by builtins only (a
+#      `read` loop, printf), so no outcome depends on tail, head or cat (gate-18fb7dc1 class B);
 #   3. `command -v python3` once; its absolute answer <py> runs the pinned reader as
-#      `<py> -I -S <tmp>/scripts/python_pin.py`, its stderr into <tmp>/admit.err; the outcome is read
+#      `<py> -I -S <tmp>/scripts/python_pin.py`, its stderr into <tmp>/admit.err (opened once on fd 3,
+#      checked, duplicated onto the reader's stderr, closed after); the outcome is read
 #      from (exit status, last line) by the plan's §4.3, the exit-line pattern read at the start of
 #      the last line (a diagnostic that merely holds its text is O3): admitted (O1) goes on; a version the pin
 #      refuses (O2), or no absolute python3 / an interpreter that did not reach the reader's report
@@ -38,12 +41,22 @@
 #      that failed before judging: one message names the four, the ratchet's own line says which),
 #      2 (usage) and 3 (error) reject.
 # Multi-line text (the blobs, the reader's stderr) goes to files in <tmp>, never into a variable
-# (PR-2a plan §4.2, "The hook's text": the xtrace check of test_githooks.py reads this hook's trace).
-# The hook sets its own shell mode first: errexit and noclobber off whatever a BASH_ENV set (a
-# status the hook classifies must reach its classification; admit.err is overwritten on purpose).
+# (PR-2a plan §4.2, "The hook's text": the xtrace check of test_githooks_admission.py reads this hook's trace).
+# Line 2 resets, before anything else runs (a BASH_ENV runs first and can set any of them), every
+# shell setting that changes how the hook's words, patterns, redirections, errors or command names
+# resolve, to bash's non-interactive default (gate-18fb7dc1 class A). The list is `set -o` and
+# `shopt -p` of bash 3.2 and 5.3 filtered by that test: set errexit, noglob, allexport, keyword,
+# noclobber, errtrace, histexpand off, braceexpand and hashall on, nounset on (the hook's own),
+# pipefail and posix off; IFS unset; shopt on: extquote, globasciiranges, globskipdots,
+# patsub_replacement; shopt off: the *_expand_once pair, checkhash, compat31-44, dotglob, execfail,
+# expand_aliases, extdebug, extglob, failglob, globstar, inherit_errexit, lastpipe, nocaseglob,
+# nocasematch, noexpand_translation, nullglob, varredir_close, xpg_echo. Names bash 3.2 lacks are
+# refused silently (shopt still sets the rest); a backslash keeps an alias from replacing a reset
+# command. Not reset: xtrace (the H11 check's trace, PR-2a plan §6), verbose, the interactive-only
+# options (interactive_comments among them: a non-interactive bash reads comments whatever it says),
+# and noexec and onecmd (no later line could act on them). One line of single-line words: the H11
+# trace holds no multi-line or $'' word.
 # Exit: 0 pass, 1 rejected.
-set +e +C -u
-
 main_ref=refs/heads/main
 reasons=
 shas=
@@ -99,10 +112,11 @@ not_admitted() {
   else
     remedy="This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version."
   fi
-  cat "$tmp/admit.err" >&2
+  show_admit_err || copy_failed "cannot read $tmp/admit.err"
   echo "elidex pre-push [ratchet]: warning: $1; the ECS-mission ratchet did not run (the CI tools job still runs it). $remedy" >&2
   exit 0
 }
+show_admit_err() { while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2 || :; done <"$tmp/admit.err"; }
 outside() { add ratchet "error: the pin's reader answered outside its contract (exit $arc, last line '$last'); refusing to push unjudged"; flush; }
 
 commit=${ELIDEX_GITHOOKS_COMMIT:-}
@@ -125,18 +139,19 @@ case $py in
   '') not_admitted "there is no python3 on PATH" ;;
   *) not_admitted "command -v python3 answered '$py', not an absolute path (a relative or empty PATH entry, or a shell function named python3)" ;;
 esac
-# The admission's `2>` opens the file step 2 made; a failed open would read as the interpreter's exit 1, so it is checked first.
-: 2>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
-"$py" -I -S "$tmp/scripts/python_pin.py" 2>"$tmp/admit.err" >/dev/null; arc=$?
-last=$(tail -n 1 "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"
+# One checked open of the file step 2 made: a failed open would read as the interpreter's exit 1.
+exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
+"$py" -I -S "$tmp/scripts/python_pin.py" 2>&3 >/dev/null; arc=$?
+exec 3>&-
+# One read: the last line classifies, the one before it is O5's cause (empty if there is none).
+last='' prev=''
+while IFS= read -r line || [ -n "$line" ]; do prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"
 case $arc:$last in
   "0:python-pin: admitted "*) ;;
   0:*) outside ;;
   "1:python-pin: exit 1") not_admitted "python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of $commit)" ;;
   "2:python-pin: exit 2") add ratchet "error: the pin file of $commit is malformed or unreadable; refusing to push unjudged"; flush ;;
-  "3:python-pin: exit 3")
-    cause=$(set -o pipefail; tail -n 2 "$tmp/admit.err" | head -n 1) || copy_failed "cannot read $tmp/admit.err"
-    add ratchet "error: the pin's reader of $commit failed (exit 3: $cause); an unjudged push is not a clean one"; flush ;;
+  "3:python-pin: exit 3") add ratchet "error: the pin's reader of $commit failed (exit 3: $prev); an unjudged push is not a clean one"; flush ;;
   *)
     case $last in
       "python-pin: exit "*) outside ;;

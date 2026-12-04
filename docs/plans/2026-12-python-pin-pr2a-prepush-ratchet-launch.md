@@ -131,8 +131,9 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
    (§4.4). Otherwise
    `<py> -I -S <tmp>/scripts/python_pin.py` — the driver's form; the flags are the helper's `READER_LAUNCH`
    (NEW). The reader's stderr goes to the file `<tmp>/admit.err` by a redirection on that simple command
-   (`2>"$tmp/admit.err"`, the file step 2 created), never through a command substitution, and the hook keeps the
-   exit status; it classifies the pair (status, the last line of that file) by §4.3, which also names how each
+   (`2>&3`: fd 3 is the file step 2 created, opened once by a checked `exec 3>"$tmp/admit.err"`, a failed open
+   being O7, and closed after) (amended 2026-12-05 by #883, gate-18fb7dc1), never through a command substitution,
+   and the hook keeps the exit status; it classifies the pair (status, the last line of that file) by §4.3, which also names how each
    outcome reads the file. This step replaces today's `python3 -I -c ''` probe.
    `<py>` is the first word of the admission and of the launch (no prefix command), and the redirection stands on
    that simple command: one on an enclosing group or function call would also send bash's trace of the admission
@@ -160,8 +161,9 @@ fails the check on both, with a message that names this paragraph (§13 M6):
   - the reader's stderr: step 3 redirects it to `<tmp>/admit.err`, not `err=$(… 2>&1 >/dev/null)`. On an admitted
     push that file holds the reader's warning lines (one per `MISE_PYTHON_*` other than `MISE_PYTHON_VERSION`,
     and `MISE_GITHUB_ATTESTATIONS`), if any, then `python-pin: admitted X.Y.Z` (`main` of `scripts/python_pin.py`,
-    its `admitted` branch: `warning_lines`, then the admitted line); §4.3 reads its last line (`tail -n 1`), one
-    line, so a variable holding that holds no newline; the other outcomes' read forms are §4.3's.
+    its `admitted` branch: `warning_lines`, then the admitted line); §4.3 reads its last line (a builtin `read`
+    loop) (amended 2026-12-05 by #883, gate-18fb7dc1), one line, so a variable holding that holds no newline; the
+    other outcomes' read forms are §4.3's.
 - **The absolute-path test** of step 3 is `case $py in /*)` or `[[ $py == /* ]]`, which trace `<py>` itself; not
   `[ "${py#/}" != "$py" ]`, whose traced word `${py#/}` ends in `/python3` and is not `<py>`.
 - **Only `<py>` ends in `/python3`.** No traced word other than `<py>` ends in `/python3` (a derived path, a
@@ -183,10 +185,13 @@ uncaught exception. The hook reads that pair and nothing else.
 | O6 | a contradiction | anything else: 0 without the admitted line; an exit line whose N is not the status; N outside 1–3 | **rejects**: "error: the pin's reader answered outside its contract" | P1a F's rule: an unknown at a check with no backstop for its own integrity falls to reject |
 | O7 | the copy cannot be made | step 1 or 2 failed | **rejects**: "error: cannot read `<commit>:<path>`; refusing to push unjudged" (today's `read` case) | P1a F row "`git show` of it fails" |
 
-**How each outcome reads `<tmp>/admit.err`** (step 3's file). The classification reads its last line
-(`tail -n 1`). O2 shows the reader's refusal by printing the whole file to stderr (`cat "$tmp/admit.err" >&2`),
-then W. O3 shows the file the same way (it may be empty: status 127, or a child killed before it wrote). O5
-shows the traceback's last line, which is the file's second-to-last line (`tail -n 2 | head -n 1`): the reader's
+**How each outcome reads `<tmp>/admit.err`** (step 3's file), by shell builtins only — a `read` loop over the
+file, `printf` to print — so no outcome depends on a `tail`, `head` or `cat` on `PATH`; a read whose redirection
+fails is O7 (amended 2026-12-05 by #883, gate-18fb7dc1). One loop reads the file and keeps its last line and the
+line before it; the classification reads the last line. O2 shows the reader's refusal by printing the whole file
+to stderr (a second `read` loop, each line by `printf`), then W. O3 shows the file the same way (it may be empty: status 127, or a
+child killed before it wrote). O5 shows the traceback's last line, which is the file's second-to-last line (the
+line the loop kept before the last; empty when the file has one line): the reader's
 exit-3 branch (`_guarded_main` in `scripts/python_pin.py`) prints the traceback (`traceback.print_exc()`) and
 then its exit line. Each read gives one line, so no variable it fills holds a newline (§4.2 *The hook's text*).
 
@@ -325,7 +330,7 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 |---|---|---|
 | **H1** admitted | a real `git push` with the fake on the pin: the logged argv are exactly `READER_LAUNCH` + `<tmp>/scripts/python_pin.py`, then `-I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` per distinct sha; the stub ratchet's log holds each sha once; the hook's text holds no version triple (X22a) | yes (the launch is stdin) |
 | **H2** version mismatch | the fake on each of `refused_versions(pin)`: exit 0, the reader's exit line and W with the O2 cause on stderr, the exit line before W (its offset in stderr is the smaller), the stub's log empty, the sentinel log empty (X22b) | yes |
-| **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), the stub's log empty. The no-answer, relative-entry and function forms run no fake `python3` (their logs empty); the third form's `python3` (exits 1, prints nothing) is run once, for the admission. "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`, `tail`, `cat`; the test lists them beside the hook's text), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd. The function form exports `BASH_FUNC_python3%%` and runs the hook as `bash <hook>` directly, not through `git push`: the T5 wrapper `direct` writes is `#!/bin/sh`, and where `/bin/sh` is dash (Linux CI) dash drops `BASH_FUNC_` names from the environment it passes on, so the hook's bash would see no function and the form would test nothing there (§13 M6) | yes (the text changes) |
+| **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), the stub's log empty. The no-answer, relative-entry and function forms run no fake `python3` (their logs empty); the third form's `python3` (exits 1, prints nothing) is run once, for the admission. "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`; the test lists them beside the hook's text; no `tail`, `head` or `cat`, §4.3 (amended 2026-12-05 by #883, gate-18fb7dc1)), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd. The function form exports `BASH_FUNC_python3%%` and runs the hook as `bash <hook>` directly, not through `git push`: the T5 wrapper `direct` writes is `#!/bin/sh`, and where `/bin/sh` is dash (Linux CI) dash drops `BASH_FUNC_` names from the environment it passes on, so the hook's bash would see no function and the form would test nothing there (§13 M6) | yes (the text changes) |
 | **H4** pin-file error | X22d: rejected; the message names the commit's pin file | yes |
 | **H5** internal error / contradiction | X22e, X22f, with stub readers at the pinned commit | yes |
 | **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j | yes |

@@ -44,11 +44,15 @@ REFUSED = H.refused_versions(lib.PIN)
 ADMISSION = '"$py" -I -S "$tmp/scripts/python_pin.py"'
 LAUNCH = '"$py" -I "$tmp/.claude/tools/ecs_mission_ratchet.py" --rev "$s" >&2; rc=$?'
 # Lines of the hook that the mutants below replace (each occurs once in it).
-ENTRY_MODE = "set +e +C -u"
+# The reset of line 2 (gate-18fb7dc1 class A): every inherited shell setting back to bash's non-interactive default.
+ENTRY_MODE = SCRIPTS["pre-push"].splitlines()[1]
+assert ENTRY_MODE.startswith("\\set +a +e +f "), ENTRY_MODE
 EXIT_TRAP = """trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT"""
-ADMIT_ERR_CHECK = ': 2>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"'
-LAST_READ = 'last=$(tail -n 1 "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"'
-CAUSE_READ = 'cause=$(set -o pipefail; tail -n 2 "$tmp/admit.err" | head -n 1) || copy_failed "cannot read $tmp/admit.err"'
+ADMIT_ERR_CHECK = 'exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"'
+# The reads of admit.err (gate-18fb7dc1 class B: builtins only): the classification's, and the whole file's for O2/O3.
+LAST_READ = 'while IFS= read -r line || [ -n "$line" ]; do prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"'
+SHOW_READ = 'show_admit_err || copy_failed "cannot read $tmp/admit.err"'
+CAUSE = "(exit 3: $prev)"
 EXIT_LINE_ARM = '"python-pin: exit "*) outside ;;'
 BLOB_READ = 'git cat-file blob "$commit:$p" >"$tmp/$p"'
 # The hook runs on the first `bash` on PATH; the xtrace check is run on each of these that exists (bash 3.2 and 5.x on macOS).
@@ -178,8 +182,8 @@ class PrePushAdmission(Base):
                                            """sh -c 'python3 -I "$1" --rev "$2"' sh "$tmp/.claude/tools/ecs_mission_ratchet.py" "$s\""""))],
          {"h11": {"second"}, "h1": {"c"}}),
         ("HM12 set +x before the launch", [(LAUNCH, "set +x; " + LAUNCH)], {"h11": {"c", "d"}}),
-        ("an inline redirection on an enclosing group", [(ADMISSION + ' 2>"$tmp/admit.err" >/dev/null; arc=$?',
-                                                         '{ ' + ADMISSION + '; } 2>"$tmp/admit.err" >/dev/null; arc=$?')], {"h11": {"c"}}),
+        ("an inline redirection on an enclosing group", [(ADMISSION + ' 2>&3 >/dev/null; arc=$?',
+                                                         '{ ' + ADMISSION + '; } 2>&3 >/dev/null; arc=$?')], {"h11": {"c"}}),
     ]
 
     def test_h11_mutant_spellings(self):
@@ -193,6 +197,21 @@ class PrePushAdmission(Base):
                         res = self.admitted_push(text, bash, second=push == "h11")
                         self.assertFalse(ok(res, None), "%s survived: %s" % (name, describe(res)))
                         self.assertTrue(keys <= res[3], "%s: %r did not trip, only %r: %s" % (name, keys, res[3], describe(res)))
+
+    @staticmethod
+    def drained(p, timeout=60):
+        """H9's hook (`start_new_session`): its stderr drained and its exit waited for under one bound, the pipe closed;
+        past the bound its process group is killed and reaped. (rc, stderr, [problem])."""
+        try:
+            _, err = p.communicate(timeout=timeout)
+            return p.returncode, err, []
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            _, err = p.communicate()
+            return p.returncode, err, ["the hook's group did not end within %ds; killed" % timeout]
 
     def test_h9_term_during_the_ratchet(self):  # X22k: TERM to the hook's process group while the ratchet runs
         def case(t):
@@ -213,9 +232,8 @@ class PrePushAdmission(Base):
                 time.sleep(0.05)
             running = p.poll() is None
             os.killpg(p.pid, signal.SIGTERM)
-            err = p.stderr.read()
-            p.wait(timeout=60)
-            return p.returncode, err, failed(("the ratchet never started", os.path.exists(mark)), ("the hook ended before the signal", running),
+            rc, err, late = self.drained(p)
+            return rc, err, late + failed(("the ratchet never started", os.path.exists(mark)), ("the hook ended before the signal", running),
                                              ("the hook left %r under TMPDIR" % sc.tmp_left(), not sc.tmp_left()))
 
         # No mutant drops the HUP/INT/TERM trap here: bash runs the EXIT trap on a fatal TERM by itself (measured on 3.2 and 5.3);
@@ -246,10 +264,9 @@ class PrePushAdmission(Base):
                 os.kill(p.pid, signal.SIGINT)  # the hook alone, not its group: the ratchet finishes normally
                 time.sleep(0.2)
                 open(go, "w").close()
-                err = p.stderr.read()
-                p.wait(timeout=60)
-                return p.returncode, err, failed(("the ratchet never started", os.path.exists(mark)), ("the hook ended before the signal", running),
-                                                 ("not exit 1: %d" % p.returncode, p.returncode == 1),
+                rc, err, late = self.drained(p)
+                return rc, err, late + failed(("the ratchet never started", os.path.exists(mark)), ("the hook ended before the signal", running),
+                                              ("not exit 1: %d" % rc, rc == 1),
                                                  ("the hook left %r under TMPDIR" % sc.tmp_left(), not sc.tmp_left()))
             return run
 
@@ -286,8 +303,8 @@ class PrePushAdmission(Base):
         self.row(SCRIPTS["pre-push"], {"refused": (self.refused(REFUSED[:1]), None)}, [
             ('"1:python-pin: exit 1") not_admitted', '"1:python-pin: exit 1") copy_failed x ;; x) not_admitted', "refused"),  # HM2
             (ADMISSION, '"$py" -c "import sys; sys.exit(sys.version_info < (3, 0))"', "refused"),  # HM3: the hook judges the version
-            ("  cat \"$tmp/admit.err\" >&2\n", "", "refused"),  # the refusal not shown
-            ('  cat "$tmp/admit.err" >&2\n', '  tail -n 1 "$tmp/admit.err" >&2\n', "refused")])  # only its exit line shown
+            (SHOW_READ, ":", "refused"),  # the refusal not shown
+            (SHOW_READ, """printf '%s\\n' "$last" >&2""", "refused")])  # only its exit line shown
 
     def test_h2_under_inherited_errexit(self):  # O2 under a BASH_ENV `set -e`: the hook's own mode, not the inherited one
         for bash in BASHES:
@@ -421,7 +438,7 @@ class PrePushAdmission(Base):
             ('"3:python-pin: exit 3")', '"3:python-pin: exit 3") not_admitted x ;; x)', "raises"),  # HM4
             ("  0:*) outside ;;", "  0:*) ;;", "exit 0, no admitted line"),  # HM4
             (EXIT_LINE_ARM, '"python-pin: exit "*) not_admitted x ;;', "exit 1, the line of exit 2"),
-            (CAUSE_READ, 'cause=$(tail -n 1 "$tmp/admit.err")', "raises")])
+            (CAUSE, "(exit 3: $last)", "raises")])
 
     def test_h6_the_copy(self):  # H6 (X22g, X22j)
         def blob(path):
@@ -496,14 +513,96 @@ class PrePushAdmission(Base):
                                    ("the hook left %r under TMPDIR" % sc.tmp_left(), not sc.tmp_left()))
         return run
 
+    def fake_dir(self, sc, name, body):
+        """A directory holding one executable `name` (`body`), for the head of a child's PATH."""
+        d = os.path.join(sc.root, "fake-%s-%s" % (name, secrets.token_hex(4)))
+        os.makedirs(d)
+        iso.Sandbox.write_exe(os.path.join(d, name), body)
+        return d
+
     def test_o7_reads_of_admit_err(self):  # a read of admit.err that fails is O7 (the hook cannot read its own copy)
+        # The fake reader removes admit.err, then admits: the classification's read fails.
+        gone_first = "#!/bin/sh\nfor a; do r=$a; done\nrm -f \"${r%/scripts/python_pin.py}/admit.err\"\necho 'python-pin: admitted 0.0.0' >&2\nexit 0\n"
+        refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
+
+        def case(bash, py_body, git_rm):
+            def run(t):
+                sc = self.pushed(t)
+                sc.commit(sc.wt, "c")
+                head = [self.bash_first(sc, bash), self.fake_dir(sc, "python3", py_body)]
+                if git_rm:  # the warning's `git rev-parse --show-toplevel` removes admit.err: the refusal's read fails
+                    real = shutil.which("git", path=sc.sb.env["PATH"])
+                    head.append(self.fake_dir(sc, "git", '#!/bin/sh\nif [ "$1 $2" = "rev-parse --show-toplevel" ]; then rm -f "$TMPDIR"/elidex-pre-push.*/admit.err; fi\n'
+                                                         'exec "%s" "$@"\n' % real))
+                rc, err = sc.run_hook(sc.under_test("pre-push", t), env={"PATH": os.pathsep.join(head + [sc.path])})
+                return rc, err, failed(("the ratchet ran", not sc.calls()), ("TMPDIR not empty", not sc.tmp_left()))
+            return run
+
         for bash in BASHES:
             with self.subTest(bash=bash):
                 self.row(SCRIPTS["pre-push"], {
-                    "no tail, a malformed pin": (self.missing_external("tail", bash, {PIN_FILE: "python 3.15\n"}, False), "cannot read"),
-                    "no head, the reader raises": (self.missing_external("head", bash, {READER: RAISING_READER}, False), "cannot read")}, [
-                    (LAST_READ, 'last=$(tail -n 1 "$tmp/admit.err")', "no tail, a malformed pin"),
-                    (CAUSE_READ, 'cause=$(tail -n 2 "$tmp/admit.err" | head -n 1)', "no head, the reader raises")])
+                    "gone before the classification": (case(bash, gone_first, False), "cannot read"),
+                    "gone before the refusal is shown (O2)": (case(bash, refusal, True), "cannot read")}, [
+                    (LAST_READ, LAST_READ.replace(' || copy_failed "cannot read $tmp/admit.err"', ""), "gone before the classification"),
+                    (SHOW_READ, "show_admit_err", "gone before the refusal is shown (O2)")])
+
+    def test_class_a_inherited_shell_state(self):  # gate-18fb7dc1 class A: a BASH_ENV's settings do not change an outcome
+        o3_upper = ("#!/bin/sh\necho 'PYTHON-PIN: EXIT unavailable' >&2\nexit 1\n", "cannot start here, or did not reach the pin's reader (exit 1)")
+        o6 = ("#!/bin/sh\necho 'python-pin: exit 4' >&2\nexit 4\n", None)
+
+        def case(bash, bash_env, fake=None):
+            def run(t):
+                sc = self.pushed(t)
+                sc.commit(sc.wt, "c")
+                head = [self.bash_first(sc, bash)] + ([self.fake_dir(sc, "python3", fake[0])] if fake else [])
+                rc, err = sc.push("wtb", env={"PATH": os.pathsep.join(head + [sc.path]), "BASH_ENV": self.bash_env_file(sc, bash_env)})
+                calls, want = sc.calls(), fake and fake[1]
+                return rc, err, failed(("judged %r, not %d times" % (calls, 0 if fake else 1), len(calls) == (0 if fake else 1)),
+                                       ("no W with %r" % want, not want or (want in err and W_TAIL in err)),
+                                       ("TMPDIR not empty", not sc.tmp_left()))
+            return run
+
+        for bash in BASHES:
+            with self.subTest(bash=bash):
+                self.row(SCRIPTS["pre-push"], {
+                    "nocasematch, an upper-case diagnostic (O3)": (case(bash, "shopt -s nocasematch\n", o3_upper), None),
+                    "nocasematch, exit 4 (O6)": (case(bash, "shopt -s nocasematch\n", o6), "answered outside its contract"),
+                    "nocasematch, on the pin (O1)": (case(bash, "shopt -s nocasematch\n"), None),
+                    "failglob (O1)": (case(bash, "shopt -s failglob\n"), None),
+                    "noglob and allexport (O1)": (case(bash, "set -f -a\n"), None),
+                    "an alias (O1)": (case(bash, "shopt -s expand_aliases\nalias mktemp=false\n"), None)}, [
+                    (ENTRY_MODE, "set -u", ("nocasematch, an upper-case diagnostic (O3)", "an alias (O1)"))])
+
+    def test_class_b_no_tail_head_cat(self):  # gate-18fb7dc1 class B: every read of admit.err is a builtin
+        refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
+        no_start = "#!/bin/sh\necho 'x: cannot start' >&2\nexit 1\n"
+
+        def case(bash, files=None, fake=None, judged=0, shown=()):
+            def run(t):
+                sc = self.pushed(t, files)
+                sc.commit(sc.wt, "c")
+                b = sc.restricted_bin(omit=("cat", "tail", "head"), bash=bash)
+                head = [b] + ([self.fake_dir(sc, "python3", fake)] if fake else [])
+                rc, err = sc.push("wtb", env={"PATH": os.pathsep.join(head + [sc.pyfake])})
+                calls = sc.calls()
+                at = [err.find(x) for x in shown]
+                return rc, err, failed(("judged %r, not %d times" % (calls, judged), len(calls) == judged),
+                                       ("not shown in order: %r" % (shown,), all(i >= 0 for i in at) and at == sorted(at)),
+                                       ("TMPDIR not empty", not sc.tmp_left()))
+            return run
+
+        for bash in BASHES:
+            with self.subTest(bash=bash):
+                cases = {
+                    "O1": (case(bash, judged=1), None),
+                    "O2": (case(bash, fake=refusal, shown=("python-pin: running: x 0.0.0 (refused)", EXIT1, "warning: python3 here is not the pin's version", W_TAIL)), None),
+                    "O3": (case(bash, fake=no_start, shown=("x: cannot start", "cannot start here, or did not reach the pin's reader (exit 1)", W_TAIL)), None),
+                    "O4": (case(bash, files={PIN_FILE: "python 3.15\n"}), "malformed or unreadable"),
+                    "O5": (case(bash, files={READER: RAISING_READER}), "failed (exit 3: RuntimeError: x22e: the reader raised)")}
+                self.row(SCRIPTS["pre-push"], cases, [
+                    (LAST_READ, 'last=$(tail -n 1 "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"', ("O1", "O2", "O3", "O4", "O5")),
+                    (CAUSE, '(exit 3: $(tail -n 2 "$tmp/admit.err" | head -n 1))', "O5"),
+                    (SHOW_READ, 'cat "$tmp/admit.err" >&2', ("O2", "O3"))])
 
     def test_o1_cleanup_without_rm_on_path(self):  # the EXIT trap's rm is the system's, not PATH's
         for bash in BASHES:

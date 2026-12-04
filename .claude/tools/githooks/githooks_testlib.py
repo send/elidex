@@ -81,7 +81,7 @@ if cfg.get("second") and any(a.endswith("python_pin.py") for a in argv):
 os.execv(cfg["helper"], [cfg["helper"]] + argv)
 '''
 # The external commands the pre-push hook runs, beside its text (H3's sandbox bin with no python3 links exactly these).
-HOOK_EXTERNALS = ("git", "sh", "bash", "mktemp", "mkdir", "rm", "tail", "head", "cat")
+HOOK_EXTERNALS = ("git", "sh", "bash", "mktemp", "mkdir", "rm")
 REJECT_ALL = 'echo "elidex pre-push [test]: this copy rejects everything" >&2\nexit 1\n'
 GOOD, BAD, UNPARSABLE = "fn main() {}\n", "fn main(){}\n", "fn main() {\n"
 EDITION_2018_ONLY = 'fn f() {\n    m!(z"x");\n}\n'
