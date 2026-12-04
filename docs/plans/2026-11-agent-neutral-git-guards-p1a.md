@@ -181,7 +181,7 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
   `local-sha` among the lines that create or update a ref, the hook reads the ratchet blob (`.claude/tools/ecs_mission_ratchet.py` at the commit the shim pinned, `ELIDEX_GITHOOKS_COMMIT`, §4.1; at `origin/main`, resolved once, only when the variable is unset or empty, the T5 direct runs) with the pin file and the reader into a temporary directory at their tracked paths (a failed read rejects, F), admits the interpreter, and only then runs it
   by path, `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <local-sha>` (`-I`: no directory of the worktree is on `sys.path`, so an
   uncommitted `shutil.py` cannot shadow the standard library); the steps and the admission's outcomes are §4.2–§4.3 of the PR-2a plan
-  (`docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`) (amended <landing date> by #<PR-2a>, python-pin PR-2a). **Every verdict input comes from `<local-sha>`** (§4.5 is the one statement): the running copy (`origin/main`'s)
+  (`docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`) (amended 2026-12-05 by #883, python-pin PR-2a). **Every verdict input comes from `<local-sha>`** (§4.5 is the one statement): the running copy (`origin/main`'s)
   only orchestrates. So the verdict is the one `<local-sha>`'s ratchet gives in a checkout of `<local-sha>`, and an
   uncommitted edit cannot change it. A `<local-sha>` without the ratchet is told apart by history: cut before the
   ratchet existed → pass with a note; a descendant of the commit that added it (the branch deleted it) → reject
@@ -260,7 +260,7 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
 |---|---|---|---|
 | P1a | II1 main, II2 branch, II3–II5 FF / delete | **reject** | no server backstop off `main` (§2 server layer); a mismatched push puts another session's commits in a PR |
 | P1a | II2 detached-HEAD exemption | pass (by design) | no mechanical backstop; II5 bounds it to fast-forwards, and foreign commits show in the target PR's diff |
-| P1a | II9 ratchet: the admission step — one row per outcome in the PR-2a plan §4.3 (O1–O7); 'cannot start' (O3) passes with a warning as before (amended <landing date> by #<PR-2a>, python-pin PR-2a) | **pass with a warning** (O2, O3); O4–O7 reject | the CI `tools` job is the authority; in a checkout mise does not trust, the `python3` shim exits 1 (measured), the same code as a finding, so the hook admits the interpreter by the pinned reader first to tell them apart |
+| P1a | II9 ratchet: the admission step — one row per outcome in the PR-2a plan §4.3 (O1–O7); 'cannot start' (O3) passes with a warning as before (amended 2026-12-05 by #883, python-pin PR-2a) | **pass with a warning** (O2, O3); O4–O7 reject | the CI `tools` job is the authority; in a checkout mise does not trust, the `python3` shim exits 1 (measured), the same code as a finding, so the hook admits the interpreter by the pinned reader first to tell them apart |
 | P1a | II9 ratchet exit 1: `<sha>`'s `main` returns 1 (findings), or the ratchet failed before `run_rev` caught it (a top-level traceback) | reject | a finding on the pushed tree; a traceback also exits 1 and is not told apart (§4.2) |
 | P1a | II9 ratchet exit 2: usage | reject | pre-push and the ratchet both come from `origin/main`, so a usage error is an error between them, not a state |
 | P1a | II9 ratchet exit 3: an error while judging — materialising the tree, loading `<sha>`'s module, a missing name of the §4.5 interface, any exception inside `<sha>`'s code (a traceback), or a return value other than 0 / 1 | reject, with the reason's last line | the orchestrator catches every exception, so a traceback never reads as a finding (exit 1) or as ok; the cause is the pushed tree or the machine, and an unjudged push is not a clean one |
@@ -276,7 +276,7 @@ required-status-check rule. Nothing on the server stops a force push to, or a mi
 | P1a | VI pre-commit: `git rev-parse --show-toplevel` fails | reject | `git commit` always has a work tree, so a failure is an error, not a state |
 | P1a | shim: `for-each-ref` prints no line for `refs/remotes/origin/main` and `show-ref --exists` exits 2 (absence = exit 2), or `ls-tree` prints no entry for the hook (exit 0) | pass with a note | I3: an absence git reported, not an error; ends at P1a's merge plus a fetch. Deleting or moving the ref on purpose is a deliberate bypass (§1 non-goals) |
 | P1a | shim: `for-each-ref`, `ls-tree` or `cat-file` exits non-zero; no line and `show-ref --exists` not 2 (a broken ref) | reject | an error, not a state (I3) |
-| P1a | shim: `--show-toplevel` | not called by the shim; called by pre-push only to word the not-admitted warning; its failure selects the no-worktree wording and decides nothing (amended <landing date> by #<PR-2a>, python-pin PR-2a) | the shim reads `origin/main`'s blob, which needs no work tree; pre-push needs none either (refs and `--rev` only), so a bare repository is judged too |
+| P1a | shim: `--show-toplevel` | not called by the shim; called by pre-push only to word the not-admitted warning; its failure selects the no-worktree wording and decides nothing (amended 2026-12-05 by #883, python-pin PR-2a) | the shim reads `origin/main`'s blob, which needs no work tree; pre-push needs none either (refs and `--rev` only), so a bare repository is judged too |
 | P1a | installer: the invoking worktree's hooks path is not `<common dir>/hooks`, or a non-shim hook is already there | refuse | writing elsewhere would act on other repositories (a global `core.hooksPath`) or on one worktree only, or replace someone's hook |
 | P1a | `--check`: a worktree whose hooks path cannot be resolved, or `origin/main`'s `shim.sh` cannot be read | listed, exit 1 | `installed(wt)` is false when it cannot be shown true |
 
@@ -326,7 +326,7 @@ The P1b rows (`merge-pr`): P1b memo §2.
 | both | V × T | the PRs' tests pass with nothing installed; installation is checked by the E2E, never by CI |
 | P1a | VI × F | the only fail-open in VI is rustfmt not running, behind CI `check`; a missing config fails closed (only when a blob is to be formatted) |
 | P1a | VI × T | each VI case is a real `git commit` (with a pathspec, `-a`, partial staging) in a scratch repository, with the stub rustfmt |
-| both | F × T | each fail direction is a test case: the stub rustfmt and the fake `python3` of the PR-2a plan §6 (cannot start; a version the pin refuses) cover the warn-and-pass paths, fake `gh` errors and the admission's integrity rows (PR-2a plan §4.3 O4–O7) cover refusal (amended <landing date> by #<PR-2a>, python-pin PR-2a) |
+| both | F × T | each fail direction is a test case: the stub rustfmt and the fake `python3` of the PR-2a plan §6 (cannot start; a version the pin refuses) cover the warn-and-pass paths, fake `gh` errors and the admission's integrity rows (PR-2a plan §4.3 O4–O7) cover refusal (amended 2026-12-05 by #883, python-pin PR-2a) |
 
 The pairs with III (I × III, III × IV, III × V, III × VI, III × F, III × T): P1b memo §2.
 
@@ -370,7 +370,7 @@ read-tree`, `git help checkout-index`, `git help ls-tree`, `git help for-each-re
 | git §OPTIONS (git-ls-tree(1)) | `--full-tree` | lists from the root of the tree whatever the cwd | `--rev` steps 2, 5 | ✓ | no |
 | gitglossary(7) pathspec | `:(top)` | the pattern matches from the root of the working tree, from any subdirectory | `--rev` `git log` pathspec | ✓ | no |
 | gitrepository-layout(5) | `objects/info/alternates`, `info/grafts` | alternates borrow another object store; grafts record fake commit ancestry | `--rev` step 3 (`G`'s alternates); the shim and `--rev` ignore grafts | ✓ (measured, §3.2: a graft changes `merge-base --is-ancestor`) | no |
-| Python 3 command line (`python3 -h`) | `-I` | isolate Python from the user's environment (3.9: implies `-E` and `-s`; later also `-P`) | pre-push's reader launch `<py> -I -S <tmp>/scripts/python_pin.py` and path launch `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev` (amended <landing date> by #<PR-2a>, python-pin PR-2a) | ✓ | no |
+| Python 3 command line (`python3 -h`) | `-I` | isolate Python from the user's environment (3.9: implies `-E` and `-s`; later also `-P`) | pre-push's reader launch `<py> -I -S <tmp>/scripts/python_pin.py` and path launch `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev` (amended 2026-12-05 by #883, python-pin PR-2a) | ✓ | no |
 
 The gh and GitHub GraphQL rows: P1b memo §3.
 
@@ -529,7 +529,7 @@ bytes from `origin/main`, not from the working tree.
 As §2 II1–II9, in that order per line; all reasons are collected and printed to stderr with the rule's name and the
 remedy (FF: "merge, do not rebase or force"; branch: "push from the worktree that has the branch checked out";
 main: "open a PR"). Current branch: `git symbolic-ref -q HEAD`, the full ref compared as is with the remote ref
-(empty = detached; never `--short`, II2). The ratchet is run as in II9, after the admission step (amended <landing date> by #<PR-2a>, python-pin PR-2a), its report on stderr; its exit code is mapped as the F table's II9 rows (0 pass, 1 / 2 / 3 reject,
+(empty = detached; never `--short`, II2). The ratchet is run as in II9, after the admission step (amended 2026-12-05 by #883, python-pin PR-2a), its report on stderr; its exit code is mapped as the F table's II9 rows (0 pass, 1 / 2 / 3 reject,
 each with its own message: one for exit 1 naming a finding, a deleted ratchet, an unrelated history or a ratchet that failed before judging, then usage, error).
 
 ### §4.3 pre-commit [P1a]
@@ -555,7 +555,7 @@ P1b memo §4.4.
 no other flag combines with it. **Every verdict input comes from `<sha>`: the running copy only orchestrates.** This is the
 one statement of the rule (II9, I5 and §6 refer here). The running copy (under pre-push, `origin/main`'s) does exactly this:
 1. Locate the repository from the cwd (`git rev-parse --absolute-git-dir --path-format=absolute --git-common-dir`, with `git_env()`, which drops the pathspec-magic variables too; nothing relative to
-   `__file__`: the hook launches a temporary copy (amended <landing date> by #<PR-2a>, python-pin PR-2a), §3.2). Every git call of `--rev` carries `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null/grafts`. Resolve `<sha>` with `rev-parse --verify
+   `__file__`: the hook launches a temporary copy (amended 2026-12-05 by #883, python-pin PR-2a), §3.2). Every git call of `--rev` carries `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null/grafts`. Resolve `<sha>` with `rev-parse --verify
    <sha>^{commit}`; failure → exit 3.
 2. **No ratchet at `<sha>`** (`git ls-tree --full-tree <sha> -- .claude/tools/ecs_mission_ratchet.py` prints nothing, exit 0):
    `A` = the oldest commit on `refs/remotes/origin/main` that added the file (`git log --no-show-signature --reverse --diff-filter=A
@@ -597,8 +597,8 @@ one statement of the rule (II9, I5 and §6 refer here). The running copy (under 
   mutated copy) as the hook through a one-line wrapper (T5); the shim and installer rows give the scratch
   repository an `origin/main` holding the in-tree scripts and install the shim with `install.sh`. The stub `rustfmt` (T3) and a stub ratchet (exit code chosen per test, records
   that it ran and its `--rev` argument) are reached through `PATH` and the scratch `origin/main`; the scratch `origin/main` also carries a pin file and the live reader (`pin_tree`), and the pin helper's fake `python3`
-  (`write_fake_python3`) covers each admission outcome (the PR-2a plan §6) (amended <landing date> by #<PR-2a>, python-pin PR-2a).
-- `test_ecs_mission_ratchet_rev.py` [P1a]: the `--rev` cases of §6, on `isolated_git.Sandbox`, each run as a child process in the hook's call shape (the path launch `python3 -I <tree>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` of the PR-2a plan §4.5) (amended <landing date> by #<PR-2a>, python-pin PR-2a).
+  (`write_fake_python3`) covers each admission outcome (the PR-2a plan §6) (amended 2026-12-05 by #883, python-pin PR-2a).
+- `test_ecs_mission_ratchet_rev.py` [P1a]: the `--rev` cases of §6, on `isolated_git.Sandbox`, each run as a child process in the hook's call shape (the path launch `python3 -I <tree>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` of the PR-2a plan §4.5) (amended 2026-12-05 by #883, python-pin PR-2a).
 - `test_merge_pr.py` [P1b]: P1b memo §4.6.
 - `isolated_git.py` [P1a, imported by P1b]: T4; loaded by path (`importlib.util.spec_from_file_location`, as
   `test_ecs_mission_ratchet.py` does).
@@ -645,7 +645,7 @@ gh / rustfmt documents of §3, and "incident" means a recorded incident in an ex
 | D2 | P1a | branch rule keyed on the remote ref, every `refs/heads/` line, attached HEAD only (II2) | PM scope; incident #285 (`git-push-branch-guard.sh` header); git docs (local ref is not a name). ⚠ wider than the current hook, which only sees `HEAD:<x>` |
 | D3 | P1a | any `refs/heads/main` target rejects (II1) | CLAUDE.md Workflow "main 直接 push 禁止"; PLAN row 17 |
 | D4 | P1a | check every line, print every reason, one bad line aborts the push (II6) | git docs (pre-push exit row) |
-| D5 | P1a | ratchet after the ref rules, skipped on empty / delete-only pushes; warn-and-pass on an interpreter that cannot start (II8, II9, F); a version the pin refuses also passes with a warning, by its own row (PR-2a plan §4.3 O2) (amended <landing date> by #<PR-2a>, python-pin PR-2a) | principle: unknowns fall to the side with a backstop (CI `tools`); measured shim exit 1 |
+| D5 | P1a | ratchet after the ref rules, skipped on empty / delete-only pushes; warn-and-pass on an interpreter that cannot start (II8, II9, F); a version the pin refuses also passes with a warning, by its own row (PR-2a plan §4.3 O2) (amended 2026-12-05 by #883, python-pin PR-2a) | principle: unknowns fall to the side with a backstop (CI `tools`); measured shim exit 1 |
 | D6 | P1a | pre-commit reads index blobs, not working-tree files (VI1) | measured temporary index; the current hook's header admits the staged-vs-working-tree edge |
 | D7 | P1a | format-and-compare, not `--check`, on stdin | measured (§3.2); `rustfmt --help` says the opposite |
 | D8 | P1a | rustfmt config from the staged `.rustfmt.toml`, no edition in the hook (VI4) | One issue, one way (the edition has one home); measured `--config-path` on stdin |
@@ -685,8 +685,8 @@ case must kill.
 | P1a | II7 tags | push a new lightweight and a new annotated tag | move a tag back with `+refs/tags/t` | exempt `refs/tags/` from II5 |
 | P1a | II8 empty push | up-to-date push; the stub ratchet did not run | — | run the ratchet unconditionally |
 | P1a | II9 ratchet | stub ratchet exit 0; `git push origin HEAD~1:refs/heads/<current>` (new ref) → the stub received `--rev` with `HEAD~1`'s sha, once per distinct sha | stub ratchet exit 1 | ratchet call `\|\| true`; pass `HEAD` instead of the line's local sha (the recorded argument differs) |
-| P1a | II9 interpreter | see the PR-2a plan §6, H1–H9 and H11 (its dynamic half and its xtrace check) (amended <landing date> by #<PR-2a>, python-pin PR-2a) | `origin/main` holds pre-push but not the ratchet; the read of `origin/main`'s ratchet blob fails (fake `git` for that call; the script is run directly with the stdin line, §3.2) | treat the start failure as a finding (control fails); `ratchet absent \|\| exit 0`; pipe `git show` straight into `python3 -` (the failed read runs an empty program, exit 0) |
-| P1a | II9 exit mapping | stub ratchet exit 0 → pass; the admission's outcomes: the PR-2a plan §6, H1–H9 and H11 (its dynamic half and its xtrace check) (amended <landing date> by #<PR-2a>, python-pin PR-2a) | stub exit 2 → rejected "usage"; stub exit 3 → rejected "error" | reject only on exit 1 (exit 2 / 3 pass) |
+| P1a | II9 interpreter | see the PR-2a plan §6, H1–H9 and H11 (its dynamic half and its xtrace check) (amended 2026-12-05 by #883, python-pin PR-2a) | `origin/main` holds pre-push but not the ratchet; the read of `origin/main`'s ratchet blob fails (fake `git` for that call; the script is run directly with the stdin line, §3.2) | treat the start failure as a finding (control fails); `ratchet absent \|\| exit 0`; pipe `git show` straight into `python3 -` (the failed read runs an empty program, exit 0) |
+| P1a | II9 exit mapping | stub ratchet exit 0 → pass; the admission's outcomes: the PR-2a plan §6, H1–H9 and H11 (its dynamic half and its xtrace check) (amended 2026-12-05 by #883, python-pin PR-2a) | stub exit 2 → rejected "usage"; stub exit 3 → rejected "error" | reject only on exit 1 (exit 2 / 3 pass) |
 | P1a | `--rev` tree | committed tree clean, an untagged browser mention added only in the working tree → `--rev HEAD` ok | the mention committed, then removed from the working tree only → `--rev HEAD` reports it | read the files from disk (`iter_texts(root)`) instead of `<sha>`'s blobs (both verdicts flip) |
 | P1a | `--rev` allowlist / classifier | `<sha>` whose committed classifier denies an extra word and whose committed allowlist rows cover it → ok | — | set the running module's `denied` into `<sha>`'s namespace (scan misses the word: stale rows); set only the running module's `malformed` (it calls the running `denied`: the rows read "not a normalised deny line"); point `DEFAULT_ALLOWLIST` at the running copy's file (the rows are missing) |
 | P1a | `--rev` SELF_FILES | `<sha>` whose committed `SELF_FILES` lists an extra fixture file full of engine names → ok | — | set the running module's `SELF_FILES` (the fixture's lines become findings) |
@@ -975,7 +975,7 @@ re-pointed to a scratch bare repository, and `git init` repositories with `HOME`
 - rustfmt `--check` on stdin vs on a file, and format-and-compare, on a bad, a good and an unparsable input;
   `rustfmt --config-path <dir>` and `<dir>/.rustfmt.toml` on `async fn f() {}` from stdin, and without a config;
   `rustfmt --help`.
-- `python3 -c ''` (measured without `-I`; the hook's start probe until the PR-2a plan's admission step, §4.2) (amended <landing date> by #<PR-2a>, python-pin PR-2a) and `rustfmt --version` in an untrusted scratch checkout; `__file__` under `python3 -` and
+- `python3 -c ''` (measured without `-I`; the hook's start probe until the PR-2a plan's admission step, §4.2) (amended 2026-12-05 by #883, python-pin PR-2a) and `rustfmt --version` in an untrusted scratch checkout; `__file__` under `python3 -` and
   `python3 -c`.
 - `/usr/bin/time -p python3 .claude/tools/ecs_mission_ratchet.py` in this worktree.
 - `git help githooks` (pre-merge-commit), `git help push` (`--no-verify`), `git help merge-base` (OPERATION MODES).
