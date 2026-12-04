@@ -131,6 +131,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   header が正)。どの条件で終わっても、その PR で使っている review skill (`/external-review` か `/external-converge`)
   に戻る。その Step 1 が quota の notice (overlay の `quota_notice_match`) を読んだら、notice と reset の時刻を PM に
   送り、reset まで trigger を再投稿しない。
+  wake の後に Step 1 が review をまだ実行中と読んだら、同じ `--trigger` と `--after <WAKE 行の last_at>` で見張りを張り直す (既に見た item では起きない)。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
   single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
   head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。

@@ -60,7 +60,7 @@ def noise(n=3):
 
 
 def cfg(**kw):
-    c = {"pr": PR, "head": HEAD, "trigger": TRIGGER, "repo": REPO, "words": WORDS,
+    c = {"pr": PR, "head": HEAD, "trigger": TRIGGER, "after": TRIGGER, "repo": REPO, "words": WORDS,
          "deadline_seconds": WORDS["deadline_seconds"], "interval": WORDS["poll_seconds"],
          "fetch_retries": 3, "retry_delay": 30}
     c.update(kw)
@@ -153,7 +153,7 @@ class Wakes(unittest.TestCase):
                                    comments=[comment(5), comment(9)])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertEqual(line, f"WAKE pr={PR} head={HEAD} items=4 inline=1 review=1 comment=2 "
-                               f"first_at={at(5)}")
+                               f"first_at={at(5)} last_at={at(9)}")
 
     def test_wakes_on_a_later_poll(self):
         states = [state(), state(), state(comments=noise() + [comment(12)])]
@@ -241,6 +241,39 @@ class StatusComment(unittest.TestCase):
             self.assertIsNone(re.search(r"/blob/[0-9a-f]+/[^ ]*#L", body))
             self.assertIsNone(re.search(self.ERR, body))
 
+    def test_the_control_fixture_is_the_real_widget_body(self):
+        self.assertEqual(rw.STATUS_WIDGET_SAMPLE, STATUS_869)
+
+    def test_the_overlay_word_is_anchored_to_the_opening_tag(self):
+        self.assertTrue(WORDS["status_comment_match"].startswith(r"\A"), WORDS["status_comment_match"])
+
+    def test_a_receipt_quoting_the_tag_still_wakes(self):
+        quoting = DRY_869 + "\n> <!-- codex-pull-request-review-summary -->\n"
+        for body in (quoting, "Note: <!-- codex-pull-request-review-summary -->\n" + STATUS_869):
+            with self.subTest(body=body[:40]):
+                code, line, _ = run([state(comments=noise() + [comment(1, body)])])
+                self.assertEqual(code, rw.EXIT_WAKE, line)
+
+    def test_a_widget_with_error_text_appended_is_still_skipped_because_it_opens_with_the_tag(self):
+        # stated, not wished: the rule is the opening tag; what follows it is never read
+        body = STATUS_869 + "\n\nCodex Review: Something went wrong."
+        code, line, _ = run([state(comments=noise() + [comment(1, body)])])
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_leading_whitespace_before_the_tag_is_still_the_widget(self):
+        code, line, _ = run([state(comments=noise() + [comment(1, "\n  " + STATUS_869)])])
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_jq_semantics_as_global_step_1_applies_it(self):
+        # unanchored `test`: the real widgets match, the real dry receipt and a quoting receipt do not
+        for body, want in ((STATUS_869, True), (STATUS_876, True), (DRY_869, False),
+                           (DRY_869 + "\n> <!-- codex-pull-request-review-summary -->\n", False)):
+            with self.subTest(body=body[:40]):
+                p = subprocess.run(["jq", "-n", "--arg", "b", body, "--arg", "re", WORDS["status_comment_match"],
+                                    "$b|test($re)"], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.stdout.strip(), "true" if want else "false", p.stderr)
+
     def test_a_status_comment_after_the_trigger_does_not_wake(self):
         for body in (STATUS_869, STATUS_876):
             with self.subTest(body=body[:60]):
@@ -257,6 +290,37 @@ class StatusComment(unittest.TestCase):
 
     def test_someone_elses_status_looking_comment_is_not_the_bots_either_way(self):
         code, line, _ = run([state(comments=[comment(1, STATUS_869, user="someone")])])
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+
+class After(unittest.TestCase):
+    """--after raises the floor above which an item wakes; the deadline stays on the trigger."""
+
+    def test_default_is_the_trigger(self):
+        code, line, _ = run([state(comments=noise() + [comment(3)])])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+
+    def test_items_at_or_before_after_do_not_wake(self):
+        code, line, _ = run([state(comments=noise() + [comment(2), comment(3)])], after=TRIGGER + dt.timedelta(minutes=3))
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_an_item_after_it_wakes_and_last_at_is_the_latest_item(self):
+        code, line, _ = run([state(comments=noise() + [comment(2), comment(4), comment(6)])],
+                            after=TRIGGER + dt.timedelta(minutes=3))
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn(f"comment=2 first_at={at(4)} last_at={at(6)}", line)
+
+    def test_the_deadline_is_counted_from_the_trigger_not_from_after(self):
+        _, line, t = run([state()], after=TRIGGER + dt.timedelta(minutes=30))
+        self.assertTrue(line.startswith("DEADLINE"), line)
+        self.assertIn(f"deadline={at(WORDS['deadline_seconds'] // 60)}", line)
+
+    def test_rearm_with_last_at_does_not_wake_again_on_the_same_items(self):
+        s = state(comments=noise() + [comment(2)])
+        code, line, _ = run([s])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        last = re.search(r"last_at=(\S+)", line).group(1)
+        code, line, _ = run([s], after=rw.parse_time(last, "last_at"))
         self.assertEqual(code, rw.EXIT_DEADLINE, line)
 
 
@@ -344,6 +408,21 @@ class FetchFailures(unittest.TestCase):
         def fn(d, args):
             d["errors"] = [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
         self.assert_fetch_failed(gh=self.graphql_patched(state(), fn))
+
+    def test_graphql_errors_of_any_value(self):
+        for value in ({}, False, "", [], 0, None):
+            with self.subTest(errors=value):
+                def fn(d, args, value=value):
+                    d["errors"] = value
+                self.assert_fetch_failed(gh=self.graphql_patched(state(), fn))
+
+    def test_invalid_timestamp_is_checked_before_the_head_comparison(self):
+        bad = dict(comment(-3, user="someone"), created_at="yesterday")
+        self.assert_fetch_failed([state(head=OTHER, comments=[bad])])
+
+    def test_unrepresentable_timestamp_is_a_fetch_failure_not_a_crash(self):
+        bad = dict(comment(-3, user="someone"), created_at="0001-01-01T00:00:00+01:00")
+        self.assert_fetch_failed([state(comments=[bad])])
 
     def test_truncated_thread_comments(self):
         def fn(d, args):
@@ -519,7 +598,8 @@ class Control(unittest.TestCase):
         self.assertTrue(line.startswith("CONTROL ok"), line)
         self.assertEqual(line.count("=6"), 3, line)
         for part in ("fixture[bot-item-after-trigger]=0", "fixture[bot-items-before-trigger-only]=7",
-                     "fixture[status-comment-after-trigger-only]=7", "fixture[head-moved]=3"):
+                     "fixture[status-comment-after-trigger-only]=7", "fixture[head-moved]=3",
+                     "fixture[receipt-quoting-the-widget-tag-after-trigger]=0"):
             self.assertIn(part, line)
 
     def test_control_timing_is_independent_of_the_deadline(self):
@@ -586,6 +666,41 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, rw.EXIT_USAGE)
         self.assertIn("no timezone", out[-1])
 
+    def test_after_before_the_trigger_is_usage(self):
+        code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T10:00:00Z",
+                             "--after", "2026-01-01T09:59:59Z")
+        self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+        self.assertIn("--after", out[0])
+
+    def test_after_without_timezone_or_garbage_is_usage(self):
+        for after in ("2026-12-05T10:00:00", "soon", "0001-01-01T00:00:00+01:00"):
+            with self.subTest(after=after):
+                code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T10:00:00Z",
+                                     "--after", after)
+                self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+
+    def test_after_equal_to_or_after_the_trigger_is_accepted(self):
+        for after in ("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"):
+            with self.subTest(after=after):
+                code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T00:00:00Z",
+                                     "--after", after, "--gh", "/nonexistent/gh", "--fetch-retries", "1",
+                                     "--retry-delay", "0")
+                self.assertEqual(code, rw.EXIT_FETCH_FAILED, out)
+
+    def test_every_echoed_value_stays_on_one_line(self):
+        for extra in (("--trigger", "2026-12-05T10:00:00\nZ"), ("--trigger", "2026\r12\u20285"),
+                      ("--trigger", "2026-01-01T10:00:00Z", "--after", "x\ny")):
+            with self.subTest(extra=extra):
+                args = ["--pr", "874", "--head", HEAD]
+                if "--trigger" not in extra[:1]:
+                    args += ["--trigger", "2026-01-01T10:00:00Z"]
+                code, out = self.cli(*args, *extra)
+                self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+
+    def test_unrepresentable_trigger_is_usage_not_a_crash(self):
+        code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "0001-01-01T00:00:00+01:00")
+        self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+
     def test_trigger_in_the_future_is_refused(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2999-01-01T00:00:00Z")
         self.assertEqual(code, rw.EXIT_USAGE)
@@ -619,7 +734,8 @@ class TimingArguments(unittest.TestCase):
         for extra in (("--interval", "-1"), ("--interval", "0"), ("--interval", "inf"),
                       ("--deadline-minutes", "nan"), ("--deadline-minutes", "0"),
                       ("--deadline-minutes", "1e308"),
-                      ("--retry-delay", "-1"), ("--retry-delay", "inf")):
+                      ("--retry-delay", "-1"), ("--retry-delay", "inf"),
+                      ("--retry-delay", "1e308"), ("--interval", "1e308")):
             with self.subTest(extra=extra):
                 code, out = self.cli(*extra)
                 self.assertEqual(code, rw.EXIT_USAGE, out)
@@ -637,12 +753,37 @@ class TimingArguments(unittest.TestCase):
                 rw.load_overlay(p)
 
 
-QUOTA_SAMPLE = ("You have reached your Codex usage limits for code reviews. You can see your limits in the "
-                "[Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).\n"
-                "To continue using code reviews, you can upgrade your account or add credits to your "
-                "account and enable them for code reviews in your "
-                "[settings](https://chatgpt.com/codex/cloud/settings/code-review).")  # #295
-ERROR_SAMPLE = 'Codex Review: Something went wrong. Try again later by commenting "@codex review".'
+# The two real receipts the overlay's error entry tells apart (read 2026-12-05, bodies as served):
+# #295 issuecomment-4637992837 (2026-06-06T08:39:30Z, usage limit) and #506 issuecomment-5381892589
+# (ordinary retryable error).
+QUOTA_SAMPLE = (
+    "You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).\n"
+    "To continue using code reviews, you can upgrade your account or add credits to your account and enable them for code reviews in your [settings](https://chatgpt.com/codex/cloud/settings/code-review)."
+)
+ERROR_SAMPLE = (
+    "Codex Review: Something went wrong. Try again later by commenting “@codex review”.\n"
+    "\n"
+    "```\n"
+    "An unknown error occurred\n"
+    "```\n"
+    "\n"
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>\n"
+    "<br/>\n"
+    "\n"
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n"
+    "- Open a pull request for review\n"
+    "- Mark a draft as ready\n"
+    "- Comment \"@codex review\".\n"
+    "\n"
+    "If Codex has suggestions, it will comment; otherwise it will react with 👍.\n"
+    "\n"
+    "\n"
+    "\n"
+    "\n"
+    "Codex can also answer questions or update the PR. Try commenting \"@codex address that feedback\".\n"
+    "            \n"
+    "</details>"
+)
 QUOTED_FINDING = ("## Review finding\n\nhttps://github.com/send/elidex/blob/" + HEAD + "/a.rs#L3\n"
                   "Please preserve the diagnostic:\nYou have reached your Codex usage limits\n")
 DRY_869 = ("<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. More of your "
@@ -664,6 +805,32 @@ class QuotaWordInTheOverlay(unittest.TestCase):
         self.assertEqual(len(alts), 2, self.ERR)
         self.assertTrue(alts[1].startswith(r"\A"), alts[1])
         self.assertTrue(alts[1].endswith(self.QUOTA), alts[1])
+
+    def test_the_error_entry_tells_the_driver_to_read_the_receipt_against_the_quota_word(self):
+        with open(rw.DEFAULT_OVERLAY, encoding="utf-8") as f:
+            entry = next(l for l in f if l.startswith("- `error_verdict_match`"))
+        for part in ("rv_b.json", "ic_all.json", "quota_notice_match", "do not re-post", "usual re-post"):
+            self.assertIn(part, entry)
+
+    def action(self, body, applies):
+        """The driver's action under the clause: error counted, then the receipt read against the quota word."""
+        if not applies(self.ERR, body):
+            return "no error"
+        return "wait for the reset" if applies(self.QUOTA, body) else "re-post"
+
+    def test_the_real_receipts_give_opposite_actions_python(self):
+        applies = lambda word, body: re.search(word, body) is not None
+        self.assertEqual(self.action(QUOTA_SAMPLE, applies), "wait for the reset")
+        self.assertEqual(self.action(ERROR_SAMPLE, applies), "re-post")
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_the_real_receipts_give_opposite_actions_jq(self):
+        def applies(word, body):
+            p = subprocess.run(["jq", "-n", "--arg", "b", body, "--arg", "re", word, "$b|test($re)"],
+                               capture_output=True, text=True, timeout=30)
+            return p.stdout.strip() == "true"
+        self.assertEqual(self.action(QUOTA_SAMPLE, applies), "wait for the reset")
+        self.assertEqual(self.action(ERROR_SAMPLE, applies), "re-post")
 
     def test_python_semantics(self):
         for body, want in ERROR_CASES:

@@ -20,6 +20,11 @@ USAGE
   --trigger ISO          when the trigger comment was posted, ISO 8601 with a timezone (`Z` or an
                          offset); a timestamp without one, or more than 5 minutes ahead of now, is
                          refused
+  --after ISO            only items strictly after this time wake; default: --trigger; earlier than
+                         --trigger is a usage error. Re-arm with the same --trigger and `--after
+                         <last_at>` of the previous WAKE when its Step 1 read finds the review still
+                         running, so the items already seen do not wake it again. The deadline stays
+                         counted from --trigger
   --deadline-minutes M   default: the overlay's `wakeup_surface_threshold`, counted from the trigger
                          (a fixed deadline, PM 697), not from the start of the watch
   --interval S           seconds between polls; default: the overlay's `wakeup_poll`
@@ -32,7 +37,7 @@ USAGE
   --gh PATH              the gh executable (default `gh`)
 
 WHEN IT WAKES
-  (i)   any item by the reviewer bot created strictly after --trigger, on any of the three channels
+  (i)   any item by the reviewer bot created strictly after --after (default --trigger), on any of the three channels
         of `/external-review` Step 1: an inline review comment (GraphQL `reviewThreads`, every page),
         a formal review (`pulls/N/reviews`, by `submitted_at`; a pending review has none yet) or an
         issue comment (`issues/N/comments`). What the item says is never read, with one exception: an
@@ -55,8 +60,8 @@ WHEN IT WAKES
   failed poll is never read as "nothing yet": it is retried after --retry-delay.
 
 EXIT STATUS (the single statement of the exit codes)
-  0  WAKE          a bot item created after the trigger, with the head unchanged; the line carries the
-                   count per channel and the earliest `created_at`, nothing else
+  0  WAKE          a bot item created after --after, with the head unchanged; the line carries the
+                   count per channel and the earliest and latest `created_at`, nothing else
   1  (crash)       an unexpected exception; never a verdict
   2  USAGE         bad arguments, or the overlay is unreadable or lacks a value
   3  HEAD-MOVED    the PR head is not --head
@@ -65,7 +70,7 @@ EXIT STATUS (the single statement of the exit codes)
                    line carries the number of healthy polls
   8  CONTROL-FAILED  (--control only) a control did not give its expected result
   Within one poll the precedence is: head moved, then wake.
-  Exits 0 and 2-8 print exactly one line on stdout (with --verbose, the per-poll log goes to
+  Exits 0 and 2-8 print exactly one line on stdout (line breaks inside any echoed value are escaped; with --verbose, the per-poll log goes to
   stderr). The exceptions: exit 1 prints a Python traceback on stderr and no status line, and
   --help prints the multi-line usage and exits 0.
 
@@ -76,7 +81,8 @@ EXIT STATUS (the single statement of the exit codes)
   loop with gh made to fail, made to print malformed JSON and made to drop `totalCount` must end
   with the fetch-failure exit each time, never the deadline; (c) fixtures with the overlay's
   `bot_login`, on their own fixed timing: a bot item after the trigger must wake, items only before
-  it, and a post-trigger status comment alone, must keep polling to the deadline, and a moved head must be HEAD-MOVED. Prints
+  it, and a post-trigger status comment alone (a real widget body), must keep polling to the deadline, a receipt quoting the widget tag
+  after its own opening must wake, and a moved head must be HEAD-MOVED. Prints
   `CONTROL ok ...` and exits 0, or `CONTROL-FAILED ...` and exits 8.
 """
 import argparse
@@ -87,6 +93,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,6 +107,38 @@ EXIT_DEADLINE = 7
 EXIT_CONTROL_FAILED = 8
 
 FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+# Codex's status table as GitHub serves it (#869 issue comment 7389262383, read 2026-12-05): the
+# --control fixture for the overlay's `status_comment_match`, which must match it as served.
+STATUS_WIDGET_SAMPLE = (
+    "<!-- codex-pull-request-review-summary -->\n"
+    "<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"ea01f358c0849e82fdf678ca89b394329547f517\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n"
+    "\n"
+    "<details>\n"
+    "<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n"
+    "\n"
+    "This comment shows the latest Codex review activity on this pull request.\n"
+    "\n"
+    "| Review | Status | Commit | Review trigger |\n"
+    "| --- | --- | --- | --- |\n"
+    "| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-03T19:12:02.190650Z\">2026-12-03T19:12:02.190650Z</relative-time> | `ea01f35` | Manual request |\n"
+    "\n"
+    "\n"
+    "\n"
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>\n"
+    "<br/>\n"
+    "\n"
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n"
+    "- Open a pull request for review\n"
+    "- Mark a draft as ready\n"
+    "- Comment \"@codex review\" or \"@codex security review\".\n"
+    "\n"
+    "Codex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n"
+    "\n"
+    "</details>\n"
+    "\n"
+    "</details>"
+)
 
 THREADS_QUERY = """
 query($owner: String!, $name: String!, $pr: Int!, $after: String) {
@@ -214,7 +253,10 @@ def parse_time(value, what):
         raise ValueError(f"{what}: [{value}] is not an ISO 8601 time")
     if t.tzinfo is None:
         raise ValueError(f"{what}: [{value}] has no timezone")
-    return t.astimezone(dt.timezone.utc)
+    try:
+        return t.astimezone(dt.timezone.utc)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{what}: [{value}] is not representable in UTC")
 
 
 def utcnow():
@@ -298,7 +340,7 @@ def fetch_inline(gh, repo, pr):
         if after is not None:
             args += ["-f", f"after={after}"]
         data = _call_json(gh, args, w)
-        if isinstance(data, dict) and data.get("errors"):
+        if isinstance(data, dict) and "errors" in data:  # present, whatever its value
             raise FetchError(f"{w}: GraphQL errors {json.dumps(data['errors'])[:200]}")
         rt = _field(data, "data", dict, w)
         for key in ("repository", "pullRequest", "reviewThreads"):
@@ -385,6 +427,8 @@ def _strip_bot(login):
 def classify(snap, cfg):
     """Return (exit_code or None, detail). None = nothing yet, keep polling."""
     watched = cfg["head"]
+    # every consumed timestamp is checked, the bot's or not, before anything is decided
+    times = {k: [(login, _time(at, k), *rest) for login, at, *rest in snap[k]] for k in CHANNELS}
     for h in (snap["head"], snap["head_after"]):
         if h != watched:
             return EXIT_HEAD_MOVED, f"HEAD-MOVED pr={cfg['pr']} watched={watched} now={h}"
@@ -392,18 +436,17 @@ def classify(snap, cfg):
     status_re = re.compile(cfg["words"]["status_comment_match"])
     new = {k: [] for k in CHANNELS}
     for k in CHANNELS:
-        for login, at, *rest in snap[k]:
-            t = _time(at, k)  # every timestamp is checked, the bot's or not
-            if _strip_bot(login) != bot or t <= cfg["trigger"]:
+        for login, t, *rest in times[k]:
+            if _strip_bot(login) != bot or t <= cfg["after"]:
                 continue
             if rest and status_re.search(rest[0]):
                 continue  # the status table, created on the push and edited in place: not an answer
             new[k].append(t)
     if any(new.values()):
-        first = min(t for ts in new.values() for t in ts)
+        every = [t for ts in new.values() for t in ts]
         return EXIT_WAKE, (f"WAKE pr={cfg['pr']} head={watched} items={sum(map(len, new.values()))} "
                            + " ".join(f"{k}={len(new[k])}" for k in CHANNELS)
-                           + f" first_at={_iso(first)}")
+                           + f" first_at={_iso(min(every))} last_at={_iso(max(every))}")
     return None, "nothing yet"
 
 
@@ -523,7 +566,7 @@ def control(cfg, gh):
         results.append(f"live-fetch FAILED: {e}")
         ok = False
     # (b) and (c) run on their own fixed timing, independent of the operator's deadline
-    fixed = dict(cfg, deadline_seconds=600, interval=60, retry_delay=1)
+    fixed = dict(cfg, deadline_seconds=600, interval=60, retry_delay=1, after=trig)
     later = trig + dt.timedelta(seconds=fixed["deadline_seconds"] + 60)
     # (b) the same loop with a broken fetch: must be the fetch-failure exit, never the deadline
     broken = {
@@ -558,7 +601,11 @@ def control(cfg, gh):
             {"user": {"login": bot}, "state": "COMMENTED", "submitted_at": before}]}], EXIT_DEADLINE),
         "status-comment-after-trigger-only": ([{"head": head, "comments": [
             {"user": {"login": bot}, "created_at": after,
-             "body": f"<!-- {cfg['words']['status_comment_match']} -->"}]}], EXIT_DEADLINE),
+             "body": STATUS_WIDGET_SAMPLE}]}], EXIT_DEADLINE),
+        "receipt-quoting-the-widget-tag-after-trigger": ([{"head": head, "comments": [
+            {"user": {"login": bot}, "created_at": after,
+             "body": "<!-- codex-review-receipt:v1 -->\n\n> " + STATUS_WIDGET_SAMPLE.splitlines()[0]}]}],
+            EXIT_WAKE),
         "head-moved": ([{"head": head}, {"head": _other_head(head)}], EXIT_HEAD_MOVED),
     }
     for name, (states, want) in cases.items():
@@ -573,11 +620,13 @@ def control(cfg, gh):
 
 # ---------------------------------------------------------------- main
 
-def _seconds(value, what, allow_zero=False):
+def _seconds(value, what, allow_zero=False, slept=False):
     if value is None:
         return None
     if not math.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
         raise UsageError(f"{what} [{value}] must be finite and {'not negative' if allow_zero else 'positive'}")
+    if slept and value > threading.TIMEOUT_MAX:  # the longest wait the real sleep accepts
+        raise UsageError(f"{what} [{value}] is longer than a sleep can wait ({threading.TIMEOUT_MAX})")
     return value
 
 
@@ -587,6 +636,7 @@ def build_config(argv):
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--head", required=True)
     ap.add_argument("--trigger", required=True)
+    ap.add_argument("--after")
     ap.add_argument("--deadline-minutes", type=float)
     ap.add_argument("--interval", type=float)
     ap.add_argument("--repo")
@@ -612,6 +662,14 @@ def build_config(argv):
     if trigger > utcnow() + dt.timedelta(minutes=5):
         raise UsageError(f"--trigger {a.trigger} is in the future (now {_iso(utcnow())}); "
                          "pass the trigger comment's UTC time")
+    after = trigger
+    if a.after is not None:
+        try:
+            after = parse_time(a.after, "--after")
+        except ValueError as e:
+            raise UsageError(str(e))
+        if after < trigger:
+            raise UsageError(f"--after {a.after} is earlier than --trigger {a.trigger}")
     repo = a.repo or words["repo"]
     if not re.fullmatch(r"[^/\s]+/[^/\s]+", repo):
         raise UsageError(f"repo {repo!r} is not OWNER/NAME")
@@ -619,12 +677,12 @@ def build_config(argv):
         raise UsageError("--pr must be positive and --fetch-retries at least 1")
     deadline_minutes = _seconds(a.deadline_minutes, "--deadline-minutes")
     cfg = {
-        "pr": a.pr, "head": a.head, "trigger": trigger, "repo": repo, "words": words,
+        "pr": a.pr, "head": a.head, "trigger": trigger, "after": after, "repo": repo, "words": words,
         "deadline_seconds": deadline_minutes * 60 if deadline_minutes is not None
         else words["deadline_seconds"],
-        "interval": _seconds(a.interval, "--interval") or words["poll_seconds"],
+        "interval": _seconds(a.interval, "--interval", slept=True) or words["poll_seconds"],
         "fetch_retries": a.fetch_retries,
-        "retry_delay": _seconds(a.retry_delay, "--retry-delay", allow_zero=True),
+        "retry_delay": _seconds(a.retry_delay, "--retry-delay", allow_zero=True, slept=True),
     }
     try:
         trigger + dt.timedelta(seconds=cfg["deadline_seconds"])
@@ -633,11 +691,19 @@ def build_config(argv):
     return cfg, a
 
 
+_LINE_BREAKS = re.compile("[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def one_line(text):
+    """`text` with every line break (any that str.splitlines splits on) escaped: one stdout line for any input."""
+    return _LINE_BREAKS.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), text)
+
+
 def main(argv=None, gh=None):
     try:
         cfg, a = build_config(sys.argv[1:] if argv is None else argv)
     except UsageError as e:
-        print(f"USAGE {e}")
+        print(one_line(f"USAGE {e}"))
         return EXIT_USAGE
     gh = gh or Gh(a.gh)
     if a.control:
@@ -645,7 +711,7 @@ def main(argv=None, gh=None):
     else:
         log = (lambda m: print(m, file=sys.stderr, flush=True)) if a.verbose else None
         code, line = watch(cfg, gh, log=log)
-    print(line, flush=True)
+    print(one_line(line), flush=True)
     return code
 
 
