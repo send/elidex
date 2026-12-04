@@ -1,11 +1,13 @@
 """Tests for review_watch.py (runs in the `tools` job). Offline: every gh call is served by a
 scripted stand-in with real-shaped API responses, and the clock is fake."""
+import copy
 import datetime as dt
 import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,42 +33,34 @@ BOT_BARE = BOT[:-len("[bot]")] if BOT.endswith("[bot]") else BOT
 REPO = "send/elidex"
 PR = 874
 HEAD = "f97a540f" + "1" * 32
-SIBLING = "f97a540f" + "2" * 32  # shares HEAD's first 8 digits (gate-f7e48b1c IMP 3)
-OLD = rw.OLD
-TRIG = "@codex review"  # the trigger comment's text, as posted (the overlay's `trigger`)
+OTHER = "f97a540f" + "2" * 32  # shares HEAD's first 8 digits
 TRIGGER = dt.datetime(2026, 12, 5, 10, 0, 0, tzinfo=dt.timezone.utc)
-FX = rw.fixture_bodies(WORDS, HEAD)
-FX_OLD = rw.fixture_bodies(WORDS, OLD)
 
 
 def at(minutes):
     return rw._iso(TRIGGER + dt.timedelta(minutes=minutes))
 
 
-def comment(minutes, body, user=BOT, updated=None):
-    return {"user": {"login": user}, "created_at": at(minutes),
-            "updated_at": updated or at(minutes), "body": body}
+def comment(minutes, body="x", user=BOT):
+    return {"user": {"login": user}, "created_at": at(minutes), "body": body}
 
 
-def review(minutes, body, commit=HEAD, user=BOT):
-    return {"user": {"login": user}, "submitted_at": at(minutes), "commit_id": commit,
-            "body": body, "state": "COMMENTED"}
+def review(minutes, user=BOT, state="COMMENTED"):
+    return {"user": {"login": user}, "submitted_at": at(minutes), "commit_id": HEAD,
+            "body": "x", "state": state}
 
 
-def inline(minutes, original=HEAD, review_commit=None, login=BOT_BARE, body="Guard the error path."):
-    return {"createdAt": at(minutes), "body": body, "author": {"login": login},
-            "originalCommit": {"oid": original},
-            "pullRequestReview": {"databaseId": 1, "commit": {"oid": review_commit or original}}}
+def inline(minutes, login=BOT_BARE):
+    return {"createdAt": at(minutes), "author": {"login": login}}
 
 
 def noise(n=3):
-    """Earlier activity by people and the bot, so every list spans several pages."""
+    """Earlier activity by people, so every list spans several pages."""
     return [comment(-60 - i, "looks fine to me", user="someone") for i in range(n)]
 
 
 def cfg(**kw):
     c = {"pr": PR, "head": HEAD, "trigger": TRIGGER, "repo": REPO, "words": WORDS,
-         "head_committed_at": TRIGGER - dt.timedelta(hours=2),
          "deadline_seconds": WORDS["deadline_seconds"], "interval": WORDS["poll_seconds"],
          "fetch_retries": 3, "retry_delay": 30}
     c.update(kw)
@@ -86,175 +80,118 @@ def state(**kw):
     return s
 
 
+def overlay_value(key):
+    """A `## reviewer` value as the global Step 1 reads it (the first backticked span)."""
+    with open(rw.DEFAULT_OVERLAY, encoding="utf-8") as f:
+        m = re.search(rf"^- `{key}`: `([^`]+)`", f.read(), re.M)
+    return m.group(1)
+
+
 class OverlayWords(unittest.TestCase):
-    def test_tracked_overlay_carries_every_key(self):
-        for k in rw.REVIEWER_KEYS:
-            self.assertTrue(WORDS[k], k)
+    def test_tracked_overlay_carries_what_the_watch_reads(self):
+        self.assertEqual(set(WORDS), {"bot_login", "repo", "poll_seconds", "deadline_seconds"})
         self.assertEqual(WORDS["repo"], "send/elidex")
         self.assertEqual(WORDS["deadline_seconds"], 45 * 60)
         self.assertEqual(WORDS["poll_seconds"], 300)
 
-    def test_missing_key_is_a_usage_error(self):
+    def test_missing_bot_login_is_a_usage_error(self):
         with open(rw.DEFAULT_OVERLAY, encoding="utf-8") as f:
             text = f.read()
-        cut = "\n".join(l for l in text.splitlines() if not l.startswith("- `quota_notice_match`"))
+        cut = "\n".join(l for l in text.splitlines() if not l.startswith("- `bot_login`"))
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "project.md")
             with open(p, "w", encoding="utf-8") as f:
                 f.write(cut)
             with self.assertRaises(rw.UsageError) as e:
                 rw.load_overlay(p)
-            self.assertIn("quota_notice_match", str(e.exception))
+            self.assertIn("bot_login", str(e.exception))
 
 
 class Wakes(unittest.TestCase):
-    def test_current_head_dry_after_trigger(self):
-        code, line, _ = run([state(comments=noise() + [comment(3, FX["dry"])])])
+    """Any bot item created after the trigger wakes; what it says is never read."""
+
+    def test_issue_comment(self):
+        code, line, _ = run([state(comments=noise() + [comment(3)])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("dry_text=1", line)
+        self.assertIn("items=1 inline=0 review=0 comment=1", line)
+        self.assertIn(f"first_at={at(3)}", line)
 
-    def test_first_dry_of_a_converge_round_wakes(self):
-        # the previous round on this head had findings; the tool only wakes, it does not decide termination
-        # (the issue comment sat in the reviews list before gate-f7e48b1c IMP 4 made records checked)
-        code, line, _ = run([state(reviews=[review(-30, FX["review_finding"])],
-                                   comments=noise() + [comment(-29, FX["comment_finding"]),
-                                                       comment(-28, FX["dry"]), comment(4, FX["dry"])])])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("items=1", line)
-
-    def test_inline_only(self):
-        threads = [[inline(-40, original=OLD)], [inline(-35)], [inline(2), inline(2)]]
-        code, line, _ = run([state(inline=threads)])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("inline=2 review=0 comment=0", line)
-
-    def test_inline_outdated_comment_reads_original_commit(self):
-        # an old-head inline comment created after the trigger: its `commit` would be the head, its
-        # originalCommit is not, so it is late output for an older head
-        code, line, _ = run([state(inline=[[inline(2, original=OLD)]])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_inline_body_link_does_not_decide_the_commit(self):
-        c = inline(2, original=OLD, body=f"See https://github.com/o/r/blob/{HEAD}/a.rs#L3")
-        code, line, _ = run([state(inline=[[c]])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_review_body_only(self):
-        code, line, _ = run([state(reviews=[review(5, FX["review_finding"])])])
+    def test_review(self):
+        code, line, _ = run([state(reviews=[review(5)])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertIn("review=1", line)
 
-    def test_issue_comment_only(self):
-        code, line, _ = run([state(comments=noise() + [comment(6, FX["comment_finding"])])])
+    def test_inline_bare_graphql_login(self):
+        threads = [[inline(-40)], [inline(-35)], [inline(2), inline(4)]]
+        code, line, _ = run([state(inline=threads)])
         self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("comment=1", line)
+        self.assertIn("items=2 inline=2", line)
+        self.assertIn(f"first_at={at(2)}", line)
 
-    def test_short_marker_sha_matches_full_head(self):
-        body = f"Codex Review: Didn't find any major issues.\n\nReviewed commit: `{HEAD[:7]}`"
-        code, _, _ = run([state(comments=[comment(1, body)])])
-        self.assertEqual(code, rw.EXIT_WAKE)
+    def test_any_body_wakes(self):
+        # error, quota, status widget or an unattributed comment: Step 1 decides, not the watch
+        for body in ("Codex Review: Something went wrong.", "You have reached your Codex usage limits",
+                     "<!-- codex-pull-request-review-summary -->", "Codex is thinking about it."):
+            with self.subTest(body=body):
+                code, line, _ = run([state(comments=[comment(3, body)])])
+                self.assertEqual(code, rw.EXIT_WAKE, line)
+
+    def test_line_reports_counts_and_earliest_only(self):
+        code, line, _ = run([state(inline=[[inline(7)]], reviews=[review(6)],
+                                   comments=[comment(5), comment(9)])])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertEqual(line, f"WAKE pr={PR} head={HEAD} items=4 inline=1 review=1 comment=2 "
+                               f"first_at={at(5)}")
 
     def test_wakes_on_a_later_poll(self):
-        states = [state(), state(), state(comments=noise() + [comment(12, FX["dry"])])]
+        states = [state(), state(), state(comments=noise() + [comment(12)])]
         code, line, t = run(states)
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertGreater(t, TRIGGER + dt.timedelta(minutes=10))
 
 
 class DoesNotWake(unittest.TestCase):
-    def test_late_old_head_review_keeps_polling(self):
-        states = [state(reviews=[review(2, FX_OLD["review_finding"], commit=OLD)]),
-                  state(reviews=[review(2, FX_OLD["review_finding"], commit=OLD)],
-                        comments=noise() + [comment(3, FX_OLD["dry"])])]
-        code, line, t = run(states)
+    def test_items_before_the_trigger(self):
+        s = state(reviews=[review(-20)], inline=[[inline(-20)]], comments=noise() + [comment(-19)])
+        code, line, t = run([s])
         self.assertEqual(code, rw.EXIT_DEADLINE, line)
         self.assertGreaterEqual(t, TRIGGER + dt.timedelta(seconds=WORDS["deadline_seconds"]))
 
-    def test_late_old_head_then_current_head_wakes(self):
-        states = [state(reviews=[review(2, FX_OLD["review_finding"], commit=OLD)]),
-                  state(reviews=[review(2, FX_OLD["review_finding"], commit=OLD)],
-                        comments=noise() + [comment(9, FX["dry"])])]
-        code, line, _ = run(states)
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-
-    def test_previous_round_item_on_same_head_is_ignored(self):
-        s = state(reviews=[review(-20, FX["review_finding"])],
-                  inline=[[inline(-20)]], comments=noise() + [comment(-19, FX["dry"])])
-        code, line, _ = run([s])
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
     def test_item_at_the_trigger_second_is_not_after_it(self):
-        code, _, _ = run([state(comments=[comment(0, FX["dry"])])])
+        code, _, _ = run([state(comments=[comment(0)])])
         self.assertEqual(code, rw.EXIT_DEADLINE)
 
-    def test_status_widget_edited_after_trigger_is_ignored(self):
-        widget = comment(-5, FX["status"], updated=at(3))
-        code, line, _ = run([state(comments=noise() + [widget])])
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_status_widget_created_after_trigger_is_ignored(self):
-        body = FX["status"] + "\n\nReviewed commit: `" + HEAD[:10] + "`"
-        code, line, _ = run([state(comments=[comment(3, body)])])
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_other_authors_are_ignored(self):
-        code, _, _ = run([state(comments=[comment(3, FX["dry"], user="someone")],
-                                reviews=[review(3, FX["review_finding"], user="someone")],
+    def test_other_authors(self):
+        code, _, _ = run([state(comments=[comment(3, user="someone")],
+                                reviews=[review(3, user="someone")],
                                 inline=[[inline(3, login="someone")]])])
         self.assertEqual(code, rw.EXIT_DEADLINE)
 
-    def test_shaless_unclassified_comment_is_pending(self):
-        code, _, _ = run([state(comments=[comment(3, "Codex is thinking about it.")])])
+    def test_deleted_author_is_not_the_bot(self):
+        c = dict(comment(3), user=None)
+        code, _, _ = run([state(comments=[c])])
         self.assertEqual(code, rw.EXIT_DEADLINE)
 
-    def test_error_behind_a_receipt_tag_is_an_error(self):
-        body = "<!-- codex-review-receipt:x -->\n\n" + FX["error"]
-        code, _, _ = run([state(comments=[comment(3, body)])])
-        self.assertEqual(code, rw.EXIT_REVIEWER_ERROR)
-
-    def test_quoted_error_phrase_is_not_an_error(self):
-        body = ("Note: earlier it said " + "Codex Review: Something went wrong" +
-                f"\n\nReviewed commit: `{OLD[:10]}`")
-        code, _, _ = run([state(comments=[comment(3, body)])])
-        self.assertEqual(code, rw.EXIT_DEADLINE)
-
-
-class Diagnostics(unittest.TestCase):
-    def test_shaless_error_after_trigger(self):
-        code, line, _ = run([state(comments=noise() + [comment(2, FX["error"])])])
-        self.assertEqual(code, rw.EXIT_REVIEWER_ERROR, line)
-
-    def test_error_before_trigger_is_ignored(self):
-        code, _, _ = run([state(comments=[comment(-2, FX["error"])])])
-        self.assertEqual(code, rw.EXIT_DEADLINE)
-
-    def test_quota_notice_after_trigger(self):
-        code, line, _ = run([state(comments=noise() + [comment(1, FX["quota"])])])
-        self.assertEqual(code, rw.EXIT_REVIEWER_QUOTA, line)
-
-    def test_quota_sample_matches_the_overlay_word(self):
-        sample = ("You have reached your Codex usage limits for code reviews. You can see your limits in the "
-                  "[Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).\n"
-                  "To continue using code reviews, you can upgrade your account or add credits to your "
-                  "account and enable them for code reviews in your "
-                  "[settings](https://chatgpt.com/codex/cloud/settings/code-review).")
-        self.assertTrue(rw._opens_with(WORDS["quota_notice_match"], sample))
-
-    def test_head_moved(self):
-        states = [state(), state(head=OLD)]
-        code, line, _ = run(states)
-        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
-
-    def test_head_moved_during_the_poll_beats_a_wake(self):
-        code, line, _ = run([state(head_after=OLD, comments=[comment(3, FX["dry"])])])
-        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
+    def test_pending_review_is_not_yet_submitted(self):
+        r = dict(review(3, state="PENDING"), submitted_at=None)
+        code, line, _ = run([state(reviews=[r])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
 
     def test_deadline_reports_healthy_polls(self):
         code, line, t = run([state()])
         self.assertEqual(code, rw.EXIT_DEADLINE)
-        self.assertRegex(line, r"healthy_polls=\d+")
-        self.assertNotIn("healthy_polls=0", line)
-        self.assertGreaterEqual(t, TRIGGER + dt.timedelta(seconds=WORDS["deadline_seconds"]))
+        self.assertRegex(line, r"healthy_polls=[1-9]\d*$")
+        self.assertNotIn("dropped", line)
+
+
+class HeadMoved(unittest.TestCase):
+    def test_head_moved(self):
+        code, line, _ = run([state(), state(head=OTHER)])
+        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
+
+    def test_head_moved_during_the_poll_beats_a_wake(self):
+        code, line, _ = run([state(head_after=OTHER, comments=[comment(3)])])
+        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
 
 
 class FetchFailures(unittest.TestCase):
@@ -265,8 +202,23 @@ class FetchFailures(unittest.TestCase):
         self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
         self.assertIn("not a quiet round", line)
 
+    def graphql_patched(self, st, fn):
+        base = rw.scripted_gh([st], REPO, PR)
+
+        def gh(args):
+            rc, out, err = base(args)
+            if args[:2] == ["api", "graphql"]:
+                d = json.loads(out)
+                fn(d, args)
+                out = json.dumps(d)
+            return rc, out, err
+        return gh
+
     def test_gh_nonzero(self):
         self.assert_fetch_failed([{"fail": (1, "")}])
+
+    def test_malformed_json(self):
+        self.assert_fetch_failed([{"fail": (0, "{not json")}])
 
     def test_rate_limited_graphql_with_rc_zero(self):
         base = rw.scripted_gh([state()], REPO, PR)
@@ -278,70 +230,176 @@ class FetchFailures(unittest.TestCase):
             return base(args)
         self.assert_fetch_failed(gh=gh)
 
-    def test_malformed_json(self):
-        self.assert_fetch_failed([{"fail": (0, "{not json")}])
-
-    def test_missing_total_count(self):
-        base = rw.scripted_gh([state()], REPO, PR)
-
-        def gh(args):
-            rc, out, err = base(args)
-            if args[:2] == ["api", "graphql"]:
-                d = json.loads(out)
-                del d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"]
-                out = json.dumps(d)
-            return rc, out, err
-        self.assert_fetch_failed(gh=gh)
+    def test_graphql_errors_beside_data(self):
+        def fn(d, args):
+            d["errors"] = [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
+        self.assert_fetch_failed(gh=self.graphql_patched(state(), fn))
 
     def test_truncated_thread_comments(self):
-        base = rw.scripted_gh([state(inline=[[inline(-5)]])], REPO, PR)
+        def fn(d, args):
+            d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]["comments"]["totalCount"] = 101
+        self.assert_fetch_failed(gh=self.graphql_patched(state(inline=[[inline(-5)]]), fn))
+
+    def test_total_count_disagrees_with_fetched(self):
+        def fn(d, args):
+            d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = 150
+        self.assert_fetch_failed(gh=self.graphql_patched(state(inline=[[inline(-5)]]), fn))
+
+    def test_total_shrinks_between_pages(self):
+        def fn(d, args):
+            if "after=2" in args:
+                d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = 2
+        st = state(inline=[[inline(-9)], [inline(-8)], [inline(2)]])
+        self.assert_fetch_failed(gh=self.graphql_patched(st, fn))
+
+    def test_total_grows_on_the_final_page(self):
+        def fn(d, args):
+            if "after=2" in args:
+                d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = 4
+        st = state(inline=[[inline(-9)], [inline(-8)], [inline(2)]])
+        self.assert_fetch_failed(gh=self.graphql_patched(st, fn))
+
+    def test_repeated_cursor(self):
+        base = rw.scripted_gh([state(inline=[[inline(-9)], [inline(-8)], [inline(-7)]])], REPO, PR)
+        calls = {"n": 0}
 
         def gh(args):
-            rc, out, err = base(args)
             if args[:2] == ["api", "graphql"]:
-                d = json.loads(out)
-                d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"][0]["comments"]["totalCount"] = 101
-                out = json.dumps(d)
-            return rc, out, err
-        self.assert_fetch_failed(gh=gh)
-
-    def test_rest_page_not_a_list(self):
-        base = rw.scripted_gh([state()], REPO, PR)
-
-        def gh(args):
-            if args[:3] == ["api", "--paginate", "--slurp"]:
-                return 0, json.dumps({"message": "Bad credentials"}), ""
+                calls["n"] += 1
+                if calls["n"] > 20:
+                    raise AssertionError("the GraphQL loop does not advance")
+                return base([a for a in args if not a.startswith("after=")])  # always page 1
             return base(args)
         self.assert_fetch_failed(gh=gh)
 
-    def test_graphql_errors_beside_data(self):
+    def test_rest_list_with_no_pages(self):
         base = rw.scripted_gh([state()], REPO, PR)
+        self.assert_fetch_failed(gh=lambda a: (0, "[]", "") if a[:3] == ["api", "--paginate", "--slurp"]
+                                 else base(a))
 
-        def gh(args):
-            rc, out, err = base(args)
-            if args[:2] == ["api", "graphql"]:
-                d = json.loads(out)
-                d["errors"] = [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]
-                out = json.dumps(d)
-            return rc, out, err
-        self.assert_fetch_failed(gh=gh)
+    def test_rest_page_not_a_list(self):
+        base = rw.scripted_gh([state()], REPO, PR)
+        self.assert_fetch_failed(gh=lambda a: (0, json.dumps({"message": "Bad credentials"}), "")
+                                 if a[:3] == ["api", "--paginate", "--slurp"] else base(a))
 
-    def test_total_count_disagrees_with_fetched(self):
-        base = rw.scripted_gh([state(inline=[[inline(-5)]])], REPO, PR)
+    def test_malformed_timestamp_of_anyone(self):
+        self.assert_fetch_failed([state(comments=[dict(comment(-3, user="someone"), created_at="yesterday")])])
 
-        def gh(args):
-            rc, out, err = base(args)
-            if args[:2] == ["api", "graphql"]:
-                d = json.loads(out)
-                d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = 150
-                out = json.dumps(d)
-            return rc, out, err
-        self.assert_fetch_failed(gh=gh)
+    def test_submitted_review_with_null_submitted_at(self):
+        self.assert_fetch_failed([state(reviews=[dict(review(3), submitted_at=None)])])
 
     def test_one_transient_failure_is_retried(self):
-        states = [{"fail": (1, "")}, state(comments=[comment(3, FX["dry"])])]
-        code, line, _ = run(states)
+        code, line, _ = run([{"fail": (1, "")}, state(comments=[comment(3)])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
+
+    def test_failure_then_healthy_empty_at_deadline_is_the_deadline(self):
+        code, line, _ = run([{"fail": (1, "")}, state()], start_minutes=60)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+
+# Each consumed field, three ways: the key missing, the value an empty object, the value of the
+# wrong type. (path within the record or response, a wrong-typed value)
+PULL_FIELDS = [(("head",), "x"), (("head", "sha"), 1)]
+GRAPHQL_FIELDS = [
+    (("data",), []),
+    (("data", "repository"), "x"),
+    (("data", "repository", "pullRequest"), 1),
+    (("data", "repository", "pullRequest", "reviewThreads"), []),
+    (("data", "repository", "pullRequest", "reviewThreads", "totalCount"), True),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes"), {"a": 1}),
+    (("data", "repository", "pullRequest", "reviewThreads", "pageInfo"), "x"),
+    (("data", "repository", "pullRequest", "reviewThreads", "pageInfo", "hasNextPage"), "false"),
+    (("data", "repository", "pullRequest", "reviewThreads", "pageInfo", "endCursor"), 7),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments"), "x"),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments", "totalCount"), "1"),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments", "nodes"), "x"),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments", "nodes", 0,
+      "createdAt"), 1),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments", "nodes", 0,
+      "author"), "x"),
+    (("data", "repository", "pullRequest", "reviewThreads", "nodes", 0, "comments", "nodes", 0,
+      "author", "login"), 1),
+]
+REVIEW_FIELDS = [(("user",), "x"), (("user", "login"), 1), (("state",), 1), (("submitted_at",), 1)]
+COMMENT_FIELDS = [(("user",), "x"), (("user", "login"), None), (("created_at",), 1)]
+
+
+def mutate(obj, path, how, wrong):
+    obj = copy.deepcopy(obj)
+    parent = obj
+    for k in path[:-1]:
+        parent = parent[k]
+    if how == "missing":
+        del parent[path[-1]]
+    elif how == "empty-object":
+        parent[path[-1]] = {}
+    else:
+        parent[path[-1]] = wrong
+    return obj
+
+
+class Shapes(unittest.TestCase):
+    """Any unexpected input shape is a failed poll (exit 6 after the retries), never healthy-empty."""
+
+    HOWS = ("missing", "empty-object", "wrong-type")
+
+    def assert_fails(self, gh, what):
+        code, line, _ = run([], start_minutes=60, gh=gh)
+        self.assertEqual(code, rw.EXIT_FETCH_FAILED, f"{what}: {line}")
+
+    def test_pull_fields(self):
+        base = rw.scripted_gh([state()], REPO, PR)
+        good = {"head": {"sha": HEAD}}
+        for path, wrong in PULL_FIELDS:
+            for how in self.HOWS:
+                with self.subTest(path=path, how=how):
+                    bad = json.dumps(mutate(good, path, how, wrong))
+                    self.assert_fails(lambda a, bad=bad: (0, bad, "") if a[:2] == ["api", f"repos/{REPO}/pulls/{PR}"]
+                                      else base(a), (path, how))
+
+    def test_graphql_fields(self):
+        # one thread with one bot comment before the trigger: healthy-empty if the shape were ignored
+        base = rw.scripted_gh([state(inline=[[inline(-5)]])], REPO, PR)
+        for path, wrong in GRAPHQL_FIELDS:
+            for how in self.HOWS:
+                with self.subTest(path=path, how=how):
+                    def gh(args, path=path, how=how, wrong=wrong):
+                        rc, out, err = base(args)
+                        if args[:2] == ["api", "graphql"]:
+                            out = json.dumps(mutate(json.loads(out), path, how, wrong))
+                        return rc, out, err
+                    self.assert_fails(gh, (path, how))
+
+    def _rest(self, key, record, fields):
+        for path, wrong in fields:
+            for how in self.HOWS:
+                with self.subTest(channel=key, path=path, how=how):
+                    st = state(**{key: [mutate(record, path, how, wrong)]})
+                    self.assert_fails(rw.scripted_gh([st], REPO, PR), (key, path, how))
+
+    def test_review_fields(self):
+        self._rest("reviews", review(-5), REVIEW_FIELDS)
+
+    def test_comment_fields(self):
+        self._rest("comments", comment(-5, user="someone"), COMMENT_FIELDS)
+
+    def test_empty_records(self):
+        for key in ("reviews", "comments"):
+            with self.subTest(channel=key):
+                self.assert_fails(rw.scripted_gh([state(**{key: [{}]})], REPO, PR), key)
+        with self.subTest(channel="inline"):
+            self.assert_fails(rw.scripted_gh([state(inline=[[{}]])], REPO, PR), "inline")
+        with self.subTest(channel="thread"):
+            base = rw.scripted_gh([state(inline=[[inline(-5)]])], REPO, PR)
+
+            def gh(args):
+                rc, out, err = base(args)
+                if args[:2] == ["api", "graphql"]:
+                    d = json.loads(out)
+                    d["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"] = [{}]
+                    out = json.dumps(d)
+                return rc, out, err
+            self.assert_fails(gh, "thread")
 
 
 class Control(unittest.TestCase):
@@ -350,6 +408,16 @@ class Control(unittest.TestCase):
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertTrue(line.startswith("CONTROL ok"), line)
         self.assertEqual(line.count("=6"), 3, line)
+        for part in ("fixture[bot-item-after-trigger]=0", "fixture[bot-items-before-trigger-only]=7",
+                     "fixture[head-moved]=3"):
+            self.assertIn(part, line)
+
+    def test_control_timing_is_independent_of_the_deadline(self):
+        for minutes in (1, 4, 10_000):
+            with self.subTest(minutes=minutes):
+                code, line = rw.control(cfg(deadline_seconds=minutes * 60),
+                                        rw.scripted_gh([state()], REPO, PR))
+                self.assertEqual(code, rw.EXIT_WAKE, line)
 
     def test_control_fails_when_live_fetch_fails(self):
         code, line = rw.control(cfg(), rw.scripted_gh([{"fail": (1, "")}], REPO, PR))
@@ -357,8 +425,14 @@ class Control(unittest.TestCase):
         self.assertIn("live-fetch FAILED", line)
 
     def test_control_fails_when_head_already_moved(self):
-        code, line = rw.control(cfg(), rw.scripted_gh([state(head=OLD)], REPO, PR))
+        code, line = rw.control(cfg(), rw.scripted_gh([state(head=OTHER)], REPO, PR))
         self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
+
+    def test_control_validates_shapes_as_the_watch_does(self):
+        bad = dict(comment(-3, user="someone"), user={})
+        code, line = rw.control(cfg(), rw.scripted_gh([state(comments=[bad])], REPO, PR))
+        self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
+        self.assertIn("live-fetch FAILED", line)
 
     def test_control_catches_a_probe_that_swallows_failures(self):
         real = rw.fetch_snapshot
@@ -367,24 +441,35 @@ class Control(unittest.TestCase):
             try:
                 return real(gh, repo, pr)
             except rw.FetchError:
-                return {"head": HEAD, "head_after": HEAD, "inline": [], "threads": 0,
-                        "reviews": [], "comments": []}
+                return {"head": HEAD, "head_after": HEAD, "threads": 0,
+                        "inline": [], "review": [], "comment": []}
         with mock.patch.object(rw, "fetch_snapshot", swallowing):
             code, line = rw.control(cfg(), rw.scripted_gh([state()], REPO, PR))
         self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
         self.assertIn("broken-fetch[gh-fails]=7 (expected 6)", line)
 
-    def test_control_fails_when_overlay_words_drift(self):
-        drifted = dict(WORDS, dry_verdict_match="x", assessed_commit_marker="Assessed at:")
-        code, line = rw.control(cfg(words=drifted), rw.scripted_gh([state()], REPO, PR))
-        self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
-        self.assertIn("fixture[current-head-dry]=7 (expected 0)", line)
+    def test_control_end_to_end(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = rw.main(["--control", "--pr", str(PR), "--head", HEAD,
+                            "--trigger", "2026-01-01T00:00:00Z"], gh=rw.scripted_gh([state()], REPO, PR))
+        self.assertEqual(code, rw.EXIT_WAKE, out.getvalue())
+        self.assertTrue(out.getvalue().startswith("CONTROL ok"), out.getvalue())
 
 
 class Cli(unittest.TestCase):
     def cli(self, *args):
         p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout.strip().splitlines()
+
+    def test_head_must_be_the_full_lower_case_head_ref_oid(self):
+        for head in (HEAD[:7], HEAD[:39], HEAD.upper(), HEAD + "0", " " + HEAD, HEAD[:20] + "\n" + HEAD[20:],
+                     "2026-12-05T10:00:00Z"):
+            with self.subTest(head=head):
+                code, out = self.cli("--pr", "874", "--head", head, "--trigger", "2026-12-05T10:00:00Z")
+                self.assertEqual(code, rw.EXIT_USAGE, out)
+                self.assertEqual(len(out), 1, out)
+                self.assertIn("headRefOid", out[0])
 
     def test_trigger_without_timezone_is_refused(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-12-05T10:00:00")
@@ -395,10 +480,6 @@ class Cli(unittest.TestCase):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2999-01-01T00:00:00Z")
         self.assertEqual(code, rw.EXIT_USAGE)
         self.assertIn("in the future", out[-1])
-
-    def test_swapped_head_and_trigger_are_refused(self):
-        code, _ = self.cli("--pr", "874", "--head", "2026-12-05T10:00:00Z", "--trigger", HEAD)
-        self.assertEqual(code, rw.EXIT_USAGE)
 
     def test_missing_gh_is_a_fetch_failure_not_a_deadline(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T00:00:00Z",
@@ -415,232 +496,8 @@ class Cli(unittest.TestCase):
         self.assertIn("broken-fetch[gh-fails]=6", out[-1])
 
 
-# ---------------------------------------------------------------- gate-f7e48b1c
-
-def commits_of(*shas, minutes=-120):
-    return [{"sha": s, "commit": {"committer": {"date": at(minutes)}}} for s in shas]
-
-
-def link(sha, repo=REPO, anchor="#L3"):
-    return f"https://github.com/{repo}/blob/{sha}/crates/x/src/lib.rs{anchor}"
-
-
-class SameHeadEarlierInvocation(unittest.TestCase):
-    """IMP 1: a trigger on the watched head that was never answered before ours is outstanding."""
-
-    def test_delayed_result_after_same_head_retry(self):
-        # round A on HEAD at -45 drew nothing; B (ours) retries at 0; A's dry lands at +1
-        cs = noise() + [comment(-45, TRIG, user="someone"), comment(0, TRIG, user="someone"),
-                        comment(1, FX["dry"])]
-        code, line, _ = run([state(comments=cs)])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("prior_outstanding_triggers=1", line)
-        self.assertIn(f"earliest_outstanding_at={at(-45)}", line)
-
-    def test_answered_earlier_trigger_is_not_outstanding(self):
-        cs = noise() + [comment(-45, TRIG, user="someone"), comment(-40, FX["dry"]),
-                        comment(0, TRIG, user="someone"), comment(1, FX["dry"])]
-        code, line, _ = run([state(comments=cs)])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("prior_outstanding_triggers=0", line)
-
-    def test_errored_earlier_trigger_is_not_outstanding(self):
-        cs = noise() + [comment(-45, TRIG, user="someone"), comment(-44, FX["error"]),
-                        comment(0, TRIG, user="someone"), comment(1, FX["dry"])]
-        code, line, _ = run([state(comments=cs)])
-        self.assertIn("prior_outstanding_triggers=0", line)
-
-    def test_trigger_before_the_head_was_committed_is_not_outstanding(self):
-        cs = noise() + [comment(-200, TRIG, user="someone"), comment(1, FX["dry"])]
-        code, line, _ = run([state(comments=cs)])
-        self.assertIn("prior_outstanding_triggers=0", line)
-
-
-class LinkVersusCommit(unittest.TestCase):
-    """IMP 2: structured evidence wins; a disagreeing link leaves the item unattributed."""
-
-    def test_review_link_to_head_disagreeing_with_commit_id(self):
-        body = f"### Codex Review\n\nCompare with {link(HEAD)}\n\nThe old guard dropped the error."
-        code, line, _ = run([state(reviews=[review(2, body, commit=OLD)])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_issue_comment_link_to_another_repository(self):
-        body = f"## Review finding\n\n{link(HEAD, repo='other/fork')}\nThe guard drops the error."
-        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_issue_comment_link_without_line_anchor(self):
-        body = f"## Review finding\n\n{link(HEAD, anchor='')}\nThe guard drops the error."
-        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_marker_on_head_with_a_link_to_an_older_head(self):
-        body = f"See {link(OLD)}\n\nReviewed commit: `{HEAD[:10]}`"
-        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_link_to_this_repository_with_anchor_still_wakes(self):
-        body = f"## Review finding\n\n{link(HEAD)}\nThe guard drops the error."
-        code, line, _ = run([state(comments=[comment(2, body)])])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-
-
-class AbbreviatedHead(unittest.TestCase):
-    """IMP 3: --head resolves to one full sha of the PR; live heads compare exactly."""
-
-    def test_abbreviation_resolves_to_the_full_sha(self):
-        gh = rw.scripted_gh([state(commits=commits_of(OLD, HEAD))], REPO, PR)
-        full, committed = rw.resolve_head(gh, REPO, PR, HEAD[:7])
-        self.assertEqual(full, HEAD)
-        self.assertEqual(committed, TRIGGER - dt.timedelta(minutes=120))
-
-    def test_ambiguous_abbreviation_is_refused(self):
-        gh = rw.scripted_gh([state(commits=commits_of(HEAD, SIBLING))], REPO, PR)
-        with self.assertRaises(rw.UsageError) as e:
-            rw.resolve_head(gh, REPO, PR, HEAD[:7])
-        self.assertIn("ambiguous", str(e.exception))
-
-    def test_unknown_head_is_refused(self):
-        gh = rw.scripted_gh([state(commits=commits_of(OLD))], REPO, PR)
-        with self.assertRaises(rw.UsageError):
-            rw.resolve_head(gh, REPO, PR, HEAD[:7])
-
-    def test_move_to_a_head_sharing_the_abbreviation(self):
-        # armed with HEAD[:7] before SIBLING existed; the head then moves to SIBLING
-        states = [state(commits=commits_of(HEAD)), state(head=SIBLING, commits=commits_of(HEAD, SIBLING))]
-        full, _ = rw.resolve_head(rw.scripted_gh(states, REPO, PR), REPO, PR, HEAD[:7])
-        code, line, _ = run(states, head=full)
-        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
-
-    def test_control_end_to_end_with_an_abbreviated_head(self):
-        gh = rw.scripted_gh([state(commits=commits_of(HEAD))], REPO, PR)
-        out = io.StringIO()
-        with redirect_stdout(out):
-            code = rw.main(["--control", "--pr", str(PR), "--head", HEAD[:7],
-                            "--trigger", "2026-01-01T00:00:00Z"], gh=gh)
-        self.assertEqual(code, rw.EXIT_WAKE, out.getvalue())
-        self.assertTrue(out.getvalue().startswith("CONTROL ok"), out.getvalue())
-        self.assertIn("fixture[moved-to-shared-prefix]=3", out.getvalue())
-
-
-class PartialPayloads(unittest.TestCase):
-    """IMP 4: a payload missing a consumed field is a failed poll, never an empty one."""
-
-    def assert_fetch_failed(self, gh):
-        code, line, _ = run([], start_minutes=60, gh=gh)
-        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
-
-    def patched(self, st, fn):
-        base = rw.scripted_gh([st], REPO, PR)
-
-        def gh(args):
-            r = fn(args)
-            return r if r is not None else base(args)
-        return gh
-
-    def test_rest_list_with_no_pages(self):
-        self.assert_fetch_failed(self.patched(state(), lambda a: (0, "[]", "")
-                                              if a[:3] == ["api", "--paginate", "--slurp"] else None))
-
-    def test_submitted_review_without_submitted_at(self):
-        r = {"user": {"login": BOT}, "state": "COMMENTED", "commit_id": HEAD, "body": FX["dry"]}
-        self.assert_fetch_failed(rw.scripted_gh([state(reviews=[r])], REPO, PR))
-
-    def test_pending_review_with_null_submitted_at_is_pending(self):
-        r = {"user": {"login": BOT}, "state": "PENDING", "submitted_at": None, "commit_id": HEAD,
-             "body": ""}
-        code, line, _ = run([state(reviews=[r])], deadline_seconds=600)
-        self.assertEqual(code, rw.EXIT_DEADLINE, line)
-
-    def test_bot_comment_without_body(self):
-        c = {"user": {"login": BOT}, "created_at": at(2)}
-        self.assert_fetch_failed(rw.scripted_gh([state(comments=[c])], REPO, PR))
-
-    def test_null_head_object(self):
-        def fn(a):
-            if a[:2] == ["api", f"repos/{REPO}/pulls/{PR}"]:
-                return 0, json.dumps({"head": None}), ""
-            return None
-        self.assert_fetch_failed(self.patched(state(), fn))
-
-    def test_control_validates_bot_timestamps_as_the_watch_does(self):
-        bad = {"user": {"login": BOT}, "created_at": "yesterday", "body": FX["dry"]}
-        code, line = rw.control(cfg(), rw.scripted_gh([state(comments=[bad])], REPO, PR))
-        self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
-        self.assertIn("live-fetch FAILED", line)
-
-
-class GraphqlPages(unittest.TestCase):
-    """IMP 5: every page's totalCount equals the first; the cursor advances."""
-
-    def three_threads_with_page2_total(self, total):
-        base = rw.scripted_gh([state(inline=[[inline(-9)], [inline(-8)], [inline(2)]])], REPO, PR)
-
-        def gh(args):
-            rc, out, err = base(args)
-            if args[:2] == ["api", "graphql"] and "after=2" in args:
-                d = json.loads(out)
-                d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = total
-                out = json.dumps(d)
-            return rc, out, err
-        return gh
-
-    def test_total_shrinks_between_pages(self):
-        code, line, _ = run([], start_minutes=60, gh=self.three_threads_with_page2_total(2))
-        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
-
-    def test_total_grows_on_the_final_page(self):
-        code, line, _ = run([], start_minutes=60, gh=self.three_threads_with_page2_total(4))
-        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
-
-    def test_repeated_cursor(self):
-        base = rw.scripted_gh([state(inline=[[inline(-9)], [inline(-8)], [inline(-7)]])], REPO, PR)
-        calls = {"n": 0}
-
-        def gh(args):
-            if args[:2] == ["api", "graphql"]:
-                calls["n"] += 1
-                if calls["n"] > 20:
-                    raise AssertionError("the GraphQL loop does not advance")
-                # always page 1: hasNextPage with the same endCursor
-                return base([a for a in args if not a.startswith("after=")])
-            return base(args)
-        code, line, _ = run([], start_minutes=60, gh=gh)
-        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
-
-
-class InterruptedWindow(unittest.TestCase):
-    """IMP 6: a deadline after a failed poll is not 'healthy throughout'."""
-
-    def test_failure_then_healthy_empty_at_deadline(self):
-        code, line, _ = run([{"fail": (1, "")}, state()], start_minutes=60)
-        self.assertNotEqual(code, rw.EXIT_DEADLINE, line)
-        self.assertEqual(code, rw.EXIT_DEADLINE_INTERRUPTED, line)
-        self.assertIn("failed_polls=1", line)
-        self.assertIn("healthy_polls=1", line)
-        self.assertNotIn("trigger likely dropped", line)
-
-
-class QuotaConsumer(unittest.TestCase):
-    """IMP 7: the global Step 1 reads the quota notice through `error_verdict_match`."""
-
-    def test_quota_word_is_an_alternative_of_the_error_word(self):
-        self.assertIn(WORDS["quota_notice_match"], WORDS["error_verdict_match"].split("|"))
-
-    def test_unanchored_error_word_finds_the_quota_sample(self):
-        # global /external-review Step 1 applies the word with jq `test`, unanchored
-        self.assertIsNotNone(re.search(WORDS["error_verdict_match"], FX["quota"]))
-
-    def test_quota_still_takes_the_quota_exit(self):
-        code, line, _ = run([state(comments=[comment(1, FX["quota"])])])
-        self.assertEqual(code, rw.EXIT_REVIEWER_QUOTA, line)
-
-    def test_overlay_trigger_word(self):
-        self.assertEqual(WORDS["trigger"], TRIG)
-
-
 class TimingArguments(unittest.TestCase):
-    """IMP 8: cadence and deadline are finite and positive; the retry delay finite, not negative."""
+    """Cadence and deadline are finite, positive and representable; the retry delay finite, not negative."""
 
     def cli(self, *extra):
         p = subprocess.run([sys.executable, SCRIPT, "--pr", "874", "--head", HEAD, "--trigger",
@@ -651,6 +508,7 @@ class TimingArguments(unittest.TestCase):
     def test_bad_values_are_usage(self):
         for extra in (("--interval", "-1"), ("--interval", "0"), ("--interval", "inf"),
                       ("--deadline-minutes", "nan"), ("--deadline-minutes", "0"),
+                      ("--deadline-minutes", "1e308"),
                       ("--retry-delay", "-1"), ("--retry-delay", "inf")):
             with self.subTest(extra=extra):
                 code, out = self.cli(*extra)
@@ -669,19 +527,50 @@ class TimingArguments(unittest.TestCase):
                 rw.load_overlay(p)
 
 
-class FindingCount(unittest.TestCase):
-    """MIN 1: each item counts once."""
+QUOTA_SAMPLE = ("You have reached your Codex usage limits for code reviews. You can see your limits in the "
+                "[Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).\n"
+                "To continue using code reviews, you can upgrade your account or add credits to your "
+                "account and enable them for code reviews in your "
+                "[settings](https://chatgpt.com/codex/cloud/settings/code-review).")  # #295
+ERROR_SAMPLE = 'Codex Review: Something went wrong. Try again later by commenting "@codex review".'
+QUOTED_FINDING = ("## Review finding\n\nhttps://github.com/send/elidex/blob/" + HEAD + "/a.rs#L3\n"
+                  "Please preserve the diagnostic:\nYou have reached your Codex usage limits\n")
+DRY_869 = ("<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. More of your "
+           "lovely PRs please.\n\n**Reviewed commit:** `ea01f358c0`\n")
+ERROR_CASES = [(QUOTA_SAMPLE, True), ("<!-- codex-review-receipt:v1 -->\n\n" + QUOTA_SAMPLE, True),
+               (QUOTED_FINDING, False), ("Note: " + QUOTA_SAMPLE, False), (ERROR_SAMPLE, True),
+               (DRY_869, False)]
 
-    def test_badged_inline_comment_counts_once(self):
-        body = "![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) Guard the error path."
-        code, line, _ = run([state(inline=[[inline(2, body=body)]])])
-        self.assertEqual(code, rw.EXIT_WAKE, line)
-        self.assertIn("items=1", line)
-        self.assertIn("finding_text=1", line)
+
+class QuotaWordInTheOverlay(unittest.TestCase):
+    """Step 1 applies `error_verdict_match` with jq `test`, unanchored; the quota alternative anchors
+    itself at the start of the body (PM 1463 (d)). The watch does not read either word."""
+
+    ERR = overlay_value("error_verdict_match")
+    QUOTA = overlay_value("quota_notice_match")
+
+    def test_quota_is_the_anchored_alternative_of_the_error_word(self):
+        alts = self.ERR.split("|")
+        self.assertEqual(len(alts), 2, self.ERR)
+        self.assertTrue(alts[1].startswith(r"\A"), alts[1])
+        self.assertTrue(alts[1].endswith(self.QUOTA), alts[1])
+
+    def test_python_semantics(self):
+        for body, want in ERROR_CASES:
+            with self.subTest(body=body[:40]):
+                self.assertEqual(re.search(self.ERR, body) is not None, want)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_jq_semantics(self):
+        for body, want in ERROR_CASES:
+            with self.subTest(body=body[:40]):
+                p = subprocess.run(["jq", "-n", "--arg", "b", body, "--arg", "re", self.ERR,
+                                    "$b|test($re)"], capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.stdout.strip(), "true" if want else "false", p.stderr)
 
 
 class ExitTable(unittest.TestCase):
-    """MIN 2: the header's EXIT STATUS table is the one statement of the exit codes, with its exceptions."""
+    """The header's EXIT STATUS table is the one statement of the exit codes, with its exceptions."""
 
     def test_every_exit_code_is_in_the_table_and_the_exceptions_are_stated(self):
         doc = rw.__doc__
@@ -691,6 +580,7 @@ class ExitTable(unittest.TestCase):
                 code = getattr(rw, name)
                 label = name[len("EXIT_"):].replace("_", "-")
                 self.assertRegex(table, rf"\n  {code}  {label}\b", name)
+        self.assertRegex(table, r"\n  4, 5, 9 +unused")
         self.assertIn("--help", table)
         self.assertIn("1  (crash)", table)
 

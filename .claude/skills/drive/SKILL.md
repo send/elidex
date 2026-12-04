@@ -125,11 +125,12 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
   その場で直さず PM への範囲の問いにする (§2)。
 - **trigger を投稿したら見張りを張る** (user 12-05。CI/tools の PM 697 をここに移した): `@codex review` を投稿したら、
-  同じ turn で `python3 .claude/tools/review_watch.py --control --pr <N> --head <sha> --trigger <UTC の時刻>` を回して
+  同じ turn で `python3 .claude/tools/review_watch.py --control --pr <N> --head <headRefOid の 40 桁> --trigger <UTC の時刻>` を回して
   `CONTROL ok` を確かめ、続けて `--control` を除いた同じ引数で見張りを背景で起動する。`止まる理由` にはその task を書く。
-  見張りの無い「review 待ち」で turn を終えない。起きる条件と exit code の意味は script の header が正。見張りが
-  終わったら、その PR で使っている review skill (`/external-review` か `/external-converge`) に戻る。ただし
-  exit 5 (quota) なら notice の本文と reset の時刻を PM に送り、reset まで skill に戻らず trigger も再投稿しない。
+  見張りの無い「review 待ち」で turn を終えない。見張りは起こすだけで判定しない (起きる条件と exit code は script の
+  header が正)。どの条件で終わっても、その PR で使っている review skill (`/external-review` か `/external-converge`)
+  に戻る。その Step 1 が quota の notice (overlay の `quota_notice_match`) を読んだら、notice と reset の時刻を PM に
+  送り、reset まで trigger を再投稿しない。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
   single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
   head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。
