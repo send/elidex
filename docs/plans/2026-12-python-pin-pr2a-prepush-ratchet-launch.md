@@ -1,4 +1,4 @@
-# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 2, 2026-12-05)
+# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 3, 2026-12-05)
 
 ## §0 Status
 
@@ -12,6 +12,7 @@ II9, D5 and F table this plan amends. **Base**: `origin/main` at **`84d70d0e`** 
 line and count below was read or measured there on 2026-12-04, by the command beside it or in §13, except §13
 M1, re-measured at draft 1 (`b4e93693`) on 2026-12-05. Lines are cited with the text that finds them.
 **Draft 2** applies the plan-review r1 dispositions F1–F8 (`elidex-pm-trial/handoff/ci-tools-python-pin/pr2a-plan-review/r1-b4e93693.md`).
+Draft 3 (2026-12-05): plan-review r1 Step 4.5 re-review G1–G8.
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -60,16 +61,16 @@ Body §2 defines I1–I7. PR-2a's share:
 | pair | mechanism | held by |
 |---|---|---|
 | I2 × the hook (admission) | the hook runs the pinned commit's reader before the ratchet; only `admitted` leads to a launch | H1, H2 |
-| I2 × the launch (one interpreter) | `PATH` is searched once: `command -v python3` gives one absolute path, and both the admission and the launch run that path, so the launched interpreter is the admitted one; no absolute answer is O3 (§4.2 step 3) | H1, H11; HM10 |
+| I2 × the launch (one `PATH` search, one path) | `PATH` is searched once: `command -v python3` gives one absolute path `<py>`, and both the admission and the launch run that path; no absolute answer is O3 (§4.2 step 3). The hook pins a path, not an interpreter: a shim or symlink at `<py>` selects its target on each run (§10) | H11; HM10, HM11 |
 | I2 × I5 | the run that prints the refusal is the run whose status withholds admission; no launch follows a printed refusal | H2; HM2 |
-| I2 × I7 | the tests' admission runs on refused versions reach the refusal's oracle, so they run under `isolated_mise_env` with a fake `mise` | H2's sentinel log |
+| I2 × I7 | the tests' admission runs on refused versions reach the refusal's oracle, so they run under `isolated_mise_env` with a fake `mise` | the sentinel logs of H2, H7, H8 |
 | I2 × F | a launch happens only on O1; each way of not admitting has its own direction (O2, O3 warn and pass; O4–O7 reject, §4.3) | H2–H6; HM2, HM4 |
-| I5 × I7 | the refusal, the only step that may ask `mise`, runs in a test child only under the isolation | H2's sentinel log |
-| I5 × F | the refusal is shown before W, and its exit 1 is not read as a finding: O2 passes | H2; HM2 |
-| I7 × F | every direction's test child that can reach the refusal (O2, and O4–O6 with a reader that runs) is isolated; O7's children stop before the reader and need none | H2–H6 |
+| I5 × I7 | the refusal, the only step that may ask `mise`, runs in a test child only under the isolation | the sentinel logs of H2, H7, H8 |
+| I5 × F | the refusal is shown before W, and its exit 1 is not read as a finding: O2 passes | H2 (the order); HM2 |
+| I7 × F | the test children that reach the refusal are the refused-version children of the warn-and-pass direction — O2 (H2), X22i's pinned reader that refuses (H7), the refused version in a bare repository (H8) — and each is isolated. No reject-direction child reaches it: O4 exits on the pin file before the oracle (`main` of `scripts/python_pin.py`, the `PinFileError` branch), O5 and O6 run stub readers, O7 stops before the reader; O3's children never reach the reader's report | the sentinel logs of H2, H7, H8 |
 | I1 × the hook (one spelling) | the hook parses no pin and spells no version: the reader reads `<tmp>/.tool-versions`; the hook reads the reader's exit status and last stderr line | H1; HM3 |
 | I5 × the hook (refusal first, by name) | a version the pin refuses is reported by the reader's own refusal, shown before the hook's line | H2 |
-| I7 × the hook's tests | every fixture child that can reach the refusal takes `isolated_mise_env` and a fake `mise` | H2's sentinel log |
+| I7 × the hook's tests | every fixture child that can reach the refusal takes `isolated_mise_env` and a fake `mise` | the sentinel logs of H2, H7, H8 |
 | F × the admission outcomes | each outcome has its own row and its own direction (§4.3); integrity errors reject | H2–H6; HM2, HM4 |
 | P1a "only the pinned commit's content runs" × the reader | the reader and the pin come from the pinned commit, never from the worktree | H7; HM1 |
 | P1a "a bare repository is judged too" × the remedy line | no step needs a worktree; the warning has a wording for a repository without one | H8; HM5 |
@@ -118,15 +119,18 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
    `scripts/python_pin.py`, `.claude/tools/ecs_mission_ratchet.py`. The commit cannot be resolved, a blob cannot
    be read, or the directory or a file cannot be written → outcome O7.
 3. **Resolves `python3` once, then admits by Step 1's protocol.** `command -v python3` runs once; its answer
-   `<py>` must be an absolute path (it begins with `/`). No answer, or an answer that is not absolute, is outcome
-   O3 with status 127 (the shell's not-found status), and the reader is not run. Otherwise
+   `<py>` must be an absolute path (it begins with `/`). No answer, or an answer that is not absolute (a relative
+   `PATH` entry gives `b/python3`, an empty or `.` entry `./python3`, an exported shell function `python3`), is
+   outcome O3 with status 127 (the shell's not-found status), and the reader is not run; W names which of the two
+   (§4.4). Otherwise
    `<py> -I -S <tmp>/scripts/python_pin.py` — the driver's form; the flags are the helper's `READER_LAUNCH`
    (NEW). The hook keeps the exit status and the captured stderr and classifies the pair (status, last stderr
    line) by §4.3. This step replaces today's `python3 -I -c ''` probe.
 4. **Launches by path**, only on O1, with the same `<py>`: `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py
    --rev <sha>` per distinct sha, its report on stderr; exit codes mapped as today (0 pass; 1, 2, 3 and anything
-   else reject, the F table's II9 rows). `PATH` is not searched again, so the interpreter that runs the ratchet
-   is the file step 3 admitted (§2, I2 × the launch). Under `-I` the script's directory is not on `sys.path`, as before. `--rev` reads nothing
+   else reject, the F table's II9 rows). `PATH` is not searched again: the launch runs the path step 3 admitted
+   (§2, I2 × the launch). That pins a path, not an interpreter — a shim or a symlink at `<py>` selects its target
+   on each run, so the interpreter can change between the two runs (§10). Under `-I` the script's directory is not on `sys.path`, as before. `--rev` reads nothing
    relative to `__file__` (the ratchet's docstring) and takes the repository from the cwd
    (`run_rev` → `_run_rev(rev, os.getcwd())`); measured in §13 M2.
 
@@ -140,7 +144,7 @@ uncaught exception. The hook reads that pair and nothing else.
 |---|---|---|---|---|
 | O1 | admitted | 0, begins `python-pin: admitted ` | step 4 | — |
 | O2 | version mismatch | 1, `python-pin: exit 1` | shows the reader's refusal, then the warning W (§4.4); **exit 0** | the lens below; a new row, not D5 |
-| O3 | the interpreter cannot start, or did not reach the reader's report | step 3's resolution gave no absolute `python3` (status 127, the reader not run); or non-zero, and the last line does not begin `python-pin: exit ` (a mise shim that exits 1 in a checkout mise does not trust; an interpreter that cannot compile or import the reader; a killed child) | shows what was captured, then W; **exit 0** | P1a D5 and its F row "interpreter cannot start", unchanged in substance |
+| O3 | the interpreter cannot start, or did not reach the reader's report | step 3's resolution gave no answer or a non-absolute one (status 127, the reader not run); or non-zero, and the last line does not begin `python-pin: exit ` (a mise shim that exits 1 in a checkout mise does not trust; an interpreter that cannot compile or import the reader; a killed child) | shows what was captured, then W; **exit 0** | P1a D5 and its F row "interpreter cannot start", unchanged in substance |
 | O4 | pin-file error | 2, `python-pin: exit 2` | **rejects**: "error: the pin file of `<commit>` is malformed or unreadable; refusing to push unjudged" | P1a F: "an error, not a state" — the file is the pinned commit's blob, not the worktree's |
 | O5 | internal error in the reader | 3, `python-pin: exit 3` | **rejects**, with the traceback's last line | P1a F, the ratchet's exit-3 row: "an unjudged push is not a clean one" |
 | O6 | a contradiction | anything else: 0 without the admitted line; an exit line whose N is not the status; N outside 1–3 | **rejects**: "error: the pin's reader answered outside its contract" | P1a F's rule: an unknown at a check with no backstop for its own integrity falls to reject |
@@ -182,7 +186,10 @@ elidex pre-push [ratchet]: warning: <cause>; the ECS-mission ratchet did not run
 ```
 
 - `<cause>`, O2: `python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of <commit>)`.
-- `<cause>`, O3: `python3 cannot start here, or did not reach the pin's reader (exit <status>)`.
+- `<cause>`, O3, three wordings by what step 3 saw:
+  - no answer: `there is no python3 on PATH`;
+  - an answer that is not absolute: `command -v python3 answered '<answer>', not an absolute path (a relative or empty PATH entry, or a shell function named python3)`;
+  - the reader was run: `python3 (<py>) cannot start here, or did not reach the pin's reader (exit <status>)`.
 - `<remedy>`, in a worktree: ``To run it at push: `mise install` in <worktree>, then push with mise's python3 first on PATH.``
 - `<remedy>`, with no worktree: `This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version.`
 
@@ -227,7 +234,7 @@ nothing here.
 | 1 | `git push`, hooks installed, `python3` on the pin | the ratchet runs from stdin | the ratchet runs by path from a temporary copy; same verdicts |
 | 2 | the same, `python3` of another version | the ratchet runs on that interpreter and judges | the reader's refusal, the warning W, the push passes; the ratchet does not run |
 | 3 | the same, `python3` cannot start, or none on `PATH` | warning, the push passes | W (O3), the push passes |
-| 3a | the same, two `python3` that `PATH` could resolve differently within one run | the probe and the ratchet's launch each search `PATH` | one search; the admitted file is the launched one |
+| 3a | the same, two `python3` that `PATH` could resolve differently within one run | the probe runs `python3` by name, and bash hashes the file it found; each later launch by name reuses that hashed path unless that file disappears | one search; the launch runs the admitted path, with no dependence on the shell's hash (what a shim or symlink at that path runs can still change, §10) |
 | 4 | the pinned commit's pin file malformed, or its reader failing | not read | the push is rejected (O4, O5) |
 | 5 | a push from a bare repository, not on the pin | the ratchet runs on that interpreter | W with the no-worktree remedy, the push passes |
 
@@ -241,7 +248,7 @@ between the options (the same lens). W names the way back.
 |---|---|---|---|
 | X22a | O1: the reader admits | the ratchet launched by path with `-I`, once per distinct sha; verdict by its exit code | — |
 | X22b | O2: the reader refuses the version | the refusal and W (O2 cause) on stderr; exit 0; no ratchet launch | warn and pass |
-| X22c | O3: no `python3` on `PATH` (the resolution fails, the reader is not run); a `python3` that exits 1 and prints nothing | W (O3 cause, the status); exit 0; no ratchet launch | warn and pass (D5) |
+| X22c | O3: no `python3` on `PATH` (the resolution fails, the reader is not run); a non-absolute answer (a relative `PATH` entry; an exported function `python3`); a `python3` that exits 1 and prints nothing | W with the O3 wording of each (§4.4: no `python3`; the answer named; the status); exit 0; no ratchet launch | warn and pass (D5) |
 | X22d | O4: the pinned commit's `.tool-versions` malformed (each of `RED_PIN_TEXTS`) | rejected, naming the pin file of the commit | reject |
 | X22e | O5: a reader that raises | rejected | reject |
 | X22f | O6: exit 0 with no admitted line; exit 1 with the line `python-pin: exit 2` | rejected | reject |
@@ -260,31 +267,54 @@ between the options (the same lens). W names the way back.
 `.claude/tools/githooks/githooks_testlib.py` (child environments), `.claude/tools/test_ecs_mission_ratchet_rev.py`,
 and `scripts/python_pin_testing.py`, which gains `READER_LAUNCH` (NEW) = `("-I", "-S")`. The sandbox's pinned
 commit carries, beside the stub ratchet it carries today, a pin file and a copy of the live reader (`pin_tree`).
-`python3` in a fixture child is the helper's fake (`write_fake_python3`): it runs the reader under a replaced
-`sys.version_info` and logs every argv with the path it was started by; for any other argument it execs the real interpreter. Children that can
-reach the refusal take `isolated_mise_env` with a fake `mise` (I7); the sandbox module loads the helper through
-the one constant `"scripts/python_pin_testing.py"`.
+`python3` in a fixture child is the pin helper's fake (`write_fake_python3`): it runs the reader under a replaced
+`sys.version_info`, logs its argv to `python3_argv.jsonl`, and for any other argument execs the real interpreter.
+The fake that H1 and H11 need is the githooks sandbox module's (`githooks_testlib.py`, NEW there): a `python3`
+in a directory of its own on the child's `PATH` that appends `[sys.argv[0]] + argv` to its own log, optionally
+writes the second `python3` of H11 while it is running the reader, then execs the helper's fake (written in a
+directory off `PATH`) with the same argv. The helper's `_FAKE_PYTHON3`, `read_python3_argv` and the
+`python3_argv.jsonl` format stay as they are (the driver's suite reads them, `scripts/test_python_suites_driver.py`
+at `H.read_python3_argv(b)`). Children that can reach the refusal (H2, H7, H8) take `isolated_mise_env` with a
+fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the helper through the one constant
+`"scripts/python_pin_testing.py"`.
 
 | pin | what it executes | red at the base? |
 |---|---|---|
-| **H1** admitted | a real `git push` with the fake on the pin: the logged argv are exactly `READER_LAUNCH` + `<tmp>/scripts/python_pin.py`, then `-I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` per distinct sha, every one started by the fake's absolute path (the answer of `command -v python3` in the child's `PATH`); the stub ratchet's log holds each sha once; the hook's text holds no version triple (X22a) | yes (the launch is stdin) |
-| **H2** version mismatch | the fake on each of `refused_versions(pin)`: exit 0, the reader's exit line and W with the O2 cause on stderr, the stub's log empty, the sentinel log empty (X22b) | yes |
-| **H3** cannot start | X22c, both forms: exit 0, W with the O3 cause and the status | yes (the text changes) |
+| **H1** admitted | a real `git push` with the fake on the pin: the logged argv are exactly `READER_LAUNCH` + `<tmp>/scripts/python_pin.py`, then `-I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` per distinct sha; the stub ratchet's log holds each sha once; the hook's text holds no version triple (X22a) | yes (the launch is stdin) |
+| **H2** version mismatch | the fake on each of `refused_versions(pin)`: exit 0, the reader's exit line and W with the O2 cause on stderr, the exit line before W (its offset in stderr is the smaller), the stub's log empty, the sentinel log empty (X22b) | yes |
+| **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), no fake `python3` run (their logs empty). "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`; the test lists them beside the hook's text), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd; the function form exports `BASH_FUNC_python3%%` | yes (the text changes) |
 | **H4** pin-file error | X22d: rejected; the message names the commit's pin file | yes |
 | **H5** internal error / contradiction | X22e, X22f, with stub readers at the pinned commit | yes |
 | **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j | yes |
-| **H7** provenance | X22i | yes |
-| **H8** bare source | X22h: a bare clone holding the commits, `git push` run inside it (not a worktree pushing to a bare remote, which exercises nothing here) | yes |
+| **H7** provenance | X22i, under `isolated_mise_env` with a fake `mise`; the sentinel log empty | yes |
+| **H8** bare source | X22h: a bare clone holding the commits, `git push` run inside it (not a worktree pushing to a bare remote, which exercises nothing here); the refused-version case under `isolated_mise_env`, the sentinel log empty | yes |
 | **H9** cleanup | X22k: after each of H1–H8 and H11 no directory of the hook remains under the child's `TMPDIR` | yes |
 | **H10** the `--rev` test | every `--rev` case runs through the one launch helper; the signal case is false when the child ends before the target (control: a ratchet text that exits at once) | yes |
-| **H11** one interpreter | X22l: the child's `PATH` puts an empty directory before the fake's; when the fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is logged by the first fake, the second's log is empty. And the hook's text names `python3` as a command only in its one `command -v python3` (a shell's command hash can hide a second search from the dynamic half) | yes (the launch is stdin) |
+| **H11** one `PATH` search | X22l, two halves. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Static** (bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see): *outside comments and quoted strings, the hook's text contains the word `python3` exactly once, and that occurrence is the one in `command -v python3`* — measured by the tokenizer below | yes (the launch is stdin) |
+
+**H11's static half, exactly.** A small tokenizer in `test_githooks.py` reads the hook's text once, left to
+right, and keeps or drops each character:
+- outside quotes, `\` drops itself and the next character; `#` at the start of a word (the line's start, or after
+  a blank or one of `;` `&` `|` `(` `)`) drops the rest of the line;
+- `'…'` and `$'…'` are dropped whole;
+- inside `"…"` the literal text and its `\` escapes are dropped, but `$(…)` and `` `…` `` are kept and scanned by
+  the same rules (nesting counted), so a command substitution in a quoted argument is still seen;
+- everything else, here-document bodies included, is kept.
+The kept text must match `(?<![A-Za-z0-9_])python3(?![A-Za-z0-9_])` exactly once, and contain
+`command -v python3` exactly once. It must trip on each of the spellings `env python3`, `exec python3`, `command python3`,
+`"$(type -P python3)"`, `p=python3; "$p"` (each a one-line mutant of the hook, run through the assertion alone),
+and on HM10 and HM11. It must not trip on the lines that name `python3` as text: the header comment, W's causes
+and both remedies (§4.4) — the test checks that the unstripped text names `python3` in each of them, so the pass
+is the tokenizer's doing. At the base it fails (two by-name launches and no `command -v`).
 
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
 HM4 exit 2 or 3 sent down the warn-and-pass path → H4, H5; exit 0 accepted without the admitted line → H5.
 HM5 a failed `--show-toplevel` rejects, or prints the worktree remedy with an empty path → H8.
 HM6 the signal case signals without having seen the tree → H10's control. HM7 the three blobs read from the ref
-by name, three times → H6 (X22j). HM8 the `EXIT` trap removed → H9. HM9 a third flag in the admission argv → H1. HM10 the launch searches `PATH` again (`python3` by name) → H11.
+by name, three times → H6 (X22j). HM8 the `EXIT` trap removed → H9. HM9 a third flag in the admission argv → H1. HM10 the launch searches `PATH` again (`python3` by name) → H11, both halves. HM11 `command -v python3` kept,
+but the admission and the launch run `python3` by name: the admission's search fills bash's command hash before
+the second fake exists and the launch reuses it, so the dynamic half sees nothing → H11's static half.
 P1a's own mutation rows that quote the launch text are rewritten to the new text, one for one (§13 M1 lists them).
 
 ---
@@ -293,12 +323,13 @@ P1a's own mutation rows that quote the launch text are rewritten to the new text
 
 **Edit set.**
 - `.claude/tools/githooks/pre-push` — the II9 block and the header comment (which names this plan beside P1a);
-- `.claude/tools/githooks/test_githooks.py`, `.claude/tools/githooks/githooks_testlib.py`;
+- `.claude/tools/githooks/test_githooks.py` (with H11's tokenizer), `.claude/tools/githooks/githooks_testlib.py`
+  (the H1/H11 fake, §6);
 - `.claude/tools/test_ecs_mission_ratchet_rev.py` — the launch helper, `RevRepo.run`, `sc_rev_signals`, the two
   docstrings;
 - `.claude/tools/ecs_mission_ratchet.py` — its docstring's sentence about `<stdin>` only;
-- `scripts/python_pin_testing.py` — `READER_LAUNCH` (NEW). PR-2 adds its other readers (N1, N17; the PR-2 plan
-  §9 SM2);
+- `scripts/python_pin_testing.py` — `READER_LAUNCH` (NEW) only; `_FAKE_PYTHON3`, `read_python3_argv` and the
+  `python3_argv.jsonl` format are not touched. PR-2 adds its other readers (N1, N17; the PR-2 plan §9 SM2);
 - P1a's plan — §8's amendments, in place, each with the marker `(amended <landing date> by #<PR-2a>, python-pin
   PR-2a)`;
 - this memo. The umbrella's row is in the PR that lands this memo, not in PR-2a's code PR.
@@ -353,9 +384,14 @@ running copy is now a file in `<tmp>` and still the pinned commit's; the shim's 
 
 ## §10 Defer slots (0 of ≤ 3)
 
-None. The limit is a stated one: a `python3` of the pin's version from another source is admitted (decision
-170; body §11 T1, T2). (Draft 1 also stated that admission and launch searched `PATH` twice; §4.2 step 3 now
-searches it once, r1 F3.)
+None. Two limits are stated ones:
+- a `python3` of the pin's version from another source is admitted (decision 170; body §11 T1, T2);
+- the hook pins a path, not an interpreter. `PATH` is searched once and the admission and the launch run the same
+  `<py>` (§4.2 steps 3–4, r1 F3), but a mise or pyenv shim at `<py>` re-reads its configuration on each run and a
+  symlink can be repointed, so another session's `mise use` or `pyenv global` between the admission and the
+  launch can make the launch run another interpreter. Resolving `<py>` first (`realpath`) does not close it: a
+  mise shim resolves to the `mise` binary. The backstop is the CI `tools` job, which runs the ratchet on the pin
+  for every pull request under the required `CI result` check (r1 G1).
 
 ---
 
@@ -372,9 +408,10 @@ searches it once, r1 F3.)
    against `main` and reviewed.
 
 **DoD.**
-- [ ] H1–H11 green; HM1–HM10 killed; each control red at the base where §6 says so;
-- [ ] no executable argv and no tracked text launches the ratchet from stdin: §13 M1's three commands, over
-      the population M1 names, print nothing (P1a's amended sites, §8, no longer quote any of the three texts);
+- [ ] H1–H11 green; HM1–HM11 killed; each control red at the base where §6 says so;
+- [ ] no executable argv and no tracked text launches the ratchet from stdin: §13 M1's three commands, run at
+      PR-2a's head (M1 records them at `b4e93693`; the revision argument is replaced), over the population M1
+      names, print nothing (P1a's amended sites, §8, no longer quote any of the three texts);
 - [ ] P1a's plan still 1000 lines or fewer, each amended site carrying its marker;
 - [ ] the two transcripts of step 3 in the PR body;
 - [ ] the umbrella row and this memo on `main` before the code PR's first commit.
