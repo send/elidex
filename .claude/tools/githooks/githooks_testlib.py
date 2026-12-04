@@ -6,15 +6,20 @@ Every case builds its own scratch repository, bare remote and linked worktree in
 runs real `git push` / `git commit`. The in-tree scripts are committed as the scratch's origin/main (T5). Ref-rule and
 commit-rule rows run the script under test as the hook directly; the shim rows install the shim. rustfmt is the
 sandbox's stub (T3); the ratchet on the scratch's origin/main is STUB_RATCHET (records its argv, exits STUB_RATCHET_EXIT).
+Beside it origin/main carries the pin file and the live reader (`pin_tree`), and `python3` in a child is the githooks fake
+(PYTHON3_FAKE, first on the scratch's PATH) in front of the pin helper's fake on the pin (python-pin PR-2a plan §6).
 
 A row is: cases (control = expected to pass, bad = expected to be rejected with the rule's tag in stderr) and mutants.
 A mutant is a one-line text replacement in a copy of the script; the harness asserts the replaced text occurs exactly
 once, runs the named case on the copy and asserts the case's verdict flips.
 """
 import importlib.util
+import json
 import os
 import re
+import shlex
 import shutil
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -33,6 +38,11 @@ def read(path):
 
 
 iso = load(os.path.join(HERE, "isolated_git.py"), "isolated_git_under_test")
+H = load(os.path.join(TOP, "scripts/python_pin_testing.py"), "python_pin_testing_for_githooks")
+READER, PIN_FILE = "scripts/python_pin.py", ".tool-versions"
+READER_TEXT, PIN_TEXT = read(os.path.join(TOP, READER)), read(os.path.join(TOP, PIN_FILE))
+PIN = load(os.path.join(TOP, READER), "python_pin_for_githooks").parse_pin(PIN_TEXT)
+PIN_DOTTED = "%d.%d.%d" % PIN
 NAMES = ("pre-push", "pre-commit", "shim.sh", "install.sh")
 SCRIPTS = {n: read(os.path.join(HERE, n)) for n in NAMES}
 ISO_TEXT = read(os.path.join(HERE, "isolated_git.py"))
@@ -51,6 +61,27 @@ STUB_RATCHET = (
     "        f.write(' '.join(sys.argv[1:]) + '\\n')\n"
     "sys.exit(int(os.environ.get('STUB_RATCHET_EXIT', '0')))\n"
 )
+# The githooks fake `python3` (PR-2a plan §6): appends [argv[0]] + argv to its log, writes the second `python3` of H11
+# into cfg["second"] while it runs the reader, then execs the helper's fake by its link's path, the argv unchanged.
+PYTHON3_FAKE = r'''import json
+import os
+import sys
+
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
+with open(os.path.join(here, "githooks_python3.json")) as f:
+    cfg = json.load(f)
+argv = sys.argv[1:]
+with open(os.path.join(here, "githooks_python3.log"), "a") as f:
+    f.write(json.dumps([sys.argv[0]] + argv) + "\n")
+if cfg.get("second") and any(a.endswith("python_pin.py") for a in argv):
+    second = os.path.join(cfg["second"], "python3")
+    with open(second, "w") as f:
+        f.write('#!/bin/sh\necho "$0 $*" >> "%s"\nexit 1\n' % os.path.join(cfg["second"], "second.log"))
+    os.chmod(second, 0o755)
+os.execv(cfg["helper"], [cfg["helper"]] + argv)
+'''
+# The external commands the pre-push hook runs, beside its text (H3's sandbox bin with no python3 links exactly these).
+HOOK_EXTERNALS = ("git", "sh", "bash", "mktemp", "mkdir", "rm", "tail", "head", "cat")
 REJECT_ALL = 'echo "elidex pre-push [test]: this copy rejects everything" >&2\nexit 1\n'
 GOOD, BAD, UNPARSABLE = "fn main() {}\n", "fn main(){}\n", "fn main() {\n"
 EDITION_2018_ONLY = 'fn f() {\n    m!(z"x");\n}\n'
@@ -76,10 +107,20 @@ class Scratch(object):
         self.repo = sb.init(os.path.join(self.root, "repo"))
         self.hooks = os.path.join(self.repo, ".git", "hooks")
         self.log = os.path.join(self.root, "ratchet.log")
+        self.tmpd = os.path.join(self.root, "tmp")  # the children's TMPDIR: the hook's temporary copy lives here (H9)
+        os.makedirs(self.tmpd)
+        self.helper = os.path.join(self.root, "helper-python3")  # off PATH
+        H.write_fake_python3(self.helper, PIN_DOTTED)
+        self.pyfake = os.path.join(self.root, "githooks-python3")
+        self.python3_fake()
+        self.path = self.pyfake + os.pathsep + sb.env["PATH"]
+        pin_tree = H.pin_tree(os.path.join(self.root, "pin-tree"), READER_TEXT, PIN_TEXT)
+        pinned = {READER: read(pin_tree), PIN_FILE: read(os.path.join(os.path.dirname(os.path.dirname(pin_tree)), PIN_FILE))}
         self.git(self.repo, "config", "extensions.worktreeConfig", "true")
         self.base0 = self.commit(self.repo, "base0", {"README": "scratch\n"}, rev=True)
         tree = {GH + n: SCRIPTS[n] for n in NAMES}
         tree.update({RATCHET: STUB_RATCHET, ".rustfmt.toml": 'edition = "2021"\n', "src/a.rs": GOOD})
+        tree.update(pinned)
         tree.update(files or {})
         self.commit(self.repo, "main", {path: text for path, text in tree.items() if text is not None})
         self.git(self.repo, "remote", "add", "origin", self.remote)
@@ -90,6 +131,46 @@ class Scratch(object):
 
     def git(self, cwd, *args, **kw):
         return self.sb.git(cwd, *args, **kw).strip()
+
+    def python3_fake(self, second=None):
+        """(Re)write the githooks fake in self.pyfake; `second`: the directory H11's second `python3` goes to."""
+        os.makedirs(self.pyfake, exist_ok=True)
+        with open(os.path.join(self.pyfake, "githooks_python3.json"), "w") as f:
+            json.dump({"helper": os.path.join(self.helper, "python3"), "second": second}, f)
+        iso.Sandbox.write_exe(os.path.join(self.pyfake, "python3"), "#!%s\n%s" % (sys.executable, PYTHON3_FAKE))
+
+    def py_log(self):
+        """The githooks fake's log entries, [argv[0]] + argv each, in order (and clear it)."""
+        p = os.path.join(self.pyfake, "githooks_python3.log")
+        if not os.path.exists(p):
+            return []
+        with open(p) as f:
+            out = [json.loads(line) for line in f if line.strip()]
+        os.remove(p)
+        return out
+
+    def tmp_left(self):
+        """What the hook left under the children's TMPDIR (H9: nothing)."""
+        return os.listdir(self.tmpd)
+
+    def isolated(self, path_head=()):
+        """The env of a child that can reach the refusal (I7): the helper's MISE_* isolation, a fake `mise` (answers `[]`)
+        and, after it, a sentinel `mise` where the user's would be. Returns (env, check), check() -> [problem]."""
+        for k in [k for k in self.sb.env if k.startswith("MISE_")]:
+            del self.sb.env[k]
+        root = os.path.join(self.root, "mise-iso")
+        fake, sentinel = os.path.join(self.root, "fake-mise"), os.path.join(self.root, "sentinel")
+        H.write_fake_mise(fake, {"*": {"rc": 0, "stdout": "[]"}})
+        H.write_sentinel(sentinel, ("mise",))
+        env = {k: v for k, v in H.isolated_mise_env(root, fake_mise=fake).items() if k.startswith("MISE_")}
+        env["PATH"] = os.pathsep.join(list(path_head) + [self.pyfake, fake, sentinel, self.sb.env["PATH"]])
+
+        def check():
+            calls = H.read_calls(fake)
+            return failed(("the refusal never asked the fake mise", calls),
+                          ("a child reached the sentinel mise: %r" % H.read_sentinel(sentinel), not H.read_sentinel(sentinel)),
+                          ("a mise call was not isolated", all(not H.isolation_problems(c["environ"], root) for c in calls)))
+        return env, check
 
     def write(self, cwd, files):
         for path, text in files.items():
@@ -112,10 +193,10 @@ class Scratch(object):
         iso.Sandbox.write_exe(path, text)
         return path
 
-    def run_hook(self, path, zeros=40, env=None):
-        """Run the executable hook at `path` directly with one new-ref line for the worktree's HEAD."""
+    def run_hook(self, path, zeros=40, env=None, bash=False):
+        """Run the executable hook at `path` directly (bash=True: as `bash <path>`) with one new-ref line for the worktree's HEAD."""
         line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (self.git(self.wt, "rev-parse", "HEAD"), "0" * zeros)
-        return self.run([path, "origin", self.remote], input=line, env=env)
+        return self.run((["bash"] if bash else []) + [path, "origin", self.remote], input=line, env=env)
 
     def force_back(self, ref):
         """Two commits, push `ref`, move the branch back one commit, force-push it: the push result."""
@@ -133,7 +214,7 @@ class Scratch(object):
         iso.Sandbox.write_exe(os.path.join(self.hooks, hook), '#!/bin/sh\nexec bash "%s" "$@"\n' % path)
 
     def env(self, extra=None):
-        e = {"STUB_RATCHET_LOG": self.log}
+        e = {"STUB_RATCHET_LOG": self.log, "PATH": self.path, "TMPDIR": self.tmpd}
         e.update(extra or {})
         return e
 
@@ -165,12 +246,22 @@ class Scratch(object):
         d = os.path.join(self.root, "fake-" + name)
         os.makedirs(d)
         iso.Sandbox.write_exe(os.path.join(d, name), body)
-        return {"PATH": d + os.pathsep + self.sb.env["PATH"]}
+        return {"PATH": d + os.pathsep + self.path}
 
-    def fake_git(self, sub):
+    def fake_git(self, sub, path=None):
+        """A fake `git` failing `git <sub>` (with `path`: only `git <sub> blob <commit>:<path>`)."""
         real = shutil.which("git", path=self.sb.env["PATH"])
-        return self.fake("git", '#!/bin/sh\n[ "$1" = %s ] && { echo "fake git: %s fails" >&2; exit 128; }\nexec "%s" "$@"\n'
-                         % (sub, sub, real))
+        cond = '[ "$1" = %s ]' % sub + (' && case "$3" in *:%s) true ;; *) false ;; esac' % path if path else "")
+        return self.fake("git", '#!/bin/sh\n%s && { echo "fake git: %s fails" >&2; exit 128; }\nexec "%s" "$@"\n'
+                         % (cond, sub, real))
+
+    def restricted_bin(self):
+        """A bin holding links to HOOK_EXTERNALS only, each to what the sandbox's PATH resolves it to (no python3)."""
+        d = os.path.join(self.root, "restricted-bin")
+        os.makedirs(d)
+        for name in HOOK_EXTERNALS:
+            os.symlink(shutil.which(name, path=self.sb.env["PATH"]), os.path.join(d, name))
+        return d
 
     def hook_files(self):
         """Snapshot of the hooks dir: name -> (bytes, mode, mtime_ns)."""
@@ -181,6 +272,84 @@ class Scratch(object):
             with open(p, "rb") as f:
                 out[n] = (f.read(), st.st_mode, st.st_mtime_ns)
         return out
+
+
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HOOK_TEXT_RULE = "the PR-2a plan's §4.2 constraint on the hook's text ('The hook's text')"
+
+
+def _dollar_quote(text):
+    """Whether `text` holds bash's $'...' form outside quotes."""
+    sq = dq = esc = False
+    for i, c in enumerate(text):
+        if esc:
+            esc = False
+        elif sq:
+            sq = c != "'"
+        elif c == "\\":
+            esc = True
+        elif dq:
+            dq = c != '"'
+        elif c == "'":
+            sq = True
+        elif c == '"':
+            dq = True
+        elif c == "$" and text[i + 1:i + 2] == "'":
+            return True
+    return False
+
+
+def xtrace_problems(err, nonce, py, logged):
+    """H11's xtrace check (PR-2a plan §6): [(key, message)] for bash's trace in `err` (PS4 '+<nonce> '); empty = pass.
+    py: the absolute path of python3 resolved before the push; logged: the githooks fake's entries ([argv[0]] + argv)."""
+    mark = re.compile(r"\++" + re.escape(nonce) + " ")
+    lines = err.split("\n")
+    out, cmds, i = [], [], 0
+    while i < len(lines):
+        m = mark.search(lines[i])
+        i += 1
+        if not m:
+            continue
+        text = lines[i - 1][m.end():]
+        words = None
+        while True:
+            if _dollar_quote(text):
+                out.append(("dollar-quote", "a $'...' word in the trace %r: %s" % (text, HOOK_TEXT_RULE)))
+                break
+            try:
+                words = shlex.split(text)
+                break
+            except ValueError:
+                if i < len(lines) and not mark.search(lines[i]):
+                    text += "\n" + lines[i]
+                    i += 1
+                    continue
+                if "python3" in text:
+                    out.append(("unsplit", "a trace line naming python3 does not split: %r" % text))
+                break
+        if words is None:
+            continue
+        if any(ord(c) < 32 or ord(c) == 127 for w in words for c in w):
+            out.append(("control", "a traced word holds a newline or other control character in %r: %s" % (text, HOOK_TEXT_RULE)))
+            continue
+        lead = 0
+        while lead < len(words) and ASSIGN.match(words[lead]):
+            lead += 1
+        cmds.append((lead, [w.split("=", 1)[1] if ASSIGN.match(w) else w for w in words]))
+    probe = [v for _, v in cmds if v == ["command", "-v", "python3"]]
+    if len(probe) != 1:
+        out.append(("a", "(a): %d traced commands are `command -v python3`, not exactly one" % len(probe)))
+    for _, v in cmds:
+        if v != ["command", "-v", "python3"]:
+            for w in v:
+                if os.path.basename(w) == "python3" and w != py:
+                    out.append(("b", "(b): the traced word %r is not %s, in %r: %s" % (w, py, v, HOOK_TEXT_RULE)))
+    runs = [v[lead:] for lead, v in cmds if v[lead:lead + 1] == [py]]
+    if not runs or runs != logged:
+        out.append(("c", "(c): the traced runs of %s %r are not the fake's log %r" % (py, runs, logged)))
+    if ["exit", "0"] not in [v for _, v in cmds]:
+        out.append(("d", "(d): the trace holds no `exit 0`"))
+    return out
 
 
 def failed(*checks):
