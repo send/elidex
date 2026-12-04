@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-\set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \unset IFS; \shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null
+\trap - ERR DEBUG RETURN; \hash -r; \unset TMOUT; \set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \unset IFS; \shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null
 # elidex pre-push hook. Plans of record: docs/plans/2026-11-agent-neutral-git-guards-p1a.md
 # (§2 II1-II9, §4.2, the F table) and, for the ratchet's launch (II9 as amended),
 # docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md (§4.2-§4.4). The installed shim runs
@@ -50,9 +50,19 @@
 # pipefail and posix off; IFS unset; shopt on: extquote, globasciiranges, globskipdots,
 # patsub_replacement; shopt off: the *_expand_once pair, checkhash, compat31-44, dotglob, execfail,
 # expand_aliases, extdebug, extglob, failglob, globstar, inherit_errexit, lastpipe, nocaseglob,
-# nocasematch, noexpand_translation, nullglob, varredir_close, xpg_echo. Names bash 3.2 lacks are
+# nocasematch, noexpand_translation, nullglob, varredir_close, xpg_echo. First on the line, the traps
+# a BASH_ENV can leave to run here: ERR, DEBUG (it runs once more, before that `trap` itself) and
+# RETURN (EXIT, HUP, INT and TERM the hook sets below); then the command hash table (`hash -p` would
+# name any file for git or mktemp) and TMOUT (the default timeout of `read`: a slow writer on stdin
+# would end the ref loop early, unchecked). Not unset, as no outcome depends on them: BASH_COMPAT
+# (the shopt compat31-44 reset returns bash 5 to its own level; the 50-52 levels change only what the
+# hook does not use: RANDOM, `hash -l`, array unset, arithmetic, [[, `test -v`, `${x:=}`, test with
+# five or more arguments, bind), POSIXLY_CORRECT (`set +o posix` unsets it, exported or not, on both
+# bashes), GLOBIGNORE (the one unquoted expansion, `$shas`, holds hex object ids from git, no
+# pattern) and CDPATH (no `cd` here; the children are git and python). Names bash 3.2 lacks are
 # refused silently (shopt still sets the rest); a backslash keeps an alias from replacing a reset
-# command. Not reset: xtrace (the H11 check's trace, PR-2a plan §6), verbose, the interactive-only
+# command. Functions stay (H3's function form depends on them); so do readonly variables, which no
+# reset can undo. Not reset: xtrace (the H11 check's trace, PR-2a plan §6), verbose, the interactive-only
 # options (interactive_comments among them: a non-interactive bash reads comments whatever it says),
 # and noexec and onecmd (no later line could act on them). One line of single-line words: the H11
 # trace holds no multi-line or $'' word.

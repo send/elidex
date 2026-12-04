@@ -46,7 +46,9 @@ LAUNCH = '"$py" -I "$tmp/.claude/tools/ecs_mission_ratchet.py" --rev "$s" >&2; r
 # Lines of the hook that the mutants below replace (each occurs once in it).
 # The reset of line 2 (gate-18fb7dc1 class A): every inherited shell setting back to bash's non-interactive default.
 ENTRY_MODE = SCRIPTS["pre-push"].splitlines()[1]
-assert ENTRY_MODE.startswith("\\set +a +e +f "), ENTRY_MODE
+assert ENTRY_MODE.startswith("\\trap - ERR DEBUG RETURN; \\hash -r; \\unset TMOUT; \\set +a +e +f "), ENTRY_MODE
+# Its parts that the class A mutants drop, one at a time.
+ENTRY_TRAPS, ENTRY_HASH, ENTRY_TMOUT = "\\trap - ERR DEBUG RETURN; ", "\\hash -r; ", "\\unset TMOUT; "
 EXIT_TRAP = """trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT"""
 ADMIT_ERR_CHECK = 'exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"'
 # The reads of admit.err (gate-18fb7dc1 class B: builtins only): the classification's, and the whole file's for O2/O3.
@@ -562,7 +564,24 @@ class PrePushAdmission(Base):
                                        ("TMPDIR not empty", not sc.tmp_left()))
             return run
 
+        def slow(bash):
+            """The hook run directly, its stdin a new-ref line for wtb then, 3 s later, one for main; TMOUT=1 from BASH_ENV."""
+            def run(t):
+                sc = self.pushed(t)
+                sc.commit(sc.wt, "c")
+                sha = sc.git(sc.wt, "rev-parse", "HEAD")
+                feed = '{ printf "%s\\n" "$1"; /bin/sleep 3; printf "%s\\n" "$2"; } | bash "$3" origin "$4"'
+                rc, err = sc.run(["/bin/sh", "-c", feed, "sh", "refs/heads/wtb %s refs/heads/wtb %s" % (sha, "0" * 40),
+                                  "refs/heads/main %s refs/heads/main %s" % (sha, "0" * 40), sc.under_test("pre-push", t), sc.remote],
+                                 env={"PATH": os.pathsep.join([self.bash_first(sc, bash), sc.path]), "BASH_ENV": self.bash_env_file(sc, "TMOUT=1\n")})
+                calls = sc.calls()
+                return rc, err, failed(("judged %r" % calls, not calls), ("TMPDIR not empty", not sc.tmp_left()))
+            return run
+
         for bash in BASHES:
+            # bash 5's `shopt -u extdebug` also clears functrace, so the hook's functions no longer run a RETURN trap:
+            # there the trap part of the reset is not what keeps that case, and it is a counterexample on bash 3.2 only.
+            bash3 = subprocess.run([bash, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout.strip() == "3"
             with self.subTest(bash=bash):
                 self.row(SCRIPTS["pre-push"], {
                     "nocasematch, an upper-case diagnostic (O3)": (case(bash, "shopt -s nocasematch\n", o3_upper), None),
@@ -570,8 +589,18 @@ class PrePushAdmission(Base):
                     "nocasematch, on the pin (O1)": (case(bash, "shopt -s nocasematch\n"), None),
                     "failglob (O1)": (case(bash, "shopt -s failglob\n"), None),
                     "noglob and allexport (O1)": (case(bash, "set -f -a\n"), None),
-                    "an alias (O1)": (case(bash, "shopt -s expand_aliases\nalias mktemp=false\n"), None)}, [
-                    (ENTRY_MODE, "set -u", ("nocasematch, an upper-case diagnostic (O3)", "an alias (O1)"))])
+                    "an alias (O1)": (case(bash, "shopt -s expand_aliases\nalias mktemp=false\n"), None),
+                    "an ERR trap that exits 0, exit 4 (O6)": (case(bash, "trap 'exit 0' ERR\n", o6), "answered outside its contract"),
+                    "a DEBUG trap that exits 0 before `outside` (O6)": (
+                        case(bash, "trap 'case $BASH_COMMAND in outside*) exit 0 ;; esac' DEBUG\n", o6), "answered outside its contract"),
+                    "functrace and a RETURN trap that exits 0 (O1)": (case(bash, "set -T\ntrap 'exit 0' RETURN\n"), None),
+                    "git hashed to false (O1)": (case(bash, "hash -p %s git\n" % shutil.which("false")), None),
+                    "TMOUT=1, the second ref line late (main)": (slow(bash), "pushing to main is not allowed")}, [
+                    (ENTRY_MODE, "set -u", ("nocasematch, an upper-case diagnostic (O3)", "an alias (O1)")),
+                    (ENTRY_TRAPS, "", ("an ERR trap that exits 0, exit 4 (O6)", "a DEBUG trap that exits 0 before `outside` (O6)")
+                     + (("functrace and a RETURN trap that exits 0 (O1)",) if bash3 else ())),
+                    (ENTRY_HASH, "", "git hashed to false (O1)"),
+                    (ENTRY_TMOUT, "", "TMOUT=1, the second ref line late (main)")])
 
     def test_class_b_no_tail_head_cat(self):  # gate-18fb7dc1 class B: every read of admit.err is a builtin
         refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
