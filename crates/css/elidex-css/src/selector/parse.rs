@@ -67,8 +67,10 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
                 continue;
             }
 
-            // Try descendant combinator: if we can parse another compound selector
-            // without an explicit combinator, whitespace was the separator.
+            // Selectors 4 §14.1: whitespace separates descendant compounds.
+            if input.try_parse(Parser::expect_whitespace).is_err() {
+                break;
+            }
             // We use a temporary vec to avoid corrupting `components` on failure.
             let mut tmp_components = Vec::new();
             let mut tmp_specificity = Specificity::default();
@@ -130,11 +132,7 @@ enum CompoundContext {
 /// A compound selector starts with an optional tag/universal, followed by
 /// zero or more class/id/pseudo-class/attribute selectors.
 ///
-/// In cssparser, whitespace is automatically consumed. To distinguish
-/// compound boundaries, we only continue the compound when the next token
-/// is a `.` (class), `#` (ID hash), `:` (pseudo), or `[` (attribute) --
-/// these can directly follow a tag without whitespace in CSS. An `Ident`
-/// token after whitespace starts a new compound (descendant combinator).
+/// Whitespace can precede the compound. Inside it only comments are skipped.
 #[allow(clippy::too_many_lines)]
 // Single match dispatcher over token/AST variants.
 fn parse_compound_selector(
@@ -144,13 +142,14 @@ fn parse_compound_selector(
     context: CompoundContext,
     pseudo_element: &mut Option<PseudoElement>,
 ) -> Result<(), ()> {
+    input.skip_whitespace();
     let start_len = components.len();
 
     // Try tag or universal first.
     // Safety: mutation of `components`/`specificity` only occurs on Ok paths,
     // so try_parse rollback on Err does not leave inconsistent state.
     let _ = input.try_parse(|i| -> Result<(), ()> {
-        match i.next().map_err(|_| ())? {
+        match i.next_including_whitespace().map_err(|_| ())? {
             Token::Ident(ref name) => {
                 components.push(SelectorComponent::Tag(name.to_ascii_lowercase()));
                 specificity.tag = specificity.tag.saturating_add(1);
@@ -168,14 +167,14 @@ fn parse_compound_selector(
     loop {
         let ok = input
             .try_parse(|i| -> Result<(), ()> {
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::IDHash(ref name) => {
                         components.push(SelectorComponent::Id(name.as_ref().to_string()));
                         specificity.id = specificity.id.saturating_add(1);
                         Ok(())
                     }
                     Token::Delim('.') => {
-                        let class_name = i.expect_ident().map_err(|_| ())?.as_ref().to_string();
+                        let class_name = adjacent_ident(i)?.to_owned();
                         components.push(SelectorComponent::Class(class_name));
                         specificity.class = specificity.class.saturating_add(1);
                         Ok(())
@@ -214,19 +213,15 @@ fn parse_compound_selector(
             .any(|c| matches!(c, SelectorComponent::Slotted(_)))
         {
             let _ = input.try_parse(|i| -> Result<(), ()> {
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::Colon => {}
                     _ => return Err(()),
                 }
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::Colon => {}
                     _ => return Err(()),
                 }
-                let name = i
-                    .expect_ident()
-                    .map_err(|_| ())?
-                    .as_ref()
-                    .to_ascii_lowercase();
+                let name = adjacent_ident(i)?.to_ascii_lowercase();
                 match name.as_str() {
                     "before" => {
                         *pseudo_element = Some(PseudoElement::Before);
@@ -252,6 +247,13 @@ fn parse_compound_selector(
     }
 }
 
+fn adjacent_ident<'a>(input: &'a mut Parser) -> Result<&'a str, ()> {
+    match input.next_including_whitespace().map_err(|_| ())? {
+        Token::Ident(name) => Ok(name.as_ref()),
+        _ => Err(()),
+    }
+}
+
 /// Parse a pseudo-class, functional pseudo-class (`:not()`), or pseudo-element.
 ///
 /// Slotted leaf compounds accept ordinary negation. Inner compounds exclude pseudo-elements.
@@ -272,11 +274,11 @@ fn parse_pseudo(
         // Try ::slotted(selector) functional pseudo-element.
         let parsed_slotted = input
             .try_parse(|i| -> Result<(), ()> {
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::Colon => {}
                     _ => return Err(()),
                 }
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::Function(ref name) if name.eq_ignore_ascii_case("slotted") => i
                         .parse_nested_block(|block| {
                             // ::slotted() specificity = (0, 0, 1) + inner.
@@ -300,15 +302,11 @@ fn parse_pseudo(
 
         let parsed_pe = input
             .try_parse(|i| -> Result<(), ()> {
-                match i.next().map_err(|_| ())? {
+                match i.next_including_whitespace().map_err(|_| ())? {
                     Token::Colon => {}
                     _ => return Err(()),
                 }
-                let name = i
-                    .expect_ident()
-                    .map_err(|_| ())?
-                    .as_ref()
-                    .to_ascii_lowercase();
+                let name = adjacent_ident(i)?.to_ascii_lowercase();
                 match name.as_str() {
                     "before" => {
                         *pseudo_element = Some(PseudoElement::Before);
@@ -334,7 +332,7 @@ fn parse_pseudo(
     // Allowed inside :not() per CSS Selectors L4 §4.3.
     let parsed_host = input
         .try_parse(|i| -> Result<(), ()> {
-            let name = i.expect_ident().map_err(|_| ())?;
+            let name = adjacent_ident(i)?;
             if name.eq_ignore_ascii_case("host") {
                 components.push(SelectorComponent::Host);
                 // :host specificity = (0, 1, 0).
@@ -355,7 +353,7 @@ fn parse_pseudo(
     // allowed inside :not() (CSS Selectors L4 §4.3).
     let parsed_functional = input
         .try_parse(|inner| -> Result<(), ()> {
-            match inner.next().map_err(|_| ())? {
+            match inner.next_including_whitespace().map_err(|_| ())? {
                 Token::Function(ref name)
                     if name.eq_ignore_ascii_case("not")
                         && context != CompoundContext::Functional =>
@@ -393,11 +391,7 @@ fn parse_pseudo(
         .is_ok();
 
     if !parsed_functional {
-        let pseudo_name = input
-            .expect_ident()
-            .map_err(|_| ())?
-            .as_ref()
-            .to_ascii_lowercase();
+        let pseudo_name = adjacent_ident(input)?.to_ascii_lowercase();
 
         // Legacy single-colon pseudo-elements (CSS2 `:before` / `:after`).
         if context == CompoundContext::Top {
@@ -448,6 +442,7 @@ fn parse_functional_inner<'i>(
     {
         return Err(block.new_custom_error(()));
     }
+    block.expect_exhausted()?;
     components.push(make_component(inner_components));
     specificity.class = specificity.class.saturating_add(base_specificity.0);
     specificity.tag = specificity.tag.saturating_add(base_specificity.1);

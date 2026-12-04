@@ -111,7 +111,7 @@ fn match_simple(
                     _ => true,
                 }
         }
-        // Combinators and :not() handled in match_components.
+        // match_components handles combinators; ::slotted() needs its originating slot.
         _ => false,
     }
 }

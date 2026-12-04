@@ -124,6 +124,7 @@ pub fn parse_selector_list(input: &mut Parser) -> Result<Vec<Selector>, ()> {
     {
         selectors.push(parse_one_selector(input)?);
     }
+    input.expect_exhausted().map_err(|_| ())?;
     Ok(selectors)
 }
 

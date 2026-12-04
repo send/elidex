@@ -27,7 +27,12 @@ fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
 
 #[test]
 fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
-    for (important, expected_color) in [("", CssColor::RED), ("!important", CssColor::BLUE)] {
+    for (combinator, important, expected_color) in [
+        (">", "", CssColor::RED),
+        (">", "!important", CssColor::BLUE),
+        (" ", "", CssColor::RED),
+        (" ", "!important", CssColor::BLUE),
+    ] {
         let (mut dom, _, _, body) = build_simple_dom();
         let a = append_element(&mut dom, body, "section");
         let leaf = append_element(&mut dom, a, "li");
@@ -43,7 +48,7 @@ fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
             &mut dom,
             b,
             &format!(
-                ".wrapper > #far::slotted(li) {{color:blue {important}; background-color:red}}
+                ".wrapper{combinator}#far::slotted(li) {{color:blue {important}; background-color:red}}
              #far::slotted(li)::before {{content:'forwarded';color:blue}}
              #far::slotted(slot) {{display:block}}"
             ),
@@ -355,20 +360,29 @@ fn same_name_sibling_cannot_supply_the_origin_selector() {
 
 #[test]
 fn slotted_negation_matches_the_forwarded_leaf() {
-    let (mut dom, _, _, body) = build_simple_dom();
-    let host = append_element(&mut dom, body, "section");
-    let root = setup_shadow_with_style(
-        &mut dom,
-        host,
-        "#outer::slotted(li:not(.skip)){display:none}",
-    );
-    let outer = append_element(&mut dom, root, "slot");
-    dom.set_attribute(outer, "id", "outer");
-    let inner = append_element(&mut dom, outer, "slot");
-    let leaf = append_element(&mut dom, inner, "li");
-    for (class, display) in [("", Display::None), ("skip", Display::ListItem)] {
-        dom.set_attribute(leaf, "class", class);
-        resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-        assert_eq!(get_style(&dom, leaf).display, display);
+    for (argument, unclassified) in [
+        ("li:not(.skip)", Display::None),
+        ("li :not(.skip)", Display::ListItem),
+    ] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = append_element(&mut dom, body, "section");
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            &format!("#outer::slotted({argument}){{display:none}}"),
+        );
+        let outer = append_element(&mut dom, root, "slot");
+        dom.set_attribute(outer, "id", "outer");
+        let inner = append_element(&mut dom, outer, "slot");
+        let leaf = append_element(&mut dom, inner, "li");
+        for (class, display) in [("", unclassified), ("skip", Display::ListItem)] {
+            dom.set_attribute(leaf, "class", class);
+            resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+            assert_eq!(
+                get_style(&dom, leaf).display,
+                display,
+                "{argument}, class={class}"
+            );
+        }
     }
 }
