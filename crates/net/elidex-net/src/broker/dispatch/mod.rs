@@ -587,6 +587,38 @@ mod tests {
     use super::teardown::join_pending_with_grace_then_cancel;
     use super::*;
 
+    #[test]
+    fn admitted_fetch_stays_queued_until_worker_slot_is_released() {
+        let mut state = NetworkProcessState::new(1);
+        let client = Arc::new(NetClient::default());
+        let cid = 1;
+        let a = FetchId::next();
+        let b = FetchId::next();
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        state.clients.insert(cid, tx);
+
+        // The test drives the broker synchronously, so a worker's completion
+        // cannot release its charge until the test consumes that notification.
+        state.handle_fetch(cid, a, Request::default(), &client);
+        state.handle_cancel_fetch(cid, a);
+        state.handle_fetch(cid, b, Request::default(), &client);
+        assert_eq!(state.active_workers, 1);
+        assert_eq!(state.waiting.front().map(|entry| entry.1), Some(b));
+
+        state
+            .worker_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        state.active_workers -= 1;
+        state.start_waiting_fetches(&client);
+        assert_eq!(state.active_workers, 1);
+        assert!(state.waiting.is_empty());
+        state
+            .worker_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    }
+
     /// Slot #10.6a (Copilot R2 HX10) regression: a single
     /// teardown of N silent realtime handles must NOT compose
     /// to `GRACEFUL_CLOSE_GRACE × N` of broker-thread blocking
