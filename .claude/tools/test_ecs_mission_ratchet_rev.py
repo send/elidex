@@ -478,6 +478,20 @@ class Rev(unittest.TestCase):
         self.assertEqual(text.count("launch(" + "r.sb, _text(m), sha)"), 1)  # sc_rev_signals
         self.assertEqual(text.count("launch(" + "self.sb, _text(self.m), rev)"), 1)  # RevRepo.run
 
+    def test_h10_launch_tree(self):  # the helper's tree: the ratchet at the path it returns, the live reader and pin beside it
+        sb = iso.Sandbox(__file__)
+        self.addCleanup(sb.close)
+        argv = launch(sb, "ratchet text\n", "abc")
+        path = argv[2]
+        self.assertEqual((argv[0], argv[1:]), ("python3", ["-I", path, "--rev", "abc"]))  # not the helper's argv literal (H10 counts it)
+        self.assertTrue(path.endswith(os.sep + mod.RATCHET_REL), path)
+        tree = path[:-len(mod.RATCHET_REL)]
+        self.assertEqual(os.path.dirname(tree.rstrip(os.sep)), sb.root)
+        for rel, want in ((mod.RATCHET_REL, "ratchet text\n"), ("scripts/python_pin.py", READER_TEXT), (".tool-versions", PIN_TEXT)):
+            with self.subTest(file=rel):
+                with open(os.path.join(tree, rel), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), want)
+
     def test_h10_signal_case_needs_its_target(self):  # H10's control: a ratchet that exits at once makes the case false
         class ExitsAtOnce:
             SRC_TEXT = "import sys\nsys.exit(0)\n"
