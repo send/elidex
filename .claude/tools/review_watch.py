@@ -35,12 +35,14 @@ WHEN IT WAKES
   (i)   any item by the reviewer bot created strictly after --trigger, on any of the three channels
         of `/external-review` Step 1: an inline review comment (GraphQL `reviewThreads`, every page),
         a formal review (`pulls/N/reviews`, by `submitted_at`; a pending review has none yet) or an
-        issue comment (`issues/N/comments`). What the item says is never read;
+        issue comment (`issues/N/comments`). What the item says is never read, with one exception: an
+        issue comment whose body matches the overlay's `status_comment_match` (Codex's status table,
+        created on the push and edited in place, never into a verdict) is not an answer and is skipped;
   (ii)  the PR head (`pulls/N`, read before and after the channels) differs from --head;
   (iii) the deadline;
   (iv)  --fetch-retries consecutive failed polls.
-  From the overlay it reads `## reviewer` `bot_login` (the first backticked span after
-  `- `bot_login`: `), `## repo`, `## wakeup_poll` and `## wakeup_surface_threshold`, never copies of
+  From the overlay it reads `## reviewer` `bot_login` and `status_comment_match` (the first backticked span after
+  `- `<key>`: `), `## repo`, `## wakeup_poll` and `## wakeup_surface_threshold`, never copies of
   them. A missing value is a usage error.
 
   A poll fails when a gh call exits non-zero (a rate-limited API read included), when its output is
@@ -62,9 +64,6 @@ EXIT STATUS (the single statement of the exit codes)
   7  DEADLINE      the deadline passed with no bot item after the trigger and the head unchanged; the
                    line carries the number of healthy polls
   8  CONTROL-FAILED  (--control only) a control did not give its expected result
-  4, 5, 9        unused (they were REVIEWER-ERROR, REVIEWER-QUOTA and DEADLINE-INTERRUPTED, judgments
-                   that belong to the review skill's Step 1; PM 1463). The other numbers keep their
-                   meaning
   Within one poll the precedence is: head moved, then wake.
   Exits 0 and 2-8 print exactly one line on stdout (with --verbose, the per-poll log goes to
   stderr). The exceptions: exit 1 prints a Python traceback on stderr and no status line, and
@@ -77,7 +76,7 @@ EXIT STATUS (the single statement of the exit codes)
   loop with gh made to fail, made to print malformed JSON and made to drop `totalCount` must end
   with the fetch-failure exit each time, never the deadline; (c) fixtures with the overlay's
   `bot_login`, on their own fixed timing: a bot item after the trigger must wake, items only before
-  it must keep polling to the deadline, and a moved head must be HEAD-MOVED. Prints
+  it, and a post-trigger status comment alone, must keep polling to the deadline, and a moved head must be HEAD-MOVED. Prints
   `CONTROL ok ...` and exits 0, or `CONTROL-FAILED ...` and exits 8.
 """
 import argparse
@@ -180,8 +179,21 @@ def load_overlay(path):
             break
     if not bot:
         raise UsageError(f"overlay {path} '## reviewer' lacks bot_login")
+    status = None
+    for line in _section(text, "reviewer"):
+        m = re.match(r"^- `status_comment_match`: `([^`]+)`", line)
+        if m:
+            status = m.group(1)
+            break
+    if not status:
+        raise UsageError(f"overlay {path} '## reviewer' lacks status_comment_match")
+    try:
+        re.compile(status)
+    except re.error as e:
+        raise UsageError(f"overlay status_comment_match [{status}] is not a regex: {e}")
     return {
         "bot_login": bot,
+        "status_comment_match": status,
         "repo": _first_code_span(_section(text, "repo"), "repo"),
         "poll_seconds": _duration_seconds(
             _first_code_span(_section(text, "wakeup_poll"), "wakeup_poll"), "wakeup_poll"),
@@ -346,7 +358,8 @@ def fetch_reviews(gh, repo, pr):
 
 
 def fetch_comments(gh, repo, pr):
-    return [(_login(c, "user", "issue comment"), _field(c, "created_at", str, "issue comment"))
+    return [(_login(c, "user", "issue comment"), _field(c, "created_at", str, "issue comment"),
+             _field(c, "body", str, "issue comment"))
             for c in fetch_rest_list(gh, f"repos/{repo}/issues/{pr}/comments", "issue-comments")]
 
 
@@ -376,12 +389,16 @@ def classify(snap, cfg):
         if h != watched:
             return EXIT_HEAD_MOVED, f"HEAD-MOVED pr={cfg['pr']} watched={watched} now={h}"
     bot = _strip_bot(cfg["words"]["bot_login"])
+    status_re = re.compile(cfg["words"]["status_comment_match"])
     new = {k: [] for k in CHANNELS}
     for k in CHANNELS:
-        for login, at in snap[k]:
+        for login, at, *rest in snap[k]:
             t = _time(at, k)  # every timestamp is checked, the bot's or not
-            if _strip_bot(login) == bot and t > cfg["trigger"]:
-                new[k].append(t)
+            if _strip_bot(login) != bot or t <= cfg["trigger"]:
+                continue
+            if rest and status_re.search(rest[0]):
+                continue  # the status table, created on the push and edited in place: not an answer
+            new[k].append(t)
     if any(new.values()):
         first = min(t for ts in new.values() for t in ts)
         return EXIT_WAKE, (f"WAKE pr={cfg['pr']} head={watched} items={sum(map(len, new.values()))} "
@@ -539,6 +556,9 @@ def control(cfg, gh):
         "bot-items-before-trigger-only": ([{"head": head, "comments": [
             {"user": {"login": bot}, "created_at": before, "body": "x"}], "reviews": [
             {"user": {"login": bot}, "state": "COMMENTED", "submitted_at": before}]}], EXIT_DEADLINE),
+        "status-comment-after-trigger-only": ([{"head": head, "comments": [
+            {"user": {"login": bot}, "created_at": after,
+             "body": f"<!-- {cfg['words']['status_comment_match']} -->"}]}], EXIT_DEADLINE),
         "head-moved": ([{"head": head}, {"head": _other_head(head)}], EXIT_HEAD_MOVED),
     }
     for name, (states, want) in cases.items():

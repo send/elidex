@@ -89,7 +89,7 @@ def overlay_value(key):
 
 class OverlayWords(unittest.TestCase):
     def test_tracked_overlay_carries_what_the_watch_reads(self):
-        self.assertEqual(set(WORDS), {"bot_login", "repo", "poll_seconds", "deadline_seconds"})
+        self.assertEqual(set(WORDS), {"bot_login", "status_comment_match", "repo", "poll_seconds", "deadline_seconds"})
         self.assertEqual(WORDS["repo"], "send/elidex")
         self.assertEqual(WORDS["deadline_seconds"], 45 * 60)
         self.assertEqual(WORDS["poll_seconds"], 300)
@@ -105,6 +105,18 @@ class OverlayWords(unittest.TestCase):
             with self.assertRaises(rw.UsageError) as e:
                 rw.load_overlay(p)
             self.assertIn("bot_login", str(e.exception))
+
+    def test_missing_status_comment_match_is_a_usage_error(self):
+        with open(rw.DEFAULT_OVERLAY, encoding="utf-8") as f:
+            text = f.read()
+        cut = "\n".join(l for l in text.splitlines() if not l.startswith("- `status_comment_match`"))
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "project.md")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(cut)
+            with self.assertRaises(rw.UsageError) as e:
+                rw.load_overlay(p)
+            self.assertIn("status_comment_match", str(e.exception))
 
 
 class Wakes(unittest.TestCase):
@@ -129,9 +141,9 @@ class Wakes(unittest.TestCase):
         self.assertIn(f"first_at={at(2)}", line)
 
     def test_any_body_wakes(self):
-        # error, quota, status widget or an unattributed comment: Step 1 decides, not the watch
+        # error, quota or an unattributed comment (the status table is skipped, StatusComment): Step 1 decides, not the watch
         for body in ("Codex Review: Something went wrong.", "You have reached your Codex usage limits",
-                     "<!-- codex-pull-request-review-summary -->", "Codex is thinking about it."):
+                     "Codex is thinking about it."):
             with self.subTest(body=body):
                 code, line, _ = run([state(comments=[comment(3, body)])])
                 self.assertEqual(code, rw.EXIT_WAKE, line)
@@ -148,6 +160,104 @@ class Wakes(unittest.TestCase):
         code, line, t = run(states)
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertGreater(t, TRIGGER + dt.timedelta(minutes=10))
+
+
+# The two Codex status-table comments exactly as GitHub serves them now, after all their edits
+# (read 2026-12-05: #869 comment 7389262383, created 19:10:27Z, updated 19:12:03Z; #876 comment
+# 7421048525, created 2026-12-04T18:52:45Z, updated 18:54:17Z). Each was created on the push and
+# edited in place to "Completed"; the verdict arrived as a separate comment (7389303672 at
+# 19:12:00Z; 7421085655 at 18:54:15Z).
+STATUS_869 = (
+    "<!-- codex-pull-request-review-summary -->\n"
+    "<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"ea01f358c0849e82fdf678ca89b394329547f517\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n"
+    "\n"
+    "<details>\n"
+    "<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n"
+    "\n"
+    "This comment shows the latest Codex review activity on this pull request.\n"
+    "\n"
+    "| Review | Status | Commit | Review trigger |\n"
+    "| --- | --- | --- | --- |\n"
+    "| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-03T19:12:02.190650Z\">2026-12-03T19:12:02.190650Z</relative-time> | `ea01f35` | Manual request |\n"
+    "\n"
+    "\n"
+    "\n"
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>\n"
+    "<br/>\n"
+    "\n"
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n"
+    "- Open a pull request for review\n"
+    "- Mark a draft as ready\n"
+    "- Comment \"@codex review\" or \"@codex security review\".\n"
+    "\n"
+    "Codex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n"
+    "\n"
+    "</details>\n"
+    "\n"
+    "</details>"
+)
+
+STATUS_876 = (
+    "<!-- codex-pull-request-review-summary -->\n"
+    "<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"aa3eb224a3aa2e4bbe9ccf27c07e11784818dede\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n"
+    "\n"
+    "<details>\n"
+    "<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n"
+    "\n"
+    "This comment shows the latest Codex review activity on this pull request.\n"
+    "\n"
+    "| Review | Status | Commit | Review trigger |\n"
+    "| --- | --- | --- | --- |\n"
+    "| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-04T18:54:16.791784Z\">2026-12-04T18:54:16.791784Z</relative-time> | `aa3eb22` | Manual request |\n"
+    "\n"
+    "\n"
+    "\n"
+    "<details> <summary>ℹ️ About Codex in GitHub</summary>\n"
+    "<br/>\n"
+    "\n"
+    "[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n"
+    "- Open a pull request for review\n"
+    "- Mark a draft as ready\n"
+    "- Comment \"@codex review\" or \"@codex security review\".\n"
+    "\n"
+    "Codex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n"
+    "\n"
+    "</details>\n"
+    "\n"
+    "</details>"
+)
+
+
+class StatusComment(unittest.TestCase):
+    """Wake condition (i) skips the bot's status table (PM 1466) and nothing else."""
+
+    ERR = overlay_value("error_verdict_match")
+
+    def test_the_real_status_bodies_match_the_overlay_word_and_carry_no_verdict(self):
+        for body in (STATUS_869, STATUS_876):
+            self.assertRegex(body, WORDS["status_comment_match"])
+            for text in ("Didn't find any major issues", "shields.io/badge/P", "Something went wrong"):
+                self.assertNotIn(text, body)
+            self.assertIsNone(re.search(r"/blob/[0-9a-f]+/[^ ]*#L", body))
+            self.assertIsNone(re.search(self.ERR, body))
+
+    def test_a_status_comment_after_the_trigger_does_not_wake(self):
+        for body in (STATUS_869, STATUS_876):
+            with self.subTest(body=body[:60]):
+                code, line, _ = run([state(comments=noise() + [comment(1, body)])])
+                self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_a_separate_verdict_after_the_status_comment_still_wakes(self):
+        verdict = ("<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. "
+                   "More of your lovely PRs please.")
+        code, line, _ = run([state(comments=noise() + [comment(1, STATUS_869), comment(2, verdict)])])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn("items=1 inline=0 review=0 comment=1", line)
+        self.assertIn(f"first_at={at(2)}", line)
+
+    def test_someone_elses_status_looking_comment_is_not_the_bots_either_way(self):
+        code, line, _ = run([state(comments=[comment(1, STATUS_869, user="someone")])])
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
 
 
 class DoesNotWake(unittest.TestCase):
@@ -409,7 +519,7 @@ class Control(unittest.TestCase):
         self.assertTrue(line.startswith("CONTROL ok"), line)
         self.assertEqual(line.count("=6"), 3, line)
         for part in ("fixture[bot-item-after-trigger]=0", "fixture[bot-items-before-trigger-only]=7",
-                     "fixture[head-moved]=3"):
+                     "fixture[status-comment-after-trigger-only]=7", "fixture[head-moved]=3"):
             self.assertIn(part, line)
 
     def test_control_timing_is_independent_of_the_deadline(self):
@@ -580,7 +690,7 @@ class ExitTable(unittest.TestCase):
                 code = getattr(rw, name)
                 label = name[len("EXIT_"):].replace("_", "-")
                 self.assertRegex(table, rf"\n  {code}  {label}\b", name)
-        self.assertRegex(table, r"\n  4, 5, 9 +unused")
+        self.assertNotRegex(table, r"unused|REVIEWER-")
         self.assertIn("--help", table)
         self.assertIn("1  (crash)", table)
 
