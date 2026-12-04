@@ -1,4 +1,4 @@
-# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 4, 2026-12-05)
+# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 5, 2026-12-05)
 
 ## §0 Status
 
@@ -10,10 +10,11 @@ branch `ci-python-pin-pr2-plan` at `132522db`; `main` holds an earlier draft unt
 **Hook plan of record**: `docs/plans/2026-11-agent-neutral-git-guards-p1a.md` ("P1a"; landed with #810), whose
 II9, D5 and F table this plan amends. **Base**: `origin/main` at **`84d70d0e`** (#871, 2026-12-04); every file,
 line and count below was read or measured there on 2026-12-04, by the command beside it or in §13, except §13
-M1, re-measured at draft 1 (`b4e93693`) on 2026-12-05, and M6, measured at draft 4 on scratch scripts. Lines are cited with the text that finds them.
+M1, re-measured at draft 1 (`b4e93693`) on 2026-12-05, and M6, measured at drafts 4 and 5 on scratch scripts. Lines are cited with the text that finds them.
 **Draft 2** applies the plan-review r1 dispositions F1–F8 (`elidex-pm-trial/handoff/ci-tools-python-pin/pr2a-plan-review/r1-b4e93693.md`).
 Draft 3 (2026-12-05): plan-review r1 Step 4.5 re-review G1–G8.
 Draft 4 (2026-12-05): plan-review r1 Step 4.5 H1–H5; H11's static half replaced by an xtrace check (layer change).
+Draft 5 (2026-12-05): plan-review r1 Step 4.5 J1–J3
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -137,6 +138,20 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
    on each run, so the interpreter can change between the two runs (§10). Under `-I` the script's directory is not on `sys.path`, as before. `--rev` reads nothing
    relative to `__file__` (the ratchet's docstring) and takes the repository from the cwd
    (`run_rev` → `_run_rev(rev, os.getcwd())`); measured in §13 M2.
+
+**The hook's text, for H11's xtrace check.** The check reads bash's trace of the hook (§6), so the hook is written
+under three constraints; with them a correct hook passes on bash 3.2 and 5.x alike, and each form they exclude
+fails the check on both, with a message that names this paragraph (§13 M6):
+- **Blobs by redirection.** Step 2 writes each blob as `git cat-file blob <id>:<path> > <tmp>/<path>`, never
+  through a shell variable (`b=$(git cat-file …)`, then `printf '%s\n' "$b" > …`). A blob in a variable is traced as
+  a word holding newlines: bash 5 prints it in `$'…'` form, which `shlex` does not read, and bash 3.2 across lines.
+  The check refuses both, and so no traced word holds a newline or other control character. The one captured text
+  it sees, step 3's stderr on an admitted push, is the reader's single line `python-pin: admitted X.Y.Z` (the
+  `admitted` branch of `scripts/python_pin.py` writes nothing else).
+- **The absolute-path test** of step 3 is `case $py in /*)` or `[[ $py == /* ]]`, which trace `<py>` itself; not
+  `[ "${py#/}" != "$py" ]`, whose traced word `${py#/}` ends in `/python3` and is not `<py>`.
+- **Only `<py>` ends in `/python3`.** No traced word other than `<py>` ends in `/python3` (a derived path, a
+  message or a log line that does trips (b)).
 
 ### §4.3 The admission outcomes — one row each (pre-review 6)
 
@@ -299,21 +314,29 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 | **H10** the `--rev` test | every `--rev` case runs through the one launch helper; the signal case is false when the child ends before the target (control: a ratchet text that exits at once) | yes |
 | **H11** one `PATH` search | X22l, two halves on one push. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Xtrace**: the same push runs the hook with bash's xtrace on, and the trace passes the check below. The halves see different things: bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see and the trace shows as the word `python3`; a run inside a child process (`sh -c 'python3 …'`) is not in the hook's trace, and the dynamic half sees it (the second fake runs). The xtrace check also runs on H1's push | yes (the launch is stdin) |
 
-**H11's xtrace check, exactly.** The push's environment carries `BASH_ENV=<f>`, a file of two lines,
-`PS4='+<nonce> '` and `set -x`, `<nonce>` a random hex string drawn per run. The hook's bash reads it before the
+**H11's xtrace check, exactly.** The push's environment carries `BASH_ENV=<f>`, a file of three lines,
+`unset BASH_XTRACEFD`, `PS4='+<nonce> '` and `set -x`, `<nonce>` a random hex string drawn per run. The first line
+is there because bash 4.1 and later send the trace to the fd an inherited `BASH_XTRACEFD` names, and the check
+would then see no trace at all (red on a correct hook; §13 M6). The hook's bash reads it before the
 hook's first line, so xtrace is on from there; the hook's text, argv and T5 wrapper are unchanged. Why this form:
 `BASH_XTRACEFD` exists from bash 4.1 only, and the hook runs on the first `bash` on `PATH`, which on macOS can be
 `/bin/bash` 3.2 — so the trace shares the hook's stderr and the nonce tells it apart; `PS4` is not passed through
 the environment, because bash 4.4 and later running as root do not inherit it (bash's `COMPAT`, item 55; a CI
 container may run as root); `bash -x <hook>` would need a wrapper other than T5's and a `PS4` all the same.
-- **Trace lines** are the stderr lines matching `^\++<nonce> ` (bash repeats `PS4`'s first character per level,
-  so a command in `$(…)` shows `++`). Each is split by `shlex.split` (POSIX mode); a trace line that does not
-  split and contains `python3` fails the check. A word `NAME=value` (an assignment as xtrace shows it) is read as
-  its value.
+- **Trace lines** are the stderr lines in which `re.search` finds `\++<nonce> ` (bash repeats `PS4`'s first
+  character per level, so a command in `$(…)` shows `++`); the traced command is the text after the match. The
+  match is not anchored: a child whose stderr ends without a newline glues bash's next trace line onto its own,
+  and since the nonce is random per run, only bash's trace holds it. A trace line that holds a word in bash's
+  `$'…'` form (a `$'` outside quotes) fails the check. Otherwise it is split by `shlex.split` (POSIX mode); while
+  it does not split, the next stderr line is joined to it, if that line is not itself a trace line (bash 3.2
+  traces a word holding a newline across lines). A split word holding a newline or other control character fails
+  the check. Both failures print a message that names §4.2's hook-text constraint; together they fail the same
+  hook text on bash 3.2 and 5.x. A trace line that still does not split and contains `python3` fails the check.
+  A word `NAME=value` (an assignment as xtrace shows it) is read as its value.
 - **(a)** exactly one traced command is the three words `command -v python3`;
 - **(b)** in every other traced command, every word whose basename is `python3` is exactly `<py>`, the absolute
   path the test resolves before the push (`shutil.which("python3", path=<the child's PATH>)`, the githooks
-  fake's);
+  fake's); its message names §4.2's hook-text constraint;
 - **(c)** the traced commands whose first word (after leading assignment words) is `<py>` equal, in order and
   word for word, the githooks fake's log entries (`[sys.argv[0]] + argv`), and the list is not empty. The
   admission at least is traced, so an empty or broken trace cannot pass (the negative control);
@@ -511,6 +534,21 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   `{ …; } 2>file` it lands in the file and (c) fails. `env 'BASH_FUNC_python3%%=() { echo f; }' <bash> -c
   'command -v python3'` → `python3` on both; the same through `/bin/dash -c 'exec /bin/bash -c …'` → the mise
   shim's path (the function dropped; the reviewer's measurement, reproduced).
+  **Draft 5** (2026-12-05, the same two shells, on a copy of the scratch files M6 used at draft 4: the check as §6 now reads,
+  a fresh nonce per run, the `BASH_ENV` file of three lines). The good form, and the good form with `[[ $py == /*
+  ]]`, pass on both. The three controls of §4.2's constraints:
+
+  | control hook | bash 3.2.57 | bash 5.3.20 |
+  |---|---|---|
+  | blob via a variable (`b=$(cat <the reader>)`, then `printf '%s\n' "$b"`) | red: a word holding a control character (§4.2) | red: a `$'…'` word (§4.2) |
+  | `[ "${py#/}" != "$py" ]` as the absolute-path test | red: (b), the word `${py#/}` ends in `/python3` (§4.2) | red: (b), the same |
+  | a `$'…'` word (`m=$'line1\nline2'`) | red: a word holding a control character (§4.2) | red: a `$'…'` word (§4.2) |
+  | `m=$'a\tb'` (a control character, no newline) | red: a word holding a control character (§4.2) | red: a `$'…'` word (§4.2) |
+  | glued line: the launch's stderr ends without a newline | green with `re.search`; red with the anchored match, (d) | green with `re.search`; red with the anchored match, (d) |
+  | inherited `BASH_XTRACEFD=7`, fd 7 open | green, with or without the `unset` (3.2 has no `BASH_XTRACEFD`) | green with the `unset`; without it red, (a), (c), (d), the trace in fd 7 |
+
+  The draft-4 spellings above were rerun through this check on both shells: the good form and the redirection on
+  the simple command pass, every other fails, as before.
 
 **Not measured**: the hook itself (no prototype of the shell was run; steps 1–4 are designed from the measured
 pieces; M6 ran a scratch script, not the hook, and not under `git push` or as root); a real `git push` from a bare repository; signals during the hook; whether any checkout has the hooks
