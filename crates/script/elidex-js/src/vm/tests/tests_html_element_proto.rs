@@ -537,6 +537,21 @@ fn is_content_editable_walks_ancestors() {
     assert_eq!(out, "ok");
 }
 
+#[test]
+fn invalid_editability_agrees_with_read_write_and_read_only() {
+    let out = run("var parent = document.createElement('div'); \
+         var child = document.createElement('span'); \
+         parent.appendChild(child); \
+         child.setAttribute('contenteditable', 'bogus'); \
+         function states() { return [child.isContentEditable, child.matches(':read-write'), \
+             child.matches(':read-only')].join(','); } \
+         parent.setAttribute('contenteditable', 'plaintext-only'); \
+         var editable = states(); \
+         parent.setAttribute('contenteditable', 'FALSE'); \
+         editable + '/' + states();");
+    assert_eq!(out, "true,true,false/false,false,true");
+}
+
 // ---- hidden tri-state ----
 
 #[test]
