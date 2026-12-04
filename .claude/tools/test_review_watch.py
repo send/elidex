@@ -323,6 +323,19 @@ class After(unittest.TestCase):
         code, line, _ = run([s], after=rw.parse_time(last, "last_at"))
         self.assertEqual(code, rw.EXIT_DEADLINE, line)
 
+    def test_rearm_with_a_fractional_last_at_does_not_wake_again(self):
+        item = {"user": {"login": BOT}, "created_at": "2026-12-05T10:03:00.450Z", "body": "x"}
+        s = state(comments=noise() + [item])
+        code, line, _ = run([s])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        last = re.search(r"last_at=(\S+)", line).group(1)
+        self.assertEqual(last, "2026-12-05T10:03:00.45Z")
+        code, line, _ = run([s], after=rw.parse_time(last, "last_at"))
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_whole_second_output_is_unchanged(self):
+        self.assertEqual(rw._iso(TRIGGER), "2026-12-05T10:00:00Z")
+
 
 class DoesNotWake(unittest.TestCase):
     def test_items_before_the_trigger(self):
@@ -719,6 +732,12 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, rw.EXIT_CONTROL_FAILED)
         self.assertIn("live-fetch FAILED", out[-1])
         self.assertIn("broken-fetch[gh-fails]=6", out[-1])
+
+    def test_control_with_the_earliest_trigger_does_not_crash(self):
+        code, out = self.cli("--control", "--pr", "874", "--head", HEAD, "--trigger", "0001-01-01T00:00:00Z",
+                             "--gh", "/nonexistent/gh")
+        self.assertEqual(code, rw.EXIT_CONTROL_FAILED, out)
+        self.assertTrue(out[-1].startswith("CONTROL-FAILED"), out)
 
 
 class TimingArguments(unittest.TestCase):

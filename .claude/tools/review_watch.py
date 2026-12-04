@@ -264,7 +264,11 @@ def utcnow():
 
 
 def _iso(t):
-    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Whole seconds as before; a non-zero fraction is kept, so a printed time parses back to the same instant."""
+    out = t.strftime("%Y-%m-%dT%H:%M:%S")
+    if t.microsecond:
+        out += f".{t.microsecond:06d}".rstrip("0")
+    return out + "Z"
 
 
 # ---------------------------------------------------------------- fetch
@@ -550,6 +554,9 @@ def _other_head(head):
     return head[:8] + "".join("1" if ch == "0" else "0" for ch in head[8:])
 
 
+CONTROL_TRIGGER = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+
+
 def control(cfg, gh):
     results, ok = [], True
     repo, pr, head, trig = cfg["repo"], cfg["pr"], cfg["head"], cfg["trigger"]
@@ -566,8 +573,10 @@ def control(cfg, gh):
         results.append(f"live-fetch FAILED: {e}")
         ok = False
     # (b) and (c) run on their own fixed timing, independent of the operator's deadline
-    fixed = dict(cfg, deadline_seconds=600, interval=60, retry_delay=1, after=trig)
-    later = trig + dt.timedelta(seconds=fixed["deadline_seconds"] + 60)
+    # own fixed trigger: arithmetic on the operator's --trigger can leave the representable range
+    ft = CONTROL_TRIGGER
+    fixed = dict(cfg, deadline_seconds=600, interval=60, retry_delay=1, trigger=ft, after=ft)
+    later = ft + dt.timedelta(seconds=fixed["deadline_seconds"] + 60)
     # (b) the same loop with a broken fetch: must be the fetch-failure exit, never the deadline
     broken = {
         "gh-fails": {"fail": (1, "")},
@@ -592,7 +601,7 @@ def control(cfg, gh):
         results.append(f"broken-fetch[{name}]={code}{'' if good else ' (expected 6)'}")
     # (c) fixtures with the overlay's bot_login
     bot = cfg["words"]["bot_login"]
-    before, after = _iso(trig - dt.timedelta(minutes=5)), _iso(trig + dt.timedelta(minutes=3))
+    before, after = _iso(ft - dt.timedelta(minutes=5)), _iso(ft + dt.timedelta(minutes=3))
     cases = {
         "bot-item-after-trigger": ([{"head": head, "comments": [
             {"user": {"login": bot}, "created_at": after, "body": "x"}]}], EXIT_WAKE),
@@ -609,7 +618,7 @@ def control(cfg, gh):
         "head-moved": ([{"head": head}, {"head": _other_head(head)}], EXIT_HEAD_MOVED),
     }
     for name, (states, want) in cases.items():
-        now, sleep = fake_clock(trig + dt.timedelta(minutes=1))
+        now, sleep = fake_clock(ft + dt.timedelta(minutes=1))
         code, _ = watch(fixed, scripted_gh(states, repo, pr), now=now, sleep=sleep)
         good = code == want
         ok &= good
