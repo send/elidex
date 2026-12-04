@@ -51,17 +51,25 @@ impl Drop for FetchInflightGuard {
 /// bound (Copilot R2).  Uses `unwrap_or_else(into_inner)` so a
 /// poisoned mutex during panic teardown still releases the
 /// entry rather than double-panicking.
-pub(super) struct CancelMapEntryGuard {
+pub(super) struct CancelMapEntryGuard<'a> {
+    pub(super) token: &'a crate::CancelHandle,
     pub(super) map: CancelMap,
     pub(super) key: (u64, FetchId),
 }
 
-impl Drop for CancelMapEntryGuard {
+impl Drop for CancelMapEntryGuard<'_> {
     fn drop(&mut self) {
-        self.map
+        let mut entries = self
+            .map
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&self.key);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A raw sender can reuse a cancelled ID before the old worker exits.
+        if entries
+            .get(&self.key)
+            .is_some_and(|current| current.same_signal(self.token))
+        {
+            entries.remove(&self.key);
+        }
     }
 }
 
@@ -86,12 +94,14 @@ mod tests {
     fn cancel_map_entry_guard_removes_on_panic() {
         let map: CancelMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let key = (42_u64, FetchId::next());
-        map.lock().unwrap().insert(key, crate::CancelHandle::new());
+        let token = crate::CancelHandle::new();
+        map.lock().unwrap().insert(key, token.clone());
         assert_eq!(map.lock().unwrap().len(), 1);
 
         let map_for_worker = Arc::clone(&map);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _entry = CancelMapEntryGuard {
+                token: &token,
                 map: map_for_worker,
                 key,
             };
@@ -111,14 +121,33 @@ mod tests {
     fn cancel_map_entry_guard_removes_on_normal_drop() {
         let map: CancelMap = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let key = (7_u64, FetchId::next());
-        map.lock().unwrap().insert(key, crate::CancelHandle::new());
+        let token = crate::CancelHandle::new();
+        map.lock().unwrap().insert(key, token.clone());
         {
             let _entry = CancelMapEntryGuard {
+                token: &token,
                 map: Arc::clone(&map),
                 key,
             };
             // No panic — guard drops at end of block.
         }
         assert!(map.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_guard_preserves_replacement_entry() {
+        let map = CancelMap::default();
+        let key = (7, FetchId::next());
+        let old = crate::CancelHandle::new();
+        let replacement = crate::CancelHandle::new();
+        map.lock().unwrap().insert(key, old.clone());
+        let guard = CancelMapEntryGuard {
+            token: &old,
+            key,
+            map: Arc::clone(&map),
+        };
+        map.lock().unwrap().insert(key, replacement.clone());
+        drop(guard);
+        assert!(map.lock().unwrap()[&key].same_signal(&replacement));
     }
 }

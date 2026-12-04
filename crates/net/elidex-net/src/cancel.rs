@@ -53,6 +53,11 @@ struct CancelInner {
 }
 
 impl CancelHandle {
+    /// Whether both handles refer to the same cancellation signal.
+    pub(crate) fn same_signal(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Construct a fresh handle in the un-cancelled state.
     #[must_use]
     pub fn new() -> Self {

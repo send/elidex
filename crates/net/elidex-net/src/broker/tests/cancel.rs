@@ -425,7 +425,7 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
 /// `NetworkMiddleware::on_request` returning: worker A stays inside
 /// `on_request` until the gate opens, and B can only run once A's
 /// worker is released.  Whether that is a contract is decided in slot
-/// `#11-network-middleware-on-request-termination-contract`.
+/// `#11-network-middleware-hook-termination-contract`.
 #[test]
 fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     use super::super::handle::spawn_network_process_with_limit;
@@ -496,31 +496,28 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     // the fixed implementation leaves B pending rather than rejecting
     // it; it must not come back as "too many concurrent fetches".
     let b_id = renderer.fetch_async(request("/b", probe_port));
-    let poll_b = |renderer: &NetworkHandle, wait: Duration| {
-        let deadline = std::time::Instant::now() + wait;
-        loop {
-            for ev in renderer.drain_events() {
-                if let NetworkToRenderer::FetchResponse(rid, result) = ev {
-                    if rid == b_id {
-                        return Some(result);
-                    }
-                }
-            }
-            if std::time::Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+    // Both messages use this renderer’s FIFO request channel. Receiving
+    // the marker acknowledgement means the broker has processed B.
+    let marker = FetchId::next();
+    assert!(renderer.cancel_fetch(marker));
+    let next_reply = || {
+        renderer
+            .response_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("broker reply timed out")
     };
-    // Even a successful early reply would exceed the physical worker limit.
-    assert!(
-        poll_b(&renderer, Duration::from_millis(300)).is_none(),
-        "B must remain pending until A leaves synchronous middleware"
-    );
+    match next_reply() {
+        NetworkToRenderer::FetchResponse(id, Err(reason)) if id == marker => {
+            assert_eq!(reason, "aborted");
+        }
+        reply => panic!("expected marker acknowledgement while B was pending, got {reply:?}"),
+    }
 
     drop(release_guard);
-    let b_result = poll_b(&renderer, Duration::from_secs(5))
-        .expect("fetch B received no reply after worker A was released");
+    let NetworkToRenderer::FetchResponse(id, b_result) = next_reply() else {
+        panic!("expected fetch B's terminal response");
+    };
+    assert_eq!(id, b_id);
     let response = b_result.expect("fetch B must succeed once worker A is released");
     assert_eq!(response.status, 200, "probe server answers 200");
 

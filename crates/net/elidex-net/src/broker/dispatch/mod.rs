@@ -375,8 +375,9 @@ impl NetworkProcessState {
 
     /// A cancelled request releases its admission entry before acknowledgement.
     /// The worker can still be returning from synchronous middleware. Queue
-    /// progress requires `NetworkMiddleware::on_request` to return. Its
-    /// termination contract is tracked by #11-network-middleware-on-request-termination-contract.
+    /// progress requires synchronous `NetworkMiddleware::on_request` and
+    /// `on_response` callbacks to return. Their termination contract is
+    /// tracked by #11-network-middleware-hook-termination-contract.
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
         while self.active_workers < self.max_concurrent_fetches {
             let Some((cid, fetch_id, request, cancel)) = self.waiting.pop_front() else {
@@ -406,6 +407,7 @@ impl NetworkProcessState {
             // its `MAX_CONCURRENT_FETCHES` bound).
             let _guard = FetchInflightGuard(worker_done);
             let cancel_entry = CancelMapEntryGuard {
+                token: &cancel,
                 map: cancel_map,
                 key: (cid, fetch_id),
             };
