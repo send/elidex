@@ -1,4 +1,4 @@
-# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 6, 2026-12-05)
+# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 7, 2026-12-05)
 
 ## §0 Status
 
@@ -16,6 +16,7 @@ Draft 3 (2026-12-05): plan-review r1 Step 4.5 re-review G1–G8.
 Draft 4 (2026-12-05): plan-review r1 Step 4.5 H1–H5; H11's static half replaced by an xtrace check (layer change).
 Draft 5 (2026-12-05): plan-review r1 Step 4.5 J1–J3
 Draft 6 (2026-12-05): plan-review r1 Step 4.5 K1–K2 — multi-line text goes to files
+Draft 7 (2026-12-05): plan-review r1 Step 4.5 L1–L5 — K2 withdrawn (the check never sees a rejecting push)
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -117,11 +118,12 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
 1. **Fixes one commit.** `ELIDEX_GITHOOKS_COMMIT` when the shim set it; otherwise `refs/remotes/origin/main`
    resolved **once** to an object id (`git rev-parse --verify --quiet`, the direct-run fallback). All three blobs
    are read from that id, so a fetch that moves the ref between reads cannot mix two commits.
-2. **Materialises.** Into the temporary directory `<tmp>` (`mktemp -d`), which the hook makes at its start,
-   before the ref rules, so that `add` has its file on every path (*The hook's text*); an `EXIT` trap removes it,
-   and `HUP`, `INT` and `TERM` exit through it. Three blobs of the commit are written at their tracked paths: `.tool-versions`,
-   `scripts/python_pin.py`, `.claude/tools/ecs_mission_ratchet.py`. The commit cannot be resolved, a blob cannot
-   be read, or the directory or a file cannot be written → outcome O7.
+2. **Materialises.** A temporary directory (`mktemp -d`), removed by an `EXIT` trap; `HUP`, `INT` and `TERM` exit
+   through it. Three blobs of the commit are written at their tracked paths: `.tool-versions`,
+   `scripts/python_pin.py`, `.claude/tools/ecs_mission_ratchet.py`; and the empty file `<tmp>/admit.err` is
+   created (`: >"$tmp/admit.err"`) for step 3's stderr, so a redirection there writes a file that already exists.
+   The commit cannot be resolved, a blob cannot be read, or the directory or a file (`admit.err` included) cannot
+   be written → outcome O7.
 3. **Resolves `python3` once, then admits by Step 1's protocol.** `command -v python3` runs once; its answer
    `<py>` must be an absolute path (it begins with `/`). No answer, or an answer that is not absolute (a relative
    `PATH` entry gives `b/python3`, an empty or `.` entry `./python3`, an exported shell function `python3`), is
@@ -129,8 +131,9 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
    (§4.4). Otherwise
    `<py> -I -S <tmp>/scripts/python_pin.py` — the driver's form; the flags are the helper's `READER_LAUNCH`
    (NEW). The reader's stderr goes to the file `<tmp>/admit.err` by a redirection on that simple command
-   (`2>"$tmp/admit.err"`), never through a command substitution, and the hook keeps the exit status; it classifies
-   the pair (status, the last line of that file) by §4.3. This step replaces today's `python3 -I -c ''` probe.
+   (`2>"$tmp/admit.err"`, the file step 2 created), never through a command substitution, and the hook keeps the
+   exit status; it classifies the pair (status, the last line of that file) by §4.3, which also names how each
+   outcome reads the file. This step replaces today's `python3 -I -c ''` probe.
    `<py>` is the first word of the admission and of the launch (no prefix command), and the redirection stands on
    that simple command: one on an enclosing group or function call would also send bash's trace of the admission
    into the file, while H11's xtrace check reads it from the hook's stderr (§6; measured, §13 M6).
@@ -145,25 +148,20 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
 **The hook's text, for H11's xtrace check.** The check reads bash's trace of the hook (§6), so the hook is written
 under three constraints; with them a correct hook passes on bash 3.2 and 5.x alike, and each form they exclude
 fails the check on both, with a message that names this paragraph (§13 M6):
-- **Multi-line text never lives in a shell variable — it goes to a file in `<tmp>` by redirection.** A variable
-  holding a newline is traced as a word holding newlines: bash 5 prints it in `$'…'` form, which `shlex` does not
-  read, and bash 3.2 across lines. The check refuses both, and so no traced word holds a newline or other control
-  character. The hook has three such texts, and each is a file:
+- **On the pushes the check traces, multi-line text never lives in a shell variable — it goes to a file in
+  `<tmp>` by redirection.** A variable holding a newline is traced as a word holding newlines: bash 5 prints it in
+  `$'…'` form, which `shlex` does not read, and bash 3.2 across lines. The check refuses both, and so no traced
+  word holds a newline or other control character. The xtrace check runs only on pushes that pass (H1's and
+  H11's, §6 *The check's scope*), so P1a's `add`, which builds the variable `reasons` with a literal newline and
+  runs only when a push is rejected, is outside it; `add` and `flush` stay P1a's. The pushes it traces have two
+  such texts, and each is a file:
   - the blobs: step 2 writes each as `git cat-file blob <id>:<path> > <tmp>/<path>`, not `b=$(git cat-file …)`
     then `printf '%s\n' "$b" > …`;
   - the reader's stderr: step 3 redirects it to `<tmp>/admit.err`, not `err=$(… 2>&1 >/dev/null)`. On an admitted
     push that file holds the reader's warning lines (one per `MISE_PYTHON_*` other than `MISE_PYTHON_VERSION`,
     and `MISE_GITHUB_ATTESTATIONS`), if any, then `python-pin: admitted X.Y.Z` (`main` of `scripts/python_pin.py`,
     its `admitted` branch: `warning_lines`, then the admitted line); §4.3 reads its last line (`tail -n 1`), one
-    line, so a variable holding that holds no newline, and O3 shows the file (`cat`);
-  - the reasons: P1a's `add` appends `elidex pre-push [<rule>]: <reason>` and a newline to `<tmp>/reasons`
-    (`printf … >> "$tmp/reasons"`), and the report (`flush`) prints that file to stderr and exits 1 when it is
-    not empty; today's `add` builds the variable `reasons` with a literal newline, which a push the ratchet
-    rejects traces. P1a's plan does not specify `add`'s form (its §4.2: "all reasons are collected and printed to
-    stderr with the rule's name"), so §8 has no row for it. `<tmp>` is made before the ref rules for this file
-    (step 2); `mktemp -d` failing there rejects the push before any rule runs (O7: "error: cannot create a
-    temporary directory; refusing to judge the push"), and an empty push makes and removes `<tmp>` and runs
-    nothing else (II8).
+    line, so a variable holding that holds no newline; the other outcomes' read forms are §4.3's.
 - **The absolute-path test** of step 3 is `case $py in /*)` or `[[ $py == /* ]]`, which trace `<py>` itself; not
   `[ "${py#/}" != "$py" ]`, whose traced word `${py#/}` ends in `/python3` and is not `<py>`.
 - **Only `<py>` ends in `/python3`.** No traced word other than `<py>` ends in `/python3` (a derived path, a
@@ -183,7 +181,14 @@ uncaught exception. The hook reads that pair and nothing else.
 | O4 | pin-file error | 2, `python-pin: exit 2` | **rejects**: "error: the pin file of `<commit>` is malformed or unreadable; refusing to push unjudged" | P1a F: "an error, not a state" — the file is the pinned commit's blob, not the worktree's |
 | O5 | internal error in the reader | 3, `python-pin: exit 3` | **rejects**, with the traceback's last line | P1a F, the ratchet's exit-3 row: "an unjudged push is not a clean one" |
 | O6 | a contradiction | anything else: 0 without the admitted line; an exit line whose N is not the status; N outside 1–3 | **rejects**: "error: the pin's reader answered outside its contract" | P1a F's rule: an unknown at a check with no backstop for its own integrity falls to reject |
-| O7 | the copy cannot be made | step 1 or 2 failed (`<tmp>` not made at the hook's start, §4.2) | **rejects**: "error: cannot read `<commit>:<path>`; refusing to push unjudged" (today's `read` case); `<tmp>` not made: "error: cannot create a temporary directory; refusing to judge the push" | P1a F row "`git show` of it fails" |
+| O7 | the copy cannot be made | step 1 or 2 failed | **rejects**: "error: cannot read `<commit>:<path>`; refusing to push unjudged" (today's `read` case) | P1a F row "`git show` of it fails" |
+
+**How each outcome reads `<tmp>/admit.err`** (step 3's file). The classification reads its last line
+(`tail -n 1`). O2 shows the reader's refusal by printing the whole file to stderr (`cat "$tmp/admit.err" >&2`),
+then W. O3 shows the file the same way (it may be empty: status 127, or a child killed before it wrote). O5
+shows the traceback's last line, which is the file's second-to-last line (`tail -n 2 | head -n 1`): the reader's
+exit-3 branch (`_guarded_main` in `scripts/python_pin.py`) prints the traceback (`traceback.print_exc()`) and
+then its exit line. Each read gives one line, so no variable it fills holds a newline (§4.2 *The hook's text*).
 
 O3 includes a pinned reader that this interpreter cannot compile or import: it ends before its exit line. That
 is safe to pass with a warning because the pinned commit is `origin/main`'s, which passed the required
@@ -272,7 +277,6 @@ nothing here.
 | 3a | the same, two `python3` that `PATH` could resolve differently within one run | the probe runs `python3` by name, and bash hashes the file it found; each later launch by name reuses that hashed path unless that file disappears | one search; the launch runs the admitted path, with no dependence on the shell's hash (what a shim or symlink at that path runs can still change, §10) |
 | 4 | the pinned commit's pin file malformed, or its reader failing | not read | the push is rejected (O4, O5) |
 | 5 | a push from a bare repository, not on the pin | the ratchet runs on that interpreter | W with the no-worktree remedy, the push passes |
-| 6 | any push, `mktemp -d` fails | no temporary directory is made | rejected before the ref rules (O7; §4.2 *The hook's text*) |
 
 Row 2 is a loss of local coverage for a machine whose `python3` is not the pin: it was judged on a wrong
 interpreter, and is now not judged before CI. The loss follows from I2 (no launcher runs a version the pin does
@@ -288,7 +292,7 @@ between the options (the same lens). W names the way back.
 | X22d | O4: the pinned commit's `.tool-versions` malformed (each of `RED_PIN_TEXTS`) | rejected, naming the pin file of the commit | reject |
 | X22e | O5: a reader that raises | rejected | reject |
 | X22f | O6: exit 0 with no admitted line; exit 1 with the line `python-pin: exit 2` | rejected | reject |
-| X22g | O7: each of the three blobs unreadable; the ref unresolvable; `mktemp -d` failing | rejected, naming the path; for `mktemp`, before the ref rules | reject |
+| X22g | O7: each of the three blobs unreadable; the ref unresolvable | rejected, naming the path | reject |
 | X22h | a push from a bare repository: on the pin; on a refused version | judged (O1); W with the no-worktree remedy, exit 0 | — / warn and pass |
 | X22i | a worktree reader that exits 0 while the pinned commit's refuses | the pinned one decides (O2) | security by structure |
 | X22j | the ref moves between the reads (direct-run fallback) | all three blobs from the first id | — |
@@ -324,12 +328,16 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 | **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), the stub's log empty. The no-answer, relative-entry and function forms run no fake `python3` (their logs empty); the third form's `python3` (exits 1, prints nothing) is run once, for the admission. "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`, `tail`, `cat`; the test lists them beside the hook's text), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd. The function form exports `BASH_FUNC_python3%%` and runs the hook as `bash <hook>` directly, not through `git push`: the T5 wrapper `direct` writes is `#!/bin/sh`, and where `/bin/sh` is dash (Linux CI) dash drops `BASH_FUNC_` names from the environment it passes on, so the hook's bash would see no function and the form would test nothing there (§13 M6) | yes (the text changes) |
 | **H4** pin-file error | X22d: rejected; the message names the commit's pin file | yes |
 | **H5** internal error / contradiction | X22e, X22f, with stub readers at the pinned commit | yes |
-| **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique; a fake `mktemp` that exits 1, the same technique) and X22j | yes |
+| **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j | yes |
 | **H7** provenance | X22i, under `isolated_mise_env` with a fake `mise`; the sentinel log empty | yes |
 | **H8** bare source | X22h: a bare clone holding the commits, `git push` run inside it (not a worktree pushing to a bare remote, which exercises nothing here); the refused-version case under `isolated_mise_env`, the sentinel log empty | yes |
 | **H9** cleanup | X22k: after each of H1–H8 and H11 no directory of the hook remains under the child's `TMPDIR` | yes |
 | **H10** the `--rev` test | every `--rev` case runs through the one launch helper; the signal case is false when the child ends before the target (control: a ratchet text that exits at once) | yes |
 | **H11** one `PATH` search | X22l, two halves on one push. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Xtrace**: the same push runs the hook with bash's xtrace on, and the trace passes the check below. The halves see different things: bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see and the trace shows as the word `python3`; a run inside a child process (`sh -c 'python3 …'`) is not in the hook's trace, and the dynamic half sees it (the second fake runs). The xtrace check also runs on H1's push | yes (the launch is stdin) |
+
+**The check's scope.** The xtrace check runs only on pushes that pass: H11's push and H1's. A rejecting push is
+never traced by it, so what only a rejection runs is not constrained by it — P1a's `add`, whose variable
+`reasons` holds a literal newline, stays as it is (§4.2 *The hook's text*).
 
 **H11's xtrace check, exactly.** The push's environment carries `BASH_ENV=<f>`, a file of three lines,
 `unset BASH_XTRACEFD`, `PS4='+<nonce> '` and `set -x`, `<nonce>` a random hex string drawn per run. The first line
@@ -569,8 +577,8 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   **Draft 6** (2026-12-05, the same two shells, `/bin/bash` 3.2.57 and Homebrew bash 5.3.20, on a fresh copy of the
   scratch files of draft 5; the fake `python3` gained two switches, off by default: with `MISE_PYTHON_COMPILE` set the
   admission writes the reader's warning line before `admitted`, and `STUB_RATCHET_EXIT=<n>` makes the launch exit
-  `<n>`). The new good form is §4.2's: `<tmp>` from `mktemp -d` with the `EXIT` trap, `add` appending to
-  `<tmp>/reasons`, the admission `"$py" -I -S … 2>"$tmp/admit.err" >/dev/null; rc=$?`, the last line by `tail -n 1`,
+  `<n>`). The draft-6 good form: `<tmp>` from `mktemp -d` with the `EXIT` trap, `add` appending to
+  `<tmp>/reasons` (K2, withdrawn at draft 7), the admission `"$py" -I -S … 2>"$tmp/admit.err" >/dev/null; rc=$?`, the last line by `tail -n 1`,
   the launch, the report `cat`ing `<tmp>/reasons` when it is not empty, `exit 0`.
 
   | control hook | bash 3.2.57 | bash 5.3.20 |
@@ -578,9 +586,13 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   | the new good form | green | green |
   | the new good form, `MISE_PYTHON_COMPILE=1` (a warning line before `admitted`) | green | green |
   | the draft-5 good form (`err=$(… 2>&1 >/dev/null)`), `MISE_PYTHON_COMPILE=1` | red: a word holding a control character (§4.2), K1 | red: a `$'…'` word (§4.2), K1 |
-  | the new good form, `STUB_RATCHET_EXIT=1` (`add` runs; the script ends `exit 0` like the others, the line (d) reads) | green | green |
-  | the same, the report ending `exit 1` as `flush` does | red: (d) only | red: (d) only |
-  | P1a's `add` (the variable `reasons` with a literal newline), the ratchet rejecting | red: a word holding a control character (§4.2), K2 | red: a `$'…'` word (§4.2), K2 |
+  | scratch only: the new good form, `STUB_RATCHET_EXIT=1` (`add` runs; the script ends `exit 0` like the others, the line (d) reads) | green | green |
+  | scratch only: the same, the report ending `exit 1` as `flush` does | red: (d) only | red: (d) only |
+  | scratch only: P1a's `add` (the variable `reasons` with a literal newline), the ratchet rejecting | red: a word holding a control character (§4.2), K2 | red: a `$'…'` word (§4.2), K2 |
+
+  The three rows marked "scratch only" trace a rejecting push, a shape the real check never sees (it runs only on
+  pushes that pass, §6 *The check's scope*); they are why K2 was withdrawn at draft 7, not constraints on the hook.
+  The kept part of the draft-6 good form is the admission's: its redirection to `<tmp>/admit.err` and `tail -n 1`.
 
   The earlier controls were rerun on both shells with the same verdicts: the draft-5 table above (its glued-line
   row on the draft-5 good form; on the new good form the glued trace line is `rc=0`, which no assertion reads, so
