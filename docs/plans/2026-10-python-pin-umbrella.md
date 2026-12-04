@@ -562,14 +562,15 @@ their reader is the VM P4 lane (§6 *This umbrella's own length*).
 |---|---|---|
 | **PR-0 tracked mise config** | T5's clauses 2–5 (§4.2): the member predicate over `git ls-files`, the red-outright clause (`.miserc*`, a non-root `.tool-versions`, `.python-version*`), the no-`python` content clause with its admitted occurrences, the diagnostic, their controls — by default in the readers module and its pins (`scripts/python_suites_readers.py`, `scripts/test_python_suites_ci.py`; PR-0's plan records why, or names its own module, §4.2); and the one truthful reword of `mise.toml:122` that clause 4 needs | #581 merged, which waits for the VM P4 lane's consent (§9 step 0); the umbrella's and PR-0's own plan-review; no VM P4 file, no pin |
 | **PR-1 pin, gate and provisioning** | `.tool-versions` (the one line); `scripts/python_pin.py` (the one reader: the one-line parser, admission, the refusal with its oracle and the warning; root from its own path); the driver's Step 1 → exact; `tools` job → one leg reading the pin file; the `ci.yml` reader and its pins; T5's clause 1; the `mise.toml` reader → `tomllib` (draft 2's PR-3: rows M1–M3 retire, Q4 / M2 restated over parsed data) and the `[settings]` lines `python.compile = false` + `python.github_attestations = true` (their assertion is in the T5 member, PR-1 plan §4.5); `mise.toml`'s task text; the removal of #510's floor-motivated code and the VM P4 statements and lines V1–V23 (§5.2); I7's support module `scripts/python_pin_testing.py` (§2); docs; the amendments (§5) (amended 2026-11-06 by #601, python-pin PR-1) | PR-0; its own plan-review; #581 merged, which waits for the VM P4 lane's consent to §5.3 (c)'s whole subject, incl. its answer on V6 (decisions 127 (a), 205, 211, 213, 221); PR-1's implementation starts after the consent |
-| **PR-2 entry-point guard** | the launch-evidence predicate, the guard prelude in every derived entry point (root by the entry file's fixed depth, §4.3), their pins (incl. the X1 bound); `SKILL.md` Step 0's comment; the `tools` timeout re-derive in `ci.yml` (PR-2 §8); the UNCHECKED lines naming it become CHECKED (§5.1, §13 C13); the two VM P4 launch lines P2 (§5.3 (b), decision 205) | PR-1; its plan reviewed before PR-1 lands; P2 is in the same consent (§5.3 (c)) |
+| **PR-2a pre-push ratchet launch** (added 2026-12-04 by PR-2's plan, PM 1439; amended 2026-12-04 by its draft 5, PM 1440) | the pre-push hook launches the pinned commit's ratchet by path from a temporary copy of that commit's pin files, after admitting the interpreter by Step 1's protocol, one outcome per row: a version the pin refuses and an interpreter that cannot start warn and pass, integrity errors reject; its pins; the P1a plan's II9, D5 and F-table amendments. Its plan: `docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md` | PR-1; **its own plan and that plan's own `/elidex-plan-review`** (a prerequisite carve-out: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4); lands **before PR-2**, whose plan is reviewed after it, against the landed hook — a break that stops every push is not bundled with PR-2's other changes: with the prelude in the ratchet and the hook unchanged, every push from a checkout with the hooks installed is rejected |
+| **PR-2 entry-point guard** | the launch-evidence predicate, the guard prelude in every derived entry point (root by the entry file's fixed depth, §4.3), their pins (incl. the X1 bound); `SKILL.md` Step 0's comment; the `tools` timeout re-derive in `ci.yml` (PR-2 §8); the UNCHECKED lines naming it become CHECKED (§5.1, §13 C13); the two VM P4 launch lines P2 (§5.3 (b), decision 205) | PR-1 and **PR-2a**, which lands first; its plan is reviewed after PR-2a lands, against the landed hook (amended 2026-12-05 by PR-2's plan, PM 1451); P2 is in the same consent (§5.3 (c)) |
 
 **Ordering** (decisions 124, 127, 118, 150 (3), 221, 233): #581 (this memo; merged once the consent is in; PR-0
 cites it, so PR-0 waits for #581 — decision 233 keeps decision 141's order) → PR-0 → PR-1 → **the PR-1 →
 PR-2 interval** (#514's re-derive starts, CI/tools: it edits #514's memos and launches nothing; the M4-12
-exit-gate umbrella's pre-research may start) → PR-2 → the **cargo-deny PR** → the **M4-12 exit-gate program** → the K2 wire program (decision 118:
+exit-gate umbrella's pre-research may start; the **cargo-deny PR** landed 2026-12-04 as #871 (`84d70d0e`), before PR-2, by PM 1376's order (P-i-1 → the cargo-deny PR → PR-2)) → **PR-2a** → PR-2 → the **M4-12 exit-gate program** (amended 2026-12-05 by PR-2's plan, PM 1451) → the K2 wire program (decision 118:
 "before the K2 program"). Placement of the three items of H5:
-- **cargo-deny PR** (CI/tools; pins cargo-deny in `ci.yml`'s `deny` job and `audit.yml`, `deny.toml [graph]
+- **cargo-deny PR** — landed 2026-12-04 as #871 (`84d70d0e`), before PR-2, by PM 1376's order (P-i-1 → the cargo-deny PR → PR-2); the reasoning below placed it after PR-2 and is kept as the record (amended 2026-12-05 by PR-2's plan, PM 1451). (CI/tools; pins cargo-deny in `ci.yml`'s `deny` job and `audit.yml`, `deny.toml [graph]
   all-features`, drops rust-cache from the `deny` job — lane SSoT, decision 76): decision 150 (3) puts it between
   PR-1 and PR-2 **unless PR-2 also edits `ci.yml`**. PR-2's plan does not say "edits `ci.yml`" in words (R5 MIN);
   it is **inferred**: its §8 has the new member's cost "join the `tools` timeout re-derive", and `ci.yml`'s own
@@ -698,8 +699,9 @@ bounded to one class.
   adds an entry point or launches one off the supported path, so none widens the class. **This is measured over
   the CI/tools lane's queue only** (R5 MIN): other lanes' PRs in the interval are not enumerated here; one that
   adds a tracked entry point adds it to the class until PR-2, whose predicate derives the population at its own
-  base and guards it (PR-2 §11 also runs the predicate on each open PR's head). The cargo-deny PR is not in the
-  interval (it follows PR-2, above).
+  base and guards it (PR-2 §11 also runs the predicate on each open PR's head). The cargo-deny PR landed in the
+  interval (#871, `84d70d0e`: the `deny` job, `audit.yml`, a composite action, `deny.toml` and `CONTRIBUTING.md` — no
+  Python file, no entry point) (amended 2026-12-05 by PR-2's plan, PM 1451).
 - **Bounded by order, not by date.** PR-2's plan passes `/elidex-plan-review` before PR-1 lands, and PR-2 is the
   lane's next pin PR after PR-1. No date is set (R4 MIN; decision 127 bounded the interval by order, and a date
   would be a second bound nobody decided); the PM report on PR-1's landing states the interval as open until PR-2
@@ -809,7 +811,7 @@ a slow network, which the landing step (§9 step 4) closes.
 | **Dependabot** (#381 `actions/checkout` 6 → 7, #502 `taiki-e/install-action`, cargo bumps) | open | `ci.yml` `steps:` only | textual |
 | **stale-claim lane** (parked; `refs/backup/stale-claim-detector`) | parked | its `claim-gate-plan-check.py` would be an entry point under I4 | whoever revives it adds the guard; handed over via the PM ledger |
 | **every lane — tracked mise files and `.tool-versions`** | — | T5 (§4.2): from **PR-0**, a tracked `.miserc*`, a non-root `.tool-versions`, a `.python-version*`, or a `python` outside the admitted occurrences in any file whose path has a component starting `mise` / `rtx`, is red; from **PR-1**, the root `.tool-versions` is exactly the one `python` line, so another tool goes into `mise.toml [tools]`. A `[tools]` entry for a non-Python tool is **green** (draft 4's T5b made it red) | PM notice with PR-0's landing (§9 step 2) and with PR-1's (§9 step 3) |
-| **CI/tools — cargo-deny PR** (decision 76: pin cargo-deny in `ci.yml`'s `deny` job and `audit.yml`, `deny.toml [graph] all-features`, no rust-cache in `deny`) | not started | `ci.yml` (another job than `tools`), the same file PR-1 and PR-2 edit | **after PR-2** (decision 150 (3): PR-2 edits `ci.yml`, §6); before the M4-12 program (decision 118) |
+| **CI/tools — cargo-deny PR** (decision 76: pin cargo-deny in `ci.yml`'s `deny` job and `audit.yml`, `deny.toml [graph] all-features`, no rust-cache in `deny`) | **landed** 2026-12-04, #871 `84d70d0e` (amended 2026-12-05 by PR-2's plan, PM 1451) | `ci.yml` (another job than `tools`), the same file PR-1 and PR-2 edit | landed before PR-2, by PM 1376's order; planned here as **after PR-2** (decision 150 (3): PR-2 edits `ci.yml`, §6); before the M4-12 program (decision 118) |
 | **CI/tools — M4-12 exit-gate program** (decision 118: security → WPT → 100 sites, one umbrella) | not started | new CI jobs and gate docs; none of this program's files known yet | after PR-2 and the cargo-deny PR; its umbrella pre-research may start after PR-1 (decision 150 (3)); before the K2 wire program (decision 118) |
 | **CI/tools — A-iii sweep 4** (K16, K27, K28, K29, K13, the spawn false red, G13) | not started | `scripts/python-suites.sh` (textual with PR-1's Step 1), `scripts/test_python_suites_regime.py` (853 lines, §6's split rule), A-iii's memo; no `ci.yml` item | anywhere (decision 150 (3)); if its plan finds a `ci.yml` edit, the cargo-deny PR's rule |
 
@@ -848,11 +850,12 @@ files, and for PR-2 every derived entry point); for PR-0 and PR-1 the sweep also
    that before the broadcast.
 5. **The interval** (§6): #514's re-derive starts (decision 124), citing PR-1's artifacts only (§5.1, §8); the
    M4-12 umbrella's pre-research may start; sweep 4 may land (it may also land earlier or later).
-6. **PR-2** lands. Its landing report: the derived entry-point set (PR body), the UNCHECKED → CHECKED lines (§13
+6. **PR-2a** lands (the pre-push hook launches the ratchet by path; its own plan and plan-review, §6) (amended 2026-12-05 by PR-2's plan, PM 1451). Then
+   **PR-2** lands, its plan reviewed against the landed hook. Its landing report: the derived entry-point set (PR body), the UNCHECKED → CHECKED lines (§13
    C13), the **close** of the PR-1 → PR-2 interval (§6), the P2 edits made under the consent of step 0 (§5.3 (b)),
    and the stale-claim hand-off.
-7. **The cargo-deny PR** (after PR-2, because PR-2 edits `ci.yml`; §6). Then the **M4-12 exit-gate program**
-   (decisions 118, 150 (3)).
+7. **The cargo-deny PR** — landed 2026-12-04 as #871 (`84d70d0e`), before PR-2, by PM 1376's order (P-i-1 → the cargo-deny PR → PR-2); this step had placed it after PR-2 because PR-2 edits `ci.yml` (§6) (amended 2026-12-05 by PR-2's plan, PM 1451).
+   After PR-2, the **M4-12 exit-gate program** (decisions 118, 150 (3)).
 8. **No post-#506 step remains** (R6 K1). Draft 6 put a manual re-run of §5.2's stage 1 here, triggered by #506's
    merge; #506 merged before PR-1 (§0), so PR-1's own derivation at its base, which now names #506's files (§5.2),
    is that reading, with V16–V21 and V23 as its result.
