@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use crate::{NetClient, Request, Response};
 
-use super::dispatch::network_process_main;
+use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::register::register_with_ack;
 use super::{
     FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, CLIENT_ID_COUNTER,
@@ -833,6 +833,16 @@ impl std::fmt::Debug for NetworkHandle {
 /// renderer registrations and lifecycle.
 #[must_use]
 pub fn spawn_network_process(client: NetClient) -> NetworkProcessHandle {
+    spawn_network_process_with_limit(client, MAX_CONCURRENT_FETCHES)
+}
+
+/// [`spawn_network_process`] with an explicit bound on concurrent fetch
+/// workers (production uses [`MAX_CONCURRENT_FETCHES`]).
+#[must_use]
+pub(crate) fn spawn_network_process_with_limit(
+    client: NetClient,
+    max_concurrent_fetches: usize,
+) -> NetworkProcessHandle {
     let (control_tx, control_rx) = crossbeam_channel::unbounded();
     let (request_tx, request_rx) = crossbeam_channel::unbounded();
 
@@ -841,7 +851,7 @@ pub fn spawn_network_process(client: NetClient) -> NetworkProcessHandle {
     let thread = std::thread::Builder::new()
         .name("elidex-network".into())
         .spawn(move || {
-            network_process_main(client, request_rx, control_rx);
+            network_process_main(client, request_rx, control_rx, max_concurrent_fetches);
         })
         .expect("failed to spawn network process thread");
 

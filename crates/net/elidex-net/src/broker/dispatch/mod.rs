@@ -30,8 +30,9 @@ pub(super) fn network_process_main(
     client: Arc<NetClient>,
     request_rx: crossbeam_channel::Receiver<(u64, RendererToNetwork)>,
     control_rx: crossbeam_channel::Receiver<NetworkProcessControl>,
+    max_concurrent_fetches: usize,
 ) {
-    let mut state = NetworkProcessState::new();
+    let mut state = NetworkProcessState::new(max_concurrent_fetches);
 
     loop {
         // Event-driven wait: block until ANY channel has data.
@@ -88,7 +89,7 @@ pub(super) fn network_process_main(
 // ---------------------------------------------------------------------------
 
 /// Maximum concurrent fetch threads across all renderers.
-const MAX_CONCURRENT_FETCHES: usize = 64;
+pub(super) const MAX_CONCURRENT_FETCHES: usize = 64;
 
 /// Internal state of the Network Process.
 struct NetworkProcessState {
@@ -98,6 +99,10 @@ struct NetworkProcessState {
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
     sse_handles: HashMap<(u64, u64), SseHandle>,
+    /// Upper bound on [`Self::inflight_fetches`]; a `Fetch` arriving
+    /// at the bound is refused with `"too many concurrent fetches"`.
+    /// Production passes [`MAX_CONCURRENT_FETCHES`].
+    max_concurrent_fetches: usize,
     /// Counter of in-flight fetch threads (for limiting concurrency).
     inflight_fetches: Arc<std::sync::atomic::AtomicUsize>,
     /// In-flight fetch cancellation tokens, keyed by
@@ -125,8 +130,9 @@ struct NetworkProcessState {
 }
 
 impl NetworkProcessState {
-    fn new() -> Self {
+    fn new(max_concurrent_fetches: usize) -> Self {
         Self {
+            max_concurrent_fetches,
             clients: HashMap::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
@@ -347,7 +353,7 @@ impl NetworkProcessState {
         // Note: the broker is single-threaded so the race is theoretical, but
         // this pattern is correct regardless of future threading changes.
         let prev = inflight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if prev >= MAX_CONCURRENT_FETCHES {
+        if prev >= self.max_concurrent_fetches {
             inflight.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(tx) = tx {
                 let _ = tx.send(NetworkToRenderer::FetchResponse(
@@ -671,7 +677,7 @@ mod tests {
             "cancel handle must start in the un-cancelled state"
         );
 
-        let mut state = NetworkProcessState::new();
+        let mut state = NetworkProcessState::new(MAX_CONCURRENT_FETCHES);
         let (resp_tx, _resp_rx) = crossbeam_channel::unbounded::<NetworkToRenderer>();
         let cid = 7_u64;
         let conn_id = 99_u64;
