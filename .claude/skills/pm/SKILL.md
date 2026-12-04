@@ -117,8 +117,8 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 - pass も loop: 冒頭に「前 pass から変わったもの / 待ちの一覧」を 1 行。待ち以外が残れば同じ turn で続ける。
 - **pmo の起こし方** (PM 1434、§1 の 5):
   - (a) **検査の pmo** — 行 8 で起こし、定期チェックの件数と control だけを返させる (書かせない)。値は PM が pass の表に写す。
-  - (b) **記録の pmo** — 行 1〜13 の値がそろい、行 9 の triage を PM が決めた後に起こす。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。「PM 判断待ち」で返った項目は PM が決めて queue に足し、次の記録の pmo に渡す (急ぐ時は、前の pmo が終わった後に同じ pass でもう 1 体)。
-  - (c) **照合の pmo** — 日の区切りに起こし、`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる。書き換えは PM が決め、次の記録の pmo に渡す。
+  - (b) **記録の pmo** — 行 1〜13 の値がそろい、行 9 の triage を PM が決めた後に起こす。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。着地 (§5) を含む pass では、§5 の手順 4 の stale-claim の grep と control も同じ依頼に入れる (記録の後に走らせ、hit と control を報告で返させる)。queue の行で「PM 判断待ち」で止まったら、PM が決めて答えの行 (§7) を queue に足し、次の記録の pmo に渡す (急ぐ時は、前の pmo が終わった後に同じ pass でもう 1 体)。
+  - (c) **照合の pmo** — 日の区切りと、番号の道具 (§7.4) が拒んだ時に起こす。`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる (書き換えはさせない)。直し方は PM が決め、次の記録の pmo に渡す。
   - pass の間の決定 (lane への答え、merge の go 等) は queue に足すだけで、次の記録の pmo がまとめて書く。
 - Codex driver の gate 依頼 (`/drive` の `codex.md` §1、PM 994): PM が新しい Codex session (Orca の worker-start、spec は PM が書く) を起こし、依頼の head を `git worktree add --detach` した session 自身の worktree で `/pre-push` Stage 3–5 (plan memo なら `/elidex-plan-review`) を回させ、結果と `/simplify` の patch を lane dir の `gate-<sha>.md` に書かせる (PM 873 (7) / 912)。`/simplify` が patch を出した時と、Stage 4 で fix が出た時は、session はそこで止まる。driver が当てた後の新しい head の依頼では残りの段 (patch の後は Stage 4–5、Stage 4 の fix の後は Stage 5) だけを回す (`/pre-push` の段の順序と「Fix → re-verify」、PM 924 / 935)。gate file を書いた後、session は自分が作った detached worktree を、path が自分のものだと確かめてから `git worktree remove <その path>` で消す (他は触らない、PM 934)。`/simplify` の patch で worktree が dirty な時は、`git -C <その path> diff` が gate file に保存されていることを確かめてから `--force` を付ける。
 - Claude の budget で plan-review の gate が翌日に延びる時 (PM 948): PM は別の Codex session (読み取り専用の指示、新しい terminal) を起こし、`/elidex-plan-review` と同じ 5 軸で memo を下見させる。下見は advisory で gate に数えない。lane はその指摘を待ち時間のうちに直し、拘束力のある review は直した後の head に、独立 Codex session (PM 994) で回す。gate の規則は変えない。
@@ -200,7 +200,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | global `~/.claude/**` の変更 | PM か coder (user OK の後) | §3.4 |
 | 未記録の決定の queue (`$PMD/handoff/pmo-queue.md`) への追記 | **PM** (例外 3、PM 1434) | §7。追記だけ — 行を消すのは記録の pmo |
 
-- pmo が「PM 判断待ち」で返した項目は PM が決めて pmo に戻す。pmo の判断を待たずに PM が自分で書き直さない。
+- pmo が「PM 判断待ち」で返した項目は PM が決めて pmo に戻す (queue の行なら答えの行として queue に足す、§7)。pmo の判断を待たずに PM が自分で書き直さない。
 - 「数行だから自分で速い」は委譲の合図。PM が `$PF` や台帳に Bash で書いていたら止めて pmo に渡す
   (PM 452 — pmo ができた後も PM が書き続けた)。
 
@@ -255,7 +255,7 @@ merge のコマンド、head が動いていた時) は `/drive` §6。
    slot の文面は **merge commit 上のファイルから** 写させる (報告文から写さない)。close / by-design も行を持つ。
 3. pmo の報告で homing N/N と browser sweep NEW 0 を確かめる。
 4. **stale-claim 照合**: 着地した PR 番号と閉じた・変えた slot ID が memory で open / pending / 次 と書かれて
-   いないかの grep を pmo に走らせる。条件: 後段なしの同じ grep が手順 2 で足した ledger 行を拾うこと
+   いないかの grep を、手順 2 の記録の pmo への依頼に含めて走らせる (書いた後に走らせ、hit と control を報告で返させる。§2 の (b))。条件: 後段なしの同じ grep が手順 2 で足した ledger 行を拾うこと
    (positive control)。hit が「着地を open と書いているか」の判定は PM がする。0 が判定を決める grep は
    `/usr/bin/grep` か `git grep -w` (ugrep と `git grep -E '\b'` は無言の 0)。
 5. 影響する lane に通知 (lint の表、rebase の要否、deny が緑に戻った等)。
@@ -280,11 +280,17 @@ merge のコマンド、head が動いていた時) は `/drive` §6。
 
 - 記録は pmo が書く (§3.5)。PM が渡すのは決定の本文と番号 (§7.4) と、索引に載せるかどうか (§7.3)。
 - **未記録の決定は queue に置く** (例外 3、PM 1434): PM は決めた時に、番号 (§7.4)・本文・出典を
-  `$PMD/handoff/pmo-queue.md` に 1 項として追記する。決定の行は `- PM <番号> (MM-DD…` で始め、同じ決定の補足は
-  別の形 (`- PM <番号> (3) の決着 …`、`- PM <番号> の補正 …`) で書く。turn の本文には置かない
-  (compaction と restart で消える)。記録の pmo は queue の行を上から順に `$PF` (と台帳) に書き、書けた行を
-  queue から消し、書けない行があればそこで止まって報告する (書けた行は先頭から連続する)。pmo を起こせない時
-  (起動の失敗・応答なし・上限の引き継ぎ待ち) も queue に足すだけで、PM は `$PF` や台帳を自分で書かない。
+  `$PMD/handoff/pmo-queue.md` に追記する。turn の本文には置かない (compaction と restart で消える)。PM は追記だけで、
+  行を直さない・消さない。`- PM ` で始まる行の形は 2 つだけ (形の正は §7.4 の道具の docstring):
+  - **決定**: `- PM <番号> (MM-DD…): …`。番号を 1 つ使う。
+  - **補足**: 同じ決定への追記 — `- PM <番号> (<k>) の決着 …` / `- PM <番号> の補正 …` / `- PM <番号> の答え …`
+    (記録の pmo が止まった決定への PM の答え)。番号を使わない。
+  記録の pmo は決定の行を上から順に処理する。1 件ごとに、その番号の補足の行 (queue のどこにあっても) を一緒に読み、
+  宛先 (`$PF` と、その決定が名指す台帳・索引) ごとに「既に書かれているか」を確かめてから、無い分だけ書く
+  (途中で止まった前の pmo の続きでも二重に書かない)。全宛先に書けたことを確かめてから、その決定の行と補足の行を
+  queue から消す (消す直前に queue を読み直し、後ろに足された行は残す)。答えの無い判断が要る決定では、そこで止まって
+  報告し、後ろの決定に進まない (書けた決定は先頭から連続する)。pmo を起こせない時 (起動の失敗・応答なし・上限の
+  引き継ぎ待ち) も queue に足すだけで、PM は `$PF` や台帳を自分で書かない。
 - pmo への依頼文と、例外として PM 自身が書く本文 (§3.5 例外 1 の commit message 等) は、backtick や `$()` を
   含むので quoted heredoc (`<<'EOF'`) か Python file で作る。`echo "…"` / `printf "…"` に渡さない (10-31、
   ID が空文字に化けた)。scratch は scratchpad に残し、作ってすぐ消さない。
@@ -337,15 +343,15 @@ python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/portfolio_archive.
 
 ### 7.4 次の判断番号 (PM 464)
 
-次の判断番号は **`$PF` (本体) の最後の `Next decision: <数字>` の数字** だけが正。読み方は 1 つ:
-`/usr/bin/grep -oE 'Next decision: [0-9]+' /Users/kazuaki/repos/send.sh/elidex-pm-trial/PORTFOLIO-2026-10-26.md | tail -n 1`。
-出力が空なら番号を決めず、pmo に本体と直前の移送を確かめさせる。archive・索引・glob (`PORTFOLIO-*.md`) からは読まない
-(archive も `Next decision:` を含み、glob では本体より後ろに並ぶ)。§7.2 の道具は最後の番号の行を本体に残し、移送の前後で同じことを確かめる。
-番号は決めた時に振る (PM 1434): 上の読みの数 `N` に、queue (§7) に残っている決定の行の数 `K` を足した `N + K`。
-`K` の読み方は 1 つ: `/usr/bin/grep -cE '^- PM [0-9]+ \([0-9]{2}-[0-9]{2}[)、]' /Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/pmo-queue.md`
-(補足の行は数えない)。振る前に control: queue の決定の行の最大の番号 + 1 が `N + K` と等しいこと (queue が空なら
-`K` = 0)。合わなければ番号を振らず、照合の pmo (§2) を起こす。渡したがまだ `$PF` に書かれていない番号も
-queue に残るので `K` に入り、二重に振られない。MEMORY Active state と handoff block は番号を持たず、ここを指す。
+次の判断番号は **道具の出力だけ** が正 (PM 1434): `python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/next_decision.py` が出す
+`next decision: <N + K>`。`N` は `$PF` (本体) の最後の `Next decision: <数字>` (= `$PF` にまだ書かれていない最初の番号)、
+`K` は queue (§7) に残っている決定の行の数。番号は決めた時にこの出力で振り、その番号の決定の行を queue に足す。
+渡したがまだ `$PF` に書かれていない番号も queue に残るので `K` に入り、二重に振られない。道具が exit 2 で拒んだ時
+(`$PF` に印が無い、形の分からない `- PM ` の行、決定の番号の抜け・重複・書き済み) は番号を振らず、照合の pmo (§2) を起こす。
+判定の中身と fixture は道具の docstring と `--self-test` が正。
+記録の pmo は決定を 1 件 `$PF` に書くごとに、その後に `Next decision: <番号 + 1>` の行を置く (補足では進めない)。
+archive・索引・glob (`PORTFOLIO-*.md`) からは読まない (archive も `Next decision:` を含み、glob では本体より後ろに並ぶ)。
+§7.2 の道具は最後の番号の行を本体に残し、移送の前後で同じことを確かめる。MEMORY Active state と handoff block は番号を持たず、ここを指す。
 
 ## 8. Pre-flight (提案・指示・slot 文面を出す前の 1 行チェック)
 
