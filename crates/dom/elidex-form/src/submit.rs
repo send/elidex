@@ -164,7 +164,7 @@ pub fn build_form_submission(
                 // the element's value attribute, if there is one; otherwise
                 // null").  NOT `fcs.value`, which holds the display LABEL: the
                 // implementation-defined "Submit" string is substituted there
-                // for an empty/absent value attribute (§4.10.5.1.18 "the
+                // for an absent value attribute (§4.10.5.1.18 "the
                 // button's label … otherwise … 'Submit'"), and that label must
                 // not leak into the submitted value (e.g. `btn.value = ""`
                 // submits empty, not "Submit").

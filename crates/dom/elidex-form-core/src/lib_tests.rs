@@ -39,6 +39,18 @@ fn submit_button_custom_label() {
 }
 
 #[test]
+fn input_button_label_preserves_explicit_empty_value() {
+    for input_type in ["submit", "reset"] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", input_type);
+        attrs.set("value", "");
+        let state = FormControlState::from_element("input", &attrs).unwrap();
+        assert_eq!(state.value, "", "{input_type}");
+        assert_eq!(state.default_value, "");
+    }
+}
+
+#[test]
 fn button_element() {
     let attrs = Attributes::default();
     let state = FormControlState::from_element("button", &attrs).unwrap();

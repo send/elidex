@@ -202,14 +202,17 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             // Range must continuously correct that (§4.10.5.1.13).
             recorrect_range(&mut fcs);
         } else {
-            // HTML §4.10.5.1.18 (submit) / §4.10.5.1.20 (reset) default
-            // button label substitution — matches the `from_input_element`
-            // path at createElement time.
-            let displayed: &str = match fcs.kind {
-                FormControlKind::SubmitButton if raw.is_empty() => "Submit",
-                FormControlKind::ResetButton if raw.is_empty() => "Reset",
-                _ => raw,
-            };
+            let displayed = new_value.unwrap_or_else(|| {
+                if dom
+                    .world()
+                    .get::<&TagType>(node)
+                    .is_ok_and(|tag| tag.0 == "input")
+                {
+                    fcs.kind.absent_input_value()
+                } else {
+                    ""
+                }
+            });
             // HTML §4.10.5: "When the value content attribute is added,
             // set, or removed, if the control's dirty value flag is false,
             // the user agent must set the value of the element to the value

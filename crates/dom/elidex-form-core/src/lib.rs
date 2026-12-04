@@ -226,6 +226,17 @@ impl FormControlKind {
         )
     }
 
+    /// Display value of an input without a `value` attribute. Submit and reset
+    /// buttons use implementation-defined labels (HTML §4.10.5.1.18 and §4.10.5.1.20).
+    #[must_use]
+    pub fn absent_input_value(self) -> &'static str {
+        match self {
+            Self::SubmitButton => "Submit",
+            Self::ResetButton => "Reset",
+            _ => "",
+        }
+    }
+
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
@@ -847,14 +858,10 @@ impl FormControlState {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
         let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
             .unwrap_or(FormControlKind::TextInput);
-        let raw_value = attrs.get("value").unwrap_or("").to_string();
-        let value = if kind == FormControlKind::SubmitButton && raw_value.is_empty() {
-            "Submit".to_string()
-        } else if kind == FormControlKind::ResetButton && raw_value.is_empty() {
-            "Reset".to_string()
-        } else {
-            raw_value.clone()
-        };
+        let raw_value = attrs.get("value");
+        let value = raw_value
+            .unwrap_or_else(|| kind.absent_input_value())
+            .to_owned();
         let checked = attrs.contains("checked");
         let char_count = value.chars().count();
         let mut state = Self {
@@ -863,7 +870,7 @@ impl FormControlState {
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: raw_value,
+            default_value: raw_value.unwrap_or_default().to_owned(),
             char_count,
             value,
             checked,
