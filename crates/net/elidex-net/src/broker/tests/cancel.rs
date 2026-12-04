@@ -427,7 +427,14 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
 /// after the renderer has seen the ack can still be refused with
 /// `"too many concurrent fetches"` while the aborted worker is winding
 /// down.  Capacity 1 + a worker parked in middleware makes the ordering
-/// deterministic: no sleeps, only channel hand-offs.
+/// deterministic: ordering is by channel hand-offs, and "B stays
+/// pending" is a bounded poll, not a sleep that fixes an order.
+///
+/// Progress is conditional on the synchronous
+/// `NetworkMiddleware::on_request` returning: worker A stays inside
+/// `on_request` until the gate opens, and B can only run once A's
+/// worker is released.  Whether that is a contract is decided in slot
+/// `#11-network-middleware-on-request-termination-contract`.
 #[test]
 fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     use super::super::handle::spawn_network_process_with_limit;
@@ -493,31 +500,56 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     }
     assert!(saw_aborted, "synth aborted ack not delivered");
 
-    // B: issued strictly after the ack was observed.
+    // B: issued strictly after the ack was observed.  With capacity 1
+    // the physical worker bound is still full (worker A is parked), so
+    // the fixed implementation leaves B pending rather than rejecting
+    // it; it must not come back as "too many concurrent fetches".
     let b_id = renderer.fetch_async(request("/b", probe_port));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let mut b_result = None;
-    while b_result.is_none() && std::time::Instant::now() < deadline {
-        for ev in renderer.drain_events() {
-            if let NetworkToRenderer::FetchResponse(rid, result) = ev {
-                if rid == b_id {
-                    b_result = Some(result);
+    let poll_b = |renderer: &NetworkHandle, wait: Duration| {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            for ev in renderer.drain_events() {
+                if let NetworkToRenderer::FetchResponse(rid, result) = ev {
+                    if rid == b_id {
+                        return Some(result);
+                    }
                 }
             }
-        }
-        if b_result.is_none() {
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
-    }
-    let b_result = b_result.expect("fetch B received no reply");
-    if let Err(msg) = &b_result {
+    };
+    let refused = |result: &Result<crate::Response, String>| matches!(result, Err(msg) if msg.contains("too many concurrent fetches"));
+
+    // Short window: B stays pending (no reply), or replies with
+    // something other than a capacity refusal.  The pending check is a
+    // bounded poll, not a sleep that fixes an order.
+    let early = poll_b(&renderer, Duration::from_millis(300));
+    if let Some(result) = &early {
         assert!(
-            !msg.contains("too many concurrent fetches"),
-            "fetch issued after the cancel ack was refused for capacity: {msg:?}"
+            !refused(result),
+            "fetch issued after the cancel ack was refused for capacity: {result:?}"
         );
     }
 
+    // Open A's gate: worker A leaves `on_request`, unwinds, and its
+    // physical slot is released, so B may now run.
     drop(release_guard);
+
+    let b_result = match early {
+        Some(result) => result,
+        None => poll_b(&renderer, Duration::from_secs(5))
+            .expect("fetch B received no reply after worker A was released"),
+    };
+    assert!(
+        !refused(&b_result),
+        "fetch issued after the cancel ack was refused for capacity: {b_result:?}"
+    );
+    let response = b_result.expect("fetch B must succeed once worker A is released");
+    assert_eq!(response.status, 200, "probe server answers 200");
+
     np.shutdown();
     probe_thread.join().unwrap();
 }
