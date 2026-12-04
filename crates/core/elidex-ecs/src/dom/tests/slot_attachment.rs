@@ -545,3 +545,40 @@ fn broken_foreign_parent_invalidates_every_subscribing_attachment() {
         assert_eq!(dom.checked_composed_children(slot), (vec![local], Ok(())));
     }
 }
+
+#[test]
+fn shared_flatten_reuses_dirty_attachment_across_forwarding_siblings() {
+    for width in [16, 32] {
+        let mut dom = EcsDom::new();
+        let (a, a_root, other_slot) = manual_host(&mut dom);
+        let b = elem(&mut dom, "section");
+        assert!(dom.append_child(a_root, b));
+        let b_root = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
+        let outer = elem(&mut dom, "slot");
+        assert!(dom.append_child(b_root, outer));
+        let mut leaves = Vec::new();
+        for _ in 0..width {
+            let inner = elem(&mut dom, "slot");
+            let leaf = elem(&mut dom, "i");
+            assert!(dom.append_child(b, inner));
+            assert!(dom.append_child(inner, leaf));
+            leaves.push(leaf);
+        }
+        let x = elem(&mut dom, "span");
+        assert!(dom.append_child(a, x));
+        dom.slot_assign(other_slot, vec![x]).unwrap();
+        dom.prepare_slot_projections();
+        assert!(dom.remove_child(a, x));
+        assert!(dom.append_child(a, x));
+
+        let [installs, shared] = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
+        assert_eq!(dom.assigned_nodes(outer, true), leaves);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs, shared + 1]);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds + 1);
+        assert_eq!(dom.assigned_nodes_exclusive(outer, true), leaves);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs + 1, shared + 1]);
+        assert_eq!(dom.assigned_nodes_exclusive(outer, true), leaves);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds + 2);
+    }
+}

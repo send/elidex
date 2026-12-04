@@ -847,3 +847,33 @@ fn borrowed_slot_methods_reject_foreign_slot_local_name() {
     vm.unbind();
     assert_eq!(result, JsValue::Boolean(true));
 }
+
+#[test]
+fn flattened_slot_bindings_expand_shadow_fallback_but_keep_document_slots() {
+    assert_eq!(
+        run("
+            var host = document.createElement('div');
+            document.body.appendChild(host);
+            var outer = document.createElement('slot');
+            host.attachShadow({mode:'open'}).appendChild(outer);
+            var inner = document.createElement('slot');
+            var text = document.createTextNode('before');
+            var leaf = document.createElement('li');
+            outer.appendChild(inner);
+            inner.appendChild(text);
+            inner.appendChild(leaf);
+            var nodes = outer.assignedNodes({flatten:true});
+            var elements = outer.assignedElements({flatten:true});
+            var fallback = outer.assignedNodes().length === 0 &&
+                outer.assignedElements().length === 0 && nodes.length === 2 &&
+                nodes[0] === text && nodes[1] === leaf &&
+                elements.length === 1 && elements[0] === leaf;
+            host.appendChild(inner);
+            nodes = outer.assignedNodes({flatten:true});
+            elements = outer.assignedElements({flatten:true});
+            fallback && nodes.length === 1 && nodes[0] === inner &&
+                elements.length === 1 && elements[0] === inner ? 'ok' : 'wrong'
+        "),
+        "ok"
+    );
+}
