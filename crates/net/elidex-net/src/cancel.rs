@@ -22,8 +22,7 @@
 //! With a [`CancelHandle`] threaded through `NetClient::send`
 //! and `HttpTransport::send`, `cancel()` drops the underlying
 //! hyper future immediately via `tokio::select!`, the
-//! `FetchInflightGuard` decrements the counter, and subsequent
-//! fetches are unblocked.
+//! worker exits, and the broker can start the next waiting fetch.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

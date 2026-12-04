@@ -3,7 +3,7 @@
 //! map bounded.
 //!
 //! Worker threads spawned by `dispatch::NetworkProcessState::handle_fetch`
-//! own a [`FetchInflightGuard`] (decrements `inflight_fetches` on
+//! own a [`FetchInflightGuard`] (notifies the broker on
 //! drop) and a [`CancelMapEntryGuard`] (removes the
 //! `(client_id, FetchId)` entry on drop, including unwind paths).
 //! Without those guards a worker panic anywhere in the hot path
@@ -32,13 +32,13 @@ use super::FetchId;
 /// R1).
 pub(super) type CancelMap = Arc<std::sync::Mutex<HashMap<(u64, FetchId), crate::CancelHandle>>>;
 
-/// RAII guard that decrements the inflight fetch counter on drop.
+/// Wakes the broker to start a waiting request on worker exit.
 /// Ensures the counter is decremented even if the fetch thread panics.
-pub(super) struct FetchInflightGuard(pub(super) Arc<std::sync::atomic::AtomicUsize>);
+pub(super) struct FetchInflightGuard(pub(super) crossbeam_channel::Sender<()>);
 
 impl Drop for FetchInflightGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.0.send(());
     }
 }
 

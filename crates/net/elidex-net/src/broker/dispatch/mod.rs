@@ -5,7 +5,7 @@
 //! OS thread spawned by [`super::handle::spawn_network_process`]
 //! and owns the [`NetworkProcessState`] for the broker's lifetime.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,6 +41,7 @@ pub(super) fn network_process_main(
         // latency; 1-second timeout ensures periodic cleanup when idle.
         {
             let mut sel = crossbeam_channel::Select::new();
+            sel.recv(&state.worker_done_rx);
             sel.recv(&control_rx);
             sel.recv(&request_rx);
             for handle in state.ws_handles.values() {
@@ -75,6 +76,9 @@ pub(super) fn network_process_main(
             }
         }
 
+        state.active_workers -= state.worker_done_rx.try_iter().count();
+        state.start_waiting_fetches(&client);
+
         // 3. Forward WS/SSE events from I/O threads to renderers.
         state.forward_ws_events();
         state.forward_sse_events();
@@ -99,12 +103,12 @@ struct NetworkProcessState {
     ws_handles: HashMap<(u64, u64), WsHandle>,
     /// Active SSE connections: `(client_id, conn_id)` → `SseHandle`.
     sse_handles: HashMap<(u64, u64), SseHandle>,
-    /// Upper bound on [`Self::inflight_fetches`]; a `Fetch` arriving
-    /// at the bound is refused with `"too many concurrent fetches"`.
-    /// Production passes [`MAX_CONCURRENT_FETCHES`].
+    /// Upper bound applied separately to admission entries and active workers.
     max_concurrent_fetches: usize,
-    /// Counter of in-flight fetch threads (for limiting concurrency).
-    inflight_fetches: Arc<std::sync::atomic::AtomicUsize>,
+    active_workers: usize,
+    worker_done_tx: crossbeam_channel::Sender<()>,
+    worker_done_rx: crossbeam_channel::Receiver<()>,
+    waiting: VecDeque<(u64, FetchId, Request, crate::CancelHandle)>,
     /// In-flight fetch cancellation tokens, keyed by
     /// `(client_id, FetchId)` (see [`CancelMap`] for why the
     /// composite key is required for cross-client cancel
@@ -131,12 +135,16 @@ struct NetworkProcessState {
 
 impl NetworkProcessState {
     fn new(max_concurrent_fetches: usize) -> Self {
+        let (worker_done_tx, worker_done_rx) = crossbeam_channel::unbounded();
         Self {
+            worker_done_tx,
+            worker_done_rx,
+            waiting: VecDeque::new(),
             max_concurrent_fetches,
             clients: HashMap::new(),
             ws_handles: HashMap::new(),
             sse_handles: HashMap::new(),
-            inflight_fetches: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            active_workers: 0,
             cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
             pending_teardowns: Vec::new(),
         }
@@ -284,14 +292,8 @@ impl NetworkProcessState {
         }
     }
 
-    /// Trigger true cancellation for an in-flight fetch
-    /// (R7.1): pull the per-fetch [`crate::CancelHandle`] out of
-    /// the map and call `cancel()` so the worker thread's
-    /// `tokio::select!` aborts the in-flight hyper future
-    /// immediately.  The worker's `FetchInflightGuard` then
-    /// drops on exit, releasing the `MAX_CONCURRENT_FETCHES`
-    /// slot for subsequent fetches (no more saturation under
-    /// cancel-spam workloads).
+    /// Removing the entry returns logical capacity before acknowledging
+    /// cancellation. The worker retains its physical slot until it exits.
     ///
     /// The synthesised `Err("aborted")` reply still fires here
     /// so the renderer-side `pending_fetches.remove(id)`
@@ -319,7 +321,7 @@ impl NetworkProcessState {
     /// this `remove` returns `None` and the cancel-trigger
     /// becomes a no-op (the JS Promise was already settled by
     /// the real reply).
-    fn handle_cancel_fetch(&self, cid: u64, fetch_id: FetchId) {
+    fn handle_cancel_fetch(&mut self, cid: u64, fetch_id: FetchId) {
         // Tolerate poison: a worker panic while *holding* the
         // cancel-token lock would poison this mutex; bringing
         // down the broker thread on every subsequent
@@ -333,6 +335,8 @@ impl NetworkProcessState {
             .remove(&(cid, fetch_id))
         {
             token.cancel();
+            self.waiting
+                .retain(|(owner, id, _, _)| (*owner, *id) != (cid, fetch_id));
         }
         if let Some(tx) = self.clients.get(&cid) {
             let _ = tx.send(NetworkToRenderer::FetchResponse(
@@ -342,20 +346,19 @@ impl NetworkProcessState {
         }
     }
 
-    fn handle_fetch(&self, cid: u64, fetch_id: FetchId, request: Request, client: &Arc<NetClient>) {
-        // Note: SSRF validation for fetch is handled by NetClient::send() which
-        // checks validate_url() internally (respecting allow_private_ips config).
-        // WS/SSE need broker-level SSRF because their I/O threads bypass NetClient.
-        let client = Arc::clone(client);
-        let tx = self.clients.get(&cid).cloned();
-        let inflight = Arc::clone(&self.inflight_fetches);
-        // Atomically increment and check — avoids TOCTOU between load and add.
-        // Note: the broker is single-threaded so the race is theoretical, but
-        // this pattern is correct regardless of future threading changes.
-        let prev = inflight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if prev >= self.max_concurrent_fetches {
-            inflight.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some(tx) = tx {
+    fn handle_fetch(
+        &mut self,
+        cid: u64,
+        fetch_id: FetchId,
+        request: Request,
+        client: &Arc<NetClient>,
+    ) {
+        let mut entries = self
+            .cancel_tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.len() >= self.max_concurrent_fetches {
+            if let Some(tx) = self.clients.get(&cid) {
                 let _ = tx.send(NetworkToRenderer::FetchResponse(
                     fetch_id,
                     Err("too many concurrent fetches".into()),
@@ -363,27 +366,46 @@ impl NetworkProcessState {
             }
             return;
         }
-        // Register a cancel token for this fetch *before* spawning
-        // the worker.  A `CancelFetch` arriving between this insert
-        // and the worker's first await is observed via
-        // `transport.send`'s pre-await `is_cancelled()` fast-path
-        // (no wasted connection checkout).
         let cancel = crate::CancelHandle::new();
+        entries.insert((cid, fetch_id), cancel.clone());
+        drop(entries);
+        self.waiting.push_back((cid, fetch_id, request, cancel));
+        self.start_waiting_fetches(client);
+    }
+
+    /// A cancelled request releases its admission entry before acknowledgement.
+    /// The worker can still be returning from synchronous middleware. Queue
+    /// progress requires `NetworkMiddleware::on_request` to return. Its
+    /// termination contract is tracked by #11-network-middleware-on-request-termination-contract.
+    fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
+        while self.active_workers < self.max_concurrent_fetches {
+            let Some((cid, fetch_id, request, cancel)) = self.waiting.pop_front() else {
+                break;
+            };
+            self.active_workers += 1;
+            self.spawn_fetch_worker(cid, fetch_id, request, cancel, Arc::clone(client));
+        }
+    }
+
+    fn spawn_fetch_worker(
+        &self,
+        cid: u64,
+        fetch_id: FetchId,
+        request: Request,
+        cancel: crate::CancelHandle,
+        client: Arc<NetClient>,
+    ) {
+        let tx = self.clients.get(&cid).cloned();
+        let worker_done = self.worker_done_tx.clone();
         let cancel_map = Arc::clone(&self.cancel_tokens);
-        // Tolerate poison on the broker thread (Copilot R5) —
-        // see the matching comment in `handle_cancel_fetch`.
-        cancel_map
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((cid, fetch_id), cancel.clone());
         std::thread::spawn(move || {
             // Drop guards ensure the counter is decremented and
             // the cancel-token entry is removed even on panic
             // (prevents permanent counter leak → fetch starvation,
             // and unbounded growth of the cancel_tokens map past
             // its `MAX_CONCURRENT_FETCHES` bound).
-            let _guard = FetchInflightGuard(inflight);
-            let _cancel_entry = CancelMapEntryGuard {
+            let _guard = FetchInflightGuard(worker_done);
+            let cancel_entry = CancelMapEntryGuard {
                 map: cancel_map,
                 key: (cid, fetch_id),
             };
@@ -393,23 +415,13 @@ impl NetworkProcessState {
                 .build()
                 .expect("failed to create fetch runtime");
             let outcome = rt.block_on(client.send_cancellable(request, Some(&cancel)));
-            // The `CancelMapEntryGuard` drops at the end of this
-            // scope (or on unwind) and removes our entry — a
-            // late `CancelFetch` after this point is a no-op
-            // (the JS Promise was already settled by the
-            // worker's reply).
-            // When the worker observes `Cancelled` it means the
-            // `CancelFetch` handler has already pushed the
-            // synthesised `Err("aborted")` reply to the renderer
-            // — suppress this duplicate so the renderer sees
-            // exactly one reply per fetch with a stable error
-            // message.  Any other outcome (success, real error
-            // from non-cancel paths) is forwarded as before.
+            // CancelFetch already sends the terminal reply on cancellation.
             let result = match outcome {
                 Err(ref e) if e.kind == crate::NetErrorKind::Cancelled => return,
                 Ok(r) => Ok(r),
                 Err(e) => Err(format!("{e:#}")),
             };
+            drop(cancel_entry);
             if let Some(tx) = tx {
                 let _ = tx.send(NetworkToRenderer::FetchResponse(fetch_id, result));
             }

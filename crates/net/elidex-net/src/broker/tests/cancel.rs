@@ -418,17 +418,8 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
 
 /// Slot `#11-broker-cancel-ack-precedes-inflight-release`.
 ///
-/// red: the fix is a CS follow-up (the logical admission slot is owned
-/// solely by the cancel-map entry and returned when the abort is
-/// accepted, not when the worker thread exits).
-///
-/// `handle_cancel_fetch` sends the synthesised `Err("aborted")` ack
-/// before the worker's `FetchInflightGuard` drops.  So a fetch issued
-/// after the renderer has seen the ack can still be refused with
-/// `"too many concurrent fetches"` while the aborted worker is winding
-/// down.  Capacity 1 + a worker parked in middleware makes the ordering
-/// deterministic: ordering is by channel hand-offs, and "B stays
-/// pending" is a bounded poll, not a sleep that fixes an order.
+/// Cancel releases the admission entry before its reply. With one worker,
+/// the next admitted request waits until its predecessor leaves middleware.
 ///
 /// Progress is conditional on the synchronous
 /// `NetworkMiddleware::on_request` returning: worker A stays inside
@@ -521,32 +512,15 @@ fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
             std::thread::sleep(Duration::from_millis(2));
         }
     };
-    let refused = |result: &Result<crate::Response, String>| matches!(result, Err(msg) if msg.contains("too many concurrent fetches"));
-
-    // Short window: B stays pending (no reply), or replies with
-    // something other than a capacity refusal.  The pending check is a
-    // bounded poll, not a sleep that fixes an order.
-    let early = poll_b(&renderer, Duration::from_millis(300));
-    if let Some(result) = &early {
-        assert!(
-            !refused(result),
-            "fetch issued after the cancel ack was refused for capacity: {result:?}"
-        );
-    }
-
-    // Open A's gate: worker A leaves `on_request`, unwinds, and its
-    // physical slot is released, so B may now run.
-    drop(release_guard);
-
-    let b_result = match early {
-        Some(result) => result,
-        None => poll_b(&renderer, Duration::from_secs(5))
-            .expect("fetch B received no reply after worker A was released"),
-    };
+    // Even a successful early reply would exceed the physical worker limit.
     assert!(
-        !refused(&b_result),
-        "fetch issued after the cancel ack was refused for capacity: {b_result:?}"
+        poll_b(&renderer, Duration::from_millis(300)).is_none(),
+        "B must remain pending until A leaves synchronous middleware"
     );
+
+    drop(release_guard);
+    let b_result = poll_b(&renderer, Duration::from_secs(5))
+        .expect("fetch B received no reply after worker A was released");
     let response = b_result.expect("fetch B must succeed once worker A is released");
     assert_eq!(response.status, 200, "probe server answers 200");
 

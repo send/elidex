@@ -548,13 +548,8 @@ impl NetworkHandle {
     /// the cancelling renderer where the absent pending-fetch
     /// entry causes it to be silently dropped.
     ///
-    /// On the worker side, the broker drives true cancellation:
-    /// the per-fetch `CancelHandle` aborts the in-flight hyper
-    /// future immediately, the `FetchInflightGuard` releases the
-    /// `MAX_CONCURRENT_FETCHES` slot promptly, and the worker
-    /// suppresses its own duplicate reply on observing
-    /// `NetErrorKind::Cancelled` so the renderer sees exactly one
-    /// terminal reply per fetch.
+    /// The broker releases admission capacity before sending its aborted reply.
+    /// The worker observes the cancel handle and releases physical capacity on exit.
     ///
     /// Returns `true` if the cancel was queued, `false` if the
     /// broker is disconnected, or `false` once this handle has
