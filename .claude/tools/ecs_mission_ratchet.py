@@ -35,7 +35,7 @@ in an allowlisted environment (`_materialise_env`) and in the repository's own o
 environment only PATH, HOME, TMPDIR and the locale pass; the global and system config and attributes, the attribute
 source and every other GIT_* variable are blocked), loads `<sha>`'s own copy of this module from there, overrides exactly two
 locators in it (`repo_root_of`, `tracked_files`) and runs its `main([])`. So `<sha>`'s classifier, `SELF_FILES` and
-allowlist decide, and nothing is read relative to `__file__` (it is '<stdin>' under `python3 -`). Exit 0 ok, or no
+allowlist decide, and nothing is read relative to `__file__` (the pre-push hook launches a temporary copy). Exit 0 ok, or no
 ratchet at `<sha>` because it was cut before the ratchet reached refs/remotes/origin/main; 1 findings, or the branch
 deleted the ratchet, or `<sha>` has no ratchet and shares no history with origin/main; 2 usage; 3 error (materialising, loading, a missing interface name, any exception or a return
 value other than 0 / 1 from `<sha>`'s code). The temp dir is removed on every exit, SIGTERM and SIGHUP included, on the main thread (the hook's case).
