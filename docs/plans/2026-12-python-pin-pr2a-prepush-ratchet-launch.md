@@ -1,4 +1,4 @@
-# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 3, 2026-12-05)
+# PR-2a plan — the pre-push hook launches the ratchet by path, admitted first (python-pin program, draft 4, 2026-12-05)
 
 ## §0 Status
 
@@ -10,9 +10,10 @@ branch `ci-python-pin-pr2-plan` at `132522db`; `main` holds an earlier draft unt
 **Hook plan of record**: `docs/plans/2026-11-agent-neutral-git-guards-p1a.md` ("P1a"; landed with #810), whose
 II9, D5 and F table this plan amends. **Base**: `origin/main` at **`84d70d0e`** (#871, 2026-12-04); every file,
 line and count below was read or measured there on 2026-12-04, by the command beside it or in §13, except §13
-M1, re-measured at draft 1 (`b4e93693`) on 2026-12-05. Lines are cited with the text that finds them.
+M1, re-measured at draft 1 (`b4e93693`) on 2026-12-05, and M6, measured at draft 4 on scratch scripts. Lines are cited with the text that finds them.
 **Draft 2** applies the plan-review r1 dispositions F1–F8 (`elidex-pm-trial/handoff/ci-tools-python-pin/pr2a-plan-review/r1-b4e93693.md`).
 Draft 3 (2026-12-05): plan-review r1 Step 4.5 re-review G1–G8.
+Draft 4 (2026-12-05): plan-review r1 Step 4.5 H1–H5; H11's static half replaced by an xtrace check (layer change).
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -61,7 +62,7 @@ Body §2 defines I1–I7. PR-2a's share:
 | pair | mechanism | held by |
 |---|---|---|
 | I2 × the hook (admission) | the hook runs the pinned commit's reader before the ratchet; only `admitted` leads to a launch | H1, H2 |
-| I2 × the launch (one `PATH` search, one path) | `PATH` is searched once: `command -v python3` gives one absolute path `<py>`, and both the admission and the launch run that path; no absolute answer is O3 (§4.2 step 3). The hook pins a path, not an interpreter: a shim or symlink at `<py>` selects its target on each run (§10) | H11; HM10, HM11 |
+| I2 × the launch (one `PATH` search, one path) | `PATH` is searched once: `command -v python3` gives one absolute path `<py>`, and both the admission and the launch run that path; no absolute answer is O3 (§4.2 step 3). The hook pins a path, not an interpreter: a shim or symlink at `<py>` selects its target on each run (§10) | H11 (its dynamic half and its xtrace check); HM10–HM12 |
 | I2 × I5 | the run that prints the refusal is the run whose status withholds admission; no launch follows a printed refusal | H2; HM2 |
 | I2 × I7 | the tests' admission runs on refused versions reach the refusal's oracle, so they run under `isolated_mise_env` with a fake `mise` | the sentinel logs of H2, H7, H8 |
 | I2 × F | a launch happens only on O1; each way of not admitting has its own direction (O2, O3 warn and pass; O4–O7 reject, §4.3) | H2–H6; HM2, HM4 |
@@ -125,7 +126,10 @@ After the ref rules, for a non-empty set of pushed shas (an empty push runs noth
    (§4.4). Otherwise
    `<py> -I -S <tmp>/scripts/python_pin.py` — the driver's form; the flags are the helper's `READER_LAUNCH`
    (NEW). The hook keeps the exit status and the captured stderr and classifies the pair (status, last stderr
-   line) by §4.3. This step replaces today's `python3 -I -c ''` probe.
+   line) by §4.3. This step replaces today's `python3 -I -c ''` probe. `<py>` is the first word of the admission
+   and of the launch (no prefix command), and the stderr is captured by a redirection on that simple command or by
+   a command substitution of it: a redirection on an enclosing group or function call would also capture bash's
+   trace of the admission, which H11's xtrace check reads from the hook's stderr (§6; measured, §13 M6).
 4. **Launches by path**, only on O1, with the same `<py>`: `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py
    --rev <sha>` per distinct sha, its report on stderr; exit codes mapped as today (0 pass; 1, 2, 3 and anything
    else reject, the F table's II9 rows). `PATH` is not searched again: the launch runs the path step 3 admitted
@@ -257,7 +261,7 @@ between the options (the same lens). W names the way back.
 | X22i | a worktree reader that exits 0 while the pinned commit's refuses | the pinned one decides (O2) | security by structure |
 | X22j | the ref moves between the reads (direct-run fallback) | all three blobs from the first id | — |
 | X22k | every exit, and `TERM` during the ratchet | the temporary directory is gone | — |
-| X22l | a second `python3` appears earlier on `PATH` while the reader runs | the launch is the admitted `<py>`; the second is never run | I2 × the launch |
+| X22l | a second `python3` appears earlier on `PATH` while the reader runs | the launch is the admitted `<py>`; the second is never run; bash's trace of the run names `python3` only in `command -v python3` and as `<py>` | I2 × the launch |
 
 ---
 
@@ -271,9 +275,12 @@ commit carries, beside the stub ratchet it carries today, a pin file and a copy 
 `sys.version_info`, logs its argv to `python3_argv.jsonl`, and for any other argument execs the real interpreter.
 The fake that H1 and H11 need is the githooks sandbox module's (`githooks_testlib.py`, NEW there): a `python3`
 in a directory of its own on the child's `PATH` that appends `[sys.argv[0]] + argv` to its own log, optionally
-writes the second `python3` of H11 while it is running the reader, then execs the helper's fake (written in a
-directory off `PATH`) with the same argv. The helper's `_FAKE_PYTHON3`, `read_python3_argv` and the
-`python3_argv.jsonl` format stay as they are (the driver's suite reads them, `scripts/test_python_suites_driver.py`
+writes the second `python3` of H11 while it is running the reader, then execs the helper's fake: the link
+`write_fake_python3` makes in a directory off `PATH`, exec'd by that link's path with that path as argv[0] and
+the rest of the argv unchanged — `_FAKE_PYTHON3` finds `fake_python3.version` and its log through the directory
+of `sys.argv[0]`. Its shebang is `sys.executable`, as `_wrapper` writes the helper's: `/usr/bin/env python3`
+would search the child's `PATH`, where the first `python3` is this fake itself. The helper's `_FAKE_PYTHON3`,
+`read_python3_argv` and the `python3_argv.jsonl` format stay as they are (the driver's suite reads them, `scripts/test_python_suites_driver.py`
 at `H.read_python3_argv(b)`). Children that can reach the refusal (H2, H7, H8) take `isolated_mise_env` with a
 fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the helper through the one constant
 `"scripts/python_pin_testing.py"`.
@@ -282,7 +289,7 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 |---|---|---|
 | **H1** admitted | a real `git push` with the fake on the pin: the logged argv are exactly `READER_LAUNCH` + `<tmp>/scripts/python_pin.py`, then `-I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` per distinct sha; the stub ratchet's log holds each sha once; the hook's text holds no version triple (X22a) | yes (the launch is stdin) |
 | **H2** version mismatch | the fake on each of `refused_versions(pin)`: exit 0, the reader's exit line and W with the O2 cause on stderr, the exit line before W (its offset in stderr is the smaller), the stub's log empty, the sentinel log empty (X22b) | yes |
-| **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), no fake `python3` run (their logs empty). "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`; the test lists them beside the hook's text), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd; the function form exports `BASH_FUNC_python3%%` | yes (the text changes) |
+| **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), the stub's log empty. The no-answer, relative-entry and function forms run no fake `python3` (their logs empty); the third form's `python3` (exits 1, prints nothing) is run once, for the admission. "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`; the test lists them beside the hook's text), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd. The function form exports `BASH_FUNC_python3%%` and runs the hook as `bash <hook>` directly, not through `git push`: the T5 wrapper `direct` writes is `#!/bin/sh`, and where `/bin/sh` is dash (Linux CI) dash drops `BASH_FUNC_` names from the environment it passes on, so the hook's bash would see no function and the form would test nothing there (§13 M6) | yes (the text changes) |
 | **H4** pin-file error | X22d: rejected; the message names the commit's pin file | yes |
 | **H5** internal error / contradiction | X22e, X22f, with stub readers at the pinned commit | yes |
 | **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j | yes |
@@ -290,22 +297,44 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 | **H8** bare source | X22h: a bare clone holding the commits, `git push` run inside it (not a worktree pushing to a bare remote, which exercises nothing here); the refused-version case under `isolated_mise_env`, the sentinel log empty | yes |
 | **H9** cleanup | X22k: after each of H1–H8 and H11 no directory of the hook remains under the child's `TMPDIR` | yes |
 | **H10** the `--rev` test | every `--rev` case runs through the one launch helper; the signal case is false when the child ends before the target (control: a ratchet text that exits at once) | yes |
-| **H11** one `PATH` search | X22l, two halves. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Static** (bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see): *outside comments and quoted strings, the hook's text contains the word `python3` exactly once, and that occurrence is the one in `command -v python3`* — measured by the tokenizer below | yes (the launch is stdin) |
+| **H11** one `PATH` search | X22l, two halves on one push. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Xtrace**: the same push runs the hook with bash's xtrace on, and the trace passes the check below. The halves see different things: bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see and the trace shows as the word `python3`; a run inside a child process (`sh -c 'python3 …'`) is not in the hook's trace, and the dynamic half sees it (the second fake runs). The xtrace check also runs on H1's push | yes (the launch is stdin) |
 
-**H11's static half, exactly.** A small tokenizer in `test_githooks.py` reads the hook's text once, left to
-right, and keeps or drops each character:
-- outside quotes, `\` drops itself and the next character; `#` at the start of a word (the line's start, or after
-  a blank or one of `;` `&` `|` `(` `)`) drops the rest of the line;
-- `'…'` and `$'…'` are dropped whole;
-- inside `"…"` the literal text and its `\` escapes are dropped, but `$(…)` and `` `…` `` are kept and scanned by
-  the same rules (nesting counted), so a command substitution in a quoted argument is still seen;
-- everything else, here-document bodies included, is kept.
-The kept text must match `(?<![A-Za-z0-9_])python3(?![A-Za-z0-9_])` exactly once, and contain
-`command -v python3` exactly once. It must trip on each of the spellings `env python3`, `exec python3`, `command python3`,
-`"$(type -P python3)"`, `p=python3; "$p"` (each a one-line mutant of the hook, run through the assertion alone),
-and on HM10 and HM11. It must not trip on the lines that name `python3` as text: the header comment, W's causes
-and both remedies (§4.4) — the test checks that the unstripped text names `python3` in each of them, so the pass
-is the tokenizer's doing. At the base it fails (two by-name launches and no `command -v`).
+**H11's xtrace check, exactly.** The push's environment carries `BASH_ENV=<f>`, a file of two lines,
+`PS4='+<nonce> '` and `set -x`, `<nonce>` a random hex string drawn per run. The hook's bash reads it before the
+hook's first line, so xtrace is on from there; the hook's text, argv and T5 wrapper are unchanged. Why this form:
+`BASH_XTRACEFD` exists from bash 4.1 only, and the hook runs on the first `bash` on `PATH`, which on macOS can be
+`/bin/bash` 3.2 — so the trace shares the hook's stderr and the nonce tells it apart; `PS4` is not passed through
+the environment, because bash 4.4 and later running as root do not inherit it (bash's `COMPAT`, item 55; a CI
+container may run as root); `bash -x <hook>` would need a wrapper other than T5's and a `PS4` all the same.
+- **Trace lines** are the stderr lines matching `^\++<nonce> ` (bash repeats `PS4`'s first character per level,
+  so a command in `$(…)` shows `++`). Each is split by `shlex.split` (POSIX mode); a trace line that does not
+  split and contains `python3` fails the check. A word `NAME=value` (an assignment as xtrace shows it) is read as
+  its value.
+- **(a)** exactly one traced command is the three words `command -v python3`;
+- **(b)** in every other traced command, every word whose basename is `python3` is exactly `<py>`, the absolute
+  path the test resolves before the push (`shutil.which("python3", path=<the child's PATH>)`, the githooks
+  fake's);
+- **(c)** the traced commands whose first word (after leading assignment words) is `<py>` equal, in order and
+  word for word, the githooks fake's log entries (`[sys.argv[0]] + argv`), and the list is not empty. The
+  admission at least is traced, so an empty or broken trace cannot pass (the negative control);
+- **(d)** the trace holds the hook's final `exit 0`.
+
+**Prefixes.** No list of prefix commands: (b) reads every word of a traced command, not only the first, so
+`env python3`, `exec python3`, `command python3`, `nohup python3` or `X=1 python3` trip it on the word `python3`
+wherever it stands. A prefix that runs the admitted path (`env "$py" …`) passes (b) and fails (c): the fake logs a
+run that no traced command starts with `<py>`. §4.2 step 3 makes `<py>` the first word of both runs.
+
+**Switching it off.** The hook's `set -u` does not touch xtrace. A `set +x`, `set +o xtrace` or a redirection of
+the hook's own fd 2 hides what follows it: a `python3` run after it is in the fake's log and not in the trace, so
+(c) fails; with nothing run after it, (d) fails. A redirection on an enclosing group or function call carries the
+trace of the commands inside into the captured text — (c) fails, red, not a silent pass (§4.2 step 3; §13 M6).
+
+**Mutant spellings** (each a one-line mutant of the hook's admission or launch, run through H11's push; each
+killed, with the assertion that trips): HM10 and HM11, (b); `env python3`, `exec python3`, `command python3`,
+(b); `"$(type -P python3)"`, (b) on the traced `type -P python3`; `p=python3; "$p"` and `p="python3"; "$p"`, (b)
+on the assignment's value and on the run; `"${X:-python3}"`, `"python3"`, `\python3`, (b) — xtrace shows the
+expanded word; `sh -c 'python3 …'`, the dynamic half on H11's push (the second fake runs), and (c) on H1's;
+`set +x` before the launch, HM12. At the base the check fails: no `command -v python3`, two by-name runs.
 
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
@@ -314,7 +343,9 @@ HM5 a failed `--show-toplevel` rejects, or prints the worktree remedy with an em
 HM6 the signal case signals without having seen the tree → H10's control. HM7 the three blobs read from the ref
 by name, three times → H6 (X22j). HM8 the `EXIT` trap removed → H9. HM9 a third flag in the admission argv → H1. HM10 the launch searches `PATH` again (`python3` by name) → H11, both halves. HM11 `command -v python3` kept,
 but the admission and the launch run `python3` by name: the admission's search fills bash's command hash before
-the second fake exists and the launch reuses it, so the dynamic half sees nothing → H11's static half.
+the second fake exists and the launch reuses it, so the dynamic half sees nothing → H11's xtrace check (b).
+HM12 `set +x` before the launch → H11's xtrace check (c), (d). The other spellings H11 kills are listed under
+*H11's xtrace check*.
 P1a's own mutation rows that quote the launch text are rewritten to the new text, one for one (§13 M1 lists them).
 
 ---
@@ -323,7 +354,7 @@ P1a's own mutation rows that quote the launch text are rewritten to the new text
 
 **Edit set.**
 - `.claude/tools/githooks/pre-push` — the II9 block and the header comment (which names this plan beside P1a);
-- `.claude/tools/githooks/test_githooks.py` (with H11's tokenizer), `.claude/tools/githooks/githooks_testlib.py`
+- `.claude/tools/githooks/test_githooks.py` (with H11's xtrace check), `.claude/tools/githooks/githooks_testlib.py`
   (the H1/H11 fake, §6);
 - `.claude/tools/test_ecs_mission_ratchet_rev.py` — the launch helper, `RevRepo.run`, `sc_rev_signals`, the two
   docstrings;
@@ -363,7 +394,7 @@ P1a is landed, so each change below is an amendment of a ratified plan; this mem
 | the pair row `F × T` (scope "both"; "a fake `python3` that cannot start cover the warn-and-pass paths") | one fake `python3`: cannot start | "the stub rustfmt and the fake `python3` of the PR-2a plan §6 (cannot start; a version the pin refuses) cover the warn-and-pass paths, fake `gh` errors and the admission's integrity rows (PR-2a plan §4.3 O4–O7) cover refusal" |
 | §4.6 *Tests*, the `test_githooks.py` bullet ("a fake `python3` that exits 1 covers the interpreter-cannot-start path") | a fake that exits 1 | "the scratch `origin/main` also carries a pin file and the live reader (`pin_tree`), and the pin helper's fake `python3` (`write_fake_python3`) covers each admission outcome (the PR-2a plan §6)" |
 | §11 *Provenance*, the command line "`python3 -c ''` (measured without `-I`; the hook runs" | names the probe as what the hook runs | "(measured without `-I`; the hook's start probe until the PR-2a plan's admission step, §4.2)" — the measurement stays a record |
-| §6's control rows "II9 interpreter" and "II9 exit mapping" | the probe's fake | point to H1–H9 and H11 |
+| §6's control rows "II9 interpreter" and "II9 exit mapping" | the probe's fake | point to H1–H9 and H11 (its dynamic half and its xtrace check) |
 
 **What of P1a still holds**, re-read at the base: II8 (an empty push runs nothing); the exit mapping of the
 ratchet's own codes; "every verdict input comes from `<sha>`: the running copy only orchestrates" (§4.5) — the
@@ -408,7 +439,8 @@ None. Two limits are stated ones:
    against `main` and reviewed.
 
 **DoD.**
-- [ ] H1–H11 green; HM1–HM11 killed; each control red at the base where §6 says so;
+- [ ] H1–H11 green; HM1–HM12 killed, and every mutant spelling under §6 *H11's xtrace check* killed by the
+      assertion named there; each control red at the base where §6 says so;
 - [ ] no executable argv and no tracked text launches the ratchet from stdin: §13 M1's three commands, run at
       PR-2a's head (M1 records them at `b4e93693`; the revision argument is replaced), over the population M1
       names, print nothing (P1a's amended sites, §8, no longer quote any of the three texts);
@@ -468,7 +500,18 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   prints nothing; the same search finds both names in `scripts/`).
 - **M5 — this memo.** A-iii §3's grep-pass recipe with both strict flags, on the pin by path → nothing, exit 0;
   `main`'s preflight → exit 1 with the one hard fail of §3.
+- **M6 — the xtrace check and the function form** (draft 4, 2026-12-05, in the session's scratch directory, on
+  `/bin/bash` 3.2.57 and Homebrew bash 5.3.20). A scratch script shaped like §4.2 steps 3–4 (`py=$(command -v
+  python3)`, the admission as `err=$("$py" -I -S … 2>&1 >/dev/null)`, the launch `"$py" -I … --rev abc >&2`,
+  `exit 0`), run as `bash <script>` with `BASH_ENV` as in §6 and a logging fake `python3` first on `PATH`, and a
+  prototype of (a)–(d): the good form passes on both; each of `env python3`, `exec python3`, `command python3`,
+  `"$(type -P python3)"`, `p=python3; "$p"`, `p="python3"; "$p"`, `"${X:-python3}"`, `"python3"`, `\python3`,
+  HM11's two by-name runs, `sh -c 'python3 …'` and `set +x` fails on both. The admission's trace lands on the
+  script's stderr under a redirection on the simple command and under the command substitution; under
+  `{ …; } 2>file` it lands in the file and (c) fails. `env 'BASH_FUNC_python3%%=() { echo f; }' <bash> -c
+  'command -v python3'` → `python3` on both; the same through `/bin/dash -c 'exec /bin/bash -c …'` → the mise
+  shim's path (the function dropped; the reviewer's measurement, reproduced).
 
 **Not measured**: the hook itself (no prototype of the shell was run; steps 1–4 are designed from the measured
-pieces); a real `git push` from a bare repository; signals during the hook; whether any checkout has the hooks
+pieces; M6 ran a scratch script, not the hook, and not under `git push` or as root); a real `git push` from a bare repository; signals during the hook; whether any checkout has the hooks
 installed (the PM's cut-over state); the helper's fake `python3` inside the githooks sandbox.
