@@ -2,7 +2,10 @@ use super::*;
 
 // A one-byte reader forces every CRLF pair to span two reads.
 async fn messages(bytes: &[u8], capacity: usize) -> Vec<(String, String)> {
-    let mut reader = tokio::io::BufReader::with_capacity(capacity, bytes);
+    read_messages(tokio::io::BufReader::with_capacity(capacity, bytes)).await
+}
+
+async fn read_messages(mut reader: impl tokio::io::AsyncBufRead + Unpin) -> Vec<(String, String)> {
     let (_commands, cmd_rx) = crossbeam_channel::unbounded();
     let (evt_tx, events) = crossbeam_channel::unbounded();
     assert!(
@@ -100,4 +103,26 @@ async fn split_utf8_and_initial_bom_are_decoded_after_framing() {
         messages("\u{feff}data: 雪\r\n\r\n".as_bytes(), 1).await,
         [("message".into(), "雪".into())]
     );
+}
+
+#[tokio::test]
+async fn initial_bom_does_not_count_toward_the_line_limit() {
+    let mut counts = Vec::new();
+    for prefix in ["", "\u{feff}"] {
+        for size in [MAX_SSE_LINE_SIZE, MAX_SSE_LINE_SIZE + 1] {
+            let mut stream = prefix.as_bytes().to_vec();
+            stream.extend_from_slice(b"data:");
+            stream.resize(prefix.len() + size, b'x');
+            stream.extend_from_slice(b"\r\n\r\n");
+            // Split the BOM without forcing tiny reads of the 1 MiB payload.
+            let (first, rest) = stream.split_at(2);
+            let events = read_messages(tokio::io::AsyncReadExt::chain(first, rest)).await;
+            for (name, data) in &events {
+                assert_eq!(name, "message");
+                assert_eq!(data.len(), size - b"data:".len());
+            }
+            counts.push(events.len());
+        }
+    }
+    assert_eq!(counts, [1, 0, 1, 0]);
 }

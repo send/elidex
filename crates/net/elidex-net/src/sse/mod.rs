@@ -281,7 +281,8 @@ pub fn parse_sse_events_for_test(streams: &[&str]) -> Vec<SseEvent> {
     events
 }
 
-/// Maximum SSE line size (1 MiB). Lines exceeding this are skipped.
+/// VM-defined limit in bytes of line content, excluding the leading stream BOM
+/// and line delimiters. HTML §9.2.5 specifies no maximum. Longer lines are skipped.
 const MAX_SSE_LINE_SIZE: usize = 1 << 20;
 
 /// Check the SSE command channel and the cancel signal for a close signal.

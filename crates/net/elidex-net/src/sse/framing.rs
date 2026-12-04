@@ -7,7 +7,7 @@ pub(super) struct EventStreamLines {
     line: Vec<u8>,
     skip_lf: bool,
     oversized: bool,
-    saw_first_line: bool,
+    checked_bom: bool,
 }
 
 impl EventStreamLines {
@@ -24,6 +24,12 @@ impl EventStreamLines {
         if !matches!(byte, b'\r' | b'\n') {
             if self.line.len() < MAX_SSE_LINE_SIZE {
                 self.line.push(byte);
+                if !self.checked_bom && self.line.len() == 3 {
+                    self.checked_bom = true;
+                    if self.line == b"\xef\xbb\xbf" {
+                        self.line.clear();
+                    }
+                }
             } else {
                 self.oversized = true;
             }
@@ -31,16 +37,11 @@ impl EventStreamLines {
         }
 
         self.skip_lf = byte == b'\r';
-        let first = !std::mem::replace(&mut self.saw_first_line, true);
+        self.checked_bom = true;
         let event = if std::mem::take(&mut self.oversized) {
             None
         } else {
             let line = std::str::from_utf8(&self.line)?;
-            let line = if first {
-                line.strip_prefix('\u{feff}').unwrap_or(line)
-            } else {
-                line
-            };
             parser.process_line(line)
         };
         self.line.clear();
