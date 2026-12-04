@@ -124,13 +124,26 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   「次に出たら user へ」を既定の終わり方にしない。
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
   その場で直さず PM への範囲の問いにする (§2)。
-- **trigger を投稿したら見張りを張る** (user 12-05): `@codex review` を投稿したら、同じ turn で背景の見張りを
-  張る — `Monitor` の until-loop で、その head への reviewer の bot の review か comment (dry・findings・error の
-  どれでも) を待つ。`止まる理由` には見張りの task、head、trigger の時刻を書く。見張りの無い「review 待ち」で turn を
-  終えない。見張りが知らせたら、同じ turn で `/external-review` を回し、merge の go の依頼 (§6 の 1) まで進める。
+- **trigger を投稿したら見張りを張る** (user 12-05。CI/tools の PM 697 をここに移した): `@codex review` を投稿したら、
+  同じ turn で背景の見張りを張る。見張りの無い「review 待ち」で turn を終えない。`止まる理由` には見張りの task、
+  head、trigger の時刻 (UTC) を書く。
+  - **起こす条件** (until-loop、どれか 1 つで抜ける): reviewer の bot の新しい項目 — inline の review comment・
+    review の本文・issue comment のどれかで、作成時刻が trigger より後のもの (status の表は編集で更新されるので
+    作成時刻では起きない。reaction は見ない)。PR の head が trigger の時の head から動いた。取得の失敗が続いた。
+    期限 (`external-converge/project.md` の `wakeup_surface_threshold`) が来た。
+  - 起きた項目が何か (今の head の dry・findings、古い head の review、sha の無い error や上限の通知) は見張りでは
+    決めない。起きたら、選んでいる skill (`/external-review` か、合意した PR の `/external-converge`) の Step 1 を
+    同じ trigger の時刻で回して読む。
+  - **張る前の負の対照**: 張る前に 1 回だけ同じ取得を回し、trigger の時刻を今にすると 0 件、trigger より前の時刻
+    (既に bot の項目がある PR なら) にすると 1 件以上になることを確かめる。取得が壊れていると「まだ来ない」と
+    区別がつかないため (memory `feedback_a-monitor-needs-a-negative-control.md`)。
+  - **起きた後** (review の種類で分ける): 今の head の dry → 同じ turn で §6 の 1 の報告 (merge の go の依頼) まで
+    進める。findings → 合意した loop の終わり方 (§5 の上の bullet) のまま fix と次の round。error・上限の通知・
+    期限切れ → skill の再依頼の扱い (`@codex review` の再投稿は skill と overlay の規則のまま)。head が動いた・
+    古い head への review → 見張りを今の head と新しい trigger で張り直す。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
-  single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が持ち、driver は trigger の head と時刻を
-  PM に送る。
+  single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
+  head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。
 
 ## 6. Merge (PM 110)
 
