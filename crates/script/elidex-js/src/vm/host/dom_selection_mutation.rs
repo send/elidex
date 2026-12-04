@@ -243,7 +243,8 @@ pub(super) fn native_selection_collapse(
     let offset = arg_offset_or_default(ctx, args.get(1).copied())?;
     mutate_selection(ctx, "collapse", |s, reg, dom, doc| match node {
         Some(node) => s.collapse(reg, dom, doc, node, offset),
-        // Selection API §3 collapse step 1, after Web IDL argument conversion.
+        // Web IDL §3.2.20 step 3 converts JS null and undefined to IDL null.
+        // After offset conversion, Selection API §3 collapse step 1 clears the selection and returns.
         None => Ok(s.remove_all_ranges()),
     })?;
     Ok(JsValue::Undefined)
