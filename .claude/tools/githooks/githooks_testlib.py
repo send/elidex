@@ -255,12 +255,15 @@ class Scratch(object):
         return self.fake("git", '#!/bin/sh\n%s && { echo "fake git: %s fails" >&2; exit 128; }\nexec "%s" "$@"\n'
                          % (cond, sub, real))
 
-    def restricted_bin(self):
-        """A bin holding links to HOOK_EXTERNALS only, each to what the sandbox's PATH resolves it to (no python3)."""
+    def restricted_bin(self, omit=(), bash=None):
+        """A bin holding links to HOOK_EXTERNALS only, each to what the sandbox's PATH resolves it to (no python3); `omit`:
+        names left out; `bash`: the bash the link `bash` names instead."""
         d = os.path.join(self.root, "restricted-bin")
         os.makedirs(d)
         for name in HOOK_EXTERNALS:
-            os.symlink(shutil.which(name, path=self.sb.env["PATH"]), os.path.join(d, name))
+            if name not in omit:
+                target = bash if name == "bash" and bash else shutil.which(name, path=self.sb.env["PATH"])
+                os.symlink(target, os.path.join(d, name))
         return d
 
     def hook_files(self):

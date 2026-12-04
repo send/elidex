@@ -19,12 +19,15 @@
 # ECS-mission ratchet on each distinct pushed sha (II9), in four steps (PR-2a plan §4.2):
 #   1. one commit: the one the shim pinned (ELIDEX_GITHOOKS_COMMIT), else origin/main resolved once
 #      to an object id (the T5 direct runs); every blob below is read from that id;
-#   2. a temporary directory, removed on every exit (HUP, INT and TERM exit through the EXIT trap),
-#      holding that commit's .tool-versions, scripts/python_pin.py and the ratchet at their tracked
-#      paths; a commit, blob or file that cannot be read or written rejects (O7);
+#   2. a temporary directory, removed on every exit by the system's rm (`command -p`: a PATH without
+#      rm does not leave it behind; a removal that fails is reported) -- HUP, INT and TERM exit 1
+#      through the EXIT trap -- holding that commit's .tool-versions, scripts/python_pin.py and the
+#      ratchet at their tracked paths; a commit, blob or file that cannot be read or written rejects
+#      (O7), and so does a read of <tmp>/admit.err that fails;
 #   3. `command -v python3` once; its absolute answer <py> runs the pinned reader as
 #      `<py> -I -S <tmp>/scripts/python_pin.py`, its stderr into <tmp>/admit.err; the outcome is read
-#      from (exit status, last line) by the plan's §4.3: admitted (O1) goes on; a version the pin
+#      from (exit status, last line) by the plan's §4.3, the exit-line pattern read at the start of
+#      the last line (a diagnostic that merely holds its text is O3): admitted (O1) goes on; a version the pin
 #      refuses (O2), or no absolute python3 / an interpreter that did not reach the reader's report
 #      (O3), prints what the reader said and a warning and passes (the CI tools job is the
 #      authority); a malformed pin file (O4), a failing reader (O5), an answer outside the reader's
@@ -36,8 +39,10 @@
 #      2 (usage) and 3 (error) reject.
 # Multi-line text (the blobs, the reader's stderr) goes to files in <tmp>, never into a variable
 # (PR-2a plan §4.2, "The hook's text": the xtrace check of test_githooks.py reads this hook's trace).
+# The hook sets its own shell mode first: errexit and noclobber off whatever a BASH_ENV set (a
+# status the hook classifies must reach its classification; admit.err is overwritten on purpose).
 # Exit: 0 pass, 1 rejected.
-set -u
+set +e +C -u
 
 main_ref=refs/heads/main
 reasons=
@@ -105,7 +110,7 @@ if [ -z "$commit" ]; then
   commit=$(git rev-parse --verify --quiet refs/remotes/origin/main) || copy_failed "cannot read refs/remotes/origin/main (it names no commit here)"
 fi
 tmp=
-trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
+trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT
 trap 'exit 1' HUP INT TERM
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/elidex-pre-push.XXXXXX") || copy_failed "cannot create a temporary directory for the copy of $commit"
 mkdir -p "$tmp/scripts" "$tmp/.claude/tools" || copy_failed "cannot write the copy of $commit in $tmp"
@@ -120,18 +125,23 @@ case $py in
   '') not_admitted "there is no python3 on PATH" ;;
   *) not_admitted "command -v python3 answered '$py', not an absolute path (a relative or empty PATH entry, or a shell function named python3)" ;;
 esac
+# The admission's `2>` opens the file step 2 made; a failed open would read as the interpreter's exit 1, so it is checked first.
+: 2>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
 "$py" -I -S "$tmp/scripts/python_pin.py" 2>"$tmp/admit.err" >/dev/null; arc=$?
-last=$(tail -n 1 "$tmp/admit.err")
+last=$(tail -n 1 "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"
 case $arc:$last in
   "0:python-pin: admitted "*) ;;
   0:*) outside ;;
   "1:python-pin: exit 1") not_admitted "python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of $commit)" ;;
   "2:python-pin: exit 2") add ratchet "error: the pin file of $commit is malformed or unreadable; refusing to push unjudged"; flush ;;
   "3:python-pin: exit 3")
-    cause=$(tail -n 2 "$tmp/admit.err" | head -n 1)
+    cause=$(set -o pipefail; tail -n 2 "$tmp/admit.err" | head -n 1) || copy_failed "cannot read $tmp/admit.err"
     add ratchet "error: the pin's reader of $commit failed (exit 3: $cause); an unjudged push is not a clean one"; flush ;;
-  *":python-pin: exit "*) outside ;;
-  *) not_admitted "python3 ($py) cannot start here, or did not reach the pin's reader (exit $arc)" ;;
+  *)
+    case $last in
+      "python-pin: exit "*) outside ;;
+      *) not_admitted "python3 ($py) cannot start here, or did not reach the pin's reader (exit $arc)" ;;
+    esac ;;
 esac
 
 for s in $shas; do
