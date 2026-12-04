@@ -378,3 +378,146 @@ fn cancel_fetch_from_non_owner_is_isolated() {
     np.shutdown();
     server_thread.join().unwrap();
 }
+
+/// Test-only [`elidex_plugin::NetworkMiddleware`] that parks the fetch
+/// worker thread inside `on_request` for URLs containing `/gate`, until
+/// the paired `release_tx` is sent to or dropped.  `on_request` runs on
+/// the worker before the first await of `send_cancellable`, i.e. in a
+/// region the [`crate::CancelHandle`] cannot interrupt — so the worker
+/// (and its `FetchInflightGuard`) is held alive *after* the broker has
+/// processed a `CancelFetch`, which is exactly the ordering under test.
+struct GateMiddleware {
+    entered_tx: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    release_rx: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl elidex_plugin::NetworkMiddleware for GateMiddleware {
+    fn name(&self) -> &'static str {
+        "gate"
+    }
+
+    fn on_request(
+        &self,
+        request: &mut elidex_plugin::HttpRequest,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        if request.url.contains("/gate") {
+            let _ = self.entered_tx.lock().unwrap().send(());
+            // Parked until released; `Err` (sender dropped) also releases.
+            let _ = self.release_rx.lock().unwrap().recv();
+        }
+        Ok(())
+    }
+
+    fn on_response(
+        &self,
+        _response: &mut elidex_plugin::HttpResponse,
+    ) -> Result<(), elidex_plugin::NetworkError> {
+        Ok(())
+    }
+}
+
+/// Slot `#11-broker-cancel-ack-precedes-inflight-release`.
+///
+/// red: the fix is a CS follow-up (the logical admission slot is owned
+/// solely by the cancel-map entry and returned when the abort is
+/// accepted, not when the worker thread exits).
+///
+/// `handle_cancel_fetch` sends the synthesised `Err("aborted")` ack
+/// before the worker's `FetchInflightGuard` drops.  So a fetch issued
+/// after the renderer has seen the ack can still be refused with
+/// `"too many concurrent fetches"` while the aborted worker is winding
+/// down.  Capacity 1 + a worker parked in middleware makes the ordering
+/// deterministic: no sleeps, only channel hand-offs.
+#[test]
+fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
+    use super::super::handle::spawn_network_process_with_limit;
+
+    // Server for fetch B (the one that must be admitted).
+    let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let probe_port = probe_listener.local_addr().unwrap().port();
+    let probe_thread = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let Ok((mut stream, _)) = probe_listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 1024];
+        let _ = stream.read(&mut buf);
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    });
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let mut client = test_client();
+    client.add_middleware(Box::new(GateMiddleware {
+        entered_tx: std::sync::Mutex::new(entered_tx),
+        release_rx: std::sync::Mutex::new(release_rx),
+    }));
+
+    // Capacity 1: fetch A's worker holds the only slot.
+    let np = spawn_network_process_with_limit(client, 1);
+    let renderer = np.create_renderer_handle();
+    // Dropping `release_tx` (also on assertion unwind) un-parks worker A.
+    let release_guard = release_tx;
+
+    let request = |path: &str, port: u16| Request {
+        method: "GET".to_string(),
+        url: url::Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap(),
+        headers: Vec::new(),
+        body: bytes::Bytes::new(),
+        ..Default::default()
+    };
+
+    // A: worker is parked inside the middleware, slot held.
+    let a_id = renderer.fetch_async(request("/gate", probe_port));
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("worker A never reached the gate");
+
+    // Cancel A and wait for the synthesised aborted ack.  Worker A is
+    // still parked, so its `FetchInflightGuard` has NOT dropped.
+    assert!(renderer.cancel_fetch(a_id));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut saw_aborted = false;
+    while !saw_aborted && std::time::Instant::now() < deadline {
+        for ev in renderer.drain_events() {
+            if let NetworkToRenderer::FetchResponse(rid, Err(msg)) = ev {
+                if rid == a_id && msg.contains("aborted") {
+                    saw_aborted = true;
+                }
+            }
+        }
+        if !saw_aborted {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(saw_aborted, "synth aborted ack not delivered");
+
+    // B: issued strictly after the ack was observed.
+    let b_id = renderer.fetch_async(request("/b", probe_port));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut b_result = None;
+    while b_result.is_none() && std::time::Instant::now() < deadline {
+        for ev in renderer.drain_events() {
+            if let NetworkToRenderer::FetchResponse(rid, result) = ev {
+                if rid == b_id {
+                    b_result = Some(result);
+                }
+            }
+        }
+        if b_result.is_none() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let b_result = b_result.expect("fetch B received no reply");
+    if let Err(msg) = &b_result {
+        assert!(
+            !msg.contains("too many concurrent fetches"),
+            "fetch issued after the cancel ack was refused for capacity: {msg:?}"
+        );
+    }
+
+    drop(release_guard);
+    np.shutdown();
+    probe_thread.join().unwrap();
+}
