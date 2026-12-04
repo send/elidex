@@ -2,12 +2,15 @@
 scripted stand-in with real-shaped API responses, and the clock is fake."""
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,7 +31,9 @@ BOT_BARE = BOT[:-len("[bot]")] if BOT.endswith("[bot]") else BOT
 REPO = "send/elidex"
 PR = 874
 HEAD = "f97a540f" + "1" * 32
+SIBLING = "f97a540f" + "2" * 32  # shares HEAD's first 8 digits (gate-f7e48b1c IMP 3)
 OLD = rw.OLD
+TRIG = "@codex review"  # the trigger comment's text, as posted (the overlay's `trigger`)
 TRIGGER = dt.datetime(2026, 12, 5, 10, 0, 0, tzinfo=dt.timezone.utc)
 FX = rw.fixture_bodies(WORDS, HEAD)
 FX_OLD = rw.fixture_bodies(WORDS, OLD)
@@ -61,6 +66,7 @@ def noise(n=3):
 
 def cfg(**kw):
     c = {"pr": PR, "head": HEAD, "trigger": TRIGGER, "repo": REPO, "words": WORDS,
+         "head_committed_at": TRIGGER - dt.timedelta(hours=2),
          "deadline_seconds": WORDS["deadline_seconds"], "interval": WORDS["poll_seconds"],
          "fetch_retries": 3, "retry_delay": 30}
     c.update(kw)
@@ -109,9 +115,10 @@ class Wakes(unittest.TestCase):
 
     def test_first_dry_of_a_converge_round_wakes(self):
         # the previous round on this head had findings; the tool only wakes, it does not decide termination
-        prior = [review(-30, FX["review_finding"]), comment(-29, FX["comment_finding"])]
-        code, line, _ = run([state(reviews=prior, comments=noise() + [comment(-28, FX["dry"]),
-                                                                       comment(4, FX["dry"])])])
+        # (the issue comment sat in the reviews list before gate-f7e48b1c IMP 4 made records checked)
+        code, line, _ = run([state(reviews=[review(-30, FX["review_finding"])],
+                                   comments=noise() + [comment(-29, FX["comment_finding"]),
+                                                       comment(-28, FX["dry"]), comment(4, FX["dry"])])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
         self.assertIn("items=1", line)
 
@@ -406,6 +413,286 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, rw.EXIT_CONTROL_FAILED)
         self.assertIn("live-fetch FAILED", out[-1])
         self.assertIn("broken-fetch[gh-fails]=6", out[-1])
+
+
+# ---------------------------------------------------------------- gate-f7e48b1c
+
+def commits_of(*shas, minutes=-120):
+    return [{"sha": s, "commit": {"committer": {"date": at(minutes)}}} for s in shas]
+
+
+def link(sha, repo=REPO, anchor="#L3"):
+    return f"https://github.com/{repo}/blob/{sha}/crates/x/src/lib.rs{anchor}"
+
+
+class SameHeadEarlierInvocation(unittest.TestCase):
+    """IMP 1: a trigger on the watched head that was never answered before ours is outstanding."""
+
+    def test_delayed_result_after_same_head_retry(self):
+        # round A on HEAD at -45 drew nothing; B (ours) retries at 0; A's dry lands at +1
+        cs = noise() + [comment(-45, TRIG, user="someone"), comment(0, TRIG, user="someone"),
+                        comment(1, FX["dry"])]
+        code, line, _ = run([state(comments=cs)])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn("prior_outstanding_triggers=1", line)
+        self.assertIn(f"earliest_outstanding_at={at(-45)}", line)
+
+    def test_answered_earlier_trigger_is_not_outstanding(self):
+        cs = noise() + [comment(-45, TRIG, user="someone"), comment(-40, FX["dry"]),
+                        comment(0, TRIG, user="someone"), comment(1, FX["dry"])]
+        code, line, _ = run([state(comments=cs)])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn("prior_outstanding_triggers=0", line)
+
+    def test_errored_earlier_trigger_is_not_outstanding(self):
+        cs = noise() + [comment(-45, TRIG, user="someone"), comment(-44, FX["error"]),
+                        comment(0, TRIG, user="someone"), comment(1, FX["dry"])]
+        code, line, _ = run([state(comments=cs)])
+        self.assertIn("prior_outstanding_triggers=0", line)
+
+    def test_trigger_before_the_head_was_committed_is_not_outstanding(self):
+        cs = noise() + [comment(-200, TRIG, user="someone"), comment(1, FX["dry"])]
+        code, line, _ = run([state(comments=cs)])
+        self.assertIn("prior_outstanding_triggers=0", line)
+
+
+class LinkVersusCommit(unittest.TestCase):
+    """IMP 2: structured evidence wins; a disagreeing link leaves the item unattributed."""
+
+    def test_review_link_to_head_disagreeing_with_commit_id(self):
+        body = f"### Codex Review\n\nCompare with {link(HEAD)}\n\nThe old guard dropped the error."
+        code, line, _ = run([state(reviews=[review(2, body, commit=OLD)])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_issue_comment_link_to_another_repository(self):
+        body = f"## Review finding\n\n{link(HEAD, repo='other/fork')}\nThe guard drops the error."
+        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_issue_comment_link_without_line_anchor(self):
+        body = f"## Review finding\n\n{link(HEAD, anchor='')}\nThe guard drops the error."
+        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_marker_on_head_with_a_link_to_an_older_head(self):
+        body = f"See {link(OLD)}\n\nReviewed commit: `{HEAD[:10]}`"
+        code, line, _ = run([state(comments=[comment(2, body)])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_link_to_this_repository_with_anchor_still_wakes(self):
+        body = f"## Review finding\n\n{link(HEAD)}\nThe guard drops the error."
+        code, line, _ = run([state(comments=[comment(2, body)])])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+
+
+class AbbreviatedHead(unittest.TestCase):
+    """IMP 3: --head resolves to one full sha of the PR; live heads compare exactly."""
+
+    def test_abbreviation_resolves_to_the_full_sha(self):
+        gh = rw.scripted_gh([state(commits=commits_of(OLD, HEAD))], REPO, PR)
+        full, committed = rw.resolve_head(gh, REPO, PR, HEAD[:7])
+        self.assertEqual(full, HEAD)
+        self.assertEqual(committed, TRIGGER - dt.timedelta(minutes=120))
+
+    def test_ambiguous_abbreviation_is_refused(self):
+        gh = rw.scripted_gh([state(commits=commits_of(HEAD, SIBLING))], REPO, PR)
+        with self.assertRaises(rw.UsageError) as e:
+            rw.resolve_head(gh, REPO, PR, HEAD[:7])
+        self.assertIn("ambiguous", str(e.exception))
+
+    def test_unknown_head_is_refused(self):
+        gh = rw.scripted_gh([state(commits=commits_of(OLD))], REPO, PR)
+        with self.assertRaises(rw.UsageError):
+            rw.resolve_head(gh, REPO, PR, HEAD[:7])
+
+    def test_move_to_a_head_sharing_the_abbreviation(self):
+        # armed with HEAD[:7] before SIBLING existed; the head then moves to SIBLING
+        states = [state(commits=commits_of(HEAD)), state(head=SIBLING, commits=commits_of(HEAD, SIBLING))]
+        full, _ = rw.resolve_head(rw.scripted_gh(states, REPO, PR), REPO, PR, HEAD[:7])
+        code, line, _ = run(states, head=full)
+        self.assertEqual(code, rw.EXIT_HEAD_MOVED, line)
+
+    def test_control_end_to_end_with_an_abbreviated_head(self):
+        gh = rw.scripted_gh([state(commits=commits_of(HEAD))], REPO, PR)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = rw.main(["--control", "--pr", str(PR), "--head", HEAD[:7],
+                            "--trigger", "2026-01-01T00:00:00Z"], gh=gh)
+        self.assertEqual(code, rw.EXIT_WAKE, out.getvalue())
+        self.assertTrue(out.getvalue().startswith("CONTROL ok"), out.getvalue())
+        self.assertIn("fixture[moved-to-shared-prefix]=3", out.getvalue())
+
+
+class PartialPayloads(unittest.TestCase):
+    """IMP 4: a payload missing a consumed field is a failed poll, never an empty one."""
+
+    def assert_fetch_failed(self, gh):
+        code, line, _ = run([], start_minutes=60, gh=gh)
+        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
+
+    def patched(self, st, fn):
+        base = rw.scripted_gh([st], REPO, PR)
+
+        def gh(args):
+            r = fn(args)
+            return r if r is not None else base(args)
+        return gh
+
+    def test_rest_list_with_no_pages(self):
+        self.assert_fetch_failed(self.patched(state(), lambda a: (0, "[]", "")
+                                              if a[:3] == ["api", "--paginate", "--slurp"] else None))
+
+    def test_submitted_review_without_submitted_at(self):
+        r = {"user": {"login": BOT}, "state": "COMMENTED", "commit_id": HEAD, "body": FX["dry"]}
+        self.assert_fetch_failed(rw.scripted_gh([state(reviews=[r])], REPO, PR))
+
+    def test_pending_review_with_null_submitted_at_is_pending(self):
+        r = {"user": {"login": BOT}, "state": "PENDING", "submitted_at": None, "commit_id": HEAD,
+             "body": ""}
+        code, line, _ = run([state(reviews=[r])], deadline_seconds=600)
+        self.assertEqual(code, rw.EXIT_DEADLINE, line)
+
+    def test_bot_comment_without_body(self):
+        c = {"user": {"login": BOT}, "created_at": at(2)}
+        self.assert_fetch_failed(rw.scripted_gh([state(comments=[c])], REPO, PR))
+
+    def test_null_head_object(self):
+        def fn(a):
+            if a[:2] == ["api", f"repos/{REPO}/pulls/{PR}"]:
+                return 0, json.dumps({"head": None}), ""
+            return None
+        self.assert_fetch_failed(self.patched(state(), fn))
+
+    def test_control_validates_bot_timestamps_as_the_watch_does(self):
+        bad = {"user": {"login": BOT}, "created_at": "yesterday", "body": FX["dry"]}
+        code, line = rw.control(cfg(), rw.scripted_gh([state(comments=[bad])], REPO, PR))
+        self.assertEqual(code, rw.EXIT_CONTROL_FAILED, line)
+        self.assertIn("live-fetch FAILED", line)
+
+
+class GraphqlPages(unittest.TestCase):
+    """IMP 5: every page's totalCount equals the first; the cursor advances."""
+
+    def three_threads_with_page2_total(self, total):
+        base = rw.scripted_gh([state(inline=[[inline(-9)], [inline(-8)], [inline(2)]])], REPO, PR)
+
+        def gh(args):
+            rc, out, err = base(args)
+            if args[:2] == ["api", "graphql"] and "after=2" in args:
+                d = json.loads(out)
+                d["data"]["repository"]["pullRequest"]["reviewThreads"]["totalCount"] = total
+                out = json.dumps(d)
+            return rc, out, err
+        return gh
+
+    def test_total_shrinks_between_pages(self):
+        code, line, _ = run([], start_minutes=60, gh=self.three_threads_with_page2_total(2))
+        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
+
+    def test_total_grows_on_the_final_page(self):
+        code, line, _ = run([], start_minutes=60, gh=self.three_threads_with_page2_total(4))
+        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
+
+    def test_repeated_cursor(self):
+        base = rw.scripted_gh([state(inline=[[inline(-9)], [inline(-8)], [inline(-7)]])], REPO, PR)
+        calls = {"n": 0}
+
+        def gh(args):
+            if args[:2] == ["api", "graphql"]:
+                calls["n"] += 1
+                if calls["n"] > 20:
+                    raise AssertionError("the GraphQL loop does not advance")
+                # always page 1: hasNextPage with the same endCursor
+                return base([a for a in args if not a.startswith("after=")])
+            return base(args)
+        code, line, _ = run([], start_minutes=60, gh=gh)
+        self.assertEqual(code, rw.EXIT_FETCH_FAILED, line)
+
+
+class InterruptedWindow(unittest.TestCase):
+    """IMP 6: a deadline after a failed poll is not 'healthy throughout'."""
+
+    def test_failure_then_healthy_empty_at_deadline(self):
+        code, line, _ = run([{"fail": (1, "")}, state()], start_minutes=60)
+        self.assertNotEqual(code, rw.EXIT_DEADLINE, line)
+        self.assertEqual(code, rw.EXIT_DEADLINE_INTERRUPTED, line)
+        self.assertIn("failed_polls=1", line)
+        self.assertIn("healthy_polls=1", line)
+        self.assertNotIn("trigger likely dropped", line)
+
+
+class QuotaConsumer(unittest.TestCase):
+    """IMP 7: the global Step 1 reads the quota notice through `error_verdict_match`."""
+
+    def test_quota_word_is_an_alternative_of_the_error_word(self):
+        self.assertIn(WORDS["quota_notice_match"], WORDS["error_verdict_match"].split("|"))
+
+    def test_unanchored_error_word_finds_the_quota_sample(self):
+        # global /external-review Step 1 applies the word with jq `test`, unanchored
+        self.assertIsNotNone(re.search(WORDS["error_verdict_match"], FX["quota"]))
+
+    def test_quota_still_takes_the_quota_exit(self):
+        code, line, _ = run([state(comments=[comment(1, FX["quota"])])])
+        self.assertEqual(code, rw.EXIT_REVIEWER_QUOTA, line)
+
+    def test_overlay_trigger_word(self):
+        self.assertEqual(WORDS["trigger"], TRIG)
+
+
+class TimingArguments(unittest.TestCase):
+    """IMP 8: cadence and deadline are finite and positive; the retry delay finite, not negative."""
+
+    def cli(self, *extra):
+        p = subprocess.run([sys.executable, SCRIPT, "--pr", "874", "--head", HEAD, "--trigger",
+                            "2026-01-01T00:00:00Z", "--gh", "/nonexistent/gh", "--fetch-retries", "1",
+                            "--retry-delay", "0", *extra], capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout.strip().splitlines()
+
+    def test_bad_values_are_usage(self):
+        for extra in (("--interval", "-1"), ("--interval", "0"), ("--interval", "inf"),
+                      ("--deadline-minutes", "nan"), ("--deadline-minutes", "0"),
+                      ("--retry-delay", "-1"), ("--retry-delay", "inf")):
+            with self.subTest(extra=extra):
+                code, out = self.cli(*extra)
+                self.assertEqual(code, rw.EXIT_USAGE, out)
+                self.assertEqual(len(out), 1, out)
+
+    def test_zero_overlay_poll_is_usage(self):
+        with open(rw.DEFAULT_OVERLAY, encoding="utf-8") as f:
+            text = f.read()
+        text = text.replace("`300s` — poll cadence", "`0s` — poll cadence")
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "project.md")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+            with self.assertRaises(rw.UsageError):
+                rw.load_overlay(p)
+
+
+class FindingCount(unittest.TestCase):
+    """MIN 1: each item counts once."""
+
+    def test_badged_inline_comment_counts_once(self):
+        body = "![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) Guard the error path."
+        code, line, _ = run([state(inline=[[inline(2, body=body)]])])
+        self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn("items=1", line)
+        self.assertIn("finding_text=1", line)
+
+
+class ExitTable(unittest.TestCase):
+    """MIN 2: the header's EXIT STATUS table is the one statement of the exit codes, with its exceptions."""
+
+    def test_every_exit_code_is_in_the_table_and_the_exceptions_are_stated(self):
+        doc = rw.__doc__
+        table = doc[doc.index("EXIT STATUS"):doc.index("--control (run it")]
+        for name in dir(rw):
+            if name.startswith("EXIT_"):
+                code = getattr(rw, name)
+                label = name[len("EXIT_"):].replace("_", "-")
+                self.assertRegex(table, rf"\n  {code}  {label}\b", name)
+        self.assertIn("--help", table)
+        self.assertIn("1  (crash)", table)
 
 
 if __name__ == "__main__":
