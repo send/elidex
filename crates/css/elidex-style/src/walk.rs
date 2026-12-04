@@ -353,7 +353,7 @@ fn walk_node(
     if let Some(sheet) = own_sheet {
         walk_shadow_tree(dom, entity, sheets, shadow, &sheet, &style, state);
     } else if let Some(scope) = slot_scope {
-        // Reacquire evidence after pseudo generation. Structural intermediate
+        // Reacquire evidence after pseudo generation. CSS Shadow 1 §4.1: structural intermediate
         // slots inherit and receive their own style before forwarding leaves.
         match dom.slot_expansion(entity) {
             Ok(Some(step)) if step.origin.root == scope.root => {
@@ -456,7 +456,11 @@ fn walk_shadow_tree(
     }
 }
 
-fn host_stylesheet(dom: &EcsDom, host: Entity, total_css: &mut usize) -> Option<Stylesheet> {
+pub(super) fn host_stylesheet(
+    dom: &EcsDom,
+    host: Entity,
+    total_css: &mut usize,
+) -> Option<Stylesheet> {
     let root = dom.checked_shadow_root(host).ok()??;
     Some(parse_stylesheet(
         &collect_shadow_styles(dom, root, total_css),

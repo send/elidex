@@ -24,7 +24,7 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
         input,
         &mut components,
         &mut specificity,
-        false,
+        CompoundContext::Top,
         &mut pseudo_element,
     )?;
 
@@ -51,7 +51,7 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
                     input,
                     &mut components,
                     &mut specificity,
-                    false,
+                    CompoundContext::Top,
                     &mut pseudo_element,
                 )?;
                 if pseudo_element.is_some() {
@@ -79,7 +79,7 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
                         i,
                         &mut tmp_components,
                         &mut tmp_specificity,
-                        false,
+                        CompoundContext::Top,
                         &mut tmp_pseudo,
                     )
                 })
@@ -118,6 +118,13 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompoundContext {
+    Top,
+    Slotted,
+    Functional,
+}
+
 /// Parse a compound selector (e.g. `div.foo#bar`, `[href]`, `:not(.x)`).
 ///
 /// A compound selector starts with an optional tag/universal, followed by
@@ -134,7 +141,7 @@ fn parse_compound_selector(
     input: &mut Parser,
     components: &mut Vec<SelectorComponent>,
     specificity: &mut Specificity,
-    in_functional_pseudo: bool,
+    context: CompoundContext,
     pseudo_element: &mut Option<PseudoElement>,
 ) -> Result<(), ()> {
     let start_len = components.len();
@@ -174,13 +181,7 @@ fn parse_compound_selector(
                         Ok(())
                     }
                     Token::Colon => {
-                        parse_pseudo(
-                            i,
-                            components,
-                            specificity,
-                            in_functional_pseudo,
-                            pseudo_element,
-                        )?;
+                        parse_pseudo(i, components, specificity, context, pseudo_element)?;
                         Ok(())
                     }
                     Token::SquareBracketBlock => {
@@ -253,9 +254,7 @@ fn parse_compound_selector(
 
 /// Parse a pseudo-class, functional pseudo-class (`:not()`), or pseudo-element.
 ///
-/// Called after consuming the first `Token::Colon`. When `in_functional_pseudo`
-/// is true, `:not()` is rejected and pseudo-elements are suppressed. This flag
-/// is set inside `:not()`, `:host()`, and `::slotted()`.
+/// Slotted leaf compounds accept ordinary negation. Inner compounds exclude pseudo-elements.
 ///
 /// Pseudo-elements use `::` syntax (CSS3) or legacy single-colon (CSS2) for
 /// `before` and `after`. They are stored in `pseudo_element`, not in `components`.
@@ -265,11 +264,11 @@ fn parse_pseudo(
     input: &mut Parser,
     components: &mut Vec<SelectorComponent>,
     specificity: &mut Specificity,
-    in_functional_pseudo: bool,
+    context: CompoundContext,
     pseudo_element: &mut Option<PseudoElement>,
 ) -> Result<(), ()> {
     // Try `::pseudo-element` (double-colon syntax).
-    if !in_functional_pseudo {
+    if context == CompoundContext::Top {
         // Try ::slotted(selector) functional pseudo-element.
         let parsed_slotted = input
             .try_parse(|i| -> Result<(), ()> {
@@ -285,6 +284,7 @@ fn parse_pseudo(
                                 block,
                                 components,
                                 specificity,
+                                CompoundContext::Slotted,
                                 SelectorComponent::Slotted,
                                 (0, 1),
                             )
@@ -357,7 +357,8 @@ fn parse_pseudo(
         .try_parse(|inner| -> Result<(), ()> {
             match inner.next().map_err(|_| ())? {
                 Token::Function(ref name)
-                    if name.eq_ignore_ascii_case("not") && !in_functional_pseudo =>
+                    if name.eq_ignore_ascii_case("not")
+                        && context != CompoundContext::Functional =>
                 {
                     inner
                         .parse_nested_block(|block| {
@@ -366,6 +367,7 @@ fn parse_pseudo(
                                 block,
                                 components,
                                 specificity,
+                                CompoundContext::Functional,
                                 SelectorComponent::Not,
                                 (0, 0),
                             )
@@ -379,6 +381,7 @@ fn parse_pseudo(
                             block,
                             components,
                             specificity,
+                            CompoundContext::Functional,
                             SelectorComponent::HostFunction,
                             (1, 0),
                         )
@@ -397,7 +400,7 @@ fn parse_pseudo(
             .to_ascii_lowercase();
 
         // Legacy single-colon pseudo-elements (CSS2 `:before` / `:after`).
-        if !in_functional_pseudo {
+        if context == CompoundContext::Top {
             match pseudo_name.as_str() {
                 "before" => {
                     *pseudo_element = Some(PseudoElement::Before);
@@ -427,6 +430,7 @@ fn parse_functional_inner<'i>(
     block: &mut Parser<'i, '_>,
     components: &mut Vec<SelectorComponent>,
     specificity: &mut Specificity,
+    context: CompoundContext,
     make_component: fn(Vec<SelectorComponent>) -> SelectorComponent,
     base_specificity: (u16, u16),
 ) -> Result<(), cssparser::ParseError<'i, ()>> {
@@ -437,7 +441,7 @@ fn parse_functional_inner<'i>(
         block,
         &mut inner_components,
         &mut inner_specificity,
-        true,
+        context,
         &mut inner_pseudo,
     )
     .is_err()

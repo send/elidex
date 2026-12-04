@@ -32,6 +32,7 @@ impl EcsDom {
             .map_err(|e| *e)?
             .copy_members(self, slot)
             .ok_or(StructuralStop::InconsistentLink(slot))?;
+        // DOM §4.2.2.3 steps 3–4 select slottable children only on a complete, empty assignment.
         let fallback = direct.0.is_empty() && direct.1.is_ok();
         let (children, status) = if fallback {
             let (mut children, status) = self.checked_structural_children(slot);
@@ -104,15 +105,22 @@ impl EcsDom {
         visit: impl FnMut(Entity, &[SlotOrigin]),
     ) -> Result<(), StructuralStop> {
         let mut views = Views::new();
+        let mut roots = HashMap::new();
         flatten_slot(
             slot,
             |candidate| {
                 if !self.is_slot_element(candidate) {
                     return Ok(None);
                 }
-                let Some(root) = self.slot_tree_root(candidate)? else {
+                // Retain verified suffixes for this immutable query. A stop ends the query.
+                let (root, path) =
+                    self.trace_slot_route_with(candidate, |node| roots.get(&node).copied());
+                let root = root?;
+                roots.extend(path.into_keys().map(|node| (node, root)));
+                // DOM §4.2.2.3 step 2 returns empty for a starting slot outside a shadow tree.
+                if !self.is_shadow_root(root) {
                     return Ok(None);
-                };
+                }
                 let view = views
                     .entry(root)
                     .or_insert_with(|| self.shared_root_projection(root));
@@ -129,7 +137,7 @@ struct Frame {
 }
 
 // Both shared and exclusive reads hold direct attachment evidence for the query.
-// Each frame delays its outgoing stop until all children in its verified prefix finish.
+// Engine first-stop policy: each frame delays its outgoing stop until all children in its verified prefix finish.
 fn flatten_slot(
     slot: Entity,
     mut input: impl FnMut(Entity) -> Result<Option<SlotExpansion>, StructuralStop>,
@@ -138,12 +146,22 @@ fn flatten_slot(
     let mut path = HashSet::new();
     let mut frames: Vec<Frame> = Vec::new();
     let mut origins = Vec::new();
+    // The ID adapters borrow the active path. Check the actual callback argument
+    // in tests so copying the path for every leaf is observable even for Copy IDs.
+    #[cfg(test)]
+    let active_buffer = std::cell::Cell::new(std::ptr::null());
+    #[cfg(test)]
+    let mut visit = |node, path: &[SlotOrigin]| {
+        assert_eq!(path.as_ptr(), active_buffer.get());
+        visit(node, path);
+    };
     let mut next = Some(slot);
     loop {
         if let Some(node) = next.take() {
             if path.contains(&node) {
                 return Err(StructuralStop::Repeated(node));
             }
+            // DOM §4.2.2.3 steps 5.1–5.2 expand shadow-rooted slots and emit other members.
             match input(node)? {
                 Some(SlotExpansion {
                     origin,
@@ -152,6 +170,8 @@ fn flatten_slot(
                 }) => {
                     path.insert(node);
                     origins.push(origin);
+                    #[cfg(test)]
+                    active_buffer.set(origins.as_ptr());
                     frames.push(Frame {
                         children: children.into_iter(),
                         status,

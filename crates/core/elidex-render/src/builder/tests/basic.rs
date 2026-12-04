@@ -482,15 +482,22 @@ fn forwarded_slot_pseudos_paint_once_around_leaf_content() {
     assert!(dom.set_attribute(far, "id", "far").did_set);
     let style = element(&mut dom, b_root, "style");
     let css = dom.create_text_ownerless_fixture(
-        "#far::slotted(li){display:block} #far::slotted(li)::before{content:'1'} #far::slotted(li)::after{content:'3'}"
+        "#far::slotted(li){display:block} #far::slotted(li:not(.skip))::before{content:'1'} #far::slotted(li:not(.skip))::after{content:'3'}"
     );
     assert!(dom.append_child(style, css));
     let fonts = elidex_text::FontDatabase::from_fixture(include_bytes!(
         "../../../tests/fixtures/digits.ttf"
     ));
     let viewport = elidex_plugin::Size::new(320.0, 200.0);
-    for active in [true, true, false] {
-        if !active {
+    for (class, keep_id) in [
+        ("", true),
+        ("", true),
+        ("skip", true),
+        ("skip", true),
+        ("", false),
+    ] {
+        dom.set_attribute(leaf, "class", class);
+        if !keep_id {
             dom.remove_attribute(far, "id");
         }
         elidex_style::resolve_styles(&mut dom, &[], viewport);
@@ -506,7 +513,7 @@ fn forwarded_slot_pseudos_paint_once_around_leaf_content() {
             .map(|glyph| glyph.glyph_id)
             .collect();
         // digits.ttf has .notdef at index 0 and digit0..digit9 at 1..10.
-        if active {
+        if keep_id && class.is_empty() {
             assert_eq!(ids, [2, 3, 4]);
         } else {
             assert_eq!(ids, [3]);

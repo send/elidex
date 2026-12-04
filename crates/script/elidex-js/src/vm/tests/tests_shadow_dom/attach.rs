@@ -871,7 +871,12 @@ fn flattened_slot_bindings_expand_shadow_fallback_but_keep_document_slots() {
             host.appendChild(inner);
             nodes = outer.assignedNodes({flatten:true});
             elements = outer.assignedElements({flatten:true});
-            fallback && nodes.length === 1 && nodes[0] === inner &&
+            fallback && leaf.parentNode === inner &&
+                inner.assignedNodes({flatten:true}).length === 0 &&
+                inner.assignedElements({flatten:true}).length === 0 &&
+                inner.assignedNodes({flatten:false}).length === 0 &&
+                inner.assignedElements({flatten:false}).length === 0 &&
+                nodes.length === 1 && nodes[0] === inner &&
                 elements.length === 1 && elements[0] === inner ? 'ok' : 'wrong'
         "),
         "ok"

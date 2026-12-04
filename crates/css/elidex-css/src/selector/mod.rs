@@ -55,7 +55,8 @@ impl Selector {
         match_components(&self.components, 0, entity, dom, host)
     }
 
-    /// Match a leaf admitted by the flattened projection of this originating slot.
+    /// CSS Shadow 1 §3.2.4: the caller establishes flattened membership in this slot;
+    /// the origin selector must match that slot and the argument must match the leaf.
     #[must_use]
     pub fn matches_slot_leaf(
         &self,

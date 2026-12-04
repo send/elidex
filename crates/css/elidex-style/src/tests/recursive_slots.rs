@@ -6,6 +6,25 @@ fn append_element(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
     node
 }
 
+fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
+    let visits = std::cell::Cell::new(0);
+    resolve_styles_with_compat(
+        dom,
+        &[],
+        &[],
+        &|node, _| {
+            if node == subject {
+                visits.set(visits.get() + 1);
+            }
+            vec![]
+        },
+        Size::new(800.0, 600.0),
+        elidex_css::media::Medium::Screen,
+        None,
+    );
+    visits.get()
+}
+
 #[test]
 fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
     for (important, expected_color) in [("", CssColor::RED), ("!important", CssColor::BLUE)] {
@@ -34,22 +53,7 @@ fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
         let far = append_element(&mut dom, wrapper, "slot");
         dom.set_attribute(far, "id", "far");
         for _ in 0..2 {
-            let visits = std::cell::Cell::new(0);
-            resolve_styles_with_compat(
-                &mut dom,
-                &[],
-                &[],
-                &|node, _| {
-                    if node == leaf {
-                        visits.set(visits.get() + 1);
-                    }
-                    vec![]
-                },
-                Size::new(800.0, 600.0),
-                elidex_css::media::Medium::Screen,
-                None,
-            );
-            assert_eq!(visits.get(), 1);
+            assert_eq!(style_visits(&mut dom, leaf), 1);
             assert_eq!(dom.assigned_nodes(far, true), [leaf]);
             assert_eq!(dom.flat_tree_parent(leaf), Some(near));
             let style = get_style(&dom, leaf);
@@ -71,11 +75,15 @@ fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
         dom.set_attribute(wrapper, "class", "wrapper");
         let z = append_element(&mut dom, near, "li");
         assert!(dom.remove_child(a, leaf));
-        resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+        assert_eq!(style_visits(&mut dom, z), 1);
+        assert_eq!(dom.flat_tree_parent(z), Some(near));
+        assert_eq!(get_style(&dom, z).font_size, 31.0);
+        assert_eq!(get_style(&dom, z).color, expected_color);
         assert_eq!(dom.assigned_nodes(far, true), [z]);
         assert_eq!(get_style(&dom, z).background_color, CssColor::RED);
         assert!(dom.append_child(a, leaf));
         assert_eq!(dom.assigned_nodes(far, true), [leaf]);
+        assert_eq!(style_visits(&mut dom, z), 0);
         assert_eq!(dom.flat_tree_parent(z), None);
     }
 }
@@ -101,50 +109,133 @@ fn fallback_alias_ends_at_document_slot() {
     assert!(dom.append_child(host, inner));
     resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
     assert_eq!(dom.assigned_nodes(outer, true), [inner]);
+    for flatten in [false, true] {
+        assert!(dom.assigned_nodes(inner, flatten).is_empty());
+    }
+    assert_eq!(dom.flat_tree_parent(f), Some(inner));
     assert_eq!(get_style(&dom, inner).display, Display::Block);
     assert_eq!(get_style(&dom, f).display, Display::ListItem);
 }
 
 #[test]
 fn fallback_origins_in_one_sheet_share_cascade_source_order() {
-    let outer_rule = "#a::slotted(li){color:red}";
-    for peer in ["#b::slotted(li){color:blue}", "slot > li#leaf{color:blue}"] {
-        // Both slotted rules have (1,0,2). The equally specific ordinary
-        // selector below matches the fallback child in its physical tree.
-        for (css, expected) in [
-            (format!("{outer_rule}{peer}"), CssColor::BLUE),
-            (format!("{peer}{outer_rule}"), CssColor::RED),
-        ] {
-            let (mut dom, _, _, body) = build_simple_dom();
-            let host = append_element(&mut dom, body, "section");
-            let root = setup_shadow_with_style(&mut dom, host, &css);
-            let a = append_element(&mut dom, root, "slot");
-            dom.set_attribute(a, "id", "a");
-            let b = append_element(&mut dom, a, "slot");
-            dom.set_attribute(b, "id", "b");
-            let leaf = append_element(&mut dom, b, "li");
-            dom.set_attribute(leaf, "id", "leaf");
-            resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-            assert_eq!(get_style(&dom, leaf).color, expected, "{css}");
+    for outer_rule in [
+        "#a::slotted(li){color:red}",
+        "slot::slotted(#leaf){color:red}",
+    ] {
+        for peer in ["#b::slotted(li){color:blue}", "slot > li#leaf{color:blue}"] {
+            // Both slotted rules have (1,0,2). The equally specific ordinary
+            // selector below matches the fallback child in its physical tree.
+            for (css, expected) in [
+                (format!("{outer_rule}{peer}"), CssColor::BLUE),
+                (format!("{peer}{outer_rule}"), CssColor::RED),
+            ] {
+                let (mut dom, _, _, body) = build_simple_dom();
+                let host = append_element(&mut dom, body, "section");
+                let root =
+                    setup_shadow_with_style(&mut dom, host, &format!("aside{{color:green}}{css}"));
+                let a = append_element(&mut dom, root, "slot");
+                dom.set_attribute(a, "id", "a");
+                let b = append_element(&mut dom, a, "slot");
+                dom.set_attribute(b, "id", "b");
+                let leaf = append_element(&mut dom, b, "li");
+                dom.set_attribute(leaf, "id", "leaf");
+                resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+                assert_eq!(get_style(&dom, leaf).color, expected, "{css}");
+            }
         }
+    }
+}
+
+fn assert_competing_display_rules(
+    dom: &EcsDom,
+    leaf: Entity,
+    (a, near): (Entity, Entity),
+    (b, far): (Entity, Entity),
+) {
+    use crate::cascade::{collect_and_cascade, ElementSheets, ShadowCascade, SlotRuleScope};
+    let mut total_css = 0;
+    let outer_sheet = crate::walk::host_stylesheet(dom, a, &mut total_css).unwrap();
+    let inner_sheet = crate::walk::host_stylesheet(dom, b, &mut total_css).unwrap();
+    for reverse in [false, true] {
+        let mut scopes = [(near, a, 1, &outer_sheet), (far, b, 2, &inner_sheet)];
+        if reverse {
+            scopes.reverse();
+        }
+        let [(slot, host, depth, sheet), next] = scopes;
+        let previous = SlotRuleScope {
+            slot,
+            host,
+            depth,
+            sheet,
+            previous: None,
+        };
+        let (slot, host, depth, sheet) = next;
+        let current = SlotRuleScope {
+            slot,
+            host,
+            depth,
+            sheet,
+            previous: Some(&previous),
+        };
+        let entries = collect_and_cascade(
+            leaf,
+            dom,
+            ElementSheets::document(&[]),
+            &[],
+            &[],
+            &ShadowCascade {
+                slot: Some(&current),
+                host: None,
+            },
+            &MediaEnvironment::default(),
+        );
+        let display: Vec<_> = entries
+            .iter()
+            .filter(|e| e.property == "display")
+            .map(|e| e.value)
+            .collect();
+        assert_eq!(display.len(), 2);
+        for key in ["list-item", "none"] {
+            assert!(display.contains(&&CssValue::Keyword(key.into())));
+        }
+        let result = crate::resolve::resolve_candidates(&entries, &ComputedStyle::default());
+        assert_eq!(
+            result.ordinary()["display"],
+            &CssValue::Keyword("none".into())
+        );
     }
 }
 
 #[test]
 fn nested_slot_display_matches_umbrella_cells() {
-    for (a_css, b_css, fallback, expected) in [
-        ("", "::slotted(li){display:none}", false, Display::None),
-        ("", "::slotted(li){display:none}", true, Display::None),
+    for (a_css, b_css, fallback, competing, expected) in [
+        (
+            "",
+            "::slotted(li){display:none}",
+            false,
+            false,
+            Display::None,
+        ),
+        (
+            "",
+            "::slotted(li){display:none}",
+            true,
+            false,
+            Display::None,
+        ),
         (
             "::slotted(li){display:none}",
             "::slotted(li){display:list-item}",
             false,
+            true,
             Display::None,
         ),
         (
             "::slotted(li){display:list-item !important}",
             "::slotted(li){display:none !important}",
             false,
+            true,
             Display::None,
         ),
     ] {
@@ -161,6 +252,9 @@ fn nested_slot_display_matches_umbrella_cells() {
         append_element(&mut dom, list, "li");
         let far = append_element(&mut dom, list, "slot");
         let leaf = append_element(&mut dom, if fallback { near } else { a }, "li");
+        if competing {
+            assert_competing_display_rules(&dom, leaf, (a, near), (b, far));
+        }
         for present in [true, false] {
             if !present {
                 assert!(dom.destroy_entity(leaf));
@@ -229,5 +323,52 @@ fn prepared_fallback_chain_visits_each_slot_and_leaf_once() {
             }
             assert_eq!(dom.assigned_nodes(outer, true), leaves);
         }
+    }
+}
+
+#[test]
+fn same_name_sibling_cannot_supply_the_origin_selector() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = append_element(&mut dom, body, "section");
+    let css = "#other::slotted(li){display:none}";
+    let root = setup_shadow_with_style(&mut dom, host, css);
+    let first = append_element(&mut dom, root, "slot");
+    let other = append_element(&mut dom, root, "slot");
+    dom.set_attribute(first, "id", "first");
+    dom.set_attribute(other, "id", "other");
+    let leaf = append_element(&mut dom, host, "li");
+    assert_eq!(dom.assigned_nodes(first, true), [leaf]);
+    assert!(dom.assigned_nodes(other, true).is_empty());
+    let selector = &parse_stylesheet(css, Origin::Author).rules[0].selectors[0];
+    let mut matches = 0;
+    dom.visit_flattened_slot(first, |node, path| {
+        matches += path
+            .iter()
+            .filter(|o| selector.matches_slot_leaf(node, &dom, host, o.slot))
+            .count();
+    })
+    .unwrap();
+    assert_eq!(matches, 0);
+    resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+    assert_eq!(get_style(&dom, leaf).display, Display::ListItem);
+}
+
+#[test]
+fn slotted_negation_matches_the_forwarded_leaf() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = append_element(&mut dom, body, "section");
+    let root = setup_shadow_with_style(
+        &mut dom,
+        host,
+        "#outer::slotted(li:not(.skip)){display:none}",
+    );
+    let outer = append_element(&mut dom, root, "slot");
+    dom.set_attribute(outer, "id", "outer");
+    let inner = append_element(&mut dom, outer, "slot");
+    let leaf = append_element(&mut dom, inner, "li");
+    for (class, display) in [("", Display::None), ("skip", Display::ListItem)] {
+        dom.set_attribute(leaf, "class", class);
+        resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+        assert_eq!(get_style(&dom, leaf).display, display);
     }
 }

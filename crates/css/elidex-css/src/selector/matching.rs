@@ -63,10 +63,6 @@ pub(super) fn match_components(
             }
             false
         }
-        SelectorComponent::Not(ref inner) => {
-            let inner_matched = match_compound_forward(inner, entity, dom, host);
-            !inner_matched && match_components(components, idx + 1, entity, dom, host)
-        }
         // A slotted selector requires a specific origin from the style walk.
         SelectorComponent::Slotted(_) => false,
         // Simple selectors -- delegate to shared helper.
@@ -85,6 +81,7 @@ fn match_simple(
     host: Option<Entity>,
 ) -> bool {
     match component {
+        SelectorComponent::Not(inner) => !match_compound_forward(inner, entity, dom, host),
         SelectorComponent::Universal => true,
         SelectorComponent::Tag(tag) => dom
             .world()

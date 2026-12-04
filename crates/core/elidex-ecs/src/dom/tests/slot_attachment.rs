@@ -701,3 +701,45 @@ fn flattened_queries_preserve_direct_and_fallback_prefixes_before_the_stop() {
         }
     }
 }
+
+#[test]
+fn cold_fallback_id_reads_share_ancestry_and_borrow_the_active_path() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            for (depth, width) in [(16, 1), (32, 1), (32, 32), (64, 32)] {
+                let mut dom = EcsDom::new();
+                let host = elem(&mut dom, "section");
+                let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+                let top = elem(&mut dom, "slot");
+                let mut inner = top;
+                for _ in 1..depth {
+                    let child = elem(&mut dom, "slot");
+                    assert!(dom.append_child(inner, child));
+                    inner = child;
+                }
+                let leaves: Vec<_> = (0..width)
+                    .map(|_| {
+                        let leaf = elem(&mut dom, "li");
+                        assert!(dom.append_child(inner, leaf));
+                        leaf
+                    })
+                    .collect();
+                assert!(dom.append_child(root, top));
+                let reads = || crate::dom::slot::ANCESTRY_READS.with(std::cell::Cell::get);
+                let before = reads();
+                let installs = dom.slot_reader_work_fixture()[0];
+                assert_eq!(dom.assigned_nodes(top, true), leaves);
+                let cost = reads() - before;
+                assert!(
+                    cost <= 2 * depth + 2,
+                    "{depth} slots took {cost} ancestry reads"
+                );
+                assert_eq!(dom.slot_reader_work_fixture()[0], installs);
+                assert_eq!(dom.assigned_nodes_exclusive(top, true), leaves);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

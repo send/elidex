@@ -35,7 +35,8 @@ pub(crate) fn generate_pseudo_entity(
     effective_parent: Option<Display>,
     pseudo: PseudoElement,
 ) {
-    // Cascade pseudo-element rules (gated by the `@media` environment).
+    // CSS Shadow 1 §3.2.4: a tree-abiding pseudo following ::slotted() belongs to
+    // the admitted leaf when its origin and argument match.
     let winners = collect_and_cascade_pseudo(entity, dom, stylesheets, pseudo, shadow, media_env);
     if winners.is_empty() {
         return;

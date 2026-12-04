@@ -58,9 +58,20 @@ impl EcsDom {
         &self,
         start: Entity,
     ) -> (Outcome, IndexMap<Entity, Option<Entity>>) {
+        self.trace_slot_route_with(start, |_| None)
+    }
+
+    pub(super) fn trace_slot_route_with(
+        &self,
+        start: Entity,
+        suffix: impl Fn(Entity) -> Option<Entity>,
+    ) -> (Outcome, IndexMap<Entity, Option<Entity>>) {
         let mut path = IndexMap::new();
         let mut current = start;
         let result = loop {
+            if let Some(root) = suffix(current) {
+                break Ok(root);
+            }
             if let Some(answer) = self.prepared_route(current) {
                 break answer;
             }
