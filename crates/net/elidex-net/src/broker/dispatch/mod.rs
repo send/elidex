@@ -265,21 +265,9 @@ impl NetworkProcessState {
             }
             RendererToNetwork::EventSourceClose(conn_id) => {
                 if let Some(handle) = self.sse_handles.get(&(cid, conn_id)) {
-                    // Send the protocol-clean Close + trigger
-                    // the per-handle cancel.  The Close cmd
-                    // alone is only observed via `try_recv`
-                    // between `read_line` chunks, so a silent
-                    // server can keep the worker parked inside
-                    // `reader.read_line(&mut line).await` for
-                    // up to the per-attempt 60-second timeout —
-                    // even regular `eventSource.close()` from
-                    // JS would not see the worker exit
-                    // promptly.  The cancel arm of
-                    // `read_line_with_cancel` aborts the read
-                    // future immediately, so the worker exits
-                    // within bounded time regardless of peer
-                    // responsiveness (slot #10.6a Copilot R4
-                    // HX20).
+                    // The worker polls Close between buffered reads. Wake
+                    // read_chunk_with_cancel as well so a silent peer cannot
+                    // delay teardown until the read timeout (slot #10.6a).
                     let _ = handle.command_tx.send(SseCommand::Close);
                     handle.cancel.cancel();
                 }
@@ -654,7 +642,7 @@ mod tests {
     /// addition to queueing `SseCommand::Close`.  Without the
     /// cancel trigger, a regular JS `eventSource.close()` is
     /// only bounded by the SSE worker's per-attempt 60-second
-    /// `read_line` timeout — a silent server keeps the socket
+    /// buffered read timeout — a silent server keeps the socket
     /// alive for up to that full window because `cmd_rx` is
     /// only polled via `try_recv` between read chunks.
     ///

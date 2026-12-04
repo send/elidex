@@ -16,7 +16,7 @@
 //!   uses a real silent-listener fixture against
 //!   `spawn_ws_thread` to exercise the handshake select's cancel
 //!   arm.  The SSE side uses `tokio::io::duplex` to drive the
-//!   `await_with_cancel` / `read_line_with_cancel` helpers
+//!   `await_with_cancel` / `read_chunk_with_cancel` helpers
 //!   directly — Copilot R1 HX1 / HX2 — plus `should_close` /
 //!   `wait_or_close` cancel arms.
 //!

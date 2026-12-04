@@ -8,6 +8,9 @@
 //! and drain logic are unchanged (channel abstraction is the same).
 
 mod connect;
+mod framing;
+#[cfg(test)]
+mod framing_tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -78,9 +81,9 @@ pub struct SseHandle {
     pub thread: Option<JoinHandle<()>>,
     /// Cooperative cancellation signal triggered by the broker
     /// during teardown.  Critical for SSE: `cmd_rx` is only polled
-    /// via `try_recv` between `read_line` chunks, so a server that
+    /// via `try_recv` between buffered reads, so a server that
     /// holds the connection open without sending data leaves the
-    /// worker parked inside `reader.read_line(&mut line).await`
+    /// worker parked inside `reader.fill_buf().await`
     /// indefinitely (the 60-second `tokio::time::timeout` only
     /// puts an upper bound on each individual read, not on the
     /// stuck state).  The cancel arm of `sse_io_loop`'s
@@ -173,12 +176,22 @@ impl SseParserState {
         }
     }
 
+    /// Process one complete line, emitting an event at a block boundary.
+    fn process_line(&mut self, line: &str) -> Option<SseEvent> {
+        if !line.is_empty() {
+            self.process_field(line);
+            return None;
+        }
+        if self.has_pending_event() {
+            return Some(self.take_event());
+        }
+        // HTML §9.2.6 dispatch step 2 clears the type when there is no data.
+        self.event_type = "message".to_string();
+        None
+    }
+
     /// Process a single SSE field line (WHATWG §9.2.6).
     fn process_field(&mut self, line: &str) {
-        if line.is_empty() {
-            return; // Empty line = dispatch event (handled by caller).
-        }
-
         // Lines starting with ':' are comments — ignore.
         if line.starts_with(':') {
             return;
@@ -199,7 +212,10 @@ impl SseParserState {
 
         match field {
             "event" => {
-                self.event_type = value.to_string();
+                // HTML §9.2.6 dispatch steps 5–6 use "message" when the
+                // final event field is empty, even after an earlier named field.
+                let event_type = if value.is_empty() { "message" } else { value };
+                event_type.clone_into(&mut self.event_type);
             }
             "data" => {
                 if !self.data_buf.is_empty() {
@@ -226,6 +242,12 @@ impl SseParserState {
         }
     }
 
+    /// HTML §9.2.6 discards an unfinished block when the stream ends.
+    fn discard_pending_block(&mut self) {
+        self.data_buf.clear();
+        "message".clone_into(&mut self.event_type);
+    }
+
     /// Check if there is a pending event to dispatch (non-empty data buffer).
     fn has_pending_event(&self) -> bool {
         !self.data_buf.is_empty()
@@ -241,7 +263,26 @@ impl SseParserState {
     }
 }
 
-/// Maximum SSE line size (1 MiB). Lines exceeding this are skipped.
+/// Parse successive SSE response bodies for renderer listener fixtures.
+#[cfg(feature = "test-hooks")]
+#[must_use]
+pub fn parse_sse_events_for_test(streams: &[&str]) -> Vec<SseEvent> {
+    let mut parser = SseParserState::new(None);
+    let mut events = Vec::new();
+    for stream in streams {
+        let mut lines = framing::EventStreamLines::default();
+        for byte in stream.bytes() {
+            if let Some(event) = lines.push(byte, &mut parser).expect("valid UTF-8 fixture") {
+                events.push(event);
+            }
+        }
+        parser.discard_pending_block();
+    }
+    events
+}
+
+/// VM-defined limit in bytes of line content, excluding the leading stream BOM
+/// and line delimiters. HTML §9.2.5 specifies no maximum. Longer lines are skipped.
 const MAX_SSE_LINE_SIZE: usize = 1 << 20;
 
 /// Check the SSE command channel and the cancel signal for a close signal.
@@ -249,7 +290,7 @@ const MAX_SSE_LINE_SIZE: usize = 1 << 20;
 /// Returns `true` if the I/O loop should exit: a `Close` command was
 /// received, the channel was disconnected, or the broker triggered the
 /// per-handle [`CancelHandle`] (slot #10.6a — drop-cmd alone is invisible
-/// to a worker parked deep inside `read_line` against a silent server,
+/// to a worker parked in a buffered read against a silent server,
 /// so the cancel signal is the only reliable post-handshake teardown
 /// hook for SSE).
 fn should_close(cmd_rx: &Receiver<SseCommand>, cancel: &CancelHandle) -> bool {
@@ -282,25 +323,56 @@ where
     }
 }
 
-/// Race [`tokio::io::AsyncBufReadExt::read_line`] (wrapped in a
-/// per-attempt `tokio::time::timeout`) against a [`CancelHandle`].
-/// Returns `None` if cancel fired (caller should `return`),
-/// otherwise the inner `Result<Result<usize, std::io::Error>, Elapsed>`
-/// from the timeout.  Extracted from [`sse_io_loop`]'s body-read
-/// loop so unit tests can drive the cancel arm against a
-/// `tokio::io::duplex` fixture without going through
-/// `connect_sse_stream`'s SSRF check (Copilot R1 HX2).
-async fn read_line_with_cancel<R: tokio::io::AsyncBufRead + Unpin>(
-    reader: &mut R,
-    line: &mut String,
+/// Wait for buffered response bytes while allowing close during an idle read.
+async fn read_chunk_with_cancel<'a, R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &'a mut R,
     per_read_timeout: Duration,
     cancel: &CancelHandle,
-) -> Option<Result<Result<usize, std::io::Error>, tokio::time::error::Elapsed>> {
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => None,
-        res = tokio::time::timeout(per_read_timeout, reader.read_line(line)) => Some(res),
+) -> Option<Result<std::io::Result<&'a [u8]>, tokio::time::error::Elapsed>> {
+    await_with_cancel(
+        tokio::time::timeout(per_read_timeout, reader.fill_buf()),
+        cancel,
+    )
+    .await
+}
+
+async fn read_response<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    parser: &mut SseParserState,
+    cmd_rx: &Receiver<SseCommand>,
+    evt_tx: &Sender<SseEvent>,
+    cancel: &CancelHandle,
+) -> bool {
+    let mut lines = framing::EventStreamLines::default();
+    'response: loop {
+        if should_close(cmd_rx, cancel) {
+            return false;
+        }
+        let Some(read) = read_chunk_with_cancel(reader, Duration::from_mins(1), cancel).await
+        else {
+            return false;
+        };
+        let bytes = match read {
+            Ok(Ok([]) | Err(_)) => break,
+            Ok(Ok(bytes)) => bytes,
+            Err(_) => continue,
+        };
+        for &byte in bytes {
+            match lines.push(byte, parser) {
+                Ok(Some(event)) => {
+                    if evt_tx.send(event).is_err() {
+                        return false;
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => break 'response,
+            }
+        }
+        let consumed = bytes.len();
+        reader.consume(consumed);
     }
+    parser.discard_pending_block();
+    true
 }
 
 /// Async SSE I/O loop with auto-reconnection.
@@ -378,99 +450,9 @@ async fn sse_io_loop(
             return;
         }
 
-        // Stream body line-by-line.
-        // The spec requires handling CR, LF, and CRLF line endings (§9.2.6).
-        // `read_line` splits on LF, so standalone CR needs manual handling.
-        let mut line = String::new();
-        let mut first_line = true;
-        loop {
-            line.clear();
-            // Cancel-aware streaming read: select against the
-            // per-handle [`CancelHandle`] so a server that holds
-            // the connection open without sending data still
-            // unblocks the worker on broker-driven teardown.  The
-            // 60-second `tokio::time::timeout` only bounds each
-            // individual read attempt, not the aggregate stuck
-            // state — without the cancel arm a stuck SSE worker
-            // would survive the broker's `thread.join()` until
-            // every retry burned through its own timeout (slot
-            // #10.6a).
-            let Some(read_outcome) =
-                read_line_with_cancel(&mut reader, &mut line, Duration::from_mins(1), &cancel)
-                    .await
-            else {
-                return;
-            };
-            match read_outcome {
-                Ok(Ok(0) | Err(_)) => break, // EOF or read error.
-                Ok(Ok(_)) => {
-                    match cmd_rx.try_recv() {
-                        Ok(SseCommand::Close)
-                        | Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                            return;
-                        }
-                        Err(crossbeam_channel::TryRecvError::Empty) => {}
-                    }
-                    // Skip oversized lines to prevent unbounded memory growth.
-                    if line.len() > MAX_SSE_LINE_SIZE {
-                        line.clear();
-                        continue;
-                    }
-                    // Strip UTF-8 BOM from the very first line (§9.2.5).
-                    if first_line {
-                        first_line = false;
-                        if line.starts_with('\u{FEFF}') {
-                            line.drain(..'\u{FEFF}'.len_utf8());
-                        }
-                    }
-                    // Handle standalone CR line endings: split on CR that
-                    // isn't followed by LF. LF and CRLF are already handled
-                    // by read_line + trim.
-                    let content = line.trim_end_matches('\n').trim_end_matches('\r');
-                    // A line might contain multiple CR-delimited sub-lines
-                    // (e.g., "data: a\rdata: b\n"). Split on CR.
-                    let sub_lines: Vec<&str> = if content.contains('\r') {
-                        content.split('\r').collect()
-                    } else {
-                        vec![content]
-                    };
-                    for sub in sub_lines {
-                        if sub.is_empty() {
-                            // Empty line: dispatch if data pending, else reset event_type.
-                            if parser.has_pending_event() {
-                                // Only exit on Disconnected — Full is non-fatal for data events.
-                                if evt_tx.send(parser.take_event()).is_err() {
-                                    return;
-                                }
-                            } else {
-                                // §9.2.6 step 1: reset event type even if no data.
-                                parser.event_type = "message".to_string();
-                            }
-                        } else {
-                            parser.process_field(sub);
-                        }
-                    }
-                }
-                Err(_) => match cmd_rx.try_recv() {
-                    Ok(SseCommand::Close) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                        return;
-                    }
-                    Err(crossbeam_channel::TryRecvError::Empty) => {}
-                },
-            }
+        if !read_response(&mut reader, &mut parser, &cmd_rx, &evt_tx, &cancel).await {
+            return;
         }
-
-        // Dispatch any remaining event (stream ended without trailing blank line).
-        if parser.has_pending_event() {
-            // Only exit on Disconnected — Full is non-fatal for data events.
-            if evt_tx.send(parser.take_event()).is_err() {
-                return;
-            }
-        } else {
-            parser.event_type = "message".to_string();
-        }
-
-        // Stream ended (EOF) — recoverable error, auto-reconnect.
         if evt_tx
             .send(SseEvent::Error("SSE stream ended".to_string()))
             .is_err()
@@ -834,22 +816,21 @@ mod tests {
     }
 
     /// Slot #10.6a (Copilot R1 HX2): the
-    /// [`read_line_with_cancel`] wrapper used in
+    /// [`read_chunk_with_cancel`] wrapper used in
     /// [`sse_io_loop`]'s body-read loop must resolve to `None`
-    /// when cancel fires while parked on `reader.read_line`,
+    /// when cancel fires while parked on `reader.fill_buf`,
     /// even when the inner reader has no data and would
     /// otherwise wait the full per-attempt
     /// `tokio::time::timeout` (60 seconds in production).
     /// Driven via [`tokio::io::duplex`] so the test never
     /// touches real TCP / SSRF gating.
     #[tokio::test]
-    async fn read_line_with_cancel_resolves_to_none_on_cancel() {
+    async fn read_chunk_with_cancel_resolves_to_none_on_cancel() {
         // `duplex(64)` returns a paired stream; we keep
         // `_writer` alive (un-dropped) so the reader doesn't
-        // EOF — `read_line` stays parked indefinitely.
+        // EOF — `read` stays parked indefinitely.
         let (_writer, reader_side) = tokio::io::duplex(64);
         let mut reader = tokio::io::BufReader::new(reader_side);
-        let mut line = String::new();
         let cancel = CancelHandle::new();
         let cancel_for_trigger = cancel.clone();
         tokio::spawn(async move {
@@ -857,48 +838,40 @@ mod tests {
             cancel_for_trigger.cancel();
         });
         let started = std::time::Instant::now();
-        let outcome =
-            read_line_with_cancel(&mut reader, &mut line, Duration::from_mins(1), &cancel).await;
+        let outcome = read_chunk_with_cancel(&mut reader, Duration::from_mins(1), &cancel).await;
         let elapsed = started.elapsed();
         assert!(
             outcome.is_none(),
-            "read_line_with_cancel must yield None when cancel fires before the inner read_line completes"
+            "read_chunk_with_cancel must yield None when cancel fires before the inner read completes"
         );
         assert!(
             elapsed < Duration::from_millis(500),
-            "read_line_with_cancel blocked for {elapsed:?} — cancel arm missing?"
-        );
-        assert!(
-            line.is_empty(),
-            "no data was written so the line buffer must be untouched"
+            "read_chunk_with_cancel blocked for {elapsed:?} — cancel arm missing?"
         );
     }
 
-    /// Slot #10.6a sanity for [`read_line_with_cancel`]: the
+    /// Slot #10.6a sanity for [`read_chunk_with_cancel`]: the
     /// helper must return the inner read result when data
     /// arrives before cancel fires.
     #[tokio::test]
-    async fn read_line_with_cancel_returns_inner_result_on_data() {
+    async fn read_chunk_with_cancel_returns_inner_result_on_data() {
         use tokio::io::AsyncWriteExt;
 
         let (mut writer, reader_side) = tokio::io::duplex(64);
         let mut reader = tokio::io::BufReader::new(reader_side);
-        let mut line = String::new();
         let cancel = CancelHandle::new();
 
-        // Write a complete line so `read_line` resolves promptly.
+        // Write a complete line so `read` resolves promptly.
         tokio::spawn(async move {
             writer.write_all(b"hello\n").await.expect("write");
         });
 
-        let outcome =
-            read_line_with_cancel(&mut reader, &mut line, Duration::from_secs(5), &cancel).await;
+        let outcome = read_chunk_with_cancel(&mut reader, Duration::from_secs(5), &cancel).await;
         let outcome = outcome.expect("inner future must resolve when no cancel fires");
         let bytes = outcome
             .expect("per-read timeout must not elapse on a 6-byte loopback write")
-            .expect("read_line must succeed");
-        assert_eq!(bytes, 6);
-        assert_eq!(line, "hello\n");
+            .expect("read must succeed");
+        assert_eq!(bytes, b"hello\n");
     }
 
     /// Slot #10.6a sanity: [`wait_or_close`] still elapses its
