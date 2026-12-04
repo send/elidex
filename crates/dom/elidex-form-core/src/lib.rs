@@ -362,7 +362,8 @@ pub enum SelectionDirection {
 pub struct FormControlState {
     /// The kind of form control.
     pub kind: FormControlKind,
-    /// Current value (text content for inputs/textareas, label for buttons).
+    /// The control's live value. For submit and reset input labels, use
+    /// [`FormControlKind::input_button_label`] with the current value attribute.
     pub value: String,
     /// Whether the control is checked (only meaningful for checkboxes/radios).
     pub checked: bool,
