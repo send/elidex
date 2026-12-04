@@ -9,6 +9,7 @@ mod counter;
 mod display_types;
 mod fragment_walk;
 mod inline_flow;
+mod input_button;
 mod paged;
 mod styling;
 mod transform;

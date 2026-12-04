@@ -409,21 +409,7 @@ pub(crate) fn walk(
                         break;
                     }
                     if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
-                        emit_form_control(
-                            lb,
-                            &fcs,
-                            style,
-                            &mut super::form::FontEnv {
-                                db: ctx.font_db,
-                                cache: ctx.font_cache,
-                            },
-                            ctx.dl,
-                            ctx.dom
-                                .world()
-                                .get::<&elidex_ecs::ElementState>(entity)
-                                .is_ok_and(|s| s.contains(elidex_ecs::ElementState::FOCUS)),
-                            ctx.caret_visible,
-                        );
+                        emit_form_control(entity, lb, &fcs, style, ctx);
                     }
                 }
             }
