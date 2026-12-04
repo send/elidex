@@ -1194,7 +1194,7 @@ fn incomplete_eventsource_blocks_are_discarded_between_streams() {
     let events = elidex_net::sse::parse_sse_events_for_test(&[
         "event:\ndata: message-partial\n",
         "event: notify\ndata: named-partial\n",
-        "data: complete\n\nevent: notify\ndata: complete\n\n",
+        "data: complete\r\revent: notify\r\ndata: complete\r\r\n",
     ]);
     with_es_vm(|vm| {
         vm.eval(
