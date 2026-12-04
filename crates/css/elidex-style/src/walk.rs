@@ -10,7 +10,9 @@ use elidex_ecs::{
 };
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
-use crate::cascade::{collect_and_cascade, get_inline_declarations, ElementSheets, ShadowCascade};
+use crate::cascade::{
+    collect_and_cascade, get_inline_declarations, ElementSheets, ShadowCascade, SlotRuleScope,
+};
 use crate::pseudo::{generate_pseudo_entity, remove_pseudo_entities};
 use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
 
@@ -34,6 +36,7 @@ pub(crate) struct WalkState<'a> {
     pub media_env: MediaEnvironment,
     pub hint_generator: &'a dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
     pub depth: usize,
+    pub active_slots: std::collections::HashSet<Entity>,
     pub effective_parent: Option<Display>,
     pub document_element: Option<Entity>,
     pub total_shadow_css: &'a mut usize,
@@ -186,6 +189,7 @@ fn resolve_and_attach_style(
                 dom,
                 entity,
                 stylesheets,
+                shadow_cascade,
                 &style,
                 &element_ctx,
                 &state.media_env,
@@ -309,12 +313,16 @@ fn walk_node(
     entity: Entity,
     sheets: ElementSheets<'_>,
     shadow: Option<&ShadowWalkContext<'_>>,
-    slot_sheet: Option<(Entity, &Stylesheet)>,
+    origins: Option<&SlotRuleScope<'_>>,
     parent: &ComputedStyle,
     state: &mut WalkState<'_>,
-) {
+) -> bool {
     if state.depth > MAX_WALK_DEPTH || is_generated_pseudo(dom, entity) {
-        return;
+        return false;
+    }
+    let slot_scope = shadow.filter(|_| dom.is_slot_element(entity));
+    if slot_scope.is_some() && !state.active_slots.insert(entity) {
+        return false;
     }
     let own_sheet = host_stylesheet(dom, entity, state.total_shadow_css);
     let style = resolve_and_attach_style(
@@ -324,7 +332,7 @@ fn walk_node(
         parent,
         state,
         &ShadowCascade {
-            slot: slot_sheet,
+            slot: origins.filter(|_| slot_scope.is_none()),
             host: own_sheet.as_ref(),
         },
     );
@@ -341,35 +349,48 @@ fn walk_node(
     };
     state.ctx = saved_ctx.with_em_and_root(style.font_size, root_font_size);
     state.depth += 1;
+    let mut complete = true;
     if let Some(sheet) = own_sheet {
         walk_shadow_tree(dom, entity, sheets, shadow, &sheet, &style, state);
-    } else {
-        let assignment = shadow.and_then(|scope| {
-            let (nodes, status) = dom.scoped_slot_members(scope.root, entity)?;
-            (!nodes.is_empty() || status.is_err()).then_some((scope, nodes))
-        });
-        if let Some((scope, nodes)) = assignment {
-            for node in nodes {
-                walk_node(
-                    dom,
-                    node,
-                    scope.outer_sheets,
-                    scope.outer_scope,
-                    Some((scope.host, scope.shadow_sheet)),
-                    &style,
-                    state,
-                );
+    } else if let Some(scope) = slot_scope {
+        // Reacquire evidence after pseudo generation. Structural intermediate
+        // slots inherit and receive their own style before forwarding leaves.
+        match dom.slot_expansion(entity) {
+            Ok(Some(step)) if step.origin.root == scope.root => {
+                let origin = SlotRuleScope {
+                    slot: entity,
+                    host: scope.host,
+                    sheet: scope.shadow_sheet,
+                    depth: scope.shadow_sheets.depth,
+                    previous: origins,
+                };
+                let (member_sheets, member_scope) = if step.origin.fallback {
+                    (sheets, shadow)
+                } else {
+                    (scope.outer_sheets, scope.outer_scope)
+                };
+                for node in step.children {
+                    let chain = complete.then_some(&origin);
+                    complete &=
+                        walk_node(dom, node, member_sheets, member_scope, chain, &style, state);
+                }
+                complete &= step.status.is_ok();
             }
-        } else {
-            let (children, _) = dom.checked_structural_children(entity);
-            for child in children {
-                walk_node(dom, child, sheets, shadow, None, &style, state);
-            }
+            _ => complete = false,
         }
+    } else {
+        let (children, _) = dom.checked_structural_children(entity);
+        for child in children {
+            walk_node(dom, child, sheets, shadow, None, &style, state);
+        }
+    }
+    if slot_scope.is_some() {
+        state.active_slots.remove(&entity);
     }
     state.depth -= 1;
     state.effective_parent = saved_display;
     state.ctx = saved_ctx;
+    complete
 }
 
 /// Context for shadow tree walking, bundling stylesheet references.
@@ -414,6 +435,7 @@ fn walk_shadow_tree(
         shadow_sheets: ElementSheets {
             list: &[ua, shadow_sheet],
             author_host: Some(host),
+            depth: outer_stylesheets.depth + 1,
         },
         outer_sheets: outer_stylesheets,
         shadow_sheet,

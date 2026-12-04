@@ -20,7 +20,7 @@ pub use types::*;
 use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
-use matching::match_components;
+use matching::{match_components, match_compound_forward};
 use parse::parse_one_selector;
 
 /// A parsed CSS selector with its computed specificity.
@@ -52,15 +52,27 @@ impl Selector {
             // is equivalent to `*::before` -- matches any element.
             return self.pseudo_element.is_some();
         }
-        match_components(&self.components, 0, entity, dom, host, None)
+        match_components(&self.components, 0, entity, dom, host)
     }
 
-    /// Match a slotted rule while walking a member already admitted by the
-    /// host's direct projection. Other subjects reached by a combinator
-    /// still require an independent membership check.
+    /// Match a leaf admitted by the flattened projection of this originating slot.
     #[must_use]
-    pub fn matches_assigned_member(&self, entity: Entity, dom: &EcsDom, host: Entity) -> bool {
-        match_components(&self.components, 0, entity, dom, Some(host), Some(entity))
+    pub fn matches_slot_leaf(
+        &self,
+        entity: Entity,
+        dom: &EcsDom,
+        host: Entity,
+        slot: Entity,
+    ) -> bool {
+        // The parser stores the terminal pseudo first in right-to-left order.
+        let Some((SelectorComponent::Slotted(argument), origin_selector)) =
+            self.components.split_first()
+        else {
+            return false;
+        };
+        dom.is_element(entity)
+            && match_compound_forward(argument, entity, dom, Some(host))
+            && match_components(origin_selector, 0, slot, dom, Some(host))
     }
 
     /// Check if this selector contains `:host` or `:host()`.

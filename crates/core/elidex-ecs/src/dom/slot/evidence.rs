@@ -348,25 +348,4 @@ impl EcsDom {
         self.read_direct_projection(root, |projection| projection.copy_members(self, slot))
             .unwrap_or_else(|stop| Some((vec![], Err(stop))))
     }
-
-    /// Read HTML slot assignment with exclusive access, publishing live evidence on demand.
-    pub fn assigned_nodes_exclusive(&mut self, slot: Entity, flatten: bool) -> Vec<Entity> {
-        if flatten {
-            return super::flatten::flatten_slot(slot, |candidate, views| {
-                if !self.is_slot_element(candidate) {
-                    return Ok(None);
-                }
-                self.prepare_slot_route(candidate);
-                let Some(root) = self.slot_tree_root(candidate)? else {
-                    return Ok(None);
-                };
-                let view = views
-                    .entry(root)
-                    .or_insert_with(|| self.writer_projection(root));
-                self.flatten_input(candidate, view).map(Some)
-            })
-            .0;
-        }
-        self.assigned_nodes(slot, false)
-    }
 }

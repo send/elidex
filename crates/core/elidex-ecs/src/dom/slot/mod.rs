@@ -7,6 +7,7 @@ mod route;
 
 use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
+pub use flatten::{SlotExpansion, SlotOrigin};
 pub use mutation::SummarySlots;
 use projection::SlotProjection;
 use std::collections::HashSet;
@@ -226,19 +227,9 @@ impl EcsDom {
                 .map(|s| s.assigned_nodes.clone())
                 .unwrap_or_default();
         }
-        flatten::flatten_slot(slot, |candidate, views| {
-            if !self.is_slot_element(candidate) {
-                return Ok(None);
-            }
-            let Some(root) = self.slot_tree_root(candidate)? else {
-                return Ok(None);
-            };
-            let view = views
-                .entry(root)
-                .or_insert_with(|| self.shared_root_projection(root));
-            self.flatten_input(candidate, view).map(Some)
-        })
-        .0
+        let mut leaves = Vec::new();
+        let _ = self.visit_flattened_slot(slot, |node, _| leaves.push(node));
+        leaves
     }
 
     /// Direct composed children with an uncapped verified prefix and first stop.

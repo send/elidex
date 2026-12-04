@@ -28,6 +28,7 @@ pub(crate) fn generate_pseudo_entity(
     dom: &mut EcsDom,
     entity: Entity,
     stylesheets: crate::cascade::ElementSheets<'_>,
+    shadow: &crate::cascade::ShadowCascade<'_>,
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
     media_env: &MediaEnvironment,
@@ -35,7 +36,7 @@ pub(crate) fn generate_pseudo_entity(
     pseudo: PseudoElement,
 ) {
     // Cascade pseudo-element rules (gated by the `@media` environment).
-    let winners = collect_and_cascade_pseudo(entity, dom, stylesheets, pseudo, media_env);
+    let winners = collect_and_cascade_pseudo(entity, dom, stylesheets, pseudo, shadow, media_env);
     if winners.is_empty() {
         return;
     }
