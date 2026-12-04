@@ -24,10 +24,12 @@ output-*/
 # Local cargo config (sccache etc.)
 .cargo/config.toml
 
-# Claude Code — settings/state は untracked、shared skills + tools のみ tracked
+# Claude Code — local settings/state は untracked。tracked は shared skills + tools と、全 session 共通の
+# project 設定 .claude/settings.json (毎 call の固定費を削る設定だけを置く)
 .claude/*
 !.claude/skills/
 !.claude/tools/
+!.claude/settings.json
 
 # Python bytecode (.claude/tools/_webref/ is a Python package)
 __pycache__/
