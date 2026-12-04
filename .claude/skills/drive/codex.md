@@ -2,7 +2,7 @@
 
 Codex CLI session が `/drive` の lane driver を務める時 (PM 872 / 873) の、**道具の差分だけ**を置く。手順と規則の正は
 `/drive` (`.claude/skills/drive/SKILL.md`) と repo `CLAUDE.md` のままで、本 file は書き写さない。読む順は
-repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
+repo `CLAUDE.md` (origin/main の版、`/drive` §1 の 4) → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
 
 名前の出所: git hook の名前は CI/tools の P1 plan memo
 (`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` と `…-p1b.md`、main に着地済み: #677 `d7ea1784`) から取った。memo が変わったら本 file を直す。merge は P1b の `merge-pr` / go token でなく、global の `~/.codex/bin/pr-merge` (PM 1003)。
@@ -36,6 +36,7 @@ repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する
 
 - 作業単位の頭で `create_goal` を呼ぶ。objective の完了条件は「PM への Orca orchestration の報告 (`ask` か `worker_done`) を送ったこと」。
 - 待ち (CI、gate、CI の slot) で turn を終えない。同じ単位かその次の分類を続ける。報告の後に `update_goal(status: complete)` を呼び、次の単位は PM が送る。
+- **session は作業単位 (または PR) ごとに新しく起こす**: resume で 1 本の session を何日も続けない。単位の区切りで lane SSoT (`ssot.md`、`/drive` §9 の 10 項目) を更新してから終え、次の session は PM が起こし (起動の形は `/pm` §9)、`/drive` §1 の 2 で `ssot.md` から始める。長い session に溜まった context を次の単位に持ち越さないため (12-04 の L1 の事象、`$PMD/handoff/pmo-queue.md` の 12-04 の行)。
 - Orca の spec の先頭の `/goal` は goal mode を始めない (11-24 に測定)。始めるのは tool call。`paused` / `blocked` は tool の説明が許す時だけ。
 
 ## 3. CS lane の comment-only PR (PM 996 / 997)
