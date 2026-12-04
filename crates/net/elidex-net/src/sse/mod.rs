@@ -239,6 +239,12 @@ impl SseParserState {
         }
     }
 
+    /// HTML §9.2.6 discards an unfinished block when the stream ends.
+    fn discard_pending_block(&mut self) {
+        self.data_buf.clear();
+        "message".clone_into(&mut self.event_type);
+    }
+
     /// Check if there is a pending event to dispatch (non-empty data buffer).
     fn has_pending_event(&self) -> bool {
         !self.data_buf.is_empty()
@@ -254,15 +260,17 @@ impl SseParserState {
     }
 }
 
-/// Parse complete SSE lines for renderer listener fixtures.
+/// Parse successive SSE response bodies for renderer listener fixtures.
 #[cfg(feature = "test-hooks")]
 #[must_use]
-pub fn parse_sse_events_for_test(stream: &str) -> Vec<SseEvent> {
+pub fn parse_sse_events_for_test(streams: &[&str]) -> Vec<SseEvent> {
     let mut parser = SseParserState::new(None);
-    stream
-        .lines()
-        .filter_map(|line| parser.process_line(line))
-        .collect()
+    let mut events = Vec::new();
+    for stream in streams {
+        events.extend(stream.lines().filter_map(|line| parser.process_line(line)));
+        parser.discard_pending_block();
+    }
+    events
 }
 
 /// Maximum SSE line size (1 MiB). Lines exceeding this are skipped.
@@ -475,17 +483,8 @@ async fn sse_io_loop(
             }
         }
 
-        // Dispatch any remaining event (stream ended without trailing blank line).
-        if parser.has_pending_event() {
-            // Only exit on Disconnected — Full is non-fatal for data events.
-            if evt_tx.send(parser.take_event()).is_err() {
-                return;
-            }
-        } else {
-            parser.event_type = "message".to_string();
-        }
-
-        // Stream ended (EOF) — recoverable error, auto-reconnect.
+        // EOF and read errors both end this response before reconnecting.
+        parser.discard_pending_block();
         if evt_tx
             .send(SseEvent::Error("SSE stream ended".to_string()))
             .is_err()
