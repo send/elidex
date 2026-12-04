@@ -250,8 +250,6 @@ fn submit_button_submitter_submits_value_attribute_not_label() {
         }
         let btn = dom.create_element_ownerless_fixture("input", attrs.clone());
         let fcs = FormControlState::from_element("input", &attrs).unwrap();
-        // `from_element` substitutes the "Submit" display label into the
-        // live value when the value attribute is absent.
         let _ = dom.world_mut().insert_one(btn, fcs);
         let _ = dom.append_child(form, btn);
         let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));

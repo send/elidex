@@ -434,8 +434,8 @@ fn e5d_non_dirty_value_write_clamps_stale_selection() {
 }
 
 #[test]
-fn input_button_label_tracks_value_attribute_presence() {
-    for (input_type, default_label) in [("submit", "Submit"), ("reset", "Reset")] {
+fn input_button_live_value_tracks_pristine_attribute() {
+    for input_type in ["submit", "reset"] {
         let (mut dom, e) = setup("input", &[("type", input_type)]);
         for value in ["Custom", ""] {
             assert!(dom.set_attribute(e, "value", value).did_set);
@@ -446,7 +446,7 @@ fn input_button_label_tracks_value_attribute_presence() {
         }
         dom.remove_attribute(e, "value");
         with_fcs(&dom, e, |s| {
-            assert_eq!(s.value, default_label);
+            assert_eq!(s.value, "");
             assert_eq!(s.default_value, "");
         });
     }

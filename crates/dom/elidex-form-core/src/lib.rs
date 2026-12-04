@@ -226,14 +226,14 @@ impl FormControlKind {
         )
     }
 
-    /// Display value of an input without a `value` attribute. Submit and reset
-    /// buttons use implementation-defined labels (HTML §4.10.5.1.18 and §4.10.5.1.20).
+    /// HTML §4.10.5.1.18 and §4.10.5.1.20 derive an input button's label
+    /// from its current value attribute, including an explicitly empty value.
     #[must_use]
-    pub fn absent_input_value(self) -> &'static str {
+    pub fn input_button_label(self, value_attribute: Option<&str>) -> Option<&str> {
         match self {
-            Self::SubmitButton => "Submit",
-            Self::ResetButton => "Reset",
-            _ => "",
+            Self::SubmitButton => Some(value_attribute.unwrap_or("Submit")),
+            Self::ResetButton => Some(value_attribute.unwrap_or("Reset")),
+            _ => None,
         }
     }
 
@@ -858,10 +858,7 @@ impl FormControlState {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
         let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
             .unwrap_or(FormControlKind::TextInput);
-        let raw_value = attrs.get("value");
-        let value = raw_value
-            .unwrap_or_else(|| kind.absent_input_value())
-            .to_owned();
+        let value = attrs.get("value").unwrap_or_default().to_owned();
         let checked = attrs.contains("checked");
         let char_count = value.chars().count();
         let mut state = Self {
@@ -870,7 +867,7 @@ impl FormControlState {
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: raw_value.unwrap_or_default().to_owned(),
+            default_value: value.clone(),
             char_count,
             value,
             checked,
