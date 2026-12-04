@@ -129,7 +129,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   `CONTROL ok` を確かめ、続けて `--control` を除いた同じ引数で見張りを背景で起動する。`止まる理由` にはその task を書く。
   見張りの無い「review 待ち」で turn を終えない。起きる条件と exit code の意味は script の header が正。見張りが
   終わったら、その PR で使っている review skill (`/external-review` か `/external-converge`) に戻る。ただし
-  exit 5 (quota) → report the notice text and reset time to the PM; do not resume the skill or re-post until the reset。
+  exit 5 (quota) なら notice の本文と reset の時刻を PM に送り、reset まで skill に戻らず trigger も再投稿しない。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
   single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
   head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。
