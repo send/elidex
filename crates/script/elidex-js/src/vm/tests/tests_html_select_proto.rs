@@ -437,10 +437,11 @@ fn selected_index_uses_first_html_optgroup_for_disabledness() {
         var wrapper = box.firstChild.firstChild; \
         wrapper.setAttribute('disabled', ''); \
         var o = document.createElement('option'); \
-        s.appendChild(wrapper); wrapper.appendChild(group); group.appendChild(o); \
+        s.appendChild(wrapper); wrapper.appendChild(o); var foreignOnly = s.selectedIndex; \
+        wrapper.appendChild(group); group.appendChild(o); \
         var enabled = s.selectedIndex; group.disabled = true; \
-        '' + enabled + '/' + s.selectedIndex + '/' + o.disabled;");
-    assert_eq!(out, "0/-1/false");
+        '' + foreignOnly + '/' + enabled + '/' + s.selectedIndex + '/' + o.disabled;");
+    assert_eq!(out, "0/0/-1/false");
 }
 
 #[test]

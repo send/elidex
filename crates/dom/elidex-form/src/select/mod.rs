@@ -4,15 +4,9 @@ use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
 
 use crate::{FormControlState, SelectOption};
 
-/// `<option>` disabledness predicate (HTML §4.10.10.2).
-///
-/// Re-exported from `elidex-dom-api` (canonical home) per slot
-/// `#11-tags-T1-v2-drift-hoist` (D-6) — the algorithm walks the DOM
-/// ancestor chain over content attributes, which is engine-independent
-/// DOM API territory rather than form-specific.  `elidex-form`
-/// continues to surface the predicate for back-compat with the
-/// historical caller surface (`vm/host/html_select_proto.rs` /
-/// `init_select_options` etc.).
+/// HTML §4.10.10 option disabledness. [`select_selected_index`] and
+/// [`select_get_value`] use this predicate for implicit default selection.
+/// The DOM API also uses it to populate the live selectedOptions collection.
 pub use elidex_dom_api::element::is_option_disabled;
 
 /// HTML §4.10.10.2 "ask for a reset" implicit-default predicate.
