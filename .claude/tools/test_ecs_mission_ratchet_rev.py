@@ -1,9 +1,12 @@
 """Tests for `ecs_mission_ratchet.py --rev` (docs/plans/2026-11-agent-neutral-git-guards-p1a.md §4.5, §6).
 Split from test_ecs_mission_ratchet.py by scenario: the fixtures shared with it (the loaded modules, `mutant_module`,
 `passes`) are imported from it by path, not copied. Every run is a child process on isolated_git.Sandbox (T4) in the
-hook's call shape: `python3 -I - --rev <sha>` with the ratchet text on stdin."""
+hook's call shape (python-pin PR-2a plan, docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md §4.5): a path
+launch, `python3 -I <tree>/.claude/tools/ecs_mission_ratchet.py --rev <sha>`, the tree written by `launch` (the ratchet
+text under test, with the pin file and the live reader at their tracked paths)."""
 import contextlib
 import importlib.util
+import inspect
 import io
 import os
 import signal
@@ -13,6 +16,7 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOP = os.path.dirname(os.path.dirname(HERE))
 
 
 def _load(path, name):
@@ -26,11 +30,33 @@ base = _load(os.path.join(HERE, "test_ecs_mission_ratchet.py"), "ecs_ratchet_tes
 mod, iso, LINE, _src = base.mod, base.iso, base.LINE, base._src
 mutated_source, mutant_module, passes = base.mutated_source, base.mutant_module, base.passes
 ALLOW_REL = ".claude/tools/ecs-mission-allowlist.tsv"
+pin_testing = _load(os.path.join(TOP, "scripts/python_pin_testing.py"), "python_pin_testing_for_rev")
+
+
+def _read(rel):
+    with open(os.path.join(TOP, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+READER_TEXT, PIN_TEXT = _read("scripts/python_pin.py"), _read(".tool-versions")
+
+
+def launch(sb, text, rev):
+    """The one launch helper (PR-2a plan §4.5): writes a fresh tree under the sandbox root -- outside the repository and
+    outside any TMPDIR a case watches -- holding `text` at the ratchet's tracked path and the live reader and pin file at
+    theirs (`pin_tree`); returns the hook's argv for it."""
+    tree = tempfile.mkdtemp(prefix="launch-", dir=sb.root)
+    pin_testing.pin_tree(tree, READER_TEXT, PIN_TEXT)
+    path = os.path.join(tree, mod.RATCHET_REL)
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return ["python3", "-I", path, "--rev", rev]
 
 
 class RevRepo:
     """Sandbox repository for `--rev` (T4): commits carry the ratchet module (`src`), its allowlist and `files`.
-    `run(rev)` is the hook's call shape in a child process: the ratchet text on stdin, `python3 -I - --rev <rev>`.
+    `run(rev)` is the hook's call shape in a child process: `launch`'s path launch, `python3 -I <tree>/... --rev <rev>`.
     The text is `m`'s (the real module's, or a mutant's SRC_TEXT)."""
 
     def __init__(self, m, files=None, src=None, rows=(), ratchet=True, object_format=None):
@@ -67,13 +93,13 @@ class RevRepo:
                         ALLOW_REL: "# header\n" + "".join(r + "\n" for r in rows)})
 
     def run(self, rev, cwd=None, env=None):
-        return self.sb.run(["python3", "-I", "-", "--rev", rev], cwd or self.root, input=_text(self.m), env=env)
+        return self.sb.run(launch(self.sb, _text(self.m), rev), cwd or self.root, env=env)
 
     def close(self):
         self.sb.close()
 
 
-def _text(m):  # what a `--rev` run of module `m` feeds the child: a mutant's source, else the real one
+def _text(m):  # the ratchet text a `--rev` run of module `m` launches: a mutant's source, else the real one
     return getattr(m, "SRC_TEXT", None) or _src()
 
 
@@ -347,23 +373,28 @@ def sc_rev_cwd_gone(m):  # the cwd was removed: exit 3, not a traceback read as 
 
 
 def sc_rev_signals(m):  # SIGTERM / SIGHUP while <sha>'s code runs: the temp dir is removed
+    # The emptiness of TMPDIR is read as cleanup only when the child reached its target: <sha>'s tree was seen before the
+    # signal and the child was still running when it was sent (PR-2a plan §4.5); a child that ended early is false.
     src = _src() + "\ndef main(argv):\n    import time\n    time.sleep(60)\n"
     def f(r):
         r.add_ratchet(src)
         sha, tmpd = r.commit(), r.sb.path("tmp")
         os.makedirs(tmpd)
         for sig in (signal.SIGTERM, signal.SIGHUP):
-            p = subprocess.Popen(["python3", "-I", "-", "--rev", sha], cwd=r.root, env=dict(r.sb.env, TMPDIR=tmpd),
-                                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            p.stdin.write(_text(m).encode())
-            p.stdin.close()
+            p = subprocess.Popen(launch(r.sb, _text(m), sha), cwd=r.root, env=dict(r.sb.env, TMPDIR=tmpd),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            seen = False
             for _ in range(600):
                 if any(os.path.exists(os.path.join(tmpd, d, "tree", mod.RATCHET_REL)) for d in os.listdir(tmpd)):
+                    seen = True
+                    break
+                if p.poll() is not None:
                     break
                 time.sleep(0.05)
+            running = p.poll() is None
             p.send_signal(sig)
             p.wait(timeout=60)
-            if os.listdir(tmpd):
+            if not (seen and running) or os.listdir(tmpd):
                 return False
         return True
     return _rev(m, f, files={"a.md": "ok\n"}, ratchet=False)
@@ -438,6 +469,41 @@ class Rev(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(hasattr(mod, name))
         self.assertTrue(all(callable(getattr(mod, n)) for n in mod.INTERFACE if n != "DEFAULT_ALLOWLIST"))
+
+    def test_h10_one_launch_helper(self):  # PR-2a plan §6 H10: every `--rev` run goes through `launch`
+        with open(os.path.abspath(__file__), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count('["python3", ' + '"-I"'), 1)  # the helper's argv, nowhere else
+        self.assertEqual(text.count('"-I", ' + '"-"'), 0)
+        self.assertEqual(text.count("launch(" + "r.sb, _text(m), sha)"), 1)  # sc_rev_signals
+        self.assertEqual(text.count("launch(" + "self.sb, _text(self.m), rev)"), 1)  # RevRepo.run
+
+    def test_h10_launch_tree(self):  # the helper's tree: the ratchet at the path it returns, the live reader and pin beside it
+        sb = iso.Sandbox(__file__)
+        self.addCleanup(sb.close)
+        argv = launch(sb, "ratchet text\n", "abc")
+        path = argv[2]
+        self.assertEqual((argv[0], argv[1:]), ("python3", ["-I", path, "--rev", "abc"]))  # not the helper's argv literal (H10 counts it)
+        self.assertTrue(path.endswith(os.sep + mod.RATCHET_REL), path)
+        tree = path[:-len(mod.RATCHET_REL)]
+        self.assertEqual(os.path.dirname(tree.rstrip(os.sep)), sb.root)
+        for rel, want in ((mod.RATCHET_REL, "ratchet text\n"), ("scripts/python_pin.py", READER_TEXT), (".tool-versions", PIN_TEXT)):
+            with self.subTest(file=rel):
+                with open(os.path.join(tree, rel), encoding="utf-8") as f:
+                    self.assertEqual(f.read(), want)
+
+    def test_h10_signal_case_needs_its_target(self):  # H10's control: a ratchet that exits at once makes the case false
+        class ExitsAtOnce:
+            SRC_TEXT = "import sys\nsys.exit(0)\n"
+        self.assertFalse(sc_rev_signals(ExitsAtOnce))
+        # HM6: the case as it was before PR-2a (signal, then read TMPDIR's emptiness as cleanup) passes that child:
+        # the control above is what kills it.
+        src = inspect.getsource(sc_rev_signals)
+        old = "            if not (seen and running) or os.listdir(tmpd):"
+        self.assertEqual(src.count(old), 1)
+        ns = dict(globals())
+        exec(compile(src.replace(old, "            if os.listdir(tmpd):"), __file__, "exec"), ns)
+        self.assertTrue(ns["sc_rev_signals"](ExitsAtOnce), "HM6 survived H10's control")
 
     def test_rev_removes_its_temp_dir_on_every_exit(self):
         scratch = tempfile.TemporaryDirectory()

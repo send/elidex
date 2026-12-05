@@ -31,6 +31,10 @@ MISE_DIRS = (("MISE_DATA_DIR", "data"), ("MISE_CACHE_DIR", "cache"), ("MISE_STAT
 MISE_VARS = tuple(n for n, _ in MISE_DIRS) + ("MISE_GLOBAL_CONFIG_FILE",)
 SENTINEL_LOG = "sentinel.log"
 
+# The reader's launch flags, as the driver's Step 1 and the pre-push hook's admission run it:
+# `<python3> -I -S <root>/scripts/python_pin.py` (python-pin PR-2a plan, docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md §4.2).
+READER_LAUNCH = ("-I", "-S")
+
 # Pin-file texts no reader admits, with the phrase the parser names (N2 parses them, W1 runs them through `problems`).
 RED_PIN_TEXTS = (
     ("", "empty"),
