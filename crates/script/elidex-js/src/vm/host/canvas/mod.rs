@@ -17,8 +17,9 @@
 //! the entity — SameObject = component get, despawn = automatic drop). The JS
 //! context wrapper's *identity* (`canvas.getContext('2d') === …`) is interned
 //! through the wrapper-identity seam under
-//! [`WrapperKind::Canvas2dContext`]. The context object's kind carries its
-//! brand even when the wrapper cache is cleared between script batches.
+//! [`WrapperKind::Canvas2dContext`]. The object kind identifies a 2D context
+//! wrapper across script batches. Regular and offscreen context methods require
+//! the receiver's object ID to match the current registration for that interface.
 
 #![cfg(feature = "engine")]
 
