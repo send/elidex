@@ -108,7 +108,10 @@ fn native_text_split_text(
         return Ok(JsValue::Null);
     };
     // Receiver must be a Text node.  Brand by `NodeKind`.
-    if ctx.host().dom().node_kind(entity) != Some(NodeKind::Text) {
+    if !matches!(
+        ctx.host().dom().node_kind(entity),
+        Some(NodeKind::Text | NodeKind::CdataSection)
+    ) {
         return Err(VmError::type_error(
             "Failed to execute 'splitText' on 'Text': this is not a Text node.",
         ));

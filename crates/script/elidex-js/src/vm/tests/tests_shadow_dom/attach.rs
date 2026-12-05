@@ -763,7 +763,11 @@ fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
         var defaultSlot = document.createElement('slot');
         named.attachShadow({mode:'open'}).appendChild(defaultSlot);
         named.appendChild(cdata);
-        failed && manual && defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0
+        var text = document.createTextNode('');
+        var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
+        var assigned = cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
+        var stored = defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0;
+        failed && manual && stored && assigned && cdata.splitText(2).data === 'lue'
     ").unwrap();
     vm.unbind();
     assert_eq!(dom.node_document(cdata), Some(doc));
@@ -932,6 +936,25 @@ fn assigned_slot_getters_check_their_including_interface() {
         while (!Object.getOwnPropertyDescriptor(proto, 'attachShadow')) proto = Object.getPrototypeOf(proto);
         String(check(proto, element, text) &&
                check(Object.getPrototypeOf(text), text, element))
+    ");
+    assert_eq!(result, "true");
+}
+
+#[test]
+fn assigned_slot_rejects_canvas_context_on_same_entity() {
+    let result = run("
+        var host = document.createElement('div');
+        var slot = document.createElement('slot');
+        host.attachShadow({mode:'open'}).appendChild(slot);
+        var canvas = document.createElement('canvas');
+        host.appendChild(canvas);
+        var proto = Object.getPrototypeOf(canvas);
+        while (!Object.getOwnPropertyDescriptor(proto, 'assignedSlot')) proto = Object.getPrototypeOf(proto);
+        var get = Object.getOwnPropertyDescriptor(proto, 'assignedSlot').get;
+        var context = canvas.getContext('2d');
+        var caught = false;
+        try { get.call(context); } catch (e) { caught = e instanceof TypeError; }
+        String(context !== null && caught && get.call(canvas) === slot)
     ");
     assert_eq!(result, "true");
 }

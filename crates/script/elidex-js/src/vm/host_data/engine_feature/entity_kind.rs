@@ -173,13 +173,9 @@ impl HostData {
                     PrototypeKind::DocumentFragment
                 }
             }
-            Some(NodeKind::Text) => PrototypeKind::Text,
-            Some(NodeKind::Comment) => PrototypeKind::OtherCharacterData,
-            // CDATA / ProcessingInstruction would also be
-            // CharacterData per WHATWG §4.10; they are not
-            // created by the current parser but are listed here
-            // so future support is a one-line add.
-            Some(NodeKind::CdataSection | NodeKind::ProcessingInstruction) => {
+            // DOM §4.12: CDATASection inherits Text.
+            Some(NodeKind::Text | NodeKind::CdataSection) => PrototypeKind::Text,
+            Some(NodeKind::Comment | NodeKind::ProcessingInstruction) => {
                 PrototypeKind::OtherCharacterData
             }
             Some(NodeKind::DocumentType) => PrototypeKind::DocumentType,
