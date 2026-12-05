@@ -286,6 +286,35 @@ fn cancel_fetch_reaches_broker_on_abort() {
         other => panic!("expected r to be 'AbortError', got {other:?}"),
     }
 
+    // After JS observes A's rejection, B completes on the same renderer.
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/probe", probe.local_addr().unwrap());
+    vm.inner.navigation.current_url = url.parse().unwrap();
+    vm.eval(&format!(
+        "globalThis.statusB = 0; fetch('{url}').then(r => {{ statusB = r.status; }}, () => {{ statusB = -1; }});"
+    ))
+    .unwrap();
+    vm.tick_network();
+    assert!(matches!(vm.get_global("statusB"), Some(JsValue::Number(n)) if n.abs() < f64::EPSILON));
+    let serve = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = probe.accept().unwrap();
+        let mut request = [0; 1024];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !vm.inner.pending_fetches.is_empty() && std::time::Instant::now() < deadline {
+        vm.tick_network();
+        std::thread::yield_now();
+    }
+    assert!(
+        matches!(vm.get_global("statusB"), Some(JsValue::Number(n)) if (n - 200.0).abs() < f64::EPSILON)
+    );
+    serve.join().unwrap();
+
     // Drop the VM (and its NetworkHandle Rc) before the broker —
     // unregisters the renderer cleanly.
     drop(vm);

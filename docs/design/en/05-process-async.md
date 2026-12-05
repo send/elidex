@@ -187,11 +187,16 @@ pub enum RendererToBrowser {
 
 /// Renderer → Network
 pub enum RendererToNetwork {
-    Fetch(FetchId, Request),
     CancelFetch(FetchId),
     WebSocketOpen(WsId, Url),
     WebSocketSend(WsId, Vec<u8>),
     WebSocketClose(WsId),
+}
+
+// The handle allocates a fresh ID in fetch_async and fetch_blocking.
+enum BrokerRequest {
+    Fetch(FetchId, Request),
+    Message(RendererToNetwork),
 }
 
 /// Network → Renderer
