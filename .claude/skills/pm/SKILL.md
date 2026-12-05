@@ -124,6 +124,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
   - (c) **照合の pmo** — 日の区切りと、番号の道具 (§7.4) が拒んだ時に起こす。`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる (書き換えはさせない)。直し方は PM が決め、次の記録の pmo に渡す。
   - pass の間の決定 (lane への答え、merge の go 等) は queue に足すだけで、次の記録の pmo がまとめて書く。
 - **PM が Codex session を起こす場面** (Codex driver の gate 依頼 (PM 994)、Claude の budget で plan-review の gate が翌日に延びる時の下見 (PM 948)、architect の second opinion (PM 1355)): 読む時 = そのどれかが来たら、session を起こす前に `.claude/skills/pm/lanes.md` の「PM が Codex session を起こす場面」を読む。
+  下見や gate の指摘の扱いのうち、範囲を広げるもの (PM 959 (4)) は全 lane に効き、`/drive` §5 が正 (PM 948 の下見は Codex driver の lane だけ)。
 - Codex driver の lane は行 6 の lane として扱い、読んだ verdict を Orca で driver に渡す (PM 912 / 913)。
 
 ## 3. 役割の境界
