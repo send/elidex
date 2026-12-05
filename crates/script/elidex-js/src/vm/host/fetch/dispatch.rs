@@ -652,33 +652,32 @@ fn parse_init_overrides(
             // throwaway `Headers` JS object (R8.2).
             //
             // An absent or undefined member leaves the base headers in place.
-            let headers_override = match headers_val {
-                JsValue::Undefined => None,
-                _ => {
-                    let entries = super::super::headers::parse_headers_init_entries(
-                        ctx,
-                        headers_val,
-                        "Failed to execute 'fetch'",
-                    )?;
-                    // WHATWG Fetch §2.2.2 forbidden-request-header
-                    // filter applies to the URL-input path too.
-                    // The Request-input path filters via the
-                    // companion Headers' `Request` guard during
-                    // ctor; this path has no companion, so the
-                    // filter happens here at snapshot time.
-                    let snapshot: Vec<(String, String)> = entries
-                        .into_iter()
-                        .filter_map(|(n, v)| {
-                            let name = ctx.vm.strings.get_utf8(n);
-                            if super::super::headers::is_forbidden_request_header(&name) {
-                                None
-                            } else {
-                                Some((name, ctx.vm.strings.get_utf8(v)))
-                            }
-                        })
-                        .collect();
-                    Some(snapshot)
-                }
+            let headers_override = if matches!(headers_val, JsValue::Undefined) {
+                None
+            } else {
+                let entries = super::super::headers::parse_headers_init_entries(
+                    ctx,
+                    headers_val,
+                    "Failed to execute 'fetch'",
+                )?;
+                // WHATWG Fetch §2.2.2 forbidden-request-header
+                // filter applies to the URL-input path too.
+                // The Request-input path filters via the
+                // companion Headers' `Request` guard during
+                // ctor; this path has no companion, so the
+                // filter happens here at snapshot time.
+                let snapshot: Vec<(String, String)> = entries
+                    .into_iter()
+                    .filter_map(|(n, v)| {
+                        let name = ctx.vm.strings.get_utf8(n);
+                        if super::super::headers::is_forbidden_request_header(&name) {
+                            None
+                        } else {
+                            Some((name, ctx.vm.strings.get_utf8(v)))
+                        }
+                    })
+                    .collect();
+                Some(snapshot)
             };
 
             // Body — zero-copy handoff via `Bytes::from_owner`.
