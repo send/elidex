@@ -86,12 +86,8 @@ pub(crate) enum WrapperKind {
     TableSectionRows,
     TableRowCells,
     DatalistOptions,
-    /// `canvas.getContext('2d')` rendering-context wrapper — `owner =
-    /// Entity(canvas)`. The wrapper shares the canvas `Element` entity in its
-    /// `entity_bits`, so this seam entry doubles as the brand: a HostObject is a
-    /// 2D context iff it is the interned `Canvas2dContext` wrapper for its
-    /// entity (`vm/host/canvas/mod.rs`). Weak-through-owner: kept alive while
-    /// the canvas element wrapper is.
+    /// Interns the canvas rendering context by its owning canvas entity.
+    /// The object kind identifies the context independently of this cache.
     Canvas2dContext,
     /// `offscreenCanvas.getContext('2d')` rendering-context wrapper — `owner =
     /// Entity(OC entity)`. Mirror of [`Self::Canvas2dContext`] but owned by the

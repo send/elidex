@@ -15,7 +15,8 @@
 //!      `Element.prototype → Node.prototype → EventTarget.prototype`
 //!    - Text (`NodeKind::Text`) →
 //!      `Text.prototype → CharacterData.prototype → Node.prototype`
-//!    - Other CharacterData (Comment / CDATA / PI) →
+//!    - CDATASection → `CDATASection.prototype → Text.prototype`
+//!    - Other CharacterData (Comment / PI) →
 //!      `CharacterData.prototype → Node.prototype`
 //!    - DocumentType → `DocumentType.prototype → Node.prototype`
 //!    - DocumentFragment → `DocumentFragment.prototype → Node.prototype`
@@ -101,7 +102,8 @@ impl VmInner {
         //                         (→ Node.prototype → EventTarget.prototype).
         // - Text                → `Text.prototype`
         //                         (→ CharacterData.prototype → Node.prototype).
-        // - Comment / PI / CDATA → `CharacterData.prototype`
+        // - CDATASection        → `CDATASection.prototype → Text.prototype`.
+        // - Comment / PI        → `CharacterData.prototype`
         //                         (→ Node.prototype).
         // - Document            → `Document.prototype`
         //                         (→ Node.prototype), the one place a
@@ -152,6 +154,9 @@ impl VmInner {
                         "create_element_wrapper called before register_character_data_prototype",
                     )
             }
+            super::super::host_data::PrototypeKind::CdataSection => self
+                .cdata_section_prototype
+                .expect("create_element_wrapper called before register_text_prototype"),
             super::super::host_data::PrototypeKind::OtherCharacterData => self
                 .character_data_prototype
                 .expect("create_element_wrapper called before register_character_data_prototype"),

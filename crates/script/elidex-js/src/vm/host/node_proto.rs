@@ -237,14 +237,6 @@ fn extract_node_entity(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<En
         }
         _ => return Err(NodeArgFail::NotANode),
     };
-    // Reverse half of the canvas-2D-context bidirectional brand: a
-    // `CanvasRenderingContext2D` wrapper shares its `<canvas>` entity
-    // (which IS a node), so `is_node()` alone would wrongly accept it
-    // as a Node argument (e.g. `document.appendChild(ctx)`). Reject it
-    // here — it brands as a context, not a node.
-    if super::canvas::is_canvas_2d_context_wrapper(ctx.vm, id, entity) {
-        return Err(NodeArgFail::NotANode);
-    }
     // Brand by `NodeKind`.  `Window` and `Worker` are
     // `EventTarget`s but not Nodes, so they're rejected via
     // `NodeKind::is_node()`.  Destroyed entities return `None` here

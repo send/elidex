@@ -265,6 +265,8 @@ pub enum ObjectKind {
     /// to trace.  The wrapper itself is kept alive by `wrapper_cache`
     /// (rooted via `HostData::gc_root_object_ids`).
     HostObject { entity_bits: u64 },
+    /// CanvasRenderingContext2D wraps its canvas entity with a distinct WebIDL brand.
+    CanvasRenderingContext2D { entity_bits: u64 },
     /// `AbortSignal` instance (WHATWG DOM §3.2 Interface AbortSignal).  An EventTarget that
     /// is *not* a Node — its prototype chain skips `Node.prototype`
     /// and goes directly `AbortSignal.prototype → EventTarget.prototype

@@ -22,9 +22,9 @@ pub enum PrototypeKind {
     /// `NodeKind::Text` — chains via `Text.prototype →
     /// CharacterData.prototype → Node.prototype → …`.
     Text,
-    /// Other CharacterData (currently `Comment`; future
-    /// `ProcessingInstruction` / `CdataSection`) — chains via
-    /// `CharacterData.prototype → Node.prototype → …`.
+    /// CDATASection.prototype inherits Text.prototype (DOM §4.12).
+    CdataSection,
+    /// Comment and ProcessingInstruction chain through CharacterData.prototype.
     OtherCharacterData,
     /// `NodeKind::DocumentType` — chains via
     /// `DocumentType.prototype → Node.prototype → …`.  Carries
@@ -174,7 +174,8 @@ impl HostData {
                 }
             }
             // DOM §4.12: CDATASection inherits Text.
-            Some(NodeKind::Text | NodeKind::CdataSection) => PrototypeKind::Text,
+            Some(NodeKind::Text) => PrototypeKind::Text,
+            Some(NodeKind::CdataSection) => PrototypeKind::CdataSection,
             Some(NodeKind::Comment | NodeKind::ProcessingInstruction) => {
                 PrototypeKind::OtherCharacterData
             }

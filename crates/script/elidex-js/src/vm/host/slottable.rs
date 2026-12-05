@@ -28,9 +28,6 @@ fn assigned_slot(
     interface: &str,
     matches_interface: impl FnOnce(NodeKind) -> bool,
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(id) = this else {
-        return Err(VmError::type_error("Illegal invocation"));
-    };
     if !this_is_node_wrapper(ctx.vm, this) {
         return Err(VmError::type_error(format!(
             "Failed to read 'assignedSlot' on '{interface}': Illegal invocation"
@@ -40,9 +37,6 @@ fn assigned_slot(
     else {
         return Ok(JsValue::Null);
     };
-    if super::canvas::is_canvas_2d_context_wrapper(ctx.vm, id, node) {
-        return Err(VmError::type_error("Illegal invocation"));
-    }
     // DOM §4.2.9: find a slot given this and true (open roots only).
     let slot = ctx.host().dom().current_assigned_slot(node, true);
     Ok(slot.map_or(JsValue::Null, |slot| {

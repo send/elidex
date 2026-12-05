@@ -43,6 +43,12 @@ impl VmInner {
             extensible: true,
         });
         self.text_prototype = Some(proto_id);
+        self.cdata_section_prototype = Some(self.alloc_object(Object {
+            kind: ObjectKind::Ordinary,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: Some(proto_id),
+            extensible: true,
+        }));
         let assigned_slot = self.strings.intern("assignedSlot");
         self.install_accessor_pair(
             proto_id,

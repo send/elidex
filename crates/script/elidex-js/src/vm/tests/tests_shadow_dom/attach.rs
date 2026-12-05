@@ -765,7 +765,10 @@ fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
         named.appendChild(cdata);
         var text = document.createTextNode('');
         var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
-        var assigned = cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
+        var cdataProto = Object.getPrototypeOf(cdata);
+        var textProto = Object.getPrototypeOf(text);
+        var inherited = cdataProto !== textProto && Object.getPrototypeOf(cdataProto) === textProto;
+        var assigned = inherited && cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
         var stored = defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0;
         failed && manual && stored && assigned && cdata.splitText(2).data === 'lue'
     ").unwrap();
@@ -942,7 +945,16 @@ fn assigned_slot_getters_check_their_including_interface() {
 
 #[test]
 fn assigned_slot_rejects_canvas_context_on_same_entity() {
-    let result = run("
+    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("
         var host = document.createElement('div');
         var slot = document.createElement('slot');
         host.attachShadow({mode:'open'}).appendChild(slot);
@@ -952,9 +964,22 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
         while (!Object.getOwnPropertyDescriptor(proto, 'assignedSlot')) proto = Object.getPrototypeOf(proto);
         var get = Object.getOwnPropertyDescriptor(proto, 'assignedSlot').get;
         var context = canvas.getContext('2d');
-        var caught = false;
-        try { get.call(context); } catch (e) { caught = e instanceof TypeError; }
-        String(context !== null && caught && get.call(canvas) === slot)
-    ");
-    assert_eq!(result, "true");
+        globalThis.readRetained = function() {
+            if (context === null || get.call(canvas) !== slot) return false;
+            try { get.call(context); } catch (e) { return e instanceof TypeError; }
+            return false;
+        };
+        globalThis.reacquire = () => canvas.getContext('2d');
+    ").unwrap();
+    let check = "readRetained()";
+    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
+    vm.unbind();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
+    vm.eval("reacquire()").unwrap();
+    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
+    vm.unbind();
 }
