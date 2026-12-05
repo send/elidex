@@ -902,3 +902,27 @@ fn default_viewport_unifies_bridge_and_cascade() {
     );
     assert_eq!(pipeline.viewport.width, crate::DEFAULT_VIEWPORT_WIDTH);
 }
+
+#[test]
+fn visibilitychange_fires_at_document_with_bubbles_true() {
+    let (mut state, _browser) = build_test_content_state("<body></body>", "");
+    let setup = state.pipeline.eval_script(
+        "globalThis.seen = [];
+         document.addEventListener('visibilitychange', e => {
+             seen.push([e.target === document, e.bubbles, e.cancelable, e.composed].join(','));
+         });",
+    );
+    assert!(
+        setup.outcome.is_ok(),
+        "listener setup failed: {:?}",
+        setup.error
+    );
+    super::message_dispatch::handle_message_public(
+        BrowserToContent::VisibilityChanged { visible: false },
+        &mut state,
+    );
+    assert_eq!(
+        state.pipeline.runtime.eval_string("seen.join('|')"),
+        "true,true,false,false"
+    );
+}

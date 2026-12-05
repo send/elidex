@@ -310,11 +310,13 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
         }
 
         BrowserToContent::VisibilityChanged { visible } => {
-            let mut event = elidex_script_session::DispatchEvent::new_composed(
+            // HTML "update the visibility state", steps 1 and 7: after the
+            // document's visibility state changes, fire a bubbling visibilitychange at it.
+            let mut event = elidex_script_session::DispatchEvent::new(
                 "visibilitychange",
                 state.pipeline.document,
             );
-            event.bubbles = false;
+            event.bubbles = true;
             event.cancelable = false;
             state.pipeline.runtime.set_visibility(visible);
             state.pipeline.dispatch_event(&mut event);
