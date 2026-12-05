@@ -51,9 +51,12 @@
 # which is the whole hook. Under -p bash reads no BASH_ENV, imports no function and ignores SHELLOPTS
 # and BASHOPTS, so no option, shopt, alias, trap, hash entry, function, disabled builtin or readonly
 # a startup file or the first process set crosses the exec; the hook neither lists nor resets them.
+# The first process's `export -n` keeps an inherited BASH_XTRACEFD out of the restart's environment
+# without closing the fd it names (an `unset` or an assignment closes it on bash 5: =2 closes stderr);
+# it sits in the `if` list so errexit or an ERR trap cannot end the first process if export is disabled.
 # The `unset` removes the marker (no child inherits it) and bash's own variables that the environment
 # still carries and that change how bash runs the hook: TMOUT (read's timeout), FUNCNEST,
-# POSIXLY_CORRECT, BASH_XTRACEFD (step 3's fd 3), BASH_COMPAT, EXECIGNORE. PATH, TMPDIR, HOME, the
+# POSIXLY_CORRECT, BASH_COMPAT, EXECIGNORE. PATH, TMPDIR, HOME, the
 # locale, ELIDEX_GITHOOKS_COMMIT, git's variables and what <py> reads are inputs of the push and stay.
 # In the first process `exec`, `builtin`, `echo` and `exit` are only names a startup file may have
 # replaced or disabled: if the restart does not happen, nothing of the body can run there, and the
@@ -61,7 +64,7 @@
 # (P1a F: an unknown at an integrity check falls to reject).
 # Exit: 0 pass, 1 rejected.
 if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
-  if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+  if \builtin export -n BASH_XTRACEFD; [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
     ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
   else
     ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p "$0" "$@"
@@ -71,7 +74,7 @@ if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
   # shellcheck disable=SC2317 # reached when a startup file replaced or disabled `exit`
   [[ -n '' ]]
 else
-unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE
+unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_COMPAT EXECIGNORE
 set -u
 main_ref=refs/heads/main
 reasons=
@@ -156,7 +159,7 @@ tmp=
 trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT
 trap 'exit 1' HUP INT TERM
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/elidex-pre-push.XXXXXX") || copy_failed "cannot create a temporary directory for the copy of $commit"
-E="elidex pre-push: end of $tmp/admit.err"
+E="elidex pre-push: end of ${tmp##*/}/admit.err"  # the basename: mktemp's per-run name, never a newline
 mkdir -p "$tmp/scripts" "$tmp/.claude/tools" || copy_failed "cannot write the copy of $commit in $tmp"
 for p in .tool-versions scripts/python_pin.py .claude/tools/ecs_mission_ratchet.py; do
   git cat-file blob "$commit:$p" >"$tmp/$p" || copy_failed "cannot read $commit:$p"
