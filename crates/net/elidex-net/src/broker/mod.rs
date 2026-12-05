@@ -44,7 +44,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::sse::SseEvent;
-use crate::ws::{WsCommand, WsEvent};
+use crate::ws::{WsCommandPort, WsEvent};
 use crate::{Request, Response};
 
 mod buffered;
@@ -118,13 +118,13 @@ pub enum RendererToNetwork {
         conn_id: u64,
         /// WebSocket URL (ws:// or wss://).
         url: url::Url,
+        /// Socket command FIFO allocated by the renderer.
+        commands: WsCommandPort,
         /// Requested sub-protocols.
         protocols: Vec<String>,
         /// Document origin for the `Origin` header.
         origin: String,
     },
-    /// Send a WebSocket command (text/binary/close).
-    WebSocketSend(u64, WsCommand),
     /// Close a WebSocket connection.
     WebSocketClose(u64),
     /// Open a Server-Sent Events connection.

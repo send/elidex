@@ -56,8 +56,10 @@ pub struct WebSocketState {
     pub binary_type: BinaryType,
     /// Broker connection ID — paired with HostData's
     /// `ws_conn_to_object` reverse map for event routing and
-    /// emitted on `WsCommand` / `WebSocketClose` messages.
+    /// used to route feedback and broker teardown (`WebSocketClose`).
     pub conn_id: u64,
+    /// Per-socket command FIFO shared with the admitted network worker.
+    pub commands: elidex_net::ws::WsCommandSender,
     // `onopen` / `onmessage` / `onerror` / `onclose` are NOT stored
     // here: since `#11-realtime-event-listeners` they live (with all
     // `addEventListener` listeners) in the unified

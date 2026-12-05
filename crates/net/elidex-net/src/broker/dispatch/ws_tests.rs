@@ -1,0 +1,58 @@
+use super::*;
+use crate::broker::{tests::test_client, NetworkHandle};
+use std::net::TcpListener;
+
+#[test]
+fn script_close_precedes_upgrade_even_while_broker_is_paused() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let (inbox, requests) = crossbeam_channel::unbounded();
+    let mut renderer = NetworkHandle::disconnected();
+    renderer.request_tx = inbox;
+    let cid = renderer.client_id();
+    let mut broker = NetworkProcessState::new(1);
+    let (feedback, _rx) = crossbeam_channel::unbounded();
+    broker.clients.insert(cid, feedback);
+    // Install the loopback worker directly. The production broker disallows private URLs.
+    let (commands, port) = crate::ws::ws_command_channel();
+    let worker =
+        crate::ws::spawn_ws_thread_with_port(url, vec![], "http://example.com".into(), port);
+    let events = worker.event_rx.clone();
+    broker.ws_handles.insert((cid, 0), worker);
+    let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    assert!(stream.peek(&mut [0]).unwrap() > 0);
+    // Keep a broker request pending while the script closes its own connection.
+    assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
+    assert!(renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
+    // Release a valid 101 while the broker is still paused. A client that
+    // already failed the opening handshake can disconnect before the reply.
+    let peer = tokio_tungstenite::tungstenite::accept(stream);
+    let first = events.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (cid, request) = requests.try_recv().unwrap();
+    broker.handle_request(cid, request, &Arc::new(test_client()));
+    drop(peer);
+    broker
+        .ws_handles
+        .remove(&(cid, 0))
+        .unwrap()
+        .thread
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(
+        matches!(
+            first,
+            WsEvent::Closed {
+                code: 1006,
+                was_clean: false,
+                failed: true,
+                ..
+            }
+        ),
+        "{first:?}"
+    );
+    assert!(events.try_recv().is_err());
+}

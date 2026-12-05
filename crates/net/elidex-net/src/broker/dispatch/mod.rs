@@ -21,6 +21,8 @@ use super::{
 };
 
 mod teardown;
+#[cfg(test)]
+mod ws_tests;
 
 // ---------------------------------------------------------------------------
 // Worker entry point
@@ -202,6 +204,7 @@ impl NetworkProcessState {
                 conn_id,
                 url,
                 protocols,
+                commands,
                 origin,
             } => {
                 // SSRF validation at the broker boundary — the renderer is
@@ -223,17 +226,12 @@ impl NetworkProcessState {
                     }
                     return;
                 }
-                let handle = crate::ws::spawn_ws_thread(url, protocols, origin);
+                let handle = crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands);
                 self.ws_handles.insert((cid, conn_id), handle);
-            }
-            RendererToNetwork::WebSocketSend(conn_id, command) => {
-                if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
-                    let _ = handle.command_tx.send(command);
-                }
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
                 // Close with code 1000 (normal). JS-level close() uses
-                // WebSocketSend(_, WsCommand::Close(code, reason)) instead.
+                // the socket's command FIFO directly.
                 if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
                     let _ = handle
                         .command_tx

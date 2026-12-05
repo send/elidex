@@ -189,6 +189,14 @@ pub(super) async fn ws_io_loop(
         return;
     };
 
+    // The upgrade future may have read the 101 in the same poll that a
+    // renderer close entered the command FIFO. Commit establishment only
+    // after observing the queue empty. Later closes follow Connected.
+    if !matches!(cmd_rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)) {
+        send_abnormal_close(&evt_tx);
+        return;
+    }
+
     // Extract negotiated protocol and extensions from the response.
     let protocol = response
         .headers()

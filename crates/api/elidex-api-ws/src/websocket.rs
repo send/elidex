@@ -211,7 +211,7 @@ pub fn is_mixed_content(client_origin: &elidex_plugin::SecurityOrigin, ws_url: &
 /// "an established connection that has **data queued to be transmitted** to the
 /// network must not be garbage collected" — is an **OUTBOUND** clause and is
 /// **OMITTED as vacuous in elidex**: once `send()` emits, the outbound bytes are
-/// **broker-owned FIFO** (they transmit ahead of any GC-emitted `WebSocketClose`
+/// in the **network worker’s FIFO** (they transmit ahead of any GC-emitted `WebSocketClose`
 /// regardless of whether the wrapper survives — WebSockets §3.1 `send(data)`,
 /// `#dom-websocket-send`), so keeping the wrapper alive on a `buffered_amount`
 /// input would protect nothing. Worse, `buffered_amount` is incremented
