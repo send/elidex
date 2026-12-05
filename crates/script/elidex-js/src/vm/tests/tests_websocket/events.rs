@@ -80,6 +80,7 @@ fn close_delivers_close_event_to_add_event_listener() {
                 code: 1000,
                 reason: "bye".to_string(),
                 was_clean: true,
+                failed: false,
             },
         );
         assert_eval_bool(vm, "_c.ce", true);

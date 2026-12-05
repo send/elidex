@@ -208,13 +208,26 @@ impl VmInner {
                             &mut ctx, instance, protocol, extensions,
                         );
                     }
+                    WsEvent::ClosingHandshakeStarted => {
+                        if let Some(state) = ctx
+                            .vm
+                            .host_data
+                            .as_deref_mut()
+                            .and_then(|hd| hd.websocket_states.get_mut(&instance))
+                        {
+                            let _ = state
+                                .ready_state
+                                .transition_to(elidex_api_ws::WsReadyState::Closing);
+                        }
+                    }
                     WsEvent::Closed {
                         code,
                         reason,
                         was_clean,
+                        failed,
                     } => {
                         super::websocket_dispatch::dispatch_ws_closed(
-                            &mut ctx, instance, code, &reason, was_clean,
+                            &mut ctx, instance, code, &reason, was_clean, failed,
                         );
                     }
                     WsEvent::TextMessage(s) => {
@@ -225,19 +238,13 @@ impl VmInner {
                             &mut ctx, instance, bytes,
                         );
                     }
-                    WsEvent::Error(_msg) => {
-                        // Per WebSockets Standard §4 (Feedback from the
-                        // protocol) the script-visible "error"
-                        // is a plain Event with no detail — the broker
-                        // message is discarded intentionally to avoid
-                        // leaking server-internals through the
-                        // unsandboxed handler.
-                        super::websocket_dispatch::dispatch_ws_error(&mut ctx, instance);
-                    }
                     WsEvent::BytesSent(n) => {
                         super::websocket_dispatch::dispatch_ws_bytes_sent(&mut ctx, instance, n);
                     }
                 }
+                // Promise reactions from this §4 task run before the next task.
+                drop(guard);
+                self.drain_microtasks();
             }
             NetworkToRenderer::EventSourceEvent(conn_id, sse_event) => {
                 let Some(instance) = self

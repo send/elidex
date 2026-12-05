@@ -42,11 +42,13 @@ fn ws_event_closed() {
         code: 1000,
         reason: "normal".to_string(),
         was_clean: true,
+        failed: false,
     };
     if let WsEvent::Closed {
         code,
         reason,
         was_clean,
+        ..
     } = evt
     {
         assert_eq!(code, 1000);
@@ -313,24 +315,16 @@ async fn send_frame_returns_send_err_on_write_timeout() {
         matches!(outcome, SendFrameOutcome::SendErr),
         "expected SendFrameOutcome::SendErr after WS_OP_TIMEOUT elapses, got {outcome:?}"
     );
-    // Worker must have emitted both the timeout-tagged
-    // error event and the abnormal Close so JS sees the
-    // failure surface, not just silent disconnect.
-    let mut saw_timeout_error = false;
-    let mut saw_abnormal_close = false;
-    while let Ok(evt) = evt_rx.try_recv() {
-        match evt {
-            WsEvent::Error(msg) if msg.contains("timeout") => saw_timeout_error = true,
-            WsEvent::Closed {
-                code: 1006,
-                was_clean: false,
-                ..
-            } => saw_abnormal_close = true,
-            _ => {}
-        }
-    }
-    assert!(saw_timeout_error, "missing timeout-tagged Error event");
-    assert!(saw_abnormal_close, "missing abnormal Close event");
+    assert!(matches!(
+        evt_rx.try_recv(),
+        Ok(WsEvent::Closed {
+            code: 1006,
+            failed: true,
+            was_clean: false,
+            ..
+        })
+    ));
+    assert!(evt_rx.try_recv().is_err());
 }
 
 /// Slot #10.6a (Copilot R2 HX9) regression: same hazard as
@@ -392,4 +386,111 @@ impl std::fmt::Debug for SendFrameOutcome {
             SendFrameOutcome::Cancelled => write!(f, "Cancelled"),
         }
     }
+}
+
+#[test]
+fn feedback_order_close_during_pending_upgrade() {
+    use std::time::Duration;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("wss://{}/", listener.local_addr().unwrap())).unwrap();
+    let handle = spawn_ws_thread(url, vec![], "https://example.com".into());
+    let (_silent_peer, _) = listener.accept().unwrap();
+    handle
+        .command_tx
+        .send(WsCommand::Close(1000, String::new()))
+        .unwrap();
+    let terminal = handle.event_rx.recv_timeout(Duration::from_secs(2));
+    handle.cancel.cancel();
+    handle.thread.unwrap().join().unwrap();
+    assert!(
+        matches!(
+            terminal,
+            Ok(WsEvent::Closed {
+                code: 1006,
+                failed: true,
+                was_clean: false,
+                ..
+            })
+        ),
+        "{terminal:?}"
+    );
+}
+
+#[test]
+fn feedback_order_worker_reports_closing_before_peer_reply() {
+    use std::time::Duration;
+    let (handle, mut peer) = connected_loopback_pair();
+    handle
+        .command_tx
+        .send(WsCommand::Close(1000, String::new()))
+        .unwrap();
+    assert!(peer.read().unwrap().is_close());
+    let started = handle
+        .event_rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    assert!(matches!(started, WsEvent::ClosingHandshakeStarted));
+    // The server flushes its automatic reply and can report handshake completion.
+    assert!(matches!(
+        peer.flush(),
+        Ok(()) | Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)
+    ));
+    assert!(matches!(
+        handle
+            .event_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap(),
+        WsEvent::Closed {
+            code: 1000,
+            was_clean: true,
+            failed: false,
+            ..
+        }
+    ));
+    handle.thread.unwrap().join().unwrap();
+}
+
+fn connected_loopback_pair() -> (
+    WsHandle,
+    tokio_tungstenite::tungstenite::WebSocket<std::net::TcpStream>,
+) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let handle = spawn_ws_thread(url, vec![], "http://example.com".into());
+    let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    let peer = tokio_tungstenite::tungstenite::accept(stream).unwrap();
+    assert!(matches!(
+        handle
+            .event_rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap(),
+        WsEvent::Connected { .. }
+    ));
+    (handle, peer)
+}
+
+#[test]
+fn feedback_order_peer_close_sends_reply_before_clean_terminal() {
+    use std::time::Duration;
+    let (handle, mut peer) = connected_loopback_pair();
+    peer.close(None).unwrap();
+    let rx = &handle.event_rx;
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        WsEvent::ClosingHandshakeStarted
+    ));
+    assert!(peer.read().unwrap().is_close());
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        WsEvent::Closed {
+            code: 1005,
+            was_clean: true,
+            failed: false,
+            ..
+        }
+    ));
+    handle.thread.unwrap().join().unwrap();
 }

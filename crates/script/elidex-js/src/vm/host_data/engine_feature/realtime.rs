@@ -30,7 +30,7 @@ pub enum BinaryType {
 ///
 /// Lives on HostData (not VmInner) because the broker handle's
 /// per-conn_id state dies on `Vm::unbind`; JS-visible state has
-/// to die with it. See [`Self::transition_to`] for the allowed state changes.
+/// to die with it. See [`elidex_api_ws::WsReadyState::transition_to`] for the allowed state changes.
 #[derive(Debug)]
 pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
@@ -63,31 +63,6 @@ pub struct WebSocketState {
     // `addEventListener` listeners) in the unified
     // `VmInner::vm_event_listeners` home, dispatched through the
     // shared §2.9 VmObject core.
-}
-
-impl WebSocketState {
-    /// WebSockets §4 sets OPEN in the established task even if a local
-    /// close has already set CLOSING. The closed task likewise sets CLOSED
-    /// regardless of the previous state.
-    pub fn transition_to(&mut self, new: elidex_api_ws::WsReadyState) -> Result<(), &'static str> {
-        use elidex_api_ws::WsReadyState::{Closed, Closing, Connecting, Open};
-        let ok = match new {
-            Open | Closed => true,
-            Closing => self.ready_state != Closed,
-            Connecting => self.ready_state == Connecting,
-        };
-        if ok {
-            self.ready_state = new;
-            Ok(())
-        } else {
-            debug_assert!(
-                false,
-                "illegal WebSocket readyState transition {:?} → {:?}",
-                self.ready_state, new
-            );
-            Err("illegal WebSocket readyState transition")
-        }
-    }
 }
 
 /// Per-`EventSource` instance out-of-band state.  Held on

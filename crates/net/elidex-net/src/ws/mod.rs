@@ -106,7 +106,9 @@ pub enum WsEvent {
     TextMessage(String),
     /// Binary message received.
     BinaryMessage(Vec<u8>),
-    /// Connection closed.
+    /// The first Close control frame was sent or received (RFC 6455 §7.1.3).
+    ClosingHandshakeStarted,
+    /// One terminal WebSockets §4 task.
     Closed {
         /// Close code (RFC 6455 §7.4).
         code: u16,
@@ -114,15 +116,27 @@ pub enum WsEvent {
         reason: String,
         /// Whether the close handshake completed cleanly.
         was_clean: bool,
+        /// Fire error after setting CLOSED and before firing close.
+        failed: bool,
     },
-    /// Connection error.
-    Error(String),
     /// Number of bytes successfully transmitted (decrement `bufferedAmount` by this).
     ///
     /// The JS layer increments `bufferedAmount` synchronously in `send()`.
     /// The I/O thread sends this event after each successful frame transmission
     /// so the content thread can decrement by the same amount.
     BytesSent(u64),
+}
+
+impl WsEvent {
+    /// WebSockets §4 exposes a failed connection without transport details.
+    pub(crate) fn failure() -> Self {
+        Self::Closed {
+            code: 1006,
+            reason: String::new(),
+            was_clean: false,
+            failed: true,
+        }
+    }
 }
 
 /// Handle to a running WebSocket I/O thread.

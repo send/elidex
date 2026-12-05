@@ -17,7 +17,7 @@
 //! - `onopen` / `onmessage` / `onerror` / `onclose` handler accessor
 //!   pairs (callable-only retention).
 //! - `Connected` / `Closed` / `TextMessage` / `BinaryMessage` /
-//!   `Error` / `BytesSent` broker events dispatched through
+//!   `ClosingHandshakeStarted` / `BytesSent` broker events dispatched through
 //!   `tick_network` → `dispatch_realtime_event`.
 //! - MessageEvent slot population (data / origin / lastEventId /
 //!   source / ports) including MIN-5 regression: `origin` is the

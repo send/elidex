@@ -154,6 +154,7 @@ fn unobserved_ws_close_does_not_intern_reason() {
                 code: 1000,
                 reason: "a-unique-server-controlled-reason".to_string(),
                 was_clean: true,
+                failed: false,
             },
         );
         assert_eq!(
@@ -175,7 +176,16 @@ fn onerror_fires_plain_event() {
              };",
         )
         .unwrap();
-        inject_ws_event_and_tick(vm, 0, WsEvent::Error("server crashed".to_string()));
+        inject_ws_event_and_tick(
+            vm,
+            0,
+            WsEvent::Closed {
+                code: 1006,
+                reason: String::new(),
+                was_clean: false,
+                failed: true,
+            },
+        );
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_string(vm, "_evts[0].t", "error");
         assert_eval_bool(vm, "_evts[0].tg", true);
@@ -245,6 +255,7 @@ fn received_messages_require_open_at_dispatch() {
                 code: 1000,
                 reason: String::new(),
                 was_clean: true,
+                failed: false,
             },
         );
         deliver(vm);

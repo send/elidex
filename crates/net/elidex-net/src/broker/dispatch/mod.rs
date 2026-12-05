@@ -218,15 +218,7 @@ impl NetworkProcessState {
                     if let Some(tx) = self.clients.get(&cid) {
                         let _ = tx.send(NetworkToRenderer::WebSocketEvent(
                             conn_id,
-                            WsEvent::Error("SSRF: URL blocked by security policy".into()),
-                        ));
-                        let _ = tx.send(NetworkToRenderer::WebSocketEvent(
-                            conn_id,
-                            WsEvent::Closed {
-                                code: 1006,
-                                reason: String::new(),
-                                was_clean: false,
-                            },
+                            WsEvent::failure(),
                         ));
                     }
                     return;

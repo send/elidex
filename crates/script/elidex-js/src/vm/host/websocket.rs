@@ -871,7 +871,9 @@ fn native_ws_close(
             // state-machine matrix at `WebSocketState::transition_to`
             // (`host_data/engine_feature/realtime.rs`).  Both source states
             // are legal here.
-            let _ = state.transition_to(elidex_api_ws::WsReadyState::Closing);
+            let _ = state
+                .ready_state
+                .transition_to(elidex_api_ws::WsReadyState::Closing);
         }
         (was_terminal, state.conn_id)
     };

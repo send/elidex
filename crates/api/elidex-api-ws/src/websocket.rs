@@ -19,6 +19,39 @@ pub enum WsReadyState {
 }
 
 impl WsReadyState {
+    /// WebSockets §4 sets OPEN in the established task even if a local
+    /// close has already set CLOSING. The closed task likewise sets CLOSED
+    /// regardless of the previous state.
+    ///
+    /// # Errors
+    /// Returns an error for a transition back to CONNECTING or from CLOSED
+    /// to CLOSING. Debug builds assert on those invalid transitions.
+    pub fn transition_to(&mut self, new: Self) -> Result<(), &'static str> {
+        use WsReadyState::{Closed, Closing, Connecting, Open};
+        let ok = match new {
+            Open | Closed => true,
+            Closing => *self != Closed,
+            Connecting => *self == Connecting,
+        };
+        if ok {
+            *self = new;
+            Ok(())
+        } else {
+            debug_assert!(
+                false,
+                "illegal WebSocket readyState transition {:?} → {:?}",
+                *self, new
+            );
+            Err("illegal WebSocket readyState transition")
+        }
+    }
+
+    /// WebSockets §4, message-received task step 1.
+    #[must_use]
+    pub fn accepts_messages(self) -> bool {
+        self == Self::Open
+    }
+
     /// Create from integer value.
     #[must_use]
     pub fn from_i32(value: i32) -> Option<Self> {
