@@ -504,6 +504,17 @@ fn response_static_json_sets_content_type_application_json() {
     );
 }
 
+#[test]
+fn response_static_json_undefined_throws_type_error() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var threw = false; \
+         try { Response.json(undefined); } \
+         catch (e) { threw = e instanceof TypeError; } threw;"
+    ));
+}
+
 // --- R25: WHATWG Fetch §5.3 step 40 — GET/HEAD + body forbidden ---
 
 #[test]
