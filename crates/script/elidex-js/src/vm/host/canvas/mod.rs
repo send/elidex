@@ -210,7 +210,7 @@ fn require_canvas_2d_context(
         ctx,
         this,
         method,
-        elidex_ecs::NodeKind::Element,
+        WrapperKind::Canvas2dContext,
         "CanvasRenderingContext2D",
     )
 }
@@ -219,7 +219,7 @@ pub(super) fn require_2d_context(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
-    owner_kind: elidex_ecs::NodeKind,
+    wrapper_kind: WrapperKind,
     interface: &str,
 ) -> Result<Entity, VmError> {
     let illegal = || {
@@ -230,17 +230,15 @@ pub(super) fn require_2d_context(
     let JsValue::Object(id) = this else {
         return Err(illegal());
     };
-    let ObjectKind::CanvasRenderingContext2D {
-        entity_bits,
-        document_bits,
-    } = ctx.vm.get_object(id).kind
-    else {
+    let ObjectKind::CanvasRenderingContext2D { entity_bits } = ctx.vm.get_object(id).kind else {
         return Err(illegal());
     };
     let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    let host = ctx.host_if_bound().ok_or_else(illegal)?;
-    if host.document().to_bits().get() == document_bits
-        && host.dom().node_kind(entity) == Some(owner_kind)
+    // Unbind clears context registrations. Entity bits alone can recur in another DOM.
+    if ctx.vm.get_wrapper(WrapperKey::entity(entity, wrapper_kind)) == Some(id)
+        && ctx
+            .host_if_bound()
+            .is_some_and(|host| host.dom().contains(entity))
     {
         Ok(entity)
     } else {
@@ -316,14 +314,12 @@ fn native_get_context(
         return Ok(JsValue::Null);
     }
     let proto = ctx.vm.canvas_rendering_context_2d_prototype;
-    let document_bits = ctx.host().document().to_bits().get();
     let wrapper = ctx.vm.intern_wrapper(
         WrapperKey::entity(entity, WrapperKind::Canvas2dContext),
         |vm| {
             vm.alloc_object(Object {
                 kind: ObjectKind::CanvasRenderingContext2D {
                     entity_bits: entity.to_bits().get(),
-                    document_bits,
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                 prototype: proto,

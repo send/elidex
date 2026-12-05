@@ -86,7 +86,12 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
             try { get.call(context); } catch (e) { return e instanceof TypeError; }
             return false;
         };
-        globalThis.reacquire = () => { canvas.getContext('2d'); offscreen.getContext('2d'); };
+        globalThis.rejectExpired = () => {
+            try { context.save(); return false; } catch (e) { if (!(e instanceof TypeError)) return false; }
+            try { offCtx.save(); return false; } catch (e) { return e instanceof TypeError; }
+        };
+        globalThis.reacquire = () => canvas.getContext('2d').canvas === canvas &&
+            offscreen.getContext('2d').canvas === offscreen;
         globalThis.rejectCrossContext = () => {
             try { context.save.call(offCtx); return false; } catch (e) { if (!(e instanceof TypeError)) return false; }
             try { offCtx.save.call(context); return false; } catch (e) { return e instanceof TypeError; }
@@ -99,8 +104,9 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
-    vm.eval("reacquire()").unwrap();
-    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
+    let expired = "rejectExpired() && readRetained() && rejectOffCtx()";
+    assert_eq!(vm.eval(expired).unwrap(), JsValue::Boolean(true));
+    assert_eq!(vm.eval("reacquire()").unwrap(), JsValue::Boolean(true));
+    assert_eq!(vm.eval(expired).unwrap(), JsValue::Boolean(true));
     vm.unbind();
 }

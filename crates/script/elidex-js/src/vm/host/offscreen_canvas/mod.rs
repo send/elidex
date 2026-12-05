@@ -264,7 +264,7 @@ pub(super) fn require_offscreen_canvas_2d_context(
         ctx,
         this,
         method,
-        NodeKind::OffscreenCanvas,
+        WrapperKind::OffscreenCanvas2dContext,
         "OffscreenCanvasRenderingContext2D",
     )
 }
@@ -361,14 +361,12 @@ fn native_oc_get_context(
         return Ok(JsValue::Null);
     }
     let proto = ctx.vm.offscreen_canvas_rendering_context_2d_prototype;
-    let document_bits = ctx.host().document().to_bits().get();
     let wrapper = ctx.vm.intern_wrapper(
         WrapperKey::entity(entity, WrapperKind::OffscreenCanvas2dContext),
         |vm| {
             vm.alloc_object(Object {
                 kind: ObjectKind::CanvasRenderingContext2D {
                     entity_bits: entity.to_bits().get(),
-                    document_bits,
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                 prototype: proto,
