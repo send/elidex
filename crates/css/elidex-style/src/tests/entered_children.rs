@@ -82,7 +82,7 @@ fn reversed_list_markers_and_cascade_order_survive_slot_edits() {
         dom.set_attribute(list, "reversed", "");
         let first = append(&mut dom, list, "li");
         let host = append(&mut dom, list, "section");
-        let last = append(&mut dom, list, "li");
+        let trailing_item = append(&mut dom, list, "li");
         let root = dom
             .attach_shadow_with_init(
                 host,
@@ -108,7 +108,7 @@ fn reversed_list_markers_and_cascade_order_survive_slot_edits() {
             if case == "hidden" {
                 assert_eq!(get_style(&dom, light).display, Display::None);
             }
-            for (item, expected) in [(first, "2"), (last, "1")] {
+            for (item, expected) in [(first, "2"), (trailing_item, "1")] {
                 assert_eq!(
                     dom.world()
                         .get::<&elidex_ecs::ListItemMarker>(item)
