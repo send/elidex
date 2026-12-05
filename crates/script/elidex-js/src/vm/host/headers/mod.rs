@@ -388,9 +388,7 @@ pub(super) fn take_name_arg(
     super::super::coerce::to_string(ctx.vm, args[0])
 }
 
-/// Low-level append.  Callers are responsible for validation (we
-/// deliberately do not re-validate here — e.g. `Headers` → `Headers`
-/// copy skips revalidation because the source is already clean).
+/// Append an already validated and normalized header, subject to its guard.
 pub(super) fn append_entry(
     ctx: &mut NativeContext<'_>,
     headers_id: ObjectId,

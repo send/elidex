@@ -27,6 +27,8 @@ pub(super) fn native_response_constructor(
     };
     let body_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    // VM defect: mutable body bytes are copied before ResponseInit getters run
+    // (#11-response-ctor-body-snapshot-before-init).
     let extracted = extract_body_bytes(ctx, body_arg)?;
     let body_default_content_type = match &extracted {
         // FormData returns a boundary-bearing override that
@@ -93,6 +95,8 @@ pub(super) fn build_response_instance(
             "Failed to construct 'Response': The status provided ({status}) is outside the range [200, 599]."
         )));
     }
+    // The VM rejects only NUL, CR and LF. Other forbidden reason-phrase bytes
+    // still pass (#11-response-status-text-reason-phrase-production).
     let status_text_sid = init.status_text;
     if ctx
         .vm
@@ -106,6 +110,8 @@ pub(super) fn build_response_instance(
         ));
     }
 
+    // VM defect: header filling (step 5) should precede this body check (step 6.1)
+    // (#11-response-init-header-fill-order).
     // WHATWG §5.5 step "initialize a response" → reject null body
     // statuses (204 / 205 / 304) with an attached body (spec
     // prescribes `TypeError`).
@@ -115,18 +121,14 @@ pub(super) fn build_response_instance(
         ));
     }
 
-    // Allocate the companion Headers as `None` (mutable) so the
-    // subsequent `init.headers` copy and default `Content-Type`
-    // splice can succeed, then flip the guard to `Immutable` in
-    // the block below — WHATWG Fetch §5.5 step 11 demands the
-    // post-ctor surface be immutable so `resp.headers.append(...)`
-    // throws TypeError.
+    // Fetch §5.5 uses the response guard. The VM fills with guard None and
+    // then sets Immutable (see the guard limitation in host/headers/mod.rs).
     let headers_id = ctx.vm.create_headers(HeadersGuard::None);
     init.headers
         .fill(ctx, headers_id, "Failed to construct 'Response'")?;
     // If the caller supplied a default `Content-Type` and the user
     // didn't already set one via `init.headers`, populate it —
-    // mirrors §5.5 "initialize a response" extract-body step 2.
+    // Fetch §5.5, initialize a response, step 6.3.
     if let Some(ct_sid) = body_default_content_type {
         ensure_content_type(ctx, headers_id, ct_sid);
     }

@@ -651,16 +651,9 @@ fn parse_init_overrides(
             // `Vec<(StringId, StringId)>` without allocating a
             // throwaway `Headers` JS object (R8.2).
             //
-            // **Null vs undefined**: `undefined` (field absent)
-            // returns `None` → base headers preserved.  `null`
-            // returns `Some(empty)` → override to empty —
-            // matching `new Request(req, {headers: null})` which
-            // also clears the header list (R7.1).  Keeping the
-            // two surfaces in sync is what user code expects
-            // from the browser Fetch implementations.
+            // An absent or undefined member leaves the base headers in place.
             let headers_override = match headers_val {
                 JsValue::Undefined => None,
-                JsValue::Null => Some(Vec::new()),
                 _ => {
                     let entries = super::super::headers::parse_headers_init_entries(
                         ctx,
@@ -692,9 +685,7 @@ fn parse_init_overrides(
             // **Null vs undefined** (WHATWG Fetch §5.4 / WebIDL
             // nullable body): `undefined` means "field absent →
             // preserve base body"; `null` means "explicit override
-            // to empty body" (matches `new Request(req, {body:
-            // null})` and Chromium / Firefox Fetch), mirroring the
-            // headers null-override semantics fixed in R7.1.
+            // to empty body" (matches `new Request(req, {body: null})`).
             // Tri-state (R25.3) — see [`InitOverrides`] doc.
             // - `undefined`: preserve base / default.
             // - `null`: explicit clear.  Must be distinguishable

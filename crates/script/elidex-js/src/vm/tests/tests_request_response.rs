@@ -518,6 +518,21 @@ fn headers_init_requires_byte_string_values_across_constructors_and_json() {
 }
 
 #[test]
+fn headers_init_converts_overridden_inner_iterator_at_byte_string_boundary() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var pair = ['ignored', 'original']; \
+         pair[Symbol.iterator] = () => ['x', String.fromCharCode(255)].values(); \
+         [h => new Headers(h), h => new Response(null, {headers:h}).headers, \
+          h => Response.json(null, {headers:h}).headers].every(make => { \
+              var h = make([pair]); \
+              return h.get('x').charCodeAt(0) === 255 && !h.has('ignored'); \
+          });"
+    ));
+}
+
+#[test]
 fn headers_init_preserves_nested_conversion_exception() {
     let mut vm = Vm::new();
     assert!(eval_bool(
@@ -574,13 +589,14 @@ fn response_static_json_serializes_before_fetch_init_validation() {
 }
 
 #[test]
-fn response_static_json_undefined_throws_type_error() {
+fn response_static_json_undefined_result_throws_type_error() {
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        "var threw = false; \
-         try { Response.json(undefined); } \
-         catch (e) { threw = e instanceof TypeError; } threw;"
+        "[undefined, () => 0, Symbol(), {toJSON() {return undefined;}}].every(value => { \
+             try { Response.json(value); } catch(e) {return e instanceof TypeError;} \
+             return false; \
+         });"
     ));
 }
 

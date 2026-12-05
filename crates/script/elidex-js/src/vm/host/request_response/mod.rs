@@ -591,7 +591,7 @@ pub(super) fn parse_url(vm: &VmInner, input: &str) -> Result<Url, VmError> {
 }
 
 /// Populate `headers_id` from a `HeadersInit`-shaped value
-/// (Headers / Record / Array-of-pairs / null / undefined).
+/// (Headers, record or sequence of pairs). Undefined leaves the list unchanged.
 /// Delegates to [`super::headers::fill_headers_from_init`] so the
 /// WHATWG §5.2 "fill a Headers object" algorithm lives in one
 /// place and name / value validation does not drift.

@@ -3,6 +3,9 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::value::{JsValue, NativeContext, PropertyKey, StringId, VmError};
+use super::super::super::webidl_sequence::{
+    webidl_iter_to_vec, webidl_sequence_to_vec, SeqMessages,
+};
 use super::{append_entry, validate_and_normalise, ObjectId};
 
 /// Converted ByteStrings. The Fetch fill operation checks sequence entry lengths
@@ -36,16 +39,20 @@ impl HeadersInit {
             entries
         } else {
             let iter = ctx.vm.call_value(method, input, &[])?;
-            convert_sequence(ctx, iter, |ctx, pair| {
-                if !matches!(pair, JsValue::Object(_)) {
-                    return Err(VmError::type_error(format!(
-                        "{prefix}: header entry must be iterable"
-                    )));
-                }
-                let iter = ctx.vm.resolve_iterator(pair)?.ok_or_else(|| {
-                    VmError::type_error(format!("{prefix}: header entry must be iterable"))
-                })?;
-                convert_sequence(ctx, iter, to_byte_string)
+            if !matches!(iter, JsValue::Object(_)) {
+                return Err(VmError::type_error(
+                    "HeadersInit iterator must return an object",
+                ));
+            }
+            let msgs = SeqMessages {
+                not_iterable: "HeadersInit entry must be iterable",
+                iter_not_object: "HeadersInit iterator must return an object",
+                cap_exceeded: "HeadersInit sequence is too long",
+            };
+            webidl_iter_to_vec(ctx, iter, usize::MAX, msgs.cap_exceeded, |ctx, _, pair| {
+                webidl_sequence_to_vec(ctx, pair, usize::MAX, &msgs, |ctx, _, value| {
+                    to_byte_string(ctx, value)
+                })
             })?
         };
         Ok(Self(entries))
@@ -82,27 +89,8 @@ impl HeadersInit {
     }
 }
 
-/// Web IDL §3.2.21.1 propagates an element conversion exception directly.
-fn convert_sequence<T>(
-    ctx: &mut NativeContext<'_>,
-    iter: JsValue,
-    mut convert: impl FnMut(&mut NativeContext<'_>, JsValue) -> Result<T, VmError>,
-) -> Result<Vec<T>, VmError> {
-    if !matches!(iter, JsValue::Object(_)) {
-        return Err(VmError::type_error(
-            "HeadersInit iterator must return an object",
-        ));
-    }
-    let mut root = ctx.vm.push_temp_root(iter);
-    let mut ctx = NativeContext::new_call(&mut root);
-    let mut values = Vec::new();
-    // iter_next re-reads next on each advance (#11-headersinit-webidl-record-sequence-conversion).
-    while let Some(item) = ctx.vm.iter_next(iter)? {
-        values.push(convert(&mut ctx, item)?);
-    }
-    Ok(values)
-}
-
+/// Web IDL §3.2.11 steps 1–2 apply ToString and reject code units above 255.
+/// The TypeError message is VM-defined.
 pub(in crate::vm::host) fn to_byte_string(
     ctx: &mut NativeContext<'_>,
     value: JsValue,

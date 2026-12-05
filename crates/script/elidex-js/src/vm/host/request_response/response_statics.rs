@@ -1,6 +1,4 @@
-//! Static factory methods on the `Response` constructor:
-//! `Response.error()` (§5.5.6), `Response.redirect()` (§5.5.7),
-//! and `Response.json()` (§5.5.8 / ES2023).
+//! Fetch §5.5 static Response methods: `error`, `redirect`, and `json`.
 //!
 //! Split from [`super`] (`request_response/mod.rs`) to keep each
 //! file under the project's 1000-line convention.  All three

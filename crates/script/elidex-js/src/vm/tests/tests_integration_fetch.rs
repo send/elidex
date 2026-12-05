@@ -558,54 +558,33 @@ fn blob_type_combines_multivalued_content_type() {
 }
 
 #[test]
-fn request_ctor_null_headers_clears_base_headers() {
-    // WHATWG Fetch + browsers: `new Request(existingReq,
-    // {headers: null})` discards the existing Request's headers
-    // and produces an empty header list.  This pins down the
-    // "null-as-override" semantics that `fetch(..., {headers:
-    // null})` (R7.1) needs to mirror.
+fn request_ctor_rejects_null_headers_and_inherits_when_undefined() {
     let mut vm = Vm::new();
-    vm.eval(
-        "globalThis.has_x = true; \
-         var seed = new Request('http://example.com/x', {method: 'POST', headers: {x: '1'}}); \
-         var merged = new Request(seed, {headers: null}); \
-         globalThis.has_x = merged.headers.has('x');",
-    )
-    .unwrap();
-    match vm.get_global("has_x") {
-        Some(JsValue::Boolean(b)) => {
-            assert!(!b, "null headers override must clear base headers");
-        }
-        other => panic!("expected bool, got {other:?}"),
-    }
+    let value = vm
+        .eval(
+            "var seed = new Request('http://example.com/x', {headers: {x:'1'}}); \
+         var threw = false; try { new Request(seed, {headers:null}); } \
+         catch(e) { threw = e instanceof TypeError; } \
+         threw && new Request(seed).headers.get('x') === '1' && \
+         new Request(seed, {headers:undefined}).headers.get('x') === '1';",
+        )
+        .unwrap();
+    assert!(matches!(value, JsValue::Boolean(true)));
 }
 
 #[test]
-fn fetch_null_headers_completes_without_crashing() {
-    // Regression for R7.1: `fetch(req, {headers: null})` must
-    // not crash and must produce a valid Response.  Mirrors the
-    // `new Request(req, {headers: null})` semantics above — both
-    // interpret null as "override to empty headers" rather than
-    // "preserve base".  The mock doesn't let us observe the
-    // outbound Request headers, so we assert the fetch resolves
-    // successfully and separately pin the semantic via the
-    // Request-ctor test.
-    let url = url::Url::parse("http://example.com/null-headers").expect("valid");
-    let mut vm = mock_vm(vec![(
-        url,
-        Ok(json_response("http://example.com/null-headers", "ok")),
-    )]);
+fn fetch_rejects_null_headers() {
+    let mut vm = mock_vm(vec![]);
     vm.eval(
-        "globalThis.r = 0; \
-         var req = new Request('http://example.com/null-headers', {headers: {x: '1'}}); \
-         fetch(req, {headers: null}).then(resp => { globalThis.r = resp.status; });",
+        "var req = new Request('http://example.com/null-headers', {headers:{x:'1'}}); \
+         fetch(req, {headers:null}).catch(e => {globalThis.rejected = e instanceof TypeError;});",
     )
     .unwrap();
     drain_fetch_replies(&mut vm);
-    match vm.get_global("r") {
-        Some(JsValue::Number(n)) => assert!((n - 200.0).abs() < f64::EPSILON),
-        other => panic!("expected r to be 200, got {other:?}"),
-    }
+    assert!(matches!(
+        vm.get_global("rejected"),
+        Some(JsValue::Boolean(true))
+    ));
 }
 
 #[test]

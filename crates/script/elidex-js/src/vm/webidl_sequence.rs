@@ -3,7 +3,7 @@
 //!
 //! Shared replacement for hand-rolled `sequence<T>` converters. Each
 //! site previously inlined the same four pieces — `@@iterator`
-//! resolution, `iter_next` loop, abrupt-completion `IteratorClose`
+//! resolution, `iter_next` loop, element conversion
 //! (§7.4.11), and a per-call cap — with subtle drift between copies
 //! (notably the dense-`ObjectKind::Array` fast path, which skips
 //! `Array.prototype[@@iterator]` overrides in violation of §3.2.21
@@ -54,9 +54,8 @@ pub(crate) struct SeqMessages<'a> {
 /// per code point.
 ///
 /// `validator` receives `(ctx, index, value)` so per-element errors can
-/// reference the failing index. A validator throw triggers
-/// `IteratorClose` on the iterator before propagation; a `.return()`
-/// throw takes precedence per §7.4.11 step 6-7.
+/// reference the failing index. Web IDL §3.2.21.1 step 3.3 propagates
+/// element conversion errors directly. The VM closes the iterator on cap overflow.
 ///
 /// **GC invariant.** `validator` must not trigger GC — each `JsValue`
 /// yielded by `iter_next` is held only as a Rust local until the
@@ -125,12 +124,15 @@ fn drain_iter_to_vec<T, F>(
 where
     F: FnMut(&mut NativeContext<'_>, usize, JsValue) -> Result<T, VmError>,
 {
+    let mut root = ctx.vm.push_temp_root(iter);
+    let mut ctx = NativeContext::new_call(&mut root);
     let mut out: Vec<T> = Vec::new();
     let mut index = 0usize;
     loop {
         // `iter_next`'s own throw — per ECMA-262 §7.4.9 / §7.4.10 (IteratorStep /
         // IteratorStepValue), the spec sets `iteratorRecord.[[Done]] = true` and
         // propagates the completion WITHOUT invoking `IteratorClose` / `.return()`.
+        // The VM re-reads next on each advance (#11-headersinit-webidl-record-sequence-conversion).
         let Some(elem) = ctx.vm.iter_next(iter)? else {
             return Ok(out);
         };
@@ -143,13 +145,7 @@ where
                 close_err.unwrap_or_else(|| VmError::type_error(cap_exceeded_msg.to_owned()))
             );
         }
-        match validator(ctx, index, elem) {
-            Ok(v) => out.push(v),
-            Err(err) => {
-                let close_err = ctx.vm.iter_close(iter).err();
-                return Err(close_err.unwrap_or(err));
-            }
-        }
+        out.push(validator(&mut ctx, index, elem)?);
         index += 1;
     }
 }
