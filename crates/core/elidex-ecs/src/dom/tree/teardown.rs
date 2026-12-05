@@ -187,7 +187,7 @@ impl EcsDom {
             child = next;
         }
 
-        let _ = self.world.despawn(entity);
+        self.despawn_with_link_revision(entity);
         if self.projection_recovery_pending {
             self.invalidate_world_projections();
         }
