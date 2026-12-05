@@ -1,7 +1,7 @@
 # `#11-render-constructs-in-dom-tree` — render-phase constructs are not written into DOM tree relations (umbrella plan-memo)
 
-Revision 2, 2026-12-06 (rev 1: 2026-12-03, `4632868a`). Base `origin/main` `ffd3c0c7`; the census of §1 was not
-re-run for rev 2 (BX-0 re-runs it). Adopted as a program by PM 1383 (architect ruling
+Revision 2.1, 2026-12-06 (rev 2: `b032e4f3`; rev 1: 2026-12-03, `4632868a`). Base `origin/main` `ffd3c0c7`; the
+census of §1 was not re-run for rev 2 or rev 2.1 (BX-0 re-runs it). Adopted as a program by PM 1383 (architect ruling
 `rulings/2026-12-02-render-constructs-in-dom-tree.md` r1 with its second-opinion additions). Owner: rendering, lead
 Layout, Codex lane L1. DOM / ECS (L3) owns the ordinary-tree contract and its acceptance tests. This is an umbrella:
 it fixes the census, the target model, the invariants and the slice order. It implements nothing. Every slice in §5
@@ -20,9 +20,18 @@ gets its own per-PR memo and its own `/elidex-plan-review` (edge-dense rule).
   slice-C × BX-3 cell, the resolution order of counters and strings, the teardown → read → rebuild example (§4, §6).
 - Scout answers to rev 1's §9 questions (§9.1), and three facts recorded since rev 1 as inputs to BX-3 (§5.3).
 
+**Rev 2.1 folds in** (record in §8.1; nothing below reopens it):
+
+- OQ-5 = **PM 1561**, a third option, neither OQ-5 reading (a) nor (b): the slot of PM 1510 passes first, as a
+  prerequisite, in the single home BX-2 will own, and BX-2 only inherits it (§5.1, §8.1).
+- The architect's structural review of rev 2 (PASS, `reviews/2026-12-render-constructs-out-of-dom-tree.md-b032e4f3.md`
+  r1): its criterion for PM 1561's condition, as the requirement on the slot's per-PR plan (§5.1), and its note
+  that condition 2's ECS generation is the same surface as X32's version contract (§4, §5.1).
+
 Against rev 1 the slice set is unchanged (BX-0 … BX-5). What changed in the graph: BX-2 gains one predecessor outside
-the program (L3's answer type, PM 1406), BX-4's owner is L1, the P2 slice C edge is settled, and three edges are new
-(F-4, L1's P2-D, the slot of PM 1510 — the last one open, OQ-5).
+the program (L3's answer type, PM 1406), BX-4's owner is L1, the P2 slice C edge is settled, and four edges are new
+(F-4, L1's P2-D, L3's ECS generation for condition 2, the slot of PM 1510 — settled in rev 2.1 by PM 1561). No
+question is open.
 
 Slice IDs use the prefix `BX-` (box tree). `RC-` is taken by the Range contents program.
 
@@ -253,7 +262,7 @@ a positive node predicate.
 split: no slice in §5 touches more than four of these specs. "per-PR" in the Full-enum column means the per-PR memo
 enumerates every branch; this umbrella names the rule set only. Number ↔ title pairs were looked up with
 `.claude/tools/webref` (`heading` / `dfn` / `body`) on 2026-12-03 (rev 2's additions on 2026-12-06: CSS Shadow 1
-§3.2.4; HTML §15.1 and CSSOM §7.2, cited in §5.1 and OQ-5 only). CSS Content 3 §2 (the `attr()` grammar) is not
+§3.2.4; HTML §15.1 and CSSOM §7.2, cited in §5.3 (c) only). CSS Content 3 §2 (the `attr()` grammar) is not
 cited by number: its title did not print in full in the lookup. Existing comments cite "CSS 2.1 §17.2.1"; the
 citation the repository rule names is CSS Tables 3 §2.2, and BX-4 corrects them when it rewrites those files.
 
@@ -302,7 +311,8 @@ ruling's text for (b):
      A reader gets a view only while root, DOM / slot input and style generation match. A vanished root, a move to
      another root and a teardown that notifies nobody also invalidate; one parent version does not detect them all.
      If a structural-change generation that does not depend on box types is needed from ECS, it is L3's contract,
-     agreed in BX-2's memo. After invalidation no old geometry or target is returned. BX-2's memo lists every
+     agreed in BX-2's memo, and it is the same surface as L3's `#11-ecs-component-write-capability` (X32) version
+     contract (§5.1). After invalidation no old geometry or target is returned. BX-2's memo lists every
      entry that can read during the invalid window; §5.3 has the list the second opinion started.
   3. **Reclamation is rendering's.** Before publishing, the members of the private provenance are matched against
      the new result; render-only entities that are no longer derived are reclaimed, and stale links on living
@@ -372,8 +382,8 @@ one producer half on the relation and half on the DOM.
 |---|---|---|---|---|
 | **BX-0** Census ratchet, executed effects, contract cells | Layout (ratchet, measurements); L3 (form of the contract cells) | Land the shrinking allowlist over §1.1 / §1.2. Execute every row of §1.5 and the hypotheses of §9 on a bound DOM with a dispatcher-entry counter and a positive control. Land the §6 cells in the form L3 uses for "passes once fixed" cells that reference the slot. No behaviour change. | nothing; freezes W1–W15, E1–E5 | — |
 | **BX-1** Node predicate for DOM enumerations | L3 (contract and implementation); Layout reviews | DOM enumerations select by node component, not by "has no parent" or by tag alone. `root_entities` keeps its fragment and inert-document exclusions. | the possibility that an unlinked or box-only entity is a root or a tag hit | BX-0; shares the accessor definition with tree-model `ta` / `tc` (X10) |
-| **BX-2** Box relation and the single render-children entry | Layout; L3 reviews the accessibility reader and specifies the answer type | The box-tree crate (NEW, PM 1410) with `BoxRelation` and `BoxProvenance`, `Principal` only; box construction phase; all rendering child enumeration reads box children through one entry — layout, paint, hit test, the accessibility walk and name computation (§5.3 has the population); public-target query in L3's answer type (identity for principal boxes), boundary part as a type only (PM 1406). The memo states PM 1410's three conditions (§4) and the entries readable during the invalid window. Behaviour-neutral per reader, measured as §5.4 says: while W1–W15 still exist, DOM-linked constructs appear through the projection as today. | rendering's direct composed-children reads (the population of §5.3) | BX-1; P2 slice "reader projection sharing" (X29) landed; **L3's answer type for the public mapping (PM 1406)** |
-| **BX-3** Generated content out of the DOM | Layout (PM 1406); L1 and L3 review the ECS deletions; L3 writes the per-reader boundary rules (PM 1406) | `::before` / `::after` are box-only entities with `Pseudo` provenance, `PseudoBoxes` inverse and `GeneratedText`. Resolution, `attr()`, counters, inline collection, inline paint and hit testing read provenance. Pseudo position is this slice's box rule (PM 1409), in the resolution order of §4. Inputs recorded since rev 1, not decisions (§5.3): (a) the host order observation of L1's gate (display list [3] where [2,3,4] is required); (b) L1's P2-D plan names its dependencies on this slice row by row (PM 1494); (c) the slot of PM 1510, whose owner inside or outside this program is OQ-5. | W12–W15, E4, E5; K1–K5; `PseudoElementMarker`; L1's protected pseudo handoff and in-walk re-prepare; absorbs #832's "Generated pseudo links" row | BX-2 |
+| **BX-2** Box relation and the single render-children entry | Layout; L3 reviews the accessibility reader and specifies the answer type | The box-tree crate (NEW, PM 1410) with `BoxRelation` and `BoxProvenance`, `Principal` only; box construction phase; all rendering child enumeration reads box children through one entry — layout, paint, hit test, the accessibility walk and name computation (§5.3 has the population); public-target query in L3's answer type (identity for principal boxes), boundary part as a type only (PM 1406). The memo states PM 1410's three conditions (§4) and the entries readable during the invalid window. Behaviour-neutral per reader, measured as §5.4 says: while W1–W15 still exist, DOM-linked constructs appear through the projection as today. The rule of `#11-layout-box-retained-after-display-none` is inherited, not replaced (PM 1561, §5.1): BX-2 changes only where "the set this pass derived" comes from, to box membership. | rendering's direct composed-children reads (the population of §5.3) | BX-1; P2 slice "reader projection sharing" (X29) landed; **L3's answer type for the public mapping (PM 1406)**; the slot of PM 1510 passes first (PM 1561, §5.1) |
+| **BX-3** Generated content out of the DOM | Layout (PM 1406); L1 and L3 review the ECS deletions; L3 writes the per-reader boundary rules (PM 1406) | `::before` / `::after` are box-only entities with `Pseudo` provenance, `PseudoBoxes` inverse and `GeneratedText`. Resolution, `attr()`, counters, inline collection, inline paint and hit testing read provenance. Pseudo position is this slice's box rule (PM 1409), in the resolution order of §4. Inputs recorded since rev 1, not decisions (§5.3): (a) the host order observation of L1's gate (display list [3] where [2,3,4] is required); (b) L1's P2-D plan names its dependencies on this slice row by row (PM 1494); (c) the slot of PM 1510, which lands before BX-2 and which BX-2 inherits (PM 1561, §5.1). | W12–W15, E4, E5; K1–K5; `PseudoElementMarker`; L1's protected pseudo handoff and in-walk re-prepare; absorbs #832's "Generated pseudo links" row | BX-2 |
 | **BX-4** Table fixup as box-tree fixup | L1 (PM 1406) | One CSS Tables 3 §2.2.1 implementation over box children; anonymous boxes are box-only entities with `Anonymous` provenance and run-derived identity; author nodes are never moved; `ensure_table_wrappers` leaves layout dispatch. | W1–W11, E1–E3; `AnonymousTableMarker`; the pool; L1's mid-walk table re-prepare (PM 1393 condition (2)); `#11-anonymous-table-fixup-source-preservation`'s reproductions | BX-2 |
 | **BX-5** Closure | Layout; L3 signs the contract cells | Allowlist empty and absolute. "A render pass emits zero dispatcher-entry events and advances zero versions" becomes a standing check. Re-run §1 at landing. Close `#11-render-constructs-in-dom-tree` and `#11-anonymous-table-fixup-source-preservation`. | the ratchet's allowlist | BX-3, BX-4 |
 
@@ -400,9 +410,9 @@ first, as a standalone prerequisite.
 | X18 / C-4 ↔ BX-2, BX-4 | shared contract | Fragments stay keyed by box identity. With fixup out of `dispatch_inner`, a probe performs no topology write, which is the I-phase fact C-3a §2 records. No ordering is required in either direction. |
 | P2 slice C ↔ BX-3 | settled, no order (PM 1409) | Pseudo position is a box rule. P2's projection covers elements and text; slice C derives no generated content whether it lands before or after BX-3. The erratum to P2's umbrella (six places, rev 1 line numbers `:58` `:61` `:76` `:77` `:85` `:110`) is L1's; this memo records it and does not write it. Read at `origin/main` `78c34407`: P2's umbrella `:61` names "joint P2 assignment and BX-3 box-order fixture" and `:79` the rendering dependency (X33). Until BX-3 lands, DOM-linked pseudo nodes keep #832's interim classification. If slice C lands first it keeps only the handoff the old rendering needs and adds no pseudo to the verified P2 API. The joint cells are C-slot-gen and C-host-gen. |
 | L3's answer type → BX-2 | L3 first (PM 1406) | The type of the public mapping (event target; boundary or "no boundary") is decided by L3 before BX-2's memo is written. The per-reader rules come with BX-3's memo. |
-| L3 ↔ BX-2 (condition 2) | contract | If invalidation needs a structural-change generation from ECS, its form is L3's and it does not name a box type. Agreed in BX-2's memo. |
+| L3 ↔ BX-2 (condition 2) | contract | If invalidation needs a structural-change generation from ECS, its form is L3's and it does not name a box type. Agreed in BX-2's memo. It is the same surface as the version contract L3 builds in `#11-ecs-component-write-capability` (X32: a writer of a rendering input advances a version on success; the animation umbrella's time-only frame reads the same version). BX-2's memo names X32, and L3 decides the two as one contract; no second way of counting the generation (architect review of `b032e4f3` r1, note 1; `dependency-order.md` §4 v17). |
 | L1's P2-D per-PR plan ↔ BX-3 | L1 names the dependency per row (PM 1494) | P2's D row has paint and hit testing consume box order. L1's plan separates what it can implement before BX-3 lands from what waits. This memo adds no order; BX-3's memo reads L1's rows when it is written. |
-| `#11-layout-box-retained-after-display-none` (PM 1510; Owner Layout, Re-eval 2026-12-19) ↔ BX-2 | open | See OQ-5. Whichever way it is ruled, the box rule itself (CSS Display 3 §2.5: no box for the element or its descendants) is BX-2's, cell C-none. |
+| `#11-layout-box-retained-after-display-none` (PM 1510; Owner Layout, Re-eval 2026-12-19) → BX-2 | settled: the slot first, as a prerequisite (PM 1561) | PM 1561, a third option, neither OQ-5 reading (a) nor (b) (§8.1): the rule is put now in the single home that BX-2 will own, Layout lands it alone, and BX-2 only inherits it. The box rule itself (CSS Display 3 §2.5: no box for the element or its descendants) is BX-2's, cell C-none. Condition: the fix that lands does not create a rule that BX-2 replaces; the architect's structural review checks it. **Requirement for the slot's per-PR plan** (the architect's criterion, review of `b032e4f3` r1). Inheritable form: one place at the exclusive boundary of the rendering entry (where layout's result is published), in a rendering crate; the key is "did this pass derive a box" for the entity, not its `display` value (an entity for which this pass derived no box holds no layout output: `LayoutBox` and fragment-store entries); the geometry seam only reads. Forms that BX-2 would replace, forbidden: (x) adding removal to the `Display::None` branches of layout algorithms; (y) the seam or a reader looking at `ComputedStyle.display`; (z) walking from the `display: none` element through the `composed_children` family of helpers to remove; (w) placing the removal in `elidex-ecs` teardown or in a DOM crate. The plan states what the same stage removes in the other "did not derive" cases (a `display: contents` element itself; a child no longer assigned to a slot). If the inheritable form turns out impossible before BX-2, the plan does not land a near form and returns to the PM (that is OQ-5 reading (b)'s side). |
 | LC-1 (`2026-11-list-counter-ua-rule-and-hints.md`, LC-1c2) ↔ BX-3 | same walk | Both change the generated-content walk. The traversal order is the shared contract (I-order × I-node); whichever lands second rebases onto it. |
 | Line-box lane (`2026-08-line-box-decorated-inline-content.md`) ↔ BX-3 | same site | `inline/collect.rs:295` changes its source from marker + `TextContent` to provenance + `GeneratedText`. The `StyledRun` it produces is unchanged. |
 | `#11-forced-style-layout-flush-on-script-read` (X01) | risk, not order | Once a script read can force layout, every W-row becomes reachable inside a script task. X01's cells that read geometry over a table or generated content should cite this program. |
@@ -461,7 +471,8 @@ no document root (`elidex-style/src/walk.rs:77`, used by the generated-content p
   for the element (a srcdoc `iframe`'s parent in L1's reproduction), so "being rendered" (HTML §15.1 Introduction;
   read by CSSOM §7.2 Extensions to the Window Interface, `getComputedStyle` step 5) cannot be decided from the seam.
   The slot requires that `re_render` remove the layout boxes and geometry fragments of the element and its
-  descendants. Whether a BX slice owns it is OQ-5.
+  descendants. Settled by PM 1561 (OQ-5, §8.1): the slot lands first, in the home BX-2 will own, and BX-2 inherits
+  it; the requirement on its per-PR plan is in §5.1.
 
 ### §5.4 What "behaviour-neutral" means for BX-2, and how it is measured
 
@@ -515,7 +526,7 @@ Owner "rendering" is the lane that implements the cell's slice: Layout for BX-0,
 | C-teardown | build; destroy the origin (once by single destroy, once by subtree destroy); **before any rebuild** read hit, geometry and accessibility with the IDs held from before; rebuild so that the entity index is reused | zero exposures of an old target or fragment; living author children are handled as author nodes; after repetition the count of orphan box-only entities is zero. Control: detach / reparent, where the origin stays alive | rendering; L3 (the ECS generation, if one is needed) | BX-2 (stale links and views of principal boxes), BX-3, BX-4 (orphans) |
 | C-neutral | the existing suites of the owning crates and the fixtures above in their pre-cutover state | per reader family, enumerated sequence and output equal before and after BX-2's cutover; the three counters within the bound of §5.1; every base disagreement between helpers is listed (§5.4) | rendering; L3 (accessibility) | BX-2 |
 | C-authority | the workspace manifests with all features; the new crate's public API | none of the five DOM crates has a direct dependency on the box-tree crate; its storage type is not nameable from outside; no other crate re-exports a writer or returns one | rendering | BX-2 (standing from then on) |
-| C-none | element with boxed descendants; set `display: none`; render; set it back; render | no box-relation membership for the element or any descendant while it is `none`; membership and order are restored afterwards. What the geometry seam returns in between is the acceptance of the slot of PM 1510 (OQ-5) | rendering | BX-2 |
+| C-none | element with boxed descendants; set `display: none`; render; set it back; render | no box-relation membership for the element or any descendant while it is `none`; membership and order are restored afterwards. What the geometry seam returns in between is the acceptance of the slot of PM 1510, which lands before BX-2 (PM 1561, §5.1); BX-2 inherits it and the cell keeps passing | rendering | BX-2 |
 
 Supported-surface statement: these cells are engine-independent unit / integration coverage in the owning crates.
 No WPT subset is declared by this program; a slice that changes rendered output states its visual coverage in its
@@ -551,12 +562,13 @@ architect's revision (`dependency-order.md`). Proposal 5 is new in rev 2.
    `2026-12-render-constructs-out-of-dom-tree.md`); F-4 builds no pseudo path, and the generated-content defect of
    §1.1 is removed by BX-3."
 
-## §8. Rulings on rev 1's open questions, and one new question
+## §8. Rulings on the open questions
 
 ### §8.1 Settled (record only)
 
-Ruling file: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second opinion). Rev 1's
-text of the four questions is at `4632868a`, §8.
+Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
+opinion). Rev 1's text of the four questions is at `4632868a`, §8. OQ-5 was asked in rev 2 (its text, readings and
+precedents are at `b032e4f3`, §8.2) and ruled by PM 1561.
 
 | OQ | Decision | Number | Rung | Where it lands here |
 |---|---|---|---|---|
@@ -564,42 +576,14 @@ text of the four questions is at `4632868a`, §8.
 | OQ-2 home of `BoxRelation` and its operations | Reading (b), **user decision** — the user's words: 「OQ-2 は b です」. A new rendering-owned crate above `elidex-ecs`, depended on directly by style / layout / render / a11y. BX-2's memo states three conditions: writer authority (storage type private; the five DOM crates do not depend on the new crate; writers are not re-exported), invalidate before read, reclamation by rendering. The fragment store and the projection do not move. | **PM 1410** | 2 (principles; the lenses split, so it went to the user) | §4 table and "Home of the box relation"; §5 BX-2; C-authority, C-teardown |
 | OQ-3 when the public mapping is decided | The answer type (event target; DOM boundary or "no boundary") by L3 before BX-2's memo. The per-reader rules (caret, selection, Range on generated text) by L3 in BX-3's memo. | **PM 1406** | 2 (principles) | §4 "The public mapping"; §5 BX-2 Depends, BX-3 Owner; §5.1; C-hit |
 | OQ-4 assignment and order | BX-3 owner Layout, BX-4 owner L1, in parallel. | **PM 1406** | — (assignment) | §5 Owner column; §5.2; §6 owner note |
+| OQ-5 owner of `#11-layout-box-retained-after-display-none` (PM 1510) | A third option, neither reading (a) (a separate slot) nor (b) (BX-2 owns it). The PM's words: "Pass it first as a prerequisite. Put the rule now in the single home that BX-2 will own (memo §5.1's edge), and Layout lands it alone. BX-2 only inherits it. This way One issue, one way and 'zero silently-wrong slots in production' choose the same option. Condition: the fix that lands must not create a rule that BX-2 replaces (with cell C-none). The architect's structural review checks this condition too." The architect's criterion for the condition is the requirement on the slot's per-PR plan (§5.1). If the inheritable form turns out impossible before BX-2, it returns to the PM; that is reading (b)'s side. | **PM 1561** | 2 (principles): One issue, one way and the paydown rule select the same option | §5 BX-2, BX-3 (c); §5.1 row of the slot; §5.3 (c); C-none |
 
 One correction the ruling file records (2026-12-03): BX-4 passes the reproductions of
 `#11-anonymous-table-fixup-source-preservation`; the slot closes with BX-5. §5 and §7 already said so.
 
 ### §8.2 Open
 
-**OQ-5. Does a BX slice own `#11-layout-box-retained-after-display-none` (PM 1510), or does it stay a separate slot?**
-
-The slot (Owner Layout, Re-eval 2026-12-19): after `display: none`, `re_render` must remove the layout boxes and
-geometry fragments of the element and its descendants. Its acceptance is L1's P2-D `iframe` row (rendered → hidden →
-rendered) and a direct control that the geometry seam returns `None`.
-
-- Reading (a): it stays a separate slot of Layout and lands on its own. This program takes one edge: BX-2 keeps the
-  slot's cells passing and states in its memo whether box construction becomes the place that decides it.
-- Reading (b): BX-2 owns it. Omission (`display: none`) is a box rule of BX-2; "no box-relation membership ⇒ no
-  layout box and no fragment at the seam" is then one statement with one owner, and the slot closes with BX-2.
-- Precedents for (a): PM 1510 registers it as its own slot with its own acceptance and date, and holds L1's P2-D
-  `iframe` row on it; this memo's non-goal (d) (`LayoutBox` and other non-relation components on author entities are
-  not tree-relation writes); the exit criterion (PM 1383) is about render-only entities as DOM nodes, which a stale
-  `LayoutBox` on an author element is not; PM 1410 leaves the fragment store where it is.
-- Precedents for (b): PM 1510's own ground, "box の有無の正は geometry seam 1 つ" (One issue, one way); PM 1410
-  condition 2 ("after invalidation no old geometry or target is returned") and the second opinion's
-  `content/scroll.rs:137` example, both about stale layout output; CSS Display 3 §2.5, which BX-2 implements as the
-  omission rule.
-- Where the lenses split: One issue, one way selects (b) — after BX-2 the box relation says whether an element has a
-  box, and a separate cleanup written against today's layout is a second statement of the same rule. Design-first
-  and the paydown rule (no slot that is silently wrong in production) select (a) — the defect is in layout *output*
-  on author entities, today, outside this program's exit criterion, and it blocks a row of another lane; BX-2 waits
-  on three predecessors (BX-1, X29, L3's answer type).
-- Kept by (a): the slot's date, L1's unblocking, this program's exit criterion as ruled. Overturned: nothing; cost,
-  the cleanup is restated through box membership when BX-2 lands. Kept by (b): one owner of "has a box" from the
-  start. Overturned: PM 1510's registration as a separate slot and its Re-eval date; the exit criterion widens to
-  layout output.
-- **Recommendation: (a)**, with the edge of §5.1 and cell C-none, and one sentence required of BX-2's memo: it
-  either routes the removal through box membership (the slot's mechanism is then replaced, its cells kept) or says
-  why the two stay separate. Not decided here: the PM rules.
+None. OQ-5, asked in rev 2, is settled by PM 1561 (§8.1).
 
 ## §9. Not verified in this draft
 
@@ -614,7 +598,7 @@ rendered) and a direct control that the geometry seam returns `None`.
 - The tree-model slice names (`ta`, `tc`, `tidx`) are taken from `dependency-order.md` v7, not from the tree-model
   umbrella's own table.
 - `.claude/tools/plan-memo-umbrella-check.py` recognises four table schemas of another memo family; on this memo it
-  exits 2 (rev 1 and rev 2), which means **unscanned, not clean**. No mechanical check of this memo's umbrella rows
+  exits 2 (rev 1, rev 2 and rev 2.1), which means **unscanned, not clean**. No mechanical check of this memo's umbrella rows
   exists; plan-review reads them.
 - The second opinion's lists (teardown paths, entries readable in the invalid window) are static readings at
   `origin/main` `99032917`. For this revision the following of that list were read at `ffd3c0c7`: `content/scroll.rs:134-140`,
