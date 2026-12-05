@@ -882,3 +882,56 @@ fn flattened_slot_bindings_expand_shadow_fallback_but_keep_document_slots() {
         "ok"
     );
 }
+
+#[test]
+fn assigned_slot_reads_live_open_assignment_for_element_and_text() {
+    let result = run("
+        function replay(mode) {
+            var host = document.createElement('div');
+            var root = host.attachShadow({mode:mode, slotAssignment:'manual'});
+            var slot = document.createElement('slot');
+            root.appendChild(slot);
+            var element = document.createElement('span');
+            var text = document.createTextNode('text');
+            slot.assign(element, text);
+            if (element.assignedSlot !== null || text.assignedSlot !== null) return 'detached';
+            host.appendChild(element);
+            host.appendChild(text);
+            var expected = mode === 'open' ? slot : null;
+            if (element.assignedSlot !== expected || text.assignedSlot !== expected ||
+                slot.assignedNodes().length !== 0) return 'live';
+            element.setAttribute('slot', 'publish');
+            var stored = slot.assignedNodes();
+            if (stored.length !== 2 || stored[0] !== element || stored[1] !== text ||
+                element.assignedSlot !== expected || text.assignedSlot !== expected) return 'published';
+            slot.assign();
+            return element.assignedSlot === null && text.assignedSlot === null ? 'ok' : 'clear';
+        }
+        replay('open') + ',' + replay('closed')
+    ");
+    assert_eq!(result, "ok,ok");
+}
+
+#[test]
+fn assigned_slot_getters_check_their_including_interface() {
+    let result = run("
+        var text = document.createTextNode('');
+        var element = document.createElement('div');
+        function check(proto, receiver, other) {
+            var d = Object.getOwnPropertyDescriptor(proto, 'assignedSlot');
+            if (!d || d.set !== undefined || !d.enumerable || !d.configurable ||
+                d.get.call(receiver) !== null) return false;
+            for (var value of [other, {}, document]) {
+                try { d.get.call(value); return false; } catch (e) {
+                    if (!(e instanceof TypeError)) return false;
+                }
+            }
+            return true;
+        }
+        var proto = Object.getPrototypeOf(element);
+        while (!Object.getOwnPropertyDescriptor(proto, 'attachShadow')) proto = Object.getPrototypeOf(proto);
+        String(check(proto, element, text) &&
+               check(Object.getPrototypeOf(text), text, element))
+    ");
+    assert_eq!(result, "true");
+}

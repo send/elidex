@@ -17,9 +17,7 @@
 //! - `splitText(offset)` — splits this Text at `offset` and returns
 //!   the new Text node covering the trailing portion.
 //!
-//! `wholeText` (contiguous sibling Text merge) and `assignedSlot`
-//! (slot-distribution tracking — arrives with Custom Elements) are
-//! not yet implemented.
+//! The Slottable mixin adds the read-only `assignedSlot` getter (DOM §4.2.9).
 
 #![cfg(feature = "engine")]
 
@@ -45,6 +43,14 @@ impl VmInner {
             extensible: true,
         });
         self.text_prototype = Some(proto_id);
+        let assigned_slot = self.strings.intern("assignedSlot");
+        self.install_accessor_pair(
+            proto_id,
+            assigned_slot,
+            super::slottable::text_assigned_slot,
+            None,
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
 
         self.install_native_method(
             proto_id,
