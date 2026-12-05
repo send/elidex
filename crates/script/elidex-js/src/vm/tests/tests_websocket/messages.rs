@@ -5,7 +5,7 @@ use elidex_net::ws::WsEvent;
 use crate::vm::tests::{assert_eval_bool, assert_eval_number, assert_eval_string};
 use crate::vm::value::JsValue;
 
-use super::{inject_ws_event_and_tick, open_ws, with_ws_vm};
+use super::{establish_ws, inject_ws_event_and_tick, open_ws, with_ws_vm};
 
 // ---------------------------------------------------------------------------
 // Phase 2: onmessage + onerror dispatch (MessageEvent / plain Event)
@@ -26,6 +26,7 @@ fn onmessage_fires_with_string_data_message_event() {
              };",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("hello".to_string()));
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_string(vm, "_evts[0].t", "message");
@@ -39,9 +40,7 @@ fn onmessage_fires_with_string_data_message_event() {
 
 #[test]
 fn onmessage_origin_is_ws_url_origin_not_page_origin() {
-    // Dispatch of the injected message during CONNECTING is VM-defined.
-    // WebSockets §4 message-received step 1 would return here. For an OPEN
-    // socket, step 3 sets origin to the serialized WebSocket URL origin.
+    // WebSockets §4 message-received step 3 uses the WebSocket URL origin.
     with_ws_vm(false, |vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -49,6 +48,7 @@ fn onmessage_origin_is_ws_url_origin_not_page_origin() {
              s.onmessage = function(e) { globalThis._origin = e.origin; };",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("x".to_string()));
         // `Url::origin().ascii_serialization()` for a non-default port
         // preserves the port → "ws://different.example.org:8081".
@@ -71,12 +71,12 @@ fn onmessage_data_is_blob_when_binary_type_is_blob() {
              };",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![1, 2, 3, 4]));
         assert_eval_bool(vm, "_dataKind", true);
         assert_eval_number(vm, "_size", 4.0);
-        // Dispatch during CONNECTING is VM-defined. WebSockets §4 message-received
-        // step 1 would return here. For an OPEN socket in blob mode, step 2
-        // uses the raw bytes. An undetermined Blob type reads as "" (File API §3.2).
+        // WebSockets §4 message-received step 2 uses the raw bytes.
+        // An undetermined Blob type reads as "" (File API §3.2).
         assert_eval_string(vm, "_mime", "");
     });
 }
@@ -97,6 +97,7 @@ fn onmessage_data_is_arraybuffer_when_binary_type_is_arraybuffer() {
              };",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![42, 99, 100]));
         assert_eval_bool(vm, "_kind", true);
         assert_eval_number(vm, "_size", 3.0);
@@ -211,5 +212,42 @@ fn onerror_setter_non_callable_nulls_slot() {
             JsValue::Null => {}
             other => panic!("onerror should be null after non-callable assignment, got {other:?}"),
         }
+    });
+}
+
+#[test]
+fn received_messages_require_open_at_dispatch() {
+    with_ws_vm(false, |vm| {
+        vm.eval("globalThis.s = new WebSocket('ws://example.com/socket'); globalThis.count = 0; s.onmessage = () => count++;").unwrap();
+        let deliver = |vm: &mut crate::vm::Vm| {
+            inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("payload".into()));
+            inject_ws_event_and_tick(vm, 0, WsEvent::BinaryMessage(vec![1]));
+        };
+        deliver(vm);
+        assert_eval_number(vm, "count", 0.0);
+        inject_ws_event_and_tick(
+            vm,
+            0,
+            WsEvent::Connected {
+                protocol: String::new(),
+                extensions: String::new(),
+            },
+        );
+        deliver(vm);
+        assert_eval_number(vm, "count", 2.0);
+        vm.eval("s.close()").unwrap();
+        deliver(vm);
+        assert_eval_number(vm, "count", 2.0);
+        inject_ws_event_and_tick(
+            vm,
+            0,
+            WsEvent::Closed {
+                code: 1000,
+                reason: String::new(),
+                was_clean: true,
+            },
+        );
+        deliver(vm);
+        assert_eval_number(vm, "count", 2.0);
     });
 }

@@ -54,3 +54,22 @@ fn ready_state_transitions_open_to_closed_via_closed_event() {
         assert_eval_number(vm, "s.readyState", 3.0);
     });
 }
+
+#[test]
+fn queued_established_task_sets_open_after_local_close() {
+    with_ws_vm(false, |vm| {
+        vm.eval("globalThis.s = new WebSocket('ws://example.com/socket'); globalThis.seen = ''; s.onopen = () => { seen = s.readyState + ':' + s.protocol; };").unwrap();
+        let handle = vm.inner.network_handle.as_ref().unwrap();
+        handle.rebuffer_events(vec![elidex_net::broker::NetworkToRenderer::WebSocketEvent(
+            0,
+            WsEvent::Connected {
+                protocol: "chat".into(),
+                extensions: String::new(),
+            },
+        )]);
+        vm.eval("s.close()").unwrap();
+        assert_eval_number(vm, "s.readyState", 2.0);
+        vm.tick_network();
+        assert_eval_string(vm, "seen", "1:chat");
+    });
+}

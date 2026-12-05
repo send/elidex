@@ -30,20 +30,17 @@
 
 use std::sync::Arc;
 
-use super::super::host_data::BinaryType;
+use super::super::host_data::{BinaryType, WebSocketState};
 use super::super::value::{JsValue, NativeContext, ObjectId};
+use super::super::VmInner;
 use super::event_target_dispatch_vm::{
     dispatch_vm_simple_event, fire_vm_close_event, fire_vm_message_event,
 };
 
 /// Handle `WsEvent::Connected { protocol, extensions }`.
 ///
-/// Order per WebSockets Standard §4 (Feedback from the protocol),
-/// "When the WebSocket connection is established"
-/// (step 3 onwards): transition state → populate negotiated fields →
-/// fire `Event("open")` via cached `onopen`.  Handlers observe the
-/// post-transition state when they re-enter via `this.readyState`
-/// / `this.protocol` / `this.extensions`.
+/// WebSockets §4, connection-established steps 1–4: set OPEN, publish
+/// negotiated extensions and protocol, then fire open.
 pub(super) fn dispatch_ws_connected(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
@@ -58,16 +55,9 @@ pub(super) fn dispatch_ws_connected(
         let Some(state) = hd.websocket_states.get_mut(&instance) else {
             return;
         };
-        // Tolerate races: if a JS-side `close()` already moved the
-        // state to CLOSING/CLOSED before the broker's `Connected`
-        // arrived, drop the open dispatch (the natural `Closed`
-        // event still fires after).
-        if !matches!(state.ready_state, elidex_api_ws::WsReadyState::Connecting) {
-            return;
-        }
         let _ = state.transition_to(elidex_api_ws::WsReadyState::Open);
-        state.protocol = protocol;
         state.extensions = extensions;
+        state.protocol = protocol;
     }
 
     // Fire a plain `Event("open")` through the shared §2.9 VmObject core
@@ -114,6 +104,15 @@ pub(super) fn dispatch_ws_closed(
     let _ = fire_vm_close_event(ctx, instance, close_sid, code, reason, was_clean);
 }
 
+/// WebSockets §4, message-received step 1 checks the live state when the task runs.
+fn open_message_target(vm: &VmInner, instance: ObjectId) -> Option<&WebSocketState> {
+    vm.host_data
+        .as_deref()?
+        .websocket_states
+        .get(&instance)
+        .filter(|st| st.ready_state == elidex_api_ws::WsReadyState::Open)
+}
+
 /// Handle `WsEvent::TextMessage(s)`.
 ///
 /// Fires `MessageEvent("message", { data: s, origin, lastEventId:
@@ -123,13 +122,7 @@ pub(super) fn dispatch_ws_closed(
 /// pre-interned `origin_sid` (computed once at ctor time, no
 /// per-dispatch URL parse).  No state transition.
 pub(super) fn dispatch_ws_text_message(ctx: &mut NativeContext<'_>, instance: ObjectId, s: &str) {
-    let Some(origin_sid) = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .and_then(|hd| hd.websocket_states.get(&instance))
-        .map(|st| st.origin_sid)
-    else {
+    let Some(origin_sid) = open_message_target(ctx.vm, instance).map(|st| st.origin_sid) else {
         return;
     };
     // `s` is interned inside the `build_data` thunk; the type (`"message"`)
@@ -161,12 +154,8 @@ pub(super) fn dispatch_ws_binary_message(
     instance: ObjectId,
     bytes: Vec<u8>,
 ) {
-    let Some((origin_sid, binary_type)) = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .and_then(|hd| hd.websocket_states.get(&instance))
-        .map(|st| (st.origin_sid, st.binary_type))
+    let Some((origin_sid, binary_type)) =
+        open_message_target(ctx.vm, instance).map(|st| (st.origin_sid, st.binary_type))
     else {
         return;
     };

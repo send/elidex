@@ -66,25 +66,16 @@ pub struct WebSocketState {
 }
 
 impl WebSocketState {
-    /// Accept repeated states and forward transitions, including CONNECTING
-    /// directly to CLOSED. WebSockets §4 sets CLOSED in the connection-closed
-    /// task regardless of the previous state. This VM guard rejects backward moves.
-    ///
-    /// Returns `Err(&'static str)` on an illegal transition
-    /// AND fires a `debug_assert!` — the wrong direction is
-    /// always a code bug, never user-driven.  Production
-    /// release builds receive the Result so the caller can
-    /// short-circuit gracefully (e.g. drop a stale broker
-    /// event after `Vm::unbind` snapshotted the state).
+    /// WebSockets §4 sets OPEN in the established task even if a local
+    /// close has already set CLOSING. The closed task likewise sets CLOSED
+    /// regardless of the previous state.
     pub fn transition_to(&mut self, new: elidex_api_ws::WsReadyState) -> Result<(), &'static str> {
         use elidex_api_ws::WsReadyState::{Closed, Closing, Connecting, Open};
-        let ok = matches!(
-            (self.ready_state, new),
-            (Connecting, _)
-                | (Open, Open | Closing | Closed)
-                | (Closing, Closing | Closed)
-                | (Closed, Closed)
-        );
+        let ok = match new {
+            Open | Closed => true,
+            Closing => self.ready_state != Closed,
+            Connecting => self.ready_state == Connecting,
+        };
         if ok {
             self.ready_state = new;
             Ok(())

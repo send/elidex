@@ -4,7 +4,7 @@ use elidex_net::ws::WsEvent;
 
 use crate::vm::tests::{assert_eval_bool, assert_eval_number, assert_eval_string};
 
-use super::{inject_ws_event_and_tick, open_ws, with_ws_vm};
+use super::{establish_ws, inject_ws_event_and_tick, open_ws, with_ws_vm};
 
 // ---------------------------------------------------------------------------
 // addEventListener / EventTarget integration (#11-realtime-event-listeners)
@@ -29,6 +29,7 @@ fn add_event_listener_message_delivers_message_event() {
              });",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("hi".to_string()));
         assert_eval_number(vm, "_evts.length", 1.0);
         assert_eval_bool(vm, "_evts[0].mev", true);
@@ -52,6 +53,7 @@ fn onmessage_and_add_event_listener_both_fire_one_frame() {
              s.addEventListener('message', function(e) { globalThis._log.push('ael:' + e.data); });",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("x".to_string()));
         assert_eval_number(vm, "_log.length", 2.0);
         assert_eval_bool(vm, "_log.indexOf('on:x') !== -1", true);
@@ -96,6 +98,7 @@ fn add_event_listener_once_fires_exactly_once() {
              s.addEventListener('message', function() { globalThis._n++; }, { once: true });",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("a".to_string()));
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("b".to_string()));
         assert_eval_number(vm, "_n", 1.0);
@@ -115,6 +118,7 @@ fn add_event_listener_capture_true_still_fires_at_target() {
              s.addEventListener('message', function() { globalThis._n++; }, { capture: true });",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("a".to_string()));
         assert_eval_number(vm, "_n", 1.0);
     });
@@ -131,6 +135,7 @@ fn add_event_listener_signal_abort_detaches() {
              ac.abort();",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("a".to_string()));
         assert_eval_number(vm, "_n", 0.0);
     });
@@ -147,6 +152,7 @@ fn remove_event_listener_stops_delivery() {
              s.removeEventListener('message', h);",
         )
         .unwrap();
+        establish_ws(vm);
         inject_ws_event_and_tick(vm, 0, WsEvent::TextMessage("a".to_string()));
         assert_eval_number(vm, "_n", 0.0);
     });
