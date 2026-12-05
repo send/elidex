@@ -260,28 +260,13 @@ pub(super) fn require_offscreen_canvas_2d_context(
     this: JsValue,
     method: &str,
 ) -> Result<Entity, VmError> {
-    let illegal = || {
-        VmError::type_error(format!(
-            "Failed to execute '{method}' on 'OffscreenCanvasRenderingContext2D': Illegal invocation"
-        ))
-    };
-    let JsValue::Object(id) = this else {
-        return Err(illegal());
-    };
-    let ObjectKind::OffscreenCanvasRenderingContext2D {
-        entity_bits,
-        document_bits,
-    } = ctx.vm.get_object(id).kind
-    else {
-        return Err(illegal());
-    };
-    let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    let host = ctx.host_if_bound().ok_or_else(illegal)?;
-    if host.document().to_bits().get() == document_bits && host.dom().contains(entity) {
-        Ok(entity)
-    } else {
-        Err(illegal())
-    }
+    super::canvas::require_2d_context(
+        ctx,
+        this,
+        method,
+        NodeKind::OffscreenCanvas,
+        "OffscreenCanvasRenderingContext2D",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +366,7 @@ fn native_oc_get_context(
         WrapperKey::entity(entity, WrapperKind::OffscreenCanvas2dContext),
         |vm| {
             vm.alloc_object(Object {
-                kind: ObjectKind::OffscreenCanvasRenderingContext2D {
+                kind: ObjectKind::CanvasRenderingContext2D {
                     entity_bits: entity.to_bits().get(),
                     document_bits,
                 },

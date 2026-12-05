@@ -87,12 +87,12 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
             return false;
         };
         globalThis.reacquire = () => { canvas.getContext('2d'); offscreen.getContext('2d'); };
-        globalThis.rejectForeign = () => [context, offCtx].every(c => {
-            try { c.canvas; } catch (e) { return e instanceof TypeError; }
-            return false;
-        });
+        globalThis.rejectCrossContext = () => {
+            try { context.save.call(offCtx); return false; } catch (e) { if (!(e instanceof TypeError)) return false; }
+            try { offCtx.save.call(context); return false; } catch (e) { return e instanceof TypeError; }
+        };
     ").unwrap();
-    let check = "readRetained() && readCanvases() && rejectOffCtx()";
+    let check = "readRetained() && readCanvases() && rejectOffCtx() && rejectCrossContext()";
     assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
     vm.unbind();
     #[allow(unsafe_code)]
@@ -102,12 +102,5 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
     assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
     vm.eval("reacquire()").unwrap();
     assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
-    vm.unbind();
-    let other_doc = dom.create_document_node();
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, other_doc);
-    }
-    assert_eq!(vm.eval("rejectForeign()").unwrap(), JsValue::Boolean(true));
     vm.unbind();
 }

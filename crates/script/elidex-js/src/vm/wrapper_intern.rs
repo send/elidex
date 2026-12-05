@@ -90,7 +90,7 @@ pub(crate) enum WrapperKind {
     /// The object kind identifies the context independently of this cache.
     Canvas2dContext,
     /// Interns the offscreen rendering context by its owning OffscreenCanvas entity.
-    /// The OffscreenCanvasRenderingContext2D object kind supplies its brand.
+    /// The rendering-context wrapper and its owning entity kind supply its brand.
     OffscreenCanvas2dContext,
     /// `<input>.files` FileList — `owner = Object(input wrapper)`.
     FileList,

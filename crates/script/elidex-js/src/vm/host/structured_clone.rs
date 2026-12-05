@@ -252,9 +252,6 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         | ObjectKind::PromiseFinallyStep { .. }
         | ObjectKind::AsyncDriverStep { .. } => CloneKind::Unclonable("Promise"),
         ObjectKind::Generator(_) => CloneKind::Unclonable("Generator"),
-        ObjectKind::OffscreenCanvasRenderingContext2D { .. } => {
-            CloneKind::Unclonable("OffscreenCanvasRenderingContext2D")
-        }
         ObjectKind::CanvasRenderingContext2D { .. } => {
             CloneKind::Unclonable("CanvasRenderingContext2D")
         }

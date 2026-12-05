@@ -206,9 +206,25 @@ fn require_canvas_2d_context(
     this: JsValue,
     method: &str,
 ) -> Result<Entity, VmError> {
+    require_2d_context(
+        ctx,
+        this,
+        method,
+        elidex_ecs::NodeKind::Element,
+        "CanvasRenderingContext2D",
+    )
+}
+
+pub(super) fn require_2d_context(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+    owner_kind: elidex_ecs::NodeKind,
+    interface: &str,
+) -> Result<Entity, VmError> {
     let illegal = || {
         VmError::type_error(format!(
-            "Failed to execute '{method}' on 'CanvasRenderingContext2D': Illegal invocation"
+            "Failed to execute '{method}' on '{interface}': Illegal invocation"
         ))
     };
     let JsValue::Object(id) = this else {
@@ -223,7 +239,9 @@ fn require_canvas_2d_context(
     };
     let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
     let host = ctx.host_if_bound().ok_or_else(illegal)?;
-    if host.document().to_bits().get() == document_bits && host.dom().contains(entity) {
+    if host.document().to_bits().get() == document_bits
+        && host.dom().node_kind(entity) == Some(owner_kind)
+    {
         Ok(entity)
     } else {
         Err(illegal())
