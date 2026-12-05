@@ -31,6 +31,9 @@ read = lib.read
 SHIM_SET = "set +x +e +u +f +C\n"
 # Its second: every function named after a command the shim runs dropped (§4.2; amended 2026-12-05 by #883, gate-dbec68d7, PM 1506).
 SHIM_UNSET = "unset -f basename git sed printf echo\n"
+# Its tests: `case`, which a function cannot replace; the mutant is the earlier `[` form (bash 3.2 refuses `unset -f '['`).
+SHIM_CASE = 'case $c in\n  \'\') git show-ref --exists "$ref" >/dev/null 2>&1\n      case $? in 2) ;; *) echo "elidex githooks: cannot read $ref" >&2; exit 1 ;; esac ;;\n  *) e=$(git ls-tree "$c" -- "$p") || { echo "elidex githooks: cannot read $c:$p" >&2; exit 1; } ;;\nesac\ncase $e in\n  \'\') echo "elidex githooks: $p is not on origin/main yet; $n is unguarded here" >&2\n      exit 0 ;;\nesac\n'
+SHIM_BRACKET = 'if [ -z "$c" ]; then\n  git show-ref --exists "$ref" >/dev/null 2>&1; [ $? = 2 ] || { echo "elidex githooks: cannot read $ref" >&2; exit 1; }\nelse\n  e=$(git ls-tree "$c" -- "$p") || { echo "elidex githooks: cannot read $c:$p" >&2; exit 1; }\nfi\nif [ -z "$e" ]; then\n  echo "elidex githooks: $p is not on origin/main yet; $n is unguarded here" >&2\n  exit 0\nfi\n'
 
 
 def _exported(name, body):  # a function exported under both names bash uses (5.x; Apple's 3.2), as in test_githooks_admission.py
@@ -50,6 +53,8 @@ SHIM_STATES = {
     # `git` answers nothing and succeeds.
     "function basename": _exported("basename", "() { echo pre-commit; }"),
     "function git": _exported("git", "() { return 0; }"),
+    # `[` answers yes: the shim would take a present origin/main for an absent one and leave the push unguarded.
+    "function [": _exported("[", "() { return 0; }"),
 }
 
 
@@ -104,7 +109,7 @@ class Shim(Base):
             return sc.force_back("old")
 
         self.row(SCRIPTS["shim.sh"], {"old branch force": (old_branch_force, "[fast-forward]")}, [
-            ('if [ -z "$e" ]; then', 'if [ -z "$e" ] || [ ! -f "$p" ]; then', "old branch force"),
+            ("case $e in", 'test -f "$p" || e=; case $e in', "old branch force"),
         ])
 
     def test_i3_absent(self):
@@ -185,7 +190,7 @@ class Shim(Base):
         cannot = "cannot read refs/remotes/origin/main"
         self.row(SCRIPTS["shim.sh"], {"no ref": (state(lambda sc: sc.git(sc.repo, "update-ref", "-d", "refs/remotes/origin/main"), True), None),
                              "empty ref file": (state(ref_file("")), cannot), "garbage ref file": (state(ref_file("xyz\n")), cannot)}, [
-            ("[ $? = 2 ]", "true", ("empty ref file", "garbage ref file"))])
+            ("case $? in 2)", "case $? in *)", ("empty ref file", "garbage ref file"))])
 
     def test_replace_ref(self):  # PM 1202 Q1: a replace ref cannot make a non-fast-forward look like one
         def replaced(t):
@@ -273,10 +278,13 @@ class Shim(Base):
         names = sorted(cases)
         on5 = tuple(n for n in names if n.startswith("bash 5") and "BASH_XTRACEFD=1" in n and not n.endswith("no ref"))
         errexit = tuple(n for n in names if n.startswith("bash") and "errexit" in n and n.endswith("no ref"))
-        funcs = tuple(n for n in names if n.startswith("bash") and ", function " in n and not n.endswith("no ref"))
-        self.assertTrue(on5 and errexit and funcs, "no bash 5.x or no bash found: %r" % names)
+        funcs = tuple(n for n in names if n.startswith("bash") and ", function " in n and ", function [" not in n
+                      and not n.endswith("no ref"))
+        brackets = tuple(n for n in names if n.startswith("bash") and ", function [, finding" in n)
+        self.assertTrue(on5 and errexit and funcs and brackets, "no bash 5.x or no bash found: %r" % names)
         self.row(SCRIPTS["shim.sh"], cases, [
             (SHIM_UNSET, "", funcs),
+            (SHIM_CASE, SHIM_BRACKET, brackets),
             (SHIM_SET, "", on5 + errexit),
             (SHIM_SET, SHIM_SET.replace(" +x", ""), on5),
             (SHIM_SET, SHIM_SET.replace(" +e", ""), errexit),

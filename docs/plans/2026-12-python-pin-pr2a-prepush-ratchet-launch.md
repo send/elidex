@@ -239,8 +239,9 @@ Every line picks (a); none is split.
      neither does one named `set`, `export`, `exit` or `exec` (`exec bash` runs the file, not a function). A
      function dropped here is also gone from the environment `exec bash` passes to the hook. Not in the list,
      with the reason: `[` — bash 3.2 and 5.x as `sh` both import a function `[`; 5.x drops it with `unset -f '['`,
-     but 3.2 refuses that word (``not a valid identifier``, status 1, on stderr at every push), so `[` is left
-     out and the shim's three tests stay shadowable by an exported function `[` on 3.2 and 5.x (M9, the residue). Not changed, with the reason: `IFS` (bash 3.2, 5.x and dash do not
+     but 3.2 refuses that word (``not a valid identifier``, status 1, on stderr at every push). So the shim has
+     no `[`: its three tests are `case`, a reserved word, which no function can replace on any of the three
+     shells (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506). Not changed, with the reason: `IFS` (bash 3.2, 5.x and dash do not
      import it, M9) and `SHELLOPTS=noexec`, under which bash runs no command of any script, so no text of the shim can
      answer it (a deliberate bypass, (i) above). Changing `shim.sh` means a re-run of `mise run
      install-githooks` once per clone, not per worktree (the hooks live in the common dir), after `origin/main`
@@ -610,9 +611,11 @@ of `errexit`, `nounset`, `noglob`, `noclobber`; all five with `BASH_XTRACEFD=1`;
 function `basename` (`echo pre-commit`) and one `git` (`return 0`), each under both encodings. Every case expects the
 stateless outcome. Red at `dbec68d7` (9 of 72, M9): on 5.x the two xtrace states, every run; on 3.2 and 5.x the
 `errexit` states' "no ref". (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) Red at `f6791f4f` (10 of 90, M9): on 3.2 and 5.x the two function
-states' "clean" and "finding", and the `git` state's "no ref". **HM18** (four mutants): the `set` line removed → the
+states' "clean" and "finding", and the `git` state's "no ref". (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) A further state, an exported function `[`
+(`return 0`, both encodings), red against the `[` form on 3.2 and 5.x ("finding": the shim reads origin/main as absent
+and leaves the push unguarded). **HM18** (five mutants): the `set` line removed → the
 xtrace cases on 5.x and the `errexit` "no ref" cases on bash; `+x` dropped → the xtrace cases on 5.x; `+e` dropped →
-the `errexit` "no ref" cases; the `unset -f` line removed → the function states' "clean" and "finding" on bash.
+the `errexit` "no ref" cases; the `unset -f` line removed → the function states' "clean" and "finding" on bash; the tests written with `[` again → the `[` state's "finding" on bash.
 
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
@@ -954,7 +957,7 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   (`BASH_FUNC_git%%` is). A `BASH_FUNC_git%%` crosses `exec bash` to the hook's bash under 3.2 and 5.3 as
   `sh` without the line and not with it; dash passes neither encoding on. `unset -f` of names with no
   function: status 0, nothing on stderr, all three. H12's shim block at `f6791f4f`: 10 of 90 cases red, as §6
-  lists; with the `unset -f` line, 90 of 90 green. The residue: an exported function `[` on 3.2 and 5.x (§4.2).
+  lists; with the `unset -f` line, 90 of 90 green. The `[` that `unset -f` cannot drop on 3.2 is gone from the shim: its tests are `case` (§4.2) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506).
   H12's shim block at `dbec68d7`: 9 of 72 cases red, as §6 lists; with the line, 72 of 72 green. The installer
   (`dbec68d7`'s `install.sh`, a scratch clone with a second worktree): the old shim installed, `--check` passes; once
   `origin/main` holds the new shim and is fetched, `--check` lists both worktrees (exit 1, `cmp` against
