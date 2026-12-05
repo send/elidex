@@ -801,10 +801,9 @@ impl Frame {
 /// After validation:
 /// - If already `CLOSING` or `CLOSED`, no-op (idempotent).
 /// - Otherwise, transition to `CLOSING` and emit
-///   `WsCommand::Close(code, reason)` on the socket FIFO so the
-///   broker drives the close-handshake frame and ultimately surfaces
-///   `WsEvent::Closed{code, reason, was_clean}` back through
-///   `dispatch_realtime_event`.
+///   `WsCommand::Close(code, reason)` on the socket FIFO to the worker. During an upgrade the worker
+///   fails the connection. After establishment it writes the Close frame. The
+///   broker forwards terminal feedback to `dispatch_realtime_event`.
 ///
 /// For the bare-call status code defect, see the module's closing-handshake
 /// note (#11-websocket-close-absent-status).

@@ -11,48 +11,56 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     renderer.request_tx = inbox;
     let cid = renderer.client_id();
     let mut broker = NetworkProcessState::new(1);
-    let (feedback, _rx) = crossbeam_channel::unbounded();
+    let (feedback, rx) = crossbeam_channel::unbounded();
     broker.clients.insert(cid, feedback);
     // Install the loopback worker directly. The production broker disallows private URLs.
     let (commands, port) = crate::ws::ws_command_channel();
     let worker =
         crate::ws::spawn_ws_thread_with_port(url, vec![], "http://example.com".into(), port);
-    let events = worker.event_rx.clone();
     broker.ws_handles.insert((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     assert!(stream.peek(&mut [0]).unwrap() > 0);
+    broker.forward_ws_events();
+    assert!(rx.is_empty());
     // Keep a broker request pending while the script closes its own connection.
     assert!(renderer.send(RendererToNetwork::WebSocketClose(1)));
     assert!(renderer.send_ws_command(&commands, WsCommand::Close(1000, String::new())));
     // Release a valid 101 while the broker is still paused. A client that
     // already failed the opening handshake can disconnect before the reply.
     let peer = tokio_tungstenite::tungstenite::accept(stream);
-    let first = events.recv_timeout(Duration::from_secs(3)).unwrap();
+    let thread = broker.ws_handles[&(cid, 0)].thread.as_ref().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !thread.is_finished() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker did not finish"
+        );
+        std::thread::yield_now();
+    }
+    broker.cleanup_finished();
     let (cid, request) = requests.try_recv().unwrap();
     broker.handle_request(cid, request, &Arc::new(test_client()));
+    broker.forward_ws_events();
     drop(peer);
-    broker
-        .ws_handles
-        .remove(&(cid, 0))
-        .unwrap()
-        .thread
-        .unwrap()
-        .join()
-        .unwrap();
+    let first = rx.try_recv().expect("failed terminal must survive cleanup");
     assert!(
         matches!(
             first,
-            WsEvent::Closed {
-                code: 1006,
-                was_clean: false,
-                failed: true,
-                ..
-            }
+            NetworkToRenderer::WebSocketEvent(
+                0,
+                WsEvent::Closed {
+                    code: 1006,
+                    was_clean: false,
+                    failed: true,
+                    ..
+                }
+            )
         ),
         "{first:?}"
     );
-    assert!(events.try_recv().is_err());
+    assert!(rx.is_empty());
+    assert!(!broker.ws_handles.contains_key(&(cid, 0)));
 }

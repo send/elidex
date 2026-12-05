@@ -571,19 +571,9 @@ impl NetworkProcessState {
         }
     }
 
-    /// Reap finished I/O thread handles + finished background
-    /// teardown threads.  Called once per broker-loop iteration
-    /// so the bookkeeping vectors stay bounded by the live
-    /// per-renderer connection count, not the total connections
-    /// ever opened.  Dropping a finished `JoinHandle` is
-    /// equivalent to joining (the OS thread state is already
-    /// reaped — see std lib docs), so we don't need to call
-    /// `.join()` here.
+    /// Reap teardown threads. The WS and SSE forwarders retire each handle
+    /// when its feedback channel is disconnected and its queue is empty.
     fn cleanup_finished(&mut self) {
-        self.ws_handles
-            .retain(|_, handle| handle.thread.as_ref().is_none_or(|t| !t.is_finished()));
-        self.sse_handles
-            .retain(|_, handle| handle.thread.as_ref().is_none_or(|t| !t.is_finished()));
         self.pending_teardowns.retain(|t| !t.is_finished());
     }
 }
