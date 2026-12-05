@@ -13,6 +13,7 @@ categories = ["web-programming"]
 
 [dependencies]
 hecs.workspace = true
+hashbrown = { version = "0.17", default-features = false }
 indexmap = "2"
 url.workspace = true
 elidex-plugin.workspace = true

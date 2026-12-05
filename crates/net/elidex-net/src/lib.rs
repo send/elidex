@@ -564,7 +564,9 @@ impl NetClient {
         Arc::clone(&self.cookie_jar)
     }
 
-    /// Add a network middleware to the chain.
+    /// Add a network middleware to the chain. The embedder must trust each
+    /// directly registered implementation to the same degree as the engine
+    /// itself. Its hooks run under the [`NetworkMiddleware`] contract.
     pub fn add_middleware(&mut self, mw: Box<dyn NetworkMiddleware>) {
         self.middleware.add(mw);
     }

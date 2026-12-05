@@ -14,6 +14,8 @@ Plugin authors write their implementation against the same trait regardless of d
 
 ## 7.2 Plugin Traits
 
+Synchronous callbacks on `CssPropertyHandler`, `HtmlElementHandler`, `LayoutModel`, and `NetworkMiddleware` must return in finite time for every permitted input. This includes metadata queries. Returning must never depend, directly or indirectly, on work that can proceed only after the invocation releases a thread, capacity slot, or lock.
+
 Core trait definitions used across all layers:
 
 ```rust

@@ -640,7 +640,7 @@ fn u9_fragment_build_runs_no_walk_and_leaves_no_parse_root() {
             let _ = dom.despawn_subtree(throwaway);
             Vec::new()
         } else {
-            dom.finish_detached_fragment(root, throwaway)
+            dom.finish_detached_fragment(root, throwaway).unwrap()
         };
         if let Some(saved) = saved {
             let _ = dom.set_mutation_dispatcher(saved);

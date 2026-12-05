@@ -185,13 +185,20 @@ pub enum RendererToBrowser {
     CrashReport(CrashDump),
 }
 
+// ブローカーは URL を検証し、接続を許可したらポートをワーカーに渡す。
+// スクリプトは送信とクローズをこの FIFO に積み、ワーカーがフレームを書く。
+// ブローカーは通知チャネルを読み切るまでフィードバックを転送する。
 /// Renderer → Network
 pub enum RendererToNetwork {
-    Fetch(FetchId, Request),
     CancelFetch(FetchId),
-    WebSocketOpen(WsId, Url),
-    WebSocketSend(WsId, Vec<u8>),
+    WebSocketOpen { conn_id: u64, url: Url, protocols: Vec<String>, origin: String, commands: WsCommandPort },
     WebSocketClose(WsId),
+}
+
+// fetch_async と fetch_blocking はリクエストごとに新しい ID を割り当てる。
+enum BrokerRequest {
+    Fetch(FetchId, Request),
+    Message(RendererToNetwork),
 }
 
 /// Network → Renderer
@@ -200,8 +207,7 @@ pub enum NetworkToRenderer {
     FetchBodyChunk(FetchId, Vec<u8>),  // ストリーミング
     FetchComplete(FetchId),
     FetchError(FetchId, FetchError),
-    WebSocketMessage(WsId, Vec<u8>),
-    WebSocketClosed(WsId, CloseReason),
+    WebSocketEvent(u64, WsEvent),
 }
 
 /// Renderer → GPU

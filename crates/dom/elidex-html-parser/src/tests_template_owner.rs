@@ -8,13 +8,16 @@
 //! Red-first: the cells name C1's NEW API (the rule, the marker component),
 //! so on the base they are red by absence (compile error).
 
-use elidex_ecs::{Attributes, EcsDom, Entity, InertTemplateDocument, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
 use crate::{parse_fragment_strict, parse_html_fragment, ParseFragmentOptions};
 
-/// How many entities carry [`InertTemplateDocument`].
+/// Count live inert template documents.
 fn marked(dom: &EcsDom) -> usize {
-    dom.world().query::<&InertTemplateDocument>().iter().count()
+    dom.world()
+        .iter()
+        .filter(|e| dom.is_inert_template_document(e.entity()))
+        .count()
 }
 
 fn tag_of(dom: &EcsDom, n: Entity) -> Option<String> {

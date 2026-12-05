@@ -422,7 +422,10 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
             after[1] - before[1],
             after[2] - before[2]
         );
-        assert_eq!(after[1] - before[1], 4 * names);
+        assert_eq!(
+            after[1], before[1],
+            "style reuses the published named assignment"
+        );
         assert_eq!(after[2], before[2]);
         assert!(
             edges >= wrappers + names * 2 && edges <= 6 * (wrappers + names * 2 + 5),
@@ -631,6 +634,47 @@ fn second_pass_replaces_after_beyond_wide_slot_fallback() {
 }
 
 #[test]
+fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
+    for n in [16, 32] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            "slot::after { content:'after' } ::slotted(p) { color:red }",
+        );
+        let mut members = Vec::new();
+        for i in 0..n {
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let member = dom.create_element_ownerless_fixture("p", Attributes::default());
+            dom.set_attribute(slot, "name", &i.to_string());
+            dom.set_attribute(member, "slot", &i.to_string());
+            assert!(dom.append_child(root, slot));
+            assert!(dom.append_child(host, member));
+            members.push((slot, member));
+        }
+        for _ in 0..2 {
+            let before = dom.slot_projection_work_fixture()[0];
+            let readers = dom.slot_reader_work_fixture();
+            let edges = dom.slot_work_fixture()[0];
+            resolve_styles(&mut dom, &[], Size::new(800., 600.));
+            assert!(dom.slot_work_fixture()[0] - edges <= 32 * n);
+            for &(slot, member) in &members {
+                assert_eq!(get_style(&dom, member).color, CssColor::RED);
+                assert_eq!(dom.checked_composed_children(slot), (vec![member], Ok(())));
+                assert!(dom.checked_physical_children(slot).0.iter().any(|&node| dom
+                    .world()
+                    .get::<&elidex_ecs::PseudoElementMarker>(node)
+                    .is_ok()));
+            }
+            assert_eq!(dom.slot_projection_work_fixture()[0], before);
+            assert_eq!(dom.slot_reader_work_fixture(), readers);
+        }
+    }
+}
+
+#[test]
 fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
     let (mut dom, _, html, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
@@ -642,16 +686,129 @@ fn foreign_shadow_sheet_cannot_style_host_or_consume_its_css_budget() {
     let rule = dom.create_text_ownerless_fixture(":host {color:red}");
     assert!(dom.append_child(style, rule));
     assert!(dom.append_child(root, style));
-    dom.world_mut()
-        .insert_one(wrong, elidex_ecs::ShadowHost { shadow_root: root })
-        .unwrap();
+    dom.set_shadow_redirect_fixture(wrong, root);
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert_ne!(get_style(&dom, wrong).color, CssColor::RED);
     assert_eq!(get_style(&dom, host).color, CssColor::RED);
     // The document element uses the same check during preliminary root resolution.
-    dom.world_mut()
-        .insert_one(html, elidex_ecs::ShadowHost { shadow_root: root })
-        .unwrap();
+    dom.set_shadow_redirect_fixture(html, root);
     resolve_styles(&mut dom, &[], Size::new(800., 600.));
     assert_ne!(get_style(&dom, html).color, CssColor::RED);
+}
+
+#[test]
+fn pseudo_edits_preserve_a_damaged_assignments_stop_inside_style_walk() {
+    for verified in [0, 1] {
+        observe_partial_assignment_during_pseudo_replacement(verified);
+    }
+}
+
+fn observe_partial_assignment_during_pseudo_replacement(verified: usize) {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    assert!(dom.append_child(body, host));
+    let root = setup_shadow_with_style(
+        &mut dom,
+        host,
+        "slot::after {content:'after'} ::slotted(p) {color:red}",
+    );
+    let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let fallback = dom.create_element_ownerless_fixture("em", Attributes::default());
+    assert!(dom.append_child(slot, fallback));
+    assert!(dom.append_child(root, slot));
+    let members = [0, 1].map(|_| {
+        let p = dom.create_element_ownerless_fixture("p", Attributes::default());
+        assert!(dom.append_child(host, p));
+        p
+    });
+    let broken = members[verified];
+    dom.set_slot_predecessor_fixture(broken, Some(broken));
+    dom.prepare_slot_projections();
+    for replacement in [false, true] {
+        if replacement {
+            // The previous ::after is reachable, but its outgoing edge to the
+            // new sibling is not reciprocal when the style writer removes it.
+            let tail = dom.create_element_ownerless_fixture("i", Attributes::default());
+            assert!(dom.append_child(slot, tail));
+            dom.set_slot_predecessor_fixture(tail, None);
+            let (prefix, stop) = dom.checked_physical_children(slot);
+            assert!(dom
+                .world()
+                .get::<&elidex_ecs::PseudoElementMarker>(*prefix.last().unwrap())
+                .is_ok());
+            assert_eq!(
+                stop,
+                Err(elidex_ecs::StructuralStop::InconsistentLink(tail))
+            );
+            dom.prepare_slot_projections();
+        }
+        let before = dom.slot_projection_work_fixture()[0];
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert!(dom.slot_projection_work_fixture()[0] > before);
+        if verified == 0 {
+            assert!(dom.world().get::<&ComputedStyle>(members[0]).is_err());
+        } else {
+            assert_eq!(get_style(&dom, members[0]).color, CssColor::RED);
+        }
+        assert!(dom.world().get::<&ComputedStyle>(members[1]).is_err());
+        assert!(dom.world().get::<&ComputedStyle>(fallback).is_err());
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (
+                members[..verified].to_vec(),
+                Err(elidex_ecs::StructuralStop::InconsistentLink(broken))
+            )
+        );
+    }
+}
+
+#[test]
+fn only_a_broken_pseudo_gap_invalidates_a_complete_assignment_in_the_walk() {
+    let sheet = parse_stylesheet("p::after {content:'generated'}", Origin::Author);
+    for damaged in [false, true] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(&mut dom, host, "::slotted(b) {color:red}");
+        let [(first, member), (second, peer)] = ["p", "b"].map(|tag| {
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            dom.set_attribute(slot, "name", tag);
+            dom.set_attribute(child, "slot", tag);
+            assert!(dom.append_child(root, slot));
+            assert!(dom.append_child(host, child));
+            (slot, child)
+        });
+        resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+        let pseudo = dom.get_first_child(member).unwrap();
+        assert!(dom
+            .world()
+            .get::<&elidex_ecs::PseudoElementMarker>(pseudo)
+            .is_ok());
+        let tail = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(member, tail));
+        if damaged {
+            dom.set_slot_predecessor_fixture(tail, None);
+        }
+        // The gap is below a light member and outside shadow-slot discovery.
+        // Both slot buckets are still complete before the writer runs.
+        dom.prepare_slot_projections();
+        assert_eq!(dom.checked_composed_children(first), (vec![member], Ok(())));
+        assert_eq!(dom.checked_composed_children(second), (vec![peer], Ok(())));
+        dom.world_mut().remove_one::<ComputedStyle>(peer).unwrap();
+        let before = dom.slot_projection_work_fixture()[0];
+        resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+        assert_eq!(dom.contains(pseudo), damaged);
+        if damaged {
+            assert_eq!(dom.get_first_child(member), Some(pseudo));
+            assert_eq!(dom.get_next_sibling(pseudo), Some(tail));
+            assert_eq!(dom.get_last_child(member), Some(tail));
+            assert_eq!(dom.get_prev_sibling(tail), None);
+        }
+        assert_eq!(get_style(&dom, peer).color, CssColor::RED);
+        assert_eq!(
+            dom.slot_projection_work_fixture()[0] - before,
+            usize::from(damaged)
+        );
+    }
 }

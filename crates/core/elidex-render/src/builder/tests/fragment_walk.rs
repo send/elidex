@@ -321,7 +321,6 @@ fn paged_consumable_clipping_uses_the_all_column_union_clip() {
     let mut dl = crate::display_list::DisplayList::default();
     let mut font_cache = crate::font_cache::FontCache::new();
     let mut ctx = PaintContext {
-        traversal: elidex_ecs::ComposedTraversal::default(),
         dom: &dom,
         font_db: &font_db,
         font_cache: &mut font_cache,

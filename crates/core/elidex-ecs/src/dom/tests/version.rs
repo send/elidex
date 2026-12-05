@@ -8,6 +8,27 @@ fn version_initial_zero() {
 }
 
 #[test]
+fn version_propagates_through_a_deep_detached_tree() {
+    let mut dom = EcsDom::new();
+    let leaf = elem(&mut dom, "div");
+    let mut root = leaf;
+    for _ in 0..10_002 {
+        let parent = elem(&mut dom, "div");
+        assert!(dom.append_child(parent, root));
+        root = parent;
+    }
+    assert!(dom.is_ancestor_or_self(root, leaf));
+    assert!(!dom.append_child(leaf, root));
+    let before = dom.inclusive_descendants_version(root);
+    dom.rev_version(leaf);
+    assert!(dom.inclusive_descendants_version(root) > before);
+    assert_eq!(
+        dom.inclusive_descendants_version(root),
+        dom.inclusive_descendants_version(leaf)
+    );
+}
+
+#[test]
 fn version_propagates_to_ancestors() {
     let mut dom = EcsDom::new();
     let doc = dom.create_document_root();

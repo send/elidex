@@ -2,6 +2,13 @@
 //!
 //! This crate defines the core plugin traits, spec-level enums, and the
 //! generic `PluginRegistry` used throughout the elidex browser engine.
+//!
+//! # Synchronous callback contract
+//!
+//! Every synchronous plugin callback, including metadata queries, must return
+//! in finite time for every permitted input. Its return must never depend,
+//! directly or indirectly, on work that can proceed only after this invocation
+//! releases a thread, capacity slot, or lock.
 
 pub mod background;
 mod channel;

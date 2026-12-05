@@ -91,7 +91,6 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
 
 #[derive(Default)]
 struct HitTestPass {
-    traversal: elidex_ecs::ComposedTraversal,
     result: Option<HitTestResult>,
 }
 
@@ -209,7 +208,7 @@ fn hit_test_sc_layers(
     depth: u32,
     ctx: TransformContext,
 ) {
-    let children = pass.traversal.compatibility_children(dom, entity);
+    let children = dom.composed_children(entity);
     let children = elidex_layout_block::flatten_contents(dom, &children);
     let parent_display = elidex_layout_block::try_get_style(dom, entity).map(|s| s.display);
     let layers = collect_sc_participants(dom, &children, parent_display);
@@ -258,7 +257,7 @@ fn hit_test_non_sc(
     depth: u32,
     ctx: TransformContext,
 ) {
-    let children = pass.traversal.compatibility_children(dom, entity);
+    let children = dom.composed_children(entity);
     let children = elidex_layout_block::flatten_contents(dom, &children);
     for child in children {
         if is_positioned(dom, child) {

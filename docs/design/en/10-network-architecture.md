@@ -261,8 +261,8 @@ The DnsResolver trait allows enterprise deployments to inject custom resolvers (
 Cross-Origin Resource Sharing is enforced by the Network Process, not the Renderer. This ensures that even a compromised Renderer cannot bypass CORS:
 
 ```
-Renderer sends Fetch request
-  → Network Process receives RendererToNetwork::Fetch
+Renderer calls NetworkHandle::fetch_async or NetworkHandle::fetch_blocking
+  → The handle allocates a fetch ID and sends the private BrokerRequest::Fetch to the Network Process
   → Check request type:
      ├── Same-origin → proceed
      ├── Simple cross-origin → send request, check Access-Control-Allow-Origin in response

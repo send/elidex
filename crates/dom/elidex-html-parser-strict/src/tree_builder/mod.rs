@@ -188,7 +188,7 @@ impl<'d> TreeBuilder<'d> {
         dom: &mut EcsDom,
         context: Entity,
         opts: ParseFragmentOptions,
-    ) -> Result<Vec<Entity>, StrictParseError> {
+    ) -> Result<Vec<Entity>, crate::FragmentBuildError> {
         // HTML §13.4: create the throwaway Document, create root, "Append root
         // to document", and seed the stack of open elements with just root
         // (plus elidex's mutation-dispatch suppression, not a spec step). The shared
@@ -223,7 +223,9 @@ impl<'d> TreeBuilder<'d> {
         tb.reset_insertion_mode_appropriately(); // §13.4: reset the insertion mode
         tb.set_fragment_form_pointer(context); // §13.4: the form element pointer
         let result = match tb.drive() {
-            Ok(()) => Ok(tb.take_fragment_children(root)),
+            Ok(()) => tb
+                .take_fragment_children(root)
+                .ok_or(crate::FragmentBuildError::DamagedTree),
             Err(err) => {
                 // Rollback. Any consumed declarative-shadow template still on
                 // the stack (its `</template>` never arrived) is stack-only —
@@ -241,11 +243,15 @@ impl<'d> TreeBuilder<'d> {
                     .copied()
                     .filter(|&e| tb.state.is_consumed_shadow_template(e))
                     .collect();
-                for template in stack_only_templates {
-                    let _ = tb.dom.destroy_entity(template);
-                }
-                let _ = tb.dom.despawn_subtree(document);
-                Err(err)
+                let reclaimed = stack_only_templates
+                    .into_iter()
+                    .all(|template| tb.dom.destroy_entity(template))
+                    && tb.dom.despawn_subtree(document);
+                Err(if reclaimed {
+                    crate::FragmentBuildError::Markup(err)
+                } else {
+                    crate::FragmentBuildError::DamagedTree
+                })
             }
         };
         // Restore the suppressed dispatcher before returning, so the caller's
@@ -269,7 +275,7 @@ impl<'d> TreeBuilder<'d> {
     /// now-childless document. No re-home runs: every node was created with
     /// the context's node document (*HTML fragment parsing algorithm* step 6,
     /// "Adopt fragment into target's node document", is the identity).
-    fn take_fragment_children(&mut self, root: Entity) -> Vec<Entity> {
+    fn take_fragment_children(&mut self, root: Entity) -> Option<Vec<Entity>> {
         self.dom.finish_detached_fragment(root, self.document)
     }
 

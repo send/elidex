@@ -91,6 +91,16 @@ pub fn parse_html_fragment(
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Vec<elidex_ecs::Entity> {
+    parse_html_fragment_checked(html, context, dom, opts).unwrap_or_default()
+}
+
+/// Return failure when the parser cannot verify its throwaway tree.
+pub fn parse_html_fragment_checked(
+    html: &str,
+    context: elidex_ecs::Entity,
+    dom: &mut elidex_ecs::EcsDom,
+    opts: ParseFragmentOptions,
+) -> Option<Vec<elidex_ecs::Entity>> {
     use html5ever::{ns, LocalName, QualName};
 
     // §13.4 (fragment context element): derive the context QualName (local name + namespace)
@@ -226,7 +236,17 @@ pub fn parse_fragment_progressive(
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Vec<elidex_ecs::Entity> {
-    match parse_fragment_strict(html, context, dom, opts) {
+    parse_fragment_progressive_checked(html, context, dom, opts).unwrap_or_default()
+}
+
+/// Return failure when the parser cannot verify its throwaway tree.
+pub fn parse_fragment_progressive_checked(
+    html: &str,
+    context: elidex_ecs::Entity,
+    dom: &mut elidex_ecs::EcsDom,
+    opts: ParseFragmentOptions,
+) -> Option<Vec<elidex_ecs::Entity>> {
+    match elidex_html_parser_strict::parse_fragment_strict_checked(html, context, dom, opts) {
         Ok(roots) => {
             // The strict tree-builder crate is DOM-semantics-free, so the
             // parser-owned derived components (CustomElementState §4.13.3 /
@@ -238,11 +258,14 @@ pub fn parse_fragment_progressive(
             for &root in &roots {
                 element_init::derive_element_components(dom, root);
             }
-            roots
+            Some(roots)
         }
         // Tier-2 fallback over the pristine dom; the tolerant path derives
         // inline during conversion.
-        Err(_) => parse_html_fragment(html, context, dom, opts),
+        Err(elidex_html_parser_strict::FragmentBuildError::Markup(_)) => {
+            parse_html_fragment_checked(html, context, dom, opts)
+        }
+        Err(elidex_html_parser_strict::FragmentBuildError::DamagedTree) => None,
     }
 }
 

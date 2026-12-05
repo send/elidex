@@ -96,6 +96,28 @@ pub fn parse_fragment_strict(
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Result<Vec<elidex_ecs::Entity>, StrictParseError> {
+    parse_fragment_strict_checked(html, context, dom, opts).map_err(|error| match error {
+        FragmentBuildError::Markup(error) => error,
+        FragmentBuildError::DamagedTree => StrictParseError {
+            errors: vec!["fragment teardown rejected".into()],
+        },
+    })
+}
+
+/// Only a markup error permits retry with the tolerant parser.
+#[derive(Debug)]
+pub enum FragmentBuildError {
+    Markup(StrictParseError),
+    DamagedTree,
+}
+
+/// Parse a fragment, preserving whether the throwaway tree could be retired.
+pub fn parse_fragment_strict_checked(
+    html: &str,
+    context: elidex_ecs::Entity,
+    dom: &mut elidex_ecs::EcsDom,
+    opts: ParseFragmentOptions,
+) -> Result<Vec<elidex_ecs::Entity>, FragmentBuildError> {
     tree_builder::TreeBuilder::build_fragment(html, dom, context, opts)
 }
 

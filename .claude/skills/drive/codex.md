@@ -2,7 +2,7 @@
 
 Codex CLI session が `/drive` の lane driver を務める時 (PM 872 / 873) の、**道具の差分だけ**を置く。手順と規則の正は
 `/drive` (`.claude/skills/drive/SKILL.md`) と repo `CLAUDE.md` のままで、本 file は書き写さない。読む順は
-repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
+repo `CLAUDE.md` (origin/main の版、`/drive` §1 の 4) → `/drive` → 本 file (PM の kickoff brief が指示する)。食い違いを見つけたら PM に報告する。
 
 名前の出所: git hook の名前は CI/tools の P1 plan memo
 (`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` と `…-p1b.md`、main に着地済み: #677 `d7ea1784`) から取った。memo が変わったら本 file を直す。merge は P1b の `merge-pr` / go token でなく、global の `~/.codex/bin/pr-merge` (PM 1003)。
@@ -22,7 +22,7 @@ repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する
 | `/pre-push` (`/drive` §3 の 1) | Stage 1–2 は driver が自分で回す (判定は `/drive` §3 の 2)。Stage 3–5 は **独立 Codex session の gate** (PM 873 (7) → PM 994 で Claude helper から替わった): driver は commit して PM に「gate 依頼 head `<sha>`」を送る。PM が新しい Codex session を起こし、その session が `/pre-push` の Stage 3–5 を自分で回して、結果を lane dir の `gate-<sha>.md` に書く (段の区切りと再依頼の範囲の正は `/pm` §2 の gate 依頼の項。起こす主体だけ PM 994)。driver はそれを受ける。`/simplify` の patch を当て、`/pre-push`「Fix → re-verify」に従い、finding ごとの disposition を同じ file に書く。gate を依頼し直すのは `/simplify` の patch か Stage 4 の fix を当てた後だけで (PM 935)、ほかの fix は `/pre-push`「Fix → re-verify」のまま (PM 934。PM の確認は `/pm` §4)。Skip-OK は `/pre-push` のままで、その時は gate を依頼せず、skip の理由を `/drive` §3 の 4 の依頼に書く |
 | `/elidex-plan-review` (repo `CLAUDE.md`「Edge-dense work」) | 独立 Codex session の gate と同じ流れ (binding も advisory な下見も、PM 994)。手順は skill file のまま、gate file は lane dir。範囲を広げる指摘の扱いは `/drive` §5 (PM 959 (4)) |
 | `/external-review` / `/external-converge` (`/drive` §5) | post-push の Codex の verdict は PM から届く (`/pm` §2)。driver は fix を当てて disposition を書く。`@codex review` は `/drive` §5 のまま |
-| `ScheduleWakeup` / 自分での poll (`/drive` §5、§9) | 自分で wake できない mode: `/drive` §5 の最後の bullet |
+| `ScheduleWakeup` / 自分での poll、trigger の後の見張り (`/drive` §5、§9) | 自分で wake できない mode: `/drive` §5 の最後の bullet。PM への送り先は上の `SendMessage` の行 (Orca orchestration) |
 | Claude の PreToolUse / Stop の guard (`~/.claude/settings.json`) | Codex の `hooks.json` から Claude の global hook script をそのまま呼ぶ (Bash の PreToolUse の guard、PM 911)。Stop gate は Codex の adapter (`~/.codex/hooks/announced-next-step-codex-adapter.py`) を通す (P2、PM 912)。amend / force-push の deny は global の script に切り出して Claude と Codex の両方から呼ぶ (user の diff 承認の後、PM 912)。P1a の cut-over の A1 (shim の install、`docs/plans/2026-11-agent-neutral-git-guards-p1a.md` §7.1) からは、git hook の `pre-push` / `pre-commit` もどの agent の push / commit にも判定する。`止まる理由` の規則は `/drive` §10 のまま |
 | ECS-mission guard (Claude の編集 hook) | Codex の編集 (apply_patch) は hook から見えない。PR body の ratchet の行 (`/drive` §4) と CI の `tools` job が担う (PM 911)。A1 からは `pre-push` も push される各 commit に ratchet を走らせる (`--rev`) |
 | `git` / `gh` (fetch、`worktree add`、add、commit、push、`gh` の API) | workspace-write の sandbox は `.git` を書けず、ネットワークも前提にしない。走らせるのは execpolicy の allow rule に載った形だけ (PM 877 / 878、置き場は global の `~/.codex/rules`、一覧は P2 の下書き。適用は P2 の hooks と同じ user の diff 承認の後、PM 912)。PreToolUse の guard は allow rule より先に発火する (PM 912)。rule は argv の prefix で照合するので、`git -c k=v commit` / `git -C <dir> fetch` (`/drive` §1 の 1・5 の形) のように間に token を挟む形や `cd … &&` で始まる複合コマンドは外れ、network の無い sandbox の中で失敗する。git (push / commit / fetch / `merge origin/main` / `worktree add` 等) は plain な形で、workdir を指定した単独のコマンドで打つ (PM 920) (照合は `codex execpolicy check --rules <file> <argv…>` で事前に確かめられる) |
@@ -36,6 +36,7 @@ repo `CLAUDE.md` → `/drive` → 本 file (PM の kickoff brief が指示する
 
 - 作業単位の頭で `create_goal` を呼ぶ。objective の完了条件は「PM への Orca orchestration の報告 (`ask` か `worker_done`) を送ったこと」。
 - 待ち (CI、gate、CI の slot) で turn を終えない。同じ単位かその次の分類を続ける。報告の後に `update_goal(status: complete)` を呼び、次の単位は PM が送る。
+- **session は作業単位 (または PR) ごとに新しく起こす**: resume で 1 本の session を何日も続けない。単位の区切りで lane SSoT (`ssot.md`、`/drive` §9 の 10 項目) を更新してから終え、次の session は PM が起こし (起動の形は `/pm` §9)、`/drive` §1 の 2 で `ssot.md` から始める。長い session に溜まった context を次の単位に持ち越さないため (12-04 の L1 の事象、`$PMD/handoff/pmo-queue.md` の 12-04 の行)。
 - Orca の spec の先頭の `/goal` は goal mode を始めない (11-24 に測定)。始めるのは tool call。`paused` / `blocked` は tool の説明が許す時だけ。
 
 ## 3. CS lane の comment-only PR (PM 996 / 997)

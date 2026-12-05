@@ -9,8 +9,7 @@
 //!   HTML §2.3.4.1 parses the integer, and §2.6.1 requires the getter to return 1
 //!   for a value outside the `long` range. The helper saturates, so an attribute
 //!   value of `2147483648` reads back as `2147483647` (#11-webidl-integer-conversion-canonical).
-//! - `type` — HTML §4.4.5 declares a reflected DOMString. The getter drops
-//!   unrecognized attribute values (#11-ol-type-reflect-plain-domstring).
+//! - `type` — reflects the content attribute as a DOMString (HTML §4.4.5).
 //!
 //! The obsolete `compact` attribute is outside elidex core under the
 //! deprecated/compat policy. Any reflection belongs in a compat plugin.
@@ -18,14 +17,10 @@
 //! ## Layering
 //!
 //! The VM marshals values and calls the DOM API for attribute access.
-//! The signed-long parser and the keyword filter currently used by the
-//! `type` getter live in `elidex-dom-api` (#11-ol-type-reflect-plain-domstring).
+//! The signed-long parser lives in `elidex-dom-api`.
 
 #![cfg(feature = "engine")]
 
-use elidex_dom_api::element::enumerated_reflect::{
-    canonicalize_limited_to_known_values, OL_TYPE_VALUES,
-};
 use elidex_dom_api::element::numeric_reflect::parse_long_or_default;
 use elidex_ecs::{Entity, NodeKind};
 
@@ -188,9 +183,6 @@ fn ol_set_start(
     )
 }
 
-// HTML §4.4.5 requires plain DOMString reflection. The keyword filter loses
-// the original string for unknown values (#11-ol-type-reflect-plain-domstring).
-
 fn ol_get_type(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -203,14 +195,12 @@ fn ol_get_type(
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
     let attr_sid = ctx.vm.strings.intern("type");
-    let raw_value = invoke_dom_api(ctx, "getAttribute", entity, &[JsValue::String(attr_sid)])?;
-    let raw = match raw_value {
-        JsValue::String(sid) => Some(ctx.vm.strings.get_utf8(sid)),
-        _ => None,
-    };
-    let canonical = canonicalize_limited_to_known_values(raw.as_deref(), OL_TYPE_VALUES);
-    let out_sid = ctx.vm.strings.intern(canonical);
-    Ok(JsValue::String(out_sid))
+    invoke_dom_api(ctx, "getAttribute", entity, &[JsValue::String(attr_sid)]).map(|value| {
+        match value {
+            JsValue::Null => JsValue::String(ctx.vm.well_known.empty),
+            other => other,
+        }
+    })
 }
 
 fn ol_set_type(

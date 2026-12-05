@@ -15,9 +15,7 @@
 //! clonable-shadow-root replication.
 
 use elidex_custom_elements::CustomElementState;
-use elidex_ecs::{
-    CloneScope, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowHost, ShadowInit, ShadowRoot,
-};
+use elidex_ecs::{CloneScope, EcsDom, Entity, NewNodeOwner, NodeKind, ShadowInit, ShadowRoot};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
@@ -457,7 +455,7 @@ fn replicate_template_contents(
 /// source shadow root entity so the caller can also enumerate its
 /// children.
 fn read_clonable_shadow_init(entity: Entity, dom: &EcsDom) -> Option<(ShadowInit, Entity)> {
-    let shadow_root = dom.world().get::<&ShadowHost>(entity).ok()?.shadow_root;
+    let shadow_root = dom.get_shadow_root(entity)?;
     let sr = dom.world().get::<&ShadowRoot>(shadow_root).ok()?;
     if !sr.clonable {
         return None;

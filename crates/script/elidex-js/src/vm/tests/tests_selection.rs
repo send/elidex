@@ -173,6 +173,56 @@ fn set_position_is_alias_of_collapse() {
 }
 
 #[test]
+fn collapse_nullable_node_converts_offset_before_clearing() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(TREE_SETUP).unwrap();
+    vm.eval("globalThis.s = window.getSelection();").unwrap();
+    for method in ["collapse", "setPosition"] {
+        vm.eval("s.collapse(root, 0);").unwrap();
+        let observed = eval_str(
+            &mut vm,
+            &format!(
+                r"
+            var calls = [];
+            var offset = {{valueOf() {{ calls.push(s.rangeCount); return 42; }}}};
+            try {{ s.{method}(null, offset); }} catch (e) {{ calls.push(e.name); }}
+            [calls.join(','), s.rangeCount, s.anchorNode === null, s.focusNode === null].join('/');
+        "
+            ),
+        );
+        assert_eq!(observed, "1/0/true/true", "{method}");
+        vm.eval("s.collapse(root, 0);").unwrap();
+        let observed = eval_str(
+            &mut vm,
+            &format!(
+                r"
+            var marker = {{}};
+            var saved = s.getRangeAt(0);
+            var threw = false;
+            try {{ s.{method}(null, {{valueOf() {{ throw marker; }}}}); }}
+            catch (e) {{ threw = e === marker; }}
+            [threw, s.getRangeAt(0) === saved].join('/');
+        "
+            ),
+        );
+        assert_eq!(observed, "true/true", "{method}");
+        assert_eq!(
+            eval_str(&mut vm, &format!("s.{method}(undefined); s.type")),
+            "None"
+        );
+        assert_eq!(
+            eval_str(
+                &mut vm,
+                &format!("try {{ s.{method}(); }} catch (e) {{ e.name; }}")
+            ),
+            "TypeError"
+        );
+    }
+    vm.unbind();
+}
+
+#[test]
 fn collapse_offset_defaults_to_zero() {
     let (mut vm, mut session, mut dom, doc) = setup();
     unsafe { bind(&mut vm, &mut session, &mut dom, doc) };

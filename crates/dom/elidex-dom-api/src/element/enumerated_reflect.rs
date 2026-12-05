@@ -149,28 +149,6 @@ pub const SCOPE_VALUES: &[&str] = &["row", "col", "rowgroup", "colgroup"];
 pub const SCOPE_MISSING_DEFAULT: &str = "";
 pub const SCOPE_INVALID_DEFAULT: &str = "";
 
-// ---------------------------------------------------------------------------
-// Case-sensitive marker lookup used by the current ol.type getter
-// ---------------------------------------------------------------------------
-
-/// Return an exact match from the supplied table, or the empty string. The
-/// current ol.type binding uses this helper to distinguish uppercase and lowercase
-/// marker types and discards unrecognized attribute values.
-pub fn canonicalize_limited_to_known_values(
-    raw: Option<&str>,
-    known: &[&'static str],
-) -> &'static str {
-    let Some(value) = raw else {
-        return "";
-    };
-    for &candidate in known {
-        if value == candidate {
-            return candidate;
-        }
-    }
-    ""
-}
-
 /// Marker types recognized by the implementation. HTML §4.4.5 defines the
 /// marker meanings and declares ol.type as an ordinary reflected DOMString.
 pub const OL_TYPE_VALUES: &[&str] = &["1", "a", "A", "i", "I"];
@@ -341,64 +319,6 @@ mod tests {
                 DECODING_INVALID_DEFAULT
             ),
             "auto"
-        );
-    }
-
-    // -- canonicalize_limited_to_known_values (case-sensitive) --------------
-
-    #[test]
-    fn ol_type_distinct_lowercase_uppercase() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("a"), OL_TYPE_VALUES),
-            "a"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("A"), OL_TYPE_VALUES),
-            "A"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("i"), OL_TYPE_VALUES),
-            "i"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("I"), OL_TYPE_VALUES),
-            "I"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("1"), OL_TYPE_VALUES),
-            "1"
-        );
-    }
-
-    #[test]
-    fn ol_type_invalid_returns_empty() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("X"), OL_TYPE_VALUES),
-            ""
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some(""), OL_TYPE_VALUES),
-            ""
-        );
-    }
-
-    #[test]
-    fn ol_type_missing_returns_empty() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(None, OL_TYPE_VALUES),
-            ""
-        );
-    }
-
-    #[test]
-    fn ol_type_case_sensitive_no_collapse() {
-        // "B" doesn't match "a"/"A"/"1"/"i"/"I" — the case-insensitive
-        // canonicalize_enumerated_attr would treat "A" as matching "a"
-        // (collapsing the two), but the limited-to-known-values variant
-        // must keep them distinct.
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("B"), OL_TYPE_VALUES),
-            ""
         );
     }
 }

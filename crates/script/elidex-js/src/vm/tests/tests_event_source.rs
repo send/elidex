@@ -1,5 +1,5 @@
-//! D-12 `#11-net-ws-sse` Phase 3 — `EventSource` JS thin binding
-//! tests (WHATWG HTML §9.2).
+//! Tests for the EventSource binding (HTML §9.2.2) and the VM's delivery of
+//! broker connection notifications and stream events (HTML §§9.2.3 and 9.2.6).
 //!
 //! Coverage:
 //! - Constructor success path + URL relative-resolution against the
@@ -13,13 +13,10 @@
 //! - `close()` idempotency + `EventSourceClose(conn_id)` emit.
 //! - `onopen` / `onmessage` / `onerror` handler accessor pairs
 //!   (callable-only retention).
-//! - `addEventListener` / `removeEventListener` / `dispatchEvent`
-//!   inherited from `EventTarget.prototype` and routed through the
-//!   shared §2.9 VmObject core (`#11-realtime-event-listeners`):
-//!   named-event routing (`onmessage` NOT fired for named events) +
-//!   `message`-type both-fire fan-out (§9.2.6) + capture / once /
-//!   {signal} support + non-callable listener TypeError + the F10
-//!   single-home structural guard (no bespoke own `addEventListener`).
+//! - Listener methods inherited from EventTarget (HTML §9.2.2). The fixtures
+//!   inject `notify` and `message` events and check which callbacks run:
+//!   `notify` reaches its registered listener, while `message` matches both
+//!   the active `onmessage` handler and a registered message listener (DOM §2.9).
 //! - `MessageEvent` slot population (data / origin / lastEventId
 //!   sticky / source / ports) including the lastEventId
 //!   accumulator semantics across multiple events.
@@ -365,9 +362,8 @@ fn onmessage_fires_for_default_message_event_type() {
 
 #[test]
 fn onmessage_does_not_fire_for_named_events() {
-    // §9.2 "Dispatch the event": `event: notification` named
-    // events fire only to `addEventListener("notification", ...)`,
-    // NOT to `onmessage`.
+    // HTML §9.2.6 dispatch step 6 uses a nonempty event type buffer as the type.
+    // The injected notification therefore does not match the message handler.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._count = 0; \
@@ -486,13 +482,9 @@ fn message_event_origin_is_event_source_url_origin() {
 
 #[test]
 fn message_event_origin_reflects_final_url_after_redirect() {
-    // WHATWG HTML §9.2 "Dispatch the event": `MessageEvent.origin`
-    // is the serialization of the FINAL URL's origin (i.e. after
-    // all HTTP 3xx redirects).  The broker's `connect_sse_stream`
-    // follows redirects internally and surfaces the resolved URL
-    // through `SseEvent::Connected { final_url }`; the dispatcher
-    // refreshes `state.origin_sid` from it so post-Connected
-    // message events observe the redirect-changed origin.
+    // HTML §9.2.6 dispatch step 5 sets origin from the final stream URL.
+    // This fixture supplies the redirected URL in Connected and checks the
+    // origin of the next message.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._origin = null; \
@@ -600,11 +592,9 @@ fn message_event_origin_refreshes_on_reconnect_with_different_redirect() {
 
 #[test]
 fn last_event_id_sticky_across_messages() {
-    // §9.2.6 step 11: broker's `take_event` emits the cumulative
-    // sticky value per event.  The VM-side state mirrors the
-    // broker so a `addEventListener` listener that fires AFTER an
-    // event without `id:` still sees the previous sticky value
-    // delivered as `e.lastEventId`.
+    // HTML §9.2.6 dispatch step 1 retains the last event ID buffer and
+    // step 5 uses the resulting string for lastEventId. The fixture injects
+    // the same broker-supplied ID twice and checks both delivered events.
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._ids = []; \
@@ -621,9 +611,7 @@ fn last_event_id_sticky_across_messages() {
                 last_event_id: "evt-1".to_string(),
             },
         );
-        // Second event WITHOUT `id:` line — broker emits the
-        // cumulative sticky value "evt-1" again, so the VM still
-        // sees "evt-1" on the second dispatch.
+        // Model the broker payload for a subsequent event without an id field.
         inject_sse_event_and_tick(
             vm,
             0,
@@ -672,10 +660,9 @@ fn add_event_listener_fires_named_event() {
 
 #[test]
 fn add_event_listener_for_message_fires_alongside_onmessage() {
-    // §9.2 "Dispatch the event": message events fire BOTH onmessage AND
-    // addEventListener("message", ...) listeners (the on* handler
-    // is the implicit `addEventListener("message", ...)` per
-    // EventHandler IDL §8.1.8.1).
+    // HTML §9.2.6 dispatch step 8 dispatches at an EventSource whose state
+    // is not CLOSED. Both the active onmessage handler (HTML §8.1.8.1) and
+    // the registered message listener match this injected event (DOM §2.9).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._who = []; \
@@ -1012,22 +999,18 @@ fn add_event_listener_on_non_event_source_is_silent_no_op() {
 }
 
 // ---------------------------------------------------------------------------
-// Shared §2.9 EventTarget integration (#11-realtime-event-listeners)
+// EventSource listener integration (#11-realtime-event-listeners)
 //
-// EventSource's bespoke `addEventListener` + per-instance
-// `event_listeners` registry were replaced by inherited
-// `EventTarget.prototype` methods routing through the shared VmObject
-// dispatch core.  Named events + the §9.2.6 "message vs named" fan-out
-// are now emergent; capture / once / passive / {signal} work for free.
+// These fixtures inject broker events with an explicit type. HTML §9.2.6
+// dispatch steps 5–6 select the type during stream processing. DOM §2.9
+// matches listeners against that type when the VM delivers the event.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn named_event_delivers_to_add_event_listener_only_not_onmessage() {
-    // WHATWG HTML §9.2.6: a server `event: notify` line fires a
-    // MessageEvent of type "notify" — delivered to
-    // addEventListener("notify") but NOT to onmessage (which is the
-    // "message"-type EventHandler listener).  Emergent from dispatching
-    // the parsed type at the shared core.
+    // The injected notify type corresponds to HTML §9.2.6 dispatch step 6.
+    // DOM §2.9 matches the notify listener by type. The message handler
+    // has a different type (HTML §9.2.2).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis._named = []; globalThis._msg = 0; \
@@ -1150,12 +1133,10 @@ fn ready_state_getter_on_non_event_source_throws() {
 
 #[test]
 fn unobserved_named_sse_events_do_not_intern_type_or_id() {
-    // Regression (`#11-realtime-event-listeners`, Copilot R2 / IMPORTANT): a
-    // page listening only to `onmessage` does NOT observe named events
-    // (§9.2.6).  Their server-controlled `event:` type, `id:`, and `data:`
-    // strings must be interned only past the listener gate — otherwise a named
-    // keepalive stream with unique ids grows the permanent `StringPool`
-    // unboundedly under server control (entries are never freed).
+    // The page registers only onmessage (type "message", HTML §9.2.2).
+    // None of the injected keepalive types match it (DOM §2.9, inner invoke).
+    // The VM listener check should therefore leave the string pool at its
+    // original size across all six deliveries (#11-realtime-event-listeners).
     with_es_vm(|vm| {
         vm.eval(
             "globalThis.s = new EventSource('/events'); \
@@ -1179,5 +1160,52 @@ fn unobserved_named_sse_events_do_not_intern_type_or_id() {
             vm.inner.strings.len(),
             "unobserved named SSE events interned type/id/data into the permanent StringPool"
         );
+    });
+}
+
+#[test]
+fn event_field_routes_empty_absent_and_named_types() {
+    let events = elidex_net::sse::parse_sse_events_for_test(&[
+        "event: notify\nevent:\ndata: explicit-empty\n\n\
+         event: notify\ndata: named\n\n\
+         data: omitted\n\n",
+    ]);
+
+    with_es_vm(|vm| {
+        vm.eval(
+            "globalThis.seen = []; globalThis.s = new EventSource('/events'); \
+             s.onmessage = e => seen.push('message=' + e.type + '/' + e.data); \
+             s.addEventListener('notify', e => seen.push('notify=' + e.type + '/' + e.data));",
+        )
+        .unwrap();
+        for event in events {
+            inject_sse_event_and_tick(vm, 0, event);
+        }
+        assert_eval_string(
+            vm,
+            "seen.join(',')",
+            "message=message/explicit-empty,notify=notify/named,message=message/omitted",
+        );
+    });
+}
+
+#[test]
+fn incomplete_eventsource_blocks_are_discarded_between_streams() {
+    let events = elidex_net::sse::parse_sse_events_for_test(&[
+        "event:\ndata: message-partial\n",
+        "event: notify\ndata: named-partial\n",
+        "data: complete\r\revent: notify\r\ndata: complete\r\r\n",
+    ]);
+    with_es_vm(|vm| {
+        vm.eval(
+            "globalThis.seen = []; globalThis.s = new EventSource('/events'); \
+                 s.onmessage = e => seen.push('message/' + e.data); \
+                 s.addEventListener('notify', e => seen.push('notify/' + e.data));",
+        )
+        .unwrap();
+        for event in events {
+            inject_sse_event_and_tick(vm, 0, event);
+        }
+        assert_eval_string(vm, "seen.join(',')", "message/complete,notify/complete");
     });
 }

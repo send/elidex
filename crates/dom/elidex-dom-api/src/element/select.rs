@@ -36,29 +36,16 @@
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, DomApiError, DomApiErrorKind,
-    DomApiHandler, JsObjectRef, SessionCore,
+    apply_append_child, apply_insert_before, apply_remove_child, apply_remove_children_reversed,
+    DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef, SessionCore,
 };
 
 use super::tree::hierarchy_error;
 use crate::util::{not_found_error, require_object_ref_arg};
 use crate::{CollectionFilter, CollectionKind, LiveCollection};
 
-/// Engine cap on the option count addressable through the `Options` live
-/// collection.
-///
-/// HTML §2.6.4.3 length-setter step 2.1 caps growth at 100,000; elidex caps at
-/// [`elidex_ecs::MAX_ANCESTOR_DEPTH`] (10,000) because the `Options`
-/// `LiveCollection` walks children via `children_iter`, which truncates at
-/// `MAX_ANCESTOR_DEPTH` — options grown past that point would be unaddressable by
-/// `options.item` / `.length` anyway (a deeper incoherence than a lower cap). So
-/// the cap is an engine constraint coupled to the child-walk limit, NOT an
-/// arbitrary deviation. The spec's "over-cap → return" *shape* is preserved: a
-/// target length above the cap is a silent no-op (mirroring the spec's
-/// over-100,000 → return), never a clamp. Raising both together is a separate
-/// cross-cutting effort (it must lift `MAX_ANCESTOR_DEPTH`-coupled walk limits in
-/// lockstep) if a real over-10,000-option need arises.
-const MAX_OPTIONS: usize = elidex_ecs::MAX_ANCESTOR_DEPTH;
+/// HTML §2.6.4.3, options length setter step 2.1.
+const MAX_OPTIONS: usize = 100_000;
 
 /// Build a fresh `Options` live collection rooted at `select`.
 fn options_collection(select: Entity) -> LiveCollection {
@@ -303,15 +290,7 @@ impl DomApiHandler for OptionsSetLength {
         let current = opts.length(dom);
 
         if target > current {
-            // step 2.1: over the engine cap → silent no-op. The cap gate lives
-            // ONLY in the grow branch per HTML §2.6.4.3 (the spec's over-100,000 →
-            // return is step 2.1, inside `value > current`): a SHRINK must still run
-            // even when `current` itself exceeds the cap — options spread across
-            // multiple `<optgroup>`s flatten past `MAX_OPTIONS` in the Options
-            // collection (the `children_iter` sibling cap is per child list, but the
-            // descendant walk is not), so `options.length = N` with
-            // `MAX_OPTIONS < N < current` must shrink, not no-op. Checked here,
-            // before the grow loop allocates anything.
+            // Step 2.1 applies only when growing the list.
             if target > MAX_OPTIONS {
                 return Ok(JsValue::Undefined);
             }
@@ -325,12 +304,10 @@ impl DomApiHandler for OptionsSetLength {
             let n = target - current;
             let owner = dom.node_document_for_new_nodes(select);
             let fragment = dom.create_document_fragment_with_owner(owner);
-            for _ in 0..n {
-                let opt = dom.create_element_with_owner("option", Attributes::default(), owner);
-                // Raw append to the (unobserved) fragment — no record needed; the
-                // single observed record is produced by the fragment→select append.
-                let _ = dom.append_child(fragment, opt);
-            }
+            let options: Vec<_> = (0..n)
+                .map(|_| dom.create_element_with_owner("option", Attributes::default(), owner))
+                .collect();
+            let _ = dom.insert_children_before(fragment, &options, None);
             let records = apply_append_child(dom, select, fragment);
             for record in records {
                 session.push_notify_record(record);
@@ -344,14 +321,9 @@ impl DomApiHandler for OptionsSetLength {
         } else if target < current {
             // step 3: remove the last (current − target) nodes from their parents —
             // per-node removal (the spec loops), so each is a distinct record.
-            let snapshot: Vec<Entity> = opts.snapshot(dom).to_vec();
-            for &opt in snapshot[target..].iter().rev() {
-                if let Some(parent) = dom.get_parent(opt) {
-                    if let Some(record) = apply_remove_child(dom, parent, opt) {
-                        session.push_notify_record(record);
-                    }
-                }
-            }
+            apply_remove_children_reversed(dom, &opts.snapshot(dom)[target..], |record| {
+                session.push_notify_record(record);
+            });
         }
         Ok(JsValue::Undefined)
     }

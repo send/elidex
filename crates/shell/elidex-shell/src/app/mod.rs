@@ -14,7 +14,7 @@ mod content_messages;
 mod drain_host;
 pub(crate) mod events;
 pub(crate) mod hover;
-mod inline;
+pub(crate) mod inline;
 pub(crate) mod navigation;
 mod render;
 pub(crate) mod sw_coordinator;

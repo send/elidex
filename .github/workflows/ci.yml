@@ -35,19 +35,40 @@ jobs:
               - 'crates/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              # Either spelling rustup reads for the toolchain pin.
               - 'rust-toolchain.toml'
+              - 'rust-toolchain'
               - 'scripts/check-fixture-boundary.sh'
+              # Either spelling rustfmt reads.
               - '.rustfmt.toml'
+              - 'rustfmt.toml'
+              # The nextest config: the nextest step of `check` runs `--profile ci`,
+              # which this file defines (fail-fast, test threads, the slow-test
+              # liveness bound), so a change to it changes what that step does.
+              - '.config/nextest.toml'
               # No clippy config is tracked (ADR #36: no MSRV during development);
               # one added at the root (either spelling clippy reads) changes what
               # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
               - 'clippy.toml'
               - '.clippy.toml'
+              # Likewise no cargo config is tracked; one added at the root (either
+              # spelling cargo reads) can change rustflags and the build — and, through
+              # [patch] / [source] / [registries], the graph `deny` checks (config below).
+              - '.cargo/config.toml'
+              - '.cargo/config'
               - 'mise.toml'
               - '.github/workflows/**'
               - '.github/actions/**'
             config:
+              # Every path cargo-deny 0.22 searches for its config, in its order (the
+              # version pinned in .github/actions/pinned-cargo-deny, whose bump re-checks this).
               - 'deny.toml'
+              - '.deny.toml'
+              - '.cargo/deny.toml'
+              - '.config/deny.toml'
+              # A root cargo config changes the graph deny checks (see rust above).
+              - '.cargo/config.toml'
+              - '.cargo/config'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/**'
@@ -146,11 +167,10 @@ jobs:
 
       - uses: ./.github/actions/pinned-rust-toolchain
 
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny
+      # No rust-cache: `cargo deny check` compiles nothing (it reads `cargo
+      # metadata` and the advisory database). On run 47180213726 the cache step
+      # restored 121 MB to save no build, and the check itself took 4 s.
+      - uses: ./.github/actions/pinned-cargo-deny
 
       - name: Check licenses and vulnerabilities
         run: cargo deny check
@@ -188,10 +208,10 @@ jobs:
   # construction, for these wires and for any wire added later whose path coverage
   # nobody re-derives.
   #
-  # What this does and does not buy: it makes a drifted allowlist RED on the PR. It
-  # does not block the merge — the `main-protection` ruleset carries no
-  # required-status-check rule, so merging still rests on the CLAUDE.md convention of
-  # eyeballing CI before squashing.
+  # What this buys: a drifted allowlist makes this job RED on the PR, and the PR
+  # cannot merge while it is, because `ci-result` (the last job) fails with it and the
+  # `main-protection` ruleset names that job as a required status check. Which checks
+  # are required is the ruleset's setting, not this file's; this only traces the path.
   trip-wires:
     name: Layering trip-wires
     # The K2 wire's fixture self-tests are the first thing in this job whose
@@ -269,15 +289,17 @@ jobs:
   # 121 s end to end; ceil(4 x 2.02 min) = 9, not above 22, so the value stays 22.
   # PR #810 (agent-neutral git guards P1a) added three members and measured its run 46225597064:
   # the one leg 154 s end to end; ceil(4 x 2.57 min) = 11, not above 22, so the value stays 22.
+  # PR #859 (P-i-1) added the C1-C5 pins to an existing member and measured its run 47076042828:
+  # the one leg 195 s end to end; ceil(4 x 3.25 min) = 13, not above 22, so the value stays 22.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
   # what it checks and what it cannot see are in `ecs_mission_ratchet.py`'s docstring.
   #
-  # What this does and does not buy: a failing suite is RED on the PR. It does not
-  # block the merge -- the `main-protection` ruleset carries no
-  # required-status-check rule -- so merging still rests on the CLAUDE.md
-  # convention of eyeballing CI before squashing.
+  # What this buys: a failing suite makes this job RED on the PR, and the PR cannot
+  # merge while it is, through `ci-result` (the last job), which the
+  # `main-protection` ruleset names as a required status check -- the same path as
+  # `trip-wires` above, whose comment says where the required list lives.
   tools:
     name: Python suites
     timeout-minutes: 22
@@ -296,3 +318,31 @@ jobs:
       # cannot diverge. It admits only the pin (Step 1) and echoes `python3 -VV` first.
       - name: Run the Python suites
         run: bash scripts/python-suites.sh
+
+  # The aggregate result the `main-protection` ruleset names as its required
+  # status check (the list is the ruleset's setting): it passes when every job
+  # above passed or was skipped. One job, not the jobs themselves: the matrix
+  # legs report as "Check, Test, Lint (<os>)", so a rule listing jobs must list
+  # every leg: an added leg is silently not required, and a renamed one leaves
+  # its old name pending, which blocks every merge. This name is fixed.
+  # Skipped counts as passed: `check`, `doc` and `deny` are skipped only by the
+  # path filter (a `changes` failure, which also skips them, fails here on
+  # `changes` itself). `if: always()` makes it report after a failure instead
+  # of being skipped with its needs. `needs:` lists every other job of this
+  # workflow; the C-pins of `scripts/test_python_suites_ci.py` (the `tools`
+  # job) fail when it does not.
+  # `timeout-minutes`: PR #859's run 47076042828 measured this job at 4 s end
+  # to end (one step, nothing installed); 5 is a margin, not a measurement.
+  ci-result:
+    name: CI result
+    if: always()
+    needs: [changes, check, doc, deny, trip-wires, tools]
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

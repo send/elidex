@@ -577,7 +577,8 @@ fn slotted_matches_assigned_node() {
     assert_eq!(dom.assigned_nodes(slot, false), vec![light]);
 
     let sel = parse_sel("::slotted(p)").unwrap();
-    assert!(sel.matches(light, &dom));
+    assert!(sel.matches_slot_leaf(light, &dom, host, slot));
+    assert!(!sel.matches(light, &dom));
 }
 
 #[test]

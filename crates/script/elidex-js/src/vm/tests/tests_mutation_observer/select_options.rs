@@ -471,10 +471,8 @@ fn options_length_truncate_delivers_per_node_remove_records() {
 }
 
 #[test]
-fn options_length_over_engine_cap_is_noop() {
-    // The engine caps the addressable option count at MAX_ANCESTOR_DEPTH (10,000);
-    // a target above it is a silent no-op (preserving the spec's >100,000 → return
-    // shape), never a clamp — so length stays 0 and no record is delivered.
+fn options_length_above_html_growth_limit_emits_no_record() {
+    // HTML options length setter step 2.1 returns before inserting any nodes.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -484,7 +482,7 @@ fn options_length_over_engine_cap_is_noop() {
         "globalThis.records = null; \
          var mo = new MutationObserver(function(r){ globalThis.records = r; }); \
          mo.observe(sel, {childList:true}); \
-         sel.options.length = 10001;",
+         sel.options.length = 100001;",
     )
     .unwrap();
     assert_eq!(vm.eval("records").unwrap(), JsValue::Null);

@@ -57,8 +57,9 @@
 # rationale lives). So a drifted allowlist now REDS THE PR instead of depending on
 # whether the author ran the pre-push gate — which is what C-4's `LayoutBox`-delete
 # decision needs, since that decision is taken against these wires.
-# ⚠ Precisely: CI reds the PR. It does not block the merge (no required-status-check
-# rule on `main`), and the human half of the obligation — keeping
+# ⚠ Precisely: CI reds the PR, and that blocks the merge through the `ci-result` job
+# that the `main-protection` ruleset requires (see that job in ci.yml). The human half
+# of the obligation — keeping
 # docs/audits/2026-07-layoutbox-reader-inventory.md in step with the allowlist — is
 # still a convention this script only nags about in its FAIL messages.
 #

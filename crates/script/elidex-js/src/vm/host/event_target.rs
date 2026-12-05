@@ -378,13 +378,13 @@ pub(super) fn parse_listener_options(
                 *slot = super::super::coerce::to_boolean(ctx.vm, v);
             }
             // DOM §2.7 declares the optional dictionary member as `AbortSignal signal`.
-            // Missing or undefined leaves it unset. The VM also accepts explicit
-            // null, rejected by WebIDL §3.2.15 (#11-eventtarget-listener-signal-null-conversion).
+            // Undefined leaves it unset. Web IDL §3.2.15 requires every supplied
+            // value to implement the non-nullable AbortSignal interface.
             let signal_val = ctx
                 .vm
                 .get_property_value(opts_id, PropertyKey::String(ctx.vm.well_known.signal))?;
             out.signal = match signal_val {
-                JsValue::Undefined | JsValue::Null => None,
+                JsValue::Undefined => None,
                 JsValue::Object(id)
                     if matches!(ctx.vm.get_object(id).kind, ObjectKind::AbortSignal) =>
                 {
