@@ -89,17 +89,8 @@ pub(crate) enum WrapperKind {
     /// Interns the canvas rendering context by its owning canvas entity.
     /// The object kind identifies the context independently of this cache.
     Canvas2dContext,
-    /// `offscreenCanvas.getContext('2d')` rendering-context wrapper — `owner =
-    /// Entity(OC entity)`. Mirror of [`Self::Canvas2dContext`] but owned by the
-    /// `NodeKind::OffscreenCanvas` entity instead of a canvas `Element`. The
-    /// wrapper shares the OC entity in its `entity_bits`, so this seam entry
-    /// doubles as the brand: a HostObject is an `OffscreenCanvasRenderingContext2D`
-    /// iff it is the interned `OffscreenCanvas2dContext` wrapper for its entity
-    /// (`vm/host/offscreen_canvas/mod.rs`). Weak-through-owner: kept alive while
-    /// the primary OC wrapper is cached. The primary OC wrapper itself goes
-    /// through `cache_wrapper` / `WrapperKind::Node` (TRUE Worker precedent,
-    /// see `worker.rs:400`) — no separate `WrapperKind::OffscreenCanvas`
-    /// variant.
+    /// Interns the offscreen rendering context by its owning OffscreenCanvas entity.
+    /// The OffscreenCanvasRenderingContext2D object kind supplies its brand.
     OffscreenCanvas2dContext,
     /// `<input>.files` FileList — `owner = Object(input wrapper)`.
     FileList,

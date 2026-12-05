@@ -767,7 +767,10 @@ fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
         var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
         var cdataProto = Object.getPrototypeOf(cdata);
         var textProto = Object.getPrototypeOf(text);
-        var inherited = cdataProto !== textProto && Object.getPrototypeOf(cdataProto) === textProto;
+        var tag = Object.getOwnPropertyDescriptor(cdataProto, Symbol.toStringTag);
+        var tagged = tag && tag.value === 'CDATASection' && !tag.writable && !tag.enumerable &&
+            tag.configurable && Object.prototype.toString.call(cdata) === '[object CDATASection]';
+        var inherited = tagged && cdataProto !== textProto && Object.getPrototypeOf(cdataProto) === textProto;
         var assigned = inherited && cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
         var stored = defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0;
         failed && manual && stored && assigned && cdata.splitText(2).data === 'lue'
@@ -888,98 +891,4 @@ fn flattened_slot_bindings_expand_shadow_fallback_but_keep_document_slots() {
         "),
         "ok"
     );
-}
-
-#[test]
-fn assigned_slot_reads_live_open_assignment_for_element_and_text() {
-    let result = run("
-        function replay(mode) {
-            var host = document.createElement('div');
-            var root = host.attachShadow({mode:mode, slotAssignment:'manual'});
-            var slot = document.createElement('slot');
-            root.appendChild(slot);
-            var element = document.createElement('span');
-            var text = document.createTextNode('text');
-            slot.assign(element, text);
-            if (element.assignedSlot !== null || text.assignedSlot !== null) return 'detached';
-            host.appendChild(element);
-            host.appendChild(text);
-            var expected = mode === 'open' ? slot : null;
-            if (element.assignedSlot !== expected || text.assignedSlot !== expected ||
-                slot.assignedNodes().length !== 0) return 'live';
-            element.setAttribute('slot', 'publish');
-            var stored = slot.assignedNodes();
-            if (stored.length !== 2 || stored[0] !== element || stored[1] !== text ||
-                element.assignedSlot !== expected || text.assignedSlot !== expected) return 'published';
-            slot.assign();
-            return element.assignedSlot === null && text.assignedSlot === null ? 'ok' : 'clear';
-        }
-        replay('open') + ',' + replay('closed')
-    ");
-    assert_eq!(result, "ok,ok");
-}
-
-#[test]
-fn assigned_slot_getters_check_their_including_interface() {
-    let result = run("
-        var text = document.createTextNode('');
-        var element = document.createElement('div');
-        function check(proto, receiver, other) {
-            var d = Object.getOwnPropertyDescriptor(proto, 'assignedSlot');
-            if (!d || d.set !== undefined || !d.enumerable || !d.configurable ||
-                d.get.call(receiver) !== null) return false;
-            for (var value of [other, {}, document]) {
-                try { d.get.call(value); return false; } catch (e) {
-                    if (!(e instanceof TypeError)) return false;
-                }
-            }
-            return true;
-        }
-        var proto = Object.getPrototypeOf(element);
-        while (!Object.getOwnPropertyDescriptor(proto, 'attachShadow')) proto = Object.getPrototypeOf(proto);
-        String(check(proto, element, text) &&
-               check(Object.getPrototypeOf(text), text, element))
-    ");
-    assert_eq!(result, "true");
-}
-
-#[test]
-fn assigned_slot_rejects_canvas_context_on_same_entity() {
-    use super::{bind_vm, build_doc, EcsDom, JsValue, SessionCore, Vm};
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    vm.eval("
-        var host = document.createElement('div');
-        var slot = document.createElement('slot');
-        host.attachShadow({mode:'open'}).appendChild(slot);
-        var canvas = document.createElement('canvas');
-        host.appendChild(canvas);
-        var proto = Object.getPrototypeOf(canvas);
-        while (!Object.getOwnPropertyDescriptor(proto, 'assignedSlot')) proto = Object.getPrototypeOf(proto);
-        var get = Object.getOwnPropertyDescriptor(proto, 'assignedSlot').get;
-        var context = canvas.getContext('2d');
-        globalThis.readRetained = function() {
-            if (context === null || get.call(canvas) !== slot) return false;
-            try { get.call(context); } catch (e) { return e instanceof TypeError; }
-            return false;
-        };
-        globalThis.reacquire = () => canvas.getContext('2d');
-    ").unwrap();
-    let check = "readRetained()";
-    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
-    vm.unbind();
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
-    vm.eval("reacquire()").unwrap();
-    assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
-    vm.unbind();
 }

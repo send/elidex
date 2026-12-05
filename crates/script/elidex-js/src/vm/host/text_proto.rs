@@ -22,7 +22,10 @@
 #![cfg(feature = "engine")]
 
 use super::super::shape;
-use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
+use super::super::value::{
+    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+    VmError,
+};
 use super::super::VmInner;
 use super::event_target::entity_from_this;
 
@@ -43,12 +46,23 @@ impl VmInner {
             extensible: true,
         });
         self.text_prototype = Some(proto_id);
-        self.cdata_section_prototype = Some(self.alloc_object(Object {
+        let cdata_proto = self.alloc_object(Object {
             kind: ObjectKind::Ordinary,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto_id),
             extensible: true,
-        }));
+        });
+        self.cdata_section_prototype = Some(cdata_proto);
+        let tag = self.strings.intern("CDATASection");
+        self.define_shaped_property(
+            cdata_proto,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            shape::PropertyAttrs {
+                configurable: true,
+                ..shape::PropertyAttrs::BUILTIN
+            },
+        );
         let assigned_slot = self.strings.intern("assignedSlot");
         self.install_accessor_pair(
             proto_id,

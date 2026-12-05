@@ -545,6 +545,7 @@ pub(super) fn trace_work_list(
             // `Date`'s `[[DateValue]]` is a plain `f64` — no GC edges.
             | ObjectKind::Date(_)
             | ObjectKind::StringWrapper(_)
+            | ObjectKind::OffscreenCanvasRenderingContext2D { .. }
             | ObjectKind::CanvasRenderingContext2D { .. }
             | ObjectKind::BooleanWrapper(_)
             | ObjectKind::BigIntWrapper(_)
