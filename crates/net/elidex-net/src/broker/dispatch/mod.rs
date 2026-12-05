@@ -16,7 +16,9 @@ use crate::ws::{WsCommand, WsEvent, WsHandle};
 use crate::NetClient;
 
 use super::cancel::{CancelMap, CancelMapEntryGuard, FetchInflightGuard};
-use super::{FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request};
+use super::{
+    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
+};
 
 mod teardown;
 
@@ -28,7 +30,7 @@ mod teardown;
 #[allow(clippy::needless_pass_by_value)] // Owned channels consumed by the thread.
 pub(super) fn network_process_main(
     client: Arc<NetClient>,
-    request_rx: crossbeam_channel::Receiver<(u64, RendererToNetwork)>,
+    request_rx: crossbeam_channel::Receiver<(u64, BrokerRequest)>,
     control_rx: crossbeam_channel::Receiver<NetworkProcessControl>,
     max_concurrent_fetches: usize,
 ) {
@@ -150,7 +152,7 @@ impl NetworkProcessState {
         }
     }
 
-    fn handle_request(&mut self, cid: u64, msg: RendererToNetwork, client: &Arc<NetClient>) {
+    fn handle_request(&mut self, cid: u64, msg: BrokerRequest, client: &Arc<NetClient>) {
         // Drop messages from clients that have already been
         // unregistered.  A stale `NetworkHandle` clone (e.g. one
         // captured by a worker thread before its renderer was
@@ -186,10 +188,13 @@ impl NetworkProcessState {
         if !self.clients.contains_key(&cid) {
             return;
         }
-        match msg {
-            RendererToNetwork::Fetch(fetch_id, request) => {
-                self.handle_fetch(cid, fetch_id, request, client);
+        let msg = match msg {
+            BrokerRequest::Fetch(fetch_id, request) => {
+                return self.handle_fetch(cid, fetch_id, request, client)
             }
+            BrokerRequest::Message(msg) => msg,
+        };
+        match msg {
             RendererToNetwork::CancelFetch(fetch_id) => {
                 self.handle_cancel_fetch(cid, fetch_id);
             }
@@ -357,9 +362,12 @@ impl NetworkProcessState {
             .cancel_tokens
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Raw senders can reuse IDs. Each queued request needs its own entry.
+        // A terminal reply for an occupied key would settle its original fetch.
         let key = (cid, fetch_id);
-        if entries.len() >= self.max_concurrent_fetches || entries.contains_key(&key) {
+        if entries.contains_key(&key) {
+            return;
+        }
+        if entries.len() >= self.max_concurrent_fetches {
             if let Some(tx) = self.clients.get(&cid) {
                 let _ = tx.send(NetworkToRenderer::FetchResponse(
                     fetch_id,
@@ -647,9 +655,7 @@ mod tests {
             state.handle_fetch(cid, id, Request::default(), &client);
             assert_eq!(state.waiting.len(), 1);
             assert!(state.cancel_tokens.lock().unwrap()[&(cid, id)].same_signal(&signal));
-            assert!(
-                matches!(rx.try_recv(), Ok(NetworkToRenderer::FetchResponse(rid, Err(_))) if rid == id)
-            );
+            assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
         }
 
         let server = std::thread::spawn(move || {
@@ -781,7 +787,11 @@ mod tests {
         state.sse_handles.insert((cid, conn_id), handle);
 
         let client = std::sync::Arc::new(crate::NetClient::default());
-        state.handle_request(cid, RendererToNetwork::EventSourceClose(conn_id), &client);
+        state.handle_request(
+            cid,
+            BrokerRequest::Message(RendererToNetwork::EventSourceClose(conn_id)),
+            &client,
+        );
 
         assert!(
             observer.is_cancelled(),

@@ -19,7 +19,8 @@ use crate::{NetClient, Request, Response};
 use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::register::register_with_ack;
 use super::{
-    FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, CLIENT_ID_COUNTER,
+    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
+    CLIENT_ID_COUNTER,
 };
 
 // ---------------------------------------------------------------------------
@@ -32,7 +33,7 @@ use super::{
 /// Process lifecycle.
 pub struct NetworkProcessHandle {
     control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
-    request_tx: crossbeam_channel::Sender<(u64, RendererToNetwork)>,
+    request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
     thread: Option<JoinHandle<()>>,
     /// Shared cookie jar from the `NetClient` (for `document.cookie` access).
     cookie_jar: Arc<crate::CookieJar>,
@@ -157,7 +158,7 @@ pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
     /// Shared request channel (all renderers → Network Process).
-    pub(super) request_tx: crossbeam_channel::Sender<(u64, RendererToNetwork)>,
+    pub(super) request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
     /// Control channel for registering sibling handles (e.g., for workers).
     pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
     /// Dedicated response channel (Network Process → this renderer).
@@ -520,7 +521,7 @@ impl NetworkHandle {
         // leaking the entry forever (R1.1).
         if self
             .request_tx
-            .send((self.client_id, RendererToNetwork::Fetch(fetch_id, request)))
+            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)))
             .is_err()
         {
             self.outstanding_fetches.borrow_mut().remove(&fetch_id);
@@ -619,7 +620,7 @@ impl NetworkHandle {
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         let _ = self
             .request_tx
-            .send((self.client_id, RendererToNetwork::Fetch(fetch_id, request)));
+            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)));
 
         let mut buf = self.buffered.borrow_mut();
         loop {
@@ -696,7 +697,9 @@ impl NetworkHandle {
         if let Some(ref log) = self.recorded_outgoing {
             log.borrow_mut().push(format!("{msg:?}"));
         }
-        self.request_tx.send((self.client_id, msg)).is_ok()
+        self.request_tx
+            .send((self.client_id, BrokerRequest::Message(msg)))
+            .is_ok()
     }
 
     /// Slot #10.6b helper: drain pending events on the response

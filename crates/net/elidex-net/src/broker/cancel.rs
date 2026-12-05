@@ -63,7 +63,7 @@ impl Drop for CancelMapEntryGuard<'_> {
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A raw sender can reuse a cancelled ID before the old worker exits.
+        // Only the worker that owns the registered signal may remove it.
         if entries
             .get(&self.key)
             .is_some_and(|current| current.same_signal(self.token))
