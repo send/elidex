@@ -908,7 +908,9 @@ fn visibilitychange_fires_at_document_with_bubbles_true() {
     let (mut state, _browser) = build_test_content_state("<body></body>", "");
     let setup = state.pipeline.eval_script(
         "globalThis.seen = [];
-         document.addEventListener('visibilitychange', e => seen.push(e.bubbles === true));",
+         document.addEventListener('visibilitychange', e => {
+             seen.push([e.target === document, e.bubbles, e.cancelable, e.composed].join(','));
+         });",
     );
     assert!(
         setup.outcome.is_ok(),
@@ -919,5 +921,8 @@ fn visibilitychange_fires_at_document_with_bubbles_true() {
         BrowserToContent::VisibilityChanged { visible: false },
         &mut state,
     );
-    assert_eq!(state.pipeline.runtime.eval_string("seen.join(',')"), "true");
+    assert_eq!(
+        state.pipeline.runtime.eval_string("seen.join('|')"),
+        "true,true,false,false"
+    );
 }
