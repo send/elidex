@@ -143,7 +143,11 @@ run = 'b=$(git show refs/remotes/origin/main:.claude/tools/githooks/install.sh) 
 
 [tasks.ci]
 description = "Run all CI checks locally"
-depends = ["check", "check-default", "lint", "test-all", "doc", "deny", "trip-wires", "tools-test", "ci-sweep"]
+depends = ["check", "check-default", "lint", "test-all", "doc", "deny", "trip-wires", "tools-test"]
+# ci-sweep evicts artifacts from the target dir, so it runs after every check, never beside one.
+# As a sibling in `depends` it ran concurrently and could delete files a running cargo
+# task was writing. `depends_post` starts it once `ci` finishes, and mise skips it when a check failed.
+depends_post = ["ci-sweep"]
 
 [tasks.bench]
 description = "Run all benchmarks"
