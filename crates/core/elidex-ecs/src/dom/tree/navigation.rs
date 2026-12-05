@@ -37,6 +37,31 @@ impl StructuralStop {
         }
     }
 }
+// In a verified prefix a first repetition necessarily disagrees with the
+// incoming predecessor: the first visit came from a different node (or None).
+// Only a broken backlink needs a prefix lookup to distinguish the two stops.
+pub(super) enum PrefixFailure {
+    Stop(StructuralStop),
+    Backlink { child: Entity, admitted: usize },
+}
+
+impl PrefixFailure {
+    pub(super) fn classify(self, seen: impl FnOnce(Entity, usize) -> bool) -> StructuralStop {
+        match self {
+            Self::Stop(stop) => stop,
+            Self::Backlink { child, admitted } if seen(child, admitted) => {
+                StructuralStop::Repeated(child)
+            }
+            Self::Backlink { child, .. } => StructuralStop::InconsistentLink(child),
+        }
+    }
+}
+
+impl From<StructuralStop> for PrefixFailure {
+    fn from(stop: StructuralStop) -> Self {
+        Self::Stop(stop)
+    }
+}
 impl EcsDom {
     /// Walk physical edges, including internal roots, in sibling order. An
     /// incoming edge is admitted before testing its outgoing edge. The caller
@@ -45,37 +70,54 @@ impl EcsDom {
         &self,
         owner: Entity,
         parent: Entity,
-        mut admit: impl FnMut(Entity),
+        admit: impl FnMut(Entity),
     ) -> Result<(), StructuralStop> {
-        use StructuralStop::{InconsistentLink, MissingRelation, Repeated};
+        self.verify_child_prefix(owner, parent, admit)
+            .map_err(|error| {
+                error.classify(|candidate, admitted| {
+                    let first = self.get_first_child(parent);
+                    std::iter::successors(first, |&n| self.get_next_sibling(n))
+                        .take(admitted)
+                        .any(|n| {
+                            #[cfg(any(test, feature = "fixtures"))]
+                            STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
+                            n == candidate
+                        })
+                })
+            })
+    }
+
+    pub(super) fn verify_child_prefix(
+        &self,
+        owner: Entity,
+        parent: Entity,
+        mut admit: impl FnMut(Entity),
+    ) -> Result<(), PrefixFailure> {
+        use StructuralStop::{InconsistentLink, MissingRelation};
         let (mut next, last) = self
             .read_rel(parent, |r| Some((r.first_child, r.last_child)))
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
-        let mut visited = HashSet::new();
+        let mut admitted = 0;
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
             STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
             if child == owner || child == parent || last.is_none() || previous == last {
-                return Err(InconsistentLink(child));
-            }
-            #[cfg(any(test, feature = "fixtures"))]
-            super::membership::count_id_copy();
-            if !visited.insert(child) {
-                return Err(Repeated(child));
+                return Err(InconsistentLink(child).into());
             }
             let (actual_parent, predecessor, successor) = self
                 .read_rel(child, |r| Some((r.parent, r.prev_sibling, r.next_sibling)))
                 .ok_or(MissingRelation(child))?;
             if actual_parent != Some(parent) || predecessor != previous {
-                return Err(InconsistentLink(child));
+                return Err(PrefixFailure::Backlink { child, admitted });
             }
             admit(child);
+            admitted += 1;
             previous = Some(child);
             next = successor;
         }
         if previous != last {
-            return Err(InconsistentLink(last.unwrap_or(parent)));
+            return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
         Ok(())
     }

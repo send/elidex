@@ -18,7 +18,7 @@ fn prefix_oracle(dom: &mut EcsDom, parent: Entity, candidates: &[Entity]) {
 
 #[test]
 fn inverse_builds_one_checked_prefix_per_ordinary_parent() {
-    for width in [32, 64] {
+    for width in [32, 64, 257] {
         for depth in [4, 8] {
             for broken in [false, true] {
                 let mut dom = EcsDom::new();
@@ -33,6 +33,11 @@ fn inverse_builds_one_checked_prefix_per_ordinary_parent() {
                     dom.set_slot_predecessor_fixture(children[width - 1], None);
                 }
                 let admitted = dom.checked_physical_children(parent).0;
+                let expected: Vec<_> = children
+                    .iter()
+                    .enumerate()
+                    .map(|(index, child)| (admitted.get(index) == Some(child)).then_some(parent))
+                    .collect();
                 let list_width: usize = parents.iter().map(|&p| dom.children_iter(p).count()).sum();
                 assert_eq!(list_width, width + depth);
                 for round in 0..3 {
@@ -46,9 +51,10 @@ fn inverse_builds_one_checked_prefix_per_ordinary_parent() {
                         .collect();
                     STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(0));
                     for index in 0..width {
-                        let child = children[if round == 1 { width - 1 - index } else { index }];
+                        let index = if round == 1 { width - 1 - index } else { index };
+                        let child = children[index];
                         let mut current = dom.prepare_flat_tree_parent(child);
-                        assert_eq!(current, admitted.contains(&child).then_some(parent));
+                        assert_eq!(current, expected[index]);
                         for &ancestor in parents[..depth].iter().rev() {
                             let Some(node) = current else { break };
                             current = dom.prepare_flat_tree_parent(node);
@@ -321,4 +327,143 @@ fn foreign_link_edits_invalidate_positive_and_negative_answers_lazily() {
         dom.checked_membership_work_fixture(foreign_parent)[0],
         baseline + 1
     );
+}
+
+struct MovePhases {
+    source: Entity,
+    destination: Entity,
+    moving: Entity,
+    child: Entity,
+    documents: (Entity, Entity),
+    phases: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl MutationDispatcher for MovePhases {
+    fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+        let (phase, attached) = match *event {
+            MutationEvent::Remove { node, parent, .. } if node == self.moving => {
+                if parent == self.source {
+                    ("remove", false)
+                } else {
+                    assert_eq!(parent, self.destination);
+                    ("destroy", false)
+                }
+            }
+            MutationEvent::Adopt {
+                node, documents, ..
+            } if node == self.moving => {
+                assert_eq!(documents, Some(self.documents));
+                ("adopt", false)
+            }
+            MutationEvent::Insert { node, parent, .. } if node == self.moving => {
+                assert_eq!(parent, self.destination);
+                ("insert", true)
+            }
+            _ => return,
+        };
+        for parent in [self.source, self.destination, self.moving] {
+            prefix_oracle(dom, parent, &[self.moving, self.child]);
+        }
+        assert!(
+            !dom.checked_prefix(self.source)
+                .unwrap()
+                .membership(self.moving)
+                .0
+        );
+        assert_eq!(
+            dom.checked_prefix(self.destination)
+                .unwrap()
+                .membership(self.moving)
+                .0,
+            attached
+        );
+        assert_eq!(
+            dom.prepare_flat_tree_parent(self.moving),
+            attached.then_some(self.destination)
+        );
+        assert_eq!(dom.prepare_flat_tree_parent(self.child), Some(self.moving));
+        self.phases.lock().unwrap().push(phase);
+    }
+}
+
+#[test]
+fn cross_document_callbacks_observe_detached_adopt_and_pre_orphan_destroy() {
+    let mut dom = EcsDom::new();
+    let docs = super::adopt_on_insert::docs(&mut dom);
+    let source = append(&mut dom, docs.x);
+    let moving = append(&mut dom, source);
+    let child = append(&mut dom, moving);
+    let destination = docs.d_parent;
+    for parent in [source, destination, moving] {
+        prefix_oracle(&mut dom, parent, &[moving, child]);
+    }
+    let phases = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    dom.set_mutation_dispatcher(Box::new(MovePhases {
+        source,
+        destination,
+        moving,
+        child,
+        documents: (docs.x, docs.d),
+        phases: phases.clone(),
+    }));
+    assert!(dom.append_child(destination, moving));
+    assert!(dom.destroy_entity(moving));
+    assert_eq!(dom.prepare_flat_tree_parent(child), None);
+    assert_eq!(
+        *phases.lock().unwrap(),
+        ["remove", "adopt", "insert", "destroy"]
+    );
+}
+
+struct BreakReplaceGap {
+    parent: Entity,
+    outgoing: Entity,
+    incoming: Entity,
+    follower: Entity,
+}
+impl MutationDispatcher for BreakReplaceGap {
+    fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+        if !matches!(event, MutationEvent::Remove { node, .. } if *node == self.outgoing) {
+            return;
+        }
+        let candidates = [self.outgoing, self.incoming, self.follower];
+        prefix_oracle(dom, self.parent, &candidates);
+        assert_eq!(dom.prepare_flat_tree_parent(self.outgoing), None);
+        assert_eq!(dom.prepare_flat_tree_parent(self.incoming), None);
+        assert_eq!(
+            dom.prepare_flat_tree_parent(self.follower),
+            Some(self.parent)
+        );
+        dom.set_slot_predecessor_fixture(self.follower, Some(self.outgoing));
+        prefix_oracle(dom, self.parent, &candidates);
+    }
+}
+
+#[test]
+fn failed_replace_relink_preserves_post_detach_prefix_and_stop() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let outgoing = append(&mut dom, parent);
+    let follower = append(&mut dom, parent);
+    let incoming = elem(&mut dom, "span");
+    let candidates = [outgoing, incoming, follower];
+    prefix_oracle(&mut dom, parent, &candidates);
+    dom.set_mutation_dispatcher(Box::new(BreakReplaceGap {
+        parent,
+        outgoing,
+        incoming,
+        follower,
+    }));
+    assert_eq!(
+        dom.replace_child_phases(parent, incoming, outgoing),
+        (true, false)
+    );
+    assert_eq!(dom.get_first_child(parent), Some(follower));
+    assert_eq!(dom.get_parent(outgoing), None);
+    assert_eq!(dom.get_parent(incoming), None);
+    assert_eq!(
+        dom.checked_physical_children(parent),
+        (vec![], Err(StructuralStop::InconsistentLink(follower)))
+    );
+    prefix_oracle(&mut dom, parent, &candidates);
 }

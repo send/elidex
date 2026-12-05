@@ -1,11 +1,18 @@
 //! Parent-owned membership of the prefix admitted by the physical edge verifier.
 use super::{EcsDom, StructuralStop};
+use hashbrown::HashTable;
 use hecs::Entity;
-use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
+
+const PREFIX_CHUNK: usize = 64;
 
 pub(in crate::dom) struct CheckedPrefix {
     revision: u64,
-    children: HashSet<Entity>,
+    // The table stores positions. Building it reads each admitted ID once
+    // and leaves the ID itself in its original allocation.
+    chunks: Vec<Vec<Entity>>,
+    positions: HashTable<(usize, usize)>,
+    hasher: RandomState,
     stop: Result<(), StructuralStop>,
 }
 
@@ -13,21 +20,29 @@ impl CheckedPrefix {
     pub(in crate::dom) fn membership(&self, child: Entity) -> (bool, Result<(), StructuralStop>) {
         #[cfg(any(test, feature = "fixtures"))]
         PROBES.with(|n| n.set(n.get() + 1));
-        (self.children.contains(&child), self.stop)
+        (self.contains(child), self.stop)
+    }
+
+    fn contains(&self, child: Entity) -> bool {
+        self.positions
+            .find(self.hasher.hash_one(child), |&(chunk, offset)| {
+                self.chunks[chunk][offset] == child
+            })
+            .is_some()
     }
 }
 
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
     static BUILDS: std::cell::RefCell<std::collections::HashMap<Entity, usize>> = std::cell::RefCell::default();
-    static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SEQUENTIAL_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// Count each ID copied into either the verifier's cycle set or the retained prefix.
+// Count sequential ID reads and copies during prefix construction.
 #[cfg(any(test, feature = "fixtures"))]
-pub(super) fn count_id_copy() {
-    COPIES.with(|n| n.set(n.get() + 1));
+fn count_sequential_id() {
+    SEQUENTIAL_IDS.with(|n| n.set(n.get() + 1));
 }
 
 impl EcsDom {
@@ -73,12 +88,12 @@ impl EcsDom {
         self.clear_checked_prefixes();
     }
 
-    /// Snapshot builds for this parent, total sequential ID copies and indexed lookups on this thread.
+    /// Snapshot builds for this parent, total sequential ID reads/copies and indexed lookups on this thread.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn checked_membership_work_fixture(&self, parent: Entity) -> [usize; 3] {
         [
             BUILDS.with(|m| m.borrow().get(&parent).copied().unwrap_or(0)),
-            COPIES.with(std::cell::Cell::get),
+            SEQUENTIAL_IDS.with(std::cell::Cell::get),
             PROBES.with(std::cell::Cell::get),
         ]
     }
@@ -86,17 +101,55 @@ impl EcsDom {
     pub(in crate::dom) fn build_checked_prefix(&self, parent: Entity) -> CheckedPrefix {
         #[cfg(any(test, feature = "fixtures"))]
         BUILDS.with(|m| *m.borrow_mut().entry(parent).or_default() += 1);
-        let mut children = HashSet::new();
-        let stop = self.walk_structural_children(parent, parent, |child| {
+        // Start small for narrow lists. Only chunk descriptors move when the outer
+        // vector grows. Previously admitted IDs stay at the same address.
+        let mut chunks: Vec<Vec<Entity>> = Vec::new();
+        let mut len: usize = 0;
+        let result = self.verify_child_prefix(parent, parent, |child| {
+            if chunks
+                .last()
+                .is_none_or(|chunk| chunk.len() == chunk.capacity())
+            {
+                chunks.push(Vec::with_capacity((len + 1).min(PREFIX_CHUNK)));
+            }
             #[cfg(any(test, feature = "fixtures"))]
-            count_id_copy();
-            children.insert(child);
+            count_sequential_id();
+            let chunk = chunks.last_mut().expect("current chunk");
+            #[cfg(any(test, feature = "fixtures"))]
+            assert!(
+                chunk.len() < chunk.capacity(),
+                "staging must not relocate previous IDs"
+            );
+            chunk.push(child);
+            len += 1;
         });
-        CheckedPrefix {
-            revision: self.link_revision,
-            children,
-            stop,
+        let hasher = RandomState::new();
+        let mut positions = HashTable::with_capacity(len);
+        for (chunk_index, chunk) in chunks.iter().enumerate() {
+            for (offset, child) in chunk.iter().enumerate() {
+                #[cfg(any(test, feature = "fixtures"))]
+                count_sequential_id();
+                positions.insert_unique(
+                    hasher.hash_one(child),
+                    (chunk_index, offset),
+                    |&(c, i)| {
+                        // Only growth calls this closure; count the actual rehash read.
+                        #[cfg(any(test, feature = "fixtures"))]
+                        count_sequential_id();
+                        hasher.hash_one(chunks[c][i])
+                    },
+                );
+            }
         }
+        let mut prefix = CheckedPrefix {
+            revision: self.link_revision,
+            chunks,
+            positions,
+            hasher,
+            stop: Ok(()),
+        };
+        prefix.stop = result.map_err(|error| error.classify(|child, _| prefix.contains(child)));
+        prefix
     }
 
     pub(in crate::dom) fn checked_prefix(
