@@ -153,6 +153,7 @@ impl Vm {
                     matches!(
                         key.kind,
                         WrapperKind::Node
+                            | WrapperKind::ClosedWorker
                             | WrapperKind::ServiceWorkerRegistration
                             | WrapperKind::ServiceWorker
                     )

@@ -733,6 +733,35 @@ fn main_worker_terminate_is_callable_and_idempotent() {
 }
 
 #[test]
+fn terminated_worker_retains_event_handler_access_until_collected() {
+    with_main_vm(|vm| {
+        let JsValue::Object(worker) = vm
+            .eval(
+                r#"globalThis.w = new Worker("data:text/javascript,self.onmessage=function(){}");
+               globalThis.callback = function() {};
+               w.onmessage = w.onmessageerror = w.onerror = callback;
+               w.terminate();
+               w"#,
+            )
+            .expect("terminate the worker")
+        else {
+            panic!("expected a Worker wrapper");
+        };
+        vm.inner.collect_garbage();
+        for name in ["onmessage", "onmessageerror", "onerror"] {
+            assert!(eval_bool_on(vm, &format!("w.{name} === callback")));
+            assert!(eval_bool_on(
+                vm,
+                &format!("w.{name} = null; w.{name} === null")
+            ));
+        }
+        vm.eval("globalThis.w = null").unwrap();
+        vm.inner.collect_garbage();
+        assert!(vm.inner.objects[worker.0 as usize].is_none());
+    });
+}
+
+#[test]
 fn main_worker_terminate_uncaches_wrapper() {
     use super::super::host::worker::WorkerRef;
     with_main_vm(|vm| {

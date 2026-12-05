@@ -20,6 +20,8 @@
 use super::super::value::{JsValue, NativeContext, VmError};
 #[cfg(feature = "engine")]
 use super::super::value::{ObjectId, ObjectKind, PropertyKey};
+#[cfg(feature = "engine")]
+use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 #[cfg(feature = "engine")]
 use super::dispatch_target::{target_from_this, DispatchTarget};
@@ -240,8 +242,10 @@ pub(super) fn primary_host_entity(
         return None;
     };
     let entity = elidex_ecs::Entity::from_bits(entity_bits)?;
-    (id == vm.global_object || vm.host_data.as_deref()?.get_cached_wrapper(entity) == Some(id))
-        .then_some(entity)
+    (id == vm.global_object
+        || vm.host_data.as_deref()?.get_cached_wrapper(entity) == Some(id)
+        || vm.get_wrapper(WrapperKey::entity(entity, WrapperKind::ClosedWorker)) == Some(id))
+    .then_some(entity)
 }
 
 /// The primary wrapper registration survives unbind and can be checked without a DOM.

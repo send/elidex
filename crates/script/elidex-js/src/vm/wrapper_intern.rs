@@ -62,6 +62,8 @@ pub(crate) enum WrapperKind {
     /// Primary node-entity → its own DOM wrapper (the anchor; was
     /// `HostData::wrapper_cache`).
     Node,
+    /// The primary Worker wrapper after its event delivery root is released.
+    ClosedWorker,
     /// `Attr` per (element, attribute-name) — `subkey = Name(qname)`.
     Attr,
     ClassList,
@@ -299,7 +301,8 @@ impl WrapperKind {
             // Live `ServiceWorkerRegistration`/`ServiceWorker` are kept by the
             // explicit `sw_registrations` registry-walk mark loop (`gc/collect.rs`);
             // a `Client` survives only while independently JS-reachable.
-            Self::DataTransferItem
+            Self::ClosedWorker
+            | Self::DataTransferItem
             | Self::ServiceWorkerRegistration
             | Self::ServiceWorker
             | Self::Client => MarkAgent::NoProactiveMark,
