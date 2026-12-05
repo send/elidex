@@ -550,3 +550,5 @@ fn matches_tag_ascii_ci(entity: Entity, tag: &str, dom: &EcsDom) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_wide;
