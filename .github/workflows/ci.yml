@@ -47,6 +47,10 @@ jobs:
               # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
               - 'clippy.toml'
               - '.clippy.toml'
+              # Likewise no cargo config is tracked; one added at the root (either
+              # spelling cargo reads) can change rustflags and the build.
+              - '.cargo/config.toml'
+              - '.cargo/config'
               - 'mise.toml'
               - '.github/workflows/**'
               - '.github/actions/**'
