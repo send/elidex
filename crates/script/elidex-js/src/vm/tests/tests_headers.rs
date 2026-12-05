@@ -291,7 +291,8 @@ fn ctor_symbol_iterator_null_falls_through_to_record() {
     assert_eq!(
         eval_string(
             &mut vm,
-            "var src = { 'x-a': '1', [Symbol.iterator]: null }; \
+            "var src = { 'x-a': '1' }; \
+             Object.defineProperty(src, Symbol.iterator, {value: null, enumerable: false}); \
              var h = new Headers(src); h.get('x-a');"
         ),
         "1"
@@ -439,4 +440,35 @@ fn ctor_validates_pair_length_after_iteration() {
 #[test]
 fn headers_ctor_requires_new() {
     super::assert_ctor_requires_new("Headers()", "Headers");
+}
+#[test]
+fn record_rechecks_own_descriptors_in_snapshot_order() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var input = { get a() { delete this.b; Object.defineProperty(this, 'c', {enumerable:true}); this.late = 'late'; return 'A'; }, b:'B' };
+        Object.defineProperty(input, 'c', {configurable:true, enumerable:false, value:'C'});
+        var h = new Headers(input);
+        h.get('a') === 'A' && !h.has('b') && h.get('c') === 'C' && !h.has('late');"));
+}
+
+#[test]
+fn record_rejects_enumerable_symbol_before_reading_its_value() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var key = Symbol(), reads = 0, rejected = false, input = {};
+        Object.defineProperty(input, key, {enumerable:true, get() { reads++; return 'v'; }});
+        try { new Headers(input); } catch(e) { rejected = e instanceof TypeError; }
+        rejected && reads === 0;"
+    ));
+}
+
+#[test]
+fn headers_init_captures_next_once_at_both_sequence_levels() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var reads = 0;
+        function sequence(values) { return { [Symbol.iterator]() { var i = 0, seen = false; return {
+            get next() { if (seen) throw new Error('second read'); seen = true; reads++;
+                return function() { return i < values.length ? {value:values[i++]} : {done:true}; }; }
+        }; } }; }
+        new Headers(sequence([sequence(['x','v'])])).get('x') === 'v' && reads === 2;"));
 }

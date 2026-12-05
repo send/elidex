@@ -125,15 +125,21 @@ where
     F: FnMut(&mut NativeContext<'_>, usize, JsValue) -> Result<T, VmError>,
 {
     let mut root = ctx.vm.push_temp_root(iter);
-    let mut ctx = NativeContext::new_call(&mut root);
+    // ECMA-262 GetIteratorDirect captures [[NextMethod]] once, before iteration.
+    let JsValue::Object(id) = iter else {
+        unreachable!("iterator object checked by caller")
+    };
+    let next_key = super::value::PropertyKey::String(root.well_known.next);
+    let next = root.get_property_value(id, next_key)?;
+    let mut rooted_next = root.push_temp_root(next);
+    let mut ctx = NativeContext::new_call(&mut rooted_next);
     let mut out: Vec<T> = Vec::new();
     let mut index = 0usize;
     loop {
         // `iter_next`'s own throw — per ECMA-262 §7.4.9 / §7.4.10 (IteratorStep /
         // IteratorStepValue), the spec sets `iteratorRecord.[[Done]] = true` and
         // propagates the completion WITHOUT invoking `IteratorClose` / `.return()`.
-        // The VM re-reads next on each advance (#11-headersinit-webidl-record-sequence-conversion).
-        let Some(elem) = ctx.vm.iter_next(iter)? else {
+        let Some(elem) = ctx.vm.iter_next_with_method(iter, next)? else {
             return Ok(out);
         };
         if index >= cap {
