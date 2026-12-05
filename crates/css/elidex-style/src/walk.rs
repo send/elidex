@@ -324,6 +324,8 @@ fn walk_node(
     if slot_scope.is_some() && !state.active_slots.insert(entity) {
         return false;
     }
+    #[cfg(test)]
+    crate::tests::entered_children::enter(entity);
     let own_sheet = host_stylesheet(dom, entity, state.total_shadow_css);
     let style = resolve_and_attach_style(
         dom,
@@ -387,6 +389,8 @@ fn walk_node(
     if slot_scope.is_some() {
         state.active_slots.remove(&entity);
     }
+    #[cfg(test)]
+    crate::tests::entered_children::leave(dom, entity);
     state.depth -= 1;
     state.effective_parent = saved_display;
     state.ctx = saved_ctx;

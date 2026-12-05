@@ -36,6 +36,10 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
+        // CSSOM §7.2 step 5 requires flat-tree participation at the time of the read.
+        if !dom.in_document_flat_tree(this) {
+            return Ok(JsValue::String(String::new()));
+        }
         let style = dom
             .world()
             .get::<&ComputedStyle>(this)
@@ -66,10 +70,17 @@ mod tests {
     use elidex_ecs::ElementState;
     use elidex_plugin::{CssColor, Display};
 
+    fn connected_element(dom: &mut EcsDom, tag: &str) -> Entity {
+        let document = dom.create_document_root();
+        let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        assert!(dom.append_child(document, element));
+        element
+    }
+
     #[test]
     fn get_computed_display() {
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let style = ComputedStyle {
             display: Display::Block,
             ..ComputedStyle::default()
@@ -91,7 +102,7 @@ mod tests {
     #[test]
     fn get_computed_color() {
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let style = ComputedStyle {
             color: CssColor::RED,
             ..ComputedStyle::default()
@@ -115,7 +126,7 @@ mod tests {
     #[test]
     fn get_computed_color_translucent() {
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let style = ComputedStyle {
             // 50% alpha (u8 128) → "0.5" per CSS Color 4 §16.1.
             background_color: CssColor::new(0, 0, 0, 128),
@@ -140,7 +151,7 @@ mod tests {
         // text-decoration-color default (None = currentcolor) resolves to the
         // element's own `color` used value (CSSOM-1 §9).
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let style = ComputedStyle {
             color: CssColor::BLUE,
             // text_decoration_color stays None (default) = currentcolor.
@@ -164,7 +175,7 @@ mod tests {
     fn get_computed_custom_property() {
         use elidex_plugin::component_values::{ComponentValues, ComputedCustom};
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let mut style = ComputedStyle::default();
         for (name, value) in [
             (
@@ -270,7 +281,7 @@ mod tests {
     #[test]
     fn no_computed_style_errors() {
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let elem = connected_element(&mut dom, "div");
         let mut session = SessionCore::new();
         let result = GetComputedStyle.invoke(
             elem,
@@ -286,7 +297,7 @@ mod tests {
         // Selectors 4 §8.2: :visited elements should return
         // unvisited values for color-related properties.
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("a", Attributes::default());
+        let elem = connected_element(&mut dom, "a");
         let style = ComputedStyle {
             color: CssColor::new(0, 0, 255, 255), // blue
             ..ComputedStyle::default()
@@ -315,7 +326,7 @@ mod tests {
     fn visited_privacy_non_color_unaffected() {
         // Non-color properties are not restricted by :visited privacy.
         let mut dom = EcsDom::new();
-        let elem = dom.create_element_ownerless_fixture("a", Attributes::default());
+        let elem = connected_element(&mut dom, "a");
         let style = ComputedStyle {
             display: Display::Block,
             ..ComputedStyle::default()
