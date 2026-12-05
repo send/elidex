@@ -340,17 +340,28 @@ class PrePushAdmission(Base):
                 mark, go = os.path.join(sc.root, "ratchet-started"), os.path.join(sc.root, "ratchet-go")
                 sc.sb.check(sc.wt)
                 line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (sc.git(sc.wt, "rev-parse", "HEAD"), "0" * 40)
+                # The child starts with SIGINT at its default: a runner started asynchronously with job control off
+                # (`cmd &` in a script) ignores SIGINT, bash cannot trap a signal ignored at entry, and the case would
+                # then test the runner, not the hook (gate-5778b45e MIN 1).
                 p = subprocess.Popen([bash, hook, "origin", sc.remote], cwd=sc.wt,
                                      env=dict(sc.sb.env, **sc.env({"STUB_MARK": mark, "STUB_GO": go})),
                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
-                                     universal_newlines=True)
+                                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL), universal_newlines=True)
                 p.stdin.write(line)
                 p.stdin.close()
                 for _ in range(600):
-                    if os.path.exists(mark):
+                    if os.path.exists(mark) or p.poll() is not None:
                         break
                     time.sleep(0.05)
-                running = p.poll() is None
+                if not (os.path.exists(mark) and p.poll() is None):  # not ready: no signal; kill the group and reap, bounded
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    rc, err, late = self.drained(p)
+                    return rc, err, late + failed(("the ratchet never started", os.path.exists(mark)),
+                                                  ("the hook ended before the signal", False))
+                running = True
                 os.kill(p.pid, signal.SIGINT)  # the hook alone, not its group: the ratchet finishes normally
                 time.sleep(0.2)
                 open(go, "w").close()

@@ -281,14 +281,16 @@ class Shim(Base):
         funcs = tuple(n for n in names if n.startswith("bash") and ", function " in n and ", function [" not in n
                       and not n.endswith("no ref"))
         brackets = tuple(n for n in names if n.startswith("bash") and ", function [, finding" in n)
-        self.assertTrue(on5 and errexit and funcs and brackets, "no bash 5.x or no bash found: %r" % names)
-        self.row(SCRIPTS["shim.sh"], cases, [
-            (SHIM_UNSET, "", funcs),
-            (SHIM_CASE, SHIM_BRACKET, brackets),
-            (SHIM_SET, "", on5 + errexit),
-            (SHIM_SET, SHIM_SET.replace(" +x", ""), on5),
-            (SHIM_SET, SHIM_SET.replace(" +e", ""), errexit),
-        ])
+        # Every shell found runs its controls; the mutants that only bash 5.x kills (BASH_XTRACEFD) run where it is.
+        # CI's runner has bash 5.x, so there its absence fails (gate-5778b45e MIN 2).
+        self.assertTrue(errexit and funcs and brackets, "no bash found: %r" % names)
+        if os.environ.get("CI"):
+            self.assertTrue(on5, "CI: no bash 5.x on PATH, the BASH_XTRACEFD mutants would not run: %r" % names)
+        mutants = [(SHIM_UNSET, "", funcs), (SHIM_CASE, SHIM_BRACKET, brackets), (SHIM_SET, "", on5 + errexit),
+                   (SHIM_SET, SHIM_SET.replace(" +e", ""), errexit)]
+        if on5:
+            mutants.append((SHIM_SET, SHIM_SET.replace(" +x", ""), on5))
+        self.row(SCRIPTS["shim.sh"], cases, mutants)
 
 
 class Installer(Base):
