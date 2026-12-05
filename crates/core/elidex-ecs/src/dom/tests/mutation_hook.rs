@@ -567,6 +567,46 @@ fn cross_parent_move_bumps_old_parent_version() {
     );
 }
 
+/// `#11-index-in-parent-sibling-cap`: DOM §1.1 *index* puts no bound on the
+/// number of preceding siblings, so past `MAX_ANCESTOR_DEPTH` of them the index
+/// is still `Some`, and an insert and a remove at that index still report it to
+/// the dispatcher (the live-range update's input).
+#[test]
+fn index_in_parent_counts_past_max_ancestor_depth_siblings() {
+    use crate::dom::MAX_ANCESTOR_DEPTH;
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let n = MAX_ANCESTOR_DEPTH + 2;
+    let mut last = None;
+    for _ in 0..n {
+        let child = elem(&mut dom, "span");
+        assert!(dom.append_child(parent, child));
+        last = Some(child);
+    }
+    let last = last.unwrap();
+    assert_eq!(dom.index_in_parent(last), Some(n - 1));
+
+    let events = install_mock(&mut dom);
+    let extra = elem(&mut dom, "b");
+    assert!(dom.insert_before(parent, extra, last));
+    assert!(dom.remove_child(parent, extra));
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            MockEvent::Insert {
+                node: extra,
+                parent,
+                index: n - 1,
+            },
+            MockEvent::Remove {
+                node: extra,
+                parent,
+                index: n - 1,
+            },
+        ]
+    );
+}
+
 #[test]
 fn index_in_parent_returns_none_for_orphan() {
     let mut dom = EcsDom::new();
