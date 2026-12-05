@@ -875,7 +875,16 @@ live-range cell (R3.3, §12); the live-range slot stays open, and the receiver o
   (`crates/dom/elidex-dom-api/src/traversal/node_iterator.rs:172`, `:176`), becomes a facet of
   `#11-nodeiterator-candidate-reference`. (5) The trigger of the umbrella §7.1 row for
   `#11-live-range-bridge-wide-sibling-index` is fixed in this tidx delta (umbrella §7.1).
-- **Open for the PM (R3.3): who receives the `Remove` descendant-snapshot cut.** `collect_inclusive_descendants`
+- **Decided by PM 1560 / 1563 (recorded R3.3.1, driver).** PM 1560: `#11-live-range-bridge-wide-sibling-index`
+  stays open with the `Remove` snapshot's cut as its remaining face. PM 1563: the cut is a facet of the new slot
+  `#11-capped-child-reader-width` (Owner L3, paydown (c)), with `NodeIterator`'s pre-remove step and
+  `childElementCount`. Its fix is at the root: the budget of `children_iter` / `children_iter_rev` becomes
+  `world.len()`, and the child reader converges on one (with `child_list_uncapped`), in its own per-PR plan after
+  this plan PR. So the item below is answered. `tidx` keeps its scope: row 1's stored-sibling count (a shadow root
+  stored before the child) is not a cap, and rows 2–3 already read `child_list_uncapped`, the reader that slot
+  converges on. Its cells that pin the cap at base (W9b, W10) are base predictions; they stay valid until that
+  slot lands.
+- **Open for the PM (R3.3): who receives the `Remove` descendant-snapshot cut.** → **answered, PM 1563** (above). `collect_inclusive_descendants`
   (`crates/core/elidex-ecs/src/dom/tree/mutation.rs:982-992`) walks `children_iter`, so a boundary inside a removed
   subtree past 10,000 stored children of a node misses DOM §5.6 *live range pre-remove steps* 4–5 (§0.2 row 2).
   Candidates this memo can name, without choosing: `#11-live-range-bridge-wide-sibling-index` (whose consequence it
