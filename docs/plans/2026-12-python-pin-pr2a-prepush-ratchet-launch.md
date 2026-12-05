@@ -20,7 +20,8 @@ Draft 7 (2026-12-05): plan-review r1 Step 4.5 L1–L5 — K2 withdrawn (the chec
 Amended in place by PR #883's gates: gate-18fb7dc1 (the builtin reads), then gate-fa593e0b with PM 1488 — the
 start form (§4.2 step 0), the end mark (§4.3), H11's observation and the class pin H12 (§6), §13 M7; then
 gate-f893cac9 with PM 1495 — `BASH_XTRACEFD` kept out of the restart without closing its fd (§4.2 step 0), the end
-mark's per-run part (§4.3), H6 (iv), H12 row 21, HM14, §13 M8.
+mark's per-run part (§4.3), H6 (iv), H12 row 21, HM14, §13 M8; then gate-dbec68d7 with PM 1506 — the shim's first
+command (§4.2), H12's shim block and HM18 (§6), the edit set (§7), §13 M8's chronology and M9.
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -218,6 +219,25 @@ Every line picks (a); none is split.
      descriptors (step 3 opens fd 3 itself) and the environment kept above. A and B do not differ on (i)–(iv).
    - **A consequence for step 3**: an exported shell function named `python3` is no longer seen (it was the third
      non-absolute answer). `command -v python3` answers from `PATH`, and that interpreter is judged like any other.
+   - **The shim's start** (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506). Step 0 guards the hook; the shim that reads it runs
+     before, under whatever `/bin/sh` is, and captures stdout in command substitutions (the hook's name, the
+     commit, the tree entry, the body). With bash 5 as `/bin/sh` (bash run as `sh`), an exported
+     `SHELLOPTS=xtrace` with `BASH_XTRACEFD=1` puts trace lines into those captures, and a clean push is rejected
+     at the `ls-tree` (gate-dbec68d7 IMP 1); an exported `SHELLOPTS` holding `errexit` ends the shim at the
+     absent-ref test's `git show-ref --exists` (status 2), so a push with no `origin/main` is rejected instead of
+     noted, on 3.2 and 5.x (M9). The shim's first command is POSIX `set +x +e +u +f +C`: it turns the inherited
+     options off and closes no fd (`BASH_XTRACEFD` is neither unset nor assigned: on bash 5 either closes the fd
+     it names, M8). Its own trace line, the only one left, is written at top level before any substitution, to the
+     shim's fd 1, which git does not read as an answer. The same line is a no-op where nothing was inherited, and
+     dash reads no options from `SHELLOPTS`. `+u`, `+f` and `+C` change no outcome of the current text (M9: no
+     substitution or test depends on them; its one redirection is to `/dev/null`) and are kept so that a later
+     line of the shim does not reopen the class; they have no control, as `BASH_COMPAT` and `EXECIGNORE` above.
+     Not changed, with the reason: `IFS` (bash 3.2, 5.x and dash do not import it, M9), exported functions (bash
+     run as `sh` imports one named after a command the shim runs, M9; that takes knowledge of the shim, (iii)
+     above), and `SHELLOPTS=noexec`, under which bash runs no command of any script, so no text of the shim can
+     answer it (a deliberate bypass, (i) above). Changing `shim.sh` means a re-run of `mise run
+     install-githooks` once per clone, not per worktree (the hooks live in the common dir), after `origin/main`
+     holds the new shim; until then `--check` lists every worktree (M9).
 
 After the ref rules, for a non-empty set of pushed shas (an empty push runs nothing, II8), the hook:
 
@@ -438,6 +458,7 @@ between the options (the same lens). W names the way back.
 **Files.** `.claude/tools/githooks/test_githooks_admission.py` (the II9 admission cases — H1–H9, H11, H12 and their
 mutants; split at 703e7dac from `test_githooks.py`, which keeps P1a's ref-rule cases) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488), the githooks sandbox module
 `.claude/tools/githooks/githooks_testlib.py` (child environments, and the xtrace check's parser `xtrace_problems`), `.claude/tools/test_ecs_mission_ratchet_rev.py`,
+`.claude/tools/githooks/test_githooks_install.py` (H12's shim block, HM18) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506),
 and `scripts/python_pin_testing.py`, which gains `READER_LAUNCH` (NEW) = `("-I", "-S")`. The sandbox's pinned
 commit carries, beside the stub ratchet it carries today, a pin file and a copy of the live reader (`pin_tree`).
 `python3` in a fixture child is the pin helper's fake (`write_fake_python3`): it runs the reader under a replaced
@@ -572,6 +593,17 @@ Rows 1–19 and 21 expect the outcome of the same run without the state; row 20 
 rejecting (§4.2 step 0, (ii)). Rows 8 and 11 are red only on 5.x at the old form, and green on both at the new; row
 21 is red only on 5.x at f893cac9's form (M8).
 
+**H12's shim block** (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) (`test_githooks_install.py`, `Shim.test_h12_shim_start`) — the
+shim's start (§4.2). Real `git push`es of the worktree branch through the installer-written shim, whose `#!` the test
+points at a link named `sh` to each shell it finds: `/bin/bash` (3.2 where it exists), `PATH`'s bash (5.x; CI's) and
+dash. Each state × each shell × three runs: "clean" (passes, the stub ratchet ran), "finding" (rejected with the
+ratchet's message), "no ref" (`refs/remotes/origin/main` deleted: the not-yet-on-origin/main notice, passes, no
+ratchet). The states, in the push's environment: none; `SHELLOPTS=xtrace` with `BASH_XTRACEFD=1`; `SHELLOPTS` each
+of `errexit`, `nounset`, `noglob`, `noclobber`; all five with `BASH_XTRACEFD=1`; `IFS=2/`. Every case expects the
+stateless outcome. Red at `dbec68d7` (9 of 72, M9): on 5.x the two xtrace states, every run; on 3.2 and 5.x the
+`errexit` states' "no ref". **HM18** (three mutants): the line removed → the xtrace cases on 5.x and the `errexit`
+"no ref" cases on bash; `+x` dropped → the xtrace cases on 5.x; `+e` dropped → the `errexit` "no ref" cases.
+
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
 HM4 exit 2 or 3 sent down the warn-and-pass path → H4, H5; exit 0 accepted without the admitted line → H5.
@@ -605,6 +637,8 @@ P1a's own mutation rows that quote the launch text are rewritten to the new text
 - `.claude/tools/githooks/test_githooks_admission.py` (the admission cases with H11's xtrace check and H12; split
   from `test_githooks.py` at 703e7dac) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488), `.claude/tools/githooks/githooks_testlib.py`
   (the H1/H11 fake and the xtrace parser, §6);
+- `.claude/tools/githooks/shim.sh` — its first command (§4.2, the shim's start), and
+  `.claude/tools/githooks/test_githooks_install.py` — H12's shim block (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506);
 - `.claude/tools/test_ecs_mission_ratchet_rev.py` — the launch helper, `RevRepo.run`, `sc_rev_signals`, the two
   docstrings;
 - `.claude/tools/ecs_mission_ratchet.py` — its docstring's sentence about `<stdin>` only;
@@ -614,7 +648,7 @@ P1a's own mutation rows that quote the launch text are rewritten to the new text
   PR-2a)`;
 - this memo. The umbrella's row is in the PR that lands this memo, not in PR-2a's code PR.
 
-**Not touched**: the ratchet's code, `shim.sh`, `install.sh`, the pre-commit hook, `scripts/python_pin.py`, the
+**Not touched**: the ratchet's code, `shim.sh` beyond its first command (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), `install.sh`, the pre-commit hook, `scripts/python_pin.py`, the
 driver, `ci.yml`.
 
 **1000-line rule** (`wc -l` at the base): `pre-push` 89; `test_githooks.py` 493; `test_ecs_mission_ratchet_rev.py`
@@ -689,7 +723,7 @@ None. Two limits are stated ones:
    against `main` and reviewed.
 
 **DoD.**
-- [ ] H1–H12 green; HM1–HM17 killed, and every mutant spelling under §6 *H11's xtrace check* killed by the
+- [ ] H1–H12 green; HM1–HM18 killed (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), and every mutant spelling under §6 *H11's xtrace check* killed by the
       assertion named there; each control red at the base where §6 says so;
 - [ ] no executable argv and no tracked text launches the ratchet from stdin: §13 M1's three commands, run at
       PR-2a's head (M1 records them at `b4e93693`; the revision argument is replaced), over the population M1
@@ -875,8 +909,31 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   `export -n` on its own line ends the first process before the restart, inside the `if`'s condition list it does
   not. `readonly BASH_XTRACEFD` and a function `export` do not stop `\builtin export -n`. With H11's prefix
   (`unset BASH_XTRACEFD` before `set -x`) every candidate closes the fd for `1` and `2` on 5.3: the prefix's own
-  `unset` does, in the first process (a test-side effect: H1 and H11 carry a `BASH_XTRACEFD` only when the
-  environment that runs the tests does).
+  `unset` does, in the first process (a test-side effect, measured before `dbec68d7`: H1 and H11 then carried a
+  `BASH_XTRACEFD` only when the environment that runs the tests did; since `dbec68d7` the sandbox drops the caller's
+  (`isolated_git.SHELL_STATE`), and H12 row 21 supplies the variable itself) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506).
+- **M9 — the shim's start** (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) (2026-12-05, `/bin/bash` 3.2.57, Homebrew bash
+  5.3.20 and `/bin/dash`, each as a link named `sh` in the installed shim's `#!`, git 2.56.1; real pushes in scratch
+  repositories, the hook body the stub `cat >/dev/null; exit 0`, then H12's shim block with the real hook). Outcome
+  of a clean push and of a push with no `origin/main` (rejected = R; every other cell is the stateless outcome):
+
+  | state (exported) | 3.2, `dbec68d7` | 5.3, `dbec68d7` | dash, `dbec68d7` | all three, `set +x +e +u +f +C` first |
+  |---|---|---|---|---|
+  | `SHELLOPTS=xtrace`, `BASH_XTRACEFD=1` | equal (no `BASH_XTRACEFD` on 3.2; the trace on stderr) | clean R, no ref R (`Not a valid object name ++ sed …`) | equal | equal |
+  | `SHELLOPTS=xtrace` | equal | equal (the trace on stderr) | equal | equal |
+  | `SHELLOPTS=errexit` | no ref R (`show-ref --exists` exits 2) | no ref R | equal | equal |
+  | `SHELLOPTS` = `nounset`, `noglob`, `noclobber` | equal | equal | equal | equal |
+  | all five, `BASH_XTRACEFD=1` | no ref R | clean R, no ref R | equal | equal |
+  | `IFS=2` or `IFS=/` | equal | equal | equal | equal |
+
+  None of the three shells imports `IFS` (`env IFS=2 <sh> -c` prints the default, and `[ $? = 2 ]` holds). dash
+  takes no option from `SHELLOPTS`. An exported function `basename` (both encodings) is run by 3.2 and 5.3 as
+  `sh`. `SHELLOPTS=noexec`: bash 3.2 and 5.3, as `sh` or not, run no command and exit 0.
+  H12's shim block at `dbec68d7`: 9 of 72 cases red, as §6 lists; with the line, 72 of 72 green. The installer
+  (`dbec68d7`'s `install.sh`, a scratch clone with a second worktree): the old shim installed, `--check` passes; once
+  `origin/main` holds the new shim and is fetched, `--check` lists both worktrees (exit 1, `cmp` against
+  `origin/main`'s `shim.sh`); one install from the second worktree rewrites the common dir's hooks, and `--check`
+  passes for both.
 
 **Not measured**: the hook itself (no prototype of the shell was run; steps 1–4 are designed from the measured
 pieces; M6 ran a scratch script, not the hook, and not under `git push` or as root); a real `git push` from a bare repository; signals during the hook; whether any checkout has the hooks
