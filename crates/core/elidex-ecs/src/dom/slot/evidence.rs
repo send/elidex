@@ -34,7 +34,7 @@ impl EcsDom {
         let stamp = self.descendants_version;
         let nodes: Vec<_> = self.world.iter().map(|e| e.entity()).collect();
         for node in nodes {
-            self.update_rel(node, |r| r.inclusive_descendants_version = stamp);
+            self.set_descendant_version(node, stamp);
             let _ = self.world.remove_one::<PreparedProjection>(node);
             let _ = self.world.remove_one::<ProjectionDependents>(node);
             self.discard_slot_routes(node);
@@ -265,6 +265,7 @@ impl EcsDom {
         edit: impl FnOnce(&mut hecs::World),
     ) {
         self.invalidate_fixture_input(node);
+        self.advance_link_revision();
         edit(&mut self.world);
         self.invalidate_fixture_input(node);
     }

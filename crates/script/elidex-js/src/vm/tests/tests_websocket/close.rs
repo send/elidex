@@ -181,6 +181,7 @@ fn close_arg_validation_runs_before_state_idempotency() {
                 code: 1000,
                 reason: String::new(),
                 was_clean: true,
+                failed: false,
             },
         );
         vm.eval(

@@ -21,6 +21,8 @@ use super::{
 };
 
 mod teardown;
+#[cfg(test)]
+mod ws_tests;
 
 // ---------------------------------------------------------------------------
 // Worker entry point
@@ -202,6 +204,7 @@ impl NetworkProcessState {
                 conn_id,
                 url,
                 protocols,
+                commands,
                 origin,
             } => {
                 // SSRF validation at the broker boundary — the renderer is
@@ -218,30 +221,17 @@ impl NetworkProcessState {
                     if let Some(tx) = self.clients.get(&cid) {
                         let _ = tx.send(NetworkToRenderer::WebSocketEvent(
                             conn_id,
-                            WsEvent::Error("SSRF: URL blocked by security policy".into()),
-                        ));
-                        let _ = tx.send(NetworkToRenderer::WebSocketEvent(
-                            conn_id,
-                            WsEvent::Closed {
-                                code: 1006,
-                                reason: String::new(),
-                                was_clean: false,
-                            },
+                            WsEvent::failure(),
                         ));
                     }
                     return;
                 }
-                let handle = crate::ws::spawn_ws_thread(url, protocols, origin);
+                let handle = crate::ws::spawn_ws_thread_with_port(url, protocols, origin, commands);
                 self.ws_handles.insert((cid, conn_id), handle);
-            }
-            RendererToNetwork::WebSocketSend(conn_id, command) => {
-                if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
-                    let _ = handle.command_tx.send(command);
-                }
             }
             RendererToNetwork::WebSocketClose(conn_id) => {
                 // Close with code 1000 (normal). JS-level close() uses
-                // WebSocketSend(_, WsCommand::Close(code, reason)) instead.
+                // the socket's command FIFO directly.
                 if let Some(handle) = self.ws_handles.get(&(cid, conn_id)) {
                     let _ = handle
                         .command_tx
@@ -390,10 +380,8 @@ impl NetworkProcessState {
     }
 
     /// A cancelled request releases its admission entry before acknowledgement.
-    /// The worker can still be returning from synchronous middleware. Queue
-    /// progress requires synchronous `NetworkMiddleware::on_request` and
-    /// `on_response` callbacks to return. Their termination contract is
-    /// tracked by #11-network-middleware-hook-termination-contract.
+    /// Its worker still occupies a slot until the synchronous hooks return
+    /// as required by [`elidex_plugin::NetworkMiddleware`].
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
         while self.active_workers < self.max_concurrent_fetches {
             let Some((cid, fetch_id, request, cancel)) = self.waiting.pop_front() else {
@@ -581,19 +569,9 @@ impl NetworkProcessState {
         }
     }
 
-    /// Reap finished I/O thread handles + finished background
-    /// teardown threads.  Called once per broker-loop iteration
-    /// so the bookkeeping vectors stay bounded by the live
-    /// per-renderer connection count, not the total connections
-    /// ever opened.  Dropping a finished `JoinHandle` is
-    /// equivalent to joining (the OS thread state is already
-    /// reaped — see std lib docs), so we don't need to call
-    /// `.join()` here.
+    /// Reap teardown threads. The WS and SSE forwarders retire each handle
+    /// when its feedback channel is disconnected and its queue is empty.
     fn cleanup_finished(&mut self) {
-        self.ws_handles
-            .retain(|_, handle| handle.thread.as_ref().is_none_or(|t| !t.is_finished()));
-        self.sse_handles
-            .retain(|_, handle| handle.thread.as_ref().is_none_or(|t| !t.is_finished()));
         self.pending_teardowns.retain(|t| !t.is_finished());
     }
 }

@@ -743,3 +743,87 @@ fn cold_fallback_id_reads_share_ancestry_and_borrow_the_active_path() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn manual_foreign_candidates_share_the_complete_or_stopped_physical_prefix() {
+    let mut dom = EcsDom::new();
+    let (host, root, slot) = manual_host(&mut dom);
+    let foreign = elem(&mut dom, "p");
+    let [first, second, local] = std::array::from_fn(|_| elem(&mut dom, "i"));
+    assert!(dom.append_child(foreign, first));
+    assert!(dom.append_child(foreign, second));
+    assert!(dom.append_child(host, local));
+    dom.slot_assign(slot, vec![first, local, second]).unwrap();
+    for broken in [false, true] {
+        if broken {
+            dom.set_slot_predecessor_fixture(second, None);
+        }
+        let (members, stop) = dom.checked_physical_children(foreign);
+        assert!(members.contains(&first));
+        assert_eq!(members.contains(&second), !broken);
+        for warm in [false, true] {
+            dom.retire_root_projection_fixture(root);
+            if warm {
+                assert_eq!(dom.prepare_flat_tree_parent(first), Some(foreign));
+            }
+            let before = dom.checked_membership_work_fixture(foreign)[0];
+            assert_eq!(dom.checked_composed_children(slot), (vec![local], stop));
+            assert_eq!(
+                dom.checked_membership_work_fixture(foreign)[0] - before,
+                usize::from(!warm)
+            );
+        }
+    }
+}
+
+#[test]
+fn prepared_inverse_yields_to_assignment_fallback_and_shadow_redirection() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let light = elem(&mut dom, "b");
+    assert!(dom.append_child(host, light));
+    assert_eq!(dom.prepare_flat_tree_parent(light), Some(host));
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let slot = elem(&mut dom, "slot");
+    let fallback = elem(&mut dom, "i");
+    assert!(dom.append_child(root, slot));
+    assert!(dom.append_child(slot, fallback));
+    let check = |dom: &mut EcsDom, assigned: bool| {
+        for _ in 0..2 {
+            assert_eq!(
+                dom.prepare_flat_tree_parent(light),
+                assigned.then_some(slot)
+            );
+            assert_eq!(
+                dom.prepare_flat_tree_parent(fallback),
+                (!assigned).then_some(slot)
+            );
+            assert_eq!(dom.prepare_flat_tree_parent(slot), Some(host));
+            assert_eq!(dom.prepare_flat_tree_parent(root), None);
+        }
+    };
+    check(&mut dom, false);
+    dom.slot_assign(slot, vec![light]).unwrap();
+    check(&mut dom, true);
+    dom.slot_assign(slot, vec![]).unwrap();
+    check(&mut dom, false);
+    dom.world_mut()
+        .insert_one(light, crate::PseudoElementMarker)
+        .unwrap();
+    assert_eq!(dom.prepare_flat_tree_parent(light), None);
+    dom.set_shadow_redirect_fixture(host, host);
+    assert_eq!(dom.prepare_flat_tree_parent(slot), None);
+    dom.set_shadow_redirect_fixture(host, root);
+    assert_eq!(dom.prepare_flat_tree_parent(slot), Some(host));
+    assert!(dom.destroy_entity(root));
+    assert_eq!(dom.prepare_flat_tree_parent(slot), None);
+    assert_eq!(dom.prepare_flat_tree_parent(light), Some(host));
+}

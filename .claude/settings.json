@@ -1,4 +1,36 @@
 {
   "disableClaudeAiConnectors": true,
-  "skillListingMaxDescChars": 200
+  "skillListingMaxDescChars": 200,
+  "permissions": {
+    "deny": [
+      "Workflow"
+    ]
+  },
+  "skillOverrides": {
+    "claude-api": "off",
+    "claude-approvals": "off",
+    "dataviz": "off",
+    "deep-research": "off",
+    "design": "off",
+    "design-sync": "off",
+    "fewer-permission-prompts": "off",
+    "plugin-authoring": "off",
+    "run": "off",
+    "run-skill-generator": "off",
+    "schedule": "off",
+    "update-config": "off",
+    "anthropic-skills:built-in-browser": "off",
+    "anthropic-skills:chrome-browser": "off",
+    "anthropic-skills:computer-use": "off",
+    "anthropic-skills:deep-research": "off",
+    "anthropic-skills:docs": "off",
+    "anthropic-skills:docx": "off",
+    "anthropic-skills:google-workspace": "off",
+    "anthropic-skills:import-memory": "off",
+    "anthropic-skills:morning": "off",
+    "anthropic-skills:pdf": "off",
+    "anthropic-skills:pptx": "off",
+    "anthropic-skills:skill-creator": "off",
+    "anthropic-skills:xlsx": "off"
+  }
 }

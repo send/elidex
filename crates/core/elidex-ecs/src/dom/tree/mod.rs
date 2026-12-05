@@ -16,6 +16,7 @@
 //! `pub(super)`, which from here resolves to the `dom` module).
 
 mod admission;
+mod membership;
 mod mutation;
 pub use mutation::FragmentInsertion;
 mod navigation;
@@ -69,8 +70,15 @@ impl EcsDom {
             .unwrap_or_default()
     }
 
-    /// Mutate an entity's `TreeRelation` component in-place.
+    pub(super) fn set_descendant_version(&mut self, entity: Entity, version: u64) {
+        if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
+            rel.inclusive_descendants_version = version;
+        }
+    }
+
+    /// Change physical links, invalidating every previously checked prefix.
     pub(super) fn update_rel(&mut self, entity: Entity, f: impl FnOnce(&mut TreeRelation)) {
+        self.advance_link_revision();
         if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
             f(&mut rel);
         }
