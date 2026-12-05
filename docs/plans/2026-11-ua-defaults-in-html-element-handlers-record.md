@@ -657,3 +657,17 @@ completion condition, so the map is an operative input and not record. Moved byt
     `#11-sandbox-flag-set-sources` as the receiver of the census of entries with no F9 stamp (Window document roots
     created without one), as a facet of that slot, not a new slot. §9.6 (33)'s candidate line records the ruling.
   - *Inputs and status*: header and a rev 5.4 status paragraph.
+- **Rev 5.4.1 (2026-12-06)** — folds the focused re-check of rev 5.4 (Step 4.5 on `cc2d8644`: CRIT 0 / IMP 0 / MIN 3,
+  not structural; the seven items it checked, F5-N1 – F5-N6 and PM 1416 item 3, all resolved), and nothing else. No
+  ruling is overturned and none is asked for.
+  - *N7 [MIN]* ("no (second) predicate" collided with F5-N2's predicate; the sketch's input type was undefined):
+    §1.1's facts table, §5.3 F4-1e and §9.4 line 7 now say "no second exposing query" (F16's query is not created a
+    second time); §1.1's sketch has `when: (ElementFact, fn(&HintInput) -> bool)`, the `HintInput` being the output
+    of the one fill path for that member.
+  - *N8 [MIN]* (PM 1416 item 3 missing from the ratified inputs): §0.2 has a row for it (the existing slot
+    `#11-sandbox-flag-set-sources`, a facet, no new slot; the pmo checks whether the slot's body already holds the
+    per-entry census).
+  - *N9 [MIN]* (rev 5.3's "or the plan stops" was lost): §5.3 F4-1e states that a value unreachable for a cause
+    outside the facet's scope, e.g. a DOM with no document root at all, stops the plan and goes to the PM. PM 1416's
+    ruling is not reopened.
+  - *Inputs and status*: header and a rev 5.4.1 status paragraph.

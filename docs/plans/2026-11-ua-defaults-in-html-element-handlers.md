@@ -5,12 +5,18 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 5.4, 2026-12-06 (rev 5.3 is `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
+its own plan-memo and `/elidex-plan-review` before code. Rev 5.4.1, 2026-12-06 (rev 5.4 is `cc2d8644`, rev 5.3 `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
 `3df66f29`, rev 5 `22a57d65`, rev 4.1 `b70053aa`, rev 4 `8cfc69e6`).
 Branch
 `layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
-for rev 4, and not moved by rev 5, rev 5.1, rev 5.2, rev 5.3 or rev 5.4; rev 3 was written at `c1c71c31`, revs 1 – 2 at
+for rev 4, and not moved by rev 5, rev 5.1, rev 5.2, rev 5.3, rev 5.4 or rev 5.4.1; rev 3 was written at `c1c71c31`, revs 1 – 2 at
 `301eae83`). Rev 5.3 adds a drift record measured at origin/main `99032917` (§0.3a). **Docs only.**
+
+**Status (rev 5.4.1).** Rev 5.4.1 folds the three MINs of the focused re-check of rev 5.4 (N7 – N9), and nothing
+else. No ruling is overturned and none is asked for. The forced value's predicate reads the `HintInput` the one fill
+path gives for its member (§1.1's sketch), and "no second predicate" is now "no second exposing query" (§1.1's
+facts table, §5.3, §9.4 line 7; N7). §0.2 lists PM 1416 item 3 (N8). §5.3 F4-1e stops the plan, to the PM, on a
+cause of unreachability outside the facet's scope (N9). Rev 5.4's status follows, unchanged.
 
 **Status (rev 5.4).** Rev 5.4 folds the focused re-check of rev 5.3 (Step 4.5: no CRIT, one IMP, five MINs, no
 structural finding; F5-N1 – F5-N6) and one PM ruling (PM 1416 item 3), and nothing else. No ruling is overturned.
@@ -282,6 +288,11 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
   program that takes render-phase constructs out of the DOM tree relation, generated content and the table fixup
   among them, and the two direct writers of `PseudoElementMarker` have it as their receiver (PM 1385). This memo
   cites the slot where rev 5.1 named P2 for generated content (§1.1, §9.5) and decides nothing of that program.
+- **PM 1416 item 3 (2026-12-03; rev 5.4)** — the receiver of the census of entries with no F9 stamp (the entries
+  that create a Window document root without one) is the existing slot `#11-sandbox-flag-set-sources` (program
+  `IBP-sandbox`); the census is added to that slot as a facet, and no new slot is created. I35 names the slot. The
+  pmo, before writing the facet, checks whether the slot's body already holds the per-entry census, and writes
+  nothing if it does (rev 5.4.1; N8).
 
 ### §0.3 Facts measured at `fda881fb`
 
@@ -964,10 +975,11 @@ HtmlElementHandler                      (crates/core/elidex-plugin; one per elem
         hints:   [HintMapping (NEW) { deps: [HintDep (NEW)], status, map: fn(&HintInput (NEW), &mut HintSink (NEW)) }]
                     HintDep = Attr(name) | Fact(ElementFact (NEW))             // D-4: everything the mapping reads
         forced:  [ForcedValue (NEW) { status, property, value,
-                                      when: (ElementFact, fn(&<the fact's resolved value>) -> bool) }]
+                                      when: (ElementFact, fn(&HintInput) -> bool) }]
                                         // D-1's third kind; F4-1e (rev 5.1), after F4-3b, which creates ElementFact
                                         //   (rev 5.3); the computed value (D-1). `when` is a member and a predicate
-                                        //   over its resolved value; the polarity is in the predicate (`audio`'s:
+                                        //   over the `HintInput` the one fill path gives for that
+                                        //   member (deps = that member only; rev 5.4.1, N7); the polarity is in the predicate (`audio`'s:
                                         //   *not* exposing). A member is a valued fact, not a flag (rev 5.4, F5-N2)
         shadow:  Option<UaShadowTemplate (NEW; E26 D7's)>   // shape + UA shadow sheet; rules owned by scope (D-11)
 
@@ -1307,7 +1319,7 @@ copy.
 | the legacy colour parser | `presentational.rs:262`–`:420` (`:275`–`:394` at `99032917`) | stays in `elidex-dom-compat` (only compat mappings use it). The three slots rev 5.2 said it keeps are closed (#801, #840, #843; §0.3a Dr-4), so it moves with no open slot of its own (rev 5.3; R5 Ax5 MIN-5) |
 | element states in rule selectors | `ElementState` and its writers (B18) | read by the matcher as today; no store is added |
 | the forced-value step (`ForcedValue`; D-1; F4-1e) | `adjust_display` (`crates/css/elidex-style/src/resolve/mod.rs:182`, called from `build_style_for_subject` at `:171`), which rewrites computed `display` after the cascade for CSS Display 3 §2.7, §2.8 and Appendix B; its `UnusualHtml` input comes from `element_subject`'s tag list (`walk.rs:93`–`:124`, `audio` at `:107`). The lines are the same at `f648708f` and `99032917` (`walk.rs`: `:92`, `:106`) | **beside it and after it; neither reused, merged nor moved** (rev 5.3; R5 Ax1 MIN-1; D-1 gives the lens). The forced-value step is the last write of its property's computed value, so for `display` it runs after `adjust_display` and before the style is stored. `adjust_display` stays what it is, CSS's rule for every element; a forced value is handler data and is not written into it. `element_subject`'s tag list is a classification by element kind held off the seam, but it is not a UA default (it serves CSS Display Appendix B) and this program does not move it (§9.6 (33)) |
-| the forced value's condition, *exposing a user interface* (`ElementFact`) | IBP F16's query in `elidex-ecs` (NEW there, `IBP-classify`'s; IBP `:1187`), over the element's `controls` attribute and F10 | **reused; no second predicate.** The member of the closed set names that query and its inputs (I34); the cascade calls it by the path that fills a hint's fact. Neither `elidex-plugin` nor the `audio` handler tests `controls` or scripting itself |
+| the forced value's condition, *exposing a user interface* (`ElementFact`) | IBP F16's query in `elidex-ecs` (NEW there, `IBP-classify`'s; IBP `:1187`), over the element's `controls` attribute and F10 | **reused; no second exposing query.** The member of the closed set names that query and its inputs (I34); the cascade calls it by the path that fills a hint's fact. Neither `elidex-plugin` nor the `audio` handler tests `controls` or scripting itself |
 
 ---
 
@@ -2578,7 +2590,7 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   policy. T-FORCE, and the test that pins the population. That population is empty, unless `IBP-ua-display` built
   the `audio` force before F4-1e's base, in which case F4-1e moves it as one source (I14), adds the *exposing a user
   interface* member to the set with it — the member names IBP F16's query and that query's inputs, and adds no
-  predicate — and the census records no change. **The condition's inputs** (I34, I35). The inputs of every forced
+  second exposing query — and the census records no change. **The condition's inputs** (I34, I35). The inputs of every forced
   value's condition join the dependency set of I11, and T-DEP reads forced values as it reads candidates. T-FORCE has
   a dynamic cell: an input is changed by its production writer after a first resolution, and the next resolution
   gives the other value. Where a force exists, the census takes a cell for each value of its condition at each entry
@@ -2586,7 +2598,10 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   and `setAttribute`, and the scripting state through the entry's own document-root creation — and records a value
   an entry cannot reach as unreachable, with the command and a receiver: for a DOM with no F9 stamp (a Window
   document root created without one), `#11-sandbox-flag-set-sources`, as a facet of that slot (F9's writer set,
-  `IBP-sandbox`'s; IBP `:1179`), not a new slot (PM 1416 item 3; I35). It builds no force for any element: the `audio` force is `IBP-ua-display`'s repair
+  `IBP-sandbox`'s; IBP `:1179`), not a new slot (PM 1416 item 3; I35). A value unreachable for a cause outside that facet's scope (the entries that
+  create a Window document root without a stamp) — for example a DOM with no document root at all — has no receiver
+  here: the plan stops and the case goes to the PM before code (TODO 先送り禁止); this does not reopen PM 1416's
+  ruling (rev 5.4.1; N9). It builds no force for any element: the `audio` force is `IBP-ua-display`'s repair
   (D-1). **Its landing report names the record it triggers**: the annotation of IBP `:1186`, owed by the PM / pmo at
   this slice's landing and not before (§9.3; PM 1377), so that the trigger is an obligation of the slice and not
   prose in §9.3 alone.
@@ -3086,7 +3101,7 @@ written, points to
      (D-1; PM 1377 (user), rev 5.2). If it lands after F4-1e, it writes the force as data on `audio`'s handler, and
      with it the *exposing a user interface* member of the closed set of declared facts, as that member's first
      declarer: the member names F16's query and its inputs (rev 5.3; D-1, I34). It creates neither the kind nor the
-     set, which exist by then (F4-1e; F4-3b), and adds no second predicate. In that order the PR also owns T-FORCE's
+     set, which exist by then (F4-1e; F4-3b), and adds no second exposing query. In that order the PR also owns T-FORCE's
      **Where a force exists** cells: the dynamic cell that toggles `controls` through its production writer (the
      parser, `setAttribute` / `removeAttribute`) in both directions, and I35's per-entry cells, each value of the
      condition at each entry through the input's production writer, a value an entry cannot reach recorded
