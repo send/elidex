@@ -766,9 +766,9 @@ pub(super) fn native_html_element_get_style(
 
 /// `window.getComputedStyle(element[, pseudoElt])` (CSSOM §7.2).  Returns
 /// a fresh read-only `CSSStyleDeclaration` (Computed source) wrapper for
-/// `element`.  The `pseudoElt` arg is accepted but ignored — pseudo-element
-/// computed-value resolution is deferred (no current consumer queries
-/// pseudo styles via this API).
+/// `element`.  The `pseudoElt` arg is accepted but ignored, so a
+/// pseudo-element's computed values are never returned — a defect against
+/// CSSOM §7.2, whose receiver is slot `#11-get-computed-style-pseudo-element`.
 pub(super) fn native_window_get_computed_style(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
