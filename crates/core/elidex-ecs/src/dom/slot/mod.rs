@@ -309,7 +309,7 @@ impl EcsDom {
     /// CSS Shadow 1 §4.1: follow verified flat edges to this world's primary document.
     /// A local edge can survive below suppressed fallback without reaching that document.
     #[must_use]
-    pub fn in_document_flat_tree(&self, mut node: Entity) -> bool {
+    pub fn in_document_flat_tree(&mut self, mut node: Entity) -> bool {
         let Some(document) = self.document_root() else {
             return false;
         };
@@ -318,7 +318,7 @@ impl EcsDom {
             if !seen.insert(node) {
                 return false;
             }
-            let Some(parent) = self.flat_tree_parent(node) else {
+            let Some(parent) = self.prepare_flat_tree_parent(node) else {
                 return false;
             };
             node = parent;

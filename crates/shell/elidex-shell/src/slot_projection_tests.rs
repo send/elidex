@@ -161,3 +161,78 @@ fn detached_clones_acquire_only_destination_assignments() {
     ",
     );
 }
+
+#[test]
+fn retained_cssom_sibling_reads_reuse_checked_prefixes_32() {
+    retained_sibling_reads(32);
+}
+
+#[test]
+fn retained_cssom_sibling_reads_reuse_checked_prefixes_64() {
+    retained_sibling_reads(64);
+}
+
+fn retained_sibling_reads(width: usize) {
+    let mut p = build_pipeline_interactive("<div id='p' style='font-size:19px'></div>", "");
+    eval(
+        &mut p,
+        &format!(
+            r"
+            var list = document.getElementById('p'), ds = [], nodes = [];
+            for (var i = 0; i < {width}; i++) {{
+                var node = document.createElement('i');
+                list.appendChild(node); nodes.push(node); ds.push(getComputedStyle(node));
+            }}
+            function checkFont(decl, expected) {{
+                var actual = decl.getPropertyValue('font-size');
+                if (actual !== expected) throw new Error('expected '+expected+' got '+actual);
+            }}
+            window.readAll = function() {{ ds.forEach(d => checkFont(d, '19px')); }};
+            window.moveOut = function() {{ list.removeChild(nodes[0]); checkFont(ds[0], ''); }};
+            window.moveBack = function() {{ list.appendChild(nodes[0]); checkFont(ds[0], '19px'); }};
+            window.readMoved = function() {{ checkFont(ds[0], '19px'); }};
+        "
+        ),
+    );
+    re_render(&mut p);
+    p.dom.clear_checked_membership_fixture();
+    let parent = p.dom.find_by_id(p.document, "p").unwrap();
+    let parents: Vec<_> =
+        std::iter::successors(Some(parent), |&node| p.dom.get_parent(node)).collect();
+    assert_eq!(parents.last(), Some(&p.document));
+    let sum: usize = parents
+        .iter()
+        .map(|&node| p.dom.children_iter(node).count())
+        .sum();
+    assert_eq!(sum, width + 4);
+    let [cold_touches, warm_touches] = [true, false].map(|cold| {
+        let builds: Vec<_> = parents
+            .iter()
+            .map(|&n| p.dom.checked_membership_work_fixture(n)[0])
+            .collect();
+        let before = p.dom.checked_membership_work_fixture(parent);
+        let edges = p.dom.slot_work_fixture()[0];
+        eval(&mut p, "window.readAll()");
+        let visits = p.dom.slot_work_fixture()[0] - edges;
+        let after = p.dom.checked_membership_work_fixture(parent);
+        let touches = visits + after[1] - before[1];
+        assert_eq!(visits, if cold { sum } else { 0 });
+        assert_eq!(after[2] - before[2], width * parents.len());
+        for (&node, before_builds) in parents.iter().zip(builds) {
+            assert_eq!(
+                p.dom.checked_membership_work_fixture(node)[0] - before_builds,
+                usize::from(cold)
+            );
+        }
+        touches
+    });
+    assert_eq!(warm_touches, 0, "width {width}: warm sequential ID reads");
+    assert!(
+        cold_touches <= 3 * sum,
+        "width {width}: {cold_touches} cold touches for {sum} edges"
+    );
+    eval(&mut p, "window.moveOut()");
+    eval(&mut p, "window.moveBack()");
+    re_render(&mut p);
+    eval(&mut p, "window.readMoved()");
+}
