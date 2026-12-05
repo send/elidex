@@ -357,7 +357,9 @@ impl NetworkProcessState {
             .cancel_tokens
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if entries.len() >= self.max_concurrent_fetches {
+        // Raw senders can reuse IDs. Each queued request needs its own entry.
+        let key = (cid, fetch_id);
+        if entries.len() >= self.max_concurrent_fetches || entries.contains_key(&key) {
             if let Some(tx) = self.clients.get(&cid) {
                 let _ = tx.send(NetworkToRenderer::FetchResponse(
                     fetch_id,
@@ -367,7 +369,7 @@ impl NetworkProcessState {
             return;
         }
         let cancel = crate::CancelHandle::new();
-        entries.insert((cid, fetch_id), cancel.clone());
+        entries.insert(key, cancel.clone());
         drop(entries);
         self.waiting.push_back((cid, fetch_id, request, cancel));
         self.start_waiting_fetches(client);
@@ -617,6 +619,54 @@ mod tests {
             .worker_done_rx
             .recv_timeout(Duration::from_secs(5))
             .unwrap();
+    }
+
+    #[test]
+    fn duplicate_admission_preserves_the_original_queued_fetch() {
+        use std::io::{Read, Write};
+        let client = Arc::new(crate::broker::tests::test_client());
+        let mut state = NetworkProcessState::new(2);
+        // Model two workers winding down with their admission slots released.
+        state.active_workers = 2;
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cid = 1;
+        let id = FetchId::next();
+        state.clients.insert(cid, tx);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let original = Request {
+            method: "GET".into(),
+            url: format!("http://{}/original", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+            ..Request::default()
+        };
+        state.handle_fetch(cid, id, original, &client);
+        let signal = state.cancel_tokens.lock().unwrap()[&(cid, id)].clone();
+
+        for _ in 0..=MAX_CONCURRENT_FETCHES {
+            state.handle_fetch(cid, id, Request::default(), &client);
+            assert_eq!(state.waiting.len(), 1);
+            assert!(state.cancel_tokens.lock().unwrap()[&(cid, id)].same_signal(&signal));
+            assert!(
+                matches!(rx.try_recv(), Ok(NetworkToRenderer::FetchResponse(rid, Err(_))) if rid == id)
+            );
+        }
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 1024];
+            assert!(stream.read(&mut buf).unwrap() > 0);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        state.active_workers -= 1;
+        state.start_waiting_fetches(&client);
+        let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            matches!(reply, NetworkToRenderer::FetchResponse(rid, Ok(response)) if rid == id && response.status == 200)
+        );
+        server.join().unwrap();
     }
 
     /// Slot #10.6a (Copilot R2 HX10) regression: a single
