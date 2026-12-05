@@ -14,7 +14,7 @@ PM の仕事は **決める / user に上げる / merge を検証する / 記録
 要約の引き継ぎ prompt は手順の代わりにならない — 引き継ぎ prompt は「`/pm` を起動せよ」と
 §10.2 の未完了一覧だけを持つ。
 
-**参照 file**: §2 の一部・§3.4・§3.5・§4・§5・§6・§9・§10.1 の本文は、本 file と同じ dir の別 file にある (節番号はそのまま)。見出しの下の「読む時」に当たったら、その file を Read してから進む — 見出しだけを見て記憶で進めない。
+本文の置き場が別 file だと書いてある見出しでは、見出しの下の「読む時」に当たったら、その file を Read してから進む — 見出しだけを見て記憶で進めない。
 
 ## 本 skill が書かないもの (SSoT はそれぞれ 1 箇所)
 
@@ -31,6 +31,7 @@ PM の仕事は **決める / user に上げる / merge を検証する / 記録
 | repo に依らない判断・確認・検証・測定・止まり方・引き継ぎの一般則 (lens block と `lens-attest.sh`、根拠の段、規則の読みの先例、relay の本文、承認前の全文読み、claim の確かめ、0 件の control、時刻の変換、測定の作法、PID での停止、`止まる理由`、引き継ぎの繰り越し照合) | `~/.claude/CLAUDE.md`「判断と確認」「検証の作法」「並行セッション」「止まり方と引き継ぎ」(PM 736 で `/pm` §12 と `/drive` §8 / §10 から移した) |
 | PR の review の段 (`/code-review` の effort) | repo `.claude/skills/pre-push/SKILL.md` Stage 4 の表 |
 | 定期チェック (homing / browser sweep / overdue scan) の中身と control | `~/.claude/agents/pmo.md`「担当」の定期チェックと、各道具の docstring |
+| §3.4・§4・§5・§9・§10.1 と、§2 の PM が Codex session を起こす場面の本文 | `.claude/skills/pm/merge.md` (§4・§5)・`.claude/skills/pm/roles.md` (§3.4)・`.claude/skills/pm/lanes.md` (§9・§10.1・Codex session を起こす場面) |
 
 ## 0. 置き場所 (固定値)
 
@@ -122,7 +123,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
   - (b) **記録の pmo** — 行 1〜13 の値がそろい、行 9 の triage を PM が決めた後に起こす。**foreground (同期の Agent 呼び出し) で起こし**、返るまで PM は何も決めず queue にも触らない (§7)。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。着地 (§5) を含む pass では、§5 の手順 4 の stale-claim の grep と control も同じ依頼に入れる (記録の後に走らせ、hit と control を報告で返させる)。queue の項目で「PM 判断待ち」で止まって返ったら、PM が決めて、止まった先頭の項目を直接書き直し (§7)、次の記録の pmo に渡す (急ぐ時は同じ pass でもう 1 体)。
   - (c) **照合の pmo** — 日の区切りと、番号の道具 (§7.4) が拒んだ時に起こす。`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる (書き換えはさせない)。直し方は PM が決め、次の記録の pmo に渡す。
   - pass の間の決定 (lane への答え、merge の go 等) は queue に足すだけで、次の記録の pmo がまとめて書く。
-- **PM が Codex session を起こす場面** (Codex driver の gate 依頼 (PM 994)、Claude の budget で plan-review の gate が翌日に延びる時の下見 (PM 948)、architect の second opinion (PM 1355)): 読む時 = そのどれかが来たら、session を起こす前に同じ dir の `codex-sessions.md` を読む。
+- **PM が Codex session を起こす場面** (Codex driver の gate 依頼 (PM 994)、Claude の budget で plan-review の gate が翌日に延びる時の下見 (PM 948)、architect の second opinion (PM 1355)): 読む時 = そのどれかが来たら、session を起こす前に `.claude/skills/pm/lanes.md` の「PM が Codex session を起こす場面」を読む。
 - Codex driver の lane は行 6 の lane として扱い、読んだ verdict を Orca で driver に渡す (PM 912 / 913)。
 
 ## 3. 役割の境界
@@ -176,23 +177,46 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 
 ### 3.4 relay・記録・who-asks / who-edits
 
-> **本文は同じ dir の `roles.md`**。読む時: user の答えを lane に relay する時、user の承認が要るもの (repo `CLAUDE.md` の文言、`~/.claude/**` の変更) を扱う時。
+> **本文は `.claude/skills/pm/roles.md`**。読む時: user の答えを lane に relay する時、user の承認が要るもの (repo `CLAUDE.md` の文言、`~/.claude/**` の変更) を扱う時。
 
 ### 3.5 委譲 — 誰が書くか
 
-> **本文は同じ dir の `roles.md`**。読む時: 何かの書き手を決める時 (brief を出す・記録を pmo に渡す前) と、PM が自分で何かを書こうとした時。
+| 書くもの | 書き手 | PM がすること |
+|---|---|---|
+| 台帳 (slot / landings)、`$PF` の決定行と pass 表、archive への移送、`$PFI` の行、MEMORY Active state、landing リストの適用 | **pmo** | 決定の本文・番号・出典 (`<path>:<lines> @ <sha>` か lane の file:line) を渡し、報告の表を読む |
+| homing / browser sweep / overdue scan | **pmo** | 件数と control を読み、判断の要る hit を裁く |
+| plan / code / doc / citation / review 後の fix 適用 / 道具の作成 | global 表の型 (coder / designer …) | brief と verdict |
+| repo `CLAUDE.md` の user 承認済み hunk | **PM** (例外 1) | §3.4 |
+| merge 可否の確認 (§4) | **PM** (例外 2) | 自分で走らせる |
+| global `~/.claude/**` の変更 | PM か coder (user OK の後) | §3.4 |
+| 未記録の決定の queue (`$PMD/handoff/pmo-queue.md`) | **PM** (例外 3、PM 1434) | §7。記録の pmo が走っていない時だけ、追記と、止まった先頭の項目の書き直し。項目を消すのは記録の pmo |
+
+- pmo が「PM 判断待ち」で返した項目は PM が決めて pmo に戻す (queue の項目なら止まった先頭の項目を書き直す、§7)。pmo の判断を待たずに PM が自分で書き直さない。
+- 「数行だから自分で速い」は委譲の合図。PM が `$PF` や台帳に Bash で書いていたら止めて pmo に渡す
+  (PM 452 — pmo ができた後も PM が書き続けた)。
 
 ## 4. Merge 検証 → "merge at head <sha>"
 
-> **本文は同じ dir の `merge.md`**。読む時: driver から「CI green、review loop 終了、head `<sha>`」を受けたら、`merge at head <sha>` を出す前。PM が起こした PR を merge する前も同じ。
+> **本文は `.claude/skills/pm/merge.md`**。読む時: driver から「CI green、review loop 終了、head `<sha>`」を受けたら、`merge at head <sha>` を出す前。PM が起こした PR を merge する前も同じ。
 
 ## 5. 着地 (merge commit の報告を受けたら)
 
-> **本文は同じ dir の `merge.md`**。読む時: merge commit の報告を受けた時と、§2 行 1 で台帳に未記載の merge を見つけた時。
+> **本文は `.claude/skills/pm/merge.md`**。読む時: merge commit の報告を受けた時と、§2 行 1 で台帳に未記載の merge を見つけた時。
 
 ## 6. Budget
 
-> **本文は同じ dir の `budget.md`**。読む時: §2 行 2 の state が yellow / red の時、その日の自己 cap を決める・近づく・達した時、lane を新しく起こす・fan-out を始める前。
+- hook の yellow / red は **ペースの信号**。運用上の上限は **PM がその日の朝に決めて `$PF` に書いた自己 cap**
+  (PM 178)。cap は日ごと (`budget_today`)、週の reset とは別 (11-03 の訂正)。reset の時刻は
+  `usage-pace.py status` の `next_reset` (JST の ISO) をそのまま使う (`resets_at` の epoch を自分で変換しない)。
+- 自己 cap に近づいたら: 新しい単位を始めない。**走行中の agent は止めない** (PM 321)。lane は単位の境界で
+  済 / 残を報告して止まる。
+- yellow の日: 新しい fan-out をしない。lane の agent は 1 体ずつ。skill 既定の fan-out (plan-review / review の 5 軸) も
+  1 軸ずつ回す (PM 504 — 走行中の agent は止めない (PM 321) ので、軸の境目を止まれる点にする)。
+  `model` を既定より下げない (hook `agent-model-floor.py` が deny)。
+- Codex driver の lane の独立 Codex session の gate (PM 994) は Codex 側の消費で、Claude の cap に数えない。relay の Claude 側の token は数える (PM 912)。
+- Claude の budget で止まるのは Claude 側の単位 (Claude lane の driver、helper の gate、plan-review、PM、pmo) だけ。本節の止まる規則 (lane は止まる・新しい作業は翌日を含む) は Claude 側の単位にだけ効き、Codex lane だけが gate の要らない作業を続ける (PM 945)。
+- cap 到達: 新しい作業は翌日。削る lane の選択は範囲の取捨なので user。`enforce` mode は user の OK でのみ。
+- 5 本目の session は勧めない。空いた lane に parked lane を渡す。
 
 ## 7. 記録
 
@@ -304,13 +328,13 @@ archive・索引・glob (`PORTFOLIO-*.md`) からは読まない (archive も `N
 
 ## 9. Kickoff brief (lane を起こす・再開させる時)
 
-> **本文は同じ dir の `lanes.md`**。読む時: lane (architect を含む) を起こす・再開させる brief を書く前。
+> **本文は `.claude/skills/pm/lanes.md`**。読む時: lane (architect を含む) を起こす・再開させる brief を書く前。
 
 ## 10. Handoff
 
 ### 10.1 lane handoff
 
-> **本文は同じ dir の `lanes.md`**。読む時: lane が handoff を書いたと報告した時、lane の clear / restart を user に伝える前。
+> **本文は `.claude/skills/pm/lanes.md`**。読む時: lane が handoff を書いたと報告した時、lane の clear / restart を user に伝える前。
 
 ### 10.2 PM handoff (`$PF` に新しい block、pmo が書く)
 

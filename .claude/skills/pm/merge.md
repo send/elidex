@@ -1,6 +1,4 @@
-# pm 参照 — merge 検証と着地
-
-`SKILL.md` (`/pm`) の §4・§5 の本文。節番号は `SKILL.md` と同じで、`/pm` §4 等の参照はここを指す。いつ読むかは `SKILL.md` の同じ見出しの下にある。
+# pm/merge.md — /pm §4・§5 の本文 (節番号は SKILL.md と同じ)
 
 ## 4. Merge 検証 → "merge at head <sha>"
 
