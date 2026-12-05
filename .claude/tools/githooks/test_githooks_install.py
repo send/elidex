@@ -29,6 +29,14 @@ load = lib.load
 read = lib.read
 # The shim's first command (PR-2a plan §4.2, the shim): the push's shell options off, no fd closed (gate-dbec68d7, PM 1506).
 SHIM_SET = "set +x +e +u +f +C\n"
+# Its second: every function named after a command the shim runs dropped (§4.2; amended 2026-12-05 by #883, gate-dbec68d7, PM 1506).
+SHIM_UNSET = "unset -f basename git sed printf echo\n"
+
+
+def _exported(name, body):  # a function exported under both names bash uses (5.x; Apple's 3.2), as in test_githooks_admission.py
+    return {"BASH_FUNC_%s%%%%" % name: body, "__BASH_FUNC<%s>()" % name: body}
+
+
 # H12's shim states (§6): the push's environment. bash takes options from SHELLOPTS; dash takes none from it, and no
 # shell here imports IFS (the row checks that it stays so).
 SHIM_STATES = {
@@ -38,6 +46,10 @@ SHIM_STATES = {
     "SHELLOPTS=noglob": {"SHELLOPTS": "noglob"}, "SHELLOPTS=noclobber": {"SHELLOPTS": "noclobber"},
     "SHELLOPTS=all five BASH_XTRACEFD=1": {"SHELLOPTS": "xtrace:errexit:nounset:noglob:noclobber", "BASH_XTRACEFD": "1"},
     "IFS=2/": {"IFS": "2/"},
+    # Exported functions (bash run as `sh` imports them; dash does not): `basename` makes the hook's name pre-commit,
+    # `git` answers nothing and succeeds.
+    "function basename": _exported("basename", "() { echo pre-commit; }"),
+    "function git": _exported("git", "() { return 0; }"),
 }
 
 
@@ -261,8 +273,10 @@ class Shim(Base):
         names = sorted(cases)
         on5 = tuple(n for n in names if n.startswith("bash 5") and "BASH_XTRACEFD=1" in n and not n.endswith("no ref"))
         errexit = tuple(n for n in names if n.startswith("bash") and "errexit" in n and n.endswith("no ref"))
-        self.assertTrue(on5 and errexit, "no bash 5.x or no bash found: %r" % names)
+        funcs = tuple(n for n in names if n.startswith("bash") and ", function " in n and not n.endswith("no ref"))
+        self.assertTrue(on5 and errexit and funcs, "no bash 5.x or no bash found: %r" % names)
         self.row(SCRIPTS["shim.sh"], cases, [
+            (SHIM_UNSET, "", funcs),
             (SHIM_SET, "", on5 + errexit),
             (SHIM_SET, SHIM_SET.replace(" +x", ""), on5),
             (SHIM_SET, SHIM_SET.replace(" +e", ""), errexit),
