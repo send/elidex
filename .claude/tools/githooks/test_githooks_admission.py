@@ -4,6 +4,7 @@ docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md §6, class PrePushA
 are in githooks_testlib.py.
 """
 import importlib.util
+import json
 import os
 import re
 import secrets
@@ -36,6 +37,7 @@ PIN_FILE, READER = lib.PIN_FILE, lib.READER
 
 
 W_TAIL = "the ECS-mission ratchet did not run (the CI tools job still runs it)."
+END_MARK = "elidex pre-push: end of "  # the hook's end mark of <tmp>/admit.err (§4.3), up to its <tmp>
 O2_CAUSE = "warning: python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of "
 WORKTREE_REMEDY = "To run it at push: `mise install` in "
 BARE_REMEDY = "This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version."
@@ -63,6 +65,59 @@ BASHES = sorted({os.path.realpath(b) for b in (shutil.which("bash"), "/bin/bash"
 RAISING_READER = lib.READER_TEXT + "\n\ndef main():\n    raise RuntimeError('x22e: the reader raised')\n"
 SILENT_ZERO_READER = "def _guarded_main():\n    return 0\n"
 WRONG_LINE_READER = "import sys\n\n\ndef _guarded_main():\n    sys.stderr.write('python-pin: exit 2\\n')\n    return 1\n"
+# H6's end-mark readers: one puts a directory in the place of <tmp>/admit.err (the reader's stderr and the hook's mark go to
+# the replaced file), one ends its stderr without a newline.
+DIR_READER = ("import os, sys\n\n\ndef _guarded_main():\n    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'admit.err')\n"
+              "    os.remove(f)\n    os.mkdir(f)\n    sys.stderr.write('python-pin: exit 2\\n')\n    return 2\n")
+NO_NEWLINE_READER = ("import sys\n\n\ndef _guarded_main():\n    sys.stderr.write('python-pin: running: x 0.0.0 (refused)\\npython-pin: exit 1')\n"
+                     "    sys.stderr.flush()\n    return 1\n")
+# H12's controls (§6, *H12's controls*): number -> (label, [(kind, state, runs)]); kind "bash_env" (the state is a BASH_ENV
+# file's text), "env" (variables; a BASH_ENV among them is a file's text) or "env5" (as "env", on bash 5.x only). A run: "clean" (on the pin, the ratchet passes), "finding" (the stub ratchet exits 1),
+# "refused" (O2), "upper" (an upper-case diagnostic, O3), "exit2" (O4), "space2" (an exit line after a space, O3), "slow" (a
+# line for main 3 s after the first), "dir" (a directory in the place of admit.err before step 2 writes it, O7).
+def _exported(name, body):  # a function exported under both names bash uses (5.x; Apple's 3.2)
+    return {"BASH_FUNC_%s%%%%" % name: body, "__BASH_FUNC<%s>()" % name: body}
+
+
+H12_ROWS = {
+    1: ("set -C", [("bash_env", "set -C\n", ["finding"])]),
+    2: ("set -e", [("bash_env", "set -e\n", ["refused"])]),
+    3: ("nocasematch", [("bash_env", "shopt -s nocasematch\n", ["upper"])]),
+    4: ("glob options; aliases", [("bash_env", "shopt -s nullglob failglob extglob\nset -f -a\n", ["clean"]),
+                                  ("bash_env", "shopt -s expand_aliases\nalias git=false mktemp=false\n", ["clean"])]),
+    5: ("ERR and DEBUG traps", [("bash_env", "trap 'exit 9' ERR\nset -E\ntrap : DEBUG\n", ["refused"])]),
+    6: ("hash -p", [("bash_env", "hash -p /usr/bin/false git\nhash -p /usr/bin/false mktemp\n", ["clean"])]),
+    7: ("TMOUT", [("bash_env", "TMOUT=1\n", ["slow"])]),
+    8: ("a trace on fd 3", [("bash_env", "exec 3>>'@LOG@'\nBASH_XTRACEFD=3\nset -x\n", ["clean", "exit2"])]),
+    9: ("enable -n read", [("bash_env", "enable -n read\n", ["clean", "finding"])]),
+    10: ("readonly TMOUT, errexit", [("bash_env", "readonly TMOUT=900\nset -e\n", ["clean"])]),
+    11: ("FUNCNEST", [("bash_env", "export FUNCNEST=1\n", ["clean", "finding"])]),
+    12: ("readonly IFS", [("bash_env", "IFS=$'\\n\\t'\nreadonly IFS\n", ["clean", "space2"]), ("bash_env", "readonly IFS\n", ["clean", "space2"])]),
+    13: ("set -p, enable -n read", [("bash_env", "set -p\nenable -n read\n", ["finding"])]),
+    14: ("an exported read", [("env", _exported("read", '() { builtin read -t 1 "$@"; }'), ["slow"])]),
+    15: ("an exported python3", [("env", _exported("python3", "() { echo f; }"), ["finding"])]),
+    16: ("SHELLOPTS; BASHOPTS", [("env", {"SHELLOPTS": "errexit:noclobber"}, ["finding", "refused"]),
+                               ("env5", {"BASHOPTS": "nocasematch"}, ["upper"])]),
+    17: ("the unset line", [("env", {"TMOUT": "1"}, ["slow"]), ("env", {"FUNCNEST": "1"}, ["finding"]),
+                           ("env", {"POSIXLY_CORRECT": "1"}, ["dir"])]),
+    18: ("SHELLOPTS with privileged", [("env", {"SHELLOPTS": "privileged:errexit"}, ["refused"])]),
+    19: ("the marker, enable -n read", [("env", {"ELIDEX_PRE_PUSH_RESTARTED": "1", "BASH_ENV": "enable -n read\n"}, ["finding"])]),
+    20: ("exec or builtin replaced", [("bash_env", "enable -n exec\n", ["clean"]), ("bash_env", "builtin() { :; }\n", ["clean"])]),
+}
+H12_FAKES = {
+    "refused": "echo 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n",
+    "upper": "echo 'PYTHON-PIN: EXIT unavailable' >&2\nexit 1\n",
+    "exit2": "echo 'python-pin: exit 2' >&2\nexit 2\n",
+    "space2": "echo ' python-pin: exit 2' >&2\nexit 2\n",
+}
+# run -> (exit status, python3 runs, a message stderr must hold or None)
+H12_EXPECT = {
+    "clean": (0, 2, None), "finding": (1, 2, "the ECS-mission ratchet rejects"), "refused": (0, 1, "warning: python3 here is not the pin's version"),
+    "upper": (0, 1, "cannot start here, or did not reach the pin's reader (exit 1)"), "exit2": (1, 1, "malformed or unreadable"),
+    "space2": (0, 1, "cannot start here, or did not reach the pin's reader (exit 2)"), "slow": (1, 0, "pushing to main is not allowed"),
+    "dir": (1, 0, "cannot write "),
+}
+RESTART_FAILED = "elidex pre-push: error: cannot restart the hook under bash -p; refusing to judge the push"
 # H7's worktree reader: admits anything, whichever way it is run.
 ADMITTING_READER = ("import sys\n\n\ndef _guarded_main():\n    sys.stderr.write('python-pin: admitted 0.0.0\\n')\n    return 0\n\n\n"
                     "if __name__ == '__main__':\n    sys.exit(_guarded_main())\n")
@@ -86,13 +141,12 @@ class PrePushAdmission(Base):
         sc.git(sc.repo, "add", "-A")
         return sc.commit(sc.repo, "pinned", rev=True)
 
-    def bash_env(self, sc, env):
+    @staticmethod
+    def traced(t):
+        """H11's observation (§6, as amended): the hook's text behind the three-line prefix that turns xtrace on (PS4 with a
+        nonce drawn per run); the hook's own restart runs the file again, prefix included. (text, nonce)."""
         nonce = secrets.token_hex(8)
-        path = os.path.join(sc.root, "bash_env")
-        with open(path, "w") as f:
-            f.write("unset BASH_XTRACEFD\nPS4='+%s '\nset -x\n" % nonce)
-        env["BASH_ENV"] = path
-        return nonce
+        return "unset BASH_XTRACEFD\nPS4='+%s '\nset -x\n" % nonce + t, nonce
 
     def bash_env_file(self, sc, text):
         path = os.path.join(sc.root, "bash_env-" + secrets.token_hex(4))
@@ -108,8 +162,10 @@ class PrePushAdmission(Base):
 
     # H1 / H11 / H9 -------------------------------------------------------------------------------------------------
     def admitted_push(self, t, bash=None, second=False):
-        """H1's push (second=False) or H11's (second=True), traced: (rc, stderr, failed checks, problem keys)."""
-        sc = self.pushed(t)
+        """H1's push (second=False) or H11's (second=True), traced: (rc, stderr, failed checks, problem keys). The T5 wrapper
+        runs the traced text T as `bash <T> "$@"`; the push's environment carries no BASH_ENV."""
+        text, nonce = self.traced(t)
+        sc = self.pushed(text)
         c1 = sc.commit(sc.wt, "c1", rev=True)
         c2 = sc.commit(sc.wt, "c2", rev=True)
         sc.git(sc.wt, "tag", "t1", c1)
@@ -123,10 +179,9 @@ class PrePushAdmission(Base):
             head.append(sec)
         env = {"PATH": os.pathsep.join(head + [sc.path])}
         py = shutil.which("python3", path=env["PATH"])
-        nonce = self.bash_env(sc, env)
         rc, err = sc.push("wtb", "t1", "t2", env=env)
         log, calls = sc.py_log(), sc.calls()
-        problems = lib.xtrace_problems(err, nonce, py, log)
+        problems = lib.xtrace_problems(err, nonce, py, log, (os.path.join(sc.root, "under-test", "pre-push"), "origin", sc.remote))
         keys = {k for k, _ in problems}
         second_ran = bool(sec) and os.path.exists(os.path.join(sec, "second.log"))
         if second_ran:
@@ -296,6 +351,7 @@ class PrePushAdmission(Base):
                               ("%s: the reader's exit line is not before W" % spec, 0 <= err.find(EXIT1) < w),
                               ("%s: the reader's refusal detail is not before its exit line" % spec, 0 <= detail < err.find(EXIT1)),
                               ("%s: no worktree remedy" % spec, WORKTREE_REMEDY + sc.wt + "," in err),
+                              ("%s: the end mark shown" % spec, END_MARK not in err),
                               ("%s: the ratchet ran" % spec, not sc.calls()), ("%s: TMPDIR not empty" % spec, not sc.tmp_left()))
             return rc, err, out + isolation()
         return case
@@ -483,6 +539,40 @@ class PrePushAdmission(Base):
                "the ref moves") for p in (PIN_FILE, READER, RATCHET)],  # one blob read from the moving ref
             ('>"$tmp/$p" || copy_failed "cannot read $commit:$p"', '>"$tmp/$p" || true', tuple("unreadable " + p for p in (PIN_FILE, READER, RATCHET)))])
 
+    def test_h6_end_mark(self):  # H6, the end mark (§4.3): a read of admit.err that fails after its open is O7, not end of file
+        def run(bash, reader=None, py_body=None, git_dir=False):
+            def go(t):
+                sc = self.pushed(t)
+                sc.commit(sc.wt, "c")
+                head = [self.bash_first(sc, bash)] + ([self.fake_dir(sc, "python3", py_body)] if py_body else [])
+                if git_dir:  # the warning's `git rev-parse --show-toplevel` puts a directory in the place of admit.err
+                    real = shutil.which("git", path=sc.sb.env["PATH"])
+                    head.append(self.fake_dir(sc, "git", '#!/bin/sh\nif [ "$1 $2" = "rev-parse --show-toplevel" ]; then for f in "$TMPDIR"/elidex-pre-push.*/admit.err; do '
+                                                         'rm -f "$f"; mkdir "$f"; done; fi\nexec "%s" "$@"\n' % real))
+                env = {"PATH": os.pathsep.join(head + [sc.path])}
+                if reader:
+                    env["ELIDEX_GITHOOKS_COMMIT"] = self.pinned(sc, {READER: reader})
+                rc, err = sc.run_hook(sc.under_test("pre-push", t), env=env)
+                return rc, err, failed(("the ratchet ran", not sc.calls()), ("TMPDIR not empty", not sc.tmp_left()),
+                                       ("the end mark shown", END_MARK not in err))
+            return go
+
+        refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
+        for bash in BASHES:
+            with self.subTest(bash=bash):
+                cases = {
+                    "(i) a directory in its place, then exit 2": (run(bash, reader=DIR_READER), "cannot read"),
+                    "(ii) a directory in its place while W is worded (O2)": (run(bash, py_body=refusal, git_dir=True), "cannot read"),
+                    "(iii) the last line without a newline (O2)": (run(bash, reader=NO_NEWLINE_READER), None),
+                    "(iii) control, with the newline (O2)": (run(bash, reader=NO_NEWLINE_READER.replace("exit 1'", "exit 1\\n'")), None)}
+                for name, (fn, want) in sorted(cases.items()):
+                    res = fn(SCRIPTS["pre-push"])
+                    self.assertTrue(ok(res, want), "%s: %s" % (name, describe(res)))
+                    if name.startswith("(ii)"):
+                        self.assertNotIn(W_TAIL, res[1])
+                    if name.startswith("(iii)"):
+                        self.assertIn(O2_CAUSE, res[1])
+                        self.assertIn("python-pin: running: x 0.0.0 (refused)\n%s\n" % EXIT1, res[1])
 
     # The hook's own shell mode and the commands it runs besides python3 (a BASH_ENV, a PATH short of an external) ----------
     def test_o1_under_inherited_noclobber(self):  # a BASH_ENV `set -C`: admitted (O1), so the ratchet's finding rejects
@@ -661,6 +751,106 @@ class PrePushAdmission(Base):
                     "a diagnostic holding the exit line's text (O3)": (o3(bash), None),
                     "an exit line outside 1-3 (O6)": (o6(bash), "answered outside its contract")}, [
                     (EXIT_LINE_ARM, '"python-pin: exit "*) not_admitted x ;;', "an exit line outside 1-3 (O6)")])
+
+    # H12 (X22m): the start form, the class pin for shell state of the push that is not the hook's input --------------
+    def h12(self, text, rows, bashes=None):
+        """Run each of `rows` (H12_ROWS' numbers) on each bash (default BASHES) and start: [failure] — each a (row, bash,
+        start, message). A run with the state must give the exit status and the normalised fake-python3 log of the same run
+        without it, the run's message, and an empty TMPDIR (row 20: rejected, no run, TMPDIR empty)."""
+        out = []
+        for bash in bashes or BASHES:
+            sc = self.scratch()
+            sc.commit(sc.wt, "c")
+            hook = sc.under_test("pre-push", text)
+            five = self.bash_major(bash) >= 5
+            base = {}
+            for num in rows:
+                label, states = H12_ROWS[num]
+                for kind, state, runs in states:
+                    if kind == "env5" and not five:
+                        continue
+                    for run in runs:
+                        for start in ("file", "-c"):
+                            if (run, start) not in base:
+                                base[(run, start)] = self.h12_run(sc, bash, start, hook, text, run, None, None)
+                            got = self.h12_run(sc, bash, start, hook, text, run, kind, state)
+                            for msg in self.h12_judge(num, run, base[(run, start)], got, state):
+                                out.append((num, bash, start, "%s %s, %s: %s" % (label, state, run, msg)))
+        return out
+
+    @staticmethod
+    def bash_major(bash):
+        return int(subprocess.run([bash, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout.strip())
+
+    def h12_run(self, sc, bash, start, hook, text, run, kind, state):
+        """One run of the hook (`start`: `bash <hook> origin <url>`, or the shim's `bash -c <text> pre-push origin <url>`) with
+        the pushed-ref line on stdin. (rc, stderr, normalised python3 log, TMPDIR left)."""
+        sha = sc.git(sc.wt, "rev-parse", "HEAD")
+        env = {}
+        head = []
+        py_body = H12_FAKES.get(run)
+        if py_body:
+            head.append(self.fake_dir(sc, "python3", '#!/bin/sh\necho "$*" >> "%s"\n%s' % (os.path.join(sc.root, "h12-python3.log"), py_body)))
+        if run == "finding":
+            env["STUB_RATCHET_EXIT"] = "1"
+        if run == "dir":  # step 2's last blob read puts a directory in the place of admit.err before `: >` writes it
+            real = shutil.which("git", path=sc.sb.env["PATH"])
+            head.append(self.fake_dir(sc, "git", '#!/bin/sh\ncase "$3" in *:%s) for d in "$TMPDIR"/elidex-pre-push.*; do mkdir "$d/admit.err"; done ;; esac\n'
+                                                 'exec "%s" "$@"\n' % (RATCHET, real)))
+        env["PATH"] = os.pathsep.join(head + [sc.path])
+        if kind == "bash_env":
+            env["BASH_ENV"] = self.bash_env_file(sc, state.replace("@LOG@", os.path.join(sc.root, "h12-fd3.log")))
+        elif kind in ("env", "env5"):
+            env.update(state)
+            if "BASH_ENV" in state:
+                env["BASH_ENV"] = self.bash_env_file(sc, state["BASH_ENV"])
+        full = dict(sc.sb.env, **sc.env(env))
+        argv = [bash, hook, "origin", sc.remote] if start == "file" else [bash, "-c", text, "pre-push", "origin", sc.remote]
+        first = "refs/heads/wtb %s refs/heads/wtb %s\n" % (sha, "0" * 40)
+        p = subprocess.Popen(argv, cwd=sc.wt, env=full, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             universal_newlines=True, start_new_session=True)
+        try:
+            if run == "slow":  # a slow writer: the line for main 3 s after the first
+                p.stdin.write(first)
+                p.stdin.flush()
+                time.sleep(3)
+                p.stdin.write("refs/heads/wtb %s refs/heads/main %s\n" % (sha, "0" * 40))
+                p.stdin.flush()
+            else:
+                p.stdin.write(first)
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc, err, late = self.drained(p)
+        log = [json.dumps(e) for e in sc.py_log()]
+        side = os.path.join(sc.root, "h12-python3.log")
+        if os.path.exists(side):
+            log += read(side).splitlines()
+            os.remove(side)
+        sc.calls()
+        left = sc.tmp_left()
+        for d in left:
+            shutil.rmtree(os.path.join(sc.tmpd, d), ignore_errors=True)
+        return rc, err + "".join(late), [re.sub(r"elidex-pre-push\.[A-Za-z0-9]+", "<tmp>", e) for e in log], left
+
+    @staticmethod
+    def h12_judge(num, run, base, got, state):
+        rc, err, log, left = got
+        want_rc, want_runs, want_msg = H12_EXPECT[run]
+        out = failed(("TMPDIR not empty: %r" % left, not left))
+        if num == 20:
+            return out + failed(("not rejected (rc %d)" % rc, rc != 0), ("python3 ran: %r" % log, not log),
+                                ("no step 0 message", "enable -n exec" not in state or RESTART_FAILED in err))
+        return out + failed(
+            ("the run without the state is not the row's (rc %d, log %r)" % (base[0], base[2]),
+             base[0] == want_rc and len(base[2]) == want_runs and (want_msg is None or want_msg in base[1]) and not base[3]),
+            ("rc %d, not %d as without the state" % (rc, base[0]), rc == base[0]),
+            ("the python3 log %r, not %r as without the state" % (log, base[2]), log == base[2]),
+            ("no %r" % want_msg, want_msg is None or want_msg in err))
+
+    def test_h12_start_form(self):  # H12 (X22m): every control on each bash, in both starts
+        problems = self.h12(SCRIPTS["pre-push"], sorted(H12_ROWS))
+        self.assertEqual([], problems, "\n".join("row %d, %s, %s: %s" % p for p in problems))
 
 
 if __name__ == "__main__":

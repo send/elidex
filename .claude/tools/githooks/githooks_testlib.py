@@ -302,9 +302,10 @@ def _dollar_quote(text):
     return False
 
 
-def xtrace_problems(err, nonce, py, logged):
+def xtrace_problems(err, nonce, py, logged, restart):
     """H11's xtrace check (PR-2a plan §6): [(key, message)] for bash's trace in `err` (PS4 '+<nonce> '); empty = pass.
-    py: the absolute path of python3 resolved before the push; logged: the githooks fake's entries ([argv[0]] + argv)."""
+    py: the absolute path of python3 resolved before the push; logged: the githooks fake's entries ([argv[0]] + argv);
+    restart: the words the hook's restart passes after `-p` (the traced file <T> and the hook's two arguments)."""
     mark = re.compile(r"\++" + re.escape(nonce) + " ")
     lines = err.split("\n")
     out, cmds, i = [], [], 0
@@ -352,6 +353,14 @@ def xtrace_problems(err, nonce, py, logged):
         out.append(("c", "(c): the traced runs of %s %r are not the fake's log %r" % (py, runs, logged)))
     if ["exit", "0"] not in [v for _, v in cmds]:
         out.append(("d", "(d): the trace holds no `exit 0`"))
+    # (e): the restart (step 0), traced as `builtin exec <bash> -p <T> <remote> <url>`, once, before (a)'s command.
+    starts = [(n, v[i + 3:]) for n, (_, v) in enumerate(cmds) for i in range(len(v) - 2)
+              if v[i] == "exec" and v[i + 1].startswith("/") and v[i + 2] == "-p"]
+    first = next((n for n, (_, v) in enumerate(cmds) if v == ["command", "-v", "python3"]), None)
+    if len(starts) != 1:
+        out.append(("e", "(e): %d traced commands hold `exec <absolute path> -p`, not exactly one (the hook's restart)" % len(starts)))
+    elif starts[0][1] != list(restart) or first is None or starts[0][0] > first:
+        out.append(("e", "(e): the restart passes %r, not %r, or is not traced before `command -v python3`" % (starts[0][1], list(restart))))
     return out
 
 
