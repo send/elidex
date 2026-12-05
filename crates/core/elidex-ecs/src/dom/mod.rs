@@ -78,6 +78,7 @@ pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     after_physical_unlink: Option<UnlinkObservation>,
     world: World,
+    link_revision: u64,
     slot_change_trace: Option<Vec<Entity>>,
     /// Cached document root entity, set by [`create_document_root()`](Self::create_document_root).
     document_root: Option<Entity>,
@@ -186,6 +187,7 @@ impl EcsDom {
             #[cfg(any(test, feature = "fixtures"))]
             after_physical_unlink: None,
             world: World::new(),
+            link_revision: 0,
             slot_change_trace: None,
             document_root: None,
             dispatcher: DispatcherSlot::Absent,
@@ -516,7 +518,7 @@ impl EcsDom {
     /// *document base URL* steps 1–3 → *fallback base URL* steps 1–2 (its URL
     /// is DOM §4.5's default "about:blank", its about base URL is null).
     pub fn create_document_node(&mut self) -> Entity {
-        self.world.spawn((
+        self.spawn_with_link_revision((
             TreeRelation::default(),
             NodeKind::Document,
             DocumentBaseUrl(crate::about_blank_url()),
@@ -754,9 +756,7 @@ impl EcsDom {
                     change == ProjectionChange::VerifiedPseudoEdit,
                 );
             }
-            self.update_rel(e, |rel| {
-                rel.inclusive_descendants_version = new_version;
-            });
+            self.set_descendant_version(e, new_version);
             current = if parent.is_some() {
                 parent
             } else {

@@ -246,10 +246,47 @@ impl EcsDom {
         self.checked_structural_children(owner)
     }
 
+    fn ordinary_inverse(&self, parent: Entity, child: Entity) -> bool {
+        !self.is_shadow_root(child)
+            && !self.is_shadow_root(parent)
+            && self.world.get::<&crate::ShadowHost>(parent).is_err()
+            && !self.is_slot_element(parent)
+            && self.world.get::<&PseudoElementMarker>(child).is_err()
+    }
+
+    /// Read the composed parent and retain verified ordinary sibling membership for subsequent readers.
+    #[must_use]
+    pub fn prepare_flat_tree_parent(&mut self, child: Entity) -> Option<Entity> {
+        let parent = self.get_parent(child)?;
+        if self.ordinary_inverse(parent, child) {
+            self.prepare_checked_prefix(parent);
+            return self
+                .checked_prefix(parent)?
+                .membership(child)
+                .0
+                .then_some(parent);
+        }
+        self.specialized_flat_parent(child, parent)
+    }
+
     /// Inverse of a verified composed child edge (CSS Shadow 1 §4.1).
     #[must_use]
     pub fn flat_tree_parent(&self, child: Entity) -> Option<Entity> {
         let parent = self.get_parent(child)?;
+        if self.ordinary_inverse(parent, child) {
+            if let Some(prefix) = self.checked_prefix(parent) {
+                return prefix.membership(child).0.then_some(parent);
+            }
+            let mut admitted = false;
+            let _ = self.walk_structural_children(parent, parent, |candidate| {
+                admitted |= candidate == child;
+            });
+            return admitted.then_some(parent);
+        }
+        self.specialized_flat_parent(child, parent)
+    }
+
+    fn specialized_flat_parent(&self, child: Entity, parent: Entity) -> Option<Entity> {
         if self.is_shadow_root(child) {
             return None;
         }
