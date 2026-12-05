@@ -629,3 +629,31 @@ completion condition, so the map is an operative input and not record. Moved byt
     list, a classification off the seam with no ledger row; a receiver F4-1e's census may need for an entry without
     F9's stamp; the pointer lines of §9.5; the edge F4-3b → F4-1e for `dependency-order.md`; PF-4's proposed text.
   - *Inputs and status*: header and status line at rev 5.3; §9.6 (30) – (33).
+- **Rev 5.4 (2026-12-06)** — folds the focused re-check of rev 5.3 (Step 4.5 on `ce8c8a0b`: CRIT 0 / IMP 1 / MIN 5,
+  not structural; 22 of R5's 24 findings resolved, the two partial ones both F5-N1) and **PM 1416 item 3**, and
+  nothing else. No ruling is overturned and none is asked for; the fifteen rulings the re-check left alone, C2 (F4-3b
+  the one creator of `ElementFact`, F4-1e after it, k19), the computed-value stage after `adjust_display` and the base
+  (`fda881fb` / `f648708f`, drift at `99032917`) are unchanged.
+  - *F5-N1 [IMP]* (no receiver, in the order `IBP-ua-display` after F4-1e, for the cells where a force exists):
+    §9.4 line 7 now says that PR owns T-FORCE's **Where a force exists** cells (the dynamic `controls` toggle through
+    the production writer, and I35's per-entry cells); I34's, I35's and T-FORCE's Touch add "or `IBP-ua-display`'s
+    PR, if it lands after F4-1e".
+  - *F5-N2 [MIN]* (`when: ElementFact` could not state a predicate or a polarity): §1.1's sketch has
+    `when: (ElementFact, predicate over its resolved value)`, the polarity inside the predicate; D-1's
+    *Supported-surface testing* lens line says it assumes that form.
+  - *F5-N3 [MIN]* (the unit check was a deny-list and failed open): an allow-list, a closed set of admitted
+    properties, `display` alone at F4-1e; a later lander adds its property and states the write order. D-1's *Ideal*
+    line, §5.3 F4-1e, T-REJ (a property outside the set, a test `font-size`, is rejected) and §9.6 (31), whose
+    "fail-safe direction" now describes the allow-list.
+  - *F5-N4 [MIN]*: §0.3a's "nowhere else in this memo" now follows §0.1's rule (a `file:line` marked "at
+    `99032917`" is that commit's too).
+  - *F5-N5 [MIN]*: D-1's count is four lines (`box_model/mod.rs:321`, `resolve/mod.rs:188`, `:189`, `:208` at
+    `99032917`; test code excluded, `box_model/tests.rs:397` and `resolve/mod.rs:591` in `mod tests` from `:461`),
+    re-run for this revision.
+  - *F5-N6 [MIN]*: §3's CSS Cascade 5 §4.4 row marks its second quote "(§4.4 Note, non-normative)" and the first
+    "(normative)"; D-1 quotes the normative sentence first and the Note as the Note (`webref body css-cascade-5
+    computed`).
+  - *PM 1416 item 3*: I35 (and §5.3 F4-1e, §9.4 line 7, §9.6 (33)) names the existing
+    `#11-sandbox-flag-set-sources` as the receiver of the census of entries with no F9 stamp (Window document roots
+    created without one), as a facet of that slot, not a new slot. §9.6 (33)'s candidate line records the ruling.
+  - *Inputs and status*: header and a rev 5.4 status paragraph.

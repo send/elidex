@@ -5,12 +5,21 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 5.3, 2026-12-03 (rev 5.2 is `86906d7a`, rev 5.1
+its own plan-memo and `/elidex-plan-review` before code. Rev 5.4, 2026-12-06 (rev 5.3 is `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
 `3df66f29`, rev 5 `22a57d65`, rev 4.1 `b70053aa`, rev 4 `8cfc69e6`).
 Branch
 `layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
-for rev 4, and not moved by rev 5, rev 5.1, rev 5.2 or rev 5.3; rev 3 was written at `c1c71c31`, revs 1 – 2 at
+for rev 4, and not moved by rev 5, rev 5.1, rev 5.2, rev 5.3 or rev 5.4; rev 3 was written at `c1c71c31`, revs 1 – 2 at
 `301eae83`). Rev 5.3 adds a drift record measured at origin/main `99032917` (§0.3a). **Docs only.**
+
+**Status (rev 5.4).** Rev 5.4 folds the focused re-check of rev 5.3 (Step 4.5: no CRIT, one IMP, five MINs, no
+structural finding; F5-N1 – F5-N6) and one PM ruling (PM 1416 item 3), and nothing else. No ruling is overturned.
+`IBP-ua-display`'s PR, if it lands after F4-1e, owns T-FORCE's cells where a force exists (§9.4 line 7; I34, I35,
+T-FORCE; F5-N1). A forced value's condition is a fact with a predicate over its resolved value (§1.1's sketch, D-1;
+F5-N2). The unit check on a forced value's property is an allow-list, `display` only at F4-1e (D-1, §5.3, T-REJ,
+§9.6 (31); F5-N3). I35 names `#11-sandbox-flag-set-sources` as the receiver of the census of entries with no F9
+stamp, as a facet of that slot (PM 1416 item 3). The rest is wording (§0.3a, D-1's count, §3's Cascade row). The
+record file's rev 5.4 entry lists each finding with where it is folded. Rev 5.3's status follows, unchanged.
 
 **Status (rev 5.3).** Rev 5.3 folds plan-review round 5 (on `86906d7a`: no CRIT, five unique IMPs, eighteen MINs, no
 structural finding) and nothing else. No ruling is overturned and none is asked for. What changes:
@@ -314,7 +323,9 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
 ### §0.3a State that moved on main since the frame, measured at `99032917` (rev 5.3)
 
 Every row was measured on 2026-12-03 with `git grep` / `git show` against `99032917`; a `file:line` in this table is
-that commit's, and nowhere else in this memo. A path or symbol that exists at `99032917` and not in this branch's
+that commit's, as is a `file:line` elsewhere in this memo that is marked "at `99032917`"; every other `file:line` is
+the frame's (§0.1's rule; rev 5.4, F5-N4: rev 5.3 said "nowhere else", which the marked lines of D-1, §1.1, §1.8 and
+§9.6 (33) contradicted). A path or symbol that exists at `99032917` and not in this branch's
 tree (the frame's) is marked "(NEW: on main …)" where it is first named, which is this memo's mark for a name the
 tree does not hold and here means "newer than the frame", not "planned". A row is here because a decision, a receiver or an obligation of this
 memo rests on the state it names (R5 Ax1 IMP-1, Ax5 IMP-1, IMP-2, MIN-1, MIN-4, MIN-5). The last two rows bound what
@@ -418,7 +429,10 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
       that exists (I34); under (2) F4-1e builds that notion for one condition and F4-3b rebuilds it for mappings.
       Picks (1).
     - *Supported-surface testing*: T-FORCE's dynamic cell needs a condition whose input a production writer changes;
-      under (1) a member with such a writer exists at F4-1e's base even when no force does. Picks (1).
+      under (1) a member with such a writer exists at F4-1e's base even when no force does. Picks (1). This line
+      assumes a condition of the form `(ElementFact, predicate over its resolved value)` (§1.1's sketch; rev 5.4,
+      F5-N2): §1.1's three members are valued facts, not flags, so a test force on one of them, and `audio`'s
+      *not exposing*, are expressible only with the predicate, which carries the polarity.
     - *Edge-dense work* and the order: (2) puts F4-1e in front of F4-3b and so in front of LC-3 (k6), adding to the
       strain on PM 1153 that PM 1162 accepted; (1) adds an edge behind F4-3b, and LC-3 still does not wait for F4-1e.
       Picks (1).
@@ -431,8 +445,9 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
     untouched: the home is the handler, and the move is at F4-1e's landing, whenever that is.
   **The stage is the computed value, and the order against the existing computed-value step is fixed** (rev 5.3; R5
   Ax4 MIN-2, Ax1 MIN-1). HTML §15.4.1 says "force its 'display' property to compute to 'none'": the value it names
-  is the computed value (CSS Cascade 5 §4.4 Computed Values, "the value that is transferred from parent to child
-  during inheritance"), not the cascaded value of §4.2. So a forced value **is** its property's computed value on that
+  is the computed value (CSS Cascade 5 §4.4 Computed Values: "The computed value is the result of resolving the
+  specified value as defined in the “Computed Value” line of the property definition table"; §4.4's Note adds "the
+  value that is transferred from parent to child during inheritance"), not the cascaded value of §4.2. So a forced value **is** its property's computed value on that
   element while its condition holds: it is what the element's `ComputedStyle` holds, what a child's `inherit` takes,
   and what every later reader sees. Rev 5.2 said "after it has found the cascaded value", which named the wrong stage
   and left the order against `adjust_display` open. That function (`crates/css/elidex-style/src/resolve/mod.rs:182`,
@@ -458,13 +473,20 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
     - *Ideal over pragmatic*: a last-step write is right only for a property from which no other property's computed
       value is derived, which `display` is: under `crates/css/elidex-style/src/resolve` only `resolve_display` and
       `adjust_display` touch `style.display`, and no other property's step reads it (`git grep -n 'style\.display'
-      99032917 --` that directory, less tests → five lines, all in those two functions; F4-1e's plan re-runs it at
-      its base). The readers after the style is built, the pseudo pass and the child's effective parent
+      99032917 --` that directory, less the lines in test code — `box_model/tests.rs` and `resolve/mod.rs`'s `mod
+      tests`, from `:461` — → four lines, `box_model/mod.rs:321` and `resolve/mod.rs:188`, `:189`, `:208`, all in
+      those two functions; rev 5.4, F5-N5: rev 5.3 said five; F4-1e's plan re-runs it at its base). The readers after the style is built, the pseudo pass and the child's effective parent
       (`walk.rs:183`, `:192`, `:334` at `99032917`), are the ones that must see the forced value. A forced value for
       a property others derive from
-      (`font-size`, which `em` lengths read) must be written where its dependents read it; the lander of the first
-      such value states that order, and until then the unit check rejects one (§1.2's check; a T-REJ cell; the
-      fail-safe direction).
+      (`font-size`, which `em` lengths read) must be written where its dependents read it. So the unit check is an
+      **allow-list**: the kind admits a forced value only for a property in a closed set, which at F4-1e is
+      `display` alone; the lander of a forced value for another property adds that property to the set and states,
+      in its plan, where the value is written against the steps that read it (a T-REJ cell: a forced value for a
+      property outside the set, a test `font-size`, is rejected). Rev 5.3 had a deny-list ("reject a property from
+      which another's computed value is derived"), which needs the derivation relation as data; elidex has it only
+      as code spread over the resolve phases (`adjust_display` writes `float` from `position`, a border colour
+      reads `style.color`, `em` reads `font-size`), so a missing entry would have let one through. The allow-list
+      fails closed, which is the fail-safe direction (rev 5.4, F5-N3).
 
     Every line picks the same order, so it is decided here and reported (§9.6 (31)).
 - **D-2 — a UA rule belongs to its subject element; the spec's selector lists are split by subject.** Each rule
@@ -941,8 +963,12 @@ HtmlElementHandler                      (crates/core/elidex-plugin; one per elem
         rules:   [UaRule (NEW)      { status, css: "<one or more rules whose subject is this element>" }]
         hints:   [HintMapping (NEW) { deps: [HintDep (NEW)], status, map: fn(&HintInput (NEW), &mut HintSink (NEW)) }]
                     HintDep = Attr(name) | Fact(ElementFact (NEW))             // D-4: everything the mapping reads
-        forced:  [ForcedValue (NEW) { status, property, value, when: ElementFact }] // D-1's third kind; F4-1e (rev 5.1),
-                                        //   after F4-3b, which creates ElementFact (rev 5.3); the computed value (D-1)
+        forced:  [ForcedValue (NEW) { status, property, value,
+                                      when: (ElementFact, fn(&<the fact's resolved value>) -> bool) }]
+                                        // D-1's third kind; F4-1e (rev 5.1), after F4-3b, which creates ElementFact
+                                        //   (rev 5.3); the computed value (D-1). `when` is a member and a predicate
+                                        //   over its resolved value; the polarity is in the predicate (`audio`'s:
+                                        //   *not* exposing). A member is a valued fact, not a flag (rev 5.4, F5-N2)
         shadow:  Option<UaShadowTemplate (NEW; E26 D7's)>   // shape + UA shadow sheet; rules owned by scope (D-11)
 
 HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-default parts below)
@@ -1329,8 +1355,8 @@ intersects, with what holds at the intersection:
 | I31 | B × the two builds (the set's two sides) | The §16.3.3 core set is closed and is read by the two checks only: the core build admits a unit of non-conforming status only if it is a row of the set, and the compat install rejects a unit that declares a row's property for a row's subject. So neither a fifth subject nor a compat `display` for one of the four can be registered (the compat side is the seam memo's IS6 and RD-8). `layer_of` is unchanged and total | F4-1b (T-REJ's set cells; the test that pins the rows); F4-2a (the four absence assertions, kept as a check on the compat registry) |
 | I32 | G × J (a fact's input × the entries that write it) | A fact whose input is a state some entries do not write — a form control's value and type state, `FormControlState`, which only the shell pipeline's writers attach (B18 (4)) — is resolved at every entry from what that entry has, and at an entry with no writer the fact reads no value (step 1 does not apply), never a stale or a default one. Its cell at such an entry names `#11-form-control-state-at-every-cascade-entry` as the receiver; it is not recorded as right (rev 5.1; R4 Ax3 MIN-1: rev 4.1 handled the case in §5.3 only, and I22 covers rule selectors only) | F4-3p-dir (the module's cells); F4-3b (the mapping's, at `resolve_styles` and the print entry) |
 | I33 | A × D-1's forced value | A forced value is its property's **computed value** (CSS Cascade 5 §4.4), whatever the cascade gave — every origin, an important author declaration included, a hint, an inherited value — while its declared condition holds, and changes nothing while it does not. It is written after every computed-value transformation of that property (for `display`, after `adjust_display`) and before the style is stored, so every reader of the computed value — a child's inheritance, a property derived from it, layout — reads the forced one (rev 5.3; R5 Ax4 MIN-2). It has one home in every order of `IBP-ua-display` and F4-1e: before F4-1e, the form `IBP-ua-display`'s plan picks, which F4-1e moves; after it, a forced value on its element's handler. It is not a cascade candidate, so I1's equality and D-9's order do not apply to it (rev 5.1; R4 Ax2 IMP-3) | F4-1e (T-FORCE; the pinned population) |
-| I34 | G × D-1's forced value (the condition's inputs are style inputs) | The inputs of a forced value's condition are in the dependency set of the element whose entry holds it (I11), as data the member of the closed set names. For `audio`'s: the element's `controls` attribute, and whether scripting is disabled for the element (IBP F10 — the settings document's F9 stamp read through F10r, the worker marker, and the node clause). A change of one of them changes the element's computed value at the next resolution, in both directions. Rev 5.2's I10 read `controls` as "not a UA-default style input", so an invalidation system built on the declared sets would have left `<audio>` at `none` after `setAttribute('controls', '')`. Everything is re-resolved today, so no cell is wrong at this base; the row is what keeps that true (rev 5.3; R5 Ax2 MIN-1, Ax3 IMP-1) | F4-1e (T-FORCE's dynamic cell; T-DEP reads forced values too) |
-| I35 | J × D-1's forced value (a condition input × the entries that write it) | I22's and I32's rule, for a condition's inputs. A cell for a value of the condition is taken through the **production writer of the input that gives it**, at each entry, and a value no production path can give at an entry is recorded **unreachable** there, with the command that shows it and a receiver; it is never recorded as right, and never produced by a test that sets the fact directly. The case at this base: F9's stamp is written only by the Window document-root creation entries, "the parse entries and pipeline builders" (IBP `:1179`), and a missing stamp reads through F10r as fully sandboxed (IBP `:1180`–`:1181`), so on a DOM built without one scripting is disabled, *exposing* holds, and the *not exposing* value — the one that forces — cannot be reached. Whether `resolve_styles` on a hand-built tree and the print entry are such entries is measured by F4-1e's census, not assumed here (rev 5.3; R5 Ax2 IMP-2, Ax3 IMP-1) | F4-1e (its census cells, per entry; §5.3) |
+| I34 | G × D-1's forced value (the condition's inputs are style inputs) | The inputs of a forced value's condition are in the dependency set of the element whose entry holds it (I11), as data the member of the closed set names. For `audio`'s: the element's `controls` attribute, and whether scripting is disabled for the element (IBP F10 — the settings document's F9 stamp read through F10r, the worker marker, and the node clause). A change of one of them changes the element's computed value at the next resolution, in both directions. Rev 5.2's I10 read `controls` as "not a UA-default style input", so an invalidation system built on the declared sets would have left `<audio>` at `none` after `setAttribute('controls', '')`. Everything is re-resolved today, so no cell is wrong at this base; the row is what keeps that true (rev 5.3; R5 Ax2 MIN-1, Ax3 IMP-1) | F4-1e (T-FORCE's dynamic cell; T-DEP reads forced values too), or `IBP-ua-display`'s PR, if it lands after F4-1e (the `audio` member's inputs and T-FORCE's dynamic `controls` cell; §9.4 line 7; rev 5.4, F5-N1) |
+| I35 | J × D-1's forced value (a condition input × the entries that write it) | I22's and I32's rule, for a condition's inputs. A cell for a value of the condition is taken through the **production writer of the input that gives it**, at each entry, and a value no production path can give at an entry is recorded **unreachable** there, with the command that shows it and a receiver; it is never recorded as right, and never produced by a test that sets the fact directly. The case at this base: F9's stamp is written only by the Window document-root creation entries, "the parse entries and pipeline builders" (IBP `:1179`), and a missing stamp reads through F10r as fully sandboxed (IBP `:1180`–`:1181`), so on a DOM built without one scripting is disabled, *exposing* holds, and the *not exposing* value — the one that forces — cannot be reached. Whether `resolve_styles` on a hand-built tree and the print entry are such entries is measured by F4-1e's census, not assumed here (rev 5.3; R5 Ax2 IMP-2, Ax3 IMP-1). The receiver of the census of entries with no F9 stamp (Window document roots created without one) is `#11-sandbox-flag-set-sources`, as a facet of that slot, not a new slot (rev 5.4; PM 1416 item 3) | F4-1e (its census cells, per entry; §5.3), or `IBP-ua-display`'s PR, if it lands after F4-1e (§9.4 line 7; rev 5.4, F5-N1) |
 
 **Axis K's pairs** (rev 4's paragraph "K against the other axes") are withdrawn with the axis. What it said that still
 holds is carried without K: a member's unit is an ordinary compat rule unit (I2); the equivalences are no part of the
@@ -1381,7 +1407,7 @@ the slice; the sites are §1's.
 | WHATWG HTML §3.2.6.4 The dir attribute | the directionality; *auto directionality*; *contained text auto directionality*; *text node directionality*; "it cannot be present on elements from other namespaces" | `dir=auto`; the namespace sentence (Δ7) | the auto-directionality fact, one module in `elidex-form-core` (F4-3p-dir; §1.1); the mapping that reads it (F4-3b) | ✗ (the moved walk is not the algorithm; its differences are named in F4-3p-dir's plan, §1.1) | yes |
 | MathML Core §2.1.3 Global Attributes | "The following attributes are common to and may be specified on all MathML elements" — `dir` among them | positive evidence for *current* of MathML's `dir` (D-5; §1.3's MathML row) | none — input to D-5's status of the MathML contribution's `dir` mapping (F4-3b) | ✓ (the one list) | no |
 | WHATWG HTML §15.4.1 Embedded content | "When an audio element is not exposing a user interface, the user agent is expected to force its 'display' property to compute to 'none', irrespective of CSS rules." | exposing / not exposing (IBP F16; defined by HTML §4.8.11.13 User interface, cited without a row below) | the forced-value kind (D-1), created by F4-1e with its step; the `audio` force itself is `IBP-ua-display`'s (IBP F15, `:1186`) | ✗ (one sentence of the section; the rest is IBP's) | no |
-| CSS CASCADE 5 §4.4 Computed Values | "The computed value is the result of resolving the specified value as defined in the “Computed Value” line of the property definition table"; "the value that is transferred from parent to child during inheritance" | the stage HTML §15.4.1's "compute to" names; not §4.2's cascaded value | the forced-value step writes the computed value, after `adjust_display` (`resolve/mod.rs:171`; F4-1e; D-1, I33) | ✗ (the one stage a forced value is written at) | no |
+| CSS CASCADE 5 §4.4 Computed Values | "The computed value is the result of resolving the specified value as defined in the “Computed Value” line of the property definition table" (normative); "the value that is transferred from parent to child during inheritance" (§4.4 Note, non-normative; rev 5.4, F5-N6) | the stage HTML §15.4.1's "compute to" names; not §4.2's cascaded value | the forced-value step writes the computed value, after `adjust_display` (`resolve/mod.rs:171`; F4-1e; D-1, I33) | ✗ (the one stage a forced value is written at) | no |
 | WHATWG HTML §2.3.4.4 Percentages and lengths | the *rules for parsing dimension values* | a length, a percentage, or an error | `parse_dimension_value`, moved to `elidex-plugin` with the dimension form (F4-3p-dim; §1.8). The move changes no accepted set (§3.1); the function's differences from the rules are read with the mappings that call it, in F4-3b (§5.3) | ✗ (moved as it is) | yes |
 | MathML Core §2.1.4 Attributes common to HTML and MathML elements | "The dir attribute … the user agent is expected to treat the attribute as a presentational hint setting the element's direction property" | `ltr` / `rtl` (no `auto`) | the MathML global contribution's `dir` mapping, `direction` only (F4-3b; D-8, Δ7, k11) | ✓ (the one sentence) | yes |
 | WHATWG HTML §15.5.13 The marquee element | `marquee { display: inline-block; … }` | `marquee` is non-conforming (§16.2), so compat | the `display` rule is landed by **S-1**, before F4-0, and moved as a unit by F4-2a; its rule declarations beyond `display` and its hints are §9.8 PF-5's, and its animation `#11-marquee-animated-rendering`'s | ✗ (`display` only) | no |
@@ -2545,8 +2571,9 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   the cascade gave — an important author declaration, a hint, an inherited value — **after `adjust_display` and
   before the style is stored** (D-1; I33); its plan shows at its base that nothing after that write reads the
   unforced value, a child's inheritance included, and its Layering check is made against §1.8's two forced-value
-  rows. The kind admits a property only where that holds: the unit check rejects a forced value for a property from
-  which another's computed value is derived, until a lander states that order (D-1; a T-REJ cell). The docstrings
+  rows. The kind admits a property only where that holds, by an allow-list: a closed set of admitted properties,
+  `display` alone at F4-1e, and the unit check rejects a forced value for any property outside it; a later lander
+  adds its property to the set and states the write order in its plan (D-1; a T-REJ cell; rev 5.4, F5-N3). The docstrings
   cite HTML §15.4.1, CSS Cascade 5 §4.4 and, for the condition, HTML §4.8.11.13 User interface with IBP F16's
   policy. T-FORCE, and the test that pins the population. That population is empty, unless `IBP-ua-display` built
   the `audio` force before F4-1e's base, in which case F4-1e moves it as one source (I14), adds the *exposing a user
@@ -2557,9 +2584,9 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   gives the other value. Where a force exists, the census takes a cell for each value of its condition at each entry
   **through the production writer of the input that gives that value** — for `audio`, `controls` through the parser
   and `setAttribute`, and the scripting state through the entry's own document-root creation — and records a value
-  an entry cannot reach as unreachable, with the command and a receiver: for a DOM with no F9 stamp, F9's writer set
-  (`IBP-sandbox`'s; IBP `:1179`), cited by the slot id or the memo line the plan finds at its base, or the plan stops
-  (CLAUDE.md *TODO 先送り禁止*). It builds no force for any element: the `audio` force is `IBP-ua-display`'s repair
+  an entry cannot reach as unreachable, with the command and a receiver: for a DOM with no F9 stamp (a Window
+  document root created without one), `#11-sandbox-flag-set-sources`, as a facet of that slot (F9's writer set,
+  `IBP-sandbox`'s; IBP `:1179`), not a new slot (PM 1416 item 3; I35). It builds no force for any element: the `audio` force is `IBP-ua-display`'s repair
   (D-1). **Its landing report names the record it triggers**: the annotation of IBP `:1186`, owed by the PM / pmo at
   this slice's landing and not before (§9.3; PM 1377), so that the trigger is an obligation of the slice and not
   prose in §9.3 alone.
@@ -2745,8 +2772,8 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 | T-WIT | on a test sheet run through the census's derivation: a rule with a child combinator; a rule inside `@media` whose condition's input exists; a rule of a test UA shadow sheet with a `:host x` selector; a rule with a selector form the derivation does not know; a rule inside `@media (scripting)` while `MediaEnvironment` has no such input | the first two get witnesses that match, and deleting each rule changes the census; the other three fail the census and are not recorded as non-matches (I28). The third fails because no UA shadow tree writer exists at F4-0's base (§5.2 item 3; rev 5.1, R4 Ax2 IMP-1: rev 4.1 had it pass at F4-0, which the base cannot do) | F4-0. **Its positive UA-shadow case** — a UA shadow sheet rule whose witness, built through the writer, matches, and whose deletion changes the census — lands with the first UA shadow sheet (CV-details, or F4-1b if it moves one; §9.4) |
 | T-DEP | change an attribute that is no mapping's key, no declared fact's input and no unit selector's test | the element's UA-default candidates are unchanged (I10). From F4-1e the declared facts include each forced value's condition, and the forced values the element gets are unchanged too (I34; rev 5.3) | F4-3b; F4-1e (forced values) |
 | T-FACT | change a declared fact's related-element input, one cell per input the fact names (I11; R3 Ax2 MIN-4). The cell's table: the `table`'s `cellpadding` for a cell, and for a cell of a nested table the outer table's; the cell, and its row, moved to another table (the tree between them; rev 5.1). Auto directionality: a descendant's text under `dir=auto`; a descendant inserted and one removed (the child lists; rev 5.1); a descendant gaining a `dir` attribute, or becoming a `bdi` (the skip list); the value of an auto-directionality form-associated element, and its `type` state; a `slot`'s assigned nodes, read from P2's entry (§1.1; slice B is on main, #850), in manual mode and in named mode, as right values the plan derives at its base (rev 5.3: rev 5.1 recorded two P2 defects here, which are gone); an element with `dir=auto` whose descendant has generated `::before` text, resolved twice, recorded as the named defect of `#11-render-constructs-in-dom-tree` and not pinned as right (rev 5.3; R5 Ax5 IMP-2); the `dir` attribute of the host of a shadow tree whose `slot` is a descendant, and of that host's ancestor. `img`'s dimension attribute source (rev 5.1): the source's `width` / `height` changed (at this base the source is the `img` itself, SQ-6). A re-selection of the source has no cell while nothing records one; its cell lands with the writer, `#11-img-responsive-source-selection`'s lander (§1.1; rev 5.3) | the element's hint output follows the input the fact names, and no other element's does | F4-3b (the same inputs have their module-level cells in F4-3p-dir, F4-3p-tbl and F4-3p-src) |
-| T-REJ | a `rules` unit whose subject compound is not its handler's element; an overlay for an unregistered tag; **a unit of non-conforming status among the core built-ins; a unit of *current* status in the compat contribution; a contribution whose units have two layers; a deprecation record on a contribution whose status maps to core; a unit of non-conforming status in the core build whose subject and property are not a row of the §16.3.3 core set (`dir { margin: … }`; `tt`); a compat unit that declares a row's property for a row's subject (`listing { display: block }` in the compat contribution)**; from F4-1e, a forced value for a property from which another property's computed value is derived (a test `font-size`; D-1, rev 5.3). Admitted: a core unit that is a row of the set (rev 5; I31). Not rejected: a UA shadow sheet's unit whose subject is not the host (a test template with a `:host x` rule), which is owned by scope (I23) | rejected when the registry is built / installed (I21) | F4-1b (subject, both builds, the two-layer contribution, the shadow-unit boundary), F4-1d (the record), F4-1e (the forced value's property) |
-| T-FORCE | a test handler's forced value, whose condition is a member the `ElementFact` set holds at F4-1e's base, so that a production writer can change its input; an author `!important` declaration, a hint and an inherited value for the property, one at a time; a child that inherits the property; a second property set so that `adjust_display` would transform the first (a float, a flex parent). **Dynamic** (rev 5.3): after a first resolution the condition's input is changed by its production writer, in both directions. **Where a force exists** (`audio`'s): each value of the condition at each entry, reached through the production writer of the input that gives it — `controls` through the parser and through `setAttribute` / `removeAttribute`; the scripting state through the entry's own document-root creation | condition true: the forced value is the computed value in every case, at every entry, after `adjust_display`, and the child inherits it; condition false: the cascade's value; after the input changes, the next resolution gives the other value (I34); a value an entry cannot reach is recorded unreachable with its receiver, not set by the test (I35); the pinned population of forced values equals its recorded list (empty, unless `IBP-ua-display` built the `audio` force first; D-1, I33). Rev 5.1, R4 Ax2 IMP-3; rev 5.3, R5 Ax2 IMP-2, Ax3 IMP-1 | F4-1e |
+| T-REJ | a `rules` unit whose subject compound is not its handler's element; an overlay for an unregistered tag; **a unit of non-conforming status among the core built-ins; a unit of *current* status in the compat contribution; a contribution whose units have two layers; a deprecation record on a contribution whose status maps to core; a unit of non-conforming status in the core build whose subject and property are not a row of the §16.3.3 core set (`dir { margin: … }`; `tt`); a compat unit that declares a row's property for a row's subject (`listing { display: block }` in the compat contribution)**; from F4-1e, a forced value for a property outside the closed allow-list of admitted properties, which is `display` alone at F4-1e (a test `font-size`; D-1, rev 5.3; an allow-list since rev 5.4, F5-N3). Admitted: a core unit that is a row of the set (rev 5; I31). Not rejected: a UA shadow sheet's unit whose subject is not the host (a test template with a `:host x` rule), which is owned by scope (I23) | rejected when the registry is built / installed (I21) | F4-1b (subject, both builds, the two-layer contribution, the shadow-unit boundary), F4-1d (the record), F4-1e (the forced value's property) |
+| T-FORCE | a test handler's forced value, whose condition is a member the `ElementFact` set holds at F4-1e's base, so that a production writer can change its input; an author `!important` declaration, a hint and an inherited value for the property, one at a time; a child that inherits the property; a second property set so that `adjust_display` would transform the first (a float, a flex parent). **Dynamic** (rev 5.3): after a first resolution the condition's input is changed by its production writer, in both directions. **Where a force exists** (`audio`'s): each value of the condition at each entry, reached through the production writer of the input that gives it — `controls` through the parser and through `setAttribute` / `removeAttribute`; the scripting state through the entry's own document-root creation | condition true: the forced value is the computed value in every case, at every entry, after `adjust_display`, and the child inherits it; condition false: the cascade's value; after the input changes, the next resolution gives the other value (I34); a value an entry cannot reach is recorded unreachable with its receiver, not set by the test (I35); the pinned population of forced values equals its recorded list (empty, unless `IBP-ua-display` built the `audio` force first; D-1, I33). Rev 5.1, R4 Ax2 IMP-3; rev 5.3, R5 Ax2 IMP-2, Ax3 IMP-1 | F4-1e; the **Where a force exists** cells (the dynamic `controls` toggle through the production writer, and I35's per-entry cells) are F4-1e's if `IBP-ua-display` lands first, or `IBP-ua-display`'s PR's, if it lands after F4-1e (§9.4 line 7; rev 5.4, F5-N1) |
 | T-EQ | (LC-3's) `dir` against `ul` under each registry | every property a UA default writes computes equal on the two, overlays included (I7). `dir` has no own `display` unit after LC-3: the PR that declares the equivalence removes the set's row, so `display` has one source (rev 5; §9.2). W-DIR's `display` part is green before LC-3, from S-dir, and stays green. An author rule `ul { … }` does not apply to the `dir`. The cells of the rules that name only `ul` are the reading's (D-6 (b)): `dir`'s `counter-reset`, and `dir[type]` | LC-3 |
 | T-CLS | the kind classification of `tt`, `center` and `font` (and of a current element that has a compat overlay) under the core registry and under the compat registry | equal (I18) | F4-1b (`tt`, a test overlay), F4-2a (`center`, and one of the five members' handlers), F4-3b (`font`), against the classification `IBP-classify` landed |
 
@@ -3059,7 +3086,12 @@ written, points to
      (D-1; PM 1377 (user), rev 5.2). If it lands after F4-1e, it writes the force as data on `audio`'s handler, and
      with it the *exposing a user interface* member of the closed set of declared facts, as that member's first
      declarer: the member names F16's query and its inputs (rev 5.3; D-1, I34). It creates neither the kind nor the
-     set, which exist by then (F4-1e; F4-3b), and adds no second predicate. If
+     set, which exist by then (F4-1e; F4-3b), and adds no second predicate. In that order the PR also owns T-FORCE's
+     **Where a force exists** cells: the dynamic cell that toggles `controls` through its production writer (the
+     parser, `setAttribute` / `removeAttribute`) in both directions, and I35's per-entry cells, each value of the
+     condition at each entry through the input's production writer, a value an entry cannot reach recorded
+     unreachable with its receiver (`#11-sandbox-flag-set-sources` for an entry with no F9 stamp) — F4-1e's base had
+     no force, so no other PR takes them (I34, I35; rev 5.4, F5-N1). If
      before, the form is its own
      plan's, the census gives it a cell for each value of its condition, at each entry, through the input's
      production writer (§5.2, Sources; I35), and F4-1e moves it. Its
@@ -3423,8 +3455,10 @@ is indifferent, and none overturns a ruling listed in §0.2.
     `display` is not merged with the forced-value step and is not moved; the force is the last write. D-1 gives the
     lens; every line picks that order. For `display: none` the two orders give one result at this base, so the
     decision is for the kind. One mechanism comes with it, reported because it is a check no ruling asked for: the
-    kind rejects a forced value for a property from which another's computed value is derived, until a lander
-    states where such a value is written (the fail-safe direction).
+    kind admits a forced value only for a property in a closed allow-list, `display` alone at F4-1e; a lander that
+    needs another property adds it and states where its value is written. Rev 5.3 stated a deny-list (reject a
+    property from which another's computed value is derived), which fails open when the derivation is not listed;
+    the allow-list fails closed, the fail-safe direction (rev 5.4, F5-N3).
 32. **The base stays `fda881fb`, with the moved state recorded at `99032917`** (§0.1, §0.3a; the status line gives
     the reason). The alternative was to re-anchor every `file:line` to `99032917`. Lens: *claims a slice acts on are
     true at the base it lands on* — a line number is re-grepped by its slice at that slice's base (§5.3), so
@@ -3444,8 +3478,9 @@ is indifferent, and none overturns a ruling listed in §0.2.
       F7). The ledger has no row naming it (`/usr/bin/grep -c 'element_subject\|UnusualHtml'` over the ledger → 0;
       control `tag_to_role` → non-zero). The candidate is an input line to `IBP-classify`'s plan, or a slot.
     - *A receiver F4-1e's census may need.* If an entry builds a Window document root without F9's stamp, the *not
-      exposing* value is unreachable there (I35), and the cell needs a receiver by id. This memo names the owner
-      (F9's writer set, `IBP-sandbox`'s) and not a slot; whether one is needed is known when the census is taken.
+      exposing* value is unreachable there (I35), and the cell needs a receiver by id. Rev 5.3 named the owner
+      (F9's writer set, `IBP-sandbox`'s) and not a slot. **Ruled (PM 1416 item 3; rev 5.4)**: the receiver is the
+      existing `#11-sandbox-flag-set-sources`, as a facet of that slot, not a new slot (I35, §5.3 F4-1e).
     - *Pointers for other programs*, each one line, in §9.5: two input lines for
       `#11-render-constructs-in-dom-tree`; one line on `#11-enginemode-full-session-threading` (D-7 and I4 as the
       shape its repair lands on); the tree-model census rows F4-3p-tbl and F4-3p-dir move.
