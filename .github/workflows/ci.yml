@@ -60,7 +60,8 @@ jobs:
               - '.github/workflows/**'
               - '.github/actions/**'
             config:
-              # Every path cargo-deny 0.22 searches for its config, in its order.
+              # Every path cargo-deny 0.22 searches for its config, in its order (the
+              # version pinned in .github/actions/pinned-cargo-deny, whose bump re-checks this).
               - 'deny.toml'
               - '.deny.toml'
               - '.cargo/deny.toml'
