@@ -38,6 +38,10 @@ jobs:
               - 'rust-toolchain.toml'
               - 'scripts/check-fixture-boundary.sh'
               - '.rustfmt.toml'
+              # The nextest config: the test job runs `--profile ci`, and the profiles
+              # set fail-fast and the slow-test liveness bound, so a change to it
+              # changes what the test job does.
+              - '.config/nextest.toml'
               # No clippy config is tracked (ADR #36: no MSRV during development);
               # one added at the root (either spelling clippy reads) changes what
               # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
