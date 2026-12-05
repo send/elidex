@@ -1,6 +1,7 @@
 # Capped child-reader width, PR-1: the child readers see every child (per-PR plan-memo)
 
-**Status.** R1 (2026-12-06): plan-review R0 fixes (Axes 1-4) + PM 1570 split; Axis 5 still to run (§9). Slot
+**Status.** R2 (2026-12-06): full re-review of R1 (Axes 1-5, G1-G16) + PM 1572 / PM 1579 applied (§13); a focused
+re-review of R2 is the next gate step (§9). Slot
 **`#11-capped-child-reader-width`** (Owner L3 DOM/form, paydown (c): a slot that is silently wrong in production;
 PM 1563). The decision is the PM's and is not re-opened here (PM 1562 / 1563): the child readers of `EcsDom` lose
 their sibling cap, and their budget becomes `self.world.len()`, the way #863 (`c54ae210`) changed `index_in_parent`.
@@ -35,7 +36,7 @@ width, and terminate on a corrupt chain within `self.world.len()` steps.**
 | 3 | `EcsDom::children` (`navigation.rs:354-371`) | its own loop, `count > MAX_ANCESTOR_DEPTH` → `break` | `self.children_iter(parent).collect()`: the one walk |
 | 4 | `EcsDom::child_list_uncapped` (`navigation.rs:383-397`) | its own loop, a `HashSet` per call | **code unchanged**; its doc comment (`:372-382`) stops contrasting it with a capped `children` (§5.5). Deleting it and renaming its callers is PR-2's (§1.1) |
 | 5 | doc comments that become false when the cap leaves the three readers | — | rewritten to the one fact (§5.5). The rewritten accessor docs cite WHATWG DOM §1.1 Trees (*child*: "an ordered set of objects", no bound) and call the `world.len()` corrupt-chain bound **elidex-defined** |
-| 6 | tests that assert the truncation | 3 assertions in 2 files (§5.6; verified 2026-12-06 by reading) | assert the full list, or the contrast is deleted |
+| 6 | tests that assert the truncation | 3 assertions in 2 files (§5.6; verified 2026-12-06 by reading) | 2 rewritten to assert the full list; 1 deleted with its contrast (§5.6) |
 | 7 | the cells and mutants of §7 | — | new files |
 | 8 | the `tidx` erratum that PR-1 makes true (PM 1567 (2)) | `tidx` §0.2 row 11: "the other readers of the capped iterator", "The capped iterator keeps its other readers", "`tc`'s one set keeps a capped iterator beside the uncapped list (umbrella §1.3)" | reworded: after PR-1 no child reader is capped in width. The rest of the erratum (the accessor name in `tidx` rows 1-6 and the umbrella's "the uncapped list") is PR-2's (§1.1, §8) |
 
@@ -63,14 +64,15 @@ are `tidx`'s; PR-1 adopts them (§7, "Adopted from `tidx`").
 | # | Not changed here | Receiver |
 |---|---|---|
 | 1 | With a dispatcher installed, each insert computes its index by walking the previous siblings (`index_in_parent`, `navigation.rs:163-179`), so building a wide list by `append` is quadratic | `#11-mutation-index-linear-sibling-walk` (neighbour; `tidx` §0.2 row 4 names it). PR-1's cells avoid the cost by construction (§7 Fixtures) |
-| 2 | Hand-rolled sibling walks that do not go through the readers: `get_first_child` / `get_next_sibling` / `get_prev_sibling` loops, some bounded by `MAX_ANCESTOR_DEPTH`, some unbounded (e.g. `first_element_child`, `navigation.rs:198-207`; `has_element_preceding`, `crates/dom/elidex-dom-api/src/child_node/mod.rs:102-114`) | **`#11-hand-rolled-sibling-loop-bounds`** (Owner L3, after this slot; includes whether the unbounded loops terminate; PM 1567 (5)). Measured input for it: §5.7 |
+| 2 | Hand-rolled sibling walks that do not go through the readers: `get_first_child` / `get_next_sibling` / `get_prev_sibling` loops, some bounded by `MAX_ANCESTOR_DEPTH`, some unbounded (e.g. `first_element_child`, `navigation.rs:198-207`; `has_element_preceding`, `crates/dom/elidex-dom-api/src/child_node/mod.rs:102-114`). Also the corrupt-chain cost of the descend-walkers with no `visited` set (§6 family B: the k-level blow-up of `collect_inclusive_descendants` and its siblings, and a vertical cycle, a `first_child` that points back at an ancestor), whose property PR-1 leaves as at base (§2 TERM × LIVE) | **`#11-hand-rolled-sibling-loop-bounds`** (Owner L3, after this slot; includes whether the unbounded loops terminate; PM 1567 (5); the descend-walkers' blow-up and the vertical cycle, PM 1579 Q1). Measured input for it: §5.7 |
 | 3 | Depth caps: `for_each_shadow_inclusive_descendant`'s `depth > MAX_ANCESTOR_DEPTH` (`crates/core/elidex-ecs/src/dom/tree/walkers.rs:65`), `ancestor_chain`, `find_tree_root` | `#11-capped-walker-deep-element-processing` (as `tidx` §0.2 row 5 states it). PR-1 removes that walker's width cut only |
 | 4 | `sibling_order`'s 100,000-step cut (`walkers.rs:308-324`) | `#11-tree-order-sibling-order-step-cap` (as `tidx` §0.2 row 1 states it) |
-| 5 | Algorithms computed in the VM host that duplicate an engine-independent crate (a Layering-mandate question). (a) `childElementCount`: `crates/script/elidex-js/src/vm/host/parentnode.rs:202-209` duplicates dom-api `GetChildElementCount` (`crates/dom/elidex-dom-api/src/tree_nav.rs:456-459`). (b) Classification only (A1 MIN): the `customElements.upgrade()` candidate walk in `crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs:159-176` duplicates `collect_upgrade_candidates` (`crates/dom/elidex-custom-elements/src/registry.rs:357`) | **`#11-vm-host-child-element-count-layering`** (Owner L3, after this program; PM 1570 (3)) for (a). (b) is noted under the same slot as a further facet (§8; whether the slot's text takes it is the PM's, §12). Their width is fixed here by the entry |
+| 5 | Algorithms computed in the VM host that an engine-independent crate also walks (a Layering-mandate question). (a) `childElementCount`: `crates/script/elidex-js/src/vm/host/parentnode.rs:202-209` duplicates dom-api `GetChildElementCount` (`crates/dom/elidex-dom-api/src/tree_nav.rs:456-459`). (b) The `customElements.upgrade()` candidate walk in `crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs:159-176` has the walk shape of `collect_upgrade_candidates` (`crates/dom/elidex-custom-elements/src/registry.rs:357-385`) and is not a full duplicate: both run `for_each_shadow_inclusive_descendant` (`lookup.rs:159`, `registry.rs:368`) and keep an `Undefined` element in the Document registry, but the host keeps any of the registry's defined names (`registry.names()`, `lookup.rs:156`), while the engine function takes one name and also checks the local name (`upgrade_matches_local_name`, `registry.rs:380`). No engine API takes a set of names (`git grep -n -P 'pub fn \w*(candidate\|upgrade)\w*' -- crates/dom/elidex-custom-elements/src` → `registry.rs:117`, `:357`, `upgrade.rs:55`, all one-name or one-element) | **`#11-vm-host-child-element-count-layering`** (Owner L3, after this program; PM 1570 (3)) for both: (b) is a facet of the same slot, whose text widens to "VM host/ walker duplicates" (PM 1572, OQ-8). Their width is fixed here by the entry |
 | 6 | The rename of the child-side accessors into one set under new names | `tc` (`docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3). PR-1 keeps every existing name |
-| 7 | Verified reads that report where a chain is broken (`walk_structural_children`, `verify_child_prefix`, `navigation.rs:69`, `:90`; `checked_composed_children`, `crates/core/elidex-ecs/src/dom/slot/mod.rs:236`) | `docs/plans/2026-12-checked-edge-membership.md` (not read for this memo, §12 U-4) |
-| 8 | A non-allocating reverse read for the `children(..).into_iter().rev()` callers | not a defect; `tc`'s one set, or `#11-range-position-read-full-scan` for the Range reads (as `tidx` §0.2 row 12 states it) |
+| 7 | Verified reads that report where a chain is broken (`walk_structural_children`, `verify_child_prefix`, `navigation.rs:69`, `:90`; `checked_composed_children`, `crates/core/elidex-ecs/src/dom/slot/mod.rs:236`) | `docs/plans/2026-12-checked-edge-membership.md` (read for R2: it names no unchecked reader, §12 U-4) |
+| 8 | A non-allocating reverse read for the callers that collect a child list and reverse it: `for_each_shadow_inclusive_descendant` (`walkers.rs:75-76`, `:80-81`, over `children_iter`); the `child_list_uncapped` ones (`walkers.rs:125`, `:212`, `:218`; `live_collection/mod.rs:287`) are PR-2's population | not a defect. Receiver: **`tc`** (umbrella `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3, `:232`: the one set's two iterators, with every child-side reader listed in `tc`'s plan with the read it takes). `#11-range-position-read-full-scan` is not the receiver: none of these callers is a Range read (that slot's cost is the six Range / Selection reads, `tidx` §0.2 row 12, which waits for the same `tc` read) |
 | 9 | Deleting `child_list_uncapped`, renaming its callers, and the R-1 decision (DEDUP on a corrupt chain) | **PR-2** of this slot, its own plan (§1.1; PM 1570 (1)) |
+| 10 | The `output` reset in default mode: `reset_output_value_mode` returns before touching the children when no `OutputValueOverride` is present (`crates/dom/elidex-form/src/submit.rs:489-503`), while HTML §4.10.12's reset algorithm runs step 1, *string replace all* with the default value, unconditionally (in default mode the default value is the descendant text content, so the children collapse to one Text node). A pre-existing defect against the spec, independent of width | **`#11-output-reset-default-mode-skips-replace-all`** (Owner L3 form, Re-eval 2026-12-31; PM 1579 Q2). Cell T10 is built in value mode so that it reaches `submit.rs:517` (§7) |
 
 ### §0.4 The declared behaviour changes
 
@@ -83,7 +85,11 @@ are `tidx`'s; PR-1 adopts them (§7, "Adopted from `tidx`").
    `:498`) and dom-api's `subtree_walk` family miss the head of a wide list, the part a "first in tree order"
    algorithm needs most.
 3. *(R0's item 3, the panic, is `tidx`'s: at PR-1's base it is already gone, §0.2.)*
-4. **Corrupt chains (no spec; rank (2), elidex-defined).** A cyclic `next_sibling` / `prev_sibling` chain ends a read
+4. **Corrupt chains (no spec; rank (2), elidex-defined).** Rank (2)'s principle is CLAUDE.md *Security by structure,
+   not review convention*: the reader terminates because of its own structure (a count no chain can outlast without
+   repeating), not because of a convention that the link writers keep the chain acyclic (U-5 shows who writes links,
+   not that they keep it acyclic). The expression is #863's for `index_in_parent` (precedent).
+   A cyclic `next_sibling` / `prev_sibling` chain ends a read
    of the three readers after `self.world.len()` stored siblings, not after 10,000; the entries repeat, as today.
    The cost class per caller family is §6. `child_list_uncapped` and its callers are unchanged, so `childNodes`
    (which reads it since #863) still shows each child once on a corrupt chain; it may show repeats only after
@@ -106,7 +112,7 @@ well-formed tree (`children` and `child_list_uncapped`). They coexist only until
 work in this slot after PR-1, not a later program. The split is by invariant, not by consumer: PR-2 carries DEDUP
 (R-1), which PR-1 does not touch (Edge-dense rule; PM 1570 (1)).
 
-**PR-1 is not split further.** PR-1's edit is about 15 lines in one file and changes no consumer's text. Splitting it
+**PR-1 is not split further** (PM 1572, OQ-9: PM 1570 (1) set the extent). PR-1's edit is about 15 lines in one file and changes no consumer's text. Splitting it
 by spec row or by consumer would keep the entry capped for the rows not yet "migrated", i.e. a second reader beside
 the first, the state the slot exists to end. Commits: (a) the cells, red-first at base; (b) the edit of §0.1 rows
 1-5 with the test corrections of row 6; (c) the erratum of row 8.
@@ -114,7 +120,12 @@ the first, the state the slot exists to end. Commits: (a) the cells, red-first a
 ### §1.1 PR-2 (separate plan; pointer only)
 
 PR-2's plan is written after R-1 is decided, with its own `/elidex-plan-review` (PM 1570 (1)). This section only
-records what moves to it from R0 (`2350077a`), as its input:
+records what moves to it from R0 (`2350077a`), as its input.
+
+**End of the two-entry coexistence (§0.4 item 5).** Trigger: PR-2 is stacked right after PR-1 in the same slot
+(PM 1570 (1)), so the coexistence ends at PR-2's landing. R-1 is decided when PR-1 lands (the trigger for writing
+PR-2's plan). No date has been given for R-1 or PR-2; the slot's own Re-eval is 2026-12-19 (PM 1563). Whether a date
+is set is the PM's (§12 OQ-10).
 
 - **Carries:** deleting `EcsDom::child_list_uncapped` (`navigation.rs:383-397`) and renaming its callers. At
   `78c34407` there are 18 production calls and 5 test calls (R0 §5.4, recorded at `2350077a`). `tidx` adds its six
@@ -174,7 +185,9 @@ All 15 pairs (an empty pair is written as empty):
   pushed as `children_iter` yields it). On a cyclic chain `Remove.descendants` gets up to `world.len()` entries per
   corrupt level, with repeats, multiplied per nested level; today it gets up to 10,000 per level. The same kind, a
   different constant (§6 family B). The consumers (live ranges, NodeIterator) test membership, so a repeat changes
-  only cost.
+  only cost. **PR-1 changes only the constant; the property is the same as at base. Receiver:
+  `#11-hand-rolled-sibling-loop-bounds` (PM 1579 Q1), which also takes the vertical cycle and the k-level blow-up of
+  `collect_inclusive_descendants`.** No `visited` set goes into PR-1.
 - DIR × SKIP: a host whose shadow root is stored **last** loses its last tree child to the reverse reader at base,
   just as one stored first loses the forward reader's last child (C2). Cell C2r reads it in reverse.
 - DIR × ONE: empty. No surface reads the reverse reader to expose a list. Its readers (`traverse_descendants`,
@@ -238,7 +251,7 @@ whether §5 lists every production reader on that row's path. Rows whose sites `
 | CSS Display L4 §1 Introduction | *box tree*: "for each element, CSS generates zero or more boxes" | — | `composed_children` (21 calls); render `walk.rs:770`; layout `layout/mod.rs:235` | ✓ | no |
 | CSS Shadow L1 §4.1 Flattening the DOM into an Element Tree | *flat tree* | — | `composed_children` | ✓ | no |
 | CSS Positioned Layout L3 §2 Choosing A Positioning Scheme: position property | *absolute positioning containing block* | abspos descendants of a containing block | layout-block `positioned/mod.rs:194` (`collect_inner`) | ✓ | no |
-| CSS 2 §E Elaborate description of Stacking Contexts | positioned descendants painted in their stacking context | non-stacking-context descendants | layout-block `paint_order.rs:143` (`bubble_up`) | ✓ | no |
+| CSS 2 §E Elaborate description of Stacking Contexts | *Painting order* step 8: "All positioned descendants with 'z-index: auto' or 'z-index: 0', in tree order" | non-stacking-context descendants | layout-block `paint_order.rs:143` (`bubble_up`) | ✓ | no |
 
 **Breadth**: K=8 specs, M=41 entries (the preflight's count is §12 U-7).
 **Split decision**: thresholds (`.claude/skills/elidex-plan-review/SKILL.md:47`): K≥6 **or** M≥30 → split default;
@@ -256,10 +269,13 @@ the quoted prose in §0.4, §2, §5.3 and §7 is from `webref body` (`dom concep
 `concept-shadow-including-tree-order`; `html set-and-filter-html`, `html-fragment-serialisation-algorithm`,
 `the-body-element-2`, `find-a-potential-indicated-element`, `the-output-element`,
 `upgrade-particular-elements-within-a-document`, `dom-table-thead`; `selectors-4 empty-pseudo`;
-`css-display-4 box-tree`). Looked up by `dfn` / `heading` only, prose not read: HTML §2.4.3, §4.2.6, §4.6.8.11,
+`css-display-4 box-tree`; R2: `CSS2 elaborate-stacking-contexts`, whose *Painting order* subsection holds step 8
+as quoted in the §E row; webref indexes no section number below §E, so the subsection is cited by its title, not
+as "§E.2"). Looked up by `dfn` / `heading` only, prose not read: HTML §2.4.3, §4.2.6, §4.6.8.11,
 §4.8.4.3.5, §4.9.1 (`tBodies`, `rows`), §4.9.5, §4.9.8, §4.10.4, §4.10.5.3.9, §4.11.1, §4.11.2, §4.12.1.1, §8.1.8.1;
 DOM §4.4 *string replace all*, §4.5 `doctype`, §4.11 *child text content*; CSSOM §6.2; CSS Shadow L1 §4.1;
-CSS Positioned Layout L3 §2 (`css-position-3`); CSS 2 §E (`CSS2`).
+CSS Positioned Layout L3 §2 (`css-position-3`). HTML §4.10.12's reset algorithm steps 1-2 were read with
+`webref body html the-output-element` for R2 (§0.3 row 10, §7 T10).
 
 ### §3.1 User-input touch audit
 
@@ -270,6 +286,18 @@ CSS Positioned Layout L3 §2 (`css-position-3`); CSS 2 §E (`CSS2`).
 - **Exposure added**: none in kind. A page can already make any reader O(children) below 10,000; above it the
   readers now do the work the algorithm asks for. Memory: the largest new transient is a `Vec<Entity>` of the
   parent's children, which `child_list_uncapped` callers already allocate today. Corrupt chains: §6.
+- **Cost class per consumer (why "none in kind").** Uncapping changes a consumer's class only if it does more than
+  O(1) work per yielded child beyond its own per-node work (an O(w²) consumer, e.g. a `nth(i)` inside a loop over
+  the same list). Read for this memo, each is one pass over the list, so O(w) per call for a flat reader and
+  O(subtree) for a descend-walker: pre-insert validity (`child_node/mod.rs:96-226`, one pass per check); NodeIterator
+  (`node_iterator.rs:172-177`, two `nth` per removal, O(index)); `table_mutation/mod.rs:317`, `:324` (collect once,
+  then index, `:464-545`); `html_fragment.rs:104` and `submit.rs:517` (one snapshot, then one `remove_child` per
+  child in snapshot order); `element/tree.rs:268-285`, `equality.rs:63-100`, `subtree_walk.rs:25-95`,
+  `walkers.rs:55-222`, `:466-500`, `tree/mutation.rs:915-995`, `tree_clone.rs:289-325`,
+  `positioned/mod.rs:170-200`, `paint_order.rs:115-150`, `cssom_sheet.rs:828-847`, style `walk.rs:556-576`, render
+  `walk.rs:768-776`. **Not checked for class**: the other sites of §5.3 (the script listed their lines; their
+  functions were not read, U-6) and the nine `composed_children` consumers §6 lists as unread. The code PR's
+  wall-clock measurement (§7 Cost) is the backstop for those.
 - Adjacent pre-existing code: the unbounded hand-rolled loops of §0.3 row 2 are unchanged: exposure neither grows
   nor shrinks.
 
@@ -400,8 +428,11 @@ by `python3 prodsites.py '\bchildren_iter(_rev)?\(' | grep -c '\.next()'` → 11
 | `script-session mutation/child_list.rs:182` | last child as the previous sibling of an append | last child only |
 
 (dom-api paths are under `crates/dom/elidex-dom-api/src/`.) The other **64 calls are width-sensitive** at
-`78c34407`; at PR-1's base, after `tidx`, 57 are predicted (§5.0). The brief's reviewer sweeps counted 58 + 15; this
-derivation counts 64 + 11 of 75 and could not reconcile the difference without their lists (§12 U-1).
+`78c34407`; at PR-1's base, after `tidx`, 57 are predicted (§5.0). **Reconciled (R1 Axis 5):** 64 + 11 = 75. The
+re-review re-ran §5.0's script at `78c34407` and matched every site against the reviewer sweeps' lists: dom-api 43
+(36 width-sensitive + 7 first / last child) and the other crates 32 (27 + 4 + 1, the one being `harness.rs:136`, a
+tool), zero site differences. The sweeps' tallies (58 / 15) were miscounts of the same rows; PM 1579 corrects
+PM 1563's 58 / 15 to 64 / 11 (§12 U-1, closed).
 
 ### §5.2 Capped wrappers: readers that pass the truncation on
 
@@ -520,15 +551,18 @@ files) and tests built at the boundary
 (`python3 prodsites.py '10_?00[0-9]|9_?999|MAX_ANCESTOR_DEPTH *[-+] *[0-9]' test`), each read against the child
 readers.
 
-**Must change (3 assertions, 2 files; verified by reading):**
+**Must change (3 assertions, 2 files; verified by reading): 2 rewritten, 1 deleted.**
 
 - `crates/core/elidex-ecs/src/dom/tests/structural_edges.rs:301`:
   `assert_eq!(dom.children(host), lights[..MAX_ANCESTOR_DEPTH])` → the full `lights`.
 - `structural_edges.rs:317`: `assert_eq!(dom.children(owner), visible[..MAX_ANCESTOR_DEPTH - 1])` (the stored
   internal root "consumes one physical step") → the full `visible`; the comment at `:311` goes with it.
 - `crates/core/elidex-ecs/src/dom/tests/destroy.rs:462-466`: `dom.children(root).len() == MAX_ANCESTOR_DEPTH`,
-  "the capped enumerator truncates (contrast)" → deleted with the contrast. `:458`'s `child_list_uncapped`
-  assertion stays as written (its rename is PR-2's).
+  "the capped enumerator truncates (contrast)" → deleted with the contrast. Reason for deleting rather than
+  rewriting to `MAX_ANCESTOR_DEPTH + 5`: on this well-formed chain the rewritten assertion would duplicate the guard
+  just above it (`:457-461`, `child_list_uncapped(root).len() == MAX_ANCESTOR_DEPTH + 5`, the same list after PR-1)
+  and cell C1 (the full width of `children`). The `:457-461` assertion stays as written (its rename is PR-2's). So
+  M3 reds the 2 rewritten assertions, not 3 (§7).
 
 **Checked, no change in expected value**: the breadth cells that already expect the full width
 (`tests/traversal.rs:299-317`, `tests/adopt_on_insert.rs:409-440`, `tests/template_owner.rs:191-222`,
@@ -554,11 +588,19 @@ PR-2's input, §1.1).
 
 | Family (consumers of the three readers) | Members | Today, on a cyclic chain | After PR-1 |
 |---|---|---|---|
-| A. flat readers: one child list, no descent | pre-insert validity (`child_node/mod.rs`), `childElementCount`, `:empty`, `first_child_with_tag`, the doctype / body / title readers, `table_mutation` (`:83`-`:324`), NodeIterator `nth`, `styleSheets`, `focus/predicate.rs:139` | ≤ 10,000 steps per call, entries repeat | ≤ `world.len()` steps per call: **constant 10,000 → `world.len()`**, linear in the world |
-| B. descend-walkers with no `visited` set and no depth bound | `collect_inclusive_descendants` (`Remove.descendants`), `traverse_descendants` / `find_by_id`, dom-api `subtree_walk` family, `clone_children_recursive`, `nodes_equal` (`equality.rs:63-`), `collect_text_recursive` (Rust recursion), `markup.rs` serialization, `elidex-navigation` `collect_text_content` / `collect_styles` / `collect_scripts` / `collect_images` | each repeat is descended again: ≤ 10,000 × subtree per corrupt level, multiplied per nested corrupt level (≤ 10,000^k) | **multiplicative**: ≤ `world.len()` × subtree per corrupt level, ≤ `world.len()`^k for k nested corrupt levels. The same kind, a different constant |
-| C. descend-walkers with a depth bound but no `visited` set | `for_each_shadow_inclusive_descendant` (`depth > MAX_ANCESTOR_DEPTH`, `walkers.rs:65`); layout-block `collect_inner` (`MAX_LAYOUT_DEPTH`, `positioned/mod.rs:191`), `bubble_up` (`MAX_ANCESTOR_DEPTH`, `paint_order.rs:140`); the `composed_children` consumers in layout / render / a11y (their depth bounds not read) | as B, with k bounded by the depth cap | as B, with k bounded by the depth cap |
+| A. flat readers: one child list, no descent | pre-insert validity (`child_node/mod.rs`), `childElementCount`, `:empty`, `first_child_with_tag`, the doctype / body / title readers, `table_mutation` (`:83`-`:324`), NodeIterator `nth`, `focus/predicate.rs:139`, `html_fragment.rs:104` (`apply_set_inner_html`), `elidex-form` `submit.rs:517` (`replace_children_with_text`), `elidex-style` `walk.rs:562`, `:573` (html / body lookup), render `builder/walk.rs:770` (`is_cell_empty`); the flat `composed_children` consumers are in the unread list below | ≤ 10,000 steps per call, entries repeat | ≤ `world.len()` steps per call: **constant 10,000 → `world.len()`**, linear in the world |
+| B. descend-walkers with no `visited` set and no depth bound | `collect_inclusive_descendants` (`Remove.descendants`), `traverse_descendants` / `find_by_id`, dom-api `subtree_walk` family, `clone_children_recursive`, dom-api `node_methods/clone.rs:299`, `:446` (each child cloned with subtree true through `clone_recording` → `clone_subtree`, `clone.rs:335`), `nodes_equal` (`equality.rs:63-`), `collect_text_recursive` (Rust recursion), `markup.rs` serialization, `elidex-navigation` `collect_text_content` / `collect_styles` / `collect_scripts` / `collect_images`, dom-api `styleSheets` (`cssom_sheet.rs:828-847`, `walk_styles_inner`, Rust recursion), layout-block `shift_descendants_inner` (`block/children/shift.rs`: a stack loop at `:153` that descends at `:222` through `composed_children`; entered from layout `layout/mod.rs:235` (`publish_relative_offset`, a direct `children_iter` read) and layout-block `inline/mod.rs:513`) | each repeat is descended again: ≤ 10,000 × subtree per corrupt level, multiplied per nested corrupt level (≤ 10,000^k) | **multiplicative**: ≤ `world.len()` × subtree per corrupt level, ≤ `world.len()`^k for k nested corrupt levels. The same kind, a different constant. **PR-1 changes only the constant; the property is the same as at base. Receiver: `#11-hand-rolled-sibling-loop-bounds` (PM 1579 Q1), which also takes the vertical cycle and the k-level blow-up of `collect_inclusive_descendants`** (§0.3 row 2) |
+| C. descend-walkers with a depth bound but no `visited` set | `for_each_shadow_inclusive_descendant` (`depth > MAX_ANCESTOR_DEPTH`, `walkers.rs:65`); layout-block `collect_inner` (`MAX_LAYOUT_DEPTH`, `positioned/mod.rs:191`), `bubble_up` (`MAX_ANCESTOR_DEPTH`, `paint_order.rs:140`); `elidex-wpt` `harness.rs:136` (`find_matching`, `MAX_FIND_DEPTH` = 10,000, `:104`, `:126`); the `composed_children` consumers whose guard was read: render `builder/inline.rs:216` (`MAX_INLINE_DEPTH`, `:186`), render `builder/walk.rs:228` (`MAX_ANCESTOR_DEPTH`, `:95`), a11y `names.rs:126` (`MAX_TEXT_DEPTH`, `:115`), a11y `tree.rs:133` (`MAX_WALK_DEPTH`, `:84`), layout-block `helpers.rs:386` (`MAX_LAYOUT_DEPTH`, `:381`), `inline/collect.rs:311` (`MAX_LAYOUT_DEPTH`, `:246`), layout `hit_test.rs:211`, `:260` (through `hit_test_subtree`'s `MAX_LAYOUT_DEPTH`, `:109`) | as B, with k bounded by the depth cap | as B, with k bounded by the depth cap |
 | world smaller than 10,000 entities, 3-node cycle, one list | — | 10,000 entries | at most `world.len()` entries (fewer) |
 | well-formed list of width w | — | min(w, 10,000) steps | w steps |
+
+The other `composed_children` consumers (§5.2's 21 calls, read for R2 only as far as their enclosing function's
+signature and depth mentions): layout-block `block/children/helpers.rs:382` and `positioned/layout.rs:546` carry
+`depth + 1` into a child `LayoutInput` (`helpers.rs:313`, `layout.rs:515`), whose guard is the layout dispatch's and
+was not read; **not read for their bound or descent** (no depth parameter): style `slot.rs:73`, a11y `tree.rs:49`,
+layout-block `helpers.rs:361`, layout-table `grid.rs:156`, `:210`, `:282`, `:400`, `:480`, layout
+`layout/anonymous_table.rs:104`. Their family is the code PR's to confirm; PR-1 changes their per-list constant
+only, as for every row above.
 
 Not in the table, because PR-1 does not change them: the walkers that own a `visited` set
 (`for_each_uncapped_shadow_inclusive`, `for_each_clone_created`, teardown) read `child_list_uncapped`.
@@ -608,7 +650,7 @@ lists them (§1.1).
 | C3 | a 3-child list made cyclic by a raw link write, in a world of fewer than 100 entities: `children_iter(p).count()`, `children_iter_rev` on the mirrored write | terminates; `≤ world.len()`; every cycle member present | 10,000 (red: the bound) |
 | C4 | WP with `id="k"` on `a`: `find_by_id(root, "k")`; `traverse_descendants` collecting | `Some(a)`; `WIDE` nodes in tree order | `None`; 10,000 nodes, starting at the third child |
 | C5 | WP, and a shadow root with `WIDE` children: `for_each_shadow_inclusive_descendant` | visits all | 10,001 / 10,000 + host |
-| C6 | **`Remove.descendants`**: `g` > WP; a recording dispatcher installed after construction; `remove_child(g, p)` | the event's `descendants` has `WIDE + 1` entries and contains `z` | 10,001 entries, no `z` |
+| C6 | **`Remove.descendants`**: `g` > WP; `DescendantSnapshotHook` (`dom/tests/mutation_hook_specialised.rs:16-32`, which records `Remove`'s `node` and `descendants`) installed after construction; `remove_child(g, p)`. Not `install_mock`: its `MockEvent::Remove` keeps no descendants (`mutation_hook.rs:23-27`; its comment says so, `:68-71`). The hook is private to its file; C6 reuses it, made `pub(super)` as `install_mock` is (`mutation_hook.rs:163`), and adds no second copy | the event's `descendants` has `WIDE + 1` entries and contains `z` | 10,001 entries, no `z` |
 | C7 | `clone_subtree` of WP | the clone has `WIDE` children | 10,000 |
 | C8 | two WPs equal except the last child's data: `nodes_equal` | `false` | `true` |
 | C9 | `composed_children(p)` | `WIDE` | 10,000 |
@@ -627,7 +669,7 @@ lists them (§1.1).
 | K1 | template whose contents have `WIDE` children, and a clonable shadow root with `WIDE` children: `cloneNode(true)` | `WIDE` each | 10,000 each |
 | **N1** (PM-required, facet (e)) | NodeIterator rooted at `p`, reference `z`, pointer before = false; remove `z` (`removed_index` = `WIDE − 1`) | reference = the child now last, pointer before = false (§6.1 *adjust a node pointer* steps 3-4) | reference = `p` (the root), pointer before = true |
 | N2 | NodeIterator rooted at `g`, reference `z` inside WP; remove `p` from `g`. The descendants must come from `fire_after_remove` through an installed dispatcher that calls `NodeIteratorAdjuster::handle` (`traversal/node_iterator.rs:431`; wired in elidex-js `ConsumerDispatcher`, `vm/consumer_dispatcher.rs:46`), not from a hand-built list, so that M1 and M5 reach it (harness: §12 U-2) | the reference leaves the removed subtree (steps 1-4) | unchanged: `z` is not in the snapshot |
-| **D1** (PM-required, with C6) | live range with its start in `z`; remove `p` from `g` through the live-range bridge | start = `(g, index of p)` (*live range pre-remove steps* 4) | start stays in `z` |
+| **D1** (PM-required, with C6) | live range with its start in `z`; build the tree first, then install `make_range_only_test_dispatcher(bridge)` (`range/mod.rs:21`, `#[cfg(test)] pub(crate)`) with `dom.set_mutation_dispatcher(..)` as `range/live_tests.rs:89` and `:369` do, then `remove_child(g, p)`, so the descendants come from `fire_after_remove` (`collect_inclusive_descendants`). **Never a hand-written list** passed to `after_remove_with_descendants` (the `live_tests.rs:331` / `:501` pattern): that is green at base and no mutant reaches it | start = `(g, index of p)` (*live range pre-remove steps* 4) | start stays in `z`. Killed by M1 and by M5 |
 | G1 | connected WP with `id` on `a`: the `getElementById` handler | `a` | null |
 | B1 | `head` with `WIDE` children, the first a `base href`: the document base URL | that `base`'s URL | the fallback: the `base` is not found |
 | T1 | `childElementCount` on WP of elements | `WIDE` | 10,000 |
@@ -639,7 +681,9 @@ lists them (§1.1).
 | T7 | tr with `WIDE` cells: `deleteCell(WIDE − 1)` (§4.9.8) | the last cell is removed | `IndexSizeError` (`:531-545`) |
 | T8 | table = [10,000 comments, `thead`]: `tHead` (§4.9.1: "the first thead element child") | that `thead` | null |
 | T9 | document = [10,000 comments, doctype]: `document.doctype` (DOM §4.5) | the doctype | null |
-| T10 | `output` with `WIDE` Text children in a form: form reset (§4.10.12 reset step 1, *string replace all*) | one Text child holding the default value | 2 old children remain beside the new one |
+
+T10 is in `elidex-form` (below), not here: `reset_form` is in `elidex-form`, which depends on `elidex-dom-api`
+(`crates/dom/elidex-form/Cargo.toml:17`), so a dom-api test cannot call it.
 
 **Other crates** (one new file each; none of the hosts is near 1000 lines except where noted in §7.1).
 
@@ -651,14 +695,15 @@ lists them (§1.1).
 | L5 | the same file if `extract_manifest_url` (private, `loader.rs:315`) is reachable from it, else `loader.rs`'s inline `mod tests` (`:503`; the file is 648 lines) | `head` = [10,000 comments, `link rel=manifest`] | the manifest URL | `None` |
 | Y1 | `crates/layout/elidex-layout/src/layout/tests/wide_children.rs` (NEW) | `body` with `WIDE` block children of fixed height, `layout_tree` | the last child has a layout box at y = (`WIDE` − 1) × height; the parent's height covers all | the children past 10,000 have no box. Style reads the checked family (`elidex-style` `walk.rs:445`), so the base red comes from layout's `composed_children` (`shadow.rs:363`, `:371`) |
 | Y2 | the same file | an absolutely positioned child at index 10,001 of its containing block (`positioned/mod.rs:194`) | it is laid out | it is skipped |
-| Y3 | the same file | a stacking context whose non-stacking child has `WIDE` children, the last `position: relative` (`paint_order.rs:143`) | the last child is in the stacking context's layers (CSS 2 §E) | absent |
+| Y3 | the same file | a stacking context whose non-stacking child has `WIDE` children, the last `position: relative` (`paint_order.rs:143`) | the last child is in the stacking context's layers (CSS 2 §E *Painting order* step 8: "All positioned descendants with 'z-index: auto' or 'z-index: 0', in tree order") | absent |
+| T10 | `crates/dom/elidex-form/src/wide_children_tests.rs` (NEW), registered from `submit.rs` the way `submit_tests.rs` is (`submit.rs:542-544`) | a form holding an `output` control (`test_support.rs:18` `control`, kind `Output`). **In this order:** insert `OutputValueOverride(Some("v"))` and `OutputDefaultValue("d")` on it (the state the VM's `value` setter leaves, `vm/host/html_output_proto.rs:323-348`), then give it `WIDE` Text children, then `reset_form(form)` (§4.10.12 reset step 1, *string replace all*). Both components are required: without the override `reset_output_value_mode` returns before reading the children (`submit.rs:489-497`), and with an empty default no Text is appended (`:521`), so base and head would agree | one Text child, "d"; no `OutputValueOverride` | `replace_children_with_text` removes the first 10,000 (`submit.rs:517`), so 2 old Text children remain beside the new "d" (3 children) |
 | E0 | `elidex-css` selector tests, a new file beside the existing ones | 10,000 comments then one element: `:empty` | does not match | matches |
 | E2-E5 | `crates/script/elidex-js/src/vm/tests/tests_wide_children.rs` (NEW), registered in `vm/tests/mod.rs`; trees built from script by `prepend` | E2 `p.innerHTML = '<b></b>'` → `p.childNodes.length === 1`. E3 10,000 comments prepended to `document`, then `document.appendChild(el)` throws `HierarchyRequestError`. E4 `p.childElementCount === 10002`. E5 `document.getElementById` of the first child of a connected wide parent | as stated | E2 3; E3 no throw; E4 10000; E5 null |
 
-Helper names the sketches assume and the code PR confirms before writing (§12 U-2): the recording dispatcher for
-C6 (`install_mock` in `dom/tests/mutation_hook.rs:163` records `MockEvent`s; whether it keeps `descendants` was not
-read), the live-range registry harness for D1 (`range/live_tests.rs`), the dispatcher harness for N2, the layout
-test harness for Y1-Y3, and the selector test location for E0.
+Helpers settled for R2: C6's dispatcher is `DescendantSnapshotHook` (row C6); D1's is
+`make_range_only_test_dispatcher` (row D1); T10's control is `test_support.rs:18`. Helper names the sketches still
+assume and the code PR confirms before writing (§12 U-2): the dispatcher harness for N2, the layout test harness for
+Y1-Y3, and the selector test location for E0.
 
 **Cost (PM 1567 (4)).** About 45 wide tests. Each builds 10,002 nodes linearly, fewer builds where fixtures are shared.
 The code PR measures the wall-clock time the new tests add (debug profile, per crate) and writes it in the PR; the
@@ -666,17 +711,48 @@ PM judges from the numbers. No ceiling is set in advance.
 
 **Mutants** (final head only, at most 2 in parallel; each must be red on the cells named):
 
-- M1 `children_iter`'s budget back to `MAX_ANCESTOR_DEPTH` → C1 (forward), C2, C5-C10, V1-V3, S1, S2, K1, N1, N2,
+- M1 `children_iter`'s budget back to `MAX_ANCESTOR_DEPTH` → C1 (forward), C2, C3 (forward), C5-C10, V1-V3, S1, S2, K1, N1, N2,
   D1, T1-T10, H1, L1-L5, Y1-Y3, E0, E2-E4.
-- M2 `children_iter_rev`'s budget back → C1 (reverse), C2r, C4, G1, B1, H2, E5.
-- M3 `children` back to its own capped loop → C1 (`children`), C7, C9, H1, L5, K1, T6, T10, and the three edited
-  assertions of §5.6.
+- M2 `children_iter_rev`'s budget back → C1 (reverse), C2r, C3 (reverse), C4, G1, B1, H2, E5.
+- M3 `children` back to its own capped loop → C1 (`children`), C7, C9, H1, L5, K1, T6, T10, and the two rewritten
+  assertions of §5.6 (`structural_edges.rs:301`, `:317`; the third, `destroy.rs:462-466`, is deleted).
 - M4 either budget to a constant larger than any test world (e.g. `usize::MAX`) → C3 does not terminate; the
   runner's timeout is the red. If the code PR finds that unusable as evidence, C3's small-world bound
   (`≤ world.len()` in a world of fewer than 100) is the cell that kills "budget = 1,000,000".
 - M5 `collect_inclusive_descendants` reading a capped copy → C6, D1, N2.
 - Known equivalent: budget `world.len() − 1` (the parent is one of the live entities, so a well-formed child list
   has at most `world.len() − 1` members); not run.
+
+**Every PR-1 cell is killed by PR-1's own mutants** (PM 1572: PR-1's own mutants must kill PR-1's own cells). The
+adopted `tidx` cells are the one accepted exception: they are killed after PR-2's rename (PM 1572; §7 "Adopted from
+`tidx`").
+
+| Cell | Killed by |
+|---|---|
+| C1 | M1 (forward), M2 (reverse), M3 (`children`) |
+| C2, C5, C8, C10 | M1 |
+| C2r, C4 | M2 |
+| C3 | M1 and M2 (each direction yields 10,000 > `world.len()`, C3's predicted base red), M4 (timeout; or C3's small-world bound against "budget = 1,000,000") |
+| C6 | M1, M5 |
+| C7, C9 | M1, M3 |
+| V1, V2, V3, S1, S2 | M1 |
+| K1 | M1, M3 |
+| N1 | M1 |
+| N2, D1 | M1, M5 |
+| G1, B1 | M2 |
+| T1, T2, T3, T4, T5, T7, T8, T9 | M1 |
+| T6, T10 | M1, M3 |
+| H1 | M1, M3 |
+| H2 | M2 |
+| L1, L2, L3, L4 | M1 |
+| L5 | M1, M3 |
+| Y1, Y2, Y3 | M1 |
+| E0, E2, E3, E4 | M1 |
+| E5 | M2 |
+| `structural_edges.rs:301`, `:317` (rewritten, §5.6) | M3 |
+
+No PR-1 cell is without a mutant. The table is the mutant lists above read per cell; the code PR records each
+mutant's red cells at the final head (§10 item 7) and reports any cell no mutant reds before landing.
 
 ### §7.1 1000-line count at `78c34407`
 
@@ -686,7 +762,9 @@ PM judges from the numbers. No ceiling is set in advance.
 **`tree/mutation.rs` is 1005 lines and is not edited** (`collect_inclusive_descendants` calls `children_iter`,
 whose text does not change), so the touch-time split does not fire. Test files edited: `structural_edges.rs` 321,
 `destroy.rs` 634, script-session `mutation/tests.rs` 924 (comment only), VM `tests_html_select_proto.rs` 955
-(comment only, no added line). Every cell goes into a new file, so no file crosses 1000. The erratum edits words in
+(comment only, no added line). R2 adds: `elidex-form` `submit.rs` 544 (three lines to register T10's file),
+`dom/tests/mutation_hook_specialised.rs` 179 (`DescendantSnapshotHook` made `pub(super)`, no added line). Every cell
+goes into a new file, so no file crosses 1000. The erratum edits words in
 the `tidx` memo's §0.2 row 11 without adding a line. That memo is a plan document, not source or test, and is 1007
 lines at `f4f20f81`. Re-counted on the code PR's base (§10 item 6).
 
@@ -697,14 +775,34 @@ lines at `f4f20f81`. Re-counted on the code PR's base (§10 item 6).
 - **Erratum (PM 1567 (2); L3 writes it, inside this slot).** PR-1: `tidx` §0.2 row 11's "capped iterator" wording
   (§0.1 row 8). PR-2: umbrella `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3 (`:232-250`;
   the one set's "the uncapped list", `:243`), and `tidx`'s accessor name in its rows 1-6 if PR-2 changes it (§1.1).
-- **Facet moves to `#11-vm-host-child-element-count-layering`** (PM 1570 (3)): the VM host's `childElementCount`
-  (§0.3 row 5 (a)), and the `customElements.upgrade()` walk duplicate (row 5 (b)) as a classification noted under
-  it. The landing report names both for pmo.
-- **Ledger at landing (PM 1567 (3)); pmo applies, with these cell names as evidence:**
-  - PR-1's landing report: `#11-capped-walker-deep-element-processing` loses its width part (C5, C7; its depth part
-    stays); `#11-live-range-bridge-wide-sibling-index`'s remaining face, the `Remove` snapshot's cut (PM 1560 /
-    1563), closes (C6, D1, N2); facet (e), NodeIterator's pre-remove step, closes (N1, N2); the `childElementCount`
-    width facet closes (T1, E4).
+- **Facet moves to `#11-vm-host-child-element-count-layering`** (PM 1570 (3), PM 1572 OQ-8): the VM host's
+  `childElementCount` (§0.3 row 5 (a)) and the `customElements.upgrade()` walk duplicate (row 5 (b)) are both facets
+  of that slot, whose text widens to "VM host/ walker duplicates". The landing report names both for pmo.
+- **New receiver rows from R2** (registered by the PM, not by this memo): `#11-output-reset-default-mode-skips-replace-all`
+  (§0.3 row 10; PM 1579 Q2); `#11-hand-rolled-sibling-loop-bounds` takes the descend-walkers' corrupt-chain blow-up
+  and the vertical cycle (§0.3 row 2, §6 family B; PM 1579 Q1).
+- **LC-1 (Layout lane; plan `docs/plans/2026-11-lc1-per-element-counter-step.md` on branch `layout-lc1-plan`,
+  worktree `wt-lc1-plan`, rev 3.8.8 `7428cfe0`, not landed).** Its D-L1-10 "Width" (`:1140-`) rests on
+  `composed_children` ending where `EcsDom::children` ends (10,000 siblings), and its reach clause says: "If the slot
+  lifts the run's sibling cap first, `reach` must stay the cascade walk's cut until the clause is deleted" (`:1481-1483`;
+  cells W-L1-WIDE, W-L1-WIDE3). PR-1 is that lift: after it `composed_children` (`shadow.rs:363`, `:371`) has no
+  sibling cap. PR-1's landing report names this for the Layout lane; the PM notifies that lane (PM 1579 Q3).
+- **Ledger at landing (PM 1567 (3); timing as proposed, PM 1572); pmo applies, with these cell names as evidence:**
+  - PR-1's landing report: `#11-capped-walker-deep-element-processing`'s width part, in three members (its depth
+    part stays):
+    (i) **closed by PR-1**: `for_each_shadow_inclusive_descendant` and `clone_children_recursive` (C5, C7);
+    (ii) **already closed at base by the checked family**: the cascade walk's cap — `elidex-style` reads children
+    through `checked_structural_children` / `checked_composed_children` (`walk.rs:382`, `:445` at `78c34407`), which
+    stop at the first inconsistent link and count nothing (`navigation.rs:69-110`), so no PR-1 cell is its evidence;
+    (iii) **the LC-1c2 member** (the precompute and its clause, PM 1289 / PM 1293): held by the Layout lane
+    (PM 1579 Q3), not closed by PR-1's landing report.
+    `#11-live-range-bridge-wide-sibling-index`'s remaining face, the `Remove` snapshot's cut (PM 1560 / 1563),
+    closes (C6, D1, N2). Facet (e) of **`#11-capped-child-reader-width`**, NodeIterator's pre-remove step, closes
+    (N1, N2). The `childElementCount` width facet of **`#11-capped-child-reader-width`** closes (T1, E4). If the slot's
+    text states the REPLACE / KEEP counts, they are 64 / 11 (PM 1579 corrects PM 1563's 58 / 15; §5.1).
+  - The architect's note X10 (`elidex-pm-trial/handoff/architect/STATE.md:135`, the PM 1562 entry, which records that this slot's PR
+    lifts the cap and converges the entries into one) predates the split; the convergence is PR-2's (§1). The PM routes the correction
+    (PM 1579 Q4).
   - PR-2's landing report: `#11-range-position-read-full-scan` loses its `HashSet` half (it goes with
     `child_list_uncapped`; its full-scan half stays).
   - **This slot closes when both PRs have landed**, at PR-2's landing report.
@@ -714,8 +812,9 @@ lines at `f4f20f81`. Re-counted on the code PR's base (§10 item 6).
 ## §9. Gate
 
 `/elidex-plan-review` on R0 (`2350077a`): Axes 1-4 done (CRIT 0, IMP 7, MIN 9 → F1-F16, all applied in R1, §13).
-**Axis 5 is not done** (its report was lost twice; the PM escalated it to the user, PM 1570 (4)). There is no gate
-verdict until Axis 5 has run. Preflight on R1: §12 U-7.
+Full re-review of R1 (`a4d1b724`), Axes 1-5 all done: CRIT 0, IMP 4 (A2 ×2, A3, A5), MIN 16, FP 3 → G1-G16, all
+applied in R2 (§13). The next step is the driver's focused re-review of R2's changed sections; there is no gate
+verdict until it has run. Preflight on R2: §12 U-7.
 
 ## §10. Definition of done
 
@@ -732,12 +831,13 @@ verdict until Axis 5 has run. Preflight on R1: §12 U-7.
 5. Every comment in §5.5's "PR-1 rewrites" list states the one fact; none says "capped" or "truncate" about the three
    readers. The rewritten accessor docs cite WHATWG DOM §1.1 Trees and mark the `world.len()` bound elidex-defined.
 6. No file over 1000 lines gained a line (§7.1 re-counted).
-7. Mutants M1-M3 and M5 red on their cells at the final head.
+7. Mutants M1-M3 and M5 red on their cells at the final head (M4 as §7 states), and every PR-1 cell red under at
+   least one of them, as §7's cell × mutant table says (PM 1572).
 8. The erratum of §0.1 row 8 is in the PR (PM 1567 (2)).
 9. The PR body records the added wall-clock time of the new tests (PM 1567 (4)), and the landing report names the
    cells of §8 for pmo.
-10. `cargo test -p elidex-ecs -p elidex-dom-api -p elidex-script-session -p elidex-navigation -p elidex-layout
-    -p elidex-css -p elidex-js --all-features`, then `mise run ci`, by the code PR.
+10. `cargo test -p elidex-ecs -p elidex-dom-api -p elidex-form -p elidex-script-session -p elidex-navigation
+    -p elidex-layout -p elidex-css -p elidex-js --all-features`, then `mise run ci`, by the code PR.
 
 ## §11. Premises found wrong or not foreseen
 
@@ -753,6 +853,11 @@ verdict until Axis 5 has run. Preflight on R1: §12 U-7.
 - **P-5. The select length-setter comment** ties its ceiling to the reader's cap; the code does not (§5.5).
 - **P-6 (R1). The plan-review names the NodeIterator consumer `NodeIteratorConsumer`**; the type is
   `NodeIteratorAdjuster` (`traversal/node_iterator.rs:413`, `handle` at `:431`).
+- **P-7 (R2). T10 cannot live in `elidex-dom-api`**: `reset_form` is in `elidex-form`, which depends on dom-api
+  (§7). And T10 is red at base only in value mode: in default mode the reset never reads the children (§0.3 row 10).
+- **P-8 (R2). LC-1's width premise**: its D-L1-10 "Width" assumes both the cascade walk and `counter_walk`'s run
+  read through capped `EcsDom::children`; at `78c34407` the cascade walk already reads the checked family, and PR-1
+  lifts the run's cap (§8).
 - **R-1 (risk) moved to PR-2** (§1.1; PM 1570 (1), PM 1567 (7)).
 - **R-2 (risk). Wide cells' wall time** (§7 Cost; measured by the code PR, judged by the PM).
 
@@ -770,21 +875,25 @@ verdict until Axis 5 has run. Preflight on R1: §12 U-7.
   included.
 - **OQ-7** (SECURITY.md) → PM 1567 (6): not a SECURITY.md matter; paydown (c); the PR text states facts only.
 - **R-1** → PM 1567 (7) put it to the plan-review; PM 1570 (1) moved it to PR-2.
+- **OQ-8** (the `customElements.upgrade()` walk duplicate) → PM 1572: a facet of
+  `#11-vm-host-child-element-count-layering`, whose text widens to "VM host/ walker duplicates" (§0.3 row 5, §8).
+- **OQ-9** (a further split of PR-1) → PM 1572: PR-1 is not split further; PM 1570 (1) set its extent (§1).
+- **R2's questions** → PM 1579: Q1 (a), no `visited` set in PR-1, receiver `#11-hand-rolled-sibling-loop-bounds`
+  (§2 TERM × LIVE, §6 B); Q2, new slot `#11-output-reset-default-mode-skips-replace-all` (§0.3 row 10); Q3, the
+  LC-1c2 member is the Layout lane's and the PM notifies it (§8); Q4, the PM routes the X10 note (§8).
 
 **Open for the PM (this memo decides none of them):**
 
-- **OQ-8.** §0.3 row 5 (b): whether `#11-vm-host-child-element-count-layering`'s text takes the
-  `customElements.upgrade()` walk duplicate as a facet, or it gets its own receiver.
-- **OQ-9.** PR-1's preflight still reports the split default (§3, U-7). This memo reads PM 1570 (1) as having decided
-  PR-1's extent; confirmation that no further split is wanted.
+- **OQ-10.** §1.1: a date for R-1 and PR-2. The trigger is written (R-1 when PR-1 lands; PR-2 stacked right after
+  PR-1 in the same slot, PM 1570 (1)); no date has been given. The slot's Re-eval is 2026-12-19 (PM 1563).
 
 **Could not verify (U):**
 
-- **U-1.** The reviewers' 58 REPLACE / 15 KEEP split: this memo measures 64 / 11 of 75 and has no access to their
-  lists.
+- **U-1 (closed, R2).** The reviewers' 58 / 15 split: reconciled by R1's Axis 5 site by site, 64 + 11 = 75, zero
+  site differences; PM 1579 corrects PM 1563's figures to 64 / 11 (§5.1).
 - **U-2.** The test helpers named in §7 (their exact names and whether they expose what the cells assert).
-  Questions for a scout: does `MockEvent` keep `Remove.descendants`; which harness in `range/live_tests.rs`
-  registers a live range and drives `after_remove_with_descendants`; **for N2, which dom-api test harness installs a
+  Closed in R2: `MockEvent::Remove` keeps no descendants, so C6 uses `DescendantSnapshotHook`; D1 uses
+  `make_range_only_test_dispatcher` (§7 rows C6, D1). Still open, questions for a scout: **for N2, which dom-api test harness installs a
   dispatcher whose `Remove` handling calls `NodeIteratorAdjuster::handle` (the production wiring is elidex-js
   `ConsumerDispatcher`), so that the descendants come from `fire_after_remove`; if none exists in dom-api, N2
   lives in elidex-js's VM tests**; where `attach_shadow` links the shadow root in the sibling chain, for C2 / C2r's
@@ -793,14 +902,19 @@ verdict until Axis 5 has run. Preflight on R1: §12 U-7.
   tree for `layout_tree`, and how a test reads the paint-order layers (Y3); where `elidex-css`'s `:empty` tests
   live; whether `extract_manifest_url` is reachable from a sibling test file.
 - **U-3.** The ledger: no slot text or status was read (it is outside this repository).
-- **U-4.** `docs/plans/2026-12-checked-edge-membership.md` was not read: whether it plans to change the unchecked
-  readers.
+- **U-4 (closed, R2).** `docs/plans/2026-12-checked-edge-membership.md` (42 lines at HEAD) names no unchecked reader
+  (`/usr/bin/grep -c -E 'children_iter|children\(|child_list_uncapped|composed_children'` → 0; control `checked` → 2).
+  Branch `origin/l1-checked-edge-membership` (`b6de3a0b`): its only added line that names a reader is a
+  `children_iter(p).count()` in the test file `dom/tests/checked_membership.rs`; per R1's Axis 5 it otherwise shifts
+  lines in files PR-1 edits.
 - **U-5.** That no script path produces a corrupt sibling chain. Evidence (2026-12-06, at `78c34407`):
   `python3 prodsites.py '\.(next_sibling|prev_sibling|first_child|last_child|parent)\s*=[^=]'` → 15 production lines
   in 3 files: `crates/core/elidex-ecs/src/dom/tree/mutation.rs` (`:773`-`:821`, the link and unlink steps),
   `tree/mod.rs:91-93` (clearing a node's links), `slot/evidence.rs:256`. Control: the same pattern hits 61 test lines
   in 7 files (the raw writes that build corrupt chains). This bounds who writes links and does not prove that those
-  writers keep the chain acyclic.
+  writers keep the chain acyclic. R1's Axis 3 found the consequence (k nested cycles → `world.len()`^k entries in `Remove.descendants`; a
+  vertical cycle, unbounded k). PM 1579 Q1 (a): PR-1 leaves the property as at base (only the constant changes) and
+  the question goes to `#11-hand-rolled-sibling-loop-bounds` (§2 TERM × LIVE, §6 B).
 - **U-6.** No cargo, no test, no mutant was run. Every "predicted at base" is a code reading. Read by the author
   at `78c34407`: the entry (`navigation.rs:66-110`, `:343-427`, `dom/mod.rs:886-947`), #863's diff of
   `navigation.rs` / `tree/mod.rs` / `dom/mod.rs`, `range/mutation.rs:24-34`, `:186-194`, `:334-341`, `:444-464`,
@@ -810,9 +924,42 @@ verdict until Axis 5 has run. Preflight on R1: §12 U-7.
   `event_handler_consumer.rs:440-460`, `submit.rs:505-525`, `table_mutation/mod.rs:464-545`,
   `focus/predicate.rs:130-142`, `char_data/doctype.rs:12-20`, the comments of §5.5, and the tests of §5.6. Every
   other site is a line the script listed with its enclosing function, not a read of the function.
-- **U-7.** Preflight on R1: see the R1 entry of §13 for its exit code, K/M and split verdict.
+- **U-7.** Preflight on R2: see the R2 entry of §13 for its exit code, K/M and split verdict.
 
 ## §13. Revisions
+
+### R2 — full re-review of R1 + PM 1572/1579
+
+Applies the driver's fix decisions on the full re-review of R1 (`a4d1b724`; `step35-R1.md`, G1-G16; Axes 1-5 all
+done) and PM 1572 / PM 1579. Every new or changed file:line cite was read at HEAD (crates identical to `78c34407`).
+
+| G | Finding (short) | Fixed in |
+|---|---|---|
+| G1 | T10 not red at base (reset returns early without `OutputValueOverride`; empty default appends nothing) | §7 T10 (moved to `elidex-form`, value-mode setup in order, base re-derived from `submit.rs:489-525`); §0.3 row 10 (default-mode defect → `#11-output-reset-default-mode-skips-replace-all`, PM 1579 Q2); §3 lookup note; §7.1; §10 item 10 (`-p elidex-form`); §11 P-7 |
+| G2 | D1 from a hand-written list is green at base; M5 cannot kill it | §7 D1 (installed `make_range_only_test_dispatcher`, `live_tests.rs:331` / `:501` pattern forbidden, M1 + M5 kill it); §7 helpers paragraph; §12 U-2 |
+| G3 | descend-walkers' k-level blow-up / vertical cycle | §2 TERM × LIVE and §6 family B (the PM 1579 Q1 (a) line, no `visited` set); §0.3 row 2 (receiver widened); §8 new receiver rows; §12 U-5 |
+| G4 | LC-1 edge missing; capped-walker width part not split | §8 (LC-1 edge with D-L1-10 "Width" and the reach clause; ledger width part split into (i) C5 / C7, (ii) checked family `walk.rs:382` / `:445`, (iii) LC-1c2, held by the Layout lane, PM 1579 Q3); §11 P-8 |
+| G5 | OQ-8 / OQ-9 answered; PR-1 mutants must kill PR-1 cells | §0.3 row 5, §1, §8, §12 (OQ-8 / OQ-9 closed, PM 1572); §7 cell × mutant table (every PR-1 cell; C3 added to M1 / M2); §10 item 7 |
+| G6 | upgrade() walk is not a full duplicate | §0.3 row 5 (b) (same walk shape, different filter; no multi-name engine API) |
+| G7 | §6 families incomplete | §6 A (`html_fragment.rs:104`, `submit.rs:517`, style `walk.rs:562` / `:573`, render `walk.rs:770`; `styleSheets` out), B (`styleSheets`, `clone.rs:299` / `:446`, the shift walk with `layout/mod.rs:235` and `inline/mod.rs:513`), C (`harness.rs:136`; 8 `composed_children` consumers with their guards), and the unread list (2 carried depth, 9 not read) |
+| G8 | `install_mock` keeps no descendants | §7 C6 (`DescendantSnapshotHook`, reused as `pub(super)`); §7.1; §12 U-2 |
+| G9 | rank (2) without a principle | §0.4 item 4 (*Security by structure, not review convention*; #863 as precedent) |
+| G10 | M3 reds 2 assertions; deletion reason | §0.1 row 6, §5.6 (2 rewritten, 1 deleted; duplicate of `destroy.rs:457-461` and C1), §7 M3 |
+| G11 | §0.3 row 8 names two receivers | §0.3 row 8 (`tc`, umbrella §1.3; callers named; not the Range slot) |
+| G12 | coexistence lacks an end | §1.1 (trigger: PR-2 stacked after PR-1, R-1 when PR-1 lands); §12 OQ-10 (date) |
+| G13 | COST "none in kind" unjustified | §3.1 (cost class per consumer; read sites named; unchecked ones listed) |
+| G14 | CSS 2 §E step | §3 row and §7 Y3 (*Painting order* step 8, quoted from `webref body CSS2 elaborate-stacking-contexts`; cited by title, webref has no "§E.2") |
+| G15 | U-1 / U-4 closable | §5.1 (reconciliation, PM 1579 64 / 11); §12 U-1, U-4 closed; §8 (counts for the slot text) |
+| G16 | slot IDs beside facets; X10 | §8 (facet (e) and the `childElementCount` width facet of `#11-capped-child-reader-width`; X10 routed by the PM, PM 1579 Q4) |
+
+Also: Status, §9 (R1 re-review tallies, next step), §12 (PM 1579's answers recorded), U-7.
+
+Checks on R2 (2026-12-06):
+`python3 .claude/skills/elidex-plan-review/preflight.py docs/plans/2026-12-ecs-capped-child-reader-width.md` → exit 0;
+K=8, M=41 (unchanged from R1); SPLIT-DEFAULT (answered by PM 1570 (1) and PM 1572, §1, §3); citation verify ok (30
+unique); 0 hard, 11 soft grep-pass notes (the same kinds as R1); the five unmapped labels as in R1.
+`python3 .claude/tools/plan-memo-umbrella-check.py docs/plans/2026-12-ecs-capped-child-reader-width.md` → exit 2: not
+scanned (no umbrella table), as on R1; not the same as clean.
 
 ### R1 — plan-review R0 (A1-A4; A5 pending) + PM 1570 split
 
