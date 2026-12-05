@@ -702,6 +702,16 @@ impl NetworkHandle {
             .is_ok()
     }
 
+    /// Enqueue a script command at the worker boundary, in script order.
+    /// The broker can be busy forwarding other requests when the 101 arrives.
+    pub fn send_ws_command(
+        &self,
+        socket: &crate::ws::WsCommandSender,
+        cmd: crate::ws::WsCommand,
+    ) -> bool {
+        !self.check_unregistered() && socket.0.send(cmd).is_ok()
+    }
+
     /// Slot #10.6b helper: drain pending events on the response
     /// channel through [`Self::process_response`] and return
     /// whether the renderer-side `unregistered` flag is set.

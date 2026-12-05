@@ -277,6 +277,7 @@ fn ws_closed_never_kept() {
                 code: 1000,
                 reason: "normal".to_string(),
                 was_clean: true,
+                failed: false,
             },
         ); // → CLOSED
         let _ = handle.drain_recorded_outgoing();
@@ -693,6 +694,7 @@ fn ws_close_window_target_rooted_during_dispatch_gc_f2_regression() {
                 code: 1000,
                 reason: "normal".to_string(),
                 was_clean: true,
+                failed: false,
             },
         );
 

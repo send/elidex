@@ -30,20 +30,17 @@
 
 use std::sync::Arc;
 
-use super::super::host_data::BinaryType;
+use super::super::host_data::{BinaryType, WebSocketState};
 use super::super::value::{JsValue, NativeContext, ObjectId};
+use super::super::VmInner;
 use super::event_target_dispatch_vm::{
     dispatch_vm_simple_event, fire_vm_close_event, fire_vm_message_event,
 };
 
 /// Handle `WsEvent::Connected { protocol, extensions }`.
 ///
-/// Order per WebSockets Standard §4 (Feedback from the protocol),
-/// "When the WebSocket connection is established"
-/// (step 3 onwards): transition state → populate negotiated fields →
-/// fire `Event("open")` via cached `onopen`.  Handlers observe the
-/// post-transition state when they re-enter via `this.readyState`
-/// / `this.protocol` / `this.extensions`.
+/// WebSockets §4, connection-established steps 1–4: set OPEN, publish
+/// negotiated extensions and protocol, then fire open.
 pub(super) fn dispatch_ws_connected(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
@@ -58,16 +55,11 @@ pub(super) fn dispatch_ws_connected(
         let Some(state) = hd.websocket_states.get_mut(&instance) else {
             return;
         };
-        // Tolerate races: if a JS-side `close()` already moved the
-        // state to CLOSING/CLOSED before the broker's `Connected`
-        // arrived, drop the open dispatch (the natural `Closed`
-        // event still fires after).
-        if !matches!(state.ready_state, elidex_api_ws::WsReadyState::Connecting) {
-            return;
-        }
-        let _ = state.transition_to(elidex_api_ws::WsReadyState::Open);
-        state.protocol = protocol;
+        let _ = state
+            .ready_state
+            .transition_to(elidex_api_ws::WsReadyState::Open);
         state.extensions = extensions;
+        state.protocol = protocol;
     }
 
     // Fire a plain `Event("open")` through the shared §2.9 VmObject core
@@ -79,19 +71,15 @@ pub(super) fn dispatch_ws_connected(
     let _ = dispatch_vm_simple_event(ctx, instance, open_sid, false, false);
 }
 
-/// Handle `WsEvent::Closed { code, reason, was_clean }`.
-///
-/// Order per WebSockets Standard §4 (Feedback from the protocol),
-/// "When the WebSocket connection is closed": transition state → fire
-/// `CloseEvent("close", {code, reason, wasClean})` via cached
-/// `onclose`.  Idempotent if the side-table already moved past
-/// CLOSED (e.g. unbind / GC sweep raced).
+/// WebSockets §4 connection-closed task: set CLOSED, fire error on
+/// failure, then dispatch the CloseEvent, all with the same rooted target.
 pub(super) fn dispatch_ws_closed(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
     code: u16,
     reason: &str,
     was_clean: bool,
+    failed: bool,
 ) {
     {
         let Some(hd) = ctx.vm.host_data.as_deref_mut() else {
@@ -105,13 +93,28 @@ pub(super) fn dispatch_ws_closed(
             // event fires.
             return;
         }
-        let _ = state.transition_to(elidex_api_ws::WsReadyState::Closed);
+        let _ = state
+            .ready_state
+            .transition_to(elidex_api_ws::WsReadyState::Closed);
     }
 
+    if failed {
+        let error_sid = ctx.vm.well_known.error;
+        let _ = dispatch_vm_simple_event(ctx, instance, error_sid, false, false);
+    }
     let close_sid = ctx.vm.well_known.ws_close_event_type;
     // `reason` passes as `&str` and is interned past the gate inside
     // `fire_vm_close_event` — an unobserved close never interns it.
     let _ = fire_vm_close_event(ctx, instance, close_sid, code, reason, was_clean);
+}
+
+/// WebSockets §4, message-received step 1 checks the live state when the task runs.
+fn open_message_target(vm: &VmInner, instance: ObjectId) -> Option<&WebSocketState> {
+    vm.host_data
+        .as_deref()?
+        .websocket_states
+        .get(&instance)
+        .filter(|st| st.ready_state.accepts_messages())
 }
 
 /// Handle `WsEvent::TextMessage(s)`.
@@ -123,13 +126,7 @@ pub(super) fn dispatch_ws_closed(
 /// pre-interned `origin_sid` (computed once at ctor time, no
 /// per-dispatch URL parse).  No state transition.
 pub(super) fn dispatch_ws_text_message(ctx: &mut NativeContext<'_>, instance: ObjectId, s: &str) {
-    let Some(origin_sid) = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .and_then(|hd| hd.websocket_states.get(&instance))
-        .map(|st| st.origin_sid)
-    else {
+    let Some(origin_sid) = open_message_target(ctx.vm, instance).map(|st| st.origin_sid) else {
         return;
     };
     // `s` is interned inside the `build_data` thunk; the type (`"message"`)
@@ -161,12 +158,8 @@ pub(super) fn dispatch_ws_binary_message(
     instance: ObjectId,
     bytes: Vec<u8>,
 ) {
-    let Some((origin_sid, binary_type)) = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .and_then(|hd| hd.websocket_states.get(&instance))
-        .map(|st| (st.origin_sid, st.binary_type))
+    let Some((origin_sid, binary_type)) =
+        open_message_target(ctx.vm, instance).map(|st| (st.origin_sid, st.binary_type))
     else {
         return;
     };
@@ -194,22 +187,6 @@ pub(super) fn dispatch_ws_binary_message(
         origin_sid,
         "",
     );
-}
-
-/// Handle `WsEvent::Error(_)`.
-///
-/// Fires a plain `Event("error")` through the cached `onerror`
-/// handler.  Per WebSockets Standard §4 (Feedback from the protocol)
-/// the WebSocket `"error"` event is a
-/// plain `Event`, NOT an `ErrorEvent` (no message / filename /
-/// lineno).  Discarding the broker's error string here is correct
-/// per spec — the script-visible surface is intentionally opaque to
-/// avoid leaking server-internals.  No state transition (the
-/// matching `WsEvent::Closed` follows and drives the
-/// `transition_to(Closed)`).
-pub(super) fn dispatch_ws_error(ctx: &mut NativeContext<'_>, instance: ObjectId) {
-    let error_sid = ctx.vm.well_known.error;
-    let _ = dispatch_vm_simple_event(ctx, instance, error_sid, false, false);
 }
 
 /// Handle `WsEvent::BytesSent(n)`.

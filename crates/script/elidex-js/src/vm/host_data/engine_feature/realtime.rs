@@ -30,7 +30,7 @@ pub enum BinaryType {
 ///
 /// Lives on HostData (not VmInner) because the broker handle's
 /// per-conn_id state dies on `Vm::unbind`; JS-visible state has
-/// to die with it. See [`Self::transition_to`] for the allowed state changes.
+/// to die with it. See [`elidex_api_ws::WsReadyState::transition_to`] for the allowed state changes.
 #[derive(Debug)]
 pub struct WebSocketState {
     /// Current readyState bucket (matches the JS-visible
@@ -56,47 +56,15 @@ pub struct WebSocketState {
     pub binary_type: BinaryType,
     /// Broker connection ID — paired with HostData's
     /// `ws_conn_to_object` reverse map for event routing and
-    /// emitted on `WsCommand` / `WebSocketClose` messages.
+    /// used to route feedback and broker teardown (`WebSocketClose`).
     pub conn_id: u64,
+    /// Per-socket command FIFO shared with the admitted network worker.
+    pub commands: elidex_net::ws::WsCommandSender,
     // `onopen` / `onmessage` / `onerror` / `onclose` are NOT stored
     // here: since `#11-realtime-event-listeners` they live (with all
     // `addEventListener` listeners) in the unified
     // `VmInner::vm_event_listeners` home, dispatched through the
     // shared §2.9 VmObject core.
-}
-
-impl WebSocketState {
-    /// Accept repeated states and forward transitions, including CONNECTING
-    /// directly to CLOSED. WebSockets §4 sets CLOSED in the connection-closed
-    /// task regardless of the previous state. This VM guard rejects backward moves.
-    ///
-    /// Returns `Err(&'static str)` on an illegal transition
-    /// AND fires a `debug_assert!` — the wrong direction is
-    /// always a code bug, never user-driven.  Production
-    /// release builds receive the Result so the caller can
-    /// short-circuit gracefully (e.g. drop a stale broker
-    /// event after `Vm::unbind` snapshotted the state).
-    pub fn transition_to(&mut self, new: elidex_api_ws::WsReadyState) -> Result<(), &'static str> {
-        use elidex_api_ws::WsReadyState::{Closed, Closing, Connecting, Open};
-        let ok = matches!(
-            (self.ready_state, new),
-            (Connecting, _)
-                | (Open, Open | Closing | Closed)
-                | (Closing, Closing | Closed)
-                | (Closed, Closed)
-        );
-        if ok {
-            self.ready_state = new;
-            Ok(())
-        } else {
-            debug_assert!(
-                false,
-                "illegal WebSocket readyState transition {:?} → {:?}",
-                self.ready_state, new
-            );
-            Err("illegal WebSocket readyState transition")
-        }
-    }
 }
 
 /// Per-`EventSource` instance out-of-band state.  Held on

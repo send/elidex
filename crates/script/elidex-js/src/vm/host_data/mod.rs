@@ -458,7 +458,7 @@ mod engine_feature {
         /// `WsId` internally; renderers and broker maintain
         /// independent counters that meet only via the
         /// renderer-assigned `conn_id` carried in
-        /// `RendererToNetwork::WebSocketOpen` / `WebSocketSend` /
+        /// `RendererToNetwork::WebSocketOpen` /
         /// `WebSocketClose`).
         pub(crate) ws_next_conn_id: u64,
         /// Per-`EventSource` instance out-of-band state — see
