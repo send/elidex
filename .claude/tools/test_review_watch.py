@@ -661,8 +661,14 @@ class Control(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    # Every CLI run starts from a gh that cannot reach GitHub: a case that slips past its usage
+    # check then fails fast as a fetch failure instead of reading a live PR (argparse keeps the
+    # last value, so a test that names its own --gh still overrides this).
+    OFFLINE = ("--gh", "/nonexistent/gh", "--fetch-retries", "1", "--retry-delay", "0")
+
     def cli(self, *args):
-        p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60)
+        p = subprocess.run([sys.executable, SCRIPT, *self.OFFLINE, *args], capture_output=True, text=True,
+                           timeout=60)
         return p.returncode, p.stdout.strip().splitlines()
 
     def test_head_must_be_the_full_lower_case_head_ref_oid(self):
@@ -701,7 +707,10 @@ class Cli(unittest.TestCase):
                 self.assertEqual(code, rw.EXIT_FETCH_FAILED, out)
 
     def test_every_echoed_value_stays_on_one_line(self):
-        for extra in (("--trigger", "2026-12-05T10:00:00\nZ"), ("--trigger", "2026\r12\u20285"),
+        # Past dates only: a future trigger is refused for being in the future, which would hide
+        # whether the shape check refused it (a 2026-12-05T10:00Z trigger went red at that hour).
+        for extra in (("--trigger", "2026-01-01T10:00:00\nZ"), ("--trigger", "2026-01-01T10:00:00\n+00:00"),
+                      ("--trigger", "2026\r12\u20285"),
                       ("--trigger", "2026-01-01T10:00:00Z", "--after", "x\ny")):
             with self.subTest(extra=extra):
                 args = ["--pr", "874", "--head", HEAD]
@@ -709,6 +718,16 @@ class Cli(unittest.TestCase):
                     args += ["--trigger", "2026-01-01T10:00:00Z"]
                 code, out = self.cli(*args, *extra)
                 self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+
+    def test_times_fromisoformat_takes_but_the_shape_refuses(self):
+        for value in ("2026-01-01T10:00:00\n+00:00", "2026-01-01 10:00:00Z", "2026-01-01T10:00Z",
+                      "20260101T100000Z", "2026-01-01T10:00:00+0000", "２０２６-01-01T10:00:00Z"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    rw.parse_time(value, "t")
+        for value in ("2026-01-01T10:00:00Z", "2026-01-01T10:00:00.5+09:00"):
+            with self.subTest(value=value):
+                rw.parse_time(value, "t")
 
     def test_unrepresentable_trigger_is_usage_not_a_crash(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "0001-01-01T00:00:00+01:00")
