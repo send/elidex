@@ -274,17 +274,19 @@ fn nested_slot_display_matches_umbrella_cells() {
             if !present {
                 assert!(dom.destroy_entity(leaf));
             }
-            resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-            assert_eq!(dom.assigned_nodes(far, false), [near]);
-            if present {
-                assert_eq!(dom.assigned_nodes(far, true), [leaf]);
-                assert_eq!(get_style(&dom, leaf).display, expected);
-            } else {
-                assert!(dom.assigned_nodes(far, true).is_empty());
+            for _ in 0..2 {
+                resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+                assert_eq!(dom.assigned_nodes(far, false), [near]);
+                if present {
+                    assert_eq!(dom.assigned_nodes(far, true), [leaf]);
+                    assert_eq!(get_style(&dom, leaf).display, expected);
+                } else {
+                    assert!(dom.assigned_nodes(far, true).is_empty());
+                }
+                let style = get_style(&dom, near);
+                assert_eq!(style.display, Display::Contents);
+                assert!(style.counter_increment.is_empty());
             }
-            let style = get_style(&dom, near);
-            assert_eq!(style.display, Display::Contents);
-            assert!(style.counter_increment.is_empty());
         }
     }
 }

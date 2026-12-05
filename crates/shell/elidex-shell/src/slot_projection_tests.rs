@@ -118,6 +118,8 @@ fn live_cssom_rechecks_assignment_fallback_and_document() {
             font(d,'23px'); font(dh,'17px'); font(dz,'31px'); font(dw,'31px');
             var inert = new DOMParser().parseFromString('<body></body>', 'text/html');
             inert.body.appendChild(host);
+            if (host.getRootNode({composed:true}) !== inert || member.getRootNode({composed:true}) !== inert)
+                throw new Error('adopted nodes must share the inert document root');
             if (host.parentNode !== inert.body || member.parentNode !== host || second.assignedNodes({flatten:true})[0] !== member)
                 throw new Error('adoption lost structural membership: '+(host.parentNode===inert.body)+','+(member.parentNode===host)+','+(second.assignedNodes({flatten:true})[0]===member));
             font(d,''); font(dh,'');

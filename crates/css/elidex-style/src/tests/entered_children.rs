@@ -68,3 +68,56 @@ fn full_ordinary_width_includes_last_text_or_element_on_both_passes() {
         }
     }
 }
+
+#[test]
+fn reversed_list_markers_and_cascade_order_survive_slot_edits() {
+    for case in ["moved", "unassigned", "hidden"] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let append = |dom: &mut EcsDom, parent, tag| {
+            let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(dom.append_child(parent, node));
+            node
+        };
+        let list = append(&mut dom, body, "ol");
+        dom.set_attribute(list, "reversed", "");
+        let first = append(&mut dom, list, "li");
+        let host = append(&mut dom, list, "section");
+        let last = append(&mut dom, list, "li");
+        let root = dom
+            .attach_shadow_with_init(
+                host,
+                elidex_ecs::ShadowInit {
+                    slot_assignment: elidex_ecs::SlotAssignmentMode::Manual,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let slot = append(&mut dom, root, "slot");
+        let light = append(&mut dom, host, "li");
+        if case == "moved" {
+            assert!(dom.append_child(list, slot));
+        } else if case == "hidden" {
+            let sheet = append(&mut dom, root, "style");
+            let rule = dom.create_text_ownerless_fixture("::slotted(li){display:none}");
+            assert!(dom.append_child(sheet, rule));
+            dom.slot_assign(slot, vec![light]).unwrap();
+        }
+        let _recording = Recording::start();
+        for _ in 0..2 {
+            resolve_styles(&mut dom, &[], Size::new(800., 600.));
+            if case == "hidden" {
+                assert_eq!(get_style(&dom, light).display, Display::None);
+            }
+            for (item, expected) in [(first, "2"), (last, "1")] {
+                assert_eq!(
+                    dom.world()
+                        .get::<&elidex_ecs::ListItemMarker>(item)
+                        .unwrap()
+                        .0,
+                    expected,
+                    "{case}"
+                );
+            }
+        }
+    }
+}
