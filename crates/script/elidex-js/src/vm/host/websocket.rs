@@ -646,11 +646,11 @@ fn native_ws_set_binary_type(
 /// USVString fallback. The VM rejects plain objects before string conversion
 /// (#11-websocket-send-string-union-fallback).
 ///
-/// WebSockets §3.1, `send(data)`:
-/// - `CONNECTING` → throw `InvalidStateError` (step 1). Web IDL §3.7.7
+/// - `CONNECTING` → throw `InvalidStateError` (WebSockets §3.1, `send` step 1). Web IDL §3.7.7
 ///   converts `data` before the method steps run. Checking CONNECTING before
 ///   conversion is a VM-defined defect (#11-websocket-send-conversion-before-state-check).
-/// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
+/// - `OPEN` → VM-defined behavior: add the payload length to `bufferedAmount`
+///   with saturating arithmetic and attempt to queue a worker send command.
 /// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
 ///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
