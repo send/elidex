@@ -83,6 +83,8 @@ impl PropertyDeclaration {
 /// Each handler covers one or more related CSS properties. Handlers
 /// are registered in a [`CssPropertyRegistry`]
 /// and dispatched by property name during parsing and resolution.
+///
+/// Implementations must follow the [synchronous callback contract](index.html#synchronous-callback-contract).
 pub trait CssPropertyHandler: Send + Sync {
     /// Returns the CSS property names this handler covers.
     ///
@@ -219,6 +221,8 @@ pub enum AccessibilityRole {
 }
 
 /// Handler interface for HTML tag-specific behavior.
+///
+/// Implementations must follow the [synchronous callback contract](index.html#synchronous-callback-contract).
 pub trait HtmlElementHandler: Send + Sync {
     /// Returns the canonical tag name (e.g. `div`).
     fn tag_name(&self) -> &str;
@@ -274,6 +278,8 @@ pub struct Constraints {
 }
 
 /// Handler interface for layout algorithms (block, flex, grid, table, etc.).
+///
+/// Implementations must follow the [synchronous callback contract](index.html#synchronous-callback-contract).
 pub trait LayoutModel: Send + Sync {
     /// Human-readable layout model name.
     fn name(&self) -> &str;
@@ -294,6 +300,12 @@ pub trait LayoutModel: Send + Sync {
 }
 
 /// Middleware for intercepting and modifying network requests/responses.
+///
+/// Implementations must follow the [synchronous callback contract](index.html#synchronous-callback-contract).
+/// Both `on_request` and `on_response` run on the fetch worker. Neither hook
+/// may wait for a slot on the same broker, for a later fetch to start, or
+/// for another fetch's hook. For example, refresh a filter list outside the
+/// hooks and use the available snapshot when deciding a request.
 pub trait NetworkMiddleware: Send + Sync {
     /// Returns the middleware name.
     fn name(&self) -> &str;
