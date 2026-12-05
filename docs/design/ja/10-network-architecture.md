@@ -261,8 +261,8 @@ DnsResolverトレイトにより、エンタープライズデプロイメント
 Cross-Origin Resource SharingはRendererではなくNetwork Processで施行される。これにより侵害されたRendererでもCORSをバイパスできない：
 
 ```
-RendererがFetchリクエストを送信
-  → Network ProcessがRendererToNetwork::Fetchを受信
+Renderer が NetworkHandle::fetch_async または NetworkHandle::fetch_blocking を呼ぶ
+  → ハンドルが fetch ID を割り当て、内部メッセージ BrokerRequest::Fetch を Network Process に送る
   → リクエストタイプを確認：
      ├── 同一オリジン → 続行
      ├── シンプルクロスオリジン → リクエスト送信、レスポンスのAccess-Control-Allow-Originを確認

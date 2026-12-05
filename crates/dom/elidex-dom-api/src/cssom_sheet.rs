@@ -57,7 +57,8 @@ use elidex_css::{
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_replace_all, CssomSheetState, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
+    apply_replace_all_checked, CssomSheetState, DomApiError, DomApiErrorKind, DomApiHandler,
+    SessionCore,
 };
 
 use crate::element::collect_text_content;
@@ -204,7 +205,7 @@ pub(crate) fn flush_sheet_mutation(
         // (`sheet_version`'s component-first branch), NOT
         // `inclusive_descendants_version`, so this bump cannot dirty the
         // per-owner compare.
-        dom.rev_version(sheet_entity);
+        dom.rev_version_preserving_assignment(sheet_entity);
         if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
             state.snapshot_version = new_version;
         }
@@ -222,7 +223,9 @@ pub(crate) fn flush_sheet_mutation(
             let owner = dom.node_document_for_new_nodes(sheet_entity);
             Some(dom.create_text_with_owner(serialized, owner))
         };
-        let _ = apply_replace_all(dom, sheet_entity, node);
+        if !apply_replace_all_checked(dom, sheet_entity, node).0 {
+            return;
+        }
         if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
             state.snapshot_version = dom.inclusive_descendants_version(sheet_entity);
         }

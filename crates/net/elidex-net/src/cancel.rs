@@ -22,8 +22,7 @@
 //! With a [`CancelHandle`] threaded through `NetClient::send`
 //! and `HttpTransport::send`, `cancel()` drops the underlying
 //! hyper future immediately via `tokio::select!`, the
-//! `FetchInflightGuard` decrements the counter, and subsequent
-//! fetches are unblocked.
+//! worker exits, and the broker can start the next waiting fetch.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -54,6 +53,11 @@ struct CancelInner {
 }
 
 impl CancelHandle {
+    /// Whether both handles refer to the same cancellation signal.
+    pub(crate) fn same_signal(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Construct a fresh handle in the un-cancelled state.
     #[must_use]
     pub fn new() -> Self {

@@ -10,6 +10,7 @@ mod flex_grammar;
 mod item_display;
 mod overflow_propagation;
 mod properties;
+mod recursive_slots;
 mod selectors_pseudo;
 mod shadow_compat;
 mod shorthand;

@@ -509,6 +509,10 @@ fn manual_reinsert_separates_live_membership_from_publication() {
     assert!(dom.append_child(host, x));
     assert_eq!(dom.assigned_nodes(slot, false), vec![y]);
     assert_eq!(dom.assigned_nodes(slot, true), vec![x, y]);
+    assert_eq!(dom.slot_assign(slot, vec![x, y]), Ok(vec![slot]));
+    assert_eq!(dom.assigned_nodes(slot, false), vec![x, y]);
+    assert_eq!(dom.historical_assigned_slot(x), Some(slot));
+    assert_eq!(dom.slot_assign(slot, vec![x, y]), Ok(vec![]));
 }
 
 fn summary_host(dom: &mut EcsDom, doc: Entity) -> (Entity, Entity, Entity) {
@@ -528,6 +532,34 @@ fn summary_host(dom: &mut EcsDom, doc: Entity) -> (Entity, Entity, Entity) {
     assert!(dom.insert_children_before(root, &[primary, secondary], None));
     assert!(dom.set_summary_slots(host, crate::SummarySlots { primary, secondary }));
     (host, primary, secondary)
+}
+
+#[test]
+fn changing_summary_slot_roles_advances_the_host_version_once() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (host, first, rest) = summary_host(&mut dom, doc);
+    let summary = elem(&mut dom, "summary");
+    let content = elem(&mut dom, "div");
+    assert!(dom.insert_children_before(host, &[summary, content], None));
+    let swapped = crate::SummarySlots {
+        primary: rest,
+        secondary: first,
+    };
+    let before = dom.inclusive_descendants_version(doc);
+    let (ok, changes) = dom.with_slot_changes(|dom| dom.set_summary_slots(host, swapped));
+    assert!(ok);
+    assert_eq!(changes, vec![first, rest]);
+    assert_eq!(dom.assigned_nodes(first, false), vec![content]);
+    assert_eq!(dom.assigned_nodes(rest, false), vec![summary]);
+    let after = dom.inclusive_descendants_version(doc);
+    assert_eq!(after, before + 1);
+    assert_eq!(dom.inclusive_descendants_version(host), after);
+
+    let (ok, changes) = dom.with_slot_changes(|dom| dom.set_summary_slots(host, swapped));
+    assert!(ok);
+    assert!(changes.is_empty());
+    assert_eq!(dom.inclusive_descendants_version(doc), after);
 }
 
 #[test]
@@ -629,11 +661,15 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         dom.slot_assign(s, vec![x, y]).unwrap();
         let bad = if break_first { x } else { y };
         let previous = dom.get_prev_sibling(bad);
-        dom.world
-            .get::<&mut TreeRelation>(bad)
-            .unwrap()
-            .prev_sibling = None;
-        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![other]));
+        let fallback = elem(&mut dom, "em");
+        assert!(dom.append_child(s, fallback));
+        dom.prepare_slot_projections();
+        let ((), signals) = dom.with_slot_changes(|dom| {
+            dom.edit_slot_topology_fixture(bad, |world| {
+                world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = None;
+            });
+        });
+        assert!(signals.is_empty());
         let (prefix, stop) = dom.checked_composed_children(s);
         assert_eq!(prefix, if break_first { vec![] } else { vec![x] });
         assert_eq!(stop, Err(StructuralStop::InconsistentLink(bad)));
@@ -641,10 +677,23 @@ fn incomplete_manual_bucket_preserves_stored_history_and_independent_publication
         for member in [x, y] {
             assert_eq!(dom.historical_assigned_slot(member), Some(s));
         }
-        dom.world
-            .get::<&mut TreeRelation>(bad)
-            .unwrap()
-            .prev_sibling = previous;
+        assert_eq!(dom.current_assigned_slot(y, false), None);
+        assert_eq!(
+            dom.current_assigned_slot(x, false),
+            (!break_first).then_some(s)
+        );
+        assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![other]));
+        let ((), signals) = dom.with_slot_changes(|dom| {
+            dom.edit_slot_topology_fixture(bad, |world| {
+                world.get::<&mut TreeRelation>(bad).unwrap().prev_sibling = previous;
+            });
+        });
+        assert!(signals.is_empty());
+        assert_eq!(dom.checked_composed_children(s), (vec![x, y], Ok(())));
+        assert_eq!(dom.assigned_nodes(s, false), vec![x, y]);
+        for member in [x, y] {
+            assert_eq!(dom.current_assigned_slot(member, false), Some(s));
+        }
         assert_eq!(dom.slot_assign(other, vec![z]), Ok(vec![]));
         assert_eq!(
             dom.with_slot_changes(|dom| dom.remove_child(host, y)),
@@ -720,14 +769,21 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
             let child = elem(&mut dom, "span");
             assert!(dom.append_child(root, child));
         }
-        let before = dom.slot_work_fixture();
-        assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
-        let after = dom.slot_work_fixture();
-        let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
-        eprintln!("publication names={names} wrappers={wrappers} edges={edges} lookups={lookups} writes={writes}");
-        assert_eq!(lookups, names * 2 + 1);
-        assert_eq!(writes, names + 1);
-        assert!(edges >= 2 * names + wrappers && edges <= 3 * (names * 2 + wrappers + 4));
+        for cold in [false, true] {
+            if cold {
+                dom.retire_root_projection(root);
+            }
+            let before = dom.slot_work_fixture();
+            assert_eq!(dom.slot_assign(slot, vec![]), Ok(vec![]));
+            let after = dom.slot_work_fixture();
+            let [edges, lookups, writes] = std::array::from_fn(|i| after[i] - before[i]);
+            assert_eq!(lookups, if cold { names * 2 + 1 } else { 0 });
+            assert_eq!(writes, names + 1);
+            if cold {
+                assert!(edges >= 2 * names + wrappers);
+            }
+            assert!(edges <= 3 * (names * 2 + wrappers + 4));
+        }
         assert_eq!(dom.current_assigned_slot(member, true), None);
         assert_eq!(dom.current_assigned_slot(member, false), Some(slot));
         assert!(dom.assigned_nodes(duplicate, false).is_empty());
@@ -847,7 +903,9 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
         assert!(dom.insert_children_before(host, &[x, y, z], None));
         dom.slot_assign(slot, vec![x, y, z]).unwrap();
         assert_eq!(dom.assigned_nodes(slot, false), vec![x, y, z]);
-        dom.world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+        dom.edit_slot_topology_fixture(y, |world| {
+            world.get::<&mut TreeRelation>(y).unwrap().next_sibling = Some(x);
+        });
         assert_eq!(
             dom.checked_composed_children(slot),
             (vec![x, y], Err(StructuralStop::Repeated(x))),

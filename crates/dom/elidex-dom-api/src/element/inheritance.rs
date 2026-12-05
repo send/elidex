@@ -1,61 +1,29 @@
-//! Element inheritance algorithms — ancestor-walk predicates that
-//! resolve effective state from contributing ancestors.
-//!
-//! Hoisted from `elidex-js` VM host layer per the M4-12 architectural
-//! drift recovery slot `#11-tags-T1-v2-drift-hoist` (D-5): vm/host/
-//! must contain only engine-bound responsibilities (prototype install,
-//! brand check, marshalling). Ancestor-walk algorithms over the DOM
-//! tree are engine-independent and live here.
+//! The DOM getter delegates to [`EcsDom::is_contenteditable`], which also
+//! supplies the inherited editing state for CSS :read-write and :read-only.
 
-use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity};
 
 /// Resolve `isContentEditable` for `entity` (HTML §6.8.1).
 ///
 /// The walker checks the element and its ancestors for a `contenteditable`
 /// attribute. It recognizes the empty string, `true` and `plaintext-only` as
 /// editable, matching keywords ASCII case-insensitively. An explicit `false`
-/// stops the walk. Reaching the root without an attribute returns `false`.
-///
-/// Defect (#11-contenteditable-invalid-keyword-inherits): the walker also
-/// stops at an invalid keyword and returns `false`. HTML §6.8.1 gives invalid
-/// and missing values the Inherit state, so both should continue the walk.
+/// stops the walk. Invalid and missing values inherit from the parent.
+/// The walk returns false if it finds no explicit state.
 ///
 /// Defect (#11-ancestor-walk-depth-cap-default): after checking the element,
-/// the walker visits at most [`MAX_ANCESTOR_DEPTH`] parent edges. It returns
+/// the walker visits at most [`elidex_ecs::MAX_ANCESTOR_DEPTH`] parent edges. It returns
 /// `false` if it exhausts that limit before reaching an editable ancestor.
 /// HTML §6.8.1 applies inheritance at every depth.
 #[must_use]
 pub fn is_content_editable(dom: &EcsDom, entity: Entity) -> bool {
-    if let Some(b) = match_contenteditable(dom, entity) {
-        return b;
-    }
-    let mut cur = dom.get_parent(entity);
-    for _ in 0..MAX_ANCESTOR_DEPTH {
-        let Some(e) = cur else {
-            return false;
-        };
-        if let Some(b) = match_contenteditable(dom, e) {
-            return b;
-        }
-        cur = dom.get_parent(e);
-    }
-    false
-}
-
-fn match_contenteditable(dom: &EcsDom, entity: Entity) -> Option<bool> {
-    dom.with_attribute(entity, "contenteditable", |raw| {
-        raw.map(|s| {
-            s.eq_ignore_ascii_case("true")
-                || s.eq_ignore_ascii_case("plaintext-only")
-                || s.is_empty()
-        })
-    })
+    dom.is_contenteditable(entity)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::{Attributes, EcsDom};
+    use elidex_ecs::{Attributes, EcsDom, MAX_ANCESTOR_DEPTH};
 
     fn dom_with_chain(states: &[Option<&str>]) -> (EcsDom, Vec<Entity>) {
         // Build a parent → ... → leaf chain, with each entry assigning
@@ -131,13 +99,17 @@ mod tests {
     }
 
     #[test]
-    fn unknown_value_short_circuits_as_false_diverging_from_spec() {
-        // HTML §6.8.1 gives the child the Inherit state, so it should inherit
-        // the editable parent. This assertion records the current early return
-        // (#11-contenteditable-invalid-keyword-inherits).
-        let (dom, entities) = dom_with_chain(&[Some("true"), Some("bogus")]);
-        let leaf = *entities.last().unwrap();
-        assert!(!is_content_editable(&dom, leaf));
+    fn invalid_keywords_inherit_the_nearest_explicit_state() {
+        let (dom, nodes) = dom_with_chain(&[
+            Some("true"),
+            Some("bogus"),
+            None,
+            Some("FALSE"),
+            Some(" true "),
+        ]);
+        assert!(is_content_editable(&dom, nodes[1]));
+        assert!(is_content_editable(&dom, nodes[2]));
+        assert!(!is_content_editable(&dom, nodes[4]));
     }
 
     #[test]

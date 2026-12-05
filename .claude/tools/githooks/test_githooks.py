@@ -1,5 +1,6 @@
 """Control + mutant tests for the elidex pre-push and pre-commit hooks (docs/plans/2026-11-agent-neutral-git-guards-p1a.md
-§4.6 and the P1a rows of §6 for II1-II9 and VI1-VI5). The shim, installer and isolation rows are in
+§4.6 and the P1a rows of §6 for II1-II9 and VI1-VI5). II9's admission and path launch (pins H1-H11 of
+docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md §6) are in test_githooks_admission.py. The shim, installer and isolation rows are in
 test_githooks_install.py, the ratchet's `--rev` rows in test_ecs_mission_ratchet_rev.py; the shared fixtures and the
 case model are in githooks_testlib.py. Hooks run with git's exec-path first on PATH (measured, memo §3.2), so a case that needs a
 fake `git` runs the script directly.
@@ -29,6 +30,10 @@ TOP = lib.TOP
 failed = lib.failed
 ok = lib.ok
 read = lib.read
+describe = lib.describe
+mutate = lib.mutate
+H = lib.H
+PIN_FILE, READER = lib.PIN_FILE, lib.READER
 
 
 class PrePushRefRules(Base):
@@ -238,7 +243,7 @@ class PrePushRatchet(Base):
             return self.setup_two(t)[0].push("wtb", env={"STUB_RATCHET_EXIT": "1"})
 
         self.row(SCRIPTS["pre-push"], {"exit 0, --rev of the line": (recorded, None), "exit 1": (finding, "finding")}, [
-            ('python3 -I - --rev "$s" <<<"$rat" >&2; rc=$?', 'python3 -I - --rev "$s" <<<"$rat" >&2 || true; rc=$?', "exit 1"),
+            ('--rev "$s" >&2; rc=$?', '--rev "$s" >&2 || true; rc=$?', "exit 1"),
             ('--rev "$s"', '--rev "$(git rev-parse HEAD)"', "exit 0, --rev of the line"),
         ])
 
@@ -256,23 +261,22 @@ class PrePushRatchet(Base):
         def no_python(t):
             sc = self.setup_two(t)[0]
             rc, err = sc.push("wtb", env=sc.fake("python3", "#!/bin/sh\nexit 1\n"))
-            return rc, err, failed(("no python3 warning", "python3 cannot start" in err), ("the ratchet ran", not sc.calls()))
+            return rc, err, failed(("no python3 warning", "cannot start here" in err), ("the ratchet ran", not sc.calls()))
 
         def no_ratchet_on_main(t):
             return self.setup_two(t, {RATCHET: None})[0].push("wtb")
 
         def read_fails(t):
             sc = self.setup_two(t)[0]
-            return sc.run_hook(sc.under_test("pre-push", t), env=sc.fake_git("show"))
+            return sc.run_hook(sc.under_test("pre-push", t), env=sc.fake_git("cat-file"))
 
         self.row(SCRIPTS["pre-push"], {"python3 cannot start": (no_python, None),
                               "no ratchet on origin/main": (no_ratchet_on_main, "cannot read"),
                               "read fails": (read_fails, "cannot read")}, [
-            ('(the CI tools job still runs it)" >&2; exit 0', '(the CI tools job still runs it)" >&2; exit 1',
-             "python3 cannot start"),
-            ('    read) add ratchet', "    read) exit 0 ;; x) add ratchet", ("no ratchet on origin/main", "read fails")),
-            ('if rat=$(git show "$ratchet_src"); then python3 -I - --rev "$s" <<<"$rat" >&2; rc=$?;',
-             'if true; then git show "$ratchet_src" | python3 -I - --rev "$s"; rc=$?;', ("no ratchet on origin/main", "read fails")),
+            ('$remedy" >&2', '$remedy" >&2; exit 1', "python3 cannot start"),
+            ('copy_failed() { add ratchet "error: $1; refusing to push unjudged"; flush; }', "copy_failed() { exit 0; }",
+             ("no ratchet on origin/main", "read fails")),
+            ('>"$tmp/$p" || copy_failed "cannot read $commit:$p"', '>"$tmp/$p" || true', ("no ratchet on origin/main", "read fails")),
         ])
 
     def test_ii9_real_ratchet_real_call_shape(self):  # #1 / #11 / #14: the hook's own call, the real ratchet
@@ -283,12 +287,13 @@ class PrePushRatchet(Base):
                 sc = self.scratch({RATCHET: real, ALLOW: "# header\n"})
                 sc.commit(sc.wt, "c", {"a.md": LINE + "\n" if finding else "ok\n"})
                 sc.write(sc.wt, {"random.py": "raise SystemExit(0)\n", "shutil.py": "raise SystemExit(0)\n"})  # untracked, in the hook's cwd
-                rc, err = sc.run_hook(sc.under_test("pre-push", t))
+                # ... and on PYTHONPATH: the path launch puts the script's directory, not the cwd, first on sys.path without -I
+                rc, err = sc.run_hook(sc.under_test("pre-push", t), env={"PYTHONPATH": sc.wt})
                 return rc, err, failed(("the ratchet's report is not on stderr", not finding or "new untagged browser mention" in err))
             return run
 
         self.row(SCRIPTS["pre-push"], {"clean": (case(False), None), "finding": (case(True), "finding")}, [
-            ('python3 -I - --rev "$s"', 'python3 - --rev "$s"', "finding"), ('<<<"$rat" >&2', '<<<"$rat"', "finding")])
+            ('"$py" -I "$tmp/.claude', '"$py" "$tmp/.claude', "finding"), ('--rev "$s" >&2;', '--rev "$s";', "finding")])
 
     def test_q3_ratchet_read_from_the_pinned_commit(self):  # PM 1202 Q3
         def case(pin):
@@ -300,7 +305,8 @@ class PrePushRatchet(Base):
             return run
 
         self.row(SCRIPTS["pre-push"], {"unset: origin/main's ratchet": (case(False), None), "pinned: that commit's ratchet": (case(True), "finding")}, [
-            ("ratchet_src=${ELIDEX_GITHOOKS_COMMIT:-refs/remotes/origin/main}:", "ratchet_src=refs/remotes/origin/main:", "pinned: that commit's ratchet")])
+            ("commit=${ELIDEX_GITHOOKS_COMMIT:-}", "commit=", "pinned: that commit's ratchet")])
+
 
 
 class PreCommit(Base):

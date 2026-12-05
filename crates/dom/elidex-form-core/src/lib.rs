@@ -226,6 +226,17 @@ impl FormControlKind {
         )
     }
 
+    /// HTML §4.10.5.1.18 and §4.10.5.1.20 derive an input button's label
+    /// from its current value attribute, including an explicitly empty value.
+    #[must_use]
+    pub fn input_button_label(self, value_attribute: Option<&str>) -> Option<&str> {
+        match self {
+            Self::SubmitButton => Some(value_attribute.unwrap_or("Submit")),
+            Self::ResetButton => Some(value_attribute.unwrap_or("Reset")),
+            _ => None,
+        }
+    }
+
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
@@ -351,7 +362,8 @@ pub enum SelectionDirection {
 pub struct FormControlState {
     /// The kind of form control.
     pub kind: FormControlKind,
-    /// Current value (text content for inputs/textareas, label for buttons).
+    /// The control's live value. For submit and reset input labels, use
+    /// [`FormControlKind::input_button_label`] with the current value attribute.
     pub value: String,
     /// Whether the control is checked (only meaningful for checkboxes/radios).
     pub checked: bool,
@@ -847,14 +859,7 @@ impl FormControlState {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
         let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
             .unwrap_or(FormControlKind::TextInput);
-        let raw_value = attrs.get("value").unwrap_or("").to_string();
-        let value = if kind == FormControlKind::SubmitButton && raw_value.is_empty() {
-            "Submit".to_string()
-        } else if kind == FormControlKind::ResetButton && raw_value.is_empty() {
-            "Reset".to_string()
-        } else {
-            raw_value.clone()
-        };
+        let value = attrs.get("value").unwrap_or_default().to_owned();
         let checked = attrs.contains("checked");
         let char_count = value.chars().count();
         let mut state = Self {
@@ -863,7 +868,7 @@ impl FormControlState {
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: raw_value,
+            default_value: value.clone(),
             char_count,
             value,
             checked,

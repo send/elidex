@@ -12,12 +12,13 @@ use crate::resolve::{build_style_for_subject, ResolveContext, StyleSubject};
 ///
 /// Called before generating new pseudo-elements to avoid stale entities
 /// from a previous style resolution pass.
-pub(crate) fn remove_pseudo_entities(dom: &mut EcsDom, parent: Entity) {
+pub(crate) fn remove_pseudo_entities(dom: &mut EcsDom, parent: Entity) -> bool {
     for child in dom.checked_physical_children(parent).0 {
-        if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
-            let _ = dom.destroy_entity(child);
+        if dom.world().get::<&PseudoElementMarker>(child).is_ok() && !dom.destroy_entity(child) {
+            return false;
         }
     }
+    true
 }
 
 /// Generate a pseudo-element entity (`::before` or `::after`) if the
@@ -27,14 +28,16 @@ pub(crate) fn generate_pseudo_entity(
     dom: &mut EcsDom,
     entity: Entity,
     stylesheets: crate::cascade::ElementSheets<'_>,
+    shadow: &crate::cascade::ShadowCascade<'_>,
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
     media_env: &MediaEnvironment,
     effective_parent: Option<Display>,
     pseudo: PseudoElement,
 ) {
-    // Cascade pseudo-element rules (gated by the `@media` environment).
-    let winners = collect_and_cascade_pseudo(entity, dom, stylesheets, pseudo, media_env);
+    // CSS Shadow 1 §3.2.4: a tree-abiding pseudo following ::slotted() belongs to
+    // the admitted leaf when its origin and argument match.
+    let winners = collect_and_cascade_pseudo(entity, dom, stylesheets, pseudo, shadow, media_env);
     if winners.is_empty() {
         return;
     }

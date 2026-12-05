@@ -371,32 +371,61 @@ impl EcsDom {
     /// inclusive ancestor per WHATWG DOM 4.2.1).
     #[must_use]
     pub fn is_host_including_ancestor_or_self(&self, ancestor: Entity, descendant: Entity) -> bool {
+        self.host_including_ancestry(ancestor, descendant)
+            .unwrap_or(false)
+    }
+
+    pub(super) fn host_including_ancestry(
+        &self,
+        ancestor: Entity,
+        descendant: Entity,
+    ) -> Option<bool> {
         if ancestor == descendant {
-            return true;
+            return Some(true);
         }
-        let mut current = descendant;
+        // An ordinary detached leaf cannot contain a destination through a
+        // physical or owned edge. Fresh parser insertions use this path.
+        if self.get_parent(ancestor).is_none()
+            && self.get_first_child(ancestor).is_none()
+            && self.get_last_child(ancestor).is_none()
+            && self
+                .world
+                .get::<&crate::components::ShadowHost>(ancestor)
+                .is_err()
+            && self.template_contents_fragment(ancestor).is_none()
+        {
+            return Some(false);
+        }
+        let mut current = Some(descendant);
         let mut depth = 0;
-        loop {
-            if let Some(parent) = self.get_parent(current) {
-                if parent == ancestor {
-                    return true;
+        let mut deep_path = HashSet::new();
+        while let Some(node) = current {
+            if node == ancestor {
+                return Some(true);
+            }
+            if depth >= MAX_ANCESTOR_DEPTH && !deep_path.insert(node) {
+                return None;
+            }
+            if !self.verified_unlink(node) {
+                return None;
+            }
+            current = self.get_parent(node);
+            if let Ok(root) = self.world.get::<&ShadowRoot>(node) {
+                if !self.reciprocal_shadow_links(root.host, node)
+                    || current.is_some_and(|p| p != root.host)
+                {
+                    return None;
                 }
-                current = parent;
-            } else if let Ok(sr) = self.world.get::<&ShadowRoot>(current) {
-                let host = sr.host;
-                drop(sr);
-                if host == ancestor {
-                    return true;
+                current = Some(root.host);
+            } else if let Ok(host) = self.world.get::<&crate::components::TemplateHost>(node) {
+                if current.is_some() || self.template_contents_fragment(host.0) != Some(node) {
+                    return None;
                 }
-                current = host;
-            } else {
-                return false;
+                current = Some(host.0);
             }
             depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                return false;
-            }
         }
+        Some(false)
     }
 
     /// Find the tree root of an entity.

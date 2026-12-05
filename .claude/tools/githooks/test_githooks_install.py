@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import shutil
+import subprocess
 import unittest
 
 _spec = importlib.util.spec_from_file_location("githooks_testlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "githooks_testlib.py"))
@@ -26,6 +27,52 @@ failed = lib.failed
 iso = lib.iso
 load = lib.load
 read = lib.read
+# The shim's first command (PR-2a plan §4.2, the shim): the push's shell options off, no fd closed (gate-dbec68d7, PM 1506).
+SHIM_SET = "set +x +e +u +f +C\n"
+# Its second: every function named after a command the shim runs dropped (§4.2; amended 2026-12-05 by #883, gate-dbec68d7, PM 1506).
+SHIM_UNSET = "unset -f basename git sed printf echo\n"
+# Its tests: `case`, which a function cannot replace; the mutant is the earlier `[` form (bash 3.2 refuses `unset -f '['`).
+SHIM_CASE = 'case $c in\n  \'\') git show-ref --exists "$ref" >/dev/null 2>&1\n      case $? in 2) ;; *) echo "elidex githooks: cannot read $ref" >&2; exit 1 ;; esac ;;\n  *) e=$(git ls-tree "$c" -- "$p") || { echo "elidex githooks: cannot read $c:$p" >&2; exit 1; } ;;\nesac\ncase $e in\n  \'\') echo "elidex githooks: $p is not on origin/main yet; $n is unguarded here" >&2\n      exit 0 ;;\nesac\n'
+SHIM_BRACKET = 'if [ -z "$c" ]; then\n  git show-ref --exists "$ref" >/dev/null 2>&1; [ $? = 2 ] || { echo "elidex githooks: cannot read $ref" >&2; exit 1; }\nelse\n  e=$(git ls-tree "$c" -- "$p") || { echo "elidex githooks: cannot read $c:$p" >&2; exit 1; }\nfi\nif [ -z "$e" ]; then\n  echo "elidex githooks: $p is not on origin/main yet; $n is unguarded here" >&2\n  exit 0\nfi\n'
+
+
+def _exported(name, body):  # a function exported under both names bash uses (5.x; Apple's 3.2), as in test_githooks_admission.py
+    return {"BASH_FUNC_%s%%%%" % name: body, "__BASH_FUNC<%s>()" % name: body}
+
+
+# H12's shim states (§6): the push's environment. bash takes options from SHELLOPTS; dash takes none from it, and no
+# shell here imports IFS (the row checks that it stays so).
+SHIM_STATES = {
+    "none": {},
+    "SHELLOPTS=xtrace BASH_XTRACEFD=1": {"SHELLOPTS": "xtrace", "BASH_XTRACEFD": "1"},
+    "SHELLOPTS=errexit": {"SHELLOPTS": "errexit"}, "SHELLOPTS=nounset": {"SHELLOPTS": "nounset"},
+    "SHELLOPTS=noglob": {"SHELLOPTS": "noglob"}, "SHELLOPTS=noclobber": {"SHELLOPTS": "noclobber"},
+    "SHELLOPTS=all five BASH_XTRACEFD=1": {"SHELLOPTS": "xtrace:errexit:nounset:noglob:noclobber", "BASH_XTRACEFD": "1"},
+    "IFS=2/": {"IFS": "2/"},
+    # Exported functions (bash run as `sh` imports them; dash does not): `basename` makes the hook's name pre-commit,
+    # `git` answers nothing and succeeds.
+    "function basename": _exported("basename", "() { echo pre-commit; }"),
+    "function git": _exported("git", "() { return 0; }"),
+    # `[` answers yes: the shim would take a present origin/main for an absent one and leave the push unguarded.
+    "function [": _exported("[", "() { return 0; }"),
+}
+
+
+def SHIM_SHELLS(root):
+    """[(name, a link named sh)]: /bin/bash, PATH's bash and dash where they exist, each once (by real path)."""
+    out, seen = [], set()
+    for cand in ("/bin/bash", shutil.which("bash", path=iso.clean_env().get("PATH")), shutil.which("dash"), "/bin/dash"):
+        real = cand and os.path.exists(cand) and os.path.realpath(cand)
+        if not real or real in seen:
+            continue
+        seen.add(real)
+        v = subprocess.run([real, "-c", 'echo "${BASH_VERSION-}"'], env=iso.clean_env(), capture_output=True, text=True).stdout.strip()
+        name = "bash %s" % v.split("(")[0] if v else "dash"
+        d = os.path.join(root, "sh-%d" % len(out))
+        os.makedirs(d)
+        os.symlink(real, os.path.join(d, "sh"))
+        out.append((name, os.path.join(d, "sh")))
+    return out
 
 
 class Shim(Base):
@@ -62,7 +109,7 @@ class Shim(Base):
             return sc.force_back("old")
 
         self.row(SCRIPTS["shim.sh"], {"old branch force": (old_branch_force, "[fast-forward]")}, [
-            ('if [ -z "$e" ]; then', 'if [ -z "$e" ] || [ ! -f "$p" ]; then', "old branch force"),
+            ("case $e in", 'test -f "$p" || e=; case $e in', "old branch force"),
         ])
 
     def test_i3_absent(self):
@@ -143,7 +190,7 @@ class Shim(Base):
         cannot = "cannot read refs/remotes/origin/main"
         self.row(SCRIPTS["shim.sh"], {"no ref": (state(lambda sc: sc.git(sc.repo, "update-ref", "-d", "refs/remotes/origin/main"), True), None),
                              "empty ref file": (state(ref_file("")), cannot), "garbage ref file": (state(ref_file("xyz\n")), cannot)}, [
-            ("[ $? = 2 ]", "true", ("empty ref file", "garbage ref file"))])
+            ("case $? in 2)", "case $? in *)", ("empty ref file", "garbage ref file"))])
 
     def test_replace_ref(self):  # PM 1202 Q1: a replace ref cannot make a non-fast-forward look like one
         def replaced(t):
@@ -200,6 +247,50 @@ class Shim(Base):
             return rc, err, failed(("the hook saw a different commit", sc.calls() == [sc.git(sc.repo, "rev-parse", "refs/remotes/origin/main")]))
 
         self.row(SCRIPTS["shim.sh"], {"exported": (exported, None)}, [("ELIDEX_GITHOOKS_COMMIT=$c; export ELIDEX_GITHOOKS_COMMIT\n", "", "exported")])
+
+    def test_h12_shim_start(self):  # PR-2a plan §6 H12, the shim's start form (gate-dbec68d7, PM 1506)
+        """Real pushes through the installed shim whose `#!` names a link `sh` to each shell found (bash invoked as `sh`
+        runs in posix mode, as when it is /bin/sh): the push's options in the environment change no outcome."""
+        def push(sh, state, run):
+            def case(t):
+                sc = self.shimmed(t)
+                for h in ("pre-push", "pre-commit"):
+                    p = os.path.join(sc.hooks, h)
+                    iso.Sandbox.write_exe(p, "#!%s\n" % sh + read(p).split("\n", 1)[1])
+                sc.commit(sc.wt, "c")
+                env = dict(state)
+                if run == "finding":
+                    env["STUB_RATCHET_EXIT"] = "1"
+                if run == "no ref":
+                    sc.git(sc.repo, "update-ref", "-d", "refs/remotes/origin/main")
+                rc, err = sc.push("wtb", env=env)
+                ran = sc.calls()
+                return rc, err, (failed(("the ratchet did not run", ran)) if run != "no ref" else
+                                 failed(("no 'not on origin/main yet' notice", "is not on origin/main yet" in err), ("a ratchet ran", not ran)))
+            return case
+
+        expect = {"clean": None, "finding": "the ECS-mission ratchet rejects", "no ref": None}
+        cases = {}
+        for name, sh in SHIM_SHELLS(self.sb.path("shells")):
+            for label, state in SHIM_STATES.items():
+                for run, want in expect.items():
+                    cases["%s, %s, %s" % (name, label, run)] = (push(sh, state, run), want)
+        names = sorted(cases)
+        on5 = tuple(n for n in names if n.startswith("bash 5") and "BASH_XTRACEFD=1" in n and not n.endswith("no ref"))
+        errexit = tuple(n for n in names if n.startswith("bash") and "errexit" in n and n.endswith("no ref"))
+        funcs = tuple(n for n in names if n.startswith("bash") and ", function " in n and ", function [" not in n
+                      and not n.endswith("no ref"))
+        brackets = tuple(n for n in names if n.startswith("bash") and ", function [, finding" in n)
+        # Every shell found runs its controls; the mutants that only bash 5.x kills (BASH_XTRACEFD) run where it is.
+        # CI's runner has bash 5.x, so there its absence fails (gate-5778b45e MIN 2).
+        self.assertTrue(errexit and funcs and brackets, "no bash found: %r" % names)
+        if os.environ.get("CI"):
+            self.assertTrue(on5, "CI: no bash 5.x on PATH, the BASH_XTRACEFD mutants would not run: %r" % names)
+        mutants = [(SHIM_UNSET, "", funcs), (SHIM_CASE, SHIM_BRACKET, brackets), (SHIM_SET, "", on5 + errexit),
+                   (SHIM_SET, SHIM_SET.replace(" +e", ""), errexit)]
+        if on5:
+            mutants.append((SHIM_SET, SHIM_SET.replace(" +x", ""), on5))
+        self.row(SCRIPTS["shim.sh"], cases, mutants)
 
 
 class Installer(Base):

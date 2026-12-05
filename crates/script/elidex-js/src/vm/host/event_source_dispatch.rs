@@ -7,35 +7,19 @@
 //! event-allocation + dispatch paths don't bloat the user-facing
 //! module.  Mirrors the [`super::websocket_dispatch`] split.
 //!
-//! ## Dispatch through the shared §2.9 VmObject core
+//! ## Event types and listeners
 //!
-//! Every event fires through the shared seam
-//! ([`super::event_target_dispatch_vm::dispatch_vm_simple_event`] for
-//! plain `open` / `error`, [`super::event_target_dispatch_vm::fire_vm_message_event`]
-//! for `message` / named events).  The seam walks the unified
-//! `vm_event_listeners` home, so `on*` handlers + every
-//! `addEventListener` listener (with capture / once / passive /
-//! `{signal}`) fire off one event object, and the GC-root / dispatch-
-//! flag discipline lives there — not here.
-//!
-//! ## §9.2.6 "message vs named" fan-out is emergent
-//!
-//! `onmessage` is an `EventHandler`-kind listener of type `"message"`;
-//! `addEventListener("foo", cb)` is a `Normal`-kind listener of type
-//! `"foo"`.  Dispatching a `MessageEvent` of the parsed `event_type`
-//! at the shared core therefore delivers a default (`message`) event to
-//! `onmessage` + `addEventListener("message")`, and a named event only
-//! to `addEventListener(name)` — exactly WHATWG HTML §9.2.6 without a
-//! hand-coded fan-out.
+//! HTML §9.2.6 dispatch steps 5–6 select the MessageEvent type. The VM
+//! passes the broker's event type to the shared DOM §2.9 dispatcher.
+//! Listener matching uses that type for both handler attributes and
+//! addEventListener registrations. For example, a stream event named
+//! `open` can reach both `onopen` and listeners registered for `open`.
 //!
 //! ## Side-table mutation ordering
 //!
-//! State transitions (`transition_to(Open)` / `transition_to(Closed)`
-//! / `transition_to(Connecting)`) and `last_event_id` / `origin_sid`
-//! updates run BEFORE the event-fire so handlers observing
-//! `es.readyState === EventSource.OPEN` / reading `e.lastEventId` from
-//! inside the `open` / `message` callback see the post-mutation values
-//! (HTML §9.2.3: e.g. "announce the connection" sets readyState, then fires `open`).
+//! HTML §9.2.3 sets readyState before firing the connection's open or
+//! error event. The VM updates the state before calling the shared
+//! dispatcher so the handler can read the new readyState.
 
 #![cfg(feature = "engine")]
 
@@ -46,16 +30,9 @@ use super::event_target_dispatch_vm::{dispatch_vm_simple_event, fire_vm_message_
 
 /// Handle `SseEvent::Connected { final_url }`.
 ///
-/// Order per WHATWG HTML §9.2.3 step "announce the connection":
-/// transition state → refresh `MessageEvent.origin` from the final
-/// URL per §9.2.6 "Dispatch the event" → fire `Event("open")` through
-/// the shared core.  Per-state matrix: `Connecting→Open` is the
-/// first-handshake announce, `Open→Open` is the legitimate idempotent
-/// path after the broker's auto-reconnect cycle; only the terminal
-/// `Closed` state short-circuits (JS-side `close()` raced ahead).
-///
-/// The origin refresh runs on every `Connected` so auto-reconnect
-/// cycles that land on a different final URL observe the new origin.
+/// HTML §9.2.3 announces a connection by setting OPEN and firing open
+/// unless the source is CLOSED. Before firing open, the VM caches the
+/// final stream URL's origin for later message events (HTML §9.2.6 step 5).
 pub(super) fn dispatch_sse_connected(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
@@ -84,14 +61,10 @@ pub(super) fn dispatch_sse_connected(
 
 /// Handle `SseEvent::Event { event_type, data, last_event_id }`.
 ///
-/// Per WHATWG HTML §9.2.6 "Dispatch the event": update sticky
-/// `last_event_id` from the broker's cumulative value
-/// (`elidex_net::sse::SseParserState::take_event` always emits the
-/// current buffer per §9.2.6), then dispatch a `MessageEvent` named
-/// `event_type` with `data` / `origin` (post-redirect URL origin,
-/// refreshed at each `Connected`) / `lastEventId` (sticky cumulative)
-/// at the shared core.  The §9.2.6 "message vs named" fan-out falls
-/// out of the dispatch (see module doc) — no hand-coding here.
+/// HTML §9.2.6 dispatch steps 1 and 5 use the persistent ID buffer to
+/// initialize lastEventId. On delivery, the VM copies the broker's
+/// cumulative ID and passes it, the cached stream origin, the data and
+/// the broker's event type to the shared MessageEvent dispatcher.
 pub(super) fn dispatch_sse_event(
     ctx: &mut NativeContext<'_>,
     instance: ObjectId,
@@ -106,21 +79,15 @@ pub(super) fn dispatch_sse_event(
         let Some(state) = hd.event_source_states.get_mut(&instance) else {
             return;
         };
-        // A message must NOT fire on a CLOSED source (§9.2.6 / §9.2.9) — mirrors
-        // the `dispatch_sse_connected` / `fire_sse_error` CLOSED guards (Codex
-        // R2b-B). Without this a buffered event still in the NetworkHandle at the
-        // time the user `close()`d (or a fatal error CLOSED the source) would fire
-        // on the closed EventSource. Pairs with `es_keepalive` never rooting a
-        // CLOSED source on `has_queued_task` (R2b-A): the queued task is dropped
-        // here, so the wrapper is safely collectible.
+        // HTML §9.2.6 dispatch step 8 checks readyState when the queued task
+        // runs. Drop the queued message if close() or a fatal error closed
+        // the source before delivery.
         if matches!(state.ready_state, SseReadyState::Closed) {
             return;
         }
-        // Broker emits the cumulative sticky value per WHATWG §9.2.6 step 11 —
-        // unconditional propagation (independent of any listener) matches both
-        // `id:\n` (empty resets) and the multi-event accumulator.  Updated in
-        // place (reuse the buffer) so a high-volume stream avoids a per-event
-        // String realloc; `fire_vm_message_event` also reads it (`&str`) below.
+        // Copy the cumulative ID supplied with this broker event. HTML §9.2.6
+        // dispatch step 1 retains the parser's ID buffer across events, and
+        // step 5 initializes lastEventId from the event source's ID string.
         state.last_event_id.clear();
         state.last_event_id.push_str(last_event_id);
         state.origin_sid
@@ -141,15 +108,9 @@ pub(super) fn dispatch_sse_event(
 
 /// Handle `SseEvent::Error(_)`.
 ///
-/// Per WHATWG HTML §9.2.3 "Processing model" (both the handshake-time
-/// failure and the mid-stream "reestablish the connection" path) — a
-/// transient network error transitions the readyState BACKWARDS to
-/// `CONNECTING` because the broker is auto-reconnecting; the next
-/// successful handshake fires `SseEvent::Connected` and snaps it back to
-/// `Open`.  This is spec-mandated; do NOT mistake it for a forward-only
-/// state machine.  The error string is discarded at the
-/// [`super::fetch_tick`] arm (server-internals opacity); the interface is
-/// a plain `Event("error")` per §9.2.3 (NOT an `ErrorEvent`).
+/// HTML §9.2.3 reestablishes the connection by queuing a task that sets
+/// CONNECTING before firing error, unless the source is already CLOSED.
+/// This handler receives the broker's transient error notification.
 pub(super) fn dispatch_sse_error(ctx: &mut NativeContext<'_>, instance: ObjectId) {
     fire_sse_error(ctx, instance, SseReadyState::Connecting);
 }

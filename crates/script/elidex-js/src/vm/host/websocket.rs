@@ -68,9 +68,9 @@
 //! - `onopen` / `onmessage` / `onerror` / `onclose` handler accessor
 //!   pairs (FileReader callable-only retention precedent).
 //! - `Connected` / `Closed` / `TextMessage` / `BinaryMessage` /
-//!   `Error` / `BytesSent` broker events dispatch through
+//!   `ClosingHandshakeStarted` / `BytesSent` broker events dispatch through
 //!   `tick_network` → `dispatch_realtime_event` (see
-//!   `vm/host/fetch_tick.rs` + `vm/host/websocket_dispatch.rs`).
+//!   `vm/host/fetch_tick.rs` + `vm/host/websocket_dispatch.rs`). Closed.failed requests error before close.
 //!
 //! WebSocket inherits from EventTarget (WebSockets §3.1). Its prototype
 //! chains to EventTarget.prototype, where instances find `addEventListener`.
@@ -79,7 +79,7 @@
 //!
 //! When starting the closing handshake, WebSockets §3.1 close step 3
 //! requires an empty Close message body if both arguments are absent.
-//! The broker command carries a mandatory status code, so the VM supplies
+//! The worker command carries a mandatory status code, so the VM supplies
 //! 1000 for bare `close()` (#11-websocket-close-absent-status).
 
 #![cfg(feature = "engine")]
@@ -381,6 +381,7 @@ fn native_websocket_constructor(
     // emits a `WsEvent::Closed` immediately (e.g. SSRF block on the
     // broker side post-open), the reverse map must already be live so
     // `dispatch_realtime_event` finds the wrapper.
+    let (commands, port) = elidex_net::ws::ws_command_channel();
     let conn_id = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
@@ -399,6 +400,7 @@ fn native_websocket_constructor(
                 buffered_amount: 0,
                 binary_type: super::super::host_data::BinaryType::default(),
                 conn_id,
+                commands,
             },
         );
         hd.ws_conn_to_object.insert(conn_id, inst_id);
@@ -415,6 +417,7 @@ fn native_websocket_constructor(
             url,
             protocols,
             origin: page_origin_str,
+            commands: port,
         });
     }
 
@@ -643,10 +646,11 @@ fn native_ws_set_binary_type(
 /// USVString fallback. The VM rejects plain objects before string conversion
 /// (#11-websocket-send-string-union-fallback).
 ///
-/// State semantics per WHATWG §9.3.4:
-/// - `CONNECTING` → throw `InvalidStateError` BEFORE any coercion
-///   (spec step 1 runs before step 2 "extract bytes").
-/// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
+/// - `CONNECTING` → throw `InvalidStateError` (WebSockets §3.1, `send` step 1). Web IDL §3.7.7
+///   converts `data` before the method steps run. Checking CONNECTING before
+///   conversion is a VM-defined defect (#11-websocket-send-conversion-before-state-check).
+/// - `OPEN` → VM-defined behavior: add the payload length to `bufferedAmount`
+///   with saturating arithmetic and attempt to queue a worker send command.
 /// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
 ///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
@@ -661,8 +665,8 @@ fn native_ws_send(
         )
     })?;
 
-    // State check FIRST per WHATWG §9.3.4 step 1 — before any
-    // coercion that may throw (e.g. `ToString` on `Symbol`).
+    // This early check masks conversion errors on CONNECTING sockets
+    // (e.g. ToString on a Symbol; #11-websocket-send-conversion-before-state-check).
     let ready_state = {
         let hd = ctx.vm.host_data.as_deref().ok_or_else(|| {
             VmError::type_error(
@@ -727,12 +731,12 @@ fn native_ws_send(
 
     let byte_len = frame.byte_len();
 
-    // Snapshot conn_id and apply bufferedAmount delta UNCONDITIONALLY
+    // Snapshot the command sender and apply bufferedAmount delta UNCONDITIONALLY
     // (CLOSING/CLOSED keep the increment even though no transmission
     // occurs — see state-semantics note in the function's doc-
     // comment).  Done BEFORE the broker send so a disconnected
     // handle still leaves the observer-visible counter consistent.
-    let conn_id = {
+    let commands = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to execute 'send' on 'WebSocket': VM is not bound to a session",
@@ -740,21 +744,21 @@ fn native_ws_send(
         })?;
         if let Some(state) = hd.websocket_states.get_mut(&id) {
             state.buffered_amount = state.buffered_amount.saturating_add(byte_len);
-            Some(state.conn_id)
+            Some(state.commands.clone())
         } else {
             None
         }
     };
 
     // WebSockets §3.1, send step 2 counts the payload bytes even when
-    // transmission is skipped. Only OPEN sends a broker command here.
+    // transmission is skipped. Only OPEN sends a worker command here.
     if matches!(ready_state, elidex_api_ws::WsReadyState::Open) {
-        if let (Some(conn_id), Some(handle)) = (conn_id, ctx.vm.network_handle.as_ref()) {
+        if let (Some(commands), Some(handle)) = (commands, ctx.vm.network_handle.as_ref()) {
             let cmd = match frame {
                 Frame::Text(s) => WsCommand::SendText(s),
                 Frame::Binary(bytes) => WsCommand::SendBinary(bytes),
             };
-            let _ = handle.send(RendererToNetwork::WebSocketSend(conn_id, cmd));
+            let _ = handle.send_ws_command(&commands, cmd);
         }
     }
 
@@ -798,10 +802,9 @@ impl Frame {
 /// After validation:
 /// - If already `CLOSING` or `CLOSED`, no-op (idempotent).
 /// - Otherwise, transition to `CLOSING` and emit
-///   `WebSocketSend(conn_id, WsCommand::Close(code, reason))` so the
-///   broker drives the close-handshake frame and ultimately surfaces
-///   `WsEvent::Closed{code, reason, was_clean}` back through
-///   `dispatch_realtime_event`.
+///   `WsCommand::Close(code, reason)` on the socket FIFO to the worker. During an upgrade the worker
+///   fails the connection. After establishment it writes the Close frame. The
+///   broker forwards terminal feedback to `dispatch_realtime_event`.
 ///
 /// For the bare-call status code defect, see the module's closing-handshake
 /// note (#11-websocket-close-absent-status).
@@ -846,11 +849,11 @@ fn native_ws_close(
         ));
     }
 
-    // ---- State transition + broker emit ----
-    // Snapshot current state + conn_id, transition, drop borrow before
+    // ---- State transition and worker command ----
+    // Snapshot the current state and command sender, transition, drop borrow before
     // touching `network_handle` (which is a separate field on
     // `VmInner`) — keeps the borrow ordering obvious.
-    let (was_terminal, conn_id) = {
+    let (was_terminal, commands) = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to execute 'close' on 'WebSocket': VM is not bound to a session",
@@ -867,25 +870,21 @@ fn native_ws_close(
             elidex_api_ws::WsReadyState::Closing | elidex_api_ws::WsReadyState::Closed
         );
         if !was_terminal {
-            // `transition_to` accepts Connecting/Open → Closing per the
-            // state-machine matrix at `WebSocketState::transition_to`
-            // (`host_data/engine_feature/realtime.rs`).  Both source states
-            // are legal here.
-            let _ = state.transition_to(elidex_api_ws::WsReadyState::Closing);
+            // WsReadyState::transition_to applies the §3.1 synchronous CLOSING transition.
+            let _ = state
+                .ready_state
+                .transition_to(elidex_api_ws::WsReadyState::Closing);
         }
-        (was_terminal, state.conn_id)
+        (was_terminal, state.commands.clone())
     };
     if was_terminal {
         // Idempotent close — already in CLOSING/CLOSED, drop the
-        // broker emit and return.
+        // worker command and return.
         return Ok(JsValue::Undefined);
     }
 
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        let _ = handle.send(RendererToNetwork::WebSocketSend(
-            conn_id,
-            WsCommand::Close(code, reason),
-        ));
+        let _ = handle.send_ws_command(&commands, WsCommand::Close(code, reason));
     }
 
     Ok(JsValue::Undefined)

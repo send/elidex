@@ -140,6 +140,33 @@ fn signal_option_non_abort_signal_throws_type_error() {
 }
 
 #[test]
+fn signal_option_null_throws_before_registration() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let entity = bind_with_div(&mut vm, &mut session, &mut dom);
+
+    let result = vm
+        .eval(
+            "var caught = false;
+        try { target.addEventListener('click', function() {}, {signal: null}); }
+        catch (e) { caught = e instanceof TypeError; }
+        target.addEventListener('click', function() {}, {});
+        caught;",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    let dom = vm.inner.host_data.as_mut().unwrap().dom();
+    let listeners = dom
+        .world()
+        .get::<&elidex_script_session::EventListeners>(entity)
+        .unwrap();
+    assert_eq!(listeners.iter_matching("click").count(), 1);
+    drop(listeners);
+    vm.unbind();
+}
+
+#[test]
 fn signal_option_undefined_is_no_op() {
     // Explicit `signal: undefined` is treated the same as a
     // missing key — registration succeeds, no AbortSignal is

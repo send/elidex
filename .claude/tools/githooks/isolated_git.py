@@ -29,9 +29,15 @@ class IsolationError(AssertionError):
     """A repository the sandbox must not touch (the test fails, it does not skip)."""
 
 
+# The caller's shell state reaches no sandboxed bash: a startup file (BASH_ENV, ENV), a trace fd whose unset closes it
+# on bash 5 (BASH_XTRACEFD) or an exported function (BASH_FUNC_*). A test that wants one supplies its own.
+SHELL_STATE = ("BASH_ENV", "ENV", "BASH_XTRACEFD")
+
+
 def clean_env():
-    """os.environ without any GIT_* variable."""
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    """os.environ without any GIT_* variable and without the caller's shell state (SHELL_STATE, BASH_FUNC_*)."""
+    return {k: v for k, v in os.environ.items()
+            if not k.startswith(("GIT_", "BASH_FUNC_")) and k not in SHELL_STATE}
 
 
 def common_dir(path, env):

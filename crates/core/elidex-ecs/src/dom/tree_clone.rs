@@ -5,8 +5,6 @@
 //! convention (cleanup tranche 2).  The cloning surface is a
 //! self-contained subgroup of `EcsDom` methods:
 //!
-//! - [`EcsDom::clone_attributes`] — single-entity attribute copy
-//! - [`EcsDom::clone_character_data`] — single-entity Text / Comment payload copy
 //! - [`EcsDom::clone_subtree`] — recursive deep clone (`cloneNode(true)`)
 //! - [`EcsDom::clone_node_shallow`] — shallow clone (`cloneNode(false)`)
 //!
@@ -50,85 +48,6 @@ use super::{EcsDom, NewNodeOwner};
 
 impl EcsDom {
     // ---- Node cloning (WHATWG DOM §4.4) ----
-
-    /// Copy every attribute from `src` to `dst`, creating an
-    /// [`Attributes`] component on `dst` if one does not exist.
-    /// No-op if `src` has no attributes or if either entity has been
-    /// destroyed.
-    pub fn clone_attributes(&mut self, src: Entity, dst: Entity) {
-        if !self.all_exist(&[src, dst]) {
-            return;
-        }
-        let snapshot: Option<Attributes> = self
-            .world
-            .get::<&Attributes>(src)
-            .ok()
-            .map(|attrs| (*attrs).clone());
-        let Some(attrs) = snapshot else { return };
-        if self.world.get::<&Attributes>(dst).is_ok() {
-            if let Ok(mut existing) = self.world.get::<&mut Attributes>(dst) {
-                *existing = attrs;
-            }
-        } else {
-            let _ = self.world.insert_one(dst, attrs);
-        }
-    }
-
-    /// Copy character data from `src` to `dst`.  Only acts when both
-    /// entities share the same character-data [`NodeKind`] —
-    /// `Text` → `Text` copies [`TextContent`], `Comment` → `Comment`
-    /// copies [`CommentData`].  Mismatched kinds (and non-character-data
-    /// entities) are no-ops so the destination never ends up with
-    /// both a `TextContent` and a `CommentData` component.
-    ///
-    /// Currently unused by [`Self::clone_subtree`] — which handles
-    /// character data internally when allocating the cloned root —
-    /// but kept as a public helper for ad-hoc cross-entity payload
-    /// copies.
-    pub fn clone_character_data(&mut self, src: Entity, dst: Entity) {
-        if !self.all_exist(&[src, dst]) {
-            return;
-        }
-        let src_kind = self.node_kind(src);
-        let dst_kind = self.node_kind(dst);
-        match (src_kind, dst_kind) {
-            (Some(NodeKind::Text), Some(NodeKind::Text)) => {
-                let Some(text) = self
-                    .world
-                    .get::<&TextContent>(src)
-                    .ok()
-                    .map(|t| t.0.clone())
-                else {
-                    return;
-                };
-                if self.world.get::<&TextContent>(dst).is_ok() {
-                    if let Ok(mut existing) = self.world.get::<&mut TextContent>(dst) {
-                        existing.0 = text;
-                    }
-                } else {
-                    let _ = self.world.insert_one(dst, TextContent(text));
-                }
-            }
-            (Some(NodeKind::Comment), Some(NodeKind::Comment)) => {
-                let Some(data) = self
-                    .world
-                    .get::<&CommentData>(src)
-                    .ok()
-                    .map(|c| c.0.clone())
-                else {
-                    return;
-                };
-                if self.world.get::<&CommentData>(dst).is_ok() {
-                    if let Ok(mut existing) = self.world.get::<&mut CommentData>(dst) {
-                        existing.0 = data;
-                    }
-                } else {
-                    let _ = self.world.insert_one(dst, CommentData(data));
-                }
-            }
-            _ => {}
-        }
-    }
 
     /// Recursively clone `src` and its descendants, returning the
     /// new root entity (WHATWG DOM §4.4 "clone a node").
@@ -360,7 +279,9 @@ impl EcsDom {
         if let Some(doc) = self.validate_owner_document(stamp) {
             builder.add(AssociatedDocument(doc));
         }
-        self.world.spawn(builder.build())
+        let cloned = self.spawn_with_link_revision(builder.build());
+        self.enroll_slot_route(cloned);
+        cloned
     }
 
     /// Clone each child of `src` under `dst`, then every descendant

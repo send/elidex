@@ -14,6 +14,8 @@ PM の仕事は **決める / user に上げる / merge を検証する / 記録
 要約の引き継ぎ prompt は手順の代わりにならない — 引き継ぎ prompt は「`/pm` を起動せよ」と
 §10.2 の未完了一覧だけを持つ。
 
+本文の置き場が別 file だと書いてある見出しでは、見出しの下の「読む時」に当たったら、その file を Read してから進む — 見出しだけを見て記憶で進めない。
+
 ## 本 skill が書かないもの (SSoT はそれぞれ 1 箇所)
 
 | 何 | 正 |
@@ -29,6 +31,7 @@ PM の仕事は **決める / user に上げる / merge を検証する / 記録
 | repo に依らない判断・確認・検証・測定・止まり方・引き継ぎの一般則 (lens block と `lens-attest.sh`、根拠の段、規則の読みの先例、relay の本文、承認前の全文読み、claim の確かめ、0 件の control、時刻の変換、測定の作法、PID での停止、`止まる理由`、引き継ぎの繰り越し照合) | `~/.claude/CLAUDE.md`「判断と確認」「検証の作法」「並行セッション」「止まり方と引き継ぎ」(PM 736 で `/pm` §12 と `/drive` §8 / §10 から移した) |
 | PR の review の段 (`/code-review` の effort) | repo `.claude/skills/pre-push/SKILL.md` Stage 4 の表 |
 | 定期チェック (homing / browser sweep / overdue scan) の中身と control | `~/.claude/agents/pmo.md`「担当」の定期チェックと、各道具の docstring |
+| §3.4・§4・§5・§9・§10.1 と、§2 の PM が Codex session を起こす場面の本文 | `.claude/skills/pm/merge.md` (§4・§5)・`.claude/skills/pm/roles.md` (§3.4)・`.claude/skills/pm/lanes.md` (§9・§10.1・Codex session を起こす場面) |
 
 ## 0. 置き場所 (固定値)
 
@@ -67,10 +70,10 @@ driver が持つのは自分の lane SSoT (`$MEM/project_*.md` の冒頭 block) 
 4. `ListAgents` で lane → session 名 → ref を確かめ、handoff の lane map と食い違えば直す (Codex driver の lane は `ListAgents` に出ない — `/drive` の `codex.md` の nonce の往復で確かめる)。
    `/restart` 後は ref 同じ・名前が変わる、fresh session は両方変わる (旧名宛は届かない)。
    PM 自身が新しい session なら、MEMORY Active state 冒頭の PM 名の更新を pmo に渡し、全 lane に通知。
-5. **pmo**: `ListAgents` に `pmo` がいて応答すればそれを使う。いなければ `subagent_type: pmo` で 1 体
-   起こし、以後は `SendMessage(to: "pmo")` で続ける (2 体目を並べない)。pmo が上限報告 (65 ターン前後)
-   で終えたら、その報告と成果物を渡して新しい pmo を 1 体起こす (global 規則の「上限は引き継ぎ境界」)。
-   pmo を起こせない時の扱いは §7。
+5. **pmo は記録を渡す時に起こし、報告で終える** (PM 1434): `SendMessage` で生かし続けない (長く生かした pmo は
+   1 call ごとに積もった context を読み直す)。起こす場面は §2 の「pmo の起こし方」の 3 つだけで、同時に 2 体を
+   並べない。pmo が上限報告 (65 ターン前後) で終えたら、その報告と成果物を渡して新しい pmo を 1 体起こす
+   (global 規則の「上限は引き継ぎ境界」)。pmo を起こせない時の扱いは §7。
 6. memory dir の束縛: lane が `/Users/kazuaki/repos/send.sh/elidex` の worktree でない checkout で
    動いていたら、その session の auto-memory は `$MEM` に束縛されない → lane は `/drive` §1 の 6 で確かめ、
    `$MEM` の絶対パスで書く (確かめ方の正は `/drive` §1)。
@@ -103,7 +106,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | 3 | disk | `df -h` の 4 列目 (Avail) を比べる: 空き 30G 未満 → lane に新しい測定 batch を止めさせる、50G 未満 → 表に警告 (PM 468)。削除は user item |
 | 4 | security | code-scanning / Dependabot alert の open 件数 (`--paginate` は page ごとに 1 行出すので awk で合計。`ERROR` の行は件数でない — 0 と読まない)。0 でなければ CI/tools に triage を依頼 |
 | 5 | inbox | lane message を 1 件ずつ §3 で裁く。`/architect` 冒頭の 4 責務 (適合・境界・順序・点検) に当たる問いは architect に回す (振り分けの基準は `/architect` §2「architect に回る問い」)。architect の返事は §3.1 の「architect の出力の扱い」の項で扱う |
-| 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) の single-pass Codex を PM が読む (PM 361) |
+| 6 | 自分で poll する verdict | 自分で wake できない lane (prompting mode。MEMORY Active state に書かれる) と Codex driver の lane の single-pass Codex を PM が読む (PM 361)。lane から trigger の head と時刻を受けたら、pass を待たず同じ turn で `/drive` §5 の見張りを PM が張り、その task を lane に返す (user 12-05) |
 | 7 | 比例性 | 1 PR の `@codex review` > 10 → lane に理由を聞く。> 20 または同一 PR の 2 回目の plan delta → loop 継続を PM が lens で裁く (user list に当たる時だけ user) |
 | 8 | **pmo 定期チェック** | pmo に定期チェック (中身と control は `~/.claude/agents/pmo.md` と道具の docstring) を依頼し、結果と control を表に写す。control が外れた・「未作成」と返った件数は使わない (件数不明として skip の上限に当てる) |
 | 9 | **overdue triage** (常設) | 行 8 の overdue scan が 1 件以上なら、その pass で triage を始める: reviewer に行ごとの提案 (延長 + 理由 / 着手 / close) を出させ → PM が決め → pmo が適用。budget で延期する時は件数と延期日を §10.2 に載せる (延期できる回数は上の skip の上限)。前 pass より件数が増えた、または件数が不明なら延期しない |
@@ -115,11 +118,14 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 - review の段: `/pre-push` Stage 4 の表が正 (PM 373 が PM 360 を訂正)。表から外れる段を使う時だけ、lane が理由を
   添えて **先に** PM に言う。
 - pass も loop: 冒頭に「前 pass から変わったもの / 待ちの一覧」を 1 行。待ち以外が残れば同じ turn で続ける。
-- Codex driver の gate 依頼 (`/drive` の `codex.md` §1、PM 994): PM が新しい Codex session (Orca の worker-start、spec は PM が書く) を起こし、依頼の head を `git worktree add --detach` した session 自身の worktree で `/pre-push` Stage 3–5 (plan memo なら `/elidex-plan-review`) を回させ、結果と `/simplify` の patch を lane dir の `gate-<sha>.md` に書かせる (PM 873 (7) / 912)。`/simplify` が patch を出した時と、Stage 4 で fix が出た時は、session はそこで止まる。driver が当てた後の新しい head の依頼では残りの段 (patch の後は Stage 4–5、Stage 4 の fix の後は Stage 5) だけを回す (`/pre-push` の段の順序と「Fix → re-verify」、PM 924 / 935)。gate file を書いた後、session は自分が作った detached worktree を、path が自分のものだと確かめてから `git worktree remove <その path>` で消す (他は触らない、PM 934)。`/simplify` の patch で worktree が dirty な時は、`git -C <その path> diff` が gate file に保存されていることを確かめてから `--force` を付ける。
-- Claude の budget で plan-review の gate が翌日に延びる時 (PM 948): PM は別の Codex session (読み取り専用の指示、新しい terminal) を起こし、`/elidex-plan-review` と同じ 5 軸で memo を下見させる。下見は advisory で gate に数えない。lane はその指摘を待ち時間のうちに直し、拘束力のある review は直した後の head に、独立 Codex session (PM 994) で回す。gate の規則は変えない。
+- **pmo の起こし方** (PM 1434、§1 の 5):
+  - (a) **検査の pmo** — 行 8 で起こし、定期チェックの件数と control だけを返させる (書かせない)。値は PM が pass の表に写す。
+  - (b) **記録の pmo** — 行 1〜13 の値がそろい、行 9 の triage を PM が決めた後に起こす。**foreground (同期の Agent 呼び出し) で起こし**、返るまで PM は何も決めず queue にも触らない (§7)。1 つの依頼で、pass の表、queue (§7) の全行、triage と landing リストの適用、移送 (§7.2) の要否を渡す。着地 (§5) を含む pass では、§5 の手順 4 の stale-claim の grep と control も同じ依頼に入れる (記録の後に走らせ、hit と control を報告で返させる)。queue の項目で「PM 判断待ち」で止まって返ったら、PM が決めて、止まった先頭の項目を直接書き直し (§7)、次の記録の pmo に渡す (急ぐ時は同じ pass でもう 1 体)。
+  - (c) **照合の pmo** — 日の区切りと、番号の道具 (§7.4) が拒んだ時に起こす。`$PF`・台帳・MEMORY Active state・queue を突き合わせて食い違いを報告させる (書き換えはさせない)。直し方は PM が決め、次の記録の pmo に渡す。
+  - pass の間の決定 (lane への答え、merge の go 等) は queue に足すだけで、次の記録の pmo がまとめて書く。
+- **PM が Codex session を起こす場面** (Codex driver の gate 依頼 (PM 994)、Claude の budget で plan-review の gate が翌日に延びる時の下見 (PM 948)、architect の second opinion (PM 1355)): 読む時 = そのどれかが来たら、session を起こす前に `.claude/skills/pm/lanes.md` の「PM が Codex session を起こす場面」を読む。
   下見や gate の指摘の扱いのうち、範囲を広げるもの (PM 959 (4)) は全 lane に効き、`/drive` §5 が正 (PM 948 の下見は Codex driver の lane だけ)。
 - Codex driver の lane は行 6 の lane として扱い、読んだ verdict を Orca で driver に渡す (PM 912 / 913)。
-- architect の second opinion (`/architect` §8、PM 1355): architect が question を書いたら、PM が新しい Codex session を **PM 1355 が指定する model (Astra)** で起こす。起こし方 (Orca の worker-start、spec は PM が書く) は上の gate 依頼の項と同じだが、gate でも下見でもない。session に書かせる answer file の置き場と中身は `/architect` §8 が正。PM は answer を architect に返す。
 
 ## 3. 役割の境界
 
@@ -172,16 +178,7 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 
 ### 3.4 relay・記録・who-asks / who-edits
 
-- lane への relay は user が見た option の本文で (規則は `~/.claude/CLAUDE.md`「判断と確認」)。
-- **聞くのは常に PM、書くのは許された者**: user の承認が要るものは、どの lane のものでも PM が PM session
-  で聞く。lane に user へ直接聞かせない。harness が「peer 経由の承認での編集」を禁じるもの (repo
-  `CLAUDE.md` 等) は、直接承認を持つ PM が自分で 1 commit として当てる (PM 445/446)。その commit は専用 worktree
-  (`git worktree add -b <branch> <dir> origin/main`) で作る — 共有の checkout (PM の checkout を含む) で
-  commit しない。lane は最終文言と前後の diff を PM に送り、PM の commit の上に自分の PR を積む。
-- global 変更 (`~/.claude/**`): 適用前に「global で全プロジェクトに効く」と明示 → `$PMD/backup/` に
-  backup → diff を user に見せる → 適用 → dotfiles session に報告。skill を変えた後の検証は新しい agent で。
-  `~/.claude/**` を書く主体 (PM・pmo・coder など、どの agent でも) は、別の path に書き → diff を見せ → 置き換える (その場で書き換えない、PM 527 / 973)。
-  global の hook を変える brief は、参照元の検索に hook を使う repo 側も入れる (`git grep -n '<hook 名>'` を各 repo で、hook を読む parity test を拾うため、PM 530)。
+> **本文は `.claude/skills/pm/roles.md`**。読む時: user の答えを lane に relay する時、user の承認が要るもの (repo `CLAUDE.md` の文言、`~/.claude/**` の変更) を扱う時。
 
 ### 3.5 委譲 — 誰が書くか
 
@@ -193,67 +190,19 @@ N=8; S=$(python3 -c 'import sys, datetime as d; print(d.datetime.now(d.timezone.
 | repo `CLAUDE.md` の user 承認済み hunk | **PM** (例外 1) | §3.4 |
 | merge 可否の確認 (§4) | **PM** (例外 2) | 自分で走らせる |
 | global `~/.claude/**` の変更 | PM か coder (user OK の後) | §3.4 |
+| 未記録の決定の queue (`$PMD/handoff/pmo-queue.md`) | **PM** (例外 3、PM 1434) | §7。記録の pmo が走っていない時だけ、追記と、止まった先頭の項目の書き直し。項目を消すのは記録の pmo |
 
-- pmo が「PM 判断待ち」で返した項目は PM が決めて pmo に戻す。pmo の判断を待たずに PM が自分で書き直さない。
+- pmo が「PM 判断待ち」で返した項目は PM が決めて pmo に戻す (queue の項目なら止まった先頭の項目を書き直す、§7)。pmo の判断を待たずに PM が自分で書き直さない。
 - 「数行だから自分で速い」は委譲の合図。PM が `$PF` や台帳に Bash で書いていたら止めて pmo に渡す
   (PM 452 — pmo ができた後も PM が書き続けた)。
 
 ## 4. Merge 検証 → "merge at head <sha>"
 
-driver の「CI green、review loop 終了、head `<sha>`」を受けたら、**PM 自身が** 確かめる:
-
-```sh
-gh pr view <N> -R send/elidex --json headRefOid,mergeStateStatus,baseRefName,isDraft,statusCheckRollup,body
-gh pr checks <N> -R send/elidex
-```
-
-- [ ] `headRefOid` == 報告の sha (違えば止めて聞き直す)
-- [ ] `mergeStateStatus` == `CLEAN`。`UNKNOWN` は CLEAN を見るまで待つ。`DIRTY` / `BEHIND` は lane に
-      **main を merge で取り込ませる** (push 済み branch を rebase しない、force-push しない)。stacked PR は base を確認
-- [ ] CI: 全 job が current head で pass、または path filter による skip。「N pass / M path-filter skip」と記録
-- [ ] merge ref の鮮度: CI 後に main へ toolchain / lint / deny に効く変更が入ったら re-run か main 取り込み (PM 115)
-- [ ] review 3 channel を `/external-review` Step 1 で読む (reviewThreads は改ページして `totalCount` == 取得数)。
-      skill の手順内の読み取りには `# converge-manual-ok`。未解決 thread は 0 か、各々に返信と理由
-- [ ] Codex の評価対象 commit == current head、かつ dry。silent 👍 は verdict でない
-- [ ] Codex driver が書いた PR: 独立 Codex session の gate file (`/drive` の `codex.md` §1) の head が merge する head の祖先で、その後の commit は gate file の disposition にある fix か main の merge だけ (Skip-OK の PR は push の go の依頼にある skip の理由で代える、PM 927 / 934)
-- [ ] gate の後に main の merge commit があれば `git show --remerge-diff <merge>` を読む。空 (clean) なら gate はやり直さない。空でない (conflict を解いた) なら、gate をやり直すかを PM が決める (PM 934)
-- [ ] **その PR の plan の landing 条件を読み直す** (PM 425 → 437): 対象は PR body、PR が実装する plan memo、
-      その umbrella plan。memo は PR head の版を読む (`git fetch -q origin pull/<N>/head` の後
-      `git show <headRefOid>:<path>`)。条件の語は日英両方の regex で引く:
-      ```sh
-      RE='lands? only after|only after .*(land|merge)|before .*(lands?|merg)|prior to|precondition|landing 前|merge 前|先に'
-      gh pr view <N> -R send/elidex --json body --jq .body | /usr/bin/grep -niE "$RE"
-      git -C /Users/kazuaki/repos/send.sh/elidex show <headRefOid>:<plan>     | /usr/bin/grep -niE "$RE"
-      git -C /Users/kazuaki/repos/send.sh/elidex show <headRefOid>:<umbrella> | /usr/bin/grep -niE "$RE"
-      # 正の対照と負の対照 — 毎回。固定の fixture に、origin/main の本 skill の RE を当てる (PM 537)
-      python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/landing_condition_control.py
-      ```
-      control が exit 0 かつ `control: ok (…)` でなければ go を出さない。hit した条件ごとに充足の証拠 (PM 番号 / sha) を記録し、
-      証拠が無ければ go を出さない
-- [ ] PR body に `ratchet: ok (N allowlisted, 0 new, 0 stale)` の行がある（`python3 .claude/tools/ecs_mission_ratchet.py` を PR の head で走らせた結果。new が 1 以上 → push 前の gate へ戻す）。タグの使い方の妥当性は /elidex-review の Axis 2 authority-source sub-check (2d) が見る (PM 497)
-- [ ] review loop がその PR の合意した終わり方で終わっている
-- [ ] 着地時に台帳へ写す文面 (`<path>:<lines>`) か landing リストが用意されている
-
-全部通ったら driver に **`merge at head <sha>`** (その PR・その head だけ)。driver 側の手順 (直前の再確認、
-merge のコマンド、head が動いていた時) は `/drive` §6。
-
-- driver の PR は driver が merge する (PM 110)。Dependabot の PR も CI/tools lane が実行する (PM 240)。
-- Codex driver の PR (PM 996 / 1003、打ち方は `/drive` の `codex.md` の merge 行): L1 (plan memo の PR) は、同じ確認の後の `merge at head <sha>` を受けて driver が `~/.codex/bin/pr-merge` で merge する。CS の comment-only PR は CS が `codex.md` §3 の checklist で自分で merge する。
-- PM が起こした PR も、同じ確認の後に PM が同じコマンドで merge する。
+> **本文は `.claude/skills/pm/merge.md`**。読む時: driver から「CI green、review loop 終了、head `<sha>`」を受けたら、`merge at head <sha>` を出す前。PM が起こした PR を merge する前も同じ。
 
 ## 5. 着地 (merge commit の報告を受けたら)
 
-1. `git fetch` して merge commit が origin/main にあるか確かめる (`git log -1 <sha>`)。
-2. pmo に渡す: landing リストのパス (無ければ lane の `<path>:<lines>` と PM の決定)、landings ledger の 1 行の
-   中身 (PR、type(scope)、lane、merge sha、PM が確認した head、gate / review の要約、defer delta)。
-   slot の文面は **merge commit 上のファイルから** 写させる (報告文から写さない)。close / by-design も行を持つ。
-3. pmo の報告で homing N/N と browser sweep NEW 0 を確かめる。
-4. **stale-claim 照合**: 着地した PR 番号と閉じた・変えた slot ID が memory で open / pending / 次 と書かれて
-   いないかの grep を pmo に走らせる。条件: 後段なしの同じ grep が手順 2 で足した ledger 行を拾うこと
-   (positive control)。hit が「着地を open と書いているか」の判定は PM がする。0 が判定を決める grep は
-   `/usr/bin/grep` か `git grep -w` (ugrep と `git grep -E '\b'` は無言の 0)。
-5. 影響する lane に通知 (lint の表、rebase の要否、deny が緑に戻った等)。
-6. worktree / branch の削除は user item (hook が消すもの以外)。提案の前に §8 の grep。
+> **本文は `.claude/skills/pm/merge.md`**。読む時: merge commit の報告を受けた時と、§2 行 1 で台帳に未記載の merge を見つけた時。
 
 ## 6. Budget
 
@@ -273,12 +222,31 @@ merge のコマンド、head が動いていた時) は `/drive` §6。
 ## 7. 記録
 
 - 記録は pmo が書く (§3.5)。PM が渡すのは決定の本文と番号 (§7.4) と、索引に載せるかどうか (§7.3)。
-- **pmo を起こせない時** (起動の失敗・応答なし・上限の引き継ぎ待ち): PM は記録を自分で書かない。書くべき記録を
-  turn の本文に「**未記録の決定**」として列挙し (番号・本文・出典)、次に pmo を起こせた時に最初に渡す。
-  PM handoff (§10.2 項目 1) の未完了一覧にも載せる。
+- **未記録の決定は queue に置く** (例外 3、PM 1434): PM は決めた時に、番号 (§7.4)・本文・出典を
+  `$PMD/handoff/pmo-queue.md` に追記する。turn の本文には置かない (compaction と restart で消える)。PM が queue に
+  書くのは記録の pmo が走っていない時だけで、書くのは追記と、pmo が止まった先頭の項目の書き直しだけ (消すのは pmo)。
+  queue の単位は **top-level の Markdown の項目** (`- ` で始まる行と、その下の字下げの続きの行すべて)。処理・済みの
+  判定・削除はこの単位で行う。項目は 3 種類 (`- PM ` で始まる項目の形の正は §7.4 の道具の docstring):
+  - **決定**: `- PM <番号> (MM-DD…): …`。番号を 1 つ使う。
+  - **補足**: 既に決めた決定への追記 — `- PM <番号> (<k>) の決着 …` / `- PM <番号> の補正 …`。番号を使わない。
+  - **運用**: `- 運用 (MM-DD): …` (merge の go、着地、台帳への依頼等)。番号を使わない。
+- **書き手は常に 1 つ** (elidex 原則 Concurrency by ownership and phases、PM 1434): 記録の pmo は foreground
+  (同期の Agent 呼び出し) で起こすので、返るまで PM の turn は進まない — その間 queue と `$PF` の書き手は pmo だけで、
+  PM は決めることも queue に書くことも無い。pmo が返った後 (報告か失敗) は PM だけが書く。lock も再試行も要らない。
+- **記録の pmo の処理**: queue の項目を上から順に 1 つずつ処理する。
+  - 決定: その番号の補足の項目 (queue のどこにあっても) を一緒に読む。`$PF` には決定の本文と、その直後の
+    `  - Next decision: <番号 + 1>` の行を **1 回の編集で** 書く。済みの判定は宛先ごと — `$PF` の本文と、その後ろの
+    印の行 (別々に確かめる)、決定が名指す台帳・索引 — で、無い分だけを書く (途中で止まった前の pmo の続きでも
+    二重に書かない)。全宛先を確かめてから、決定の項目とその補足の項目を queue から消す。判断が要る
+    項目では止まって報告し、後ろの項目に進まない (書けた項目は先頭から連続する)。
+  - 補足 (決定が既に `$PF` にあるもの) と運用: 項目が名指す宛先 (`$PF` の該当の決定への追記、台帳、landing リスト等) に、
+    済みを確かめてから書き、確かめてから消す。番号も印も進めない。判断が要れば決定と同じく止まる。
+  - pmo の起動に失敗した時と、上限で返った時も、PM は queue に書くだけで、`$PF` や台帳を自分で書かない。
 - pmo への依頼文と、例外として PM 自身が書く本文 (§3.5 例外 1 の commit message 等) は、backtick や `$()` を
   含むので quoted heredoc (`<<'EOF'`) か Python file で作る。`echo "…"` / `printf "…"` に渡さない (10-31、
   ID が空文字に化けた)。scratch は scratchpad に残し、作ってすぐ消さない。
+- **lane への長い指示は file で渡す**: 数行を超える指示・表・前提の一覧は `$PMD/handoff/` の file に書き、message は
+  1 行の要旨と path にする (送った本文は PM の context に残る)。lane からの報告も 1 行と path で受ける (`/drive` §2)。
 - ブラウザ名を含む行は必ずタグ付き (一覧は repo `CLAUDE.md`)。Bash で書いた行は hook が見ないので、書いた
   pass で browser sweep (§2 行 8) を回させる。sweep の対象は memory dir と PM folder (`$PMD/*.md`、
   `$PMD/handoff/**/*.md`) の md (PM 468)。archive と索引は `$PMD/*.md` なので対象に入る。
@@ -328,11 +296,15 @@ python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/portfolio_archive.
 
 ### 7.4 次の判断番号 (PM 464)
 
-次の判断番号は **`$PF` (本体) の最後の `Next decision: <数字>` の数字** だけが正。読み方は 1 つ:
-`/usr/bin/grep -oE 'Next decision: [0-9]+' /Users/kazuaki/repos/send.sh/elidex-pm-trial/PORTFOLIO-2026-10-26.md | tail -n 1`。
-出力が空なら番号を決めず、pmo に本体と直前の移送を確かめさせる。archive・索引・glob (`PORTFOLIO-*.md`) からは読まない
-(archive も `Next decision:` を含み、glob では本体より後ろに並ぶ)。§7.2 の道具は最後の番号の行を本体に残し、移送の前後で同じことを確かめる。
-番号は渡す時に決める。MEMORY Active state と handoff block は番号を持たず、ここを指す。
+次の判断番号は **道具の出力だけ** が正 (PM 1434): `python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/next_decision.py` が出す
+`next decision: <N + K>`。`N` は `$PF` (本体) の最後の `Next decision: <数字>` (= `$PF` にまだ書かれていない最初の番号)、
+`K` は queue (§7) に残っている決定の項目の数。番号は決めた時にこの出力で振り、その番号の決定の行を queue に足す。記録の pmo は同期で起こすので、PM が道具を走らせる時に pmo は走っていない (§7 — `$PF` と queue の書き手が PM の手元に無いので、2 つを読む間に食い違わない)。
+渡したがまだ `$PF` に書かれていない番号も queue に残るので `K` に入り、二重に振られない。道具が exit 2 で拒んだ時
+(`$PF` に印が無い、形の分からない `- PM ` の行、決定の番号の抜け・重複・書き済み) は番号を振らず、照合の pmo (§2) を起こす。
+判定の中身と fixture は道具の docstring と `--self-test` が正。
+記録の pmo は決定の本文とその後の `  - Next decision: <番号 + 1>` の行を 1 回の編集で書く (補足と運用では進めない、§7)。道具が数えるのは単独の印の行だけで、文中に引用された `Next decision:` は数えない。
+archive・索引・glob (`PORTFOLIO-*.md`) からは読まない (archive も `Next decision:` を含み、glob では本体より後ろに並ぶ)。
+§7.2 の道具は最後の番号の行を本体に残し、移送の前後で同じことを確かめる。MEMORY Active state と handoff block は番号を持たず、ここを指す。
 
 ## 8. Pre-flight (提案・指示・slot 文面を出す前の 1 行チェック)
 
@@ -357,33 +329,13 @@ python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/portfolio_archive.
 
 ## 9. Kickoff brief (lane を起こす・再開させる時)
 
-brief は「`/drive <lane>` を起動」と **lane 固有の事実だけ** を持つ。手順 (`CLAUDE.md` の通読、確認の経路、push gate、
-merge の分担、PR body の ratchet の行、landing report、handoff、止まり方) は `/drive`、測定の作法は `~/.claude/CLAUDE.md` が
-正で、brief に書き写さない。brief に入れるもの:
-
-- lane 名 (MEMORY Active state の lane 行と同じ語) と、持つもの / 持たないもの (PR・branch・memo・worktree)
-- 最初の成果物 (edge-dense なら plan と plan-review が先 — 規則は repo `CLAUDE.md`)
-- 先に読むもの (claim として渡す)
-- 今日の自己 cap と disk の下限 (§6、§2 行 3)、その lane に効いている PM / user の決定の番号
-- その lane だけの連絡先 (関係する lane の session 名)。PM の名は MEMORY Active state 冒頭にあるので書かない
-
-brief と `/drive` が食い違ったら `/drive` が正 — 食い違いは brief の誤りとして直す。
-
-Codex driver の lane では、brief に「repo `CLAUDE.md` → `/drive` → `/drive` の `codex.md` の順に読む」と書く。起動は sandbox の flag を渡せる形で、`orca terminal create --worktree path:<lane root> --command "<codex のフルパス> -s workspace-write --add-dir <lane dir> -C <lane root>"` の後に `orca orchestration worker-start --terminal <handle> --keep-open --spec …` (`worker-start --agent codex` は flag を渡せないので使わない、PM 935)。lane SSoT の置き場は `codex.md` で、`$MEM` の lane の file の冒頭に、それを指す pointer の 1 行を pmo に書かせる (PM 912)。
-
-起動は `orca worktree create --agent claude` / `orca agent launch` (`orca-cli` skill)、Desktop の lane は user が貼る。
-
-architect の kickoff (`/architect` §1): brief は「`/architect` を起動」と、起動時に要る事実だけを持つ。事実の項目は `/architect` §1 が正 (ここに書き写さない)。Fable で起動する。
+> **本文は `.claude/skills/pm/lanes.md`**。読む時: lane (architect を含む) を起こす・再開させる brief を書く前。
 
 ## 10. Handoff
 
 ### 10.1 lane handoff
 
-lane が自分の lane SSoT 冒頭に書く (項目は `/drive` §9)。PM は書かず、git と突き合わせる:
-`git -C <worktree> log -1 --format=%h`、`git status --short`、`git log --oneline origin/main..HEAD`、
-`git ls-remote origin <branch>`。一致したら user に「clear / restart してよい lane」を伝える。
-`/clear` `/restart` は user の操作。PM が `orca terminal send` で `/clear` を打つのは、その都度 user の OK を得て、
-`orca terminal read` で idle かつ許可画面が無いのを見てからだけ (Desktop lane には届かない)。
+> **本文は `.claude/skills/pm/lanes.md`**。読む時: lane が handoff を書いたと報告した時、lane の clear / restart を user に伝える前。
 
 ### 10.2 PM handoff (`$PF` に新しい block、pmo が書く)
 
@@ -397,7 +349,7 @@ lane が自分の lane SSoT 冒頭に書く (項目は `/drive` §9)。PM は書
 
 1. **PM の未完了** (§1 step 3 で照合される一覧): 未適用の landing リスト、未 landing の PM 成果物、
    約束した報告、延期した triage (件数と延期日)、§2 で `skipped` になった行 (連続 skip の回数)、
-   pmo に渡せていない「未記録の決定」(§7)、索引の「索引 → 正典」の行 (§7.3)、architect から受けて PM の返事待ちの artifact (file と受けた日時)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
+   queue (§7) の path と残りの行数、索引の「索引 → 正典」の行 (§7.3)、architect から受けて PM の返事待ちの artifact (file と受けた日時)。**各項目に期日か待ちの条件を必ず書く** (期日の無い項目が積もるため、PM 532)
 2. PM の session 名、architect の session 名、pmo の有無、budget の状態 (次の判断番号は書かない — §7.4)
 3. main の状態 (先頭、今日の着地、赤)
 4. lane → session 名 [ref] → Orca terminal handle、lane ごとの待ちと依存

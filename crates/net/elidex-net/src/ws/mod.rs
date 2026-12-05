@@ -92,6 +92,25 @@ pub enum WsCommand {
     Close(u16, String),
 }
 
+/// The command queue transferred to the broker with the open request.
+/// Its receiver goes to the worker only after the broker admits the URL.
+#[derive(Debug)]
+pub struct WsCommandPort {
+    tx: mpsc::UnboundedSender<WsCommand>,
+    rx: mpsc::UnboundedReceiver<WsCommand>,
+}
+
+/// Renderer capability for one socket's command FIFO.
+#[derive(Clone, Debug)]
+pub struct WsCommandSender(pub(crate) mpsc::UnboundedSender<WsCommand>);
+
+/// Create the command queue before the renderer issues any socket operation.
+#[must_use]
+pub fn ws_command_channel() -> (WsCommandSender, WsCommandPort) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    (WsCommandSender(tx.clone()), WsCommandPort { tx, rx })
+}
+
 /// Events from the WebSocket I/O thread to the content thread.
 #[derive(Debug)]
 pub enum WsEvent {
@@ -106,7 +125,9 @@ pub enum WsEvent {
     TextMessage(String),
     /// Binary message received.
     BinaryMessage(Vec<u8>),
-    /// Connection closed.
+    /// The first Close control frame was sent or received (RFC 6455 §7.1.3).
+    ClosingHandshakeStarted,
+    /// One terminal WebSockets §4 task.
     Closed {
         /// Close code (RFC 6455 §7.4).
         code: u16,
@@ -114,15 +135,27 @@ pub enum WsEvent {
         reason: String,
         /// Whether the close handshake completed cleanly.
         was_clean: bool,
+        /// Fire error after setting CLOSED and before firing close.
+        failed: bool,
     },
-    /// Connection error.
-    Error(String),
     /// Number of bytes successfully transmitted (decrement `bufferedAmount` by this).
     ///
     /// The JS layer increments `bufferedAmount` synchronously in `send()`.
     /// The I/O thread sends this event after each successful frame transmission
     /// so the content thread can decrement by the same amount.
     BytesSent(u64),
+}
+
+impl WsEvent {
+    /// WebSockets §4 exposes a failed connection without transport details.
+    pub(crate) fn failure() -> Self {
+        Self::Closed {
+            code: 1006,
+            reason: String::new(),
+            was_clean: false,
+            failed: true,
+        }
+    }
 }
 
 /// Handle to a running WebSocket I/O thread.
@@ -176,11 +209,21 @@ pub struct WsHandle {
 /// Full mitigation requires a custom connector (deferred to M4-7 Network Process).
 #[must_use]
 pub fn spawn_ws_thread(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
-    let id = WsId::next();
+    let (_, port) = ws_command_channel();
+    spawn_ws_thread_with_port(url, protocols, origin, port)
+}
 
-    // Command channel: unbounded per WHATWG §9.3.1 — send() must not block JS.
-    // Memory is bounded by the 4MiB max_message_size on the WS config.
-    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<WsCommand>();
+pub(crate) fn spawn_ws_thread_with_port(
+    url: url::Url,
+    protocols: Vec<String>,
+    origin: String,
+    port: WsCommandPort,
+) -> WsHandle {
+    let id = WsId::next();
+    let WsCommandPort {
+        tx: cmd_tx,
+        rx: cmd_rx,
+    } = port;
     // Event channel: unbounded per WHATWG §9.3.2 — messages must not be dropped.
     // Memory is bounded by the 4MiB max_message_size + TCP backpressure.
     let (evt_tx, evt_rx) = crossbeam_channel::unbounded::<WsEvent>();

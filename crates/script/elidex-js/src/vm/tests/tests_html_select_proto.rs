@@ -429,6 +429,22 @@ fn select_selected_index_default_skips_options_in_disabled_optgroup() {
 }
 
 #[test]
+fn selected_index_uses_first_html_optgroup_for_disabledness() {
+    // A foreign optgroup is an ordinary wrapper in the select's list of options.
+    let out = run("var s = document.createElement('select'); \
+        var group = document.createElement('optgroup'); \
+        var box = document.createElement('div'); box.innerHTML = '<svg><optgroup></optgroup></svg>'; \
+        var wrapper = box.firstChild.firstChild; \
+        wrapper.setAttribute('disabled', ''); \
+        var o = document.createElement('option'); \
+        s.appendChild(wrapper); wrapper.appendChild(o); var foreignOnly = s.selectedIndex; \
+        wrapper.appendChild(group); group.appendChild(o); \
+        var enabled = s.selectedIndex; group.disabled = true; \
+        '' + foreignOnly + '/' + enabled + '/' + s.selectedIndex + '/' + o.disabled;");
+    assert_eq!(out, "0/0/-1/false");
+}
+
+#[test]
 fn select_value_default_skips_options_in_disabled_optgroup() {
     // R7 F4 regression — the implicit-default value getter must
     // also skip optgroup-disabled options.

@@ -243,10 +243,7 @@ fn attributes_equal(dom: &EcsDom, a: Entity, b: Entity) -> bool {
             }
             a.iter().all(|(k, v)| b.get(k) == Some(v))
         }
-        // One side has an `Attributes` component, the other does not —
-        // treat an absent component as an empty attribute set so two
-        // freshly-cloned Elements compare as equal regardless of
-        // whether `clone_attributes` chose to skip the empty insert.
+        // An absent component represents an empty attribute list.
         (Some(a), None) => a.is_empty(),
         (None, Some(b)) => b.is_empty(),
     }

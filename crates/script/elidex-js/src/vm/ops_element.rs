@@ -260,7 +260,7 @@ impl VmInner {
             // named property access.  Delegates to a shared helper
             // that re-traverses the backing filter and resolves
             // both numeric indices and (HTMLCollection-only)
-            // `id` / tag-allowlisted `name` lookups.  Falls through
+            // `id` / HTML-namespace `name` lookups.  Falls through
             // to the standard property / prototype lookup on miss
             // so that `.length` / `.item` still see the prototype
             // accessor / method.
