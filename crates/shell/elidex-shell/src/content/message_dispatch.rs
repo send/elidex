@@ -314,7 +314,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 "visibilitychange",
                 state.pipeline.document,
             );
-            event.bubbles = false;
+            // HTML "update the visibility state", step 7: fire visibilitychange
+            // at the document with its bubbles attribute initialized to true.
+            event.bubbles = true;
             event.cancelable = false;
             state.pipeline.runtime.set_visibility(visible);
             state.pipeline.dispatch_event(&mut event);
