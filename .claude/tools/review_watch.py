@@ -107,6 +107,10 @@ EXIT_DEADLINE = 7
 EXIT_CONTROL_FAILED = 8
 
 FULL_SHA_RE = re.compile(r"[0-9a-f]{40}")
+# The one timestamp shape read anywhere (CLI flags and GitHub's fields). Checked before
+# `fromisoformat`, which accepts more than this: Python 3.15 takes "10:00:00\n+00:00".
+ISO_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?",
+                         re.ASCII)
 
 # Codex's status table as GitHub serves it (#869 issue comment 7389262383, read 2026-12-05): the
 # --control fixture for the overlay's `status_comment_match`, which must match it as served.
@@ -247,16 +251,18 @@ def load_overlay(path):
 def parse_time(value, what):
     if not isinstance(value, str) or not value:
         raise ValueError(f"{what}: no timestamp")
+    if not ISO_TIME_RE.fullmatch(value):
+        raise ValueError(f"{what}: {value!r} is not an ISO 8601 time (YYYY-MM-DDTHH:MM:SS and Z or +HH:MM)")
     try:
         t = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
-        raise ValueError(f"{what}: [{value}] is not an ISO 8601 time")
+        raise ValueError(f"{what}: {value!r} is not an ISO 8601 time")
     if t.tzinfo is None:
-        raise ValueError(f"{what}: [{value}] has no timezone")
+        raise ValueError(f"{what}: {value!r} has no timezone")
     try:
         return t.astimezone(dt.timezone.utc)
     except (OverflowError, ValueError):
-        raise ValueError(f"{what}: [{value}] is not representable in UTC")
+        raise ValueError(f"{what}: {value!r} is not representable in UTC")
 
 
 def utcnow():
