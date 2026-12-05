@@ -138,32 +138,23 @@ pub(super) fn native_response_static_redirect(
     Ok(JsValue::Object(inst_id))
 }
 
-/// `Response.json(data, init?)` (WHATWG §5.5.8, ES2023
-/// addition).  Stringifies `data` via `JSON.stringify`, uses the
-/// result as the body, and sets `Content-Type:
-/// application/json`.
+/// Fetch §5.5, `Response.json(data, init)`: serialize `data` to JSON bytes
+/// before initializing the response with the application/json body type.
 pub(super) fn native_response_static_json(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Defer to the shared stringify core for the serialisation —
-    // re-using the spec-compliant path keeps us in sync with
-    // `JSON.stringify` semantics (cycle detection, replacer
-    // fn / list, Number/BigInt / toJSON etc.). The non-interning
-    // variant is used because the result becomes body bytes
-    // immediately and is never a live JS string — interning it would
-    // grow the GC-less `StringPool` per call. `JSON.stringify(undefined)`
-    // → `undefined` → body absent, matching browsers
-    // (`Response.json(undefined).text()` → `""`).
+    // Infra, “serialize a JavaScript value to a JSON string”, step 2:
+    // throw TypeError if JSON.stringify returns undefined.
     let data = args.first().copied().unwrap_or(JsValue::Undefined);
-    let body_bytes = super::super::super::natives_json::stringify_to_string(
+    let json = super::super::super::natives_json::stringify_to_string(
         ctx,
         data,
         JsValue::Undefined,
         JsValue::Undefined,
     )?
-    .map(String::into_bytes);
+    .ok_or_else(|| VmError::type_error("Response.json: value has no JSON representation"))?;
     let init = args.get(1).copied().unwrap_or(JsValue::Undefined);
 
     let proto = ctx.vm.response_prototype;
@@ -191,7 +182,7 @@ pub(super) fn native_response_static_json(
     build_response_instance(
         ctx,
         inst_id,
-        body_bytes,
+        Some(json.into_bytes()),
         Some(json_ct),
         init,
         ResponseType::Default,
