@@ -4,7 +4,7 @@
 //! Shared replacement for hand-rolled `sequence<T>` converters. Each
 //! site previously inlined the same four pieces — `@@iterator`
 //! resolution, `iter_next` loop, element conversion
-//! (§7.4.11), and a per-call cap — with subtle drift between copies
+//! (Web IDL §3.2.21.1 step 3.3), and a per-call cap — with subtle drift between copies
 //! (notably the dense-`ObjectKind::Array` fast path, which skips
 //! `Array.prototype[@@iterator]` overrides in violation of §3.2.21
 //! step 2's `GetMethod`).
