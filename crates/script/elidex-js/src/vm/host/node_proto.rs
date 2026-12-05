@@ -237,6 +237,9 @@ fn extract_node_entity(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<En
         }
         _ => return Err(NodeArgFail::NotANode),
     };
+    if super::event_target::primary_host_entity(ctx.vm, id) != Some(entity) {
+        return Err(NodeArgFail::NotANode);
+    }
     // Brand by `NodeKind`.  `Window` and `Worker` are
     // `EventTarget`s but not Nodes, so they're rejected via
     // `NodeKind::is_node()`.  Destroyed entities return `None` here

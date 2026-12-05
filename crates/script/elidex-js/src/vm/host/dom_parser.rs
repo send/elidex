@@ -353,10 +353,7 @@ fn native_xml_serializer_serialize_to_string(
     // that by requiring a HostObject node wrapper.
     let node_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let entity = match node_arg {
-        JsValue::Object(id) => match ctx.vm.get_object(id).kind {
-            ObjectKind::HostObject { entity_bits } => elidex_ecs::Entity::from_bits(entity_bits),
-            _ => None,
-        },
+        JsValue::Object(id) => super::event_target::primary_host_entity(ctx.vm, id),
         _ => None,
     };
     let Some(entity) = entity else {

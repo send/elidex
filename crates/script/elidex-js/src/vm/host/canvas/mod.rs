@@ -17,8 +17,8 @@
 //! the entity — SameObject = component get, despawn = automatic drop). The JS
 //! context wrapper's *identity* (`canvas.getContext('2d') === …`) is interned
 //! through the wrapper-identity seam under
-//! [`WrapperKind::Canvas2dContext`]. The object kind identifies a 2D context
-//! wrapper across script batches. Regular and offscreen context methods require
+//! [`WrapperKind::Canvas2dContext`]. The canvas and its context share a HostObject representation.
+//! Regular and offscreen context methods require the ECS component and
 //! the receiver's object ID to match the current registration for that interface.
 
 #![cfg(feature = "engine")]
@@ -231,7 +231,7 @@ pub(super) fn require_2d_context(
     let JsValue::Object(id) = this else {
         return Err(illegal());
     };
-    let ObjectKind::CanvasRenderingContext2D { entity_bits } = ctx.vm.get_object(id).kind else {
+    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
         return Err(illegal());
     };
     let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
@@ -239,7 +239,7 @@ pub(super) fn require_2d_context(
     if ctx.vm.get_wrapper(WrapperKey::entity(entity, wrapper_kind)) == Some(id)
         && ctx
             .host_if_bound()
-            .is_some_and(|host| host.dom().contains(entity))
+            .is_some_and(|host| host.dom().world().get::<&Canvas2dContext>(entity).is_ok())
     {
         Ok(entity)
     } else {
@@ -319,7 +319,7 @@ fn native_get_context(
         WrapperKey::entity(entity, WrapperKind::Canvas2dContext),
         |vm| {
             vm.alloc_object(Object {
-                kind: ObjectKind::CanvasRenderingContext2D {
+                kind: ObjectKind::HostObject {
                     entity_bits: entity.to_bits().get(),
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),

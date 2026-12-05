@@ -87,7 +87,7 @@ pub(crate) enum WrapperKind {
     TableRowCells,
     DatalistOptions,
     /// Interns the canvas rendering context by its owning canvas entity.
-    /// The object kind identifies the context independently of this cache.
+    /// A context receiver must match the current registration for this key.
     Canvas2dContext,
     /// Interns the offscreen rendering context by its owning OffscreenCanvas entity.
     /// A context receiver must match the current registration for this key.

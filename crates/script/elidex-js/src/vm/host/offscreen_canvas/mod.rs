@@ -233,13 +233,7 @@ fn require_offscreen_canvas(
             "Failed to execute '{method}' on 'OffscreenCanvas': Illegal invocation"
         ))
     };
-    let JsValue::Object(id) = this else {
-        return Err(illegal());
-    };
-    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
-        return Err(illegal());
-    };
-    let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
+    let entity = super::event_target::entity_from_this(ctx, this).ok_or_else(illegal)?;
     let kind = ctx
         .host()
         .dom()
@@ -365,7 +359,7 @@ fn native_oc_get_context(
         WrapperKey::entity(entity, WrapperKind::OffscreenCanvas2dContext),
         |vm| {
             vm.alloc_object(Object {
-                kind: ObjectKind::CanvasRenderingContext2D {
+                kind: ObjectKind::HostObject {
                     entity_bits: entity.to_bits().get(),
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),

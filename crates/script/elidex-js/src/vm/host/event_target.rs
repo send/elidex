@@ -225,35 +225,37 @@ pub(super) fn entity_from_this(
     let JsValue::Object(id) = this else {
         return None;
     };
-    match ctx.vm.get_object(id).kind {
-        ObjectKind::HostObject { entity_bits } => elidex_ecs::Entity::from_bits(entity_bits),
-        _ => None,
-    }
+    primary_host_entity(ctx.vm, id)
 }
 
-/// Test-only / brand-check helper: returns `true` when `this`
-/// resolves to a DOM wrapper (`HostObject`) regardless of bind state.
-/// Callers that need to enforce WebIDL "Illegal invocation" semantics
-/// for non-wrapper receivers (e.g. `Element.prototype.shadowRoot.call({})`)
-/// should pre-throw via this check BEFORE invoking [`require_receiver`],
-/// because `require_receiver` collapses non-wrapper receivers and
-/// unbound HostObject receivers into the same `Ok(None)` branch (the
-/// elidex unbound-receiver policy requires silent no-op for the
-/// latter).
-///
-/// Returns `false` for primitive receivers and any `Object` whose
-/// kind isn't `HostObject` (Function, Array, plain Ordinary, etc.).
-/// Does NOT attempt to decode the entity bits — the pre-throw is a
-/// wrapper-kind brand check, not an entity-existence probe; callers
-/// that need entity existence run [`entity_from_this`] (which
-/// performs the decode AND the bind-state check) before invoking
-/// any DOM operation.
+/// Resolve the primary entity wrapper. A canvas and its rendering context share
+/// the same ECS entity, but only the canvas is registered as its Node wrapper.
+/// Window uses the global object, installed separately by the VM.
+#[cfg(feature = "engine")]
+pub(super) fn primary_host_entity(
+    vm: &super::super::VmInner,
+    id: super::super::value::ObjectId,
+) -> Option<elidex_ecs::Entity> {
+    let ObjectKind::HostObject { entity_bits } = vm.get_object(id).kind else {
+        return None;
+    };
+    let entity = elidex_ecs::Entity::from_bits(entity_bits)?;
+    (id == vm.global_object || vm.host_data.as_deref()?.get_cached_wrapper(entity) == Some(id))
+        .then_some(entity)
+}
+
+/// When bound, require the primary wrapper. Unbound host wrappers retain the
+/// existing silent-null behavior of accessors that call `require_receiver`.
 #[cfg(feature = "engine")]
 pub(super) fn this_is_node_wrapper(vm: &super::super::VmInner, this: JsValue) -> bool {
     let JsValue::Object(id) = this else {
         return false;
     };
-    matches!(vm.get_object(id).kind, ObjectKind::HostObject { .. })
+    if vm.is_bound() {
+        primary_host_entity(vm, id).is_some()
+    } else {
+        matches!(vm.get_object(id).kind, ObjectKind::HostObject { .. })
+    }
 }
 
 /// Engine-component brand check: `entity` carries an
