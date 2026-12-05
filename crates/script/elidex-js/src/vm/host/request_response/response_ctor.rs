@@ -11,10 +11,9 @@
 use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
-use super::super::headers::HeadersGuard;
+use super::super::headers::{HeadersGuard, HeadersInit};
 use super::{
-    content_type_for_body, ensure_content_type, extract_body_bytes, fill_headers_like,
-    ResponseState, ResponseType,
+    content_type_for_body, ensure_content_type, extract_body_bytes, ResponseState, ResponseType,
 };
 
 /// `new Response(body?, init?)` (WHATWG §5.5).
@@ -28,6 +27,8 @@ pub(super) fn native_response_constructor(
     };
     let body_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let init_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    // VM defect: mutable body bytes are copied before ResponseInit getters run
+    // (#11-response-ctor-body-snapshot-before-init).
     let extracted = extract_body_bytes(ctx, body_arg)?;
     let body_default_content_type = match &extracted {
         // FormData returns a boundary-bearing override that
@@ -40,12 +41,19 @@ pub(super) fn native_response_constructor(
         _ => content_type_for_body(ctx, body_arg),
     };
     let body_bytes = extracted.map(|(b, _)| b);
+    let init = parse_response_init(ctx, init_arg, |vm, status| {
+        let number = super::super::super::coerce::to_number(vm, status)?;
+        super::super::super::coerce::enforce_range_unsigned_short(
+            number,
+            "Failed to construct 'Response'",
+        )
+    })?;
     build_response_instance(
         ctx,
         inst_id,
         body_bytes,
         body_default_content_type,
-        init_arg,
+        init,
         ResponseType::Default,
         0,
         false,
@@ -72,18 +80,38 @@ pub(super) fn build_response_instance(
     inst_id: ObjectId,
     body_bytes: Option<Vec<u8>>,
     body_default_content_type: Option<StringId>,
-    init_arg: JsValue,
+    init: ResponseInit,
     response_type: ResponseType,
     synthetic_status: u16,
     redirected: bool,
 ) -> Result<(), VmError> {
-    let (status_from_init, status_text_sid, init_headers) = parse_response_init(ctx, init_arg)?;
     let status = if synthetic_status != 0 {
         synthetic_status
     } else {
-        status_from_init.unwrap_or(200)
+        init.status
     };
+    if !(200..=599).contains(&status) {
+        return Err(VmError::range_error(format!(
+            "Failed to construct 'Response': The status provided ({status}) is outside the range [200, 599]."
+        )));
+    }
+    // The VM rejects only NUL, CR and LF. Other forbidden reason-phrase bytes
+    // still pass (#11-response-status-text-reason-phrase-production).
+    let status_text_sid = init.status_text;
+    if ctx
+        .vm
+        .strings
+        .get(status_text_sid)
+        .iter()
+        .any(|unit| matches!(unit, 0 | 10 | 13))
+    {
+        return Err(VmError::type_error(
+            "Failed to construct 'Response': Invalid statusText",
+        ));
+    }
 
+    // VM defect: header filling (step 5) should precede this body check (step 6.1)
+    // (#11-response-init-header-fill-order).
     // WHATWG §5.5 step "initialize a response" → reject null body
     // statuses (204 / 205 / 304) with an attached body (spec
     // prescribes `TypeError`).
@@ -93,31 +121,14 @@ pub(super) fn build_response_instance(
         ));
     }
 
-    // Allocate the companion Headers as `None` (mutable) so the
-    // subsequent `init.headers` copy and default `Content-Type`
-    // splice can succeed, then flip the guard to `Immutable` in
-    // the block below — WHATWG Fetch §5.5 step 11 demands the
-    // post-ctor surface be immutable so `resp.headers.append(...)`
-    // throws TypeError.
-    // Root `headers_id` across `fill_headers_like` (may invoke
-    // user-supplied iterables' `.next()` / `.return()`) +
-    // `ensure_content_type` + `body_data.insert` +
-    // `response_states.insert`.  `headers_states` is not a GC
-    // root on its own — the Headers is reached only via
-    // `response_states[inst_id].headers_id`, which isn't installed
-    // until the end of this helper.  `inst_id` is the ctor receiver
-    // and is already rooted by the caller.  Same invariant as
-    // R18.2 / Audit 1 (R18-audit).
+    // Fetch §5.5 uses the response guard. The VM fills with guard None and
+    // then sets Immutable (see the guard limitation in host/headers/mod.rs).
     let headers_id = ctx.vm.create_headers(HeadersGuard::None);
-    let mut g = ctx.vm.push_temp_root(JsValue::Object(headers_id));
-    let mut rooted_holder = super::super::super::value::NativeContext::new_call(&mut g);
-    let ctx = &mut rooted_holder;
-    if let Some(hval) = init_headers {
-        fill_headers_like(ctx, headers_id, hval, "Failed to construct 'Response'")?;
-    }
+    init.headers
+        .fill(ctx, headers_id, "Failed to construct 'Response'")?;
     // If the caller supplied a default `Content-Type` and the user
     // didn't already set one via `init.headers`, populate it —
-    // mirrors §5.5 "initialize a response" extract-body step 2.
+    // Fetch §5.5, initialize a response, step 6.3.
     if let Some(ct_sid) = body_default_content_type {
         ensure_content_type(ctx, headers_id, ct_sid);
     }
@@ -148,70 +159,49 @@ pub(super) fn build_response_instance(
     Ok(())
 }
 
-/// Parse a `ResponseInit` dict.  Returns `(status, statusText,
-/// headers)` (each optional where spec permits a default).
-fn parse_response_init(
+pub(super) struct ResponseInit {
+    status: u16,
+    status_text: StringId,
+    headers: HeadersInit,
+}
+
+/// Web IDL §3.2.17 converts dictionary members in lexicographic order.
+pub(super) fn parse_response_init(
     ctx: &mut NativeContext<'_>,
     init: JsValue,
-) -> Result<(Option<u16>, StringId, Option<JsValue>), VmError> {
-    let default_status_text = ctx.vm.well_known.empty;
-    match init {
-        JsValue::Undefined | JsValue::Null => Ok((None, default_status_text, None)),
-        JsValue::Object(opts_id) => {
-            let wk = &ctx.vm.well_known;
-            let status_key = PropertyKey::String(wk.status);
-            let status_text_key = PropertyKey::String(wk.status_text);
-            let headers_key = PropertyKey::String(wk.headers);
-
-            let status_val = ctx.get_property_value(opts_id, status_key)?;
-            let status_text_val = ctx.get_property_value(opts_id, status_text_key)?;
-            let headers_val = ctx.get_property_value(opts_id, headers_key)?;
-
-            let status = if matches!(status_val, JsValue::Undefined) {
-                None
-            } else {
-                // WebIDL `[EnforceRange] unsigned short` — reject
-                // NaN / ±∞ / out-of-[0,65535] as TypeError *before*
-                // the spec's 200..=599 RangeError check (§5.5
-                // "initialize a response" step 1 implicitly relies
-                // on the earlier conversion rejecting wraps).
-                let n = super::super::super::coerce::to_number(ctx.vm, status_val)?;
-                let code = super::super::super::coerce::enforce_range_unsigned_short(
-                    n,
-                    "Failed to construct 'Response'",
-                )?;
-                if !(200..=599).contains(&code) {
-                    return Err(VmError::range_error(format!(
-                        "Failed to construct 'Response': The status provided ({code}) is outside the range [200, 599]."
-                    )));
-                }
-                Some(code)
-            };
-            let status_text_sid = match status_text_val {
-                JsValue::Undefined => default_status_text,
-                other => {
-                    let sid = super::super::super::coerce::to_string(ctx.vm, other)?;
-                    // WHATWG §5.5 statusText must match HTTP reason-phrase
-                    // grammar (ASCII without CR/LF/NUL).  Phase 2 only
-                    // rejects the obvious CR/LF/NUL case to match the
-                    // spec's normative error path.
-                    let raw = ctx.vm.strings.get_utf8(sid);
-                    if raw.bytes().any(|b| matches!(b, 0x00 | 0x0A | 0x0D)) {
-                        return Err(VmError::type_error(
-                            "Failed to construct 'Response': Invalid statusText",
-                        ));
-                    }
-                    sid
-                }
-            };
-            let headers_override = match headers_val {
-                JsValue::Undefined => None,
-                other => Some(other),
-            };
-            Ok((status, status_text_sid, headers_override))
+    convert_status: impl FnOnce(&mut crate::vm::VmInner, JsValue) -> Result<u16, VmError>,
+) -> Result<ResponseInit, VmError> {
+    let mut result = ResponseInit {
+        status: 200,
+        status_text: ctx.vm.well_known.empty,
+        headers: HeadersInit::default(),
+    };
+    let id = match init {
+        JsValue::Null | JsValue::Undefined => return Ok(result),
+        JsValue::Object(id) => id,
+        _ => {
+            return Err(VmError::type_error(
+                "Failed to construct 'Response': init must be an object",
+            ))
         }
-        _ => Err(VmError::type_error(
-            "Failed to construct 'Response': init must be an object",
-        )),
+    };
+    let wk = &ctx.vm.well_known;
+    let (headers_key, status_key, text_key) = (
+        PropertyKey::String(wk.headers),
+        PropertyKey::String(wk.status),
+        PropertyKey::String(wk.status_text),
+    );
+    let headers = ctx.get_property_value(id, headers_key)?;
+    if !matches!(headers, JsValue::Undefined) {
+        result.headers = HeadersInit::convert(ctx, headers, "ResponseInit.headers")?;
     }
+    let status = ctx.get_property_value(id, status_key)?;
+    if !matches!(status, JsValue::Undefined) {
+        result.status = convert_status(ctx.vm, status)?;
+    }
+    let text = ctx.get_property_value(id, text_key)?;
+    if !matches!(text, JsValue::Undefined) {
+        result.status_text = super::super::headers::to_byte_string(ctx, text)?;
+    }
+    Ok(result)
 }
