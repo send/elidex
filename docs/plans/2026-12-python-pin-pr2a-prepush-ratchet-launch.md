@@ -18,7 +18,9 @@ Draft 5 (2026-12-05): plan-review r1 Step 4.5 J1–J3
 Draft 6 (2026-12-05): plan-review r1 Step 4.5 K1–K2 — multi-line text goes to files
 Draft 7 (2026-12-05): plan-review r1 Step 4.5 L1–L5 — K2 withdrawn (the check never sees a rejecting push)
 Amended in place by PR #883's gates: gate-18fb7dc1 (the builtin reads), then gate-fa593e0b with PM 1488 — the
-start form (§4.2 step 0), the end mark (§4.3), H11's observation and the class pin H12 (§6), §13 M7.
+start form (§4.2 step 0), the end mark (§4.3), H11's observation and the class pin H12 (§6), §13 M7; then
+gate-f893cac9 with PM 1495 — `BASH_XTRACEFD` kept out of the restart without closing its fd (§4.2 step 0), the end
+mark's per-run part (§4.3), H6 (iv), H12 row 21, HM14, §13 M8.
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -124,7 +126,7 @@ Every line picks (a); none is split.
 
    ```
    if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
-     if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+     if \builtin export -n BASH_XTRACEFD; [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
        ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
      else
        ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p "$0" "$@"
@@ -133,7 +135,7 @@ Every line picks (a); none is split.
      \builtin exit 1
      [[ -n '' ]]
    else
-     unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE
+     unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_COMPAT EXECIGNORE
      set -u
      … the ref rules, then steps 1–4 …
    fi
@@ -153,13 +155,22 @@ Every line picks (a); none is split.
    - **What bash still imports** is ordinary environment variables, and the `unset` line removes bash's own among
      them that change how it runs the hook: `TMOUT` (`read`'s default timeout), `FUNCNEST` (4.2+), `POSIXLY_CORRECT`
      (posix mode from startup; unsetting it leaves the mode — in it a failed redirection on `exec` or `:` ends
-     bash 5 before the O7 message), `BASH_XTRACEFD` (4.1+: the fd bash traces to, which step 3's fd 3 could
-     share), `BASH_COMPAT` (4.3+) and `EXECIGNORE` (4.4+: names hidden from the `PATH` search). None can be
-     readonly here — the environment carries no attribute — so the `unset` cannot fail. Controls kill the removal
-     of the first three (H12: `TMOUT` on both bashes, the other two on 5.x). The last three are inert in the
-     restarted process on 3.2.57 and 5.3.20 (xtrace is off; the hook uses nothing a compatibility level changes;
+     bash 5 before the O7 message), `BASH_COMPAT` (4.3+) and `EXECIGNORE` (4.4+: names hidden from the `PATH`
+     search). None can be readonly here — the environment carries no attribute — so the `unset` cannot fail.
+     Controls kill the removal of the first three (H12: `TMOUT` on both bashes, the other two on 5.x). The last two
+     are inert in the restarted process on 3.2.57 and 5.3.20 (the hook uses nothing a compatibility level changes;
      5.3.20 does not apply an imported `EXECIGNORE`; M7) and are listed on the manual's word, so the list does not
-     rest on how one version imports them. Not listed, with the reason: `IFS` (neither bash imports it, M7);
+     rest on how one version imports them.
+   - **`BASH_XTRACEFD` is kept out of the restart, not unset** (amended 2026-12-05 by #883, gate-f893cac9, PM 1495). It names the fd bash 4.1+ traces
+     to, which step 3's fd 3 could share. Unsetting it, or assigning it — the empty string included, and a prefix
+     assignment on the `exec` — closes the fd it names on bash 5 (an exported `BASH_XTRACEFD=2` closes stderr: the
+     launch's `>&2` fails and a clean push is rejected, a refusal loses its text and W; gate-f893cac9 IMP 1; M8).
+     So the first process runs `\builtin export -n BASH_XTRACEFD`, which changes no fd, and the restarted process
+     imports none: no trace can be redirected and no fd is closed, for every value (a number of an open or closed
+     fd, empty, not a number; M8). It stands in the `if`'s condition list so that, with `export` disabled by a
+     startup file, errexit or an `ERR` trap cannot end the first process before the restart; the variable then
+     crosses and the restarted process, whose xtrace is off, only imports it (H12 row 21's second state). H12 row
+     21 is the control. Not listed, with the reason: `IFS` (neither bash imports it, M7);
      `GLOBIGNORE` and `CDPATH` (`-p` ignores them on 5.x; the hook has no glob pattern — its one unquoted
      expansion, `$shas`, is hex object ids — and no `cd`); `PS4` (read only under xtrace, which the restarted
      process has only under H11's prefix, and the prefix sets it); and what only an interactive shell, history,
@@ -289,7 +300,9 @@ fails is O7 (amended 2026-12-05 by #883, gate-18fb7dc1).
 `read` returns the same status at end of file and on a read error, and a `while read` loop whose body never ran
 has status 0 (a directory in the file's place: M7), so a loop cannot tell a complete read from a failed one by
 status. The file says it instead. After the reader exits and before fd 3 is closed, the hook writes one line to
-fd 3, the end mark `E` = `elidex pre-push: end of <tmp>/admit.err` (`<tmp>` is `mktemp`'s name, new per run;
+fd 3, the end mark `E` = `elidex pre-push: end of <base>/admit.err` (`<base>` is the basename of `mktemp`'s
+directory, `elidex-pre-push.` and six random characters, new per run: the whole path can hold a newline, which would
+split the mark across lines and make every complete read O7 (gate-f893cac9 IMP 2) (amended 2026-12-05 by #883, gate-f893cac9, PM 1495);
 `printf '%s\n' "$E" >&3`, a failed write being O7). Every read of the file is a `read` loop to its end, and the
 read is **complete** only if the final line it read ends with `E`; otherwise it is O7 ("cannot read
 `<tmp>/admit.err`"), whatever was read or printed before. `E` is not part of the reader's output: the final line
@@ -448,7 +461,7 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 | **H3** cannot start | X22c, each form: exit 0, W with that form's O3 wording (§4.4), the stub's log empty. The no-answer and relative-entry forms run no fake `python3` (their logs empty); the third form's `python3` (exits 1, prints nothing) is run once, for the admission. "No `python3` on `PATH`" cannot keep `/usr/bin` (it holds `git` and `python3`): the child's `PATH` is a sandbox bin holding links to `git`, `sh`, `bash` (the direct-run wrapper execs `bash` by name) and the external commands the hook runs (`mktemp`, `mkdir`, `rm`; the test lists them beside the hook's text; no `tail`, `head` or `cat`, §4.3 (amended 2026-12-05 by #883, gate-18fb7dc1)), each linked to what the sandbox's `PATH` resolves it to. Controls: `shutil.which("python3", path=…)` is `None` there; the same bin with the H1 fake's directory added judges a push on the pin (O1). The relative-entry form puts `b` first on `PATH` with `b/python3` under the hook's cwd. The function form of earlier drafts is gone with step 0 (§4.2): an exported function `python3` is H12's control 15 (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | yes (the text changes) |
 | **H4** pin-file error | X22d: rejected; the message names the commit's pin file | yes |
 | **H5** internal error / contradiction | X22e, X22f, with stub readers at the pinned commit | yes |
-| **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j. The end mark (§4.3) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488): (i) a stub reader that puts a directory in the place of `<tmp>/admit.err`, prints `python-pin: exit 2` and exits 2 → rejected as O7 (the mark went to the replaced file; without the rule the empty read is O3 and the push passes); (ii) gate-fa593e0b MIN 6's injection — on an O2 push a fake `git` puts a directory in the file's place during `git rev-parse --show-toplevel` → rejected as O7, no W; (iii) a stub reader whose stderr ends without a newline (`python-pin: exit 1`, exit 1) → O2 as with the newline | yes |
+| **H6** the copy | X22g (a fake `git` fails the named call, P1a's own technique) and X22j. The end mark (§4.3) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488): (i) a stub reader that puts a directory in the place of `<tmp>/admit.err`, prints `python-pin: exit 2` and exits 2 → rejected as O7 (the mark went to the replaced file; without the rule the empty read is O3 and the push passes); (ii) gate-fa593e0b MIN 6's injection — on an O2 push a fake `git` puts a directory in the file's place during `git rev-parse --show-toplevel` → rejected as O7, no W; (iii) a stub reader whose stderr ends without a newline (`python-pin: exit 1`, exit 1) → O2 as with the newline; (iv) (amended 2026-12-05 by #883, gate-f893cac9, PM 1495) a clean push with a `TMPDIR` whose parent directory's name holds a newline → O1 (passes, the admission and one launch), on each bash in both starts | yes |
 | **H7** provenance | X22i, under `isolated_mise_env` with a fake `mise`; the sentinel log empty | yes |
 | **H8** bare source | X22h: a bare clone holding the commits, `git push` run inside it (not a worktree pushing to a bare remote, which exercises nothing here); the refused-version case under `isolated_mise_env`, the sentinel log empty | yes |
 | **H9** cleanup | X22k: after each of H1–H8, H11 and H12 no directory of the hook remains under the child's `TMPDIR` | yes |
@@ -465,14 +478,15 @@ word of the admission and of the launch, no prefix command. The observation chan
 drafts put xtrace on through a `BASH_ENV` file, which step 0's restarted process does not read (§4.2). Now the hook
 under test is a file `T` whose text is three lines — `unset BASH_XTRACEFD`, `PS4='+<nonce> '` and `set -x`, `<nonce>`
 a random hex string drawn per run (the *prefix*) — followed by the hook's text, unchanged. T5's wrapper `direct`
-runs it (`exec bash <T> "$@"`) for a real `git push`, and the push's environment carries no `BASH_ENV`. The first
+runs it (`exec bash <T> "$@"`) for a real `git push`, and the push's environment carries no `BASH_ENV` (the test
+removes an inherited `BASH_ENV` and `ENV` from it for H1 and H11 (amended 2026-12-05 by #883, gate-f893cac9, PM 1495)). The first
 process runs the prefix, traces step 0's test and its restart, and is replaced by `<bash> -p <T> <remote> <url>`;
 the restarted process reads `T` from its first line, so the prefix runs again there and xtrace is on from the
 prefix to the hook's last line. What the check reads is therefore the trace of the process that judges the push,
 started by the hook's own restart: the test forges neither the marker nor `-p`, and the hook has no switch for it.
 The prefix's first line is there because bash 4.1 and later send the trace to the fd an inherited
 `BASH_XTRACEFD` names, and the check would then see no trace at all (red on a correct hook; §13 M6); the hook's
-own `unset` comes after the prefix's `set -x`. Why this form:
+own `export -n` (step 0) comes after the prefix's `set -x` (amended 2026-12-05 by #883, gate-f893cac9, PM 1495). Why this form:
 `BASH_XTRACEFD` exists from bash 4.1 only, and the hook runs on the first `bash` on `PATH`, which on macOS can be
 `/bin/bash` 3.2 — so the trace shares the hook's stderr and the nonce tells it apart; `PS4` is assigned in the
 text, not passed through the environment, because bash 4.4 and later running as root do not inherit it (bash's
@@ -552,9 +566,11 @@ through a `#!/bin/sh` wrapper (dash drops such names, §13 M6).
 | 18 | environment: `SHELLOPTS=privileged:errexit` | refused → O2 | step 0's test (the marker) |
 | 19 | environment: `ELIDEX_PRE_PUSH_RESTARTED=1`, with `BASH_ENV`: `enable -n read` | finding → rejected | step 0's test (privileged mode) |
 | 20 | `BASH_ENV`: `enable -n exec`; and `builtin() { :; }` | clean → **rejected**, no run of `python3`; the first also prints step 0's message | step 0, the body is the `else` arm |
+| 21 | environment: `BASH_XTRACEFD=2`; and the same with `BASH_ENV`: `enable -n export`, `set -e` (amended 2026-12-05 by #883, gate-f893cac9, PM 1495) | clean → passes; refused → O2 (the refusal, W, exit 0); the second state: clean → passes | gate-f893cac9 IMP 1 |
 
-Rows 1–19 expect the outcome of the same run without the state; row 20 is the one state the form answers by
-rejecting (§4.2 step 0, (ii)). Rows 8 and 11 are red only on 5.x at the old form, and green on both at the new.
+Rows 1–19 and 21 expect the outcome of the same run without the state; row 20 is the one state the form answers by
+rejecting (§4.2 step 0, (ii)). Rows 8 and 11 are red only on 5.x at the old form, and green on both at the new; row
+21 is red only on 5.x at f893cac9's form (M8).
 
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
@@ -568,7 +584,9 @@ HM12 `set +x` before the launch → H11's xtrace check (c), (d). The other spell
 *H11's xtrace check*.
 HM13–HM17 (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488). HM13 the old, non-structural form — step 0 replaced by fa593e0b's entry-reset line, no restart →
 H12 rows 9, 10, 12, 14 on both bashes and 8, 11 on 5.x. HM14 `TMOUT`, `FUNCNEST` or `POSIXLY_CORRECT` dropped from the
-`unset` line (three mutants) → H12 row 17, its three runs in that order (`TMOUT` on both bashes, the others on 5.x).
+`unset` line (three mutants) → H12 row 17, its three runs in that order (`TMOUT` on both bashes, the others on 5.x);
+and (amended 2026-12-05 by #883, gate-f893cac9, PM 1495) f893cac9's form — no `export -n` in the first process, `BASH_XTRACEFD` back in the `unset` line →
+H12 row 21 on 5.x, both starts.
 HM15 step 0's test or restart weakened, three mutants: the marker dropped from the test → rows 13, 18; `-o
 privileged` dropped from the test → row 19; `-p` dropped from the restart and from the test (a restart that reads
 `BASH_ENV` again) → rows 9, 10, 12. HM16 the body after the `fi` instead of in the `else` arm → row 20's second
@@ -836,6 +854,29 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   both bashes): with the mark appended, a file ending in a newline, one ending without, and an empty one read as
   complete with the right last line; a directory in the file's place gives `read`'s error, loop status 0 and no
   mark; a missing file fails the redirection.
+- **M8 — `BASH_XTRACEFD`** (amended 2026-12-05 by #883, gate-f893cac9, PM 1495) (2026-12-05, `/bin/bash` 3.2.57 and Homebrew bash 5.3.20, scratch
+  scripts: step 0's form with a body that reads a stdin line, writes stderr, runs a child with its stderr on fd 3,
+  writes and reads back fd 3's file). Each candidate run with the variable exported as `0`, `1`, `2`, `3` (fd 3
+  open), `9` (closed), empty and `abc`, in both starts, against the same run without it (exit status, stdout,
+  stderr; bash's own startup diagnostic for an unusable value, printed when bash imports it, counted apart):
+
+  | candidate | 3.2 | 5.3 |
+  |---|---|---|
+  | f893cac9: `unset` in the restarted process | equal | `1`: stdout closed; `2`: stderr closed, nothing shown; others equal (the diagnostic twice) |
+  | the empty string assigned in the restarted process | the child sees `BASH_XTRACEFD=` | as `unset`, and the child sees it |
+  | nothing done | the child sees the value | the child sees the value (no fd closed) |
+  | `unset`, or an empty prefix assignment on the `exec`, in the first process | equal | `1`, `2` closed in the first process, so in the restart |
+  | `export -n` in the restarted process | equal | equal (the diagnostic twice) |
+  | **`\builtin export -n` in the first process** (chosen) | equal | equal (the diagnostic once, from the first process) |
+
+  The two `export -n` forms close nothing; the first-process one leaves the restarted process without the variable,
+  so nothing but xtrace being off stands between it and the hook in the other. A file holding `enable -n export`:
+  the variable crosses (the restarted process imports it, closes nothing); with `set -e` or an `ERR` trap as well,
+  `export -n` on its own line ends the first process before the restart, inside the `if`'s condition list it does
+  not. `readonly BASH_XTRACEFD` and a function `export` do not stop `\builtin export -n`. With H11's prefix
+  (`unset BASH_XTRACEFD` before `set -x`) every candidate closes the fd for `1` and `2` on 5.3: the prefix's own
+  `unset` does, in the first process (a test-side effect: H1 and H11 carry a `BASH_XTRACEFD` only when the
+  environment that runs the tests does).
 
 **Not measured**: the hook itself (no prototype of the shell was run; steps 1–4 are designed from the measured
 pieces; M6 ran a scratch script, not the hook, and not under `git push` or as root); a real `git push` from a bare repository; signals during the hook; whether any checkout has the hooks
