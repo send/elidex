@@ -84,7 +84,7 @@
 //! ## Implemented
 //!
 //! - `new Headers(init?)` — `init` is `Headers` / `Record<string,string>`
-//!   / `Array<[string, string]>` / `null` / `undefined`.
+//!   / `Array<[string, string]>` / `undefined`.
 //! - `headers.append(name, value)` / `.set(name, value)` /
 //!   `.delete(name)` / `.get(name)` / `.has(name)` / `.getSetCookie()`
 //!   / `.forEach(callback, thisArg?)` / `.keys()` / `.values()` /
@@ -109,7 +109,7 @@ use super::super::{NativeFn, VmInner};
 // `body_mixin`) keep working unchanged.
 pub(in crate::vm::host) use iteration::join_values_comma_space;
 pub(in crate::vm::host) use parse_init::{
-    convert_response_headers, fill_headers_from_init, parse_headers_init_entries, to_byte_string,
+    fill_headers_from_init, parse_headers_init_entries, to_byte_string, HeadersInit,
 };
 pub(in crate::vm::host) use validation::{is_forbidden_request_header, validate_and_normalise};
 // `validate_and_normalise_name` stays inside the headers/ module —

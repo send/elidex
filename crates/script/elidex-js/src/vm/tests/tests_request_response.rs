@@ -505,6 +505,36 @@ fn response_static_json_sets_content_type_application_json() {
 }
 
 #[test]
+fn headers_init_requires_byte_string_values_across_constructors_and_json() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "[h => new Headers(h), h => new Response(null, {headers:h}), \
+          h => Response.json(null, {headers:h})].every(make => { \
+             try { make({x: String.fromCharCode(256)}); } \
+             catch (e) { return e instanceof TypeError; } return false; \
+         });"
+    ));
+}
+
+#[test]
+fn headers_init_preserves_nested_conversion_exception() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, closed = 0; \
+         function sequence(values) { return { [Symbol.iterator]() { var i = 0; return { \
+             next() { return i < values.length ? {value:values[i++]} : {done:true}; }, \
+             return() { closed++; throw {}; } }; } }; } \
+         var entries = sequence([sequence(['x', {get toString() {throw marker;}}])]); \
+         [h => new Headers(h), h => new Response(null, {headers:h}), \
+          h => Response.json(undefined, {headers:h})].every(make => { \
+             try { make(entries); } catch (e) { return e === marker; } return false; \
+         }) && closed === 0;"
+    ));
+}
+
+#[test]
 fn response_static_json_converts_init_before_serialization() {
     let mut vm = Vm::new();
     assert!(eval_bool(

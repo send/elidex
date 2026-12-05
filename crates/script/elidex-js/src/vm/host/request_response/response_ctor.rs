@@ -11,7 +11,7 @@
 use super::super::super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError,
 };
-use super::super::headers::HeadersGuard;
+use super::super::headers::{HeadersGuard, HeadersInit};
 use super::{
     content_type_for_body, ensure_content_type, extract_body_bytes, ResponseState, ResponseType,
 };
@@ -121,24 +121,9 @@ pub(super) fn build_response_instance(
     // the block below — WHATWG Fetch §5.5 step 11 demands the
     // post-ctor surface be immutable so `resp.headers.append(...)`
     // throws TypeError.
-    let mut entries = Vec::with_capacity(init.headers.len());
-    for entry in init.headers {
-        let [name, value] = entry.as_slice() else {
-            return Err(VmError::type_error(
-                "ResponseInit.headers: expected two items per entry",
-            ));
-        };
-        entries.push(super::super::headers::validate_and_normalise(
-            ctx.vm,
-            *name,
-            *value,
-            "Failed to construct 'Response'",
-        )?);
-    }
     let headers_id = ctx.vm.create_headers(HeadersGuard::None);
-    if let Some(state) = ctx.vm.headers_states.get_mut(&headers_id) {
-        state.list = entries;
-    }
+    init.headers
+        .fill(ctx, headers_id, "Failed to construct 'Response'")?;
     // If the caller supplied a default `Content-Type` and the user
     // didn't already set one via `init.headers`, populate it —
     // mirrors §5.5 "initialize a response" extract-body step 2.
@@ -175,7 +160,7 @@ pub(super) fn build_response_instance(
 pub(super) struct ResponseInit {
     status: u16,
     status_text: StringId,
-    headers: Vec<Vec<StringId>>,
+    headers: HeadersInit,
 }
 
 /// Web IDL §3.2.17 converts dictionary members in lexicographic order.
@@ -187,7 +172,7 @@ pub(super) fn parse_response_init(
     let mut result = ResponseInit {
         status: 200,
         status_text: ctx.vm.well_known.empty,
-        headers: Vec::new(),
+        headers: HeadersInit::default(),
     };
     let id = match init {
         JsValue::Null | JsValue::Undefined => return Ok(result),
@@ -206,7 +191,7 @@ pub(super) fn parse_response_init(
     );
     let headers = ctx.get_property_value(id, headers_key)?;
     if !matches!(headers, JsValue::Undefined) {
-        result.headers = super::super::headers::convert_response_headers(ctx, headers)?;
+        result.headers = HeadersInit::convert(ctx, headers, "ResponseInit.headers")?;
     }
     let status = ctx.get_property_value(id, status_key)?;
     if !matches!(status, JsValue::Undefined) {

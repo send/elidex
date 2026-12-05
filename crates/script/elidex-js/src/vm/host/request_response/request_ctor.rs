@@ -145,6 +145,7 @@ pub(super) fn native_request_constructor(
     // Copy entries from either the source Request's headers or the
     // init dict's `headers` value (if provided, it overrides).
     match headers_init_arg {
+        Some(JsValue::Null) => {}
         Some(h) => fill_headers_like(ctx, headers_id, h, "Failed to construct 'Request'")?,
         None => {
             if let Some(src_headers_id) = source_headers {
