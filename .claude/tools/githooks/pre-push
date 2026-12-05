@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-\trap - ERR DEBUG RETURN; \hash -r; \unset TMOUT; \set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \unset IFS; \shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null
 # elidex pre-push hook. Plans of record: docs/plans/2026-11-agent-neutral-git-guards-p1a.md
 # (§2 II1-II9, §4.2, the F table) and, for the ratchet's launch (II9 as amended),
 # docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md (§4.2-§4.4). The installed shim runs
@@ -28,7 +27,7 @@
 #      `read` loop, printf), so no outcome depends on tail, head or cat (gate-18fb7dc1 class B);
 #   3. `command -v python3` once; its absolute answer <py> runs the pinned reader as
 #      `<py> -I -S <tmp>/scripts/python_pin.py`, its stderr into <tmp>/admit.err (opened once on fd 3,
-#      checked, duplicated onto the reader's stderr, closed after); the outcome is read
+#      checked, duplicated onto the reader's stderr, closed after the end mark is written); the outcome is read
 #      from (exit status, last line) by the plan's §4.3, the exit-line pattern read at the start of
 #      the last line (a diagnostic that merely holds its text is O3): admitted (O1) goes on; a version the pin
 #      refuses (O2), or no absolute python3 / an interpreter that did not reach the reader's report
@@ -42,34 +41,42 @@
 #      2 (usage) and 3 (error) reject.
 # Multi-line text (the blobs, the reader's stderr) goes to files in <tmp>, never into a variable
 # (PR-2a plan §4.2, "The hook's text": the xtrace check of test_githooks_admission.py reads this hook's trace).
-# Line 2 resets, before anything else runs (a BASH_ENV runs first and can set any of them), every
-# shell setting that changes how the hook's words, patterns, redirections, errors or command names
-# resolve, to bash's non-interactive default (gate-18fb7dc1 class A). The list is `set -o` and
-# `shopt -p` of bash 3.2 and 5.3 filtered by that test: set errexit, noglob, allexport, keyword,
-# noclobber, errtrace, histexpand off, braceexpand and hashall on, nounset on (the hook's own),
-# pipefail and posix off; IFS unset; shopt on: extquote, globasciiranges, globskipdots,
-# patsub_replacement; shopt off: the *_expand_once pair, checkhash, compat31-44, dotglob, execfail,
-# expand_aliases, extdebug, extglob, failglob, globstar, inherit_errexit, lastpipe, nocaseglob,
-# nocasematch, noexpand_translation, nullglob, varredir_close, xpg_echo. First on the line, the traps
-# a BASH_ENV can leave to run here: ERR, DEBUG (it runs once more, before that `trap` itself) and
-# RETURN (EXIT, HUP, INT and TERM the hook sets below); then the command hash table (`hash -p` would
-# name any file for git or mktemp) and TMOUT (the default timeout of `read`: a slow writer on stdin
-# would end the ref loop early, unchecked). Not unset, as no outcome depends on them: BASH_COMPAT
-# (the shopt compat31-44 reset returns bash 5 to its own level; the 50-52 levels change only what the
-# hook does not use: RANDOM, `hash -l`, array unset, arithmetic, [[, `test -v`, `${x:=}`, test with
-# five or more arguments, bind), POSIXLY_CORRECT (`set +o posix` unsets it, exported or not, on both
-# bashes), GLOBIGNORE (the one unquoted expansion, `$shas`, holds hex object ids from git, no
-# pattern) and CDPATH (no `cd` here; the children are git and python). Names bash 3.2 lacks are
-# refused silently (shopt still sets the rest); a backslash keeps an alias from replacing a reset
-# command. Functions stay (H3's function form depends on them); so do readonly variables, which no
-# reset can undo. Not reset: xtrace (the H11 check's trace, PR-2a plan §6), verbose, the interactive-only
-# options (interactive_comments among them: a non-interactive bash reads comments whatever it says),
-# and noexec and onecmd (no later line could act on them). One line of single-line words: the H11
-# trace holds no multi-line or $'' word.
+# Every read of <tmp>/admit.err is complete only if its final line ends with the end mark the hook
+# writes after the reader exits; a read that ends without it (a read error after the open looks like
+# end of file to `read`) rejects as O7 (PR-2a plan §4.3, the end mark).
+#
+# Start form (PR-2a plan §4.2 step 0). The first command restarts the hook as `"$BASH" -p` on the
+# same text and arguments (the -c string under the shim, the file under a T5 wrapper); only the
+# restarted process -- privileged mode on and ELIDEX_PRE_PUSH_RESTARTED set -- runs the `else` arm,
+# which is the whole hook. Under -p bash reads no BASH_ENV, imports no function and ignores SHELLOPTS
+# and BASHOPTS, so no option, shopt, alias, trap, hash entry, function, disabled builtin or readonly
+# a startup file or the first process set crosses the exec; the hook neither lists nor resets them.
+# The `unset` removes the marker (no child inherits it) and bash's own variables that the environment
+# still carries and that change how bash runs the hook: TMOUT (read's timeout), FUNCNEST,
+# POSIXLY_CORRECT, BASH_XTRACEFD (step 3's fd 3), BASH_COMPAT, EXECIGNORE. PATH, TMPDIR, HOME, the
+# locale, ELIDEX_GITHOOKS_COMMIT, git's variables and what <py> reads are inputs of the push and stay.
+# In the first process `exec`, `builtin`, `echo` and `exit` are only names a startup file may have
+# replaced or disabled: if the restart does not happen, nothing of the body can run there, and the
+# `if` ends on `[[ -n '' ]]` (status 1) -- the push is rejected, with the message when echo works
+# (P1a F: an unknown at an integrity check falls to reject).
 # Exit: 0 pass, 1 rejected.
+if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
+  if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+    ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
+  else
+    ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p "$0" "$@"
+  fi
+  \builtin echo "elidex pre-push: error: cannot restart the hook under bash -p; refusing to judge the push" >&2
+  \builtin exit 1
+  # shellcheck disable=SC2317 # reached when a startup file replaced or disabled `exit`
+  [[ -n '' ]]
+else
+unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE
+set -u
 main_ref=refs/heads/main
 reasons=
 shas=
+ran=
 
 add() { reasons="${reasons}elidex pre-push [$1]: $2
 "; }
@@ -122,11 +129,23 @@ not_admitted() {
   else
     remedy="This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version."
   fi
-  show_admit_err || copy_failed "cannot read $tmp/admit.err"
+  [ -z "$ran" ] || show_admit_err || copy_failed "cannot read $tmp/admit.err"
   echo "elidex pre-push [ratchet]: warning: $1; the ECS-mission ratchet did not run (the CI tools job still runs it). $remedy" >&2
   exit 0
 }
-show_admit_err() { while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2 || :; done <"$tmp/admit.err"; }
+# The reader's lines of admit.err to stderr, each by printf, one line held back: the final line read must end
+# with the end mark (status 1 otherwise), and only its part before the mark, if any, is the reader's.
+show_admit_err() {
+  n=0 held=
+  while line=; IFS= read -r line || [ -n "$line" ]; do
+    [ "$n" = 0 ] || printf '%s\n' "$held" >&2 || :
+    n=1 held=$line
+  done <"$tmp/admit.err" || return 1
+  ends_marked "$held" || return 1
+  [ -z "$rest" ] || printf '%s\n' "$rest" >&2 || :
+}
+# Whether a final line `$1` of admit.err ends with the end mark $E; `rest` is the part before it.
+ends_marked() { rest=${1%"$E"}; [ "$rest" != "$1" ]; }
 outside() { add ratchet "error: the pin's reader answered outside its contract (exit $arc, last line '$last'); refusing to push unjudged"; flush; }
 
 commit=${ELIDEX_GITHOOKS_COMMIT:-}
@@ -137,6 +156,7 @@ tmp=
 trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT
 trap 'exit 1' HUP INT TERM
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/elidex-pre-push.XXXXXX") || copy_failed "cannot create a temporary directory for the copy of $commit"
+E="elidex pre-push: end of $tmp/admit.err"
 mkdir -p "$tmp/scripts" "$tmp/.claude/tools" || copy_failed "cannot write the copy of $commit in $tmp"
 for p in .tool-versions scripts/python_pin.py .claude/tools/ecs_mission_ratchet.py; do
   git cat-file blob "$commit:$p" >"$tmp/$p" || copy_failed "cannot read $commit:$p"
@@ -147,15 +167,19 @@ py=$(command -v python3) || py=
 case $py in
   /*) ;;
   '') not_admitted "there is no python3 on PATH" ;;
-  *) not_admitted "command -v python3 answered '$py', not an absolute path (a relative or empty PATH entry, or a shell function named python3)" ;;
+  *) not_admitted "command -v python3 answered '$py', not an absolute path (a relative or empty PATH entry)" ;;
 esac
 # One checked open of the file step 2 made: a failed open would read as the interpreter's exit 1.
 exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
+ran=1
 "$py" -I -S "$tmp/scripts/python_pin.py" 2>&3 >/dev/null; arc=$?
+printf '%s\n' "$E" >&3 || copy_failed "cannot write $tmp/admit.err"
 exec 3>&-
-# One read: the last line classifies, the one before it is O5's cause (empty if there is none).
-last='' prev=''
-while IFS= read -r line || [ -n "$line" ]; do prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"
+# One read: the reader's last line classifies, the one before it is O5's cause (empty if there is none).
+last='' prev='' prev2=''
+while line=; IFS= read -r line || [ -n "$line" ]; do prev2=$prev; prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"
+ends_marked "$last" || copy_failed "cannot read $tmp/admit.err"
+if [ -n "$rest" ]; then last=$rest; else last=$prev; prev=$prev2; fi
 case $arc:$last in
   "0:python-pin: admitted "*) ;;
   0:*) outside ;;
@@ -181,3 +205,4 @@ done
 
 flush
 exit 0
+fi

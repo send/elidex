@@ -626,6 +626,7 @@ P1a is landed, so each change below is an amendment of a ratified plan; this mem
 | §4.6 *Tests*, the `test_githooks.py` bullet ("a fake `python3` that exits 1 covers the interpreter-cannot-start path") | a fake that exits 1 | "the scratch `origin/main` also carries a pin file and the live reader (`pin_tree`), and the pin helper's fake `python3` (`write_fake_python3`) covers each admission outcome (the PR-2a plan §6)" |
 | §11 *Provenance*, the command line "`python3 -c ''` (measured without `-I`; the hook runs" | names the probe as what the hook runs | "(measured without `-I`; the hook's start probe until the PR-2a plan's admission step, §4.2)" — the measurement stays a record |
 | §6's control rows "II9 interpreter" and "II9 exit mapping" | the probe's fake | point to H1–H9 and H11 (its dynamic half and its xtrace check) |
+| the F table's rule ("decide by where an unknown falls"; an unknown at a check with no backstop for its own integrity falls to reject, as O6) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | no row for the hook's start | a restart under `bash -p` that does not happen (§4.2 step 0: `exec`, `builtin`, `echo` or `exit` replaced or disabled in the first process) **rejects** — an unknown at an integrity check. Recorded in this row only: P1a's text is not edited for it (P1a is at 1000 lines) |
 
 **What of P1a still holds**, re-read at the base: II8 (an empty push runs nothing); the exit mapping of the
 ratchet's own codes; "every verdict input comes from `<sha>`: the running copy only orchestrates" (§4.5) — the

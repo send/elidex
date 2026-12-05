@@ -46,15 +46,39 @@ REFUSED = H.refused_versions(lib.PIN)
 ADMISSION = '"$py" -I -S "$tmp/scripts/python_pin.py"'
 LAUNCH = '"$py" -I "$tmp/.claude/tools/ecs_mission_ratchet.py" --rev "$s" >&2; rc=$?'
 # Lines of the hook that the mutants below replace (each occurs once in it).
-# The reset of line 2 (gate-18fb7dc1 class A): every inherited shell setting back to bash's non-interactive default.
-ENTRY_MODE = SCRIPTS["pre-push"].splitlines()[1]
-assert ENTRY_MODE.startswith("\\trap - ERR DEBUG RETURN; \\hash -r; \\unset TMOUT; \\set +a +e +f "), ENTRY_MODE
-# Its parts that the class A mutants drop, one at a time.
-ENTRY_TRAPS, ENTRY_HASH, ENTRY_TMOUT = "\\trap - ERR DEBUG RETURN; ", "\\hash -r; ", "\\unset TMOUT; "
+# Step 0, the start form (§4.2, as amended): the restart test, the `else` arm, the unset line.
+STEP0 = """if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
+  if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+    ELIDEX_PRE_PUSH_RESTARTED=1 \\builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
+  else
+    ELIDEX_PRE_PUSH_RESTARTED=1 \\builtin exec "$BASH" -p "$0" "$@"
+  fi
+  \\builtin echo "elidex pre-push: error: cannot restart the hook under bash -p; refusing to judge the push" >&2
+  \\builtin exit 1
+  # shellcheck disable=SC2317 # reached when a startup file replaced or disabled `exit`
+  [[ -n '' ]]
+else
+unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE
+set -u
+"""
+UNSET = "unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE"
+TEST = "if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then"
+# fa593e0b's line 2, the entry reset that step 0 replaced (HM13).
+OLD_RESET = '\\trap - ERR DEBUG RETURN; \\hash -r; \\unset TMOUT; \\set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \\unset IFS; \\shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \\shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null'
+
+
+def restartless(text, entry):
+    """`text` with step 0 replaced by `entry` (no restart; the body no longer an `else` arm)."""
+    assert text.endswith("\nexit 0\nfi\n"), text[-40:]
+    return mutate(text, STEP0, entry + "\n")[:-len("fi\n")]
+
+
 EXIT_TRAP = """trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT"""
 ADMIT_ERR_CHECK = 'exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"'
 # The reads of admit.err (gate-18fb7dc1 class B: builtins only): the classification's, and the whole file's for O2/O3.
-LAST_READ = 'while IFS= read -r line || [ -n "$line" ]; do prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"'
+LAST_READ = 'while line=; IFS= read -r line || [ -n "$line" ]; do prev2=$prev; prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"'
+# The end mark's rule (§4.3): whether a read's final line ends with the mark, and the reader's part of it.
+ENDS_MARKED = 'ends_marked() { rest=${1%"$E"}; [ "$rest" != "$1" ]; }'
 SHOW_READ = 'show_admit_err || copy_failed "cannot read $tmp/admit.err"'
 CAUSE = "(exit 3: $prev)"
 EXIT_LINE_ARM = '"python-pin: exit "*) outside ;;'
@@ -210,6 +234,7 @@ class PrePushAdmission(Base):
                 ("HM9 a third flag in the admission", ADMISSION, '"$py" -I -S -B "$tmp/scripts/python_pin.py"'),
                 ("HM3 the hook spells the version", '"0:python-pin: admitted "*) ;;', '"0:python-pin: admitted %s") ;;' % lib.PIN_DOTTED),
                 ("HM8 the EXIT trap removed", EXIT_TRAP, ":"),
+                ("HM17 the end mark not removed from the reader's lines", ENDS_MARKED, 'ends_marked() { rest=$1; case $1 in *"$E") ;; *) return 1 ;; esac; }'),
                 ("launch with the sha of HEAD", '--rev "$s" >&2', '--rev "$(git rev-parse HEAD)" >&2')):
             with self.subTest(mutant=name):
                 res = self.admitted_push(mutate(SCRIPTS["pre-push"], old, new))
@@ -332,13 +357,11 @@ class PrePushAdmission(Base):
                 self.row(SCRIPTS["pre-push"], {"INT": (case(bash), "")}, [("trap 'exit 1' HUP INT TERM", ":", "INT")])
 
     # H2 / H7 / H8: the refusal, under I7's isolation -----------------------------------------------------------------
-    def refused(self, versions, bash=None, bash_env=None):
-        """H2's case; `bash`: that bash first on PATH; `bash_env`: a BASH_ENV file's text (a shell mode the hook inherits)."""
+    def refused(self, versions):
+        """H2's case."""
         def case(t):
             sc = self.pushed(t)
-            env, isolation = sc.isolated([self.bash_first(sc, bash)] if bash else [])
-            if bash_env is not None:
-                env["BASH_ENV"] = self.bash_env_file(sc, bash_env)
+            env, isolation = sc.isolated()
             main = sc.git(sc.repo, "rev-parse", "refs/remotes/origin/main")
             out, rc, err = [], 0, ""
             for spec, shown, level in versions:
@@ -362,13 +385,8 @@ class PrePushAdmission(Base):
             ('"1:python-pin: exit 1") not_admitted', '"1:python-pin: exit 1") copy_failed x ;; x) not_admitted', "refused"),  # HM2
             (ADMISSION, '"$py" -c "import sys; sys.exit(sys.version_info < (3, 0))"', "refused"),  # HM3: the hook judges the version
             (SHOW_READ, ":", "refused"),  # the refusal not shown
-            (SHOW_READ, """printf '%s\\n' "$last" >&2""", "refused")])  # only its exit line shown
-
-    def test_h2_under_inherited_errexit(self):  # O2 under a BASH_ENV `set -e`: the hook's own mode, not the inherited one
-        for bash in BASHES:
-            with self.subTest(bash=bash):
-                self.row(SCRIPTS["pre-push"], {"refused, set -e": (self.refused(REFUSED[:1], bash, "set -e\n"), None)}, [
-                    (ENTRY_MODE, "set -u", "refused, set -e")])
+            (SHOW_READ, """printf '%s\\n' "$last" >&2""", "refused"),  # only its exit line shown
+            (ENDS_MARKED, 'ends_marked() { rest=$1; case $1 in *"$E") ;; *) return 1 ;; esac; }', "refused")])  # HM17: the mark not removed
 
     def test_h7_provenance(self):  # H7 (X22i): a worktree reader that admits; the pinned commit's refuses
         def case(t):
@@ -433,9 +451,6 @@ class PrePushAdmission(Base):
                 iso.Sandbox.write_exe(os.path.join(sc.wt, "b", "python3"), '#!/bin/sh\necho "$*" >> "%s"\n' % log)
                 rc, err = sc.push("wtb", env={"PATH": "b" + os.pathsep + sc.path})
                 want = "command -v python3 answered 'b/python3', not an absolute path"
-            elif form == "function":
-                rc, err = sc.run_hook(sc.under_test("pre-push", t), bash=True, env={"BASH_FUNC_python3%%": "() { echo f; }"})
-                want = "command -v python3 answered 'python3', not an absolute path"
             else:
                 env = sc.fake("python3", '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' % log)
                 rc, err = sc.push("wtb", env=env)
@@ -448,10 +463,9 @@ class PrePushAdmission(Base):
         return case
 
     def test_h3_cannot_start(self):  # H3 (X22c)
-        cases = {f: (self.cannot_start(f), None) for f in ("no python3", "control", "relative", "function", "exits 1")}
+        cases = {f: (self.cannot_start(f), None) for f in ("no python3", "control", "relative", "exits 1")}
         self.row(SCRIPTS["pre-push"], cases, [
             ("  /*) ;;", "  */python3) ;;", "relative"),
-            ("  *) not_admitted \"command -v python3 answered", "  python3) ;; *) not_admitted \"command -v python3 answered", "function"),
             ("  '') not_admitted", "  '') copy_failed x ;; x) not_admitted", "no python3"),
             ('  *) not_admitted "python3 ($py)', '  *) copy_failed x; not_admitted "python3 ($py)', "exits 1")])
         for name in HOOK_EXTERNALS_NAMED:
@@ -540,7 +554,7 @@ class PrePushAdmission(Base):
             ('>"$tmp/$p" || copy_failed "cannot read $commit:$p"', '>"$tmp/$p" || true', tuple("unreadable " + p for p in (PIN_FILE, READER, RATCHET)))])
 
     def test_h6_end_mark(self):  # H6, the end mark (§4.3): a read of admit.err that fails after its open is O7, not end of file
-        def run(bash, reader=None, py_body=None, git_dir=False):
+        def run(bash, reader=None, py_body=None, git_dir=False, o2=False):
             def go(t):
                 sc = self.pushed(t)
                 sc.commit(sc.wt, "c")
@@ -554,45 +568,22 @@ class PrePushAdmission(Base):
                     env["ELIDEX_GITHOOKS_COMMIT"] = self.pinned(sc, {READER: reader})
                 rc, err = sc.run_hook(sc.under_test("pre-push", t), env=env)
                 return rc, err, failed(("the ratchet ran", not sc.calls()), ("TMPDIR not empty", not sc.tmp_left()),
-                                       ("the end mark shown", END_MARK not in err))
+                                       ("the end mark shown", END_MARK not in err), ("W after an O7", rc == 0 or W_TAIL not in err),
+                                       ("not O2 with the refusal shown", not o2 or (O2_CAUSE in err and "python-pin: running: x 0.0.0 (refused)\n%s\n" % EXIT1 in err)))
             return go
 
         refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
         for bash in BASHES:
             with self.subTest(bash=bash):
-                cases = {
+                self.row(SCRIPTS["pre-push"], {
                     "(i) a directory in its place, then exit 2": (run(bash, reader=DIR_READER), "cannot read"),
                     "(ii) a directory in its place while W is worded (O2)": (run(bash, py_body=refusal, git_dir=True), "cannot read"),
-                    "(iii) the last line without a newline (O2)": (run(bash, reader=NO_NEWLINE_READER), None),
-                    "(iii) control, with the newline (O2)": (run(bash, reader=NO_NEWLINE_READER.replace("exit 1'", "exit 1\\n'")), None)}
-                for name, (fn, want) in sorted(cases.items()):
-                    res = fn(SCRIPTS["pre-push"])
-                    self.assertTrue(ok(res, want), "%s: %s" % (name, describe(res)))
-                    if name.startswith("(ii)"):
-                        self.assertNotIn(W_TAIL, res[1])
-                    if name.startswith("(iii)"):
-                        self.assertIn(O2_CAUSE, res[1])
-                        self.assertIn("python-pin: running: x 0.0.0 (refused)\n%s\n" % EXIT1, res[1])
+                    "(iii) the last line without a newline (O2)": (run(bash, reader=NO_NEWLINE_READER, o2=True), None),
+                    "(iii) control, with the newline (O2)": (run(bash, reader=NO_NEWLINE_READER.replace("exit 1'", "exit 1\\n'"), o2=True), None)}, [
+                    (ENDS_MARKED, 'ends_marked() { rest=${1%"$E"}; }', ("(i) a directory in its place, then exit 2",  # HM17: a read is
+                                                                       "(ii) a directory in its place while W is worded (O2)"))])  # complete when its loop ends
 
     # The hook's own shell mode and the commands it runs besides python3 (a BASH_ENV, a PATH short of an external) ----------
-    def test_o1_under_inherited_noclobber(self):  # a BASH_ENV `set -C`: admitted (O1), so the ratchet's finding rejects
-        def case(bash, judged=1):
-            def run(t):
-                sc = self.pushed(t)
-                sc.commit(sc.wt, "c")
-                rc, err = sc.push("wtb", env={"PATH": self.bash_first(sc, bash) + os.pathsep + sc.path, "STUB_RATCHET_EXIT": "1",
-                                              "BASH_ENV": self.bash_env_file(sc, "set -C\n")})
-                calls = sc.calls()
-                return rc, err, failed(("judged %r, not %d times" % (calls, judged), len(calls) == judged), ("TMPDIR not empty", not sc.tmp_left()))
-            return run
-
-        for bash in BASHES:
-            with self.subTest(bash=bash):
-                self.row(SCRIPTS["pre-push"], {"set -C, finding": (case(bash), "finding")}, [])
-                # Without the entry mode, the check on the admission's `2>` is what keeps the push from passing unjudged (O7).
-                self.row(mutate(SCRIPTS["pre-push"], ENTRY_MODE, "set -u"), {"set -C": (case(bash, 0), "cannot write")}, [
-                    (ADMIT_ERR_CHECK, ":", "set -C")])
-
     def missing_external(self, name, bash, files, expect_judged):
         """A push with the H3 restricted bin less `name` (and `bash` as its bash) plus the githooks fake, origin/main holding `files`."""
         def run(t):
@@ -632,65 +623,14 @@ class PrePushAdmission(Base):
 
         for bash in BASHES:
             with self.subTest(bash=bash):
-                self.row(SCRIPTS["pre-push"], {
-                    "gone before the classification": (case(bash, gone_first, False), "cannot read"),
-                    "gone before the refusal is shown (O2)": (case(bash, refusal, True), "cannot read")}, [
-                    (LAST_READ, LAST_READ.replace(' || copy_failed "cannot read $tmp/admit.err"', ""), "gone before the classification"),
-                    (SHOW_READ, "show_admit_err", "gone before the refusal is shown (O2)")])
-
-    def test_class_a_inherited_shell_state(self):  # gate-18fb7dc1 class A: a BASH_ENV's settings do not change an outcome
-        o3_upper = ("#!/bin/sh\necho 'PYTHON-PIN: EXIT unavailable' >&2\nexit 1\n", "cannot start here, or did not reach the pin's reader (exit 1)")
-        o6 = ("#!/bin/sh\necho 'python-pin: exit 4' >&2\nexit 4\n", None)
-
-        def case(bash, bash_env, fake=None):
-            def run(t):
-                sc = self.pushed(t)
-                sc.commit(sc.wt, "c")
-                head = [self.bash_first(sc, bash)] + ([self.fake_dir(sc, "python3", fake[0])] if fake else [])
-                rc, err = sc.push("wtb", env={"PATH": os.pathsep.join(head + [sc.path]), "BASH_ENV": self.bash_env_file(sc, bash_env)})
-                calls, want = sc.calls(), fake and fake[1]
-                return rc, err, failed(("judged %r, not %d times" % (calls, 0 if fake else 1), len(calls) == (0 if fake else 1)),
-                                       ("no W with %r" % want, not want or (want in err and W_TAIL in err)),
-                                       ("TMPDIR not empty", not sc.tmp_left()))
-            return run
-
-        def slow(bash):
-            """The hook run directly, its stdin a new-ref line for wtb then, 3 s later, one for main; TMOUT=1 from BASH_ENV."""
-            def run(t):
-                sc = self.pushed(t)
-                sc.commit(sc.wt, "c")
-                sha = sc.git(sc.wt, "rev-parse", "HEAD")
-                feed = '{ printf "%s\\n" "$1"; /bin/sleep 3; printf "%s\\n" "$2"; } | bash "$3" origin "$4"'
-                rc, err = sc.run(["/bin/sh", "-c", feed, "sh", "refs/heads/wtb %s refs/heads/wtb %s" % (sha, "0" * 40),
-                                  "refs/heads/main %s refs/heads/main %s" % (sha, "0" * 40), sc.under_test("pre-push", t), sc.remote],
-                                 env={"PATH": os.pathsep.join([self.bash_first(sc, bash), sc.path]), "BASH_ENV": self.bash_env_file(sc, "TMOUT=1\n")})
-                calls = sc.calls()
-                return rc, err, failed(("judged %r" % calls, not calls), ("TMPDIR not empty", not sc.tmp_left()))
-            return run
-
-        for bash in BASHES:
-            # bash 5's `shopt -u extdebug` also clears functrace, so the hook's functions no longer run a RETURN trap:
-            # there the trap part of the reset is not what keeps that case, and it is a counterexample on bash 3.2 only.
-            bash3 = subprocess.run([bash, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout.strip() == "3"
-            with self.subTest(bash=bash):
-                self.row(SCRIPTS["pre-push"], {
-                    "nocasematch, an upper-case diagnostic (O3)": (case(bash, "shopt -s nocasematch\n", o3_upper), None),
-                    "nocasematch, exit 4 (O6)": (case(bash, "shopt -s nocasematch\n", o6), "answered outside its contract"),
-                    "nocasematch, on the pin (O1)": (case(bash, "shopt -s nocasematch\n"), None),
-                    "failglob (O1)": (case(bash, "shopt -s failglob\n"), None),
-                    "noglob and allexport (O1)": (case(bash, "set -f -a\n"), None),
-                    "an alias (O1)": (case(bash, "shopt -s expand_aliases\nalias mktemp=false\n"), None),
-                    "an ERR trap that exits 0, exit 4 (O6)": (case(bash, "trap 'exit 0' ERR\n", o6), "answered outside its contract"),
-                    "a DEBUG trap that exits 0 before `outside` (O6)": (
-                        case(bash, "trap 'case $BASH_COMMAND in outside*) exit 0 ;; esac' DEBUG\n", o6), "answered outside its contract"),
-                    "functrace and a RETURN trap that exits 0 (O1)": (case(bash, "set -T\ntrap 'exit 0' RETURN\n"), None),
-                    "git hashed to false (O1)": (case(bash, "hash -p %s git\n" % shutil.which("false")), None),
-                    "TMOUT=1, the second ref line late (main)": (slow(bash), "pushing to main is not allowed")}, [
-                    (ENTRY_MODE, "set -u", ("nocasematch, an upper-case diagnostic (O3)", "an alias (O1)")),
-                    (ENTRY_TRAPS, "", ("an ERR trap that exits 0, exit 4 (O6)", "a DEBUG trap that exits 0 before `outside` (O6)")
-                     + (("functrace and a RETURN trap that exits 0 (O1)",) if bash3 else ())),
-                    (ENTRY_HASH, "", "git hashed to false (O1)"),
-                    (ENTRY_TMOUT, "", "TMOUT=1, the second ref line late (main)")])
+                cases = {"gone before the classification": (case(bash, gone_first, False), "cannot read"),
+                         "gone before the refusal is shown (O2)": (case(bash, refusal, True), "cannot read")}
+                self.row(SCRIPTS["pre-push"], cases, [(SHOW_READ, "show_admit_err", "gone before the refusal is shown (O2)")])
+                # The classification's redirection check and the end mark back each other (a read that cannot open ends
+                # without the mark): each one alone keeps the case, so the mutant drops the second on a text without the first.
+                no_check = mutate(SCRIPTS["pre-push"], LAST_READ, LAST_READ.replace(' || copy_failed "cannot read $tmp/admit.err"', ""))
+                self.row(no_check, {k: v for k, v in cases.items() if k == "gone before the classification"},
+                         [(ENDS_MARKED, 'ends_marked() { rest=${1%"$E"}; }', "gone before the classification")])  # HM17
 
     def test_class_b_no_tail_head_cat(self):  # gate-18fb7dc1 class B: every read of admit.err is a builtin
         refusal = "#!/bin/sh\necho 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n"
@@ -851,6 +791,53 @@ class PrePushAdmission(Base):
     def test_h12_start_form(self):  # H12 (X22m): every control on each bash, in both starts
         problems = self.h12(SCRIPTS["pre-push"], sorted(H12_ROWS))
         self.assertEqual([], problems, "\n".join("row %d, %s, %s: %s" % p for p in problems))
+
+    def assert_killed(self, name, text, want):
+        """`want`: (row, "both" or "5") pairs; the mutant `text` must fail each row on each bash it names, in both starts."""
+        rows = sorted({r for r, _ in want})
+        problems = self.h12(text, rows)
+        seen = {(r, b, st) for r, b, st, _ in problems}
+        for row, on in want:
+            for bash in BASHES:
+                if on == "5" and self.bash_major(bash) < 5:
+                    continue
+                for start in ("file", "-c"):
+                    self.assertIn((row, bash, start), seen, "%s survived H12 row %d on %s (%s)" % (name, row, bash, start))
+
+    def test_hm13_the_old_reset(self):  # HM13: step 0 replaced by fa593e0b's entry reset, no restart
+        both = [(r, "both") for r in (9, 10, 12, 14)]
+        self.assert_killed("HM13", restartless(SCRIPTS["pre-push"], OLD_RESET), both + [(8, "5"), (11, "5")])
+
+    def test_hm14_the_unset_line(self):  # HM14: TMOUT, FUNCNEST or POSIXLY_CORRECT dropped from the unset line (H12 row 17)
+        # BASH_XTRACEFD, BASH_COMPAT and EXECIGNORE are listed on the manual's word: inert on 3.2.57 and 5.3.20 (§4.2, §13 M7), no control.
+        for name in ("BASH_XTRACEFD", "BASH_COMPAT", "EXECIGNORE"):
+            self.assertIn(" %s" % name, UNSET)
+        for name, on in (("TMOUT", "both"), ("FUNCNEST", "5"), ("POSIXLY_CORRECT", "5")):
+            with self.subTest(dropped=name):
+                text = mutate(SCRIPTS["pre-push"], UNSET, UNSET.replace(" " + name, ""))
+                bashes = [b for b in BASHES if on == "both" or self.bash_major(b) >= 5]
+                run = {"TMOUT": "slow", "FUNCNEST": "finding", "POSIXLY_CORRECT": "dir"}[name]
+                problems = [p for p in self.h12(text, [17], bashes) if ", %s: " % run in p[3]]
+                for bash in bashes:
+                    for start in ("file", "-c"):
+                        self.assertTrue(any(p[1:3] == (bash, start) for p in problems), "HM14 without %s survived on %s (%s)" % (name, bash, start))
+
+    def test_hm15_the_test_and_the_restart(self):  # HM15: step 0's test or restart weakened
+        cond = "-o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-}"
+        no_p = mutate(mutate(mutate(SCRIPTS["pre-push"], cond, "-n ${ELIDEX_PRE_PUSH_RESTARTED-}"), '"$BASH" -p -c', '"$BASH" -c'), '"$BASH" -p "$0"', '"$BASH" "$0"')
+        for name, text, want in (
+                ("the marker dropped", mutate(SCRIPTS["pre-push"], cond, "-o privileged"), [(13, "both"), (18, "both")]),
+                ("-o privileged dropped", mutate(SCRIPTS["pre-push"], cond, "-n ${ELIDEX_PRE_PUSH_RESTARTED-}"), [(19, "both")]),
+                ("-p dropped from the restart and the test", no_p, [(9, "both"), (10, "both"), (12, "both")])):
+            with self.subTest(mutant=name):
+                self.assert_killed("HM15 " + name, text, want)
+
+    def test_hm16_the_body_after_fi(self):  # HM16: the body after the `fi`, not in the `else` arm -> row 20's second state passes
+        text = restartless(SCRIPTS["pre-push"], STEP0.replace("\nelse\n", "\nfi\n").rstrip("\n"))
+        problems = [p for p in self.h12(text, [20]) if "builtin() { :; }" in p[3]]
+        for bash in BASHES:
+            for start in ("file", "-c"):
+                self.assertTrue(any(p[1:3] == (bash, start) for p in problems), "HM16 survived row 20 on %s (%s)" % (bash, start))
 
 
 if __name__ == "__main__":
