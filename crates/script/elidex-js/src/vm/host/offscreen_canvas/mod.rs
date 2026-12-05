@@ -27,8 +27,9 @@
 //! *identity* (`oc.getContext('2d') === …`) is interned via the
 //! wrapper-identity seam under
 //! [`WrapperKind::OffscreenCanvas2dContext`]
-//! — a 1-variant seam extension parallel to D-21's `Canvas2dContext`. The primary wrapper checks the OffscreenCanvas node kind;
-//! the rendering context has a distinct object kind.
+//! parallel to the regular canvas context registration. The primary wrapper checks
+//! the OffscreenCanvas node kind. The rendering context checks its registered
+//! ObjectId and the entity's Canvas2dContext component.
 
 #![cfg(feature = "engine")]
 

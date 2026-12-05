@@ -76,6 +76,18 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
         var context = canvas.getContext('2d');
         var offscreen = new OffscreenCanvas(2, 2);
         var offCtx = offscreen.getContext('2d');
+        var text = document.createTextNode('');
+        var textGet = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
+        var option = document.createElement('option');
+        var disabled = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(option), 'disabled').get;
+        function rejects(getter, receiver) {
+            try { getter.call(receiver); } catch (e) { return e instanceof TypeError; }
+            return false;
+        }
+        globalThis.checkBoundOption = () => disabled.call(option) === false &&
+            rejects(disabled, context) && rejects(disabled, offCtx);
+        globalThis.checkUnbound = () => get.call(canvas) === null && textGet.call(text) === null &&
+            rejects(get, context) && rejects(textGet, offCtx);
         globalThis.readCanvases = () => context.canvas === canvas && offCtx.canvas === offscreen;
         globalThis.rejectOffCtx = () => {
             try { offscreen.getContext.call(offCtx, '2d'); } catch (e) { return e instanceof TypeError; }
@@ -99,7 +111,13 @@ fn assigned_slot_rejects_canvas_context_on_same_entity() {
     ").unwrap();
     let check = "readRetained() && readCanvases() && rejectOffCtx() && rejectCrossContext()";
     assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true));
+    let bound_option = vm.eval("checkBoundOption()").unwrap();
     vm.unbind();
+    let unbound = vm.eval("checkUnbound()").unwrap();
+    assert_eq!(
+        (bound_option, unbound),
+        (JsValue::Boolean(true), JsValue::Boolean(true))
+    );
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);

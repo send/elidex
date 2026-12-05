@@ -244,18 +244,13 @@ pub(super) fn primary_host_entity(
         .then_some(entity)
 }
 
-/// When bound, require the primary wrapper. Unbound host wrappers retain the
-/// existing silent-null behavior of accessors that call `require_receiver`.
+/// The primary wrapper registration survives unbind and can be checked without a DOM.
 #[cfg(feature = "engine")]
 pub(super) fn this_is_node_wrapper(vm: &super::super::VmInner, this: JsValue) -> bool {
     let JsValue::Object(id) = this else {
         return false;
     };
-    if vm.is_bound() {
-        primary_host_entity(vm, id).is_some()
-    } else {
-        matches!(vm.get_object(id).kind, ObjectKind::HostObject { .. })
-    }
+    primary_host_entity(vm, id).is_some()
 }
 
 /// Engine-component brand check: `entity` carries an
@@ -290,7 +285,7 @@ pub(super) fn is_shadow_root_entity(
 ///   Callers that need WebIDL-strict TypeError for non-wrapper
 ///   receivers (e.g. plain `{}`) should pre-check via
 ///   [`this_is_node_wrapper`] before invoking this helper.
-/// - `Err(TypeError)` when `this` IS a HostObject but its kind
+/// - `Err(TypeError)` when a bound HostObject is a secondary wrapper or its kind
 ///   does NOT match — the WebIDL "Illegal invocation" brand
 ///   check that distinguishes `Function.prototype.call`-style
 ///   misuse from a silently invalid receiver.
@@ -308,8 +303,16 @@ pub(super) fn require_receiver(
     method: &str,
     kind_matches: impl FnOnce(elidex_ecs::NodeKind) -> bool,
 ) -> Result<Option<elidex_ecs::Entity>, super::super::value::VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let JsValue::Object(id) = this else {
         return Ok(None);
+    };
+    if !ctx.vm.is_bound() || !matches!(ctx.vm.get_object(id).kind, ObjectKind::HostObject { .. }) {
+        return Ok(None);
+    }
+    let Some(entity) = primary_host_entity(ctx.vm, id) else {
+        return Err(super::super::value::VmError::type_error(format!(
+            "Failed to execute '{method}' on '{interface}': Illegal invocation"
+        )));
     };
     let dom = ctx.host().dom();
     // Differentiate a destroyed/invalid entity from a wrong-
