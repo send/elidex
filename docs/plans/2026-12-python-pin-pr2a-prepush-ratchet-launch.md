@@ -232,9 +232,16 @@ Every line picks (a); none is split.
      dash reads no options from `SHELLOPTS`. `+u`, `+f` and `+C` change no outcome of the current text (M9: no
      substitution or test depends on them; its one redirection is to `/dev/null`) and are kept so that a later
      line of the shim does not reopen the class; they have no control, as `BASH_COMPAT` and `EXECIGNORE` above.
-     Not changed, with the reason: `IFS` (bash 3.2, 5.x and dash do not import it, M9), exported functions (bash
-     run as `sh` imports one named after a command the shim runs, M9; that takes knowledge of the shim, (iii)
-     above), and `SHELLOPTS=noexec`, under which bash runs no command of any script, so no text of the shim can
+     Its second command (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) is `unset -f basename git sed printf echo`: bash run as `sh` (3.2 and 5.x)
+     imports an exported function and runs it in place of the command of that name, dash imports none (M9). The
+     list is every command the shim runs that a function can shadow; `unset` is a POSIX special builtin, which
+     bash in posix mode finds before a function, so a function named `unset` does not shadow the line (M9), and
+     neither does one named `set`, `export`, `exit` or `exec` (`exec bash` runs the file, not a function). A
+     function dropped here is also gone from the environment `exec bash` passes to the hook. Not in the list,
+     with the reason: `[` — bash 3.2 and 5.x as `sh` both import a function `[`; 5.x drops it with `unset -f '['`,
+     but 3.2 refuses that word (``not a valid identifier``, status 1, on stderr at every push), so `[` is left
+     out and the shim's three tests stay shadowable by an exported function `[` on 3.2 and 5.x (M9, the residue). Not changed, with the reason: `IFS` (bash 3.2, 5.x and dash do not
+     import it, M9) and `SHELLOPTS=noexec`, under which bash runs no command of any script, so no text of the shim can
      answer it (a deliberate bypass, (i) above). Changing `shim.sh` means a re-run of `mise run
      install-githooks` once per clone, not per worktree (the hooks live in the common dir), after `origin/main`
      holds the new shim; until then `--check` lists every worktree (M9).
@@ -599,10 +606,13 @@ points at a link named `sh` to each shell it finds: `/bin/bash` (3.2 where it ex
 dash. Each state × each shell × three runs: "clean" (passes, the stub ratchet ran), "finding" (rejected with the
 ratchet's message), "no ref" (`refs/remotes/origin/main` deleted: the not-yet-on-origin/main notice, passes, no
 ratchet). The states, in the push's environment: none; `SHELLOPTS=xtrace` with `BASH_XTRACEFD=1`; `SHELLOPTS` each
-of `errexit`, `nounset`, `noglob`, `noclobber`; all five with `BASH_XTRACEFD=1`; `IFS=2/`. Every case expects the
+of `errexit`, `nounset`, `noglob`, `noclobber`; all five with `BASH_XTRACEFD=1`; `IFS=2/`; (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) an exported
+function `basename` (`echo pre-commit`) and one `git` (`return 0`), each under both encodings. Every case expects the
 stateless outcome. Red at `dbec68d7` (9 of 72, M9): on 5.x the two xtrace states, every run; on 3.2 and 5.x the
-`errexit` states' "no ref". **HM18** (three mutants): the line removed → the xtrace cases on 5.x and the `errexit`
-"no ref" cases on bash; `+x` dropped → the xtrace cases on 5.x; `+e` dropped → the `errexit` "no ref" cases.
+`errexit` states' "no ref". (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) Red at `f6791f4f` (10 of 90, M9): on 3.2 and 5.x the two function
+states' "clean" and "finding", and the `git` state's "no ref". **HM18** (four mutants): the `set` line removed → the
+xtrace cases on 5.x and the `errexit` "no ref" cases on bash; `+x` dropped → the xtrace cases on 5.x; `+e` dropped →
+the `errexit` "no ref" cases; the `unset -f` line removed → the function states' "clean" and "finding" on bash.
 
 **Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
@@ -648,7 +658,7 @@ P1a's own mutation rows that quote the launch text are rewritten to the new text
   PR-2a)`;
 - this memo. The umbrella's row is in the PR that lands this memo, not in PR-2a's code PR.
 
-**Not touched**: the ratchet's code, `shim.sh` beyond its first command (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), `install.sh`, the pre-commit hook, `scripts/python_pin.py`, the
+**Not touched**: the ratchet's code, `shim.sh` beyond its first two commands (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), `install.sh`, the pre-commit hook, `scripts/python_pin.py`, the
 driver, `ci.yml`.
 
 **1000-line rule** (`wc -l` at the base): `pre-push` 89; `test_githooks.py` 493; `test_ecs_mission_ratchet_rev.py`
@@ -929,6 +939,22 @@ plan §4.3 says and the PR-2 plan's draft-5 prelude inserted.
   None of the three shells imports `IFS` (`env IFS=2 <sh> -c` prints the default, and `[ $? = 2 ]` holds). dash
   takes no option from `SHELLOPTS`. An exported function `basename` (both encodings) is run by 3.2 and 5.3 as
   `sh`. `SHELLOPTS=noexec`: bash 3.2 and 5.3, as `sh` or not, run no command and exit 0.
+  (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) Exported functions, each run as `sh -c '<call>'` with `BASH_FUNC_<name>%%` set, without and with
+  `unset -f <name>` first (F = the function runs; c = the builtin, the file or the special builtin runs):
+
+  | name | 3.2 | 3.2, `unset -f` | 5.3 | 5.3, `unset -f` | dash | dash, `unset -f` |
+  |---|---|---|---|---|---|---|
+  | `basename`, `git`, `sed`, `printf`, `echo`, `test`, `command`, `cat` | F | c | F | c | c | c |
+  | `[` | F | F (`unset: '[': not a valid identifier`, status 1) | F | c | c | c |
+  | `unset`, `set`, `export`, `exit`, `exec` (special builtins) | c | c | c | c | c | c |
+  | `bash` (run by `exec bash`) | c | c | c | c | c | c |
+
+  A function named `unset` does not shadow the special builtin in posix mode on 3.2 or 5.3, so the shim's
+  `unset -f` line runs as written. `__BASH_FUNC<git>()` is not imported by this `/bin/bash` 3.2.57 as `sh`
+  (`BASH_FUNC_git%%` is). A `BASH_FUNC_git%%` crosses `exec bash` to the hook's bash under 3.2 and 5.3 as
+  `sh` without the line and not with it; dash passes neither encoding on. `unset -f` of names with no
+  function: status 0, nothing on stderr, all three. H12's shim block at `f6791f4f`: 10 of 90 cases red, as §6
+  lists; with the `unset -f` line, 90 of 90 green. The residue: an exported function `[` on 3.2 and 5.x (§4.2).
   H12's shim block at `dbec68d7`: 9 of 72 cases red, as §6 lists; with the line, 72 of 72 green. The installer
   (`dbec68d7`'s `install.sh`, a scratch clone with a second worktree): the old shim installed, `--check` passes; once
   `origin/main` holds the new shim and is fetched, `--check` lists both worktrees (exit 1, `cmp` against
