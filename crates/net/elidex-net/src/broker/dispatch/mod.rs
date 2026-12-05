@@ -365,6 +365,12 @@ impl NetworkProcessState {
         // A terminal reply for an occupied key would settle its original fetch.
         let key = (cid, fetch_id);
         if entries.contains_key(&key) {
+            drop(entries);
+            tracing::warn!(
+                client_id = cid,
+                ?fetch_id,
+                "discarding duplicate fetch admission"
+            );
             return;
         }
         if entries.len() >= self.max_concurrent_fetches {
