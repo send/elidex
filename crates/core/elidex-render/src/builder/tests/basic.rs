@@ -453,3 +453,70 @@ fn formatter_hit_and_paint_share_a_phase_after_geometry_changes() {
         }
     }
 }
+
+#[test]
+fn forwarded_slot_pseudos_paint_once_around_leaf_content() {
+    use elidex_ecs::{EcsDom, Entity, ShadowRootMode};
+    fn element(dom: &mut EcsDom, parent: Entity, tag: &str) -> Entity {
+        let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        assert!(dom.append_child(parent, node));
+        node
+    }
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let html = element(&mut dom, document, "html");
+    let body = element(&mut dom, html, "body");
+    assert!(
+        dom.set_attribute(body, "style", "font-family: 'Elidex Test Digits'")
+            .did_set
+    );
+    let a = element(&mut dom, body, "section");
+    let leaf = element(&mut dom, a, "li");
+    let text = dom.create_text_ownerless_fixture("2");
+    assert!(dom.append_child(leaf, text));
+    let a_root = dom.attach_shadow(a, ShadowRootMode::Open).unwrap();
+    let b = element(&mut dom, a_root, "section");
+    element(&mut dom, b, "slot");
+    let b_root = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
+    let far = element(&mut dom, b_root, "slot");
+    assert!(dom.set_attribute(far, "id", "far").did_set);
+    let style = element(&mut dom, b_root, "style");
+    let css = dom.create_text_ownerless_fixture(
+        "#far::slotted(li){display:block} #far::slotted(li:not(.skip))::before{content:'1'} #far::slotted(li:not(.skip))::after{content:'3'}"
+    );
+    assert!(dom.append_child(style, css));
+    let fonts = elidex_text::FontDatabase::from_fixture(include_bytes!(
+        "../../../tests/fixtures/digits.ttf"
+    ));
+    let viewport = elidex_plugin::Size::new(320.0, 200.0);
+    for (class, keep_id) in [
+        ("", true),
+        ("", true),
+        ("skip", true),
+        ("skip", true),
+        ("", false),
+    ] {
+        dom.set_attribute(leaf, "class", class);
+        if !keep_id {
+            dom.remove_attribute(far, "id");
+        }
+        elidex_style::resolve_styles(&mut dom, &[], viewport);
+        elidex_layout::layout_tree(&mut dom, viewport, &fonts);
+        let list = build_display_list(&dom, &fonts);
+        let ids: Vec<_> = list
+            .iter()
+            .filter_map(|item| match item {
+                crate::display_list::DisplayItem::Text { glyphs, .. } => Some(glyphs),
+                _ => None,
+            })
+            .flatten()
+            .map(|glyph| glyph.glyph_id)
+            .collect();
+        // digits.ttf has .notdef at index 0 and digit0..digit9 at 1..10.
+        if keep_id && class.is_empty() {
+            assert_eq!(ids, [2, 3, 4]);
+        } else {
+            assert_eq!(ids, [3]);
+        }
+    }
+}

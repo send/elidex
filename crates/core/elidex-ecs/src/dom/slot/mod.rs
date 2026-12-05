@@ -1,11 +1,13 @@
 //! Direct slot membership and its DOM publication (DOM §§4.2.2.3–4).
 mod evidence;
+mod flatten;
 mod mutation;
 mod projection;
 mod route;
 
 use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
+pub use flatten::{SlotExpansion, SlotOrigin};
 pub use mutation::SummarySlots;
 use projection::SlotProjection;
 use std::collections::HashSet;
@@ -215,9 +217,7 @@ impl EcsDom {
         .unwrap_or_else(|stop| (vec![], Err(stop)))
     }
 
-    /// HTML §4.12.4 assignedNodes. Recursive slot expansion belongs to
-    /// #11-shadow-slot-flatten; the live direct input already differs from the
-    /// stored list when manual intent reactivates after insertion.
+    /// HTML §4.12.4 assignedNodes (stored or recursively flattened).
     #[must_use]
     pub fn assigned_nodes(&self, slot: Entity, flatten: bool) -> Vec<Entity> {
         if !flatten {
@@ -227,16 +227,9 @@ impl EcsDom {
                 .map(|s| s.assigned_nodes.clone())
                 .unwrap_or_default();
         }
-        if !matches!(self.slot_tree_root(slot), Ok(Some(_))) {
-            return vec![];
-        }
-        let (direct, complete) = self.direct_slot_children(slot);
-        if direct.is_empty() && complete.is_ok() {
-            let (mut fallback, _) = self.checked_structural_children(slot);
-            fallback.retain(|&node| self.is_slottable(node));
-            return fallback;
-        }
-        direct
+        let mut leaves = Vec::new();
+        let _ = self.visit_flattened_slot(slot, |node, _| leaves.push(node));
+        leaves
     }
 
     /// Direct composed children with an uncapped verified prefix and first stop.

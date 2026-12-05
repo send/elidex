@@ -90,11 +90,10 @@ impl EcsDom {
         prepared.host == host && Some(self.inclusive_descendants_version(host)) == prepared.version
     }
 
-    pub(super) fn read_direct_projection<T>(
+    pub(super) fn shared_root_projection(
         &self,
         root: Entity,
-        read: impl FnOnce(&SlotProjection) -> T,
-    ) -> Result<T, StructuralStop> {
+    ) -> Result<Arc<SlotProjection>, StructuralStop> {
         let host = self
             .shadow_host(root)
             .ok_or(StructuralStop::InvalidRedirect(root))?;
@@ -103,17 +102,20 @@ impl EcsDom {
         }
         if let Ok(prepared) = self.world.get::<&PreparedProjection>(root) {
             if self.stamp_is_current(host, &prepared) {
-                return prepared
-                    .projection
-                    .as_deref()
-                    .map(read)
-                    .map_err(|stop| *stop);
+                return prepared.projection.clone();
             }
         }
         #[cfg(any(test, feature = "fixtures"))]
         SHARED_DERIVATIONS.with(|count| count.set(count.get() + 1));
-        self.projection_for_root(root)
-            .map(|projection| read(&projection))
+        self.projection_for_root(root).map(Arc::new)
+    }
+
+    pub(super) fn read_direct_projection<T>(
+        &self,
+        root: Entity,
+        read: impl FnOnce(&SlotProjection) -> T,
+    ) -> Result<T, StructuralStop> {
+        self.shared_root_projection(root).map(|view| read(&view))
     }
 
     /// Remove installed evidence and its subscriptions for a cold reader fixture.
@@ -345,16 +347,5 @@ impl EcsDom {
         self.prepare_root_projection(root);
         self.read_direct_projection(root, |projection| projection.copy_members(self, slot))
             .unwrap_or_else(|stop| Some((vec![], Err(stop))))
-    }
-
-    /// Read HTML slot assignment with exclusive access, publishing live evidence on demand.
-    pub fn assigned_nodes_exclusive(&mut self, slot: Entity, flatten: bool) -> Vec<Entity> {
-        if flatten {
-            self.prepare_slot_route(slot);
-            if let Ok(Some(root)) = self.slot_tree_root(slot) {
-                self.prepare_root_projection(root);
-            }
-        }
-        self.assigned_nodes(slot, flatten)
     }
 }

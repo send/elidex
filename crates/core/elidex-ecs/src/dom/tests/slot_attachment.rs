@@ -545,3 +545,201 @@ fn broken_foreign_parent_invalidates_every_subscribing_attachment() {
         assert_eq!(dom.checked_composed_children(slot), (vec![local], Ok(())));
     }
 }
+
+#[test]
+fn shared_flatten_reuses_dirty_attachment_across_forwarding_siblings() {
+    for width in [16, 32] {
+        let mut dom = EcsDom::new();
+        let (a, a_root, other_slot) = manual_host(&mut dom);
+        let b = elem(&mut dom, "section");
+        assert!(dom.append_child(a_root, b));
+        let b_root = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
+        let outer = elem(&mut dom, "slot");
+        assert!(dom.append_child(b_root, outer));
+        let mut leaves = Vec::new();
+        for _ in 0..width {
+            let inner = elem(&mut dom, "slot");
+            let leaf = elem(&mut dom, "i");
+            assert!(dom.append_child(b, inner));
+            assert!(dom.append_child(inner, leaf));
+            leaves.push(leaf);
+        }
+        let x = elem(&mut dom, "span");
+        assert!(dom.append_child(a, x));
+        dom.slot_assign(other_slot, vec![x]).unwrap();
+        dom.prepare_slot_projections();
+        assert!(dom.remove_child(a, x));
+        assert!(dom.append_child(a, x));
+
+        assert!(dom.assigned_nodes(other_slot, false).is_empty());
+        assert_eq!(dom.current_assigned_slot(x, false), Some(other_slot));
+        assert_eq!(EcsDom::last_projection_build_root(), Some(a_root));
+        let [installs, shared] = dom.slot_reader_work_fixture();
+        let [builds, copies, members] = dom.slot_projection_work_fixture();
+        let start = dom.slot_work_fixture();
+        assert_eq!(dom.assigned_nodes(outer, true), leaves);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs, shared + 1]);
+        assert_eq!(EcsDom::last_projection_build_root(), Some(a_root));
+        assert_eq!(
+            dom.slot_projection_work_fixture(),
+            [builds + 1, copies + width + 1, members + width]
+        );
+        let cold_edges = dom.slot_work_fixture()[0] - start[0];
+        assert_eq!(dom.assigned_nodes_exclusive(outer, true), leaves);
+        assert_eq!(dom.slot_reader_work_fixture(), [installs + 1, shared + 1]);
+        assert_eq!(EcsDom::last_projection_build_root(), Some(a_root));
+        let warm = dom.slot_work_fixture();
+        assert_eq!(dom.assigned_nodes_exclusive(outer, true), leaves);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds + 2);
+        let end = dom.slot_work_fixture();
+        let warm_edges = end[0] - warm[0];
+        assert_eq!(warm_edges, width, "one fallback child per sibling");
+        let root_scan = cold_edges - warm_edges;
+        assert!((width..=6 * width + 12).contains(&root_scan), "{root_scan}");
+        assert_eq!(start[2], end[2], "no stored-list writes");
+    }
+}
+
+#[test]
+fn forwarded_origins_follow_moves_renames_and_generation_reuse() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Closed).unwrap();
+    let nested = elem(&mut dom, "div");
+    assert!(dom.append_child(root, nested));
+    let near = elem(&mut dom, "slot");
+    assert!(dom.append_child(nested, near));
+    let nested_root = dom.attach_shadow(nested, ShadowRootMode::Open).unwrap();
+    let far = elem(&mut dom, "slot");
+    assert!(dom.append_child(nested_root, far));
+    let t = dom.create_text_ownerless_fixture("first");
+    let f = elem(&mut dom, "li");
+    assert!(dom.insert_children_before(near, &[t, f], None));
+    let x = elem(&mut dom, "li");
+    let check = |dom: &EcsDom, expected: &[Entity], fallback| {
+        let mut actual = vec![];
+        dom.visit_flattened_slot(far, |leaf, path| {
+            assert_eq!(
+                path,
+                [
+                    crate::SlotOrigin {
+                        slot: far,
+                        root: nested_root,
+                        fallback: false
+                    },
+                    crate::SlotOrigin {
+                        slot: near,
+                        root,
+                        fallback
+                    },
+                ]
+            );
+            assert_eq!(dom.flat_tree_parent(leaf), Some(near));
+            actual.push(leaf);
+        })
+        .unwrap();
+        assert_eq!(actual, expected);
+    };
+    check(&dom, &[t, f], true);
+    assert!(dom.append_child(host, x));
+    check(&dom, &[x], false);
+    assert_eq!(dom.flat_tree_parent(t), None);
+    assert_eq!(dom.current_assigned_slot(x, true), None);
+    assert!(dom.set_attribute(near, "name", "a").did_set);
+    check(&dom, &[t, f], true);
+    assert!(dom.set_attribute(x, "slot", "a").did_set);
+    check(&dom, &[x], false);
+    let copy = dom
+        .clone_node_shallow(x, dom.node_document_for_new_nodes(x))
+        .unwrap();
+    assert!(dom.insert_before(host, copy, x));
+    check(&dom, &[copy, x], false);
+    assert!(dom.destroy_entity(x));
+    let replacement = elem(&mut dom, "li");
+    assert_ne!(replacement, x);
+    assert!(dom.set_attribute(replacement, "slot", "a").did_set);
+    assert!(dom.append_child(host, replacement));
+    check(&dom, &[copy, replacement], false);
+    assert!(dom.append_child(near, copy));
+    assert!(dom.remove_child(host, replacement));
+    check(&dom, &[t, f, copy], true);
+    assert!(dom.remove_child(nested, near));
+    assert!(dom.assigned_nodes(far, true).is_empty());
+    assert!(dom.append_child(nested, near));
+    check(&dom, &[t, f, copy], true);
+}
+
+#[test]
+fn flattened_queries_preserve_direct_and_fallback_prefixes_before_the_stop() {
+    for fallback in [false, true] {
+        for broken in 0..3 {
+            let mut dom = EcsDom::new();
+            let host = elem(&mut dom, "section");
+            let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+            let slot = elem(&mut dom, "slot");
+            assert!(dom.append_child(root, slot));
+            let spare = elem(&mut dom, "em");
+            if !fallback {
+                assert!(dom.append_child(slot, spare));
+            }
+            let parent = if fallback { slot } else { host };
+            let nodes = [0, 1, 2].map(|_| {
+                let x = elem(&mut dom, "i");
+                assert!(dom.append_child(parent, x));
+                x
+            });
+            dom.set_slot_predecessor_fixture(nodes[broken], Some(nodes[broken]));
+            let mut prefix = vec![];
+            let stop = dom.visit_flattened_slot(slot, |node, origins| {
+                assert_eq!(origins.len(), 1);
+                assert_eq!(origins[0].fallback, fallback);
+                prefix.push(node);
+            });
+            assert_eq!(prefix, nodes[..broken]);
+            assert_eq!(stop, Err(StructuralStop::InconsistentLink(nodes[broken])));
+            assert_eq!(dom.assigned_nodes_exclusive(slot, true), prefix);
+        }
+    }
+}
+
+#[test]
+fn cold_fallback_id_reads_share_ancestry_and_borrow_the_active_path() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            for (depth, width) in [(16, 1), (32, 1), (32, 32), (64, 32)] {
+                let mut dom = EcsDom::new();
+                let host = elem(&mut dom, "section");
+                let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+                let top = elem(&mut dom, "slot");
+                let mut inner = top;
+                for _ in 1..depth {
+                    let child = elem(&mut dom, "slot");
+                    assert!(dom.append_child(inner, child));
+                    inner = child;
+                }
+                let leaves: Vec<_> = (0..width)
+                    .map(|_| {
+                        let leaf = elem(&mut dom, "li");
+                        assert!(dom.append_child(inner, leaf));
+                        leaf
+                    })
+                    .collect();
+                assert!(dom.append_child(root, top));
+                let reads = || crate::dom::slot::ANCESTRY_READS.with(std::cell::Cell::get);
+                let before = reads();
+                let installs = dom.slot_reader_work_fixture()[0];
+                assert_eq!(dom.assigned_nodes(top, true), leaves);
+                let cost = reads() - before;
+                assert!(
+                    cost <= 2 * depth + 2,
+                    "{depth} slots took {cost} ancestry reads"
+                );
+                assert_eq!(dom.slot_reader_work_fixture()[0], installs);
+                assert_eq!(dom.assigned_nodes_exclusive(top, true), leaves);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

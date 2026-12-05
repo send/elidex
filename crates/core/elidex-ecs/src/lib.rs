@@ -43,8 +43,8 @@ pub use dom::equality::{
 pub use dom::shadow::{ShadowAttachError, ShadowInit, SlotAssignError};
 pub use dom::{
     AdoptedContents, AttributeWrite, CloneScope, EcsDom, FragmentInsertion, FragmentView,
-    MutationDispatcher, MutationEvent, NewNodeOwner, ScreenGeometry, StructuralStop, SummarySlots,
-    TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
+    MutationDispatcher, MutationEvent, NewNodeOwner, ScreenGeometry, SlotExpansion, SlotOrigin,
+    StructuralStop, SummarySlots, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
 

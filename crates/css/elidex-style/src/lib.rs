@@ -394,6 +394,7 @@ fn apply_document_style(
         media_env,
         hint_generator,
         depth: 0,
+        active_slots: std::collections::HashSet::new(),
         effective_parent: None,
         document_element: dom
             .document_root()

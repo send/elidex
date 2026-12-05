@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(any(test, feature = "fixtures"))]
 thread_local! {
+    #[cfg(test)]
+    static LAST_BUILD_ROOT: std::cell::Cell<Option<Entity>> = const {std::cell::Cell::new(None)};
     static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BUCKET_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static MEMBER_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -68,6 +70,11 @@ impl EcsDom {
         ]
     }
 
+    #[cfg(test)]
+    pub(in crate::dom) fn last_projection_build_root() -> Option<Entity> {
+        LAST_BUILD_ROOT.with(std::cell::Cell::get)
+    }
+
     pub(super) fn projection_for_root(
         &self,
         root: Entity,
@@ -86,6 +93,8 @@ impl EcsDom {
         let mut projection = SlotProjection::default();
         #[cfg(any(test, feature = "fixtures"))]
         BUILDS.with(|n| n.set(n.get() + 1));
+        #[cfg(test)]
+        LAST_BUILD_ROOT.with(|last| last.set(Some(root)));
         let mut light = Vec::new();
         let light_status = self.walk_attached_host(host, root, |node| {
             if self.is_slottable(node) {
