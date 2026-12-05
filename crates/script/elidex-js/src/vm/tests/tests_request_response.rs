@@ -505,6 +505,45 @@ fn response_static_json_sets_content_type_application_json() {
 }
 
 #[test]
+fn response_static_json_converts_init_before_serialization() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, caught; \
+         try { Response.json(undefined, { get headers() { throw marker; } }); } \
+         catch (e) { caught = e; } caught === marker;"
+    ));
+}
+
+#[test]
+fn response_static_json_snapshots_init_members_once() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "var log = '', fields = { x: 'before' }; \
+             var r = Response.json({ toJSON() { log += 'J'; fields.x = 'after'; return 0; } }, { \
+                 get headers() { log += 'H'; return fields; }, \
+                 get status() { log += 'S'; return 201; }, \
+                 get statusText() { log += 'T'; return 'Created'; } \
+             }); log + '|' + r.headers.get('x') + '|' + r.status;"
+        ),
+        "HSTJ|before|201"
+    );
+}
+
+#[test]
+fn response_static_json_serializes_before_fetch_init_validation() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, caught; \
+         try { Response.json({ toJSON() { throw marker; } }, { status: 199, headers: [[]] }); } \
+         catch (e) { caught = e; } caught === marker;"
+    ));
+}
+
+#[test]
 fn response_static_json_undefined_throws_type_error() {
     let mut vm = Vm::new();
     assert!(eval_bool(

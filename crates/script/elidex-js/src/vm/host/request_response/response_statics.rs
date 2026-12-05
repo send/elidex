@@ -14,7 +14,7 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::headers::HeadersGuard;
-use super::response_ctor::build_response_instance;
+use super::response_ctor::{build_response_instance, parse_response_init};
 use super::{parse_url, ResponseState, ResponseType};
 
 /// `Response.error()` (WHATWG §5.5.6).  Network-error response —
@@ -145,8 +145,13 @@ pub(super) fn native_response_static_json(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let init = parse_response_init(
+        ctx,
+        args.get(1).copied().unwrap_or(JsValue::Undefined),
+        super::super::super::coerce::to_uint16,
+    )?;
     // Infra, “serialize a JavaScript value to a JSON string”, step 2:
-    // throw TypeError if JSON.stringify returns undefined.
+    // throw TypeError if JSON.stringify returns undefined. Its message is VM-defined.
     let data = args.first().copied().unwrap_or(JsValue::Undefined);
     let json = super::super::super::natives_json::stringify_to_string(
         ctx,
@@ -155,7 +160,6 @@ pub(super) fn native_response_static_json(
         JsValue::Undefined,
     )?
     .ok_or_else(|| VmError::type_error("Response.json: value has no JSON representation"))?;
-    let init = args.get(1).copied().unwrap_or(JsValue::Undefined);
 
     let proto = ctx.vm.response_prototype;
     let inst_id = ctx.vm.alloc_object(Object {
@@ -164,17 +168,6 @@ pub(super) fn native_response_static_json(
         prototype: proto,
         extensible: true,
     });
-    // Root `inst_id` across `build_response_instance` — the helper
-    // calls `parse_response_init` (which may run user-supplied
-    // getters whose bodies allocate) and `create_headers` (which
-    // allocates), and its contract assumes `inst_id` is already
-    // rooted by the caller (see its inline comment at the
-    // `headers_id` allocation site).  Matches the rooting pattern
-    // used by `native_response_static_error` /
-    // `native_response_static_redirect` above.  Latent today
-    // because `gc_enabled = false` inside natives, but kept
-    // uniform so a future GC-enabled native path doesn't surface
-    // a use-after-free here.
     let mut g = ctx.vm.push_temp_root(JsValue::Object(inst_id));
     let mut rooted_holder = super::super::super::value::NativeContext::new_call(&mut g);
     let ctx = &mut rooted_holder;

@@ -108,7 +108,9 @@ use super::super::{NativeFn, VmInner};
 // the split so consumers in `host::*` (`request_response`, `fetch`,
 // `body_mixin`) keep working unchanged.
 pub(in crate::vm::host) use iteration::join_values_comma_space;
-pub(in crate::vm::host) use parse_init::{fill_headers_from_init, parse_headers_init_entries};
+pub(in crate::vm::host) use parse_init::{
+    convert_response_headers, fill_headers_from_init, parse_headers_init_entries, to_byte_string,
+};
 pub(in crate::vm::host) use validation::{is_forbidden_request_header, validate_and_normalise};
 // `validate_and_normalise_name` stays inside the headers/ module —
 // only `methods.rs` consumes it (`Headers.prototype.{get,has,delete}`).

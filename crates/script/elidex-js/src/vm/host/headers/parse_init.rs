@@ -52,19 +52,85 @@ pub(in crate::vm::host) fn parse_headers_init_entries(
     init: JsValue,
     error_prefix: &str,
 ) -> Result<Vec<(StringId, StringId)>, VmError> {
+    if matches!(init, JsValue::Undefined | JsValue::Null) {
+        return Ok(Vec::new());
+    }
+    if let JsValue::Object(id) = init {
+        if matches!(ctx.vm.get_object(id).kind, ObjectKind::Headers) {
+            return Ok(ctx
+                .vm
+                .headers_states
+                .get(&id)
+                .map(|s| s.list.clone())
+                .unwrap_or_default());
+        }
+    }
+    map_headers_init(
+        ctx,
+        init,
+        error_prefix,
+        validate_pair_entry,
+        |ctx, obj, name, prefix| {
+            let value = ctx.get_property_value(obj, PropertyKey::String(name))?;
+            let value = super::super::super::coerce::to_string(ctx.vm, value)?;
+            validate_and_normalise(ctx.vm, name, value, prefix)
+        },
+    )
+}
+
+/// Convert HeadersInit before entering a method; Fetch checks pair length and
+/// field syntax later, when it fills the response headers.
+pub(in crate::vm::host) fn convert_response_headers(
+    ctx: &mut NativeContext<'_>,
+    init: JsValue,
+) -> Result<Vec<Vec<StringId>>, VmError> {
+    use super::super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
+    map_headers_init(
+        ctx,
+        init,
+        "ResponseInit.headers",
+        |ctx, pair, _| {
+            webidl_sequence_to_vec(
+                ctx,
+                pair,
+                usize::MAX,
+                &SeqMessages {
+                    not_iterable: "ResponseInit.headers: expected an iterable entry",
+                    iter_not_object: "ResponseInit.headers: iterator must return an object",
+                    cap_exceeded: "ResponseInit.headers: entry is too long",
+                },
+                |ctx, _, value| to_byte_string(ctx, value),
+            )
+        },
+        |ctx, obj, name, _| {
+            let name = to_byte_string(ctx, JsValue::String(name))?;
+            let value = ctx.get_property_value(obj, PropertyKey::String(name))?;
+            let value = to_byte_string(ctx, value)?;
+            Ok(vec![name, value])
+        },
+    )
+}
+
+pub(in crate::vm::host) fn to_byte_string(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+) -> Result<StringId, VmError> {
+    let id = super::super::super::coerce::to_string(ctx.vm, value)?;
+    if ctx.vm.strings.get(id).iter().any(|&unit| unit > 255) {
+        return Err(VmError::type_error("Value is outside the ByteString range"));
+    }
+    Ok(id)
+}
+
+fn map_headers_init<T>(
+    ctx: &mut NativeContext<'_>,
+    init: JsValue,
+    error_prefix: &str,
+    pair_entry: impl Fn(&mut NativeContext<'_>, JsValue, &str) -> Result<T, VmError>,
+    record_entry: impl Fn(&mut NativeContext<'_>, ObjectId, StringId, &str) -> Result<T, VmError>,
+) -> Result<Vec<T>, VmError> {
     match init {
-        JsValue::Undefined | JsValue::Null => Ok(Vec::new()),
         JsValue::Object(obj_id) => {
-            // Source `Headers`: copy entries directly.  Values are
-            // already validated, so we can bypass revalidation.
-            if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Headers) {
-                return Ok(ctx
-                    .vm
-                    .headers_states
-                    .get(&obj_id)
-                    .map(|s| s.list.clone())
-                    .unwrap_or_default());
-            }
             // WebIDL union resolution for `HeadersInit` (§Fetch 5.2:
             // `sequence<sequence<ByteString>> or record<ByteString,
             // ByteString>`): probe `@@iterator` first.  If callable,
@@ -103,7 +169,7 @@ pub(in crate::vm::host) fn parse_headers_init_entries(
                     iter,
                     usize::MAX,
                     &cap_exceeded_msg,
-                    |ctx, _idx, pair| validate_pair_entry(ctx, pair, error_prefix),
+                    |ctx, _idx, pair| pair_entry(ctx, pair, error_prefix),
                 );
             }
             // Record branch: no `@@iterator` — iterate own enumerable
@@ -112,9 +178,7 @@ pub(in crate::vm::host) fn parse_headers_init_entries(
                 super::super::super::coerce_format::collect_own_keys_es_order(ctx.vm, obj_id)?;
             let mut out = Vec::with_capacity(keys.len());
             for key_sid in keys {
-                let value = ctx.get_property_value(obj_id, PropertyKey::String(key_sid))?;
-                let value_sid = super::super::super::coerce::to_string(ctx.vm, value)?;
-                let pair = validate_and_normalise(ctx.vm, key_sid, value_sid, error_prefix)?;
+                let pair = record_entry(ctx, obj_id, key_sid, error_prefix)?;
                 out.push(pair);
             }
             Ok(out)
