@@ -48,7 +48,7 @@ LAUNCH = '"$py" -I "$tmp/.claude/tools/ecs_mission_ratchet.py" --rev "$s" >&2; r
 # Lines of the hook that the mutants below replace (each occurs once in it).
 # Step 0, the start form (§4.2, as amended): the restart test, the `else` arm, the unset line.
 STEP0 = """if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
-  if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+  if \\builtin export -n BASH_XTRACEFD; [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
     ELIDEX_PRE_PUSH_RESTARTED=1 \\builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
   else
     ELIDEX_PRE_PUSH_RESTARTED=1 \\builtin exec "$BASH" -p "$0" "$@"
@@ -58,10 +58,14 @@ STEP0 = """if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
   # shellcheck disable=SC2317 # reached when a startup file replaced or disabled `exit`
   [[ -n '' ]]
 else
-unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE
+unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_COMPAT EXECIGNORE
 set -u
 """
-UNSET = "unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_XTRACEFD BASH_COMPAT EXECIGNORE"
+UNSET = "unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_COMPAT EXECIGNORE"
+# The first process keeps an exported BASH_XTRACEFD out of the restart's environment; no fd is closed (§4.2 step 0, as
+# amended by gate-f893cac9). XTRACE_OLD is f893cac9's form, an `unset` in the restarted process that closes the fd (HM14).
+XTRACE_KEEP_OUT = "  if \\builtin export -n BASH_XTRACEFD; [[ -n ${BASH_EXECUTION_STRING+x} ]]; then"
+XTRACE_OLD = ("  if [[ -n ${BASH_EXECUTION_STRING+x} ]]; then", UNSET.replace(" BASH_COMPAT", " BASH_XTRACEFD BASH_COMPAT"))
 TEST = "if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then"
 # fa593e0b's line 2, the entry reset that step 0 replaced (HM13).
 OLD_RESET = '\\trap - ERR DEBUG RETURN; \\hash -r; \\unset TMOUT; \\set +a +e +f +k +C +E +H -B -h -u +o pipefail +o posix; \\unset IFS; \\shopt -s extquote globasciiranges globskipdots patsub_replacement 2>/dev/null; \\shopt -u array_expand_once assoc_expand_once checkhash compat31 compat32 compat40 compat41 compat42 compat43 compat44 dotglob execfail expand_aliases extdebug extglob failglob globstar inherit_errexit lastpipe nocaseglob nocasematch noexpand_translation nullglob varredir_close xpg_echo 2>/dev/null'
@@ -127,6 +131,8 @@ H12_ROWS = {
     18: ("SHELLOPTS with privileged", [("env", {"SHELLOPTS": "privileged:errexit"}, ["refused"])]),
     19: ("the marker, enable -n read", [("env", {"ELIDEX_PRE_PUSH_RESTARTED": "1", "BASH_ENV": "enable -n read\n"}, ["finding"])]),
     20: ("exec or builtin replaced", [("bash_env", "enable -n exec\n", ["clean"]), ("bash_env", "builtin() { :; }\n", ["clean"])]),
+    21: ("an exported BASH_XTRACEFD on stderr", [("env", {"BASH_XTRACEFD": "2"}, ["clean", "refused"]),
+                                                 ("env", {"BASH_XTRACEFD": "2", "BASH_ENV": "enable -n export\nset -e\n"}, ["clean"])]),
 }
 H12_FAKES = {
     "refused": "echo 'python-pin: running: x 0.0.0 (refused)' >&2\necho 'python-pin: exit 1' >&2\nexit 1\n",
@@ -190,6 +196,8 @@ class PrePushAdmission(Base):
         runs the traced text T as `bash <T> "$@"`; the push's environment carries no BASH_ENV."""
         text, nonce = self.traced(t)
         sc = self.pushed(text)
+        for k in ("BASH_ENV", "ENV"):  # the push's environment carries no startup file (§6, H11's xtrace check)
+            sc.sb.env.pop(k, None)
         c1 = sc.commit(sc.wt, "c1", rev=True)
         c2 = sc.commit(sc.wt, "c2", rev=True)
         sc.git(sc.wt, "tag", "t1", c1)
@@ -583,6 +591,20 @@ class PrePushAdmission(Base):
                     (ENDS_MARKED, 'ends_marked() { rest=${1%"$E"}; }', ("(i) a directory in its place, then exit 2",  # HM17: a read is
                                                                        "(ii) a directory in its place while W is worded (O2)"))])  # complete when its loop ends
 
+    def test_h6_end_mark_newline_in_tmpdir(self):  # H6 (iv): a TMPDIR whose path holds a newline; the mark names the basename
+        for bash in BASHES:
+            sc = self.scratch()
+            sc.commit(sc.wt, "c")
+            text = SCRIPTS["pre-push"]
+            hook = sc.under_test("pre-push", text)
+            nl = os.path.join(sc.root, "build\nworkspace")
+            os.makedirs(nl)
+            for start in ("file", "-c"):
+                with self.subTest(bash=bash, start=start):
+                    rc, err, log, _ = self.h12_run(sc, bash, start, hook, text, "clean", "env", {"TMPDIR": nl})
+                    self.assertEqual([], failed(("rc %d, not 0" % rc, rc == 0), ("python3 runs %r, not the admission and one launch" % log, len(log) == 2),
+                                                ("an O7", "cannot read" not in err), ("TMPDIR not empty: %r" % os.listdir(nl), not os.listdir(nl))), err)
+
     # The hook's own shell mode and the commands it runs besides python3 (a BASH_ENV, a PATH short of an external) ----------
     def missing_external(self, name, bash, files, expect_judged):
         """A push with the H3 restricted bin less `name` (and `bash` as its bash) plus the githooks fake, origin/main holding `files`."""
@@ -808,10 +830,14 @@ class PrePushAdmission(Base):
         both = [(r, "both") for r in (9, 10, 12, 14)]
         self.assert_killed("HM13", restartless(SCRIPTS["pre-push"], OLD_RESET), both + [(8, "5"), (11, "5")])
 
-    def test_hm14_the_unset_line(self):  # HM14: TMOUT, FUNCNEST or POSIXLY_CORRECT dropped from the unset line (H12 row 17)
-        # BASH_XTRACEFD, BASH_COMPAT and EXECIGNORE are listed on the manual's word: inert on 3.2.57 and 5.3.20 (§4.2, §13 M7), no control.
-        for name in ("BASH_XTRACEFD", "BASH_COMPAT", "EXECIGNORE"):
+    def test_hm14_the_unset_line(self):  # HM14: TMOUT, FUNCNEST or POSIXLY_CORRECT dropped from the unset line (H12 row 17);
+        # f893cac9's `unset BASH_XTRACEFD` in place of the first process's `export -n` (H12 row 21 on 5.x).
+        # BASH_COMPAT and EXECIGNORE are listed on the manual's word: inert on 3.2.57 and 5.3.20 (§4.2, §13 M7), no control.
+        for name in ("BASH_COMPAT", "EXECIGNORE"):
             self.assertIn(" %s" % name, UNSET)
+        self.assertNotIn("BASH_XTRACEFD", UNSET)
+        old = mutate(mutate(SCRIPTS["pre-push"], XTRACE_KEEP_OUT, XTRACE_OLD[0]), UNSET, XTRACE_OLD[1])
+        self.assert_killed("HM14 the old unset of BASH_XTRACEFD", old, [(21, "5")])
         for name, on in (("TMOUT", "both"), ("FUNCNEST", "5"), ("POSIXLY_CORRECT", "5")):
             with self.subTest(dropped=name):
                 text = mutate(SCRIPTS["pre-push"], UNSET, UNSET.replace(" " + name, ""))
