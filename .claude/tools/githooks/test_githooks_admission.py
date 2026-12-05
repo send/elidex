@@ -353,14 +353,16 @@ class PrePushAdmission(Base):
                     if os.path.exists(mark) or p.poll() is not None:
                         break
                     time.sleep(0.05)
-                if not (os.path.exists(mark) and p.poll() is None):  # not ready: no signal; kill the group and reap, bounded
-                    try:
-                        os.killpg(p.pid, signal.SIGKILL)
+                started, rc0 = os.path.exists(mark), p.poll()
+                if not (started and rc0 is None):  # not ready: kill the group and reap, bounded, then fail the test itself
+                    try:  # self.fail, not a returned side condition: Base.row counts any failure in a mutant trial as a kill,
+                        os.killpg(p.pid, signal.SIGKILL)  # so a fixture failure confined to the mutant trial would pass unseen
                     except ProcessLookupError:
                         pass
-                    rc, err, late = self.drained(p)
-                    return rc, err, late + failed(("the ratchet never started", os.path.exists(mark)),
-                                                  ("the hook ended before the signal", False))
+                    self.drained(p)
+                    self.fail("H9 readiness not reached, so the INT trap was not exercised: %s"
+                              % ("the ratchet marker was absent" if not started else "the ratchet marker exists")
+                              + ("; the hook had already exited, rc %d" % rc0 if rc0 is not None else "; the hook was still running"))
                 running = True
                 os.kill(p.pid, signal.SIGINT)  # the hook alone, not its group: the ratchet finishes normally
                 time.sleep(0.2)

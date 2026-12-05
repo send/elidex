@@ -646,10 +646,11 @@ fn native_ws_set_binary_type(
 /// USVString fallback. The VM rejects plain objects before string conversion
 /// (#11-websocket-send-string-union-fallback).
 ///
-/// State semantics per WHATWG §9.3.4:
-/// - `CONNECTING` → throw `InvalidStateError` BEFORE any coercion
-///   (spec step 1 runs before step 2 "extract bytes").
-/// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
+/// - `CONNECTING` → throw `InvalidStateError` (WebSockets §3.1, `send` step 1). Web IDL §3.7.7
+///   converts `data` before the method steps run. Checking CONNECTING before
+///   conversion is a VM-defined defect (#11-websocket-send-conversion-before-state-check).
+/// - `OPEN` → VM-defined behavior: add the payload length to `bufferedAmount`
+///   with saturating arithmetic and attempt to queue a worker send command.
 /// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
 ///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
@@ -664,8 +665,8 @@ fn native_ws_send(
         )
     })?;
 
-    // State check FIRST per WHATWG §9.3.4 step 1 — before any
-    // coercion that may throw (e.g. `ToString` on `Symbol`).
+    // This early check masks conversion errors on CONNECTING sockets
+    // (e.g. ToString on a Symbol; #11-websocket-send-conversion-before-state-check).
     let ready_state = {
         let hd = ctx.vm.host_data.as_deref().ok_or_else(|| {
             VmError::type_error(
