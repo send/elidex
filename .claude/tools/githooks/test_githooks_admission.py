@@ -196,8 +196,8 @@ class PrePushAdmission(Base):
         runs the traced text T as `bash <T> "$@"`; the push's environment carries no BASH_ENV."""
         text, nonce = self.traced(t)
         sc = self.pushed(text)
-        for k in ("BASH_ENV", "ENV"):  # the push's environment carries no startup file (§6, H11's xtrace check)
-            sc.sb.env.pop(k, None)
+        for k in lib.iso.SHELL_STATE:  # the push's environment carries no startup file (§6, H11); clean_env drops them
+            assert k not in sc.sb.env, k
         c1 = sc.commit(sc.wt, "c1", rev=True)
         c2 = sc.commit(sc.wt, "c2", rev=True)
         sc.git(sc.wt, "tag", "t1", c1)
@@ -742,7 +742,7 @@ class PrePushAdmission(Base):
 
     @staticmethod
     def bash_major(bash):
-        return int(subprocess.run([bash, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True).stdout.strip())
+        return int(subprocess.run([bash, "-c", "echo ${BASH_VERSINFO[0]}"], env=lib.iso.clean_env(), capture_output=True, text=True).stdout.strip())
 
     def h12_run(self, sc, bash, start, hook, text, run, kind, state):
         """One run of the hook (`start`: `bash <hook> origin <url>`, or the shim's `bash -c <text> pre-push origin <url>`) with
