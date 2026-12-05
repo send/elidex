@@ -53,10 +53,14 @@ CLI_BOOT = (
 
 
 def run_cli(*args, fixed_clock=True):
-    """(exit code, stdout lines) of the CLI on CLI_NOW; fixed_clock=False runs the file itself on the host clock."""
-    cmd = ([sys.executable, "-c", CLI_BOOT, SCRIPT, CLI_NOW, *args] if fixed_clock
-           else [sys.executable, SCRIPT, *args])
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    """(exit code, stdout lines) of the CLI on CLI_NOW; fixed_clock=False runs the file itself on the host clock.
+
+    The child ignores the parent's Python settings (-I: no PYTHON* variables, no user site) and runs
+    in UTF-8 mode (-X utf8), and its pipes are decoded as UTF-8: an inherited PYTHONIOENCODING
+    would otherwise change the bytes the child writes but not how they are read here."""
+    py = [sys.executable, "-I", "-X", "utf8"]
+    cmd = [*py, "-c", CLI_BOOT, SCRIPT, CLI_NOW, *args] if fixed_clock else [*py, SCRIPT, *args]
+    p = subprocess.run(cmd, capture_output=True, encoding="utf-8", timeout=60)
     return p.returncode, p.stdout.strip().splitlines()
 
 
@@ -760,7 +764,7 @@ class Cli(unittest.TestCase):
     def test_unrepresentable_trigger_is_usage_not_a_crash(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "0001-01-01T00:00:00+01:00")
         self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
-        self.assertIn("is not representable in UTC", out[0])
+        self.assertIn("--trigger: '0001-01-01T00:00:00+01:00' is not representable in UTC", out[0])
 
     def test_trigger_in_the_future_is_refused(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2999-01-01T00:00:00Z")
