@@ -88,6 +88,14 @@ impl VmInner {
             extensible: true,
         });
         self.element_prototype = Some(proto_id);
+        let assigned_slot = self.strings.intern("assignedSlot");
+        self.install_accessor_pair(
+            proto_id,
+            assigned_slot,
+            super::slottable::element_assigned_slot,
+            None,
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+        );
         self.install_element_tree_nav(proto_id);
         self.install_element_attributes(proto_id);
         // ChildNode mixin (WHATWG §5.2.2) — `before` / `after` /

@@ -17,14 +17,9 @@
 //! the entity — SameObject = component get, despawn = automatic drop). The JS
 //! context wrapper's *identity* (`canvas.getContext('2d') === …`) is interned
 //! through the wrapper-identity seam under
-//! [`WrapperKind::Canvas2dContext`];
-//! that seam entry doubles as the **brand**: a `HostObject` is a 2D context iff
-//! it is the interned `Canvas2dContext` wrapper for its entity. The wrapper
-//! shares the canvas entity in its `entity_bits`, so the entity alone cannot
-//! distinguish the context wrapper from the canvas-element wrapper — hence the
-//! ObjectId-keyed seam brand here + the reverse exclusion in
-//! [`require_node_arg`](super::node_proto::require_node_arg) that rejects a
-//! context wrapper as a `Node`.
+//! [`WrapperKind::Canvas2dContext`]. The object kind identifies a 2D context
+//! wrapper across script batches. Regular and offscreen context methods require
+//! the receiver's object ID to match the current registration for that interface.
 
 #![cfg(feature = "engine")]
 
@@ -206,47 +201,50 @@ impl VmInner {
 // Brand check
 // ---------------------------------------------------------------------------
 
-/// Resolve `this` to the backing canvas `Entity` if it brands as a
-/// `CanvasRenderingContext2D` — i.e. it is the seam-interned
-/// [`WrapperKind::Canvas2dContext`] wrapper for its entity (the brand). A
-/// `TypeError` ("Illegal invocation") otherwise (including a plain canvas-
-/// element wrapper, which shares the entity but is not the interned context
-/// wrapper).
+/// Read the backing entity from a branded CanvasRenderingContext2D wrapper.
 fn require_canvas_2d_context(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
 ) -> Result<Entity, VmError> {
+    require_2d_context(
+        ctx,
+        this,
+        method,
+        WrapperKind::Canvas2dContext,
+        "CanvasRenderingContext2D",
+    )
+}
+
+pub(super) fn require_2d_context(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+    wrapper_kind: WrapperKind,
+    interface: &str,
+) -> Result<Entity, VmError> {
     let illegal = || {
         VmError::type_error(format!(
-            "Failed to execute '{method}' on 'CanvasRenderingContext2D': Illegal invocation"
+            "Failed to execute '{method}' on '{interface}': Illegal invocation"
         ))
     };
     let JsValue::Object(id) = this else {
         return Err(illegal());
     };
-    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
+    let ObjectKind::CanvasRenderingContext2D { entity_bits } = ctx.vm.get_object(id).kind else {
         return Err(illegal());
     };
     let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    if ctx
-        .vm
-        .get_wrapper(WrapperKey::entity(entity, WrapperKind::Canvas2dContext))
-        == Some(id)
+    // Unbind clears context registrations. Entity bits alone can recur in another DOM.
+    if ctx.vm.get_wrapper(WrapperKey::entity(entity, wrapper_kind)) == Some(id)
+        && ctx
+            .host_if_bound()
+            .is_some_and(|host| host.dom().contains(entity))
     {
         Ok(entity)
     } else {
         Err(illegal())
     }
-}
-
-/// Is `id` the interned 2D-context wrapper for the entity it wraps? Used by
-/// [`super::node_proto::require_node_arg`] to reject a context wrapper as a
-/// `Node` argument (the reverse half of the bidirectional brand — a context
-/// wrapper shares its canvas entity, so `is_node()` alone would wrongly accept
-/// it, e.g. `document.appendChild(ctx)`).
-pub(super) fn is_canvas_2d_context_wrapper(vm: &VmInner, id: ObjectId, entity: Entity) -> bool {
-    vm.get_wrapper(WrapperKey::entity(entity, WrapperKind::Canvas2dContext)) == Some(id)
 }
 
 /// Resolve `this` to the `<canvas>` `Entity` it wraps, or `TypeError` ("Illegal
@@ -265,17 +263,7 @@ fn require_canvas_element(
             "Failed to execute '{method}' on 'HTMLCanvasElement': Illegal invocation"
         ))
     };
-    let JsValue::Object(id) = this else {
-        return Err(illegal());
-    };
     let entity = entity_from_this(ctx, this).ok_or_else(illegal)?;
-    // The `CanvasRenderingContext2D` wrapper shares its canvas entity (so the
-    // tag check below would pass); reject it explicitly — only the canonical
-    // canvas *element* wrapper is a valid HTMLCanvasElement receiver. Mirror of
-    // the `require_node_arg` reverse-exclusion (the bidirectional brand).
-    if is_canvas_2d_context_wrapper(ctx.vm, id, entity) {
-        return Err(illegal());
-    }
     if ctx.host().tag_matches_ascii_case(entity, "canvas") {
         Ok(entity)
     } else {
@@ -331,7 +319,7 @@ fn native_get_context(
         WrapperKey::entity(entity, WrapperKind::Canvas2dContext),
         |vm| {
             vm.alloc_object(Object {
-                kind: ObjectKind::HostObject {
+                kind: ObjectKind::CanvasRenderingContext2D {
                     entity_bits: entity.to_bits().get(),
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
