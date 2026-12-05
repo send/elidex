@@ -59,6 +59,8 @@ impl EcsDom {
             if child == owner || child == parent || last.is_none() || previous == last {
                 return Err(InconsistentLink(child));
             }
+            #[cfg(any(test, feature = "fixtures"))]
+            super::membership::count_id_copy();
             if !visited.insert(child) {
                 return Err(Repeated(child));
             }

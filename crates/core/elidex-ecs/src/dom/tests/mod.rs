@@ -14,6 +14,7 @@ mod adopt_notification;
 mod adopt_on_insert;
 mod associated_document;
 mod attribute_reconcile;
+mod checked_membership;
 mod clone;
 mod creation;
 mod destroy;

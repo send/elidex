@@ -279,7 +279,7 @@ impl EcsDom {
         if let Some(doc) = self.validate_owner_document(stamp) {
             builder.add(AssociatedDocument(doc));
         }
-        let cloned = self.world.spawn(builder.build());
+        let cloned = self.spawn_with_link_revision(builder.build());
         self.enroll_slot_route(cloned);
         cloned
     }
