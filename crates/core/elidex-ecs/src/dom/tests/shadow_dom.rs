@@ -927,3 +927,40 @@ fn repeated_light_edge_keeps_verified_members_and_preserves_incomplete_publicati
         }
     }
 }
+
+#[test]
+fn native_summary_projection_prepend_remove_and_fallback() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (host, primary, secondary) = summary_host(&mut dom, doc);
+    let fallback = elem(&mut dom, "span");
+    assert!(dom.append_child(primary, fallback));
+    let x = elem(&mut dom, "summary");
+    let y = elem(&mut dom, "summary");
+    let text = dom.create_text_ownerless_fixture("text");
+    assert!(dom.insert_children_before(host, &[x, text], None));
+    let check = |d: &EcsDom, p: &[Entity], s: &[Entity]| {
+        for (slot, nodes) in [(primary, p), (secondary, s)] {
+            assert_eq!(d.assigned_nodes(slot, false), nodes);
+            let children = if slot == primary && nodes.is_empty() {
+                std::slice::from_ref(&fallback)
+            } else {
+                nodes
+            };
+            assert_eq!(
+                d.checked_composed_children(slot),
+                (children.to_vec(), Ok(()))
+            );
+            for &child in children {
+                assert_eq!(d.flat_tree_parent(child), Some(slot));
+            }
+        }
+    };
+    check(&dom, &[x], &[text]);
+    assert!(dom.insert_children_before(host, &[y], Some(x)));
+    check(&dom, &[y], &[x, text]);
+    assert!(dom.remove_child(host, y));
+    check(&dom, &[x], &[text]);
+    assert!(dom.remove_child(host, x));
+    check(&dom, &[], &[text]);
+}
