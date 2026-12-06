@@ -763,7 +763,17 @@ fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
         var defaultSlot = document.createElement('slot');
         named.attachShadow({mode:'open'}).appendChild(defaultSlot);
         named.appendChild(cdata);
-        failed && manual && defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0
+        var text = document.createTextNode('');
+        var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
+        var cdataProto = Object.getPrototypeOf(cdata);
+        var textProto = Object.getPrototypeOf(text);
+        var tag = Object.getOwnPropertyDescriptor(cdataProto, Symbol.toStringTag);
+        var tagged = tag && tag.value === 'CDATASection' && !tag.writable && !tag.enumerable &&
+            tag.configurable && Object.prototype.toString.call(cdata) === '[object CDATASection]';
+        var inherited = tagged && cdataProto !== textProto && Object.getPrototypeOf(cdataProto) === textProto;
+        var assigned = inherited && cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
+        var stored = defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0;
+        failed && manual && stored && assigned && cdata.splitText(2).data === 'lue'
     ").unwrap();
     vm.unbind();
     assert_eq!(dom.node_document(cdata), Some(doc));

@@ -283,6 +283,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 text_prototype: None,
                 #[cfg(feature = "engine")]
+                cdata_section_prototype: None,
+                #[cfg(feature = "engine")]
                 document_type_prototype: None,
                 #[cfg(feature = "engine")]
                 html_element_prototype: None,

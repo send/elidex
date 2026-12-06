@@ -22,9 +22,9 @@ pub enum PrototypeKind {
     /// `NodeKind::Text` — chains via `Text.prototype →
     /// CharacterData.prototype → Node.prototype → …`.
     Text,
-    /// Other CharacterData (currently `Comment`; future
-    /// `ProcessingInstruction` / `CdataSection`) — chains via
-    /// `CharacterData.prototype → Node.prototype → …`.
+    /// CDATASection.prototype inherits Text.prototype (DOM §4.12).
+    CdataSection,
+    /// Comment and ProcessingInstruction chain through CharacterData.prototype.
     OtherCharacterData,
     /// `NodeKind::DocumentType` — chains via
     /// `DocumentType.prototype → Node.prototype → …`.  Carries
@@ -173,13 +173,10 @@ impl HostData {
                     PrototypeKind::DocumentFragment
                 }
             }
+            // DOM §4.12: CDATASection inherits Text.
             Some(NodeKind::Text) => PrototypeKind::Text,
-            Some(NodeKind::Comment) => PrototypeKind::OtherCharacterData,
-            // CDATA / ProcessingInstruction would also be
-            // CharacterData per WHATWG §4.10; they are not
-            // created by the current parser but are listed here
-            // so future support is a one-line add.
-            Some(NodeKind::CdataSection | NodeKind::ProcessingInstruction) => {
+            Some(NodeKind::CdataSection) => PrototypeKind::CdataSection,
+            Some(NodeKind::Comment | NodeKind::ProcessingInstruction) => {
                 PrototypeKind::OtherCharacterData
             }
             Some(NodeKind::DocumentType) => PrototypeKind::DocumentType,

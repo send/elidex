@@ -183,9 +183,7 @@ impl VmInner {
         #[cfg(feature = "engine")]
         self.register_character_data_prototype();
 
-        // Text.prototype — chained to CharacterData.prototype.  Carries
-        // Text-only members (`splitText` today; `wholeText` /
-        // `assignedSlot` land in PR4f / PR5b).
+        // Text.prototype mixes in Slottable and inherits CharacterData.prototype.
         #[cfg(feature = "engine")]
         self.register_text_prototype();
 
