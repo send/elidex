@@ -923,20 +923,7 @@ architect records them in `dependency-order.md` v20 (two contract lines and the 
 
 ### §8.1 Settled (record only)
 
-Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
-opinion). Rev 1's text of the four questions is at `4632868a`, §8. OQ-5 was asked in rev 2 (its text, readings and
-precedents are at `b032e4f3`, §8.2) and ruled by PM 1561.
-
-| OQ | Decision | Number | Rung | Where it lands here |
-|---|---|---|---|---|
-| OQ-1 owner of generated content's position | Reading (ii): pseudo position is a box rule. P2's projection covers elements and text; BX-3 supplies before / after. No order between P2 slice C and BX-3. L1 writes the erratum to P2's umbrella (six places); this memo does not. User gate: none. | **PM 1409** | 1 (spec): CSS Pseudo 4 §4.1 | §4 "Generated content"; §5 BX-3; §5.1 row "P2 slice C ↔ BX-3"; C-slot-gen, C-host-gen |
-| OQ-2 home of `BoxRelation` and its operations | Reading (b), **user decision** — the user's words: 「OQ-2 は b です」. A new rendering-owned crate above `elidex-ecs`, depended on directly by style / layout / render / a11y. BX-2's memo states three conditions: writer authority (storage type private; the five DOM crates do not depend on the new crate; writers are not re-exported), invalidate before read, reclamation by rendering. The fragment store and the projection do not move. | **PM 1410** | 2 (principles; the lenses split, so it went to the user) | §4 table and "Home of the box relation"; §5 BX-2; C-authority, C-teardown |
-| OQ-3 when the public mapping is decided | The answer type (event target; DOM boundary or "no boundary") by L3 before BX-2's memo. The per-reader rules (caret, selection, Range on generated text) by L3 in BX-3's memo. | **PM 1406** | 2 (principles) | §4 "The public mapping"; §5 BX-2 Depends, BX-3 Owner; §5.1; C-hit |
-| OQ-4 assignment and order | BX-3 owner Layout, BX-4 owner L1, in parallel. | **PM 1406** | — (assignment) | §5 Owner column; §5.2; §6 owner note |
-| OQ-5 owner of `#11-layout-box-retained-after-display-none` (PM 1510) | A third option, neither reading (a) (a separate slot) nor (b) (BX-2 owns it). The PM's words (translated from the PM's message): "Pass it first as a prerequisite. Put the rule now in the single home that BX-2 will own (memo §5.1's edge), and Layout lands it alone. BX-2 only inherits it. This way One issue, one way and 'zero silently-wrong slots in production' choose the same option. Condition: the fix that lands must not create a rule that BX-2 replaces (with cell C-none). The architect's structural review checks this condition too." The architect's criterion for the condition is the requirement on the slot's per-PR plan (§5.1). If the inheritable form turns out impossible before BX-2, it returns to the PM; that is reading (b)'s side. | **PM 1561** | 2 (principles): One issue, one way and the paydown rule select the same option | §5 BX-2, BX-3 (c); §5.1 row of the slot; §5.3 (c); C-none |
-
-One correction the ruling file records (2026-12-03): BX-4 passes the reproductions of
-`#11-anonymous-table-fixup-source-preservation`; the slot closes with BX-5. §5 and §7 already said so.
+Moved verbatim to the record file `2026-12-render-constructs-out-of-dom-tree-record.md` §8.1 at rev 2.4 (the rulings on OQ-1 … OQ-5 and where each lands).
 
 ### §8.2 Open
 
@@ -988,11 +975,4 @@ Moved verbatim to the record file `2026-12-render-constructs-out-of-dom-tree-rec
 
 ### §9.1 Scout answers to rev 1's questions (2026-12-03, `ffd3c0c7`; static unless marked)
 
-| # | Question (rev 1) | Answer | State |
-|---|---|---|---|
-| 1 | Crates that style, layout, render, hit test and a11y can all depend on | From the scout's per-crate lists the intersection is `elidex-ecs` and `elidex-plugin` (`elidex-style` depends on neither `elidex-form` nor `elidex-text`; the scout's own summary line adds those two and contradicts its lists). The architect read the nine manifests and found the same two. Hit test is `elidex-layout/src/hit_test.rs`. Features and dev-dependencies not read. | answered; consumed by PM 1410 |
-| 2 | Every production world query enumerating by `TagType`, `TextContent`, `NodeKind` or bare `Entity`, with its component set | **Unfinished.** 59 production hits of a query-shaped expression (102 raw, 43 in test items) across 16 crates, but the component set of each hit was not classified, so the 59 are not BX-1's population. | **to be recut for BX-1's memo**; no classification is asserted here |
-| 3 | What the hit test returns on pseudo text and on an anonymous table box, and how the shell makes an event target of it | `hit_test_subtree` returns the deepest entity whose border box contains the point (`hit_test.rs:171-173`). Rev 2.1 called the `get_parent` read there harmless ("only decides a stacking-context flag"); that was wrong (R1 F2): `get_parent(entity).is_none()` (`hit_test.rs:192` at `78c34407`) is the "is root" predicate, and a box-only entity would satisfy it, so it is a member of BX-2's parent-direction population (§5.3, C-root). The shell passes `hit.entity` unchanged to every consumer of the hit, not only to the event (§5.3). That the entity is the pseudo Text / the wrapper element is inferred from both having `ComputedStyle` and a layout box; not executed. | answered in part; BX-0 executes; input to L3's answer type |
-| 4 | Whether the accessibility builder walks DOM or composed children, and whether it names generated text | Composed children, in the tree and in name computation; generated text is emitted as `TextRun` and is in the name (§5.3). | answered (read); input to BX-2's reader list; what happens after BX-3 / BX-4 is decided by ACCNAME 1.2 (name) and CSS Content 3 §1.1 (tree); only BX-3 changes a reader (R1 F4; R2 F2, F3) |
-| 5 | Production callers of the five child-enumeration helpers in rendering crates | 39 (§5.3), control: a known test hit is classified as test. Matches L1's 16 flat-helper sites. | answered for the question as asked, which was too narrow (R1 F1, F2): the population is every child- or parent-direction read (§5.3). BX-0 runs that census; BX-2's memo re-runs it |
-| 6 | Whether a style pass over `::before` advances the version the event loop compares, and what the next tick does | The pass advances it (`pseudo.rs` → `rev_version`). `content/mod.rs` reads the version again after `re_render` and stores it as `last_render_dom_version` (`:366-371`, read for rev 2), so the advance is absorbed inside the same render and the next tick's comparison (`event_loop.rs:441-448`) is false. No redraw loop is expected. | inferred, not executed; BX-0 executes (C-version) |
+Moved verbatim to the record file `2026-12-render-constructs-out-of-dom-tree-record.md` §9.1 at rev 2.4.
