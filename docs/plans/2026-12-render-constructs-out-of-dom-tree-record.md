@@ -1,8 +1,8 @@
 # render-constructs umbrella plan-memo — the record (revision history, plan-review maps)
 
-The record part of `docs/plans/2026-12-render-constructs-out-of-dom-tree.md` (the umbrella plan-memo for `#11-render-constructs-in-dom-tree`), moved **verbatim** from its rev 2.3 (`11ef2a61`) by a touch-time split (CLAUDE.md *1000-line debt = touch-time split*). The live design stays in that memo. Section numbers are the memo's: an unqualified § number below names the memo's section, except §8.3, which is in this file.
+The record part of `docs/plans/2026-12-render-constructs-out-of-dom-tree.md` (the umbrella plan-memo for `#11-render-constructs-in-dom-tree`), moved **verbatim** from its rev 2.3 (`11ef2a61`) by a touch-time split (CLAUDE.md *1000-line debt = touch-time split*). The live design stays in that memo. Rev 2.4 adds two things here: the memo's "Rev 2.3 folds in" list, moved verbatim from `cff94389`, and the plan-review R3 map, written here directly. Section numbers are the memo's: an unqualified § number below names the memo's section, except §8.3, which is in this file.
 
-## Revision history (the memo's preamble: rev 2, rev 2.1, rev 2.2)
+## Revision history (the memo's preamble: rev 2, rev 2.1, rev 2.2; rev 2.3's list added at rev 2.4)
 
 **Rev 2 folds in** (§8 has the record; nothing below reopens them):
 
@@ -57,7 +57,29 @@ BX-4 → BX-2, agreed with L1 via the PM), names the BX-2 → BX-4 handoff as th
 gives the F-4 edge a BX-4 face, and adds one counterpart contract (the animation umbrella's slice 5). No question is
 open.
 
-### §8.3 Plan-review R1 (2026-12-06, on `267d4c93`), R2 (on `5d831175`) and what followed — where each item landed
+**Rev 2.3 folds in** plan-review R2 on `5d831175` (CRIT 0 / IMP 8 / MIN 15; fixes F1–F23, §8.3 has the map), PM
+1574 (two slots) and PM 1576, which adopts two architect records: the scope ruling on these fixes
+(`reviews/2026-12-render-constructs-out-of-dom-tree.md-5d831175.scope.md` r1) and the ruling on the three
+cross-program rows (`rulings/2026-12-06-render-constructs-r2-cross-program-rows.md` r1). Nothing rev 2.2 recorded
+is reopened; no slice and no ordering edge is added.
+
+- *Every box member carries `ComputedStyle`* (R2 F1): box construction derives it on a pseudo box from the pair's
+  resolved style, as it does for an anonymous box. Readers of a member's style do not move (§4, C-abs-gen,
+  C-scroll-gen). The scope ruling's three points — how the copy is updated, which reader reads which, the slice 5
+  contract — are answered in §4 ("How the derived copy is kept current", "Two reads", the `display: none` item).
+- *Accessibility questions are classified by source* (R2 F2, F3): document semantics stay on the flat / document
+  tree; only generated text is read through the box side (§2, §5, §5.2, §5.3, three new cells).
+- *Pair data has one reconciler* (R2 F4): the style stage removes pair data from holders it did not visit and
+  publishes **disappear** (§4, C-fallback-gen, C-unassigned-gen).
+- *Receivers* (R2 F5, F13; PM 1574): `#11-get-computed-style-pseudo-element` and `#11-accname-marker-text`, both
+  Owner L3 (§3, §4, §7). The pair component's home must be reachable from `elidex-dom-api` (§4).
+- *Three cross-program rows, ruled without an edge* (R2 F6, F8, F16; PM 1576): the replaced-origin slot is a
+  contract on one predicate and one call site; the key is **target ID** and L1's ADR 30 plan owns the storage
+  shape; X01 stays "risk, not order" with a note (§4, §5.1, §7).
+- BX-2's breadth and split rule (R2 F7); the layout-publishing entries (F11); the outcome under `display: none`
+  (F12); every re-prepare inside table layout (F14); citations and records (F9, F10, F15, F17–F23).
+
+### §8.3 Plan-review R1 (2026-12-06, on `267d4c93`), R2 (on `5d831175`), R3 (on `cff94389`) and what followed — where each item landed
 
 R1: CRIT 0 / IMP 11 / MIN 20 / FP 2 after dedup. All 32 fixes are applied in rev 2.2. FP1 (the repository rule
 cites CSS Tables 3 §2.2, not HTML §17) and FP2 (each interim names its remover) need nothing.
@@ -134,3 +156,40 @@ derived copy is kept current (the driver's decision, rung 2), which reader reads
 that *disappear* under `display: none` is CSS Animations 1 §2's element rule on the reconciler's channel. Routed to per-PR memos and not in this umbrella: L1 as the
 style generation's counterpart, with the counters' form, and the timing of the re-prepare's deletion (BX-2's memo), one "does this generate
 a box" predicate (BX-3's and LC-1c2's memos).
+
+**Plan-review R3 (2026-12-06, on `cff94389`)**: CRIT 0 / IMP 5 / MIN 15 / FP 2 after dedup; all 20 fixes are
+applied in rev 2.4. FP1 (`host/` only marshals `pseudoElt`; parsing it is the slot's) and FP2 (an anonymous box's
+copy is derived after the animation sample: the base already derives that way, R3's citation
+`anonymous_table.rs:150-153`, `grid.rs:91`) need nothing. R3 confirmed R2's F1–F23 as landed and this file as a
+verbatim move. This block was written here at rev 2.4; it was never in the memo.
+
+| Fix | What | Where |
+|---|---|---|
+| F1 | today's name joins generated text with the child separator ("x y z"), a defect against ACCNAME's MUST; BX-3 removes the separator next to generated text (named behaviour change); the generated-text node's identity derives from the target ID | header; §2 I-source × I-public; §3 ACCNAME row; §4 "Generated content"; §5 BX-3; §5.3 accessibility; C-a11y-gen |
+| F2 | the pair resolves independently of the origin's own `display`; the guard goes with BX-3's removal; outcome *disappear* | §4 "The box", the `display: none` item; §5 BX-3 (change and Removes); C-gcs-pseudo, C-none-self (new) |
+| F3 | I-writer split: relation / provenance / inverse denied by type; the derived `ComputedStyle` copy single-writer by phase rule, type-level denial on the existing slot `#11-ecs-component-write-capability`, interim cell | §2 I-writer, I-writer × I-source; §4 table, condition 1, "Structural enforcement"; §7 table; C-copy-writer (new) |
+| F4 | pair data is two facts with one writer each; resolution clears content by a query over holders without pair style | header; §2 I-writer, I-writer × I-source; §4 table, "One reconciler per fact", contract; §5 BX-3; C-fallback-gen |
+| F5 | the routed items and their receivers are live text | §5 "Routed to per-PR memos" (a)–(f); §5 BX-2 (change and Removes), BX-3, BX-4; §4 "Style generation", "How the derived copy is kept current", "Other readers"; §5.1 rows (re-prepare; L3, L1 ↔ BX-2; LC-1); §7 proposal 8 |
+| F6 | the CSSOM View row covers the mapping rule only; a script-facing hit query is not this program's | §3 CSSOM View 1 §5 row |
+| F7 | the reconciler acts only where the pass completed; a structural stop is not reconciled | §4 "One reconciler per fact", contract; §5 "Routed" (f) |
+| F8 | *disappear* for a destroyed origin is delivered by teardown, not by the style pass | §4 contract |
+| F9 | *continue* defined; a first resolution or one after *disappear* is a fresh target; no new outcome name | §4 contract; §7 proposal 9 |
+| F10 | the pair's style has the two ordered writers of an element's `ComputedStyle`; the copy is derived after both | §2 I-writer; §4 table, "How the derived copy is kept current"; C-copy-writer |
+| F11 | trigger and re-eval of the two slots as the ledger has them | §7 table; §9 |
+| F12 | accessibility reads generated text from the pair's content on the originating element, not through `PseudoBoxes` | header; §2 I-source × I-order; §3.1; §4 table, "Generated content", "The single entry"; §5 BX-3; §5.2; C-a11y-labelledby-hidden; §5 "Routed" (e) |
+| F13 | BX-4 owns the anonymous half of the derived copy | §5 BX-4; §4 "How the derived copy is kept current"; §5 "Routed" (a) |
+| F14 | which comments number without a stage | §3 trailing paragraph |
+| F15 | the outcome under `display: none` applied to the pair is a rung-2 reading | §3 CSS Animations 1 §2 row; §4 the `display: none` item |
+| F16 | Display 3 §2.5: `contents` computes to `none` on unusual elements; the placement of generated text in the tree is elidex-defined | §3 rows (Display 3 §2.5, Content 3 §1.1); C-a11y-gen; §9 |
+| F17 | "one contract, two reads"; a proposal for the architect's row | §4 "Style generation", "How the derived copy is kept current"; §5.1 L3, L1 ↔ BX-2; §7 proposal 10 |
+| F18 | the asymmetry of an unassigned light child (its own target continues, its `::before` target disappears) | §5.1 ADR 30 row; C-unassigned-gen |
+| F19 | the slot of PM 1510 is on hold in the ledger | §5.1 slot row; §5.3 (c) |
+| F20 | "fact 2 and ruling item 6" of the raw-primitives ruling | §4 "Structural enforcement" |
+
+The architect's structural review of rev 2.3 (`reviews/2026-12-render-constructs-out-of-dom-tree.md-cff94389.md` r1,
+PASS): its notes 1 and 2 and its item for plan-review are the memo's §5 "Routed to per-PR memos" (a), (c) and (d).
+The sentence that closes the R2 block above ("Routed to per-PR memos and not in this umbrella …") is history: the
+live list is the memo's (R3 F5). Readings the driver's fix decisions did not specify, made at rev 2.4: *replace*'s
+"ceased and was declared again" is qualified "within the pass" so that it does not contradict F9; the F-4 check
+and the structural-stop detail sit in routed (f) with the reachability of *replace*; line citations that differ
+from R3's records are in the memo's §9.
