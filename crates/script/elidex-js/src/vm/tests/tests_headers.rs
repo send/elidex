@@ -469,6 +469,44 @@ fn record_includes_typed_array_indices_and_skips_sparse_array_holes() {
 }
 
 #[test]
+fn headers_record_omits_argument_deleted_before_construction() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(value) {
+            'use strict';
+            Object.defineProperty(arguments, Symbol.iterator, {value: null});
+            delete arguments[0];
+            return new Headers(arguments);
+        }
+        !build('removed').has('0');
+    "
+    ));
+}
+
+#[test]
+fn headers_record_omits_argument_deleted_during_value_conversion() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(first, second) {
+            'use strict';
+            var args = arguments;
+            Object.defineProperty(args, Symbol.iterator, {value: null});
+            first.toString = function() { delete args[1]; return 'kept'; };
+            Object.defineProperty(args, '0', {value: first, enumerable: true, configurable: true});
+            Object.defineProperty(args, '1', {value: second, enumerable: true, configurable: true});
+            return new Headers(args);
+        }
+        var headers = build({}, 'removed');
+        headers.get('0') === 'kept' && !headers.has('1');
+    "
+    ));
+}
+
+#[test]
 fn record_rejects_enumerable_symbol_before_reading_its_value() {
     let mut vm = Vm::new();
     assert!(eval_bool(

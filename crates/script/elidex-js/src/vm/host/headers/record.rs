@@ -26,11 +26,8 @@ pub(super) fn convert_record(
         let value = if obj.storage.get(key, &ctx.vm.shapes).is_some() {
             ctx.get_property_value(id, key)?
         } else {
-            // Arguments and boxed strings expose indexed values through numeric element access.
-            let lookup = if matches!(
-                obj.kind,
-                ObjectKind::Arguments { .. } | ObjectKind::StringWrapper(_)
-            ) {
+            // Boxed strings expose indexed values through numeric element access.
+            let lookup = if matches!(obj.kind, ObjectKind::StringWrapper(_)) {
                 parse_array_index_u32(ctx.vm.strings.get(name))
                     .map_or(raw, |i| JsValue::Number(f64::from(i)))
             } else {
@@ -46,7 +43,6 @@ pub(super) fn convert_record(
 fn indexed_length(vm: &VmInner, id: ObjectId) -> usize {
     match &vm.get_object(id).kind {
         ObjectKind::Array { elements } => elements.len(),
-        ObjectKind::Arguments { values } => values.len(),
         ObjectKind::StringWrapper(s) => vm.strings.get(*s).len(),
         ObjectKind::TypedArray {
             buffer_id,
@@ -56,6 +52,7 @@ fn indexed_length(vm: &VmInner, id: ObjectId) -> usize {
         } if !super::super::array_buffer::is_detached_buffer(vm, *buffer_id) => {
             (*byte_length / u32::from(element_kind.bytes_per_element())) as usize
         }
+        // Other objects contribute indices through ordinary own properties.
         _ => 0,
     }
 }
