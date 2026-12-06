@@ -194,6 +194,29 @@ live list is the memo's (R3 F5). Readings the driver's fix decisions did not spe
 and the structural-stop detail sit in routed (f) with the reachability of *replace*; line citations that differ
 from R3's records are in the memo's §9.
 
+**Step 4.5 on `1a9dbf15`** (focused re-review of the rev 2.4 delta: CRIT 0 / IMP 2 / MIN 8; F1–F20: 18 applied, F9
+and F17 partial, closed by N-2 and N-5). All ten are applied in rev 2.4.1, with PM 1590 and PM 1591.
+
+| N | What | Where |
+|---|---|---|
+| N-1 | generated text mirrors box generation: resolution writes where it visits and clears the content of each holder it did not visit in a completed pass (structural-stop exception); routed (e) answered | header; §2 I-writer (c), I-writer × I-source; §4 table "Generated text", "One reconciler per fact", the `display: none` item; §5 BX-3; §5 "Routed" (e); C-a11y-labelledby-hidden, C-none-self |
+| N-2 | outcomes keyed on routed (c)'s predicate; a disappeared target publishes nothing until it generates again, then fresh | §4 the `display: none` item, contract; §7 proposal 9; C-none-self, C-anim-target |
+| N-3 | the pair's style has one writer per phase window; shell order at `78c34407`; animated `content` is slice 5's | header; §2 I-writer (c); §7 proposal 9 |
+| N-4 | the phase capability gates I-writer (a) only | §2 I-writer × I-phase |
+| N-5 | "one contract, two queries" = the two box-construction queries; "pair readers / copy readers"; the X32 pair no longer called "two reads" | §4 "Pair readers / copy readers", "Style generation", "How the derived copy is kept current"; §5 "Routed" (a); §5.1 L3, L1 ↔ BX-2; §7 proposal 10 |
+| N-6 | F12's reversal of rev 2.3's "only generated text is read through the box side"; §7 intro names the p9 clause | header; §7 intro |
+| N-7 | Display 3 §2.5: Touch adds the style pass; implementation state to BX-3's memo | §3 row; §5 "Routed" (f); §9 |
+| N-8 | BX-3's inputs list refers to §5.3 (a)–(c) without its own letters (this file's §8.1 is verbatim and keeps "BX-3 (c)") | §5 BX-3 |
+| N-9 | `names.rs:126-135` (push `:132-135`); `generated_content.rs:106-108` | §3 ACCNAME row; §5 BX-3; §5.3; §5 "Routed" (e); C-a11y-gen; §9 |
+| N-10 | "except under a structural stop" | §4 "One reconciler per fact" |
+
+PM 1590 (1): the sentence after PM 1410's quotation (§4 "Home of the box relation"); (2): the home of generated
+text in the §4 table; proposal 10 applied in `dependency-order.md` v23 (§7). PM 1591: X32 is the receiver of the
+copy's writer rule (§2 I-writer (b), I-writer × I-phase; §4 condition 1, "Structural enforcement"; §7 table;
+C-copy-writer). Readings added at rev 2.4.1: at a visited origin whose pair generates no content, resolution removes
+it (the clearing covers holders it wrote nothing to, not only unvisited ones); C-none-self also changes `content`
+and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (f) and the references stay.
+
 ### §8.1 Settled (record only)
 
 Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
