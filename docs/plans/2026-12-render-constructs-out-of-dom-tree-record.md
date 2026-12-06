@@ -213,9 +213,11 @@ and F17 partial, closed by N-2 and N-5). All ten are applied in rev 2.4.1, with 
 PM 1590 (1): the sentence after PM 1410's quotation (§4 "Home of the box relation"); (2): the home of generated
 text in the §4 table; proposal 10 applied in `dependency-order.md` v23 (§7). PM 1591: X32 is the receiver of the
 copy's writer rule (§2 I-writer (b), I-writer × I-phase; §4 condition 1, "Structural enforcement"; §7 table;
-C-copy-writer). Readings added at rev 2.4.1: at a visited origin whose pair generates no content, resolution removes
+C-copy-writer). Readings added at rev 2.4.1: at a visited origin whose pair generates no box (routed (c)), resolution removes
 it (the clearing covers holders it wrote nothing to, not only unvisited ones); C-none-self also changes `content`
 and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (f) and the references stay.
+
+**Second Step 4.5 on `6727ee74` (rev 2.4.2).** CRIT 0 / IMP 1 / MIN 5. NF-2: the contract publishes at most one outcome per pass, nothing for a target that stays disappeared (§4). NF-3: "a pair that generates no box" replaces "an element that generates no box" (§4 table, the `display: none` item). NF-4: removal at a visited origin is keyed on routed (c) (§4 table, §2 I-writer × I-source). NF-6: CSS Display 3 §2.5 quoted in full. NF-5 is folded into NF-1. NF-1 (the box-generation predicate has more callers than ruling (b) item (2)'s one call site) is held for the architect's ruling on that item's wording (PM, 2026-12-06).
 
 ### §8.1 Settled (record only)
 
