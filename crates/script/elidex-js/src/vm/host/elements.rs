@@ -90,7 +90,7 @@ impl VmInner {
         if let Some(existing) = self
             .host_data
             .as_deref()
-            .and_then(|hd| hd.get_cached_wrapper(entity))
+            .and_then(|hd| hd.primary_wrapper(entity))
         {
             return existing;
         }

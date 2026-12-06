@@ -40,6 +40,15 @@ impl HostData {
             .copied()
     }
 
+    /// Return the primary wrapper whether its event-delivery root is active or released.
+    pub(crate) fn primary_wrapper(&self, entity: Entity) -> Option<ObjectId> {
+        self.get_cached_wrapper(entity).or_else(|| {
+            self.wrapper_store
+                .get(&WrapperKey::entity(entity, WrapperKind::ClosedWorker))
+                .copied()
+        })
+    }
+
     /// # Panics
     ///
     /// Panics if the Entity already has a cached wrapper.  Wrapper cache

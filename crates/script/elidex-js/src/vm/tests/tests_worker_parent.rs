@@ -188,6 +188,27 @@ fn main_worker_terminate_is_callable_and_idempotent() {
 }
 
 #[test]
+fn closed_worker_dispatch_keeps_original_target_and_receiver() {
+    with_main_vm(|vm| {
+        assert!(eval_bool_on(
+            vm,
+            r#"
+            const w = new Worker("data:text/javascript,void 0");
+            const callback = function() {};
+            w.onmessage = callback;
+            const live = new Event('live');
+            w.dispatchEvent(live);
+            w.terminate();
+            const closed = new Event('closed');
+            w.dispatchEvent(closed);
+            w.terminate();
+            w.onmessage === callback && live.target === w && closed.target === w
+        "#
+        ));
+    });
+}
+
+#[test]
 fn terminated_worker_retains_event_handler_access_until_collected() {
     with_main_vm(|vm| {
         let JsValue::Object(worker) = vm
