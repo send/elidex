@@ -157,35 +157,28 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     if x.is_nan() || !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
         return f64::NAN;
     }
-    // Near the upper endpoint, invert its distance from 1.
-    let reflected = x > 0.5;
-    let (a, b, target) = if reflected {
-        (1.0 - x2, 1.0 - x1, 1.0 - x)
-    } else {
-        (x1, x2, x)
-    };
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
     let u = loop {
         let mid = lo.midpoint(hi);
         // No representable parameter remains inside the bracket. The curve
         // at the exact halfway point tells us which endpoint is nearest.
         if mid == lo || mid == hi {
-            break match exact_curve_cmp([lo, hi], x1, x2, target, reflected) {
+            break match exact_curve_cmp([lo, hi], x1, x2, x) {
                 Ordering::Less => hi,
                 Ordering::Greater => lo,
                 Ordering::Equal => mid, // f64::midpoint rounded the tie to even.
             };
         }
         let v = 1.0 - mid;
-        let estimate = mid * (3.0 * v * (v * a + mid * b) + mid * mid);
+        let estimate = mid * (3.0 * v * (v * x1 + mid * x2) + mid * mid);
         // All Bernstein terms are nonnegative. Including complements, each
         // term accumulates fewer than 12 roundings. Allow for subnormals too.
         let error = 16.0 * f64::EPSILON * estimate + f64::from_bits(32);
-        let residual = estimate - target;
+        let residual = estimate - x;
         let sign = if residual.abs() > error {
-            estimate.total_cmp(&target)
+            estimate.total_cmp(&x)
         } else {
-            exact_curve_cmp([mid, mid], x1, x2, target, reflected)
+            exact_curve_cmp([mid, mid], x1, x2, x)
         };
         match sign {
             Ordering::Equal => break mid,
@@ -193,18 +186,13 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
             Ordering::Greater => hi = mid,
         }
     };
-    let (u, v) = if reflected {
-        (1.0 - u, u)
-    } else {
-        (u, 1.0 - u)
-    };
+    let v = 1.0 - u;
     u * (3.0 * v * (v * y1 + u * y2) + u * u)
 }
 
 /// Compare the Bernstein polynomial at the exact midpoint of the endpoints
 /// with the target on a common dyadic grid. Equal endpoints sample a single point.
-/// Form reflected controls here too: their binary64 complements can be rounded.
-fn exact_curve_cmp([lo, hi]: [f64; 2], x1: f64, x2: f64, target: f64, reflected: bool) -> Ordering {
+fn exact_curve_cmp([lo, hi]: [f64; 2], x1: f64, x2: f64, target: f64) -> Ordering {
     let parts = [lo, hi, x1, x2, target].map(|x| x.integer_decode());
     let unit = parts
         .iter()
@@ -218,11 +206,6 @@ fn exact_curve_cmp([lo, hi]: [f64; 2], x1: f64, x2: f64, target: f64, reflected:
         BigUint::from(mantissa) << u32::try_from(exponent - unit).unwrap_or(0)
     });
     let u = (lo + hi) >> 1u8;
-    let (a, b) = if reflected {
-        (&one - b, &one - a)
-    } else {
-        (a, b)
-    };
     let v = &one - &u;
     // After multiplying both sides by one⁴, all terms are integers.
     let curve = &u * (3u8 * &v * (&v * a + &u * b) + &u * &u * &one);

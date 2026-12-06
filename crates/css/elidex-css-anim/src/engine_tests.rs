@@ -823,6 +823,28 @@ fn transition_selects_interior_and_final_steps_at_their_boundaries() {
 }
 
 #[test]
+fn cubic_transition_uses_the_original_parameter_above_half_time() {
+    for (x1, x2, successors) in [(0.0, 1.0, 1), (0.25, 0.75, 5)] {
+        let mut transition = TransitionInstance::new(
+            "order".into(),
+            CssValue::Number(0.0),
+            CssValue::Number(1.0),
+            1.0,
+            0.0,
+            TimingFunction::CubicBezier(x1, 1.0, x2, 0.0),
+        );
+        transition.elapsed = f64::from_bits(0.5_f64.to_bits() + successors);
+        let mut style = elidex_plugin::ComputedStyle::default();
+        crate::apply::apply_animated_value(
+            &mut style,
+            "order",
+            &transition.current_value().unwrap(),
+        );
+        assert_eq!(style.order, 1, "at successor {successors}");
+    }
+}
+
+#[test]
 fn cubic_transition_rounds_the_inverse_before_interpolating_order() {
     let mut transition = TransitionInstance::new(
         "order".into(),
