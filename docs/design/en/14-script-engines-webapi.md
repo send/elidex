@@ -92,7 +92,7 @@ pub trait SessionHostFunctions {
 }
 ```
 
-The batch_update API is critical for Wasm performance. Each Wasm→host boundary crossing has overhead, so batching multiple operations into a single call reduces this cost dramatically. All operations in a batch are recorded in the session buffer and flushed together.
+`batch_update` passes several operations in one Wasm-to-host call to reduce the number of crossings. The host runs each operation synchronously in the supplied order and hands its effects to the calling agent in order (Chapter 13). A read following an attribute write in the same batch sees the new value.
 
 ## 14.3 Multi-Language Application Runtime
 

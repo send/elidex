@@ -291,7 +291,8 @@ fn ctor_symbol_iterator_null_falls_through_to_record() {
     assert_eq!(
         eval_string(
             &mut vm,
-            "var src = { 'x-a': '1', [Symbol.iterator]: null }; \
+            "var src = { 'x-a': '1' }; \
+             Object.defineProperty(src, Symbol.iterator, {value: null, enumerable: false}); \
              var h = new Headers(src); h.get('x-a');"
         ),
         "1"
@@ -439,4 +440,91 @@ fn ctor_validates_pair_length_after_iteration() {
 #[test]
 fn headers_ctor_requires_new() {
     super::assert_ctor_requires_new("Headers()", "Headers");
+}
+#[test]
+fn record_rechecks_own_descriptors_in_snapshot_order() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var input = { get a() { delete this.b; Object.defineProperty(this, 'c', {enumerable:true}); this.late = 'late'; return 'A'; }, b:'B' };
+        Object.defineProperty(input, 'c', {configurable:true, enumerable:false, value:'C'});
+        var h = new Headers(input);
+        h.get('a') === 'A' && !h.has('b') && h.get('c') === 'C' && !h.has('late');"));
+}
+
+#[test]
+fn record_includes_typed_array_indices_and_skips_sparse_array_holes() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function asRecord(input) {
+            Object.defineProperty(input, Symbol.iterator, {value: null});
+            return new Headers(input);
+        }
+        var typed = asRecord(new Uint8Array([65, 66]));
+        var sparse = asRecord(['a', , 'c']);
+        typed.get('0') === '65' && typed.get('1') === '66' &&
+            sparse.get('0') === 'a' && !sparse.has('1') && sparse.get('2') === 'c';
+    "
+    ));
+}
+
+#[test]
+fn headers_record_omits_argument_deleted_before_construction() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(value) {
+            'use strict';
+            Object.defineProperty(arguments, Symbol.iterator, {value: null});
+            delete arguments[0];
+            return new Headers(arguments);
+        }
+        !build('removed').has('0');
+    "
+    ));
+}
+
+#[test]
+fn headers_record_omits_argument_deleted_during_value_conversion() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(first, second) {
+            'use strict';
+            var args = arguments;
+            Object.defineProperty(args, Symbol.iterator, {value: null});
+            first.toString = function() { delete args[1]; return 'kept'; };
+            Object.defineProperty(args, '0', {value: first, enumerable: true, configurable: true});
+            Object.defineProperty(args, '1', {value: second, enumerable: true, configurable: true});
+            return new Headers(args);
+        }
+        var headers = build({}, 'removed');
+        headers.get('0') === 'kept' && !headers.has('1');
+    "
+    ));
+}
+
+#[test]
+fn record_rejects_enumerable_symbol_before_reading_its_value() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var key = Symbol(), reads = 0, rejected = false, input = {};
+        Object.defineProperty(input, key, {enumerable:true, get() { reads++; return 'v'; }});
+        try { new Headers(input); } catch(e) { rejected = e instanceof TypeError; }
+        rejected && reads === 0;"
+    ));
+}
+
+#[test]
+fn headers_init_captures_next_once_at_both_sequence_levels() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var reads = 0;
+        function sequence(values) { return { [Symbol.iterator]() { var i = 0, seen = false; return {
+            get next() { if (seen) throw new Error('second read'); seen = true; reads++;
+                return function() { return i < values.length ? {value:values[i++]} : {done:true}; }; }
+        }; } }; }
+        new Headers(sequence([sequence(['x','v'])])).get('x') === 'v' && reads === 2;"));
 }
