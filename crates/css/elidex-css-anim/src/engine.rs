@@ -358,7 +358,7 @@ impl ActiveAnimations {
             let total = anim.active_duration();
             let phase = if active_time < 0.0 {
                 AnimationPhase::Before
-            } else if active_time >= total {
+            } else if anim.reached_active_end(active_time, total) {
                 AnimationPhase::After
             } else {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

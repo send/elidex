@@ -140,6 +140,22 @@ impl AnimationInstance {
         }
     }
 
+    /// Compare local time minus delay with the exact finite duration product.
+    #[allow(clippy::float_cmp)]
+    pub(crate) fn reached_active_end(&self, active_time: f64, duration: f64) -> bool {
+        if active_time != duration || !duration.is_finite() {
+            return active_time >= duration;
+        }
+        // On a rounded tie, subtract the larger clock operand from the sum
+        // first (FastTwoSum) to recover the sign of the discarded residual.
+        let delay = f64::from(self.delay());
+        if self.elapsed.abs() >= delay.abs() {
+            self.elapsed - duration >= delay
+        } else {
+            self.elapsed >= duration + delay
+        }
+    }
+
     /// Compute the current iteration progress (0.0..=1.0), accounting for
     /// direction and iteration count.
     ///
@@ -150,7 +166,7 @@ impl AnimationInstance {
     pub fn progress(&self) -> Option<f32> {
         self.start_time?;
         let active_time = self.elapsed - f64::from(self.spec.delay);
-        let after = active_time >= self.active_duration();
+        let after = self.reached_active_end(active_time, self.active_duration());
         // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: a zero-duration
         // effect goes directly from before to after, including for infinite count.
         let (simple, odd_iteration) = if active_time < 0.0 {
@@ -181,24 +197,63 @@ impl AnimationInstance {
                 IterationCount::Infinite => (1.0, None),
             }
         } else {
-            // Reduce time before dividing. A large quotient can lose both
-            // the partial iteration and the parity of the whole iterations.
-            let duration = f64::from(self.duration());
-            let simple = (active_time % duration) / duration;
-            let odd = active_time % (2.0 * duration) >= duration;
-            (simple, Some(odd))
+            return Some(self.active_progress());
         };
 
         // §4.7.6: an infinite current iteration selects forwards for both
         // alternating directions.
-        let reversed = match self.direction() {
+        let directed = if self.reversed(odd_iteration) {
+            1.0 - simple
+        } else {
+            simple
+        };
+        Some(directed as f32)
+    }
+
+    fn reversed(&self, odd_iteration: Option<bool>) -> bool {
+        match self.direction() {
             AnimationDirection::Normal => false,
             AnimationDirection::Reverse => true,
             AnimationDirection::Alternate => odd_iteration == Some(true),
             AnimationDirection::AlternateReverse => odd_iteration == Some(false),
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn active_progress(&self) -> f32 {
+        let duration = f64::from(self.duration());
+        let half = duration / 2.0;
+        // Reduce each clock separately. Forming local time minus delay first
+        // can discard entire frames before the modular reduction.
+        let centered = |time: f64| {
+            let pair = time % (2.0 * duration);
+            let odd = pair.abs() >= duration;
+            let offset = if odd {
+                pair - duration.copysign(pair)
+            } else {
+                pair
+            };
+            // Use [-half, half) so two offsets differ by less than a duration.
+            if offset >= half {
+                (offset - duration, !odd)
+            } else if offset < -half {
+                (offset + duration, !odd)
+            } else {
+                (offset, odd)
+            }
         };
-        let directed = if reversed { 1.0 - simple } else { simple };
-        Some(directed as f32)
+        let (local, local_odd) = centered(self.elapsed);
+        let (delay, delay_odd) = centered(f64::from(self.delay()));
+        let borrow = local < delay;
+        let odd = local_odd ^ delay_odd ^ borrow;
+        let distance = if borrow ^ self.reversed(Some(odd)) {
+            // Distance across the interval boundary. Computing duration minus
+            // an already rounded distance could erase a short residual.
+            (half - local.max(delay)) + (half + local.min(delay))
+        } else {
+            (local - delay).abs()
+        };
+        (distance / duration) as f32
     }
 }
 
@@ -456,6 +511,19 @@ mod tests {
             // 2^55 modulo six is two: two seconds into an even iteration.
             assert_eq!(anim.progress(), Some(expected), "{direction:?}");
         }
+    }
+
+    #[test]
+    fn delay_still_applies_in_the_last_iteration_at_large_local_time() {
+        let mut anim = make_anim(
+            1.0,
+            0.5,
+            IterationCount::Number(2.0_f32.powi(55)),
+            AnimationDirection::Normal,
+            AnimationFillMode::Forwards,
+        );
+        anim.elapsed = 2.0_f64.powi(55);
+        assert_eq!(anim.progress(), Some(0.5));
     }
 
     #[test]

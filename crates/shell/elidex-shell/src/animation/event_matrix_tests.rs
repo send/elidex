@@ -2,23 +2,28 @@
 use super::*;
 
 #[test]
-fn large_negative_delay_samples_the_partial_iteration_on_creation() {
+fn large_negative_delay_preserves_progress_across_frames() {
     let mut p = build_pipeline_interactive(
         "<div></div>",
         "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
          div { animation: fade 3s linear -36028797018963968s infinite }",
     );
     let origin = clock(&mut p);
-    p.advance_animation_frame(origin);
-    re_render(&mut p);
     let element = p.dom.query_by_tag("div")[0];
-    let opacity = p
-        .dom
-        .world()
-        .get::<&ComputedStyle>(element)
-        .unwrap()
-        .opacity;
-    assert!((opacity - 2.0 / 3.0).abs() < f32::EPSILON, "{opacity}");
+    for (seconds, expected) in [(0, 2.0 / 3.0), (1, 0.0), (2, 1.0 / 3.0), (3, 2.0 / 3.0)] {
+        p.advance_animation_frame(origin + Duration::from_secs(seconds));
+        re_render(&mut p);
+        let opacity = p
+            .dom
+            .world()
+            .get::<&ComputedStyle>(element)
+            .unwrap()
+            .opacity;
+        assert!(
+            (opacity - expected).abs() < f32::EPSILON,
+            "t={seconds}: {opacity}"
+        );
+    }
 }
 
 #[test]
