@@ -385,6 +385,11 @@ class TestReaderPins(unittest.TestCase):
             mise_problems(mise_fixture(ci='depends = ["tools-test"]\nsome_future_key = 1')),
             ["[tasks.ci] has key 'some_future_key' outside ['depends', 'depends_post', 'description']"],
         )
+        # tools-test in depends_post instead of depends is still red: a post task does not run on a red run.
+        self.assertEqual(
+            mise_problems(mise_fixture(ci='depends = ["check"]\ndepends_post = ["tools-test"]')),
+            ['[tasks.ci].depends is not a list of strings containing "tools-test"'],
+        )
         for ci in ('depends = ["tools-test"]\ndepends_post = ["ci-sweep"]', 'depends = ["tools-test"]'):
             self.assertEqual(mise_problems(mise_fixture(ci=ci)), [], ci)
         for post in ('"ci-sweep"', "{ a = 1 }", "[1]"):

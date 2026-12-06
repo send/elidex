@@ -26,7 +26,7 @@ cargo fmt --all
 
 ### Stage 2 — Verify
 ```sh
-mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after they pass (no-op without cargo-sweep) — CLAUDE.md "Push 前"
+mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after them (`depends_post`; no-op without cargo-sweep) — CLAUDE.md "Push 前"
 ```
 Machine-wide, only one local `mise run` at a time: see `/drive` §8 (interim rule, PM 968).
 
