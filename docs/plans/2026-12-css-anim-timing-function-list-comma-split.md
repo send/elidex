@@ -30,9 +30,25 @@ The media and page parsers already use cssparser's token boundaries.
 Replace the character scan in `crates/css/elidex-css-anim/src/resolve.rs`.
 Route every string-list caller of `split_comma_list` through the shared
 traversal: timing functions, animation names, transition properties, iteration
-counts, and the direction, fill-mode and play-state keyword lists. Keep their
-trim, item conversions, accepted input variants, defaults and 1024-item cap
-at the caller. Typed time lists continue through `resolve_times`.
+counts, and the direction, fill-mode and play-state keyword lists. Each
+caller owns conversion, accepted value variants, recovery and the 1024-item
+cap. Typed time lists continue through `resolve_times`.
+
+**Identifier storage and lookup.** The name and property parsers obtain
+decoded identifiers. A decoded opening parenthesis written verbatim can
+turn the next outer comma into part of a function on re-tokenization.
+Use cssparser's CSSOM identifier serializer on each decoded name or property
+*before* joining items with comma-space into RawTokens. Use one list writer
+for both longhands, the transition shorthand in parse.rs, and the animation
+shorthand's `extract_animation_lists` in lib.rs. Preserve the existing
+property normalization, animation-name case and keyword handling.
+
+After shared traversal, parse the original bounded slice as one complete CSS
+identifier and use its decoded value for keyframe lookup or transition-property
+matching. Let the parser consume surrounding CSS whitespace so escaped
+trailing spaces survive. For malformed internal items retain the caller's
+existing trimmed-slice conversion and defaults. Preserve the String, RawTokens
+and Keyword inputs these two resolvers currently accept.
 
 | Boundary | Responsibility | Observable check |
 |---|---|---|
@@ -47,10 +63,11 @@ Authored declarations still require a valid whole list. Substitution and
 consumer list matching below are verification targets. Their existing
 implementations own cascade invalidity and used-value selection.
 
-**Adjacent contract for PM triage.** A character-split audit on the base finds
+**Follow-up (PM 1634).** A character-split audit on the base finds
 `crates/css/elidex-style/src/resolve/font.rs` splits direct raw font-family
-input `"A,B", serif` inside the quoted family. Proposed separate slot:
-#11-css-font-family-raw-comma-boundary. Verify stylesheet reachability there.
+input `"A,B", serif` inside the quoted family. L1 owns the registered slot
+#11-css-font-family-raw-comma-boundary as its next task after this shared
+traversal lands. Verify stylesheet reachability in that follow-up.
 The legacy HTML font face attribute has its own input grammar. Repeat the CSS
 list-input audit on the implementation diff and report additional contracts
 separately. Weighted and integer interpolation remain in their existing slots.
@@ -71,12 +88,18 @@ separately. Weighted and integer interpolation remain in their existing slots.
 | CSS VARIABLES 1 §3 Using Cascading Variables | Substitute winning declaration | Valid value, fallback, invalid computed list | registered style walk | ✓ | yes |
 | CSS ANIMATIONS 1 §4 Declaring Animations | Match lists to animation names | Repeat shorter easing list or omit excess used entries | animation_spec | ✓ | yes |
 | CSS TRANSITIONS 1 §2 Transitions | Match lists to transition properties | Repeat shorter easing list or omit excess used entries | transition detection | ✓ | yes |
+| CSSOM §2.1 Common Serializing Idioms | Serialize an identifier | Escape punctuation within each stored list member | name/property longhand and shorthand writers | ✓ | yes |
+| CSS SYNTAX 3 §4.3.7 Consume an escaped code point | Decode identifier token | Escaped opening parenthesis, comma or space | name/property resolver | ✓ | yes |
+| CSS ANIMATIONS 1 §4.1 The animation-name property | Identify keyframes | Preserve decoded name and following member | animation name resolution | ✓ | yes |
+| CSS TRANSITIONS 1 §2.1 The transition-property Property | Retain property indices | Unrecognized property precedes opacity | transition property resolution and detection | ✓ | yes |
 
-**Breadth**: K=6, M=12. The breadth default recommends splitting. PM's
+**Breadth**: K=7, M=16. The breadth default recommends splitting. PM's
 disposition keeps the shared boundary and all its resolver callers in one
 PR so they switch together. The additional cascade and matching rows exercise
 existing consumers. CSS Values 4 Appendix A (Coordinating List-Valued
 Properties) distinguishes their computed lists from their used values.
+The identifier writers and readers must switch together to preserve boundaries
+through storage. The writer follows [CSSOM identifier serialization](https://drafts.csswg.org/cssom/#serialize-an-identifier).
 
 ### §3.1 User-input touch audit
 
@@ -118,6 +141,23 @@ yields Ease then Steps(1, JumpEnd). Test the shared scanner with quoted,
 escaped, comment and nested commas. For each migrated scalar grammar assert
 the prior conversions on a plain list and that a nested comma consumes only
 one item position, including for a malformed count or keyword.
+
+**Authored identifier round trips.** Pass each pair below through the registered
+stylesheet parser, stored longhands and style resolution. Inspect the stored
+RawTokens as CSS tokens (identifier, separator, identifier) and assert the
+decoded entries in AnimStyle. A scanner-only test misses the producer failure.
+
+| Longhand | Equivalent shorthand | Expected decoded list |
+|---|---|---|
+| `animation-name: a\(, b` | `animation: 1s a\(, 2s b` | `["a(", "b"]` |
+| `transition-property: x\(, opacity` | `transition: x\( 1s, opacity 2s` | `["x(", "opacity"]` |
+| `animation-name: a\,b, c` | `animation: 1s a\,b, 2s c` | `["a,b", "c"]` |
+| `transition-property: x\,y, opacity` | `transition: x\,y 1s, opacity 2s` | `["x,y", "opacity"]` |
+
+For the transition longhands set durations to 1s, 2s. Change opacity and
+assert that the detected transition uses the second duration (2s) for both
+spellings. Keep the unknown first property in the computed list. Add a
+trailing escaped space case to check decoding precedes any lossy trimming.
 
 **Registered style walk.** Parse a stylesheet with
 `--curves: steps(2, jump-start), linear` and use `var(--curves)` in an
