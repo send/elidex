@@ -186,7 +186,8 @@ impl AnimationInstance {
         })
     }
 
-    /// Select the starting keyframe during backwards fill or compute directed progress.
+    /// Select the first iteration's starting keyframe for backwards or zero-count
+    /// forwards fill. Other samples use directed progress.
     #[must_use]
     pub fn keyframe_sample(&self) -> Option<KeyframeSample> {
         self.start_time?;
@@ -201,11 +202,7 @@ impl AnimationInstance {
             ) {
                 return None;
             }
-            return Some(if self.reversed(Some(false)) {
-                KeyframeSample::FillTo
-            } else {
-                KeyframeSample::FillFrom
-            });
+            return Some(self.starting_keyframe());
         }
         let (simple, odd_iteration) = if after {
             if !matches!(
@@ -217,6 +214,9 @@ impl AnimationInstance {
             // Web Animations 1 §§4.7.4–5: iteration-start is zero. At a whole
             // nonzero count the final sample belongs to the preceding iteration.
             match self.iteration_count() {
+                // CSS Animations 1 §4.8: zero iterations fill with the same
+                // starting keyframe as backwards fill, including its direction.
+                IterationCount::Number(0.0) => return Some(self.starting_keyframe()),
                 IterationCount::Number(n) => {
                     let count = f64::from(n);
                     let fraction = count.fract();
@@ -238,6 +238,14 @@ impl AnimationInstance {
             simple
         };
         Some(KeyframeSample::Progress(directed))
+    }
+
+    fn starting_keyframe(&self) -> KeyframeSample {
+        if self.reversed(Some(false)) {
+            KeyframeSample::FillTo
+        } else {
+            KeyframeSample::FillFrom
+        }
     }
 
     fn reversed(&self, odd_iteration: Option<bool>) -> bool {
@@ -379,6 +387,42 @@ mod tests {
     use super::*;
     use crate::style::{AnimationDirection, AnimationFillMode, IterationCount, PlayState};
     use elidex_plugin::{CssValue, LengthUnit};
+
+    #[test]
+    fn zero_iterations_fill_from_the_first_iterations_starting_keyframe() {
+        use crate::engine::AnimationEngine;
+        use crate::timing::StepPosition;
+        let mut engine = AnimationEngine::new();
+        engine.register_keyframes(crate::parse::parse_keyframes(
+            "test",
+            "from {opacity:0} to {opacity:1}",
+        ));
+        for (direction, expected) in [
+            (AnimationDirection::Normal, 0.0),
+            (AnimationDirection::Alternate, 0.0),
+            (AnimationDirection::Reverse, 1.0),
+            (AnimationDirection::AlternateReverse, 1.0),
+        ] {
+            for fill in [AnimationFillMode::Forwards, AnimationFillMode::Both] {
+                let mut anim = make_anim(1.0, 1.0, IterationCount::Number(0.0), direction, fill);
+                anim.spec.timing_function = TimingFunction::Steps(2, StepPosition::JumpStart);
+                for time in [1.0, 1.5] {
+                    anim.elapsed = time;
+                    let values = engine.keyframe_values(
+                        "test",
+                        anim.keyframe_sample().unwrap(),
+                        Some(anim.timing_function()),
+                        None,
+                    );
+                    assert_eq!(
+                        values,
+                        vec![("opacity".into(), CssValue::Number(expected))],
+                        "{direction:?}, {fill:?}, {time}"
+                    );
+                }
+            }
+        }
+    }
 
     fn make_anim(
         duration: f32,

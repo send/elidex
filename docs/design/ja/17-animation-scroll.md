@@ -410,9 +410,17 @@ impl AnimationEngine {
                     let Some(current_time) = anim.current_time(timeline_time) else {
                         return true;
                     };
-                    if let Some(progress) = anim.timing.directed_progress(current_time) {
-                        let eased = anim.timing.easing.ease(progress);
-                        let value = anim.keyframes.sample(eased, interpolator);
+                    if let Some(sample) = anim.timing.keyframe_sample(current_time) {
+                        // backwards fill と反復回数 0 の forwards fill は開始側の端点を使う。
+                        let value = match sample {
+                            KeyframeSample::FillFrom => anim.keyframes.endpoint(anim.target_property, 0.0),
+                            KeyframeSample::FillTo => anim.keyframes.endpoint(anim.target_property, 1.0),
+                            KeyframeSample::Progress(p) => {
+                                let interval = anim.keyframes.interval_for(anim.target_property, p);
+                                let easing = interval.easing().unwrap_or(&anim.timing.easing);
+                                interval.interpolate(easing.ease(interval.local_progress(p)), interpolator)
+                            }
+                        };
                         style.set(anim.target_property, value);
                     }
                     true
