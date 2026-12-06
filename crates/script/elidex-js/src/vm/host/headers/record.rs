@@ -68,14 +68,16 @@ fn index_present(vm: &VmInner, id: ObjectId, index: usize) -> bool {
 }
 
 fn snapshot_keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<PropertyKey>, VmError> {
-    let mut indices = Vec::new();
+    let mut indices: Vec<usize> = match &vm.get_object(id).kind {
+        ObjectKind::Array { elements } => elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, value)| (!value.is_empty()).then_some(i))
+            .collect(),
+        _ => (0..indexed_length(vm, id)).collect(),
+    };
     let mut names = Vec::new();
     let mut symbols = Vec::new();
-    for i in 0..indexed_length(vm, id) {
-        if index_present(vm, id, i) {
-            indices.push(i);
-        }
-    }
     // Named platform objects supply their own key order.
     let is_named_platform_object =
         matches!(vm.get_object(id).kind, ObjectKind::DOMStringMap { .. });
@@ -117,14 +119,14 @@ fn is_own_enumerable(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> Result
     };
     let named = match vm.get_object(id).kind {
         ObjectKind::DOMStringMap { .. } => {
-            super::super::dataset::try_get(vm, id, JsValue::String(name))
+            super::super::dataset::try_has(vm, id, JsValue::String(name))
         }
         #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => super::super::storage::try_get(vm, id, JsValue::String(name)),
+        ObjectKind::Storage { .. } => super::super::storage::try_has(vm, id, JsValue::String(name)),
         _ => None,
     };
     if let Some(result) = named {
-        return result.map(|_| true);
+        return result;
     }
     Ok(parse_array_index_u32(vm.strings.get(name))
         .is_some_and(|i| index_present(vm, id, i as usize)))

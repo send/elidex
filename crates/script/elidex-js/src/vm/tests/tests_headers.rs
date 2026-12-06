@@ -451,6 +451,24 @@ fn record_rechecks_own_descriptors_in_snapshot_order() {
 }
 
 #[test]
+fn record_includes_typed_array_indices_and_skips_sparse_array_holes() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function asRecord(input) {
+            Object.defineProperty(input, Symbol.iterator, {value: null});
+            return new Headers(input);
+        }
+        var typed = asRecord(new Uint8Array([65, 66]));
+        var sparse = asRecord(['a', , 'c']);
+        typed.get('0') === '65' && typed.get('1') === '66' &&
+            sparse.get('0') === 'a' && !sparse.has('1') && sparse.get('2') === 'c';
+    "
+    ));
+}
+
+#[test]
 fn record_rejects_enumerable_symbol_before_reading_its_value() {
     let mut vm = Vm::new();
     assert!(eval_bool(
