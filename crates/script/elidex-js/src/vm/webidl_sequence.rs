@@ -87,34 +87,16 @@ where
         Some(_) => return Err(VmError::type_error(msgs.iter_not_object.to_owned())),
         None => return Err(VmError::type_error(msgs.not_iterable.to_owned())),
     };
-    drain_iter_to_vec(ctx, iter, cap, msgs.cap_exceeded, validator)
+    webidl_iter_to_vec(ctx, iter, cap, msgs.cap_exceeded, validator)
 }
 
 /// Variant of [`webidl_sequence_to_vec`] that accepts a pre-resolved
 /// iterator object.  Use when the caller has already invoked
 /// `@@iterator` (e.g. for union resolution that needs to inspect
 /// whether the value is iterable before committing to the sequence
-/// branch).  `iter` must be `JsValue::Object(_)` — the caller is
-/// responsible for the "iterator must return an object" check on its
-/// side because callers vary in error wording at that boundary.
+/// branch). A scalar factory result raises a TypeError. Callers can
+/// check it earlier to provide an interface-specific message.
 pub(crate) fn webidl_iter_to_vec<T, F>(
-    ctx: &mut NativeContext<'_>,
-    iter: JsValue,
-    cap: usize,
-    cap_exceeded_msg: &str,
-    validator: F,
-) -> Result<Vec<T>, VmError>
-where
-    F: FnMut(&mut NativeContext<'_>, usize, JsValue) -> Result<T, VmError>,
-{
-    debug_assert!(
-        matches!(iter, JsValue::Object(_)),
-        "webidl_iter_to_vec requires a resolved iterator object",
-    );
-    drain_iter_to_vec(ctx, iter, cap, cap_exceeded_msg, validator)
-}
-
-fn drain_iter_to_vec<T, F>(
     ctx: &mut NativeContext<'_>,
     iter: JsValue,
     cap: usize,
@@ -124,11 +106,12 @@ fn drain_iter_to_vec<T, F>(
 where
     F: FnMut(&mut NativeContext<'_>, usize, JsValue) -> Result<T, VmError>,
 {
+    // ECMA-262 GetIteratorFromMethod step 2 rejects a non-object factory result.
+    let JsValue::Object(id) = iter else {
+        return Err(VmError::type_error("iterator value is not an object"));
+    };
     let mut root = ctx.vm.push_temp_root(iter);
     // ECMA-262 GetIteratorDirect captures [[NextMethod]] once, before iteration.
-    let JsValue::Object(id) = iter else {
-        unreachable!("iterator object checked by caller")
-    };
     let next_key = super::value::PropertyKey::String(root.well_known.next);
     let next = root.get_property_value(id, next_key)?;
     let mut rooted_next = root.push_temp_root(next);
@@ -139,6 +122,7 @@ where
         // `iter_next`'s own throw — per ECMA-262 §7.4.9 / §7.4.10 (IteratorStep /
         // IteratorStepValue), the spec sets `iteratorRecord.[[Done]] = true` and
         // propagates the completion WITHOUT invoking `IteratorClose` / `.return()`.
+        // IteratorNext step 5 also rejects a non-object result from the next method.
         let Some(elem) = ctx.vm.iter_next_with_method(iter, next)? else {
             return Ok(out);
         };
@@ -153,5 +137,23 @@ where
         }
         out.push(validator(&mut ctx, index, elem)?);
         index += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::{error::VmErrorKind, Vm};
+
+    #[test]
+    fn shared_drain_rejects_scalar_iterator_factory_result() {
+        let mut vm = Vm::new();
+        let iter = vm
+            .eval("({ [Symbol.iterator]() { return 42; } })[Symbol.iterator]()")
+            .unwrap();
+        let mut ctx = NativeContext::new_call(&mut vm.inner);
+        let error = webidl_iter_to_vec(&mut ctx, iter, usize::MAX, "cap exceeded", |_, _, v| Ok(v))
+            .unwrap_err();
+        assert!(matches!(error.kind, VmErrorKind::TypeError));
     }
 }

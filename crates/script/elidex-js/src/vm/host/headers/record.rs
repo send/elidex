@@ -26,14 +26,7 @@ pub(super) fn convert_record(
         let value = if obj.storage.get(key, &ctx.vm.shapes).is_some() {
             ctx.get_property_value(id, key)?
         } else {
-            // Boxed strings expose indexed values through numeric element access.
-            let lookup = if matches!(obj.kind, ObjectKind::StringWrapper(_)) {
-                parse_array_index_u32(ctx.vm.strings.get(name))
-                    .map_or(raw, |i| JsValue::Number(f64::from(i)))
-            } else {
-                raw
-            };
-            ctx.vm.get_element(JsValue::Object(id), lookup)?
+            ctx.vm.get_element(JsValue::Object(id), raw)?
         };
         entries.push(vec![name, to_byte_string(ctx, value)?]);
     }
