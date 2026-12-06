@@ -3,7 +3,9 @@
 //! Cubic-bezier inversion bisects the curve parameter. `steps()` implements all four
 //! jump positions from CSS Easing Functions Level 2.
 
-use std::fmt;
+use num_bigint::BigUint;
+use num_traits::Float;
+use std::{cmp::Ordering, fmt};
 
 /// A CSS `<easing-function>` value.
 ///
@@ -152,10 +154,11 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
         return x;
     }
 
-    // Near the upper endpoint, invert its distance from 1. Around the middle
-    // keep the original control points so reflecting cannot erase a small x2.
-    let centered = (0.25..=0.75).contains(&x);
-    let reflected = x > 0.75;
+    if x.is_nan() || !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
+        return f64::NAN;
+    }
+    // Near the upper endpoint, invert its distance from 1.
+    let reflected = x > 0.5;
     let (a, b, target) = if reflected {
         (1.0 - x2, 1.0 - x1, 1.0 - x)
     } else {
@@ -170,19 +173,20 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
             break mid;
         }
         let v = 1.0 - mid;
-        let residual = if centered {
-            // For controls (1, 0), x(u) - 1/2 = 4(u - 1/2)³. Add the
-            // Bernstein contributions of the actual control displacements
-            // directly to that residual, before adding any order-one value.
-            let perturbation = 3.0 * mid * v * (v * (a - 1.0) + mid * b);
-            (4.0 * (mid - 0.5).powi(3) - (target - 0.5)) + perturbation
+        let estimate = mid * (3.0 * v * (v * a + mid * b) + mid * mid);
+        // All Bernstein terms are nonnegative. Including complements, each
+        // term accumulates fewer than 12 roundings. Allow for subnormals too.
+        let error = 16.0 * f64::EPSILON * estimate + f64::from_bits(32);
+        let residual = estimate - target;
+        let sign = if residual.abs() > error {
+            estimate.total_cmp(&target)
         } else {
-            mid * (3.0 * v * (v * a + mid * b) + mid * mid) - target
+            exact_curve_cmp(mid, x1, x2, target, reflected)
         };
-        if residual < 0.0 {
-            lo = mid;
-        } else {
-            hi = mid;
+        match sign {
+            Ordering::Equal => break mid,
+            Ordering::Less => lo = mid,
+            Ordering::Greater => hi = mid,
         }
     };
     let (u, v) = if reflected {
@@ -191,6 +195,31 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
         (u, 1.0 - u)
     };
     u * (3.0 * v * (v * y1 + u * y2) + u * u)
+}
+
+/// Compare the Bernstein polynomial and the target on a common dyadic grid.
+/// Form reflected controls here too: their binary64 complements can be rounded.
+fn exact_curve_cmp(mid: f64, x1: f64, x2: f64, target: f64, reflected: bool) -> Ordering {
+    let parts = [mid, x1, x2, target].map(|x| x.integer_decode());
+    let unit = parts
+        .iter()
+        .filter(|p| p.0 != 0)
+        .map(|p| p.1)
+        .min()
+        .unwrap_or(0);
+    let one = BigUint::from(1u8) << u32::from(unit.unsigned_abs());
+    let [u, a, b, target] = parts.map(|(mantissa, exponent, _)| {
+        BigUint::from(mantissa) << u32::try_from(exponent - unit).unwrap_or(0)
+    });
+    let (a, b) = if reflected {
+        (&one - b, &one - a)
+    } else {
+        (a, b)
+    };
+    let v = &one - &u;
+    // After multiplying both sides by one⁴, all terms are integers.
+    let curve = &u * (3u8 * &v * (&v * a + &u * b) + &u * &u * &one);
+    curve.cmp(&(target * one.pow(3)))
 }
 
 /// Evaluate `steps()` at progress `t`.

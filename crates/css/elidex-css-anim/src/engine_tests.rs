@@ -823,6 +823,30 @@ fn transition_selects_interior_and_final_steps_at_their_boundaries() {
 }
 
 #[test]
+fn cubic_transition_preserves_integer_tie_at_exact_parameter() {
+    // At parameter 1/2, x = 3/16 + 1/8 and y = 3/8 + 1/8.
+    // Reflecting the x controls exercises inversion from the upper endpoint.
+    for (x1, x2, time) in [(0.0, 0.5, 0.3125), (0.5, 1.0, 0.6875)] {
+        let mut transition = TransitionInstance::new(
+            "order".into(),
+            CssValue::Number(0.0),
+            CssValue::Number(1.0),
+            1.0,
+            0.0,
+            TimingFunction::CubicBezier(x1, 0.0, x2, 1.0),
+        );
+        transition.elapsed = time;
+        let mut style = elidex_plugin::ComputedStyle::default();
+        crate::apply::apply_animated_value(
+            &mut style,
+            "order",
+            &transition.current_value().unwrap(),
+        );
+        assert_eq!(style.order, 1, "at {time}");
+    }
+}
+
+#[test]
 fn cubic_transition_near_stationary_midpoint() {
     let mut transition = TransitionInstance::new(
         "opacity".into(),
