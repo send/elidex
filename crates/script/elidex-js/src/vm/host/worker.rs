@@ -208,23 +208,9 @@ impl VmInner {
         }
     }
 
-    /// Terminate every registered dedicated worker and uncache its `Worker`
-    /// wrapper (the document-teardown half of WHATWG HTML §10.2.4 "terminate a
-    /// worker", driven from [`Vm::teardown_document`](crate::vm::Vm::teardown_document)). Uncaching
-    /// runs **while still bound** — mirroring the in-session `terminate()` /
-    /// close-drain cleanup — because the post-unbind drain early-returns on the
-    /// now-empty registry and would otherwise leave the wrappers GC-rooted.
+    /// Terminate the document's dedicated workers. Document teardown releases
+    /// their primary wrapper registrations together with the document's other wrappers.
     pub(in crate::vm) fn teardown_workers(&mut self) {
-        // Only live workers (still in the map) hold a cached wrapper —
-        // terminated ones were uncached at `terminate()` / close-drain time.
-        let live: Vec<Entity> = self.worker_entities.values().copied().collect();
-        if let Some(hd) = self.host_data.as_deref_mut() {
-            hd.wrapper_store
-                .retain(|key, _| key.kind != WrapperKind::ClosedWorker);
-            for entity in live {
-                hd.remove_wrapper(entity);
-            }
-        }
         self.worker_entities.clear();
         self.worker_registry.terminate_all();
     }

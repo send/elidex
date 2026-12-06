@@ -8,7 +8,8 @@
 //! [`super::VmInner::get_wrapper`] read / [`super::VmInner::set_wrapper`]
 //! eager-insert), one GC mark pass + one sweep pass dispatched by
 //! [`WrapperKind::mark_agent`] / [`WrapperKind::retain`], and one
-//! `retain` keeping only [`WrapperKind::Node`] on `Vm::unbind`.
+//! `retain` preserving primary and document-lifetime Service Worker registrations
+//! across batch unbinds.
 //!
 //! Each cache satisfied a Web IDL `[SameObject]` invariant: the same wrapper
 //! object must be returned on every access (`el.classList === el.classList`,
@@ -291,6 +292,12 @@ impl super::VmInner {
 }
 
 impl WrapperKind {
+    pub(crate) const PRIMARY: [Self; 2] = [Self::Node, Self::ClosedWorker];
+
+    pub(crate) fn is_primary(self) -> bool {
+        Self::PRIMARY.contains(&self)
+    }
+
     pub(crate) fn mark_agent(self) -> MarkAgent {
         match self {
             Self::Node => MarkAgent::StrongRoot,

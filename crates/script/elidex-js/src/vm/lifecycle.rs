@@ -109,9 +109,8 @@ impl Vm {
             // `_coll.length` reads `0`, `_coll.item(i)` reads `null`,
             // identical to the JS-still-bound-but-empty-tree case.
             self.inner.live_collection_states.clear();
-            // `#11-wrapper-identity-seam` — clear every NON-`Node`
-            // interned wrapper from the unified store, keeping the
-            // primary `Node` wrapper.  The Entity-keyed and
+            // Retain primary wrapper registrations, including a closed Worker's
+            // weak registration, across batches of the same document. The Entity-keyed and
             // ObjectId-keyed secondaries (classList / dataset / Attr /
             // inline+CSSOM style / the `[SameObject]` collections /
             // `<input>.files` FileList / DataTransferItem / …) all face
@@ -121,11 +120,9 @@ impl Vm {
             // previous DOM's cached wrapper.  Clearing them keeps
             // post-rebind lookups allocate-fresh.
             //
-            // The primary `Node` wrapper is INTENTIONALLY retained —
-            // node-wrapper identity (notably Window → `global_object`,
-            // see the `entity_bits = 0` reset above) must persist across
-            // bind→unbind→bind; the `bind_epoch` mechanism invalidates
-            // stale retained node wrappers instead of dropping them.
+            // Document teardown releases primary registrations. Rebinding to a
+            // different world without teardown can alias reused entity bits until
+            // the agent-scoped EcsDom World migration (B1).
             //
             // The Scope-owned `ServiceWorkerRegistration` / `ServiceWorker`
             // wrappers are ALSO retained (`#11-per-batch-unbind-document-
@@ -150,13 +147,11 @@ impl Vm {
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 use super::wrapper_intern::WrapperKind;
                 hd.wrapper_store.retain(|key, _| {
-                    matches!(
-                        key.kind,
-                        WrapperKind::Node
-                            | WrapperKind::ClosedWorker
-                            | WrapperKind::ServiceWorkerRegistration
-                            | WrapperKind::ServiceWorker
-                    )
+                    key.kind.is_primary()
+                        || matches!(
+                            key.kind,
+                            WrapperKind::ServiceWorkerRegistration | WrapperKind::ServiceWorker
+                        )
                 });
             }
             // D-9 events-modern-input (slot
@@ -566,6 +561,9 @@ impl Vm {
         // HTML §10.2.4 "terminate a worker" runs from document teardown) and
         // uncache their `Worker` wrappers while still bound.
         self.inner.teardown_workers();
+        if let Some(hd) = self.inner.host_data.as_deref_mut() {
+            hd.wrapper_store.retain(|key, _| !key.kind.is_primary());
+        }
 
         // Custom-Elements registry + `navigator.serviceWorker` client are
         // document-lifetime state (HTML §4.13.4 The CustomElementRegistry

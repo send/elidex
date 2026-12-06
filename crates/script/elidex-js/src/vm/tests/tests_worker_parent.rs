@@ -209,6 +209,72 @@ fn closed_worker_dispatch_keeps_original_target_and_receiver() {
 }
 
 #[test]
+fn closed_worker_registration_expires_on_document_teardown() {
+    use super::super::wrapper_intern::{WrapperKey, WrapperKind};
+    with_main_vm(|vm| {
+        vm.eval(r#"globalThis.w = new Worker("data:text/javascript,void 0")"#)
+            .unwrap();
+        let entity = *vm.inner.worker_entities.values().next().unwrap();
+        vm.eval("w.terminate()").unwrap();
+        let key = WrapperKey::entity(entity, WrapperKind::ClosedWorker);
+        assert!(vm.inner.get_wrapper(key).is_some());
+        vm.teardown_document();
+        assert!(vm.inner.get_wrapper(key).is_none());
+    });
+}
+
+fn with_retained_closed_worker(f: impl FnOnce(&mut Vm)) {
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = Url::parse(PAGE_URL).unwrap();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(
+        r#"globalThis.w = new Worker("data:text/javascript,void 0");
+               globalThis.cb = function() {}; w.onmessage = cb; w.terminate();"#,
+    )
+    .unwrap();
+    vm.unbind();
+    unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    assert!(eval_bool_on(&mut vm, "w.onmessage === cb"));
+    vm.unbind();
+    f(&mut vm);
+}
+
+#[test]
+fn closed_worker_handler_survives_batch_and_rejects_detached_entity() {
+    with_retained_closed_worker(|vm| {
+        let mut empty_session = SessionCore::new();
+        let mut empty_dom = EcsDom::new();
+        let doc = empty_dom.create_document_root();
+        unsafe { super::super::test_helpers::bind_vm(vm, &mut empty_session, &mut empty_dom, doc) };
+        let guard = UnbindOnDrop(vm);
+        assert!(eval_bool_on(
+            guard.0,
+            "try { w.onmessage; false } catch (err) { err instanceof TypeError && err.message.includes('detached') }",
+        ));
+    });
+}
+
+#[test]
+fn closed_worker_handlers_survive_only_their_own_world() {
+    with_retained_closed_worker(|vm| {
+        let mut replacement_session = SessionCore::new();
+        let mut replacement = EcsDom::new();
+        let doc = replacement.create_document_root();
+        // Reuse the original Worker's entity bits for an element with no JS wrapper.
+        replacement.create_window_root();
+        replacement.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
+        unsafe {
+            super::super::test_helpers::bind_vm(vm, &mut replacement_session, &mut replacement, doc)
+        };
+        let guard = UnbindOnDrop(vm);
+        assert!(eval_bool_on(guard.0, "w.onmessage !== cb"));
+    });
+}
+
+#[test]
 fn terminated_worker_retains_event_handler_access_until_collected() {
     with_main_vm(|vm| {
         let JsValue::Object(worker) = vm
