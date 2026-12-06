@@ -632,3 +632,5 @@ mod grammar_tests;
 
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod list_tests;

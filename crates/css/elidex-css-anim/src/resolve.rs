@@ -252,6 +252,87 @@ mod tests {
     }
 
     #[test]
+    fn timing_list_recovers_each_outer_item() {
+        use crate::timing::StepPosition::{JumpEnd, JumpStart};
+        use TimingFunction::{Linear, Steps};
+        for (css, expected) in [
+            (
+                "linear junk, steps(2,start)",
+                vec![Linear, Steps(2, JumpStart)],
+            ),
+            (
+                "linear, unknown(a,b), step-end",
+                vec![Linear, TimingFunction::EASE, Steps(1, JumpEnd)],
+            ),
+            (
+                "linear(0,1), step-end",
+                vec![TimingFunction::EASE, Steps(1, JumpEnd)],
+            ),
+            ("", vec![TimingFunction::EASE]),
+            ("linear,", vec![Linear, TimingFunction::EASE]),
+            (" steps(3) /*,*/, linear", vec![Steps(3, JumpEnd), Linear]),
+        ] {
+            for value in [
+                CssValue::RawTokens(css.into()),
+                CssValue::String(css.into()),
+            ] {
+                assert_eq!(resolve_timing_function_list(&value), expected, "{css}");
+            }
+        }
+        assert_eq!(
+            resolve_timing_function_list(&CssValue::Number(1.0)),
+            [TimingFunction::EASE]
+        );
+    }
+
+    #[test]
+    fn timing_list_cap_counts_outer_items() {
+        let mut css = "linear,".repeat(MAX_LIST_ITEMS - 1);
+        css.push_str("steps(2,start)");
+        for suffix in ["", ",ease"] {
+            let items =
+                resolve_timing_function_list(&CssValue::RawTokens(format!("{css}{suffix}")));
+            assert_eq!(items.len(), MAX_LIST_ITEMS);
+            assert_eq!(
+                items.last(),
+                Some(&TimingFunction::Steps(
+                    2,
+                    crate::timing::StepPosition::JumpStart
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn scalar_lists_preserve_one_position_for_nested_commas() {
+        let raw = |s: &str| CssValue::RawTokens(s.to_owned());
+        assert_eq!(
+            resolve_animation_names(&raw("a, f(1,2), b")),
+            ["a", "f(1,2)", "b"]
+        );
+        assert_eq!(
+            resolve_transition_property(&raw("f(1,2), opacity")).len(),
+            2
+        );
+        assert_eq!(
+            resolve_iteration_counts(&raw("f(1,2), infinite")),
+            [IterationCount::default(), IterationCount::Infinite]
+        );
+        assert_eq!(
+            resolve_animation_directions(&raw("f(1,2), reverse")),
+            [AnimationDirection::Normal, AnimationDirection::Reverse]
+        );
+        assert_eq!(
+            resolve_fill_modes(&raw("f(1,2), both")),
+            [AnimationFillMode::None, AnimationFillMode::Both]
+        );
+        assert_eq!(
+            resolve_play_states(&raw("f(1,2), paused")),
+            [PlayState::Running, PlayState::Paused]
+        );
+    }
+
+    #[test]
     fn resolve_timing_function_list_ease() {
         let fns = resolve_timing_function_list(&CssValue::String("ease".into()));
         assert_eq!(fns, vec![TimingFunction::EASE]);
