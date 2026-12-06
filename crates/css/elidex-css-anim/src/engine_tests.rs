@@ -266,6 +266,7 @@ fn engine_replace_transition_same_property() {
     );
     let cancel1 = engine.add_transition(1, t1);
     assert!(cancel1.is_empty(), "no previous transition to cancel");
+    tick(&mut engine, 0.5);
 
     // Replace with new transition for same property — should emit TransitionCancel
     let t2 = TransitionInstance::new(
@@ -277,14 +278,8 @@ fn engine_replace_transition_same_property() {
         TimingFunction::Linear,
     );
     let cancel2 = engine.add_transition(1, t2);
-    assert_eq!(
-        cancel2.len(),
-        2,
-        "pending run precedes the outgoing cancellation"
-    );
-    assert!(matches!(
-        &cancel2[1].1,
-        AnimationEvent::Transition(TransitionEventData { kind: TransitionEventKind::Cancel, property, .. }) if property == "opacity"
+    assert!(matches!(&cancel2[..],
+        [(_, AnimationEvent::Transition(TransitionEventData { kind: TransitionEventKind::Cancel, property, .. }))] if property == "opacity"
     ));
 
     assert_eq!(engine.active_transitions().len(), 1);

@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn effects_removed_before_their_first_frame_emit_no_events() {
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes z {to {color:red}} div {opacity:1;transition-property:none} .on {opacity:0;transition-property:opacity;transition-duration:5s;animation:z 5s linear}");
+    let origin = clock(&mut p);
+    let e = p.dom.query_by_tag("div")[0];
+    p.advance_animation_frame(origin + Duration::from_secs(1));
+    p.dom.set_attribute(e, "class", "on");
+    re_render(&mut p);
+    {
+        let target = p.dom.world().get::<&ActiveAnimations>(e).unwrap();
+        assert_eq!(target.active_transitions().len(), 1);
+        assert_eq!(target.active_animations().len(), 1);
+    }
+    p.dom.remove_attribute(e, "class");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    let names: Vec<_> = frames(&p)
+        .into_iter()
+        .map(|(_, event)| anim_event_to_payload(&event).0)
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn zero_duration_edit_respects_fill_at_frozen_time() {
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes z {from {opacity:0} to {opacity:1}} div {opacity:0.35;animation:z 10s linear} .zero {animation-duration:0s;animation-fill-mode:none}");
+    let origin = clock(&mut p);
+    let e = p.dom.query_by_tag("div")[0];
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    p.dom.set_attribute(e, "class", "zero");
+    re_render(&mut p);
+    let before = p.dom.world().get::<&ComputedStyle>(e).unwrap().opacity;
+    p.advance_animation_frame(origin + Duration::from_secs(3));
+    let trace: Vec<_> = frames(&p)
+        .into_iter()
+        .map(|(_, event)| anim_event_to_payload(&event).0)
+        .collect();
+    assert_eq!(trace, ["animationend"]);
+    re_render(&mut p);
+    let after = p.dom.world().get::<&ComputedStyle>(e).unwrap().opacity;
+    assert_eq!((before, after), (0.35, 0.35));
+}
+
+#[test]
 fn paused_survivor_retimes_at_held_time() {
     use elidex_css_anim::engine::AnimationEventKind::End;
     let mut p = build_pipeline_interactive("<div></div>",

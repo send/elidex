@@ -271,7 +271,8 @@ fn cancel_animations_by_name_selective() {
     let css = "@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } \
                @keyframes slideUp { from { opacity: 0; } to { opacity: 1; } } \
                div { animation-name: fadeIn, slideUp; animation-duration: 1s, 2s; }";
-    let result = build_pipeline_interactive(html, css);
+    let mut result = build_pipeline_interactive(html, css);
+    result.tick_animations(0.0);
 
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();

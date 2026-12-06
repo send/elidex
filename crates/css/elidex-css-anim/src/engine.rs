@@ -152,9 +152,7 @@ impl ActiveAnimations {
             if t.property != transition.property {
                 return true;
             }
-            if !t.finished {
-                push_transition_cancellation(&mut cancel_events, entity, t);
-            }
+            push_transition_cancellation(&mut cancel_events, entity, t);
             false
         });
         self.completed_transitions.remove(&transition.property);
@@ -357,7 +355,7 @@ impl ActiveAnimations {
                 anim.elapsed += dt;
             }
             let active_time = anim.elapsed - f64::from(anim.delay());
-            let total = Self::total_active_duration(anim);
+            let total = anim.active_duration();
             let phase = if active_time < 0.0 {
                 AnimationPhase::Before
             } else if active_time >= total {
@@ -417,17 +415,6 @@ impl ActiveAnimations {
                 }
                 _ => {}
             }
-        }
-    }
-
-    /// Compute the total active duration for an animation.
-    fn total_active_duration(anim: &AnimationInstance) -> f64 {
-        if anim.duration() == 0.0 {
-            return 0.0;
-        }
-        match anim.iteration_count() {
-            crate::style::IterationCount::Number(n) => f64::from(n) * f64::from(anim.duration()),
-            crate::style::IterationCount::Infinite => f64::INFINITY,
         }
     }
 
@@ -504,7 +491,7 @@ impl ActiveAnimations {
 
     /// Cancel all running animations for an entity, emitting `animationcancel` events.
     ///
-    /// Returns cancel events for all non-finished animations. Used when
+    /// Returns cancel events for animations sampled before or within their active interval. Used when
     /// `display: none` is set or `animation-name` changes.
     #[must_use]
     pub fn cancel_animations(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
@@ -515,7 +502,7 @@ impl ActiveAnimations {
     pub fn cancel_all(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
         self.completed_transitions.clear();
         let mut events = self.cancel_animations(entity);
-        for trans in self.transitions.drain(..).filter(|t| !t.finished) {
+        for trans in self.transitions.drain(..) {
             push_transition_cancellation(&mut events, entity, &trans);
         }
         events
@@ -544,9 +531,12 @@ impl ActiveAnimations {
             if !matches(anim) {
                 return true;
             }
-            if !anim.is_finished() {
-                let elapsed_time = (anim.elapsed - f64::from(anim.delay()))
-                    .clamp(0.0, Self::total_active_duration(anim));
+            if matches!(
+                anim.last_frame_phase,
+                Some(AnimationPhase::Before | AnimationPhase::Active(_))
+            ) {
+                let elapsed_time =
+                    (anim.elapsed - f64::from(anim.delay())).clamp(0.0, anim.active_duration());
                 events.push((
                     entity,
                     AnimationEvent::Animation(AnimationEventData {
@@ -570,19 +560,12 @@ fn push_transition_cancellation(
     entity: EntityId,
     transition: &TransitionInstance,
 ) {
-    let delay = f64::from(transition.delay);
-    let duration = f64::from(transition.duration);
-    if !transition.run_event_dispatched {
-        let initial = (-delay).clamp(0.0, duration);
-        push_transition_event(
-            events,
-            entity,
-            TransitionEventKind::Run,
-            transition,
-            initial,
-        );
+    // CSS Transitions 2 §5.1: cancellation requires a sampled non-idle, non-after phase.
+    if !transition.run_event_dispatched || transition.finished {
+        return;
     }
-    let elapsed = (transition.elapsed - delay).clamp(0.0, duration);
+    let elapsed = (transition.elapsed - f64::from(transition.delay))
+        .clamp(0.0, f64::from(transition.duration));
     push_transition_event(
         events,
         entity,

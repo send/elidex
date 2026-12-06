@@ -327,6 +327,14 @@ fn selected_document_ticks_and_drains_without_consuming_another_document() {
         p.dom.world().get::<&ComputedStyle>(b).unwrap().font_size,
         27.0
     );
+    // Activate the second document so both outgoing effects have a sampled
+    // phase and each document owns a cancellation to drain below.
+    p.document = second;
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    assert!(
+        matches!(&frames(&p)[..], [(id, AnimationEvent::Animation(event))]
+        if *id == b.to_bits().get() && event.kind == elidex_css_anim::engine::AnimationEventKind::Start)
+    );
     assert!(p.dom.destroy_entity(a));
     assert!(p.dom.destroy_entity(b));
     let mut stamp = origin + Duration::from_secs(1);

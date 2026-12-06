@@ -132,6 +132,14 @@ impl AnimationInstance {
         self.last_frame_phase == Some(AnimationPhase::After)
     }
 
+    pub(crate) fn active_duration(&self) -> f64 {
+        match self.iteration_count() {
+            _ if self.duration() == 0.0 => 0.0,
+            IterationCount::Number(n) => f64::from(n) * f64::from(self.duration()),
+            IterationCount::Infinite => f64::INFINITY,
+        }
+    }
+
     /// Compute the current iteration progress (0.0..=1.0), accounting for
     /// direction and iteration count.
     ///
@@ -154,21 +162,9 @@ impl AnimationInstance {
             };
         }
 
-        if self.spec.duration <= 0.0 {
-            // CSS Animations §3.9: zero-duration animations still respect
-            // direction and fill-mode. The final iteration's directed progress
-            // determines the output value.
-            return Some(self.directed_progress(self.final_iteration(), 1.0));
-        }
-
-        let dur = f64::from(self.spec.duration);
-        let total_duration = match self.spec.iteration_count {
-            IterationCount::Number(n) => f64::from(n) * dur,
-            IterationCount::Infinite => f64::INFINITY,
-        };
-
-        if active_time >= total_duration {
-            // Finished
+        // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: zero duration
+        // enters the after phase at the delay boundary, with the usual fill rules.
+        if active_time >= self.active_duration() {
             return match self.spec.fill_mode {
                 AnimationFillMode::Forwards | AnimationFillMode::Both => {
                     let final_iteration = self.final_iteration();
@@ -176,7 +172,7 @@ impl AnimationInstance {
                         IterationCount::Number(n) => n,
                         IterationCount::Infinite => 1.0,
                     };
-                    let raw = if (iteration_n - iteration_n.round()).abs() < 1e-6 {
+                    let raw = if iteration_n != 0.0 && iteration_n.fract() == 0.0 {
                         1.0
                     } else {
                         iteration_n.fract()
@@ -188,6 +184,7 @@ impl AnimationInstance {
             };
         }
 
+        let dur = f64::from(self.spec.duration);
         #[allow(clippy::cast_sign_loss)]
         let iteration = (active_time / dur).floor().min(f64::from(u32::MAX)) as u32;
         let raw_progress = ((active_time % dur) / dur) as f32;
@@ -435,14 +432,20 @@ mod tests {
 
     #[test]
     fn animation_zero_duration() {
-        let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(1.0),
-            AnimationDirection::Normal,
-            AnimationFillMode::None,
-        );
-        assert_eq!(anim.progress(), Some(1.0));
+        use AnimationFillMode::{Backwards, Both, Forwards, None as NoFill};
+        for (fill, before, after) in [
+            (NoFill, None, None),
+            (Backwards, Some(0.0), None),
+            (Forwards, None, Some(1.0)),
+            (Both, Some(0.0), Some(1.0)),
+        ] {
+            for count in [IterationCount::Number(1.0), IterationCount::Infinite] {
+                let mut anim = make_anim(0.0, 1.0, count, AnimationDirection::Normal, fill);
+                assert_eq!(anim.progress(), before);
+                anim.elapsed = 1.0;
+                assert_eq!(anim.progress(), after);
+            }
+        }
     }
 
     // S3-5: Zero-duration animation should still respect direction.
@@ -454,10 +457,24 @@ mod tests {
             0.0,
             IterationCount::Number(1.0),
             AnimationDirection::Reverse,
-            AnimationFillMode::None,
+            AnimationFillMode::Forwards,
         );
         // direction:reverse → 1.0 - 1.0 = 0.0
         assert_eq!(anim.progress(), Some(0.0));
+    }
+
+    #[test]
+    fn zero_duration_after_fill_uses_the_final_iteration_fraction() {
+        for (count, expected) in [(0.0, 0.0), (2.25, 0.25)] {
+            let anim = make_anim(
+                0.0,
+                -1.0,
+                IterationCount::Number(count),
+                AnimationDirection::Normal,
+                AnimationFillMode::Forwards,
+            );
+            assert_eq!(anim.progress(), Some(expected));
+        }
     }
 
     #[test]
@@ -467,7 +484,7 @@ mod tests {
             0.0,
             IterationCount::Number(2.0),
             AnimationDirection::Alternate,
-            AnimationFillMode::None,
+            AnimationFillMode::Both,
         );
         // 2 iterations, alternate: final iteration is 1 (reversed) → 1.0 - 1.0 = 0.0
         assert_eq!(anim.progress(), Some(0.0));
