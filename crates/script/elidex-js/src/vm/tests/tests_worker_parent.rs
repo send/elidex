@@ -275,6 +275,62 @@ fn closed_worker_handlers_survive_only_their_own_world() {
 }
 
 #[test]
+fn closed_worker_handler_not_returned_from_reused_entity_with_own_handler() {
+    // Same fixture as `with_retained_closed_worker`, inlined to capture the
+    // Worker entity (`worker_entities` is cleared on unbind).
+    let mut vm = Vm::new();
+    vm.inner.navigation.current_url = Url::parse(PAGE_URL).unwrap();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc0 = dom.create_document_root();
+    unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc0) };
+    vm.eval(
+        r#"globalThis.w = new Worker("data:text/javascript,void 0");
+               globalThis.cb = function() {}; w.onmessage = cb;"#,
+    )
+    .unwrap();
+    let worker_entity = *vm.inner.worker_entities.values().next().unwrap();
+    vm.eval("w.terminate()").unwrap();
+    vm.unbind();
+    unsafe { super::super::test_helpers::bind_vm(&mut vm, &mut session, &mut dom, doc0) };
+    assert!(eval_bool_on(&mut vm, "w.onmessage === cb"));
+    vm.unbind();
+    {
+        let vm = &mut vm;
+        let mut replacement_session = SessionCore::new();
+        let mut replacement = EcsDom::new();
+        let doc = replacement.create_document_root();
+        // Reuse the original Worker's entity bits for an element that is
+        // reachable from JS (child of the document) and carries its own handler.
+        replacement.create_window_root();
+        let reusing =
+            replacement.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
+        assert_eq!(reusing.to_bits(), worker_entity.to_bits());
+        assert!(replacement.append_child(doc, reusing));
+        unsafe {
+            super::super::test_helpers::bind_vm(vm, &mut replacement_session, &mut replacement, doc)
+        };
+        let guard = UnbindOnDrop(vm);
+        assert!(eval_bool_on(
+            guard.0,
+            "globalThis.cb2 = function() {}; document.firstChild.onclick = cb2; \
+             document.firstChild.onclick === cb2",
+        ));
+        eprintln!(
+            "REUSED-HANDLER w.onmessage: === cb2 -> {:?}; === null -> {:?}; === cb -> {:?}; result -> {}",
+            guard.0.eval("try { w.onmessage === cb2 } catch (e) { 'throw' }").ok(),
+            guard.0.eval("try { w.onmessage === null } catch (e) { 'throw' }").ok(),
+            guard.0.eval("try { w.onmessage === cb } catch (e) { 'throw' }").ok(),
+            eval_bool_on(
+                guard.0,
+                "try { w.onmessage; true } catch (e) { false }"
+            ),
+        );
+        assert!(eval_bool_on(guard.0, "w.onmessage !== cb"));
+    }
+}
+
+#[test]
 fn terminated_worker_retains_event_handler_access_until_collected() {
     with_main_vm(|vm| {
         let JsValue::Object(worker) = vm
