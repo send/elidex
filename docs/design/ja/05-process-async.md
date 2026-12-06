@@ -276,9 +276,11 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         if vsync_ready() {
             // requestAnimationFrameコールバック
             for cb in animation_frame_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session, &mut dom);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
-            script_engine.drain_microtasks(&mut session);
 
             // Style → Layout → Paint → コンポジタスレッドに送信（第6章）
             run_style_system(&dom);
@@ -290,7 +292,10 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         // ── Phase 4: アイドルワーク────────────────────────────
         if has_idle_time() {
             for cb in idle_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session, &mut dom);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
         }
 
@@ -302,7 +307,7 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 }
 ```
 
-この疑似コードは第13章の task・microtask checkpoint・描画の順と、I/O・IPC を収集する位置を示す。レンダラーが各 phase を駆動し、待機中の I/O ポーリングを tokio に委ねる。
+この疑似コードは第13章の task・microtask checkpoint・描画の順と、I/O・IPC を収集する位置を示す。レンダラーが各 phase を駆動し、待機中の I/O ポーリングを tokio に委ねる。 各コールバックの終了時に実行コンテキストスタックが空になれば、次のコールバックの前に microtask checkpoint を実行する。[HTML のスクリプト実行後の後処理](https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script)
 
 ### 5.4.3 非同期ランタイムトレイト抽象化
 

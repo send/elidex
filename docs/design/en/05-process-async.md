@@ -276,9 +276,11 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         if vsync_ready() {
             // requestAnimationFrame callbacks
             for cb in animation_frame_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session, &mut dom);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
-            script_engine.drain_microtasks(&mut session);
 
             // Style → Layout → Paint → submit to compositor thread (Ch. 6)
             run_style_system(&dom);
@@ -290,7 +292,10 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         // ── Phase 4: Idle work ───────────────────────────────────────
         if has_idle_time() {
             for cb in idle_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session, &mut dom);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
         }
 
@@ -302,7 +307,7 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 }
 ```
 
-This sketch places I/O and IPC collection around the task, microtask checkpoint and rendering phases described in Chapter 13. The renderer drives those phases and delegates I/O polling to tokio while it waits.
+This sketch places I/O and IPC collection around the task, microtask checkpoint and rendering phases described in Chapter 13. The renderer drives those phases and delegates I/O polling to tokio while it waits. Callback cleanup performs a microtask checkpoint before the next callback whenever the JavaScript execution context stack becomes empty. [HTML script cleanup](https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script)
 
 ### 5.4.3 Async Runtime Trait Abstraction
 

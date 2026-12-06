@@ -42,7 +42,7 @@ JS と Wasm のどちらも同じ操作を通り、呼び出した agent への�
 ## 13.3 イベントループとの統合
 
 1. レンダラーは各 task source から仕事を集める。イベントループはスケジューリング方針に従って実行可能な task を選び、ECS を所有するスレッドで実行する。DOM・CSSOM の操作は microtask からの呼び出しも含め、スクリプトの実行中に同期に適用する。
-2. 変更時に対象を監視する observer のキューにレコードを積む。agent で通知 microtask が予約済みなら、後のレコードもその配信の対象に加わる。未予約ならその場で予約する。microtask checkpoint では途中で追加されたものも含め、キューが空になるまで先頭から実行する。通知の予約がまだない場合、監視対象の変更より前に積まれた Promise reaction は通知より先に、変更の後に積まれた reaction は通知より後に走る。[DOM の通知 microtask の予約](https://dom.spec.whatwg.org/#queue-a-mutation-observer-compound-microtask)・[HTML の microtask checkpoint](https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint)
+2. 変更に関心のある observer がいなければ、レコードを積む処理は通知を予約せずに戻る。該当する observer がいれば、その各キューにレコードを積む。agent で通知 microtask が予約済みなら、後のレコードもその配信の対象に加わる。未予約ならその場で予約する。microtask checkpoint では途中で追加されたものも含め、キューが空になるまで先頭から実行する。通知の予約がまだない場合、監視対象の変更より前に積まれた Promise reaction は通知より先に、変更の後に積まれた reaction は通知より後に走る。[DOM のレコードのキューイング](https://dom.spec.whatwg.org/#queue-a-mutation-record)・[DOM の通知 microtask の予約](https://dom.spec.whatwg.org/#queue-a-mutation-observer-compound-microtask)・[HTML の microtask checkpoint](https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint)
 3. 描画の機会には、設計上、style・layout・paint の前に animation frame のコールバックを走らせる。その中の書き込みも同期に適用する。レンダラーは document の版と、アニメーション・スクロール・canvas などの明示的な描画入力を確認して再描画を判断し、できた DisplayList を compositor に渡す。時間が残れば idle callback を実行できる。frame と idle のコールバックの phase は設計上の目標で、`M4-13:#raf-tick` が扱う。
 
 スクリプトと checkpoint が終わった状態をレンダラーが一貫して観測できるのは、各 phase の所有者が決まっているためである。IPC・I/O の収集と次のイベントまでの待機を含む全体の位置付けは第5章 §5.4.2 に示す。

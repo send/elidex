@@ -58,7 +58,7 @@ The main thread is the single owner of the ECS DOM. All DOM mutations, script ex
 
 | Responsibility | Details |
 | --- | --- |
-| ECS DOM ownership | Sole writer. All component mutations go through ScriptSession flush. |
+| ECS DOM ownership | The main thread owns the ECS DOM. Shared ScriptSession operations apply script mutations synchronously (Chapter 13). |
 | Script execution | Boa (Phase 1–3) or elidex-js (Phase 4+). Single-threaded JS semantics. |
 | Event loop | 5-phase loop: collect → JS → render → idle → wait (Ch. 5). |
 | Style initiation | Kicks off parallel style resolution on rayon pool, waits for completion. |
@@ -439,7 +439,7 @@ The ECS stores all DOM and rendering state as components on entities. Different 
 | --- | --- | --- | --- | --- |
 | DOM structure (Parent, Children, NextSibling) | Read/Write | Read (during style) | No access | No access |
 | Attributes | Read/Write | Read (during style) | No access | No access |
-| ComputedStyle | Write (via flush), Read | **Write** (parallel style) | Read (B: via DL, C: direct) | No access |
+| ComputedStyle | Write (style resolution), Read | **Write** (parallel style) | Read (B: via DL, C: direct) | No access |
 | LayoutResult (position, size) | Write (layout), Read | **Write** (parallel layout) | Read (B: via DL, C: direct) | No access |
 | Layer (compositing hints) | Write (paint) | Write (parallel paint) | Read (B: via DL, C: direct) | No access |
 | ScrollState | Read/Write | No access | **Write** (compositor scroll) | No access |
@@ -454,7 +454,7 @@ Event Loop Phase          Active Threads on ECS
 ─────────────────────────────────────────────────
 Phase 1: Collect events   Main (read IPC)         Compositor (independent)
 Phase 2: JS execution     Main (read/write via SS) Compositor (independent)
-Phase 2: Session flush    Main (write components)  Compositor (independent)
+Phase 2: Microtasks       Main (run queued work)   Compositor (independent)
 Phase 3a: Style           rayon (write styles)     Compositor (read old frame)
 Phase 3b: Layout          rayon (write layout)     Compositor (read old frame)
 Phase 3c: Paint           Main+rayon (write layers) Compositor (read old frame)

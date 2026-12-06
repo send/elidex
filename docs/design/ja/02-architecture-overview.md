@@ -45,7 +45,7 @@ elidex/
 │   └── elidex-a11y/          # アクセシビリティツリー生成
 ├── elidex-script/             # スクリプティングレイヤー
 │   ├── elidex-script-session/ # ScriptSession: 統一的なScript ↔ ECS境界
-│   │                          #   同期操作、効果の引き渡し、エンティティの番号
+│   │                          #   同期操作、操作順の効果の引き渡し、エンティティの番号
 │   ├── elidex-js/            # 自前JSエンジン（ES2020+コア、Rust製）
 │   ├── elidex-js-compat/     # ESレガシーセマンティクス（Annex B、var quirks）
 │   ├── elidex-js/ # Boaブリッジ（Phase 1-3フォールバック）
