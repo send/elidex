@@ -1082,7 +1082,7 @@ pub(crate) struct VmInner {
     /// `<option>` elements.
     #[cfg(feature = "engine")]
     pub(crate) html_datalist_prototype: Option<ObjectId>,
-    /// `HTMLOutputElement.prototype` (HTML §4.10.13).  Carries
+    /// `HTMLOutputElement.prototype` (HTML §4.10.12).  Carries
     /// `htmlFor` (`[SameObject, PutForwards=value]` DOMTokenList) +
     /// `form` / `name` / `type` / `defaultValue` / `value` (state
     /// machine via [`elidex_ecs::OutputDefaultValue`] +
