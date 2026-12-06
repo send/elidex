@@ -14,7 +14,7 @@ use std::{cmp::Ordering, fmt};
 pub enum TimingFunction {
     /// Cubic bezier curve `cubic-bezier(x1, y1, x2, y2)`.
     /// Per CSS Easing Functions L1 §2.2, x1 and x2 must be in [0, 1].
-    /// Validated at parse time; no runtime check.
+    /// Parsing validates the controls. The interior solver also checks their range.
     CubicBezier(f32, f32, f32, f32),
     /// `steps(count, position)`.
     Steps(u32, StepPosition),
@@ -167,10 +167,14 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
     let u = loop {
         let mid = lo.midpoint(hi);
-        // Exhausting the representable parameter bracket bounds the output
-        // even where an x-space epsilon would accept a large y error.
+        // No representable parameter remains inside the bracket. The curve
+        // at the exact halfway point tells us which endpoint is nearest.
         if mid == lo || mid == hi {
-            break mid;
+            break match exact_curve_cmp([lo, hi], x1, x2, target, reflected) {
+                Ordering::Less => hi,
+                Ordering::Greater => lo,
+                Ordering::Equal => mid, // f64::midpoint rounded the tie to even.
+            };
         }
         let v = 1.0 - mid;
         let estimate = mid * (3.0 * v * (v * a + mid * b) + mid * mid);
@@ -181,7 +185,7 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
         let sign = if residual.abs() > error {
             estimate.total_cmp(&target)
         } else {
-            exact_curve_cmp(mid, x1, x2, target, reflected)
+            exact_curve_cmp([mid, mid], x1, x2, target, reflected)
         };
         match sign {
             Ordering::Equal => break mid,
@@ -197,20 +201,23 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     u * (3.0 * v * (v * y1 + u * y2) + u * u)
 }
 
-/// Compare the Bernstein polynomial and the target on a common dyadic grid.
+/// Compare the Bernstein polynomial at the exact midpoint of the endpoints
+/// with the target on a common dyadic grid. Equal endpoints sample a single point.
 /// Form reflected controls here too: their binary64 complements can be rounded.
-fn exact_curve_cmp(mid: f64, x1: f64, x2: f64, target: f64, reflected: bool) -> Ordering {
-    let parts = [mid, x1, x2, target].map(|x| x.integer_decode());
+fn exact_curve_cmp([lo, hi]: [f64; 2], x1: f64, x2: f64, target: f64, reflected: bool) -> Ordering {
+    let parts = [lo, hi, x1, x2, target].map(|x| x.integer_decode());
     let unit = parts
         .iter()
         .filter(|p| p.0 != 0)
         .map(|p| p.1)
         .min()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        - 1; // One extra fractional bit represents the midpoint exactly.
     let one = BigUint::from(1u8) << u32::from(unit.unsigned_abs());
-    let [u, a, b, target] = parts.map(|(mantissa, exponent, _)| {
+    let [lo, hi, a, b, target] = parts.map(|(mantissa, exponent, _)| {
         BigUint::from(mantissa) << u32::try_from(exponent - unit).unwrap_or(0)
     });
+    let u = (lo + hi) >> 1u8;
     let (a, b) = if reflected {
         (&one - b, &one - a)
     } else {

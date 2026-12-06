@@ -823,6 +823,24 @@ fn transition_selects_interior_and_final_steps_at_their_boundaries() {
 }
 
 #[test]
+fn cubic_transition_rounds_the_inverse_before_interpolating_order() {
+    let mut transition = TransitionInstance::new(
+        "order".into(),
+        CssValue::Number(0.0),
+        CssValue::Number(1.0),
+        1.0,
+        0.0,
+        TimingFunction::CubicBezier(0.0, 5.0, 0.0, -4.0),
+    );
+    // x(u) = u³. At this time the inverse rounds to nextUp(0.5),
+    // whose eased value falls just below the integer rounding threshold.
+    transition.elapsed = 0.125_f64.next_up().next_up();
+    let mut style = elidex_plugin::ComputedStyle::default();
+    crate::apply::apply_animated_value(&mut style, "order", &transition.current_value().unwrap());
+    assert_eq!(style.order, 0);
+}
+
+#[test]
 fn cubic_transition_preserves_integer_tie_at_exact_parameter() {
     // At parameter 1/2, x = 3/16 + 1/8 and y = 3/8 + 1/8.
     // Reflecting the x controls exercises inversion from the upper endpoint.
