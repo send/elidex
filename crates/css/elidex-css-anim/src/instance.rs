@@ -153,14 +153,14 @@ impl AnimationInstance {
         let after = active_time >= self.active_duration();
         // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: a zero-duration
         // effect goes directly from before to after, including for infinite count.
-        let overall = if active_time < 0.0 {
+        let (simple, odd_iteration) = if active_time < 0.0 {
             if !matches!(
                 self.fill_mode(),
                 AnimationFillMode::Backwards | AnimationFillMode::Both
             ) {
                 return None;
             }
-            0.0
+            (0.0, Some(false))
         } else if after {
             if !matches!(
                 self.fill_mode(),
@@ -168,36 +168,34 @@ impl AnimationInstance {
             ) {
                 return None;
             }
+            // Web Animations 1 §§4.7.4–5: iteration-start is zero. At a whole
+            // nonzero count the final sample belongs to the preceding iteration.
             match self.iteration_count() {
-                IterationCount::Number(n) => f64::from(n),
-                IterationCount::Infinite => f64::INFINITY,
+                IterationCount::Number(n) => {
+                    let count = f64::from(n);
+                    let fraction = count.fract();
+                    let at_end = count > 0.0 && fraction == 0.0;
+                    let odd = (count.floor() % 2.0 != 0.0) ^ at_end;
+                    (if at_end { 1.0 } else { fraction }, Some(odd))
+                }
+                IterationCount::Infinite => (1.0, None),
             }
         } else {
-            active_time / f64::from(self.duration())
+            // Reduce time before dividing. A large quotient can lose both
+            // the partial iteration and the parity of the whole iterations.
+            let duration = f64::from(self.duration());
+            let simple = (active_time % duration) / duration;
+            let odd = active_time % (2.0 * duration) >= duration;
+            (simple, Some(odd))
         };
 
-        // Web Animations 1 §4.7.4: iteration-start is zero for CSS animations.
-        let fraction = if overall.is_infinite() {
-            0.0
-        } else {
-            overall.fract()
-        };
-        let at_iteration_end = after && overall > 0.0 && fraction == 0.0;
-        let simple = if at_iteration_end { 1.0 } else { fraction };
-        // §4.7.5–6: at a finite iteration end use the preceding index. Flip
-        // parity directly so large whole counts do not lose the subtraction.
-        // An infinite current iteration selects forwards for either alternating direction.
+        // §4.7.6: an infinite current iteration selects forwards for both
+        // alternating directions.
         let reversed = match self.direction() {
             AnimationDirection::Normal => false,
             AnimationDirection::Reverse => true,
-            direction => {
-                if overall.is_infinite() {
-                    false
-                } else {
-                    let odd_index = (overall.floor() % 2.0 != 0.0) ^ at_iteration_end;
-                    odd_index ^ (direction == AnimationDirection::AlternateReverse)
-                }
-            }
+            AnimationDirection::Alternate => odd_iteration == Some(true),
+            AnimationDirection::AlternateReverse => odd_iteration == Some(false),
         };
         let directed = if reversed { 1.0 - simple } else { simple };
         Some(directed as f32)
@@ -427,9 +425,82 @@ mod tests {
                             "{count:?} {direction:?} {fill:?} at {time}"
                         );
                     }
+                    for delay in [0.0, -1.0] {
+                        let anim = make_anim(0.0, delay, count, direction, fill);
+                        assert_eq!(
+                            anim.progress(),
+                            at_end,
+                            "{count:?} {direction:?} {fill:?} delay {delay}"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn large_negative_delay_preserves_active_iteration_fraction() {
+        for (direction, expected) in [
+            (AnimationDirection::Normal, 2.0 / 3.0),
+            (AnimationDirection::Reverse, 1.0 / 3.0),
+            (AnimationDirection::Alternate, 2.0 / 3.0),
+            (AnimationDirection::AlternateReverse, 1.0 / 3.0),
+        ] {
+            let anim = make_anim(
+                3.0,
+                -2.0_f32.powi(55),
+                IterationCount::Infinite,
+                direction,
+                AnimationFillMode::None,
+            );
+            // 2^55 modulo six is two: two seconds into an even iteration.
+            assert_eq!(anim.progress(), Some(expected), "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn iteration_progress_at_numeric_boundaries() {
+        use AnimationDirection::{Alternate, AlternateReverse, Normal, Reverse};
+        use IterationCount::{Infinite, Number};
+
+        // All samples use local time zero and both fill. The expected columns
+        // are normal, reverse, alternate and alternate-reverse respectively.
+        let mut mismatches = Vec::new();
+        for (duration, delay, count, expected) in [
+            (3.0, f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (3.0, 0.0, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (3.0, -3.0, Infinite, [0.0, 1.0, 1.0, 0.0]),
+            (
+                3.0,
+                -4.0,
+                Infinite,
+                [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
+            // 2^56 is four modulo six: one second into an odd iteration.
+            (
+                3.0,
+                -2.0_f32.powi(56),
+                Infinite,
+                [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
+            (3.0, -f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (f32::from_bits(1), -f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (f32::MAX, -f32::MAX, Infinite, [0.0, 1.0, 1.0, 0.0]),
+            (3.0, -f32::MAX, Number(2.25), [0.25, 0.75, 0.25, 0.75]),
+            (0.0, -0.0, Infinite, [1.0, 0.0, 1.0, 1.0]),
+            (0.0, 0.0, Number(0.0), [0.0, 1.0, 0.0, 1.0]),
+        ] {
+            for (direction, value) in [Normal, Reverse, Alternate, AlternateReverse]
+                .into_iter()
+                .zip(expected)
+            {
+                let anim = make_anim(duration, delay, count, direction, AnimationFillMode::Both);
+                if anim.progress() != Some(value) {
+                    mismatches.push((duration, delay, count, direction, anim.progress(), value));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "{mismatches:?}");
     }
 
     #[test]

@@ -2,6 +2,26 @@
 use super::*;
 
 #[test]
+fn large_negative_delay_samples_the_partial_iteration_on_creation() {
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+         div { animation: fade 3s linear -36028797018963968s infinite }",
+    );
+    let origin = clock(&mut p);
+    p.advance_animation_frame(origin);
+    re_render(&mut p);
+    let element = p.dom.query_by_tag("div")[0];
+    let opacity = p
+        .dom
+        .world()
+        .get::<&ComputedStyle>(element)
+        .unwrap()
+        .opacity;
+    assert!((opacity - 2.0 / 3.0).abs() < f32::EPSILON, "{opacity}");
+}
+
+#[test]
 fn zero_duration_infinite_alternate_reverse_fills_forwards() {
     let mut p = build_pipeline_interactive("<div></div>",
         "@keyframes z {from {opacity:0} to {opacity:1}} div {opacity:0.35;animation:z 10s linear infinite alternate-reverse forwards} .zero {animation-duration:0s}");
