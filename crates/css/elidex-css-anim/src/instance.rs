@@ -150,94 +150,57 @@ impl AnimationInstance {
     pub fn progress(&self) -> Option<f32> {
         self.start_time?;
         let active_time = self.elapsed - f64::from(self.spec.delay);
-
-        if active_time < 0.0 {
-            // In delay phase
-            return match self.spec.fill_mode {
-                AnimationFillMode::Backwards | AnimationFillMode::Both => {
-                    // CSS Animations §3.9: directed progress (timing applied per-interval).
-                    Some(self.directed_progress(0, 0.0))
-                }
-                _ => None,
-            };
-        }
-
-        // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: zero duration
-        // enters the after phase at the delay boundary, with the usual fill rules.
-        if active_time >= self.active_duration() {
-            return match self.spec.fill_mode {
-                AnimationFillMode::Forwards | AnimationFillMode::Both => {
-                    let final_iteration = self.final_iteration();
-                    let iteration_n = match self.spec.iteration_count {
-                        IterationCount::Number(n) => n,
-                        IterationCount::Infinite => 1.0,
-                    };
-                    let raw = if iteration_n != 0.0 && iteration_n.fract() == 0.0 {
-                        1.0
-                    } else {
-                        iteration_n.fract()
-                    };
-                    // CSS Animations §3.9: directed progress (timing applied per-interval).
-                    Some(self.directed_progress(final_iteration, raw))
-                }
-                _ => None,
-            };
-        }
-
-        let dur = f64::from(self.spec.duration);
-        #[allow(clippy::cast_sign_loss)]
-        let iteration = (active_time / dur).floor().min(f64::from(u32::MAX)) as u32;
-        let raw_progress = ((active_time % dur) / dur) as f32;
-        // Per CSS Animations Level 1 §3.9: apply direction (step 2).
-        // Timing function (step 3) is applied per-interval in keyframe_values().
-        Some(self.directed_progress(iteration, raw_progress))
-    }
-
-    /// Compute the final iteration index for a finite animation.
-    ///
-    /// Used by `progress()` in the zero-duration and finished branches.
-    #[allow(
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation
-    )]
-    fn final_iteration(&self) -> u32 {
-        match self.spec.iteration_count {
-            IterationCount::Number(n) => {
-                if n <= 0.0 {
-                    return 0;
-                }
-                #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-                {
-                    (n.ceil().min(u32::MAX as f32) as u32).saturating_sub(1)
-                }
+        let after = active_time >= self.active_duration();
+        // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: a zero-duration
+        // effect goes directly from before to after, including for infinite count.
+        let overall = if active_time < 0.0 {
+            if !matches!(
+                self.fill_mode(),
+                AnimationFillMode::Backwards | AnimationFillMode::Both
+            ) {
+                return None;
             }
-            IterationCount::Infinite => 0,
-        }
-    }
+            0.0
+        } else if after {
+            if !matches!(
+                self.fill_mode(),
+                AnimationFillMode::Forwards | AnimationFillMode::Both
+            ) {
+                return None;
+            }
+            match self.iteration_count() {
+                IterationCount::Number(n) => f64::from(n),
+                IterationCount::Infinite => f64::INFINITY,
+            }
+        } else {
+            active_time / f64::from(self.duration())
+        };
 
-    /// Apply direction adjustment for a given iteration.
-    ///
-    /// Returns the directed progress without applying the timing function.
-    /// Per CSS Animations L1 §3.9.1, the timing function is applied per-keyframe
-    /// interval in `AnimationEngine::keyframe_values()`, not globally here.
-    fn directed_progress(&self, iteration: u32, raw: f32) -> f32 {
-        self.direction_for_iteration(iteration, raw)
-    }
-
-    /// Compute direction-adjusted progress for a given iteration.
-    fn direction_for_iteration(&self, iteration: u32, raw: f32) -> f32 {
-        let reversed = match self.spec.direction {
+        // Web Animations 1 §4.7.4: iteration-start is zero for CSS animations.
+        let fraction = if overall.is_infinite() {
+            0.0
+        } else {
+            overall.fract()
+        };
+        let at_iteration_end = after && overall > 0.0 && fraction == 0.0;
+        let simple = if at_iteration_end { 1.0 } else { fraction };
+        // §4.7.5–6: at a finite iteration end use the preceding index. Flip
+        // parity directly so large whole counts do not lose the subtraction.
+        // An infinite current iteration selects forwards for either alternating direction.
+        let reversed = match self.direction() {
             AnimationDirection::Normal => false,
             AnimationDirection::Reverse => true,
-            AnimationDirection::Alternate => iteration % 2 == 1,
-            AnimationDirection::AlternateReverse => iteration.is_multiple_of(2),
+            direction => {
+                if overall.is_infinite() {
+                    false
+                } else {
+                    let odd_index = (overall.floor() % 2.0 != 0.0) ^ at_iteration_end;
+                    odd_index ^ (direction == AnimationDirection::AlternateReverse)
+                }
+            }
         };
-        if reversed {
-            1.0 - raw
-        } else {
-            raw
-        }
+        let directed = if reversed { 1.0 - simple } else { simple };
+        Some(directed as f32)
     }
 }
 
@@ -431,63 +394,42 @@ mod tests {
     }
 
     #[test]
-    fn animation_zero_duration() {
+    fn zero_duration_direction_and_fill_matrix() {
+        use AnimationDirection::{Alternate, AlternateReverse, Normal, Reverse};
         use AnimationFillMode::{Backwards, Both, Forwards, None as NoFill};
-        for (fill, before, after) in [
-            (NoFill, None, None),
-            (Backwards, Some(0.0), None),
-            (Forwards, None, Some(1.0)),
-            (Both, Some(0.0), Some(1.0)),
+        use IterationCount::{Infinite, Number};
+
+        // Entries are the unmasked after-phase progress in each direction.
+        let directions = [Normal, Reverse, Alternate, AlternateReverse];
+        let before = [0.0, 1.0, 0.0, 1.0];
+        for (count, after) in [
+            (Number(0.0), [0.0, 1.0, 0.0, 1.0]),
+            (Number(1.0), [1.0, 0.0, 1.0, 0.0]),
+            (Number(2.0), [1.0, 0.0, 0.0, 1.0]),
+            (Number(1.25), [0.25, 0.75, 0.75, 0.25]),
+            (Number(2.25), [0.25, 0.75, 0.25, 0.75]),
+            (Number(2.0_f32.powi(55)), [1.0, 0.0, 0.0, 1.0]),
+            (Infinite, [1.0, 0.0, 1.0, 1.0]),
         ] {
-            for count in [IterationCount::Number(1.0), IterationCount::Infinite] {
-                let mut anim = make_anim(0.0, 1.0, count, AnimationDirection::Normal, fill);
-                assert_eq!(anim.progress(), before);
-                anim.elapsed = 1.0;
-                assert_eq!(anim.progress(), after);
+            for (i, direction) in directions.iter().copied().enumerate() {
+                for (fill, during_delay, at_end) in [
+                    (NoFill, None, None),
+                    (Backwards, Some(before[i]), None),
+                    (Forwards, None, Some(after[i])),
+                    (Both, Some(before[i]), Some(after[i])),
+                ] {
+                    let mut anim = make_anim(0.0, 1.0, count, direction, fill);
+                    for (time, expected) in [(0.0, during_delay), (1.0, at_end), (2.0, at_end)] {
+                        anim.elapsed = time;
+                        assert_eq!(
+                            anim.progress(),
+                            expected,
+                            "{count:?} {direction:?} {fill:?} at {time}"
+                        );
+                    }
+                }
             }
         }
-    }
-
-    // S3-5: Zero-duration animation should still respect direction.
-    // With direction:reverse, the final progress should be 0.0 (reversed 1.0).
-    #[test]
-    fn animation_zero_duration_respects_direction() {
-        let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(1.0),
-            AnimationDirection::Reverse,
-            AnimationFillMode::Forwards,
-        );
-        // direction:reverse → 1.0 - 1.0 = 0.0
-        assert_eq!(anim.progress(), Some(0.0));
-    }
-
-    #[test]
-    fn zero_duration_after_fill_uses_the_final_iteration_fraction() {
-        for (count, expected) in [(0.0, 0.0), (2.25, 0.25)] {
-            let anim = make_anim(
-                0.0,
-                -1.0,
-                IterationCount::Number(count),
-                AnimationDirection::Normal,
-                AnimationFillMode::Forwards,
-            );
-            assert_eq!(anim.progress(), Some(expected));
-        }
-    }
-
-    #[test]
-    fn animation_zero_duration_alternate_two_iterations() {
-        let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(2.0),
-            AnimationDirection::Alternate,
-            AnimationFillMode::Both,
-        );
-        // 2 iterations, alternate: final iteration is 1 (reversed) → 1.0 - 1.0 = 0.0
-        assert_eq!(anim.progress(), Some(0.0));
     }
 
     #[test]

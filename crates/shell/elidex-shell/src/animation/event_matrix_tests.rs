@@ -2,6 +2,27 @@
 use super::*;
 
 #[test]
+fn zero_duration_infinite_alternate_reverse_fills_forwards() {
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes z {from {opacity:0} to {opacity:1}} div {opacity:0.35;animation:z 10s linear infinite alternate-reverse forwards} .zero {animation-duration:0s}");
+    let origin = clock(&mut p);
+    let e = p.dom.query_by_tag("div")[0];
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    p.dom.set_attribute(e, "class", "zero");
+    re_render(&mut p);
+    let before = p.dom.world().get::<&ComputedStyle>(e).unwrap().opacity;
+    p.advance_animation_frame(origin + Duration::from_secs(3));
+    let trace: Vec<_> = frames(&p)
+        .into_iter()
+        .map(|(_, event)| anim_event_to_payload(&event).0)
+        .collect();
+    assert_eq!(trace, ["animationend"]);
+    re_render(&mut p);
+    let after = p.dom.world().get::<&ComputedStyle>(e).unwrap().opacity;
+    assert_eq!((before, after), (1.0, 1.0));
+}
+
+#[test]
 fn effects_removed_before_their_first_frame_emit_no_events() {
     let mut p = build_pipeline_interactive("<div></div>",
         "@keyframes z {to {color:red}} div {opacity:1;transition-property:none} .on {opacity:0;transition-property:opacity;transition-duration:5s;animation:z 5s linear}");
