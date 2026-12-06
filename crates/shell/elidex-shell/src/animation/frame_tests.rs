@@ -247,14 +247,12 @@ fn hidden_descendants_cancel_at_live_targets() {
     assert_eq!(frames(&p).len(), 2);
 }
 
-#[test]
-fn selected_document_ticks_and_drains_without_consuming_another_document() {
+fn running_and_paused_documents() -> (PipelineResult, Instant, Entity, Entity, Entity) {
     let mut p = build_pipeline_interactive(
         "<div id='first'></div>",
         "@keyframes z {to {opacity:0}} div {animation: z 1s linear}",
     );
     let origin = clock(&mut p);
-    let first = p.document;
     let a = p.dom.query_by_tag("div")[0];
     let second = p.dom.create_document_node();
     let b = p.dom.create_element_with_owner(
@@ -300,6 +298,13 @@ fn selected_document_ticks_and_drains_without_consuming_another_document() {
             ),
         )
         .unwrap();
+    (p, origin, second, a, b)
+}
+
+#[test]
+fn selected_document_ticks_and_publishes_only_its_own_targets() {
+    let (mut p, origin, second, a, b) = running_and_paused_documents();
+    let first = p.document;
     for doc in [first, second, second, first] {
         p.document = doc;
         assert_eq!(p.has_running_animations(), doc == first);
@@ -331,8 +336,14 @@ fn selected_document_ticks_and_drains_without_consuming_another_document() {
         p.dom.world().get::<&ComputedStyle>(b).unwrap().font_size,
         27.0
     );
-    // Activate the second document so both outgoing effects have a sampled
-    // phase and each document owns a cancellation to drain below.
+}
+
+#[test]
+fn selected_document_drains_only_its_own_cancellations() {
+    let (mut p, origin, second, a, b) = running_and_paused_documents();
+    let first = p.document;
+    // Sample both outgoing effects so each document owns a cancellation to drain.
+    p.advance_animation_frame(origin + Duration::from_millis(500));
     p.document = second;
     p.advance_animation_frame(origin + Duration::from_millis(500));
     assert!(

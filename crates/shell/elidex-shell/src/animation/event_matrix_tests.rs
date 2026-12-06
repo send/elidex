@@ -135,7 +135,7 @@ fn delay_edit_after_to_before_event_order() {
         .into_iter()
         .filter_map(|(_, e)| match e {
             AnimationEvent::Animation(a) => Some((a.kind, a.elapsed_time, a.scheduled)),
-            _ => None,
+            AnimationEvent::Transition(_) => None,
         })
         .collect();
     assert_eq!(seen, [(Start, 1.0, Some(2.0)), (End, 0.0, Some(2.0))]);
