@@ -4,6 +4,13 @@ The record part of `docs/plans/2026-12-ecs-capped-child-reader-width.md` (PR-1's
 
 ## §13. Revisions (moved from the memo)
 
+### R2.2 — PM 1588 (clerical, driver)
+
+OQ-11 closed (receiver `#11-hand-rolled-sibling-loop-bounds`; §8 member (i), §12); OQ-12 closed (the VM-side five
+go to the CS cite-sweep; the four in the reset code stay on the output slot; §0.3 row 10, §12); the output slot's
+trigger = L3's form work after ccrw PR-1, Re-eval 2026-12-31 (§0.3 row 10). No design change; no re-review
+(clerical, `/elidex-plan-review` Step 5).
+
 ### R2.1 — Step 4.5 of R2 + PM 1584
 
 Applies the driver's fix decisions on the focused re-review of R2 (`1b08b0c7`; `step35-R2.md`, H1-H13) and PM 1584.

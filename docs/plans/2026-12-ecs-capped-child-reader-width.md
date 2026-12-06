@@ -72,7 +72,7 @@ are `tidx`'s; PR-1 adopts them (§7, "Adopted from `tidx`").
 | 7 | Verified reads that report where a chain is broken (`walk_structural_children`, `verify_child_prefix`, `navigation.rs:69`, `:90`; `checked_composed_children`, `crates/core/elidex-ecs/src/dom/slot/mod.rs:236`) | `docs/plans/2026-12-checked-edge-membership.md` (read for R2: it names no unchecked reader, §12 U-4) |
 | 8 | A non-allocating reverse read for the callers that collect a child list and reverse it: `for_each_shadow_inclusive_descendant` (`walkers.rs:75-76`, `:80-81`, over `children_iter`); the `child_list_uncapped` ones (`walkers.rs:125`, `:212`, `:218`; `live_collection/mod.rs:287`) are PR-2's population | not a defect. Receiver: **`tc`** (umbrella `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md` §1.3, `:232`: the one set's two iterators, with every child-side reader listed in `tc`'s plan with the read it takes). `#11-range-position-read-full-scan` is not the receiver: none of these callers is a Range read (that slot's cost is the six Range / Selection reads, `tidx` §0.2 row 12, which waits for the same `tc` read) |
 | 9 | Deleting `child_list_uncapped`, renaming its callers, and the R-1 decision (DEDUP on a corrupt chain) | **PR-2** of this slot, its own plan (§1.1; PM 1570 (1)) |
-| 10 | The `output` reset in default mode: `reset_output_value_mode` returns before touching the children when no `OutputValueOverride` is present (`crates/dom/elidex-form/src/submit.rs:489-503`), while HTML §4.10.12's reset algorithm runs step 1, *string replace all* with the default value, unconditionally (in default mode the default value is the descendant text content, so the children collapse to one Text node). A pre-existing defect against the spec, independent of width | **`#11-output-reset-default-mode-skips-replace-all`** (Owner L3 form, Re-eval 2026-12-31; trigger: the PM's registration, PM 1579 Q2, which gives Owner and Re-eval and no other trigger). Cell T10 is built in value mode so that it reaches `submit.rs:517` (§7). The same slot receives the stale section number in the comments of the same code: `crates/core/elidex-ecs/src/components.rs:398` (`OutputDefaultValue`), `:404` (`OutputValueOverride`), `elidex-form` `submit.rs:455`, `:482` (the output reset) cite "HTML §4.10.13", which is *The progress element*; the output element is §4.10.12 (`webref heading html 4.10.12` / `4.10.13`). PR-1 does not edit them. Other output cites with the same stale number, outside this code, are §12 OQ-12 |
+| 10 | The `output` reset in default mode: `reset_output_value_mode` returns before touching the children when no `OutputValueOverride` is present (`crates/dom/elidex-form/src/submit.rs:489-503`), while HTML §4.10.12's reset algorithm runs step 1, *string replace all* with the default value, unconditionally (in default mode the default value is the descendant text content, so the children collapse to one Text node). A pre-existing defect against the spec, independent of width | **`#11-output-reset-default-mode-skips-replace-all`** (Owner L3 form, Re-eval 2026-12-31; trigger: L3's form work after ccrw PR-1, Re-eval 2026-12-31, PM 1588). Cell T10 is built in value mode so that it reaches `submit.rs:517` (§7). The same slot receives the stale section number in the comments of the same code: `crates/core/elidex-ecs/src/components.rs:398` (`OutputDefaultValue`), `:404` (`OutputValueOverride`), `elidex-form` `submit.rs:455`, `:482` (the output reset) cite "HTML §4.10.13", which is *The progress element*; the output element is §4.10.12 (`webref heading html 4.10.12` / `4.10.13`). PR-1 does not edit them. Other output cites with the same stale number, outside this code, go to the CS cite-sweep (PM 1588; §12 OQ-12) |
 
 ### §0.4 The declared behaviour changes
 
@@ -799,8 +799,8 @@ lines at `f4f20f81`. Re-counted on the code PR's base (§10 item 6).
     (C1); and the PM 1429 facet, "innerHTML removal leaves the last child" (`apply_set_inner_html` snapshots the old
     children through `children`, `html_fragment.rs:104`; E2, H1). The PM 1198 append's second half
     (`child_list_uncapped` stops silently on a cycle, so a caller cannot prove closure from the list's length) is
-    not width and not PR-1's: PR-1 leaves `child_list_uncapped` unchanged. The ledger row names no receiver for that
-    half, so this memo does not pick one (§12 OQ-11);
+    not width and not PR-1's: PR-1 leaves `child_list_uncapped` unchanged. Its receiver is
+    `#11-hand-rolled-sibling-loop-bounds` (PM 1588; §12 OQ-11);
     (ii) **already closed at base by the checked family**: the cascade walk's cap — `elidex-style` reads children
     through `checked_structural_children` / `checked_composed_children` (`walk.rs:382`, `:445` at `78c34407`), which
     stop at the first inconsistent link and count nothing (`navigation.rs:69-110`), so no PR-1 cell is its evidence.
@@ -903,22 +903,14 @@ IMP 1 MIN 2 → H1-H13 (with PM 1584), all applied in R2.1 (§13). The gate verd
 - **OQ-10** (a date for R-1 and PR-2) → PM 1584: the R-1 decision and PR-2's per-PR plan within 7 days of PR-1's
   landing; the slot's Re-eval 2026-12-19 is the review date, and if PR-1 has not landed by then the PM re-sets the
   date (§1.1).
+- **OQ-11** (the receiver of the PM 1198 append's second half: `child_list_uncapped` stops silently on a cycle) →
+  PM 1588: `#11-hand-rolled-sibling-loop-bounds` (§8 member (i)).
+- **OQ-12** (the five VM-side `<output>` cites with the stale "HTML §4.10.13": `vm/globals.rs:340`,
+  `vm/host/html_output_proto.rs:2`, `:5`, `vm/mod.rs:1082`, `vm/tests/tests_html_t2d_protos.rs:902`) → PM 1588: the
+  CS cite-sweep (HTML section renumber sweep), routed by the PM; the four in the reset code stay on
+  `#11-output-reset-default-mode-skips-replace-all` (§0.3 row 10), whose fix rewrites the same lines.
 
-**Open for the PM (this memo decides none of them):**
-
-- **OQ-11.** The receiver of the PM 1198 append's second half on `#11-capped-walker-deep-element-processing`
-  (`child_list_uncapped` stops silently on a cycle at the first already-visited sibling, so a caller cannot prove
-  from the list's length that the enumeration is closed). It is not width and not PR-1's (§8 member (i)). The
-  ledger row closes the width part at PR-1's landing and keeps the depth part, and names no receiver for this half.
-  Candidates, not chosen here: PR-2 (its R-1 decides the same stop-at-the-first-repeat behaviour, §1.1); the
-  checked family's owner (§0.3 row 7: reads that report where a chain breaks); `#11-hand-rolled-sibling-loop-bounds`;
-  or it stays on the capped-walker slot with the depth part.
-- **OQ-12.** Other `<output>` cites with the stale "HTML §4.10.13" (= *The progress element*; output is §4.10.12),
-  outside the reset code that §0.3 row 10 gives to `#11-output-reset-default-mode-skips-replace-all`:
-  `crates/script/elidex-js/src/vm/globals.rs:340`, `vm/host/html_output_proto.rs:2`, `:5`, `vm/mod.rs:1082`,
-  `vm/tests/tests_html_t2d_protos.rs:902` (`git grep -n -F '§4.10.13' -- crates` at HEAD; `idl_coerce.rs:92` and
-  `tests_html_t2d_protos.rs:1052` cite §4.10.13 for `progress`, correctly). Receiver not given; PR-1 edits none of
-  them.
+**Open for the PM:** none.
 
 **Could not verify (U):**
 
