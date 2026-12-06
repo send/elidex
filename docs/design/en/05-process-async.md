@@ -234,7 +234,7 @@ Each process type uses the async runtime best suited to its workload:
 | --- | --- | --- |
 | Browser | tokio multi-thread | General-purpose I/O multiplexing. UI events, IPC dispatch, persistence I/O. Standard async server workload. |
 | Network | tokio multi-thread | I/O intensive. Thousands of concurrent connections, HTTP/2 multiplexing, DNS queries. tokio is designed for exactly this. |
-| Renderer | elidex event loop (custom) + tokio current_thread as I/O backend | Must control frame timing, rAF scheduling, flush points. The JS event loop (Ch. 13) is the primary sequencer. tokio's reactor provides I/O readiness notifications without taking control. |
+| Renderer | elidex event loop (custom) + tokio current_thread as I/O backend | Must control frame timing, rAF scheduling, microtask checkpoints. The JS event loop (Ch. 13) is the primary sequencer. tokio's reactor provides I/O readiness notifications without taking control. |
 | GPU | Lightweight event loop | Vsync-driven. Receives display lists, composites, presents. Minimal async I/O. |
 | Utility | tokio current_thread | Short-lived, focused tasks. Simple async for receiving work and returning results. |
 
@@ -246,9 +246,9 @@ The Renderer's main thread is the most complex, because it must interleave JS ex
 // Renderer main thread — elidex owns the loop
 fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
     let mut script_engine = ScriptEngine::new();
-    let mut session = ScriptSession::new();
+    let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let mut task_queue = TaskQueue::new();
+    let mut task_queues = TaskQueues::new();
 
     loop {
         // ── Phase 1: Collect external events (non-blocking) ──────────
@@ -260,31 +260,25 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 
         // Drain IPC messages from Browser/Network/GPU
         while let Some(msg) = ipc.try_recv() {
-            task_queue.enqueue_from_ipc(msg);
+            task_queues.enqueue_from_ipc(msg);
         }
 
         // ── Phase 2: JS event loop (Ch. 13 semantics) ────────────────
-        // Execute oldest macrotask
-        if let Some(task) = task_queue.pop() {
-            script_engine.eval(task, &mut session);
+        // Select a queue and take a runnable task
+        if let Some(task) = task_queues.next_runnable() {
+            script_engine.eval(task, &mut session, &mut dom);
         }
 
-        // Drain microtasks
-        script_engine.drain_microtasks(&mut session);
-
-        // Flush ScriptSession → ECS
-        let records = session.flush(&mut dom);
-        deliver_mutation_observers(records, &mut script_engine, &mut session);
+        // Drain promise reactions and observer notifications in enqueue order
         script_engine.drain_microtasks(&mut session);
 
         // ── Phase 3: Rendering (if vsync opportunity) ────────────────
         if vsync_ready() {
             // requestAnimationFrame callbacks
             for cb in animation_frame_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session);
+                script_engine.eval(cb, &mut session, &mut dom);
             }
             script_engine.drain_microtasks(&mut session);
-            session.flush(&mut dom);
 
             // Style → Layout → Paint → submit to compositor thread (Ch. 6)
             run_style_system(&dom);
@@ -296,7 +290,7 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         // ── Phase 4: Idle work ───────────────────────────────────────
         if has_idle_time() {
             for cb in idle_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session);
+                script_engine.eval(cb, &mut session, &mut dom);
             }
         }
 
@@ -308,7 +302,7 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 }
 ```
 
-The critical point: elidex's loop structure matches the HTML Living Standard's event loop specification (Ch. 13) exactly, with I/O and IPC integrated as event sources. tokio never "runs" the loop — it provides the polling infrastructure that `wait_for_event_or_vsync()` delegates to.
+This sketch places I/O and IPC collection around the task, microtask checkpoint and rendering phases described in Chapter 13. The renderer drives those phases and delegates I/O polling to tokio while it waits.
 
 ### 5.4.3 Async Runtime Trait Abstraction
 
