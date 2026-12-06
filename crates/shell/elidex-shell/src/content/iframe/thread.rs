@@ -134,7 +134,7 @@ fn dispatch_click_in_pipeline(
         point: click.point,
         scroll: elidex_plugin::Vector::<f32>::ZERO,
     };
-    let Some(hit) = elidex_layout::hit_test_with_scroll(&pipeline.dom, &query) else {
+    let Some(hit) = pipeline.hit_test(&query) else {
         return;
     };
     // Move focus to the clicked element before dispatching the mouse events,

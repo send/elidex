@@ -15,9 +15,14 @@
 //! four submodules — and by sibling `dom` modules such as `tree_clone` (hence
 //! `pub(super)`, which from here resolves to the `dom` module).
 
+mod admission;
+mod membership;
 mod mutation;
+pub use mutation::FragmentInsertion;
 mod navigation;
 pub use navigation::StructuralStop;
+#[cfg(test)]
+pub(super) use navigation::SIBLING_VISITS;
 #[cfg(any(test, feature = "fixtures"))]
 pub(super) use navigation::STRUCTURAL_EDGE_STEPS;
 mod teardown;
@@ -25,7 +30,7 @@ mod walkers;
 
 pub use walkers::TemplateContentsWalk;
 
-use super::{EcsDom, MAX_ANCESTOR_DEPTH};
+use super::EcsDom;
 use crate::components::TreeRelation;
 use hecs::Entity;
 
@@ -39,21 +44,11 @@ impl EcsDom {
 
     /// Check if `ancestor` is an ancestor of `descendant` by walking up the tree.
     ///
-    /// Uses a depth counter to prevent infinite loops on corrupted trees.
+    /// A valid parent chain visits each live entity at most once.
     pub(super) fn is_ancestor(&self, ancestor: Entity, descendant: Entity) -> bool {
-        let mut current = Some(descendant);
-        let mut depth = 0;
-        while let Some(entity) = current {
-            if entity == ancestor {
-                return true;
-            }
-            depth += 1;
-            if depth > MAX_ANCESTOR_DEPTH {
-                break;
-            }
-            current = self.get_parent(entity);
-        }
-        false
+        std::iter::successors(Some(descendant), |&node| self.get_parent(node))
+            .take(self.world.len() as usize)
+            .any(|node| node == ancestor)
     }
 
     /// Returns `true` if `child`'s parent is `parent`.
@@ -75,8 +70,15 @@ impl EcsDom {
             .unwrap_or_default()
     }
 
-    /// Mutate an entity's `TreeRelation` component in-place.
+    pub(super) fn set_descendant_version(&mut self, entity: Entity, version: u64) {
+        if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
+            rel.inclusive_descendants_version = version;
+        }
+    }
+
+    /// Change physical links, invalidating every previously checked prefix.
     pub(super) fn update_rel(&mut self, entity: Entity, f: impl FnOnce(&mut TreeRelation)) {
+        self.advance_link_revision();
         if let Ok(mut rel) = self.world.get::<&mut TreeRelation>(entity) {
             f(&mut rel);
         }

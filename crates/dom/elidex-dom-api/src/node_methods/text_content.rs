@@ -3,7 +3,7 @@
 use elidex_ecs::{CommentData, EcsDom, Entity, NodeKind, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_replace_all, apply_replace_data, DomApiError, DomApiHandler, SessionCore,
+    apply_replace_all_checked, apply_replace_data, DomApiError, DomApiHandler, SessionCore,
 };
 
 use crate::char_data::{get_char_data, utf16_len};
@@ -119,7 +119,8 @@ impl DomApiHandler for SetTextContentNodeKind {
                     let owner = dom.node_document_for_new_nodes(this);
                     Some(dom.create_text_with_owner(text, owner))
                 };
-                for record in apply_replace_all(dom, this, node) {
+                let (complete, records) = apply_replace_all_checked(dom, this, node);
+                for record in records {
                     // No per-caller CSSOM-cache prune for removed `<style>`/`<link>`
                     // children: per CLAUDE.md's side-store rule an entity-keyed cache
                     // (`SessionCore::cssom_sheets`, a GC mark-roots input via
@@ -130,6 +131,12 @@ impl DomApiHandler for SetTextContentNodeKind {
                     // uniform. The GC-owned prune is tracked by defer slot
                     // `#11-cssom-sheets-prune-at-removal-chokepoint`.
                     session.push_notify_record(record);
+                }
+                if !complete {
+                    return Err(DomApiError {
+                        kind: elidex_script_session::DomApiErrorKind::HierarchyRequestError,
+                        message: "textContent could not replace the children".into(),
+                    });
                 }
                 Ok(JsValue::Undefined)
             }

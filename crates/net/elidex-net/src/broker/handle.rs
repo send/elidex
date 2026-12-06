@@ -16,10 +16,11 @@ use std::time::Duration;
 
 use crate::{NetClient, Request, Response};
 
-use super::dispatch::network_process_main;
+use super::dispatch::{network_process_main, MAX_CONCURRENT_FETCHES};
 use super::register::register_with_ack;
 use super::{
-    FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, CLIENT_ID_COUNTER,
+    BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork,
+    CLIENT_ID_COUNTER,
 };
 
 // ---------------------------------------------------------------------------
@@ -32,7 +33,7 @@ use super::{
 /// Process lifecycle.
 pub struct NetworkProcessHandle {
     control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
-    request_tx: crossbeam_channel::Sender<(u64, RendererToNetwork)>,
+    request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
     thread: Option<JoinHandle<()>>,
     /// Shared cookie jar from the `NetClient` (for `document.cookie` access).
     cookie_jar: Arc<crate::CookieJar>,
@@ -157,7 +158,7 @@ pub struct NetworkHandle {
     /// Unique client identifier for this renderer.
     pub(super) client_id: u64,
     /// Shared request channel (all renderers → Network Process).
-    pub(super) request_tx: crossbeam_channel::Sender<(u64, RendererToNetwork)>,
+    pub(super) request_tx: crossbeam_channel::Sender<(u64, BrokerRequest)>,
     /// Control channel for registering sibling handles (e.g., for workers).
     pub(super) control_tx: crossbeam_channel::Sender<NetworkProcessControl>,
     /// Dedicated response channel (Network Process → this renderer).
@@ -520,7 +521,7 @@ impl NetworkHandle {
         // leaking the entry forever (R1.1).
         if self
             .request_tx
-            .send((self.client_id, RendererToNetwork::Fetch(fetch_id, request)))
+            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)))
             .is_err()
         {
             self.outstanding_fetches.borrow_mut().remove(&fetch_id);
@@ -548,13 +549,8 @@ impl NetworkHandle {
     /// the cancelling renderer where the absent pending-fetch
     /// entry causes it to be silently dropped.
     ///
-    /// On the worker side, the broker drives true cancellation:
-    /// the per-fetch `CancelHandle` aborts the in-flight hyper
-    /// future immediately, the `FetchInflightGuard` releases the
-    /// `MAX_CONCURRENT_FETCHES` slot promptly, and the worker
-    /// suppresses its own duplicate reply on observing
-    /// `NetErrorKind::Cancelled` so the renderer sees exactly one
-    /// terminal reply per fetch.
+    /// The broker releases admission capacity before sending its aborted reply.
+    /// The worker observes the cancel handle and releases physical capacity on exit.
     ///
     /// Returns `true` if the cancel was queued, `false` if the
     /// broker is disconnected, or `false` once this handle has
@@ -624,7 +620,7 @@ impl NetworkHandle {
         self.outstanding_fetches.borrow_mut().insert(fetch_id);
         let _ = self
             .request_tx
-            .send((self.client_id, RendererToNetwork::Fetch(fetch_id, request)));
+            .send((self.client_id, BrokerRequest::Fetch(fetch_id, request)));
 
         let mut buf = self.buffered.borrow_mut();
         loop {
@@ -701,7 +697,19 @@ impl NetworkHandle {
         if let Some(ref log) = self.recorded_outgoing {
             log.borrow_mut().push(format!("{msg:?}"));
         }
-        self.request_tx.send((self.client_id, msg)).is_ok()
+        self.request_tx
+            .send((self.client_id, BrokerRequest::Message(msg)))
+            .is_ok()
+    }
+
+    /// Enqueue a script command at the worker boundary, in script order.
+    /// The broker can be busy forwarding other requests when the 101 arrives.
+    pub fn send_ws_command(
+        &self,
+        socket: &crate::ws::WsCommandSender,
+        cmd: crate::ws::WsCommand,
+    ) -> bool {
+        !self.check_unregistered() && socket.0.send(cmd).is_ok()
     }
 
     /// Slot #10.6b helper: drain pending events on the response
@@ -833,6 +841,16 @@ impl std::fmt::Debug for NetworkHandle {
 /// renderer registrations and lifecycle.
 #[must_use]
 pub fn spawn_network_process(client: NetClient) -> NetworkProcessHandle {
+    spawn_network_process_with_limit(client, MAX_CONCURRENT_FETCHES)
+}
+
+/// [`spawn_network_process`] with an explicit bound on concurrent fetch
+/// workers (production uses [`MAX_CONCURRENT_FETCHES`]).
+#[must_use]
+pub(crate) fn spawn_network_process_with_limit(
+    client: NetClient,
+    max_concurrent_fetches: usize,
+) -> NetworkProcessHandle {
     let (control_tx, control_rx) = crossbeam_channel::unbounded();
     let (request_tx, request_rx) = crossbeam_channel::unbounded();
 
@@ -841,7 +859,7 @@ pub fn spawn_network_process(client: NetClient) -> NetworkProcessHandle {
     let thread = std::thread::Builder::new()
         .name("elidex-network".into())
         .spawn(move || {
-            network_process_main(client, request_rx, control_rx);
+            network_process_main(client, request_rx, control_rx, max_concurrent_fetches);
         })
         .expect("failed to spawn network process thread");
 

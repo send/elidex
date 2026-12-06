@@ -1409,30 +1409,11 @@ pub enum ObjectKind {
     /// state must too).
     #[cfg(feature = "engine")]
     WebSocket,
-    /// `EventSource` instance (WHATWG HTML §9.2).  Payload-free
-    /// brand; the per-instance state (3-state `readyState` + URL +
-    /// `withCredentials` + sticky `lastEventId` + broker `conn_id` +
-    /// `on{open,message,error}` handler `ObjectId`s + minimal
-    /// `addEventListener` registry per `event_listeners:
-    /// HashMap<String, Vec<ObjectId>>`) lives in
-    /// `HostData::event_source_states` keyed by this `ObjectId`.
-    /// Reverse lookup from broker `conn_id` → `ObjectId` lives in
-    /// `HostData::sse_conn_to_object`.
-    ///
-    /// **Constructor is user-callable** (`new EventSource(url,
-    /// init?)`).  Unlike `WebSocket`, EventSource ships a minimal
-    /// `addEventListener(type, listener)` shim so spec-required
-    /// named-event delivery does not silently drop user data; full
-    /// `addEventListener` options (capture / once / signal) are
-    /// deferred to `#11-realtime-event-listeners`.
-    ///
-    /// GC contract: trace fan-out marks the 3 `on*` handler
-    /// `ObjectId`s plus every listener `ObjectId` across the
-    /// `event_listeners` registry; sweep tail prunes
-    /// `event_source_states` + `sse_conn_to_object` for collected
-    /// instances and emits a `RendererToNetwork::EventSourceClose`
-    /// to the broker.  Side-tables are cleared on `Vm::unbind`
-    /// (browsing-context scope).
+    /// Payload-free brand for EventSource (HTML §9.2.2). Connection state is
+    /// keyed by this ObjectId in `HostData::event_source_states`. The broker
+    /// connection ID maps back to the instance through `sse_conn_to_object`.
+    /// Event handlers and listener registrations live in `VmInner::vm_event_listeners`.
+    /// The shared listener store roots their callbacks.
     #[cfg(feature = "engine")]
     EventSource,
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the

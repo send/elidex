@@ -90,14 +90,23 @@ const DROPDOWN_ARROW_OFFSET: f32 = 14.0;
 
 /// Emit display items for a form control element.
 pub(crate) fn emit_form_control(
+    entity: elidex_ecs::Entity,
     lb: &LayoutBox,
     fcs: &FormControlState,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
-    dl: &mut DisplayList,
-    is_focused: bool,
-    caret_visible: bool,
+    ctx: &mut super::PaintContext<'_>,
 ) {
+    let fonts = &mut FontEnv {
+        db: ctx.font_db,
+        cache: ctx.font_cache,
+    };
+    let dl = &mut *ctx.dl;
+    let is_focused = ctx
+        .dom
+        .world()
+        .get::<&elidex_ecs::ElementState>(entity)
+        .is_ok_and(|s| s.contains(elidex_ecs::ElementState::FOCUS));
+    let caret_visible = ctx.caret_visible;
     match fcs.kind {
         FormControlKind::TextInput
         | FormControlKind::TextArea
@@ -128,7 +137,14 @@ pub(crate) fn emit_form_control(
         | FormControlKind::Week
         | FormControlKind::Month
         | FormControlKind::File => {
-            emit_button(lb, fcs, style, fonts, dl);
+            if ctx.dom.has_tag(entity, "input") {
+                ctx.dom.with_attribute(entity, "value", |value| {
+                    let label = fcs.kind.input_button_label(value).unwrap_or(fcs.value());
+                    emit_button(lb, label, style, fonts, dl);
+                });
+            } else {
+                emit_button(lb, fcs.value(), style, fonts, dl);
+            }
         }
         FormControlKind::Select => {
             emit_select(lb, fcs, style, fonts, dl);
@@ -383,12 +399,11 @@ fn emit_check_indicator(
 /// Emit a button: centered label text.
 fn emit_button(
     lb: &LayoutBox,
-    fcs: &FormControlState,
+    label: &str,
     style: &ComputedStyle,
     fonts: &mut FontEnv<'_>,
     dl: &mut DisplayList,
 ) {
-    let label = fcs.value();
     if label.is_empty() {
         return;
     }

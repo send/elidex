@@ -110,6 +110,12 @@ fn sync_autonomous_create_element_nulls_is_value() {
 }
 
 #[test]
+fn sync_create_element_retains_is_without_a_definition() {
+    let out = run("document.createElement('my-el', {is: 'other-el'}).outerHTML");
+    assert_eq!(out, r#"<my-el is="other-el"></my-el>"#);
+}
+
+#[test]
 fn create_element_options_is_null_tostrings_to_null_string() {
     // Codex PR331 R5: `ElementCreationOptions.is` is a non-nullable
     // DOMString — WebIDL dictionary conversion ToStrings an explicit

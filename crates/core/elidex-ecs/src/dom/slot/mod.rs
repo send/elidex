@@ -1,17 +1,22 @@
 //! Direct slot membership and its DOM publication (DOM §§4.2.2.3–4).
+mod evidence;
+mod flatten;
 mod mutation;
 mod projection;
+mod route;
 
 use super::{EcsDom, StructuralStop};
 use crate::{Entity, NodeKind, PseudoElementMarker, SlotAssignError, SlotAssignmentMode};
+pub use flatten::{SlotExpansion, SlotOrigin};
 pub use mutation::SummarySlots;
-pub use projection::{ComposedTraversal, SlotProjection};
-use std::collections::{HashMap, HashSet};
+use projection::SlotProjection;
+use std::collections::HashSet;
 
 /// HTML §4.12.4: ordered manual intent is independent of present eligibility.
 #[derive(Default)]
 struct ManualNodes(Vec<Entity>);
 struct ManualSlot(Entity);
+struct DeferredTeardownVersion;
 struct AssignedSlotHistory(Entity);
 
 struct SlotAssignment {
@@ -67,7 +72,7 @@ impl EcsDom {
         if nodes.iter().any(|&node| !self.is_slottable(node)) {
             return Err(SlotAssignError::InvalidNodeKind);
         }
-        self.set_manual_input(slot, nodes);
+        self.set_manual_inputs([(slot, nodes)]);
         let changes = self.publish_slot_tree(slot);
         if let Some(trace) = &mut self.slot_change_trace {
             trace.extend_from_slice(&changes);
@@ -75,11 +80,65 @@ impl EcsDom {
         Ok(changes)
     }
 
-    fn set_manual_input(&mut self, slot: Entity, nodes: Vec<Entity>) {
-        if let Ok(old) = self.world.remove_one::<ManualNodes>(slot) {
-            for node in old.0 {
-                let _ = self.world.remove_one::<ManualSlot>(node);
+    fn set_manual_inputs(&mut self, inputs: impl IntoIterator<Item = (Entity, Vec<Entity>)>) {
+        let mut changed_slots = HashSet::new();
+        for (slot, nodes) in inputs {
+            self.set_manual_input(slot, nodes, &mut changed_slots);
+        }
+        if self.projection_recovery_pending && !changed_slots.is_empty() {
+            self.invalidate_world_projections();
+            return;
+        }
+        let roots: HashSet<_> = changed_slots
+            .into_iter()
+            .filter_map(|slot| self.slot_tree_root(slot).ok().flatten())
+            .collect();
+        for root in roots {
+            if let Ok(Some(host)) = self.checked_shadow_host(root) {
+                self.advance_slot_host_version(host);
             }
+        }
+    }
+
+    fn advance_slot_host_version(&mut self, host: Entity) {
+        if self.version_propagation_suppressed {
+            if let Some(root) = self.get_shadow_root(host) {
+                self.mark_projection_dirty(root);
+            }
+        }
+        self.rev_version(host);
+    }
+
+    pub(in crate::dom) fn defer_teardown_version(&mut self, owner: Entity) {
+        let _ = self.world.insert_one(owner, DeferredTeardownVersion);
+    }
+
+    pub(in crate::dom) fn finish_slot_teardown(&mut self) {
+        // Despawn drops doomed nodes' markers. Each surviving target is walked once.
+        let owners: Vec<_> = self
+            .world
+            .query::<(Entity, &DeferredTeardownVersion)>()
+            .iter()
+            .map(|(owner, _)| owner)
+            .collect();
+        for owner in owners {
+            let _ = self.world.remove_one::<DeferredTeardownVersion>(owner);
+            self.rev_version(owner);
+        }
+    }
+
+    fn set_manual_input(
+        &mut self,
+        slot: Entity,
+        nodes: Vec<Entity>,
+        changed_slots: &mut HashSet<Entity>,
+    ) {
+        let old = self
+            .world
+            .remove_one::<ManualNodes>(slot)
+            .unwrap_or_default();
+        for &node in &old.0 {
+            let _ = self.world.remove_one::<ManualSlot>(node);
         }
         let mut seen = HashSet::new();
         let mut previous_slots = HashSet::new();
@@ -96,7 +155,11 @@ impl EcsDom {
                 .expect("validated slottable");
             manual.push(node);
         }
+        if old.0 != manual {
+            changed_slots.insert(slot);
+        }
         for previous in previous_slots {
+            changed_slots.insert(previous);
             if let Ok(mut old) = self.world.get::<&mut ManualNodes>(previous) {
                 old.0.retain(|candidate| {
                     #[cfg(test)]
@@ -132,7 +195,9 @@ impl EcsDom {
         {
             return None;
         }
-        self.slot_projection(host).ok()?.slot_for(node)
+        self.read_direct_projection(root, |projection| projection.slot_for(node))
+            .ok()
+            .flatten()
     }
 
     pub(super) fn direct_slot_children(
@@ -144,15 +209,15 @@ impl EcsDom {
             Ok(None) => return (vec![], Ok(())),
             Err(err) => return (vec![], Err(err)),
         };
-        match self.projection_for_root(root) {
-            Ok(mut projection) => projection.take_bucket(slot),
-            Err(err) => (vec![], Err(err)),
-        }
+        self.read_direct_projection(root, |projection| {
+            projection
+                .copy_members(self, slot)
+                .unwrap_or_else(|| (vec![], Err(StructuralStop::InconsistentLink(slot))))
+        })
+        .unwrap_or_else(|stop| (vec![], Err(stop)))
     }
 
-    /// HTML §4.12.4 assignedNodes. Recursive slot expansion belongs to
-    /// #11-shadow-slot-flatten; the live direct input already differs from the
-    /// stored list when manual intent reactivates after insertion.
+    /// HTML §4.12.4 assignedNodes (stored or recursively flattened).
     #[must_use]
     pub fn assigned_nodes(&self, slot: Entity, flatten: bool) -> Vec<Entity> {
         if !flatten {
@@ -162,16 +227,9 @@ impl EcsDom {
                 .map(|s| s.assigned_nodes.clone())
                 .unwrap_or_default();
         }
-        if !matches!(self.slot_tree_root(slot), Ok(Some(_))) {
-            return vec![];
-        }
-        let (direct, complete) = self.direct_slot_children(slot);
-        if direct.is_empty() && complete.is_ok() {
-            let (mut fallback, _) = self.checked_structural_children(slot);
-            fallback.retain(|&node| self.is_slottable(node));
-            return fallback;
-        }
-        direct
+        let mut leaves = Vec::new();
+        let _ = self.visit_flattened_slot(slot, |node, _| leaves.push(node));
+        leaves
     }
 
     /// Direct composed children with an uncapped verified prefix and first stop.
@@ -188,10 +246,47 @@ impl EcsDom {
         self.checked_structural_children(owner)
     }
 
+    fn ordinary_inverse(&self, parent: Entity, child: Entity) -> bool {
+        !self.is_shadow_root(child)
+            && !self.is_shadow_root(parent)
+            && self.world.get::<&crate::ShadowHost>(parent).is_err()
+            && !self.is_slot_element(parent)
+            && self.world.get::<&PseudoElementMarker>(child).is_err()
+    }
+
+    /// Read the composed parent and retain verified ordinary sibling membership for subsequent readers.
+    #[must_use]
+    pub fn prepare_flat_tree_parent(&mut self, child: Entity) -> Option<Entity> {
+        let parent = self.get_parent(child)?;
+        if self.ordinary_inverse(parent, child) {
+            self.prepare_checked_prefix(parent);
+            return self
+                .checked_prefix(parent)?
+                .membership(child)
+                .0
+                .then_some(parent);
+        }
+        self.specialized_flat_parent(child, parent)
+    }
+
     /// Inverse of a verified composed child edge (CSS Shadow 1 §4.1).
     #[must_use]
     pub fn flat_tree_parent(&self, child: Entity) -> Option<Entity> {
         let parent = self.get_parent(child)?;
+        if self.ordinary_inverse(parent, child) {
+            if let Some(prefix) = self.checked_prefix(parent) {
+                return prefix.membership(child).0.then_some(parent);
+            }
+            let mut admitted = false;
+            let _ = self.walk_structural_children(parent, parent, |candidate| {
+                admitted |= candidate == child;
+            });
+            return admitted.then_some(parent);
+        }
+        self.specialized_flat_parent(child, parent)
+    }
+
+    fn specialized_flat_parent(&self, child: Entity, parent: Entity) -> Option<Entity> {
         if self.is_shadow_root(child) {
             return None;
         }
@@ -211,53 +306,37 @@ impl EcsDom {
             .then_some(owner)
     }
 
-    fn slot_tree_root(&self, start: Entity) -> Result<Option<Entity>, StructuralStop> {
-        let root = self.assignment_tree_root(start)?;
+    /// CSS Shadow 1 §4.1: follow verified flat edges to this world's primary document.
+    /// A local edge can survive below suppressed fallback without reaching that document.
+    #[must_use]
+    pub fn in_document_flat_tree(&mut self, mut node: Entity) -> bool {
+        let Some(document) = self.document_root() else {
+            return false;
+        };
+        let mut seen = HashSet::new();
+        while node != document {
+            if !seen.insert(node) {
+                return false;
+            }
+            let Some(parent) = self.prepare_flat_tree_parent(node) else {
+                return false;
+            };
+            node = parent;
+        }
+        true
+    }
+
+    pub(in crate::dom) fn slot_tree_root(
+        &self,
+        start: Entity,
+    ) -> Result<Option<Entity>, StructuralStop> {
+        let root = self
+            .prepared_route(start)
+            .unwrap_or_else(|| self.assignment_tree_root(start))?;
         Ok(self.is_shadow_root(root).then_some(root))
     }
 
     fn assignment_tree_root(&self, start: Entity) -> Result<Entity, StructuralStop> {
-        self.trace_assignment_root(start, None)
-    }
-
-    fn trace_assignment_root(
-        &self,
-        start: Entity,
-        mut cache: Option<&mut HashMap<Entity, Result<Entity, StructuralStop>>>,
-    ) -> Result<Entity, StructuralStop> {
-        let mut current = start;
-        let mut path = indexmap::IndexSet::new();
-        let result = loop {
-            if let Some(result) = cache.as_deref().and_then(|roots| roots.get(&current)) {
-                break *result;
-            }
-            if !path.insert(current) {
-                // Each cycle member would first repeat itself when used as
-                // the starting point. Earlier nodes enter at 'current'.
-                if let Some(roots) = cache.as_deref_mut() {
-                    let entry = path.get_index_of(&current).expect("repeated path member");
-                    for &member in path.iter().skip(entry) {
-                        roots.insert(member, Err(StructuralStop::Repeated(member)));
-                    }
-                }
-                break Err(StructuralStop::Repeated(current));
-            }
-            if self.is_shadow_root(current) {
-                break Ok(current);
-            }
-            #[cfg(test)]
-            ANCESTRY_READS.with(|n| n.set(n.get() + 1));
-            match self.read_rel(current, |r| Some(r.parent)) {
-                Some(Some(parent)) => current = parent,
-                Some(None) => break Ok(current),
-                None => break Err(StructuralStop::MissingRelation(current)),
-            }
-        };
-        if let Some(roots) = cache {
-            for entity in path {
-                roots.entry(entity).or_insert(result);
-            }
-        }
-        result
+        self.trace_slot_route(start).0
     }
 }

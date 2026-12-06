@@ -6,8 +6,7 @@
 //! - live semantics for HTMLCollection (every read re-traverses).
 //! - static semantics for `querySelectorAll` (snapshot at call
 //!   time).
-//! - `length` / `item` / `namedItem` (with HTML tag allowlist for
-//!   the name fallback) / `forEach` / indexed property access /
+//! - `length` / `item` / `namedItem` / `forEach` / indexed property access /
 //!   `[Symbol.iterator]`.
 //! - `document.getElementsByName` (new — live NodeList, WHATWG
 //!   §3.1.5).
@@ -31,10 +30,15 @@ fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 }
 
 fn run(script: &str) -> String {
+    run_with_setup(script, |_, _| {})
+}
+
+fn run_with_setup(script: &str, setup: impl FnOnce(&mut EcsDom, elidex_ecs::Entity)) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
+    setup(&mut dom, doc);
 
     #[allow(unsafe_code)]
     unsafe {
@@ -125,18 +129,184 @@ fn html_collection_indexed_access() {
 }
 
 #[test]
-fn html_collection_named_item_prefers_id_then_name_allowlist() {
-    let out = run("var p = document.createElement('div'); \
-         var a = document.createElement('form'); a.setAttribute('name', 'foo'); \
-         var b = document.createElement('div'); b.setAttribute('id', 'foo'); \
-         var c = document.createElement('div'); c.setAttribute('name', 'bar'); \
-         p.appendChild(a); p.appendChild(b); p.appendChild(c); \
-         document.body.appendChild(p); \
-         var byIdOverName = p.children.namedItem('foo'); \
-         var divWithNameIgnored = p.children.namedItem('bar'); \
-         (byIdOverName === b && divWithNameIgnored === null) ? 'ok' \
-             : 'fail:' + (byIdOverName === b) + '/' + (divWithNameIgnored === null);");
-    assert_eq!(out, "ok");
+fn html_collection_named_item_returns_first_match_in_collection_order() {
+    let out = run(r"
+        var parent = document.createElement('div');
+        var first = document.createElement('form');
+        first.setAttribute('name', 'shared');
+        var later = document.createElement('div');
+        later.id = 'shared';
+        parent.appendChild(first);
+        parent.appendChild(later);
+        var children = parent.children;
+        [children.namedItem('shared') === first, children['shared'] === first].join(',');
+    ");
+    assert_eq!(out, "true,true");
+}
+
+#[test]
+fn html_collection_named_item_accepts_html_names_and_foreign_ids() {
+    let out = run_with_setup(
+        r"
+        var parent = document.createElement('div');
+        var html = document.createElement('div');
+        html.setAttribute('name', 'htmlName');
+        html.setAttribute('id', '');
+        var svg = document.body.children.item(0);
+        svg.setAttribute('name', 'svgName');
+        svg.setAttribute('id', 'svgId');
+        parent.appendChild(html);
+        parent.appendChild(svg);
+        var children = parent.children;
+        [children.namedItem('htmlName') === html, children['htmlName'] === html,
+         children.namedItem('svgName') === null, children['svgName'] === undefined,
+         children.namedItem('svgId') === svg, children['svgId'] === svg,
+         children.namedItem('') === null].join(',');
+    ",
+        |dom, doc| {
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let svg = dom.create_element_ns(
+                "a",
+                elidex_ecs::Namespace::Svg,
+                Attributes::default(),
+                elidex_ecs::NewNodeOwner::ownerless_fixture(),
+            );
+            assert!(dom.append_child(body, svg));
+        },
+    );
+    assert_eq!(out, "true,true,true,true,true,true,true");
+}
+
+#[test]
+fn named_item_computed_visibility_respects_ordinary_properties() {
+    let out = run(r"
+        var p = document.createElement('div');
+        var child = document.createElement('div');
+        p.appendChild(child);
+        var c = p.children;
+        child.setAttribute('name', 'item');
+        var nameHidden = c['item'] === Object.getPrototypeOf(c).item;
+        child.setAttribute('name', 'visible');
+        child.id = 'item';
+        var idHidden = c['item'] === Object.getPrototypeOf(c).item;
+        var visible = c['visible'] === child;
+        [nameHidden, idHidden, visible, c.namedItem('item') === child].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
+}
+
+#[test]
+fn named_item_distinguishes_surrogate_and_replacement_character() {
+    let out = run(r"
+        var s = document.createElement('select');
+        var o = document.createElement('option');
+        o.id = '\uFFFD';
+        s.appendChild(o);
+        var c = s.options;
+        [c.namedItem('\uD800') === null, c['\uD800'] === undefined,
+         s.namedItem('\uD800') === null, c.namedItem('\uFFFD') === o].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
+}
+
+#[test]
+fn named_item_detached_select_refreshes_after_nested_insert() {
+    let out = run(r"
+        var select = document.createElement('select');
+        var group = document.createElement('optgroup');
+        var option = document.createElement('option');
+        select.appendChild(group);
+        option.id = 'new';
+        var options = select.options;
+        var empty = select.namedItem('new') === null && options.length === 0;
+        group.appendChild(option);
+        [empty, select.namedItem('new') === option, options.namedItem('new') === option].join(',');
+    ");
+    assert_eq!(out, "true,true,true");
+}
+
+#[test]
+fn named_item_option_index_matches_filtered_list() {
+    let out = run(r"
+        var select = document.createElement('select');
+        var outer = document.createElement('optgroup');
+        var inner = document.createElement('optgroup');
+        inner.appendChild(document.createElement('option'));
+        outer.appendChild(inner);
+        select.appendChild(outer);
+        var option = document.createElement('option');
+        option.id = 'x';
+        select.appendChild(option);
+        [select.namedItem('x') === option, select.options.item(0) === option, option.index].join(',');
+    ");
+    assert_eq!(out, "true,true,0");
+}
+
+#[test]
+fn named_item_filters_foreign_options_but_descends_foreign_select() {
+    let out = run_with_setup(
+        r"
+        var select = document.body.firstChild;
+        var expected = select.lastChild.firstChild;
+        [select.options.length, select.options.namedItem('x') === expected,
+         select.namedItem('x') === expected].join(',');
+    ",
+        |dom, doc| {
+            use elidex_ecs::{Namespace, NewNodeOwner};
+            let html = dom.first_child_with_tag(doc, "html").unwrap();
+            let body = dom.first_child_with_tag(html, "body").unwrap();
+            let select = dom.create_element_ownerless_fixture("select", Attributes::default());
+            assert!(dom.append_child(body, select));
+            let foreign = dom.create_element_ns(
+                "option",
+                Namespace::Svg,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            let wrapper = dom.create_element_ns(
+                "select",
+                Namespace::Svg,
+                Attributes::default(),
+                NewNodeOwner::ownerless_fixture(),
+            );
+            let option = dom.create_element_ownerless_fixture("option", Attributes::default());
+            dom.set_attribute(foreign, "id", "x");
+            dom.set_attribute(option, "id", "x");
+            assert!(dom.append_child(select, foreign));
+            assert!(dom.append_child(select, wrapper));
+            assert!(dom.append_child(wrapper, option));
+        },
+    );
+    assert_eq!(out, "1,true,true");
+}
+
+#[test]
+fn named_item_select_requires_argument_and_prunes_option_list() {
+    let out = run(r"
+        var s = document.createElement('select');
+        var o = document.createElement('option');
+        o.id = 'undefined';
+        s.appendChild(o);
+        var threw = false;
+        try { s.namedItem(); } catch (e) { threw = e.name === 'TypeError'; }
+        var tags = ['select','hr','option','datalist','selectedcontent','optgroup'];
+        for (var i = 0; i < tags.length; i++) {
+            var parent = document.createElement(tags[i]);
+            s.appendChild(parent);
+            if (tags[i] === 'optgroup') {
+                var nested = document.createElement('optgroup');
+                parent.appendChild(nested);
+                parent = nested;
+            }
+            var hidden = document.createElement('option');
+            hidden.id = 'hidden';
+            parent.appendChild(hidden);
+        }
+        [threw, s.namedItem(undefined) === o, s.namedItem('hidden') === null,
+         s.options.length === 2].join(',');
+    ");
+    assert_eq!(out, "true,true,true,true");
 }
 
 #[test]
@@ -757,236 +927,4 @@ fn cache_persists_across_iter_constructions() {
     assert_eq!(out, "ok");
 }
 
-// --- Cross-layer regressions (API/VM boundary) ---------------------------
-//
-// Case-insensitive Forms/Images, cloneNode rev_version contract,
-// querySelectorAll Snapshot semantics, post-unbind silent-read.
-
-#[test]
-fn forms_uppercase_tag_seen_via_document_forms() {
-    // The HTML parser lowercases tags, but the `EcsDom` creators
-    // tolerate uppercase from non-parser paths. The Forms filter
-    // must match `<FORM>` via `eq_ignore_ascii_case` so document.forms
-    // is parser-input independent.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    let body = dom
-        .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "body")
-        .unwrap();
-    let upper_form = dom.create_element_ownerless_fixture("FORM", Attributes::default());
-    let lower_form = dom.create_element_ownerless_fixture("form", Attributes::default());
-    assert!(dom.append_child(body, upper_form));
-    assert!(dom.append_child(body, lower_form));
-
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    let result = vm.eval("document.forms.length;").unwrap();
-    assert!(matches!(result, JsValue::Number(n) if (n - 2.0).abs() < 1e-9));
-    vm.unbind();
-}
-
-#[test]
-fn get_elements_by_class_name_tokenizes_on_ascii_whitespace() {
-    // The DOM §1.2 ordered set parser splits the §4.4 class-name query on
-    // ASCII whitespace. U+00A0 stays in one class name. U+0020 separates two.
-    let out = run("var el = document.createElement('div'); \
-         el.className = 'foo\\xa0bar'; \
-         document.body.appendChild(el); \
-         var byNbsp = document.getElementsByClassName('foo\\xa0bar').length; \
-         var byAscii = document.getElementsByClassName('foo bar').length; \
-         (byNbsp === 1 && byAscii === 0) ? 'ok' : 'fail:' + byNbsp + '/' + byAscii;");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn get_elements_by_tag_name_matches_uppercase_element_via_ascii_ci() {
-    // Regression: pre-hoist VM walker matched ASCII case-insensitive,
-    // post-hoist API stub had drifted to exact-match — silently
-    // dropping `getElementsByTagName('div')` matches against
-    // `EcsDom::create_element_ownerless_fixture("DIV", ...)`. WHATWG DOM §4.2.6.2
-    // mandates ASCII-CI for HTML documents.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    let body = dom
-        .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "body")
-        .unwrap();
-    let upper = dom.create_element_ownerless_fixture("DIV", Attributes::default());
-    let lower = dom.create_element_ownerless_fixture("div", Attributes::default());
-    let mixed = dom.create_element_ownerless_fixture("Div", Attributes::default());
-    assert!(dom.append_child(body, upper));
-    assert!(dom.append_child(body, lower));
-    assert!(dom.append_child(body, mixed));
-
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    let result = vm
-        .eval("document.getElementsByTagName('div').length;")
-        .unwrap();
-    assert!(matches!(result, JsValue::Number(n) if (n - 3.0).abs() < 1e-9));
-    vm.unbind();
-}
-
-#[test]
-fn images_uppercase_tag_seen_via_document_images() {
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-    let body = dom
-        .first_child_with_tag(dom.first_child_with_tag(doc, "html").unwrap(), "body")
-        .unwrap();
-    let upper_img = dom.create_element_ownerless_fixture("IMG", Attributes::default());
-    let mixed_img = dom.create_element_ownerless_fixture("Img", Attributes::default());
-    assert!(dom.append_child(body, upper_img));
-    assert!(dom.append_child(body, mixed_img));
-
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    let result = vm.eval("document.images.length;").unwrap();
-    assert!(matches!(result, JsValue::Number(n) if (n - 2.0).abs() < 1e-9));
-    vm.unbind();
-}
-
-#[test]
-fn live_collection_unchanged_by_unrelated_clone() {
-    // cloning an unrelated subtree does NOT bump rev_version on a
-    // live collection's root, so a cached length read stays stable.
-    let out = run("var target = document.createElement('div'); \
-         target.appendChild(document.createElement('span')); \
-         document.body.appendChild(target); \
-         var source = document.createElement('section'); \
-         source.appendChild(document.createElement('span')); \
-         document.body.appendChild(source); \
-         var coll = target.getElementsByTagName('span'); \
-         var pre = coll.length; \
-         var clone = source.cloneNode(true); \
-         var post = coll.length; \
-         (pre === 1 && post === 1) ? 'ok' : 'fail:' + pre + '/' + post;");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn live_collection_includes_appended_clone_descendants() {
-    // After attaching a clone under a live-collection's root, the
-    // clone's descendants surface on the next read (rev_version
-    // bumped by appendChild).
-    let out = run("var source = document.createElement('section'); \
-         source.appendChild(document.createElement('span')); \
-         document.body.appendChild(source); \
-         var target = document.createElement('div'); \
-         document.body.appendChild(target); \
-         var coll = target.getElementsByTagName('span'); \
-         var pre = coll.length; \
-         target.appendChild(source.cloneNode(true)); \
-         var post = coll.length; \
-         (pre === 0 && post === 1) ? 'ok' : 'fail:' + pre + '/' + post;");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn query_selector_all_static_after_dom_mutation() {
-    // querySelectorAll returns a non-live NodeList (WHATWG §4.2.6).
-    // Subsequent DOM mutations do not affect the captured snapshot.
-    let out = run("var p = document.createElement('div'); \
-         p.appendChild(document.createElement('span')); \
-         document.body.appendChild(p); \
-         var snap = p.querySelectorAll('span'); \
-         var pre = snap.length; \
-         p.appendChild(document.createElement('span')); \
-         var post = snap.length; \
-         (pre === 1 && post === 1) ? 'ok' : 'fail:' + pre + '/' + post;");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn query_selector_all_indexed_access_returns_captured_entity() {
-    // Snapshot indexed access should return the captured entity
-    // even if the DOM has since been mutated.
-    let out = run("var p = document.createElement('div'); \
-         var first = document.createElement('span'); first.id = 'a'; \
-         p.appendChild(first); \
-         document.body.appendChild(p); \
-         var snap = p.querySelectorAll('span'); \
-         p.removeChild(first); \
-         (snap[0] !== null && snap[0].id === 'a') ? 'ok' : 'fail';");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn live_collection_construction_then_dom_mutation_visible() {
-    // Mirror of `children_is_live` but targeting getElementsByClassName,
-    // which runs through the same engine-independent walker as the
-    // ChildNodes / ElementChildren paths.
-    let out = run("var p = document.createElement('div'); \
-         document.body.appendChild(p); \
-         var coll = p.getElementsByClassName('hot'); \
-         var pre = coll.length; \
-         var hit = document.createElement('span'); hit.className = 'hot'; \
-         p.appendChild(hit); \
-         var post = coll.length; \
-         (pre === 0 && post === 1) ? 'ok' : 'fail:' + pre + '/' + post;");
-    assert_eq!(out, "ok");
-}
-
-#[test]
-fn live_collection_post_unbind_silent() {
-    // A wrapper retained across unbind() must read 0/null silently —
-    // `dom_and_collection_states_if_bound` returns None when unbound,
-    // short-circuiting reads to a safe default.
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
-
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut dom, doc);
-    }
-    vm.eval(
-        "globalThis._coll = document.getElementsByTagName('div'); \
-         var p = document.createElement('div'); document.body.appendChild(p);",
-    )
-    .unwrap();
-    let pre = vm.eval("globalThis._coll.length;").unwrap();
-    assert!(matches!(pre, JsValue::Number(n) if (n - 1.0).abs() < 1e-9));
-    vm.unbind();
-
-    // Re-bind a different DOM instance with a `<div>` already in
-    // place. If the retained wrapper accidentally reads from the
-    // new DOM, `length` would surface 1 (not 0); a fresh DOM with
-    // no matching elements would mask the bug. The mutation makes
-    // the leak observable.
-    let mut fresh_dom = EcsDom::new();
-    let fresh_root = build_doc(&mut fresh_dom);
-    let fresh_body = fresh_dom
-        .first_child_with_tag(
-            fresh_dom.first_child_with_tag(fresh_root, "html").unwrap(),
-            "body",
-        )
-        .unwrap();
-    let fresh_div = fresh_dom.create_element_ownerless_fixture("div", Attributes::default());
-    assert!(fresh_dom.append_child(fresh_body, fresh_div));
-    #[allow(unsafe_code)]
-    unsafe {
-        bind_vm(&mut vm, &mut session, &mut fresh_dom, fresh_root);
-    }
-    let result = vm
-        .eval("globalThis._coll === undefined ? 'gone' : (globalThis._coll.length === 0 ? 'silent' : 'leaked');")
-        .unwrap();
-    let JsValue::String(sid) = result else {
-        panic!("expected string, got {result:?}")
-    };
-    let out = vm.inner.strings.get_utf8(sid);
-    assert!(out == "silent" || out == "gone", "got {out}");
-    vm.unbind();
-}
+mod cross_layer;

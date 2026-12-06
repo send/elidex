@@ -382,7 +382,8 @@ impl NetworkProcessState {
     /// that path (used by `HostBridge::shutdown_all_realtime`)
     /// only intends to tear down WS/SSE — the renderer is still
     /// alive and its in-flight fetches must continue (Copilot R8).
-    pub(super) fn cancel_inflight_fetches_for(&self, client_id: u64) {
+    pub(super) fn cancel_inflight_fetches_for(&mut self, client_id: u64) {
+        self.waiting.retain(|(owner, _, _, _)| *owner != client_id);
         let mut cancel_map = self
             .cancel_tokens
             .lock()

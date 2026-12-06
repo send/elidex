@@ -185,13 +185,20 @@ pub enum RendererToBrowser {
     CrashReport(CrashDump),
 }
 
+// The broker admits the URL and transfers the port to the worker. Script
+// queues sends and closes on that FIFO. The worker writes frames, and the
+// broker forwards its feedback until the channel is drained.
 /// Renderer → Network
 pub enum RendererToNetwork {
-    Fetch(FetchId, Request),
     CancelFetch(FetchId),
-    WebSocketOpen(WsId, Url),
-    WebSocketSend(WsId, Vec<u8>),
+    WebSocketOpen { conn_id: u64, url: Url, protocols: Vec<String>, origin: String, commands: WsCommandPort },
     WebSocketClose(WsId),
+}
+
+// The handle allocates a fresh ID in fetch_async and fetch_blocking.
+enum BrokerRequest {
+    Fetch(FetchId, Request),
+    Message(RendererToNetwork),
 }
 
 /// Network → Renderer
@@ -200,8 +207,7 @@ pub enum NetworkToRenderer {
     FetchBodyChunk(FetchId, Vec<u8>),  // Streaming
     FetchComplete(FetchId),
     FetchError(FetchId, FetchError),
-    WebSocketMessage(WsId, Vec<u8>),
-    WebSocketClosed(WsId, CloseReason),
+    WebSocketEvent(u64, WsEvent),
 }
 
 /// Renderer → GPU

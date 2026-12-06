@@ -685,10 +685,8 @@ fn clonable_shadow_clone_preserves_null_registry() {
         .unwrap();
     let cloned = cloned_entity(&r, &session);
     let cloned_sr = dom
-        .world()
-        .get::<&elidex_ecs::ShadowHost>(cloned)
-        .expect("clonable shadow replicated")
-        .shadow_root;
+        .get_shadow_root(cloned)
+        .expect("clonable shadow replicated");
     let sr = dom
         .world()
         .get::<&elidex_ecs::ShadowRoot>(cloned_sr)

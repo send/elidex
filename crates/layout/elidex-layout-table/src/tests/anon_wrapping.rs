@@ -724,15 +724,90 @@ fn assigned_table_cells_share_projection_across_no_wrap_rows() {
             rows.push(row);
             expected.push(cell);
         }
+        dom.prepare_slot_projections();
         let before = dom.slot_work_fixture();
-        let mut pass = elidex_ecs::ComposedTraversal::default();
-        let rows = crate::collect_all_rows(&mut dom, &[], &rows, &mut pass);
-        crate::wrap_non_cell_content_in_rows(&mut dom, &rows, &mut pass);
-        let (cells, columns, height) = crate::build_cell_grid(&dom, &rows, &mut pass);
+        let readers = dom.slot_reader_work_fixture();
+        let rows = crate::collect_all_rows(&mut dom, &[], &rows);
+        crate::wrap_non_cell_content_in_rows(&mut dom, &rows);
+        let (cells, columns, height) = crate::build_cell_grid(&dom, &rows);
         let after = dom.slot_work_fixture();
         assert_eq!((columns, height), (1, n));
         assert_eq!(cells.iter().map(|c| c.entity).collect::<Vec<_>>(), expected);
-        assert_eq!(after[1] - before[1], 2 * n);
+        assert_eq!(after[1], before[1]);
+        assert_eq!(dom.slot_reader_work_fixture(), readers);
         assert_eq!(after[2], before[2]);
     }
+}
+
+#[test]
+fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
+    let mut dom = EcsDom::new();
+    let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+    let root = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let rows = ["first", "second"].map(|name| {
+        let row = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        dom.set_attribute(row, "name", name);
+        assert!(dom.append_child(root, row));
+        row
+    });
+    let members =
+        [("first", Display::Block), ("second", Display::TableCell)].map(|(name, display)| {
+            let member = dom.create_element_ownerless_fixture("div", Attributes::default());
+            dom.set_attribute(member, "slot", name);
+            assert!(dom.append_child(host, member));
+            dom.world_mut()
+                .insert_one(
+                    member,
+                    ComputedStyle {
+                        display,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            member
+        });
+    dom.prepare_slot_projections();
+    for (row, member) in rows.iter().zip(members) {
+        assert_eq!(dom.checked_composed_children(*row), (vec![member], Ok(())));
+    }
+    let shared = dom.slot_reader_work_fixture()[1];
+    let all_rows = crate::collect_all_rows(&mut dom, &[], &rows);
+    crate::wrap_non_cell_content_in_rows(&mut dom, &all_rows);
+    assert_eq!(dom.slot_reader_work_fixture()[1], shared);
+    let wrapper = dom.get_parent(members[0]).unwrap();
+    assert!(dom.world().get::<&AnonymousTableMarker>(wrapper).is_ok());
+    assert_eq!(dom.get_parent(wrapper), Some(rows[0]));
+    let readers = dom.slot_reader_work_fixture();
+    assert_eq!(
+        dom.checked_composed_children(rows[0]),
+        (vec![wrapper], Ok(()))
+    );
+    assert_eq!(
+        dom.checked_composed_children(rows[1]),
+        (vec![members[1]], Ok(()))
+    );
+    let (cells, columns, height) = crate::build_cell_grid(&dom, &all_rows);
+    assert_eq!((columns, height), (1, 2));
+    assert_eq!(
+        cells.iter().map(|c| c.entity).collect::<Vec<_>>(),
+        [wrapper, members[1]]
+    );
+    assert_eq!(dom.slot_reader_work_fixture(), readers);
+    dom.rev_version(host);
+    assert_eq!(
+        dom.checked_composed_children(rows[0]),
+        (vec![wrapper], Ok(()))
+    );
+    assert_eq!(
+        dom.checked_composed_children(rows[1]),
+        (vec![members[1]], Ok(()))
+    );
+    let (fresh, fresh_columns, fresh_height) = crate::build_cell_grid(&dom, &all_rows);
+    assert_eq!((fresh_columns, fresh_height), (columns, height));
+    assert_eq!(
+        fresh.iter().map(|c| c.entity).collect::<Vec<_>>(),
+        [wrapper, members[1]]
+    );
 }

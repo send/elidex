@@ -236,14 +236,16 @@ pub(super) fn native_selection_collapse(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     require_selection_receiver(ctx, this, "collapse")?;
-    // Selection §3 allows null for collapse() and its setPosition() alias.
-    // The required-node check throws before WebIDL §3.6 converts offset,
-    // skipping its observable conversion and the subsequent selection clear
-    // (#11-selection-collapse-null-removes-all-ranges).
-    let node = arg_node_required(ctx, args.first().copied(), "collapse")?;
+    let node = match args.first().copied() {
+        Some(JsValue::Null | JsValue::Undefined) => None,
+        arg => Some(arg_node_required(ctx, arg, "collapse")?),
+    };
     let offset = arg_offset_or_default(ctx, args.get(1).copied())?;
-    mutate_selection(ctx, "collapse", |s, reg, dom, doc| {
-        s.collapse(reg, dom, doc, node, offset)
+    mutate_selection(ctx, "collapse", |s, reg, dom, doc| match node {
+        Some(node) => s.collapse(reg, dom, doc, node, offset),
+        // Web IDL §3.2.20 step 3 converts JS null and undefined to IDL null.
+        // After offset conversion, Selection API §3 collapse step 1 clears the selection and returns.
+        None => Ok(s.remove_all_ranges()),
     })?;
     Ok(JsValue::Undefined)
 }

@@ -14,7 +14,6 @@ pub(super) fn match_components(
     entity: Entity,
     dom: &EcsDom,
     host: Option<Entity>,
-    assigned: Option<Entity>,
 ) -> bool {
     if idx >= components.len() {
         return true;
@@ -35,7 +34,7 @@ pub(super) fn match_components(
                 if dom.world().get::<&ShadowRoot>(ancestor).is_ok() {
                     return false;
                 }
-                if match_components(components, idx + 1, ancestor, dom, host, assigned) {
+                if match_components(components, idx + 1, ancestor, dom, host) {
                     return true;
                 }
                 current = dom.get_parent(ancestor);
@@ -50,34 +49,26 @@ pub(super) fn match_components(
             if dom.world().get::<&ShadowRoot>(parent).is_ok() {
                 return false;
             }
-            match_components(components, idx + 1, parent, dom, host, assigned)
+            match_components(components, idx + 1, parent, dom, host)
         }
         SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity)
-            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host, assigned)),
+            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host)),
         SelectorComponent::GeneralSibling => {
             let mut current = prev_element_sibling(dom, entity);
             while let Some(sib) = current {
-                if match_components(components, idx + 1, sib, dom, host, assigned) {
+                if match_components(components, idx + 1, sib, dom, host) {
                     return true;
                 }
                 current = prev_element_sibling(dom, sib);
             }
             false
         }
-        SelectorComponent::Not(ref inner) => {
-            let inner_matched = match_compound_forward(inner, entity, dom, host);
-            !inner_matched && match_components(components, idx + 1, entity, dom, host, assigned)
-        }
-        // ::slotted(selector) — matches slotted light DOM elements that match inner selector.
-        SelectorComponent::Slotted(ref inner) => {
-            (assigned == Some(entity) || is_slotted(entity, dom))
-                && match_compound_forward(inner, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host, assigned)
-        }
+        // A slotted selector requires a specific origin from the style walk.
+        SelectorComponent::Slotted(_) => false,
         // Simple selectors -- delegate to shared helper.
         other => {
             match_simple(other, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host, assigned)
+                && match_components(components, idx + 1, entity, dom, host)
         }
     }
 }
@@ -90,6 +81,7 @@ fn match_simple(
     host: Option<Entity>,
 ) -> bool {
     match component {
+        SelectorComponent::Not(inner) => !match_compound_forward(inner, entity, dom, host),
         SelectorComponent::Universal => true,
         SelectorComponent::Tag(tag) => dom
             .world()
@@ -119,7 +111,7 @@ fn match_simple(
                     _ => true,
                 }
         }
-        // Combinators and :not() handled in match_components.
+        // match_components handles combinators; ::slotted() needs its originating slot.
         _ => false,
     }
 }
@@ -331,7 +323,7 @@ fn match_attr(
 ///
 /// Used for `:not()` inner selectors, which contain only simple selectors
 /// (no combinators) stored in parse order.
-fn match_compound_forward(
+pub(super) fn match_compound_forward(
     components: &[SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
@@ -412,14 +404,6 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
     dom.world()
         .get::<&TagType>(entity)
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
-}
-
-/// Check if an entity is a slotted element (assigned to a slot).
-///
-/// CSS Shadow 1 §3.2.4 uses flattened assignment. Until slice C, this
-/// compatibility input reads DOM §4.2.2.3 direct assignment.
-fn is_slotted(entity: Entity, dom: &EcsDom) -> bool {
-    dom.current_assigned_slot(entity, false).is_some()
 }
 
 /// Check if an attribute value matches the given matcher.

@@ -26,7 +26,11 @@ fn submit_button_default_label() {
     attrs.set("type", "submit");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.kind, FormControlKind::SubmitButton);
-    assert_eq!(state.value, "Submit");
+    assert_eq!(state.value(), "");
+    assert_eq!(
+        state.kind.input_button_label(attrs.get("value")),
+        Some("Submit")
+    );
 }
 
 #[test]
@@ -36,6 +40,18 @@ fn submit_button_custom_label() {
     attrs.set("value", "Go");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.value, "Go");
+}
+
+#[test]
+fn input_button_label_preserves_explicit_empty_value() {
+    for input_type in ["submit", "reset"] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", input_type);
+        attrs.set("value", "");
+        let state = FormControlState::from_element("input", &attrs).unwrap();
+        assert_eq!(state.value, "", "{input_type}");
+        assert_eq!(state.default_value, "");
+    }
 }
 
 #[test]
@@ -98,7 +114,11 @@ fn reset_button_default_label() {
     attrs.set("type", "reset");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.kind, FormControlKind::ResetButton);
-    assert_eq!(state.value, "Reset");
+    assert_eq!(state.value(), "");
+    assert_eq!(
+        state.kind.input_button_label(attrs.get("value")),
+        Some("Reset")
+    );
 }
 
 #[test]

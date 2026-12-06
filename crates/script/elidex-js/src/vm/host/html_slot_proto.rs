@@ -316,7 +316,7 @@ fn slot_assigned_nodes(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
     }
-    let entities = ctx.host().dom().assigned_nodes(slot, flatten);
+    let entities = ctx.host().dom().assigned_nodes_exclusive(slot, flatten);
     // `create_element_wrapper` dispatches on `NodeKind` internally,
     // so a Text entity here chains through `Text.prototype` — the
     // helper name is historical, not Element-only.
@@ -335,7 +335,7 @@ fn slot_assigned_elements(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
     }
-    let raw = ctx.host().dom().assigned_nodes(slot, flatten);
+    let raw = ctx.host().dom().assigned_nodes_exclusive(slot, flatten);
     // Filter to Element entities BEFORE wrapper allocation to avoid
     // allocating wrappers for nodes that won't be returned.
     let dom = ctx.host().dom();

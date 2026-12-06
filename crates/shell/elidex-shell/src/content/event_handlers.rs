@@ -2,7 +2,7 @@
 
 use elidex_ecs::ElementState as DomElementState;
 use elidex_form::{FormControlKind, FormControlState, KeyAction};
-use elidex_layout::{hit_test_with_scroll, HitTestQuery};
+use elidex_layout::HitTestQuery;
 use elidex_navigation::DrainCoordinator;
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit, Point};
 use elidex_script_session::DispatchEvent;
@@ -36,7 +36,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         point: click.point,
         scroll: state.viewport_scroll.scroll_offset,
     };
-    let Some(hit) = hit_test_with_scroll(&state.pipeline.dom, &query) else {
+    let Some(hit) = state.pipeline.hit_test(&query) else {
         return;
     };
     let hit_entity = hit.entity;
@@ -214,15 +214,14 @@ pub(super) fn handle_mouse_release(state: &mut ContentState) {
 
 pub(super) fn handle_mouse_move(state: &mut ContentState, point: Point) {
     let new_chain = if point.x >= 0.0 && point.y >= 0.0 {
-        hit_test_with_scroll(
-            &state.pipeline.dom,
-            &HitTestQuery {
+        state
+            .pipeline
+            .hit_test(&HitTestQuery {
                 point,
                 scroll: state.viewport_scroll.scroll_offset,
-            },
-        )
-        .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
-        .unwrap_or_default()
+            })
+            .map(|hit| collect_hover_chain(&state.pipeline.dom, hit.entity))
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -850,9 +849,7 @@ pub(super) fn try_route_click_to_iframe(
                 point: local_click.point,
                 scroll: iframe.scroll_state.scroll_offset,
             };
-            if let Some(iframe_hit) =
-                elidex_layout::hit_test_with_scroll(&iframe.pipeline.dom, &iframe_query)
-            {
+            if let Some(iframe_hit) = iframe.pipeline.hit_test(&iframe_query) {
                 // Move focus within the iframe through the same reconciler the
                 // top-level document uses (operating on the iframe's own
                 // `PipelineResult`) — one focusing-steps path for every

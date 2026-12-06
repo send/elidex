@@ -1,4 +1,4 @@
-//! `EventSource` interface (WHATWG HTML §9.2) — VM thin binding to
+//! `EventSource` interface (WHATWG HTML §9.2.2) — VM thin binding to
 //! the renderer-side `NetworkHandle` broker.
 //!
 //! ## Layering
@@ -25,7 +25,8 @@
 //!
 //! ## addEventListener scope
 //!
-//! HTML §9.2 allows named server-sent events. EventSource inherits
+//! HTML §9.2.6 dispatch steps 5–6 use `message` as the default event type and
+//! replace it when the event type buffer is nonempty. EventSource inherits
 //! `addEventListener` and `removeEventListener` from EventTarget.
 //! Shared registration reads the listener options and checks for duplicates
 //! by type, callback, and capture (DOM §2.7).
@@ -40,12 +41,10 @@
 //!
 //! ### `MessageEvent.origin` semantics
 //!
-//! `MessageEvent.origin` tracks the post-redirect URL per WHATWG
-//! HTML §9.2.6 "Dispatch the event" — see
-//! [`super::super::host_data::EventSourceState::origin_sid`] for
-//! the refresh path (re-derived from
-//! [`elidex_net::sse::SseEvent::Connected`]'s `final_url` payload
-//! at every handshake / auto-reconnect cycle).
+//! HTML §9.2.6 dispatch step 5 sets `MessageEvent.origin` to the origin of the
+//! stream's final URL after redirects. On an accepted `Connected` notification,
+//! the VM caches the serialized origin in
+//! [`super::super::host_data::EventSourceState::origin_sid`].
 
 #![cfg(feature = "engine")]
 
@@ -69,8 +68,8 @@ impl VmInner {
     /// `addEventListener` / `removeEventListener` / `dispatchEvent` are
     /// inherited from `EventTarget.prototype`, not installed here.
     ///
-    /// SSE lacks a `CLOSING` constant per WHATWG HTML §9.2 (3-state
-    /// machine, not 4) — `CLOSING` is WebSocket-only.
+    /// HTML §9.2.2 defines the `readyState` constants as `CONNECTING` (0),
+    /// `OPEN` (1), and `CLOSED` (2).
     ///
     /// # Panics
     ///
@@ -218,11 +217,10 @@ pub(super) fn require_event_source_this(
 ///    relevant settings object as the parsing context. On parse failure
 ///    step 4 requires a SyntaxError DOMException. The VM raises an ECMAScript
 ///    SyntaxError (#11-host-syntaxerror-domexception).
-/// 2. Read `init.withCredentials` dict member (WebIDL §3.2.17
-///    dictionary semantics: undefined / null init → empty dict,
-///    primitive non-Object init → TypeError; Object init →
-///    `ToBoolean(Get(init, "withCredentials"))` defaulting to
-///    `false`).
+/// 2. Convert the init dictionary (Web IDL §3.2.17). A null or undefined
+///    EventSourceInit gets the default `withCredentials: false`. For an
+///    object, read withCredentials and convert it to boolean, using the
+///    same default if the value is undefined. Other primitives raise TypeError.
 /// 3. Allocate `conn_id` via `HostData::alloc_sse_conn_id()`.
 /// 4. Promote `this` to `ObjectKind::EventSource`; insert
 ///    `EventSourceState { ready_state: Connecting, url, origin_sid,

@@ -104,7 +104,7 @@ impl Normalize {
                 if text.is_empty() {
                     let ok = dom.remove_child(entity, child);
                     debug_assert!(ok, "remove_child: child from get_first_child walk");
-                    dom.rev_version(entity);
+                    dom.rev_version_preserving_assignment(entity);
                     current = next;
                     continue;
                 }
@@ -141,7 +141,7 @@ impl Normalize {
                     dom.fire_normalize_merge(child, prev, prev_old_len, Some(entity), child_idx);
                     let ok = dom.remove_child(entity, child);
                     debug_assert!(ok, "remove_child: child from get_first_child walk");
-                    dom.rev_version(entity);
+                    dom.rev_version_preserving_assignment(entity);
                     current = next;
                     continue;
                 }

@@ -504,6 +504,102 @@ fn response_static_json_sets_content_type_application_json() {
     );
 }
 
+#[test]
+fn headers_init_requires_byte_string_values_across_constructors_and_json() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "[h => new Headers(h), h => new Response(null, {headers:h}), \
+          h => Response.json(null, {headers:h})].every(make => { \
+             try { make({x: String.fromCharCode(256)}); } \
+             catch (e) { return e instanceof TypeError; } return false; \
+         });"
+    ));
+}
+
+#[test]
+fn headers_init_converts_overridden_inner_iterator_at_byte_string_boundary() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var pair = ['ignored', 'original']; \
+         pair[Symbol.iterator] = () => ['x', String.fromCharCode(255)].values(); \
+         [h => new Headers(h), h => new Response(null, {headers:h}).headers, \
+          h => Response.json(null, {headers:h}).headers].every(make => { \
+              var h = make([pair]); \
+              return h.get('x').charCodeAt(0) === 255 && !h.has('ignored'); \
+          });"
+    ));
+}
+
+#[test]
+fn headers_init_preserves_nested_conversion_exception() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, closed = 0; \
+         function sequence(values) { return { [Symbol.iterator]() { var i = 0; return { \
+             next() { return i < values.length ? {value:values[i++]} : {done:true}; }, \
+             return() { closed++; throw {}; } }; } }; } \
+         var entries = sequence([sequence(['x', {get toString() {throw marker;}}])]); \
+         [h => new Headers(h), h => new Response(null, {headers:h}), \
+          h => Response.json(undefined, {headers:h})].every(make => { \
+             try { make(entries); } catch (e) { return e === marker; } return false; \
+         }) && closed === 0;"
+    ));
+}
+
+#[test]
+fn response_static_json_converts_init_before_serialization() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, caught; \
+         try { Response.json(undefined, { get headers() { throw marker; } }); } \
+         catch (e) { caught = e; } caught === marker;"
+    ));
+}
+
+#[test]
+fn response_static_json_snapshots_init_members_once() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "var log = '', fields = { x: 'before' }; \
+             var r = Response.json({ toJSON() { log += 'J'; fields.x = 'after'; return 0; } }, { \
+                 get headers() { log += 'H'; return fields; }, \
+                 get status() { log += 'S'; return 201; }, \
+                 get statusText() { log += 'T'; return 'Created'; } \
+             }); log + '|' + r.headers.get('x') + '|' + r.status;"
+        ),
+        "HSTJ|before|201"
+    );
+}
+
+#[test]
+fn response_static_json_serializes_before_fetch_init_validation() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var marker = {}, caught; \
+         try { Response.json({ toJSON() { throw marker; } }, { status: 199, headers: [[]] }); } \
+         catch (e) { caught = e; } caught === marker;"
+    ));
+}
+
+#[test]
+fn response_static_json_undefined_result_throws_type_error() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "[undefined, () => 0, Symbol(), {toJSON() {return undefined;}}].every(value => { \
+             try { Response.json(value); } catch(e) {return e instanceof TypeError;} \
+             return false; \
+         });"
+    ));
+}
+
 // --- R25: WHATWG Fetch §5.3 step 40 — GET/HEAD + body forbidden ---
 
 #[test]

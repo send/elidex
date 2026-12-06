@@ -52,6 +52,7 @@ fn onclose_fires_with_close_event_payload() {
                 code: 1006,
                 reason: "abnormal".to_string(),
                 was_clean: false,
+                failed: false,
             },
         );
         assert_eval_number(vm, "_evts.length", 1.0);

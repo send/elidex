@@ -91,6 +91,7 @@ fn send_after_closed_silent_discards_but_increments_buffered_amount() {
                 code: 1000,
                 reason: String::new(),
                 was_clean: true,
+                failed: false,
             },
         );
         assert_eval_number(vm, "s.readyState", 3.0);

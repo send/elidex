@@ -793,6 +793,29 @@ fn reactivated_manual_input_is_live_before_republication() {
 }
 
 #[test]
+fn slot_transfer_keeps_old_slots_text_member() {
+    let result = run(&format!(
+        "{}{}",
+        super::MANUAL_SLOT_PRELUDE,
+        "
+        var second = document.createElement('slot');
+        sr.appendChild(second);
+        var t = document.createTextNode('value');
+        host.appendChild(t);
+        slot.assign(child,child,t);
+        var nodes = slot.assignedNodes(), elements = slot.assignedElements();
+        second.assign(child);
+        var old = slot.assignedNodes(), fresh = second.assignedNodes();
+        nodes.length === 2 && nodes[0] === child && nodes[1] === t &&
+          elements.length === 1 && elements[0] === child &&
+          old.length === 1 && old[0] === t && fresh.length === 1 &&
+          fresh[0] === child ? 'ok' : 'wrong'
+        "
+    ));
+    assert_eq!(result, "ok");
+}
+
+#[test]
 fn slot_attribute_publishes_newly_eligible_manual_member() {
     assert_eq!(
         run("
@@ -846,4 +869,39 @@ fn borrowed_slot_methods_reject_foreign_slot_local_name() {
         .unwrap();
     vm.unbind();
     assert_eq!(result, JsValue::Boolean(true));
+}
+
+#[test]
+fn flattened_slot_bindings_expand_shadow_fallback_but_keep_document_slots() {
+    assert_eq!(
+        run("
+            var host = document.createElement('div');
+            document.body.appendChild(host);
+            var outer = document.createElement('slot');
+            host.attachShadow({mode:'open'}).appendChild(outer);
+            var inner = document.createElement('slot');
+            var text = document.createTextNode('before');
+            var leaf = document.createElement('li');
+            outer.appendChild(inner);
+            inner.appendChild(text);
+            inner.appendChild(leaf);
+            var nodes = outer.assignedNodes({flatten:true});
+            var elements = outer.assignedElements({flatten:true});
+            var fallback = outer.assignedNodes().length === 0 &&
+                outer.assignedElements().length === 0 && nodes.length === 2 &&
+                nodes[0] === text && nodes[1] === leaf &&
+                elements.length === 1 && elements[0] === leaf;
+            host.appendChild(inner);
+            nodes = outer.assignedNodes({flatten:true});
+            elements = outer.assignedElements({flatten:true});
+            fallback && leaf.parentNode === inner &&
+                inner.assignedNodes({flatten:true}).length === 0 &&
+                inner.assignedElements({flatten:true}).length === 0 &&
+                inner.assignedNodes({flatten:false}).length === 0 &&
+                inner.assignedElements({flatten:false}).length === 0 &&
+                nodes.length === 1 && nodes[0] === inner &&
+                elements.length === 1 && elements[0] === inner ? 'ok' : 'wrong'
+        "),
+        "ok"
+    );
 }

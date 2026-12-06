@@ -616,3 +616,92 @@ fn append_multiarg_rejects_shadow_root_arg_without_corruption() {
         "atomic: neither the shadow root nor x was inserted"
     );
 }
+
+#[test]
+fn variadic_conversion_before_empties_its_parent_fragment() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let owner = dom.node_document_for_new_nodes(doc);
+    let fragment = dom.create_document_fragment_with_owner(owner);
+    let x = dom.create_element_with_owner("span", Attributes::default(), owner);
+    let y = dom.create_element_with_owner("b", Attributes::default(), owner);
+    assert!(dom.append_child(fragment, x));
+    let mut session = SessionCore::new();
+    let args = [
+        (fragment, ComponentKind::DocumentFragment),
+        (y, ComponentKind::Element),
+    ]
+    .map(|(n, k)| JsValue::ObjectRef(session.get_or_create_wrapper(n, k).to_raw()));
+
+    let err = Before
+        .invoke(x, &args[..1], &mut session, &mut dom)
+        .unwrap_err();
+    assert_eq!(
+        err.kind,
+        elidex_script_session::DomApiErrorKind::HierarchyRequestError
+    );
+    assert_eq!(dom.children(fragment), [x]);
+    assert!(session.take_notify_records().is_empty());
+
+    Before.invoke(x, &args, &mut session, &mut dom).unwrap();
+    assert_eq!(dom.children(fragment), [x, y]);
+    let records = session.take_notify_records();
+    let observed: Vec<_> = records.iter().filter(|r| r.target == fragment).collect();
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed[0].removed_nodes, [x]);
+    assert!(observed[0].added_nodes.is_empty());
+    assert_eq!(observed[1].added_nodes, [x, y]);
+    assert!(observed[1].removed_nodes.is_empty());
+}
+
+#[test]
+fn variadic_conversion_rejects_leading_doctype_before_document_removal() {
+    check_doctype_conversion(true);
+}
+
+#[test]
+fn variadic_conversion_retains_source_removal_before_trailing_doctype() {
+    check_doctype_conversion(false);
+}
+
+fn check_doctype_conversion(doctype_first: bool) {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let owner = dom.node_document_for_new_nodes(doc);
+    let dt = dom.create_document_type("html", "", "", owner);
+    let d = dom.create_element_with_owner("div", Attributes::default(), owner);
+    let y = dom.create_element_with_owner("span", Attributes::default(), owner);
+    let source = dom.create_element_with_owner("section", Attributes::default(), owner);
+    assert!(dom.append_child(doc, dt));
+    if !doctype_first {
+        assert!(dom.append_child(source, y));
+    }
+    let mut session = SessionCore::new();
+    let mut args = [
+        (dt, ComponentKind::DocumentType),
+        (y, ComponentKind::Element),
+    ]
+    .map(|(n, k)| JsValue::ObjectRef(session.get_or_create_wrapper(n, k).to_raw()));
+    if !doctype_first {
+        args.reverse();
+    }
+    let err = Append.invoke(d, &args, &mut session, &mut dom).unwrap_err();
+    assert_eq!(
+        err.kind,
+        elidex_script_session::DomApiErrorKind::HierarchyRequestError
+    );
+    assert_eq!(dom.children(doc), [dt]);
+    assert_eq!(dom.get_parent(dt), Some(doc));
+    assert!(dom.children(d).is_empty());
+    let records = session.take_notify_records();
+    if doctype_first {
+        assert!(records.is_empty());
+        assert!(dom.get_parent(y).is_none());
+    } else {
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].target, source);
+        assert_eq!(records[0].removed_nodes, [y]);
+        assert!(records[0].added_nodes.is_empty());
+        assert!(dom.is_document_fragment(dom.get_parent(y).unwrap()));
+    }
+}

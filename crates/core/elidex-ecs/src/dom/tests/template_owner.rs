@@ -304,3 +304,78 @@ fn u13_adopt_creates_the_targets_inert_document_lazily() {
         .is_err());
     assert_eq!(marked(&dom), before + 1);
 }
+
+#[test]
+fn retiring_an_inert_document_releases_its_owner() {
+    for bulk in [false, true] {
+        let mut dom = EcsDom::new();
+        let owner = dom.create_document_root();
+        let inert = dom.appropriate_template_contents_owner_document(owner);
+        let before = dom.inclusive_descendants_version(owner);
+        assert!(if bulk {
+            dom.despawn_subtree(inert)
+        } else {
+            dom.destroy_entity(inert)
+        });
+        assert!(dom.inclusive_descendants_version(owner) > before);
+        let fresh = dom.appropriate_template_contents_owner_document(owner);
+        assert_ne!(fresh, inert);
+        assert!(dom.contains(fresh));
+        assert_eq!(
+            dom.appropriate_template_contents_owner_document(owner),
+            fresh
+        );
+    }
+}
+
+#[test]
+fn direct_contents_reclamation_and_foreign_ownership_are_rejected() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let (tpl, contents) = template_in(&mut dom, doc);
+    let (peer, foreign) = template_in(&mut dom, doc);
+    let owner = dom.node_document_for_new_nodes(tpl);
+    assert_eq!(dom.attach_template_contents(tpl, owner), contents);
+    assert!(!dom.destroy_entity(contents));
+    assert!(!dom.despawn_subtree(contents));
+    dom.edit_slot_topology_fixture(tpl, |w| {
+        w.get::<&mut crate::components::TemplateContents>(tpl)
+            .unwrap()
+            .fragment = foreign;
+    });
+    let other = dom.create_document_node();
+    assert!(!dom.adopt(tpl, other));
+    assert!(!dom.despawn_subtree(tpl));
+    assert_eq!(dom.node_document(tpl), Some(doc));
+    assert_eq!(dom.template_contents_fragment(peer), Some(foreign));
+    assert!(dom.contains(contents) && dom.contains(foreign));
+}
+
+#[test]
+fn inert_document_redirect_cannot_reclaim_another_live_document() {
+    for bulk in [false, true] {
+        for marked in [false, true] {
+            let mut dom = EcsDom::new();
+            let d = dom.create_document_node();
+            let peer = dom.create_document_node();
+            let own = dom.appropriate_template_contents_owner_document(d);
+            let foreign = if marked {
+                dom.appropriate_template_contents_owner_document(peer)
+            } else {
+                peer
+            };
+            dom.edit_slot_topology_fixture(d, |world| {
+                world
+                    .get::<&mut AssociatedInertTemplateDocument>(d)
+                    .unwrap()
+                    .0 = foreign;
+            });
+            assert!(!if bulk {
+                dom.despawn_subtree(d)
+            } else {
+                dom.destroy_entity(d)
+            });
+            assert!([d, peer, own, foreign].into_iter().all(|n| dom.contains(n)));
+        }
+    }
+}

@@ -395,7 +395,7 @@ fn outer_context_beats_inner_context() {
         &dom,
         ElementSheets::document(&inner_sheets),
         None,
-        TreeContext::HostShadow,
+        1,
         &test_env(),
     );
     collect_matching_rules(
@@ -404,7 +404,7 @@ fn outer_context_beats_inner_context() {
         &dom,
         ElementSheets::document(&outer_sheets),
         None,
-        TreeContext::Element,
+        0,
         &test_env(),
     );
 
@@ -484,7 +484,13 @@ fn shadow_cascade_slotted_participates() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some((host, &shadow_sheet)),
+            slot: Some(&SlotRuleScope {
+                slot,
+                host,
+                depth: 1,
+                sheet: &shadow_sheet,
+                previous: None,
+            }),
             host: None,
         },
         &test_env(),
@@ -525,7 +531,13 @@ fn outer_rule_beats_slotted_rule() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some((host, &shadow_sheet)),
+            slot: Some(&SlotRuleScope {
+                slot,
+                host,
+                depth: 1,
+                sheet: &shadow_sheet,
+                previous: None,
+            }),
             host: None,
         },
         &test_env(),
@@ -650,7 +662,13 @@ fn important_slotted_beats_normal_outer() {
         &[],
         &[],
         &ShadowCascade {
-            slot: Some((host, &shadow_sheet)),
+            slot: Some(&SlotRuleScope {
+                slot,
+                host,
+                depth: 1,
+                sheet: &shadow_sheet,
+                previous: None,
+            }),
             host: None,
         },
         &test_env(),
