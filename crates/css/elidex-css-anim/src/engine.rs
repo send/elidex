@@ -103,8 +103,7 @@ impl AnimationEngine {
         anim_timing: Option<&crate::timing::TimingFunction>,
         target: &KeyframeTarget<'_>,
     ) -> Vec<(String, elidex_plugin::CssValue)> {
-        #[allow(clippy::cast_possible_truncation)]
-        let progress = progress.clamp(0.0, 1.0) as f32;
+        let progress = progress.clamp(0.0, 1.0);
         self.indexed_rule(name)
             .map_or_else(Vec::new, |rule| rule.sample(progress, anim_timing, target))
     }

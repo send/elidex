@@ -821,3 +821,63 @@ fn transition_selects_interior_and_final_steps_at_their_boundaries() {
         }
     }
 }
+
+#[test]
+fn precision_cubic_transition() {
+    let transition = TransitionInstance::new(
+        "opacity".into(),
+        CssValue::Number(0.0),
+        CssValue::Number(1.0),
+        1.0,
+        0.0,
+        TimingFunction::CubicBezier(1.0, 0.0, 1.0, 0.0),
+    );
+    let mut target = ActiveAnimations::new(2);
+    let _ = target.add_transition(1, transition);
+    target.sample_at(1, 1.0 - 2_f64.powi(-27), &mut Vec::new());
+    let Some(CssValue::Number(y)) = target.active_transitions()[0].current_value() else {
+        panic!()
+    };
+    let reference = (511.0_f64 / 512.0).powi(3);
+    assert!(
+        (f64::from(y) - reference).abs() <= 2_f64.powi(-24),
+        "actual {y} reference {reference}"
+    );
+}
+
+#[test]
+fn precision_animation_step() {
+    use crate::style::{IterationCount, PlayState};
+    let mut spec = make_anim_spec("x", 1.0, IterationCount::Infinite, PlayState::Running);
+    spec.timing_function = TimingFunction::Steps(2, crate::timing::StepPosition::JumpEnd);
+    let mut target = ActiveAnimations::new(2);
+    target.add_animation(1, AnimationInstance::new(&spec, 0.0));
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes(crate::parse::parse_keyframes(
+        "x",
+        "from {opacity:0} to {opacity:1}",
+    ));
+    let delta = 2_f64.powi(-28);
+    for (now, expected) in [
+        (0.5 - delta, 0.0),
+        (0.5, 0.5),
+        (0.5 + delta, 0.5),
+        (1.0 - delta, 0.5),
+        (1.0, 0.0),
+        (1.0 + delta, 0.0),
+    ] {
+        target.sample_at(1, now, &mut Vec::new());
+        let animation = &target.active_animations()[0];
+        let values = engine.keyframe_values(
+            "x",
+            animation.progress().unwrap(),
+            Some(animation.timing_function()),
+            None,
+        );
+        assert_eq!(
+            values,
+            vec![("opacity".into(), CssValue::Number(expected))],
+            "at {now}"
+        );
+    }
+}

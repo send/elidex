@@ -56,23 +56,24 @@ impl TimingFunction {
     /// Returns the output progress (may overshoot for cubic-bezier per CSS
     /// Easing Functions Level 1 §2.2).
     #[must_use]
-    pub fn sample(&self, t: f32) -> f32 {
+    pub fn sample(&self, t: f64) -> f64 {
         match self {
             Self::Linear => t,
-            Self::CubicBezier(x1, y1, x2, y2) => cubic_bezier_sample(*x1, *y1, *x2, *y2, t),
-            Self::Steps(count, position) => steps_sample(*count, *position, f64::from(t)),
+            Self::CubicBezier(x1, y1, x2, y2) => {
+                cubic_bezier_sample((*x1).into(), (*y1).into(), (*x2).into(), (*y2).into(), t)
+            }
+            Self::Steps(count, position) => steps_sample(*count, *position, t),
         }
     }
 
     /// Sample a transition known to be active, preserving binary64 through step selection.
-    #[allow(clippy::cast_possible_truncation)]
-    pub(crate) fn sample_active_transition(&self, t: f64) -> f32 {
+    pub(crate) fn sample_active_transition(&self, t: f64) -> f64 {
         match self {
             // The clock comparison can distinguish an active sample even when t rounded to 1.
             Self::Steps(count, position) => {
                 steps_sample(*count, *position, t.min(1.0_f64.next_down()))
             }
-            _ => self.sample(t as f32),
+            _ => self.sample(t),
         }
     }
 }
@@ -132,102 +133,68 @@ const NAMED_CURVES: &[(&str, f32, f32, f32, f32)] = &[
     ("ease-in-out", 0.42, 0.0, 0.58, 1.0),
 ];
 
-const NEWTON_ITERATIONS: u32 = 8;
-const NEWTON_MIN_SLOPE: f32 = 0.001;
-const SUBDIVISION_PRECISION: f32 = 1e-7;
-const SUBDIVISION_MAX_ITERATIONS: u32 = 10;
-
-fn cubic_bezier_sample(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
-    if t <= 0.0 {
-        // Before phase: extrapolate via tangent at t=0
-        let slope = bezier_component_derivative(y1, y2, 0.0);
-        let x_slope = bezier_component_derivative(x1, x2, 0.0);
-        if x_slope.abs() < f32::EPSILON {
-            return 0.0;
-        }
-        return (slope / x_slope) * t;
-    }
-    if t >= 1.0 {
-        // After phase: extrapolate via tangent at t=1
-        let slope = bezier_component_derivative(y1, y2, 1.0);
-        let x_slope = bezier_component_derivative(x1, x2, 1.0);
-        if x_slope.abs() < f32::EPSILON {
-            return 1.0;
-        }
-        return 1.0 + (slope / x_slope) * (t - 1.0);
-    }
-    // Linear case
-    if (x1 - y1).abs() < f32::EPSILON && (x2 - y2).abs() < f32::EPSILON {
-        return t;
-    }
-
-    // Find parameter on X curve corresponding to `t`
-    let param = solve_curve_x(x1, x2, t);
-    // Evaluate Y at that parameter
-    bezier_component(y1, y2, param)
-}
-
-/// Evaluate a single component of a cubic bezier at parameter `t`.
-/// Control points: P0=0, P1=c1, P2=c2, P3=1.
-fn bezier_component(c1: f32, c2: f32, t: f32) -> f32 {
-    // B(t) = 3(1-t)^2*t*c1 + 3(1-t)*t^2*c2 + t^3
-    // Expanded: ((1-3c2+3c1)*t + (3c2-6c1))*t + 3c1)*t
-    let a = 1.0 - 3.0 * c2 + 3.0 * c1;
-    let b = 3.0 * c2 - 6.0 * c1;
-    let c = 3.0 * c1;
-    ((a * t + b) * t + c) * t
-}
-
-/// Derivative of bezier component at `t`.
-fn bezier_component_derivative(c1: f32, c2: f32, t: f32) -> f32 {
-    let a = 1.0 - 3.0 * c2 + 3.0 * c1;
-    let b = 3.0 * c2 - 6.0 * c1;
-    let c = 3.0 * c1;
-    (3.0 * a * t + 2.0 * b) * t + c
-}
-
-/// Solve for `t` such that `bezier_x(t) = x`.
-fn solve_curve_x(x1: f32, x2: f32, x: f32) -> f32 {
-    // Try Newton-Raphson
-    let mut t = x; // initial guess
-    for _ in 0..NEWTON_ITERATIONS {
-        let current_x = bezier_component(x1, x2, t);
-        let slope = bezier_component_derivative(x1, x2, t);
-        if slope.abs() < NEWTON_MIN_SLOPE {
-            break;
-        }
-        t -= (current_x - x) / slope;
-    }
-
-    // Verify Newton result
-    let result = bezier_component(x1, x2, t);
-    if (result - x).abs() < SUBDIVISION_PRECISION {
-        return t;
-    }
-
-    // Bisection fallback
-    let mut lo = 0.0_f32;
-    let mut hi = 1.0_f32;
-    t = x;
-    for _ in 0..SUBDIVISION_MAX_ITERATIONS {
-        let current_x = bezier_component(x1, x2, t);
-        if !current_x.is_finite() {
-            break;
-        }
-        if (current_x - x).abs() < SUBDIVISION_PRECISION {
-            break;
-        }
-        if current_x < x {
-            lo = t;
+/// CSS Easing 1 §2.2.1. Invert the monotone x curve before evaluating y.
+fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return if x1 > 0.0 {
+            x * (y1 / x1)
+        } else if x2 > 0.0 {
+            x * (y2 / x2)
         } else {
-            hi = t;
-        }
-        t = lo.midpoint(hi);
-        if !t.is_finite() {
-            break;
-        }
+            0.0
+        };
     }
-    t.clamp(0.0, 1.0)
+    if x >= 1.0 {
+        let slope = if x2 < 1.0 {
+            (1.0 - y2) / (1.0 - x2)
+        } else if x1 < 1.0 {
+            (1.0 - y1) / (1.0 - x1)
+        } else {
+            0.0
+        };
+        return 1.0 + (x - 1.0) * slope;
+    }
+    if x1 == y1 && x2 == y2 {
+        return x;
+    }
+
+    // Invert relative to the nearer endpoint to retain a small distance from it.
+    let reflected = x > 0.5;
+    let (a, b, target) = if reflected {
+        (1.0 - x2, 1.0 - x1, 1.0 - x)
+    } else {
+        (x1, x2, x)
+    };
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let u = loop {
+        let mid = lo.midpoint(hi);
+        // Exhausting the representable parameter bracket bounds the output
+        // even where an x-space epsilon would accept a large y error.
+        if mid == lo || mid == hi {
+            break mid;
+        }
+        let v = 1.0 - mid;
+        let residual = if a == 1.0 && b == 0.0 && target >= 0.25 {
+            // This curve has a stationary inflection at its midpoint.
+            4.0 * (mid - 0.5).powi(3) - (target - 0.5)
+        } else {
+            mid * (3.0 * v * (v * a + mid * b) + mid * mid) - target
+        };
+        if residual == 0.0 {
+            break mid;
+        }
+        if residual < 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    };
+    let (u, v) = if reflected {
+        (1.0 - u, u)
+    } else {
+        (u, 1.0 - u)
+    };
+    u * (3.0 * v * (v * y1 + u * y2) + u * u)
 }
 
 /// Evaluate `steps()` at progress `t`.
@@ -235,8 +202,7 @@ fn solve_curve_x(x1: f32, x2: f32, x: f32) -> f32 {
 /// Per CSS Easing Functions Level 1, clamping is applied to the output
 /// rather than the input so that before/after phase calculations work
 /// correctly (e.g. negative output for `jump-start`/`jump-both` when `t < 0`).
-#[allow(clippy::cast_possible_truncation)]
-fn steps_sample(count: u32, position: StepPosition, t: f64) -> f32 {
+fn steps_sample(count: u32, position: StepPosition, t: f64) -> f64 {
     let steps = f64::from(count.max(1));
 
     let (intervals, start_offset) = match position {
@@ -250,7 +216,7 @@ fn steps_sample(count: u32, position: StepPosition, t: f64) -> f32 {
     // NOTE: Clamped to [0, 1] since the animation engine always provides
     // progress values within [0, 1]. If cubic-bezier overshoot feeding into
     // steps() is needed in the future, remove this clamp.
-    (current_step / intervals).clamp(0.0, 1.0) as f32
+    (current_step / intervals).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]

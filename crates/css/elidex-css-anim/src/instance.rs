@@ -161,8 +161,7 @@ impl AnimationInstance {
     /// Returns `None` if the animation is in the delay phase or finished
     /// without a fill mode that applies.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn progress(&self) -> Option<f32> {
+    pub fn progress(&self) -> Option<f64> {
         self.start_time?;
         let active_time = self.elapsed - f64::from(self.spec.delay);
         let after = self.reached_active_end(active_time, self.active_duration());
@@ -206,7 +205,7 @@ impl AnimationInstance {
         } else {
             simple
         };
-        Some(directed as f32)
+        Some(directed)
     }
 
     fn reversed(&self, odd_iteration: Option<bool>) -> bool {
@@ -218,8 +217,7 @@ impl AnimationInstance {
         }
     }
 
-    #[allow(clippy::cast_possible_truncation)]
-    fn active_progress(&self) -> f32 {
+    fn active_progress(&self) -> f64 {
         let duration = f64::from(self.duration());
         let half = duration / 2.0;
         // Reduce each clock separately. Forming local time minus delay first
@@ -252,7 +250,7 @@ impl AnimationInstance {
         } else {
             (local - delay).abs()
         };
-        (distance / duration) as f32
+        distance / duration
     }
 }
 

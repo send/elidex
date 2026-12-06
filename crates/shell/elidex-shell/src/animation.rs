@@ -590,7 +590,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
             if let Some(progress) = anim.progress() {
                 let kf_values = result.animation_engine.keyframe_values_for_target(
                     anim.name(),
-                    f64::from(progress),
+                    progress,
                     Some(anim.timing_function()),
                     &elidex_css_anim::engine::KeyframeTarget {
                         underlying: underlying_values.as_ref(),
