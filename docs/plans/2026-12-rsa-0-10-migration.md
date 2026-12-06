@@ -1,12 +1,15 @@
 # rsa 0.9 → 0.10 の移行 (Dependabot alert #26 / RUSTSEC-2023-0071) — per-PR plan memo
 
-Status: **draft 8 + plan delta 1** (ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、§5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。§8 の PM 1607 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
+Status: **draft 8 + plan delta 1** (ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、§5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。§8 の PM 1607 の行。delta 1 の第 2 round = PM 1609: D7 の精度の正規化と X13 の削除、rand_core 0.10 の直接の依存、D4 の証拠の差し替え。§8 の PM 1609 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
 Owner: CI/tools (PM 1577、追加指示 PM 1580)。
 Base: `a15f483d`。`file:line` はすべてこの commit のもの。パスは `crates/` か `docs/` で始まらない限り
 `crates/api/elidex-api-crypto/src/` からの相対。上流のパスは rsa の tag `v0.10.0` の tarball (`RSA-0.10.0/…`、
 2026-12-06 に読んだ)、pkcs1 0.8.0 (crates.io の `.crate`、2026-12-06)、crypto-bigint 0.7.10 と aws-lc-sys 0.45.0
 (local registry `~/.cargo/registry/src/*/`) のもの。plan delta 1 (PM 1607) の rsa 0.10.0 の `Cargo.toml` / `Cargo.toml.orig` /
-`src/lib.rs` と crypto-bigint 0.7.11 の `Cargo.toml` / `src/` は local registry のもの (2026-12-06 に読んだ)。
+`src/lib.rs` と crypto-bigint 0.7.11 の `Cargo.toml` / `src/` は local registry のもの (2026-12-06 に読んだ)。PM 1609 の rsa 0.10.0 の
+`src/private_key.rs` / `src/public_key.rs` / `src/algorithms/rsa.rs`、rsa 0.9.10 の `src/key.rs`、elliptic-curve 0.14.3・primefield 0.14.0・
+crypto-primes 0.7.2・rand_core 0.10.1 の `Cargo.toml`、der 0.8.2 の `src/asn1/integer/uint.rs` も local registry のもの (2026-12-06)。
+「実装の WIP」は worktree `rsa-0-10` の未 commit の実装 (2026-12-06 に読んだ) で、その行番号は base ではない。
 
 **edge-dense の判定。** 交わる不変条件の軸が 3 つ以上ある (§2 の I1–I8)。そのため CLAUDE.md
 「Edge-dense work」により、実装の前に `/elidex-plan-review` が必須。1 PR のまま (PM 1580 / 1583)。
@@ -46,8 +49,9 @@ push のたびに `security_update_not_possible` で失敗する (triage-2026-12
 
 workspace 側: toolchain は 1.99.1 (`rust-toolchain.toml`、MSRV 1.87 を満たす)、edition 2021 (dep の
 edition 2024 とは独立)。Cargo.lock の crypto-bigint は 0.7.10 なので 0.7.11 への lock bump が要る
-(elliptic-curve 0.14 の `^0.7.5` の範囲内)。R16 の下限 0.7.11 は lock だけでなく workspace の manifest にも書く (D4 の
-crypto-bigint の直接の依存、PM 1607)。
+(lock の elliptic-curve 0.14.3 の要件 `0.7.8` (`elliptic-curve-0.14.3/Cargo.toml:127-128`) と primefield 0.14.0 の `0.7.5` の
+範囲内)。R16 の下限 0.7.11 は lock だけでなく workspace の manifest にも書く (D4 の crypto-bigint の直接の依存、PM 1607)。
+rand_core 0.10 も同じ規則で直接の依存にする (D4、PM 1609)。
 
 ### §0.1 blocker (Q-A の条件、PM 1586 / 1589)
 
@@ -97,11 +101,13 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
   渡す橋でもある (`key.rs:258-275`)。multi-prime は version multi の RSAPrivateKey で保存する。modulusLength は格納幅
   ではなく実際の bit 長である。
 - **I6 依存の世代を 1 つにする**: crypto crate が直接使う rand_core / digest / sha1・sha2 / crypto-bigint の世代は 1 つ (D4)。
-  crypto-bigint は直接の依存として `crypto_bigint::` で使い、EC の crate の re-export を経ない (D4、PM 1607)。
+  crypto-bigint と rand_core は直接の依存として `crypto_bigint::` / `rand_core::` で使い、EC の crate の re-export
+  (`elliptic_curve::bigint` / `elliptic_curve::rand_core`) を経ない (D4、PM 1607 / 1609)。
 - **I7 supply chain**: `cargo deny check` が RUSTSEC-2023-0071 の ignore なしで通る。Dependabot の hold が外れる (D6)。
 - **I8 page の内容で abort しない**: script が渡すどの入力 (DER、JWK、modulusLength、message) でも、crate や
   crypto-bigint の `assert` / `expect` / `unreachable` に届かない。届く入力は DataError / NotSupported /
-  OperationError で返す (D7 の精度の正規化、§7 F8)。
+  OperationError で返す。精度の違う成分については、精度の `assert` に届く呼び出しが無いことを列挙で確かめた (D7 の「精度」、
+  §7 F8、PM 1609)。
 
 交点 (各ペアについて 1 行):
 
@@ -114,7 +120,9 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 - I1×I6: `getrandom` を無効にすると、rng 引数なしの `sign` / `decrypt` は blinding しない (R11)。そのため source
   tripwire でそれらの呼び出しを禁止する (§5.3 T-trip)。
 - I1×I7: ignore を外した後の CT の根拠は deny.toml ではなく D5 と tripwire に移る。
-- I1×I8: 正規化は公開の長さ (n の bit 長) だけで決め、秘密値の大きさで分岐しない (D7)。
+- I1×I8: 秘密の成分の格納幅は公開の n の長さだけで決まる — rsa が d と素数を n の幅に揃え (rsa-0.10.0 `src/private_key.rs:247-251, 293-299`)、
+  D10 は d を P に揃えて他の値を n の精度 W で持つ (D10)。decode は各成分を符号化の長さのまま読む (D7) が、その長さは page が渡す
+  バイト列の長さで (unwrapKey でも平文の長さとして暗号文の長さに出る)、新しい観測ではない。秘密値の大きさで分岐しない。
 - I2×I3: RNG の失敗は Generate Key step 4 / Sign step 3 の OperationError で、seam が返した error をそのまま返す (D3)。D10 の復元の失敗と予算切れは jwk step 10.3 (RSA-PSS は 9.3) の DataError、seam の失敗は seam の error (D10)。
 - I2×I4: 予算は seam の adapter (`TryClosureRng`) が数え、尽きたら error を返して crate のループを `Error::Rng` で止める (D2)。
 - I2×I5: 交点なし (保存は決定的な DER encode)。
@@ -126,17 +134,18 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 - I3×I5: import した鍵の modulusLength は `n` の実際の bit 長 (`bit_width_vartime`) で求め、格納幅 (`bits_precision`) は使わない。DER の正の INTEGER には先頭に 0x00 が付くため。
 - I3×I6: sha1 / sha2 0.11 の `oid` が、DigestInfo の prefix と PSS / MGF1 の型を、hash.rs と同じ crate で与える。
 - I3×I7: 生成の下限 1024 未満を作らないことは、rsa の `hazmat` feature を無効にしていることに依る (`new_with_exp_unchecked` は `hazmat` の下、R5)。feature の構成は §6 の `cargo tree` で確かめる。
-- I3×I8: 受け入れの判定 (D1) は正規化の後に行う。長さの違う成分は DataError か受け入れのどちらかで、abort にならない。
+- I3×I8: 長さの違う成分は、crate が揃えるか (d、素数)、精度に依らない比較 (`validate_jwk_crt`、D10 の前検査) を通るので、
+  DataError か受け入れのどちらかで、abort にならない (D7 の「精度」、F8)。
 - I4×I5: 生成した鍵は half 幅で釣り合っている。保存した後の再構築は wide でも同じ値になる。
 - I4×I6: 交点なし (crypto-primes は rsa 内部の依存)。
 - I4×I7: 予算の値は crate の draw の仕方に依る。rsa の版が変われば T-budget-normal が回帰を検出する (D2)。
 - I4×I8: 予算が尽きても error で返る。crate の `generate_prime_with_rng` の `expect` (bit 長 < 2) は下限 1024 で届かない。
 - I5×I6: pkcs1 0.8 / pkcs8 0.11 / spki 0.8 の API で DER を組み立て直す。byte 単位で同一の round-trip を test で固定する。
 - I5×I7: 交点なし。
-- I5×I8: 保存形からの再構築も正規化の seam を通る (D7)。
+- I5×I8: 保存形からの再構築も pkcs8 の import と同じ `decode_rsa_pkcs8` → `private_key_from_parts` を通る (D7)。
 - I6×I7: alias の crate (sha1 / sha2 0.10) と rand_core 0.6 は crypto crate の manifest から消える。lock から消えないものは
-  他の dependent が持っている (sha1 0.10 ← tungstenite、sha2 0.10 ← cranelift-codegen。Cargo.lock を
-  2026-12-06 に `tomllib` で走査して確認)。
+  他の dependent が持っている (sha1 0.10 ← tungstenite、sha2 0.10 ← cranelift-codegen、rand_core 0.9 ← rand 0.9 (← quinn-proto、
+  tungstenite) と rand_chacha 0.9 (D4 の dev-dependency)。Cargo.lock を 2026-12-06 に `tomllib` で走査して確認)。
 - I6×I8 / I7×I8: crypto-bigint の lock bump (0.7.10 → 0.7.11。I6 の世代の揃えと I7 の lock の変化。manifest の下限 0.7.11 は D4) は、I8 の根拠 (R22 の panic の条件、D7 の `assert` の位置) を読んだ版から動かす。F8 / F12 で 0.7.11 の source を読み直す。
 
 ## §3. Spec coverage map
@@ -190,7 +199,11 @@ shortname の訂正は別の PR」は PM 1586 の訂正で撤回された (前�
 - CRT の欠けた JWK の素数の復元 (D10): 各分割は最初の成功で止まり (期待値 2 試行以下)、葉ごとに T 回の失敗で止まる。
   費用は期待値で約 u·T + 2(u − 1) 試行 (1 試行は n の精度の modexp 約 2 回分) で、page が n (≤ 16384 bit) と素数の個数を選べる。
   M-e で計り、上限が要るかはその後で決める (D10 の「費用」、§8)。
-- 精度の違う成分: page が各成分の長さを決めるので、crypto-bigint の精度の `assert` に届き得る (I8)。D7 の正規化で塞ぐ。
+- 精度の違う成分: page が各成分の長さを決める。精度の `assert` に届く呼び出しは無い (D7 の「精度」の列挙、PM 1609)。n の精度を
+  超える成分は crate が拒否する (d は `try_resize` の失敗で `InvalidExponent`、`private_key.rs:247-251`。素数は積 ≠ n の
+  `InvalidModulus` (`:271-277`) か `InvalidPrime` (`:293-295`))。大きな素数の積の費用 (crate の積の検査、`private_key.rs:273`) は base と
+  同じで (rsa 0.9 も `validate` で積を計算した、`rsa-0.9.10/src/key.rs:397`。base の `decode_biguint` (`rsa.rs:889-897`) にも長さの
+  検査は無い)、この PR で増えない。
 - 隣接する既存のコード: `rsa/signing.rs:94-97` の saltLength の上限 — exposure の増減なし (`n.bits()` の呼び方
   だけが変わる)。
 - signature の長さ: 0.10 の「signature の decode は既定で 1024 byte まで」(CHANGELOG #767) は `Signature` 型だけに
@@ -323,7 +336,8 @@ elidex が選んだ制限のことである。
 - workspace の `sha1` / `sha2` を `features = ["oid"]` にし、`sha1-oid` / `sha2-oid` の alias を削除する
   (`Cargo.toml:164-168` と crate の manifest)。DigestInfo の prefix と PSS / MGF1 の型は、hash.rs と同じ 0.11 の
   crate から来る。`oid` は additive な feature (他の dependent への影響は F6)。
-- 直接の依存 `rand_core = "0.6"` を削除する (`Cargo.toml:169-176`、crate の manifest:32)。dev-dependency の
+- 直接の依存 `rand_core = "0.6"` を削除する (`Cargo.toml:169-176`、crate の manifest:32)。代わりに rand_core 0.10 を直接の依存に
+  する (下の「rand_core 0.10 を直接の依存にする」、PM 1609)。dev-dependency の
   `rand_chacha = "0.3"` (rand_core 0.6 の世代) は、lock に既にある `rand_chacha 0.9` に替える。test の seed を作る
   RNG は closure で包まれていて rsa の trait とは独立しているので、世代を選んでも結合は生まれない。
 - lock から消えるもの: rsa 0.9.10、num-bigint-dig、rand 0.8、rand_chacha 0.3、rand_core 0.6 (他に dependent が
@@ -337,17 +351,43 @@ elidex が選んだ制限のことである。
   `crypto_bigint::` で import する。
   - feature: `alloc` は crypto-bigint 0.7.11 の feature で (`Cargo.toml:64` の `alloc = ["serdect?/alloc"]`)、
     `BoxedUint` (`src/lib.rs:182-183` の `#[cfg(feature = "alloc")] pub use crate::uint::boxed::BoxedUint;`、`src/uint.rs:64-65`) と
-    `BoxedMontyForm` / `BoxedMontyParams` (`src/modular.rs:36-37`) はこの feature の下にある。既定の `rand_core` は使わない
-    (乱数は seam から byte で取る、D10 手順 3)。rsa 自身は `["zeroize", "alloc"]` で入れる (rsa-0.10.0 `Cargo.toml:137-143`) ので、
-    feature の和は rsa の構成に `alloc` を足すだけで増えない。
+    `BoxedMontyForm` / `BoxedMontyParams` (`src/modular.rs:36-37`) はこの feature の下にある。直接の entry は crypto-bigint の
+    `rand_core` feature を有効にしない (D10 の乱数は seam から byte で取る、D10 手順 3)。graph で統合される feature は rsa の
+    `["zeroize", "alloc"]` (rsa-0.10.0 `Cargo.toml:137-143`)、elliptic-curve 0.14.3 の `["hybrid-array", "rand_core", "subtle", "zeroize"]`
+    (`Cargo.toml:127-136`)、crypto-primes 0.7.2 の `["rand_core"]` (`Cargo.toml:70-72`) の和で、直接の entry が足す feature は無い
+    (`alloc` は rsa が既に有効にしている)。`rand_core` feature は EC と crypto-primes が有効にするので graph には入る。
   - EC の crate の re-export (`elliptic_curve::bigint::…`) を経ない理由: rsa 0.10.0 が re-export するのは `BoxedUint` だけで
     (`src/lib.rs:253`、`pub use crypto_bigint::BoxedUint;`)、D10 が使う `modular` / `Odd` / `NonZero` / `Resize` 等は無い。それらを
     `elliptic_curve::bigint` から借りると、RSA の code が EC の crate の re-export に依り、crypto-bigint の版の下限が
-    elliptic-curve の要件 (`^0.7.5`) で決まる。直接の依存にすれば、crypto-bigint の世代は 1 つで経路も 1 つになり (I6)、
-    R16 の下限 0.7.11 (F8 / F12 で読む版、I8 の根拠) が lock だけでなく manifest に書かれる。
-  - PR が持つ証拠: (a) `cargo deny check` の bans の duplicate の検査の結果の行 (crypto-bigint に重複が無い)。(b)
-    `cargo tree -i crypto-bigint` の出力で、crypto-bigint が 1 つの版 (rsa 0.10 が使うのと同じ 0.7.11 以上の版) に解決され、
-    elidex-api-crypto・rsa・elliptic-curve がその 1 つに依ること (§6)。
+    elliptic-curve の要件 (lock の elliptic-curve 0.14.3 では `0.7.8`、`elliptic-curve-0.14.3/Cargo.toml:127-128`) で決まる。直接の
+    依存にすれば、crypto-bigint の世代は 1 つで、elidex のコードの import の経路が 1 つになり (I6。graph の edge は直接・rsa・
+    elliptic-curve・crypto-primes の複数のまま)、R16 の下限 0.7.11 (F8 / F12 で読む版、I8 の根拠) が lock だけでなく manifest に書かれる。
+  - workspace の `Cargo.toml:138-143` の comment (RUSTSEC-2026-0387) を同じ commit で書き換える **(PM 1609)**: 今の文は「crypto-bigint
+    ≥ 0.7.6 は 0.14 の EC の line からしか届かない」「≥ 0.7.6 は Cargo.lock が保証する」「elliptic-curve 0.14 / primefield の要件は
+    ^0.7.5 だけ」と書いており、直接の依存の後は偽になる。新しい crypto-bigint の entry の comment に畳み、下限 0.7.11 は manifest が
+    持つこと (rsa 0.10.0 の要件 = R16、F8 / F12 で読んだ版 = I8 の根拠)、それが RUSTSEC-2026-0387 の修正版 ≥ 0.7.6 を含むこと、
+    crypto-bigint は直接・rsa・EC の 0.14 の line から同じ 1 つの版に届くことを書く。D9 の一覧にも入れる。
+- **rand_core 0.10 を直接の依存にする (PM 1609)** **[設計原則: One issue, one way]**: crypto-bigint と同じ規則 (PM 1607 (1)) を
+  rand_core に当てる。D4 の例外にする案は退けた (PM 1609)。workspace の `Cargo.toml` の `rand_core = "0.6"` の entry (上) を
+  `rand_core = { version = "0.10", default-features = false }` に替え、crypto crate の manifest から `rand_core = { workspace = true }` で
+  使う。同じ実装の commit で、`rng.rs` の `use elliptic_curve::rand_core as rand_core10;` (base `rng.rs:22`、base から在る行。実装の WIP
+  では `:27`) と `rsa/recover.rs` (NEW) の `elliptic_curve::rand_core::TryRng` (実装の WIP の `:49`) を `rand_core::` の import に替える。
+  - 版: rsa 0.10.0 (`Cargo.toml:185-187`)・elliptic-curve 0.14.3 (`Cargo.toml:176-178`)・crypto-primes 0.7.2 (`Cargo.toml:84-86`) は
+    どれも `rand_core = { version = "0.10", default-features = false }` を要求し、lock は 0.10.1 の 1 つ。下限は rsa の要件と同じ `"0.10"`。
+  - feature: rand_core 0.10.1 の manifest には `[features]` も `[dependencies]` も無く (`Cargo.toml` の table は `[package]` / `[lib]` /
+    `[[test]]` / `[lints.*]` だけ)、`rng.rs` / `recover.rs` が使う `TryRng` (`src/lib.rs:189`) と `TryCryptoRng` (`:249`) は無条件。したがって
+    `features` は書かない。`default-features = false` は他の dependent と同じ形で、0.10.1 では効果が無い。
+- **PR が持つ証拠 (PM 1609 で差し替え)**: crypto-bigint と rand_core のそれぞれについて (a) と (b) を PR 本文に書く。
+  - (a) `cargo tree -i crypto-bigint` が 1 つの版 (rsa 0.10 が使うのと同じ 0.7.11 以上の版) に解決され、elidex-api-crypto・rsa・
+    elliptic-curve・crypto-primes がその 1 つに依る (版が 2 つあると `-i crypto-bigint` は曖昧さの error で止まる)。rand_core は lock に
+    0.9 も残るので `cargo tree -i rand_core@0.10` で引き、1 つの版 (0.10.1 以上) に elidex-api-crypto・rsa・elliptic-curve が依ること。
+  - (b) Cargo.lock の entry の数: `/usr/bin/grep -c '^name = "crypto-bigint"$' Cargo.lock` = 1。`/usr/bin/grep -c '^name = "rand_core"$' Cargo.lock`
+    = 2 (0.9.5 と 0.10.1。0.9 は I6×I7 の dependent が持つ) で、そのうち 0.10 の entry は
+    `/usr/bin/grep -A1 '^name = "rand_core"$' Cargo.lock | /usr/bin/grep -c '^version = "0\.10\.'` = 1。対照: 同じ式で、lock に 2 つある
+    ことが分かっている `sha2` (0.10.9 と 0.11.1、I6×I7) が 2 を返すことを先に確かめる (実装の WIP の lock で crypto-bigint 1、rand_core 2、
+    sha2 2。base `a15f483d` の lock では crypto-bigint 1 (0.7.10)、rand_core 3 (0.6.4 / 0.9.5 / 0.10.1)。2026-12-06)。
+  - `cargo deny check` はこの証拠にならない: `deny.toml` の `multiple-versions = "warn"` (base `deny.toml:119`、ignore の block を消した
+    後は `:60`) により、重複は警告として出るだけで bans の検査は通る。
 
 **D5. aws-lc-rs: OAEP の backend として残す。** **[設計原則: Security by structure。測定 (段 3) が無いので決まる]** (PM 1580 (b))
 
@@ -385,7 +425,7 @@ elidex が選んだ制限のことである。
 - PM 1487: この PR は、修正版の無い advisory を新しく ignore しない。新しい依存 (crypto-primes 0.7 / hmac 0.13 /
   pkcs1 0.8) に advisory が出た場合は ignore せず、PM に上げる。
 
-**D7. 鍵の成分は自前の seam で読み書きし、精度を揃えてから crate に渡す。** **[仕様。正規化は設計原則 (Security by structure、I8)]**
+**D7. 鍵の成分は自前の seam で読み書きする。成分の精度は揃えずに渡す (揃えるのは rsa と D10、PM 1609)。** **[仕様。精度: 設計原則 (設計優先、One issue, one way)]**
 
 - pkcs8 step 4 は rsaEncryption 以外の OID を DataError にする。0.10 の `from_pkcs8_der` は `id-RSASSA-PSS` を受ける
   (R9)。そこで `decode_rsa_pkcs8` (NEW) が `PrivateKeyInfoRef` を読み、OID が rsaEncryption であること (step 4) と
@@ -402,12 +442,35 @@ elidex が選んだ制限のことである。
 - 書き出しは `encode_rsa_pkcs8` (NEW) が pkcs1 0.8 の `RsaPrivateKey { other_prime_infos, … }` を組み立てる (crate の
   `to_pkcs1_der` は multi-prime を拒否する、R19)。d_i = d mod (r_i − 1)、t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i
   (RFC3447 §3.2)。import の時に保存形を作る経路と export の経路はこの 1 本を通る (I5)。JWK の `oth` も同じ値を出す。
-- **精度の正規化 (F5、I8)**: crypto-bigint の `BoxedUint` は精度の違う 2 つの値で `ct_select` / `ct_swap` /
-  `carrying_add_assign` を呼ぶと `assert` で abort する (crypto-bigint-0.7.10 `src/uint/boxed/ct.rs:53, 65`、
-  `src/uint/boxed/add.rs:50`)。page が成分の長さを決めるので、`decode_uint` (NEW) は全成分 (n、e、d、素数、dp / dq /
-  qi、`oth` の r / d / t) を **n の精度 (`n` の bit 長を limb に切り上げた幅) 1 つに揃えてから** crate に渡す。値が n の
-  精度に収まらない成分は crate を呼ぶ前に DataError。n = 0 と偶数の n は `Odd::new` の失敗で DataError (crate の
-  `InvalidModulus`)。揃える幅は公開の n の長さだけで決まる (I1×I8)。
+- **精度 (PM 1609、I8)**: `decode_uint` (NEW) は各成分 (n、e、d、素数、dp / dq / qi、`oth` の r / d / t) を **符号化の長さのまま**
+  `BoxedUint` にする (`from_be_slice_vartime`、精度は octet 数 × 8 を limb に切り上げた幅、crypto-bigint-0.7.11
+  `src/uint/boxed/encoding.rs:52-54`)。n の精度に揃える段 (draft 8 + delta 1 の「精度の正規化」) は置かない。理由
+  **[設計原則: 設計優先 (dead code は接続するか削除)、One issue, one way (精度の正規化を 2 か所に置かない)]**: 精度を揃えるのは rsa の
+  責務 (`from_components_inner` が d を `try_resize(n.bits_precision())` で揃え、素数を `resize_unchecked(prime_bits)` で揃える、
+  rsa-0.10.0 `src/private_key.rs:247-251, 293-299`) と D10 自身の責務 (d を P に `resize`、実装の WIP `rsa/recover.rs:129`。他の値は n から
+  導くので W) で、elidex の decode での正規化はどの呼び出しも支えていない (下の列挙)。
+  - 列挙 (2026-12-06): (i) crypto-bigint 0.7.11 の精度の `assert` / `debug_assert` を
+    `/usr/bin/grep -rn -E '(debug_)?assert(_eq)?!\(.*(precision|nlimbs|len\(\))' src/uint/boxed src/modular src/uint/ref_type` で並べた
+    (対照: draft が引いていた `ct_select` の `src/uint/boxed/ct.rs:53` が同じ式で hit する。他に `ct.rs:65` (`ct_swap`)、`add.rs:50`、
+    `sub.rs:52`、`src/modular/boxed_monty_form.rs:37`、`src/uint/boxed/mul_mod.rs:25`、`invert_mod.rs:111` 等)。(ii) elidex 側で page 由来の値が届く呼び出しを、実装の
+    WIP の `rsa.rs`・`rsa/components.rs`・`rsa/recover.rs`・`rsa/signing.rs` に
+    `/usr/bin/grep -n -E 'ct_select|ct_swap|BoxedMontyForm::new|carrying_add|wrapping_add|wrapping_sub|mul_mod|add_mod|sub_mod|neg_mod|invert|gcd\(|== \*|!= |ct_eq|ct_lt|ct_ne|concatenating_mul|checked_mul|\.rem\(|div_rem'`
+    で並べた (対照: `rsa/recover.rs:174` の `BoxedMontyForm::ct_select` が hit する)。
+  - 結果: 精度の違いで `assert` に当たる、または誤った結果になる呼び出しは 0。(a) D10 の `ct_select` (`:174`)・`ct_swap` (`:220`)・
+    `BoxedMontyForm::new` (`:170`)・`gcd` (`:178`) の値は全部 n (と n から作った params) から導かれ、g は `rem(m)` が除数の精度で返す
+    (`src/uint/boxed/div.rs:54`、戻り値の型は除数の型) ので W。d が使われるのは `is_zero`・`ct_lt(n)`・`resize(P)` だけで、`ct_lt` は精度に依らない
+    (重なる limb を比べ、はみ出した limb の非 0 を見る、`src/uint/ref_type/cmp.rs:122-140`)。`pow_bounded_exp(&r, P)` の `r` は精度 P の k から
+    作る。(b) `validate_jwk_crt` の `supplied == *expected` (実装の WIP `rsa.rs:467`) の `PartialEq` は `UintRef` の `ct_eq` で精度に依らない
+    (`src/uint/boxed/cmp.rs:25-29`、`src/uint/ref_type/ct.rs:16-31`)。(c) `crt_values` / `encode_rsa_pkcs8` / export が触るのは crate が揃えた後の
+    値。(d) crate の中: `check_public` の `e >= n` と e の範囲の比較 (`src/public_key.rs:242-248, 258`) は `PartialOrd` (精度に依らない、
+    `cmp.rs:37-41`。crate 自身が e を `BoxedUint::from(u64)` と比べている)、公開鍵の操作は指数の bit 数に `e.bit_width()` を渡す
+    (`src/algorithms/rsa.rs:36`) ので e の精度は効かない。(e) n: JWK は最小の Base64urlUInt だけを通し (`decode_member`)、DER は der が
+    非 canonical な INTEGER を拒否する (§5.2 T-normalize の PM 1609 の段落) ので、n の符号化の長さの精度は n の bit 長を limb に切り上げた
+    幅と常に等しい。
+  - n の精度を超える成分は crate が拒否する (§3.1)。n = 0 と偶数の n は `Odd::new` の失敗で DataError (crate の `InvalidModulus`)。
+  - 実装 (WIP) で消すもの: `components.rs` の module doc の「Precision normalization」、`modulus_precision`、`public_pair` の n / e の
+    `resize`、`decode_component` / `decode_rsa_pkcs8` の精度の引数、`recover.rs` の `g_precision` と doc の「`n`, `e`, `d` are at the modulus
+    precision」。
 - 秘密鍵は `private_key_from_parts` (NEW) で組み立てる。中身は `PrivateKey::from_components_with_wide_primes` 1 本で、
   pkcs8 の import、jwk の import、`reconstruct_private` (export / sign) のすべてがここを通る。素数が 3 個以上なら crate が
   modulus 幅にし、CRT を使わない blinded な経路で sign する (R18。RSA-OAEP では素数 3 個以上を NotSupportedError にする、D5)。CRT の欠けた
@@ -425,7 +488,7 @@ elidex が選んだ制限のことである。
 
 - `rsa.rs` は 929 行ある。新しい seam をここに足すと 1000 行を超えるので、decode・encode・構築の seam を新しい submodule
   `rsa/components.rs` (NEW) にまとめる。中身は `decode_rsa_spki` (移動)、`decode_rsa_pkcs8` / `encode_rsa_pkcs8` (NEW)、
-  `public_key_from_parts`、`private_key_from_parts`、`decode_uint` (NEW、`decode_biguint` を置き換えて正規化する)、`b64`、
+  `public_key_from_parts`、`private_key_from_parts`、`decode_uint` (NEW、`decode_biguint` を置き換える。符号化の長さのまま読み、精度は揃えない、D7)、`b64`、
   `oth` の組み立て。DER / JWK と鍵の構築という 1 つのまとまりで、既存の `rsa/oaep.rs` / `rsa/signing.rs` /
   `rsa/keygen_params.rs` と同じ形になる。`rsa.rs` は約 850 行、`components.rs` は約 400 行の見込み。D10 の復元は
   別のまとまり (n, e, d からの因数分解) なので `rsa/recover.rs` (NEW、約 200 行) に置く。
@@ -440,7 +503,8 @@ elidex が選んだ制限のことである。
   `derive_key` の signature の変更が test 90 箇所 (D3 (d) の 83 + 7) に及ぶ。
 
 **D9. comment の書き換えと allowlist。** 古い前提を書いている comment は、すべて同じ commit で直す:
-`Cargo.toml:154-163` (rsa)、`:164-176` (alias と rand_core。削除)、`:177-185` (aws-lc-rs: label の理由を削り、
+`Cargo.toml:138-143` (RUSTSEC-2026-0387 の crypto-bigint の文。新しい crypto-bigint の entry の comment に畳む、D4、PM 1609)、
+`Cargo.toml:154-163` (rsa)、`:164-176` (alias と rand_core 0.6。削除し、rand_core 0.10 の entry を置く、D4)、`:177-185` (aws-lc-rs: label の理由を削り、
 CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:27`、`rng.rs:1-20` (`ClosureRng` の記述を削除、
 予算を書く)、`rsa.rs:10-20` (multi-prime を受ける)、`rsa.rs:59-64` (crate の上限 4096 → 8192)、`:73-77`、`:79-93` (D2 で
 削除)、`rsa.rs:336-341, 409-430, 445-456` (multi-prime と CRT の欠けた JWK を受ける)、`jwk.rs:104-107` (`oth` を import に
@@ -474,7 +538,7 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
   `TryClosureRng` も中で作る。予算を引数に取る内側の関数 `recover_with_budget` は `rsa/recover.rs` の private。返す error は
   `AlgorithmError` だけで、専用の error 型は作らない: 鍵の性質による失敗は jwk step 10.3 の DataError をそのまま返し、seam の
   失敗は seam の error (OperationError) を変えずに返す (下の「error の写し方」)。e の値と素数の個数を問わない。`jwk_primes` は CRT の全部が欠けた時にここを呼び、得た素数を `private_key_from_parts` (D7) に渡す。
-  呼ぶのは D7 の正規化と公開鍵の検査の後。保存形 (I5) は復元した素数を持つ PKCS#8 なので、`reconstruct_private` は復元しない。
+  呼ぶのは公開鍵の検査の後。保存形 (I5) は復元した素数を持つ PKCS#8 なので、`reconstruct_private` は復元しない。
 - **入口は 1 つ** (PM 1602 の追加 (b)): page の値が D10 に届く経路は、秘密鍵の JWK の分岐の `jwk_primes` だけである。順序は
   `check_modulus_bits` → `check_public_exponent` → `public_key_from_parts` → 手順 1 の 1 ≤ d < n の前検査 → 手順 2 以降。他の
   呼び出し元は無い: pkcs8 と CRT 付きの JWK は素数を持っているので復元を呼ばず、`reconstruct_private` は保存形から組むので
@@ -509,7 +573,9 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
   を取る。CRT により素数ごとに独立。試行が m を分けないのは全部の v_p (g ≡ 0 を別の値として) が等しい時だけなので、
   相異なる 2 素数 p, q があれば失敗の確率 ≤ max_j P(v_q = j) ≤ 1/2。有効な鍵では λ(m) | λ(n) | k なので同じ k が各因子に効く。
 - 手順 (PM 1594 = 教科書の形。各分割は最初の成功で止まる):
-  1. 前検査: 1 ≤ d < n でなければ DataError (seam を呼ばない)。比較は CT で行い、結果は拒否の枝としてだけ開く。
+  1. 前検査: 1 ≤ d < n でなければ DataError (seam を呼ばない)。比較は CT で行い、結果は拒否の枝としてだけ開く。d は符号化の長さの
+     精度のまま来る (D7) が、`ct_lt` は精度に依らない (crypto-bigint-0.7.11 `src/uint/ref_type/cmp.rs:122-140`) ので比較はそのままでよく、
+     精度は手順 2 で P に揃える (PM 1609)。
   2. k = e·d − 1 を **精度 P = W + 64** で求める (W = n の精度。e ≤ 2^33 − 1 は `check_public_exponent` が保証するので e·d < 2^{W+33} で
      wrap しない)。d を P に `resize` してから `checked_mul(e)` (none は DataError。`expect` は使わない、I8)、`wrapping_sub(1)`。
      e ≥ 3 (`public_key_from_parts`、上) かつ 1 ≤ d なので k ≥ 2。k が奇数なら DataError (有効な鍵では偶数の λ(n) が k を割るので起きない)。t = `trailing_zeros(k)` は
@@ -678,12 +744,21 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 - **T-oaep-multi** (`oaep.rs`): T-multi の 3 素数の鍵 (pkcs8 version multi と jwk `oth`) と、T-recover (b) の CRT の欠けた 3 素数の
   JWK を RSA-OAEP で import → NotSupportedError。同じ鍵を RSASSA-PKCS1-v1_5 / RSA-PSS で import → 受ける (control)。
   2 素数の OAEP の鍵は受ける (control)。
-- **T-normalize** (`import_shapes.rs`、I8): (a) n = 0 の JWK / DER → DataError。(b) 偶数の p (積は n) → DataError。
+- **T-normalize** (`import_shapes.rs`、I8。名前は draft の名残で、正規化の段は無い、PM 1609): (a) n = 0 の JWK / DER → DataError。
+  (b) 偶数の p (積は n) → DataError。
   (c) 各成分が最小の符号化のまま、成分ごとに長さが違う有効な鍵 (短い d。fixture `SHORT_D_1024` (NEW、test file に置く) = 1024 bit
-  の n と、n より octet 数の少ない d) を jwk と pkcs8 で import → 成功し、export は最小の符号化。d の精度 (limb に切り上げた幅) が
-  n の精度より小さいこと (64 bit の limb なら d の octet 数が n より 8 以上少ない) を test の中で assert する。そうでないと正規化を
-  外しても精度が揃ってしまい X13 が赤にならない。無作為な鍵の d はほぼ n と同じ長さなので、fixture は λ(n) < 2^{W−64} の鍵 (p − 1 と q − 1 が
-  64 bit を超える共通の因子を持つ素数) で作り、d = e⁻¹ mod λ(n) < 2^{W−64} とする。(d) 値が n の精度を超える d → DataError。どれも panic しない (test が abort しないことが確かめ)。
+  の n と、n より octet 数の少ない d) を jwk (CRT 付きと CRT 無し) と pkcs8 で import → 成功し、export は最小の符号化。符号化の長さで
+  読んだ d の精度が n の精度より小さいことを、`Limb::BITS` から求めた値で test の中で assert する — 精度 = octet 数 × 8 を
+  `Limb::BITS` の倍数に切り上げた幅 (`from_be_slice_vartime`、D7) で、`(d の octet 数 × 8).div_ceil(Limb::BITS) < (n の octet 数 × 8).div_ceil(Limb::BITS)`。
+  octet 数の差では書かない: 差が `Limb::BITS / 8` 以上 (64 bit の limb で 8、32 bit で 4) なら必ず満たすが、逆は限らない (n の octet 数が
+  limb の倍数でなければ 1 octet の差でも limb が減り得る)。assert が成り立たないと、精度の違う d が rsa の `try_resize`
+  (rsa-0.10.0 `src/private_key.rs:247-251`) と D10 の `resize` (実装の WIP `rsa/recover.rs:129`) に届く経路を通らない。無作為な鍵の d は
+  ほぼ n と同じ長さなので、fixture は λ(n) < 2^{W−64} の鍵 (p − 1 と q − 1 が 64 bit を超える共通の因子を持つ素数) で作り、
+  d = e⁻¹ mod λ(n) < 2^{W−64} とする。(d) 値が n の精度を超える d → DataError (CRT 付きと pkcs8 は crate の `try_resize` の失敗の
+  `InvalidExponent`、CRT 無しは D10 の前検査)。どれも panic しない (test が abort しないことが確かめ)。
+  **役割 (PM 1609)**: (a)–(d) は I8 の「page の入力で panic しない」の確かめで、mutation を赤にする役は持たない。draft 8 + delta 1 の
+  X13 (`decode_uint` の正規化の削除) は、正規化そのものを削除したので無い (§5.3 で欠番)。delta 1 の review が示した通り、X13 の下でも
+  (c) は緑のままだった (crate と D10 が揃えるので)。
   **(c) の差し替え (PM 1607)**: draft 8 までの (c) は「p を先頭の 0 で n より長く、dp を 1 byte 長く」としていたが、その入力は
   有効な鍵として表せない。DER の INTEGER は最小の octet 数で符号化する — X.690 (02/2021) §8.3.2「If the contents octets of an integer
   value encoding consist of more than one octet, then the bits of the first octet and bit 8 of the second octet: a) shall not all be
@@ -691,8 +766,12 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   number of octets.」。ITU-T の PDF を 2026-12-06 に読んだ)。JWK の RSA の member は Base64urlUInt で、RFC 7518 §2 の定義は
   「The octet sequence MUST utilize the minimum number of octets needed to represent the value.」(rfc-editor.org の rfc7518.txt を
   2026-12-06 に読んだ。§1 の通り RFC は webref の対象外)。elidex は既に先頭の 0 を持つ Base64urlUInt を DataError にしている
-  (`tests/rsa/roundtrip.rs` の `jwk_non_minimal_base64urluint_is_data_error`、base `:454`)。I8 の目的 (精度の違う成分が crypto-bigint の
-  精度の `assert` に届かないこと) は、最小の符号化のまま長さの違う成分 (短い d) で保たれる。
+  (`tests/rsa/roundtrip.rs` の `jwk_non_minimal_base64urluint_is_data_error`、base `:454`。**この test が固定するのは公開鍵の `n` だけ**で、
+  d / p / dp 等に効くのは同じ decoder (base `rsa.rs:889-897` の `decode_biguint`、実装では `decode_member`) を通るからであって、それらの
+  member の test は無い)。DER の側では、pkcs1 0.8.0 の `UintRef` の decode が der 0.8.2 の `decode_to_slice` (`src/asn1/integer/uint.rs:358-365`、
+  `UintRef` の `DecodeValue` が `:129-134` で呼ぶ) を通り、`[0x00, b < 0x80, …]` を non-canonical の error、`[b ≥ 0x80, …]` を value の error で
+  拒否する (lock は der 0.8.2 / pkcs1 0.8.0)。import の経路は X.690 §8.3.2 の shall を実際に強制する。(PM 1609 の追記) I8 の目的 (精度の
+  違う成分で abort しないこと) は、最小の符号化のまま長さの違う成分 (短い d) で確かめる。
 - **T-d-ge-n** (`roundtrip.rs`): d ≥ n の jwk → DataError (R8)。
 - **T-modlen-precision** (`roundtrip.rs`): DER の modulus が先頭に 0x00 を持つ 2048 bit の鍵 → modulusLength = 2048 (I3×I5)。
 - **T-big-verify** (`sign_verify.rs`): 12288 bit の鍵の sign / verify (signature は 1024 byte を超える。§3.1)。
@@ -727,7 +806,7 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X10 | `oaep_decrypt` を rsa の `PrivateKey::decrypt_blinded` (rsa 0.10 surface) で書く | T-trip |
 | X11 | sign の呼び出し側で `rsa_error` を通さず `map_err(\|_\| operation(…))` にする | T-rng-fail-sign (error の等値) |
 | X12 | `TryClosureRng` の予算の検査を削除 | T-budget-exhausted |
-| X13 | `decode_uint` の正規化を削除 (各成分を自分の長さのまま渡す) | T-normalize (c) (`SHORT_D_1024` の d が n より狭い精度で渡る) |
+| X13 | **欠番** (PM 1609)。draft 8 + delta 1 の X13 (`decode_uint` の正規化の削除) は、正規化そのものを削除した (D7) ので無い。番号は付け直さない | — |
 | X14 | `decode_rsa_pkcs8` で version multi を DataError に戻す | T-multi |
 | X15 | `jwk_primes` で CRT の全部の欠落を DataError に戻す | T-recover |
 | X16 | export で `oth` を出さない / `other_prime_infos: None` にする | T-multi |
@@ -754,9 +833,13 @@ cargo fmt --all
 cargo test -p elidex-api-crypto --all-features
 cargo test -p elidex-js --all-features tests_crypto
 cargo tree -e features -i rsa            # getrandom / hazmat が無いこと (I2、I3×I7)
-cargo tree -d | grep -E 'rand_core|rsa|num-bigint-dig'   # 0.6 / 0.9 / num-bigint-dig が無いこと
-cargo tree -i crypto-bigint               # 1 つの版 (0.7.11 以上) に解決され、elidex-api-crypto・rsa・elliptic-curve がそれに依る (D4、PM 1607)
-cargo deny check                          # RUSTSEC-2023-0071 の ignore なしで advisories / licenses / bans が通る。bans の duplicate の結果の行を PR 本文に (D4)
+cargo tree -d | grep -E 'rsa|num-bigint-dig'   # rsa 0.9 / num-bigint-dig が無いこと (rand_core は 0.9 が他の dependent で残る、I6×I7。下の数で見る)
+cargo tree -i crypto-bigint               # 1 つの版 (0.7.11 以上) に解決され、elidex-api-crypto・rsa・elliptic-curve・crypto-primes がそれに依る (D4)
+cargo tree -i rand_core@0.10              # 1 つの版 (0.10.1 以上) に elidex-api-crypto・rsa・elliptic-curve が依る (D4、PM 1609)
+/usr/bin/grep -c '^name = "crypto-bigint"$' Cargo.lock   # 1 (D4)
+/usr/bin/grep -c '^name = "rand_core"$' Cargo.lock       # 2 (0.9 と 0.10)。0.10 の entry は 1 (D4 の式)
+/usr/bin/grep -c '^name = "sha2"$' Cargo.lock            # 対照: 2 (先に確かめる)
+cargo deny check                          # RUSTSEC-2023-0071 の ignore なしで advisories / licenses / bans が通る (重複は multiple-versions = "warn" で警告だけ、D4)
 python3 .claude/skills/elidex-plan-review/preflight.py docs/plans/2026-12-rsa-0-10-migration.md
 mise run ci                               # push の前
 ```
@@ -774,9 +857,9 @@ mise run ci                               # push の前
 
 ## §7. 実装の時に確かめる事実 (test を書く前に)
 
-- F1. crypto-bigint 0.7 の `BoxedUint` で、big-endian の slice から指定の精度で作る API (`from_be_slice` の精度の引数) と、
-  精度に収まらない時の振る舞い (error か切り捨てか)。`validate_jwk_crt` の比較が、正規化した後の値で数値の等値になるか
-  (`rsa.rs:482-490`)。
+- F1. crypto-bigint 0.7 の `BoxedUint` で、big-endian の slice を符号化の長さのまま読む API (`from_be_slice_vartime`、精度 = octet 数 × 8 を
+  limb に切り上げた幅、0.7.11 `src/uint/boxed/encoding.rs:52-54`) を最終 head で確かめる。`validate_jwk_crt` の比較 (`rsa.rs:482-490`) が精度の
+  違う値どうしで数値の等値になること (0.7.11 の `PartialEq` は `UintRef` の `ct_eq`、D7 の「精度」の (b)。PM 1609 で読んだ)。
 - F2. wide の方針で作った鍵、および multi-prime の鍵を `encode_rsa_pkcs8` で書いた DER が最小の DER INTEGER を出し、export が
   byte 単位で round-trip するか。
 - F3. aws-lc-rs の `PrivateDecryptingKey::from_pkcs8` は釣り合わない素数を受けるか (今の挙動の確認)。
@@ -790,8 +873,10 @@ mise run ci                               # push の前
   (shift ≥ 精度で panic)、`div_rem` (除数の `NonZero::new`)、`Odd::new`、`Odd` の `gcd`、`BoxedMontyForm::new` /
   `pow_bounded_exp` / `square`、`BoxedMontyParams::new` (因子ごとに 1 回、0.7.10 `monty_params.rs:232`)、`ct_select` / `ct_eq`) を
   列挙し、精度の `assert` (0.7.10 の `ct.rs:53, 65`、`add.rs:50` と同等のもの) **と `debug_assert`** (例 `BoxedMontyForm::new` の
-  `debug_assert_eq!`、`boxed_monty_form.rs:37`。release では不一致が黙って通る) に届く呼び出しが、正規化した入力では精度が揃って
-  いることを source で確かめる。D10 の値 (m、D、m / D、g、y、x) が分割の全体で W のままであること (D10 手順 3 の「精度」) も
+  `debug_assert_eq!`、`boxed_monty_form.rs:37`。release では不一致が黙って通る) に届く呼び出しが、符号化の長さのまま来た精度の違う
+  入力でも当たらないこと (crate が揃える・比較が精度に依らない・D10 の値は n から導く) を source で確かめる。PM 1609 の列挙 (D7 の
+  「精度」の式と対照) を最終 head と 0.7.11 で引き直し、hit が増えていればここで判定する。rsa が d と素数を揃えること
+  (`private_key.rs:247-251, 293-299`) もこの一覧に入れる。D10 の値 (m、D、m / D、g、y、x) が分割の全体で W のままであること (D10 手順 3 の「精度」) も
   ここで確かめる。D10 への page の値の入口は `jwk_primes` の 1 つだけで、`check_public_exponent` → `public_key_from_parts` →
   1 ≤ d < n の後である (D10 の「入口は 1 つ」の grep) ので、D10 の呼び出しの列挙はこの入口の後の値について行う。
   `expect` / `unreachable` (例 `generate.rs:127`) に page の入力が届かない
@@ -853,7 +938,7 @@ mise run ci                               # push の前
 
 - (1) crypto-bigint を直接の依存にする: `crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }`、
   import は `crypto_bigint::`。rsa 0.10.0 の re-export は `BoxedUint` だけで、`elliptic_curve::bigint` から借りる経路は採らない。
-  PR は `cargo deny` の duplicate の結果の行と `cargo tree -i crypto-bigint` (1 つの版) を持つ。反映は D4、I6、§0 の workspace の段落、
+  PR は `cargo deny` の duplicate の結果の行と `cargo tree -i crypto-bigint` (1 つの版) を持つ (証拠は PM 1609 で差し替えた、下)。反映は D4、I6、§0 の workspace の段落、
   I6×I8、§6、§10 (i)。
 - (2) T-normalize (c) を差し替えた: 旧 (c) の「先頭の 0 で長い p / dp」は X.690 §8.3.2 と RFC 7518 §2 (Base64urlUInt) の最小の
   符号化により有効な鍵として表せない。新 (c) は最小の符号化のまま短い d (`SHORT_D_1024`)。I8 の目的は保たれる。反映は §5.2
@@ -864,6 +949,28 @@ mise run ci                               # push の前
 - (4) pem: rsa 0.10.0 の `encoding` は pkcs1 / pkcs8 の `pem` を有効にする (依存の宣言の features)。elidex は pem の API を使わない。
   反映は D4。
 - Step 4.5 の focused review が (i) (1) の D4 の依存の決定と証拠、(ii) (2) の新しい cite (X.690 §8.3.2、RFC 7518 §2) を見る。
+  その結果は下の PM 1609 (同じ delta 1 の第 2 round)。
+
+**PM 1609** (delta 1 の focused review (i) / (ii) への答え。同じ plan delta 1 の第 2 round。PM が決めた):
+
+- A (ii-IMP-1): X13 は T-normalize (c) で赤にならない (rsa 0.10.0 が d と素数を n の幅に揃え、D10 も d を揃える)。そこで elidex の decode の
+  精度の正規化がどれかの呼び出しを支えているかを列挙した (式と対照は D7 の「精度」)。結果は **0** — 精度の違いで crypto-bigint の
+  `assert` / `debug_assert` に当たる、または誤った結果になる呼び出しは無い。したがって正規化と X13 を plan から削除した (設計優先、
+  One issue, one way)。精度を揃えるのは rsa (`private_key.rs:247-251, 293-299`) と D10 (`recover.rs:129`) の責務。SHORT_D_1024 と T-normalize
+  (c) は I8 の「panic しない」の確かめとして残し、(c) の精度の条件は `Limb::BITS` から求める形にした (ii-MIN-1)。n の精度を超える成分は
+  crate が拒否し、その費用は base と同じ (§3.1)。反映は I8、I1×I8、I3×I8、I5×I8、§3.1、D7、D8、D10 手順 1、§5.2 T-normalize、§5.3 X13
+  (欠番)、F1、F8、§10 (iii)。
+- B (i-IMP-2): rand_core 0.10 も直接の依存にする (PM 1607 (1) と同じ規則。D4 の例外にする案は退けた):
+  `rand_core = { version = "0.10", default-features = false }`。`rng.rs` (base `:22`) と `rsa/recover.rs` の `elliptic_curve::rand_core` は同じ
+  実装の commit で `rand_core::` に替える。反映は §0 の workspace の段落、I6、D4、D9、§10 (i)。
+- i-IMP-1: D4 の証拠を差し替えた — `cargo tree -i` が 1 つの版に解決すること、Cargo.lock の entry の数 (crypto-bigint 1、rand_core 2 で
+  0.10 は 1)、対照 `sha2` = 2。`deny.toml` の `multiple-versions = "warn"` により `cargo deny` は重複で落ちないので、証拠から外した。
+  §6 の `cargo tree -d | grep rand_core` (rand_core 0.9 が残るので常に hit する) も直した。反映は D4、§6、§10 (i)、I6×I7。
+- i-IMP-3: workspace の `Cargo.toml:138-143` の comment (「0.14 の EC の line からしか届かない」「lock が保証する」) を新しい crypto-bigint の
+  entry の comment に畳む指示を足した。反映は D4、D9、§10 (i)。
+- MIN: elliptic-curve 0.14.3 の crypto-bigint の要件は `0.7.8` (`^0.7.5` を直した、§0、D4)。直接の entry が足す feature は無い (D4)。
+  「経路も 1 つ」→「elidex のコードの import の経路が 1 つ」(D4)。ii-MIN-2: DER の側の証拠 (der 0.8.2 `src/asn1/integer/uint.rs:358-365`) と、
+  引いた JWK の test が `n` だけを固定することを §5.2 T-normalize の PM 1607 の段落に足した。
 
 **未決 (M-e の後)**: D10 の費用の上限。page が n (≤ 16384 bit) と素数の個数を選べるので、復元は VM thread を長く占有し得る。
 上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。
@@ -911,9 +1018,9 @@ mise run ci                               # push の前
 
 ## §10. DoD
 
-- (i) `Cargo.toml` で `rsa = "0.10"`。sha1-oid / sha2-oid の alias と rand_core 0.6 が manifest に無い。`crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }` が直接の依存にあり、code に `elliptic_curve::bigint` の import が無い (D4、PM 1607)。`cargo tree` で I2 / I6 を確認し、`cargo tree -i crypto-bigint` と `cargo deny` の duplicate の結果の行を PR 本文に書く。
+- (i) `Cargo.toml` で `rsa = "0.10"`。sha1-oid / sha2-oid の alias と rand_core 0.6 が manifest に無い。`crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }` と `rand_core = { version = "0.10", default-features = false }` が直接の依存にあり、`git grep -n -E 'elliptic_curve::(bigint|rand_core)' -- crates/api/elidex-api-crypto/src/rsa.rs crates/api/elidex-api-crypto/src/rsa crates/api/elidex-api-crypto/src/rng.rs` が 0 行 (対照: base では同じ式が `rng.rs:22` に hit する) (D4、PM 1607 / 1609)。`cargo tree` で I2 / I6 を確認し、D4 の「PR が持つ証拠」((a) `cargo tree -i`、(b) Cargo.lock の entry の数と `sha2` の対照) を PR 本文に書く。workspace の `Cargo.toml:138-143` の comment を書き換えている (D4)。
 - (ii) deny.toml に RUSTSEC-2023-0071 が無く、`cargo deny check` が通る。dependabot の 3 つの hold が無い。
-- (iii) D1 の表の各行が test で固定されている (§5.1 / §5.2)。§5.3 の X1–X31 がすべて最終 head で赤になったことを記録する。
+- (iii) D1 の表の各行が test で固定されている (§5.1 / §5.2)。§5.3 の X1–X31 (X13 は欠番、PM 1609) がすべて最終 head で赤になったことを記録する。
 - (iv) T-trip が復号と rng の無い署名を禁止し、message が D5 を指す。
 - (v) §4 D9 の grep が 0 行 (対照付き)。この PR で足したり変えたりした WebCrypto の cite は、最終 head で webref の `heading` を引き直す。
 - (vi) allowlist の行 12–15 / 17 / 19 / 23 が削除され、行 11 / 16 / 18 / 20 / 21 / 22 と対応する source の行が base と byte 単位で同じ。ratchet (`tools` job) が通る。
