@@ -1,7 +1,7 @@
 //! `Element` / `ShadowRoot` `innerHTML`, `outerHTML`, `setHTMLUnsafe`,
-//! and `getHTML` natives (WHATWG HTML §4.4.5 / §4.4.6 / §4.4.7).
+//! and `getHTML` natives (HTML §8.5, DOM parsing and serialization APIs).
 //!
-//! The four members shared between Element and ShadowRoot routes through
+//! The innerHTML getter and setter, setHTMLUnsafe, and getHTML route through
 //! shared `*_for` helpers parameterised by a brand-check function
 //! pointer; only Element exposes `outerHTML` (per spec ShadowRoot has
 //! none — it is a DocumentFragment-rooted tree without a containing
@@ -153,7 +153,7 @@ fn set_inner_html_for(
 }
 
 // ---------------------------------------------------------------------------
-// getHTML (shared) — WHATWG HTML §4.4.6
+// getHTML (Element and ShadowRoot) — HTML §8.5.4, HTML serialization methods
 // ---------------------------------------------------------------------------
 
 /// Parsed `GetHTMLOptions` dictionary. The spec defines two fields:
@@ -182,7 +182,7 @@ fn parse_get_html_options(
     if matches!(raw, JsValue::Undefined | JsValue::Null) {
         return Ok(GetHtmlOptions::defaults());
     }
-    // WebIDL §3.10.16 dictionary conversion: non-Object / non-null /
+    // WebIDL §3.2.17 dictionary conversion: non-Object / non-null /
     // non-undefined argument throws TypeError. Mirrors the
     // `attachShadow` init-dict precedent at `element_shadow.rs::parse_shadow_init`.
     let JsValue::Object(opts_id) = raw else {

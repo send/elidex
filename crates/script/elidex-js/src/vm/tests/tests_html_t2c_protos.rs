@@ -192,6 +192,35 @@ fn table_rows_ordering_thead_body_tfoot() {
     assert_eq!(out, "ok");
 }
 
+#[test]
+fn table_rows_includes_all_head_and_foot_sections_in_group_order() {
+    let out = run(r"
+        var table = document.createElement('table');
+        function addRow(parent, id) {
+            var row = document.createElement('tr');
+            row.id = id;
+            parent.appendChild(row);
+        }
+        function addSection(tag, id) {
+            var section = document.createElement(tag);
+            table.appendChild(section);
+            addRow(section, id);
+        }
+        addSection('tfoot', 'f1');
+        addSection('tbody', 'b1');
+        addSection('thead', 'h1');
+        addRow(table, 'direct');
+        addSection('tfoot', 'f2');
+        addSection('thead', 'h2');
+        addSection('tbody', 'b2');
+        var rows = table.rows;
+        var ids = [];
+        for (var i = 0; i < rows.length; i++) ids.push(rows.item(i).id);
+        ids.join(',');
+    ");
+    assert_eq!(out, "h1,h2,b1,direct,b2,f1,f2");
+}
+
 // =====================================================================
 // insertRow / deleteRow / implicit tbody
 // =====================================================================

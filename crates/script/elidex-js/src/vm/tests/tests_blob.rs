@@ -186,8 +186,8 @@ fn ctor_rejects_string_primitive_blob_parts() {
 
 #[test]
 fn ctor_honours_array_iterator_override() {
-    // WebIDL §3.10.16 step 4: overridden Array `[Symbol.iterator]`
-    // must win over dense storage.
+    // WebIDL §3.2.21 step 2 reads the iterator method, including an
+    // Array instance's override.
     let mut vm = Vm::new();
     assert_eq!(
         eval_number(
@@ -208,12 +208,9 @@ fn ctor_honours_array_iterator_override() {
 }
 
 #[test]
-fn ctor_blob_parts_abrupt_completion_closes_iterator() {
+fn ctor_blob_parts_conversion_error_propagates_without_close() {
     let mut vm = Vm::new();
-    // ECMA-262 §7.4.11 IteratorClose: when a yielded part fails conversion (here, a
-    // Symbol which `ToString` rejects), the iterator's `.return()`
-    // must be invoked before the TypeError propagates.  Mirrors
-    // R18.1's IteratorClose regression for `HeadersInit` (R21.1).
+    // Web IDL §3.2.21.1 step 3.3 propagates the Symbol conversion error.
     assert!(eval_bool(
         &mut vm,
         "globalThis.returnCalled = false; \
@@ -234,6 +231,6 @@ fn ctor_blob_parts_abrupt_completion_closes_iterator() {
          var threw = false; \
          try { new Blob(src); } \
          catch (e) { threw = e instanceof TypeError; } \
-         threw && globalThis.returnCalled;"
+         threw && !globalThis.returnCalled;"
     ));
 }

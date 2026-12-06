@@ -23,6 +23,7 @@ def load(path, name):
 
 
 mod = load(os.path.join(HERE, "ecs_mission_ratchet.py"), "ecs_mission_ratchet_under_test")
+iso = load(os.path.join(HERE, "githooks", "isolated_git.py"), "isolated_git_under_test")  # T4: the `--rev` tests run in its Sandbox
 with open(os.path.join(HERE, "ecs_mission_fixtures.json"), encoding="utf-8") as _f:
     FX = json.load(_f)
 HOOK_PATH = os.environ.get("ECS_GUARD_HOOK") or os.path.expanduser("~/.claude/hooks/ecs-mission-guard.py")
@@ -76,35 +77,64 @@ SRC = os.path.join(HERE, "ecs_mission_ratchet.py")
 LINE = "matches Chrome here"
 
 
-class AddNewHarness:
-    """The one temp-repo fixture: builds a repo and runs the checker from module `m` (the real one, or a mutant copy)."""
+class ScratchRepo:
+    """The one temp-repo fixture: a hermetic repository under a temp dir (own HOME, no global or system
+    git config, commit identity fixed, hooks off); `m` is the checker module (the real one, or a mutant copy)."""
 
-    def __init__(self, m, files=None, rows=()):
+    def __init__(self, m, files=None):
         self.m = m
         self.td = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.td.name, "repo")
         os.makedirs(self.root)
-        self.env = m.git_env()
-        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, env=self.env)
-        for name, data in (files or {}).items():
-            self.put(name, data)
-        self.base_src("def denied(line):\n    return False\n")  # the default base classifier denies nothing
-        self.al = os.path.join(self.td.name, "allow.tsv")
-        self.allow(*rows)
+        home = os.path.join(self.td.name, "home")
+        os.makedirs(home)
+        self.env = dict(m.git_env(), HOME=home, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        self.git("init", "-q")
+        self.put_files(files or {})
 
-    def put(self, name, data):
+    def git(self, *args):
+        cmd = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        return subprocess.run(cmd + list(args), cwd=self.root, check=True, env=self.env, capture_output=True).stdout.decode().strip()
+
+    def write(self, name, data):
         p = os.path.join(self.root, name)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "wb") as f:
             f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
-        subprocess.run(["git", "add", name], cwd=self.root, check=True, env=self.env)
+
+    def put_files(self, files):
+        """Write and stage `files` (name -> data) with one `git add`."""
+        for name, data in files.items():
+            self.write(name, data)
+        if files:
+            self.git("add", "--", *files)
+
+    def put(self, name, data):
+        self.put_files({name: data})
+
+    def commit(self, msg="c"):
+        self.git("commit", "-q", "--allow-empty", "-m", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def close(self):
+        self.td.cleanup()
+
+
+class AddNewHarness(ScratchRepo):
+    """Runs the --add-new / --relabel checker on a scratch repository whose base commit carries a classifier
+    that denies nothing."""
+
+    def __init__(self, m, files=None, rows=()):
+        super().__init__(m, files)
+        self.base_src("def denied(line):\n    return False\n")  # the default base classifier denies nothing
+        self.al = os.path.join(self.td.name, "allow.tsv")
+        self.allow(*rows)
 
     def base_src(self, src):
         """Commit `src` as the classifier module together with every file put so far; HEAD is the base
         the scenarios pass as the base (a file put afterwards is a line added after the base)."""
-        self.put(".claude/tools/ecs_mission_ratchet.py", src)
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"],
-                       cwd=self.root, check=True, env=self.env)
+        self.put(mod.RATCHET_REL, src)
+        self.commit("base")
 
     def allow(self, *rows, header="# header\n"):
         with open(self.al, "w", encoding="utf-8") as f:
@@ -119,9 +149,6 @@ class AddNewHarness:
 
     def relabel(self, *spec):
         return self.m.relabel(self.root, self.al, self.m.parse_tsv("\n".join(spec) + "\n"))
-
-    def close(self):
-        self.td.cleanup()
 
 
 class Controls(unittest.TestCase):
@@ -603,6 +630,12 @@ SCENARIOS = {
     "rl_not_denied": sc_rl_not_denied, "rl_atomic": sc_rl_atomic, "rl_consumed": sc_rl_consumed,
     "cli_default_base": sc_cli_default_base,
 }
+
+def _src():
+    with open(SRC, encoding="utf-8") as f:
+        return f.read()
+
+
 # (mutant name, ((source text, replacement), ...), scenarios that must go red)
 NEWHIT = "(path, ln) not in text_at"
 MUTANTS = [
@@ -639,14 +672,20 @@ MUTANTS = [
 ]
 
 
-def mutant_module(pairs):
-    with open(SRC, encoding="utf-8") as f:
-        src = f.read()
+def mutated_source(pairs):
+    """The ratchet's source with each (old, new) pair applied; each old text occurs exactly once."""
+    src = _src()
     for o, n in pairs:
         assert src.count(o) == 1, o
         src = src.replace(o, n)
+    return src
+
+
+def mutant_module(pairs):
+    src = mutated_source(pairs)
     m = types.ModuleType("ecs_ratchet_mutant")
     m.__file__ = SRC
+    m.SRC_TEXT = src  # what a `--rev` run of this mutant feeds the child on stdin
     m.LINE_ = LINE
     exec(compile(src, SRC, "exec"), m.__dict__)
     return m

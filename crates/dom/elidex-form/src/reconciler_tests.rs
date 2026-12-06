@@ -434,22 +434,34 @@ fn e5d_non_dirty_value_write_clamps_stale_selection() {
 }
 
 #[test]
-fn e5c_submit_button_default_label_substitution_on_empty_value() {
-    // <input type="submit"> with empty `value` attribute must
-    // store FCS.value="Submit" (HTML §4.10.5.1.18 default button
-    // label) to match `from_input_element` createElement-time
-    // semantics; `default_value` keeps the raw attribute value.
-    let (mut dom, e) = setup("input", &[("type", "submit")]);
-    with_fcs(&dom, e, |s| {
-        assert_eq!(s.kind, FormControlKind::SubmitButton);
-        assert_eq!(s.value, "Submit");
-    });
-    // Explicit empty re-write keeps the substitution.
-    assert!(dom.set_attribute(e, "value", "").did_set);
-    with_fcs(&dom, e, |s| {
-        assert_eq!(s.value, "Submit");
-        assert_eq!(s.default_value, "");
-    });
+fn input_button_live_value_tracks_pristine_attribute() {
+    for input_type in ["submit", "reset"] {
+        let (mut dom, e) = setup("input", &[("type", input_type)]);
+        for value in ["Custom", ""] {
+            assert!(dom.set_attribute(e, "value", value).did_set);
+            with_fcs(&dom, e, |s| {
+                assert_eq!(s.value, value, "{input_type}");
+                assert_eq!(s.default_value, value);
+            });
+        }
+        dom.remove_attribute(e, "value");
+        with_fcs(&dom, e, |s| {
+            assert_eq!(s.value, "");
+            assert_eq!(s.default_value, "");
+        });
+    }
+}
+
+#[test]
+fn button_element_does_not_take_input_default_label() {
+    for button_type in ["submit", "reset"] {
+        let (mut dom, e) = setup("button", &[("type", button_type), ("value", "Custom")]);
+        dom.remove_attribute(e, "value");
+        with_fcs(&dom, e, |s| {
+            assert_eq!(s.value, "", "{button_type}");
+            assert_eq!(s.default_value, "");
+        });
+    }
 }
 
 #[test]
@@ -865,5 +877,54 @@ fn rows_init_and_arm_agree_on_fallback() {
     assert_eq!(
         arm_rows, init_rows,
         "arm and init produce identical FCS.rows"
+    );
+}
+
+#[test]
+fn numeric_length_constraints_match_at_init_and_reconciliation() {
+    for tag in ["input", "textarea"] {
+        let (mut dom, e) = setup(tag, &[("maxlength", " +5px"), ("minlength", "-0px")]);
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (Some(5), Some(0)));
+        });
+        for attr in ["maxlength", "minlength"] {
+            assert!(dom.set_attribute(e, attr, "2147483648px").did_set);
+        }
+        with_fcs(&dom, e, |s| {
+            assert_eq!(
+                (s.maxlength, s.minlength),
+                (Some(2_147_483_648), Some(2_147_483_648))
+            );
+        });
+        dom.remove_attribute(e, "maxlength");
+        dom.remove_attribute(e, "minlength");
+        with_fcs(&dom, e, |s| {
+            assert_eq!((s.maxlength, s.minlength), (None, None));
+        });
+    }
+}
+
+#[test]
+fn input_size_init_and_mutation_agree() {
+    let (mut dom, e) = setup("input", &[("size", "+5px")]);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 5);
+    assert!(dom.set_attribute(e, "size", " 7px").did_set);
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 7);
+    dom.remove_attribute(e, "size");
+    assert_eq!(with_fcs(&dom, e, |s| s.size), 20);
+}
+
+#[test]
+fn input_visible_size_preserves_positive_values_above_idl_maximum() {
+    let raw = "2147483648";
+    let (initial, input) = setup("input", &[("size", raw)]);
+    let (mut changed, target) = setup("input", &[]);
+    assert!(changed.set_attribute(target, "size", raw).did_set);
+    assert_eq!(
+        (
+            with_fcs(&initial, input, |s| s.size),
+            with_fcs(&changed, target, |s| s.size)
+        ),
+        (2_147_483_648, 2_147_483_648)
     );
 }

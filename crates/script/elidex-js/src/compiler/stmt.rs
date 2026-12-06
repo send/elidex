@@ -12,7 +12,7 @@ use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::stmt_loop;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 
 /// Compile a statement.
 #[allow(clippy::too_many_lines)]
@@ -87,6 +87,7 @@ pub fn compile_stmt(
 
         StmtKind::With { .. } => {
             return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
                 message: "with statement is not supported (strict mode / ADR #2)".into(),
             });
         }
@@ -243,6 +244,7 @@ pub fn compile_stmt(
                 if let Some(&loop_idx) = fc.label_map.get(label_atom) {
                     if loop_idx >= fc.loop_stack.len() {
                         return Err(CompileError {
+                            kind: CompileErrorKind::Syntax,
                             message: format!(
                                 "label '{label_name}' is not associated with a loop or switch"
                             ),
@@ -251,6 +253,7 @@ pub fn compile_stmt(
                     fc.loop_stack[loop_idx].break_patches.push(patch);
                 } else {
                     return Err(CompileError {
+                        kind: CompileErrorKind::Syntax,
                         message: format!("undefined label '{label_name}'"),
                     });
                 }
@@ -267,12 +270,14 @@ pub fn compile_stmt(
                 if let Some(&loop_idx) = fc.label_map.get(label_atom) {
                     if loop_idx >= fc.loop_stack.len() {
                         return Err(CompileError {
+                            kind: CompileErrorKind::Syntax,
                             message: format!("label '{label_name}' is not associated with a loop"),
                         });
                     }
                     fc.loop_stack[loop_idx].continue_patches.push(patch);
                 } else {
                     return Err(CompileError {
+                        kind: CompileErrorKind::Syntax,
                         message: format!("undefined label '{label_name}'"),
                     });
                 }

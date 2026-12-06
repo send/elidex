@@ -53,6 +53,7 @@ mod natives_number;
 mod natives_object;
 mod natives_promise;
 mod natives_promise_combinator;
+mod natives_promise_reaction;
 mod natives_regexp;
 mod natives_string;
 mod natives_string_ext;
@@ -63,6 +64,7 @@ mod ops;
 mod ops_element;
 mod ops_property;
 pub mod pools;
+pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
 #[cfg(feature = "engine")]
@@ -281,17 +283,6 @@ pub(crate) struct VmInner {
     /// so it adds no production field.
     #[cfg(test)]
     pub(crate) force_gc_before_next_alloc: bool,
-    /// Test-only one-shot: when `true`, the next "run the abort steps"
-    /// (`host::abort::run_abort_steps`, step 3) returns an `Err` in place of
-    /// firing the `abort` event, and clears the flag.  The only way to make
-    /// the abort loop's `Err` path reachable while the dispatch core never
-    /// returns `Err` (cell `abort_err_does_not_skip_dependents`, DOM §3.2
-    /// "signal abort" steps 5-6 are unconditional).  Removed when the
-    /// resource-limit slice P0a-1 replaces it with `InjectAt::SimpleEventDispatch(n)`
-    /// (`docs/plans/2026-11-vm-stack-safety-guard-p0a1.md`, paragraph "One
-    /// test-failure seam"; slot `#11-vm-call-depth-guard`).
-    #[cfg(all(test, feature = "engine"))]
-    pub(crate) fail_next_abort_dispatch: bool,
     /// `globalThis.HTMLElement` constructable function `ObjectId`. Populated
     /// by `register_html_element_constructor` (D-17b §4.1) at globals init,
     /// `None` until registered. Read by `native_html_element_ctor`
@@ -338,7 +329,7 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
-    /// Promise.prototype object (§27.2.5).
+    /// Promise.prototype object (§27.5.5).
     pub(crate) promise_prototype: Option<ObjectId>,
     /// Microtask queue (HTML §8.1.7.1 Definitions).  Drained at HTML
     /// §8.1.7.3 microtask checkpoints (end of `eval`, end of each event
@@ -613,18 +604,15 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) intersection_observer_prototype: Option<ObjectId>,
-    /// `Range.prototype` (WHATWG DOM §4.4).  Chains to
-    /// `Object.prototype`.  Carries the 23 Range surface members +
-    /// 4 boundary-compare constants.  `None` until
-    /// `register_range_global()` runs.
+    /// The VM gives `Range.prototype` an Object parent, skipping NodeRange
+    /// (DOM §5.6, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) range_prototype: Option<ObjectId>,
-    /// `StaticRange.prototype` (WHATWG DOM §4.5).  Chains to
-    /// `Object.prototype`.  Carries the 5 AbstractRange-derived
-    /// readonly props + `collapsed` + `isValid()`.
+    /// The VM also skips NodeRange for `StaticRange.prototype`
+    /// (DOM §5.5, `#11-range-interface-prototype-chain`).
     #[cfg(feature = "engine")]
     pub(crate) static_range_prototype: Option<ObjectId>,
-    /// `TreeWalker.prototype` (WHATWG DOM §6.4).  Chains to
+    /// `TreeWalker.prototype` (WHATWG DOM §6.2 Interface TreeWalker).  Chains to
     /// `Object.prototype`.  Carries `root` / `whatToShow` / `filter` /
     /// `currentNode` accessors + 7 traversal methods.
     #[cfg(feature = "engine")]
@@ -689,10 +677,7 @@ pub(crate) struct VmInner {
     /// singletons (many keys), so only the prototype is a root.
     #[cfg(feature = "engine")]
     pub(crate) crypto_key_prototype: Option<ObjectId>,
-    /// `WebSocket.prototype` (WHATWG WebSockets §9.3).  Chains
-    /// directly to `Object.prototype` (NOT `EventTarget.prototype`
-    /// in this PR — addEventListener delivery for non-Entity
-    /// EventTargets is deferred to `#11-realtime-event-listeners`).
+    /// `WebSocket.prototype` inherits from `EventTarget.prototype` (WebSockets §3.1).
     /// Carries readyState / url / protocol / extensions /
     /// bufferedAmount / binaryType accessors, send / close
     /// methods, and 4 `on*` handler getter/setter pairs.
@@ -703,13 +688,9 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) websocket_prototype: Option<ObjectId>,
-    /// `EventSource.prototype` (WHATWG HTML §9.2).  Chains
-    /// directly to `Object.prototype` (same scope decision as
-    /// `websocket_prototype`; the per-instance addEventListener
-    /// shim is a minimal CRIT-3 fold, not the full EventTarget
-    /// surface).  Carries readyState / url / withCredentials
-    /// accessors, close / addEventListener / removeEventListener
-    /// methods, and 3 `on*` handler getter/setter pairs.
+    /// `EventSource.prototype` inherits from `EventTarget.prototype` (HTML §9.2.2).
+    /// It holds the readyState, url and withCredentials accessors, the close
+    /// method and the three event handler accessors. Listener methods are inherited.
     /// `CONNECTING` / `OPEN` / `CLOSED` IDL constants installed
     /// on both the prototype and the `EventSource` constructor.
     /// `None` until `register_event_source_global()` runs.
@@ -1380,7 +1361,7 @@ pub(crate) struct VmInner {
     ///   map in the common case).
     #[cfg(feature = "engine")]
     pub(crate) pending_timeout_signals: HashMap<u32, ObjectId>,
-    /// In-flight dispatch flag side table — WHATWG DOM §2.9 step 3
+    /// In-flight dispatch flag side table — WHATWG DOM §2.7 dispatchEvent() step 1
     /// rejects re-entrant `dispatchEvent()` on an event that is
     /// already propagating.  Kept out-of-band so `ObjectKind::Event`
     /// stays payload-free.  Membership is cleared at dispatch
@@ -1504,7 +1485,7 @@ pub(crate) struct VmInner {
     /// [`event_prototype`].  Adds `formData` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) formdata_event_prototype: Option<ObjectId>,
-    /// `ToggleEvent.prototype` (HTML §4.11.1.5).  Chains to
+    /// `ToggleEvent.prototype` (HTML §6.5.1).  Chains to
     /// [`event_prototype`].  Adds `newState` / `oldState` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,

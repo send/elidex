@@ -362,6 +362,7 @@ pub fn layout_table(
         for &cell in &direct_cells {
             let _ = dom.append_child(anon_row, cell);
         }
+        dom.prepare_slot_projections();
         direct_rows.push(anon_row);
     }
 

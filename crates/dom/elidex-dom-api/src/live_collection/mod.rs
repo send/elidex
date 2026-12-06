@@ -4,7 +4,7 @@
 //! caching results until the subtree version changes. This mirrors the
 //! WHATWG DOM specification's live collection semantics.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, ShadowRoot, TagType};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -46,25 +46,10 @@ pub enum CollectionFilter {
     /// (deferred — would require a cross-tree walk, which the live
     /// collection's "descendants of root" model is not designed for).
     FormControls,
-    /// Match descendant `<option>` elements.  Backs
-    /// `HTMLSelectElement.options` (HTML §4.10.10.2).  `<optgroup>`
-    /// nesting is handled implicitly by the descendant traversal.
+    /// HTML §4.10.7: the select element's list of options.
     Options,
-    /// Match descendant `<option>` elements that are *effectively*
-    /// selected per HTML §4.10.10.2 ("ask for a reset"): any option
-    /// with the `selected` content attribute set is included; if no
-    /// option carries `selected`, the **first non-disabled option**
-    /// is included as the implicit default — but only when the
-    /// owning `<select>` is non-multiple AND its display size is 1
-    /// (parsed from the `size` attribute, missing / "0" / invalid →
-    /// default 1).  Listbox-style selects (`size > 1`) and `multiple`
-    /// selects yield an empty collection when no option has
-    /// `selected`.  Backs `HTMLSelectElement.selectedOptions` (HTML
-    /// §4.10.7.4) — must be live so callers holding the collection
-    /// across mutations see updated state.  Implementation lives in
-    /// the private `populate_selected_options` walker (the
-    /// per-entity matcher path can't express this rule because it
-    /// requires whole-list inspection to find the implicit default).
+    /// HTML §4.10.7: filter the select's list of options by selectedness.
+    /// The live collection reflects changes on subsequent length/item access.
     SelectedOptions,
     /// Match *direct* children of the root whose tag matches any of
     /// the given names (ASCII-case-insensitive).  Empty vec yields
@@ -118,6 +103,19 @@ pub struct LiveCollection {
 // ---------------------------------------------------------------------------
 
 impl LiveCollection {
+    /// DOM §4.2.10.2 namedItem steps 1–2. Compare DOMString code units exactly.
+    pub fn named_item(&mut self, dom: &EcsDom, key: &[u16]) -> Option<Entity> {
+        if key.is_empty() {
+            return None;
+        }
+        let matches =
+            |value: Option<&str>| value.is_some_and(|s| s.encode_utf16().eq(key.iter().copied()));
+        self.snapshot(dom).iter().copied().find(|&element| {
+            dom.with_attribute(element, "id", matches)
+                || (dom.is_html_namespace(element) && dom.with_attribute(element, "name", matches))
+        })
+    }
+
     /// Create a new live collection rooted at `root`.
     ///
     /// `ByTagName` filters are lowercased at creation (WHATWG HTML spec: tag
@@ -239,9 +237,7 @@ impl LiveCollection {
     /// `Vec`'s capacity and the underlying allocation.
     ///
     /// `populate_into` writes directly into `self.cached_snapshot`
-    /// after `clear()`, avoiding any intermediate `Vec<Entity>`.
-    /// Once the result set stabilises at its high-water mark,
-    /// subsequent miss-path refreshes are allocation-free.
+    /// after `clear()`. Walkers may allocate temporary traversal storage.
     fn refresh(&mut self, dom: &EcsDom) {
         let LiveCollection {
             filter,
@@ -273,24 +269,58 @@ impl LiveCollection {
             CollectionFilter::ElementChildren => collect_direct_children(dom, root, out, false),
             // ByClassNames with empty vec always returns empty.
             CollectionFilter::ByClassNames(names) if names.is_empty() => {}
+            CollectionFilter::Options => populate_options(root, dom, out),
             CollectionFilter::SelectedOptions => populate_selected_options(root, dom, out),
             CollectionFilter::DirectChildrenByTagName(tags) => {
                 populate_direct_children_with_tags(root, dom, tags, out);
             }
-            CollectionFilter::TableRows => populate_table_rows(root, dom, out),
-            // All other filters: pre-order traversal of the subtree.
-            // Shadow boundaries are respected because the child
-            // iterators used by `traverse_descendants` skip
-            // ShadowRoot entities, so shadow subtrees are unreachable.
+            CollectionFilter::TableRows => {
+                crate::element::table_mutation::populate_table_rows(root, dom, out);
+            }
             f => {
-                dom.traverse_descendants(root, |entity| {
+                let mut stack = dom.child_list_uncapped(root);
+                stack.reverse();
+                while let Some(entity) = stack.pop() {
                     if matches_filter(entity, f, dom) {
                         out.push(entity);
                     }
-                    true
-                });
+                    stack.extend(dom.child_list_uncapped(entity).into_iter().rev());
+                }
             }
         }
+    }
+}
+
+/// HTML list of options, step 3. Carry optgroup ancestry through intervening elements.
+fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
+    let select_rules = dom.has_tag(root, "select") && dom.is_html_namespace(root);
+    let mut stack: Vec<_> = dom
+        .child_list_uncapped(root)
+        .into_iter()
+        .rev()
+        .map(|e| (e, false))
+        .collect();
+    while let Some((node, mut in_group)) = stack.pop() {
+        if dom.is_html_namespace(node) {
+            let prune = dom.with_tag_name(node, |tag| match tag {
+                Some("option") => {
+                    out.push(node);
+                    select_rules
+                }
+                Some("select" | "hr" | "datalist" | "selectedcontent") => select_rules,
+                Some("optgroup") if select_rules => std::mem::replace(&mut in_group, true),
+                _ => false,
+            });
+            if prune {
+                continue;
+            }
+        }
+        stack.extend(
+            dom.child_list_uncapped(node)
+                .into_iter()
+                .rev()
+                .map(|e| (e, in_group)),
+        );
     }
 }
 
@@ -306,12 +336,7 @@ impl LiveCollection {
 /// collection and broke this consistency invariant.
 fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
     let mut options: Vec<Entity> = Vec::new();
-    dom.traverse_descendants(root, |entity| {
-        if matches_tag_ascii_ci(entity, "option", dom) {
-            options.push(entity);
-        }
-        true
-    });
+    populate_options(root, dom, &mut options);
     let any_explicit = options.iter().any(|opt| {
         dom.world()
             .get::<&Attributes>(*opt)
@@ -373,59 +398,13 @@ fn populate_direct_children_with_tags(
     if tags.is_empty() {
         return;
     }
-    for child in dom.children_iter(root) {
+    for child in dom.child_list_uncapped(root) {
         let Ok(tt) = dom.world().get::<&TagType>(child) else {
             continue;
         };
         let child_tag = tt.0.as_str();
         if tags.iter().any(|t| child_tag.eq_ignore_ascii_case(t)) {
             out.push(child);
-        }
-    }
-}
-
-/// `<table>.rows` walker per HTML §4.9.1: append all `<tr>` direct
-/// children of the **first** `<thead>` direct child (in tree order),
-/// then walk the table's direct children appending direct `<tr>`s and
-/// expanding `<tbody>` direct children's `<tr>`s, then append all
-/// `<tr>` direct children of the **first** `<tfoot>` direct child.
-///
-/// `thead`/`tfoot` themselves do NOT appear in the output — only
-/// their direct `<tr>` children (HTML §4.9.1 explicitly walks
-/// "rows of the table").  Multiple `<thead>` / `<tfoot>` direct
-/// children: HTML §4.9.1 specifies only the **first** `<thead>` and
-/// the **first** `<tfoot>` participate (additional ones are
-/// non-conforming and ignored).
-fn populate_table_rows(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
-    // Collect thead's direct <tr> children first.
-    let thead = dom.first_child_with_tag(root, "thead");
-    if let Some(thead) = thead {
-        for tr in dom.children_iter(thead) {
-            if matches_tag_ascii_ci(tr, "tr", dom) {
-                out.push(tr);
-            }
-        }
-    }
-    // Walk root's direct children: collect direct <tr>, expand <tbody>'s direct <tr>.
-    // <thead>/<tfoot> are skipped here (handled separately).
-    for child in dom.children_iter(root) {
-        if matches_tag_ascii_ci(child, "tr", dom) {
-            out.push(child);
-        } else if matches_tag_ascii_ci(child, "tbody", dom) {
-            for tr in dom.children_iter(child) {
-                if matches_tag_ascii_ci(tr, "tr", dom) {
-                    out.push(tr);
-                }
-            }
-        }
-    }
-    // Collect tfoot's direct <tr> children last.
-    let tfoot = dom.first_child_with_tag(root, "tfoot");
-    if let Some(tfoot) = tfoot {
-        for tr in dom.children_iter(tfoot) {
-            if matches_tag_ascii_ci(tr, "tr", dom) {
-                out.push(tr);
-            }
         }
     }
 }
@@ -439,10 +418,7 @@ fn collect_direct_children(
     out: &mut Vec<Entity>,
     include_text: bool,
 ) {
-    for child in dom.children_iter(parent) {
-        if dom.world().get::<&ShadowRoot>(child).is_ok() {
-            continue;
-        }
+    for child in dom.child_list_uncapped(parent) {
         if include_text || dom.is_element(child) {
             out.push(child);
         }
@@ -510,7 +486,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         CollectionFilter::Images => matches_tag_ascii_ci(entity, "img", dom),
         CollectionFilter::Forms => matches_tag_ascii_ci(entity, "form", dom),
         CollectionFilter::FormControls => matches_tag_ascii_ci_listed(entity, dom),
-        CollectionFilter::Options => matches_tag_ascii_ci(entity, "option", dom),
+
         CollectionFilter::Links => {
             let is_link_tag =
                 matches_tag_ascii_ci(entity, "a", dom) || matches_tag_ascii_ci(entity, "area", dom);
@@ -535,16 +511,12 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         CollectionFilter::ChildNodes
         | CollectionFilter::ElementChildren
         | CollectionFilter::Snapshot
+        | CollectionFilter::Options
         | CollectionFilter::SelectedOptions
         | CollectionFilter::DirectChildrenByTagName(_)
         | CollectionFilter::TableRows => false,
     }
 }
-
-// FormControls / Options arms above use `matches_tag_ascii_ci` and a
-// flat-match against the listed-element tag set; both are handled
-// inside `matches_filter` directly so no special branch in
-// `populate_into` is needed.
 
 /// `FormControls` filter — tests `entity` against the HTML §4.10.2
 /// listed-elements set (`button` / `fieldset` / `input` / `object` /

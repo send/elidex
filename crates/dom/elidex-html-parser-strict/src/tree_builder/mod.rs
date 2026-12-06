@@ -62,14 +62,16 @@ pub(crate) enum Flow {
     Stop,
 }
 
-/// The strict tree builder: owns the tokenizer, the DOM under construction,
-/// and the parse state, and drives WHATWG HTML §13.2.6 tree construction.
-pub(crate) struct TreeBuilder {
+/// The strict tree builder: owns the tokenizer and the parse state, borrows the
+/// DOM it builds into, and drives WHATWG HTML §13.2.6 tree construction. The
+/// dom's owner keeps it in its place for the whole parse: the caller for §13.4
+/// fragment parsing, `build_document` for document parsing.
+pub(crate) struct TreeBuilder<'d> {
     /// The token source. The tree builder drives raw-text transitions on
     /// it via [`Tokenizer::set_state`].
     tokenizer: Tokenizer,
-    /// The DOM under construction. Moved out into [`ParseResult`] on success.
-    dom: EcsDom,
+    /// The DOM under construction, borrowed from its owner for the parse.
+    dom: &'d mut EcsDom,
     /// The document root (parent of the `html` element).
     document: Entity,
     /// The mutable §13.2.4 parse state.
@@ -92,23 +94,57 @@ pub(crate) struct TreeBuilder {
     allow_declarative_shadow: bool,
 }
 
-impl TreeBuilder {
-    /// Create a tree builder over `html` for document parsing.
+impl<'d> TreeBuilder<'d> {
+    /// The one constructor, for both parses.
     ///
     /// `allow_declarative_shadow` initializes the parser's "allow declarative
     /// shadow roots" flag (HTML §13.2.4.5 Other parsing state flags).
-    fn new(html: &str, allow_declarative_shadow: bool) -> Self {
-        let mut dom = EcsDom::new();
-        let document = dom.create_document_root();
+    fn new(
+        html: &str,
+        dom: &'d mut EcsDom,
+        document: Entity,
+        state: ParseState,
+        allow_declarative_shadow: bool,
+    ) -> Self {
         TreeBuilder {
             tokenizer: Tokenizer::new(html),
             dom,
             document,
-            state: ParseState::new(),
+            state,
             pending_text: String::new(),
             pending_table_text: String::new(),
             allow_declarative_shadow,
         }
+    }
+
+    /// Document parse, WHATWG HTML §13.2.6 Tree construction (the body
+    /// [`Self::build`] and the test seam `build_with_declarative_shadow` share), into
+    /// a fresh dom this function owns. Strict success always reports an empty
+    /// error list, no detected encoding (`&str` input), and
+    /// [`ParseTier::Clean`] — strict only reaches this point on conforming
+    /// HTML5 (the Tier-1 happy path of the design doc's degradation model,
+    /// `docs/design/ja/11-parser-design.md` `§11.3`).
+    fn build_document(
+        html: &str,
+        allow_declarative_shadow: bool,
+    ) -> Result<ParseResult, StrictParseError> {
+        let mut dom = EcsDom::new();
+        let document = dom.create_document_root();
+        TreeBuilder::new(
+            html,
+            &mut dom,
+            document,
+            ParseState::new(),
+            allow_declarative_shadow,
+        )
+        .drive()?;
+        Ok(ParseResult {
+            dom,
+            document,
+            errors: Vec::new(),
+            encoding: None,
+            tier: ParseTier::Clean,
+        })
     }
 
     /// Parse `html` as a full document in strict mode (WHATWG HTML §13.2.6).
@@ -116,7 +152,7 @@ impl TreeBuilder {
     /// Declarative shadow roots are allowed (the document-parse default).
     /// Wired through [`crate::parse_strict`].
     pub(crate) fn build(html: &str) -> Result<ParseResult, StrictParseError> {
-        TreeBuilder::new(html, true).run()
+        Self::build_document(html, true)
     }
 
     /// Parse `html` as a full document with an explicit "allow declarative
@@ -126,7 +162,7 @@ impl TreeBuilder {
         html: &str,
         allow: bool,
     ) -> Result<ParseResult, StrictParseError> {
-        TreeBuilder::new(html, allow).run()
+        Self::build_document(html, allow)
     }
 
     /// Parse `html` as an HTML fragment in the given `context` element's
@@ -140,34 +176,19 @@ impl TreeBuilder {
     /// mutated. On a parse error the partial subtree is torn down and `dom` is
     /// left pristine, so a strict-then-tolerant dispatcher can fall back over
     /// an uncontaminated dom. Wired through [`crate::parse_fragment_strict`].
+    ///
+    /// The builder borrows `dom`; it never leaves the caller's place, so a panic
+    /// during the build leaves the caller's tree in `dom`. What an unwind leaves
+    /// of the build itself is not torn down: the throwaway Document and the
+    /// nodes built under it stay (`#11-unwind-leaves-detached-build-subtree`),
+    /// and the taken dispatcher is not put back
+    /// (`#11-dispatcher-take-window-unwind-guard`).
     pub(crate) fn build_fragment(
         html: &str,
         dom: &mut EcsDom,
         context: Entity,
         opts: ParseFragmentOptions,
-    ) -> Result<Vec<Entity>, StrictParseError> {
-        // The tree builder owns its `EcsDom`, but fragment parsing must build
-        // into the caller's live dom (where `context` and its ancestors live).
-        // Move the caller's dom into the builder and back out afterwards — a
-        // behaviour-preserving ownership shuffle that keeps construction
-        // identical to document parsing (only the dom source differs) without
-        // threading a lifetime through every mode handler. The placeholder
-        // `EcsDom::new()` is dropped on the move-back.
-        let owned = std::mem::replace(dom, EcsDom::new());
-        let (result, returned) = Self::run_fragment(html, owned, context, opts);
-        *dom = returned;
-        result
-    }
-
-    /// Body of [`Self::build_fragment`]: set up the §13.4 fragment initial
-    /// conditions on a builder that owns `dom`, drive tree construction, and
-    /// return both the result and the (moved) dom.
-    fn run_fragment(
-        html: &str,
-        mut dom: EcsDom,
-        context: Entity,
-        opts: ParseFragmentOptions,
-    ) -> (Result<Vec<Entity>, StrictParseError>, EcsDom) {
+    ) -> Result<Vec<Entity>, crate::FragmentBuildError> {
         // HTML §13.4: create the throwaway Document, create root, "Append root
         // to document", and seed the stack of open elements with just root
         // (plus elidex's mutation-dispatch suppression, not a spec step). The shared
@@ -197,20 +218,14 @@ impl TreeBuilder {
         if dom.namespace_of(context) == Namespace::Html && dom.has_tag(context, "template") {
             state.template_modes.push(InsertionMode::InTemplate);
         }
-        let mut tb = TreeBuilder {
-            tokenizer: Tokenizer::new(html),
-            dom,
-            document,
-            state,
-            pending_text: String::new(),
-            pending_table_text: String::new(),
-            allow_declarative_shadow: opts.allow_declarative_shadow,
-        };
+        let mut tb = TreeBuilder::new(html, dom, document, state, opts.allow_declarative_shadow);
         tb.set_fragment_tokenizer_state(context); // §13.4: tokenization stage state
         tb.reset_insertion_mode_appropriately(); // §13.4: reset the insertion mode
         tb.set_fragment_form_pointer(context); // §13.4: the form element pointer
         let result = match tb.drive() {
-            Ok(()) => Ok(tb.take_fragment_children(root)),
+            Ok(()) => tb
+                .take_fragment_children(root)
+                .ok_or(crate::FragmentBuildError::DamagedTree),
             Err(err) => {
                 // Rollback. Any consumed declarative-shadow template still on
                 // the stack (its `</template>` never arrived) is stack-only —
@@ -228,19 +243,23 @@ impl TreeBuilder {
                     .copied()
                     .filter(|&e| tb.state.is_consumed_shadow_template(e))
                     .collect();
-                for template in stack_only_templates {
-                    let _ = tb.dom.destroy_entity(template);
-                }
-                let _ = tb.dom.despawn_subtree(document);
-                Err(err)
+                let reclaimed = stack_only_templates
+                    .into_iter()
+                    .all(|template| tb.dom.destroy_entity(template))
+                    && tb.dom.despawn_subtree(document);
+                Err(if reclaimed {
+                    crate::FragmentBuildError::Markup(err)
+                } else {
+                    crate::FragmentBuildError::DamagedTree
+                })
             }
         };
-        // Restore the suppressed dispatcher before handing the dom back, so the
-        // caller's placement of the returned detached nodes fires events.
+        // Restore the suppressed dispatcher before returning, so the caller's
+        // placement of the returned detached nodes fires events.
         if let Some(dispatcher) = saved_dispatcher {
             tb.dom.set_mutation_dispatcher(dispatcher);
         }
-        (result, tb.dom)
+        result
     }
 
     /// §13.4 "return fragment": return the synthetic root's children — detached
@@ -256,7 +275,7 @@ impl TreeBuilder {
     /// now-childless document. No re-home runs: every node was created with
     /// the context's node document (*HTML fragment parsing algorithm* step 6,
     /// "Adopt fragment into target's node document", is the identity).
-    fn take_fragment_children(&mut self, root: Entity) -> Vec<Entity> {
+    fn take_fragment_children(&mut self, root: Entity) -> Option<Vec<Entity>> {
         self.dom.finish_detached_fragment(root, self.document)
     }
 
@@ -344,21 +363,14 @@ impl TreeBuilder {
             .is_some_and(|ctx| self.dom.has_tag(ctx, "select"))
     }
 
-    /// Parse a full document: drive tree construction to "stop parsing", then
-    /// move the finished tree into a [`ParseResult`].
-    fn run(mut self) -> Result<ParseResult, StrictParseError> {
-        self.drive()?;
-        Ok(self.into_result())
-    }
-
     /// The §13.2.6 tree-construction driver loop: pull tokens and dispatch
     /// each to the current insertion mode, reprocessing across mode switches,
     /// until a mode reaches "stop parsing" (returns `Ok(())`).
     ///
-    /// Shared by document parsing ([`Self::run`]) and §13.4 fragment parsing
-    /// ([`Self::build_fragment`]); only what each does with the finished tree
-    /// differs (a [`ParseResult`] vs. the fragment root's detached children),
-    /// not how tokens are driven.
+    /// Shared by document parsing ([`Self::build_document`]) and §13.4
+    /// fragment parsing ([`Self::build_fragment`]); only what each does with
+    /// the finished tree differs (a [`ParseResult`] vs. the fragment root's
+    /// detached children), not how tokens are driven.
     fn drive(&mut self) -> Result<(), StrictParseError> {
         loop {
             // §13.2.5.42 tokenizer feedback: mirror the adjusted current
@@ -451,20 +463,6 @@ impl TreeBuilder {
             .adjusted_current_node()
             .is_some_and(|node| self.dom.namespace_of(node) != Namespace::Html);
         self.tokenizer.set_foreign_content_flag(foreign);
-    }
-
-    /// Move the finished DOM out into a [`ParseResult`]. Strict success always
-    /// reports an empty error list, no detected encoding (`&str` input), and
-    /// [`ParseTier::Clean`] — strict only reaches this point on conforming
-    /// HTML5 (the `§11.3` Tier-1 happy path).
-    fn into_result(self) -> ParseResult {
-        ParseResult {
-            dom: self.dom,
-            document: self.document,
-            errors: Vec::new(),
-            encoding: None,
-            tier: ParseTier::Clean,
-        }
     }
 }
 

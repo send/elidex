@@ -25,6 +25,7 @@ lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物�
 | push 前の gate の段と各段の判定 | repo `.claude/skills/pre-push/SKILL.md` (review の段は Stage 4 の表) |
 | review / converge / plan-review の手順 | `/external-review` / `/external-converge` / `/elidex-plan-review` / `/elidex-review` |
 | edge-dense の規則 (umbrella + per-PR plan、実装前 plan-review) | repo `CLAUDE.md`「Edge-dense work」 |
+| architect の 4 責務と umbrella の構造 review の中身 | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
 | PM の merge 検証の checklist、比例性の閾値、着地後の台帳の更新 | `/pm` §4 / §2 行 7 / §5 |
 | 台帳・PORTFOLIO・MEMORY Active state の書き方 | `~/.claude/agents/pmo.md` (書くのは pmo、渡すのは PM) |
 | Codex CLI で driver を務める時の道具の差分 (Codex の driver は本 skill と併せて読む) | `.claude/skills/drive/codex.md` |
@@ -52,9 +53,10 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
    (§9 の 10 項目) を読む。worktree のパスはこの block が持つので、worktree は読んでから使う。冒頭が 10 項目の
    block でない時 (移行期) は、今の冒頭から 10 項目に組み直して PM に報告する (§9)。
 3. **PM を確かめる**: PM の session 名 (§0) を `ListAgents` で確かめる。無ければ user に直接聞く (§2 の唯一の例外)。
-4. **repo `CLAUDE.md` を Read で通読する** (grep の断片や要約で代えない)。context に読み込まれた版は session
-   起動時のものなので、自分の worktree の版を読み、`git -C <worktree> diff HEAD origin/main -- CLAUDE.md` が
-   空でなければ origin/main の版 (`git show origin/main:CLAUDE.md`) も読む。
+4. **repo `CLAUDE.md` を origin/main の版で通読する** (grep の断片や要約で代えない):
+   `git -C /Users/kazuaki/repos/send.sh/elidex show origin/main:CLAUDE.md`。context に読み込まれた版は session を
+   起動した checkout の起動時の版で、古い branch の worktree で起動した session では古い規則になる。規則を引く時も
+   この版で引く (`/pm` §1 の 1 と同じ形)。
 5. **block は claim — git と突き合わせる**:
    `git -C <worktree> log -1 --format=%h`、`git -C <worktree> status --short`、
    `git -C <worktree> log --oneline origin/main..HEAD`、`git -C <worktree> ls-remote origin <branch>`。
@@ -75,6 +77,13 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   terminator の帰結 / ratify 済み規則の読み / lane 内の設計の問い / **repo `CLAUDE.md` の文言の承認**。
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
   `feedback_consult-pm-before-asking-user.md`。
+- **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
+- **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
+- **PM への報告は 1 行の要旨と file の path**: 新しく書く詳細 (表、log、finding の一覧、案) は driver が書ける
+  場所 (§0 の lane SSoT と自分の PR・branch・plan memo、PM が書き先として指定した file。Codex driver は lane dir)
+  に書き、message はその path を指す。詳細が既にある artifact (gate file 等) にあれば、その path を指すだけで
+  追記しない (Codex driver が gate file に disposition を書くのは `codex.md` §1 のまま)。PM の context には送った本文が残るため。go を求める報告の
+  必須項目 (§3 の 4、§6 の 1、§7) は今までどおり本文に書く。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
 - harness の許可ダイアログは、この session の user が答えるもの。PM 経由で迂回しない。
@@ -115,8 +124,17 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   「次に出たら user へ」を既定の終わり方にしない。
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
   その場で直さず PM への範囲の問いにする (§2)。
+- **trigger を投稿したら見張りを張る** (user 12-05。CI/tools の PM 697 をここに移した): `@codex review` を投稿したら、
+  同じ turn で `python3 .claude/tools/review_watch.py --control --pr <N> --head <headRefOid の 40 桁> --trigger <UTC の時刻>` を回して
+  `CONTROL ok` を確かめ、続けて `--control` を除いた同じ引数で見張りを背景で起動する。`止まる理由` にはその task を書く。
+  見張りの無い「review 待ち」で turn を終えない。見張りは起こすだけで判定しない (起きる条件と exit code は script の
+  header が正)。どの条件で終わっても、その PR で使っている review skill (`/external-review` か `/external-converge`)
+  に戻る。その Step 1 が quota の notice (overlay の `quota_notice_match`) を読んだら、notice と reset の時刻を PM に
+  送り、reset まで trigger を再投稿しない。
+  wake の後に Step 1 が review をまだ実行中と読んだら、同じ `--trigger` と `--after <WAKE 行の last_at>` で見張りを張り直す (既に見た item では起きない)。
 - **自分で wake できない mode** (Claude Desktop の prompting mode 等) なら、その旨を lane SSoT に書き、
-  single-pass の verdict の poll を PM に頼む (PM 361)。
+  single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
+  head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。
 
 ## 6. Merge (PM 110)
 
@@ -176,6 +194,9 @@ lane SSoT の冒頭に、次の 10 項目を書く (冒頭が今これでない�
   変わった所だけ更新する。idle の間に auto-compaction が走る。
 - 走っている agent・背景 run がある間は clear しない。`/clear` `/restart` は user の操作。
 - restart の後は session 名が変わる (ref は同じ)。新しい名を PM に知らせる。
+- **PR の land の後は restart してよい区切り** (任意): landing report (§7) を送る前に 10 項目を更新し、項目 5
+  (走っている agent・背景 run) が空で、上の bullet の clear しない条件に当たらない時だけ、report に「restart して
+  よい」の 1 行を入れる。走っているものがあれば report はそのまま送り、項目 5 の run を名指す。restart するかは PM が決め、打つのは user (上の bullet)。restart の後は §1 から始める。
 
 ## 10. 止まり方
 

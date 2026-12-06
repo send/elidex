@@ -23,6 +23,7 @@ mod host_effects;
 mod identity_map;
 mod mutation;
 mod navigation;
+mod outcome;
 pub mod scripting;
 mod session;
 mod types;
@@ -31,9 +32,8 @@ pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
 pub use event_dispatch::{
-    apply_retarget, build_dispatch_plan, build_propagation_path, composed_path_for_js,
-    dispatch_event, retarget, script_dispatch_event, script_dispatch_event_core, DispatchEvent,
-    DispatchFlags, DispatchPlan, ListenerPlanEntry,
+    apply_retarget, build_dispatch_plan, build_propagation_path, retarget, script_dispatch_event,
+    script_dispatch_event_core, DispatchEvent, DispatchFlags, DispatchPlan, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{
     document_cookie_spec_level, event_handler_attr_event_type, event_handler_attr_spec_level,
@@ -52,17 +52,20 @@ pub use event_queue::{EventQueue, QueuedEvent};
 pub use host_effects::{IdbVersionChangeRequest, ParentMessage, StorageChange};
 pub use identity_map::IdentityMap;
 pub use mutation::{
-    apply_adopt_node, apply_append_child, apply_insert_before, apply_mutation,
-    apply_remove_attribute, apply_remove_child, apply_replace_all, apply_replace_child,
-    apply_replace_data, apply_set_attribute, apply_set_inner_html, apply_set_outer_html,
-    attribute_record, character_data_record, convert_arg_source_records, Mutation, MutationKind,
-    MutationRecord, OuterHtmlError, SetInnerHtmlOptions,
+    apply_adopt_node, apply_adopt_node_checked, apply_append_child, apply_insert_before,
+    apply_insertion, apply_mutation, apply_remove_attribute, apply_remove_child,
+    apply_remove_children_reversed, apply_replace_all, apply_replace_all_checked,
+    apply_replace_child, apply_replace_child_checked, apply_replace_data, apply_set_attribute,
+    apply_set_inner_html, apply_set_outer_html, attribute_record, character_data_record,
+    convert_arg_source_records, Mutation, MutationKind, MutationRecord, OuterHtmlError,
+    SetInnerHtmlOptions,
 };
 pub use navigation::{
     window_open_disposition, HistoryAction, HistoryStepEvents, NamedFrameNavigation,
     NavigationRequest, NavigationType, OpenTabRequest, SerializedState, WindowOpenDisposition,
     WindowOpenIntent,
 };
+pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
 pub use session::{CssomSheetState, SessionCore};
 pub use types::{ComponentKind, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState};

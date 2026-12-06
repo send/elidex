@@ -86,7 +86,8 @@ pub struct SuspendedFrame {
     pub upvalue_slots: Vec<(UpvalueId, u16)>,
 }
 
-/// Shared state for a Promise combinator (§27.2.4.1–3).  `values` doubles
+/// Shared VM state for Promise.all, Promise.allSettled and Promise.any
+/// (ECMA-262 §27.5.4). `values` doubles
 /// as the output array for `all`/`allSettled` and as the rejection-reasons
 /// array for `any`; a single field keeps the variant compact.
 pub struct PromiseCombinatorState {
@@ -131,7 +132,7 @@ pub enum PromiseCombinatorStep {
     AnyReject { state: ObjectId, index: u32 },
 }
 
-/// State of a Promise (ECMA-262 §27.2.6).
+/// State of a Promise (ECMA-262 §27.5.6).
 ///
 /// - `status` is the `[[PromiseState]]` internal slot.
 /// - `result` is the `[[PromiseResult]]` (fulfilment value or rejection reason).
@@ -142,8 +143,8 @@ pub enum PromiseCombinatorStep {
 /// - `handled` tracks whether a reject reaction has been attached — the
 ///   end-of-microtask-drain scan in `natives_promise` uses it to decide
 ///   whether to emit an unhandled-rejection warning.
-/// - `already_resolved` models the spec's `[[AlreadyResolved]]` record
-///   (§27.2.1.3 step 2) shared by the resolve/reject pair: once the first
+/// - `already_resolved` models CreateResolvingFunctions' `promiseOrEmpty`
+///   record (step 1) shared by the resolve/reject pair: once the first
 ///   resolver call fires, all later calls become no-ops — even if the
 ///   status is still `Pending` because we adopted a pending thenable.
 pub struct PromiseState {
@@ -155,8 +156,7 @@ pub struct PromiseState {
     pub already_resolved: bool,
 }
 
-/// `[[PromiseState]]` (ECMA-262 §27.2.6): Pending until the first resolve/reject,
-/// then latched to Fulfilled or Rejected.
+/// `[[PromiseState]]` (ECMA-262 §27.5.6, Properties of Promise Instances).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromiseStatus {
     Pending,
@@ -171,18 +171,59 @@ pub enum ReactionKind {
     Reject,
 }
 
-/// A PromiseReaction Record (ECMA-262 §27.2.1.2).
+/// A PromiseReaction Record (ECMA-262 §27.5.1.2).
 ///
 /// - `handler` is the user callback; `None` indicates the default passthrough
 ///   (identity for Fulfill, rethrow for Reject) used when `.then()` omits an
 ///   argument.
-/// - `capability` is the derived promise that the reaction resolves/rejects.
-///   `None` when the caller doesn't observe the derived promise (internal
-///   subscribers like the async-function driver and combinator per-item
-///   reactions): allocation of the wasted capability is elided.
+/// - `target` is where the reaction's outcome goes: the derived promise
+///   (`Capability`), or, for an internal subscriber that observes no
+///   derived promise, the owner a failed handler call settles (`Internal`).
 #[derive(Clone, Copy, Debug)]
 pub struct Reaction {
     pub kind: ReactionKind,
     pub handler: Option<ObjectId>,
-    pub capability: Option<ObjectId>,
+    pub target: ReactionTarget,
+}
+
+/// Where a promise reaction's outcome goes (plan P0a-1 §5.5).  There is no
+/// "no target" value: every subscription states where a failed handler call
+/// goes, so a new internal subscriber does not compile until it names its
+/// owner.
+///
+/// `Capability` is the PromiseReaction Record's \[\[Capability\]\] (ECMA-262
+/// NewPromiseReactionJob step 1.a; an abrupt handler completion rejects it
+/// at step 1.h.i).  `Internal` has no spec counterpart: it stands where the
+/// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or
+/// a derived one elidex omits (the stream start / pull steps, the
+/// combinators' element steps), so the derived-promise allocation is elided.
+/// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
+/// step 1.f.i "Assert: handlerResult is not an abrupt completion"); a failed
+/// internal handler call here is a VM-defined resource limit.
+#[derive(Clone, Copy, Debug)]
+pub enum ReactionTarget {
+    /// The derived promise the reaction settles with the handler's result.
+    Capability(ObjectId),
+    /// An internal subscriber: the handler settles its owner itself; a
+    /// failed handler call settles `owner` on its own channel
+    /// (`natives_promise_reaction::fail_reaction_owner`).
+    Internal(ReactionOwner),
+}
+
+/// The owner of an internal subscription: where a failed handler call goes
+/// (plan P0a-1 §5.5's table).  elidex-internal, no spec counterpart: the
+/// destination is the principle's choice per owner, except the cancel
+/// promise's rejection (Streams ReadableStreamCancel step 8, spec-exact).
+#[derive(Clone, Copy, Debug)]
+pub enum ReactionOwner {
+    /// The async-function driver: `gen` is the coroutine, whose wrapper is
+    /// rejected (AsyncBlockStart step 1.h's channel).
+    AsyncFunction { gen: ObjectId },
+    /// A promise rejected on failure: the promise `ReadableStream.cancel()`
+    /// returned, or a combinator's result promise.
+    Promise(ObjectId),
+    /// A `ReadableStream` whose start or pull step failed; errored through
+    /// `host::readable_stream::fail_step`.
+    #[cfg(feature = "engine")]
+    Stream(ObjectId),
 }

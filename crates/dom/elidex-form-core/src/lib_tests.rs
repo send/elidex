@@ -26,7 +26,11 @@ fn submit_button_default_label() {
     attrs.set("type", "submit");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.kind, FormControlKind::SubmitButton);
-    assert_eq!(state.value, "Submit");
+    assert_eq!(state.value(), "");
+    assert_eq!(
+        state.kind.input_button_label(attrs.get("value")),
+        Some("Submit")
+    );
 }
 
 #[test]
@@ -36,6 +40,18 @@ fn submit_button_custom_label() {
     attrs.set("value", "Go");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.value, "Go");
+}
+
+#[test]
+fn input_button_label_preserves_explicit_empty_value() {
+    for input_type in ["submit", "reset"] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", input_type);
+        attrs.set("value", "");
+        let state = FormControlState::from_element("input", &attrs).unwrap();
+        assert_eq!(state.value, "", "{input_type}");
+        assert_eq!(state.default_value, "");
+    }
 }
 
 #[test]
@@ -98,7 +114,11 @@ fn reset_button_default_label() {
     attrs.set("type", "reset");
     let state = FormControlState::from_element("input", &attrs).unwrap();
     assert_eq!(state.kind, FormControlKind::ResetButton);
-    assert_eq!(state.value, "Reset");
+    assert_eq!(state.value(), "");
+    assert_eq!(
+        state.kind.input_button_label(attrs.get("value")),
+        Some("Reset")
+    );
 }
 
 #[test]
@@ -832,6 +852,18 @@ fn delete_forward_marks_dirty() {
 }
 
 // -- Slice 0b: shared positive-with-fallback reflection helper -----------
+
+#[test]
+fn nonnegative_integer_preserves_large_constraints_and_only_skips_ascii_whitespace() {
+    for raw in ["+", "-12px", "\u{000b}4", "\u{00a0}4"] {
+        assert_eq!(parse_nonnegative_integer(Some(raw)), None);
+    }
+    assert_eq!(parse_nonnegative_integer(Some("-000px")), Some(0));
+    assert_eq!(
+        parse_nonnegative_integer(Some("99999999999999999999999999px")),
+        Some(usize::MAX)
+    );
+}
 
 #[test]
 fn parse_positive_with_fallback_takes_positive_else_default() {

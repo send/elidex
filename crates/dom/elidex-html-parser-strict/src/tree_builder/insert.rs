@@ -14,7 +14,7 @@ use super::{parse_error, TreeBuilder};
 use crate::tokenizer::token::{DoctypeToken, TagToken};
 use crate::StrictParseError;
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
     // ----- the appropriate place + raw EcsDom marshalling -----
 
     /// WHATWG HTML §13.2.6.1 "the appropriate place for inserting a node".
@@ -377,7 +377,7 @@ impl TreeBuilder {
     /// elements, so the target match is HTML-namespace-qualified (a foreign
     /// element of the same tag name does not satisfy it).
     pub(super) fn has_tag_in_scope(&self, tag: &str, scope: Scope) -> bool {
-        parse_state::has_in_scope(&self.dom, &self.state.open_elements, scope, |ns, name| {
+        parse_state::has_in_scope(&*self.dom, &self.state.open_elements, scope, |ns, name| {
             ns == Namespace::Html && name == tag
         })
     }
@@ -385,7 +385,7 @@ impl TreeBuilder {
     /// Whether the stack has an HTML element whose tag name is one of `tags`
     /// in `scope`.
     pub(super) fn has_any_tag_in_scope(&self, tags: &[&str], scope: Scope) -> bool {
-        parse_state::has_in_scope(&self.dom, &self.state.open_elements, scope, |ns, name| {
+        parse_state::has_in_scope(&*self.dom, &self.state.open_elements, scope, |ns, name| {
             ns == Namespace::Html && tags.contains(&name)
         })
     }
@@ -393,6 +393,6 @@ impl TreeBuilder {
     /// Whether the stack has the specific element `target` in `scope` (matched
     /// by entity identity — used for `</form>`).
     pub(super) fn has_entity_in_scope(&self, target: Entity, scope: Scope) -> bool {
-        parse_state::has_entity_in_scope(&self.dom, &self.state.open_elements, target, scope)
+        parse_state::has_entity_in_scope(&*self.dom, &self.state.open_elements, target, scope)
     }
 }

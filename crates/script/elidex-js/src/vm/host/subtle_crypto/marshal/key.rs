@@ -43,7 +43,7 @@ pub(in super::super) fn require_crypto_key_arg(
 /// §3.2.21): any iterable Object is accepted, a string primitive / other
 /// non-Object value is a step-1 conversion `TypeError`, and an unrecognized
 /// enum string is a `TypeError`.  Delegates the whole iterator protocol
-/// (step-1 non-Object guard, IteratorClose precedence, runaway cap) to the
+/// (step-1 non-Object guard, element conversion error propagation, runaway cap) to the
 /// canonical [`webidl_sequence_to_vec`].
 pub(in super::super) fn marshal_usages(
     ctx: &mut NativeContext<'_>,

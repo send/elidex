@@ -103,7 +103,7 @@ fn click(pipeline: &mut crate::PipelineResult, id: &str) {
 /// `eval_script`, asserting the bracket's script completed.
 fn eval_ok(pipeline: &mut crate::PipelineResult, src: &str) {
     let r = pipeline.eval_script(src);
-    assert!(r.success, "eval failed: {:?}", r.error);
+    assert!(r.outcome.is_ok(), "eval failed: {:?}", r.error);
 }
 
 // ---- E1 (red, K-4 / K-6): initial-HTML handler delivered at the first bind ----
@@ -346,7 +346,7 @@ fn e8_shadow_direct_clone_keeps_idl_handler_across_binds() {
 }
 
 // ---- C8e (iv) (IBP-sandbox N1; D-N4's fail direction): the plan side of the UA
-// path. `PipelineResult::dispatch_event` → session `dispatch_event` →
+// path. `PipelineResult::dispatch_event` → `script_dispatch_event_core` →
 // `call_listener` with the plan's `is_handler` (derived from the entry's kind) must
 // reach the reconcile: a handler set by `setAttribute` and never read or
 // dispatched before compiles at the UA dispatch, and after `removeAttribute` a

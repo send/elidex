@@ -447,3 +447,21 @@ fn parse_slotted_with_class_rejected() {
 fn parse_sel_from_parser(parser: &mut cssparser::Parser) -> Result<Selector, ()> {
     super::super::parse::parse_one_selector(parser)
 }
+
+#[test]
+fn slotted_compounds_respect_token_adjacency() {
+    let selectors =
+        parse_selector_from_str(" .wrapper /* comment */ #far::slotted( li/**/:not(.skip) ) ")
+            .unwrap();
+    assert!(selectors[0]
+        .components
+        .contains(&SelectorComponent::Descendant));
+    for invalid in [
+        "#outer::slotted(li :not(.skip))",
+        "#outer::slotted(li. skip)",
+        "#outer::slotted(li: not(.skip))",
+        "#outer::slotted(li) ::before",
+    ] {
+        assert!(parse_selector_from_str(invalid).is_err(), "{invalid}");
+    }
+}

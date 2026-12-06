@@ -1,8 +1,7 @@
 //! Selector matching: right-to-left component matching against the DOM.
 
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, SlottedMarker, TagType,
-    TextContent,
+    Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
 use super::traverse::{is_root_element, prev_element_sibling};
@@ -64,16 +63,8 @@ pub(super) fn match_components(
             }
             false
         }
-        SelectorComponent::Not(ref inner) => {
-            let inner_matched = match_compound_forward(inner, entity, dom, host);
-            !inner_matched && match_components(components, idx + 1, entity, dom, host)
-        }
-        // ::slotted(selector) — matches slotted light DOM elements that match inner selector.
-        SelectorComponent::Slotted(ref inner) => {
-            is_slotted(entity, dom)
-                && match_compound_forward(inner, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host)
-        }
+        // A slotted selector requires a specific origin from the style walk.
+        SelectorComponent::Slotted(_) => false,
         // Simple selectors -- delegate to shared helper.
         other => {
             match_simple(other, entity, dom, host)
@@ -90,6 +81,7 @@ fn match_simple(
     host: Option<Entity>,
 ) -> bool {
     match component {
+        SelectorComponent::Not(inner) => !match_compound_forward(inner, entity, dom, host),
         SelectorComponent::Universal => true,
         SelectorComponent::Tag(tag) => dom
             .world()
@@ -119,7 +111,7 @@ fn match_simple(
                     _ => true,
                 }
         }
-        // Combinators and :not() handled in match_components.
+        // match_components handles combinators; ::slotted() needs its originating slot.
         _ => false,
     }
 }
@@ -331,7 +323,7 @@ fn match_attr(
 ///
 /// Used for `:not()` inner selectors, which contain only simple selectors
 /// (no combinators) stored in parse order.
-fn match_compound_forward(
+pub(super) fn match_compound_forward(
     components: &[SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
@@ -412,14 +404,6 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
     dom.world()
         .get::<&TagType>(entity)
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
-}
-
-/// Check if an entity is a slotted element (assigned to a slot).
-///
-/// O(1) lookup via `SlottedMarker` component, which is attached to
-/// assigned nodes by `distribute_slots()`.
-fn is_slotted(entity: Entity, dom: &EcsDom) -> bool {
-    dom.world().get::<&SlottedMarker>(entity).is_ok()
 }
 
 /// Check if an attribute value matches the given matcher.

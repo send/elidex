@@ -35,7 +35,10 @@ pub use input::{
     apply_step, form_control_key_input, form_control_key_input_action, resolve_input_list,
     sanitize_for_type_change, KeyAction, StepError,
 };
-pub use reflect::{parse_positive_with_fallback, MAX_PATTERN_LENGTH};
+pub use reflect::{
+    input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
+    reflected_nonnegative, MAX_PATTERN_LENGTH,
+};
 pub use selection::{collapse_selection, delete_selection, extend_selection, select_all};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
 pub use value_mode::{ValueMode, ValueSetAction};
@@ -223,6 +226,17 @@ impl FormControlKind {
         )
     }
 
+    /// HTML §4.10.5.1.18 and §4.10.5.1.20 derive an input button's label
+    /// from its current value attribute, including an explicitly empty value.
+    #[must_use]
+    pub fn input_button_label(self, value_attribute: Option<&str>) -> Option<&str> {
+        match self {
+            Self::SubmitButton => Some(value_attribute.unwrap_or("Submit")),
+            Self::ResetButton => Some(value_attribute.unwrap_or("Reset")),
+            _ => None,
+        }
+    }
+
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
@@ -348,7 +362,8 @@ pub enum SelectionDirection {
 pub struct FormControlState {
     /// The kind of form control.
     pub kind: FormControlKind,
-    /// Current value (text content for inputs/textareas, label for buttons).
+    /// The control's live value. For submit and reset input labels, use
+    /// [`FormControlKind::input_button_label`] with the current value attribute.
     pub value: String,
     /// Whether the control is checked (only meaningful for checkboxes/radios).
     pub checked: bool,
@@ -844,14 +859,7 @@ impl FormControlState {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
         let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
             .unwrap_or(FormControlKind::TextInput);
-        let raw_value = attrs.get("value").unwrap_or("").to_string();
-        let value = if kind == FormControlKind::SubmitButton && raw_value.is_empty() {
-            "Submit".to_string()
-        } else if kind == FormControlKind::ResetButton && raw_value.is_empty() {
-            "Reset".to_string()
-        } else {
-            raw_value.clone()
-        };
+        let value = attrs.get("value").unwrap_or_default().to_owned();
         let checked = attrs.contains("checked");
         let char_count = value.chars().count();
         let mut state = Self {
@@ -860,18 +868,19 @@ impl FormControlState {
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: raw_value,
+            default_value: value.clone(),
             char_count,
             value,
             checked,
             default_checked: checked,
+            size: input_visible_size(attrs.get("size")),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
             placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
             name: attrs.get("name").unwrap_or("").to_string(),
             required: attrs.contains("required"),
-            minlength: attrs.get("minlength").and_then(|v| v.parse().ok()),
-            maxlength: attrs.get("maxlength").and_then(|v| v.parse().ok()),
+            minlength: parse_nonnegative_integer(attrs.get("minlength")),
+            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
             pattern: attrs.get("pattern").map(String::from),
             cached_pattern_regex: attrs.get("pattern").map(compile_pattern_regex),
             form_owner: attrs.get("form").map(String::from),
@@ -929,8 +938,8 @@ impl FormControlState {
             cols: parse_positive_with_fallback(attrs.get("cols"), 20),
             name: attrs.get("name").unwrap_or("").to_string(),
             required: attrs.contains("required"),
-            minlength: attrs.get("minlength").and_then(|v| v.parse().ok()),
-            maxlength: attrs.get("maxlength").and_then(|v| v.parse().ok()),
+            minlength: parse_nonnegative_integer(attrs.get("minlength")),
+            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
             ..Self::default()
         }
     }

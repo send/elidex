@@ -127,7 +127,7 @@ its slice's admissible row; a drain that reaches a producer through no row is re
 
 Boundary side (after P0a-1): BC-1…BC-3 and `call_listener` are no longer B1 members (their return types
 carry `ScriptFailure`, rule 11). Err side, the deltas P0a-1 causes: `engine.rs:275` is R `channel:report`;
-`natives_promise.rs:591` is R `channel:report`; `natives_promise.rs:689` is R `channel` on both arms
+`natives_promise.rs:591` is R `channel:report`; `run_reaction`'s `Err` arm in `natives_promise_reaction.rs` is R `channel` on both arms
 (`settle_promise`, `fail_reaction_owner`; D-16); `script_dispatch_event_core`'s use of `call_listener`'s
 result is R `surfaced-across-boundary` (implementing method `call_listener`, whose `:275` row is R
 `channel:report`); the two traversal protos' uses of the `FilterError::Script` (NEW: P0a-1) arm are

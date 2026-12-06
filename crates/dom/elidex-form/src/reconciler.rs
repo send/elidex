@@ -156,7 +156,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         return;
     }
 
-    let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(node) else {
+    let Ok(mut fcs) = dom.world().get::<&mut FormControlState>(node) else {
         return;
     };
 
@@ -202,14 +202,6 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             // Range must continuously correct that (§4.10.5.1.13).
             recorrect_range(&mut fcs);
         } else {
-            // HTML §4.10.5.1.18 (submit) / §4.10.5.1.20 (reset) default
-            // button label substitution — matches the `from_input_element`
-            // path at createElement time.
-            let displayed: &str = match fcs.kind {
-                FormControlKind::SubmitButton if raw.is_empty() => "Submit",
-                FormControlKind::ResetButton if raw.is_empty() => "Reset",
-                _ => raw,
-            };
             // HTML §4.10.5: "When the value content attribute is added,
             // set, or removed, if the control's dirty value flag is false,
             // the user agent must set the value of the element to the value
@@ -223,7 +215,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             // `settle_value`.  Inside `!dirty_value`: a `value`-attribute
             // change never re-sanitizes a dirty live value (R2).
             fcs.value.clear();
-            fcs.value.push_str(displayed);
+            fcs.value.push_str(raw);
             fcs.settle_value();
         }
         return;
@@ -284,15 +276,13 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             }
         }
 
-        // Numeric length attributes (HTML §4.10.5.3.1 maxlength/
-        // minlength).  `None` ⇒ unset, parse-failure ⇒ unset.
-        "maxlength" => fcs.maxlength = new_value.and_then(|s| s.parse::<usize>().ok()),
-        "minlength" => fcs.minlength = new_value.and_then(|s| s.parse::<usize>().ok()),
+        // HTML §4.10.19.3–4: missing or unparseable lengths impose no constraint.
+        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(new_value),
+        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(new_value),
 
-        // HTML §4.10.5.3.2 "The `size` attribute" (input) / §4.10.7
-        // (select).  u32 field; parse-failure / removal ⇒ 0 (concrete
-        // defaults are applied at `from_element` time per element
-        // type; dynamic mutations use the raw parsed value).
+        "size" if dom.has_tag(node, "input") => {
+            fcs.size = elidex_form_core::input_visible_size(new_value);
+        }
         "size" => fcs.size = new_value.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".

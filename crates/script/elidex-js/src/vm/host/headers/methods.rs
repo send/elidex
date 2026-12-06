@@ -19,15 +19,14 @@ use super::{
 /// `new Headers(init?)` (WHATWG Fetch §5.2).
 ///
 /// Accepts:
-/// - `undefined` / `null` / missing → empty list.
-/// - Another `Headers` instance → copy entries (lowercased name
-///   preserved from the source).
+/// - `undefined` / missing → empty list.
+/// - Another `Headers` instance → convert its iterable entries.
 /// - `Array<[name, value]>` pairs → iterate length-2 pairs,
 ///   `append` each.  Non-length-2 sub-array → `TypeError`.
 /// - Plain object (Record<string,string>) → iterate own enumerable
 ///   string keys in ES spec order, `append` each.
-/// - Any other primitive / Symbol → `TypeError` (WebIDL `record<…>`
-///   dictionary coercion §3.10.34).
+/// - Other primitive inputs throw `TypeError` during HeadersInit conversion.
+///   WebIDL §3.2.23 requires an object for the record branch.
 pub(super) fn native_headers_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -66,7 +65,7 @@ pub(super) fn native_headers_append(
     // Forbidden-name filter lives inside `append_entry`, which is
     // the funnel for the JS-facing `Headers.append` (this site)
     // and the `init.headers` parse path
-    // (`fill_headers_from_init` → `parse_headers_init_entries`).
+    // (`HeadersInit::fill`).
     // No second check here.
     append_entry(ctx, id, name_sid, value_sid)?;
     Ok(JsValue::Undefined)

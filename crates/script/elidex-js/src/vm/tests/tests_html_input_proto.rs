@@ -173,7 +173,7 @@ fn input_default_checked_reset_restores_checked() {
 }
 
 // ---------------------------------------------------------------------------
-// indeterminate (HTML §4.10.5.1.16) — IDL-only, independent of `checked`
+// indeterminate (HTML §4.10.5, #dom-input-indeterminate) — IDL-only, independent of `checked`
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -235,16 +235,16 @@ fn input_required_round_trip() {
 }
 
 #[test]
-fn input_max_length_negative_removes_attribute() {
-    // R19 F1 regression — HTML §6.13.1 reflection rule for
-    // unsigned-long length attrs: negative values clear the
-    // content attribute (IDL getter falls back to default -1)
-    // rather than persist `maxlength="-1"`.
-    let out = run("var i = document.createElement('input'); \
-         i.maxLength = 10; \
-         i.maxLength = -1; \
-         '' + i.hasAttribute('maxlength') + '/' + i.maxLength;");
-    assert_eq!(out, "false/-1");
+fn input_negative_length_setters_preserve_attribute() {
+    // HTML §2.6.1 long setter step 1 throws before step 2 writes.
+    for (property, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
+        let out = run(&format!(
+            "var c = document.createElement('input'); c.setAttribute('{attr}', '003');
+             var error = 'none'; try {{ c.{property} = -1; }} catch (e) {{ error = e.name; }}
+             error + '/' + c.getAttribute('{attr}') + '/' + c.{property};"
+        ));
+        assert_eq!(out, "IndexSizeError/003/3", "{property}");
+    }
 }
 
 #[test]
@@ -378,9 +378,8 @@ fn input_set_range_text_replaces_selection() {
 
 #[test]
 fn input_set_selection_range_throws_for_non_text_type() {
-    // setSelectionRange / selectionStart / setRangeText do NOT apply to
-    // the number or date/time states → InvalidStateError (their
-    // apply-lists exclude those APIs, HTML §4.10.5.1.x).
+    // HTML §4.10.20: setSelectionRange() throws InvalidStateError for a Number
+    // input. Reading selectionStart on that input returns null.
     let out = run("var i = document.createElement('input'); \
          i.type = 'number'; \
          try { i.setSelectionRange(0, 1); 'no-throw'; } \
@@ -640,7 +639,7 @@ fn input_step_up_non_finite_n_is_treated_as_zero() {
 
 #[test]
 fn input_step_up_uses_fresh_value_attribute_as_step_base_when_dirty() {
-    // HTML §4.10.5.3.7 step base = the `value` content attribute (when
+    // HTML §4.10.5.3.8 step base = the `value` content attribute (when
     // no `min`).  After the input is dirty, a later `setAttribute(value)`
     // must still update the step base: value 5 on a base-2 / step-10 grid
     // ({2,12,22,…}) snaps up to 12, not 10 (which a stale base-0 grid
@@ -819,7 +818,7 @@ fn input_brand_check_throws_on_non_input_receiver() {
 
 // ---------------------------------------------------------------------------
 // R25 regressions — WebIDL `unsigned long` (ToUint32) coercion for
-// the Selection API mixin (HTML §4.10.20).  Negative inputs
+// the HTMLInputElement text selection APIs (HTML §4.10.20).  Negative inputs
 // must wrap to (2³² + n) and then clamp to value.len(), NOT clamp
 // to 0 immediately (which would change the user-visible
 // behaviour from "selection at end of value" to "selection at
@@ -876,10 +875,8 @@ fn input_set_selection_range_large_positive_clamps_to_length() {
     assert_eq!(out, "3/3");
 }
 
-// `<input>.formMethod` / `<input>.formEnctype` enumerated reflection
-// (HTML §4.10.5.4) — missing- and invalid-value defaults are both
-// `""` (the no-override sentinel), distinct from `<form>.method` /
-// `<form>.enctype` whose defaults are keywords.
+// HTML §2.6.1 DOMString getter steps 4.1–4.2 reflect the state defined
+// by §4.10.19.6: missing has no state, invalid has a canonical keyword.
 #[test]
 fn input_form_method_default_when_missing_is_empty_string() {
     let out = run("var i = document.createElement('input'); i.formMethod;");
@@ -894,10 +891,10 @@ fn input_form_method_canonicalises_uppercase_to_lowercase() {
 }
 
 #[test]
-fn input_form_method_invalid_falls_back_to_empty_string() {
+fn input_form_method_invalid_reflects_get() {
     let out = run("var i = document.createElement('input'); \
          i.setAttribute('formmethod', 'bogus'); i.formMethod;");
-    assert_eq!(out, "");
+    assert_eq!(out, "get");
 }
 
 #[test]
@@ -914,10 +911,10 @@ fn input_form_enctype_canonicalises_multipart() {
 }
 
 #[test]
-fn input_form_enctype_invalid_falls_back_to_empty_string() {
+fn input_form_enctype_invalid_reflects_urlencoded() {
     let out = run("var i = document.createElement('input'); \
          i.setAttribute('formenctype', 'application/json'); i.formEnctype;");
-    assert_eq!(out, "");
+    assert_eq!(out, "application/x-www-form-urlencoded");
 }
 
 // type-change cleanup (B-7).  `clears_non_numeric_value` follows the HTML

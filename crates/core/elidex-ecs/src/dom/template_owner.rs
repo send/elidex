@@ -5,23 +5,80 @@
 //!
 //! The *associated inert template document* of a Document D is a Document
 //! entity I linked from D by [`AssociatedInertTemplateDocument`] and marked
-//! [`InertTemplateDocument`]: a forward-link component plus a marker, not a
-//! side-store (both values are per-entity, `Send + Sync` and not per-VM
-//! identity handles). I lives as long as D ([`EcsDom::destroy_entity`]
-//! follows the link).
+//! [`InertTemplateDocument`], which identifies D in return. Destruction
+//! retires the pair before either generation can be reused.
 
 use hecs::Entity;
 
-use super::EcsDom;
-use crate::components::{AssociatedInertTemplateDocument, InertTemplateDocument, NodeKind};
+use super::{EcsDom, NewNodeOwner};
+use crate::components::{
+    AssociatedInertTemplateDocument, InertTemplateDocument, NodeKind, TemplateContents,
+};
 
 impl EcsDom {
+    /// HTML §4.12.3 establishing steps 1–3: give `template` its associated
+    /// **template contents** `DocumentFragment`, returning the fragment entity.
+    ///
+    /// Spawns a fresh detached [`NodeKind::DocumentFragment`] and forward-links
+    /// it via a template contents component on `template`. Every
+    /// `<template>`-element creation site (both parser tiers, `createElement`,
+    /// and the clone post-pass) routes through this single helper so the
+    /// fragment / linkage / owner-document semantics stay identical across
+    /// tiers (the One-issue-one-way cross-tier consistency anchor) — only the
+    /// *redirect plumbing* (strict `template_content_targets` map vs tolerant
+    /// `template_contents` recursion) differs.
+    ///
+    /// `owner_doc` carries the template's node document. Step 1 maps it through
+    /// [`Self::appropriate_template_contents_owner_document`] here, the one
+    /// place a contents' node document is computed; step 2 creates the fragment
+    /// with that node document and host; step 3 links it. A `None` owner (a
+    /// documentless context, an orphan clone) gives an orphan fragment. The
+    /// parser tiers and `createElement` pass
+    /// [`node_document_for_new_nodes(template)`](Self::node_document_for_new_nodes),
+    /// the clone post-pass the document its copy was made with.
+    pub fn attach_template_contents(
+        &mut self,
+        template: Entity,
+        owner_doc: NewNodeOwner,
+    ) -> Entity {
+        assert!(
+            self.is_template_element(template),
+            "contents require a live template"
+        );
+        if let Some(fragment) = self.template_contents_fragment(template) {
+            return fragment;
+        }
+        let owner = owner_doc.document().map_or(owner_doc, |document| {
+            let inert = self.appropriate_template_contents_owner_document(document);
+            self.node_document_for_new_nodes(inert)
+        });
+        let fragment = self.create_document_fragment_with_owner(owner);
+        let _ = self
+            .world
+            .insert_one(template, TemplateContents { fragment });
+        self.world
+            .insert_one(fragment, crate::components::TemplateHost(template))
+            .expect("fresh contents fragment");
+        fragment
+    }
+
+    /// The content `DocumentFragment` linked to `template` by
+    /// [`attach_template_contents`](Self::attach_template_contents), or `None`
+    /// if `template` is not a `<template>` element with associated content.
+    #[must_use]
+    pub fn template_contents_fragment(&self, template: Entity) -> Option<Entity> {
+        self.world
+            .get::<&TemplateContents>(template)
+            .ok()
+            .map(|t| t.fragment)
+    }
+
     /// WHATWG HTML §4.12.3 *appropriate template contents owner document*
     /// (`#appropriate-template-contents-owner-document`), steps 1–2, of the
     /// Document `document`.
     ///
     /// Step 1: if `document` is not a Document created by this algorithm
-    /// (no [`InertTemplateDocument`] marker), it gets its *associated inert
+    /// (without the inert document marker), it gets its *associated inert
     /// template document*, created on first use: step 1.1.1 creates a new
     /// Document (browsing context null) and marks it, step 1.1.3 links it from
     /// `document`; step 1.2 sets `document` to it. Step 1.1.2 ("if document is
@@ -53,7 +110,9 @@ impl EcsDom {
             return inert;
         }
         let inert = self.create_document_node();
-        let _ = self.world.insert_one(inert, InertTemplateDocument);
+        let _ = self
+            .world
+            .insert_one(inert, InertTemplateDocument(document));
         let _ = self
             .world
             .insert_one(document, AssociatedInertTemplateDocument(inert));
@@ -67,6 +126,21 @@ impl EcsDom {
     pub fn is_inert_template_document(&self, document: Entity) -> bool {
         matches!(self.node_kind(document), Some(NodeKind::Document))
             && self.world.get::<&InertTemplateDocument>(document).is_ok()
+    }
+
+    pub(super) fn release_inert_association(&mut self, entity: Entity, inert: Option<Entity>) {
+        if let Some(inert) = inert {
+            let _ = self.world.remove_one::<InertTemplateDocument>(inert);
+        }
+        if let Ok(InertTemplateDocument(owner)) =
+            self.world.remove_one::<InertTemplateDocument>(entity)
+        {
+            let _ = self
+                .world
+                .remove_one::<AssociatedInertTemplateDocument>(owner);
+            self.rev_version(owner);
+            self.invalidate_projection_source(owner);
+        }
     }
 
     /// The lifetime hook of [`Self::destroy_entity`]: the inert template

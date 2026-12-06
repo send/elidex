@@ -559,3 +559,48 @@ fn rejects_stray_end_tag() {
 fn rejects_content_after_body() {
     assert_rejected("<!DOCTYPE html><html><body></body>trailing</html>");
 }
+
+#[test]
+fn strict_parser_insertion_updates_declared_summary_slots() {
+    use elidex_ecs::{ShadowInit, SlotAssignmentMode, SummarySlots};
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let host = dom.create_element_ownerless_fixture("body", Attributes::default());
+    assert!(dom.append_child(document, host));
+    let root = dom
+        .attach_shadow_with_init(
+            host,
+            ShadowInit {
+                slot_assignment: SlotAssignmentMode::Manual,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let primary = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    let secondary = dom.create_element_ownerless_fixture("slot", Attributes::default());
+    assert!(dom.insert_children_before(root, &[primary, secondary], None));
+    assert!(dom.set_summary_slots(host, SummarySlots { primary, secondary }));
+    let mut state = super::ParseState::new();
+    state.mode = super::InsertionMode::InBody;
+    state.open_elements.push(host);
+    TreeBuilder::new(
+        "<summary></summary><span></span><summary></summary>",
+        &mut dom,
+        document,
+        state,
+        false,
+    )
+    .drive()
+    .unwrap();
+    let children = dom.children(host);
+    assert_eq!(children.len(), 3);
+    assert_eq!(dom.assigned_nodes(primary, false), vec![children[0]]);
+    assert_eq!(dom.assigned_nodes(secondary, false), children[1..]);
+    assert!(dom.remove_child(host, children[0]));
+    assert_eq!(dom.assigned_nodes(primary, false), vec![children[2]]);
+    assert!(dom.append_child(host, children[0]));
+    assert_eq!(
+        dom.assigned_nodes(secondary, false),
+        vec![children[1], children[0]]
+    );
+}

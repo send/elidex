@@ -5,7 +5,7 @@
 //! - per-element brand-check + prototype identity
 //! - HTMLHeading shared across h1-h6 (single prototype)
 //! - HTMLQuote shared across blockquote+q
-//! - `<title>.text` textContent alias (round-trip + replaces children)
+//! - `<title>.text` child text getter and replace-all setter
 //! - `<base>.href` URL-resolve-fallback-to-raw + plain `<base>.target`
 //! - `<meta>` 6 string-reflect (incl. camelCase IDL → hyphen attr)
 //! - `<style>.{media,type}` reflect + `<style>.sheet` wrapper identity
@@ -151,7 +151,7 @@ fn p_does_not_match_picture_substring() {
 }
 
 // =====================================================================
-// HTMLTitleElement.text — textContent alias
+// HTMLTitleElement.text — child text getter and replace-all setter
 // =====================================================================
 
 #[test]
@@ -160,6 +160,17 @@ fn title_text_get_returns_text_content() {
          t.textContent = 'My Page'; \
          t.text;");
     assert_eq!(out, "My Page");
+}
+
+#[test]
+fn title_text_reads_only_direct_text_children() {
+    let out = run("var t = document.createElement('title'); \
+         t.appendChild(document.createTextNode(' first ')); \
+         var span = document.createElement('span'); span.textContent = 'nested'; \
+         t.appendChild(span); t.appendChild(document.createComment('comment')); \
+         t.appendChild(document.createTextNode(' last ')); \
+         t.text;");
+    assert_eq!(out, " first  last ");
 }
 
 #[test]
@@ -433,9 +444,8 @@ fn ol_start_setter_overflow_saturates() {
 
 #[test]
 fn ol_start_setter_routes_object_through_value_of() {
-    // `serialise_long_idl_arg` goes through ECMAScript ToNumber per
-    // WebIDL §3.10.7, which fires user-defined `valueOf` on objects
-    // (and truncates 5.7 → 5 via the saturating cast).  Pre-refactor
+    // WebIDL §3.2.4.5 applies ToNumber, which calls this object's valueOf.
+    // Here the result 5.7 truncates to 5. Pre-refactor
     // the bespoke match dispatched objects to `coerce_first_arg_to_string_id`,
     // which routed through `toString` and stored "5.7" as the
     // attribute value — observably wrong for IDL `long`.
@@ -469,19 +479,17 @@ fn ol_type_canonical_keywords_all_pass_through() {
 }
 
 #[test]
-fn ol_type_invalid_returns_empty() {
+fn ol_type_reflects_unknown_content_and_idl_values_verbatim() {
     let out = run("var ol = document.createElement('ol'); \
-         ol.setAttribute('type', 'X'); \
-         (ol.type === '') ? 'empty' : 'not-empty:' + ol.type;");
-    assert_eq!(out, "empty");
+         ol.setAttribute('type', ' X '); \
+         var fromContent = ol.type; \
+         ol.type = 'Mixed'; \
+         [fromContent, ol.getAttribute('type'), ol.type].join('|');");
+    assert_eq!(out, " X |Mixed|Mixed");
 }
 
 #[test]
 fn ol_type_case_sensitive_lowercase_uppercase_distinct() {
-    // The shared `canonicalize_enumerated_attr` (used by T2a
-    // referrerPolicy etc.) is ASCII-case-insensitive — that would
-    // collapse "A" → "a".  T2b's `canonicalize_limited_to_known_values`
-    // is case-sensitive so the spec'd distinction is preserved.
     let out = run("var ol = document.createElement('ol'); \
          ol.setAttribute('type', 'A'); \
          var upperPath = ol.type; \

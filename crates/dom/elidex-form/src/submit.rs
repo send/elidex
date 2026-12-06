@@ -162,12 +162,8 @@ pub fn build_form_submission(
                 // content attribute's value, or empty when absent (HTML
                 // §4.10.5.1.18: "The element's optional value is the value of
                 // the element's value attribute, if there is one; otherwise
-                // null").  NOT `fcs.value`, which holds the display LABEL: the
-                // implementation-defined "Submit" string is substituted there
-                // for an empty/absent value attribute (§4.10.5.1.18 "the
-                // button's label … otherwise … 'Submit'"), and that label must
-                // not leak into the submitted value (e.g. `btn.value = ""`
-                // submits empty, not "Submit").
+                // null"). The implementation-defined display label is independent
+                // of the submitted value.
                 let value = dom
                     .with_attribute(submitter_entity, "value", |v| v.map(str::to_owned))
                     .unwrap_or_default();

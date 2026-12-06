@@ -65,11 +65,10 @@ use super::structured_clone::clone_value;
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
-    /// Produced by `window.postMessage(message, targetOrigin)` after
-    /// the origin has been matched.  The stored `data` is the
-    /// already-`structuredClone`d payload; `origin` is the source
-    /// window's origin (WHATWG HTML §9.3.3 step 12 "origin of the
-    /// source's relevant settings").
+    /// The same-window path queues cloned data after comparing targetOrigin.
+    /// It captures the serialized sender origin at enqueue time. HTML §9.3.3
+    /// checks the target origin in queued step 8.1 and reads the sender origin
+    /// in 8.2 (#11-postmessage-target-origin-opaque-compare).
     PostMessage {
         target_window_id: ObjectId,
         data: JsValue,
@@ -313,12 +312,9 @@ fn dispatch_file_read(
 /// Build a MessageEvent and dispatch it at `target_window_id`'s
 /// backing entity through the shared `dispatch_script_event` walker.
 ///
-/// Matches WHATWG HTML §9.3.3 step 14 + §2.9 "fire a trusted event
-/// with name `message` at a Window".  Routing through
-/// `dispatch_script_event` gives correct per-listener `{once}` /
-/// `{signal}` / `{passive}` handling for free — the manual walk
-/// that predated this path leaked `{once}` entries and ignored
-/// aborted signals.
+/// HTML §9.3.3 queues a task in step 8. On successful delivery, step 8.7
+/// fires a `message` event at the target Window using MessageEvent (DOM §2.10).
+/// The shared walker handles listener options during dispatch.
 fn dispatch_post_message(
     vm: &mut VmInner,
     target_window_id: ObjectId,
@@ -327,10 +323,7 @@ fn dispatch_post_message(
     last_event_id_sid: StringId,
     source_window_id: Option<ObjectId>,
 ) {
-    // Resolve the target window's backing entity.  If the VM lost
-    // its HostData between enqueue and drain (vm.unbind()), silently
-    // drop — matching WHATWG §9.3.3 step 11 "if the target's
-    // associated Document is not fully active, then abort".
+    // Drop queued delivery if the VM has lost or unbound its host data.
     let Some(host) = vm.host_data.as_deref() else {
         return;
     };
@@ -413,8 +406,10 @@ fn dispatch_post_message(
         .expect("precomputed_event_shapes built during VM init")
         .message;
     let timestamp_ms = g.start_instant.elapsed().as_secs_f64() * 1000.0;
-    // `source` is `null` when the producer did not identify a
-    // window (WHATWG HTML §9.3.3 step 8).  `ports` is a fresh empty
+    // HTML §9.3.3 step 8.3 selects the incumbent window's WindowProxy, and
+    // step 8.7 sets the message event's source to it. The same-window producer
+    // supplies its window here. A missing source ID yields null (VM-defined).
+    // `ports` is a fresh empty
     // Array until MessagePort lands (plan §Deferred #16);
     // allocating per dispatch keeps identity fresh per event,
     // since each MessageEvent has its own ports FrozenArray.  Allocate the Array BEFORE
@@ -450,11 +445,8 @@ fn dispatch_post_message(
     let mut ctx = NativeContext::new_call(&mut g);
     let dispatch_result = dispatch_script_event(&mut ctx, event_id, target_entity);
     g.dispatched_events.remove(&event_id);
-    // VM-level errors (allocation failure etc.) are very rare and
-    // swallowed here — the dispatch has already advanced through
-    // as many listeners as possible, and postMessage has no
-    // observable error channel to the enqueuing caller (the task
-    // is an async point, §9.3.3 step 13).
+    // Delivery runs in the task queued by HTML §9.3.3 step 8. This helper
+    // discards VM dispatch errors after removing the temporary GC root.
     let _ = dispatch_result;
 }
 
@@ -497,11 +489,10 @@ pub(super) fn native_window_post_message(
     let target_origin_str = ctx.vm.strings.get_utf8(target_origin);
     let parsed_target = validate_target_origin(ctx.vm, &target_origin_str)?;
 
-    // 4. transfer validation — Phase 2 accepts only `undefined` / `null` /
-    //    `[]`.  Non-empty list → DataCloneError (transfer semantics not yet
-    //    wired).  This is the spec's "not all items are transferable" case,
-    //    raised inside StructuredSerializeWithTransfer (§9.3.3 step 7) — hence
-    //    AFTER the targetOrigin parse above, never before it.
+    // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer after resolving
+    // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
+    // VM defect: even valid nonempty lists are rejected with DataCloneError
+    // (#11-history-state-structured-serialize-fidelity).
     validate_transfer(ctx, transfer_val)?;
 
     // 4b. iframe→parent routing (S5-6a, B16 — WHATWG HTML §9.3.3 Posting
@@ -524,12 +515,10 @@ pub(super) fn native_window_post_message(
         .as_deref()
         .map_or(0, super::super::host_data::HostData::iframe_depth);
     if iframe_depth > 0 {
-        // Serialize the message FIRST (§9.3.3 step 7 — StructuredSerialize,
-        // here the boa-parity `ToString` wire form — precedes the origin-gate
-        // return at step 8.1): the conversion's side effects and throws (e.g. a
-        // throwing `toString`) must surface even when the message is ultimately
-        // undeliverable / dropped.  Matches the top-level path (clone before
-        // match) below.
+        // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer before the
+        // receiving window checks the origin at step 8.1. VM defect: the
+        // iframe-to-parent path converts the message to a string for transport
+        // (#11-history-state-structured-serialize-fidelity).
         let data_sid = coerce::to_string(ctx.vm, message)?;
         let data = ctx.vm.strings.get_utf8(data_sid);
         // §9.3.3 RESOLVES `targetOrigin` at send time; the payload carries an
@@ -584,8 +573,7 @@ pub(super) fn native_window_post_message(
     // 6. Resolve target origin match vs own origin.
     let own_origin_sid = compute_own_origin_sid(ctx.vm);
     if !match_target_origin(ctx, parsed_target.as_ref(), own_origin_sid) {
-        // Silent return (spec §9.3.3 step 9 "if the origin of
-        // targetWindow is not … then return").
+        // The mismatch is dropped before queueing (#11-postmessage-target-origin-opaque-compare).
         return Ok(JsValue::Undefined);
     }
 

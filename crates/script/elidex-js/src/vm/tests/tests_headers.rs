@@ -340,9 +340,7 @@ fn ctor_inner_pair_accepts_custom_iterable() {
 #[test]
 fn ctor_inner_pair_arity_three_throws() {
     let mut vm = Vm::new();
-    // Inner iterable yielding three items is a spec TypeError
-    // ("must contain iterables of length 2").  Closes inner
-    // iterator before propagating (R22.1 early-exit path).
+    // Fetch §5.2 checks pair length after Web IDL consumes the sequence.
     assert!(eval_bool(
         &mut vm,
         "globalThis.returnCalled = false; \
@@ -353,7 +351,7 @@ fn ctor_inner_pair_arity_three_throws() {
                      step++; \
                      if (step === 1) return { value: 'a', done: false }; \
                      if (step === 2) return { value: 'b', done: false }; \
-                     return { value: 'c', done: false }; \
+                     if (step === 3) return { value: 'c', done: false }; return { done: true }; \
                  }, \
                  return() { \
                      globalThis.returnCalled = true; \
@@ -364,7 +362,7 @@ fn ctor_inner_pair_arity_three_throws() {
          var threw = false; \
          try { new Headers([inner]); } \
          catch (e) { threw = e instanceof TypeError; } \
-         threw && globalThis.returnCalled;"
+         threw && !globalThis.returnCalled;"
     ));
 }
 
@@ -391,8 +389,8 @@ fn ctor_inner_pair_arity_one_throws() {
 
 #[test]
 fn ctor_honours_array_iterator_override() {
-    // WebIDL §3.10.16 step 4: overridden Array `[Symbol.iterator]`
-    // must win over dense storage.
+    // WebIDL §3.2.21 step 2 reads the iterator method, including an
+    // Array instance's override.
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
@@ -412,17 +410,8 @@ fn ctor_honours_array_iterator_override() {
 }
 
 #[test]
-fn ctor_iterable_abrupt_completion_calls_return() {
+fn ctor_validates_pair_length_after_iteration() {
     let mut vm = Vm::new();
-    // ECMA-262 §7.4.11 / WebIDL sequence conversion: if a yielded pair
-    // fails validation (abrupt completion of the for-of-like body),
-    // `IteratorClose` must invoke the iterator's `.return()`.  This
-    // regression test hands the ctor an iterator whose second value
-    // is an invalid 3-tuple; `validate_pair_entry` rejects it, which
-    // triggers the abrupt-completion path.  `.return()` records its
-    // invocation by setting `globalThis.returnCalled = true`; the
-    // outer expression asserts both that the ctor threw TypeError
-    // **and** that `.return()` was called (R18.1).
     assert!(eval_bool(
         &mut vm,
         "globalThis.returnCalled = false; \
@@ -432,7 +421,7 @@ fn ctor_iterable_abrupt_completion_calls_return() {
                  next() { \
                      step++; \
                      if (step === 1) return { value: ['a', '1'], done: false }; \
-                     return { value: ['b', 'c', 'd'], done: false }; \
+                     if (step === 2) return { value: ['b', 'c', 'd'], done: false }; return { done: true }; \
                  }, \
                  return() { \
                      globalThis.returnCalled = true; \
@@ -443,7 +432,7 @@ fn ctor_iterable_abrupt_completion_calls_return() {
          var threw = false; \
          try { new Headers(src); } \
          catch (e) { threw = e instanceof TypeError; } \
-         threw && globalThis.returnCalled;"
+         threw && !globalThis.returnCalled;"
     ));
 }
 

@@ -34,14 +34,38 @@ impl VmInner {
     /// tasks; the outer drain here clears any microtasks queued by
     /// the tasks' listener bodies.
     pub fn eval(&mut self, source: &str) -> Result<JsValue, VmError> {
-        let script = crate::compiler::compile_script(source).map_err(|e| VmError {
-            kind: VmErrorKind::CompileError,
-            message: e.message,
+        // D-13 (P0a-1 §4.1 item 3): the compile channel's kind is kept — a
+        // resource limit is not a parse error (HTML §8.1.4.3 *create a
+        // classic script* steps 10-11; ECMA-262 §17 paragraph 3).
+        let script = crate::compiler::compile_script(source).map_err(|e| match e.kind {
+            crate::compiler::CompileErrorKind::ResourceLimit => VmError::resource_limit(),
+            crate::compiler::CompileErrorKind::Syntax => VmError {
+                kind: VmErrorKind::CompileError,
+                message: e.message,
+            },
         })?;
         let result = self.run_script(script);
-        self.drain_microtasks();
+        // The result value crosses the drains below, which run user JS (and
+        // so may collect): the root keeps it (GC safety) — the `Ok` value and
+        // a thrown value (`ThrowValue`, read later through `exception_text`)
+        // alike.  Fixes a pre-existing unrooted `Ok` result at this site.  A
+        // stack scope holding one slot, not `push_temp_root`, because the
+        // microtask drain runs user JS in every feature row and
+        // `push_temp_root` is engine-only.
+        let rooted = match &result {
+            Ok(v)
+            | Err(VmError {
+                kind: VmErrorKind::ThrowValue(v),
+                ..
+            }) => *v,
+            Err(_) => JsValue::Undefined,
+        };
+        let mut guard = self.push_stack_scope();
+        guard.stack.push(rooted);
+        let this = &mut *guard;
+        this.drain_microtasks();
         #[cfg(feature = "engine")]
-        self.drain_tasks();
+        this.drain_tasks();
         // D-17 `#11-custom-elements-vm` — drain any Custom Elements
         // reactions enqueued during script execution + task delivery
         // (Insert / Remove / AttributeChange mutations land in the
@@ -52,7 +76,8 @@ impl VmInner {
         // callbacks may enqueue more reactions — `flush_ce_reactions`
         // iterates until empty (bounded by MAX_CE_DRAIN_ITERATIONS).
         #[cfg(feature = "engine")]
-        self.flush_ce_reactions();
+        this.flush_ce_reactions();
+        drop(guard);
         result
     }
 
@@ -167,6 +192,9 @@ impl VmInner {
         F: FnOnce(&mut Self, super::value::CallMode) -> Result<R, VmError>,
     {
         use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+        // CP-1 (P0a-1 §4.3): the choke-point check precedes the snapshot and
+        // `f(self, mode)`, so a failed check leaves no callee effect.
+        super::resource_limit::check_entry(super::resource_limit::EntryKind::Call)?;
         let entry_frames = self.frames.len();
         let entry_stack_depth = self.stack.len();
         // Snapshot VmInner fields restored unconditionally on every

@@ -50,8 +50,8 @@ fn send_during_open_increments_buffered_amount() {
 
 #[test]
 fn send_during_closing_silent_discards_but_increments_buffered_amount() {
-    // CRIT-2 regression test: CLOSING/CLOSED → silent + still
-    // increment bufferedAmount per WHATWG §9.3.4 step 2-3.
+    // WebSockets §3.1, send step 2: a nonthrowing send during CLOSING
+    // still counts the UTF-8 bytes of the string.
     with_ws_vm(false, |vm| {
         vm.eval("globalThis.s = new WebSocket('ws://example.com/socket');")
             .unwrap();
@@ -91,6 +91,7 @@ fn send_after_closed_silent_discards_but_increments_buffered_amount() {
                 code: 1000,
                 reason: String::new(),
                 was_clean: true,
+                failed: false,
             },
         );
         assert_eval_number(vm, "s.readyState", 3.0);
@@ -162,9 +163,8 @@ fn send_dataview_uses_byte_length() {
 
 #[test]
 fn send_plain_object_throws_type_error() {
-    // WebIDL §3.10.18 union resolution: Object that doesn't brand as
-    // Blob / ArrayBuffer / TypedArray / DataView → TypeError (NO
-    // implicit fall-through to DOMString).
+    // This records the VM defect #11-websocket-send-string-union-fallback.
+    // WebIDL §3.2.25 step 15 converts an unbranded object to USVString.
     with_ws_vm(false, |vm| {
         open_ws(vm);
         let err = vm.eval("s.send({a: 1});").unwrap_err();

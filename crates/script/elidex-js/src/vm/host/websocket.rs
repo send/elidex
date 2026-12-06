@@ -1,4 +1,4 @@
-//! `WebSocket` interface (WHATWG WebSockets §9.3) — VM thin binding
+//! `WebSocket` interface (WHATWG WebSockets §3.1) — VM thin binding
 //! to the renderer-side `NetworkHandle` broker.
 //!
 //! ## Layering
@@ -51,12 +51,11 @@
 //! - `readyState` accessor (CONNECTING=0 / OPEN=1 / CLOSING=2 /
 //!   CLOSED=3).
 //! - `send(data)` — full `(USVString | Blob | ArrayBuffer |
-//!   ArrayBufferView)` IDL union.  Plain Object (no Blob / Buffer
-//!   brand) raises TypeError per WebIDL §3.10.18.  State semantics:
+//!   ArrayBufferView)` IDL union. The VM rejects unbranded objects where
+//!   WebIDL §3.2.25 uses the string arm (#11-websocket-send-string-union-fallback). State semantics:
 //!   throw `InvalidStateError` ONLY on CONNECTING; CLOSING/CLOSED
-//!   silently discard the transmission BUT still increment
-//!   `bufferedAmount` by the encoded byte length (per WHATWG §9.3.4
-//!   step 2-3).
+//!   skip transmission. Each nonthrowing send counts the payload bytes toward
+//!   `bufferedAmount` (WebSockets §3.1, send step 2).
 //! - `close(code?, reason?)` — code u16 ∈ {1000} ∪ \[3000,4999\]
 //!   (`InvalidAccessError` otherwise), reason ≤ 123 UTF-8 bytes
 //!   (`SyntaxError` otherwise), idempotent if CLOSING/CLOSED.
@@ -69,38 +68,19 @@
 //! - `onopen` / `onmessage` / `onerror` / `onclose` handler accessor
 //!   pairs (FileReader callable-only retention precedent).
 //! - `Connected` / `Closed` / `TextMessage` / `BinaryMessage` /
-//!   `Error` / `BytesSent` broker events dispatch through
+//!   `ClosingHandshakeStarted` / `BytesSent` broker events dispatch through
 //!   `tick_network` → `dispatch_realtime_event` (see
-//!   `vm/host/fetch_tick.rs` + `vm/host/websocket_dispatch.rs`).
+//!   `vm/host/fetch_tick.rs` + `vm/host/websocket_dispatch.rs`). Closed.failed requests error before close.
 //!
-//! ### Asymmetry with EventSource: no `addEventListener` in this PR
+//! WebSocket inherits from EventTarget (WebSockets §3.1). Its prototype
+//! chains to EventTarget.prototype, where instances find `addEventListener`.
 //!
-//! WebSocket inherits `EventTarget` per WHATWG §9.3, so spec-correct
-//! `ws.addEventListener("message", cb)` should work — but this PR
-//! ships the minimal shim ONLY on
-//! [`super::event_source`] because SSE's named-event delivery
-//! (`event: notification\ndata: ...`) is silently lost without it
-//! (spec-violating user-data loss).  WebSocket's surface is
-//! covered by `onopen` / `onmessage` / `onerror` / `onclose` alone
-//! — losing the listener registry only drops the redundant
-//! handler-mode access, not protocol-level data.  Full
-//! `EventTarget` integration for both surfaces is tracked as
-//! defer slot `#11-realtime-event-listeners`.
+//! ### Closing handshake with neither code nor reason
 //!
-//! Phase 3 (EventSource) and Phase 4 (constants / cross-cutting
-//! polish) land in follow-up commits on the same branch.
-//!
-//! ### Spec divergence note: `close()` with no code argument
-//!
-//! WHATWG §9.3.4 specifies that calling `close()` with no `code`
-//! argument should produce a close frame with no body (the remote
-//! observes `CloseEvent.code == 1005`).  The broker's
-//! `WsCommand::Close(u16, String)` requires a `u16`, so Phase 1
-//! always sends `Close(1000, "")` for the bare `close()` case.  This
-//! is a wire-visible divergence — the remote sees code 1000 instead
-//! of "no status received".  Full §9.3.4 fidelity would require the
-//! broker to support a no-body close variant; tracked separately if
-//! WPT calls it out.
+//! When starting the closing handshake, WebSockets §3.1 close step 3
+//! requires an empty Close message body if both arguments are absent.
+//! The worker command carries a mandatory status code, so the VM supplies
+//! 1000 for bare `close()` (#11-websocket-close-absent-status).
 
 #![cfg(feature = "engine")]
 
@@ -191,10 +171,8 @@ impl VmInner {
             );
         }
 
-        // `binaryType` — getter + setter pair.  Setter throws TypeError
-        // on any non-{"blob","arraybuffer"} value per WebIDL §3.10.21
-        // enum coercion (spec-mandated; the boa reference silently
-        // ignored unknown strings).
+        // The VM throws for an unknown binaryType string. WebIDL §3.7.6
+        // ignores the assignment (#11-vm-webidl-enum-attribute-invalid-assignment).
         self.install_accessor_pair(
             proto_id,
             self.well_known.binary_type,
@@ -230,7 +208,7 @@ impl VmInner {
 
 /// Install the 4 readyState constants (CONNECTING=0 / OPEN=1 /
 /// CLOSING=2 / CLOSED=3) on both the WebSocket constructor object
-/// and `WebSocket.prototype` per WHATWG WebSockets §9.3.4 IDL.
+/// and `WebSocket.prototype` per the WebSockets §3.1 interface definition.
 ///
 /// Per MIN-3 (plan v1.1): instances do NOT receive own-property
 /// copies — they inherit through the proto chain.  Two install
@@ -300,10 +278,11 @@ pub(super) fn require_websocket_this(
 /// 1. Coerce `url` arg via `ToString`; parse via `url::Url::parse` —
 ///    SyntaxError on parse failure (§9.3.1 "throw a SyntaxError").
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
-///    `https`→`wss` promotion (§9.3.1 step 6).
-/// 3. `elidex_api_ws::validate_ws_url(&url)` — scheme check (ws/wss
-///    only), fragment rejection (§9.3.1 step 7), engine-local SSRF
-///    gate.  Any failure → SyntaxError.
+///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
+/// 3. `elidex_api_ws::validate_ws_url(&url)` checks the scheme and fragment
+///    (WebSockets §3.1 constructor steps 6–7) and applies an engine-local SSRF
+///    check. The VM raises an ECMAScript SyntaxError for validation failures.
+///    Steps 6–7 require a SyntaxError DOMException (#11-host-syntaxerror-domexception).
 /// 4. Parse `protocols` arg (`DOMString | sequence<DOMString>`) and
 ///    validate it with `elidex_api_ws::validate_ws_protocols` (WebSockets
 ///    §3.1 constructor step 9).  Empty / non-token / duplicate → SyntaxError.
@@ -402,6 +381,7 @@ fn native_websocket_constructor(
     // emits a `WsEvent::Closed` immediately (e.g. SSRF block on the
     // broker side post-open), the reverse map must already be live so
     // `dispatch_realtime_event` finds the wrapper.
+    let (commands, port) = elidex_net::ws::ws_command_channel();
     let conn_id = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
@@ -420,6 +400,7 @@ fn native_websocket_constructor(
                 buffered_amount: 0,
                 binary_type: super::super::host_data::BinaryType::default(),
                 conn_id,
+                commands,
             },
         );
         hd.ws_conn_to_object.insert(conn_id, inst_id);
@@ -436,6 +417,7 @@ fn native_websocket_constructor(
             url,
             protocols,
             origin: page_origin_str,
+            commands: port,
         });
     }
 
@@ -619,18 +601,9 @@ fn native_ws_get_binary_type(
     Ok(JsValue::String(sid))
 }
 
-/// `WebSocket.prototype.binaryType` setter per WHATWG WebSockets
-/// §9.3 + WebIDL §3.10.21 enum setter:
-///
-/// 1. `ToString(v)` — propagates ECMA-262 TypeError for `Symbol`
-///    values (the `?` on `to_string` does this BEFORE the enum
-///    check fires, which is the spec-mandated ordering).
-/// 2. Compare the resulting `StringId` against the pre-interned
-///    `binary_type_blob` / `binary_type_arraybuffer` slots (cheap
-///    integer equality — no UTF-8 walk).
-/// 3. Any other string → `TypeError` with the Chrome / Firefox
-///    parity wording (spec-mandated; the boa reference silently
-///    ignored unknown values).
+/// Set `WebSocket.binaryType`. WebIDL §3.7.6 converts the input to a string
+/// and ignores unknown values. The VM throws for an unknown string
+/// (#11-vm-webidl-enum-attribute-invalid-assignment).
 fn native_ws_set_binary_type(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -638,9 +611,8 @@ fn native_ws_set_binary_type(
 ) -> Result<JsValue, VmError> {
     let id = require_websocket_this(ctx, this, "binaryType")?;
     let new_val = args.first().copied().unwrap_or(JsValue::Undefined);
-    // WebIDL §3.10.21 step 1: ToString first.  Symbol throws here
-    // (correct spec ordering — enum-check TypeError must not pre-empt
-    // the ToString TypeError).
+    // WebIDL §3.7.6 applies ToString first. Symbol throws here. The later
+    // invalid-string exception is #11-vm-webidl-enum-attribute-invalid-assignment.
     let s_sid = super::super::coerce::to_string(ctx.vm, new_val)?;
     let bt = if s_sid == ctx.vm.well_known.binary_type_blob {
         BinaryType::Blob
@@ -668,24 +640,19 @@ fn native_ws_set_binary_type(
 // `send(data)` — `(USVString or Blob or ArrayBuffer or ArrayBufferView)`
 // ---------------------------------------------------------------------------
 
-/// `WebSocket.prototype.send(data)` per WHATWG WebSockets §9.3.4.
+/// `WebSocket.prototype.send(data)` per WebSockets §3.1.
 ///
-/// Accepts the full IDL union `(USVString | Blob | ArrayBuffer |
-/// ArrayBufferView)`; non-Object primitives (`number` / `boolean` /
-/// `null` / `undefined`) coerce to `USVString` via the union's
-/// DOMString arm.  Plain `Object` values (not branding as Blob /
-/// ArrayBuffer / TypedArray / DataView) raise a `TypeError` —
-/// WebIDL §3.10.18 union resolution does NOT have an implicit
-/// Object → DOMString fall-through.
+/// WebIDL §3.2.25 resolves `send`'s Blob and buffer members before the
+/// USVString fallback. The VM rejects plain objects before string conversion
+/// (#11-websocket-send-string-union-fallback).
 ///
-/// State semantics per WHATWG §9.3.4:
-/// - `CONNECTING` → throw `InvalidStateError` BEFORE any coercion
-///   (spec step 1 runs before step 2 "extract bytes").
-/// - `OPEN` → transmit + `bufferedAmount.saturating_add(byte_len)`.
-/// - `CLOSING` / `CLOSED` → silently DROP the transmission but STILL
-///   increment `bufferedAmount` per spec §9.3.4 step 2-3 (the spec
-///   says the data is "queued" even when no longer transmitted, so
-///   observers can detect undelivered bytes).
+/// - `CONNECTING` → throw `InvalidStateError` (WebSockets §3.1, `send` step 1). Web IDL §3.7.7
+///   converts `data` before the method steps run. Checking CONNECTING before
+///   conversion is a VM-defined defect (#11-websocket-send-conversion-before-state-check).
+/// - `OPEN` → VM-defined behavior: add the payload length to `bufferedAmount`
+///   with saturating arithmetic and attempt to queue a worker send command.
+/// - `CLOSING` / `CLOSED` → skip transmission. A nonthrowing call increases
+///   `bufferedAmount` by the payload byte length (WebSockets §3.1, send step 2).
 fn native_ws_send(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -698,8 +665,8 @@ fn native_ws_send(
         )
     })?;
 
-    // State check FIRST per WHATWG §9.3.4 step 1 — before any
-    // coercion that may throw (e.g. `ToString` on `Symbol`).
+    // This early check masks conversion errors on CONNECTING sockets
+    // (e.g. ToString on a Symbol; #11-websocket-send-conversion-before-state-check).
     let ready_state = {
         let hd = ctx.vm.host_data.as_deref().ok_or_else(|| {
             VmError::type_error(
@@ -717,13 +684,11 @@ fn native_ws_send(
         ));
     }
 
-    // Extract bytes + frame kind per WebIDL union resolution.  Order
-    // mirrors WebIDL §3.10.18 distinguishability for `(USVString or
-    // Blob or ArrayBuffer or ArrayBufferView)`:
+    // Select the Blob or buffer branch before the string fallback (WebIDL §3.2.25).
     //   1. Object brand-test: Blob / File → Blob arm; ArrayBuffer /
     //      TypedArray / DataView → BufferSource arm.
-    //   2. Plain Object (no matching brand) → TypeError (NO implicit
-    //      fall-through to DOMString — spec §3.10.18 step 8).
+    //   2. The VM rejects unbranded objects here. WebIDL §3.2.25 step 15
+    //      uses the USVString arm (#11-websocket-send-string-union-fallback).
     //   3. String → USVString.
     //   4. Other primitive (number / bool / null / undefined / Symbol)
     //      → USVString via `ToString` (Symbol throws TypeError here,
@@ -766,12 +731,12 @@ fn native_ws_send(
 
     let byte_len = frame.byte_len();
 
-    // Snapshot conn_id and apply bufferedAmount delta UNCONDITIONALLY
+    // Snapshot the command sender and apply bufferedAmount delta UNCONDITIONALLY
     // (CLOSING/CLOSED keep the increment even though no transmission
     // occurs — see state-semantics note in the function's doc-
     // comment).  Done BEFORE the broker send so a disconnected
     // handle still leaves the observer-visible counter consistent.
-    let conn_id = {
+    let commands = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to execute 'send' on 'WebSocket': VM is not bound to a session",
@@ -779,23 +744,21 @@ fn native_ws_send(
         })?;
         if let Some(state) = hd.websocket_states.get_mut(&id) {
             state.buffered_amount = state.buffered_amount.saturating_add(byte_len);
-            Some(state.conn_id)
+            Some(state.commands.clone())
         } else {
             None
         }
     };
 
-    // Only OPEN actually transmits.  CLOSING/CLOSED keep the
-    // bufferedAmount increment above but do NOT emit a broker command
-    // (matches §9.3.4 step 3: "do not queue/transmit, but DO
-    // increase bufferedAmount").
+    // WebSockets §3.1, send step 2 counts the payload bytes even when
+    // transmission is skipped. Only OPEN sends a worker command here.
     if matches!(ready_state, elidex_api_ws::WsReadyState::Open) {
-        if let (Some(conn_id), Some(handle)) = (conn_id, ctx.vm.network_handle.as_ref()) {
+        if let (Some(commands), Some(handle)) = (commands, ctx.vm.network_handle.as_ref()) {
             let cmd = match frame {
                 Frame::Text(s) => WsCommand::SendText(s),
                 Frame::Binary(bytes) => WsCommand::SendBinary(bytes),
             };
-            let _ = handle.send(RendererToNetwork::WebSocketSend(conn_id, cmd));
+            let _ = handle.send_ws_command(&commands, cmd);
         }
     }
 
@@ -824,29 +787,27 @@ impl Frame {
 // `close(code?, reason?)`
 // ---------------------------------------------------------------------------
 
-/// `WebSocket.prototype.close(code?, reason?)` per WHATWG WebSockets
-/// §9.3.4.
-///
-/// Validation (runs BEFORE the state check so a CLOSING/CLOSED
-/// receiver still surfaces a bad-arg `InvalidAccessError` /
-/// `SyntaxError` — close() steps 1–2 precede the step 3 state check):
-/// - `code` `u16`, if present, must equal 1000 or fall in 3000..=4999.
-///   Anything else → `InvalidAccessError` (per §9.3.4 step 1).
-/// - `reason` `USVString`, if present, must be ≤ 123 **UTF-8 bytes**
-///   (NOT char count) → `SyntaxError` otherwise.
+/// WebSockets §3.1 close(code, reason) validates the arguments before
+/// branching on connection state in step 3.
+/// - Web IDL ConvertToInt step 7 clamps the `[Clamp] unsigned short` code
+///   to 0..=65535 and rounds to the nearest integer, with ties going to even.
+///   Close step 1 accepts 1000 and 3000..=4999 and raises InvalidAccessError
+///   for any other supplied code. The VM's `to_uint16` truncates and wraps
+///   modulo 65536, so it rejects 999.5 as 999 where the binding accepts it
+///   as 1000 (#11-webidl-integer-conversion-canonical).
+/// - Step 2 checks the UTF-8 length of a supplied reason. Above 123 bytes,
+///   the VM raises an ECMAScript SyntaxError where step 2.2 requires a
+///   SyntaxError DOMException (#11-host-syntaxerror-domexception).
 ///
 /// After validation:
 /// - If already `CLOSING` or `CLOSED`, no-op (idempotent).
 /// - Otherwise, transition to `CLOSING` and emit
-///   `WebSocketSend(conn_id, WsCommand::Close(code, reason))` so the
-///   broker drives the close-handshake frame and ultimately surfaces
-///   `WsEvent::Closed{code, reason, was_clean}` back through
-///   `dispatch_realtime_event`.
+///   `WsCommand::Close(code, reason)` on the socket FIFO to the worker. During an upgrade the worker
+///   fails the connection. After establishment it writes the Close frame. The
+///   broker forwards terminal feedback to `dispatch_realtime_event`.
 ///
-/// Spec divergence: when `code` is omitted, this Phase 1 impl sends
-/// `Close(1000, "")` (see module-level doc).  Wire-observable code on
-/// the remote will be 1000, not the spec's "no status received"
-/// (1005).
+/// For the bare-call status code defect, see the module's closing-handshake
+/// note (#11-websocket-close-absent-status).
 fn native_ws_close(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -855,13 +816,8 @@ fn native_ws_close(
     let id = require_websocket_this(ctx, this, "close")?;
 
     // ---- Code arg coercion + range check ----
-    // WebIDL `unsigned short` semantics — `ToNumber` then modulo-2^16
-    // truncation, no `[EnforceRange]`.  But the spec close algorithm
-    // says: "If code is present, but is neither an integer equal to
-    // 1000 nor an integer in the range 3000 to 4999, inclusive, throw
-    // an InvalidAccessError DOMException."  Coerce to u16 via
-    // ToUint16, then check the literal value (post-mod-2^16) against
-    // the spec's allowed ranges.
+    // This conversion lacks the binding's clamp and ties-to-even rounding
+    // (#11-webidl-integer-conversion-canonical).
     let (code, code_provided) = match args.first().copied() {
         None | Some(JsValue::Undefined) => (1000_u16, false),
         Some(v) => (super::super::coerce::to_uint16(ctx.vm, v)?, true),
@@ -893,11 +849,11 @@ fn native_ws_close(
         ));
     }
 
-    // ---- State transition + broker emit ----
-    // Snapshot current state + conn_id, transition, drop borrow before
+    // ---- State transition and worker command ----
+    // Snapshot the current state and command sender, transition, drop borrow before
     // touching `network_handle` (which is a separate field on
     // `VmInner`) — keeps the borrow ordering obvious.
-    let (was_terminal, conn_id) = {
+    let (was_terminal, commands) = {
         let hd = ctx.vm.host_data.as_deref_mut().ok_or_else(|| {
             VmError::type_error(
                 "Failed to execute 'close' on 'WebSocket': VM is not bound to a session",
@@ -914,25 +870,21 @@ fn native_ws_close(
             elidex_api_ws::WsReadyState::Closing | elidex_api_ws::WsReadyState::Closed
         );
         if !was_terminal {
-            // `transition_to` accepts Connecting/Open → Closing per the
-            // state-machine matrix at `WebSocketState::transition_to`
-            // (`host_data/engine_feature/realtime.rs`).  Both source states
-            // are legal here.
-            let _ = state.transition_to(elidex_api_ws::WsReadyState::Closing);
+            // WsReadyState::transition_to applies the §3.1 synchronous CLOSING transition.
+            let _ = state
+                .ready_state
+                .transition_to(elidex_api_ws::WsReadyState::Closing);
         }
-        (was_terminal, state.conn_id)
+        (was_terminal, state.commands.clone())
     };
     if was_terminal {
         // Idempotent close — already in CLOSING/CLOSED, drop the
-        // broker emit and return.
+        // worker command and return.
         return Ok(JsValue::Undefined);
     }
 
     if let Some(handle) = ctx.vm.network_handle.as_ref() {
-        let _ = handle.send(RendererToNetwork::WebSocketSend(
-            conn_id,
-            WsCommand::Close(code, reason),
-        ));
+        let _ = handle.send_ws_command(&commands, WsCommand::Close(code, reason));
     }
 
     Ok(JsValue::Undefined)

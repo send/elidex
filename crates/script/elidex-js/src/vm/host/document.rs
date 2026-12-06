@@ -202,11 +202,8 @@ pub(super) fn native_document_get_elements_by_class_name(
         return Ok(JsValue::Null);
     };
     let class_str = coerce_first_arg_to_string(ctx, args)?;
-    // ASCII whitespace per WHATWG DOM §4.2.6.2 + HTML §2.4.5.3
-    // ("ordered set parser"). Matches the element-side splitter in
-    // `LiveCollection`'s `ByClassNames` matcher; `split_whitespace`
-    // would split on Unicode whitespace (e.g. NBSP) the spec
-    // doesn't recognise as a token boundary.
+    // DOM §4.4 parses classNames with the ordered set parser (DOM §1.2).
+    // Split on ASCII whitespace so NBSP stays within a class name.
     let class_names: Vec<String> = class_str
         .split_ascii_whitespace()
         .map(str::to_owned)
@@ -317,7 +314,8 @@ impl super::super::VmInner {
             self.install_methods(proto_id, DOCUMENT_LIVE_COLLECTION_METHODS);
         }
         self.install_methods(proto_id, DOCUMENT_METHODS_POST_LIVE_COLLECTION);
-        // WHATWG DOM §4.4 / §6.1 / §6.4 traversal factories.  Slot
+        // WHATWG DOM §4.5 Interface Document factories (createRange /
+        // createNodeIterator / createTreeWalker).  Slot
         // `#11-traversal-and-range-pr-a2-bindings`.  Installed
         // separately to keep the document method tables stable.
         self.install_methods(proto_id, super::document_traversal::FACTORIES);

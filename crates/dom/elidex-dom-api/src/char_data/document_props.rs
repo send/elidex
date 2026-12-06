@@ -1,6 +1,6 @@
 //! Additional `Document` property handlers.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, PseudoElementMarker, TagType, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
@@ -249,10 +249,14 @@ impl DomApiHandler for GetBody {
     }
 }
 
-/// Collect text content from direct Text node children only (not descendants).
-fn child_text_content(entity: Entity, dom: &EcsDom) -> String {
+/// DOM `#concept-child-text-content`: concatenate the data of Text children in tree order.
+#[must_use]
+pub fn child_text_content(entity: Entity, dom: &EcsDom) -> String {
     let mut result = String::new();
-    for child in dom.children_iter(entity) {
+    for child in dom.child_list_uncapped(entity) {
+        if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+            continue;
+        }
         if let Ok(tc) = dom.world().get::<&TextContent>(child) {
             result.push_str(&tc.0);
         }

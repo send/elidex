@@ -185,9 +185,8 @@ pub(crate) enum ResponseType {
 }
 
 // ---------------------------------------------------------------------------
-// `init.*` enum-value parsing (WHATWG WebIDL §3.10.7 dictionary
-// member conversion: invalid enum strings throw TypeError; an
-// absent member falls through to the caller-provided default).
+// WebIDL §3.2.18 converts provided enum values and rejects invalid strings.
+// Dictionary member defaults are handled separately by §3.2.17.
 // ---------------------------------------------------------------------------
 
 /// Parse `init.mode`'s string into a [`RequestMode`].  Returns
@@ -592,7 +591,7 @@ pub(super) fn parse_url(vm: &VmInner, input: &str) -> Result<Url, VmError> {
 }
 
 /// Populate `headers_id` from a `HeadersInit`-shaped value
-/// (Headers / Record / Array-of-pairs / null / undefined).
+/// (Headers, record or sequence of pairs). Undefined leaves the list unchanged.
 /// Delegates to [`super::headers::fill_headers_from_init`] so the
 /// WHATWG §5.2 "fill a Headers object" algorithm lives in one
 /// place and name / value validation does not drift.

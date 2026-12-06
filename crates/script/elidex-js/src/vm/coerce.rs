@@ -313,7 +313,7 @@ pub(super) fn f64_to_uint32(n: f64) -> u32 {
     result
 }
 
-/// WebIDL `unsigned long long` coercion (§3.10.10) without
+/// WebIDL `unsigned long long` coercion (§3.2.4.8) without
 /// `[EnforceRange]` / `[Clamp]`.  Returns the value as `f64` because
 /// the engine stores numbers as `f64` and the result of the spec's
 /// modulo-2^64 operation may exceed `u64::MAX` when expressed in JS
@@ -344,8 +344,8 @@ pub(crate) fn f64_to_uint64_loose(n: f64) -> f64 {
         return 0.0;
     }
     let truncated = n.trunc();
-    // Per WebIDL §3.10.10 step 2 the result for `±0` is `+0`.  Inputs
-    // that fall through the early-return guard but `trunc` to a zero
+    // WebIDL §3.2.4.9 ConvertToInt returns positive zero for zero inputs.
+    // Inputs that fall through the early-return guard but truncate to zero
     // (e.g. `-0.5` → `-0.0`, `0.5` → `+0.0`) must normalise to `+0`
     // so `Object.is(e.loaded, 0) === true` rather than `-0`.  Without
     // this normalisation a small-magnitude negative `loaded` /
@@ -623,20 +623,9 @@ pub(crate) fn to_index_u32(
     Ok(as_u32)
 }
 
-/// ECMA-262 §7.1.23 `ToIndex` at full spec width — integer in
-/// `[0, 2^53)` (`Number.MAX_SAFE_INTEGER + 1`), else `RangeError`.
-/// Used by `BigInt.asIntN` / `asUintN` (`bits` argument) and the
-/// `ArrayBuffer` constructor (`length` argument); each caller wraps
-/// this with a thin adapter that handles their site-specific
-/// concerns (`Undefined → 0` on the BigInt path, the `usize::MAX`
-/// safety check on 32-bit hosts in the `ArrayBuffer` path).
-///
-/// Error messages share the
-/// `"{error_prefix}: {what} ..."` shape so callers can mirror V8's
-/// per-API formatting (`"Failed to construct 'ArrayBuffer'"`,
-/// `"BigInt"`, etc.).  The returned value satisfies
-/// `0 <= result < 2^53`, so the `truncated as u64` cast at the
-/// bottom is exact.
+/// `ToIndex` (ECMA-262 §7.1.24) applies `ToIntegerOrInfinity` (§7.1.5)
+/// and throws a `RangeError` if the result falls outside `[0, 2^53 − 1]`.
+/// The full range fits in a `u64`. Callers supply the error-message prefix.
 pub(crate) fn to_index_u64(
     ctx: &mut NativeContext<'_>,
     val: JsValue,

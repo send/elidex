@@ -155,11 +155,11 @@ pub enum ObjectKind {
     BigIntWrapper(BigIntId),
     /// Wrapper object for Symbol primitives.
     SymbolWrapper(SymbolId),
-    /// A Promise (ECMA-262 §27.2).  Holds the state machine (status + result)
+    /// A Promise (ECMA-262 §27.5).  Holds the state machine (status + result)
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
     /// Resolve/reject function bound to a specific Promise capability
-    /// (ECMA-262 §27.2.1.3).  Created synchronously by `new Promise(executor)`
+    /// (ECMA-262 CreateResolvingFunctions).  Created synchronously by `new Promise(executor)`
     /// and handed to the executor; settling is idempotent because subsequent
     /// invocations see `status != Pending` and become no-ops.
     PromiseResolver {
@@ -169,7 +169,7 @@ pub enum ObjectKind {
         is_reject: bool,
     },
     /// Aggregator state for `Promise.all` / `Promise.allSettled` / `Promise.any`
-    /// (ECMA-262 §27.2.4.1 / §27.2.4.2 / §27.2.4.3).  Shared across every
+    /// (ECMA-262 §27.5.4.1 / §27.5.4.2 / §27.5.4.3).  Shared across every
     /// per-item step; holds the output promise, the values vec (fulfilled
     /// results for all, `{status,value/reason}` objects for allSettled,
     /// rejection reasons for any), and the remaining counter.
@@ -214,12 +214,7 @@ pub enum ObjectKind {
     /// no-ops when either is `false` (DOM "set the canceled flag" for
     /// passive listeners and non-cancelable events, WHATWG DOM §2.2).
     ///
-    /// `composed_path` is the lazily-built JS array returned by
-    /// `composedPath()` — cached on first call so repeated invocations
-    /// observe identical array identity, per WHATWG DOM §2.9
-    /// (`composedPath()` returns the internal list, so the same Array
-    /// exotic object is returned — exposing a different array each
-    /// call would be spec-non-conforming).
+    /// Cached JS array used by composedPath() (#11-event-composed-path-fresh-array).
     Event {
         default_prevented: bool,
         propagation_stopped: bool,
@@ -1047,12 +1042,8 @@ pub enum ObjectKind {
     /// whose key was collected.
     #[cfg(feature = "engine")]
     TouchList,
-    /// `Range` instance (WHATWG DOM §4.4).  Live range whose
-    /// boundaries (`startContainer`/`startOffset` /
-    /// `endContainer`/`endOffset` / `owner_document`) live in the
-    /// engine-indep `LiveRangeRegistry` (registered at
-    /// `document.createRange()` / `new Range()`; unregistered at
-    /// GC sweep).  Carries only the monotonic registry ID inline.
+    /// Live Range (DOM §5.6). The registry holds its two boundary points and the
+    /// VM's fallback document. This wrapper holds the registry ID.
     ///
     /// GC contract: payload-free in trace terms.  The Range struct
     /// holds Entity refs (start/end containers + owner_document)
@@ -1062,10 +1053,11 @@ pub enum ObjectKind {
     /// `LiveRangeRegistry` so the registry doesn't leak.
     #[cfg(feature = "engine")]
     Range { range_id: u64 },
-    /// `StaticRange` instance (WHATWG DOM §4.5).  Eager / immutable
+    /// `StaticRange` instance (WHATWG DOM §5.5). Eager / immutable
     /// boundary holder — NOT registered in `LiveRangeRegistry`,
     /// boundaries are captured at construction time and may become
-    /// invalid as the tree mutates (`isValid()` validates lazily).
+    /// invalid as the tree mutates. The VM exposes the validity predicate through
+    /// `isValid()` (`#11-range-interface-prototype-chain`).
     ///
     /// GC contract: payload-free in trace terms.  Entity bits for
     /// `start_container` / `end_container` are ECS-managed; no
@@ -1083,7 +1075,7 @@ pub enum ObjectKind {
         /// `Entity` slots.
         bind_epoch: u32,
     },
-    /// `TreeWalker` instance (WHATWG DOM §6.4).  Stateful walker
+    /// `TreeWalker` instance (WHATWG DOM §6.2 Interface TreeWalker).  Stateful walker
     /// over a DOM subtree filtered by `whatToShow` + optional
     /// NodeFilter callback.  State (root / current node / filter
     /// callback ObjectId / active flag) lives in
@@ -1104,7 +1096,7 @@ pub enum ObjectKind {
     #[cfg(feature = "engine")]
     TreeWalker { walker_id: u64 },
     /// `NodeIterator` instance (WHATWG DOM §6.1).  Stateful pre-
-    /// order iterator with WHATWG §6.1 pre-removing-steps
+    /// order iterator with WHATWG DOM §6.1 NodeIterator pre-remove steps
     /// adjustment on DOM mutation.  State lives in
     /// `HostData::node_iterator_states_shared` (`Arc<Mutex<...>>`
     /// shared with `MutationBridge` so hook-fire path can adjust
@@ -1395,12 +1387,9 @@ pub enum ObjectKind {
     /// data-class as `wasm_module_storage`).
     #[cfg(feature = "engine")]
     CryptoKey,
-    /// `WebSocket` instance (WHATWG WebSockets §9.3).  Payload-free
-    /// brand; the per-instance state (4-state `readyState` + URL +
-    /// negotiated protocol/extensions + `bufferedAmount` +
-    /// `binaryType` + broker `conn_id` + `on{open,message,error,close}`
-    /// handler `ObjectId`s) lives in
-    /// `HostData::websocket_states` keyed by this `ObjectId`.
+    /// Payload-free brand for the WebSocket interface (WebSockets §3.1).
+    /// `HostData::websocket_states` holds the connection state for this
+    /// `ObjectId`. Handler registrations live in `VmInner::vm_event_listeners`.
     /// Reverse lookup from broker `conn_id` → `ObjectId` lives in
     /// `HostData::ws_conn_to_object` so the network drain (extended
     /// `VmInner::tick_network`) can route `WsEvent`s back to the
@@ -1411,8 +1400,7 @@ pub enum ObjectKind {
     /// gate / broker open all happen at construction time.  No
     /// "illegal constructor" stub (unlike `Crypto`).
     ///
-    /// GC contract: trace fan-out marks the 4 `on*` handler
-    /// `ObjectId`s held in the side-table entry; sweep tail prunes
+    /// The listener store roots the callbacks. The sweep prunes
     /// `websocket_states` + `ws_conn_to_object` for collected
     /// instances and emits a `RendererToNetwork::WebSocketClose` to
     /// the broker so the I/O thread terminates.  Side-tables are
@@ -1421,30 +1409,11 @@ pub enum ObjectKind {
     /// state must too).
     #[cfg(feature = "engine")]
     WebSocket,
-    /// `EventSource` instance (WHATWG HTML §9.2).  Payload-free
-    /// brand; the per-instance state (3-state `readyState` + URL +
-    /// `withCredentials` + sticky `lastEventId` + broker `conn_id` +
-    /// `on{open,message,error}` handler `ObjectId`s + minimal
-    /// `addEventListener` registry per `event_listeners:
-    /// HashMap<String, Vec<ObjectId>>`) lives in
-    /// `HostData::event_source_states` keyed by this `ObjectId`.
-    /// Reverse lookup from broker `conn_id` → `ObjectId` lives in
-    /// `HostData::sse_conn_to_object`.
-    ///
-    /// **Constructor is user-callable** (`new EventSource(url,
-    /// init?)`).  Unlike `WebSocket`, EventSource ships a minimal
-    /// `addEventListener(type, listener)` shim so spec-required
-    /// named-event delivery does not silently drop user data; full
-    /// `addEventListener` options (capture / once / signal) are
-    /// deferred to `#11-realtime-event-listeners`.
-    ///
-    /// GC contract: trace fan-out marks the 3 `on*` handler
-    /// `ObjectId`s plus every listener `ObjectId` across the
-    /// `event_listeners` registry; sweep tail prunes
-    /// `event_source_states` + `sse_conn_to_object` for collected
-    /// instances and emits a `RendererToNetwork::EventSourceClose`
-    /// to the broker.  Side-tables are cleared on `Vm::unbind`
-    /// (browsing-context scope).
+    /// Payload-free brand for EventSource (HTML §9.2.2). Connection state is
+    /// keyed by this ObjectId in `HostData::event_source_states`. The broker
+    /// connection ID maps back to the instance through `sse_conn_to_object`.
+    /// Event handlers and listener registrations live in `VmInner::vm_event_listeners`.
+    /// The shared listener store roots their callbacks.
     #[cfg(feature = "engine")]
     EventSource,
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the

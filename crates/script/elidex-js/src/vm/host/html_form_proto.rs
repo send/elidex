@@ -50,6 +50,9 @@
 use super::super::shape;
 use super::super::value::{JsValue, NativeContext, Object, ObjectKind, PropertyStorage, VmError};
 use super::super::{NativeFn, VmInner};
+use elidex_dom_api::element::enumerated_reflect::{
+    FORM_ENCTYPE_DEFAULT, FORM_ENCTYPE_VALUES, FORM_METHOD_DEFAULT, FORM_METHOD_VALUES,
+};
 
 use elidex_ecs::{Entity, NodeKind};
 use elidex_form::FormControlState;
@@ -268,14 +271,14 @@ fn form_get_method(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let Some(entity) = require_form_receiver(ctx, this, "method")? else {
-        return Ok(JsValue::String(ctx.vm.strings.intern("get")));
+        return Ok(JsValue::String(ctx.vm.strings.intern(FORM_METHOD_DEFAULT)));
     };
     let sid = super::element_attrs::enumerated_attr_reflect(
         ctx,
         entity,
         "method",
-        &["get", "post", "dialog"],
-        "get",
+        FORM_METHOD_VALUES,
+        FORM_METHOD_DEFAULT,
     );
     Ok(JsValue::String(sid))
 }
@@ -304,16 +307,15 @@ fn form_get_enctype(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    const DEFAULT: &str = "application/x-www-form-urlencoded";
     let Some(entity) = require_form_receiver(ctx, this, "enctype")? else {
-        return Ok(JsValue::String(ctx.vm.strings.intern(DEFAULT)));
+        return Ok(JsValue::String(ctx.vm.strings.intern(FORM_ENCTYPE_DEFAULT)));
     };
     let sid = super::element_attrs::enumerated_attr_reflect(
         ctx,
         entity,
         "enctype",
-        &[DEFAULT, "multipart/form-data", "text/plain"],
-        DEFAULT,
+        FORM_ENCTYPE_VALUES,
+        FORM_ENCTYPE_DEFAULT,
     );
     Ok(JsValue::String(sid))
 }

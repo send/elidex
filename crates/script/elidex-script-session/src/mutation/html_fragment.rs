@@ -90,7 +90,8 @@ pub fn apply_set_inner_html(
         allow_declarative_shadow: opts.allow_declarative_shadow,
         scripting_disabled: opts.scripting_disabled,
     };
-    let added = elidex_html_parser::parse_fragment_progressive(html, context, dom, parse_opts);
+    let added =
+        elidex_html_parser::parse_fragment_progressive_checked(html, context, dom, parse_opts)?;
 
     // HTML "set the inner HTML": for a `<template>` the parsed fragment
     // replaces the template's *content* fragment children (§4.12.3), not the
@@ -171,7 +172,9 @@ pub fn apply_set_outer_html(
     // connectedness is unchanged by it).
     let parent_was_connected = dom.is_connected(parent);
     let parse_opts = elidex_html_parser::ParseFragmentOptions::default();
-    let added = elidex_html_parser::parse_fragment_progressive(html, parent, dom, parse_opts);
+    let added =
+        elidex_html_parser::parse_fragment_progressive_checked(html, parent, dom, parse_opts)
+            .ok_or(OuterHtmlError::NoModificationAllowed)?;
     // The parsed roots come back detached; insert them in order before
     // `entity`, then unhook `entity`.
     for &node in &added {
@@ -205,8 +208,9 @@ pub(super) fn apply_insert_adjacent_html(
     let added = match position {
         "beforebegin" => {
             let parent = dom.get_parent(entity)?;
-            let nodes =
-                elidex_html_parser::parse_fragment_progressive(html, parent, dom, parse_opts);
+            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
+                html, parent, dom, parse_opts,
+            )?;
             for &node in &nodes {
                 let _ = dom.insert_before(parent, node, entity);
             }
@@ -214,8 +218,9 @@ pub(super) fn apply_insert_adjacent_html(
         }
         "afterbegin" => {
             let first_child = dom.get_first_child(entity);
-            let nodes =
-                elidex_html_parser::parse_fragment_progressive(html, entity, dom, parse_opts);
+            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
+                html, entity, dom, parse_opts,
+            )?;
             match first_child {
                 Some(ref_child) => {
                     for &node in &nodes {
@@ -231,8 +236,9 @@ pub(super) fn apply_insert_adjacent_html(
             nodes
         }
         "beforeend" => {
-            let nodes =
-                elidex_html_parser::parse_fragment_progressive(html, entity, dom, parse_opts);
+            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
+                html, entity, dom, parse_opts,
+            )?;
             for &node in &nodes {
                 let _ = dom.append_child(entity, node);
             }
@@ -241,8 +247,9 @@ pub(super) fn apply_insert_adjacent_html(
         "afterend" => {
             let parent = dom.get_parent(entity)?;
             let next = dom.get_next_sibling(entity);
-            let nodes =
-                elidex_html_parser::parse_fragment_progressive(html, parent, dom, parse_opts);
+            let nodes = elidex_html_parser::parse_fragment_progressive_checked(
+                html, parent, dom, parse_opts,
+            )?;
             match next {
                 // Constant ref_child preserves document order: insert A before
                 // ref → [... A ref], insert B before ref → [... A B ref].
@@ -285,6 +292,40 @@ mod tests {
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
+    }
+
+    #[test]
+    fn wide_inner_html_distinguishes_retained_child_from_stale_assignment() {
+        let mut dom = EcsDom::new();
+        let target = elem(&mut dom, "section");
+        let mut original = Vec::new();
+        for _ in 0..elidex_ecs::MAX_ANCESTOR_DEPTH {
+            let child = dom.create_comment_ownerless_fixture("");
+            assert!(dom.append_child(target, child));
+            original.push(child);
+        }
+        let tail = elem(&mut dom, "b");
+        assert!(dom.append_child(target, tail));
+        original.push(tail);
+        let root = dom
+            .attach_shadow(target, elidex_ecs::ShadowRootMode::Open)
+            .unwrap();
+        let slot = elem(&mut dom, "slot");
+        assert!(dom.append_child(root, slot));
+        dom.prepare_slot_projections();
+        let record =
+            apply_set_inner_html(&mut dom, target, "", SetInnerHtmlOptions::default()).unwrap();
+        let physical = dom.child_list_uncapped(target);
+        let shared = dom.checked_composed_children(slot);
+        dom.retire_root_projection_fixture(root);
+        assert_eq!(shared, dom.checked_composed_children(slot));
+        assert_eq!(shared, (physical.clone(), Ok(())));
+        // PM 1429: the writer currently leaves one child at this width
+        // (#11-capped-walker-deep-element-processing, L3). Compare the
+        // removal record and slot answers with the actual physical tree.
+        let mut observed = record.removed_nodes;
+        observed.extend(physical);
+        assert_eq!(observed, original);
     }
 
     #[test]

@@ -276,6 +276,6 @@ fn bigint_as_uint_n_coerces_string_arg() {
 
 #[test]
 fn bigint_as_int_n_fractional_bits_truncates() {
-    // ToIndex truncates: 8.5 → 8 (per §7.1.22 ToIntegerOrInfinity).
+    // `ToIndex` (ECMA-262 §7.1.24) calls `ToIntegerOrInfinity` (§7.1.5), which truncates 8.5 to 8.
     assert_eq!(eval_string("BigInt.asIntN(8.5, 127n).toString()"), "127");
 }

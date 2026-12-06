@@ -224,10 +224,25 @@ impl EcsDom {
         };
         if did_set {
             self.reconcile_attribute_derived_components(entity, name);
-            self.rev_version(entity);
+            self.advance_attribute_version(entity, name, old_value.as_deref(), Some(value));
             self.sync_cached_attr_value(entity, name, value);
+            self.slot_attribute_changed(entity, name, old_value.as_deref(), Some(value));
         }
         (did_set, old_value)
+    }
+
+    fn advance_attribute_version(
+        &mut self,
+        entity: Entity,
+        name: &str,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) {
+        if matches!(name, "slot" | "name") && old.unwrap_or_default() != new.unwrap_or_default() {
+            self.rev_version(entity);
+        } else {
+            self.rev_version_preserving_assignment(entity);
+        }
     }
 
     /// Keep any materialized `Attr` node (the entity `getAttributeNode(name)`
@@ -305,7 +320,7 @@ impl EcsDom {
             .ok()
             .and_then(|mut attrs| attrs.remove(name));
         self.reconcile_attribute_derived_components(entity, name);
-        self.rev_version(entity);
+        self.advance_attribute_version(entity, name, old_value.as_deref(), None);
         // Fire `MutationEvent::AttributeChange` ONLY when an attribute was
         // actually removed. DOM "remove an attribute by name" (§"remove an
         // attribute by name", step 2) removes — and thus queues a mutation
@@ -318,6 +333,7 @@ impl EcsDom {
         // attribute-filtered live collections — distinct from the
         // observable mutation record gated here.
         if old_value.is_some() {
+            self.slot_attribute_changed(entity, name, old_value.as_deref(), None);
             let event = MutationEvent::AttributeChange {
                 node: entity,
                 name,

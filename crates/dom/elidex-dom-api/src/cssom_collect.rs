@@ -362,4 +362,52 @@ mod tests {
              increment — the added rev_version bump must not dirty it"
         );
     }
+    #[test]
+    fn stylesheet_and_normalize_preserve_only_current_slot_evidence() {
+        let (mut dom, document) = dom_with_root();
+        let [(host, slot), (other, other_slot)] = [0, 1].map(|_| {
+            let host = dom.create_element_ownerless_fixture("section", Attributes::default());
+            assert!(dom.append_child(document, host));
+            let root = dom
+                .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+                .unwrap();
+            let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+            assert!(dom.append_child(root, slot));
+            (host, slot)
+        });
+        let link = append_loaded_link(&mut dom, host, "p {color:red}");
+        let a = dom.create_text_ownerless_fixture("a");
+        let b = dom.create_text_ownerless_fixture("b");
+        let peer = dom.create_text_ownerless_fixture("peer");
+        assert!(dom.append_child(host, a));
+        assert!(dom.append_child(host, b));
+        assert!(dom.append_child(other, peer));
+        dom.prepare_slot_projections();
+        let before = dom.slot_reader_work_fixture();
+        let builds = dom.slot_projection_work_fixture()[0];
+        write_back(link, "p {color:blue}", &mut SessionCore::new(), &mut dom);
+        assert_eq!(
+            dom.checked_composed_children(slot),
+            (vec![link, a, b], Ok(()))
+        );
+        assert_eq!(
+            dom.checked_composed_children(other_slot),
+            (vec![peer], Ok(()))
+        );
+        assert_eq!(dom.slot_reader_work_fixture(), before);
+        assert_eq!(dom.slot_projection_work_fixture()[0], builds);
+
+        crate::node_methods::Normalize::normalize_entity(host, &mut dom);
+        let after_writer = dom.slot_reader_work_fixture();
+        let fresh = dom.slot_projection_work_fixture()[0];
+        assert_eq!(
+            dom.checked_composed_children(other_slot),
+            (vec![peer], Ok(()))
+        );
+        assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
+        assert_eq!(dom.slot_reader_work_fixture(), after_writer);
+        assert_eq!(dom.slot_projection_work_fixture()[0], fresh);
+        dom.rev_version(host);
+        assert_eq!(dom.checked_composed_children(slot), (vec![link, a], Ok(())));
+    }
 }

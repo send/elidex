@@ -501,6 +501,8 @@ fn internalize(
 /// is correct); only the one-shot wrapper blob is kept out of the pool.
 #[cfg(feature = "engine")]
 pub(in crate::vm) fn parse_json_str(vm: &mut VmInner, source: &str) -> Result<JsValue, VmError> {
+    #[cfg(test)]
+    crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::JsonParse)?;
     let text: Vec<u16> = source.encode_utf16().collect();
     let mut parser = JsonParser::new(&text);
     let mut ctx = NativeContext::new_call(vm);

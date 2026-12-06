@@ -4,6 +4,7 @@
 
 use super::tests::{elem, expect_one, fragment_of};
 use super::*;
+use elidex_ecs::Attributes;
 
 #[test]
 fn apply_replace_all_clears_then_inserts_single_combined_record() {
@@ -211,4 +212,168 @@ fn apply_layer_rejects_shadow_root_as_inserted_node() {
     // crucially `apply_replace_all` did NOT clear `other`'s children before rejecting.
     assert!(dom.is_shadow_root(sr), "shadow root still a shadow root");
     assert_eq!(dom.children(other), vec![kid], "other left intact");
+}
+
+#[test]
+fn replace_all_revalidates_pending_removals_after_dispatch() {
+    use elidex_ecs::{MutationDispatcher, MutationEvent};
+
+    struct DamageNext {
+        first: Entity,
+        next: Entity,
+    }
+    impl MutationDispatcher for DamageNext {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if matches!(event, MutationEvent::Remove { node, .. } if *node == self.first) {
+                // PM 1426 detection fixture: a callback changes a pending edge.
+                dom.set_slot_predecessor_fixture(self.next, Some(self.first));
+            }
+        }
+    }
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let first = elem(&mut dom, "b");
+    let middle = elem(&mut dom, "u");
+    let next = elem(&mut dom, "i");
+    let fresh = elem(&mut dom, "u");
+    assert!(dom.append_child(parent, first));
+    assert!(dom.append_child(parent, middle));
+    assert!(dom.append_child(parent, next));
+    dom.set_mutation_dispatcher(Box::new(DamageNext { first, next }));
+    let record = expect_one(apply_replace_all(&mut dom, parent, Some(fresh)));
+    assert_eq!(record.removed_nodes, [first]);
+    assert!(record.added_nodes.is_empty());
+    assert_eq!((record.previous_sibling, record.next_sibling), (None, None));
+    assert_eq!(dom.get_parent(middle), Some(parent));
+    assert_eq!(dom.get_parent(next), Some(parent));
+    assert_eq!(dom.get_parent(fresh), None);
+}
+
+#[test]
+fn replace_all_callback_requested_edit_has_its_own_after_drain_record() {
+    use elidex_ecs::{MutationDispatcher, MutationEvent};
+    use std::sync::{Arc, Mutex};
+    struct RequestEdit {
+        removed: Entity,
+        next: Mutation,
+        queued: Arc<Mutex<Vec<Mutation>>>,
+    }
+    impl MutationDispatcher for RequestEdit {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, _dom: &mut EcsDom) {
+            if matches!(event, MutationEvent::Remove { node, .. } if *node == self.removed) {
+                // Normal dispatcher contract: the consumer requests its edit for after-drain.
+                self.queued.lock().unwrap().push(self.next.clone());
+            }
+        }
+    }
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let old = elem(&mut dom, "i");
+    let other = elem(&mut dom, "section");
+    assert!(dom.append_child(parent, old));
+    let queued = Arc::new(Mutex::new(Vec::new()));
+    dom.set_mutation_dispatcher(Box::new(RequestEdit {
+        removed: old,
+        next: Mutation::AppendChild {
+            parent: other,
+            child: old,
+        },
+        queued: Arc::clone(&queued),
+    }));
+    let combined = expect_one(apply_replace_all(&mut dom, parent, None));
+    assert_eq!(combined.removed_nodes, [old]);
+    assert_eq!(dom.get_parent(old), None);
+    let mut session = crate::SessionCore::new();
+    for mutation in queued.lock().unwrap().drain(..) {
+        session.record_mutation(mutation);
+    }
+    let independent = expect_one(session.flush(&mut dom));
+    assert_eq!(independent.target, other);
+    assert_eq!(independent.added_nodes, [old]);
+    assert_eq!(dom.get_parent(old), Some(other));
+}
+
+#[test]
+fn fragment_replacement_retains_only_earned_records_on_interruption() {
+    use elidex_ecs::{MutationDispatcher, MutationEvent};
+    struct DamageTail {
+        first: Entity,
+        next: Entity,
+    }
+    impl MutationDispatcher for DamageTail {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            if matches!(event, MutationEvent::Remove { node, .. } if *node == self.first) {
+                dom.set_slot_predecessor_fixture(self.next, Some(self.first));
+            }
+        }
+    }
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let old = elem(&mut dom, "b");
+    let first = elem(&mut dom, "i");
+    let next = elem(&mut dom, "span");
+    let fragment = fragment_of(&mut dom, &[first, next]);
+    assert!(dom.append_child(parent, old));
+    dom.set_mutation_dispatcher(Box::new(DamageTail { first, next }));
+    let (ok, records) = apply_replace_child_checked(&mut dom, parent, fragment, old);
+    assert!(!ok);
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        (records[0].target, &records[0].removed_nodes[..]),
+        (fragment, &[first][..])
+    );
+    assert_eq!(
+        (records[1].target, &records[1].removed_nodes[..]),
+        (parent, &[old][..])
+    );
+    assert!(records.iter().all(|record| record.added_nodes.is_empty()));
+    assert_eq!(dom.get_parent(next), Some(fragment));
+    assert_eq!(dom.get_parent(first), None);
+}
+
+#[test]
+fn malformed_fragment_replacement_keeps_old_child_and_generations() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let old = elem(&mut dom, "b");
+    let member = elem(&mut dom, "i");
+    let fragment = fragment_of(&mut dom, &[member]);
+    assert!(dom.append_child(parent, old));
+    dom.set_slot_predecessor_fixture(member, Some(old));
+    let before = dom.inclusive_descendants_version(parent);
+    let (complete, records) = apply_replace_child_checked(&mut dom, parent, fragment, old);
+    assert!(!complete && records.is_empty());
+    assert_eq!(dom.get_parent(old), Some(parent));
+    assert_eq!(dom.get_parent(member), Some(fragment));
+    assert!(dom.inclusive_descendants_version(parent) > before);
+}
+
+#[test]
+fn disputed_source_prevents_adoption_and_all_destination_links() {
+    for operation in 0..4 {
+        let mut dom = EcsDom::new();
+        let source_doc = dom.create_document_root();
+        let target_doc = dom.create_document_node();
+        let source_owner = dom.node_document_for_new_nodes(source_doc);
+        let target_owner = dom.node_document_for_new_nodes(target_doc);
+        let source = dom.create_element_with_owner("section", Attributes::default(), source_owner);
+        let child = dom.create_element_with_owner("i", Attributes::default(), source_owner);
+        let parent = dom.create_element_with_owner("div", Attributes::default(), target_owner);
+        let old = dom.create_element_with_owner("b", Attributes::default(), target_owner);
+        assert!(dom.append_child(source, child));
+        assert!(dom.append_child(parent, old));
+        dom.set_slot_predecessor_fixture(child, Some(child));
+        let before = dom.inclusive_descendants_version(target_doc);
+        let (complete, records) = match operation {
+            0 => apply_adopt_node_checked(&mut dom, child, target_doc),
+            1 => apply_insertion(&mut dom, parent, child, None),
+            2 => apply_insertion(&mut dom, parent, child, Some(old)),
+            _ => apply_replace_child_checked(&mut dom, parent, child, old),
+        };
+        assert!(!complete && records.is_empty());
+        assert_eq!(dom.get_parent(child), Some(source));
+        assert_eq!(dom.node_document(child), Some(source_doc));
+        assert_eq!(dom.children(parent), [old]);
+        assert!(dom.inclusive_descendants_version(target_doc) > before);
+    }
 }

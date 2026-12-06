@@ -12,6 +12,11 @@ pub mod paint_order;
 pub mod positioned;
 pub mod source_progress;
 
+// First used by the P-A0 selector after this standalone prerequisite lands.
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "source_progress/ordered_map.rs"]
+mod ordered_map;
+
 use std::cell::RefCell;
 
 use elidex_ecs::{EcsDom, Entity};

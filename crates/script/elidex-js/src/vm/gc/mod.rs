@@ -47,7 +47,7 @@ mod trace;
 #[cfg(test)]
 mod tests;
 
-use super::coroutine_types::FrameCompletion;
+use super::coroutine_types::{FrameCompletion, ReactionOwner, ReactionTarget};
 use super::frame::{CallFrame, FrameKind, HandlerEntry, Upvalue, UpvalueState};
 use super::value::{CallMode, FuncId, JsValue, ObjectId, UpvalueId};
 
@@ -100,6 +100,27 @@ pub(super) fn mark_object(id: ObjectId, obj_marks: &mut [u64], work: &mut Vec<u3
     if !bit_get(obj_marks, idx) {
         bit_set(obj_marks, idx);
         work.push(idx);
+    }
+}
+
+/// Mark the ids a promise reaction's target holds: the derived capability,
+/// or the internal owner (plan P0a-1 §5.5).  Called from the queued-reaction
+/// root (`roots.rs`) and a pending promise's reaction lists (`trace.rs`).
+/// The matches are exhaustive with no wildcard, so a new target or owner
+/// variant does not compile without an arm.
+pub(super) fn mark_reaction_target(
+    target: ReactionTarget,
+    obj_marks: &mut [u64],
+    work: &mut Vec<u32>,
+) {
+    match target {
+        ReactionTarget::Capability(cap) => mark_object(cap, obj_marks, work),
+        ReactionTarget::Internal(owner) => match owner {
+            ReactionOwner::AsyncFunction { gen } => mark_object(gen, obj_marks, work),
+            ReactionOwner::Promise(p) => mark_object(p, obj_marks, work),
+            #[cfg(feature = "engine")]
+            ReactionOwner::Stream(stream_id) => mark_object(stream_id, obj_marks, work),
+        },
     }
 }
 

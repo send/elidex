@@ -122,6 +122,6 @@ impl EcsDom {
         if let Some(doc) = owner {
             builder.add(AssociatedDocument(doc));
         }
-        self.world.spawn(builder.build())
+        self.spawn_with_link_revision(builder.build())
     }
 }

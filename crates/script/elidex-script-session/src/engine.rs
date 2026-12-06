@@ -13,14 +13,16 @@ use crate::event_listener::ListenerId;
 use crate::host_effects::{IdbVersionChangeRequest, ParentMessage, StorageChange};
 use crate::mutation::MutationRecord;
 use crate::navigation::{HistoryAction, HistoryStepEvents, NavigationRequest, WindowOpenIntent};
+use crate::outcome::ScriptFailure;
 use crate::session::SessionCore;
 
 /// Result of evaluating a script.
 #[derive(Clone, Debug)]
 pub struct EvalResult {
-    /// `true` if the script completed without error.
-    pub success: bool,
-    /// Error message if the script failed, `None` if success.
+    /// `Ok` if the script completed, `Err` if it failed (its message is in
+    /// `error`).
+    pub outcome: Result<(), ScriptFailure>,
+    /// Error message if the script failed, `None` if it completed.
     pub error: Option<String>,
 }
 
@@ -75,6 +77,14 @@ pub trait ScriptEngine {
     /// handler*) before resolving the callable; plain `addEventListener`
     /// listeners are not reconciled. There is no §8.1.3.4 check at invocation
     /// (step 1 of the processing algorithm is WebDriver BiDi, vacuous here).
+    ///
+    /// Returns `Err(ScriptFailure)` when the listener's call failed; the
+    /// engine has reported the error (WHATWG DOM §2.9 *inner invoke* step
+    /// 2.13.1: *report an exception*; the engine's reporting is scoped in
+    /// `VmInner::report_exception` of `elidex-js`) before returning. A listener that no longer resolves is not
+    /// called and returns `Ok(())` (step 2: only listeners whose removed is
+    /// false).
+    #[must_use = "the dispatch loop consumes the listener's outcome (DOM §2.9 inner invoke step 2.13)"]
     fn call_listener(
         &mut self,
         listener_id: ListenerId,
@@ -83,7 +93,7 @@ pub trait ScriptEngine {
         passive: bool,
         is_handler: bool,
         ctx: &mut ScriptContext<'_>,
-    );
+    ) -> Result<(), ScriptFailure>;
 
     /// Remove the engine-side callback for a listener (e.g. from `HostBridge`).
     ///

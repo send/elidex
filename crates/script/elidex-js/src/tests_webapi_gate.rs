@@ -94,7 +94,7 @@ fn storage_event_is_function(
         "globalThis.ok = (typeof StorageEvent === 'function');",
         &mut ctx,
     );
-    assert!(r.success, "eval failed");
+    assert!(r.outcome.is_ok(), "eval failed");
     global_true(engine, "ok")
 }
 
@@ -140,7 +140,7 @@ fn new_with_mode_constructs_every_mode() {
         let (mut engine, mut session, mut dom, doc) = fresh(mode);
         let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
         let r = ScriptEngine::eval(&mut engine, "globalThis.ran = true;", &mut ctx);
-        assert!(r.success, "{mode:?}: basic eval failed");
+        assert!(r.outcome.is_ok(), "{mode:?}: basic eval failed");
         assert!(
             global_true(&mut engine, "ran"),
             "{mode:?}: eval side effect lost"
@@ -161,7 +161,7 @@ fn storage_window_seams_present(
             && ('onstorage' in globalThis));",
         &mut ctx,
     );
-    assert!(r.success, "eval failed");
+    assert!(r.outcome.is_ok(), "eval failed");
     global_true(engine, "ok")
 }
 

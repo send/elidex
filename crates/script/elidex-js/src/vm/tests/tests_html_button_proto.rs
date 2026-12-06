@@ -149,9 +149,8 @@ fn button_brand_check_throws_on_non_button_receiver() {
     assert_eq!(out, "type");
 }
 
-// `<button>.formMethod` enumerated reflection (HTML §4.10.5.4) —
-// missing- and invalid-value defaults are both `""` (the no-override
-// sentinel), distinct from `<form>.method` whose default is `"get"`.
+// HTML §2.6.1 DOMString getter steps 4.1–4.2 reflect the state defined
+// by §4.10.19.6: missing has no state, invalid has a canonical keyword.
 #[test]
 fn button_form_method_default_when_missing_is_empty_string() {
     let out = run("var b = document.createElement('button'); b.formMethod;");
@@ -166,10 +165,10 @@ fn button_form_method_canonicalises_uppercase_to_lowercase() {
 }
 
 #[test]
-fn button_form_method_invalid_falls_back_to_empty_string() {
+fn button_form_method_invalid_reflects_get() {
     let out = run("var b = document.createElement('button'); \
          b.setAttribute('formmethod', 'bogus'); b.formMethod;");
-    assert_eq!(out, "");
+    assert_eq!(out, "get");
 }
 
 #[test]
@@ -186,8 +185,8 @@ fn button_form_enctype_canonicalises_multipart() {
 }
 
 #[test]
-fn button_form_enctype_invalid_falls_back_to_empty_string() {
+fn button_form_enctype_invalid_reflects_urlencoded() {
     let out = run("var b = document.createElement('button'); \
          b.setAttribute('formenctype', 'application/json'); b.formEnctype;");
-    assert_eq!(out, "");
+    assert_eq!(out, "application/x-www-form-urlencoded");
 }

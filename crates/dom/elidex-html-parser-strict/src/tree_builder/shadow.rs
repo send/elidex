@@ -65,7 +65,7 @@ fn shadow_init_from_attrs(attrs: &[(String, String)]) -> Option<ShadowInit> {
     })
 }
 
-impl TreeBuilder {
+impl TreeBuilder<'_> {
     /// WHATWG HTML §13.2.6.4.4 — the `<template>` start tag algorithm, shared by
     /// every mode that processes `<template>` "using the rules for the in head
     /// insertion mode".

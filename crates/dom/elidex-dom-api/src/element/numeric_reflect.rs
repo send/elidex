@@ -1,66 +1,12 @@
-//! HTML §"reflect" non-negative-integer parser
-//! (slot `#11-tags-T2a-url-bearing`).
-//!
-//! WHATWG HTML §2.3.4.2 ("Rules for parsing non-negative integers")
-//! specifies the algorithm used by IDL `unsigned long` reflect
-//! attributes — most notably `<img>.width` / `<img>.height`.  The
-//! algorithm is:
-//!
-//! 1. Skip ASCII whitespace.
-//! 2. Optional leading `+`.
-//! 3. Take the maximal *leading* run of ASCII digits.  Trailing
-//!    non-digit garbage (e.g. `"100px"` → `100`) is ignored — it does
-//!    not fail the parse (HTML "rules for parsing non-negative integers"; legacy CSS
-//!    pixel-suffixed reflect attributes).
-//! 4. On overflow, saturate at `u32::MAX`.
-//! 5. If no digits were collected (empty after trim, leading non-digit
-//!    such as `-` or a letter), return `0` — the IDL default for
-//!    unsigned-long reflects.
-//!
-//! ## Layering
-//!
-//! Engine-independent.  Used by `<img>.width` / `<img>.height` getters
-//! in the T2a slot; setters serialise via `u32::to_string()` and write
-//! back through `EcsDom::set_attribute`.
+//! HTML numeric content-attribute reflection helpers.
 
 /// Parse a content-attribute string per HTML's "rules for parsing
 /// non-negative integers" (HTML §2.3.4.2).  Takes the maximal leading
 /// run of ASCII digits (so `"100px"` → `100`); returns `0` when no
 /// digits are present, and saturates at `u32::MAX` on overflow.
 pub fn parse_unsigned_long(raw: &str) -> u32 {
-    // Skip leading ASCII whitespace.
-    let trimmed = raw.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    // Optional leading `+`.
-    let after_sign = trimmed.strip_prefix('+').unwrap_or(trimmed);
-    // Collect leading digits.
-    let digit_end = after_sign
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_digit())
-        .map_or(after_sign.len(), |(idx, _)| idx);
-    let digits = &after_sign[..digit_end];
-    if digits.is_empty() {
-        return 0;
-    }
-    // u32 saturating parse.
-    digits.parse::<u64>().map_or(u32::MAX, |n| {
-        if n > u64::from(u32::MAX) {
-            u32::MAX
-        } else {
-            #[allow(clippy::cast_possible_truncation)]
-            // Bounds-checked above: n ≤ u32::MAX.
-            (n as u32)
-        }
-    })
+    elidex_plugin::html_integer::parse_html_u32(raw).unwrap_or(0)
 }
-
-/// `i32::MAX` as `u64` — bound for the positive-magnitude saturation
-/// in [`parse_long_or_default`] and the i32 cast guard in
-/// [`js_number_to_i32_saturating`].
-const I32_MAX_AS_U64: u64 = i32::MAX as u64;
-
-/// Absolute value of `i32::MIN` as `u64` (`2^31`).  Distinct from
-/// [`I32_MAX_AS_U64`] (`2^31 - 1`) by exactly one.
-const I32_MIN_MAGNITUDE: u64 = I32_MAX_AS_U64 + 1;
 
 /// Parse a string per HTML's "rules for parsing integers" (§2.3.4.1
 /// Signed integers), returning the signed value or `None` when no
@@ -86,47 +32,8 @@ const I32_MIN_MAGNITUDE: u64 = I32_MAX_AS_U64 + 1;
 /// "tabindex value is non-null" — callers that want a default layer it
 /// on top.
 pub fn parse_integer(input: &str) -> Option<i32> {
-    let trimmed = input.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    let (negative, after_sign) = if let Some(rest) = trimmed.strip_prefix('-') {
-        (true, rest)
-    } else if let Some(rest) = trimmed.strip_prefix('+') {
-        (false, rest)
-    } else {
-        (false, trimmed)
-    };
-    let digit_end = after_sign
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_digit())
-        .map_or(after_sign.len(), |(idx, _)| idx);
-    let digits = &after_sign[..digit_end];
-    if digits.is_empty() {
-        return None;
-    }
-    // Parse magnitude as u64 to allow detecting overflow against
-    // both i32 bounds without sign-flip-on-i32::MIN UB.
-    let Ok(magnitude) = digits.parse::<u64>() else {
-        // Magnitude exceeds u64::MAX — saturate to the matching i32 bound.
-        return Some(if negative { i32::MIN } else { i32::MAX });
-    };
-    let value = if negative {
-        if magnitude >= I32_MIN_MAGNITUDE {
-            i32::MIN
-        } else {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-            // Bounds-checked above: magnitude < 2^31, so the i64 → i32
-            // cast is lossless and the negation does not overflow i32.
-            let v = -(magnitude as i64 as i32);
-            v
-        }
-    } else if magnitude > I32_MAX_AS_U64 {
-        i32::MAX
-    } else {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-        // Bounds-checked above: magnitude ≤ i32::MAX.
-        let v = magnitude as i32;
-        v
-    };
-    Some(value)
+    let n = elidex_plugin::html_integer::parse_html_integer(input)?;
+    Some(i32::try_from(n).unwrap_or(if n < 0 { i32::MIN } else { i32::MAX }))
 }
 
 /// Parse a content-attribute value per HTML's "rules for parsing

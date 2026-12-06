@@ -359,7 +359,7 @@ pub fn resolve_explicit_height(
 #[must_use]
 pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
     let raw = dom.composed_children(entity);
-    flatten_contents(dom, &raw)
+    flatten_contents_impl(dom, &raw, 0)
 }
 
 /// Flatten `display: contents` entities in a child list.
@@ -376,7 +376,7 @@ pub fn flatten_contents(dom: &EcsDom, children: &[Entity]) -> Vec<Entity> {
     flatten_contents_impl(dom, children, 0)
 }
 
-fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u32) -> Vec<Entity> {
+pub(crate) fn flatten_contents_impl(dom: &EcsDom, children: &[Entity], depth: u32) -> Vec<Entity> {
     let mut result = Vec::with_capacity(children.len());
     if depth >= MAX_LAYOUT_DEPTH {
         return result;
@@ -460,4 +460,49 @@ pub(crate) fn replaced_size(
             }
         })
     })
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    #[test]
+    fn flattened_layout_shares_one_projection_across_sibling_slots() {
+        for n in [16, 32] {
+            let mut dom = EcsDom::new();
+            let element = |dom: &mut EcsDom, tag| {
+                dom.create_element_ownerless_fixture(tag, elidex_ecs::Attributes::default())
+            };
+            let host = element(&mut dom, "section");
+            let root = dom
+                .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+                .unwrap();
+            let mut expected = Vec::new();
+            for i in 0..n {
+                let slot = element(&mut dom, "slot");
+                let child = element(&mut dom, "span");
+                dom.set_attribute(slot, "name", &i.to_string());
+                dom.set_attribute(child, "slot", &i.to_string());
+                dom.world_mut()
+                    .insert_one(
+                        slot,
+                        ComputedStyle {
+                            display: Display::Contents,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert!(dom.append_child(root, slot));
+                assert!(dom.append_child(host, child));
+                expected.push(child);
+            }
+            dom.prepare_slot_projections();
+            let before = dom.slot_work_fixture();
+            let readers = dom.slot_reader_work_fixture();
+            assert_eq!(composed_children_flat(&dom, host), expected);
+            let after = dom.slot_work_fixture();
+            assert_eq!(after[1], before[1]);
+            assert_eq!(dom.slot_reader_work_fixture(), readers);
+            assert_eq!(after[2], before[2]);
+        }
+    }
 }

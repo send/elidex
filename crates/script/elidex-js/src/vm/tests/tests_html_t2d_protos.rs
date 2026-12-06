@@ -377,10 +377,8 @@ fn details_open_setter_fires_toggle_event() {
 
 #[test]
 fn details_open_setter_idempotent_no_double_fire() {
-    // State unchanged → no event (HTML §4.11.1.5 — both attribute
-    // write and ToggleEvent fire skipped when prior == new).  Lesson
-    // #209 (state-machine reset-hook companion) — verify the
-    // pristine-mode path stays a no-op.
+    // HTML §4.11.1 queues a toggle event task only when the open attribute
+    // changes presence. These repeated writes leave the element open.
     let out = run("var d = document.createElement('details'); \
          d.open = true; \
          var count = 0; \
@@ -1050,9 +1048,8 @@ fn meter_value_setter_serialises_negative_zero_as_zero() {
 
 #[test]
 fn progress_value_setter_rejects_non_finite() {
-    // WebIDL §3.10.5: restricted `double` setter throws TypeError
-    // on NaN / ±Infinity.  HTML §4.10.14 declares `<progress>.value`
-    // as plain `double` (not `unrestricted double`).
+    // WebIDL §3.2.7 rejects NaN and both infinities with TypeError.
+    // HTML §4.10.13 declares `progress.value` as `double`.
     let out = run("var p = document.createElement('progress'); \
          try { p.value = NaN; 'no-throw'; } catch (e) { 'TypeError'; }");
     assert_eq!(out, "TypeError");

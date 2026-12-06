@@ -67,11 +67,8 @@ fn slotchange_dedup_per_drain() {
 }
 
 #[test]
-fn slotchange_not_fired_when_assign_validation_fails() {
-    // Named-mode shadow root → `EcsDom::slot_assign` returns
-    // `NotManualMode`, no signal is queued, no event fires.  Cannot
-    // reuse `MANUAL_SLOT_PRELUDE` since this test needs a Named-mode
-    // shadow; inline the setup.
+fn named_assignment_with_unchanged_membership_does_not_signal() {
+    // Named distribution already published the default slot's member.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();

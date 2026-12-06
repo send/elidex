@@ -1,4 +1,4 @@
-//! Promise tests (ECMA-262 §27.2).
+//! Promise tests (ECMA-262 §27.5).
 //!
 //! Covers the commit-1 surface: Promise constructor, static `resolve`/`reject`,
 //! `prototype.then`/`catch`, and microtask-driven reaction dispatch at
@@ -174,7 +174,8 @@ fn promise_constructor_executor_throw_rejects() {
 
 #[test]
 fn promise_idempotent_settle() {
-    // Spec §27.2.1.3: once settled, subsequent resolve/reject are no-ops.
+    // ECMA-262 CreateResolvingFunctions (resolve step 2.a / reject step 4.a):
+    // once settled, subsequent resolve/reject are no-ops.
     assert_eq!(
         eval_global_number(
             "globalThis.x = 0; \
@@ -188,7 +189,7 @@ fn promise_idempotent_settle() {
 
 #[test]
 fn promise_self_resolution_rejects_with_typeerror() {
-    // §27.2.1.3.2 step 7: resolving a promise with itself ⇒ the promise
+    // CreateResolvingFunctions, resolve step 2.d: resolving a promise with itself ⇒ the promise
     // rejects with a fresh TypeError.  Verify both the `.name` and the
     // message shape.
     assert_eq!(
@@ -512,12 +513,9 @@ fn promise_any_empty_rejects_immediately() {
 
 #[test]
 fn promise_any_aggregate_error_has_own_name_matching_ctor_path() {
-    // Regression for PR2.5 round 7: `build_aggregate_error` (used by
-    // Promise.any's internal rejection) now installs own `.name` as
-    // METHOD, matching what `new AggregateError(...)` produces via
-    // the constructor path.  Per §27.2.4.3 step 3.c Promise.any
-    // invokes `Construct(%AggregateError%, ...)`, so this parity is
-    // observable via own-property reflection.
+    // This fixture pins the VM’s own `name` until NativeError E2
+    // (`#11-vm-native-error-prototypes`). The AggregateError created in either
+    // zero-count branch of PerformPromiseAny (§27.5.4.3.1) inherits `name`.
     assert_eq!(
         eval_global_string(
             "globalThis.out = ''; \
@@ -602,9 +600,8 @@ fn aggregate_error_prototype_chain() {
 
 #[test]
 fn aggregate_error_accepts_any_iterable() {
-    // Per §20.5.7.1 step 3, the first argument is iterated via the
-    // iterator protocol — any iterable (including generator output)
-    // works.
+    // AggregateError (ECMA-262 §20.5.7.1.1 step 5) calls GetIterator(errors, sync)
+    // and passes the iterator record to IteratorToList. Here the generator yields 'a' and 'b'.
     assert_eq!(
         eval_string(
             "function* g() { yield 'a'; yield 'b'; } \
@@ -642,9 +639,8 @@ fn aggregate_error_message_own_property_is_non_enumerable() {
 
 #[test]
 fn aggregate_error_errors_own_property_is_non_enumerable() {
-    // §20.5.7.3: `.errors` on an AggregateError instance is
-    // `{writable, configurable, ¬enumerable}`.  Covers both the
-    // constructor path and (indirectly) the Promise.any build path.
+    // AggregateError (ECMA-262 §20.5.7.1.1 step 6) defines the new instance’s
+    // own errors property as writable, configurable, and non-enumerable.
     assert!(eval_bool(
         "Object.getOwnPropertyDescriptor(new AggregateError([1,2]), 'errors').writable \
          && Object.getOwnPropertyDescriptor(new AggregateError([1,2]), 'errors').configurable \
@@ -701,9 +697,8 @@ fn error_call_with_explicit_receiver_does_not_mutate_it() {
 
 #[test]
 fn aggregate_error_callable_without_new() {
-    // §20.5.7.1 step 1-2: AggregateError is callable — calling without
-    // `new` must still produce a fresh AggregateError instance, not
-    // return undefined or pollute globalThis.
+    // AggregateError (ECMA-262 §20.5.7.1.1 steps 1–2) uses the active function
+    // as newTarget on a bare call and allocates a fresh object with OrdinaryCreateFromConstructor.
     assert!(eval_bool(
         "var e = AggregateError([1, 2], 'm'); \
          e instanceof AggregateError && e instanceof Error \
@@ -781,7 +776,7 @@ fn promise_finally_runs_on_reject_and_preserves_reason() {
 
 #[test]
 fn promise_finally_throw_overrides_reason() {
-    // Spec §27.2.5.3: if `onFinally` itself throws, the derived promise
+    // Spec §27.5.5.3: if `onFinally` itself throws, the derived promise
     // rejects with that error, overriding the original outcome.
     assert_eq!(
         eval_global_number(
@@ -877,15 +872,16 @@ fn promise_chain_dispatched_in_separate_microtasks() {
     );
 }
 
-// ─── [[AlreadyResolved]] semantics (§27.2.1.3 step 2) ────────────────────
+// ─── promiseOrEmpty semantics (CreateResolvingFunctions resolve 2.a / reject 4.a) ───
 
 #[test]
 fn resolver_reject_after_resolve_of_pending_thenable_is_noop() {
     // `resolve(p)` where p is a pending Promise adopts p: the outer stays
     // Pending until p settles.  Any *subsequent* call to either resolver
     // must be a no-op, even though `status` is still Pending.  Without the
-    // AlreadyResolved flag, the late `reject('late')` would incorrectly
-    // reject the outer promise (spec §27.2.1.3 step 2).
+    // already-resolved flag (the spec's emptied promiseOrEmpty record), the late
+    // `reject('late')` would incorrectly reject the outer promise
+    // (CreateResolvingFunctions, reject step 4.a).
     assert_eq!(
         eval_global_string(
             "globalThis.log = 'pending'; \
@@ -921,9 +917,28 @@ fn resolver_second_resolve_is_noop() {
 
 #[test]
 fn promise_ctor_requires_new() {
-    // ECMA-262 §27.2.3.1 step 1 — Promise ctor mandate is structurally
-    // identical to WebIDL §3.7.1 step 1.2, unified under
-    // `CallShape::ConstructorOnly`.  Plan-memo
-    // `m4-12-pr-vm-native-constructor-only-flag-plan.md` §5 site #66.
+    // Promise(executor), ECMA-262 §27.5.3.1 step 1: an undefined NewTarget throws TypeError.
     super::assert_ctor_requires_new("Promise(function(){})", "Promise");
+}
+
+// ─── The settle gate (P0a-1 §5.5 "An owner already final") ─────────────
+
+#[test]
+fn settle_gate_applies_once_then_reports_already_final() {
+    use crate::vm::natives_promise::{create_promise, settle_promise_gated, Settle};
+    use crate::vm::value::JsValue;
+
+    let mut vm = crate::vm::Vm::new();
+    let p = create_promise(&mut vm.inner);
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, true, JsValue::Number(1.0)),
+        Settle::Applied
+    );
+    // CreateResolvingFunctions' resolve step 2.a: the first settle set
+    // promiseOrEmpty.[[Value]] to empty (reject step 4.c), so this resolve
+    // returns early — the gate's `AlreadyFinal`.
+    assert_eq!(
+        settle_promise_gated(&mut vm.inner, p, false, JsValue::Number(2.0)),
+        Settle::AlreadyFinal
+    );
 }

@@ -237,7 +237,7 @@ fn clear_file_value_empties_live_backing() {
 fn submit_button_submitter_submits_value_attribute_not_label() {
     // HTML §4.10.5.1.18: a submit button submits its OPTIONAL VALUE (the
     // `value` content attribute), while the implementation-defined "Submit"
-    // string is only the display LABEL substituted for an empty/absent
+    // string is only the display LABEL substituted for an absent
     // value attribute.  The label must not leak into the submitted value.
     let build = |value_attr: Option<&str>| -> String {
         let mut dom = EcsDom::new();
@@ -250,8 +250,6 @@ fn submit_button_submitter_submits_value_attribute_not_label() {
         }
         let btn = dom.create_element_ownerless_fixture("input", attrs.clone());
         let fcs = FormControlState::from_element("input", &attrs).unwrap();
-        // `from_element` substitutes the "Submit" display label into the
-        // live value when the value attribute is empty/absent.
         let _ = dom.world_mut().insert_one(btn, fcs);
         let _ = dom.append_child(form, btn);
         let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));

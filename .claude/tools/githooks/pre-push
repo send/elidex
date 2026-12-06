@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# elidex pre-push hook. Plans of record: docs/plans/2026-11-agent-neutral-git-guards-p1a.md
+# (§2 II1-II9, §4.2, the F table) and, for the ratchet's launch (II9 as amended),
+# docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md (§4.2-§4.4). The installed shim runs
+# origin/main's copy of this file as `bash -c "$body" pre-push <remote> <url>`, so nothing here is
+# located relative to $0.
+#
+# stdin: one line per pushed ref, `<local-ref> <local-sha> <remote-ref> <remote-sha>`.
+# Per line, in this order:
+#   main    -- a push to the main branch is rejected (II1).
+#   branch  -- with HEAD attached, a target under refs/heads/ that is not the current branch's full
+#              ref is rejected; detached HEAD is exempt (II2).
+#   delete  -- a local sha of all zeros is rejected (II4).
+#   new ref -- a remote sha of all zeros, any length, passes the fast-forward rule (II3).
+#   ff      -- otherwise the remote sha must be an ancestor of the local sha; exit 1 (not an
+#              ancestor) and any other exit (the remote commit is unknown here) reject (II5, II7).
+# Every line is checked and every reason printed; one rejected line rejects the push (II6).
+# Then, only if every line passed and some sha was pushed (an empty push runs nothing, II8), the
+# ECS-mission ratchet on each distinct pushed sha (II9), in four steps (PR-2a plan §4.2):
+#   1. one commit: the one the shim pinned (ELIDEX_GITHOOKS_COMMIT), else origin/main resolved once
+#      to an object id (the T5 direct runs); every blob below is read from that id;
+#   2. a temporary directory, removed on every exit by the system's rm (`command -p`: a PATH without
+#      rm does not leave it behind; a removal that fails is reported) -- HUP, INT and TERM exit 1
+#      through the EXIT trap -- holding that commit's .tool-versions, scripts/python_pin.py and the
+#      ratchet at their tracked paths; a commit, blob or file that cannot be read or written rejects
+#      (O7), and so does a read of <tmp>/admit.err that fails; that file is read by builtins only (a
+#      `read` loop, printf), so no outcome depends on tail, head or cat (gate-18fb7dc1 class B);
+#   3. `command -v python3` once; its absolute answer <py> runs the pinned reader as
+#      `<py> -I -S <tmp>/scripts/python_pin.py`, its stderr into <tmp>/admit.err (opened once on fd 3,
+#      checked, duplicated onto the reader's stderr, closed after the end mark is written); the outcome is read
+#      from (exit status, last line) by the plan's §4.3, the exit-line pattern read at the start of
+#      the last line (a diagnostic that merely holds its text is O3): admitted (O1) goes on; a version the pin
+#      refuses (O2), or no absolute python3 / an interpreter that did not reach the reader's report
+#      (O3), prints what the reader said and a warning and passes (the CI tools job is the
+#      authority); a malformed pin file (O4), a failing reader (O5), an answer outside the reader's
+#      contract (O6) reject;
+#   4. `<py> -I <tmp>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` per sha (-I: nothing in the
+#      worktree or the environment can shadow the standard library), PATH not searched again.
+#      Ratchet exit 0 passes, 1 (a finding, a deleted ratchet, an unrelated history, or a ratchet
+#      that failed before judging: one message names the four, the ratchet's own line says which),
+#      2 (usage) and 3 (error) reject.
+# Multi-line text (the blobs, the reader's stderr) goes to files in <tmp>, never into a variable
+# (PR-2a plan §4.2, "The hook's text": the xtrace check of test_githooks_admission.py reads this hook's trace).
+# Every read of <tmp>/admit.err is complete only if its final line ends with the end mark the hook
+# writes after the reader exits; a read that ends without it (a read error after the open looks like
+# end of file to `read`) rejects as O7 (PR-2a plan §4.3, the end mark).
+#
+# Start form (PR-2a plan §4.2 step 0). The first command restarts the hook as `"$BASH" -p` on the
+# same text and arguments (the -c string under the shim, the file under a T5 wrapper); only the
+# restarted process -- privileged mode on and ELIDEX_PRE_PUSH_RESTARTED set -- runs the `else` arm,
+# which is the whole hook. Under -p bash reads no BASH_ENV, imports no function and ignores SHELLOPTS
+# and BASHOPTS, so no option, shopt, alias, trap, hash entry, function, disabled builtin or readonly
+# a startup file or the first process set crosses the exec; the hook neither lists nor resets them.
+# The first process's `export -n` keeps an inherited BASH_XTRACEFD out of the restart's environment
+# without closing the fd it names (an `unset` or an assignment closes it on bash 5: =2 closes stderr);
+# it sits in the `if` list so errexit or an ERR trap cannot end the first process if export is disabled.
+# The `unset` removes the marker (no child inherits it) and bash's own variables that the environment
+# still carries and that change how bash runs the hook: TMOUT (read's timeout), FUNCNEST,
+# POSIXLY_CORRECT, BASH_COMPAT, EXECIGNORE. PATH, TMPDIR, HOME, the
+# locale, ELIDEX_GITHOOKS_COMMIT, git's variables and what <py> reads are inputs of the push and stay.
+# In the first process `exec`, `builtin`, `echo` and `exit` are only names a startup file may have
+# replaced or disabled: if the restart does not happen, nothing of the body can run there, and the
+# `if` ends on `[[ -n '' ]]` (status 1) -- the push is rejected, with the message when echo works
+# (P1a F: an unknown at an integrity check falls to reject).
+# Exit: 0 pass, 1 rejected.
+if ! [[ -o privileged && -n ${ELIDEX_PRE_PUSH_RESTARTED-} ]]; then
+  if \builtin export -n BASH_XTRACEFD; [[ -n ${BASH_EXECUTION_STRING+x} ]]; then
+    ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p -c "$BASH_EXECUTION_STRING" "$0" "$@"
+  else
+    ELIDEX_PRE_PUSH_RESTARTED=1 \builtin exec "$BASH" -p "$0" "$@"
+  fi
+  \builtin echo "elidex pre-push: error: cannot restart the hook under bash -p; refusing to judge the push" >&2
+  \builtin exit 1
+  # shellcheck disable=SC2317 # reached when a startup file replaced or disabled `exit`
+  [[ -n '' ]]
+else
+unset ELIDEX_PRE_PUSH_RESTARTED TMOUT FUNCNEST POSIXLY_CORRECT BASH_COMPAT EXECIGNORE
+set -u
+main_ref=refs/heads/main
+reasons=
+shas=
+ran=
+
+add() { reasons="${reasons}elidex pre-push [$1]: $2
+"; }
+flush() { [ -z "$reasons" ] || { printf '%s' "$reasons" >&2; exit 1; }; }
+is_zero() { case "$1" in '' | *[!0]*) return 1 ;; *) return 0 ;; esac; }
+is_branch() { case "$1" in refs/heads/*) return 0 ;; *) return 1 ;; esac; }
+remember() { case " $shas " in *" $1 "*) ;; *) shas="${shas:+$shas }$1" ;; esac; }
+
+head_ref=$(git symbolic-ref -q HEAD); head_rc=$?
+case $head_rc in
+  0 | 1) ;;
+  *) add head "cannot read HEAD (git symbolic-ref exit $head_rc); refusing to judge the push" ;;
+esac
+
+check_line() {
+  [ -n "$lref$lsha$rref$rsha" ] || return 0
+  if [ -z "$rsha" ] || [ -n "$extra" ]; then
+    add input "unrecognised pre-push line '$lref $lsha $rref $rsha${extra:+ $extra}'"
+    return 0
+  fi
+  if [ "$rref" = "$main_ref" ]; then add main "$rref: pushing to main is not allowed; open a PR"; fi
+  if [ -n "$head_ref" ] && is_branch "$rref" && [ "$rref" != "$head_ref" ]; then
+    add branch "$rref is not the current branch ($head_ref); push from the worktree that has the branch checked out"
+  fi
+  if is_zero "$lsha"; then
+    add delete "$rref: deleting a remote ref discards its commits; branches are deleted on merge"
+  elif is_zero "$rsha"; then
+    remember "$lsha"
+  else
+    ff_rc=0
+    git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null || ff_rc=$?
+    case $ff_rc in
+      0) remember "$lsha" ;;
+      1) add fast-forward "$rref: $lsha does not contain the remote's $rsha; merge, do not rebase or force" ;;
+      *) add fast-forward "$rref: the remote's $rsha is not in this repository (exit $ff_rc), so the push may overwrite commits not fetched here; fetch and merge, do not rebase or force" ;;
+    esac
+  fi
+}
+
+while IFS=' ' read -r lref lsha rref rsha extra; do check_line; done
+
+flush
+
+[ -n "$shas" ] || exit 0
+
+copy_failed() { add ratchet "error: $1; refusing to push unjudged"; flush; }
+not_admitted() {
+  if top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
+    remedy="To run it at push: \`mise install\` in $top, then push with mise's python3 first on PATH."
+  else
+    remedy="This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version."
+  fi
+  [ -z "$ran" ] || show_admit_err || copy_failed "cannot read $tmp/admit.err"
+  echo "elidex pre-push [ratchet]: warning: $1; the ECS-mission ratchet did not run (the CI tools job still runs it). $remedy" >&2
+  exit 0
+}
+# The reader's lines of admit.err to stderr, each by printf, one line held back: the final line read must end
+# with the end mark (status 1 otherwise), and only its part before the mark, if any, is the reader's.
+show_admit_err() {
+  n=0 held=
+  while line=; IFS= read -r line || [ -n "$line" ]; do
+    [ "$n" = 0 ] || printf '%s\n' "$held" >&2 || :
+    n=1 held=$line
+  done <"$tmp/admit.err" || return 1
+  ends_marked "$held" || return 1
+  [ -z "$rest" ] || printf '%s\n' "$rest" >&2 || :
+}
+# Whether a final line `$1` of admit.err ends with the end mark $E; `rest` is the part before it.
+ends_marked() { rest=${1%"$E"}; [ "$rest" != "$1" ]; }
+outside() { add ratchet "error: the pin's reader answered outside its contract (exit $arc, last line '$last'); refusing to push unjudged"; flush; }
+
+commit=${ELIDEX_GITHOOKS_COMMIT:-}
+if [ -z "$commit" ]; then
+  commit=$(git rev-parse --verify --quiet refs/remotes/origin/main) || copy_failed "cannot read refs/remotes/origin/main (it names no commit here)"
+fi
+tmp=
+trap '[ -z "$tmp" ] || command -p rm -rf "$tmp" || echo "elidex pre-push [ratchet]: warning: cannot remove $tmp" >&2' EXIT
+trap 'exit 1' HUP INT TERM
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/elidex-pre-push.XXXXXX") || copy_failed "cannot create a temporary directory for the copy of $commit"
+E="elidex pre-push: end of ${tmp##*/}/admit.err"  # the basename: mktemp's per-run name, never a newline
+mkdir -p "$tmp/scripts" "$tmp/.claude/tools" || copy_failed "cannot write the copy of $commit in $tmp"
+for p in .tool-versions scripts/python_pin.py .claude/tools/ecs_mission_ratchet.py; do
+  git cat-file blob "$commit:$p" >"$tmp/$p" || copy_failed "cannot read $commit:$p"
+done
+: >"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
+
+py=$(command -v python3) || py=
+case $py in
+  /*) ;;
+  '') not_admitted "there is no python3 on PATH" ;;
+  *) not_admitted "command -v python3 answered '$py', not an absolute path (a relative or empty PATH entry)" ;;
+esac
+# One checked open of the file step 2 made: a failed open would read as the interpreter's exit 1.
+exec 3>"$tmp/admit.err" || copy_failed "cannot write $tmp/admit.err"
+ran=1
+"$py" -I -S "$tmp/scripts/python_pin.py" 2>&3 >/dev/null; arc=$?
+printf '%s\n' "$E" >&3 || copy_failed "cannot write $tmp/admit.err"
+exec 3>&-
+# One read: the reader's last line classifies, the one before it is O5's cause (empty if there is none).
+last='' prev='' prev2=''
+while line=; IFS= read -r line || [ -n "$line" ]; do prev2=$prev; prev=$last; last=$line; done <"$tmp/admit.err" || copy_failed "cannot read $tmp/admit.err"
+ends_marked "$last" || copy_failed "cannot read $tmp/admit.err"
+if [ -n "$rest" ]; then last=$rest; else last=$prev; prev=$prev2; fi
+case $arc:$last in
+  "0:python-pin: admitted "*) ;;
+  0:*) outside ;;
+  "1:python-pin: exit 1") not_admitted "python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of $commit)" ;;
+  "2:python-pin: exit 2") add ratchet "error: the pin file of $commit is malformed or unreadable; refusing to push unjudged"; flush ;;
+  "3:python-pin: exit 3") add ratchet "error: the pin's reader of $commit failed (exit 3: $prev); an unjudged push is not a clean one"; flush ;;
+  *)
+    case $last in
+      "python-pin: exit "*) outside ;;
+      *) not_admitted "python3 ($py) cannot start here, or did not reach the pin's reader (exit $arc)" ;;
+    esac ;;
+esac
+
+for s in $shas; do
+  "$py" -I "$tmp/.claude/tools/ecs_mission_ratchet.py" --rev "$s" >&2; rc=$?
+  case $rc in
+    0) ;;
+    1) add ratchet "finding, a deleted ratchet, an unrelated history, or a ratchet that failed before judging (the ratchet's line above says which): the ECS-mission ratchet rejects $s" ;;
+    2) add ratchet "usage: the ratchet refused its arguments for $s (exit 2); report it, the hook and the ratchet disagree" ;;
+    *) add ratchet "error: the ratchet could not judge $s (exit $rc, reason above); an unjudged push is not a clean one" ;;
+  esac
+done
+
+flush
+exit 0
+fi

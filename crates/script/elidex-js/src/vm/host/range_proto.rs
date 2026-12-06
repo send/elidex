@@ -1,4 +1,4 @@
-//! `Range` interface (WHATWG DOM §4.4) — VM thin binding to the
+//! `Range` interface (WHATWG DOM §5.6) — VM thin binding to the
 //! engine-independent [`elidex_dom_api::Range`] +
 //! [`elidex_dom_api::LiveRangeRegistry`].
 //!
@@ -45,9 +45,7 @@ use super::super::value::{
 use super::super::{NativeFn, VmInner};
 
 impl VmInner {
-    /// Allocate `Range.prototype` chained to `Object.prototype`,
-    /// install its 23 method / accessor surface, and expose the
-    /// `Range` constructor on `globalThis`.
+    /// Install the Range members and expose the constructor on `globalThis`.
     ///
     /// Called from `register_globals()` after `register_prototypes`
     /// and `register_mutation_observer_global` (no ordering
@@ -57,6 +55,8 @@ impl VmInner {
     /// only obscure the structure.
     #[allow(clippy::too_many_lines)]
     pub(in crate::vm) fn register_range_global(&mut self) {
+        // The direct Object parent skips NodeRange → AbstractRange (DOM §5.6,
+        // Web IDL §3.7.3, `#11-range-interface-prototype-chain`).
         let object_proto = self
             .object_prototype
             .expect("register_range_global called before register_prototypes");
@@ -166,9 +166,8 @@ impl VmInner {
             self.install_accessor_pair(proto_id, name_sid, getter, None, attrs);
         }
 
-        // START_TO_START / START_TO_END / END_TO_END / END_TO_START
-        // on Range.prototype (per spec these live on both ctor +
-        // prototype as readonly unsigned short constants).
+        // Web IDL §3.7.5 exposes each constant declared by DOM §5.6 Range
+        // on both its interface object and its interface prototype object.
         install_boundary_constants(self, proto_id);
 
         self.range_prototype = Some(proto_id);
@@ -188,7 +187,7 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(ctor)),
             shape::PropertyAttrs::METHOD,
         );
-        // Constants also live on the ctor object itself per spec.
+        // Install the same four Range constants on its interface object (Web IDL §3.7.5).
         install_boundary_constants(self, ctor);
         let name_sid = self.well_known.range_global;
         self.globals.insert(name_sid, JsValue::Object(ctor));
@@ -262,10 +261,10 @@ fn require_range_arg(
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// `new Range()` (WHATWG DOM §4.4 constructor steps).
+/// `new Range()` (WHATWG DOM §5.6 constructor steps).
 ///
-/// Per spec, sets `(start, end)` to `(current global object's
-/// associated Document, 0)` and `owner_document` to the same Document.
+/// DOM §5.6 initializes both boundaries to (associated Document, 0).
+/// The registry retains that Document as its fallback when a boundary is destroyed.
 fn native_range_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -297,8 +296,7 @@ fn native_range_constructor(
 // `read_range` helper — borrow split (Round 1 Arch CRIT-2)
 // ---------------------------------------------------------------------------
 
-/// Build the "Range has been detached" `InvalidStateError` per
-/// WHATWG §4.4 + the local registry-cleared semantics on
+/// Build the local `InvalidStateError` for a range whose registry was cleared by
 /// `Vm::unbind()`.  Shared with sibling [`super::range_proto_mutation`].
 pub(super) fn detached_range_error(ctx: &NativeContext<'_>, method: &'static str) -> VmError {
     detached_range_error_on(ctx, "Range", method)
@@ -452,10 +450,7 @@ fn native_range_get_common_ancestor(
 // Boundary setters
 // ---------------------------------------------------------------------------
 
-/// Coerce a required `offset: unsigned long` argument per WebIDL.
-/// Copilot R3: a MISSING arg must throw `TypeError`, not silently
-/// default to 0 — `Range.prototype.setStart(node)` (no second arg)
-/// is `Range.prototype.setStart.length === 2`.
+/// Convert a supplied offset to unsigned long; this helper rejects an absent offset.
 fn arg_offset_required(
     ctx: &mut NativeContext<'_>,
     arg: Option<JsValue>,
@@ -492,7 +487,7 @@ pub(super) fn arg_node(
     super::node_proto::require_node_arg(ctx, value, method)
 }
 
-/// WHATWG DOM §4.4 "set the start or end of a Range to a boundary point"
+/// WHATWG DOM §5.6 "set the start or end of a Range to a boundary point"
 /// — step 1: throw `InvalidNodeTypeError` when `node` is a `DocumentType`,
 /// step 2: throw `IndexSizeError` when `offset > node's length`.
 ///
@@ -526,7 +521,7 @@ fn validate_boundary_node_and_offset(
     Ok(())
 }
 
-/// WHATWG DOM §4.4 — methods that anchor at `node`'s sibling slot
+/// WHATWG DOM §5.6 — methods that anchor at `node`'s sibling slot
 /// (`setStartBefore` / `setStartAfter` / `setEndBefore` / `setEndAfter`
 /// / `selectNode`) throw `InvalidNodeTypeError` when `node`'s parent is
 /// null.
@@ -662,7 +657,7 @@ fn native_range_select_node(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "selectNode")?;
     let node = arg_node(ctx, args.first().copied(), "selectNode")?;
-    // WHATWG §4.4 selectNode step 1 — parent must not be null.
+    // DOM §5.6 “select” step 2 rejects a node with a null parent.
     require_attached_node(ctx, node, "selectNode")?;
     write_range(ctx, id, "selectNode", |r, dom| r.select_node(node, dom))?;
     Ok(JsValue::Undefined)
@@ -675,7 +670,7 @@ fn native_range_select_node_contents(
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "selectNodeContents")?;
     let node = arg_node(ctx, args.first().copied(), "selectNodeContents")?;
-    // WHATWG §4.4 selectNodeContents step 1 — node must not be a doctype.
+    // WHATWG §5.6 selectNodeContents step 1 — node must not be a doctype.
     reject_doctype(ctx, node, "selectNodeContents")?;
     write_range(ctx, id, "selectNodeContents", |r, dom| {
         r.select_node_contents(node, dom);
@@ -693,20 +688,16 @@ fn native_range_compare_boundary_points(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_range_receiver(ctx, this, "compareBoundaryPoints")?;
-    // Copilot R20: WebIDL §3.7.6 mandates argument conversion in
-    // declared order, so brand-check + coerce BOTH args BEFORE
-    // running the DOM `how`-validation step.  The previous order
-    // (validate `how` → coerce `sourceRange`) made
-    // `compareBoundaryPoints(999, {})` throw NotSupportedError when
-    // browsers throw TypeError ("Failed to execute ... parameter 2
-    // is not of type 'Range'").
+    // With both arguments supplied, Web IDL §3.7.7 invokes §3.6 to convert `how`
+    // and then `sourceRange` before the DOM method runs. With fewer than two, §3.6
+    // steps 3–5 reject the call before conversion. The VM can invoke valueOf on a
+    // sole argument first (`#11-webidl-required-argument-count-before-conversion`).
     let how_val = args.first().copied().unwrap_or(JsValue::Undefined);
     let how = super::super::coerce::to_uint16(ctx.vm, how_val)?;
     let other_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let other_id = require_range_arg(ctx, other_arg, "compareBoundaryPoints")?;
-    // WebIDL §3.10.7 — `how` must be one of the 4 spec constants;
-    // any other value throws NotSupportedError per spec.  Runs AFTER
-    // both arg conversions per the precedence above.
+    // DOM §5.6 compareBoundaryPoints throws NotSupportedError for `how`
+    // outside the four comparison modes, after both argument conversions.
     if !matches!(
         how,
         START_TO_START | START_TO_END | END_TO_END | END_TO_START
@@ -731,7 +722,7 @@ fn native_range_compare_boundary_points(
         .ok_or_else(|| detached_range_error(ctx, "compareBoundaryPoints"))?;
     let result = read_range(ctx, id, "compareBoundaryPoints", |ctx, r| {
         let dom = ctx.host().dom();
-        // WHATWG §4.4 step 2 — `WrongDocumentError` when the two
+        // WHATWG §5.6 step 2 — `WrongDocumentError` when the two
         // Ranges have different roots.
         if dom.find_tree_root(r.start_container) != dom.find_tree_root(other_range.start_container)
         {
@@ -754,10 +745,8 @@ fn native_range_is_point_in_range(
     let id = require_range_receiver(ctx, this, "isPointInRange")?;
     let node = arg_node(ctx, args.first().copied(), "isPointInRange")?;
     let offset = arg_offset_required(ctx, args.get(1).copied(), "isPointInRange")?;
-    // Copilot R4: doctype check moved into engine-indep
-    // `Range::is_point_in_range` so spec step ORDER (root → doctype
-    // → offset) is enforced — cross-root DocumentType now returns
-    // `false` per spec step 1 instead of throwing.
+    // DOM §5.6 isPointInRange step 1 returns false for a different root, before
+    // step 2 checks for a doctype and step 3 checks the offset.
     let result = read_range(ctx, id, "isPointInRange", |ctx, r| {
         let dom = ctx.host().dom();
         r.is_point_in_range(node, offset, dom)
@@ -892,9 +881,8 @@ fn native_range_detach(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // WHATWG DOM §4.4 — legacy no-op since 2014, but as a WebIDL
-    // operation it still must reject non-Range receivers per WebIDL
-    // §3.10 "operations" + brand-check requirement (Copilot R1).
+    // DOM §5.6 defines detach() as a no-op. Web IDL §3.7.7, “create an
+    // operation function”, still checks that the receiver implements Range.
     let _ = require_range_receiver(ctx, this, "detach")?;
     Ok(JsValue::Undefined)
 }

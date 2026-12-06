@@ -8,7 +8,7 @@ use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
 use super::expr::compile_expr;
@@ -588,6 +588,7 @@ fn emit_class_method_define(
             }
             _ => {
                 return Err(CompileError {
+                    kind: CompileErrorKind::Syntax,
                     message: "unsupported class member key type".into(),
                 })
             }
@@ -610,6 +611,7 @@ fn emit_class_member_name_op(
 ) -> Result<(), CompileError> {
     if computed {
         return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
             message: "computed class member keys not yet supported".into(),
         });
     }
@@ -641,6 +643,7 @@ fn emit_class_member_name_op(
         }
         _ => {
             return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
                 message: "unsupported class member key type".into(),
             });
         }

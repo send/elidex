@@ -98,11 +98,8 @@ impl VmInner {
                     //     guards any construct-mode entry, so do NOT add a
                     //     `!mode.is_construct()` guard to it.)
                     match nf.shape {
-                        // WebIDL §3.7.1 (Interface object) creation algorithm
-                        // step 1.2 + ECMA-262 §27.2.3.1 step 1: `new`-only ctor
-                        // invoked bare (without `new`). Sibling of the ECMA-262
-                        // §10.2.1 step 4 `is_class_ctor && !mode.is_construct()`
-                        // gate at `push_js_call_frame`.
+                        // ConstructorOnly rejects bare calls. For Promise(executor), ECMA-262
+                        // §27.5.3.1 step 1 throws TypeError when NewTarget is undefined.
                         super::value::CallShape::ConstructorOnly if !mode.is_construct() => {
                             let name = self.strings.get_utf8(nf.name);
                             return Err(VmError::type_error(format!(
@@ -169,8 +166,9 @@ impl VmInner {
                     current_id = next_id;
                 }
                 ObjectKind::PromiseResolver { promise, is_reject } => {
-                    // ECMA-262 §27.2.1.3.1 / §27.2.1.3.2: invoking a Promise
-                    // resolve/reject function drops its capability slot.  GC
+                    // ECMA-262 CreateResolvingFunctions: invoking a Promise
+                    // resolve/reject function empties its promiseOrEmpty record
+                    // (resolve step 2.c / reject step 4.c).  GC
                     // must not run inside the native body since we're about
                     // to mutate the target promise and enqueue reactions.
                     let promise = *promise;

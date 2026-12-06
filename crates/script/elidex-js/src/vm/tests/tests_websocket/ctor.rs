@@ -28,7 +28,7 @@ fn ctor_accepts_wss_url() {
 
 #[test]
 fn ctor_promotes_http_to_ws() {
-    // WHATWG §9.3.1 step 6: `http://` → `ws://`, `https://` → `wss://`.
+    // WebSockets §3.1 constructor step 4 changes the HTTP scheme to ws.
     with_ws_vm(false, |vm| {
         vm.eval("globalThis.s = new WebSocket('http://example.com/socket');")
             .expect("http promotes to ws");
@@ -73,7 +73,8 @@ fn ctor_rejects_unsupported_scheme() {
 
 #[test]
 fn ctor_rejects_fragment() {
-    // WHATWG §9.3.1 step 7: SyntaxError on fragment.
+    // WebSockets §3.1 constructor step 7 rejects a non-null fragment.
+    // This assertion checks the diagnostic text.
     with_ws_vm(false, |vm| {
         let err = vm
             .eval("new WebSocket('ws://example.com/socket#frag');")

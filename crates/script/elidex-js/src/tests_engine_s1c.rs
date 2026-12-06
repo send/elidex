@@ -91,7 +91,7 @@ fn eval_location_assign_then_take_pending_navigation() {
         "location.assign('https://a.example/b');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     let nav = engine
@@ -115,7 +115,7 @@ fn eval_location_assign_last_wins_single_slot() {
         "location.assign('https://first.example/'); location.assign('https://second.example/');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     let nav = engine.take_pending_navigation().expect("a navigation");
@@ -138,7 +138,7 @@ fn eval_history_push_state_then_take_pending_history() {
         "history.pushState({n: 1}, '', '/x');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     let actions = engine.take_pending_history();
@@ -163,7 +163,7 @@ fn eval_history_back_then_take_pending_history() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "history.back();", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
     assert!(matches!(
         engine.take_pending_history().as_slice(),
@@ -184,7 +184,7 @@ fn eval_multiple_push_states_drain_in_fifo_order() {
         "history.pushState(null, '', '/a'); history.pushState(null, '', '/b');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     let actions = engine.take_pending_history();
@@ -221,14 +221,14 @@ fn eval_push_state_grows_history_length_via_index() {
         "history.pushState(null, '', '/x'); history.replaceState(null, '', '/y');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     // index 1 → 2 (push); length = 3; replaceState leaves both.
     assert_eq!(engine.history_length(), 3);
     // Mid-history: the shell pushes (index 1, length 3) after a back(); a push
     // then discards the forward entry → length 3 (the index prevents over-count).
     engine.set_session_history(1, 3);
     let r2 = ScriptEngine::eval(&mut engine, "history.pushState(null, '', '/z');", &mut ctx);
-    assert!(r2.success);
+    assert!(r2.outcome.is_ok());
     engine.unbind();
     assert_eq!(engine.history_length(), 3); // index 2 → length 3, not 4
 }
@@ -255,7 +255,7 @@ fn eval_push_state_gate_uses_document_url_not_inherited_origin() {
          ok;",
         &mut ctx,
     );
-    assert!(r.success); // the script runs; the SecurityError is caught inside it
+    assert!(r.outcome.is_ok()); // the script runs; the SecurityError is caught inside it
     engine.unbind();
     // The rejected pushState neither rewrote the URL nor enqueued an action.
     assert_eq!(engine.current_url(), Some(url("about:blank")));
@@ -287,7 +287,7 @@ fn peek_reports_and_does_not_consume_the_history_fifo() {
         "nothing staged yet"
     );
     let r = ScriptEngine::eval(&mut engine, "history.pushState(null, '', '/a');", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     assert!(
@@ -317,7 +317,7 @@ fn peek_reports_and_does_not_consume_the_navigation_slot() {
         "location.assign('https://a.example/b');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     assert!(engine.has_pending_session_history_work());
@@ -343,7 +343,7 @@ fn peek_includes_window_opens() {
         "window.open('https://example.com/opened', '_blank');",
         &mut ctx,
     );
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     engine.unbind();
 
     assert!(
@@ -374,11 +374,11 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(&mut engine, "window.scrollTo(0, 100);", &mut ctx);
-    assert!(r.success);
+    assert!(r.outcome.is_ok());
     #[cfg(feature = "compat-webapi")]
     {
         let r = ScriptEngine::eval(&mut engine, "localStorage.setItem('k', 'v');", &mut ctx);
-        assert!(r.success);
+        assert!(r.outcome.is_ok());
     }
     engine.unbind();
 

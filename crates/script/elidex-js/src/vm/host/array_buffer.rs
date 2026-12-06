@@ -215,16 +215,15 @@ pub(crate) fn array_buffer_byte_length(vm: &VmInner, id: ObjectId) -> usize {
 }
 
 /// `IsDetachedBuffer(arrayBuffer)` per ECMA-262 §25.1.3.4
-/// (anchor `#sec-isdetachedbuffer`).  Spec step 1: "If
-/// `arrayBuffer.[[ArrayBufferData]]` is `null`, return `true`; otherwise
-/// return `false`".  In elidex the `[[ArrayBufferData]]`-null state is
+/// (anchor `#sec-isdetachedbuffer`).  Step 1 returns `true` if
+/// `arrayBuffer.[[ArrayBufferData]]` is `null`. Step 2 returns `false`.  In elidex the `[[ArrayBufferData]]`-null state is
 /// encoded by membership in `VmInner::detached_buffers`.
 pub(crate) fn is_detached_buffer(vm: &VmInner, id: ObjectId) -> bool {
     vm.detached_buffers.contains(&id)
 }
 
 /// `DetachArrayBuffer(arrayBuffer, [, key])` per ECMA-262 §25.1.3.5
-/// (anchor `#sec-detacharraybuffer`).  Effect of spec steps 4-5: sets
+/// (anchor `#sec-detacharraybuffer`).  Effect of spec steps 5–6: sets
 /// `[[ArrayBufferData]]` to `null` + `[[ArrayBufferByteLength]]` to
 /// `0`; in elidex this is encoded as `detached_buffers.insert(id)` +
 /// `body_data.remove(&id)`.  Subsequent
@@ -451,18 +450,9 @@ pub(crate) fn create_typed_array_from_bytes(
     Ok(view_id)
 }
 
-/// ECMA-262 §7.1.23 `ToIndex` narrowed to `usize` for the `ArrayBuffer`
-/// `[[ArrayBufferByteLength]]` slot.  Routes the spec-wide
-/// `[0, 2^53)` arithmetic through [`coerce::to_index_u64`] so the
-/// V8-shaped error message and width stays in lockstep with the
-/// other `ToIndex` callers, then layers a 32-bit-host safety check
-/// on top: the constructor's backing-store allocation
-/// (`vec![0_u8; length]`) needs the length to fit in `usize`, so
-/// reject above-platform-max values up front with a spec-shaped
-/// `RangeError` rather than letting the alloc itself abort the
-/// process on capacity failure.  On 64-bit hosts that branch is
-/// provably dead because the canonical helper already capped the
-/// value at `2^53 − 1 < usize::MAX`.
+/// `ToIndex` (ECMA-262 §7.1.24) converts the requested length through
+/// [`coerce::to_index_u64`]. The backing store uses a VM-defined `usize`
+/// limit. A valid index above `usize::MAX` raises a separate `RangeError`.
 fn to_index_for_array_buffer(
     ctx: &mut NativeContext<'_>,
     val: JsValue,
@@ -482,7 +472,7 @@ fn to_index_for_array_buffer(
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// `new ArrayBuffer(length)` (ECMA-262 §25.1.2).
+/// `new ArrayBuffer(length)` (ECMA-262 §25.1.4.1).
 fn native_array_buffer_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

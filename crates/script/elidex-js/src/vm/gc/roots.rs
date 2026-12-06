@@ -16,7 +16,7 @@ use super::super::value::StringId;
 use super::super::value::{JsValue, Object, ObjectId};
 #[cfg(feature = "engine")]
 use super::super::wrapper_intern::{MarkAgent, WrapperOwner, WrapperSubkey};
-use super::{mark_frame, mark_object, mark_value};
+use super::{mark_frame, mark_object, mark_reaction_target, mark_value};
 
 /// Snapshot of all GC root sets, borrowed immutably from `VmInner`.
 pub(super) struct GcRoots<'a> {
@@ -244,11 +244,10 @@ pub(super) struct GcRoots<'a> {
     /// achievable now: rooting the entry here means the underlying
     /// `Event` object IS marked, so its mark bit IS set, so the
     /// `retain` call keeps the leaked id forever.  In practice the
-    /// leak is unreachable — `dispatch_script_event` reports
-    /// listener-thrown JS exceptions through the spec §2.10
-    /// "report the exception" path (no Rust unwind) and surfaces
-    /// VM-level failures via `Err(VmError)` instead of panicking,
-    /// so the insert/remove pair always pairs up.  A real
+    /// leak is unreachable on the listener-exception path. The walker records
+    /// whether a listener threw, discards the exception, and continues without
+    /// unwinding. DOM §2.9 inner invoke step 2.13.1 also requires reporting the
+    /// exception to the callback's associated global (#11-html-report-an-exception). A real
     /// panic-safe shape would need either `unsafe` (`*mut VmInner`
     /// in a Drop guard) or a `RefCell<HashSet>` refactor; both are
     /// out of scope for this PR (`-D unsafe-code` workspace + the
@@ -377,21 +376,20 @@ pub(super) fn mark_roots(
     }
 
     // (f) Pending microtasks.  Reactions reference their handler function
-    // object, the derived (capability) promise to settle, and the resolution
+    // object, their target (the derived capability promise to settle, or the
+    // internal owner a failed handler call settles), and the resolution
     // value — all of which may be otherwise unreachable while the task waits.
     let mark_microtask = |task: &Microtask, obj_marks: &mut [u64], work: &mut Vec<u32>| match task {
         Microtask::PromiseReaction {
             handler,
-            capability,
+            target,
             resolution,
             ..
         } => {
             if let Some(h) = handler {
                 mark_object(*h, obj_marks, work);
             }
-            if let Some(cap) = capability {
-                mark_object(*cap, obj_marks, work);
-            }
+            mark_reaction_target(*target, obj_marks, work);
             mark_value(*resolution, obj_marks, work);
         }
         Microtask::Callback { func } => {

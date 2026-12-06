@@ -44,7 +44,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::sse::SseEvent;
-use crate::ws::{WsCommand, WsEvent};
+use crate::ws::{WsCommandPort, WsEvent};
 use crate::{Request, Response};
 
 mod buffered;
@@ -59,9 +59,19 @@ pub use handle::{spawn_network_process, NetworkHandle, NetworkProcessHandle};
 // ID types
 // ---------------------------------------------------------------------------
 
-/// Unique fetch request identifier (globally monotonic).
+/// Unique fetch request identifier allocated by the network handle.
+///
+/// ```compile_fail
+/// use elidex_net::broker::FetchId;
+/// let id = FetchId(1);
+/// ```
+///
+/// ```compile_fail
+/// use elidex_net::broker::FetchId;
+/// let id = FetchId::next();
+/// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct FetchId(pub u64);
+pub struct FetchId(u64);
 
 /// Monotonic counter for renderer client IDs.
 pub(super) static CLIENT_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -72,7 +82,7 @@ static FETCH_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 impl FetchId {
     /// Generate a new unique fetch ID.
     #[must_use]
-    pub fn next() -> Self {
+    fn next() -> Self {
         Self(FETCH_ID_COUNTER.fetch_add(1, Ordering::Relaxed))
     }
 }
@@ -81,11 +91,25 @@ impl FetchId {
 // Message types (design doc §5.3.3)
 // ---------------------------------------------------------------------------
 
-/// Messages from a Renderer (content thread) to the Network Process.
+/// Internal requests share one FIFO so cancellation stays ordered with fetch.
+#[derive(Debug)]
+enum BrokerRequest {
+    Fetch(FetchId, Request),
+    Message(RendererToNetwork),
+}
+
+/// Messages a renderer can send directly to the network process.
+/// Fetch submission goes through [`NetworkHandle::fetch_async`] or
+/// [`NetworkHandle::fetch_blocking`], which allocate a fresh ID.
+///
+/// ```compile_fail
+/// use elidex_net::{broker::{FetchId, NetworkHandle, RendererToNetwork}, Request};
+/// fn resubmit(handle: &NetworkHandle, id: FetchId, request: Request) {
+///     handle.send(RendererToNetwork::Fetch(id, request));
+/// }
+/// ```
 #[derive(Debug)]
 pub enum RendererToNetwork {
-    /// HTTP fetch request.
-    Fetch(FetchId, Request),
     /// Cancel a pending fetch.
     CancelFetch(FetchId),
     /// Open a WebSocket connection.
@@ -94,13 +118,13 @@ pub enum RendererToNetwork {
         conn_id: u64,
         /// WebSocket URL (ws:// or wss://).
         url: url::Url,
+        /// Socket command FIFO allocated by the renderer.
+        commands: WsCommandPort,
         /// Requested sub-protocols.
         protocols: Vec<String>,
         /// Document origin for the `Origin` header.
         origin: String,
     },
-    /// Send a WebSocket command (text/binary/close).
-    WebSocketSend(u64, WsCommand),
     /// Close a WebSocket connection.
     WebSocketClose(u64),
     /// Open a Server-Sent Events connection.
@@ -163,7 +187,7 @@ pub enum NetworkToRenderer {
 /// `spawn_network_process`, and the data message types
 /// `RendererToNetwork` / `NetworkToRenderer` (the latter two ARE
 /// observed in `elidex-js` realtime bridges) —
-/// stays `pub` and unchanged.  No external embedder constructs
+/// stays `pub`. Fetch submission is private to the handle. No external embedder constructs
 /// or matches this enum: control messages flow only via the
 /// `pub(super)`-fielded `NetworkProcessHandle::control_tx` /
 /// `NetworkHandle::control_tx` channels held inside the broker

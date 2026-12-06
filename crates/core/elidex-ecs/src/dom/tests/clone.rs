@@ -1,62 +1,44 @@
-//! Tests for `clone_attributes` / `clone_character_data` /
-//! `clone_subtree` — the ECS helpers WHATWG DOM §4.4 `cloneNode`
-//! reduces to.
+//! Tests for DOM node cloning and attribute copying.
 
 use super::*;
 
 #[test]
-fn clone_attributes_copies_all_keys() {
+fn shallow_clone_has_an_independent_attribute_list() {
     let mut dom = EcsDom::new();
     let src = elem(&mut dom, "div");
-    let dst = elem(&mut dom, "div");
     assert!(dom.set_attribute(src, "id", "hero").did_set);
     assert!(dom.set_attribute(src, "class", "big").did_set);
-    dom.clone_attributes(src, dst);
+    let dst = dom
+        .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
+        .unwrap();
+    assert!(dom.set_attribute(src, "id", "changed").did_set);
     assert_eq!(dom.get_attribute(dst, "id"), Some("hero".to_owned()));
     assert_eq!(dom.get_attribute(dst, "class"), Some("big".to_owned()));
 }
 
 #[test]
-fn clone_character_data_text_to_text() {
+fn shallow_clone_copies_text_payload() {
     let mut dom = EcsDom::new();
     let src = dom.create_text_ownerless_fixture("hello");
-    // Pre-allocate dst with blank text to exercise the overwrite path.
-    let dst = dom.create_text_ownerless_fixture("");
-    dom.clone_character_data(src, dst);
-    let text = dom
-        .world()
-        .get::<&TextContent>(dst)
-        .expect("clone should populate TextContent");
-    assert_eq!(text.0, "hello");
+    let dst = dom
+        .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
+        .unwrap();
+    assert_ne!(dst, src);
+    assert_eq!(dom.node_kind(dst), Some(NodeKind::Text));
+    assert_eq!(dom.world().get::<&TextContent>(dst).unwrap().0, "hello");
+    assert!(dom.world().get::<&CommentData>(dst).is_err());
 }
 
 #[test]
-fn clone_character_data_comment_to_comment() {
+fn shallow_clone_copies_comment_payload() {
     let mut dom = EcsDom::new();
     let src = dom.create_comment_ownerless_fixture("note");
-    let dst = dom.create_comment_ownerless_fixture("");
-    dom.clone_character_data(src, dst);
-    let c = dom
-        .world()
-        .get::<&CommentData>(dst)
-        .expect("clone should populate CommentData");
-    assert_eq!(c.0, "note");
-}
-
-#[test]
-fn clone_character_data_mismatched_kinds_noop() {
-    // Mismatched kinds must not pollute the destination with the
-    // wrong component — e.g., Text → Comment would otherwise leave
-    // the Comment entity with both CommentData and TextContent.
-    let mut dom = EcsDom::new();
-    let src = dom.create_text_ownerless_fixture("hello");
-    let dst = dom.create_comment_ownerless_fixture("original");
-    dom.clone_character_data(src, dst);
-    // Destination still has its original CommentData.
-    let c = dom.world().get::<&CommentData>(dst).unwrap();
-    assert_eq!(c.0, "original");
-    // And no TextContent was smuggled in.
-    drop(c);
+    let dst = dom
+        .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
+        .unwrap();
+    assert_ne!(dst, src);
+    assert_eq!(dom.node_kind(dst), Some(NodeKind::Comment));
+    assert_eq!(dom.world().get::<&CommentData>(dst).unwrap().0, "note");
     assert!(dom.world().get::<&TextContent>(dst).is_err());
 }
 

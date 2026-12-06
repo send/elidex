@@ -229,3 +229,46 @@ fn readable_stream_default_reader_ctor_requires_new() {
         "ReadableStreamDefaultReader",
     );
 }
+
+// ---------------------------------------------------------------------------
+// `fail_step` (P0a-1 §5.5 "The stream arm lives in the stream module")
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fail_step_missing_entry_is_already_final() {
+    use crate::vm::host::readable_stream::fail_step;
+    use crate::vm::natives_promise::Settle;
+
+    let mut vm = Vm::new();
+    let JsValue::Object(not_a_stream) = vm.eval("globalThis.o = {}; o;").unwrap() else {
+        panic!("expected an object");
+    };
+    assert!(!vm.inner.readable_stream_states.contains_key(&not_a_stream));
+    assert_eq!(
+        fail_step(&mut vm.inner, not_a_stream, JsValue::Number(1.0)),
+        Settle::AlreadyFinal
+    );
+}
+
+#[test]
+fn fail_step_errors_the_stream_and_clears_pull_in_flight() {
+    use crate::vm::host::readable_stream::{fail_step, ReadableStreamStateKind};
+    use crate::vm::natives_promise::Settle;
+
+    let mut vm = Vm::new();
+    let JsValue::Object(stream_id) = vm.eval("globalThis.s = new ReadableStream(); s;").unwrap()
+    else {
+        panic!("expected the stream object");
+    };
+    vm.inner
+        .readable_stream_states
+        .get_mut(&stream_id)
+        .unwrap()
+        .pull_in_flight = true;
+    let reason = JsValue::Number(7.0);
+    assert_eq!(fail_step(&mut vm.inner, stream_id, reason), Settle::Applied);
+    let state = &vm.inner.readable_stream_states[&stream_id];
+    assert_eq!(state.state, ReadableStreamStateKind::Errored);
+    assert_eq!(state.stored_error, JsValue::Number(7.0));
+    assert!(!state.pull_in_flight);
+}

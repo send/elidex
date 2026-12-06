@@ -470,10 +470,8 @@ fn relative_index_f64_zero_length() {
 }
 
 // ---------------------------------------------------------------------------
-// `to_index_u64` (ECMA-262 §7.1.23) — full-width `[0, 2^53)` ToIndex.  Drives both
-// the `ArrayBuffer(length)` and `BigInt.asIntN/asUintN(bits)` callers, so
-// the boundary semantics are locked here rather than re-asserted at each
-// caller's integration tests.
+// `ToIndex` (ECMA-262 §7.1.24) accepts integer results in `[0, 2^53 − 1]`.
+// These tests exercise the shared full-width conversion for ArrayBuffer and BigInt.
 // ---------------------------------------------------------------------------
 
 fn try_to_index_u64(vm: &mut Vm, val: JsValue) -> Result<u64, super::super::value::VmError> {

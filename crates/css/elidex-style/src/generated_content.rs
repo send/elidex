@@ -43,6 +43,7 @@ pub fn resolve_generated_content(dom: &mut EcsDom) {
     // A fresh counter state per root: `find_roots` may return multiple disconnected
     // trees (the fallback scan), which behave as independent documents — counter
     // scope (CSS Lists 3 §4.3) must not leak across them.
+    dom.prepare_slot_projections();
     for root in find_roots(dom) {
         let mut state = CounterState::new();
         resolve_tree(dom, root, &mut state, 0);
@@ -80,7 +81,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
             )
         })
     else {
-        for child in dom.composed_children(entity) {
+        for child in dom.checked_composed_children(entity).0 {
             resolve_tree(dom, child, state, depth + 1);
         }
         return;
@@ -112,7 +113,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // current scope without pushing one or processing this element's counters
     // (matches layout/render `composed_children_flat` contents-flattening).
     if display == Display::Contents {
-        for child in dom.composed_children(entity) {
+        for child in dom.checked_composed_children(entity).0 {
             resolve_tree(dom, child, state, depth + 1);
         }
         return;
@@ -162,7 +163,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
 
     // Recurse children in composed document order (::before is the first child,
     // ::after the last — so each resolves with the right counter state).
-    for child in dom.composed_children(entity) {
+    for child in dom.checked_composed_children(entity).0 {
         resolve_tree(dom, child, state, depth + 1);
     }
 

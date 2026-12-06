@@ -12,8 +12,10 @@ use elidex_ecs::{EcsDom, Entity, TextContent};
 
 mod child_list;
 pub use child_list::{
-    apply_adopt_node, apply_append_child, apply_insert_before, apply_remove_child,
-    apply_replace_all, apply_replace_child, convert_arg_source_records,
+    apply_adopt_node, apply_adopt_node_checked, apply_append_child, apply_insert_before,
+    apply_insertion, apply_remove_child, apply_remove_children_reversed, apply_replace_all,
+    apply_replace_all_checked, apply_replace_child, apply_replace_child_checked,
+    convert_arg_source_records,
 };
 mod html_fragment;
 use html_fragment::apply_insert_adjacent_html;
@@ -406,3 +408,5 @@ mod tests;
 #[cfg(test)]
 #[allow(unused_must_use)] // see `tests`
 mod tests_replace_all;
+#[cfg(test)]
+mod tests_slot_batch;

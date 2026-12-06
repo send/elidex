@@ -4,7 +4,7 @@ Status: **plan (pre-implementation)**, per-PR slice of the [P0 umbrella](2026-11
 (PM 509; re-sliced from P0a by PM 544; Rev 3: option β, PM 590). `/elidex-plan-review` required before
 code. Owner: VM P4. Base: `ce603c74` for every code anchor below except those in `vm/interpreter.rs` /
 `vm/interpreter_call.rs`, which are read after the `interpreter.rs` prereq split (discharged by #615) on this
-branch's merge of main, and the §5.5 anchors, re-verified on the same merge. Provenance root `H` is the P0
+branch's merge of main. Provenance root `H` is the P0
 umbrella's. The sibling slices [P0a-2a](2026-11-vm-stack-safety-guard-p0a2a.md) (the census checker) and
 [P0a-2b](2026-11-vm-stack-safety-guard-p0a2b.md) (its allowlist and `# pending`) are written against this
 memo's contract and land after it (P0 umbrella §1).
@@ -47,16 +47,17 @@ to the owner of the subscription.
 `with_call_mode`; `Vm::eval` mapping), `vm/natives_generator.rs` (CP-2: the check first in
 `resume_generator`), `vm/host/wasm/exported_func.rs` and `vm/host/wasm/instance.rs` (CP-3a / CP-3b, the
 named conversion), `vm/dispatch.rs` and `vm/dispatch_objects.rs` (B-1, B-2 routing); `vm/natives_promise.rs`
-(D-15, D-16), `vm/coroutine_types.rs`, `vm/gc/roots.rs`, `vm/gc/trace.rs`, `vm/natives_promise_combinator.rs`,
+(D-15), `vm/natives_promise_reaction.rs` (D-16: the sink `fail_reaction_owner`, `run_reaction`, `subscribe_then`,
+`then_impl_internal`), `vm/coroutine_types.rs`, `vm/gc/roots.rs`, `vm/gc/trace.rs`, `vm/natives_promise_combinator.rs`,
 `vm/host/readable_stream/controller.rs` and `vm/host/readable_stream/mod.rs` (D-16, §5.5); the injection
 hooks in `compile_script`, `parse_json_str`, `stringify_for_structured_shortcut` and
 `dispatch_vm_simple_event` (§4.4), with the removal of L3's `fail_next_abort_dispatch` seam and the move of
 its cell onto that hook (§4.4; L3's files, site list via PM, P0 umbrella §7 L-12); cells in
-`crates/script/elidex-js/src/vm/tests/tests_resource_limit.rs` (NEW). For §4.5: in
+`crates/script/elidex-js/src/vm/tests/tests_resource_limit/{mod,entry,sink,boundary}.rs` (NEW; split by seam, PM 1227). For §4.5: in
 `crates/script/elidex-script-session/src/`, `outcome.rs` (NEW), `engine.rs` (`ScriptEngine`, `EvalResult`),
 `event_dispatch/mod.rs` (`script_dispatch_event_core`: adapts to `call_listener`'s result, no other change),
 `lib.rs` (re-export); `crates/script/elidex-js/src/engine.rs` (`eval`, `call_listener`, `drain_timers`);
-`crates/dom/elidex-dom-api/src/traversal.rs` (`FilterError`) and its `elidex-js` users
+`crates/dom/elidex-dom-api/src/traversal/filter.rs` (`FilterError`; `traversal.rs` before #811's split) and its `elidex-js` users
 (`vm/host/node_filter_dispatch.rs`, `tree_walker_proto.rs`, `node_iterator_proto.rs`); the shell's
 `EvalResult` readers (`lib.rs`, `pipeline.rs`, `content/event_loop.rs`, `content/iframe/render.rs`,
 `content/iframe/thread.rs`) and the tests that read `EvalResult`'s `success` field or call `call_listener`.
@@ -111,7 +112,7 @@ No spec defines a resource limit (P0 umbrella §3). The rows are the clauses thi
 | WHATWG DOM §2.9 Dispatching events | *inner invoke* step 2 (listeners whose removed is false), 2.5 (once: remove before the call), 2.13 (call; on a throw, report and continue) | every failure: 2.5 stands, 2.13.1 report | `call_listener` (D-14); `dispatch_unhandled_rejection_event` (D-15) | ✓ | yes |
 | WHATWG HTML §8.1.4.7 Unhandled promise rejections | *notify about rejected promises* step 4.1.2 (fire `unhandledrejection` at the global) | the firing is a DOM §2.9 dispatch; D-15's loop is its elidex form (target: the Document, `#11-unhandledrejection-dispatch-target`) | `dispatch_unhandled_rejection_event` (`natives_promise.rs:565`, `:591`) | ✓ | yes |
 | WHATWG DOM §6 Traversal | *filter* step 6 (on a throw: unset the active flag, rethrow) | every failure propagates, nothing written | `FilterAction::accept` (BC-3) | ✓ | yes |
-| ECMA-262 §27.5.2.1 NewPromiseReactionJob | step 1.e.i (call the handler); 1.f (no capability: 1.f.i asserts the handler's completion is not abrupt); 1.h.i (a capability: an abrupt completion rejects it) | the async driver's reaction has no capability in the spec (Await step 7), so 1.f is spec-exact and a resource limit breaks its assert; the cancel reaction has one in the spec, the promise `cancel()` returns (ReadableStreamCancel step 8, WebIDL *react* step 8), so 1.h.i rejects it, spec-exact; the stream start / pull and combinator reactions have one in the spec (a derived promise elidex omits), so the spec's branch is 1.h.i on a discarded promise, and where each of those failures goes is the principle's choice per owner (§5.5 "The spec's position"): D-16 | `run_reaction` (`natives_promise.rs:665`, call `:689`, `Err` arm `:695-703`) | ✓ | yes |
+| ECMA-262 §27.5.2.1 NewPromiseReactionJob | step 1.e.i (call the handler); 1.f (no capability: 1.f.i asserts the handler's completion is not abrupt); 1.h.i (a capability: an abrupt completion rejects it) | the async driver's reaction has no capability in the spec (Await step 7), so 1.f is spec-exact and a resource limit breaks its assert; the cancel reaction has one in the spec, the promise `cancel()` returns (ReadableStreamCancel step 8, WebIDL *react* step 8), so 1.h.i rejects it, spec-exact; the stream start / pull and combinator reactions have one in the spec (a derived promise elidex omits), so the spec's branch is 1.h.i on a discarded promise, and where each of those failures goes is the principle's choice per owner (§5.5 "The spec's position"): D-16 | `run_reaction` (`natives_promise_reaction.rs`: the handler call and its `Err` arm) | ✓ | yes |
 | WHATWG HTML §8.1.4.6 Runtime script errors | *report an exception* | the report channel (stderr stand-in, P0 umbrella §4 C-3) of `call_listener` (D-14), the `unhandledrejection` loop (D-15) and `fail_reaction_owner`'s `AlreadyFinal` arm (D-16, §5.5 "An owner already final") | `call_listener` (`engine.rs:275`), `dispatch_unhandled_rejection_event` (`natives_promise.rs:591`), `fail_reaction_owner` (NEW) | ✓ | no |
 
 **Breadth**: K=3 specs (ECMA-262, WHATWG HTML, WHATWG DOM), M=7 entries (verified 2026-11-10, Rev 3e, by `python3
@@ -268,7 +269,7 @@ HTML §7.2.5 *shared history push/replace state steps* step 3 rethrows. That is 
   wrapper — the async function's own channel, C-3; P0 umbrella §6 item 5). The initial drive
   (`make_async_coroutine_and_drive`, the async start) and a later step both reach this arm when the resume's
   CP-2 fails. **A later step meets CP-1 first** (Rev 2 A2 IMP-2): the reaction job calls the
-  `AsyncDriverStep` handler through `vm.call` (`natives_promise.rs:689`), and `call_dispatch`'s
+  `AsyncDriverStep` handler through `vm.call` (`run_reaction`, `natives_promise_reaction.rs`), and `call_dispatch`'s
   `AsyncDriverStep` arm (`interpreter_call.rs:183-190`) runs only after that check passed. A failure of
   that CP-1 goes to the subscription's owner, the same wrapper rejection (§5.5).
 - CP-3a / CP-3b: `call_dispatch`'s `WasmExportedFunction` arm (`interpreter_call.rs:248`) inside an
@@ -387,7 +388,7 @@ P0a-2a §7).**
 | `ScriptEngine::call_listener` (session `engine.rs:78`; impl `elidex-js/src/engine.rs:203`) | `()`; the impl drops the result (`:275`) | `-> Result<(), ScriptFailure>`, `#[must_use]`; the impl reports the error; D-14 (§5.3) |
 | `ScriptEngine::eval` (`:59`; impl `:176`) | `EvalResult { success: bool, error: Option<String> }` | `EvalResult { outcome: Result<(), ScriptFailure>, error: Option<String> }`; `success` is removed, no shim; BC-1 |
 | `ScriptEngine::drain_timers` (`:101`; impl `:332`) | `Vec<EvalResult>` | each `EvalResult` carries the outcome (BC-1's type); the container carries the failure by containment (P0a-2a rule 11); BC-2 |
-| `FilterAction::accept` (`crates/dom/elidex-dom-api/src/traversal.rs:401`; impl `vm/host/node_filter_dispatch.rs:51`) | `Err(FilterError::Throw)`; the value travels out of band in `JsFilter`'s `pending_error` field | `FilterError::Throw` → `FilterError::Script(ScriptFailure)` (NEW: P0a-1); the value stays in `pending_error`; BC-3, with the null arms removed (below) |
+| `FilterAction::accept` (`crates/dom/elidex-dom-api/src/traversal/filter.rs` `FilterAction::accept`, `traversal.rs:401` before #811; impl `vm/host/node_filter_dispatch.rs:51`) | `Err(FilterError::Throw)`; the value travels out of band in `JsFilter`'s `pending_error` field | `FilterError::Throw` → `FilterError::Script(ScriptFailure)` (NEW: P0a-1); the value stays in `pending_error`; BC-3, with the null arms removed (below) |
 | `ScriptEngine`: `run_microtasks`, `drain_reactions`; `HostDriver`: `deliver_mutation_records`, `deliver_resize_observations`, `deliver_intersection_observations`, `tick_network`, `deliver_sw_client_update`, `deliver_idb_versionchange`, `drain_worker_messages`, `deliver_history_step_events`, `deliver_media_query_changes`, `deliver_visual_viewport_events` (12) | `()` | unchanged; class R "drain": the method has no step of its own, each item's failure is consumed on that item's own channel inside the engine at a site that is its own Err-population row, and no caller holds a subject across the call; **the consuming rows are named per drain and checked** (PM 540 (3); P0a-2a §5 reason `drain-consumed`) |
 | `HostDriver::set_history_state` (`:469`; impl `:605`) | `()` | unchanged; **not a drain** (R4 Axis 1 MIN-3): it has a step of its own (`seed_history_state` → `structured_deserialize` → `parse_json_str`). Class N top-only, the reason P0b-VM-1 §5.1 gives its inner chain: the embedder's document-construction entry, HTML §7.4.6.2 *restore the history object state* step 2's catch-null is the spec branch; the consuming row the checker names is `structured_deserialize` → `parse_json_str` (D-7 until P0b-VM-1, then the N rows `seed_history_state` → `structured_deserialize`) |
 | `HostDriver::bind`, `unbind`, `teardown_document`, `seed_sw_client`, `take_pending_storage_changes`, `sw_controller_scope`, `storage_origin_key`, `install_network_handle`, `install_idb_backend` (9) | `()` / a value | unchanged; class N "name-graph collision": no script runs; the name graph reaches a producer only through a colliding name (`new`, `to_string`, `bind`); the cut is keyed per call occurrence (P0a-2a rule 10) |
@@ -513,16 +514,15 @@ adapts to the earlier one's form (L3 brand-check Rev 4).
 
 | Id | Site | What the error becomes today | Class | Governing step |
 |---|---|---|---|---|
-| D-16 | `vm/natives_promise.rs` `run_reaction` (`:665`): `vm.call(handler, …)` at `:689` (CP-1); the `Err` arm (`:695-703`) settles only `if let Some(cap) = capability` | with `capability == None` the error is dropped: no report, the owner never settles | D (C-3: dropped at a script-controlled depth, §3.1; P0a-2a §7.2's re-run had it as R on the `Some` arm only) | ECMA-262 NewPromiseReactionJob step 1.f (async driver) and 1.h.i on the promise `cancel()` returns (cancel, ReadableStreamCancel step 8, spec-exact) and on the omitted derived capability (stream start / pull, combinators); per owner, §3.2 |
+| D-16 | `vm/natives_promise.rs` `run_reaction` (`:665`): `vm.call(handler, …)` at `:689` (CP-1); the `Err` arm (`:695-703`) (these cites are at `ce603c74`, the base; `run_reaction` now lives in `natives_promise_reaction.rs`) settles only `if let Some(cap) = capability` | with `capability == None` the error is dropped: no report, the owner never settles | D (C-3: dropped at a script-controlled depth, §3.1; P0a-2a §7.2's re-run had it as R on the `Some` arm only) | ECMA-262 NewPromiseReactionJob step 1.f (async driver) and 1.h.i on the promise `cancel()` returns (cancel, ReadableStreamCancel step 8, spec-exact) and on the omitted derived capability (stream start / pull, combinators); per owner, §3.2 |
 
 The id D-16 is the P0 census series (D-1…D-16); the code comment `D-16 #11-wasm-vm` in
 `interpreter_call.rs` is another series.
 
-**Facts (re-verified on this branch's merge of main).** `run_reaction` takes `capability: Option<ObjectId>`
-(`:669`); the reaction record carries it (`Reaction`, `coroutine_types.rs:183-187`; the microtask
-`PromiseReaction`, `natives_promise.rs:39-44`; traced by `gc/roots.rs:416-428` and `gc/trace.rs:284`).
-`subscribe_then` (`natives_promise.rs:883-892`) always passes `None`. `None` subscribers (`git grep -n
-'subscribe_then(\|then_impl_internal(' -- crates/script/elidex-js/src` minus definitions and tests):
+**Facts (pre-implementation, at the base `ce603c74`; these are the facts P0a-1 changes, not the state at this branch's head).** `run_reaction` (`natives_promise.rs:665`) takes `capability: Option<ObjectId>`; the reaction record carries it (`Reaction`, `coroutine_types.rs:183-186`; the microtask
+`PromiseReaction`, `natives_promise.rs:39-44`; traced by `gc/roots.rs:419` and `gc/trace.rs:284,292`).
+`subscribe_then` (`natives_promise.rs:883`) always passes `None` (`:891`). `None` subscribers (`git grep -n
+'subscribe_then(\|then_impl_internal(' ce603c74 -- crates/script/elidex-js/src` minus definitions and tests; stream paths are under `vm/host/`):
 - the async driver, `natives_generator.rs:514` (`AsyncDriverStep` fulfil / reject steps, owner: the
   generator `gen`, whose `wrapper` is the async function's promise, `coroutine_types.rs:38`);
 - `readable_stream/mod.rs:466` (`ReadableStreamStartStep { stream_id, .. }`, owner: the stream);
@@ -669,7 +669,7 @@ and Security by structure without a second reading.
 
 ## §6. Cells (written first)
 
-New file `crates/script/elidex-js/src/vm/tests/tests_resource_limit.rs` (NEW). Each cell arms §4.4's
+New module `crates/script/elidex-js/src/vm/tests/tests_resource_limit/` (NEW; `mod.rs` holds the helpers, `entry.rs` / `sink.rs` / `boundary.rs` the cells, split by seam, PM 1227). Each cell arms §4.4's
 injection with an `n` taken from `resource_limit::count` on a dry run of the same body.
 
 | Cell | Body | Expect |
@@ -694,10 +694,12 @@ injection with an `n` taken from `resource_limit::count` on a dry run of the sam
 | `rl_ua_dispatch_once_listener_threw_is_removed` | A (`once`) throws | A is gone after the dispatch and its callable is dropped; the error is reported (today dropped) |
 | `rl_unhandledrejection_once_listener_entry_failure_consumed` | `document.addEventListener('unhandledrejection', A, { once: true })`, B (`once`), C; `Promise.reject(1)`; inject `Entry(Call, 1)` for A at the checkpoint's dispatch; then a second `Promise.reject(2)` | first: A not run, B and C run, the error reported; second: C only |
 | `rl_unhandledrejection_once_listener_threw_is_removed` | A (`once`) throws | A is gone; its error is reported (today swallowed) |
-| `rl_eval_result_outcome_kind` | through `ScriptEngine::eval`: inject `Compile(1)`; then a script that throws; then `drain_timers` with `Entry(Call, 1)` at the timer callback | each `outcome == Err(ScriptFailure)` and each `error` starts with the class (`RangeError`, the thrown value's) |
+| `rl_eval_result_outcome_kind` | through `ScriptEngine::eval`: inject `Compile(1)`; then a script that throws; then `drain_timers` with `Entry(Call, 1)` at the timer callback | each `outcome == Err(ScriptFailure)`; each `error` starts with the class — `RangeError` for the Compile and timer cases (both are C-1's kind), the thrown value's class for the thrown script (`Uncaught TypeError: x`, after `exception_text`'s `Uncaught ` marker) |
 | `rl_tree_walker_filter_entry_failure_kind` | `document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, { acceptNode() { return 1 } })`; inject `Entry(Call, 1)` at the filter's call; `nextNode()`; then `nextNode()` | first throws `RangeError` and `currentNode` is unchanged; second returns the first element (the active flag was unset) |
 | `rl_tree_walker_filter_throw_propagates_not_null` | `{ acceptNode() { throw 1 } }`; `nextNode()` | throws `1`; never `null` (the removed arm of §4.5) |
 | `rl_computed_accessor_key_error_is_catchable` | `try { ({ get [{ toString() { throw 1 } }]() {} }) } catch (e) { r = e }`; and with `Entry(Call, 1)` on the `toString` | `r === 1`; with the injection, `r` is a `RangeError` |
+
+⚠ *Erratum withdrawn 2026-11-29 (PM 1297):* its premise was made false by `VmInner::exception_text` (070d8814, this PR); `EvalResult.error` is built through it, one formatter for one `VmError`; PM 1216 superseded on that point only. (A thrown value's text starts `Uncaught <class>: <message>`, the `Uncaught ` marker being `exception_text`'s; the `Display` of `ThrowValue` is not on this path.)
 
 ## §7. Mutants (run on the final head, debug)
 
@@ -712,10 +714,10 @@ injection with an `n` taken from `resource_limit::count` on a dry run of the sam
 | M-P-CP2 | the check after the generator take (marked Running before CP-2) | `rl_cp2_generator_resumable_after_entry_failure` |
 | M-P-CP3a / M-P-CP3b | CP-3 checks after the `HostState` bind / after `Store::new` and the start function | `rl_cp3a_*` / `rl_cp3b_*` if observable; a survivor is recorded as equivalent with the reason (§9 item 2) |
 | M-EV | `Vm::eval` maps to `CompileError` | `rl_vm_eval_compile_resource_limit_kind` |
-| M-D14 | `call_listener` drops the error again (`Ok(())`, no report) | `rl_ua_dispatch_once_listener_entry_failure_consumed` (`Ok` for A); the report half is §9 item 4's |
-| M-D15 | the `unhandledrejection` loop drops the error again | `rl_unhandledrejection_once_listener_threw_is_removed` if the report is observable (§9 item 4); otherwise recorded as not pinned |
+| M-D14 | `call_listener` drops the error again (`Ok(())`, no report) | `rl_ua_dispatch_once_listener_entry_failure_consumed` (`Ok` for A, and the `report_exception` count: 1 for A's failure, 0 for the second dispatch); `rl_ua_dispatch_once_listener_threw_is_removed` (count 1); the report count is pinned by `error::report_count` (§9 item 4 resolved) |
+| M-D15 | the `unhandledrejection` loop drops the error again | `rl_unhandledrejection_once_listener_threw_is_removed` and `rl_unhandledrejection_once_listener_entry_failure_consumed` (the `report_exception` count is 1; pinned by `error::report_count`, §9 item 4 resolved) |
 | M-SINK | `fail_reaction_owner` does nothing (the old `None` arm) | `rl_async_step_call_entry_failure_rejects_wrapper`, `rl_combinator_step_entry_failure_rejects_result`, `rl_stream_pull_step_entry_failure_errors_stream` |
-| M-SINK-FINAL | `fail_reaction_owner` ignores `AlreadyFinal` (no report) | `rl_combinator_step_failure_after_result_settled_reports`, `rl_stream_step_failure_after_close_reports` if the report is observable (§9 item 4); otherwise recorded as not pinned |
+| M-SINK-FINAL | `fail_reaction_owner` ignores `AlreadyFinal` (no report) | `rl_combinator_step_failure_after_result_settled_reports`, `rl_stream_step_failure_after_close_reports` (each asserts one `report_exception`; the non-final owners' cells assert none; pinned by `error::report_count`, §9 item 4 resolved) |
 | M-SINK2 | the async driver's owner sink resumes the generator with a throw instead of rejecting the wrapper (rejected option (d)) | `rl_async_step_call_entry_failure_rejects_wrapper` (`finally` runs) |
 | M-OUT | `outcome` always `Ok` | `rl_eval_result_outcome_kind` |
 | M-BC3 | the null arm restored for `FilterError::Script` | `rl_tree_walker_filter_throw_propagates_not_null` |
@@ -737,7 +739,9 @@ PM 513 (d)): L-2, L-3 (now also D-15's report), L-5, L-6 (now also D-16's cell),
    base once L3's `#11-abort-signal-any-dependent-flattening` PR has landed; the allowlist row is P0a-2b's
    (P0a-2b §7.3).
 4. Whether the stderr report of a listener error (§4.5, engine side; D-15 likewise) is observable in a
-   cell; if not, it is recorded as not pinned (the report channel is `#11-embedder-diagnostic-channel`'s).
+   cell. Resolved at stage 5 (PM 1297): the report's text is not captured (the channel is
+   `#11-embedder-diagnostic-channel`'s), but a test-only counter of `report_exception` calls
+   (`error::report_count`) pins that the report happened.
 5. `#11-event-path-window-missing` PR-A's schedule against P0a-1's (PM 540 (2): P0a-1 first; if P0a-1 is
    late, the PM decides).
 6. Whether the `unhandledrejection` dispatch of `rl_async_start_entry_failure_rejects_wrapper_once_consumed`

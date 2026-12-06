@@ -15,7 +15,7 @@
 //!   enum variants).
 //! - **Synchronous drain at chokepoint**: preserves "next IDL read sees
 //!   adjusted state" semantics (LiveRangeBridge / NodeIterator
-//!   pre-removing-steps correctness; Bevy-style deferred drain would
+//!   pre-remove steps correctness; Bevy-style deferred drain would
 //!   break this).
 //! - **Single `Box<dyn MutationDispatcher>` in `EcsDom`** (NOT a Vec):
 //!   typed composer (`elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`) holds all
@@ -301,12 +301,8 @@ pub enum MutationEvent<'a> {
     ///   increment to avoid double-shifting).
     ///
     /// `parent` is non-Option: the event fires only inside step 7 (parent
-    /// non-null). `node_index` is `None` only when
-    /// `EcsDom::index_in_parent` gives up on a sibling list longer than
-    /// `MAX_ANCESTOR_DEPTH` — a known defect owned by slot
-    /// `#11-index-in-parent-sibling-cap`, which removes this `Option` when
-    /// it fixes the cap. Consumers skip the parent-side top-up then and
-    /// still do the node-side migration.
+    /// non-null). If a corrupt predecessor chain prevents computing the index,
+    /// consumers still migrate the node-side endpoints.
     SplitText {
         node: Entity,
         new_node: Entity,

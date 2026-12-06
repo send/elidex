@@ -1,71 +1,32 @@
-//! HTML §4.10.10.2 — `<option>` disabledness predicate.
-//!
-//! Hoisted from `elidex-form` per the M4-12 architectural drift
-//! recovery slot `#11-tags-T1-v2-drift-hoist` (D-6) to consolidate
-//! the duplicate that previously lived in
-//! `elidex-dom-api/src/live_collection.rs::is_option_disabled_local`.
-//!
-//! `elidex-form` re-exports this fn; the form crate is the historical
-//! caller surface, the canonical home is here because (a) `elidex-form`
-//! depends on `elidex-dom-api`, not the reverse, and (b) the algorithm
-//! is a pure DOM ancestor walk over content attributes.
+//! HTML §4.10.10 — the option element's disabledness.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 
-/// Returns `true` if `entity` is an `<option>` whose own `disabled`
-/// attribute is set OR whose enclosing tree contains a disabled
-/// `<optgroup>` ancestor. HTML §4.10.10.2 — an option is "disabled"
-/// when either condition holds. In well-formed markup `<optgroup>`
-/// elements don't nest (the parser flattens them), but the walker
-/// climbs up to `MAX_ANCESTOR_DEPTH` ancestors and stops at the
-/// enclosing `<select>`, so any disabled optgroup encountered before
-/// that cutoff disables the option — mirrors browsers that accept
-/// malformed nested-optgroup trees gracefully.
-///
-/// Returns `false` when `entity` is not actually an `<option>` (so
-/// callers can pass arbitrary entities defensively without
-/// mis-attributing a `disabled` attribute on, say, a `<button>` to
-/// "option-disabled" semantics).
+/// An option's own disabled attribute takes precedence. Otherwise the first
+/// HTML optgroup decides, unless a select, hr, datalist or option intervenes.
 #[must_use]
 pub fn is_option_disabled(dom: &EcsDom, entity: Entity) -> bool {
-    let is_option = dom
-        .world()
-        .get::<&TagType>(entity)
-        .is_ok_and(|t| t.0.eq_ignore_ascii_case("option"));
-    if !is_option {
+    if !dom.has_tag(entity, "option") || !dom.is_html_namespace(entity) {
         return false;
     }
-    if dom
-        .world()
-        .get::<&Attributes>(entity)
-        .is_ok_and(|a| a.contains("disabled"))
-    {
+    if dom.has_attribute(entity, "disabled") {
         return true;
     }
     let mut current = dom.get_parent(entity);
     for _ in 0..MAX_ANCESTOR_DEPTH {
-        let Some(ancestor) = current else {
-            return false;
-        };
-        let is_disabled_optgroup = dom
-            .world()
-            .get::<&TagType>(ancestor)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("optgroup"))
-            && dom
-                .world()
-                .get::<&Attributes>(ancestor)
-                .is_ok_and(|a| a.contains("disabled"));
-        if is_disabled_optgroup {
-            return true;
+        let Some(ancestor) = current else { break };
+        if dom.is_shadow_root(ancestor) {
+            break;
         }
-        // Stop at the enclosing `<select>` — disabled propagation
-        // beyond the select is the form's `<fieldset>` concern.
-        if dom
-            .world()
-            .get::<&TagType>(ancestor)
-            .is_ok_and(|t| t.0.eq_ignore_ascii_case("select"))
-        {
-            return false;
+        if dom.is_html_namespace(ancestor) {
+            let decision = dom.with_tag_name(ancestor, |tag| match tag {
+                Some("select" | "hr" | "datalist" | "option") => Some(false),
+                Some("optgroup") => Some(dom.has_attribute(ancestor, "disabled")),
+                _ => None,
+            });
+            if let Some(disabled) = decision {
+                return disabled;
+            }
         }
         current = dom.get_parent(ancestor);
     }
@@ -75,6 +36,7 @@ pub fn is_option_disabled(dom: &EcsDom, entity: Entity) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elidex_ecs::Attributes;
 
     #[test]
     fn via_own_attribute() {
@@ -127,6 +89,37 @@ mod tests {
         let sel = dom.create_element_ownerless_fixture("select", sel_attrs);
         let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
         assert!(dom.append_child(sel, opt));
+        assert!(!is_option_disabled(&dom, opt));
+    }
+
+    #[test]
+    fn first_html_boundary_stops_disabled_optgroup_inheritance() {
+        for tag in ["optgroup", "select", "hr", "datalist", "option"] {
+            let mut dom = EcsDom::new();
+            let outer = dom.create_element_ownerless_fixture("optgroup", Attributes::default());
+            dom.set_attribute(outer, "disabled", "");
+            let boundary = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
+            assert!(dom.append_child(outer, boundary));
+            assert!(dom.append_child(boundary, opt));
+            assert!(!is_option_disabled(&dom, opt), "{tag}");
+            dom.set_attribute(opt, "disabled", "");
+            assert!(is_option_disabled(&dom, opt), "{tag}");
+        }
+    }
+
+    #[test]
+    fn shadow_host_ancestors_do_not_disable_option() {
+        let mut dom = EcsDom::new();
+        let outer = dom.create_element_ownerless_fixture("optgroup", Attributes::default());
+        dom.set_attribute(outer, "disabled", "");
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(outer, host));
+        let shadow = dom
+            .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+            .unwrap();
+        let opt = dom.create_element_ownerless_fixture("option", Attributes::default());
+        assert!(dom.append_child(shadow, opt));
         assert!(!is_option_disabled(&dom, opt));
     }
 

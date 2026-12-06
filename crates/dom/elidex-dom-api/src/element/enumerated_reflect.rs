@@ -55,6 +55,27 @@ pub fn canonicalize_enumerated_attr(
 // Canonical-value tables (HTML §"reflect" enumerated-attribute set)
 // ---------------------------------------------------------------------------
 
+/// HTML §4.10.19.6 method keywords and invalid-value default.
+pub const FORM_METHOD_DEFAULT: &str = "get";
+pub const FORM_METHOD_VALUES: &[&str] = &[FORM_METHOD_DEFAULT, "post", "dialog"];
+
+/// HTML §4.10.19.6 encoding keywords and invalid-value default.
+pub const FORM_ENCTYPE_DEFAULT: &str = "application/x-www-form-urlencoded";
+pub const FORM_ENCTYPE_VALUES: &[&str] =
+    &[FORM_ENCTYPE_DEFAULT, "multipart/form-data", "text/plain"];
+
+/// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formMethod`.
+/// A missing override has no state and reflects as the empty string.
+pub fn reflect_form_method_override(raw: Option<&str>) -> &'static str {
+    canonicalize_enumerated_attr(raw, FORM_METHOD_VALUES, "", FORM_METHOD_DEFAULT)
+}
+
+/// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formEnctype`.
+/// A missing override has no state and reflects as the empty string.
+pub fn reflect_form_enctype_override(raw: Option<&str>) -> &'static str {
+    canonicalize_enumerated_attr(raw, FORM_ENCTYPE_VALUES, "", FORM_ENCTYPE_DEFAULT)
+}
+
 /// `referrerPolicy` IDL attribute (HTML §2.5.5 referrer policy).
 ///
 /// Missing default = `""` (empty), invalid default = `""` (empty).
@@ -128,28 +149,6 @@ pub const SCOPE_VALUES: &[&str] = &["row", "col", "rowgroup", "colgroup"];
 pub const SCOPE_MISSING_DEFAULT: &str = "";
 pub const SCOPE_INVALID_DEFAULT: &str = "";
 
-// ---------------------------------------------------------------------------
-// Case-sensitive marker lookup used by the current ol.type getter
-// ---------------------------------------------------------------------------
-
-/// Return an exact match from the supplied table, or the empty string. The
-/// current ol.type binding uses this helper to distinguish uppercase and lowercase
-/// marker types and discards unrecognized attribute values.
-pub fn canonicalize_limited_to_known_values(
-    raw: Option<&str>,
-    known: &[&'static str],
-) -> &'static str {
-    let Some(value) = raw else {
-        return "";
-    };
-    for &candidate in known {
-        if value == candidate {
-            return candidate;
-        }
-    }
-    ""
-}
-
 /// Marker types recognized by the implementation. HTML §4.4.5 defines the
 /// marker meanings and declares ol.type as an ordinary reflected DOMString.
 pub const OL_TYPE_VALUES: &[&str] = &["1", "a", "A", "i", "I"];
@@ -157,6 +156,15 @@ pub const OL_TYPE_VALUES: &[&str] = &["1", "a", "A", "i", "I"];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn present_empty_submission_overrides_reflect_invalid_defaults() {
+        assert_eq!(reflect_form_method_override(Some("")), "get");
+        assert_eq!(
+            reflect_form_enctype_override(Some("")),
+            "application/x-www-form-urlencoded"
+        );
+    }
 
     #[test]
     fn referrer_policy_canonicalises_match() {
@@ -311,64 +319,6 @@ mod tests {
                 DECODING_INVALID_DEFAULT
             ),
             "auto"
-        );
-    }
-
-    // -- canonicalize_limited_to_known_values (case-sensitive) --------------
-
-    #[test]
-    fn ol_type_distinct_lowercase_uppercase() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("a"), OL_TYPE_VALUES),
-            "a"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("A"), OL_TYPE_VALUES),
-            "A"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("i"), OL_TYPE_VALUES),
-            "i"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("I"), OL_TYPE_VALUES),
-            "I"
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("1"), OL_TYPE_VALUES),
-            "1"
-        );
-    }
-
-    #[test]
-    fn ol_type_invalid_returns_empty() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("X"), OL_TYPE_VALUES),
-            ""
-        );
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some(""), OL_TYPE_VALUES),
-            ""
-        );
-    }
-
-    #[test]
-    fn ol_type_missing_returns_empty() {
-        assert_eq!(
-            canonicalize_limited_to_known_values(None, OL_TYPE_VALUES),
-            ""
-        );
-    }
-
-    #[test]
-    fn ol_type_case_sensitive_no_collapse() {
-        // "B" doesn't match "a"/"A"/"1"/"i"/"I" — the case-insensitive
-        // canonicalize_enumerated_attr would treat "A" as matching "a"
-        // (collapsing the two), but the limited-to-known-values variant
-        // must keep them distinct.
-        assert_eq!(
-            canonicalize_limited_to_known_values(Some("B"), OL_TYPE_VALUES),
-            ""
         );
     }
 }

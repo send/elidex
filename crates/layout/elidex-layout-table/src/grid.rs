@@ -207,7 +207,7 @@ pub(crate) fn wrap_non_matching_children(
     wrap_display: Display,
     wrap_tag: &str,
 ) {
-    let children: Vec<Entity> = dom.composed_children(parent);
+    let children = dom.composed_children(parent);
     let mut needs_wrap = false;
     for &child in &children {
         let cs = elidex_layout_block::get_style(dom, child);
@@ -222,7 +222,6 @@ pub(crate) fn wrap_non_matching_children(
 
     let mut pool = collect_anonymous_pool(dom, &children, wrap_display);
 
-    let children: Vec<Entity> = dom.composed_children(parent);
     let mut run: Vec<Entity> = Vec::new();
     for &child in &children {
         let cs = elidex_layout_block::get_style(dom, child);
@@ -244,6 +243,8 @@ pub(crate) fn wrap_non_matching_children(
             let _ = dom.append_child(anon, c);
         }
     }
+    // Later rows read the assignment after these children were reparented.
+    dom.prepare_slot_projections();
 }
 
 // ---------------------------------------------------------------------------

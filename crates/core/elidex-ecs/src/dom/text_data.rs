@@ -10,7 +10,7 @@
 //! [`replace_text_data`](EcsDom::replace_text_data) (Text UTF-16 splice,
 //! fires [`MutationEvent::ReplaceData`]), and
 //! [`replace_comment_data`](EcsDom::replace_comment_data) (Comment UTF-16
-//! splice, no event). All splice math delegates to the canonical
+//! splice, also fires [`MutationEvent::ReplaceData`]). All splice math delegates to the canonical
 //! [`splice_utf16`] helper. Rust permits the
 //! inherent `impl EcsDom` to be split across files in the same module.
 
@@ -38,13 +38,8 @@ impl EcsDom {
     /// `TextContent` buffer's capacity is reused — frequent CharacterData
     /// updates do not re-allocate.
     ///
-    /// **NOT for Comment nodes** — Comment uses a separate `CommentData`
-    /// component. Comment data writes go through
-    /// [`Self::replace_comment_data`], which fires no live-range event:
-    /// per the spec (§4.10 "replace data" steps 8-11) range fixup applies
-    /// to ALL CharacterData, but elidex's range-fixup hook is wired for
-    /// Text / CDATASection only (an implementation limitation, not a
-    /// spec restriction).
+    /// Comment nodes store their data in `CommentData`. Use [`Self::replace_comment_data`]
+    /// to splice it and notify live ranges under DOM §4.10, “replace data”.
     pub fn set_text_data(&mut self, entity: Entity, text: &str) -> Option<usize> {
         let new_utf16_len = {
             let mut tc = self.world.get::<&mut TextContent>(entity).ok()?;
@@ -52,7 +47,7 @@ impl EcsDom {
             text.clone_into(&mut tc.0);
             len
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         let event = MutationEvent::TextChange {
             node: entity,
             new_utf16_len,
@@ -76,14 +71,9 @@ impl EcsDom {
     /// step 3: "if offset + count is greater than length, set count to
     /// length − offset").
     ///
-    /// Splitting through a surrogate pair (offset / end mid-pair) is
-    /// **spec-valid** — UTF-16 offsets ignore character boundaries —
-    /// and produces lone surrogates in the intermediate `Vec<u16>`.
-    /// Rust's `String` storage cannot represent lone surrogates, so the
-    /// result is rendered through `from_utf16_lossy` which substitutes
-    /// `U+FFFD` for each unpaired half. This matches the lossy-not-panic
-    /// contract pinned by `tests_character_data::*surrogate_pair*`. The
-    /// splice itself delegates to the canonical `splice_utf16` helper.
+    /// DOM §4.10 “replace data” steps 5–7 splice UTF-16 code units, including
+    /// offsets inside a surrogate pair. The VM-defined UTF-8 storage replaces each
+    /// surviving unpaired unit with U+FFFD (`#11-dom-text-code-unit-fidelity`).
     ///
     /// On success:
     /// - splices the UTF-16 view of `TextContent` in place,
@@ -91,8 +81,7 @@ impl EcsDom {
     /// - fires [`MutationEvent::ReplaceData`] with
     ///   `(entity, offset, count, replacement_utf16_len)`.
     ///
-    /// **NOT for Comment nodes** (Comment uses `CommentData`, not
-    /// covered by WHATWG §5.5 Range live-tracking).
+    /// For Comment nodes, [`Self::replace_comment_data`] emits the same splice event.
     pub fn replace_text_data(
         &mut self,
         entity: Entity,
@@ -121,7 +110,7 @@ impl EcsDom {
             spliced.clone_into(&mut tc.0);
             (new_len, clamped_count)
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         // WHATWG DOM §4.10 "replace data" clamps `count` to `length −
         // offset` (step 3); the live-range adjustment steps (8-11) then
         // operate on that clamped span (`end - offset`), not the caller's
@@ -186,7 +175,7 @@ impl EcsDom {
             spliced.clone_into(&mut cd.0);
             (new_len, clamped_count)
         };
-        self.rev_version(entity);
+        self.rev_version_preserving_assignment(entity);
         let event = MutationEvent::ReplaceData {
             node: entity,
             offset_utf16,

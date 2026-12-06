@@ -20,7 +20,7 @@ pub use types::*;
 use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
-use matching::match_components;
+use matching::{match_components, match_compound_forward};
 use parse::parse_one_selector;
 
 /// A parsed CSS selector with its computed specificity.
@@ -53,6 +53,27 @@ impl Selector {
             return self.pseudo_element.is_some();
         }
         match_components(&self.components, 0, entity, dom, host)
+    }
+
+    /// CSS Shadow 1 §3.2.4: the caller establishes flattened membership in this slot;
+    /// the origin selector must match that slot and the argument must match the leaf.
+    #[must_use]
+    pub fn matches_slot_leaf(
+        &self,
+        entity: Entity,
+        dom: &EcsDom,
+        host: Entity,
+        slot: Entity,
+    ) -> bool {
+        // The parser stores the terminal pseudo first in right-to-left order.
+        let Some((SelectorComponent::Slotted(argument), origin_selector)) =
+            self.components.split_first()
+        else {
+            return false;
+        };
+        dom.is_element(entity)
+            && match_compound_forward(argument, entity, dom, Some(host))
+            && match_components(origin_selector, 0, slot, dom, Some(host))
     }
 
     /// Check if this selector contains `:host` or `:host()`.
@@ -103,6 +124,7 @@ pub fn parse_selector_list(input: &mut Parser) -> Result<Vec<Selector>, ()> {
     {
         selectors.push(parse_one_selector(input)?);
     }
+    input.expect_exhausted().map_err(|_| ())?;
     Ok(selectors)
 }
 

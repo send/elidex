@@ -257,8 +257,7 @@ pub(crate) fn entity_of(vm: &Vm, value: JsValue) -> Entity {
 }
 
 /// Build a minimal [`DispatchEvent`] whose `target == current_target ==
-/// entity`, with `bubbles = false`, `phase = AtTarget`, and
-/// `dispatch_flag = true`.
+/// entity`, with `bubbles = false` and `phase = AtTarget`.
 ///
 /// Used by `create_event_object` tests and the event-dispatch micro
 /// benchmark where propagation / capturing is not under test.
@@ -274,7 +273,6 @@ pub fn make_event(
     ev.payload = payload;
     ev.phase = EventPhase::AtTarget;
     ev.current_target = Some(entity);
-    ev.dispatch_flag = true;
     ev
 }
 

@@ -29,14 +29,6 @@ pub(crate) struct CascadeEntry<'a> {
     priority: CascadePriority,
 }
 
-/// CSS Cascade 5 §6.1. Ordered from inner to outer for normal declarations.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum TreeContext {
-    HostShadow,
-    Slot,
-    Element,
-}
-
 /// Cascade priority for comparing declarations.
 ///
 /// Comparison priority: `importance_layer` > `encapsulation_context` > `is_inline`
@@ -51,7 +43,7 @@ enum TreeContext {
 struct CascadePriority {
     /// 0 = UA normal, 1 = Author normal, 2 = Author !important, 3 = UA !important.
     importance_layer: u8,
-    context: TreeContext,
+    context: usize,
     /// Inline styles beat selector-based styles at the same layer.
     is_inline: bool,
     /// Selector specificity.
@@ -71,10 +63,10 @@ impl Ord for CascadePriority {
                 // inner context wins over outer (reversed from normal).
                 if self.importance_layer >= 2 {
                     // Important declarations favor inner contexts.
-                    other.context.cmp(&self.context)
+                    self.context.cmp(&other.context)
                 } else {
                     // Normal declarations favor outer contexts.
-                    self.context.cmp(&other.context)
+                    other.context.cmp(&self.context)
                 }
             })
             .then_with(|| self.is_inline.cmp(&other.is_inline))
@@ -106,7 +98,7 @@ fn importance_layer(origin: Origin, important: bool) -> u8 {
 /// a rule, reducing the argument count of [`push_block`].
 struct CascadeSource {
     origin: Origin,
-    context: TreeContext,
+    context: usize,
     is_inline: bool,
     specificity: Specificity,
     stylesheet_index: u32,
@@ -155,7 +147,7 @@ pub(crate) fn push_page_block<'a>(
         sheet.grammar_registry.as_deref(),
         &CascadeSource {
             origin: sheet.origin,
-            context: TreeContext::Element,
+            context: 0,
             is_inline: false,
             specificity,
             stylesheet_index: sheet_index,
@@ -184,6 +176,7 @@ impl CascadeEntry<'_> {
 pub(crate) struct ElementSheets<'a> {
     pub(crate) list: &'a [&'a Stylesheet],
     pub(crate) author_host: Option<Entity>,
+    pub(crate) depth: usize,
 }
 
 impl<'a> ElementSheets<'a> {
@@ -191,8 +184,19 @@ impl<'a> ElementSheets<'a> {
         Self {
             list,
             author_host: None,
+            depth: 0,
         }
     }
+}
+
+/// Origins are ordered along the active forwarding path. Consecutive slots
+/// from one shadow tree share a stylesheet, depth and source order.
+pub(crate) struct SlotRuleScope<'a> {
+    pub slot: Entity,
+    pub host: Entity,
+    pub depth: usize,
+    pub sheet: &'a Stylesheet,
+    pub previous: Option<&'a Self>,
 }
 
 /// Shadow cascade context for `:host` and `::slotted()` rule participation.
@@ -201,7 +205,7 @@ impl<'a> ElementSheets<'a> {
 /// for a given element (CSS Scoping Module §3).
 #[derive(Default)]
 pub(crate) struct ShadowCascade<'a> {
-    pub(crate) slot: Option<(Entity, &'a Stylesheet)>,
+    pub(crate) slot: Option<&'a SlotRuleScope<'a>>,
     pub(crate) host: Option<&'a Stylesheet>,
 }
 
@@ -230,7 +234,7 @@ pub(crate) fn collect_and_cascade<'a>(
     // source_order=0 so any author stylesheet rule overrides them.
     let hint_source = CascadeSource {
         origin: Origin::Author,
-        context: TreeContext::Element,
+        context: stylesheets.depth,
         is_inline: false,
         specificity: Specificity::default(),
         stylesheet_index: 0,
@@ -245,39 +249,26 @@ pub(crate) fn collect_and_cascade<'a>(
         dom,
         stylesheets,
         None,
-        TreeContext::Element,
+        stylesheets.depth,
         env,
     );
 
-    if let Some(sheet) = shadow_cascade.slot {
-        collect_shadow_rules(
-            &mut entries,
-            entity,
-            dom,
-            sheet,
-            TreeContext::Slot,
-            elidex_css::Selector::has_slotted,
-            env,
-        );
-    }
-    if let Some(sheet) = shadow_cascade.host {
-        collect_shadow_rules(
-            &mut entries,
-            entity,
-            dom,
-            (entity, sheet),
-            TreeContext::HostShadow,
-            elidex_css::Selector::has_host,
-            env,
-        );
-    }
+    collect_shadow_contexts(
+        &mut entries,
+        entity,
+        dom,
+        stylesheets.depth,
+        shadow_cascade,
+        None,
+        env,
+    );
 
     // Collect inline styles (highest specificity, treated as author origin).
     // Inline styles use a synthetic source_order of u32::MAX to ensure they
     // come after any stylesheet declarations at the same priority.
     let inline_source = CascadeSource {
         origin: Origin::Author,
-        context: TreeContext::Element,
+        context: stylesheets.depth,
         is_inline: true,
         specificity: Specificity::default(),
         stylesheet_index: u32::MAX,
@@ -304,7 +295,7 @@ fn collect_matching_rules<'a>(
     dom: &EcsDom,
     stylesheets: ElementSheets<'a>,
     pseudo: Option<&PseudoElement>,
-    context: TreeContext,
+    context: usize,
     env: &MediaEnvironment,
 ) {
     for (sheet_idx, stylesheet) in stylesheets.list.iter().enumerate() {
@@ -330,7 +321,7 @@ fn collect_matching_rules<'a>(
                 .iter()
                 .filter(|sel| {
                     sel.pseudo_element.as_ref() == pseudo
-                        && !(context == TreeContext::Element && sel.has_shadow_pseudo())
+                        && !sel.has_shadow_pseudo()
                         && sel.matches_in_context(entity, dom, host)
                 })
                 .map(|sel| sel.specificity)
@@ -367,6 +358,7 @@ pub(crate) fn collect_and_cascade_pseudo<'a>(
     dom: &EcsDom,
     stylesheets: ElementSheets<'a>,
     pseudo: PseudoElement,
+    shadow: &ShadowCascade<'a>,
     env: &MediaEnvironment,
 ) -> Vec<CascadeEntry<'a>> {
     let mut entries: Vec<CascadeEntry<'a>> = Vec::new();
@@ -377,22 +369,67 @@ pub(crate) fn collect_and_cascade_pseudo<'a>(
         dom,
         stylesheets,
         Some(&pseudo),
-        TreeContext::Element,
+        stylesheets.depth,
         env,
     );
 
+    collect_shadow_contexts(
+        &mut entries,
+        entity,
+        dom,
+        stylesheets.depth,
+        shadow,
+        Some(&pseudo),
+        env,
+    );
     entries
 }
 
-/// Collect shadow-internal rules matching a selector filter.
-fn collect_shadow_rules<'a>(
+/// Collect each sheet once, using the maximum matching specificity across
+/// its originating slots as well as the selectors within each rule.
+fn collect_shadow_contexts<'a>(
     entries: &mut Vec<CascadeEntry<'a>>,
     entity: Entity,
     dom: &EcsDom,
-    (host, shadow_sheet): (Entity, &'a Stylesheet),
-    context: TreeContext,
-    selector_filter: fn(&elidex_css::Selector) -> bool,
+    depth: usize,
+    shadow: &ShadowCascade<'a>,
+    pseudo: Option<&PseudoElement>,
     env: &MediaEnvironment,
+) {
+    let mut next = shadow.slot;
+    while let Some(first) = next {
+        next = first.previous;
+        while let Some(peer) = next.filter(|peer| peer.host == first.host) {
+            next = peer.previous;
+        }
+        collect_shadow_rules(entries, first.sheet, first.depth, pseudo, env, |sel| {
+            sel.has_slotted()
+                && std::iter::successors(Some(first), |scope| scope.previous)
+                    .take_while(|scope| scope.host == first.host)
+                    .any(|scope| sel.matches_slot_leaf(entity, dom, scope.host, scope.slot))
+        });
+    }
+    if let Some(sheet) = shadow.host {
+        // In shadow-including tree order the subject's own root follows the
+        // exposing hosts' roots, even when their physical depths coincide.
+        let host_rank = std::iter::successors(shadow.slot, |scope| scope.previous)
+            .fold(depth, |rank, scope| rank.max(scope.depth))
+            + 1;
+        collect_shadow_rules(entries, sheet, host_rank, pseudo, env, |sel| {
+            sel.has_host()
+                && !sel.has_slotted()
+                && sel.matches_in_context(entity, dom, Some(entity))
+        });
+    }
+}
+
+fn collect_shadow_rules<'a>(
+    entries: &mut Vec<CascadeEntry<'a>>,
+    shadow_sheet: &'a Stylesheet,
+    context: usize,
+    pseudo: Option<&PseudoElement>,
+    env: &MediaEnvironment,
+    matches: impl Fn(&elidex_css::Selector) -> bool,
 ) {
     for rule in &shadow_sheet.rules {
         // CSS Conditional §2: `@media`-gated shadow rules obey the same gate.
@@ -402,11 +439,7 @@ fn collect_shadow_rules<'a>(
         let max_specificity = rule
             .selectors
             .iter()
-            .filter(|sel| {
-                sel.pseudo_element.is_none()
-                    && selector_filter(sel)
-                    && sel.matches_in_context(entity, dom, Some(host))
-            })
+            .filter(|sel| sel.pseudo_element.as_ref() == pseudo && matches(sel))
             .map(|sel| sel.specificity)
             .max();
         let Some(max_specificity) = max_specificity else {
@@ -418,7 +451,8 @@ fn collect_shadow_rules<'a>(
             context,
             is_inline: false,
             specificity: max_specificity,
-            stylesheet_index: 0,
+            // Shadow-internal author sheet follows the UA sheet in ElementSheets.
+            stylesheet_index: 1,
             source_order: rule.source_order,
         };
         push_block(

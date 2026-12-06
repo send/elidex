@@ -55,10 +55,8 @@ fn eval_number(vm: &mut Vm, source: &str) -> f64 {
 #[test]
 fn post_message_with_element_payload_throws_data_clone_error() {
     setup_bound_vm!(vm, session, dom, doc);
-    // Structured clone rejects Element wrappers (HostObject).
-    // The sync DataCloneError surfaces from postMessage, confirming
-    // the §9.4.3 step 5 clone-before-origin-match ordering also
-    // rejects DOM nodes captured in user payloads.
+    // HTML §9.3.3, window post message steps: step 7 rethrows serialization
+    // errors. An Element in the payload causes a synchronous DataCloneError.
     let src = "
         var caught = null;
         try {

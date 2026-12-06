@@ -17,7 +17,7 @@
 //! - `onopen` / `onmessage` / `onerror` / `onclose` handler accessor
 //!   pairs (callable-only retention).
 //! - `Connected` / `Closed` / `TextMessage` / `BinaryMessage` /
-//!   `Error` / `BytesSent` broker events dispatched through
+//!   `ClosingHandshakeStarted` / `BytesSent` broker events dispatched through
 //!   `tick_network` → `dispatch_realtime_event`.
 //! - MessageEvent slot population (data / origin / lastEventId /
 //!   source / ports) including MIN-5 regression: `origin` is the
@@ -117,6 +117,10 @@ fn inject_ws_event_and_tick(vm: &mut Vm, conn_id: u64, ev: WsEvent) {
 fn open_ws(vm: &mut Vm) {
     vm.eval("globalThis.s = new WebSocket('ws://example.com/socket');")
         .unwrap();
+    establish_ws(vm);
+}
+
+fn establish_ws(vm: &mut Vm) {
     inject_ws_event_and_tick(
         vm,
         0,

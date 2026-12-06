@@ -92,7 +92,7 @@ fn selection_constructor_throws() {
     let res = vm.eval("new Selection();");
     assert!(
         res.is_err(),
-        "new Selection() must throw per spec §3.2 illegal constructor"
+        "new Selection() must throw because Selection API §3 declares no constructor"
     );
     vm.unbind();
 }
@@ -111,7 +111,7 @@ fn empty_selection_has_zero_range_count_and_none_type() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.1: empty selection direction is 'directionless'"
+        "VM empty direction spelling (#11-selection-api-algorithm-conformance)"
     );
     assert_eq!(eval_str(&mut vm, "s.isCollapsed ? 'yes' : 'no'"), "yes");
     assert_eq!(
@@ -169,6 +169,56 @@ fn set_position_is_alias_of_collapse() {
     assert_eq!(eval_num(&mut vm, "s.anchorOffset"), 1.0);
     assert_eq!(eval_num(&mut vm, "s.focusOffset"), 1.0);
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
+    vm.unbind();
+}
+
+#[test]
+fn collapse_nullable_node_converts_offset_before_clearing() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    unsafe { bind(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(TREE_SETUP).unwrap();
+    vm.eval("globalThis.s = window.getSelection();").unwrap();
+    for method in ["collapse", "setPosition"] {
+        vm.eval("s.collapse(root, 0);").unwrap();
+        let observed = eval_str(
+            &mut vm,
+            &format!(
+                r"
+            var calls = [];
+            var offset = {{valueOf() {{ calls.push(s.rangeCount); return 42; }}}};
+            try {{ s.{method}(null, offset); }} catch (e) {{ calls.push(e.name); }}
+            [calls.join(','), s.rangeCount, s.anchorNode === null, s.focusNode === null].join('/');
+        "
+            ),
+        );
+        assert_eq!(observed, "1/0/true/true", "{method}");
+        vm.eval("s.collapse(root, 0);").unwrap();
+        let observed = eval_str(
+            &mut vm,
+            &format!(
+                r"
+            var marker = {{}};
+            var saved = s.getRangeAt(0);
+            var threw = false;
+            try {{ s.{method}(null, {{valueOf() {{ throw marker; }}}}); }}
+            catch (e) {{ threw = e === marker; }}
+            [threw, s.getRangeAt(0) === saved].join('/');
+        "
+            ),
+        );
+        assert_eq!(observed, "true/true", "{method}");
+        assert_eq!(
+            eval_str(&mut vm, &format!("s.{method}(undefined); s.type")),
+            "None"
+        );
+        assert_eq!(
+            eval_str(
+                &mut vm,
+                &format!("try {{ s.{method}(); }} catch (e) {{ e.name; }}")
+            ),
+            "TypeError"
+        );
+    }
     vm.unbind();
 }
 
@@ -269,7 +319,7 @@ fn select_all_children_covers_full_node() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "selectAllChildren does NOT establish a direction"
+        "engine clears direction; selectAllChildren step 7 sets forwards (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_num(&mut vm, "s.anchorOffset"), 0.0);
     assert_eq!(eval_num(&mut vm, "s.focusOffset"), 3.0);
@@ -330,7 +380,7 @@ fn extend_collapsed_back_to_anchor_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "collapsed range overrides any stored direction bias"
+        "engine yields directionless; extend step 9 sets forwards on equality (#11-selection-select-all-children-steps)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
@@ -396,7 +446,8 @@ fn set_base_and_extent_collapsed_is_directionless() {
     assert_eq!(
         eval_str(&mut vm, "s.direction"),
         "directionless",
-        "spec §3.2: collapsed setBaseAndExtent is directionless"
+        "VM returns directionless for equal endpoints; §3 requires forward \
+         (#11-selection-select-all-children-steps; spelling: #11-selection-api-algorithm-conformance facet c)"
     );
     assert_eq!(eval_str(&mut vm, "s.type"), "Caret");
     vm.unbind();
@@ -422,7 +473,7 @@ fn add_range_sets_when_empty() {
     assert_eq!(
         eval_str(&mut vm, "s.getRangeAt(0) === r ? 'eq' : 'neq'"),
         "eq",
-        "addRange preserves Range identity per Selection API §3.2"
+        "addRange preserves Range identity per Selection API §3"
     );
     vm.unbind();
 }
@@ -782,7 +833,7 @@ fn selectionchange_coalesces_multiple_mutations() {
     .unwrap();
     assert_eq!(eval_num(&mut vm, "fired"), 0.0, "no event before mutating");
     // Multiple mutations in a single eval → one event per spec
-    // §3.4 "queue a task ... if a queued task already exists, abort".
+    // Selection API §6.2.1 queues a task only if the scheduled flag is clear.
     vm.eval(
         "s.collapse(root, 0);\
          s.extend(root, 1);\

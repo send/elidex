@@ -12,7 +12,7 @@
 use elidex_bidi::{first_strong_direction, ParagraphLevel};
 use elidex_css::Declaration;
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::{CssColor, CssValue, LengthUnit};
+use elidex_plugin::{named_color, CssColor, CssValue, LengthUnit};
 
 /// CSS box sides, used for border and padding property generation.
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
@@ -275,43 +275,18 @@ fn push_color_attr(
 /// Parse a presentational hint using the HTML §2.3.6 legacy color rules.
 #[must_use]
 fn parse_html_color(value: &str) -> Option<CssColor> {
-    // #11-dom-compat-legacy-color-whitespace-empty-order
-    // Defect against HTML §2.3.6 steps 1–2: trim() also strips non-ASCII
-    // whitespace, and the empty check rejects whitespace-only input after trimming.
-    // Step 1 tests the original input. Step 10 pads an empty remainder to black.
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("transparent") {
+    // Step 1 tests the original input before step 2 strips ASCII whitespace.
+    if value.is_empty() {
+        return None;
+    }
+    let trimmed = value.trim_ascii();
+    if trimmed.eq_ignore_ascii_case("transparent") {
         return None;
     }
 
-    // #11-dom-compat-legacy-color-named-colors
-    // Defect against step 4: this table covers only a subset of CSS named colors.
-    let named = [
-        ("black", CssColor::BLACK),
-        ("white", CssColor::WHITE),
-        ("red", CssColor::RED),
-        ("green", CssColor::new(0, 128, 0, 255)),
-        ("blue", CssColor::BLUE),
-        ("yellow", CssColor::new(255, 255, 0, 255)),
-        ("aqua", CssColor::new(0, 255, 255, 255)),
-        ("cyan", CssColor::new(0, 255, 255, 255)),
-        ("fuchsia", CssColor::new(255, 0, 255, 255)),
-        ("magenta", CssColor::new(255, 0, 255, 255)),
-        ("silver", CssColor::new(192, 192, 192, 255)),
-        ("gray", CssColor::new(128, 128, 128, 255)),
-        ("grey", CssColor::new(128, 128, 128, 255)),
-        ("maroon", CssColor::new(128, 0, 0, 255)),
-        ("olive", CssColor::new(128, 128, 0, 255)),
-        ("purple", CssColor::new(128, 0, 128, 255)),
-        ("teal", CssColor::new(0, 128, 128, 255)),
-        ("navy", CssColor::new(0, 0, 128, 255)),
-        ("orange", CssColor::new(255, 165, 0, 255)),
-        ("lime", CssColor::new(0, 255, 0, 255)),
-    ];
-    for (name, color) in &named {
-        if trimmed.eq_ignore_ascii_case(name) {
-            return Some(*color);
-        }
+    // Step 4 matches CSS named colors.
+    if let Some(color) = named_color(trimmed) {
+        return Some(color);
     }
 
     // Step 5 expands #RGB. The #RRGGBB fast path gives the same RGB as steps 6–19.
@@ -331,42 +306,47 @@ fn parse_html_color(value: &str) -> Option<CssColor> {
     }
 
     // Steps 6–19 handle the remaining input.
-    legacy_color_algorithm(trimmed)
+    Some(legacy_color_algorithm(trimmed))
 }
 
 /// Convert the remaining input to RGB components (HTML §2.3.6 steps 6–19).
-fn legacy_color_algorithm(input: &str) -> Option<CssColor> {
-    // Step 6: replace non-BMP code points with "00".
-    let mut s = String::with_capacity(input.len());
+fn legacy_color_algorithm(input: &str) -> CssColor {
+    // Steps 6–9 work on one byte per code point, so every count below is a
+    // code-point count. Hex digits and '#' keep their own byte; every other
+    // code point becomes '0' now (step 9 would map it to '0' anyway, and step 8
+    // only looks for '#'). A non-BMP code point is two code points after step 6.
+    // Only the first 128 code points survive step 7, so stop reading the input
+    // once they are in hand (a non-BMP code point may push one past 128).
+    let mut digits: Vec<u8> = Vec::with_capacity(input.len().min(129));
     for ch in input.chars() {
+        if digits.len() >= 128 {
+            break;
+        }
         if ch as u32 > 0xFFFF {
-            s.push_str("00");
+            // Step 6: replace it with "00".
+            digits.extend_from_slice(b"00");
+        } else if ch.is_ascii_hexdigit() || ch == '#' {
+            digits.push(ch as u8);
         } else {
-            s.push(ch);
+            digits.push(b'0');
         }
     }
 
-    // #11-dom-compat-legacy-color-code-points
-    // Defect against step 7: the 128-code-point limit is applied to UTF-8 bytes.
-    if s.len() > 128 {
-        s.truncate(128);
+    // Step 7: keep at most the first 128 code points.
+    digits.truncate(128);
+
+    // Step 8 removes a leading '#'. Step 10 pads an empty remainder.
+    if digits.first() == Some(&b'#') {
+        digits.remove(0);
     }
 
-    // #11-dom-compat-legacy-color-whitespace-empty-order
-    // Step 8 removes a leading '#'. Defect: rejecting an empty remainder here
-    // skips step 10, which pads it to three zeros.
-    let s = s.strip_prefix('#').unwrap_or(&s);
-    if s.is_empty() {
-        return None;
+    // Step 9: the only non-hex code points left are '#'s that step 8 did not
+    // remove.
+    for d in &mut digits {
+        if *d == b'#' {
+            *d = b'0';
+        }
     }
-
-    // #11-dom-compat-legacy-color-code-points
-    // Defect against step 9: this emits one zero per non-hex byte. The rule
-    // emits one zero per non-hex code point.
-    let mut digits: Vec<u8> = s
-        .bytes()
-        .map(|b| if b.is_ascii_hexdigit() { b } else { b'0' })
-        .collect();
 
     // Step 10: pad to multiple of 3 (min 3).
     while digits.len() < 3 || !digits.len().is_multiple_of(3) {
@@ -410,12 +390,7 @@ fn legacy_color_algorithm(input: &str) -> Option<CssColor> {
         u8::from_str_radix(hex_str, 16).unwrap_or(0)
     };
 
-    Some(CssColor::new(
-        parse2(r_start),
-        parse2(g_start),
-        parse2(b_start),
-        255,
-    ))
+    CssColor::rgb(parse2(r_start), parse2(g_start), parse2(b_start))
 }
 
 /// Push dir attribute → direction + unicode-bidi CSS declarations (WHATWG §15.3.5).
@@ -735,6 +710,10 @@ mod tests {
     fn parse_html_color_named() {
         assert_eq!(parse_html_color("red"), Some(CssColor::RED));
         assert_eq!(parse_html_color("WHITE"), Some(CssColor::WHITE));
+        // HTML §2.3.6 step 4 matches CSS named colors ASCII case-insensitively.
+        assert_eq!(parse_html_color("GoLd"), Some(CssColor::rgb(255, 215, 0)));
+        // The CSS2 system color Menu falls through to the numeric steps (0e0000).
+        assert_eq!(parse_html_color("Menu"), Some(CssColor::rgb(14, 0, 0)));
     }
 
     #[test]
@@ -746,6 +725,86 @@ mod tests {
         assert_eq!(
             parse_html_color("chucknorris"),
             Some(CssColor::new(0xc0, 0x00, 0x00, 255))
+        );
+    }
+
+    // HTML §2.3.6 (rules for parsing a legacy color value) steps 7 and 9
+    // count code points, not UTF-8 bytes.
+
+    #[test]
+    fn parse_html_color_legacy_multibyte_input_does_not_panic() {
+        // "a" + 64 × "é" is 65 code points (129 bytes; byte 128 is inside the
+        // last "é"). Step 7 keeps all 65. Step 9: "a" + 64 "0" → pad to 66 →
+        // three components of 22. Step 12 removes 14 leading characters from
+        // each, which drops the "a" → all zero → black.
+        let input = format!("a{}", "é".repeat(64));
+        assert_eq!(
+            parse_html_color(&input),
+            Some(CssColor::new(0x00, 0x00, 0x00, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step9_one_zero_per_code_point() {
+        // Step 9: "1é2" → "102" (3 code points) → components "1"/"0"/"2".
+        assert_eq!(
+            parse_html_color("1é2"),
+            Some(CssColor::new(0x01, 0x00, 0x02, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step7_limit_counts_code_points() {
+        // 64 × "é" + 64 × "f" is exactly 128 code points, so step 7 keeps it all.
+        // Step 9: 64 "0" + 64 "f" → pad to 129 → components of 43. Step 12
+        // removes 35 from each: "00000000" / "ffffffff" / "fffffff0".
+        // Step 14 → "00" / "ff" / "ff".
+        let input = format!("{}{}", "é".repeat(64), "f".repeat(64));
+        assert_eq!(
+            parse_html_color(&input),
+            Some(CssColor::new(0x00, 0xff, 0xff, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step6_non_bmp_becomes_two_zeros() {
+        // Step 6: "🔥f" → "00f" → components "0" / "0" / "f".
+        assert_eq!(
+            parse_html_color("🔥f"),
+            Some(CssColor::new(0x00, 0x00, 0x0f, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step7_keeps_the_128th_code_point() {
+        // 127 "0" + "f" is 128 code points; step 7 keeps the "f". Pad to 129 →
+        // components of 43; step 12 removes 35 → "00000000" / "00000000" /
+        // "000000f0"; step 13 strips 6 → "00" / "00" / "f0".
+        let input = format!("{}f", "0".repeat(127));
+        assert_eq!(
+            parse_html_color(&input),
+            Some(CssColor::new(0x00, 0x00, 0xf0, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step9_second_hash_becomes_zero() {
+        // Step 8 removes only the first '#': "##ff12" → "#ff12". Step 9 maps
+        // the remaining '#' to '0': "0ff12" → pad to 6 → "0f" / "f1" / "20".
+        assert_eq!(
+            parse_html_color("##ff12"),
+            Some(CssColor::new(0x0f, 0xf1, 0x20, 255))
+        );
+    }
+
+    #[test]
+    fn parse_html_color_legacy_step7_truncates_at_128_code_points() {
+        // 128 × "é" + 100 × "f": step 7 keeps the 128 "é" only → all zero → black.
+        // Without the truncation the trailing "f"s would reach the components.
+        let input = format!("{}{}", "é".repeat(128), "f".repeat(100));
+        assert_eq!(
+            parse_html_color(&input),
+            Some(CssColor::new(0x00, 0x00, 0x00, 255))
         );
     }
 
@@ -766,14 +825,31 @@ mod tests {
     fn parse_html_color_transparent_returns_none() {
         assert!(parse_html_color("transparent").is_none());
         assert!(parse_html_color("TRANSPARENT").is_none());
+        assert!(parse_html_color("\t\nTrAnSpArEnT\x0c\r ").is_none());
     }
 
     #[test]
     fn parse_html_color_empty_returns_none() {
         assert!(parse_html_color("").is_none());
-        // #11-dom-compat-legacy-color-whitespace-empty-order
-        // Records the post-trim empty-input defect in parse_html_color.
-        assert!(parse_html_color("   ").is_none());
+    }
+
+    #[test]
+    fn parse_html_color_whitespace_only_is_black() {
+        assert_eq!(parse_html_color(" \t\n\x0c\r"), Some(CssColor::BLACK));
+    }
+
+    #[test]
+    fn parse_html_color_lone_hash_is_black() {
+        assert_eq!(parse_html_color("#"), Some(CssColor::BLACK));
+    }
+
+    #[test]
+    fn parse_html_color_strips_only_infra_ascii_whitespace() {
+        // Step 2 preserves NBSP and vertical tab. Steps 9–11 map each
+        // prefix to zero and pad the digits to "00ed00".
+        for input in ["\u{a0}red", "\x0bred"] {
+            assert_eq!(parse_html_color(input), Some(CssColor::rgb(0, 0xed, 0)));
+        }
     }
 
     #[test]

@@ -150,10 +150,8 @@ fn wrap_exported_func(
     let func_id = ctx.vm.alloc_object(Object {
         kind: ObjectKind::WasmExportedFunction,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        // Function exotics chain to Function.prototype per WebIDL
-        // §3.10.16; reuse the standard `function_prototype` if
-        // populated so `typeof f === 'function'` + Function-prototype
-        // methods (`bind` / `call` / `apply`) resolve correctly.
+        // WebAssembly JS API §5.6 creates the exported function with
+        // CreateBuiltinFunction, using the realm's default Function prototype.
         prototype: ctx.vm.function_prototype,
         extensible: true,
     });
@@ -287,6 +285,11 @@ pub(in crate::vm) fn call_wasm_exported_function(
         let arg = args.get(i).copied().unwrap_or(JsValue::Undefined);
         wasm_args.push(js_value_to_wasm_value(ctx, arg, *ty)?);
     }
+
+    // CP-3a (P0a-1 §4.3): after the storage lookup and the argument
+    // coercions (nested CP-1 entries, each checked), before the HostState
+    // bind and any store / instance mutation.
+    crate::vm::resource_limit::check_entry(crate::vm::resource_limit::EntryKind::WasmCall)?;
 
     // Resolve the document entity BEFORE borrowing `host_data` for
     // the with_session_and_dom call (document() takes &self;

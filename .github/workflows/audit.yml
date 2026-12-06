@@ -12,10 +12,11 @@ name: Security Audit
 # also reported the advisories deny.toml ignores with a reason, and lock-only
 # packages that are never compiled; those kept it red even when nothing else was
 # open. cargo-deny checks the dependency graph against deny.toml, the same check
-# ci.yml's `deny` job runs as part of `cargo deny check`.
+# ci.yml's `deny` job runs as part of `cargo deny check`, with the same
+# cargo-deny version (`.github/actions/pinned-cargo-deny`).
 #
-# Known defect: a red scheduled run notifies no one who acts on it
-# (`#11-ci-scheduled-failure-unrouted`).
+# A red run here notifies no one by itself: the PM pass finds it (`/pm` §2
+# row 12, the failures on main) and routes it to the CI/tools lane.
 
 on:
   schedule:
@@ -38,10 +39,7 @@ jobs:
 
       - uses: ./.github/actions/pinned-rust-toolchain
 
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny
+      - uses: ./.github/actions/pinned-cargo-deny
 
       - name: Check advisories
         run: cargo deny check advisories

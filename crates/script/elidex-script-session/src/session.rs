@@ -66,6 +66,16 @@ pub struct SessionCore {
 }
 
 impl SessionCore {
+    /// Publish an HTMLSlotElement.assign call synchronously after WebIDL coercion.
+    pub fn assign_slot(
+        &mut self,
+        dom: &mut EcsDom,
+        slot: Entity,
+        nodes: Vec<Entity>,
+    ) -> Result<Vec<Entity>, elidex_ecs::SlotAssignError> {
+        dom.slot_assign(slot, nodes)
+    }
+
     /// Create a new session with empty identity map and mutation buffer.
     pub fn new() -> Self {
         Self {

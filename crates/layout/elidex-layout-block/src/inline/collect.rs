@@ -100,14 +100,15 @@ fn has_direct_block_child(dom: &EcsDom, children: &[Entity]) -> bool {
 /// returned key — the key is what render reads off, so it must match render.)
 fn positioned_subflow_key(
     dom: &EcsDom,
-    child: Entity,
+    children: &[Entity],
+
     style: &ComputedStyle,
     root_horizontal: bool,
 ) -> Option<Entity> {
     if style.writing_mode.is_horizontal() != root_horizontal {
         return None;
     }
-    let flat = crate::composed_children_flat(dom, child);
+    let flat = crate::helpers::flatten_contents_impl(dom, children, 0);
     if has_direct_block_child(dom, &flat) {
         return None;
     }
@@ -317,7 +318,7 @@ fn collect_inline_items_inner(
             // case `positioned_subflow_key` returns `None` and it falls to render's
             // legacy path. A non-positioned inline stays in the enclosing group.
             let child_group = if matches!(style.position, Position::Relative | Position::Sticky) {
-                positioned_subflow_key(dom, child, &style, root_horizontal)
+                positioned_subflow_key(dom, &grandchildren, &style, root_horizontal)
             } else {
                 group_key
             };
