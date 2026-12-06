@@ -22,7 +22,7 @@ use elidex_plugin::ViewportOverflow;
 
 use elidex_plugin::{EngineMode, Size, Vector};
 
-use crate::animation::sync_css_animations;
+use crate::animation::initialize_document_animations;
 use crate::{
     create_css_property_registry, resolve_with_mode, PipelineResult, DEFAULT_VIEWPORT_HEIGHT,
     DEFAULT_VIEWPORT_WIDTH,
@@ -629,6 +629,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         referrer: None,
         registry,
         animation_engine,
+        transition_generation: std::sync::Arc::default(),
         viewport: Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
         caret_visible: true,
         viewport_overflow,
@@ -638,7 +639,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     };
 
     // Start CSS animations declared in initial styles.
-    sync_css_animations(&mut result, &[]);
+    initialize_document_animations(&mut result);
 
     result
 }
@@ -711,6 +712,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         referrer: None,
         registry,
         animation_engine,
+        transition_generation: std::sync::Arc::default(),
         viewport,
         caret_visible: true,
         viewport_overflow,
@@ -719,7 +721,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         engine_mode: EngineMode::BrowserCompat,
     };
 
-    sync_css_animations(&mut result, &[]);
+    initialize_document_animations(&mut result);
 
     result
 }
@@ -806,6 +808,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         referrer,
         registry,
         animation_engine,
+        transition_generation: std::sync::Arc::default(),
         viewport,
         caret_visible: true,
         viewport_overflow,
@@ -814,7 +817,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         engine_mode: EngineMode::BrowserCompat,
     };
 
-    sync_css_animations(&mut result, &[]);
+    initialize_document_animations(&mut result);
 
     result
 }
@@ -905,6 +908,7 @@ pub fn build_pipeline_from_loaded(
         referrer,
         registry,
         animation_engine,
+        transition_generation: std::sync::Arc::default(),
         viewport,
         caret_visible: true,
         viewport_overflow,
@@ -914,7 +918,7 @@ pub fn build_pipeline_from_loaded(
     };
 
     // Start CSS animations declared in initial styles.
-    sync_css_animations(&mut result, &[]);
+    initialize_document_animations(&mut result);
 
     result
 }

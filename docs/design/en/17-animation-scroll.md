@@ -22,8 +22,8 @@ The FrameProducer sits between the event loop and the rendering pipeline. The ev
 ```
 EventLoop (Ch. 5)                    FrameProducer (Ch. 17)
 ┌─────────────────────┐              ┌─────────────────────────┐
-│ vsync / dirty signal │              │ AnimationEngine.tick()  │
-│ drain microtasks     │──produce()──▶│ ObserverRunner.run()    │
+│ freeze frame time   │              │ sample at frozen time   │
+│ advance and deliver │──produce()──▶│ ObserverRunner.run()    │
 │ run rAF callbacks    │              │ RenderingPipeline.run() │
 │ (script-side work)   │              │ CompositorChannel.submit│
 └─────────────────────┘              └─────────────────────────┘
@@ -43,14 +43,14 @@ Each frame follows the HTML specification's "update the rendering" steps. The ev
 vsync signal arrives
   │
   │  [Event Loop — script side]
-  ├─ 1. Drain microtask queue
-  ├─ 2. Execute requestAnimationFrame callbacks
-  │     └─ JS may mutate DOM/CSSOM (buffered in ScriptSession)
-  ├─ 3. ScriptSession flush (mutations → ECS)
+  ├─ 1. Freeze the rendering timestamp. Update selected document timelines.
+  │     └─ Produce animation events, checkpoint microtasks, snapshot, sort and deliver.
+  ├─ 2. Invoke document animation frame callbacks with that timestamp (M4-13:#raf-tick).
+  │     └─ ScriptSession operations update ECS synchronously and deliver ordered effects.
+  ├─ 3. Prepare derived projections for style and layout at the checkpoint.
   │
   │  [FrameProducer — rendering side]
-  ├─ 4. AnimationEngine.tick(frame_time)
-  │     └─ Sample all animations, write ComputedStyle or queue compositor updates
+  ├─ 4. Sample effects at the frozen document time for style publication.
   ├─ 5. ResizeObserver notifications
   ├─ 6. IntersectionObserver notifications
   ├─ 7. StyleSystem.resolve()       ─ parallel (rayon)
@@ -62,7 +62,7 @@ vsync signal arrives
   └─ Frame complete. Event loop resumes for next event batch.
 ```
 
-Steps 5–6 (Observers) may trigger further DOM mutations, which require re-flushing and potentially re-ticking animations. The FrameProducer caps this re-entrant loop (maximum 4 iterations, matching Chromium) to prevent infinite observer cycles.
+DOM operations in observer callbacks (steps 5–6) update ECS synchronously. After their effects are delivered in order, FrameProducer can prepare derived projections and resolve style again at the same frozen frame time. It limits observer delivery to four rounds per frame.
 
 ### 17.2.3 Interface
 
@@ -79,8 +79,8 @@ pub struct FrameProducer {
 impl FrameProducer {
     /// Called by the event loop after script-side steps are complete.
     pub fn produce(&mut self, world: &mut World, frame_time: FrameTime) {
-        // Step 4: Animation tick
-        let compositor_updates = self.animation_engine.tick(world, frame_time);
+        // Step 4: Sample at the frozen frame time
+        let compositor_updates = self.animation_engine.sample(world, frame_time);
 
         // Steps 5–6: Observers (may re-enter up to 4 times)
         let mut observer_rounds = 0;
@@ -116,8 +116,23 @@ loop {
     handle_event(&mut world, event);
 
     if world.resource::<DirtyFlag>().is_set() {
-        let frame_time = FrameTime::now();
-        frame_producer.produce(&mut world, frame_time);
+        let instant = Instant::now();
+        let documents = selected_documents(&world);
+        let mut frames = Vec::new();
+        for document in documents {
+            let timeline = world.get_mut::<DocumentTimeline>(document);
+            timeline.advance(instant);
+            frames.push(FrameTime { document, document_time: timeline.current_time });
+        }
+        for &frame_time in &frames {
+            deliver_animation_events(&mut world, frame_time);
+        }
+        for &frame_time in &frames {
+            run_frame_callbacks(&mut world, frame_time);
+        }
+        for frame_time in frames {
+            frame_producer.produce(&mut world, frame_time);
+        }
         world.resource_mut::<DirtyFlag>().clear();
     }
 }
@@ -196,10 +211,10 @@ pub enum PlayState {
 }
 ```
 
-The `DocumentTimeline` is an ECS resource (one per document/World):
+Each document entity owns its default `DocumentTimeline`. The event loop advances it at the start of that document’s rendering update.
 
 ```rust
-/// ECS resource: the default timeline for the document.
+/// Default timeline attached to the document entity.
 pub struct DocumentTimeline {
     pub current_time: f64,         // in milliseconds
     pub origin_time: Instant,      // when the document was created
@@ -347,14 +362,15 @@ pub fn create_animation(
     };
 
     let id = instance.id;
-    self.mutation_buffer.add_animation(entity, instance);
+    self.world.get_or_insert_default::<ActiveAnimations>(entity)
+        .animations.push(instance);
     id
 }
 ```
 
 ## 17.4 AnimationEngine
 
-### 17.4.1 Tick
+### 17.4.1 Sampling at the frozen document time
 
 The AnimationEngine uses ECS parallel queries to sample all active animations:
 
@@ -365,27 +381,23 @@ pub struct AnimationEngine {
 }
 
 impl AnimationEngine {
-    pub fn tick(
+    pub fn sample(
         &mut self,
         world: &mut World,
         frame_time: FrameTime,
     ) -> Vec<CompositorAnimationUpdate> {
-        // Advance the document timeline
-        world.resource_mut::<DocumentTimeline>().advance(frame_time.instant);
-
-        let timeline_time = world.resource::<DocumentTimeline>().current_time;
+        // The event loop froze this document’s time before animation frame callbacks (§17.2.2).
+        let timeline_time = frame_time.document_time;
         self.compositor_updates.clear();
 
         // Parallel query: each entity processed independently.
-        // Uses thread-local accumulator to avoid &mut self borrow conflict in parallel closure.
         let interpolator = &self.interpolator;
-        let finish_events: Mutex<Vec<(Entity, AnimationId)>> = Mutex::new(Vec::new());
 
-        world.par_query::<(Entity, &mut ActiveAnimations, &mut ComputedStyle)>()
-            .for_each(|(entity, anims, style)| {
+        world.document(frame_time.document).par_query::<(&mut ActiveAnimations, &mut ComputedStyle)>()
+            .for_each(|(anims, style)| {
                 anims.animations.retain_mut(|anim| {
-                    if anim.play_state != PlayState::Running {
-                        return anim.play_state != PlayState::Idle;
+                    if anim.play_state == PlayState::Idle {
+                        return false;
                     }
 
                     // Skip compositor-promoted animations (compositor handles sampling)
@@ -394,44 +406,18 @@ impl AnimationEngine {
                     }
 
                     // Sample the animation
-                    let local_time = anim.timing.local_time(timeline_time);
-                    match anim.timing.phase(local_time) {
-                        AnimationPhase::Before => {
-                            if anim.timing.fill == FillMode::Backwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(0.0, interpolator);
-                                style.set(anim.target_property, value);
-                            }
-                        }
-                        AnimationPhase::Active(progress) => {
-                            let eased = anim.timing.easing.ease(progress);
-                            let value = anim.keyframes.sample(eased, interpolator);
-                            style.set(anim.target_property, value);
-                        }
-                        AnimationPhase::After => {
-                            if anim.timing.fill == FillMode::Forwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(1.0, interpolator);
-                                style.set(anim.target_property, value);
-                            }
-                            anim.play_state = PlayState::Finished;
-                            finish_events.lock().unwrap().push((entity, anim.id));
-                        }
-                        AnimationPhase::Idle => {
-                            // Remove from active set
-                            return false;
-                        }
+                    // A paused instance supplies its hold time. An unresolved current time produces no sample.
+                    let Some(current_time) = anim.current_time(timeline_time) else {
+                        return true;
+                    };
+                    if let Some(progress) = anim.timing.directed_progress(current_time) {
+                        let eased = anim.timing.easing.ease(progress);
+                        let value = anim.keyframes.sample(eased, interpolator);
+                        style.set(anim.target_property, value);
                     }
                     true
                 });
             });
-
-        // Dispatch finish events after parallel query completes
-        for (entity, anim_id) in finish_events.into_inner().unwrap() {
-            self.queue_finish_event(entity, anim_id);
-        }
 
         std::mem::take(&mut self.compositor_updates)
     }
@@ -861,7 +847,7 @@ impl AnimationEngine {
 After the AnimationEngine ticks and writes to `ComputedStyle`, the StyleSystem's subsequent resolve pass must account for animated values. The interaction follows this order:
 
 ```
-AnimationEngine.tick()
+AnimationEngine.sample(world, frame_time)
   → writes animated values to ComputedStyle
   → sets AnimationDirtyFlag on affected entities
 
@@ -880,7 +866,7 @@ This avoids the StyleSystem overwriting animated values during its cascade, whil
 | --- | --- | --- |
 | FrameProducer driver | Event loop (Ch. 5) | App's own main loop or event loop |
 | Default FramePolicy | Vsync | OnDemand (Ch. 15 §15.8) |
-| DocumentTimeline | Auto-created per document | Created on World initialization |
+| DocumentTimeline | Auto-created per document | Created with the app document |
 | Compositor promotion | Automatic | Automatic (same logic) |
 | rAF availability | Yes (HTML spec) | Yes (exposed via elidex-app API) |
 | Scroll-linked animations | Full support | Available if scroll containers exist |

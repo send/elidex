@@ -387,6 +387,8 @@ fn build_load_context<'a>(
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
     IframeLoadContext {
+        visible: state.pipeline.runtime.is_visible(),
+        transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.url.as_ref(),
         font_db: &state.pipeline.font_db,
@@ -414,6 +416,10 @@ fn register_iframe_entry(
     data: &elidex_ecs::IframeData,
     mut entry: IframeEntry,
 ) {
+    if let IframeHandle::InProcess(ref mut ip) = entry.handle {
+        ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
+    }
+
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
@@ -471,6 +477,123 @@ mod tests {
             .next()
             .map(|(e, _)| e)
             .expect("an <iframe> entity carrying IframeData should exist")
+    }
+
+    thread_local! {
+        static ANIMATION_VISITS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record_child_animation_phases(state: &mut ContentState) {
+        fn record(p: &mut crate::PipelineResult) {
+            let child = p.dom.query_by_tag("main")[0];
+            ANIMATION_VISITS
+                .with_borrow_mut(|log| log.push(p.dom.get_attribute(child, "id").unwrap()));
+        }
+        ANIMATION_VISITS.take();
+        for (_, entry) in state.iframes.iter_mut() {
+            let IframeHandle::InProcess(ip) = &mut entry.handle else {
+                panic!("expected srcdoc")
+            };
+            ip.pipeline.after_animation_production(record);
+        }
+    }
+
+    #[test]
+    fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
+        let (mut state, _guard) = build_test_content_state(
+            r#"<iframe id="first" srcdoc="<main id='a'></main>"></iframe><iframe srcdoc="<main id='b'></main>"></iframe>"#,
+            "",
+        );
+        let first = state
+            .pipeline
+            .dom
+            .query_by_tag("iframe")
+            .into_iter()
+            .find(|&e| state.pipeline.dom.get_attribute(e, "id").as_deref() == Some("first"))
+            .unwrap();
+        let parent = state.pipeline.dom.get_parent(first).unwrap();
+        for expected in [["a", "b"], ["b", "a"]] {
+            record_child_animation_phases(&mut state);
+            super::super::advance_document_animation_frames(&mut state, std::time::Instant::now());
+            assert_eq!(ANIMATION_VISITS.take(), expected);
+            assert!(state.pipeline.dom.append_child(parent, first));
+        }
+    }
+
+    #[test]
+    fn parent_animation_listener_reorder_takes_effect_next_frame() {
+        let (mut state, _guard) = build_test_content_state(
+            r#"<div id="target"></div><iframe id="first" srcdoc="<main id='a'></main>"></iframe><iframe srcdoc="<main id='b'></main>"></iframe>"#,
+            "@keyframes fade {from {opacity:0} to {opacity:1}} .run {animation-name:fade; animation-duration:10s}",
+        );
+        let install = state.pipeline.eval_script(
+            r"
+            var t = document.getElementById('target');
+            t.addEventListener('animationstart', () => {
+                var first = document.getElementById('first');
+                first.parentNode.appendChild(first);
+                t.setAttribute('moved', 'yes');
+            });
+            t.setAttribute('class', 'run');
+        ",
+        );
+        assert!(install.error.is_none(), "{:?}", install.error);
+        crate::re_render(&mut state.pipeline);
+        let target = state.pipeline.dom.query_by_tag("div")[0];
+        let mut last_frame = std::time::Instant::now();
+        for expected in [["a", "b"], ["b", "a"]] {
+            record_child_animation_phases(&mut state);
+            assert!(
+                crate::content::event_loop::pump_turn(&mut state, &mut last_frame).is_continue()
+            );
+            assert_eq!(
+                state.pipeline.dom.get_attribute(target, "moved").as_deref(),
+                Some("yes")
+            );
+            assert_eq!(ANIMATION_VISITS.take(), expected);
+        }
+    }
+
+    #[test]
+    fn transition_generation_spans_parent_and_child_style_changes() {
+        use elidex_css_anim::engine::ActiveAnimations;
+        use std::sync::atomic::Ordering;
+
+        fn change(pipeline: &mut crate::PipelineResult, opacity: &str) -> u64 {
+            let target = pipeline.dom.query_by_tag("div")[0];
+            pipeline.dom.set_attribute(
+                target,
+                "style",
+                &format!("opacity:{opacity};transition:opacity 10s linear"),
+            );
+            crate::re_render(pipeline);
+            pipeline
+                .dom
+                .world()
+                .get::<&ActiveAnimations>(target)
+                .unwrap()
+                .active_transitions()[0]
+                .generation
+        }
+
+        let (mut parent, _parent_guard) =
+            build_test_content_state(r#"<div></div><iframe srcdoc="<div></div>"></iframe>"#, "");
+        let mut independent = crate::build_pipeline_interactive("<div></div>", "");
+        let before = independent.transition_generation.load(Ordering::Relaxed);
+        let frame = single_iframe_entity(&parent);
+        let first = change(&mut parent.pipeline, "0");
+        let IframeHandle::InProcess(child) = &mut parent.iframes.get_mut(frame).unwrap().handle
+        else {
+            panic!("srcdoc should load in process")
+        };
+        let second = change(&mut child.pipeline, "0");
+        let third = change(&mut parent.pipeline, "0.5");
+        assert!(first < second && second < third);
+        assert_eq!(
+            independent.transition_generation.load(Ordering::Relaxed),
+            before
+        );
+        assert_eq!(change(&mut independent, "0"), before + 1);
     }
 
     fn is_lazy_queued(state: &ContentState, entity: Entity) -> bool {

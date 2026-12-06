@@ -101,6 +101,12 @@ impl ElidexJsEngine {
         Self { vm }
     }
 
+    /// Monotonic origin shared by this global's performance clock and event timestamps.
+    #[must_use]
+    pub fn time_origin(&self) -> Instant {
+        self.vm.inner.start_instant
+    }
+
     /// Access the underlying VM (e.g., for setting globals from host).
     ///
     /// This is the one remaining concrete touchpoint into VM internals; the
@@ -713,6 +719,15 @@ impl HostDriver for ElidexJsEngine {
         if let Some(hd) = self.vm.host_data() {
             hd.set_visibility(visible);
         }
+    }
+
+    fn is_visible(&self) -> bool {
+        !self
+            .vm
+            .inner
+            .host_data
+            .as_deref()
+            .is_some_and(HostData::is_tab_hidden)
     }
 
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {

@@ -3,119 +3,156 @@
 use crate::style::{AnimationDirection, AnimationFillMode, IterationCount, PlayState};
 use crate::timing::TimingFunction;
 
+/// Identity survives list edits, cancellation capture and queued delivery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EffectId(u64);
+
+impl EffectId {
+    fn allocate() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// A running animation instance bound to a specific element.
 #[derive(Clone, Debug)]
 pub struct AnimationInstance {
-    /// The `@keyframes` name.
-    name: String,
-    /// Duration in seconds.
-    duration: f32,
-    /// Timing function.
-    timing_function: TimingFunction,
-    /// Delay in seconds (can be negative for a head start).
-    delay: f32,
-    /// Iteration count.
-    iteration_count: IterationCount,
-    /// Direction.
-    direction: AnimationDirection,
-    /// Fill mode.
-    fill_mode: AnimationFillMode,
-    /// Play state.
-    pub(crate) play_state: PlayState,
+    /// Identity of this creation.
+    pub id: EffectId,
+    /// Position in the current animation-name list.
+    pub list_position: usize,
+    /// Current CSS list entry. Playback identity and sampled time survive style edits.
+    pub(crate) spec: crate::SingleAnimationSpec,
     /// Elapsed time since the animation started (after delay), in seconds.
     pub(crate) elapsed: f64,
     /// The time at which this animation was started (document time).
-    pub(crate) start_time: f64,
-    /// Whether the animation has finished.
-    pub(crate) finished: bool,
-    /// Whether the `animationend` event has been dispatched.
-    pub(crate) end_event_dispatched: bool,
-    /// Whether the `animationstart` event has been dispatched.
-    pub(crate) start_event_dispatched: bool,
-    /// The last known iteration number (for `animationiteration` detection).
-    pub(crate) current_iteration: u32,
+    pub(crate) start_time: Option<f64>,
+    /// Event baseline from the last rendering opportunity that sampled this effect.
+    pub(crate) last_frame_phase: Option<AnimationPhase>,
+    /// Frozen document time at which the current playback parameters took effect.
+    pub(crate) timing_edit: Option<f64>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AnimationPhase {
+    Before,
+    Active(IterationIndex),
+    After,
+}
+
+mod iteration;
+use iteration::IterationIndex;
 
 impl AnimationInstance {
     /// Create a new animation instance from a spec and start time.
     #[must_use]
     pub fn new(spec: &crate::SingleAnimationSpec, start_time: f64) -> Self {
+        Self::on_timeline(spec, Some(start_time))
+    }
+
+    /// Create an effect against a document's possibly unresolved timeline.
+    pub fn on_timeline(spec: &crate::SingleAnimationSpec, start_time: Option<f64>) -> Self {
         Self {
-            name: spec.name.clone(),
-            duration: spec.duration,
-            timing_function: spec.timing_function.clone(),
-            delay: spec.delay,
-            iteration_count: spec.iteration_count,
-            direction: spec.direction,
-            fill_mode: spec.fill_mode,
-            play_state: spec.play_state,
+            id: EffectId::allocate(),
+            list_position: 0,
+            spec: crate::SingleAnimationSpec {
+                duration: crate::time::duration(spec.duration),
+                delay: crate::time::delay(spec.delay),
+                ..spec.clone()
+            },
             elapsed: 0.0,
             start_time,
-            finished: false,
-            end_event_dispatched: false,
-            start_event_dispatched: false,
-            current_iteration: 0,
+            last_frame_phase: None,
+            timing_edit: None,
         }
     }
 
     /// The `@keyframes` name.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.spec.name
     }
 
     /// Duration in seconds.
     #[must_use]
     pub fn duration(&self) -> f32 {
-        self.duration
+        self.spec.duration
     }
 
     /// Delay in seconds (can be negative for a head start).
     #[must_use]
     pub fn delay(&self) -> f32 {
-        self.delay
+        self.spec.delay
     }
 
     /// Timing function.
     #[must_use]
     pub fn timing_function(&self) -> &TimingFunction {
-        &self.timing_function
+        &self.spec.timing_function
     }
 
     /// Iteration count.
     #[must_use]
     pub fn iteration_count(&self) -> IterationCount {
-        self.iteration_count
+        self.spec.iteration_count
     }
 
     /// Direction.
     #[must_use]
     pub fn direction(&self) -> AnimationDirection {
-        self.direction
+        self.spec.direction
     }
 
     /// Fill mode.
     #[must_use]
     pub fn fill_mode(&self) -> AnimationFillMode {
-        self.fill_mode
+        self.spec.fill_mode
     }
 
     /// Play state.
     #[must_use]
     pub fn play_state(&self) -> PlayState {
-        self.play_state
+        self.spec.play_state
     }
 
     /// The time at which this animation was started (document time).
     #[must_use]
-    pub fn start_time(&self) -> f64 {
+    pub fn start_time(&self) -> Option<f64> {
         self.start_time
+    }
+
+    /// Effect current time remains unresolved until its timeline is active.
+    pub fn current_time(&self) -> Option<f64> {
+        self.start_time.map(|_| self.elapsed)
+    }
+
+    /// Pausing holds the resolved current time.
+    pub fn hold_time(&self) -> Option<f64> {
+        self.current_time()
+            .filter(|_| self.spec.play_state == PlayState::Paused)
     }
 
     /// Whether the animation has finished.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.finished
+        self.last_frame_phase == Some(AnimationPhase::After)
+    }
+
+    pub(crate) fn active_duration(&self) -> f64 {
+        match self.iteration_count() {
+            _ if self.duration() == 0.0 => 0.0,
+            IterationCount::Number(n) => f64::from(n) * f64::from(self.duration()),
+            IterationCount::Infinite => f64::INFINITY,
+        }
+    }
+
+    pub(crate) fn current_iteration(&self, active_time: f64) -> IterationIndex {
+        IterationIndex::at(self, active_time)
+    }
+
+    pub(crate) fn reached_active_end(&self, active_time: f64, duration: f64) -> bool {
+        crate::time::reached_end(self.elapsed, self.delay(), active_time, duration)
     }
 
     /// Compute the current iteration progress (0.0..=1.0), accounting for
@@ -124,108 +161,96 @@ impl AnimationInstance {
     /// Returns `None` if the animation is in the delay phase or finished
     /// without a fill mode that applies.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn progress(&self) -> Option<f32> {
-        let active_time = self.elapsed - f64::from(self.delay);
-
-        if active_time < 0.0 {
-            // In delay phase
-            return match self.fill_mode {
-                AnimationFillMode::Backwards | AnimationFillMode::Both => {
-                    // CSS Animations §3.9: directed progress (timing applied per-interval).
-                    Some(self.directed_progress(0, 0.0))
+    pub fn progress(&self) -> Option<f64> {
+        self.start_time?;
+        let active_time = self.elapsed - f64::from(self.spec.delay);
+        let after = self.reached_active_end(active_time, self.active_duration());
+        // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: a zero-duration
+        // effect goes directly from before to after, including for infinite count.
+        let (simple, odd_iteration) = if active_time < 0.0 {
+            if !matches!(
+                self.fill_mode(),
+                AnimationFillMode::Backwards | AnimationFillMode::Both
+            ) {
+                return None;
+            }
+            (0.0, Some(false))
+        } else if after {
+            if !matches!(
+                self.fill_mode(),
+                AnimationFillMode::Forwards | AnimationFillMode::Both
+            ) {
+                return None;
+            }
+            // Web Animations 1 §§4.7.4–5: iteration-start is zero. At a whole
+            // nonzero count the final sample belongs to the preceding iteration.
+            match self.iteration_count() {
+                IterationCount::Number(n) => {
+                    let count = f64::from(n);
+                    let fraction = count.fract();
+                    let at_end = count > 0.0 && fraction == 0.0;
+                    let odd = (count.floor() % 2.0 != 0.0) ^ at_end;
+                    (if at_end { 1.0 } else { fraction }, Some(odd))
                 }
-                _ => None,
-            };
-        }
-
-        if self.duration <= 0.0 {
-            // CSS Animations §3.9: zero-duration animations still respect
-            // direction and fill-mode. The final iteration's directed progress
-            // determines the output value.
-            return Some(self.directed_progress(self.final_iteration(), 1.0));
-        }
-
-        let dur = f64::from(self.duration);
-        let total_duration = match self.iteration_count {
-            IterationCount::Number(n) => f64::from(n) * dur,
-            IterationCount::Infinite => f64::INFINITY,
+                IterationCount::Infinite => (1.0, None),
+            }
+        } else {
+            return Some(self.active_progress());
         };
 
-        if active_time >= total_duration {
-            // Finished
-            return match self.fill_mode {
-                AnimationFillMode::Forwards | AnimationFillMode::Both => {
-                    let final_iteration = self.final_iteration();
-                    let iteration_n = match self.iteration_count {
-                        IterationCount::Number(n) => n,
-                        IterationCount::Infinite => 1.0,
-                    };
-                    let raw = if (iteration_n - iteration_n.round()).abs() < 1e-6 {
-                        1.0
-                    } else {
-                        ((active_time % dur) / dur) as f32
-                    };
-                    // CSS Animations §3.9: directed progress (timing applied per-interval).
-                    Some(self.directed_progress(final_iteration, raw))
-                }
-                _ => None,
-            };
-        }
-
-        #[allow(clippy::cast_sign_loss)]
-        let iteration = (active_time / dur).floor().min(f64::from(u32::MAX)) as u32;
-        let raw_progress = ((active_time % dur) / dur) as f32;
-        // Per CSS Animations Level 1 §3.9: apply direction (step 2).
-        // Timing function (step 3) is applied per-interval in keyframe_values().
-        Some(self.directed_progress(iteration, raw_progress))
+        // §4.7.6: an infinite current iteration selects forwards for both
+        // alternating directions.
+        let directed = if self.reversed(odd_iteration) {
+            1.0 - simple
+        } else {
+            simple
+        };
+        Some(directed)
     }
 
-    /// Compute the final iteration index for a finite animation.
-    ///
-    /// Used by `progress()` in the zero-duration and finished branches.
-    #[allow(
-        clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation
-    )]
-    fn final_iteration(&self) -> u32 {
-        match self.iteration_count {
-            IterationCount::Number(n) => {
-                if n <= 0.0 {
-                    return 0;
-                }
-                #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-                {
-                    (n.ceil().min(u32::MAX as f32) as u32).saturating_sub(1)
-                }
-            }
-            IterationCount::Infinite => 0,
-        }
-    }
-
-    /// Apply direction adjustment for a given iteration.
-    ///
-    /// Returns the directed progress without applying the timing function.
-    /// Per CSS Animations L1 §3.9.1, the timing function is applied per-keyframe
-    /// interval in `AnimationEngine::keyframe_values()`, not globally here.
-    fn directed_progress(&self, iteration: u32, raw: f32) -> f32 {
-        self.direction_for_iteration(iteration, raw)
-    }
-
-    /// Compute direction-adjusted progress for a given iteration.
-    fn direction_for_iteration(&self, iteration: u32, raw: f32) -> f32 {
-        let reversed = match self.direction {
+    fn reversed(&self, odd_iteration: Option<bool>) -> bool {
+        match self.direction() {
             AnimationDirection::Normal => false,
             AnimationDirection::Reverse => true,
-            AnimationDirection::Alternate => iteration % 2 == 1,
-            AnimationDirection::AlternateReverse => iteration.is_multiple_of(2),
-        };
-        if reversed {
-            1.0 - raw
-        } else {
-            raw
+            AnimationDirection::Alternate => odd_iteration == Some(true),
+            AnimationDirection::AlternateReverse => odd_iteration == Some(false),
         }
+    }
+
+    fn active_progress(&self) -> f64 {
+        let duration = f64::from(self.duration());
+        let half = duration / 2.0;
+        // Reduce each clock separately. Forming local time minus delay first
+        // can discard entire frames before the modular reduction.
+        let centered = |time: f64| {
+            let pair = time % (2.0 * duration);
+            let odd = pair.abs() >= duration;
+            let offset = if odd {
+                pair - duration.copysign(pair)
+            } else {
+                pair
+            };
+            // Use [-half, half) so two offsets differ by less than a duration.
+            if offset >= half {
+                (offset - duration, !odd)
+            } else if offset < -half {
+                (offset + duration, !odd)
+            } else {
+                (offset, odd)
+            }
+        };
+        let (local, local_odd) = centered(self.elapsed);
+        let (delay, delay_odd) = centered(f64::from(self.delay()));
+        let borrow = local < delay;
+        let odd = local_odd ^ delay_odd ^ borrow;
+        let distance = if borrow ^ self.reversed(Some(odd)) {
+            // Distance across the interval boundary. Computing duration minus
+            // an already rounded distance could erase a short residual.
+            (half - local.max(delay)) + (half + local.min(delay))
+        } else {
+            (local - delay).abs()
+        };
+        distance / duration
     }
 }
 
@@ -233,6 +258,12 @@ impl AnimationInstance {
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct TransitionInstance {
+    /// Identity of this creation.
+    pub id: EffectId,
+    /// Generation of the style update that created this transition.
+    pub generation: u64,
+    /// Frozen document time at creation.
+    pub start_time: f64,
     /// The property being transitioned.
     pub property: String,
     /// Start value (as CSS computed value).
@@ -269,12 +300,15 @@ impl TransitionInstance {
         timing_function: TimingFunction,
     ) -> Self {
         Self {
+            id: EffectId::allocate(),
+            generation: 0,
+            start_time: 0.0,
             property,
             from,
             to,
-            duration,
+            duration: crate::time::duration(duration),
             timing_function,
-            delay,
+            delay: crate::time::delay(delay),
             elapsed: 0.0,
             finished: false,
             end_event_dispatched: false,
@@ -283,22 +317,27 @@ impl TransitionInstance {
         }
     }
 
+    /// The underlying after-change value for transition discovery at the next style update.
+    pub fn end_value(&self) -> &elidex_plugin::CssValue {
+        &self.to
+    }
+
     /// Compute the current interpolated value.
     ///
     /// Returns `None` if the transition is in the delay phase.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
     pub fn current_value(&self) -> Option<elidex_plugin::CssValue> {
         let active_time = self.elapsed - f64::from(self.delay);
         if active_time < 0.0 {
             return Some(self.from.clone());
         }
         let dur = f64::from(self.duration);
-        if self.duration <= 0.0 || active_time >= dur {
+        if crate::time::reached_end(self.elapsed, self.delay, active_time, dur) {
             return Some(self.to.clone());
         }
-        let raw_progress = (active_time / dur) as f32;
-        let eased = self.timing_function.sample(raw_progress);
+        let eased = self
+            .timing_function
+            .sample_active_transition(active_time / dur);
         crate::interpolate::interpolate(&self.from, &self.to, eased, &self.property)
     }
 }
@@ -405,43 +444,161 @@ mod tests {
     }
 
     #[test]
-    fn animation_zero_duration() {
-        let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(1.0),
+    fn zero_duration_direction_and_fill_matrix() {
+        use AnimationDirection::{Alternate, AlternateReverse, Normal, Reverse};
+        use AnimationFillMode::{Backwards, Both, Forwards, None as NoFill};
+        use IterationCount::{Infinite, Number};
+
+        // Entries are the unmasked after-phase progress in each direction.
+        let directions = [Normal, Reverse, Alternate, AlternateReverse];
+        let before = [0.0, 1.0, 0.0, 1.0];
+        for (count, after) in [
+            (Number(0.0), [0.0, 1.0, 0.0, 1.0]),
+            (Number(1.0), [1.0, 0.0, 1.0, 0.0]),
+            (Number(2.0), [1.0, 0.0, 0.0, 1.0]),
+            (Number(1.25), [0.25, 0.75, 0.75, 0.25]),
+            (Number(2.25), [0.25, 0.75, 0.25, 0.75]),
+            (Number(2.0_f32.powi(55)), [1.0, 0.0, 0.0, 1.0]),
+            (Infinite, [1.0, 0.0, 1.0, 1.0]),
+        ] {
+            for (i, direction) in directions.iter().copied().enumerate() {
+                for (fill, during_delay, at_end) in [
+                    (NoFill, None, None),
+                    (Backwards, Some(before[i]), None),
+                    (Forwards, None, Some(after[i])),
+                    (Both, Some(before[i]), Some(after[i])),
+                ] {
+                    let mut anim = make_anim(0.0, 1.0, count, direction, fill);
+                    for (time, expected) in [(0.0, during_delay), (1.0, at_end), (2.0, at_end)] {
+                        anim.elapsed = time;
+                        assert_eq!(
+                            anim.progress(),
+                            expected,
+                            "{count:?} {direction:?} {fill:?} at {time}"
+                        );
+                    }
+                    for delay in [0.0, -1.0] {
+                        let anim = make_anim(0.0, delay, count, direction, fill);
+                        assert_eq!(
+                            anim.progress(),
+                            at_end,
+                            "{count:?} {direction:?} {fill:?} delay {delay}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn large_negative_delay_preserves_active_iteration_fraction() {
+        for (direction, expected) in [
+            (AnimationDirection::Normal, 2.0 / 3.0),
+            (AnimationDirection::Reverse, 1.0 / 3.0),
+            (AnimationDirection::Alternate, 2.0 / 3.0),
+            (AnimationDirection::AlternateReverse, 1.0 / 3.0),
+        ] {
+            let anim = make_anim(
+                3.0,
+                -2.0_f32.powi(55),
+                IterationCount::Infinite,
+                direction,
+                AnimationFillMode::None,
+            );
+            // The bounded delay magnitude (2^31) is two modulo six.
+            assert_eq!(anim.progress(), Some(expected), "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn delay_still_applies_in_the_last_iteration_at_large_local_time() {
+        let mut anim = make_anim(
+            1.0,
+            0.5,
+            IterationCount::Number(2.0_f32.powi(55)),
             AnimationDirection::Normal,
-            AnimationFillMode::None,
+            AnimationFillMode::Forwards,
         );
-        assert_eq!(anim.progress(), Some(1.0));
-    }
-
-    // S3-5: Zero-duration animation should still respect direction.
-    // With direction:reverse, the final progress should be 0.0 (reversed 1.0).
-    #[test]
-    fn animation_zero_duration_respects_direction() {
-        let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(1.0),
-            AnimationDirection::Reverse,
-            AnimationFillMode::None,
-        );
-        // direction:reverse → 1.0 - 1.0 = 0.0
-        assert_eq!(anim.progress(), Some(0.0));
+        anim.elapsed = 2.0_f64.powi(55);
+        assert_eq!(anim.progress(), Some(0.5));
     }
 
     #[test]
-    fn animation_zero_duration_alternate_two_iterations() {
+    fn iteration_progress_at_numeric_boundaries() {
+        use AnimationDirection::{Alternate, AlternateReverse, Normal, Reverse};
+        use IterationCount::{Infinite, Number};
+
+        // All samples use local time zero and both fill. The expected columns
+        // are normal, reverse, alternate and alternate-reverse respectively.
+        let mut mismatches = Vec::new();
+        for (duration, delay, count, expected) in [
+            (3.0, f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (3.0, 0.0, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (3.0, -3.0, Infinite, [0.0, 1.0, 1.0, 0.0]),
+            (
+                3.0,
+                -4.0,
+                Infinite,
+                [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
+            // 2^30 is four modulo six: one second into an odd iteration.
+            (
+                3.0,
+                -2.0_f32.powi(30),
+                Infinite,
+                [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
+            (
+                3.0,
+                -f32::MAX,
+                Infinite,
+                [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
+            (f32::from_bits(1), -f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (f32::MAX, -f32::MAX, Infinite, [0.0, 1.0, 1.0, 0.0]),
+            (3.0, -f32::MAX, Number(2.25), [0.25, 0.75, 0.25, 0.75]),
+            (0.0, -0.0, Infinite, [1.0, 0.0, 1.0, 1.0]),
+            (0.0, 0.0, Number(0.0), [0.0, 1.0, 0.0, 1.0]),
+        ] {
+            for (direction, value) in [Normal, Reverse, Alternate, AlternateReverse]
+                .into_iter()
+                .zip(expected)
+            {
+                let anim = make_anim(duration, delay, count, direction, AnimationFillMode::Both);
+                if anim.progress() != Some(value) {
+                    mismatches.push((duration, delay, count, direction, anim.progress(), value));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "{mismatches:?}");
+    }
+
+    #[test]
+    fn constructed_effects_normalize_timing_inputs() {
         let anim = make_anim(
-            0.0,
-            0.0,
-            IterationCount::Number(2.0),
-            AnimationDirection::Alternate,
-            AnimationFillMode::None,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            IterationCount::Infinite,
+            AnimationDirection::Normal,
+            AnimationFillMode::Both,
         );
-        // 2 iterations, alternate: final iteration is 1 (reversed) → 1.0 - 1.0 = 0.0
-        assert_eq!(anim.progress(), Some(0.0));
+        assert_eq!(
+            (anim.duration(), anim.delay()),
+            (crate::time::MAX_TIME, -crate::time::MAX_TIME)
+        );
+        assert!(anim.progress().unwrap().is_finite());
+        let trans = TransitionInstance::new(
+            "opacity".into(),
+            CssValue::Number(0.0),
+            CssValue::Number(1.0),
+            f32::from_bits(1),
+            f32::INFINITY,
+            TimingFunction::Linear,
+        );
+        assert_eq!(
+            (trans.duration, trans.delay),
+            (crate::time::MIN_DURATION, crate::time::MAX_TIME)
+        );
     }
 
     #[test]

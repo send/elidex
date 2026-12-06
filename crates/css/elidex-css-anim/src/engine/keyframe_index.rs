@@ -44,18 +44,19 @@ impl IndexedRule {
 
     pub(super) fn sample(
         &self,
-        p: f32,
+        p: f64,
         timing: Option<&TimingFunction>,
         target: &super::KeyframeTarget<'_>,
     ) -> Vec<(String, CssValue)> {
         self.tracks
             .iter()
             .filter_map(|(name, entries)| {
-                let index =
-                    entries.partition_point(|entry| self.rule.keyframes[entry.frame].offset <= p);
+                let index = entries.partition_point(|entry| {
+                    f64::from(self.rule.keyframes[entry.frame].offset) <= p
+                });
                 let before = index.checked_sub(1).map(|i| entries[i]);
                 let after = entries.get(index).copied();
-                let offset = |entry: Entry| self.rule.keyframes[entry.frame].offset;
+                let offset = |entry: Entry| f64::from(self.rule.keyframes[entry.frame].offset);
                 let start = before.map_or(0., offset);
                 let end = after.map_or(1., offset);
                 let reference = if name == "font-size" {

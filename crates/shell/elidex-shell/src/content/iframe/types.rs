@@ -18,6 +18,8 @@ use crate::PipelineResult;
 #[derive(Debug)]
 #[allow(dead_code)] // Variants constructed by parent thread for IPC dispatch.
 pub enum BrowserToIframe {
+    /// Internal rendering eligibility inherited from the embedding document.
+    AncestorRenderingEligible(bool),
     /// Navigate the iframe to a new URL.
     Navigate(url::Url),
     /// Mouse click at iframe-local coordinates.
@@ -137,6 +139,8 @@ pub struct IframeEntry {
 
 /// Context from the parent document needed to load an iframe.
 pub struct IframeLoadContext<'a> {
+    pub(super) visible: bool,
+    pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
     /// URL of the parent document (for relative URL resolution).
