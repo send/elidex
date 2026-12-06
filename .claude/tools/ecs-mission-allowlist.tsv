@@ -73,7 +73,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_modern/pointer.rs	// ±∞ is allowed at IDL level (matches Chrome / Firefox).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	// `undefined` — matching Chrome / Firefox where the IDL
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	//! Init-dict coercion follows Chrome's invocation order verified via a
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/dispatch.rs	// null})` and Chromium / Firefox Fetch), mirroring the
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// Firefox / Safari):
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// must therefore throw synchronously (verified on Chrome /
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/headers/mod.rs	/// matching Chromium's wording.

@@ -84,7 +84,7 @@
 //! ## Implemented
 //!
 //! - `new Headers(init?)` — `init` is `Headers` / `Record<string,string>`
-//!   / `Array<[string, string]>` / `null` / `undefined`.
+//!   / `Array<[string, string]>` / `undefined`.
 //! - `headers.append(name, value)` / `.set(name, value)` /
 //!   `.delete(name)` / `.get(name)` / `.has(name)` / `.getSetCookie()`
 //!   / `.forEach(callback, thisArg?)` / `.keys()` / `.values()` /
@@ -108,7 +108,9 @@ use super::super::{NativeFn, VmInner};
 // the split so consumers in `host::*` (`request_response`, `fetch`,
 // `body_mixin`) keep working unchanged.
 pub(in crate::vm::host) use iteration::join_values_comma_space;
-pub(in crate::vm::host) use parse_init::{fill_headers_from_init, parse_headers_init_entries};
+pub(in crate::vm::host) use parse_init::{
+    fill_headers_from_init, parse_headers_init_entries, to_byte_string, HeadersInit,
+};
 pub(in crate::vm::host) use validation::{is_forbidden_request_header, validate_and_normalise};
 // `validate_and_normalise_name` stays inside the headers/ module —
 // only `methods.rs` consumes it (`Headers.prototype.{get,has,delete}`).
@@ -386,9 +388,7 @@ pub(super) fn take_name_arg(
     super::super::coerce::to_string(ctx.vm, args[0])
 }
 
-/// Low-level append.  Callers are responsible for validation (we
-/// deliberately do not re-validate here — e.g. `Headers` → `Headers`
-/// copy skips revalidation because the source is already clean).
+/// Append an already validated and normalized header, subject to its guard.
 pub(super) fn append_entry(
     ctx: &mut NativeContext<'_>,
     headers_id: ObjectId,

@@ -651,50 +651,40 @@ fn parse_init_overrides(
             // `Vec<(StringId, StringId)>` without allocating a
             // throwaway `Headers` JS object (R8.2).
             //
-            // **Null vs undefined**: `undefined` (field absent)
-            // returns `None` → base headers preserved.  `null`
-            // returns `Some(empty)` → override to empty —
-            // matching `new Request(req, {headers: null})` which
-            // also clears the header list (R7.1).  Keeping the
-            // two surfaces in sync is what user code expects
-            // from the browser Fetch implementations.
-            let headers_override = match headers_val {
-                JsValue::Undefined => None,
-                JsValue::Null => Some(Vec::new()),
-                _ => {
-                    let entries = super::super::headers::parse_headers_init_entries(
-                        ctx,
-                        headers_val,
-                        "Failed to execute 'fetch'",
-                    )?;
-                    // WHATWG Fetch §2.2.2 forbidden-request-header
-                    // filter applies to the URL-input path too.
-                    // The Request-input path filters via the
-                    // companion Headers' `Request` guard during
-                    // ctor; this path has no companion, so the
-                    // filter happens here at snapshot time.
-                    let snapshot: Vec<(String, String)> = entries
-                        .into_iter()
-                        .filter_map(|(n, v)| {
-                            let name = ctx.vm.strings.get_utf8(n);
-                            if super::super::headers::is_forbidden_request_header(&name) {
-                                None
-                            } else {
-                                Some((name, ctx.vm.strings.get_utf8(v)))
-                            }
-                        })
-                        .collect();
-                    Some(snapshot)
-                }
+            // An absent or undefined member leaves the base headers in place.
+            let headers_override = if matches!(headers_val, JsValue::Undefined) {
+                None
+            } else {
+                let entries = super::super::headers::parse_headers_init_entries(
+                    ctx,
+                    headers_val,
+                    "Failed to execute 'fetch'",
+                )?;
+                // WHATWG Fetch §2.2.2 forbidden-request-header
+                // filter applies to the URL-input path too.
+                // The Request-input path filters via the
+                // companion Headers' `Request` guard during
+                // ctor; this path has no companion, so the
+                // filter happens here at snapshot time.
+                let snapshot: Vec<(String, String)> = entries
+                    .into_iter()
+                    .filter_map(|(n, v)| {
+                        let name = ctx.vm.strings.get_utf8(n);
+                        if super::super::headers::is_forbidden_request_header(&name) {
+                            None
+                        } else {
+                            Some((name, ctx.vm.strings.get_utf8(v)))
+                        }
+                    })
+                    .collect();
+                Some(snapshot)
             };
 
             // Body — zero-copy handoff via `Bytes::from_owner`.
             // **Null vs undefined** (WHATWG Fetch §5.4 / WebIDL
             // nullable body): `undefined` means "field absent →
             // preserve base body"; `null` means "explicit override
-            // to empty body" (matches `new Request(req, {body:
-            // null})` and Chromium / Firefox Fetch), mirroring the
-            // headers null-override semantics fixed in R7.1.
+            // to empty body" (matches `new Request(req, {body: null})`).
             // Tri-state (R25.3) — see [`InitOverrides`] doc.
             // - `undefined`: preserve base / default.
             // - `null`: explicit clear.  Must be distinguishable

@@ -535,17 +535,24 @@ def tools_problems(text):
 
 
 TOOLS_TEST_RUN = "bash " + DRIVER_REL
-CI_TASK_KEYS = {"description", "depends"}
+CI_TASK_KEYS = {"description", "depends", "depends_post"}
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
+
+
+def _str_list(value):
+    """True when `value` is a list of strings (the shape of a mise `depends` / `depends_post`)."""
+    return isinstance(value, list) and all(isinstance(d, str) for d in value)
 
 
 def mise_problems(text):
     """Q4 / N7 over parsed `mise.toml`: `[tasks.ci]` and `[tasks.tools-test]`.
 
     `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `depends` is a list
-    of strings containing "tools-test"; `tasks.tools-test` a table with keys within
-    TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`, `dir` and any future key are
-    red, naming it -- mise would skip a task on unchanged `sources`) whose `run` is exactly
+    of strings containing "tools-test" and whose `depends_post`, when present, is a list of strings
+    (contents unconstrained; why it is admitted is the `[tasks.ci]` comment in `mise.toml`);
+    `tasks.tools-test` a table with keys within TOOLS_TEST_TASK_KEYS (an allowlist: `sources`,
+    `outputs`, `env`, `dir` and any future key are red, naming it -- mise would skip a task on
+    unchanged `sources`) whose `run` is exactly
     TOOLS_TEST_RUN. A TOML syntax error is one problem naming tomllib's message. The install
     settings are not this reader's (the T5 member asserts them, W2)."""
     try:
@@ -563,8 +570,11 @@ def mise_problems(text):
         for k in sorted(set(ci) - CI_TASK_KEYS):
             problems.append("[tasks.ci] has key %r outside %s" % (k, sorted(CI_TASK_KEYS)))
         deps = ci.get("depends")
-        if not (isinstance(deps, list) and all(isinstance(d, str) for d in deps) and "tools-test" in deps):
+        if not (_str_list(deps) and "tools-test" in deps):
             problems.append('[tasks.ci].depends is not a list of strings containing "tools-test"')
+        post = ci.get("depends_post")
+        if post is not None and not _str_list(post):
+            problems.append("[tasks.ci].depends_post is not a list of strings")
     tt = tasks.get("tools-test")
     if not isinstance(tt, dict):
         problems.append("[tasks.tools-test] is not a table")
