@@ -267,7 +267,12 @@ fn closed_worker_handlers_survive_only_their_own_world() {
         replacement.create_window_root();
         replacement.create_element_ownerless_fixture("div", elidex_ecs::Attributes::default());
         unsafe {
-            super::super::test_helpers::bind_vm(vm, &mut replacement_session, &mut replacement, doc)
+            super::super::test_helpers::bind_vm(
+                vm,
+                &mut replacement_session,
+                &mut replacement,
+                doc,
+            );
         };
         let guard = UnbindOnDrop(vm);
         assert!(eval_bool_on(guard.0, "w.onmessage !== cb"));
@@ -308,7 +313,12 @@ fn closed_worker_handler_not_returned_from_reused_entity_with_own_handler() {
         assert_eq!(reusing.to_bits(), worker_entity.to_bits());
         assert!(replacement.append_child(doc, reusing));
         unsafe {
-            super::super::test_helpers::bind_vm(vm, &mut replacement_session, &mut replacement, doc)
+            super::super::test_helpers::bind_vm(
+                vm,
+                &mut replacement_session,
+                &mut replacement,
+                doc,
+            );
         };
         let guard = UnbindOnDrop(vm);
         assert!(eval_bool_on(
