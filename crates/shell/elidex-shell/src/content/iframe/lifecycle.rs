@@ -479,6 +479,41 @@ mod tests {
     }
 
     #[test]
+    fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
+        thread_local! {
+            static VISITS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn record(p: &mut crate::PipelineResult) {
+            let child = p.dom.query_by_tag("main")[0];
+            VISITS.with_borrow_mut(|log| log.push(p.dom.get_attribute(child, "id").unwrap()));
+        }
+
+        let (mut state, _guard) = build_test_content_state(
+            r#"<iframe id="first" srcdoc="<main id='a'></main>"></iframe><iframe srcdoc="<main id='b'></main>"></iframe>"#,
+            "",
+        );
+        let first = state
+            .pipeline
+            .dom
+            .query_by_tag("iframe")
+            .into_iter()
+            .find(|&e| state.pipeline.dom.get_attribute(e, "id").as_deref() == Some("first"))
+            .unwrap();
+        let parent = state.pipeline.dom.get_parent(first).unwrap();
+        for expected in [["a", "b"], ["b", "a"]] {
+            for (_, entry) in state.iframes.iter_mut() {
+                let IframeHandle::InProcess(ip) = &mut entry.handle else {
+                    panic!("expected srcdoc")
+                };
+                ip.pipeline.after_animation_production(record);
+            }
+            super::super::advance_iframe_animation_frames(&mut state, std::time::Instant::now());
+            assert_eq!(VISITS.take(), expected);
+            assert!(state.pipeline.dom.append_child(parent, first));
+        }
+    }
+
+    #[test]
     fn transition_generation_spans_parent_and_child_style_changes() {
         use elidex_css_anim::engine::ActiveAnimations;
         use std::sync::atomic::Ordering;

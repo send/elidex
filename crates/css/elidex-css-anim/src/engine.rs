@@ -111,6 +111,7 @@ pub struct ActiveAnimations {
     /// Document timeline against which these effects were created.
     pub document: EntityId,
     transitions: Vec<TransitionInstance>,
+    completed_transitions: HashMap<String, elidex_plugin::CssValue>,
     animations: Vec<AnimationInstance>,
 }
 
@@ -120,6 +121,7 @@ impl ActiveAnimations {
         Self {
             document,
             transitions: Vec::new(),
+            completed_transitions: HashMap::new(),
             animations: Vec::new(),
         }
     }
@@ -159,6 +161,7 @@ impl ActiveAnimations {
             }
             false
         });
+        self.completed_transitions.remove(&transition.property);
         transitions.push(transition);
         cancel_events
     }
@@ -194,9 +197,7 @@ impl ActiveAnimations {
         }
         Self::tick_transitions(entity, &mut self.transitions, dt, events);
         Self::tick_animations(entity, &mut self.animations, dt, events);
-        self.transitions
-            .retain(|t| !(t.finished && t.end_event_dispatched));
-        self.animations.retain(should_retain_animation);
+        self.finish_sample();
     }
 
     /// Sample against absolute document time, resolving newly activated effects once.
@@ -218,9 +219,59 @@ impl ActiveAnimations {
             let delta = (time - start - anim.elapsed).max(0.0);
             Self::tick_animations(entity, std::slice::from_mut(anim), delta, events);
         }
-        self.transitions
-            .retain(|t| !(t.finished && t.end_event_dispatched));
+        self.finish_sample();
+    }
+
+    fn finish_sample(&mut self) {
+        for completed in self
+            .transitions
+            .extract_if(.., |t| t.finished && t.end_event_dispatched)
+        {
+            self.completed_transitions
+                .insert(completed.property, completed.to);
+        }
         self.animations.retain(should_retain_animation);
+    }
+
+    /// CSS Transitions 1 §3: reconcile running and completed endpoints before
+    /// deciding whether this style change starts a transition on the property.
+    pub fn transition_before_change(
+        &mut self,
+        entity: EntityId,
+        property: &str,
+        before: elidex_plugin::CssValue,
+        after: &elidex_plugin::CssValue,
+        properties: &[crate::style::TransitionProperty],
+        events: &mut Vec<(EntityId, AnimationEvent)>,
+    ) -> Option<elidex_plugin::CssValue> {
+        let matches = crate::detection::find_transition_index(properties, property).is_some();
+        if matches && self.completed_transitions.get(property) == Some(after) {
+            return None;
+        }
+        let before = self
+            .completed_transitions
+            .remove(property)
+            .unwrap_or(before);
+        let Some(index) = self.transitions.iter().position(|t| t.property == property) else {
+            return matches.then_some(before);
+        };
+        let transition = &self.transitions[index];
+        if matches && transition.end_value() == after {
+            return None;
+        }
+        let current = transition.current_value().unwrap_or(before);
+        if matches && &current != after {
+            return Some(current);
+        }
+        let outgoing = self.transitions.remove(index);
+        push_transition_cancellation(events, entity, &outgoing);
+        None
+    }
+
+    /// Completed endpoints participate in the next style change even after
+    /// all effects on this target have stopped needing animation frames.
+    pub fn has_transition_history(&self) -> bool {
+        !self.completed_transitions.is_empty()
     }
 
     /// Tick all transitions, emitting transition events.
@@ -515,6 +566,7 @@ impl ActiveAnimations {
 
     /// Capture cancellation before the target is removed or stops generating CSS effects.
     pub fn cancel_all(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
+        self.completed_transitions.clear();
         let mut events = self.cancel_animations(entity);
         for trans in self.transitions.drain(..).filter(|t| !t.finished) {
             push_transition_cancellation(&mut events, entity, &trans);

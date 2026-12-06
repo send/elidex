@@ -45,6 +45,16 @@ impl OwnerPosition {
     }
 }
 
+/// Capture the selected document's event-order key while the container is connected.
+pub(crate) fn document_order_key(
+    dom: &elidex_ecs::EcsDom,
+    document: Entity,
+    entity: Entity,
+) -> Option<Vec<usize>> {
+    let position = OwnerPosition::capture(dom, entity);
+    (position.root == document.to_bits().get()).then_some(position.path)
+}
+
 struct QueuedEvent {
     target: Entity,
     position: OwnerPosition,
@@ -165,6 +175,15 @@ pub(crate) fn prepare_effect_destruction(
 }
 
 impl PipelineResult {
+    #[cfg(test)]
+    pub(crate) fn after_animation_production(&mut self, hook: fn(&mut Self)) {
+        self.dom
+            .world()
+            .get::<&mut PendingAnimationEvents>(self.document)
+            .unwrap()
+            .after_production = Some(hook);
+    }
+
     pub(super) fn reconcile_animation_targets(&mut self) {
         let document = self.document;
         let ended: Vec<_> = self
@@ -306,7 +325,7 @@ impl PipelineResult {
             #[cfg(test)]
             super::frame_tests::visit(entity, "tick");
             sample(target, entity.to_bits().get(), &mut events);
-            if !target.has_active() {
+            if !target.has_active() && !target.has_transition_history() {
                 empty.push(entity);
             }
         }
@@ -340,9 +359,9 @@ pub(crate) fn initialize_document_animations(result: &mut PipelineResult) {
         return;
     }
     result.dom.set_before_despawn(prepare_effect_destruction);
-    let origin = std::time::Instant::now();
-    let mut timeline = elidex_css_anim::timeline::DocumentTimeline::new(origin);
-    timeline.sample_frame(origin);
+    let mut timeline =
+        elidex_css_anim::timeline::DocumentTimeline::new(result.runtime.time_origin());
+    timeline.sample_frame(std::time::Instant::now());
     result
         .dom
         .world_mut()

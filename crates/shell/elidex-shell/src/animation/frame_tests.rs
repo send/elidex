@@ -20,7 +20,13 @@ fn clock(p: &mut PipelineResult) -> Instant {
     let origin = Instant::now();
     let mut timeline = DocumentTimeline::new(origin);
     timeline.sample_frame(origin);
-    p.dom.world_mut().insert_one(p.document, timeline).unwrap();
+    // Recreate initial effects and their queued records on the synthetic clock.
+    p.clear_document_animations();
+    p.dom
+        .world_mut()
+        .insert(p.document, (timeline, PendingAnimationEvents::default()))
+        .unwrap();
+    sync_css_animations(p, &[]);
     origin
 }
 
@@ -36,6 +42,26 @@ fn frames(p: &PipelineResult) -> Vec<(u64, AnimationEvent)> {
         .unwrap()
         .received
         .clone()
+}
+
+#[test]
+fn frame_time_is_relative_to_the_existing_global_clock() {
+    let mut p = build_pipeline_interactive("<body></body>", "");
+    let before = p.runtime.eval_f64("performance.now()");
+    p.advance_animation_frame(Instant::now());
+    let after = p.runtime.eval_f64("performance.now()");
+    let frame_ms = p
+        .dom
+        .world()
+        .get::<&DocumentTimeline>(p.document)
+        .unwrap()
+        .current_time()
+        .unwrap()
+        * 1000.0;
+    assert!(
+        (before..=after).contains(&frame_ms),
+        "frame {frame_ms} ms, performance bracket {before}..={after} ms"
+    );
 }
 
 #[test]
@@ -390,11 +416,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     p.advance_animation_frame(origin + Duration::from_millis(500));
     eval(&mut p,"var t=document.getElementById('t'); t.addEventListener('setup',()=>queueMicrotask(()=>{document.body.append('x','y')})); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
     p.dom.set_before_despawn(capture);
-    p.dom
-        .world()
-        .get::<&mut PendingAnimationEvents>(p.document)
-        .unwrap()
-        .after_production = Some(queue_microtask);
+    p.after_animation_production(queue_microtask);
     let end = origin + Duration::from_secs(1);
     assert!(p.advance_animation_frame(end));
     let first = frames(&p);
@@ -597,6 +619,7 @@ fn rule_sweep_keeps_finished_fill_until_the_last_target_releases_it() {
         "<div id='running'></div><div id='holding'></div>",
         "@keyframes authored {to {opacity:0}} div {animation:standalone 10s linear forwards} #holding {animation-duration:1s}",
     );
+    let origin = clock(&mut pipeline);
     let mut standalone = pipeline
         .animation_engine
         .get_keyframes("authored")
@@ -604,7 +627,6 @@ fn rule_sweep_keeps_finished_fill_until_the_last_target_releases_it() {
         .clone();
     standalone.name = "standalone".into();
     pipeline.animation_engine.register_keyframes(standalone);
-    let origin = clock(&mut pipeline);
     sync_css_animations(&mut pipeline, &[]);
     pipeline.advance_animation_frame(origin + Duration::from_secs(2));
     let targets = pipeline.dom.query_by_tag("div");
@@ -693,3 +715,60 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
 
 #[path = "event_matrix_tests.rs"]
 mod event_matrix_tests;
+
+#[test]
+fn completed_transition_stays_complete_across_publication() {
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "div {opacity:1;transition:opacity 1s linear} .fade {opacity:0}",
+    );
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "fade");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    re_render(&mut p);
+    assert_eq!(
+        p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
+        0.5
+    );
+    p.advance_animation_frame(origin + Duration::from_secs(1));
+    re_render(&mut p);
+    assert!(
+        !p.has_running_animations(),
+        "the completion publication started a fresh transition"
+    );
+    assert_eq!(
+        p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
+        0.0
+    );
+    assert!(!p.advance_animation_frame(origin + Duration::from_secs(2)));
+    p.dom.remove_attribute(target, "class");
+    re_render(&mut p);
+    assert!(p.has_running_animations());
+}
+
+#[test]
+fn new_endpoint_at_current_sample_cancels_transition() {
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "div {opacity:1;transition:opacity 1s linear} .fade {opacity:0} .half {opacity:0.5}",
+    );
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "fade");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    re_render(&mut p);
+    p.dom.set_attribute(target, "class", "half");
+    re_render(&mut p);
+    assert!(
+        !p.has_running_animations(),
+        "the old transition still runs toward zero"
+    );
+    p.advance_animation_frame(origin + Duration::from_secs(1));
+    assert!(
+        matches!(&frames(&p)[..], [(_, AnimationEvent::Transition(event))]
+        if event.kind == elidex_css_anim::engine::TransitionEventKind::Cancel && event.elapsed_time == 0.5)
+    );
+}

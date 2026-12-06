@@ -100,7 +100,7 @@ pub fn detect_transitions(
 ///
 /// Returns `Some(index)` when the property matches (either via `all` or a specific name),
 /// or `None` when it is not covered by any entry in the list.
-fn find_transition_index(props: &[TransitionProperty], property: &str) -> Option<usize> {
+pub(crate) fn find_transition_index(props: &[TransitionProperty], property: &str) -> Option<usize> {
     props.iter().rposition(|p| match p {
         TransitionProperty::All => true,
         TransitionProperty::Property(name) => name == property,

@@ -101,6 +101,12 @@ impl ElidexJsEngine {
         Self { vm }
     }
 
+    /// Monotonic origin shared by this global's performance clock and event timestamps.
+    #[must_use]
+    pub fn time_origin(&self) -> Instant {
+        self.vm.inner.start_instant
+    }
+
     /// Access the underlying VM (e.g., for setting globals from host).
     ///
     /// This is the one remaining concrete touchpoint into VM internals; the

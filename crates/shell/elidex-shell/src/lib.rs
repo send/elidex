@@ -323,7 +323,8 @@ impl PipelineResult {
         }
     }
 
-    /// Web Animations §4.15.1 requires a microtask checkpoint before snapshotting events.
+    /// Web Animations 1 §4.4, “update animations and send events”, steps 3–5: run the
+    /// microtask checkpoint before taking the document’s pending-event snapshot.
     #[allow(unsafe_code)]
     fn animation_microtask_checkpoint(&mut self) {
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);

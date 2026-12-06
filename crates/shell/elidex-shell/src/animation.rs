@@ -11,9 +11,9 @@ use elidex_script_session::DispatchEvent;
 use crate::PipelineResult;
 mod frame;
 use frame::enqueue_events;
-pub(crate) use frame::initialize_document_animations;
 #[cfg(test)]
 use frame::PendingAnimationEvents;
+pub(crate) use frame::{document_order_key, initialize_document_animations};
 
 /// CSS Animations §2 cancels effects below display:none and on disconnection.
 /// A connected light child can continue playback even while unassigned.
@@ -132,22 +132,21 @@ pub(crate) fn detect_and_start_transitions(
             .world()
             .get::<&AnimStyle>(entity)
             .ok()
-            .map(|a| AnimStyle::clone(&a));
+            .map(|a| AnimStyle::clone(&a))
+            .unwrap_or_default();
 
         // Union of old and new transition-property lists for change detection.
-        let comparison = new_anim_style.as_ref().unwrap_or(old_anim_style);
         let prop_sources: &[&[TransitionProperty]] = &[
             &old_anim_style.transition_property,
-            &comparison.transition_property,
+            &new_anim_style.transition_property,
         ];
-        let params_style = new_anim_style.as_ref().unwrap_or(old_anim_style);
 
         detect_changed_and_add(
             entity_bits,
             old_computed,
             &new_computed,
             prop_sources,
-            params_style,
+            &new_anim_style,
             registry,
             &mut result.dom,
             result.document,
@@ -429,7 +428,7 @@ fn detect_changed_and_add(
     };
 
     let entity = Entity::from_bits(entity_bits).expect("style snapshot has a valid entity");
-    let previous = dom.world().get::<&ActiveAnimations>(entity).ok();
+    let mut previous = dom.world().get::<&mut ActiveAnimations>(entity).ok();
     let mut changed = Vec::new();
     for prop_name in elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES {
         if !has_all && !named_props.contains(prop_name) {
@@ -437,18 +436,21 @@ fn detect_changed_and_add(
         }
         let old_val = elidex_style::get_computed_with_registry(prop_name, old_computed, registry);
         let new_val = elidex_style::get_computed_with_registry(prop_name, new_computed, registry);
-        let running = previous.as_ref().and_then(|target| {
-            target
-                .active_transitions()
-                .iter()
-                .find(|t| t.property == *prop_name)
-        });
-        if running.is_some_and(|t| t.end_value() == &new_val) {
-            continue;
-        }
-        let old_val = running
-            .and_then(TransitionInstance::current_value)
-            .unwrap_or(old_val);
+        let old_val = if let Some(target) = previous.as_mut() {
+            let Some(before) = target.transition_before_change(
+                entity_bits,
+                prop_name,
+                old_val,
+                &new_val,
+                &params_style.transition_property,
+                cancel_dispatches,
+            ) else {
+                continue;
+            };
+            before
+        } else {
+            old_val
+        };
         if old_val != new_val {
             changed.push((prop_name.to_string(), old_val, new_val));
         }
@@ -603,7 +605,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
 
     let mut samples = Vec::new();
     for (entity, effects) in &mut result.dom.world().query::<(Entity, &ActiveAnimations)>() {
-        if effects.document != result.document.to_bits().get() {
+        if effects.document != result.document.to_bits().get() || !effects.has_active() {
             continue;
         }
         #[cfg(test)]

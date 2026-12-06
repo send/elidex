@@ -264,6 +264,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
         let mut needs_render = state.pipeline.advance_animation_frame(now);
+        iframe::advance_iframe_animation_frames(state, now);
 
         if state
             .pipeline

@@ -83,6 +83,30 @@ pub(in crate::content) fn next_iframe_timer_deadline(
         .min()
 }
 
+/// HTML update the rendering, steps 2 and 11: process in-process child documents
+/// after the parent, in the live shadow-including order of their containers.
+pub(in crate::content) fn advance_iframe_animation_frames(
+    state: &mut crate::content::ContentState,
+    now: std::time::Instant,
+) {
+    let dom = &state.pipeline.dom;
+    let mut children: Vec<_> = state
+        .iframes
+        .iter_mut()
+        .filter_map(|(&entity, entry)| {
+            let IframeHandle::InProcess(ip) = &mut entry.handle else {
+                return None;
+            };
+            let key = crate::animation::document_order_key(dom, state.pipeline.document, entity)?;
+            Some((key, ip))
+        })
+        .collect();
+    children.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    for (_, child) in children {
+        child.needs_render |= child.pipeline.advance_animation_frame(now);
+    }
+}
+
 /// Drain timers for in-process (same-origin) iframes.
 ///
 /// Timers always run (for correctness), but layout/render is deferred
@@ -93,7 +117,6 @@ pub(in crate::content) fn tick_iframe_timers(
 ) {
     for (_, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            ip.needs_render |= ip.pipeline.advance_animation_frame(now);
             if ip
                 .pipeline
                 .runtime
