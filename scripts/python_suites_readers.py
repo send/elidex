@@ -535,7 +535,7 @@ def tools_problems(text):
 
 
 TOOLS_TEST_RUN = "bash " + DRIVER_REL
-CI_TASK_KEYS = {"description", "depends"}
+CI_TASK_KEYS = {"description", "depends", "depends_post"}
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
 
 
@@ -543,9 +543,12 @@ def mise_problems(text):
     """Q4 / N7 over parsed `mise.toml`: `[tasks.ci]` and `[tasks.tools-test]`.
 
     `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `depends` is a list
-    of strings containing "tools-test"; `tasks.tools-test` a table with keys within
-    TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`, `dir` and any future key are
-    red, naming it -- mise would skip a task on unchanged `sources`) whose `run` is exactly
+    of strings containing "tools-test" and whose `depends_post`, when present, is a list of strings
+    (optional, contents unconstrained: it runs a task after `ci` finishes -- mise skips it when a
+    dependency failed -- so it cannot weaken the "tools-test" requirement on `depends`);
+    `tasks.tools-test` a table with keys within TOOLS_TEST_TASK_KEYS (an allowlist: `sources`,
+    `outputs`, `env`, `dir` and any future key are red, naming it -- mise would skip a task on
+    unchanged `sources`) whose `run` is exactly
     TOOLS_TEST_RUN. A TOML syntax error is one problem naming tomllib's message. The install
     settings are not this reader's (the T5 member asserts them, W2)."""
     try:
@@ -565,6 +568,9 @@ def mise_problems(text):
         deps = ci.get("depends")
         if not (isinstance(deps, list) and all(isinstance(d, str) for d in deps) and "tools-test" in deps):
             problems.append('[tasks.ci].depends is not a list of strings containing "tools-test"')
+        post = ci.get("depends_post")
+        if post is not None and not (isinstance(post, list) and all(isinstance(d, str) for d in post)):
+            problems.append("[tasks.ci].depends_post is not a list of strings")
     tt = tasks.get("tools-test")
     if not isinstance(tt, dict):
         problems.append("[tasks.tools-test] is not a table")
