@@ -1,5 +1,6 @@
 //! CSS Animations 1 §§3, 3.1: offsets and interval timing belong to each animated property.
 use crate::{
+    instance::KeyframeSample,
     parse::{IntervalTiming, KeyframesRule},
     timing::TimingFunction,
 };
@@ -44,21 +45,14 @@ impl IndexedRule {
 
     pub(super) fn sample(
         &self,
-        p: f64,
+        sample: KeyframeSample,
         timing: Option<&TimingFunction>,
         target: &super::KeyframeTarget<'_>,
     ) -> Vec<(String, CssValue)> {
         self.tracks
             .iter()
             .filter_map(|(name, entries)| {
-                let index = entries.partition_point(|entry| {
-                    f64::from(self.rule.keyframes[entry.frame].offset) <= p
-                });
-                let before = index.checked_sub(1).map(|i| entries[i]);
-                let after = entries.get(index).copied();
                 let offset = |entry: Entry| f64::from(self.rule.keyframes[entry.frame].offset);
-                let start = before.map_or(0., offset);
-                let end = after.map_or(1., offset);
                 let reference = if name == "font-size" {
                     target.font_lengths
                 } else {
@@ -111,6 +105,24 @@ impl IndexedRule {
                         _ => value.clone(),
                     })
                 };
+                // CSS Animations 1 §§4.3, 4.8: backwards fill samples the
+                // starting keyframe directly, including an implicit endpoint.
+                let p = match sample {
+                    KeyframeSample::Progress(p) => p.clamp(0.0, 1.0),
+                    fill => {
+                        let entry = if matches!(fill, KeyframeSample::FillFrom) {
+                            entries.first().copied().filter(|e| offset(*e) == 0.0)
+                        } else {
+                            entries.last().copied().filter(|e| offset(*e) == 1.0)
+                        };
+                        return Some((name.clone(), endpoint(entry)?));
+                    }
+                };
+                let index = entries.partition_point(|entry| offset(*entry) <= p);
+                let before = index.checked_sub(1).map(|i| entries[i]);
+                let after = entries.get(index).copied();
+                let start = before.map_or(0., offset);
+                let end = after.map_or(1., offset);
                 let from = endpoint(before);
                 let to = endpoint(after);
                 let value = match (from, to) {
@@ -130,8 +142,9 @@ impl IndexedRule {
                     (Some(value), _) | (None, Some(value)) => value,
                     (None, None) => return None,
                 };
-                (!matches!(value, CssValue::Pending(_))).then(|| (name.clone(), value))
+                Some((name.clone(), value))
             })
+            .filter(|(_, value)| !matches!(value, CssValue::Pending(_)))
             .collect()
     }
 }

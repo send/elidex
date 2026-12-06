@@ -15,6 +15,23 @@ impl EffectId {
     }
 }
 
+/// The keyframe value to publish at the instance's current local time.
+#[derive(Clone, Copy, Debug)]
+pub enum KeyframeSample {
+    /// A forward first iteration starts at the initial keyframe.
+    FillFrom,
+    /// A reversed first iteration starts at the final keyframe.
+    FillTo,
+    /// Apply interval easing to this directed progress.
+    Progress(f64),
+}
+
+impl From<f64> for KeyframeSample {
+    fn from(progress: f64) -> Self {
+        Self::Progress(progress)
+    }
+}
+
 /// A running animation instance bound to a specific element.
 #[derive(Clone, Debug)]
 pub struct AnimationInstance {
@@ -162,20 +179,35 @@ impl AnimationInstance {
     /// without a fill mode that applies.
     #[must_use]
     pub fn progress(&self) -> Option<f64> {
+        self.keyframe_sample().map(|sample| match sample {
+            KeyframeSample::FillFrom => 0.0,
+            KeyframeSample::FillTo => 1.0,
+            KeyframeSample::Progress(p) => p,
+        })
+    }
+
+    /// Select the starting keyframe during backwards fill or compute directed progress.
+    #[must_use]
+    pub fn keyframe_sample(&self) -> Option<KeyframeSample> {
         self.start_time?;
         let active_time = self.elapsed - f64::from(self.spec.delay);
         let after = self.reached_active_end(active_time, self.active_duration());
         // CSS Animations 1 §4.2 and Web Animations 1 §4.7.2: a zero-duration
         // effect goes directly from before to after, including for infinite count.
-        let (simple, odd_iteration) = if active_time < 0.0 {
+        if active_time < 0.0 {
             if !matches!(
                 self.fill_mode(),
                 AnimationFillMode::Backwards | AnimationFillMode::Both
             ) {
                 return None;
             }
-            (0.0, Some(false))
-        } else if after {
+            return Some(if self.reversed(Some(false)) {
+                KeyframeSample::FillTo
+            } else {
+                KeyframeSample::FillFrom
+            });
+        }
+        let (simple, odd_iteration) = if after {
             if !matches!(
                 self.fill_mode(),
                 AnimationFillMode::Forwards | AnimationFillMode::Both
@@ -195,7 +227,7 @@ impl AnimationInstance {
                 IterationCount::Infinite => (1.0, None),
             }
         } else {
-            return Some(self.active_progress());
+            return Some(KeyframeSample::Progress(self.active_progress()));
         };
 
         // §4.7.6: an infinite current iteration selects forwards for both
@@ -205,7 +237,7 @@ impl AnimationInstance {
         } else {
             simple
         };
-        Some(directed)
+        Some(KeyframeSample::Progress(directed))
     }
 
     fn reversed(&self, odd_iteration: Option<bool>) -> bool {

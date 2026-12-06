@@ -4,6 +4,41 @@ use crate::timing::TimingFunction;
 use elidex_plugin::{CssValue, LengthUnit};
 
 #[test]
+fn backwards_fill_skips_jump_start_until_active_start() {
+    use crate::style::{AnimationFillMode, IterationCount, PlayState};
+    let mut spec = make_anim_spec("fade", 1.0, IterationCount::Infinite, PlayState::Running);
+    spec.fill_mode = AnimationFillMode::Backwards;
+    spec.delay = 1.0;
+    spec.timing_function = TimingFunction::Steps(2, crate::timing::StepPosition::JumpStart);
+    assert_opacity_samples(&spec, &[(0.5, 0.0), (1.0, 0.5)]);
+}
+
+fn assert_opacity_samples(spec: &crate::SingleAnimationSpec, samples: &[(f64, f32)]) {
+    let mut target = ActiveAnimations::new(2);
+    target.add_animation(1, AnimationInstance::new(spec, 0.0));
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes(crate::parse::parse_keyframes(
+        &spec.name,
+        "from {opacity:0} to {opacity:1}",
+    ));
+    for &(time, expected) in samples {
+        target.sample_at(1, time, &mut Vec::new());
+        let animation = &target.active_animations()[0];
+        let values = engine.keyframe_values(
+            &spec.name,
+            animation.keyframe_sample().unwrap(),
+            Some(animation.timing_function()),
+            None,
+        );
+        assert_eq!(
+            values,
+            vec![("opacity".into(), CssValue::Number(expected))],
+            "at {time}s"
+        );
+    }
+}
+
+#[test]
 fn iteration_events_follow_sampled_phase_changes() {
     use crate::style::{IterationCount, PlayState};
     use AnimationEventKind::{End, Iteration, Start};
@@ -516,7 +551,7 @@ impl AnimationEngine {
     pub(crate) fn keyframe_values(
         &self,
         name: &str,
-        progress: f64,
+        progress: impl Into<crate::instance::KeyframeSample>,
         anim_timing: Option<&crate::timing::TimingFunction>,
         underlying_values: Option<&std::collections::HashMap<String, elidex_plugin::CssValue>>,
     ) -> Vec<(String, elidex_plugin::CssValue)> {
@@ -942,34 +977,16 @@ fn precision_animation_step() {
     use crate::style::{IterationCount, PlayState};
     let mut spec = make_anim_spec("x", 1.0, IterationCount::Infinite, PlayState::Running);
     spec.timing_function = TimingFunction::Steps(2, crate::timing::StepPosition::JumpEnd);
-    let mut target = ActiveAnimations::new(2);
-    target.add_animation(1, AnimationInstance::new(&spec, 0.0));
-    let mut engine = AnimationEngine::new();
-    engine.register_keyframes(crate::parse::parse_keyframes(
-        "x",
-        "from {opacity:0} to {opacity:1}",
-    ));
     let delta = 2_f64.powi(-28);
-    for (now, expected) in [
-        (0.5 - delta, 0.0),
-        (0.5, 0.5),
-        (0.5 + delta, 0.5),
-        (1.0 - delta, 0.5),
-        (1.0, 0.0),
-        (1.0 + delta, 0.0),
-    ] {
-        target.sample_at(1, now, &mut Vec::new());
-        let animation = &target.active_animations()[0];
-        let values = engine.keyframe_values(
-            "x",
-            animation.progress().unwrap(),
-            Some(animation.timing_function()),
-            None,
-        );
-        assert_eq!(
-            values,
-            vec![("opacity".into(), CssValue::Number(expected))],
-            "at {now}"
-        );
-    }
+    assert_opacity_samples(
+        &spec,
+        &[
+            (0.5 - delta, 0.0),
+            (0.5, 0.5),
+            (0.5 + delta, 0.5),
+            (1.0 - delta, 0.5),
+            (1.0, 0.0),
+            (1.0 + delta, 0.0),
+        ],
+    );
 }
