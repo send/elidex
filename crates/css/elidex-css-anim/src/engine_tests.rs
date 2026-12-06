@@ -761,3 +761,63 @@ fn iteration_one_nanosecond_before_boundary() {
     target.sample_at(1, 1.000_000_001, &mut events);
     assert!(events.is_empty());
 }
+
+#[test]
+fn forward_iteration_elapsed_time_rounds_at_midpoint() {
+    use crate::style::{IterationCount, PlayState};
+    let mut spec = make_anim_spec(
+        "x",
+        f32::from_bits(0x3580_0001),
+        IterationCount::Infinite,
+        PlayState::Running,
+    );
+    spec.delay = 2.0_f32.powi(-54);
+    let mut target = ActiveAnimations::new(2);
+    target.add_animation(1, AnimationInstance::new(&spec, 0.0));
+    target.sample_at(1, 1.0, &mut Vec::new());
+    let mut events = vec![];
+    target.sample_at(1, 4_194_304.503_907_522, &mut events);
+    assert!(
+        matches!(&events[..],[(_, AnimationEvent::Animation(a))] if a.kind == AnimationEventKind::Iteration && a.elapsed_time == 4_194_304.503_907_205),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn transition_selects_interior_and_final_steps_at_their_boundaries() {
+    use crate::timing::StepPosition;
+    let mut transition = TransitionInstance::new(
+        "opacity".into(),
+        CssValue::Number(0.0),
+        CssValue::Number(1.0),
+        1.0,
+        0.0,
+        TimingFunction::Steps(2, StepPosition::JumpEnd),
+    );
+    let mut target = ActiveAnimations::new(2);
+    assert!(target.add_transition(1, transition.clone()).is_empty());
+    for (now, expected) in [
+        (0.499_999_999, 0.0),
+        (0.5, 0.5),
+        (0.500_000_001, 0.5),
+        (0.999_999_999, 0.5),
+        (1.0, 1.0),
+        (1.000_000_001, 1.0),
+    ] {
+        target.sample_at(1, now, &mut Vec::new());
+        transition.elapsed = now;
+        assert_eq!(
+            transition.current_value(),
+            Some(CssValue::Number(expected)),
+            "at {now}"
+        );
+        if now < 1.0 {
+            assert_eq!(
+                target.active_transitions()[0].current_value(),
+                transition.current_value()
+            );
+        } else {
+            assert!(target.active_transitions().is_empty());
+        }
+    }
+}

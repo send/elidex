@@ -76,7 +76,7 @@ impl IterationIndex {
                 };
                 let elapsed = (n + u8::from(next)) * in_units(duration, unit);
                 let local = &elapsed + in_units(delay, unit);
-                (seconds(&elapsed, unit), scheduled_seconds(&local, unit))
+                (seconds(&elapsed, unit), seconds(&local, unit))
             }
         }
     }
@@ -89,15 +89,8 @@ fn in_units((mantissa, exponent, sign): (u64, i16, i8), unit: i16) -> BigInt {
     (BigInt::from(mantissa) * sign) << u32::try_from(exponent - unit).expect("common unit")
 }
 
+/// Round an exact elapsed or local boundary to binary64, ties to even.
 fn seconds(value: &BigInt, unit: i16) -> f64 {
-    // Scale before conversion when the integer alone would overflow binary64.
-    let shift = value.bits().saturating_sub(1023);
-    let mantissa = (value >> shift).to_f64().expect("at most 1023 bits");
-    mantissa * 2.0_f64.powi(i32::from(unit) + i32::try_from(shift).expect("binary clock width"))
-}
-
-/// Round the signed scheduling boundary once, after the delay was added in integer units.
-fn scheduled_seconds(value: &BigInt, unit: i16) -> f64 {
     let magnitude = value.magnitude();
     let shift = magnitude.bits().saturating_sub(53);
     let mut significand = (magnitude >> shift).to_u64().expect("at most 53 bits");

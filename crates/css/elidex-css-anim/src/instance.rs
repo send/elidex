@@ -328,7 +328,6 @@ impl TransitionInstance {
     ///
     /// Returns `None` if the transition is in the delay phase.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
     pub fn current_value(&self) -> Option<elidex_plugin::CssValue> {
         let active_time = self.elapsed - f64::from(self.delay);
         if active_time < 0.0 {
@@ -338,14 +337,9 @@ impl TransitionInstance {
         if crate::time::reached_end(self.elapsed, self.delay, active_time, dur) {
             return Some(self.to.clone());
         }
-        // An active sample must stay on the near side of a steps() endpoint.
-        let raw_progress = (active_time / dur) as f32;
-        let raw_progress = if matches!(self.timing_function, TimingFunction::Steps(..)) {
-            raw_progress.min(1.0_f32.next_down())
-        } else {
-            raw_progress
-        };
-        let eased = self.timing_function.sample(raw_progress);
+        let eased = self
+            .timing_function
+            .sample_active_transition(active_time / dur);
         crate::interpolate::interpolate(&self.from, &self.to, eased, &self.property)
     }
 }

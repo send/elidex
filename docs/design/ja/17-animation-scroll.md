@@ -406,8 +406,11 @@ impl AnimationEngine {
                     }
 
                     // アニメーションをサンプリング
-                    let local_time = anim.timing.local_time(timeline_time);
-                    if let Some(progress) = anim.timing.directed_progress(local_time) {
+                    // 一時停止中は保持時刻を使う。現在時刻が未解決ならサンプルを生成しない。
+                    let Some(current_time) = anim.current_time(timeline_time) else {
+                        return true;
+                    };
+                    if let Some(progress) = anim.timing.directed_progress(current_time) {
                         let eased = anim.timing.easing.ease(progress);
                         let value = anim.keyframes.sample(eased, interpolator);
                         style.set(anim.target_property, value);

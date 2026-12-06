@@ -60,7 +60,19 @@ impl TimingFunction {
         match self {
             Self::Linear => t,
             Self::CubicBezier(x1, y1, x2, y2) => cubic_bezier_sample(*x1, *y1, *x2, *y2, t),
-            Self::Steps(count, position) => steps_sample(*count, *position, t),
+            Self::Steps(count, position) => steps_sample(*count, *position, f64::from(t)),
+        }
+    }
+
+    /// Sample a transition known to be active, preserving binary64 through step selection.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn sample_active_transition(&self, t: f64) -> f32 {
+        match self {
+            // The clock comparison can distinguish an active sample even when t rounded to 1.
+            Self::Steps(count, position) => {
+                steps_sample(*count, *position, t.min(1.0_f64.next_down()))
+            }
+            _ => self.sample(t as f32),
         }
     }
 }
@@ -223,9 +235,9 @@ fn solve_curve_x(x1: f32, x2: f32, x: f32) -> f32 {
 /// Per CSS Easing Functions Level 1, clamping is applied to the output
 /// rather than the input so that before/after phase calculations work
 /// correctly (e.g. negative output for `jump-start`/`jump-both` when `t < 0`).
-fn steps_sample(count: u32, position: StepPosition, t: f32) -> f32 {
-    #[allow(clippy::cast_precision_loss)]
-    let steps = count.max(1) as f32;
+#[allow(clippy::cast_possible_truncation)]
+fn steps_sample(count: u32, position: StepPosition, t: f64) -> f32 {
+    let steps = f64::from(count.max(1));
 
     let (intervals, start_offset) = match position {
         StepPosition::JumpStart => (steps, 1.0),
@@ -238,7 +250,7 @@ fn steps_sample(count: u32, position: StepPosition, t: f32) -> f32 {
     // NOTE: Clamped to [0, 1] since the animation engine always provides
     // progress values within [0, 1]. If cubic-bezier overshoot feeding into
     // steps() is needed in the future, remove this clamp.
-    (current_step / intervals).clamp(0.0, 1.0)
+    (current_step / intervals).clamp(0.0, 1.0) as f32
 }
 
 #[cfg(test)]

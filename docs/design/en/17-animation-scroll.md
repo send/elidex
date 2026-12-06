@@ -406,8 +406,11 @@ impl AnimationEngine {
                     }
 
                     // Sample the animation
-                    let local_time = anim.timing.local_time(timeline_time);
-                    if let Some(progress) = anim.timing.directed_progress(local_time) {
+                    // A paused instance supplies its hold time. An unresolved current time produces no sample.
+                    let Some(current_time) = anim.current_time(timeline_time) else {
+                        return true;
+                    };
+                    if let Some(progress) = anim.timing.directed_progress(current_time) {
                         let eased = anim.timing.easing.ease(progress);
                         let value = anim.keyframes.sample(eased, interpolator);
                         style.set(anim.target_property, value);
