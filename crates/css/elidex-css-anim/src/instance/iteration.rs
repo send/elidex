@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn reverse_boundary_rounds_the_positive_delay_above_halfway() {
         assert_eq!(
-            reverse_boundary(626_540.118_104_424, 0.00054164958, 2.3827069e-26),
+            reverse_boundary(626_540.118_104_424, 0.000_541_649_6, 2.382_706_9e-26),
             626_540.118_467_860_3
         );
     }
@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn reverse_boundary_preserves_a_small_delay_at_a_larger_index() {
         assert_eq!(
-            reverse_boundary(863_598.362_758_403, 0.00018637409, 2.3331782e-22),
+            reverse_boundary(863_598.362_758_403, 0.000_186_374_09, 2.333_178_2e-22),
             863_598.362_828_051_1
         );
     }

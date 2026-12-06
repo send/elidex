@@ -158,7 +158,7 @@ pub fn resolve_anim_property(name: &str, value: &CssValue, style: &mut AnimStyle
     match name {
         "transition-property" => style.transition_property = resolve_transition_property(value),
         "transition-duration" => {
-            style.transition_duration = resolve_times(value, crate::time::duration)
+            style.transition_duration = resolve_times(value, crate::time::duration);
         }
         "transition-timing-function" => {
             style.transition_timing_function = resolve_timing_function_list(value);
@@ -166,7 +166,7 @@ pub fn resolve_anim_property(name: &str, value: &CssValue, style: &mut AnimStyle
         "transition-delay" => style.transition_delay = resolve_time_list(value),
         "animation-name" => style.animation_name = resolve_animation_names(value),
         "animation-duration" => {
-            style.animation_duration = resolve_times(value, crate::time::duration)
+            style.animation_duration = resolve_times(value, crate::time::duration);
         }
         "animation-timing-function" => {
             style.animation_timing_function = resolve_timing_function_list(value);

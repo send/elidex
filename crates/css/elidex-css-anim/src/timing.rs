@@ -193,7 +193,7 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
 /// Compare the Bernstein polynomial at the exact midpoint of the endpoints
 /// with the target on a common dyadic grid. Equal endpoints sample a single point.
 fn exact_curve_cmp([lo, hi]: [f64; 2], x1: f64, x2: f64, target: f64) -> Ordering {
-    let parts = [lo, hi, x1, x2, target].map(|x| x.integer_decode());
+    let parts = [lo, hi, x1, x2, target].map(Float::integer_decode);
     let unit = parts
         .iter()
         .filter(|p| p.0 != 0)
