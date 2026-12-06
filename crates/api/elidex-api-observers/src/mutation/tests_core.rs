@@ -74,7 +74,7 @@ fn notify_attribute_with_filter() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: Some("class".to_string()),
-        old_value: Some("old".to_string()),
+        old_value: Some("old".to_string().into()),
     };
     reg.notify(&dom, &record_class);
 
@@ -88,14 +88,14 @@ fn notify_attribute_with_filter() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: Some("id".to_string()),
-        old_value: Some("test".to_string()),
+        old_value: Some("test".to_string().into()),
     };
     reg.notify(&dom, &record_id);
 
     let records = reg.take_records(id);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].attribute_name, Some("class".to_string()));
-    assert_eq!(records[0].old_value, Some("old".to_string()));
+    assert_eq!(records[0].old_value, Some("old".into()));
 }
 
 #[test]

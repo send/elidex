@@ -332,7 +332,7 @@ pub struct SelectOption {
     /// The display text for this option.
     pub text: String,
     /// The value attribute (defaults to text if not set).
-    pub value: String,
+    pub value: elidex_plugin::DomString,
     /// Whether the option is disabled.
     pub disabled: bool,
     /// The optgroup label, if this option belongs to an optgroup.
@@ -364,7 +364,7 @@ pub struct FormControlState {
     pub kind: FormControlKind,
     /// The control's live value. For submit and reset input labels, use
     /// [`FormControlKind::input_button_label`] with the current value attribute.
-    pub value: String,
+    pub value: elidex_plugin::DomString,
     /// Whether the control is checked (only meaningful for checkboxes/radios).
     pub checked: bool,
     /// Whether the control is disabled.
@@ -382,7 +382,7 @@ pub struct FormControlState {
     /// The `name` attribute value (used for radio group association and form data).
     pub name: String,
     /// Default value (for form reset).
-    pub default_value: String,
+    pub default_value: elidex_plugin::DomString,
     /// Whether the user has modified the value (dirty flag).
     pub dirty_value: bool,
     /// Default checked state (for form reset).
@@ -450,7 +450,7 @@ impl Default for FormControlState {
     fn default() -> Self {
         Self {
             kind: FormControlKind::TextInput,
-            value: String::new(),
+            value: Default::default(),
             checked: false,
             disabled: false,
             placeholder: String::new(),
@@ -459,7 +459,7 @@ impl Default for FormControlState {
             rows: 0,
             cols: 0,
             name: String::new(),
-            default_value: String::new(),
+            default_value: Default::default(),
             dirty_value: false,
             default_checked: false,
             required: false,
@@ -493,7 +493,7 @@ impl Default for FormControlState {
 impl FormControlState {
     /// Update the cached `char_count` from the current value.
     pub fn update_char_count(&mut self) {
-        self.char_count = self.value.chars().count();
+        self.char_count = self.value().chars().count();
     }
 
     /// Update the `pattern` attribute and rebuild the cached regex.
@@ -507,7 +507,7 @@ impl FormControlState {
     /// Return `cursor_pos` clamped to `value.len()` and aligned to a char boundary.
     #[must_use]
     pub fn safe_cursor_pos(&self) -> usize {
-        util::snap_to_char_boundary(&self.value, self.cursor_pos)
+        util::snap_to_char_boundary(&self.value(), self.cursor_pos)
     }
 
     /// Return ordered `(start, end)` from selection, clamped and char-boundary-aligned.
@@ -515,8 +515,8 @@ impl FormControlState {
     pub fn safe_selection_range(&self) -> (usize, usize) {
         let start = self.selection_start.min(self.selection_end);
         let end = self.selection_start.max(self.selection_end);
-        let start = util::snap_to_char_boundary(&self.value, start);
-        let end = util::snap_to_char_boundary(&self.value, end);
+        let start = util::snap_to_char_boundary(&self.value(), start);
+        let end = util::snap_to_char_boundary(&self.value(), end);
         (start, end)
     }
 
@@ -524,8 +524,47 @@ impl FormControlState {
 
     /// Returns the current value.
     #[must_use]
-    pub fn value(&self) -> &str {
-        &self.value
+    pub fn value(&self) -> std::borrow::Cow<'_, str> {
+        let text = self.value.to_scalar();
+        if self.kind == FormControlKind::TextArea && text.contains('\r') {
+            return sanitize::normalize_newlines(&text).into();
+        }
+        text
+    }
+
+    /// HTML textarea API value with exact UTF-16 units and normalized newlines.
+    pub fn api_value(&self) -> elidex_plugin::DomString {
+        if self.kind != FormControlKind::TextArea || !self.value.units().any(|u| u == 13) {
+            return self.value.clone();
+        }
+        let mut units = self.value.units().peekable();
+        let mut normalized = Vec::new();
+        while let Some(unit) = units.next() {
+            if unit == 13 {
+                units.next_if_eq(&10);
+                normalized.push(10);
+            } else {
+                normalized.push(unit);
+            }
+        }
+        elidex_plugin::DomString::from_units(normalized)
+    }
+
+    fn edit_value(
+        &mut self,
+        bytes: std::ops::Range<usize>,
+        replacement: &elidex_plugin::DomString,
+    ) {
+        let range = if self.kind == FormControlKind::TextArea {
+            util::textarea_raw_range(&self.value, bytes)
+        } else {
+            let scalar = self.value.to_scalar();
+            util::byte_offset_to_utf16(&scalar, bytes.start)
+                ..util::byte_offset_to_utf16(&scalar, bytes.end)
+        };
+        self.value
+            .replace(range.start, range.len(), replacement)
+            .expect("mapped edit lies within raw value");
     }
 
     /// Returns the cached character count.
@@ -590,9 +629,9 @@ impl FormControlState {
     pub fn settle_value(&mut self) {
         sanitize::sanitize_value(self);
         self.update_char_count();
-        self.cursor_pos = util::snap_to_char_boundary(&self.value, self.cursor_pos);
-        self.selection_start = util::snap_to_char_boundary(&self.value, self.selection_start);
-        self.selection_end = util::snap_to_char_boundary(&self.value, self.selection_end);
+        self.cursor_pos = util::snap_to_char_boundary(&self.value(), self.cursor_pos);
+        self.selection_start = util::snap_to_char_boundary(&self.value(), self.selection_start);
+        self.selection_end = util::snap_to_char_boundary(&self.value(), self.selection_end);
     }
 
     /// Move the text entry cursor to `pos`, unselect any selection, and
@@ -620,6 +659,10 @@ impl FormControlState {
     /// sanitizes back to (or equals) the old value leaves the cursor /
     /// selection unchanged.
     pub fn set_value(&mut self, text: String) {
+        self.set_dom_value(text.into());
+    }
+
+    pub fn set_dom_value(&mut self, text: elidex_plugin::DomString) {
         let old = self.value.clone(); // step 1: oldValue
         self.value = text; // step 2
         self.dirty_value = true; // step 3
@@ -634,7 +677,7 @@ impl FormControlState {
                              // cursor even though their `selectionStart` getter does not apply, so
                              // a stale `cursor_pos` would mis-place the next typed character.
         if self.value != old && self.kind.has_selectable_text() {
-            self.move_text_cursor_to(self.value.len());
+            self.move_text_cursor_to(self.value().len());
         }
     }
 
@@ -646,6 +689,10 @@ impl FormControlState {
     /// are only CLAMPED into the new value — not collapsed to the end and
     /// not direction-reset.  `settle_value` performs exactly that clamp.
     pub fn set_value_initial(&mut self, text: String) {
+        self.set_dom_value_initial(text.into());
+    }
+
+    pub fn set_dom_value_initial(&mut self, text: elidex_plugin::DomString) {
         self.default_value.clone_from(&text);
         self.value = text;
         self.settle_value();
@@ -678,7 +725,7 @@ impl FormControlState {
     /// `value`, so "empty the list" maps to an empty `value`.
     pub fn reset_value(&mut self) {
         if self.kind == FormControlKind::File {
-            self.value.clear();
+            self.value = Default::default();
         } else {
             self.value.clone_from(&self.default_value);
         }
@@ -714,6 +761,7 @@ impl FormControlState {
     /// ([`sanitize_for_type_change`], which
     /// settles under the new kind), so this sets the raw value only.
     pub fn set_value_from_content_attr(&mut self, content: String) {
+        let content = content.into();
         self.default_value.clone_from(&content);
         self.value = content;
         self.dirty_value = false;
@@ -724,7 +772,7 @@ impl FormControlState {
     /// filename mode): set the live value to the empty string.  **No
     /// sanitize here** — step 6 settles under the new kind.
     pub fn clear_value_for_type_change(&mut self) {
-        self.value.clear();
+        self.value = Default::default();
         self.update_char_count();
     }
 
@@ -735,14 +783,14 @@ impl FormControlState {
     /// attribute present at creation); clear it so `file.value = ""` does not
     /// leave that value observable to form submission (§4.10.22.4).
     pub fn clear_file_value(&mut self) {
-        self.value.clear();
+        self.value = Default::default();
         self.update_char_count();
     }
 
     /// Insert text at the current cursor position (marks as dirty).
     pub fn insert_at_cursor(&mut self, text: &str) {
         let pos = self.safe_cursor_pos();
-        self.value.insert_str(pos, text);
+        self.edit_value(pos..pos, &text.into());
         self.cursor_pos = pos + text.len();
         self.dirty_value = true;
         self.update_char_count();
@@ -752,8 +800,8 @@ impl FormControlState {
     pub fn delete_backward(&mut self) -> bool {
         let pos = self.safe_cursor_pos();
         if pos > 0 {
-            let prev = util::prev_char_boundary(&self.value, pos);
-            self.value.drain(prev..pos);
+            let prev = util::prev_char_boundary(&self.value(), pos);
+            self.edit_value(prev..pos, &Default::default());
             self.cursor_pos = prev;
             self.dirty_value = true;
             self.update_char_count();
@@ -766,9 +814,9 @@ impl FormControlState {
     /// Delete the character after the cursor (Delete key). Returns `true` if deleted.
     pub fn delete_forward(&mut self) -> bool {
         let pos = self.safe_cursor_pos();
-        if pos < self.value.len() {
-            let next = util::next_char_boundary(&self.value, pos);
-            self.value.drain(pos..next);
+        if pos < self.value().len() {
+            let next = util::next_char_boundary(&self.value(), pos);
+            self.edit_value(pos..next, &Default::default());
             self.dirty_value = true;
             self.update_char_count();
             true
@@ -789,16 +837,18 @@ impl FormControlState {
     /// no coupled handling.  (Other kinds insert verbatim — their value
     /// sanitization runs at the establishment chokepoint, not per edit.)
     pub fn replace_selection(&mut self, text: &str) {
+        self.replace_selection_units(&text.into());
+    }
+
+    pub fn replace_selection_units(&mut self, text: &elidex_plugin::DomString) {
         let (start, end) = self.safe_selection_range();
-        if start != end {
-            self.value.drain(start..end);
-        }
+        let scalar = text.to_scalar();
         let insert: std::borrow::Cow<'_, str> = if self.kind == FormControlKind::TextArea {
-            std::borrow::Cow::Owned(sanitize::normalize_newlines(text))
+            std::borrow::Cow::Owned(sanitize::normalize_newlines(&scalar))
         } else {
-            std::borrow::Cow::Borrowed(text)
+            scalar
         };
-        self.value.insert_str(start, &insert);
+        self.edit_value(start..end, text);
         self.cursor_pos = start + insert.len();
         self.selection_start = self.cursor_pos;
         self.selection_end = self.cursor_pos;
@@ -808,23 +858,23 @@ impl FormControlState {
 
     /// Set the cursor position (snapped to char boundary).
     pub fn set_cursor(&mut self, pos: usize) {
-        self.cursor_pos = util::snap_to_char_boundary(&self.value, pos);
+        self.cursor_pos = util::snap_to_char_boundary(&self.value(), pos);
     }
 
     /// Set the selection range (snapped to char boundaries).
     pub fn set_selection(&mut self, start: usize, end: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value, start);
-        self.selection_end = util::snap_to_char_boundary(&self.value, end);
+        self.selection_start = util::snap_to_char_boundary(&self.value(), start);
+        self.selection_end = util::snap_to_char_boundary(&self.value(), end);
     }
 
     /// Set the selection start (snapped to char boundary).
     pub fn set_selection_start(&mut self, pos: usize) {
-        self.selection_start = util::snap_to_char_boundary(&self.value, pos);
+        self.selection_start = util::snap_to_char_boundary(&self.value(), pos);
     }
 
     /// Set the selection end (snapped to char boundary).
     pub fn set_selection_end(&mut self, pos: usize) {
-        self.selection_end = util::snap_to_char_boundary(&self.value, pos);
+        self.selection_end = util::snap_to_char_boundary(&self.value(), pos);
     }
 
     /// Create a `FormControlState` from an element's tag name and attributes.
@@ -868,9 +918,9 @@ impl FormControlState {
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: value.clone(),
+            default_value: value.clone().into(),
             char_count,
-            value,
+            value: value.into(),
             checked,
             default_checked: checked,
             size: input_visible_size(attrs.get("size")),
@@ -918,7 +968,7 @@ impl FormControlState {
             .unwrap_or(FormControlKind::SubmitButton);
         Self {
             kind,
-            value: attrs.get("value").unwrap_or("").to_string(),
+            value: attrs.get("value").unwrap_or("").into(),
             disabled,
             name: attrs.get("name").unwrap_or("").to_string(),
             form_owner: attrs.get("form").map(String::from),

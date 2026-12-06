@@ -54,7 +54,7 @@ pub(crate) fn apply_type_change_value_migration(
         let Ok(live) = dom
             .world()
             .get::<&FormControlState>(node)
-            .map(|s| s.value().to_owned())
+            .map(|s| s.value().into_owned())
         else {
             return;
         };
@@ -64,7 +64,7 @@ pub(crate) fn apply_type_change_value_migration(
         dom.set_attribute_without_dispatch(node, "value", &live);
         // Reproduce the suppressed value-arm `default_value` mirror.
         if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
-            state.default_value = live;
+            state.default_value = live.into();
         }
         return;
     }
@@ -224,7 +224,7 @@ mod tests {
         // but the mirror diverged (the reconciler value-arm never ran).
         {
             let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-            state.default_value = "stale".to_string();
+            state.default_value = "stale".to_string().into();
         }
         assert!(dom.set_attribute(e, "type", "text").did_set); // → value mode
         with_fcs(&dom, e, |s| {

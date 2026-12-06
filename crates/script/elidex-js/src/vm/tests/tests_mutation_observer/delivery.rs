@@ -87,7 +87,7 @@ fn mutation_observer_delivers_attribute_record_with_old_value() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: Some("class".to_string()),
-        old_value: Some("old-class".to_string()),
+        old_value: Some("old-class".into()),
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));
@@ -417,7 +417,7 @@ fn mutation_observer_delivers_character_data_record() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: None,
-        old_value: Some("hello".to_string()),
+        old_value: Some("hello".into()),
         parent_was_connected: false,
     };
     vm.deliver_mutation_records(std::slice::from_ref(&record));

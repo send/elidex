@@ -258,7 +258,7 @@ pub(super) fn populate_form_data_from_form(
         .into_iter()
         .map(|e| FormDataEntry {
             name: ctx.vm.strings.intern(&e.name),
-            value: FormDataValue::String(ctx.vm.strings.intern(&e.value)),
+            value: FormDataValue::String(ctx.vm.strings.intern(&e.value.to_scalar())),
             filename: None,
         })
         .collect();

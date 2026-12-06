@@ -40,10 +40,7 @@ fn text_data_get_and_set() {
 }
 
 #[test]
-fn text_data_set_null_coerces_to_string_null() {
-    // WebIDL `CharacterData.data` is a non-nullable DOMString, so
-    // `null` goes through ToString → the literal "null" (not empty).
-    // This contrasts with Node.nodeValue / textContent setters.
+fn text_data_set_null_yields_empty_string() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
@@ -54,7 +51,7 @@ fn text_data_set_null_coerces_to_string_null() {
          t.data = null;",
     )
     .unwrap();
-    assert_eq!(eval_str(&mut vm, "t.data;"), "null");
+    assert_eq!(eval_str(&mut vm, "t.data;"), "");
     vm.unbind();
 }
 
@@ -506,5 +503,45 @@ fn comment_inherits_character_data_members() {
         panic!()
     };
     assert!(b);
+    vm.unbind();
+}
+
+#[test]
+fn character_data_keeps_units_through_clone_splice_and_observation() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let result = vm.eval(r"
+        globalThis.t = document.createTextNode('');
+        globalThis.saved = null;
+        globalThis.callback = new MutationObserver(function(rs) { if (saved === null) globalThis.saved = rs; });
+        callback.observe(t, {characterData: true, characterDataOldValue: true});
+        const observed = new MutationObserver(() => {});
+        const masked = new MutationObserver(() => {});
+        observed.observe(t, {characterDataOldValue: true});
+        masked.observe(t, {characterData: true});
+        t.data = '\uD800A\uDC00';
+        const copy = t.cloneNode().data;
+        t.deleteData(1, 1);
+        const pair = t.data;
+        t.insertData(1, 'B');
+        const r = observed.takeRecords(), m = masked.takeRecords();
+        copy === '\uD800A\uDC00' && pair === '\uD800\uDC00' &&
+        t.data === '\uD800B\uDC00' && t.substringData(0,1) === '\uD800' &&
+        r.length === 3 && r[0].oldValue === '' && r[1].oldValue === copy &&
+        r[2].oldValue === pair && m.length === 3 &&
+        m[0].oldValue === null && m[1].oldValue === null && m[2].oldValue === null
+    ").unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
+    vm.eval("t.data = 'later';").unwrap();
+    let result = vm
+        .eval(
+            r"saved.length === 3 && saved[0].oldValue === '' &&
+        saved[1].oldValue === '\uD800A\uDC00' && saved[2].oldValue === '\uD800\uDC00'",
+        )
+        .unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
     vm.unbind();
 }

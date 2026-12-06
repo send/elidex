@@ -296,7 +296,7 @@ fn collect_inline_items_inner(
                         items.push(InlineItem::Text(StyledRun::from_style(
                             child,
                             child,
-                            tc.0.clone(),
+                            tc.0.to_scalar().into_owned(),
                             &style,
                             group_key,
                         )));
@@ -353,7 +353,7 @@ fn collect_inline_items_inner(
                 items.push(InlineItem::Text(StyledRun::from_style(
                     parent_entity,
                     child,
-                    tc.0.clone(),
+                    tc.0.to_scalar().into_owned(),
                     parent_style,
                     group_key,
                 )));

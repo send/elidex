@@ -118,7 +118,7 @@ fn split_text_offset_zero() {
         .invoke(text, &[JsValue::Number(0.0)], &mut session, &mut dom)
         .unwrap();
     let head = GetData.invoke(text, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(head, JsValue::String(String::new()));
+    assert_eq!(head, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -533,4 +533,22 @@ fn split_text_still_works() {
     assert!(matches!(result, JsValue::ObjectRef(_)));
     let tc = dom.world().get::<&TextContent>(text).unwrap();
     assert_eq!(tc.0, "Hello");
+}
+
+#[test]
+fn split_text_inside_surrogate_pair_preserves_both_payloads() {
+    let mut dom = EcsDom::new();
+    let node = dom.create_text_ownerless_fixture("😀");
+    let (tail, _) = crate::char_data::split_text::split_text_at_offset(node, 1, &mut dom).unwrap();
+    for (entity, unit) in [(node, 0xd83d), (tail, 0xde00)] {
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_ecs::TextContent>(entity)
+                .unwrap()
+                .0
+                .units()
+                .collect::<Vec<_>>(),
+            [unit]
+        );
+    }
 }

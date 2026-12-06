@@ -2,6 +2,8 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
 
+use elidex_plugin::DomString;
+
 use crate::{FormControlState, SelectOption};
 
 /// HTML §4.10.10 option disabledness. [`select_selected_index`] and
@@ -87,13 +89,13 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 /// falls back to the descendant text content (concatenation of all
 /// text-node descendants).
 #[must_use]
-pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
+pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
         if let Some(v) = attrs.get("value") {
-            return v.to_string();
+            return v.into();
         }
     }
-    elidex_dom_api::element::collect_text_content(option, dom)
+    option_text(dom, option)
 }
 
 /// Resolve `<select>.value` (HTML §4.10.10).
@@ -104,7 +106,7 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
 /// the first non-disabled option.  Returns an empty string when no
 /// usable option is found.
 #[must_use]
-pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
+pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
         elidex_dom_api::CollectionFilter::Options,
@@ -127,7 +129,7 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
             }
         }
     }
-    String::new()
+    DomString::default()
 }
 
 /// Set `<select>.value` (HTML §4.10.7 The select element, value setter; `#dom-select-value`).
@@ -136,7 +138,7 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
 /// `target` becomes selected; all other options have their `selected`
 /// attribute cleared.  When no option matches, every option ends up
 /// without a `selected` attribute.
-pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &str) {
+pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
         elidex_dom_api::CollectionFilter::Options,
@@ -146,7 +148,7 @@ pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &str) {
     let mut found_first = false;
     for opt in &snap {
         let candidate = option_value_string(dom, *opt);
-        if !found_first && candidate == target {
+        if !found_first && &candidate == target {
             dom.set_attribute(*opt, "selected", "");
             found_first = true;
         } else {
@@ -312,15 +314,15 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
 
 fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOption {
     let attrs = dom.world().get::<&Attributes>(entity).ok();
-    let text = get_option_text(dom, entity);
+    let text = option_text(dom, entity);
     let value = attrs
         .as_ref()
-        .and_then(|a| a.get("value").map(String::from))
+        .and_then(|a| a.get("value").map(DomString::from))
         .unwrap_or_else(|| text.clone());
     let disabled = attrs.as_ref().is_some_and(|a| a.contains("disabled"));
     let selected = attrs.as_ref().is_some_and(|a| a.contains("selected"));
     SelectOption {
-        text,
+        text: text.to_scalar().into_owned(),
         value,
         disabled,
         group,
@@ -332,17 +334,29 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
 ///
 /// Per WHATWG §4.10.5 "option text": strip/collapse whitespace — leading/trailing
 /// whitespace is removed, and internal runs of whitespace are collapsed to a single space.
-fn get_option_text(dom: &EcsDom, entity: Entity) -> String {
-    let mut text = String::new();
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        if let Ok(tc) = dom.world().get::<&elidex_ecs::TextContent>(c) {
-            text.push_str(&tc.0);
+#[must_use]
+pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
+    let mut units = Vec::new();
+    let mut pending = dom.child_list_uncapped(entity);
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        if let Ok(text) = dom.world().get::<&elidex_ecs::TextContent>(node) {
+            units.extend(text.0.units());
+            continue;
         }
-        child = dom.get_next_sibling(c);
+        let ignored = dom.with_tag_name(node, |tag| match tag {
+            Some("script") => matches!(
+                dom.namespace_of(node),
+                elidex_ecs::Namespace::Html | elidex_ecs::Namespace::Svg
+            ),
+            Some("img") => dom.is_html_namespace(node),
+            _ => false,
+        });
+        if !ignored {
+            pending.extend(dom.child_list_uncapped(node).into_iter().rev());
+        }
     }
-    // WHATWG §4.10.5: strip and collapse whitespace.
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    DomString::from_units(units).collapse_ascii_whitespace()
 }
 
 /// Clear all `selected` flags on options.
@@ -360,7 +374,7 @@ pub fn select_option(state: &mut FormControlState, index: i32) {
     if index < 0 {
         clear_all_selected(state);
         state.selected_index = -1;
-        state.value.clear();
+        state.value = Default::default();
         return;
     }
     #[allow(clippy::cast_sign_loss)]

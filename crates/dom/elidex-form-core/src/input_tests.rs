@@ -4,7 +4,7 @@ use crate::FormControlKind;
 fn text_state(value: &str, cursor: usize) -> FormControlState {
     FormControlState {
         kind: FormControlKind::TextInput,
-        value: value.to_string(),
+        value: value.to_string().into(),
         cursor_pos: cursor,
         char_count: value.chars().count(),
         ..FormControlState::default()
@@ -14,7 +14,7 @@ fn text_state(value: &str, cursor: usize) -> FormControlState {
 fn textarea_state(value: &str, cursor: usize) -> FormControlState {
     FormControlState {
         kind: FormControlKind::TextArea,
-        value: value.to_string(),
+        value: value.to_string().into(),
         cursor_pos: cursor,
         char_count: value.chars().count(),
         rows: 2,
@@ -145,7 +145,7 @@ fn cursor_pos_clamped_to_char_boundary() {
 #[test]
 fn readonly_rejects_editing() {
     let mut s = FormControlState {
-        value: "abc".to_string(),
+        value: "abc".to_string().into(),
         cursor_pos: 1,
         readonly: true,
         ..FormControlState::default()
@@ -190,7 +190,7 @@ fn newline_rejected_in_text_input() {
 fn maxlength_blocks_insertion() {
     let mut s = FormControlState {
         kind: FormControlKind::TextInput,
-        value: "abcd".to_string(),
+        value: "abcd".to_string().into(),
         cursor_pos: 4,
         char_count: 4,
         maxlength: Some(4),
@@ -204,7 +204,7 @@ fn maxlength_blocks_insertion() {
 fn number_rejects_letters() {
     let mut s = FormControlState {
         kind: FormControlKind::Number,
-        value: "12".to_string(),
+        value: "12".to_string().into(),
         cursor_pos: 2,
         ..FormControlState::default()
     };
@@ -306,7 +306,7 @@ fn sanitize_no_op_when_kind_unchanged() {
     // (otherwise the Number-state sanitize would clear it to `""`).
     let mut s = FormControlState {
         kind: FormControlKind::Number,
-        value: "not-a-number".to_string(),
+        value: "not-a-number".to_string().into(),
         ..FormControlState::default()
     };
     sanitize_for_type_change(&mut s, FormControlKind::Number);

@@ -49,7 +49,7 @@ pub fn form_control_key_input_action(
                     "Backspace" | "Delete" => {
                         // Delete selection.
                         let (start, end) = state.safe_selection_range();
-                        state.value.drain(start..end);
+                        state.edit_value(start..end, &Default::default());
                         state.cursor_pos = start;
                         state.selection_start = 0;
                         state.selection_end = 0;
@@ -62,9 +62,12 @@ pub fn form_control_key_input_action(
                         let ch = k.chars().next().unwrap();
                         if !ch.is_control() {
                             let (start, end) = state.safe_selection_range();
-                            state.value.drain(start..end);
+                            state.edit_value(start..end, &Default::default());
                             state.cursor_pos = start;
-                            state.value.insert(state.cursor_pos, ch);
+                            state.edit_value(
+                                state.cursor_pos..state.cursor_pos,
+                                &ch.to_string().into(),
+                            );
                             state.cursor_pos += ch.len_utf8();
                             state.selection_start = 0;
                             state.selection_end = 0;
@@ -99,15 +102,15 @@ fn navigate_cursor(state: &mut FormControlState, key: &str) -> KeyAction {
     match key {
         "ArrowLeft" => {
             if state.cursor_pos > 0 {
-                state.cursor_pos = prev_char_boundary(&state.value, state.cursor_pos);
+                state.cursor_pos = prev_char_boundary(&state.value(), state.cursor_pos);
                 KeyAction::Consumed
             } else {
                 KeyAction::None
             }
         }
         "ArrowRight" => {
-            if state.cursor_pos < state.value.len() {
-                state.cursor_pos = next_char_boundary(&state.value, state.cursor_pos);
+            if state.cursor_pos < state.value().len() {
+                state.cursor_pos = next_char_boundary(&state.value(), state.cursor_pos);
                 KeyAction::Consumed
             } else {
                 KeyAction::None
@@ -122,7 +125,7 @@ fn navigate_cursor(state: &mut FormControlState, key: &str) -> KeyAction {
             }
         }
         "End" => {
-            let end = state.value.len();
+            let end = state.value().len();
             if state.cursor_pos < end {
                 state.cursor_pos = end;
                 KeyAction::Consumed
@@ -344,9 +347,9 @@ pub(crate) fn convert_value_to_number(state: &FormControlState) -> Option<f64> {
         // Strict (valid-string) parse for the stored value — the date/time
         // analogue of `parse_valid_floating_point` above; an over-precision
         // time fraction is the error/empty case, not a truncated value.
-        datetime::convert_valid_string_to_number(state.kind, state.value())
+        datetime::convert_valid_string_to_number(state.kind, &state.value())
     } else {
-        parse_valid_floating_point(state.value())
+        parse_valid_floating_point(&state.value())
     }
 }
 
@@ -406,7 +409,7 @@ pub(crate) fn step_base(state: &FormControlState) -> f64 {
     {
         return v;
     }
-    if let Some(v) = convert_attr_to_number(state.kind, &state.default_value) {
+    if let Some(v) = convert_attr_to_number(state.kind, &state.default_value.to_scalar()) {
         return v;
     }
     datetime::type_default_step_base(state.kind)
@@ -666,8 +669,8 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
     match key {
         "Backspace" => {
             if state.cursor_pos > 0 {
-                let prev = prev_char_boundary(&state.value, state.cursor_pos);
-                state.value.drain(prev..state.cursor_pos);
+                let prev = prev_char_boundary(&state.value(), state.cursor_pos);
+                state.edit_value(prev..state.cursor_pos, &Default::default());
                 state.cursor_pos = prev;
                 state.update_char_count();
                 KeyAction::Consumed
@@ -676,9 +679,9 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
             }
         }
         "Delete" => {
-            if state.cursor_pos < state.value.len() {
-                let next = next_char_boundary(&state.value, state.cursor_pos);
-                state.value.drain(state.cursor_pos..next);
+            if state.cursor_pos < state.value().len() {
+                let next = next_char_boundary(&state.value(), state.cursor_pos);
+                state.edit_value(state.cursor_pos..next, &Default::default());
                 state.update_char_count();
                 KeyAction::Consumed
             } else {
@@ -688,7 +691,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "ArrowLeft" | "ArrowRight" | "Home" | "End" => navigate_cursor(state, key),
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
-                state.value.insert(state.cursor_pos, '\n');
+                state.edit_value(state.cursor_pos..state.cursor_pos, &'\n'.to_string().into());
                 state.cursor_pos += 1;
                 state.update_char_count();
                 KeyAction::Consumed
@@ -716,7 +719,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if would_exceed_maxlength(state) {
                         return KeyAction::None;
                     }
-                    state.value.insert(state.cursor_pos, ch);
+                    state.edit_value(state.cursor_pos..state.cursor_pos, &ch.to_string().into());
                     state.cursor_pos += ch.len_utf8();
                     state.update_char_count();
                     return KeyAction::Consumed;

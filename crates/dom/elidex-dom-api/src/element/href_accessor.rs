@@ -321,7 +321,9 @@ macro_rules! getter_handler {
                 _session: &mut SessionCore,
                 dom: &mut EcsDom,
             ) -> Result<JsValue, DomApiError> {
-                Ok(JsValue::String(href_url_component(this, dom, $component)?))
+                Ok(JsValue::String(
+                    href_url_component(this, dom, $component)?.into(),
+                ))
             }
         }
     };
@@ -345,7 +347,7 @@ impl DomApiHandler for HyperlinkHrefGet {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        Ok(JsValue::String(href_value_or_raw(this, dom)?))
+        Ok(JsValue::String(href_value_or_raw(this, dom)?.into()))
     }
 }
 getter_handler!(HyperlinkOriginGet, "hyperlink.origin.get", component_origin);
@@ -521,7 +523,7 @@ impl DomApiHandler for HyperlinkToString {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        Ok(JsValue::String(href_value_or_raw(this, dom)?))
+        Ok(JsValue::String(href_value_or_raw(this, dom)?.into()))
     }
 }
 

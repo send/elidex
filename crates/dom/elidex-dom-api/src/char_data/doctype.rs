@@ -62,7 +62,7 @@ impl DomApiHandler for GetDoctypeName {
             .world()
             .get::<&DocTypeData>(this)
             .map_err(|_| not_found_error("not a DocumentType node"))?;
-        Ok(JsValue::String(dt.name.clone()))
+        Ok(JsValue::String(dt.name.clone().into()))
     }
 }
 
@@ -85,7 +85,7 @@ impl DomApiHandler for GetDoctypePublicId {
             .world()
             .get::<&DocTypeData>(this)
             .map_err(|_| not_found_error("not a DocumentType node"))?;
-        Ok(JsValue::String(dt.public_id.clone()))
+        Ok(JsValue::String(dt.public_id.clone().into()))
     }
 }
 
@@ -108,6 +108,6 @@ impl DomApiHandler for GetDoctypeSystemId {
             .world()
             .get::<&DocTypeData>(this)
             .map_err(|_| not_found_error("not a DocumentType node"))?;
-        Ok(JsValue::String(dt.system_id.clone()))
+        Ok(JsValue::String(dt.system_id.clone().into()))
     }
 }

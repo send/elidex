@@ -33,7 +33,7 @@ fn get_text_content(dom: &EcsDom, entity: Entity) -> String {
             dom.world()
                 .get::<&elidex_ecs::TextContent>(tc)
                 .ok()
-                .map(|t| t.0.clone())
+                .map(|t| t.0.to_scalar().into_owned())
         })
         .unwrap_or_default()
 }

@@ -821,3 +821,85 @@ fn xml_serializer_rejects_canvas_2d_context_as_non_node() {
     );
     vm.unbind();
 }
+
+#[test]
+fn markup_ingress_replaces_isolated_unit() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('div');
+        host.innerHTML = '\uD800\uD83D\uDE00';
+        host.firstChild.data === '\uFFFD\uD83D\uDE00'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn textarea_exact_units_on_children_and_range_edit() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"globalThis.t = document.createElement('textarea');
+        document.appendChild(t);
+        globalThis.first = document.createTextNode('\uD800');
+        t.appendChild(first);
+        var nested = document.createElement('span');
+        nested.textContent = 'excluded';
+        t.appendChild(nested);
+        t.appendChild(document.createTextNode('\r\n'));
+        t.defaultValue === '\uD800\r\n' && t.value === '\uD800\n' && t.textLength === 2",
+    );
+    assert_true(
+        &mut vm,
+        r"t.value = '\r\n\uD800AB\r\n';
+        t.setRangeText('X', 2, 3);
+        first.data = 'A';
+        t.value === '\n\uD800XB\n' && t.defaultValue === 'A\r\n' && t.textLength === 5",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn range_and_serialization_preserve_partial_pairs() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('div');
+        document.appendChild(host);
+        var text = document.createTextNode('A\uD83D\uDE00B');
+        host.appendChild(text);
+        var r = document.createRange(); r.setStart(text, 1); r.setEnd(text, 2);
+        var high = r.toString();
+        r.setStart(text, 2); r.setEnd(text, 3);
+        var low = r.toString();
+        var f = r.extractContents();
+        host.appendChild(document.createTextNode('<&'));
+        host.appendChild(document.createComment('\uDC00'));
+        high === '\uD83D' && low === '\uDE00' && f.textContent === low &&
+        text.data === 'A\uD83DB' && host.innerHTML === 'A\uD83DB&lt;&amp;<!--\uDC00-->'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn option_fallbacks_compare_exact_units() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var select = document.createElement('select');
+        document.appendChild(select);
+        var a = document.createElement('option');
+        var b = document.createElement('option');
+        a.appendChild(document.createTextNode('A\t'));
+        var script = document.createElement('script'); script.textContent = 'ignore'; a.appendChild(script);
+        var img = document.createElement('img'); img.setAttribute('alt','ignore'); a.appendChild(img);
+        a.appendChild(document.createTextNode('\u00A0\uD800'));
+        b.text = 'A \u00A0\uFFFD'; select.appendChild(a); select.appendChild(b);
+        var v = 'A \u00A0\uD800', absent = a.label === v && a.value === v && a.text === v;
+        a.setAttribute('label',''); select.value = b.value;
+        var second = select.selectedIndex === 1;
+        select.value = v;
+        absent && second && a.label === '' && select.selectedIndex === 0 && select.value === v",
+    );
+    vm.unbind();
+}

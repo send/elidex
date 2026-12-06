@@ -211,13 +211,13 @@ fn button_type_reset_is_reset_button() {
 fn safe_selection_range_multibyte_boundary() {
     let attrs = Attributes::default();
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    state.value = "あい".to_string(); // 6 bytes
-                                      // Set selection_start to mid-char boundary (byte 1 of 'あ')
+    state.value = "あい".to_string().into(); // 6 bytes
+                                             // Set selection_start to mid-char boundary (byte 1 of 'あ')
     state.selection_start = 1;
     state.selection_end = 4; // byte 4 is mid-char of 'い'
     let (start, end) = state.safe_selection_range();
-    assert!(state.value.is_char_boundary(start));
-    assert!(state.value.is_char_boundary(end));
+    assert!(state.value().is_char_boundary(start));
+    assert!(state.value().is_char_boundary(end));
     assert_eq!(start, 0); // snapped back to 0
     assert_eq!(end, 3); // snapped back to 3
 }
@@ -402,7 +402,7 @@ fn char_count_tracks_value() {
     assert_eq!(state.char_count, 5);
 
     let mut state = FormControlState {
-        value: "あいう".to_string(),
+        value: "あいう".to_string().into(),
         ..FormControlState::default()
     };
     state.update_char_count();
@@ -697,7 +697,7 @@ fn relevant_value_change_clamps_without_resetting_direction() {
     // (that reset belongs to the §4.10.5.4 value setter / type-change steps).
     let mut state = FormControlState::default();
     state.set_value("a long value".to_string()); // text input → IDL setter
-    state.default_value = "hi".to_string();
+    state.default_value = "hi".to_string().into();
     state.set_selection(5, 9);
     state.selection_direction = SelectionDirection::Backward;
     state.reset_value(); // value → "hi" (len 2), a relevant-value change

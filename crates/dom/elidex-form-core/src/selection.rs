@@ -8,14 +8,14 @@ use crate::FormControlState;
 /// Per HTML §4.10.20: updates `selectionDirection` to "forward" or "backward".
 pub fn extend_selection(state: &mut FormControlState, forward: bool) {
     if forward {
-        if state.cursor_pos < state.value.len() {
-            let next = next_char_boundary(&state.value, state.cursor_pos);
+        if state.cursor_pos < state.value().len() {
+            let next = next_char_boundary(&state.value(), state.cursor_pos);
             state.cursor_pos = next;
             state.selection_end = next;
         }
         state.selection_direction = crate::SelectionDirection::Forward;
     } else if state.cursor_pos > 0 {
-        let prev = prev_char_boundary(&state.value, state.cursor_pos);
+        let prev = prev_char_boundary(&state.value(), state.cursor_pos);
         state.cursor_pos = prev;
         state.selection_end = prev;
         state.selection_direction = crate::SelectionDirection::Backward;
@@ -27,8 +27,8 @@ pub fn extend_selection(state: &mut FormControlState, forward: bool) {
 /// Select all text in the control.
 pub fn select_all(state: &mut FormControlState) {
     state.selection_start = 0;
-    state.selection_end = state.value.len();
-    state.cursor_pos = state.value.len();
+    state.selection_end = state.value().len();
+    state.cursor_pos = state.value().len();
 }
 
 /// Collapse selection to the cursor position.
@@ -45,15 +45,16 @@ pub fn has_selection(state: &FormControlState) -> bool {
 
 /// Get the selected text.
 #[must_use]
-pub fn selected_text(state: &FormControlState) -> &str {
+pub fn selected_text(state: &FormControlState) -> String {
     let (start, end) = state.safe_selection_range();
-    &state.value[start..end]
+    state.value()[start..end].to_owned()
 }
 
 /// Delete the current selection and return the deleted text.
 pub fn delete_selection(state: &mut FormControlState) -> String {
     let (start, end) = state.safe_selection_range();
-    let deleted: String = state.value.drain(start..end).collect();
+    let deleted = state.value()[start..end].to_owned();
+    state.edit_value(start..end, &Default::default());
     state.cursor_pos = start;
     state.selection_start = start;
     state.selection_end = start;
@@ -64,7 +65,7 @@ pub fn delete_selection(state: &mut FormControlState) -> String {
 /// Replace the current selection with the given text.
 pub fn replace_selection(state: &mut FormControlState, text: &str) {
     delete_selection(state);
-    state.value.insert_str(state.cursor_pos, text);
+    state.edit_value(state.cursor_pos..state.cursor_pos, &text.into());
     state.cursor_pos += text.len();
     state.update_char_count();
 }
@@ -75,10 +76,35 @@ mod tests {
 
     fn text_state(value: &str) -> FormControlState {
         FormControlState {
-            value: value.to_string(),
+            value: value.into(),
             char_count: value.chars().count(),
             ..FormControlState::default()
         }
+    }
+
+    #[test]
+    fn textarea_range_replacement_keeps_unedited_raw_units() {
+        let mut state = FormControlState {
+            kind: crate::FormControlKind::TextArea,
+            ..FormControlState::default()
+        };
+        state.set_dom_value(elidex_plugin::DomString::from_units(vec![
+            13, 10, 0xd800, 65, 13, 10,
+        ]));
+        assert_eq!(
+            state.api_value().units().collect::<Vec<_>>(),
+            [10, 0xd800, 65, 10]
+        );
+        state.set_selection(4, 5);
+        state.replace_selection("B");
+        assert_eq!(
+            state.value.units().collect::<Vec<_>>(),
+            [13, 10, 0xd800, 66, 13, 10]
+        );
+        assert_eq!(
+            state.api_value().units().collect::<Vec<_>>(),
+            [10, 0xd800, 66, 10]
+        );
     }
 
     #[test]

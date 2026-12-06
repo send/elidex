@@ -441,7 +441,7 @@ fn collect_text_recursive(entity: Entity, dom: &EcsDom, out: &mut String, depth:
         return;
     }
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-        out.push_str(&tc.0);
+        out.push_str(&tc.0.to_scalar());
     }
     let mut child = dom.get_first_child(entity);
     while let Some(c) = child {

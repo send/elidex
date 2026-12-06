@@ -299,7 +299,10 @@ fn native_option_set_value(
 // ---------------------------------------------------------------------------
 
 fn option_text_value(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<JsValue, VmError> {
-    super::dom_bridge::invoke_dom_api(ctx, "textContent.get", entity, &[])
+    let text = elidex_form::option_text(ctx.host().dom(), entity);
+    Ok(JsValue::String(
+        ctx.intern_utf16(&text.units().collect::<Vec<_>>()),
+    ))
 }
 
 fn native_option_get_text(

@@ -9,6 +9,7 @@
 //! stays here.
 
 use elidex_ecs::{EcsDom, Entity, TextContent};
+use elidex_plugin::DomString;
 
 mod child_list;
 pub use child_list::{
@@ -88,7 +89,7 @@ pub enum Mutation {
         /// Target entity.
         entity: Entity,
         /// New text content.
-        text: String,
+        text: DomString,
     },
     /// Set innerHTML — parses HTML fragment and replaces children.
     SetInnerHtml {
@@ -158,7 +159,7 @@ pub struct MutationRecord {
     /// The attribute name (for `Attribute` mutations).
     pub attribute_name: Option<String>,
     /// The old value (for `Attribute` or `CharacterData` mutations when requested).
-    pub old_value: Option<String>,
+    pub old_value: Option<DomString>,
     /// The record `target` (the mutation parent)'s connectedness captured
     /// SYNCHRONOUSLY at **mutation time** — the same pre-mutation seam as
     /// `EcsDom::remove_child`'s `was_connected` on the mutation-event leg. It
@@ -252,7 +253,7 @@ pub fn apply_mutation(mutation: &Mutation, dom: &mut EcsDom) -> Vec<MutationReco
 /// this builder so the `kind == CharacterData` / `old_value = Some(..)` coupling
 /// is never hand-rolled. `old_value` MUST be the node's FULL data captured BEFORE
 /// the splice (§4.10 step 4 queues the record with the pre-mutation data).
-pub fn character_data_record(target: Entity, old_value: String) -> MutationRecord {
+pub fn character_data_record(target: Entity, old_value: DomString) -> MutationRecord {
     MutationRecord {
         old_value: Some(old_value),
         ..empty_record(MutationKind::CharacterData, target)
@@ -274,7 +275,7 @@ pub fn character_data_record(target: Entity, old_value: String) -> MutationRecor
 pub fn attribute_record(target: Entity, name: String, old_value: Option<String>) -> MutationRecord {
     MutationRecord {
         attribute_name: Some(name),
-        old_value,
+        old_value: old_value.map(DomString::from),
         ..empty_record(MutationKind::Attribute, target)
     }
 }
@@ -342,7 +343,7 @@ pub fn apply_remove_attribute(
         .map(|old_value| attribute_record(entity, name.to_owned(), Some(old_value)))
 }
 
-fn apply_set_text(dom: &mut EcsDom, entity: Entity, text: &str) -> Option<MutationRecord> {
+fn apply_set_text(dom: &mut EcsDom, entity: Entity, text: &DomString) -> Option<MutationRecord> {
     let old_value = dom
         .world()
         .get::<&TextContent>(entity)
@@ -355,7 +356,7 @@ fn apply_set_text(dom: &mut EcsDom, entity: Entity, text: &str) -> Option<Mutati
     // `old_value` is `Some`. Route through the canonical
     // `character_data_record` builder (One-issue-one-way; same shape as
     // `apply_replace_data`).
-    dom.set_text_data(entity, text)?;
+    dom.set_text_data(entity, text.clone())?;
     old_value.map(|ov| character_data_record(entity, ov))
 }
 
@@ -386,8 +387,8 @@ pub fn apply_replace_data(
     entity: Entity,
     offset: usize,
     count: usize,
-    replacement: &str,
-    old_value: String,
+    replacement: &DomString,
+    old_value: DomString,
 ) -> Option<MutationRecord> {
     // Both EcsDom chokepoints return Some(new_len) iff the entity carries the
     // matching component, doubling as the Text-vs-Comment discriminator. Try

@@ -118,7 +118,7 @@ fn collect_text_recursive(dom: &EcsDom, entity: Entity, out: &mut String, depth:
 
     // If this entity is a text node, append its content.
     if let Ok(text) = dom.world().get::<&TextContent>(entity) {
-        out.push_str(&text.0);
+        out.push_str(&text.0.to_scalar());
         return;
     }
 
@@ -140,6 +140,25 @@ fn collect_text_recursive(dom: &EcsDom, entity: Entity, out: &mut String, depth:
 #[allow(unused_must_use)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessible_name_projects_but_preserves_isolated_text_units() {
+        let mut dom = EcsDom::new();
+        let button = dom.create_element_ownerless_fixture("button", Default::default());
+        let text = dom
+            .create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![0xd800, 65]));
+        assert!(dom.append_child(button, text));
+        assert_eq!(compute_accessible_name(&dom, button).as_deref(), Some("�A"));
+        assert_eq!(
+            dom.world()
+                .get::<&TextContent>(text)
+                .unwrap()
+                .0
+                .units()
+                .collect::<Vec<_>>(),
+            [0xd800, 65]
+        );
+    }
 
     /// Simple name computation tests: element with attributes + optional child text.
     #[test]

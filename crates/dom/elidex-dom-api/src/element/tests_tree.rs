@@ -516,7 +516,10 @@ fn set_attribute_rejects_invalid_name() {
     let err = SetAttribute
         .invoke(
             parent,
-            &[JsValue::String(String::new()), JsValue::String("v".into())],
+            &[
+                JsValue::String(String::new().into()),
+                JsValue::String("v".into()),
+            ],
             &mut session,
             &mut dom,
         )

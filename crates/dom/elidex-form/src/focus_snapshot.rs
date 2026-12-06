@@ -43,24 +43,24 @@ use crate::{FormControlKind, FormControlState};
 /// take).
 pub struct FocusValueSnapshot {
     /// The value when the control was first focused (`F0`; R-1, R-3).
-    first_focus: String,
+    first_focus: elidex_plugin::DomString,
     /// The mark: `Some(value just before the first user value change)`, `None`
     /// while no user edit has changed the value since focus (D-3).
-    user_change_from: Option<String>,
+    user_change_from: Option<elidex_plugin::DomString>,
 }
 
 impl FocusValueSnapshot {
     /// The value when the control was first focused.
     #[must_use]
-    pub fn first_focus(&self) -> &str {
+    pub fn first_focus(&self) -> &elidex_plugin::DomString {
         &self.first_focus
     }
 
     /// The value just before the first user value change since focus, if any
     /// (the provenance mark).
     #[must_use]
-    pub fn user_change_from(&self) -> Option<&str> {
-        self.user_change_from.as_deref()
+    pub fn user_change_from(&self) -> Option<&elidex_plugin::DomString> {
+        self.user_change_from.as_ref()
     }
 }
 
@@ -88,7 +88,7 @@ pub fn record_focus_snapshot(dom: &mut EcsDom, entity: Entity) {
         {
             return;
         }
-        fcs.value().to_owned()
+        fcs.api_value()
     };
     let _ = dom.world_mut().insert_one(
         entity,
@@ -109,7 +109,11 @@ pub fn record_focus_snapshot(dom: &mut EcsDom, entity: Entity) {
 /// edit that nets to nothing after a non-user write fires no `change`. Later
 /// changes, user or not, leave the mark. No non-user writer has to call
 /// anything.
-pub(crate) fn note_user_value_change(dom: &mut EcsDom, entity: Entity, before: String) {
+pub(crate) fn note_user_value_change(
+    dom: &mut EcsDom,
+    entity: Entity,
+    before: elidex_plugin::DomString,
+) {
     if let Ok(mut snap) = dom.world_mut().get::<&mut FocusValueSnapshot>(entity) {
         snap.user_change_from.get_or_insert(before);
     }
@@ -205,8 +209,8 @@ pub fn take_change_on_blur(dom: &mut EcsDom, entity: Entity) -> bool {
         .is_ok_and(|fcs| {
             change_on_blur_kind_applies(fcs.kind)
                 && matches!(
-                    user_change_from.as_deref(),
-                    Some(p) if fcs.value() != first_focus && fcs.value() != p
+                    user_change_from.as_ref(),
+                    Some(p) if fcs.api_value() != first_focus && &fcs.api_value() != p
                 )
         })
 }
@@ -453,7 +457,7 @@ mod tests {
                 .get::<&FormControlState>(input)
                 .unwrap()
                 .value()
-                .to_owned();
+                .into_owned();
             record_focus_snapshot(&mut dom, input);
             assert_eq!(
                 snap(&dom, input),
@@ -463,7 +467,7 @@ mod tests {
                 "{kind:?}"
             );
             let held = dom.world().get::<&FocusValueSnapshot>(input).unwrap();
-            assert_eq!(held.first_focus(), held_value, "{kind:?}");
+            assert_eq!(held.first_focus().to_scalar(), held_value, "{kind:?}");
             assert_eq!(held.user_change_from(), None, "{kind:?}");
             if kind == FormControlKind::TextInput {
                 assert_eq!(held_value, "v", "the fixture holds a non-empty value");
@@ -496,8 +500,8 @@ mod tests {
                 .insert_one(
                     marked,
                     FocusValueSnapshot {
-                        first_focus: "kept".to_string(),
-                        user_change_from: Some("kept-mark".to_string()),
+                        first_focus: "kept".to_string().into(),
+                        user_change_from: Some("kept-mark".to_string().into()),
                     },
                 )
                 .unwrap();

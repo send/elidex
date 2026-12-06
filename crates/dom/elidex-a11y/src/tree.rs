@@ -92,7 +92,8 @@ fn walk_dom(
 
     // Check if this is a text node.
     if let Ok(text) = world.get::<&TextContent>(entity) {
-        let trimmed = text.0.trim();
+        let projected = text.0.to_scalar();
+        let trimmed = projected.trim();
         if !trimmed.is_empty() {
             let mut node = Node::new(Role::TextRun);
             node.set_label(trimmed.to_string());

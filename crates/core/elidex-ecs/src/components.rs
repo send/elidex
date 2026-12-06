@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hecs::Entity;
 use indexmap::IndexMap;
 
-use elidex_plugin::{Size, Vector};
+use elidex_plugin::{DomString, Size, Vector};
 
 /// Generate string-keyed map accessor methods for a struct wrapping an `IndexMap<String, String>`.
 macro_rules! impl_string_map {
@@ -161,7 +161,7 @@ pub struct TreeRelation {
 
 /// Text content for text nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextContent(pub String);
+pub struct TextContent(pub DomString);
 
 // The inline-layout persistence family lives in its own submodule, same reason
 // and same shape as `inline_style` below; re-exported so `components::InlineFlow`
@@ -399,7 +399,7 @@ pub struct DialogReturnValue(pub String);
 /// from the rendered text so that form reset can restore the displayed
 /// content from the default snapshot.  Slot `#11-tags-T2d-interactive`.
 #[derive(Clone, Debug, Default)]
-pub struct OutputDefaultValue(pub String);
+pub struct OutputDefaultValue(pub elidex_plugin::DomString);
 
 /// Per-`<output>` value-mode override (HTML §4.10.13).  `None` means
 /// the element is in default mode and reads/writes go through
@@ -407,7 +407,7 @@ pub struct OutputDefaultValue(pub String);
 /// called and the explicit override is the source of truth.  Cleared
 /// by form reset.  Slot `#11-tags-T2d-interactive`.
 #[derive(Clone, Debug, Default)]
-pub struct OutputValueOverride(pub Option<String>);
+pub struct OutputValueOverride(pub Option<elidex_plugin::DomString>);
 
 /// Decoded image pixel data for `<img>` elements.
 ///
@@ -571,7 +571,7 @@ impl NodeKind {
 
 /// Data for a comment node (`<!-- ... -->`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommentData(pub String);
+pub struct CommentData(pub DomString);
 
 /// Data for a document type node (`<!DOCTYPE ...>`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

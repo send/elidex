@@ -329,15 +329,15 @@ fn minlength_requires_dirty_value() {
 fn email_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Email,
-        value: "notanemail".to_string(),
+        value: "notanemail".to_string().into(),
         char_count: 10,
         ..FormControlState::default()
     };
     let v = validate_control(&state);
     assert!(v.type_mismatch);
 
-    state.value = "user@example.com".to_string();
-    state.char_count = state.value.chars().count();
+    state.value = "user@example.com".to_string().into();
+    state.char_count = state.value().chars().count();
     let v = validate_control(&state);
     assert!(!v.type_mismatch);
 }
@@ -346,7 +346,7 @@ fn email_type_mismatch() {
 fn email_rejects_multiple_at() {
     let state = FormControlState {
         kind: FormControlKind::Email,
-        value: "a@b@c".to_string(),
+        value: "a@b@c".to_string().into(),
         char_count: 5,
         ..FormControlState::default()
     };
@@ -358,7 +358,7 @@ fn email_allows_dotless_domain() {
     // WHATWG HTML §4.10.5.1.6: user@localhost is valid (dot in domain not required).
     let state = FormControlState {
         kind: FormControlKind::Email,
-        value: "user@localhost".to_string(),
+        value: "user@localhost".to_string().into(),
         char_count: 14,
         ..FormControlState::default()
     };
@@ -369,15 +369,15 @@ fn email_allows_dotless_domain() {
 fn url_type_mismatch() {
     let mut state = FormControlState {
         kind: FormControlKind::Url,
-        value: "notaurl".to_string(),
+        value: "notaurl".to_string().into(),
         char_count: 7,
         ..FormControlState::default()
     };
     let v = validate_control(&state);
     assert!(v.type_mismatch);
 
-    state.value = "https://example.com".to_string();
-    state.char_count = state.value.chars().count();
+    state.value = "https://example.com".to_string().into();
+    state.char_count = state.value().chars().count();
     let v = validate_control(&state);
     assert!(!v.type_mismatch);
 }
@@ -388,7 +388,7 @@ fn url_requires_valid_absolute_url() {
     // But a bare string with no scheme is not.
     let state = FormControlState {
         kind: FormControlKind::Url,
-        value: "not-a-url".to_string(),
+        value: "not-a-url".to_string().into(),
         char_count: 9,
         ..FormControlState::default()
     };
@@ -400,7 +400,7 @@ fn url_accepts_mailto() {
     // WHATWG: any valid absolute URL is accepted (mailto:, data:, etc.).
     let state = FormControlState {
         kind: FormControlKind::Url,
-        value: "mailto:foo@bar".to_string(),
+        value: "mailto:foo@bar".to_string().into(),
         char_count: 14,
         ..FormControlState::default()
     };
@@ -411,7 +411,7 @@ fn url_accepts_mailto() {
 fn number_min_max() {
     let mut state = FormControlState {
         kind: FormControlKind::Number,
-        value: "3".to_string(),
+        value: "3".to_string().into(),
         min: Some("5".to_string()),
         max: Some("10".to_string()),
         ..FormControlState::default()
@@ -420,12 +420,12 @@ fn number_min_max() {
     assert!(v.range_underflow);
     assert!(!v.range_overflow);
 
-    state.value = "15".to_string();
+    state.value = "15".to_string().into();
     let v = validate_control(&state);
     assert!(!v.range_underflow);
     assert!(v.range_overflow);
 
-    state.value = "7".to_string();
+    state.value = "7".to_string().into();
     let v = validate_control(&state);
     assert!(!v.range_underflow);
     assert!(!v.range_overflow);
@@ -437,7 +437,7 @@ fn number_infinity_is_bad_input() {
     for val in &["inf", "-inf", "Infinity", "NaN"] {
         let state = FormControlState {
             kind: FormControlKind::Number,
-            value: val.to_string(),
+            value: val.to_string().into(),
             ..FormControlState::default()
         };
         let v = validate_control(&state);
@@ -451,10 +451,10 @@ fn select_required_placeholder() {
         kind: FormControlKind::Select,
         required: true,
         selected_index: 0,
-        value: String::new(),
+        value: String::new().into(),
         options: vec![crate::SelectOption {
             text: "-- Select --".into(),
-            value: String::new(),
+            value: String::new().into(),
             disabled: false,
             group: None,
             selected: true,
@@ -467,8 +467,8 @@ fn select_required_placeholder() {
         "placeholder option with empty value should be value_missing"
     );
 
-    state.options[0].value = "real_value".to_string();
-    state.value = "real_value".to_string();
+    state.options[0].value = "real_value".to_string().into();
+    state.value = "real_value".to_string().into();
     let v = validate_control(&state);
     assert!(!v.value_missing);
 }
@@ -478,7 +478,7 @@ fn textarea_ignores_pattern() {
     // WHATWG §4.10.7.3.1: textarea does not support the pattern attribute.
     let mut state = FormControlState {
         kind: FormControlKind::TextArea,
-        value: "wrong".to_string(),
+        value: "wrong".to_string().into(),
         char_count: 5,
         pattern: Some("expected".to_string()),
         cached_pattern_regex: Some(crate::compile_pattern_regex("expected")),
@@ -495,7 +495,7 @@ fn url_too_long_is_type_mismatch() {
     assert!(long_url.len() > MAX_URL_INPUT_LENGTH);
     let state = FormControlState {
         kind: FormControlKind::Url,
-        value: long_url,
+        value: long_url.into(),
         char_count: 2050,
         ..FormControlState::default()
     };
@@ -511,7 +511,7 @@ fn step_mismatch_number() {
     // <input type="number" step="5" value="12"> — 12 is not a multiple of 5.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "12".to_string(),
+        value: "12".to_string().into(),
         step: Some("5".to_string()),
         ..FormControlState::default()
     };
@@ -524,7 +524,7 @@ fn step_mismatch_number_valid() {
     // <input type="number" step="5" value="10"> — valid.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "10".to_string(),
+        value: "10".to_string().into(),
         step: Some("5".to_string()),
         ..FormControlState::default()
     };
@@ -536,7 +536,7 @@ fn step_mismatch_number_valid() {
 fn step_any_disables_constraint() {
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "12".to_string(),
+        value: "12".to_string().into(),
         step: Some("any".to_string()),
         ..FormControlState::default()
     };
@@ -549,7 +549,7 @@ fn step_with_min_base() {
     // <input type="number" min="3" step="5" value="8"> — (8-3)%5 = 0, valid.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "8".to_string(),
+        value: "8".to_string().into(),
         step: Some("5".to_string()),
         min: Some("3".to_string()),
         ..FormControlState::default()
@@ -559,7 +559,7 @@ fn step_with_min_base() {
 
     // value="9" — (9-3)%5 = 1, mismatch.
     let state2 = FormControlState {
-        value: "9".to_string(),
+        value: "9".to_string().into(),
         ..state.clone()
     };
     let v2 = validate_control(&state2);
@@ -571,7 +571,7 @@ fn step_decimal() {
     // <input type="number" step="0.1" value="0.3"> — should be valid.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "0.3".to_string(),
+        value: "0.3".to_string().into(),
         step: Some("0.1".to_string()),
         ..FormControlState::default()
     };
@@ -583,19 +583,19 @@ fn step_decimal() {
 fn number_bad_input() {
     let mut state = FormControlState {
         kind: FormControlKind::Number,
-        value: "abc".to_string(),
+        value: "abc".to_string().into(),
         ..FormControlState::default()
     };
     let v = validate_control(&state);
     assert!(v.bad_input);
 
     // Valid number should not have bad_input.
-    state.value = "42.5".to_string();
+    state.value = "42.5".to_string().into();
     let v = validate_control(&state);
     assert!(!v.bad_input);
 
     // Empty is not bad_input (checked by required).
-    state.value.clear();
+    state.value = Default::default();
     let v = validate_control(&state);
     assert!(!v.bad_input);
 }
@@ -603,7 +603,7 @@ fn number_bad_input() {
 fn email_state(value: &str) -> FormControlState {
     FormControlState {
         kind: FormControlKind::Email,
-        value: value.to_string(),
+        value: value.to_string().into(),
         char_count: value.chars().count(),
         ..FormControlState::default()
     }

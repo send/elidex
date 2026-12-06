@@ -45,7 +45,7 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     // Compute available chars: maxlength or safety limit.
     let selection_chars = if selection::has_selection(state) {
         let (s, e) = state.safe_selection_range();
-        state.value[s..e].chars().count()
+        state.value()[s..e].chars().count()
     } else {
         0
     };
@@ -59,7 +59,10 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if selection::has_selection(state) {
         selection::replace_selection(state, &truncated);
     } else {
-        state.value.insert_str(state.cursor_pos, &truncated);
+        state.edit_value(
+            state.cursor_pos..state.cursor_pos,
+            &truncated.as_str().into(),
+        );
         state.cursor_pos += truncated.len();
     }
     state.dirty_value = true;
@@ -73,7 +76,7 @@ mod tests {
 
     fn text_state(value: &str) -> FormControlState {
         FormControlState {
-            value: value.to_string(),
+            value: value.into(),
             cursor_pos: value.len(),
             char_count: value.chars().count(),
             ..FormControlState::default()

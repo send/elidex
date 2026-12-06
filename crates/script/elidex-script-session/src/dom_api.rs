@@ -38,7 +38,7 @@ mod tests {
                 .world()
                 .get::<&elidex_ecs::TagType>(this)
                 .map_err(|_| DomApiError::not_found("entity has no tag"))?;
-            Ok(JsValue::String(tag.0.to_uppercase()))
+            Ok(JsValue::String(tag.0.to_uppercase().into()))
         }
     }
 

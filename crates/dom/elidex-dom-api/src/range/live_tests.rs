@@ -99,7 +99,10 @@ fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
     // count=99 past end → clamped to 4 ("ello"). Result: "h" +
     // "" + "" = "h" (length 1). Boundary at 5 was past the
     // splice end; spec rule shifts it by `0 - 4 = -4` → 1.
-    assert_eq!(dom.replace_text_data(t, 1, 99, ""), Some(1));
+    assert_eq!(
+        dom.replace_text_data(t, 1, 99, &Default::default()),
+        Some(1)
+    );
 
     reg.with_range(id, &dom, |range, _| {
         assert_eq!(range.start_offset, 1);

@@ -181,7 +181,7 @@ fn checkbox_submits_value_content_attribute_not_stale_live_value() {
     fcs.checked = true;
     // Diverge the live value from the content attribute (the dirty-frozen
     // live value a default/on type change would leave behind).
-    fcs.value = "abc".to_string();
+    fcs.value = "abc".to_string().into();
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
 
@@ -228,7 +228,7 @@ fn clear_file_value_empties_live_backing() {
     let mut attrs = Attributes::default();
     attrs.set("type", "file");
     let mut fcs = FormControlState::from_element("input", &attrs).unwrap();
-    fcs.value = "x".to_string(); // stale file backing
+    fcs.value = "x".to_string().into(); // stale file backing
     fcs.clear_file_value();
     assert_eq!(fcs.value(), "", "clear_file_value empties the live backing");
 }
@@ -255,7 +255,7 @@ fn submit_button_submitter_submits_value_attribute_not_label() {
         let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));
         data.into_iter()
             .find(|e| e.name == "btn")
-            .map(|e| e.value)
+            .map(|e| e.value.to_scalar().into_owned())
             .expect("submitter entry present")
     };
     // Explicit empty value attribute → submit empty (NOT the "Submit"
@@ -274,7 +274,7 @@ fn reset_form_restores_defaults() {
     let (form, input) = make_form_with_input(&mut dom, "q", "original");
     // Modify value.
     if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(input) {
-        fcs.value = "modified".to_string();
+        fcs.value = "modified".to_string().into();
         fcs.dirty_value = true;
     }
     reset_form(&mut dom, form);
@@ -487,7 +487,7 @@ fn select_multiple_submits_all_selected() {
             selected: true,
         },
     ];
-    state.value = "r".to_string();
+    state.value = "r".to_string().into();
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let sel = dom.create_element_ownerless_fixture("select", Attributes::default());

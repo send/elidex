@@ -2,7 +2,7 @@
 //! insertAdjacentElement, insertAdjacentText.
 
 use elidex_ecs::{EcsDom, Entity, TextContent};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
     apply_replace_child_checked, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef,
@@ -262,15 +262,15 @@ impl DomApiHandler for ReplaceChild {
 // ---------------------------------------------------------------------------
 
 /// Collect all text content from an entity and its descendants.
-pub fn collect_text_content(entity: Entity, dom: &EcsDom) -> String {
-    let mut result = String::new();
+pub fn collect_text_content(entity: Entity, dom: &EcsDom) -> DomString {
+    let mut result = DomString::default();
     collect_text_recursive(entity, dom, &mut result);
     result
 }
 
-fn collect_text_recursive(entity: Entity, dom: &EcsDom, result: &mut String) {
+fn collect_text_recursive(entity: Entity, dom: &EcsDom, result: &mut DomString) {
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-        result.push_str(&tc.0);
+        result.push(&tc.0);
         return;
     }
     for child in dom.children_iter(entity) {
@@ -377,7 +377,7 @@ impl DomApiHandler for InsertAdjacentText {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let position = require_string_arg(args, 0)?;
-        let data = require_string_arg(args, 1)?;
+        let data = crate::util::require_dom_string_arg(args, 1)?;
 
         // Resolve the insertion site BEFORE allocating the Text node: a bad
         // position (SyntaxError) or the parent-null `beforebegin`/`afterend`

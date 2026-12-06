@@ -612,7 +612,7 @@ fn select_set_value_marks_first_matching_option() {
             TestOpt::valued("c"),
         ],
     );
-    select_set_value(&mut dom, sel, "b");
+    select_set_value(&mut dom, sel, &"b".into());
     assert_eq!(select_selected_index(&dom, sel), 1.0);
     assert_eq!(select_get_value(&dom, sel), "b");
 }
@@ -625,7 +625,7 @@ fn select_set_value_clears_other_selections() {
     );
     let opts: Vec<Entity> = dom.children(sel);
     dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, "b");
+    select_set_value(&mut dom, sel, &"b".into());
     // First option's `selected` attribute was cleared.
     assert!(!dom
         .world()
@@ -647,7 +647,7 @@ fn select_set_value_no_match_leaves_no_selection() {
     );
     let opts: Vec<Entity> = dom.children(sel);
     dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, "missing");
+    select_set_value(&mut dom, sel, &"missing".into());
     // All options' `selected` attribute is cleared.
     assert!(!dom
         .world()
@@ -666,7 +666,7 @@ fn select_set_value_first_match_wins() {
             TestOpt::valued("other"),
         ],
     );
-    select_set_value(&mut dom, sel, "dup");
+    select_set_value(&mut dom, sel, &"dup".into());
     assert_eq!(select_selected_index(&dom, sel), 0.0);
 }
 

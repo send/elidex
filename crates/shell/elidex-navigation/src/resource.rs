@@ -45,7 +45,7 @@ fn collect_text_content(dom: &EcsDom, entity: Entity) -> String {
     let mut text = String::new();
     for child in dom.children_iter(entity) {
         if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-            text.push_str(&tc.0);
+            text.push_str(&tc.0.to_scalar());
         }
     }
     text

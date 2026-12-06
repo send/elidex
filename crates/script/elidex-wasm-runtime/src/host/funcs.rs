@@ -217,7 +217,7 @@ fn invoke_string_handler(
     args: &[JsValue],
 ) -> i64 {
     match invoke_handler(caller, handler_name, entity, args) {
-        Some(JsValue::String(s)) => write_string_to_wasm(caller, &s),
+        Some(JsValue::String(s)) => write_string_to_wasm(caller, &s.to_scalar()),
         _ => 0,
     }
 }
@@ -278,7 +278,7 @@ fn register_query_functions(linker: &mut Linker<HostState>) -> wasmtime::Result<
                 &mut caller,
                 "querySelector",
                 entity,
-                &[JsValue::String(sel)],
+                &[JsValue::String(sel.into())],
             )
         },
     )?;
@@ -298,7 +298,7 @@ fn register_query_functions(linker: &mut Linker<HostState>) -> wasmtime::Result<
                 &mut caller,
                 "getElementById",
                 entity,
-                &[JsValue::String(id)],
+                &[JsValue::String(id.into())],
             )
         },
     )?;
@@ -317,7 +317,12 @@ fn register_creation_functions(linker: &mut Linker<HostState>) -> wasmtime::Resu
                 return 0;
             };
             let doc = caller.data().document_entity();
-            invoke_entity_handler(&mut caller, "createElement", doc, &[JsValue::String(tag)])
+            invoke_entity_handler(
+                &mut caller,
+                "createElement",
+                doc,
+                &[JsValue::String(tag.into())],
+            )
         },
     )?;
 
@@ -330,7 +335,12 @@ fn register_creation_functions(linker: &mut Linker<HostState>) -> wasmtime::Resu
                 return 0;
             };
             let doc = caller.data().document_entity();
-            invoke_entity_handler(&mut caller, "createTextNode", doc, &[JsValue::String(text)])
+            invoke_entity_handler(
+                &mut caller,
+                "createTextNode",
+                doc,
+                &[JsValue::String(text.into())],
+            )
         },
     )?;
 
@@ -397,7 +407,7 @@ fn register_attribute_functions(linker: &mut Linker<HostState>) -> wasmtime::Res
                 &mut caller,
                 "setAttribute",
                 entity,
-                &[JsValue::String(name), JsValue::String(val)],
+                &[JsValue::String(name.into()), JsValue::String(val.into())],
             );
         },
     )?;
@@ -417,7 +427,7 @@ fn register_attribute_functions(linker: &mut Linker<HostState>) -> wasmtime::Res
                 &mut caller,
                 "getAttribute",
                 entity,
-                &[JsValue::String(name)],
+                &[JsValue::String(name.into())],
             )
         },
     )?;
@@ -442,7 +452,7 @@ fn register_content_functions(linker: &mut Linker<HostState>) -> wasmtime::Resul
                 &mut caller,
                 "textContent.set",
                 entity,
-                &[JsValue::String(text)],
+                &[JsValue::String(text.into())],
             );
         },
     )?;
@@ -482,7 +492,7 @@ fn register_content_functions(linker: &mut Linker<HostState>) -> wasmtime::Resul
                 &mut caller,
                 "style.setProperty",
                 entity,
-                &[JsValue::String(name), JsValue::String(val)],
+                &[JsValue::String(name.into()), JsValue::String(val.into())],
             );
         },
     )?;

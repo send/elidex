@@ -65,12 +65,12 @@ pub(crate) fn snap(dom: &EcsDom, e: Entity) -> Snap {
     match dom.world().get::<&FocusValueSnapshot>(e) {
         Err(_) => Snap::Absent,
         Ok(s) => {
-            let first_focus = s.first_focus().to_string();
+            let first_focus = s.first_focus().to_scalar().into_owned();
             match s.user_change_from() {
                 None => Snap::Unmarked { first_focus },
                 Some(p) => Snap::Marked {
                     first_focus,
-                    user_change_from: p.to_string(),
+                    user_change_from: p.to_scalar().into_owned(),
                 },
             }
         }

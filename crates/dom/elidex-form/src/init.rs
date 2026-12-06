@@ -126,17 +126,8 @@ pub(crate) fn collect_template_inclusive_descendants(dom: &EcsDom, root: Entity)
 
 /// Apply post-creation initialization: textarea text content, select options, element state.
 fn finalize_control(dom: &mut EcsDom, entity: Entity, state: &mut FormControlState) {
-    // For <textarea>, read initial value from first child text content.
     if state.kind == FormControlKind::TextArea {
-        if let Some(text) = first_child_text(dom, entity) {
-            // HTML parser §13.2.6.4.7 ("in body" insertion mode): a single
-            // U+000A LF immediately after a `<textarea>` start tag is ignored.
-            // Only LF need be handled here: the parser's §13.2.3.5 input-stream
-            // preprocessing has already normalized CR/CRLF→LF before tree
-            // construction, so parsed child text never contains CR.
-            let text = text.strip_prefix('\n').unwrap_or(&text).to_string();
-            state.set_value_initial(text);
-        }
+        state.set_dom_value_initial(elidex_dom_api::char_data::child_text_content(entity, dom));
     }
     // For <select>, walk child <option>/<optgroup> elements.
     if state.kind == FormControlKind::Select {
@@ -168,15 +159,6 @@ fn apply_element_state_flags(dom: &mut EcsDom, entity: Entity, state: &FormContr
     // All form controls start valid (validation runs later).
     elem_state.insert(ElementState::VALID);
     let _ = dom.world_mut().insert_one(entity, elem_state);
-}
-
-/// Get the text content of the first child text node (for textarea initial value).
-fn first_child_text(dom: &EcsDom, entity: Entity) -> Option<String> {
-    let child = dom.get_first_child(entity)?;
-    dom.world()
-        .get::<&elidex_ecs::TextContent>(child)
-        .ok()
-        .map(|tc| tc.0.clone())
 }
 
 #[cfg(test)]

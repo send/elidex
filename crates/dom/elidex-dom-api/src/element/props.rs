@@ -35,7 +35,7 @@ impl DomApiHandler for GetAttribute {
         let name = dom.resolve_attribute_qname(this, &raw);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(name.as_ref()) {
-            Some(val) => Ok(JsValue::String(val.to_string())),
+            Some(val) => Ok(JsValue::String(val.to_string().into())),
             None => Ok(JsValue::Null),
         }
     }

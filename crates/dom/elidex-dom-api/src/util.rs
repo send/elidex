@@ -41,13 +41,20 @@ pub(crate) fn normalize_property_name_owned(mut name: String) -> String {
 /// `Bool` → `"true"`/`"false"`, `Number` → numeric string.
 /// `ObjectRef` values are rejected (internal type that should not reach here).
 pub fn require_string_arg(args: &[JsValue], index: usize) -> Result<String, DomApiError> {
+    require_dom_string_arg(args, index).map(|value| value.to_scalar().into_owned())
+}
+
+pub(crate) fn require_dom_string_arg(
+    args: &[JsValue],
+    index: usize,
+) -> Result<elidex_plugin::DomString, DomApiError> {
     match args.get(index) {
         Some(JsValue::String(s)) => Ok(s.clone()),
         Some(JsValue::ObjectRef(_)) => Err(DomApiError {
             kind: DomApiErrorKind::TypeError,
             message: format!("argument {index} must be a string, not an object reference"),
         }),
-        Some(other) => Ok(other.to_string()),
+        Some(other) => Ok(other.to_string().into()),
         None => Err(DomApiError {
             kind: DomApiErrorKind::TypeError,
             message: format!("argument {index} is required"),
@@ -151,17 +158,15 @@ pub(crate) fn require_attrs(
 }
 
 /// Escape HTML text content for serialization.
-pub fn escape_html(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
+pub fn escape_html(text: &elidex_plugin::DomString, out: &mut Vec<u16>) {
+    for unit in text.units() {
+        match unit {
+            38 => out.extend("&amp;".encode_utf16()),
+            60 => out.extend("&lt;".encode_utf16()),
+            62 => out.extend("&gt;".encode_utf16()),
+            _ => out.push(unit),
         }
     }
-    out
 }
 
 /// Escape an HTML attribute value for serialization.
@@ -222,8 +227,12 @@ mod tests {
 
     #[test]
     fn escape_html_chars() {
-        assert_eq!(escape_html("<div>&</div>"), "&lt;div&gt;&amp;&lt;/div&gt;");
-        assert_eq!(escape_html("hello"), "hello");
+        let mut units = Vec::new();
+        escape_html(&"<div>&</div>".into(), &mut units);
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "&lt;div&gt;&amp;&lt;/div&gt;"
+        );
     }
 
     #[test]

@@ -507,7 +507,7 @@ fn collect_shadow_styles_recursive(
                     continue;
                 }
                 if let Ok(tc) = dom.world().get::<&TextContent>(text_child) {
-                    css.push_str(&tc.0);
+                    css.push_str(&tc.0.to_scalar());
                 }
             }
         } else {

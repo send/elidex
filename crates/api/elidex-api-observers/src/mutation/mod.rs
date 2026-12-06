@@ -68,7 +68,7 @@ pub struct MutationRecord {
     /// The attribute name (for attribute mutations).
     pub attribute_name: Option<String>,
     /// The old value (if requested).
-    pub old_value: Option<String>,
+    pub old_value: Option<elidex_plugin::DomString>,
 }
 
 /// A single registered observer on a node (WHATWG DOM §4.3 "registered observer").
@@ -442,7 +442,8 @@ impl MutationObserverRegistry {
         // §4.3.2 step 1: interestedObservers — an insertion-ordered map
         // (observer → mapped old value), preserving walk order for spec-faithful
         // delivery order. Linear search dedups (per-record observer count is tiny).
-        let mut interested: Vec<(MutationObserverId, Option<String>)> = Vec::new();
+        let mut interested: Vec<(MutationObserverId, Option<elidex_plugin::DomString>)> =
+            Vec::new();
         let mut node = Some(record.target);
         let mut is_target = true;
         // Cap the ancestor walk against a corrupted tree (cycle / self-parent),

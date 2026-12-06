@@ -25,9 +25,9 @@ The concrete migration starts at these boundaries:
 
 ### Script markup boundary after PR 1 (PM 1631)
 
-Strict and tolerant producers both write the same ECS DOMString in PR 1. Pass their existing scalar Text and Comment payloads directly to its scalar constructor. The only remaining replacement on this route occurs where the VM extracts script markup as UTF-8. Audit this logical boundary across the shared innerHTML/setHTMLUnsafe setter, outerHTML, DOMParser and insertion dispatch. Preserve well-formed units through preprocessing, tokens, session transport and ECS construction without adding a lossy conversion.
+Strict and tolerant producers both write the same ECS DOMString in PR 1. Pass their existing scalar Text and Comment payloads directly to its scalar constructor. PM 1633 moves the sole replacement to the shared `elidex-dom-api` parser input boundary before constructing a markup mutation or invoking a parser primitive; VM and direct handler callers pass DOMString, and PR 4 replaces this boundary with code point input. Audit this logical boundary across the shared innerHTML/setHTMLUnsafe setter, outerHTML, DOMParser and insertion dispatch. Preserve well-formed units through preprocessing, tokens, session transport and ECS construction without adding a lossy conversion.
 
-At that VM extraction boundary an isolated surrogate still becomes FFFD. Its receiver is the **“isolated surrogate at markup ingress, closed by PR 4” facet of `#11-dom-text-code-unit-fidelity`**. PR 4 owns all script markup entrances, strict preprocessing, rollback and replay, the html5ever adapter, token-to-ECS fidelity and the public isolated-unit markup tests. Its outline and adapter obligations are in the [umbrella](2026-12-text-characterdata-umbrella.md). PRs 2 and 3 proceed independently of PR 4.
+At that shared boundary an isolated surrogate still becomes FFFD. Its receiver is the **“isolated surrogate at markup ingress, closed by PR 4” facet of `#11-dom-text-code-unit-fidelity`**. PR 4 owns all script markup entrances, strict preprocessing, rollback and replay, the html5ever adapter, token-to-ECS fidelity and the public isolated-unit markup tests. Its outline and adapter obligations are in the [umbrella](2026-12-text-characterdata-umbrella.md). PRs 2 and 3 proceed independently of PR 4.
 
 ### Form values and their consumers
 

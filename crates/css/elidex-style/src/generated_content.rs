@@ -158,7 +158,7 @@ fn resolve_tree(dom: &mut EcsDom, entity: Entity, state: &mut CounterState, dept
     // CSS Content 3 §2: resolve pseudo-element `content` into TextContent.
     if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
         let text = resolve_pseudo_content(dom, entity, state);
-        let _ = dom.world_mut().insert_one(entity, TextContent(text));
+        let _ = dom.world_mut().insert_one(entity, TextContent(text.into()));
     }
 
     // Recurse children in composed document order (::before is the first child,
@@ -445,7 +445,7 @@ mod tests {
     fn pseudo_text(dom: &EcsDom, e: Entity) -> String {
         dom.world()
             .get::<&TextContent>(e)
-            .map(|t| t.0.clone())
+            .map(|t| t.0.to_scalar().into_owned())
             .unwrap_or_default()
     }
 

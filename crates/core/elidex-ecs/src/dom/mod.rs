@@ -28,7 +28,6 @@ pub use slot::{SlotExpansion, SlotOrigin, SummarySlots};
 pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
-mod text_util;
 mod tree;
 mod tree_clone;
 
@@ -36,7 +35,6 @@ pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
-pub(crate) use text_util::splice_utf16;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
 
 use crate::components::{
@@ -612,14 +610,17 @@ impl EcsDom {
     /// (production creators take a [`NewNodeOwner`] from
     /// [`node_document_for_new_nodes`](Self::node_document_for_new_nodes)).
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn create_text_ownerless_fixture(&mut self, text: impl Into<String>) -> Entity {
+    pub fn create_text_ownerless_fixture(
+        &mut self,
+        text: impl Into<elidex_plugin::DomString>,
+    ) -> Entity {
         self.create_text_with_owner(text, NewNodeOwner::NONE)
     }
 
     /// Create a text node whose node document is `owner` (DOM §4.4).
     pub fn create_text_with_owner(
         &mut self,
-        text: impl Into<String>,
+        text: impl Into<elidex_plugin::DomString>,
         owner: NewNodeOwner,
     ) -> Entity {
         self.spawn_node(
@@ -655,14 +656,17 @@ impl EcsDom {
     /// (production creators take a [`NewNodeOwner`] from
     /// [`node_document_for_new_nodes`](Self::node_document_for_new_nodes)).
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn create_comment_ownerless_fixture(&mut self, data: impl Into<String>) -> Entity {
+    pub fn create_comment_ownerless_fixture(
+        &mut self,
+        data: impl Into<elidex_plugin::DomString>,
+    ) -> Entity {
         self.create_comment_with_owner(data, NewNodeOwner::NONE)
     }
 
     /// Create a comment node whose node document is `owner` (DOM §4.4).
     pub fn create_comment_with_owner(
         &mut self,
-        data: impl Into<String>,
+        data: impl Into<elidex_plugin::DomString>,
         owner: NewNodeOwner,
     ) -> Entity {
         self.spawn_node(

@@ -1,5 +1,6 @@
 //! JavaScript value representation for cross-engine interop.
 
+use crate::DomString;
 use std::fmt;
 
 /// A JavaScript value exchanged between the script engine and DOM bindings.
@@ -21,8 +22,8 @@ pub enum JsValue {
     ///
     /// **Note:** `PartialEq` follows IEEE 754 semantics — `NaN != NaN`.
     Number(f64),
-    /// A UTF-8 string.
-    String(String),
+    /// An exact sequence of UTF-16 code units.
+    String(DomString),
     /// An opaque reference to a JS-side object.
     ObjectRef(u64),
 }
@@ -34,7 +35,7 @@ impl fmt::Display for JsValue {
             Self::Null => f.write_str("null"),
             Self::Bool(b) => write!(f, "{b}"),
             Self::Number(n) => write!(f, "{n}"),
-            Self::String(s) => write!(f, "{s}"),
+            Self::String(s) => f.write_str(&s.to_scalar()),
             Self::ObjectRef(id) => write!(f, "[object #{id}]"),
         }
     }

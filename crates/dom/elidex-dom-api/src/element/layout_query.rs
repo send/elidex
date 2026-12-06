@@ -230,7 +230,7 @@ impl DomApiHandler for GetClientRects {
                     )
                 })
                 .collect();
-            return Ok(JsValue::String(entries.join("\n")));
+            return Ok(JsValue::String(entries.join("\n").into()));
         }
 
         // Fallback: single rect from border box.
@@ -269,8 +269,8 @@ impl DomApiHandler for ScrollIntoView {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let block = match args.first() {
-            Some(JsValue::String(s)) => s.as_str(),
-            _ => "start",
+            Some(JsValue::String(s)) => s.to_scalar(),
+            _ => "start".into(),
         };
 
         let bb = get_border_box(dom, this);
@@ -294,7 +294,7 @@ impl DomApiHandler for ScrollIntoView {
                 let container_h = container_bb.3;
 
                 let target_x = elem_x - container_bb.0;
-                let target_y = match block {
+                let target_y = match block.as_ref() {
                     "end" => elem_y + elem_h - container_bb.1 - container_h,
                     "center" => elem_y - container_bb.1 - (container_h - elem_h) / 2.0,
                     // "start" | "nearest" | _
@@ -421,7 +421,7 @@ fn accumulated_scroll_offset(dom: &EcsDom, entity: Entity) -> (f32, f32) {
 /// The JS bridge parses this and constructs a proper `DOMRect` object with
 /// all 8 properties (`x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left`).
 fn dom_rect_value(x: f32, y: f32, w: f32, h: f32) -> JsValue {
-    JsValue::String(format!("{x},{y},{w},{h}"))
+    JsValue::String(format!("{x},{y},{w},{h}").into())
 }
 
 #[cfg(test)]
@@ -518,6 +518,7 @@ mod tests {
         let rect = dom_rect_value(10.0, 20.0, 100.0, 50.0);
         if let JsValue::String(s) = rect {
             // Comma-separated format: "x,y,width,height"
+            let s = s.to_scalar();
             let parts: Vec<&str> = s.split(',').collect();
             assert_eq!(parts.len(), 4);
             assert!((parts[0].parse::<f32>().unwrap() - 10.0).abs() < f32::EPSILON);
@@ -557,6 +558,7 @@ mod tests {
             .invoke(child, &[], &mut session, &mut dom)
             .unwrap();
         if let JsValue::String(s) = result {
+            let s = s.to_scalar();
             let parts: Vec<f32> = s.split(',').map(|p| p.parse().unwrap()).collect();
             // x = 100 - 10 = 90, y = 200 - 20 = 180
             assert!((parts[0] - 90.0).abs() < f32::EPSILON);
@@ -585,6 +587,7 @@ mod tests {
             .unwrap();
         // Should return same format as getBoundingClientRect.
         if let JsValue::String(s) = result {
+            let s = s.to_scalar();
             let parts: Vec<f32> = s.split(',').map(|p| p.parse().unwrap()).collect();
             assert_eq!(parts.len(), 4);
         } else {
@@ -677,7 +680,7 @@ mod tests {
         ScrollIntoView
             .invoke(
                 child,
-                &[JsValue::String("end".to_string())],
+                &[JsValue::String("end".to_string().into())],
                 &mut session,
                 &mut dom,
             )
