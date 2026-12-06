@@ -516,9 +516,8 @@ fn element_get_html_shadow_roots_honours_array_iterator_override() {
 }
 
 #[test]
-fn element_get_html_shadow_roots_iter_close_runs_on_validator_throw() {
-    // §7.4.11: validator throw triggers IteratorClose; custom .return()
-    // must fire before the TypeError propagates.
+fn element_get_html_shadow_roots_propagates_validator_error_without_close() {
+    // Web IDL §3.2.21.1 step 3.3 propagates the conversion error directly.
     let out = run(
         "var host = document.createElement('div'); \
          document.body.appendChild(host); \
@@ -534,7 +533,7 @@ fn element_get_html_shadow_roots_iter_close_runs_on_validator_throw() {
          }; \
          var caught = ''; \
          try { host.getHTML({shadowRoots: iterable}); } catch (e) { caught = e.name; } \
-         (caught === 'TypeError' && returned === true) ? 'ok' : ('fail:' + caught + '/' + returned);",
+         (caught === 'TypeError' && returned === false) ? 'ok' : ('fail:' + caught + '/' + returned);",
     );
     assert_eq!(out, "ok");
 }
