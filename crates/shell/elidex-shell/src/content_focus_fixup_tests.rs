@@ -537,6 +537,7 @@ fn oop_iframe_vm_native_hidden_runs_focus_fixup() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
     );
     let posts: Vec<String> = super::test_support::run_oop_and_collect_posts(entry)
         .into_iter()

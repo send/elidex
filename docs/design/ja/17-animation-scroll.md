@@ -22,8 +22,8 @@ FrameProducerはイベントループとレンダリングパイプラインの�
 ```
 EventLoop（第5章）                    FrameProducer（第17章）
 ┌─────────────────────┐              ┌─────────────────────────┐
-│ vsync / dirty signal │              │ AnimationEngine.tick()  │
-│ drain microtasks     │──produce()──▶│ ObserverRunner.run()    │
+│ freeze frame time   │              │ sample at frozen time   │
+│ advance and deliver │──produce()──▶│ ObserverRunner.run()    │
 │ run rAF callbacks    │              │ RenderingPipeline.run() │
 │ (script-side work)   │              │ CompositorChannel.submit│
 └─────────────────────┘              └─────────────────────────┘
@@ -43,14 +43,14 @@ EventLoop（第5章）                    FrameProducer（第17章）
 vsyncシグナル到着
   │
   │  [Event Loop — スクリプト側]
-  ├─ 1. マイクロタスクキューのドレイン
-  ├─ 2. requestAnimationFrameコールバック実行
-  │     └─ JSがDOM/CSSOMを変更する可能性（ScriptSessionにバッファ）
-  ├─ 3. ScriptSession flush（変更 → ECS）
+  ├─ 1. フレーム時刻を確定し、対象の文書タイムラインを更新する。
+  │     └─ イベントを生成し、マイクロタスクのチェックポイント後にキューを取得・整列・配送する。
+  ├─ 2. 同じ時刻で文書の rAF コールバックを呼ぶ（M4-13:#raf-tick）。
+  │     └─ ScriptSession の操作は同期的に ECS を更新し、効果を順序通りに配送する。
+  ├─ 3. チェックポイントでスタイル・レイアウト用の派生データを準備する。
   │
   │  [FrameProducer — レンダリング側]
-  ├─ 4. AnimationEngine.tick(frame_time)
-  │     └─ すべてのアニメーションをサンプリング、ComputedStyle書込またはコンポジタ更新をキュー
+  ├─ 4. 確定済みの文書時刻でエフェクトをサンプルし、スタイルの公開に使う。
   ├─ 5. ResizeObserver通知
   ├─ 6. IntersectionObserver通知
   ├─ 7. StyleSystem.resolve()       ─ 並列（rayon）

@@ -14,8 +14,8 @@ use crate::ipc::{BrowserToContent, ContentToBrowser};
 
 use super::message_dispatch::handle_message;
 use super::{
-    animation, dispatch_message_event, iframe, parent_message_allowed, ContentState,
-    DEFAULT_POLL_INTERVAL, FRAME_INTERVAL,
+    dispatch_message_event, iframe, parent_message_allowed, ContentState, DEFAULT_POLL_INTERVAL,
+    FRAME_INTERVAL,
 };
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
@@ -51,7 +51,8 @@ pub(super) fn idle_wait_timeout(
         .flatten()
         .min()
         .map(|d| d.saturating_duration_since(now));
-        if state.pipeline.animation_engine.has_running() {
+        if state.pipeline.needs_animation_frame() || iframe::any_iframe_needs_animation_frame(state)
+        {
             let next_frame = last_frame + FRAME_INTERVAL;
             let frame_remaining = next_frame
                 .saturating_duration_since(now)
@@ -254,9 +255,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             if state.shutdown_requested {
                 return ControlFlow::Break(());
             }
-            if state.pipeline.animation_engine.has_active() {
-                state.pipeline.prune_dead_animation_entities();
-            }
+            state.pipeline.prune_unused_keyframes();
         }
 
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
@@ -264,16 +263,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // drain): `drain_timers`, `dispatch_message_event`, `tick_network`,
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
-        let dt = now.duration_since(*last_frame);
-        let mut needs_render = false;
-
-        if state.pipeline.animation_engine.has_active() && dt > Duration::ZERO {
-            let dt_secs = dt.min(FRAME_INTERVAL * 2).as_secs_f64();
-            let events = state.pipeline.animation_engine.tick(dt_secs);
-            animation::dispatch_animation_events(&events, state);
-            *last_frame = now;
-            needs_render = true;
-        }
+        let mut needs_render = state.pipeline.advance_animation_frame(now);
 
         if state
             .pipeline
@@ -430,7 +420,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
         state.pipeline.drain_worker_messages();
 
-        iframe::tick_iframe_timers(state);
+        iframe::tick_iframe_timers(state, now);
 
         if state.update_caret_blink() {
             needs_render = true;
@@ -469,6 +459,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         }
 
         if needs_render {
+            *last_frame = now;
             state.re_render();
             state.send_display_list();
         }
@@ -627,7 +618,7 @@ mod tests {
                 changed
             );
             assert!(state.pipeline.runtime.next_timer_deadline().is_none());
-            assert!(!state.pipeline.animation_engine.has_active());
+            assert!(!state.pipeline.has_running_animations());
             assert!(!state.pipeline.runtime.has_pending_scroll());
             assert!(!state.pipeline.has_dirty_canvas());
             PRE_VERSION_RENDER.with(|sample| sample.set(None));

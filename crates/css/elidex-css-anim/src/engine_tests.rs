@@ -5,7 +5,7 @@ use elidex_plugin::{CssValue, LengthUnit};
 
 #[test]
 fn has_running_false_when_all_finished() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let spec = make_anim_spec(
         "test",
         0.1,
@@ -17,7 +17,7 @@ fn has_running_false_when_all_finished() {
     assert!(engine.has_running());
 
     // Tick past completion.
-    engine.tick(0.2);
+    tick(&mut engine, 0.2);
     // has_active is true (animation retained for fill cleanup), but has_running is false.
     assert!(
         !engine.has_running(),
@@ -27,7 +27,7 @@ fn has_running_false_when_all_finished() {
 
 #[test]
 fn has_running_true_while_active() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let trans = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(0.0),
@@ -60,7 +60,7 @@ fn make_anim_spec(
 
 #[test]
 fn engine_add_and_tick_transition() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let trans = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(1.0),
@@ -74,7 +74,7 @@ fn engine_add_and_tick_transition() {
     assert!(engine.has_active());
 
     // Tick halfway — emits transitionrun + transitionstart (no delay)
-    let events = engine.tick(0.15);
+    let events = tick(&mut engine, 0.15);
     assert_eq!(events.len(), 2);
     assert!(matches!(
         &events[0].1,
@@ -84,10 +84,10 @@ fn engine_add_and_tick_transition() {
         &events[1].1,
         AnimationEvent::Transition(TransitionEventData { kind: TransitionEventKind::Start, property, .. }) if property == "opacity"
     ));
-    assert_eq!(engine.active_transitions(1).len(), 1);
+    assert_eq!(engine.active_transitions().len(), 1);
 
     // Tick to completion — emits only transitionend (run/start already dispatched)
-    let events = engine.tick(0.2);
+    let events = tick(&mut engine, 0.2);
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0].1,
@@ -100,7 +100,7 @@ fn engine_add_and_tick_transition() {
 
 #[test]
 fn engine_transition_with_delay() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let trans = TransitionInstance::new(
         "width".into(),
         CssValue::Length(100.0, LengthUnit::Px),
@@ -112,7 +112,7 @@ fn engine_transition_with_delay() {
     let _ = engine.add_transition(1, trans);
 
     // During delay — transitionrun fires on first tick, but not transitionstart yet
-    let events = engine.tick(0.1);
+    let events = tick(&mut engine, 0.1);
     assert_eq!(events.len(), 1, "only transitionrun during delay");
     assert!(matches!(
         &events[0].1,
@@ -120,7 +120,7 @@ fn engine_transition_with_delay() {
     ));
 
     // Past delay — transitionstart fires
-    let events = engine.tick(0.3);
+    let events = tick(&mut engine, 0.3);
     assert_eq!(events.len(), 1, "transitionstart when delay ends");
     assert!(matches!(
         &events[0].1,
@@ -128,7 +128,7 @@ fn engine_transition_with_delay() {
     ));
 
     // Complete — transitionend fires
-    let events = engine.tick(0.4);
+    let events = tick(&mut engine, 0.4);
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0].1,
@@ -141,7 +141,7 @@ fn engine_transition_with_delay() {
 
 #[test]
 fn engine_animation_end() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let spec = make_anim_spec(
         "fadeIn",
         1.0,
@@ -152,7 +152,7 @@ fn engine_animation_end() {
     engine.add_animation(1, anim);
 
     // First tick past delay: emits AnimationStart (no delay, so starts immediately).
-    let events = engine.tick(0.5);
+    let events = tick(&mut engine, 0.5);
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0].1,
@@ -160,7 +160,7 @@ fn engine_animation_end() {
     ));
 
     // Second tick completes the animation: emits AnimationEnd.
-    let events = engine.tick(0.6);
+    let events = tick(&mut engine, 0.6);
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0].1,
@@ -170,7 +170,7 @@ fn engine_animation_end() {
 
 #[test]
 fn engine_infinite_animation() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let spec = make_anim_spec(
         "spin",
         1.0,
@@ -183,7 +183,7 @@ fn engine_infinite_animation() {
     // Should never finish; animation start + iteration events are expected but
     // no AnimationEnd should ever be emitted.
     for _ in 0..100 {
-        let events = engine.tick(0.5);
+        let events = tick(&mut engine, 0.5);
         assert!(
             events.iter().all(|(_, e)| !matches!(
                 e,
@@ -200,7 +200,7 @@ fn engine_infinite_animation() {
 
 #[test]
 fn engine_paused_animation() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let spec = make_anim_spec(
         "test",
         1.0,
@@ -211,14 +211,14 @@ fn engine_paused_animation() {
     engine.add_animation(1, anim);
 
     // Paused: should not advance
-    let events = engine.tick(2.0);
+    let events = tick(&mut engine, 2.0);
     assert!(events.is_empty());
     assert!(engine.has_active());
 }
 
 #[test]
 fn engine_replace_transition_same_property() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let t1 = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(1.0),
@@ -242,20 +242,20 @@ fn engine_replace_transition_same_property() {
     let cancel2 = engine.add_transition(1, t2);
     assert_eq!(
         cancel2.len(),
-        1,
-        "one cancel event for the replaced transition"
+        2,
+        "pending run precedes the outgoing cancellation"
     );
     assert!(matches!(
-        &cancel2[0].1,
+        &cancel2[1].1,
         AnimationEvent::Transition(TransitionEventData { kind: TransitionEventKind::Cancel, property, .. }) if property == "opacity"
     ));
 
-    assert_eq!(engine.active_transitions(1).len(), 1);
+    assert_eq!(engine.active_transitions().len(), 1);
 }
 
 #[test]
 fn engine_replace_finished_transition_no_cancel() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let mut t1 = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(1.0),
@@ -284,24 +284,6 @@ fn engine_replace_finished_transition_no_cancel() {
 }
 
 #[test]
-fn engine_remove_entity() {
-    let mut engine = AnimationEngine::new();
-    let trans = TransitionInstance::new(
-        "opacity".into(),
-        CssValue::Number(1.0),
-        CssValue::Number(0.0),
-        1.0,
-        0.0,
-        TimingFunction::Linear,
-    );
-    let _ = engine.add_transition(42, trans);
-    assert!(engine.has_active());
-
-    engine.remove_entity(42);
-    assert!(!engine.has_active());
-}
-
-#[test]
 fn engine_register_keyframes() {
     let mut engine = AnimationEngine::new();
     let rule = crate::parse::parse_keyframes("fadeIn", "from { opacity: 0; } to { opacity: 1; }");
@@ -311,30 +293,14 @@ fn engine_register_keyframes() {
 }
 
 #[test]
-fn engine_clear() {
-    let mut engine = AnimationEngine::new();
-    let trans = TransitionInstance::new(
-        "opacity".into(),
-        CssValue::Number(1.0),
-        CssValue::Number(0.0),
-        1.0,
-        0.0,
-        TimingFunction::Linear,
-    );
-    let _ = engine.add_transition(1, trans);
-    engine.clear();
-    assert!(!engine.has_active());
-}
-
-#[test]
 fn engine_default() {
-    let engine = AnimationEngine::default();
+    let engine = ActiveAnimations::new(0);
     assert!(!engine.has_active());
 }
 
 #[test]
 fn engine_tick_nan_dt_is_noop() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let trans = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(1.0),
@@ -344,14 +310,14 @@ fn engine_tick_nan_dt_is_noop() {
         TimingFunction::Linear,
     );
     let _ = engine.add_transition(1, trans);
-    let events = engine.tick(f64::NAN);
+    let events = tick(&mut engine, f64::NAN);
     assert!(events.is_empty(), "NaN dt should produce no events");
     assert!(engine.has_active(), "transition should still be active");
 }
 
 #[test]
 fn engine_tick_negative_dt_is_noop() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     let trans = TransitionInstance::new(
         "opacity".into(),
         CssValue::Number(1.0),
@@ -361,13 +327,13 @@ fn engine_tick_negative_dt_is_noop() {
         TimingFunction::Linear,
     );
     let _ = engine.add_transition(1, trans);
-    let events = engine.tick(-0.5);
+    let events = tick(&mut engine, -0.5);
     assert!(events.is_empty(), "negative dt should produce no events");
 }
 
 #[test]
 fn engine_animation_limit_enforced() {
-    let mut engine = AnimationEngine::new();
+    let mut engine = ActiveAnimations::new(0);
     for i in 0..=MAX_ANIMATIONS_PER_ENTITY {
         let spec = make_anim_spec(
             &format!("anim{i}"),
@@ -379,7 +345,7 @@ fn engine_animation_limit_enforced() {
         engine.add_animation(1, anim);
     }
     // Should cap at MAX_ANIMATIONS_PER_ENTITY
-    assert_eq!(engine.active_animations(1).len(), MAX_ANIMATIONS_PER_ENTITY);
+    assert_eq!(engine.active_animations().len(), MAX_ANIMATIONS_PER_ENTITY);
 }
 
 #[test]
@@ -469,8 +435,8 @@ fn keyframe_values_no_timing_uses_linear() {
 }
 
 #[test]
-fn has_running_cache_invalidated() {
-    let mut engine = AnimationEngine::new();
+fn running_predicate_tracks_live_vectors() {
+    let mut engine = ActiveAnimations::new(0);
     assert!(!engine.has_running());
 
     let trans = TransitionInstance::new(
@@ -482,14 +448,12 @@ fn has_running_cache_invalidated() {
         TimingFunction::Linear,
     );
     let _ = engine.add_transition(1, trans);
-    // Cache should be invalidated by add_transition.
     assert!(engine.has_running());
 
     // Tick past completion.
-    engine.tick(2.0);
+    tick(&mut engine, 2.0);
     assert!(!engine.has_running());
 
-    // add_animation invalidates.
     let spec = make_anim_spec(
         "test",
         0.5,
@@ -499,8 +463,7 @@ fn has_running_cache_invalidated() {
     engine.add_animation(2, AnimationInstance::new(&spec, 0.0));
     assert!(engine.has_running());
 
-    // remove_entity invalidates.
-    engine.remove_entity(2);
+    let _ = engine.cancel_all(2);
     assert!(!engine.has_running());
 }
 
@@ -561,7 +524,7 @@ fn stylesheet_order_selects_existing_captures() {
         initial,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
     );
-    engine.prune_unused_keyframes();
+    engine.prune_unused_keyframes(&std::collections::HashSet::new());
     assert_eq!(
         initial,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
@@ -585,10 +548,47 @@ fn pruning_standalone_override_reveals_original_sheet_capture() {
         captured,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
     );
-    engine.prune_unused_keyframes();
+    engine.prune_unused_keyframes(&std::collections::HashSet::new());
     engine.sync_stylesheets(sheets);
     assert_eq!(
         captured,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
     );
+}
+
+#[test]
+fn zero_duration_infinite_animation_finishes_without_iterations() {
+    let mut engine = ActiveAnimations::new(0);
+    let spec = make_anim_spec(
+        "instant",
+        0.0,
+        crate::style::IterationCount::Infinite,
+        crate::style::PlayState::Running,
+    );
+    engine.add_animation(1, AnimationInstance::new(&spec, 0.0));
+
+    let events = tick(&mut engine, 0.0);
+    let sequence: Vec<_> = events
+        .into_iter()
+        .map(|(target, event)| {
+            let AnimationEvent::Animation(event) = event else {
+                panic!("unexpected transition")
+            };
+            (target, event.kind, event.elapsed_time)
+        })
+        .collect();
+    assert_eq!(
+        sequence,
+        [
+            (1, AnimationEventKind::Start, 0.0),
+            (1, AnimationEventKind::End, 0.0)
+        ]
+    );
+    assert!(tick(&mut engine, 1.0).is_empty());
+}
+
+fn tick(effects: &mut ActiveAnimations, dt: f64) -> Vec<(EntityId, AnimationEvent)> {
+    let mut events = Vec::new();
+    effects.tick(1, dt, &mut events);
+    events
 }

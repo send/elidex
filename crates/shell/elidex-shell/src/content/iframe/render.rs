@@ -60,6 +60,13 @@ pub(in crate::content) fn any_iframe_needs_render(state: &crate::content::Conten
     )
 }
 
+/// In-process documents share their parent's rendering opportunities.
+pub(in crate::content) fn any_iframe_needs_animation_frame(
+    state: &crate::content::ContentState,
+) -> bool {
+    state.iframes.iter().any(|(_,entry)| matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_animation_frame()))
+}
+
 /// Earliest pending timer deadline across in-process iframes. PEEK only —
 /// [`tick_iframe_timers`] stays the single consumer. Folded into the event
 /// loop's idle-wait timeout so a child timer wakes the parent's wait.
@@ -80,10 +87,13 @@ pub(in crate::content) fn next_iframe_timer_deadline(
 ///
 /// Timers always run (for correctness), but layout/render is deferred
 /// to the next `re_render_all_iframes` call via the `needs_render` flag.
-pub(in crate::content) fn tick_iframe_timers(state: &mut crate::content::ContentState) {
-    let now = std::time::Instant::now();
+pub(in crate::content) fn tick_iframe_timers(
+    state: &mut crate::content::ContentState,
+    now: std::time::Instant,
+) {
     for (_, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
+            ip.needs_render |= ip.pipeline.advance_animation_frame(now);
             if ip
                 .pipeline
                 .runtime

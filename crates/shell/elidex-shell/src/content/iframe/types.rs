@@ -137,6 +137,7 @@ pub struct IframeEntry {
 
 /// Context from the parent document needed to load an iframe.
 pub struct IframeLoadContext<'a> {
+    pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
     /// URL of the parent document (for relative URL resolution).

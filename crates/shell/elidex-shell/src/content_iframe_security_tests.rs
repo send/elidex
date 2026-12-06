@@ -400,6 +400,7 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert!(
@@ -434,6 +435,7 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -470,6 +472,7 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -514,6 +517,7 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
             referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use crate::instance::{AnimationInstance, TransitionInstance};
 use crate::parse::KeyframesRule;
-use crate::timeline::DocumentTimeline;
 
 use crate::EntityId;
 
@@ -38,27 +37,13 @@ pub struct KeyframeTarget<'a> {
     pub defaulted: &'a dyn Fn(&str, &elidex_plugin::CssValue) -> elidex_plugin::CssValue,
 }
 
-/// The animation engine ticks all running animations and transitions,
-/// producing interpolated values for the style system.
-///
-/// **Important**: Callers must call [`remove_entity()`](Self::remove_entity)
-/// when an element is destroyed to prevent memory leaks. Animations with
-/// `fill-mode: forwards` or `both` are intentionally retained after finishing
-/// (to hold the fill value), so they will accumulate unless explicitly removed.
+/// Document stylesheet and standalone keyframe definitions.
 #[derive(Debug)]
 pub struct AnimationEngine {
-    /// Document timeline.
-    timeline: DocumentTimeline,
-    /// Running transitions per entity.
-    transitions: HashMap<EntityId, Vec<TransitionInstance>>,
-    /// Running animation instances per entity.
-    animations: HashMap<EntityId, Vec<AnimationInstance>>,
     /// Registered `@keyframes` rules by name.
     standalone: HashMap<String, IndexedRule>,
     stylesheet_rules: HashMap<String, Arc<IndexedRule>>,
     sheets: Vec<stylesheets::SheetCapture>,
-    /// Cached result of `has_running()`. `None` means invalidated (needs recomputation).
-    has_running_cache: Option<bool>,
 }
 
 impl AnimationEngine {
@@ -66,20 +51,10 @@ impl AnimationEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            timeline: DocumentTimeline::new(),
-            transitions: HashMap::new(),
-            animations: HashMap::new(),
             standalone: HashMap::new(),
             stylesheet_rules: HashMap::new(),
             sheets: Vec::new(),
-            has_running_cache: None,
         }
-    }
-
-    /// Access the document timeline.
-    #[must_use]
-    pub fn timeline(&self) -> &DocumentTimeline {
-        &self.timeline
     }
 
     /// Register a `@keyframes` rule.
@@ -109,6 +84,46 @@ impl AnimationEngine {
             .or_else(|| self.stylesheet_rules.get(name).map(Arc::as_ref))
     }
 
+    /// Sample only the surrounding declarations of each longhand for this target.
+    pub fn keyframe_values_for_target(
+        &self,
+        name: &str,
+        progress: f64,
+        anim_timing: Option<&crate::timing::TimingFunction>,
+        target: &KeyframeTarget<'_>,
+    ) -> Vec<(String, elidex_plugin::CssValue)> {
+        #[allow(clippy::cast_possible_truncation)]
+        let progress = progress.clamp(0.0, 1.0) as f32;
+        self.indexed_rule(name)
+            .map_or_else(Vec::new, |rule| rule.sample(progress, anim_timing, target))
+    }
+
+    /// Retain standalone rules referenced by any live target.
+    pub fn prune_unused_keyframes(&mut self, referenced: &std::collections::HashSet<&str>) {
+        self.standalone
+            .retain(|name, _| referenced.contains(name.as_str()));
+    }
+}
+
+/// Ordered CSS effects attached to a single ECS target.
+#[derive(Debug)]
+pub struct ActiveAnimations {
+    /// Document timeline against which these effects were created.
+    pub document: EntityId,
+    transitions: Vec<TransitionInstance>,
+    animations: Vec<AnimationInstance>,
+}
+
+impl ActiveAnimations {
+    /// Create an empty target for this timeline.
+    pub fn new(document: EntityId) -> Self {
+        Self {
+            document,
+            transitions: Vec::new(),
+            animations: Vec::new(),
+        }
+    }
+
     /// Add a transition for an entity.
     ///
     /// Returns any `TransitionCancel` events that must be dispatched for
@@ -127,8 +142,7 @@ impl AnimationEngine {
         entity: EntityId,
         transition: TransitionInstance,
     ) -> Vec<(EntityId, AnimationEvent)> {
-        self.has_running_cache = None;
-        let transitions = self.transitions.entry(entity).or_default();
+        let transitions = &mut self.transitions;
         if transitions.len() >= MAX_TRANSITIONS_PER_ENTITY {
             return Vec::new();
         }
@@ -138,16 +152,23 @@ impl AnimationEngine {
         // transitioncancel on the old transition.
         transitions.retain(|t| {
             if t.property == transition.property && !t.finished {
-                cancel_events.push((
+                if !t.run_event_dispatched {
+                    let initial = f64::from(-t.delay).clamp(0.0, f64::from(t.duration));
+                    push_transition_event(
+                        &mut cancel_events,
+                        entity,
+                        TransitionEventKind::Run,
+                        t,
+                        initial,
+                    );
+                }
+                push_transition_event(
+                    &mut cancel_events,
                     entity,
-                    AnimationEvent::Transition(TransitionEventData {
-                        kind: TransitionEventKind::Cancel,
-                        property: t.property.clone(),
-                        elapsed_time: (t.elapsed - f64::from(t.delay))
-                            .max(0.0)
-                            .min(f64::from(t.duration)),
-                    }),
-                ));
+                    TransitionEventKind::Cancel,
+                    t,
+                    (t.elapsed - f64::from(t.delay)).clamp(0.0, f64::from(t.duration)),
+                );
                 false
             } else {
                 t.property != transition.property
@@ -162,8 +183,7 @@ impl AnimationEngine {
     /// Drops the animation with a warning if the entity already has
     /// 256 animations, preventing unbounded growth.
     pub fn add_animation(&mut self, entity: EntityId, animation: AnimationInstance) {
-        self.has_running_cache = None;
-        let anims = self.animations.entry(entity).or_default();
+        let anims = &mut self.animations;
         if anims.len() >= MAX_ANIMATIONS_PER_ENTITY {
             #[cfg(debug_assertions)]
             eprintln!(
@@ -178,94 +198,106 @@ impl AnimationEngine {
     ///
     /// Returns a list of (entity, `event_type`) pairs for events that should
     /// be dispatched (e.g., `transitionend`, `animationend`).
-    pub fn tick(&mut self, dt: f64) -> Vec<(EntityId, AnimationEvent)> {
+    pub fn tick(
+        &mut self,
+        entity: EntityId,
+        dt: f64,
+        events: &mut Vec<(EntityId, AnimationEvent)>,
+    ) {
         if !dt.is_finite() || dt < 0.0 {
-            return Vec::new();
+            return;
         }
-        self.has_running_cache = None;
-        self.timeline.advance(dt);
-        let mut events = Vec::new();
+        Self::tick_transitions(entity, &mut self.transitions, dt, events);
+        Self::tick_animations(entity, &mut self.animations, dt, events);
+        self.transitions
+            .retain(|t| !(t.finished && t.end_event_dispatched));
+        self.animations.retain(should_retain_animation);
+    }
 
-        Self::tick_transitions(&mut self.transitions, dt, &mut events);
-        Self::tick_animations(&mut self.animations, dt, &mut events);
-
-        // Clean up finished transitions (transitions always hold their final value
-        // via the style system once complete, so they can be removed).
-        self.transitions.retain(|_, v| {
-            v.retain(|t| !(t.finished && t.end_event_dispatched));
-            !v.is_empty()
-        });
-        // Clean up finished animations, but retain those with fill-mode forwards/both
-        // so that progress() can continue to report the fill value.
-        self.animations.retain(|_, v| {
-            v.retain(should_retain_animation);
-            !v.is_empty()
-        });
-
-        events
+    /// Sample against absolute document time, resolving newly activated effects once.
+    pub fn sample_at(
+        &mut self,
+        entity: EntityId,
+        time: f64,
+        events: &mut Vec<(EntityId, AnimationEvent)>,
+    ) {
+        if !time.is_finite() || time < 0.0 {
+            return;
+        }
+        for trans in &mut self.transitions {
+            let delta = (time - trans.start_time - trans.elapsed).max(0.0);
+            Self::tick_transitions(entity, std::slice::from_mut(trans), delta, events);
+        }
+        for anim in &mut self.animations {
+            let start = *anim.start_time.get_or_insert(time);
+            let delta = (time - start - anim.elapsed).max(0.0);
+            Self::tick_animations(entity, std::slice::from_mut(anim), delta, events);
+        }
+        self.transitions
+            .retain(|t| !(t.finished && t.end_event_dispatched));
+        self.animations.retain(should_retain_animation);
     }
 
     /// Tick all transitions, emitting transition events.
     fn tick_transitions(
-        transitions: &mut HashMap<EntityId, Vec<TransitionInstance>>,
+        entity: EntityId,
+        transitions: &mut [TransitionInstance],
         dt: f64,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
-        'outer: for (entity, trans_list) in transitions.iter_mut() {
-            for trans in trans_list.iter_mut() {
-                if events.len() >= MAX_EVENTS_PER_TICK {
-                    break 'outer;
-                }
-                if trans.finished {
-                    continue;
-                }
-                trans.elapsed += dt;
+        for trans in transitions {
+            if events.len() >= MAX_EVENTS_PER_TICK {
+                break;
+            }
+            if trans.finished {
+                continue;
+            }
+            trans.elapsed += dt;
 
-                // CSS Transitions L2 §6.1: elapsedTime = max(min(-delay, duration), 0).
-                let delay_elapsed = f64::from(-trans.delay)
-                    .min(f64::from(trans.duration))
-                    .max(0.0);
+            // CSS Transitions L2 §6.1: elapsedTime = max(min(-delay, duration), 0).
+            let delay_elapsed = f64::from(-trans.delay)
+                .min(f64::from(trans.duration))
+                .max(0.0);
 
-                // Dispatch transitionrun once — fired when the transition is
-                // first ticked (CSS Transitions §6.1).
-                if !trans.run_event_dispatched {
-                    trans.run_event_dispatched = true;
+            // Dispatch transitionrun once — fired when the transition is
+            // first ticked (CSS Transitions §6.1).
+            if !trans.run_event_dispatched {
+                trans.run_event_dispatched = true;
+                push_transition_event(
+                    events,
+                    entity,
+                    TransitionEventKind::Run,
+                    trans,
+                    delay_elapsed,
+                );
+            }
+
+            let active_time = trans.elapsed - f64::from(trans.delay);
+
+            // Dispatch transitionstart when the delay phase ends
+            // (active_time >= 0), i.e., the transition is actually running.
+            if active_time >= 0.0 && !trans.start_event_dispatched {
+                trans.start_event_dispatched = true;
+                push_transition_event(
+                    events,
+                    entity,
+                    TransitionEventKind::Start,
+                    trans,
+                    delay_elapsed,
+                );
+            }
+
+            if active_time >= f64::from(trans.duration) {
+                trans.finished = true;
+                if !trans.end_event_dispatched {
+                    trans.end_event_dispatched = true;
                     push_transition_event(
                         events,
-                        *entity,
-                        TransitionEventKind::Run,
-                        &trans.property,
-                        delay_elapsed,
+                        entity,
+                        TransitionEventKind::End,
+                        trans,
+                        f64::from(trans.duration),
                     );
-                }
-
-                let active_time = trans.elapsed - f64::from(trans.delay);
-
-                // Dispatch transitionstart when the delay phase ends
-                // (active_time >= 0), i.e., the transition is actually running.
-                if active_time >= 0.0 && !trans.start_event_dispatched {
-                    trans.start_event_dispatched = true;
-                    push_transition_event(
-                        events,
-                        *entity,
-                        TransitionEventKind::Start,
-                        &trans.property,
-                        delay_elapsed,
-                    );
-                }
-
-                if active_time >= f64::from(trans.duration) {
-                    trans.finished = true;
-                    if !trans.end_event_dispatched {
-                        trans.end_event_dispatched = true;
-                        push_transition_event(
-                            events,
-                            *entity,
-                            TransitionEventKind::End,
-                            &trans.property,
-                            f64::from(trans.duration),
-                        );
-                    }
                 }
             }
         }
@@ -273,32 +305,34 @@ impl AnimationEngine {
 
     /// Tick all animations, emitting animation events.
     fn tick_animations(
-        animations: &mut HashMap<EntityId, Vec<AnimationInstance>>,
+        entity: EntityId,
+        animations: &mut [AnimationInstance],
         dt: f64,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
-        'outer: for (entity, anims) in animations.iter_mut() {
-            for anim in anims.iter_mut() {
-                if events.len() >= MAX_EVENTS_PER_TICK {
-                    break 'outer;
-                }
-                if anim.finished || anim.play_state == crate::style::PlayState::Paused {
-                    continue;
-                }
-                anim.elapsed += dt;
-                let active_time = anim.elapsed - f64::from(anim.delay());
-                if active_time < 0.0 {
-                    continue;
-                }
-
-                Self::emit_animation_start(*entity, anim, events);
-
-                let total = Self::total_active_duration(anim);
-
-                Self::emit_iteration_events(*entity, anim, active_time, total, events);
-
-                Self::check_animation_end(*entity, anim, active_time, total, events);
+        for anim in animations {
+            if events.len() >= MAX_EVENTS_PER_TICK {
+                break;
             }
+            if anim.start_time.is_none()
+                || anim.finished
+                || anim.play_state == crate::style::PlayState::Paused
+            {
+                continue;
+            }
+            anim.elapsed += dt;
+            let active_time = anim.elapsed - f64::from(anim.delay());
+            if active_time < 0.0 {
+                continue;
+            }
+
+            Self::emit_animation_start(entity, anim, events);
+
+            let total = Self::total_active_duration(anim);
+
+            Self::emit_iteration_events(entity, anim, active_time, total, events);
+
+            Self::check_animation_end(entity, anim, active_time, total, events);
         }
     }
 
@@ -321,6 +355,11 @@ impl AnimationEngine {
             entity,
             AnimationEvent::Animation(AnimationEventData {
                 kind: AnimationEventKind::Start,
+                list_position: anim.list_position,
+                instance: anim.id,
+                scheduled: anim
+                    .start_time
+                    .map(|start| start + (f64::from(anim.delay()) + start_elapsed).max(0.0)),
                 name: anim.name().to_string(),
                 elapsed_time: start_elapsed,
             }),
@@ -336,11 +375,17 @@ impl AnimationEngine {
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
         let dur = f64::from(anim.duration());
-        if dur <= 0.0 || active_time >= total {
+        if dur <= 0.0 || total <= 0.0 {
             return;
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let new_iteration = (active_time / dur).floor().min(f64::from(u32::MAX)) as u32;
+        let new_iteration = if active_time >= total {
+            // Completion emits end at the last boundary, once.
+            (total / dur).ceil() - 1.0
+        } else {
+            (active_time / dur).floor()
+        }
+        .min(f64::from(u32::MAX)) as u32;
         if new_iteration <= anim.current_iteration {
             return;
         }
@@ -348,13 +393,16 @@ impl AnimationEngine {
         // Per CSS Animations L1 §4.6, all iterations should fire events;
         // this is a pragmatic limit for safety.
         let emit_start = new_iteration
-            .saturating_sub(MAX_ITERATION_EVENTS_PER_TICK)
+            .saturating_sub(MAX_ITERATION_EVENTS_PER_TICK - 1)
             .max(anim.current_iteration + 1);
         let emit_end = new_iteration.min(emit_start.saturating_add(MAX_ITERATION_EVENTS_PER_TICK));
         if emit_start > emit_end {
             return;
         }
         for iter in emit_start..=emit_end {
+            if events.len() >= MAX_EVENTS_PER_TICK {
+                break;
+            }
             let elapsed = f64::from(iter) * f64::from(anim.duration());
             let elapsed_time = if elapsed.is_finite() {
                 elapsed
@@ -365,6 +413,11 @@ impl AnimationEngine {
                 entity,
                 AnimationEvent::Animation(AnimationEventData {
                     kind: AnimationEventKind::Iteration,
+                    list_position: anim.list_position,
+                    instance: anim.id,
+                    scheduled: anim
+                        .start_time
+                        .map(|start| start + (f64::from(anim.delay()) + elapsed_time).max(0.0)),
                     name: anim.name().to_string(),
                     elapsed_time,
                 }),
@@ -393,6 +446,11 @@ impl AnimationEngine {
             entity,
             AnimationEvent::Animation(AnimationEventData {
                 kind: AnimationEventKind::End,
+                list_position: anim.list_position,
+                instance: anim.id,
+                scheduled: anim
+                    .start_time
+                    .map(|start| start + (f64::from(anim.delay()) + total).max(0.0)),
                 name: anim.name().to_string(),
                 elapsed_time: total.max(0.0),
             }),
@@ -401,116 +459,64 @@ impl AnimationEngine {
 
     /// Compute the total active duration for an animation.
     fn total_active_duration(anim: &AnimationInstance) -> f64 {
+        if anim.duration() == 0.0 {
+            return 0.0;
+        }
         match anim.iteration_count() {
             crate::style::IterationCount::Number(n) => f64::from(n) * f64::from(anim.duration()),
             crate::style::IterationCount::Infinite => f64::INFINITY,
         }
     }
 
-    /// Get all currently active transitions for an entity.
-    #[must_use]
-    pub fn active_transitions(&self, entity: EntityId) -> &[TransitionInstance] {
-        self.transitions.get(&entity).map_or(&[], Vec::as_slice)
+    /// Update retained CSS animation list positions and pause/resume at the frozen time.
+    pub fn update_animation_positions(
+        &mut self,
+        names: &[String],
+        states: &[crate::style::PlayState],
+        time: Option<f64>,
+    ) {
+        let mut available = names.iter().enumerate().collect::<Vec<_>>();
+        for anim in &mut self.animations {
+            if let Some(index) = available
+                .iter()
+                .position(|(_, name)| name.as_str() == anim.name())
+            {
+                let (position, _) = available.remove(index);
+                anim.list_position = position;
+                let state = states
+                    .get(position % states.len().max(1))
+                    .copied()
+                    .unwrap_or_default();
+                if anim.play_state == crate::style::PlayState::Paused && state != anim.play_state {
+                    anim.start_time = time.map(|now| now - anim.elapsed);
+                }
+                anim.play_state = state;
+            }
+        }
     }
 
-    /// Get all currently active animations for an entity.
-    #[must_use]
-    pub fn active_animations(&self, entity: EntityId) -> &[AnimationInstance] {
-        self.animations.get(&entity).map_or(&[], Vec::as_slice)
+    /// Ordered transitions on the target.
+    pub fn active_transitions(&self) -> &[TransitionInstance] {
+        &self.transitions
     }
 
-    /// Returns `true` if any animations or transitions exist (including finished with fill).
-    #[must_use]
+    /// Ordered animations on the target.
+    pub fn active_animations(&self) -> &[AnimationInstance] {
+        &self.animations
+    }
+
+    /// Includes retained fill and paused effects.
     pub fn has_active(&self) -> bool {
         !self.transitions.is_empty() || !self.animations.is_empty()
     }
 
-    /// Returns `true` if any animations or transitions are still running (not finished).
-    ///
-    /// Unlike [`has_active`](Self::has_active), this returns `false` when all remaining
-    /// entries are finished (e.g. fill-mode:forwards holding final values), preventing
-    /// the frame loop from spinning at 60fps indefinitely.
-    ///
-    /// Uses an internal cache that is invalidated by mutating methods (`tick`,
-    /// `add_transition`, `add_animation`, `remove_entity`, `cancel_animations`,
-    /// `clear`) for amortized O(1) lookups.
-    #[must_use]
-    pub fn has_running(&mut self) -> bool {
-        if let Some(cached) = self.has_running_cache {
-            return cached;
-        }
-        let result = self
-            .transitions
-            .values()
-            .any(|v| v.iter().any(|t| !t.finished))
+    /// Whether advancing the clock can change this target.
+    pub fn has_running(&self) -> bool {
+        self.transitions.iter().any(|t| !t.finished)
             || self
                 .animations
-                .values()
-                .any(|v| v.iter().any(|a| !a.finished));
-        self.has_running_cache = Some(result);
-        result
-    }
-
-    /// Returns an iterator over all entity IDs that have active transitions or animations.
-    ///
-    /// May contain duplicates; callers that apply values idempotently (like
-    /// `apply_animated_value`) do not need deduplication.
-    pub fn active_entity_ids(&self) -> impl Iterator<Item = EntityId> + '_ {
-        self.transitions
-            .keys()
-            .chain(self.animations.keys())
-            .copied()
-    }
-
-    /// Sample only the surrounding declarations of each longhand for this target.
-    pub fn keyframe_values_for_target(
-        &self,
-        name: &str,
-        progress: f64,
-        anim_timing: Option<&crate::timing::TimingFunction>,
-        target: &KeyframeTarget<'_>,
-    ) -> Vec<(String, elidex_plugin::CssValue)> {
-        #[allow(clippy::cast_possible_truncation)]
-        let progress = progress.clamp(0.0, 1.0) as f32;
-        self.indexed_rule(name)
-            .map_or_else(Vec::new, |rule| rule.sample(progress, anim_timing, target))
-    }
-
-    /// Remove all animations and transitions for an entity.
-    ///
-    /// Must be called when an element is destroyed to prevent memory leaks.
-    /// Animations with `fill-mode: forwards/both` are retained after finishing
-    /// and will not be cleaned up by `tick()`, so this is the only way to
-    /// reclaim their memory.
-    pub fn remove_entity(&mut self, entity: EntityId) {
-        self.has_running_cache = None;
-        self.transitions.remove(&entity);
-        self.animations.remove(&entity);
-    }
-
-    /// Remove all animation/transition state for entities that no longer exist.
-    ///
-    /// Call this after DOM mutations (e.g. `session.flush()`) to prevent memory
-    /// leaks from destroyed entities whose animations/transitions would
-    /// otherwise persist indefinitely.
-    pub fn prune_dead_entities(&mut self, alive: &dyn Fn(EntityId) -> bool) {
-        self.has_running_cache = None;
-        self.transitions.retain(|id, _| alive(*id));
-        self.animations.retain(|id, _| alive(*id));
-    }
-
-    /// Remove keyframes rules that are no longer referenced by any active animation.
-    ///
-    /// Call periodically to prevent unbounded growth of the keyframes store
-    /// from script-initiated `element.animate()` calls.
-    pub fn prune_unused_keyframes(&mut self) {
-        let referenced: std::collections::HashSet<&str> = self
-            .animations
-            .values()
-            .flat_map(|anims| anims.iter().map(AnimationInstance::name))
-            .collect();
-        self.standalone
-            .retain(|name, _| referenced.contains(name.as_str()));
+                .iter()
+                .any(|a| !a.finished && a.play_state != crate::style::PlayState::Paused)
     }
 
     /// Cancel all running animations for an entity, emitting `animationcancel` events.
@@ -519,29 +525,32 @@ impl AnimationEngine {
     /// `display: none` is set or `animation-name` changes.
     #[must_use]
     pub fn cancel_animations(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
-        self.has_running_cache = None;
-        let mut events = Vec::new();
-        if let Some(anims) = self.animations.remove(&entity) {
-            for anim in &anims {
-                if anim.finished {
-                    continue;
-                }
-                let active_duration = Self::total_active_duration(anim);
-                let active_time = anim.elapsed - f64::from(anim.delay());
-                let elapsed_time = if active_time.is_finite() {
-                    active_time.min(active_duration).max(0.0)
-                } else {
-                    0.0
-                };
-                events.push((
+        self.cancel_matching(entity, |_| true)
+    }
+
+    /// Capture cancellation before the target is removed or stops generating CSS effects.
+    pub fn cancel_all(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
+        let mut events = self.cancel_animations(entity);
+        for trans in self.transitions.drain(..).filter(|t| !t.finished) {
+            let elapsed =
+                (trans.elapsed - f64::from(trans.delay)).clamp(0.0, f64::from(trans.duration));
+            if !trans.run_event_dispatched {
+                let initial = f64::from(-trans.delay).clamp(0.0, f64::from(trans.duration));
+                push_transition_event(
+                    &mut events,
                     entity,
-                    AnimationEvent::Animation(AnimationEventData {
-                        kind: AnimationEventKind::Cancel,
-                        name: anim.name().to_string(),
-                        elapsed_time,
-                    }),
-                ));
+                    TransitionEventKind::Run,
+                    &trans,
+                    initial,
+                );
             }
+            push_transition_event(
+                &mut events,
+                entity,
+                TransitionEventKind::Cancel,
+                &trans,
+                elapsed,
+            );
         }
         events
     }
@@ -556,48 +565,37 @@ impl AnimationEngine {
         entity: EntityId,
         names_to_cancel: &std::collections::HashSet<&str>,
     ) -> Vec<(EntityId, AnimationEvent)> {
-        self.has_running_cache = None;
-        let mut events = Vec::new();
-        if let Some(anims) = self.animations.get_mut(&entity) {
-            let mut i = 0;
-            while i < anims.len() {
-                if names_to_cancel.contains(anims[i].name()) {
-                    let anim = anims.remove(i);
-                    // Only emit animationcancel for non-finished animations.
-                    // Finished animations completed naturally (animationend already fired).
-                    if !anim.finished {
-                        let active_duration = Self::total_active_duration(&anim);
-                        let active_time = anim.elapsed - f64::from(anim.delay());
-                        let elapsed_time = if active_time.is_finite() {
-                            active_time.min(active_duration).max(0.0)
-                        } else {
-                            0.0
-                        };
-                        events.push((
-                            entity,
-                            AnimationEvent::Animation(AnimationEventData {
-                                kind: AnimationEventKind::Cancel,
-                                name: anim.name().to_string(),
-                                elapsed_time,
-                            }),
-                        ));
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            if anims.is_empty() {
-                self.animations.remove(&entity);
-            }
-        }
-        events
+        self.cancel_matching(entity, |anim| names_to_cancel.contains(anim.name()))
     }
 
-    /// Clear all state.
-    pub fn clear(&mut self) {
-        self.has_running_cache = None;
-        self.transitions.clear();
-        self.animations.clear();
+    fn cancel_matching(
+        &mut self,
+        entity: EntityId,
+        matches: impl Fn(&AnimationInstance) -> bool,
+    ) -> Vec<(EntityId, AnimationEvent)> {
+        let mut events = Vec::new();
+        self.animations.retain(|anim| {
+            if !matches(anim) {
+                return true;
+            }
+            if !anim.finished {
+                let elapsed_time = (anim.elapsed - f64::from(anim.delay()))
+                    .clamp(0.0, Self::total_active_duration(anim));
+                events.push((
+                    entity,
+                    AnimationEvent::Animation(AnimationEventData {
+                        kind: AnimationEventKind::Cancel,
+                        list_position: anim.list_position,
+                        instance: anim.id,
+                        scheduled: None,
+                        name: anim.name().to_owned(),
+                        elapsed_time,
+                    }),
+                ));
+            }
+            false
+        });
+        events
     }
 }
 
@@ -606,14 +604,23 @@ fn push_transition_event(
     events: &mut Vec<(EntityId, AnimationEvent)>,
     entity: EntityId,
     kind: TransitionEventKind,
-    property: &str,
+    instance: &TransitionInstance,
     elapsed_time: f64,
 ) {
     events.push((
         entity,
         AnimationEvent::Transition(TransitionEventData {
             kind,
-            property: property.to_string(),
+            property: instance.property.clone(),
+            generation: instance.generation,
+            instance: instance.id,
+            scheduled: match kind {
+                TransitionEventKind::Run => Some(instance.start_time),
+                TransitionEventKind::Cancel => None,
+                _ => {
+                    Some(instance.start_time + (f64::from(instance.delay) + elapsed_time).max(0.0))
+                }
+            },
             elapsed_time,
         }),
     ));
@@ -652,6 +659,12 @@ pub enum AnimationEvent {
 /// Data for a CSS transition event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TransitionEventData {
+    /// Originating instance.
+    pub instance: crate::instance::EffectId,
+    /// Creation generation of the originating transition.
+    pub generation: u64,
+    /// Scheduled time in the originating document.
+    pub scheduled: Option<f64>,
     /// The kind of transition event.
     pub kind: TransitionEventKind,
     /// The property being transitioned.
@@ -676,6 +689,12 @@ pub enum TransitionEventKind {
 /// Data for a CSS animation event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationEventData {
+    /// Originating instance.
+    pub instance: crate::instance::EffectId,
+    /// Position of the originating effect in animation-name.
+    pub list_position: usize,
+    /// Scheduled time in the originating document.
+    pub scheduled: Option<f64>,
     /// The kind of animation event.
     pub kind: AnimationEventKind,
     /// The `@keyframes` name.

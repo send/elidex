@@ -273,7 +273,7 @@ pub(super) fn handle_navigate(
                 HistoryCursorOp::Keep => state.nav_controller.current_scroll_position(),
                 HistoryCursorOp::Push => None,
             };
-            let new_pipeline = crate::build_pipeline_from_loaded(
+            let mut new_pipeline = crate::build_pipeline_from_loaded(
                 loaded,
                 network_handle,
                 font_db,
@@ -288,6 +288,7 @@ pub(super) fn handle_navigate(
                 None,
                 history_seed,
             );
+            new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
             state.pipeline = new_pipeline;
             // Focus lives in the new pipeline's `EcsDom` (empty by construction
             // — a fresh document); no field to reset, no blur to dispatch.

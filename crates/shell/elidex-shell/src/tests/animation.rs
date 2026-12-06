@@ -96,7 +96,7 @@ fn css_animation_auto_started_on_initial_render() {
 
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(
         active.len(),
         1,
@@ -115,7 +115,7 @@ fn css_animation_not_started_without_keyframes() {
 
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(
         active.len(),
         0,
@@ -133,7 +133,7 @@ fn css_animation_none_ignored() {
 
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(active.len(), 0, "animation-name: none should not start");
 }
 
@@ -148,7 +148,7 @@ fn re_render_preserves_running_animations() {
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
     assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
+        active_animations(&result, entity_bits).len(),
         1,
         "Should have 1 animation before re_render"
     );
@@ -156,7 +156,7 @@ fn re_render_preserves_running_animations() {
     // Re-render with no DOM changes — animation should persist.
     re_render(&mut result);
 
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(
         active.len(),
         1,
@@ -189,7 +189,7 @@ fn re_render_registers_dynamically_added_keyframes() {
         "foo keyframes must not exist before the dynamic <style> is added"
     );
     assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
+        active_animations(&result, entity_bits).len(),
         0,
         "no animation should run before the dynamic <style> is added"
     );
@@ -220,7 +220,7 @@ fn re_render_registers_dynamically_added_keyframes() {
         result.animation_engine.get_keyframes("foo").is_some(),
         "foo keyframes should be re-registered from the re-collected stylesheet"
     );
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(
         active.len(),
         1,
@@ -243,7 +243,7 @@ fn re_render_does_not_duplicate_animations() {
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
     assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
+        active_animations(&result, entity_bits).len(),
         2,
         "Should have 2 animations initially"
     );
@@ -251,14 +251,14 @@ fn re_render_does_not_duplicate_animations() {
     // Re-render multiple times — count should stay at 2.
     re_render(&mut result);
     assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
+        active_animations(&result, entity_bits).len(),
         2,
         "Should still have 2 animations after first re_render"
     );
 
     re_render(&mut result);
     assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
+        active_animations(&result, entity_bits).len(),
         2,
         "Should still have 2 animations after second re_render"
     );
@@ -271,24 +271,24 @@ fn cancel_animations_by_name_selective() {
     let css = "@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } } \
                @keyframes slideUp { from { opacity: 0; } to { opacity: 1; } } \
                div { animation-name: fadeIn, slideUp; animation-duration: 1s, 2s; }";
-    let mut result = build_pipeline_interactive(html, css);
+    let result = build_pipeline_interactive(html, css);
 
     let entity = find_by_id(&result, "div", "box").expect("should find div#box");
     let entity_bits = entity.to_bits().get();
-    assert_eq!(
-        result.animation_engine.active_animations(entity_bits).len(),
-        2,
-    );
+    assert_eq!(active_animations(&result, entity_bits).len(), 2,);
 
     // Cancel only fadeIn — slideUp should remain.
     let mut to_cancel = std::collections::HashSet::new();
     to_cancel.insert("fadeIn");
     let events = result
-        .animation_engine
+        .dom
+        .world()
+        .get::<&mut elidex_css_anim::engine::ActiveAnimations>(entity)
+        .unwrap()
         .cancel_animations_by_name(entity_bits, &to_cancel);
     assert_eq!(events.len(), 1, "Should emit 1 cancel event");
 
-    let active = result.animation_engine.active_animations(entity_bits);
+    let active = active_animations(&result, entity_bits);
     assert_eq!(active.len(), 1, "Should have 1 remaining animation");
     assert_eq!(active[0].name(), "slideUp");
 }
@@ -367,4 +367,31 @@ fn animation_event_dispatched_to_js_listener() {
         messages.iter().any(|m| m.1.starts_with("ae:fadeIn:1:")),
         "Expected animationend with animationName=fadeIn, got: {messages:?}"
     );
+}
+
+fn active_animations(
+    result: &PipelineResult,
+    bits: u64,
+) -> Vec<elidex_css_anim::instance::AnimationInstance> {
+    let entity = elidex_ecs::Entity::from_bits(bits).unwrap();
+    result
+        .dom
+        .world()
+        .get::<&elidex_css_anim::engine::ActiveAnimations>(entity)
+        .ok()
+        .map_or_else(Vec::new, |t| t.active_animations().to_vec())
+}
+
+#[test]
+fn css_sync_queues_animation_cancel_until_the_document_event_phase() {
+    let mut pipeline = build_pipeline_interactive(
+        "<div id='target' class='on'></div>",
+        "@keyframes z {to {opacity:0.5}} .on {animation:z 1s linear}",
+    );
+    let target = find_by_id(&pipeline, "div", "target").unwrap();
+    let script = pipeline.eval_script("var t=document.getElementById('target'); t.addEventListener('animationcancel',()=>t.setAttribute('cancelled','yes'));");
+    assert!(script.error.is_none());
+    pipeline.dom.remove_attribute(target, "class");
+    re_render(&mut pipeline);
+    assert_eq!(pipeline.dom.get_attribute(target, "cancelled"), None);
 }

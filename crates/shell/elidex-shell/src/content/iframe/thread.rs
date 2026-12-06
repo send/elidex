@@ -104,6 +104,7 @@ pub(super) fn iframe_thread_main(
         let dt = now.duration_since(last_frame);
         if dt >= frame_interval {
             last_frame = now;
+            pipeline.advance_animation_frame(now);
             crate::re_render(&mut pipeline);
             let _ = channel.send(IframeToBrowser::DisplayListReady(
                 pipeline.display_list.clone(),
@@ -246,7 +247,8 @@ fn handle_navigate(
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
     match crate::build_pipeline_from_url(url, viewport, Some(inputs)) {
-        Ok(new_pipeline) => {
+        Ok(mut new_pipeline) => {
+            new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
             let _ = channel.send(IframeToBrowser::DisplayListReady(
                 pipeline.display_list.clone(),

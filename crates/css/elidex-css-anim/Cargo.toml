@@ -11,6 +11,7 @@ keywords = ["browser-engine", "css", "animation", "transition"]
 categories = ["web-programming"]
 
 [dependencies]
+hecs.workspace = true
 elidex-plugin.workspace = true
 elidex-css.workspace = true
 cssparser.workspace = true

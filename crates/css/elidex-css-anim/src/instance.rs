@@ -3,9 +3,25 @@
 use crate::style::{AnimationDirection, AnimationFillMode, IterationCount, PlayState};
 use crate::timing::TimingFunction;
 
+/// Identity survives list edits, cancellation capture and queued delivery.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EffectId(u64);
+
+impl EffectId {
+    fn allocate() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// A running animation instance bound to a specific element.
 #[derive(Clone, Debug)]
 pub struct AnimationInstance {
+    /// Identity of this creation.
+    pub id: EffectId,
+    /// Position in the current animation-name list.
+    pub list_position: usize,
     /// The `@keyframes` name.
     name: String,
     /// Duration in seconds.
@@ -25,7 +41,7 @@ pub struct AnimationInstance {
     /// Elapsed time since the animation started (after delay), in seconds.
     pub(crate) elapsed: f64,
     /// The time at which this animation was started (document time).
-    pub(crate) start_time: f64,
+    pub(crate) start_time: Option<f64>,
     /// Whether the animation has finished.
     pub(crate) finished: bool,
     /// Whether the `animationend` event has been dispatched.
@@ -40,7 +56,14 @@ impl AnimationInstance {
     /// Create a new animation instance from a spec and start time.
     #[must_use]
     pub fn new(spec: &crate::SingleAnimationSpec, start_time: f64) -> Self {
+        Self::on_timeline(spec, Some(start_time))
+    }
+
+    /// Create an effect against a document's possibly unresolved timeline.
+    pub fn on_timeline(spec: &crate::SingleAnimationSpec, start_time: Option<f64>) -> Self {
         Self {
+            id: EffectId::allocate(),
+            list_position: 0,
             name: spec.name.clone(),
             duration: spec.duration,
             timing_function: spec.timing_function.clone(),
@@ -108,8 +131,19 @@ impl AnimationInstance {
 
     /// The time at which this animation was started (document time).
     #[must_use]
-    pub fn start_time(&self) -> f64 {
+    pub fn start_time(&self) -> Option<f64> {
         self.start_time
+    }
+
+    /// Effect current time remains unresolved until its timeline is active.
+    pub fn current_time(&self) -> Option<f64> {
+        self.start_time.map(|_| self.elapsed)
+    }
+
+    /// Pausing holds the resolved current time.
+    pub fn hold_time(&self) -> Option<f64> {
+        self.current_time()
+            .filter(|_| self.play_state == PlayState::Paused)
     }
 
     /// Whether the animation has finished.
@@ -126,6 +160,7 @@ impl AnimationInstance {
     #[must_use]
     #[allow(clippy::cast_possible_truncation)]
     pub fn progress(&self) -> Option<f32> {
+        self.start_time?;
         let active_time = self.elapsed - f64::from(self.delay);
 
         if active_time < 0.0 {
@@ -233,6 +268,12 @@ impl AnimationInstance {
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct TransitionInstance {
+    /// Identity of this creation.
+    pub id: EffectId,
+    /// Generation of the style update that created this transition.
+    pub generation: u64,
+    /// Frozen document time at creation.
+    pub start_time: f64,
     /// The property being transitioned.
     pub property: String,
     /// Start value (as CSS computed value).
@@ -269,6 +310,9 @@ impl TransitionInstance {
         timing_function: TimingFunction,
     ) -> Self {
         Self {
+            id: EffectId::allocate(),
+            generation: 0,
+            start_time: 0.0,
             property,
             from,
             to,
@@ -281,6 +325,11 @@ impl TransitionInstance {
             run_event_dispatched: false,
             start_event_dispatched: false,
         }
+    }
+
+    /// The underlying after-change value for transition discovery at the next style update.
+    pub fn end_value(&self) -> &elidex_plugin::CssValue {
+        &self.to
     }
 
     /// Compute the current interpolated value.

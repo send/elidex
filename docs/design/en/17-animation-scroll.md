@@ -22,8 +22,8 @@ The FrameProducer sits between the event loop and the rendering pipeline. The ev
 ```
 EventLoop (Ch. 5)                    FrameProducer (Ch. 17)
 ┌─────────────────────┐              ┌─────────────────────────┐
-│ vsync / dirty signal │              │ AnimationEngine.tick()  │
-│ drain microtasks     │──produce()──▶│ ObserverRunner.run()    │
+│ freeze frame time   │              │ sample at frozen time   │
+│ advance and deliver │──produce()──▶│ ObserverRunner.run()    │
 │ run rAF callbacks    │              │ RenderingPipeline.run() │
 │ (script-side work)   │              │ CompositorChannel.submit│
 └─────────────────────┘              └─────────────────────────┘
@@ -43,14 +43,14 @@ Each frame follows the HTML specification's "update the rendering" steps. The ev
 vsync signal arrives
   │
   │  [Event Loop — script side]
-  ├─ 1. Drain microtask queue
-  ├─ 2. Execute requestAnimationFrame callbacks
-  │     └─ JS may mutate DOM/CSSOM (buffered in ScriptSession)
-  ├─ 3. ScriptSession flush (mutations → ECS)
+  ├─ 1. Freeze the rendering timestamp. Update selected document timelines.
+  │     └─ Produce animation events, checkpoint microtasks, snapshot, sort and deliver.
+  ├─ 2. Invoke document animation frame callbacks with that timestamp (M4-13:#raf-tick).
+  │     └─ ScriptSession operations update ECS synchronously and deliver ordered effects.
+  ├─ 3. Prepare derived projections for style and layout at the checkpoint.
   │
   │  [FrameProducer — rendering side]
-  ├─ 4. AnimationEngine.tick(frame_time)
-  │     └─ Sample all animations, write ComputedStyle or queue compositor updates
+  ├─ 4. Sample effects at the frozen document time for style publication.
   ├─ 5. ResizeObserver notifications
   ├─ 6. IntersectionObserver notifications
   ├─ 7. StyleSystem.resolve()       ─ parallel (rayon)

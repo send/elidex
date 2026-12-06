@@ -304,6 +304,12 @@ fn parse_single_animation(input: &mut cssparser::Parser<'_, '_>) -> SingleAnimat
     }
 }
 
+const _: () = {
+    fn component<T: hecs::Component>() {}
+    let _ = component::<engine::ActiveAnimations>;
+    let _ = component::<timeline::DocumentTimeline>;
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
