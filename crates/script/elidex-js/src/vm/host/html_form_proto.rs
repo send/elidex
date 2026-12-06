@@ -25,12 +25,12 @@
 //!   `elements.length`).
 //!
 //! Methods:
-//! - `submit()` — no-op per WHATWG HTML §4.10.21.3 step 5
-//!   (from-submit-method=true skips event dispatch); navigation
-//!   deferred to slot `#11-form-navigation` (D-33 paired sweep).
+//! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
+//!   `submit` event for this method, then constructs the entry list if submission
+//!   proceeds. See `native_form_submit` for the current gap.
 //! - `requestSubmit(submitter?)` — fires cancelable `submit` event
 //!   then, if not cancelled, populates a `FormData` from controls
-//!   and fires the `formdata` event per HTML §4.10.21.4.  Submitter
+//!   and fires the `formdata` event per HTML §4.10.22.4.  Submitter
 //!   validation throws `TypeError` (non-submit-button) or
 //!   `NotFoundError` (not owned by this form) per spec.  Navigation
 //!   deferred to slot `#11-form-navigation`.
@@ -455,17 +455,11 @@ fn native_form_get_elements(
 // submit / requestSubmit / reset
 // ---------------------------------------------------------------------------
 
-/// `form.submit()` — WHATWG HTML §4.10.21.3 step 5
-/// (from-submit-method=true): no submit event, no formdata event
-/// fired (the spec algorithm sets a flag that short-circuits the
-/// event-dispatch arm and proceeds directly to navigation).
-///
-/// Navigation deferred to slot `#11-form-navigation` (D-33 paired
-/// sweep) — until that slot lands, this is observably a no-op:
-/// returns `undefined`, fires no events, performs no network
-/// request.  Spec-compliant for the event-observable surface; the
-/// navigation surface awaits the cooperative `elidex-shell` +
-/// `elidex-net` lifecycle.
+/// HTML §4.10.3 sets the submitted-from-submit() flag. HTML §4.10.22.3
+/// therefore skips interactive validation and the `submit` event. If submission
+/// reaches entry-list construction, HTML §4.10.22.4 still fires `formdata`.
+/// This binding currently returns after the receiver check, omitting entry-list
+/// construction and its event. Navigation is tracked by `#11-form-navigation`.
 fn native_form_submit(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -475,15 +469,15 @@ fn native_form_submit(
     Ok(JsValue::Undefined)
 }
 
-/// `form.requestSubmit(submitter?)` — WHATWG HTML §4.10.21.4 +
-/// §4.10.21.3 step 8.4-8.5.
+/// `form.requestSubmit(submitter?)` — HTML §4.10.3 (submitter checks), §4.10.22.3
+/// (submission) and §4.10.22.4 (entry-list construction).
 ///
 /// Algorithm:
 /// 1. Brand check (require form receiver).
 /// 2. If `submitter` argument is provided (non-null, non-undefined):
-///    - Step 2.1: must be a submit button (`is_submit_button`) →
+///    - HTML §4.10.3 step 1.1: must be a submit button (`is_submit_button`) →
 ///      otherwise throw `TypeError`.
-///    - Step 2.2: must be owned by this form (`is_form_owner`) →
+///    - HTML §4.10.3 step 1.2: must be owned by this form (`is_form_owner`) →
 ///      otherwise throw `NotFoundError` `DOMException`.
 /// 3. Dispatch cancelable `submit` event with `submitter` slot.
 ///    If a listener calls `preventDefault()` the submission is
@@ -569,7 +563,7 @@ fn native_form_request_submit(
     Ok(JsValue::Undefined)
 }
 
-/// `form.reset()` — HTML §4.10.21.5.
+/// `form.reset()` — HTML §4.10.23.
 ///
 /// Group β F-7 + F-8 fold:
 ///
