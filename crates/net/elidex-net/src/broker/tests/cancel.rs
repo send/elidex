@@ -424,8 +424,8 @@ impl elidex_plugin::NetworkMiddleware for GateMiddleware {
 /// Progress is conditional on the synchronous
 /// `NetworkMiddleware::on_request` returning: worker A stays inside
 /// `on_request` until the gate opens, and B can only run once A's
-/// worker is released.  Whether that is a contract is decided in slot
-/// `#11-network-middleware-hook-termination-contract`.
+/// worker is released. The test opens the gate independently of B, as required
+/// by the [`elidex_plugin::NetworkMiddleware`] callback contract.
 #[test]
 fn fetch_after_cancel_ack_is_not_refused_while_aborted_worker_lingers() {
     use super::super::handle::spawn_network_process_with_limit;

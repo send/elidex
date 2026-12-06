@@ -36,6 +36,33 @@ HEAD = "f97a540f" + "1" * 32
 OTHER = "f97a540f" + "2" * 32  # shares HEAD's first 8 digits
 TRIGGER = dt.datetime(2026, 12, 5, 10, 0, 0, tzinfo=dt.timezone.utc)
 
+# The CLI tests run the real argparse and main() in a child process on a fixed UTC clock: the
+# "trigger in the future" check compares against utcnow(), and on the host clock it decided some
+# cases by the date the suite ran (a 2026-12-05T10:00Z trigger turned red at that hour). The child
+# loads the script, replaces utcnow, and calls main() with the arguments; only the one-line
+# `if __name__ == "__main__"` block is left to test_head_must_be_the_full_lower_case_head_ref_oid,
+# whose cases are refused before any clock is read.
+CLI_NOW = "2026-01-02T00:00:00+00:00"
+CLI_BOOT = (
+    "import sys, datetime, importlib.util as u\n"
+    "s = u.spec_from_file_location('review_watch', sys.argv[1]); m = u.module_from_spec(s)\n"
+    "s.loader.exec_module(m)\n"
+    "now = datetime.datetime.fromisoformat(sys.argv[2])\n"
+    "m.utcnow = lambda: now\n"
+    "sys.exit(m.main(sys.argv[3:]))\n")
+
+
+def run_cli(*args, fixed_clock=True):
+    """(exit code, stdout lines) of the CLI on CLI_NOW; fixed_clock=False runs the file itself on the host clock.
+
+    The child ignores the parent's Python settings (-I: no PYTHON* variables, no user site) and runs
+    in UTF-8 mode (-X utf8), and its pipes are decoded as UTF-8: an inherited PYTHONIOENCODING
+    would otherwise change the bytes the child writes but not how they are read here."""
+    py = [sys.executable, "-I", "-X", "utf8"]
+    cmd = [*py, "-c", CLI_BOOT, SCRIPT, CLI_NOW, *args] if fixed_clock else [*py, SCRIPT, *args]
+    p = subprocess.run(cmd, capture_output=True, encoding="utf-8", timeout=60)
+    return p.returncode, p.stdout.strip().splitlines()
+
 
 def at(minutes):
     return rw._iso(TRIGGER + dt.timedelta(minutes=minutes))
@@ -653,7 +680,9 @@ class Control(unittest.TestCase):
 
     def test_control_end_to_end(self):
         out = io.StringIO()
-        with redirect_stdout(out):
+        # The same fixed clock as the CLI tests: build_config refuses a trigger later than utcnow().
+        clock = dt.datetime.fromisoformat(CLI_NOW)
+        with redirect_stdout(out), mock.patch.object(rw, "utcnow", lambda: clock):
             code = rw.main(["--control", "--pr", str(PR), "--head", HEAD,
                             "--trigger", "2026-01-01T00:00:00Z"], gh=rw.scripted_gh([state()], REPO, PR))
         self.assertEqual(code, rw.EXIT_WAKE, out.getvalue())
@@ -661,23 +690,29 @@ class Control(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    def cli(self, *args):
-        p = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, timeout=60)
-        return p.returncode, p.stdout.strip().splitlines()
+    # Every CLI run starts from a gh that cannot reach GitHub: a case that slips past its usage
+    # check then fails fast as a fetch failure instead of reading a live PR (argparse keeps the
+    # last value, so a test that names its own --gh still overrides this).
+    OFFLINE = ("--gh", "/nonexistent/gh", "--fetch-retries", "1", "--retry-delay", "0")
+
+    def cli(self, *args, fixed_clock=True):
+        return run_cli(*self.OFFLINE, *args, fixed_clock=fixed_clock)
 
     def test_head_must_be_the_full_lower_case_head_ref_oid(self):
+        # The file itself (its __main__ block) on the host clock: the head is refused before any time is read.
         for head in (HEAD[:7], HEAD[:39], HEAD.upper(), HEAD + "0", " " + HEAD, HEAD[:20] + "\n" + HEAD[20:],
                      "2026-12-05T10:00:00Z"):
             with self.subTest(head=head):
-                code, out = self.cli("--pr", "874", "--head", head, "--trigger", "2026-12-05T10:00:00Z")
+                code, out = self.cli("--pr", "874", "--head", head, "--trigger", "2026-12-05T10:00:00Z",
+                                     fixed_clock=False)
                 self.assertEqual(code, rw.EXIT_USAGE, out)
                 self.assertEqual(len(out), 1, out)
                 self.assertIn("headRefOid", out[0])
 
     def test_trigger_without_timezone_is_refused(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-12-05T10:00:00")
-        self.assertEqual(code, rw.EXIT_USAGE)
-        self.assertIn("no timezone", out[-1])
+        self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+        self.assertIn("--trigger: '2026-12-05T10:00:00' has no timezone", out[0])
 
     def test_after_before_the_trigger_is_usage(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T10:00:00Z",
@@ -686,11 +721,13 @@ class Cli(unittest.TestCase):
         self.assertIn("--after", out[0])
 
     def test_after_without_timezone_or_garbage_is_usage(self):
-        for after in ("2026-12-05T10:00:00", "soon", "0001-01-01T00:00:00+01:00"):
+        for after, said in (("2026-12-05T10:00:00", "has no timezone"), ("soon", "is not an ISO 8601 time"),
+                            ("0001-01-01T00:00:00+01:00", "is not representable in UTC")):
             with self.subTest(after=after):
                 code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T10:00:00Z",
                                      "--after", after)
                 self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+                self.assertIn(f"--after: {after!r} {said}", out[0])
 
     def test_after_equal_to_or_after_the_trigger_is_accepted(self):
         for after in ("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"):
@@ -701,7 +738,10 @@ class Cli(unittest.TestCase):
                 self.assertEqual(code, rw.EXIT_FETCH_FAILED, out)
 
     def test_every_echoed_value_stays_on_one_line(self):
-        for extra in (("--trigger", "2026-12-05T10:00:00\nZ"), ("--trigger", "2026\r12\u20285"),
+        # Past dates only: a future trigger is refused for being in the future, which would hide
+        # whether the shape check refused it (a 2026-12-05T10:00Z trigger went red at that hour).
+        for extra in (("--trigger", "2026-01-01T10:00:00\nZ"), ("--trigger", "2026-01-01T10:00:00\n+00:00"),
+                      ("--trigger", "2026\r12\u20285"),
                       ("--trigger", "2026-01-01T10:00:00Z", "--after", "x\ny")):
             with self.subTest(extra=extra):
                 args = ["--pr", "874", "--head", HEAD]
@@ -709,10 +749,22 @@ class Cli(unittest.TestCase):
                     args += ["--trigger", "2026-01-01T10:00:00Z"]
                 code, out = self.cli(*args, *extra)
                 self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+                self.assertIn(f"{extra[-2]}: {extra[-1]!r} is not an ISO 8601 time", out[0])
+
+    def test_times_fromisoformat_takes_but_the_shape_refuses(self):
+        for value in ("2026-01-01T10:00:00\n+00:00", "2026-01-01 10:00:00Z", "2026-01-01T10:00Z",
+                      "20260101T100000Z", "2026-01-01T10:00:00+0000", "２０２６-01-01T10:00:00Z"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    rw.parse_time(value, "t")
+        for value in ("2026-01-01T10:00:00Z", "2026-01-01T10:00:00.5+09:00"):
+            with self.subTest(value=value):
+                rw.parse_time(value, "t")
 
     def test_unrepresentable_trigger_is_usage_not_a_crash(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "0001-01-01T00:00:00+01:00")
         self.assertEqual((code, len(out)), (rw.EXIT_USAGE, 1), out)
+        self.assertIn("--trigger: '0001-01-01T00:00:00+01:00' is not representable in UTC", out[0])
 
     def test_trigger_in_the_future_is_refused(self):
         code, out = self.cli("--pr", "874", "--head", HEAD, "--trigger", "2999-01-01T00:00:00Z")
@@ -744,10 +796,8 @@ class TimingArguments(unittest.TestCase):
     """Cadence and deadline are finite, positive and representable; the retry delay finite, not negative."""
 
     def cli(self, *extra):
-        p = subprocess.run([sys.executable, SCRIPT, "--pr", "874", "--head", HEAD, "--trigger",
-                            "2026-01-01T00:00:00Z", "--gh", "/nonexistent/gh", "--fetch-retries", "1",
-                            "--retry-delay", "0", *extra], capture_output=True, text=True, timeout=60)
-        return p.returncode, p.stdout.strip().splitlines()
+        return run_cli("--pr", "874", "--head", HEAD, "--trigger", "2026-01-01T00:00:00Z", "--gh",
+                       "/nonexistent/gh", "--fetch-retries", "1", "--retry-delay", "0", *extra)
 
     def test_bad_values_are_usage(self):
         for extra in (("--interval", "-1"), ("--interval", "0"), ("--interval", "inf"),

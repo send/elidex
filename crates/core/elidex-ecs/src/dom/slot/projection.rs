@@ -171,14 +171,15 @@ impl EcsDom {
                         continue
                     }
                     Some(parent) if parent != host => {
-                        let (siblings, stop) = other_parents.entry(parent).or_insert_with(|| {
-                            let mut children = HashSet::new();
-                            let stop = self.walk_structural_children(parent, parent, |n| {
-                                children.insert(n);
-                            });
-                            (children, stop)
-                        });
-                        if siblings.contains(&child) {
+                        let (included, stop) = if let Some(prefix) = self.checked_prefix(parent) {
+                            prefix.membership(child)
+                        } else {
+                            other_parents
+                                .entry(parent)
+                                .or_insert_with(|| self.build_checked_prefix(parent))
+                                .membership(child)
+                        };
+                        if included {
                             continue;
                         }
                         *status = Err(stop

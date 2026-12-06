@@ -1973,6 +1973,7 @@ name = "elidex-ecs"
 version = "0.1.0"
 dependencies = [
  "elidex-plugin",
+ "hashbrown 0.17.1",
  "hecs",
  "indexmap",
  "url",

@@ -25,7 +25,8 @@
 // (see `tests_worker`); the binding is scoped to each test's locals.
 #![allow(unsafe_code)]
 
-use super::tests_worker::{eval_str_on, with_main_vm, with_worker_vm, WORKER_URL};
+use super::tests_worker::{eval_str_on, with_worker_vm, WORKER_URL};
+use super::tests_worker_parent::with_main_vm;
 
 /// A worker that never receives anything — every `postMessage` below fails during
 /// serialization, before dispatch.

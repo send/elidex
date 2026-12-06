@@ -200,7 +200,7 @@ impl EcsDom {
         let shadow_root_entity = self.spawn_node(NodeKind::DocumentFragment, shadow_root, owner);
 
         if !self.append_child(host, shadow_root_entity) {
-            let _ = self.world.despawn(shadow_root_entity);
+            self.despawn_with_link_revision(shadow_root_entity);
             return Err(ShadowAttachError::InvalidEntity);
         }
 

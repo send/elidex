@@ -380,10 +380,8 @@ impl NetworkProcessState {
     }
 
     /// A cancelled request releases its admission entry before acknowledgement.
-    /// The worker can still be returning from synchronous middleware. Queue
-    /// progress requires synchronous `NetworkMiddleware::on_request` and
-    /// `on_response` callbacks to return. Their termination contract is
-    /// tracked by #11-network-middleware-hook-termination-contract.
+    /// Its worker still occupies a slot until the synchronous hooks return
+    /// as required by [`elidex_plugin::NetworkMiddleware`].
     fn start_waiting_fetches(&mut self, client: &Arc<NetClient>) {
         while self.active_workers < self.max_concurrent_fetches {
             let Some((cid, fetch_id, request, cancel)) = self.waiting.pop_front() else {

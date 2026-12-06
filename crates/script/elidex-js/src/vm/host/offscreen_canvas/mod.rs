@@ -27,9 +27,9 @@
 //! *identity* (`oc.getContext('2d') === …`) is interned via the
 //! wrapper-identity seam under
 //! [`WrapperKind::OffscreenCanvas2dContext`]
-//! — a 1-variant seam extension parallel to D-21's `Canvas2dContext`. Brand
-//! checks read `NodeKind::OffscreenCanvas` from the entity (mirror of
-//! `worker.rs::require_worker`).
+//! parallel to the regular canvas context registration. The primary wrapper checks
+//! the OffscreenCanvas node kind. The rendering context checks its registered
+//! ObjectId and the entity's Canvas2dContext component.
 
 #![cfg(feature = "engine")]
 
@@ -234,23 +234,7 @@ fn require_offscreen_canvas(
             "Failed to execute '{method}' on 'OffscreenCanvas': Illegal invocation"
         ))
     };
-    let JsValue::Object(id) = this else {
-        return Err(illegal());
-    };
-    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
-        return Err(illegal());
-    };
-    let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    // Reject the OC2D context wrapper, which shares the OC entity in its
-    // entity_bits but is not the OC element wrapper (mirror of the
-    // require_canvas_element reverse-exclusion in canvas/mod.rs).
-    if ctx.vm.get_wrapper(WrapperKey::entity(
-        entity,
-        WrapperKind::OffscreenCanvas2dContext,
-    )) == Some(id)
-    {
-        return Err(illegal());
-    }
+    let entity = super::event_target::entity_from_this(ctx, this).ok_or_else(illegal)?;
     let kind = ctx
         .host()
         .dom()
@@ -265,35 +249,19 @@ fn require_offscreen_canvas(
     }
 }
 
-/// Resolve `this` to the backing OC entity if it brands as an
-/// `OffscreenCanvasRenderingContext2D` (i.e. it is the seam-interned
-/// [`WrapperKind::OffscreenCanvas2dContext`] wrapper for its entity).
+/// Read the canvas entity from an OffscreenCanvasRenderingContext2D for the bound document.
 pub(super) fn require_offscreen_canvas_2d_context(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
 ) -> Result<Entity, VmError> {
-    let illegal = || {
-        VmError::type_error(format!(
-            "Failed to execute '{method}' on 'OffscreenCanvasRenderingContext2D': Illegal invocation"
-        ))
-    };
-    let JsValue::Object(id) = this else {
-        return Err(illegal());
-    };
-    let ObjectKind::HostObject { entity_bits } = ctx.vm.get_object(id).kind else {
-        return Err(illegal());
-    };
-    let entity = Entity::from_bits(entity_bits).ok_or_else(illegal)?;
-    if ctx.vm.get_wrapper(WrapperKey::entity(
-        entity,
+    super::canvas::require_2d_context(
+        ctx,
+        this,
+        method,
         WrapperKind::OffscreenCanvas2dContext,
-    )) == Some(id)
-    {
-        Ok(entity)
-    } else {
-        Err(illegal())
-    }
+        "OffscreenCanvasRenderingContext2D",
+    )
 }
 
 // ---------------------------------------------------------------------------
