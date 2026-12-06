@@ -76,6 +76,7 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
     re_render(&mut p);
     let target = p.dom.query_by_tag("div")[0];
     let frame = origin + Duration::from_millis(4500);
+    assert!(p.advance_animation_frame(origin + Duration::from_millis(3500)));
     assert!(p.advance_animation_frame(frame));
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='si') throw Error(trace); new MutationObserver(records=>{document.body.setAttribute('operations',records.map(r=>r.attributeName).join(','))}).observe(t,{attributes:true,attributeFilter:['data-first','title']}); t.setAttribute('data-first','1'); t.setAttribute('title','sample'); if(t.getAttribute('title')!=='sample') throw Error('not synchronous');");
     re_render(&mut p);

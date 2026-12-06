@@ -318,9 +318,6 @@ pub(crate) fn sync_css_animations(
     }
 
     enqueue_events(&result.dom, result.document, cancel_events);
-    if let Some(time) = timeline_time {
-        result.produce_animation_events(time);
-    }
 }
 
 fn has_repeated_names(names: &[&str]) -> bool {

@@ -349,11 +349,14 @@ impl ActiveAnimations {
             if events.len() >= MAX_EVENTS_PER_TICK {
                 break;
             }
-            if anim.start_time.is_none() || anim.play_state() == crate::style::PlayState::Paused {
+            let Some(origin) = anim.start_time else {
                 continue;
+            };
+            let paused = anim.play_state() == crate::style::PlayState::Paused;
+            if !paused {
+                anim.elapsed += dt;
             }
-            let elapsed = anim.elapsed + dt;
-            let active_time = elapsed - f64::from(anim.delay());
+            let active_time = anim.elapsed - f64::from(anim.delay());
             let total = Self::total_active_duration(anim);
             let phase = if active_time < 0.0 {
                 AnimationPhase::Before
@@ -364,24 +367,28 @@ impl ActiveAnimations {
                 let iteration = (active_time / f64::from(anim.duration())).floor() as u32;
                 AnimationPhase::Active(iteration)
             };
-            if anim.phase == AnimationPhase::After && phase == AnimationPhase::After {
-                continue;
-            }
-            anim.elapsed = elapsed;
-            let previous = std::mem::replace(&mut anim.phase, phase);
+            let previous = anim.last_frame_phase.replace(phase).unwrap_or(Before);
+            let timing_edit = anim.timing_edit.take();
             // CSS Animations 2 §5.1 compares consecutive sampled phases. The
             // elapsed time for a skipped iteration is the last crossed boundary.
             let start = f64::from(-anim.delay()).clamp(0.0, total);
             let mut emit = |kind, elapsed_time: f64| {
+                let boundary = origin + (f64::from(anim.delay()) + elapsed_time).max(0.0);
+                // VM-defined scheduling for timing edits. A boundary crossed by
+                // the edit occurred at the edit instant. Its payload still uses
+                // CSS Animations 2 §5.1 interval time, including on a reverse crossing.
+                let scheduled = match timing_edit {
+                    Some(edit) if paused || boundary > origin + anim.elapsed => edit,
+                    Some(edit) => boundary.max(edit),
+                    None => boundary,
+                };
                 events.push((
                     entity,
                     AnimationEvent::Animation(AnimationEventData {
                         kind,
                         list_position: anim.list_position,
                         instance: anim.id,
-                        scheduled: anim
-                            .start_time
-                            .map(|t| t + (f64::from(anim.delay()) + elapsed_time).max(0.0)),
+                        scheduled: Some(scheduled),
                         name: anim.name().to_string(),
                         elapsed_time,
                     }),
@@ -448,6 +455,9 @@ impl ActiveAnimations {
                 continue;
             };
             let spec = style.animation_spec(position);
+            if spec != anim.spec {
+                anim.timing_edit = time;
+            }
             if anim.play_state() == crate::style::PlayState::Paused
                 && spec.play_state != anim.play_state()
             {
@@ -474,7 +484,16 @@ impl ActiveAnimations {
         !self.transitions.is_empty() || !self.animations.is_empty()
     }
 
-    /// Whether advancing the clock can change this target.
+    /// A paused or filled effect also needs one comparison after a timing edit.
+    pub fn needs_frame_sample(&self) -> bool {
+        self.has_running()
+            || self
+                .animations
+                .iter()
+                .any(|a| a.last_frame_phase.is_none() || a.timing_edit.is_some())
+    }
+
+    /// Whether advancing playback time can change this target.
     pub fn has_running(&self) -> bool {
         self.transitions.iter().any(|t| !t.finished)
             || self

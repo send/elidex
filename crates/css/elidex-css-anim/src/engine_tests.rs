@@ -244,9 +244,12 @@ fn engine_paused_animation() {
     let anim = AnimationInstance::new(&spec, 0.0);
     engine.add_animation(1, anim);
 
-    // Paused: should not advance
+    // The first frame observes the active phase at held time zero.
     let events = tick(&mut engine, 2.0);
-    assert!(events.is_empty());
+    assert!(matches!(&events[..], [(_, AnimationEvent::Animation(a))]
+        if a.kind == AnimationEventKind::Start && a.elapsed_time == 0.0));
+    assert!(tick(&mut engine, 2.0).is_empty());
+    assert_eq!(engine.active_animations()[0].hold_time(), Some(0.0));
     assert!(engine.has_active());
 }
 

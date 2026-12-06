@@ -236,7 +236,11 @@ impl PipelineResult {
     }
 
     pub(crate) fn needs_animation_frame(&self) -> bool {
-        self.has_running_animations()
+        self.dom
+            .world()
+            .query::<&ActiveAnimations>()
+            .iter()
+            .any(|t| t.document == self.document.to_bits().get() && t.needs_frame_sample())
             || self
                 .dom
                 .world()

@@ -2,6 +2,73 @@
 use super::*;
 
 #[test]
+fn paused_survivor_retimes_at_held_time() {
+    use elidex_css_anim::engine::AnimationEventKind::End;
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes a {from {opacity:0} to {opacity:1}} @keyframes b {from {opacity:1} to {opacity:0}} div {animation-name:a,b;animation-duration:1s,8s;animation-iteration-count:10,1} .paused {animation-play-state:running,paused} .swap {animation-name:b,a;animation-play-state:paused,running;animation-iteration-count:1,10}");
+    let origin = clock(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "paused");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(3));
+    p.dom.set_attribute(target, "class", "swap");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(4));
+    let seen: Vec<_> = frames(&p)
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            AnimationEvent::Animation(a) if a.name == "b" => Some((a.kind, a.elapsed_time)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seen, [(End, 1.0)]);
+}
+
+#[test]
+fn delay_edit_after_to_before_event_order() {
+    use elidex_css_anim::engine::AnimationEventKind::{End, Start};
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes a {from {opacity:0} to {opacity:1}} div {animation-name:a;animation-duration:1s;animation-fill-mode:forwards} .later {animation-delay:10s}");
+    let origin = clock(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "later");
+    re_render(&mut p);
+    assert!(
+        p.needs_animation_frame(),
+        "retiming the only filled effect requests a sample"
+    );
+    p.advance_animation_frame(origin + Duration::from_secs(3));
+    let seen: Vec<_> = frames(&p)
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            AnimationEvent::Animation(a) => Some((a.kind, a.elapsed_time, a.scheduled)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seen, [(Start, 1.0, Some(2.0)), (End, 0.0, Some(2.0))]);
+}
+
+#[test]
+fn two_restyles_between_frames() {
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes a {from {opacity:0} to {opacity:1}} div {animation-name:a;animation-duration:10s;animation-iteration-count:5;animation-timing-function:linear} .short {animation-duration:1s}");
+    let origin = clock(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    let target = p.dom.query_by_tag("div")[0];
+    for (class, opacity) in [("short", 0.0), ("long", 0.2)] {
+        p.dom.set_attribute(target, "class", class);
+        re_render(&mut p);
+        assert!(
+            (p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity - opacity).abs() < 1e-5
+        );
+    }
+    p.advance_animation_frame(origin + Duration::from_secs(3));
+    assert!(frames(&p).is_empty(), "{:?}", frames(&p));
+}
+
+#[test]
 fn reordering_distinct_running_effects_changes_the_published_winner() {
     let mut p = crate::build_pipeline_interactive(
         "<div></div>",
@@ -70,6 +137,7 @@ fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
         eval(&mut pipeline, "var t=document.getElementById('target'); t.setAttribute('events',''); for(const kind of ['animationstart','animationiteration','animationend','animationcancel','transitionrun','transitionstart','transitionend','transitioncancel']) t.addEventListener(kind,e=>t.setAttribute('events',t.getAttribute('events')+e.type+';'));");
         pipeline.dom.set_attribute(target, "class", "run");
         re_render(&mut pipeline);
+        pipeline.produce_animation_events(0.0);
         pipeline.produce_animation_events(1.0);
         pipeline
             .dom

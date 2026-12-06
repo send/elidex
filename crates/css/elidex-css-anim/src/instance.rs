@@ -28,7 +28,10 @@ pub struct AnimationInstance {
     pub(crate) elapsed: f64,
     /// The time at which this animation was started (document time).
     pub(crate) start_time: Option<f64>,
-    pub(crate) phase: AnimationPhase,
+    /// Event baseline from the last rendering opportunity that sampled this effect.
+    pub(crate) last_frame_phase: Option<AnimationPhase>,
+    /// Frozen document time at which the current playback parameters took effect.
+    pub(crate) timing_edit: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +56,8 @@ impl AnimationInstance {
             spec: spec.clone(),
             elapsed: 0.0,
             start_time,
-            phase: AnimationPhase::Before,
+            last_frame_phase: None,
+            timing_edit: None,
         }
     }
 
@@ -125,7 +129,7 @@ impl AnimationInstance {
     /// Whether the animation has finished.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.phase == AnimationPhase::After
+        self.last_frame_phase == Some(AnimationPhase::After)
     }
 
     /// Compute the current iteration progress (0.0..=1.0), accounting for
@@ -175,7 +179,7 @@ impl AnimationInstance {
                     let raw = if (iteration_n - iteration_n.round()).abs() < 1e-6 {
                         1.0
                     } else {
-                        ((active_time % dur) / dur) as f32
+                        iteration_n.fract()
                     };
                     // CSS Animations §3.9: directed progress (timing applied per-interval).
                     Some(self.directed_progress(final_iteration, raw))
