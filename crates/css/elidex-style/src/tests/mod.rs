@@ -6,6 +6,7 @@ use elidex_ecs::{Attributes, ElementState, PseudoElementMarker, ShadowRootMode, 
 use elidex_plugin::{BorderStyle, CssColor, CssValue, Dimension, Display, Overflow, Position};
 
 mod cascade;
+pub(crate) mod entered_children;
 mod flex_grammar;
 mod item_display;
 mod overflow_propagation;

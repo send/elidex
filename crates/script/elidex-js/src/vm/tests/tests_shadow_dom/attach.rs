@@ -793,6 +793,29 @@ fn reactivated_manual_input_is_live_before_republication() {
 }
 
 #[test]
+fn slot_transfer_keeps_old_slots_text_member() {
+    let result = run(&format!(
+        "{}{}",
+        super::MANUAL_SLOT_PRELUDE,
+        "
+        var second = document.createElement('slot');
+        sr.appendChild(second);
+        var t = document.createTextNode('value');
+        host.appendChild(t);
+        slot.assign(child,child,t);
+        var nodes = slot.assignedNodes(), elements = slot.assignedElements();
+        second.assign(child);
+        var old = slot.assignedNodes(), fresh = second.assignedNodes();
+        nodes.length === 2 && nodes[0] === child && nodes[1] === t &&
+          elements.length === 1 && elements[0] === child &&
+          old.length === 1 && old[0] === t && fresh.length === 1 &&
+          fresh[0] === child ? 'ok' : 'wrong'
+        "
+    ));
+    assert_eq!(result, "ok");
+}
+
+#[test]
 fn slot_attribute_publishes_newly_eligible_manual_member() {
     assert_eq!(
         run("

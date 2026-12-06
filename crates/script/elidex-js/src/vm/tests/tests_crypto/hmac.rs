@@ -434,17 +434,15 @@ fn generate_key_runaway_usages_iterator_is_capped() {
 }
 
 #[test]
-fn generate_key_usages_iterator_close_error_takes_precedence() {
-    // Hl17E / ECMA-262 §7.4.11: when an element fails conversion AND the
-    // iterator's `.return()` throws, the `.return()` error wins over the
-    // element error.
+fn generate_key_usages_preserves_element_conversion_error() {
+    // Web IDL §3.2.21.1 step 3.3 propagates the invalid usage's TypeError.
     let src = "globalThis.r = 'pending'; \
          const it = { [Symbol.iterator]() { return { \
              next() { return {value:'not-a-usage', done:false}; }, \
              return() { throw new Error('return threw'); } }; } }; \
          crypto.subtle.generateKey({name:'HMAC', hash:'SHA-256'}, true, it) \
-           .then(() => { globalThis.r = 'resolved'; }, e => { globalThis.r = 'err:' + e.message; });";
-    assert_eq!(eval_global_string(src, "r"), "err:return threw");
+           .then(() => { globalThis.r = 'resolved'; }, e => { globalThis.r = e.name; });";
+    assert_eq!(eval_global_string(src, "r"), "TypeError");
 }
 
 #[test]

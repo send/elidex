@@ -27,6 +27,7 @@ fn style_visits(dom: &mut EcsDom, subject: Entity) -> usize {
 
 #[test]
 fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
+    let _trace = entered_children::Recording::start();
     for (combinator, important, expected_color) in [
         (">", "", CssColor::RED),
         (">", "!important", CssColor::BLUE),
@@ -95,6 +96,7 @@ fn forwarded_leaf_keeps_origin_contexts_and_direct_inheritance() {
 
 #[test]
 fn fallback_alias_ends_at_document_slot() {
+    let _trace = entered_children::Recording::start();
     let (mut dom, _, _, body) = build_simple_dom();
     let host = append_element(&mut dom, body, "section");
     let root = setup_shadow_with_style(
@@ -112,14 +114,21 @@ fn fallback_alias_ends_at_document_slot() {
     assert_eq!(dom.assigned_nodes(outer, true), [t, f]);
     assert_eq!(get_style(&dom, f).display, Display::None);
     assert!(dom.append_child(host, inner));
-    resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-    assert_eq!(dom.assigned_nodes(outer, true), [inner]);
-    for flatten in [false, true] {
-        assert!(dom.assigned_nodes(inner, flatten).is_empty());
+    let document_sheet = parse_stylesheet(
+        "slot::slotted(li){display:none} li {color:blue}",
+        Origin::Author,
+    );
+    for _ in 0..2 {
+        resolve_styles(&mut dom, &[&document_sheet], Size::new(800.0, 600.0));
+        assert_eq!(dom.assigned_nodes(outer, true), [inner]);
+        for flatten in [false, true] {
+            assert!(dom.assigned_nodes(inner, flatten).is_empty());
+        }
+        assert_eq!(dom.flat_tree_parent(f), Some(inner));
+        assert_eq!(get_style(&dom, inner).display, Display::Block);
+        assert_eq!(get_style(&dom, f).color, CssColor::BLUE);
+        assert_eq!(get_style(&dom, f).display, Display::ListItem);
     }
-    assert_eq!(dom.flat_tree_parent(f), Some(inner));
-    assert_eq!(get_style(&dom, inner).display, Display::Block);
-    assert_eq!(get_style(&dom, f).display, Display::ListItem);
 }
 
 #[test]
@@ -214,6 +223,7 @@ fn assert_competing_display_rules(
 
 #[test]
 fn nested_slot_display_matches_umbrella_cells() {
+    let _trace = entered_children::Recording::start();
     for (a_css, b_css, fallback, competing, expected) in [
         (
             "",
@@ -264,17 +274,19 @@ fn nested_slot_display_matches_umbrella_cells() {
             if !present {
                 assert!(dom.destroy_entity(leaf));
             }
-            resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
-            assert_eq!(dom.assigned_nodes(far, false), [near]);
-            if present {
-                assert_eq!(dom.assigned_nodes(far, true), [leaf]);
-                assert_eq!(get_style(&dom, leaf).display, expected);
-            } else {
-                assert!(dom.assigned_nodes(far, true).is_empty());
+            for _ in 0..2 {
+                resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+                assert_eq!(dom.assigned_nodes(far, false), [near]);
+                if present {
+                    assert_eq!(dom.assigned_nodes(far, true), [leaf]);
+                    assert_eq!(get_style(&dom, leaf).display, expected);
+                } else {
+                    assert!(dom.assigned_nodes(far, true).is_empty());
+                }
+                let style = get_style(&dom, near);
+                assert_eq!(style.display, Display::Contents);
+                assert!(style.counter_increment.is_empty());
             }
-            let style = get_style(&dom, near);
-            assert_eq!(style.display, Display::Contents);
-            assert!(style.counter_increment.is_empty());
         }
     }
 }
