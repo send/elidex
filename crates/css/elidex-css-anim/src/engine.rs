@@ -99,13 +99,13 @@ impl AnimationEngine {
     pub fn keyframe_values_for_target(
         &self,
         name: &str,
-        progress: f64,
+        sample: impl Into<crate::instance::KeyframeSample>,
         anim_timing: Option<&crate::timing::TimingFunction>,
         target: &KeyframeTarget<'_>,
     ) -> Vec<(String, elidex_plugin::CssValue)> {
-        let progress = progress.clamp(0.0, 1.0);
-        self.indexed_rule(name)
-            .map_or_else(Vec::new, |rule| rule.sample(progress, anim_timing, target))
+        self.indexed_rule(name).map_or_else(Vec::new, |rule| {
+            rule.sample(sample.into(), anim_timing, target)
+        })
     }
 
     /// Retain standalone rules referenced by any live target.

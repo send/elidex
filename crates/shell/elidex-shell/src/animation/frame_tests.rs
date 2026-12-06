@@ -45,6 +45,51 @@ fn frames(p: &PipelineResult) -> Vec<(u64, AnimationEvent)> {
 }
 
 #[test]
+fn backwards_fill_uses_the_starting_keyframe_until_active_start() {
+    for (direction, fill, from, timing, before, active) in [
+        (
+            "normal",
+            "backwards",
+            "opacity:0;animation-timing-function:steps(2, jump-start)",
+            "linear",
+            0.0,
+            0.5,
+        ),
+        (
+            "alternate",
+            "both",
+            "opacity:0;animation-timing-function:steps(2, jump-start)",
+            "linear",
+            0.0,
+            0.5,
+        ),
+        ("reverse", "backwards", "opacity:0", "linear", 1.0, 1.0),
+        (
+            "normal",
+            "none",
+            "opacity:0;animation-timing-function:steps(2, jump-start)",
+            "linear",
+            1.0,
+            0.5,
+        ),
+    ] {
+        let css = format!("@keyframes fade {{from {{{from}}} to {{opacity:1}}}} div {{animation-name:fade;animation-duration:1s;animation-delay:1s;animation-direction:{direction};animation-fill-mode:{fill};animation-timing-function:{timing}}}");
+        let mut p = build_pipeline_interactive("<div></div>", &css);
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        for (millis, expected) in [(500, before), (1000, active)] {
+            p.advance_animation_frame(origin + Duration::from_millis(millis));
+            apply_active_animations(&mut p);
+            assert_eq!(
+                p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
+                expected,
+                "{direction} at {millis}ms"
+            );
+        }
+    }
+}
+
+#[test]
 fn frame_time_is_relative_to_the_existing_global_clock() {
     let mut p = build_pipeline_interactive("<body></body>", "");
     let before = p.runtime.eval_f64("performance.now()");
