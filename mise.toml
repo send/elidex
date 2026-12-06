@@ -150,7 +150,9 @@ depends = ["check", "check-default", "lint", "test-all", "doc", "deny", "trip-wi
 # 2026.12.3 did not start it (observed 2026-12-06: a red tools-test run logged no ci-sweep line);
 # mise's depends_post-on-failure rule has changed between releases and mise.toml pins no version.
 # Trade-off: a run of red rounds is not swept until the next green run; run `mise run ci-sweep`
-# on its own between rounds if target/ grows meanwhile.
+# on its own between rounds if target/ grows meanwhile. Not covered here: a lane whose worktrees
+# share one target dir (Codex lanes) can sweep artifacts of a cargo run outside `mise run` in a
+# sibling worktree; that, and growth during red rounds, belong to #11-local-ci-exclusive-lock.
 depends_post = ["ci-sweep"]
 
 [tasks.bench]
