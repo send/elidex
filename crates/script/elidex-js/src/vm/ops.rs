@@ -675,6 +675,14 @@ impl VmInner {
             Some(result) => self.resolve_property(result, iter_val)?,
             None => return Err(VmError::type_error("iterator.next is not defined")),
         };
+        self.iter_next_with_method(iter_val, next_fn)
+    }
+
+    pub(crate) fn iter_next_with_method(
+        &mut self,
+        iter_val: JsValue,
+        next_fn: JsValue,
+    ) -> Result<Option<JsValue>, VmError> {
         let result = self.call_value(next_fn, iter_val, &[])?;
         let JsValue::Object(result_id) = result else {
             return Err(VmError::type_error("iterator.next() must return an object"));
