@@ -10,7 +10,25 @@ Draft for structural review at base 71b725fb. PM 1518 / 1524 assigned the findin
 | [Split operation](2026-12-text-characterdata-split.md) | Required argument, exception identity, two exact halves and ordered updates agree through script and the shared operation. | Code-unit PR landed. |
 | [Text interface](2026-12-text-characterdata-interface.md) | Window exposes both interface objects, CDATA inherits CharacterData, and wholeText concatenates adjacent Text data without losing units. | Code-unit PR landed. Schedule after split for the full public acceptance test. |
 
-PM sends the umbrella for structural review and starts independent plan-review for each implementation PR. Recheck its plan against the landed predecessors before coding. Close the slot after all three pass their public controls. isConnected follows separately.
+PM 1630 transfers `#11-dom-text-code-unit-fidelity` (PM 1316, plan required) from L3 to DOM-Codex. PR 1 owns its storage remedy, including exact CharacterData Range slicing. L3 had not started this remedy before the PM 1611 pause. Within the binding slot, only IMP 5 (splitting a surrogate pair) requires new storage. The other findings keep their existing PR assignments so each public entry lands with its complete acceptance tests.
+
+PR 1 changes the CharacterData producers, their shared script transport, saved old values and all dependent readers together. A second live storage path would make the answer depend on which producer created a node. The PM 1396 attribute-value facet stays open on the storage slot for DOM-Codex to migrate attribute values and set/get marshalling to the same DOMString type. Form-control selection retains its own receiver, `#11-selection-mid-surrogate-fidelity`. Close the binding slot after all three public controls pass; track the storage slot separately until its attribute facet also passes.
+
+### Storage decision and the rendering boundary
+
+Web IDL specifies a sequence of units. Three physical forms can preserve it. The following costs follow from the representations; they are not benchmark results.
+
+| Form | Unit operations | Scalar readers and ECS ownership | Decision |
+|---|---|---|---|
+| UTF-16 sequence | Length and indexed unit lookup are constant time. | An ASCII source requires two bytes of payload per unit and conversion to UTF-8 for each rendering pass. Caching a second payload requires invalidation. | Useful for unit-heavy workloads. Repeated scalar reads of well-formed text rule it out as the sole form here. |
+| Generalized UTF-8 preserving isolated surrogates | Computing a unit offset requires decoding and a half-pair case. | Well-formed bytes can be borrowed as text after validating them or maintaining proof of validity. Mutation and concatenation need an encoding invariant across adjacent surrogate halves. | Preserves compact scalar text but introduces an encoding and validity machinery shared by every producer. |
+| One DOMString with two private forms | Well-formed text uses String; data containing isolated surrogates uses UTF-16 units. Scalar-form unit offsets require a scan. | Rendering borrows the existing scalar string on the common path. The units form projects on demand. Only one payload is authoritative per value. | Selected. It preserves exact DOM observations and the scalar read path using existing Rust representations. The type owns transitions and projection. |
+
+At 71b725fb, `git grep -n -w TextContent 71b725fb -- '*.rs' | rg '^71b725fb:crates/'` finds 211 lines across 15 crates, including writers, tests and presence checks. Layout inline collection and accessible-name computation read scalar text. All scalar consumers call one projection on DOMString; it returns borrowed or owned text and keeps no cache. DOM-facing consumers use the exact unit operations. See the units plan for the producer and consumer census.
+
+X33 render-constructs BX-3 moves the generated-content producer from the pseudo entity to data on the originating element. At this base `crates/css/elidex-style/src/generated_content.rs:161` writes scalar text to the pseudo's TextContent. Whichever PR lands second adapts that producer at its then-current location. Neither requires the other to land first. PM coordinates the rendering crate changes with Layout and L1.
+
+PM sends the umbrella for structural review and starts independent plan-review for each implementation PR. Recheck its plan against the landed predecessors before coding. isConnected follows separately.
 
 ## §2. Coupled invariants
 
