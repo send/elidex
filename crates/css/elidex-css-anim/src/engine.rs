@@ -151,28 +151,13 @@ impl ActiveAnimations {
         // Per CSS Transitions §5.3, replacing a running transition fires
         // transitioncancel on the old transition.
         transitions.retain(|t| {
-            if t.property == transition.property && !t.finished {
-                if !t.run_event_dispatched {
-                    let initial = f64::from(-t.delay).clamp(0.0, f64::from(t.duration));
-                    push_transition_event(
-                        &mut cancel_events,
-                        entity,
-                        TransitionEventKind::Run,
-                        t,
-                        initial,
-                    );
-                }
-                push_transition_event(
-                    &mut cancel_events,
-                    entity,
-                    TransitionEventKind::Cancel,
-                    t,
-                    (t.elapsed - f64::from(t.delay)).clamp(0.0, f64::from(t.duration)),
-                );
-                false
-            } else {
-                t.property != transition.property
+            if t.property != transition.property {
+                return true;
             }
+            if !t.finished {
+                push_transition_cancellation(&mut cancel_events, entity, t);
+            }
+            false
         });
         transitions.push(transition);
         cancel_events
@@ -532,25 +517,7 @@ impl ActiveAnimations {
     pub fn cancel_all(&mut self, entity: EntityId) -> Vec<(EntityId, AnimationEvent)> {
         let mut events = self.cancel_animations(entity);
         for trans in self.transitions.drain(..).filter(|t| !t.finished) {
-            let elapsed =
-                (trans.elapsed - f64::from(trans.delay)).clamp(0.0, f64::from(trans.duration));
-            if !trans.run_event_dispatched {
-                let initial = f64::from(-trans.delay).clamp(0.0, f64::from(trans.duration));
-                push_transition_event(
-                    &mut events,
-                    entity,
-                    TransitionEventKind::Run,
-                    &trans,
-                    initial,
-                );
-            }
-            push_transition_event(
-                &mut events,
-                entity,
-                TransitionEventKind::Cancel,
-                &trans,
-                elapsed,
-            );
+            push_transition_cancellation(&mut events, entity, &trans);
         }
         events
     }
@@ -597,6 +564,33 @@ impl ActiveAnimations {
         });
         events
     }
+}
+
+fn push_transition_cancellation(
+    events: &mut Vec<(EntityId, AnimationEvent)>,
+    entity: EntityId,
+    transition: &TransitionInstance,
+) {
+    let delay = f64::from(transition.delay);
+    let duration = f64::from(transition.duration);
+    if !transition.run_event_dispatched {
+        let initial = (-delay).clamp(0.0, duration);
+        push_transition_event(
+            events,
+            entity,
+            TransitionEventKind::Run,
+            transition,
+            initial,
+        );
+    }
+    let elapsed = (transition.elapsed - delay).clamp(0.0, duration);
+    push_transition_event(
+        events,
+        entity,
+        TransitionEventKind::Cancel,
+        transition,
+        elapsed,
+    );
 }
 
 /// Push a transition event to the events list.

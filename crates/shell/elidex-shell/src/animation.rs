@@ -158,29 +158,24 @@ pub(crate) fn detect_and_start_transitions(
     }
 
     // Handle entities that newly gained AnimStyle (were not in old_styles).
-    let old_bits: std::collections::HashSet<u64> =
-        old_styles.iter().map(|&(bits, _, _)| bits).collect();
     let new_styles: Vec<_> = result
         .dom
         .world()
         .query::<(Entity, &AnimStyle)>()
         .iter()
-        .filter(|(entity, _)| result.dom.node_document(*entity) == Some(result.document))
-        .map(|(entity, style)| (entity, style.clone()))
+        .filter_map(|(entity, style)| {
+            let baseline = old_computed_no_anim.get(&entity.to_bits().get())?;
+            if style.transition_property.is_empty()
+                || !eligible_for_effects(&result.dom, entity, result.document)
+            {
+                return None;
+            }
+            Some((entity, baseline, style.clone()))
+        })
         .collect();
-    for (entity, new_anim_style) in &new_styles {
-        let bits = entity.to_bits().get();
-        if old_bits.contains(&bits)
-            || new_anim_style.transition_property.is_empty()
-            || !eligible_for_effects(&result.dom, *entity, result.document)
-        {
-            continue;
-        }
-        let Some(old_computed) = old_computed_no_anim.get(&bits) else {
-            continue;
-        };
+    for (entity, old_computed, new_anim_style) in new_styles {
         let new_computed = {
-            let Ok(c) = result.dom.world().get::<&ComputedStyle>(*entity) else {
+            let Ok(c) = result.dom.world().get::<&ComputedStyle>(entity) else {
                 continue;
             };
             ComputedStyle::clone(&c)
@@ -188,11 +183,11 @@ pub(crate) fn detect_and_start_transitions(
         let prop_sources: &[&[TransitionProperty]] = &[&new_anim_style.transition_property];
 
         detect_changed_and_add(
-            bits,
+            entity.to_bits().get(),
             old_computed,
             &new_computed,
             prop_sources,
-            new_anim_style,
+            &new_anim_style,
             registry,
             &mut result.dom,
             result.document,
