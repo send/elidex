@@ -1,11 +1,11 @@
 
 # 12. DOM API & CSSOM
 
-Object Model API（DOMとCSSOM）は、スクリプトがページコンテンツとスタイルとやり取りする主要インターフェースである。両方ともScriptSession（第13章）上に構築され、同一性マッピング、変更バッファリング、GC協調を処理する。OMプラグインは純粋にドメインロジックに集中する。
+DOM と CSSOM はページの内容とスタイルをスクリプトに公開する。各 handler はその領域の操作を実装する。言語バインディングから操作を呼び、効果を呼び出し元の agent に渡す契約は ScriptSession が定める（第13章）。
 
 ## 12.1 DOM APIアーキテクチャ
 
-DOM APIはスクリプトエンジンとECSベースのDOMストアの橋渡しである。すべてのDOM操作はScriptSessionを経由し、同一性マッピングと変更バッファリングを処理する。DomApiHandlerプラグインは純粋にドメインロジックに集中する。
+JS と Wasm のバインディングは receiver と引数を変換し、共通の DOM 操作を通じて現在の ECS 状態を読むか、変更を同期に適用する。
 
 ### 12.1.1 DomApiHandlerプラグイントレイト
 
@@ -18,11 +18,11 @@ pub trait DomApiHandler: Send + Sync {
     fn spec_level(&self) -> DomSpecLevel;
     fn invoke(
         &self,
-        this: EntityId,
+        this: Entity,
         args: &[JsValue],
-        session: &mut dyn ScriptSession,
-        dom: &EcsDom,   // 読み取り専用。書き込みはsession.record_mutation()経由
-    ) -> Result<JsValue>;
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError>;
 }
 
 pub enum DomSpecLevel {
@@ -42,12 +42,12 @@ pub enum DomSpecLevel {
 | getElementById | ✓ | — | IDコンポーネントによる直接ECSルックアップ。ファストパス。 |
 | addEventListener / removeEventListener | ✓ | — | ECS EventTargetコンポーネント。標準イベントフロー。 |
 | createElement / createTextNode | ✓ | — | 適切なコンポーネントを持つ新しいECSエンティティを生成。 |
-| appendChild / insertBefore / removeChild | ✓ | — | セッションにMutation::AppendChild等を記録。flush時に再レイアウトをトリガー。 |
-| getAttribute / setAttribute | ✓ | — | セッションにMutation::SetAttributeを記録。 |
-| MutationObserver | ✓ | — | セッションflushがバッファされた変更からMutationRecordsを生成。ファーストクラス。 |
+| appendChild / insertBefore / removeChild | ✓ | — | 木を同期に更新し、該当する childList レコードを操作順にキューに積む。 |
+| getAttribute / setAttribute | ✓ | — | 現在の属性を読むか、値を同期に適用する。 |
+| MutationObserver | ✓ | — | 変更時にレコードをキューに積み、microtask checkpoint でコールバックを配信する。 |
 | classList / dataset | ✓ | — | ECS Attributesコンポーネントに裏打ちされた便利API。 |
 | innerHTML / outerHTML | ✓ | — | シリアライゼーションとフラグメント解析。フレームワークで広く使用。 |
-| getElementsByClassName (live HTMLCollection) | ✗ | ✓ | ライブコレクションをセッションのregister_live_query()経由で登録。各flush時に再評価。 |
+| getElementsByClassName (live HTMLCollection) | ✗ | ✓ | 読む時に root の版を照合し、古くなった結果を更新する。 |
 | document.write / document.writeln | ✗ | ✓ | パーサーストリームを中断。パイプラインに対して極めて破壊的。compatシムはinnerHTMLにシリアライズ。 |
 | document.all | ✗ | ✓ | 有名なquirk：typeof document.all === "undefined"なのに存在する。互換のみ。 |
 | element.attachEvent / detachEvent | ✗ | ✓ | IEレガシー。addEventListenerにシム。 |
@@ -56,27 +56,7 @@ pub enum DomSpecLevel {
 
 ### 12.1.3 ECS統合パターン
 
-ScriptSessionにより、DOM APIハンドラはECS状態を直接読み取るが、書き込みはセッションのMutation Buffer経由で行う：
-
-```rust
-// querySelector → TagType + Attributes上のECSクエリ（読み取り専用、セッション不要）
-fn query_selector(root: EntityId, selector: &str, dom: &EcsDom) -> Option<EntityId> {
-    let parsed = css_selector::parse(selector)?;
-    dom.query::<(TreeRelation, TagType, Attributes)>()
-        .descendants_of(root)
-        .find(|(_, tag, attrs)| parsed.matches(tag, attrs))
-}
-
-// setAttribute → 書き込みはセッションのMutation Buffer経由
-fn set_attribute(entity: EntityId, name: &str, value: &str, session: &mut dyn ScriptSession) {
-    session.record_mutation(Mutation::SetAttribute(entity, name.into(), value.into()));
-}
-
-// element.style → Identity Mapが毎回同じラッパーを返すことを保証
-fn get_style(entity: EntityId, session: &mut dyn ScriptSession) -> JsObjectRef {
-    session.get_or_create_wrapper(entity, ComponentKind::InlineStyle)
-}
-```
+セレクターは現在の木を読む。属性の書き込みは呼び出しから戻る前にエンティティを更新するので、直後の検索は新しい値にマッチできる。操作が生んだレコードを agent が受け取り、§13.3 の手順で observer 通知を予約する。
 
 ### 12.1.4 Shadow DOMとWeb Components
 
@@ -101,7 +81,7 @@ Shadow DOMサポートはelidex-appにも重要。アプリケーションUIの�
 
 ## 12.2 CSSOM（CSS Object Model）
 
-CSSOMはスクリプトからCSSルールとスタイルシートを操作するAPIで、DOM APIと同じ構造的課題（OOPラッパー ↔ ECSデータの変換）を持つ。同じScriptSessionインフラストラクチャ上に構築され、Identity Map、変更追跡、GC協調はDOMと共有される。CSSOMプラグインは純粋にCSSドメインロジックに集中する。
+CSSOM handler も DOM と同じ操作・寿命の契約に従う。書き込みはスタイルシートやインライン宣言に同期に反映し、スタイル解決が参照する版や無効化状態を更新する。
 
 ### 12.2.1 CssomApiHandlerプラグイントレイト
 
@@ -112,11 +92,11 @@ pub trait CssomApiHandler: Send + Sync {
     fn spec_level(&self) -> CssomSpecLevel;
     fn invoke(
         &self,
-        this: EntityId,
+        this: Entity,
         args: &[JsValue],
-        session: &mut dyn ScriptSession,
-        dom: &EcsDom,
-    ) -> Result<JsValue>;
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError>;
 }
 
 pub enum CssomSpecLevel {
@@ -129,14 +109,14 @@ pub enum CssomSpecLevel {
 
 | API | コア | 備考 |
 | --- | --- | --- |
-| element.style | ✓ | インラインスタイル用CSSStyleDeclaration。セッションIdentity Mapが`el.style === el.style`を保証。書き込みはセッションバッファにMutation::SetInlineStyleを記録。 |
-| window.getComputedStyle() | ✓ | 読み取り専用CSSStyleDeclaration。ECSのComputedStyleコンポーネントから取得。Live：セッションflush後のスタイル再計算で自動更新。 |
-| document.styleSheets | ✓ | StyleSheetList。各CSSStyleSheetはECSエンティティ。セッションIdentity Mapが安定ラッパーを提供。 |
-| CSSStyleSheet.insertRule() / deleteRule() | ✓ | セッションバッファにMutation::InsertCssRule / DeleteCssRuleを記録。flush時にスタイル再計算をトリガー。 |
+| element.style | ✓ | インライン宣言の CSSStyleDeclaration。ラッパーの一意化で SameObject を保ち、setter は宣言を同期に更新する。 |
+| window.getComputedStyle() | ✓ | 算出スタイルを参照する読み取り専用のライブなビュー。必要な再計算を経て現在の値を返す。 |
+| document.styleSheets | ✓ | スタイルシートの所有者に対応する安定したラッパーを公開する StyleSheetList。 |
+| CSSStyleSheet.insertRule() / deleteRule() | ✓ | ルール一覧をその場で更新し、影響するスタイル入力を無効化する。 |
 | CSS.supports() | ✓ | PluginRegistryへのクエリ。指定プロパティ/値のCssPropertyHandlerが存在するか確認。 |
 | CSSStyleSheet()コンストラクタ | ✓ | Constructable Stylesheets。新規ECSエンティティを生成。Shadow DOMスタイリングの基盤。 |
 | element.computedStyleMap() (CSS Typed OM) | ✓ | CSSNumericValueベースの型安全アクセス。文字列パースオーバーヘッドなし。P2優先度。 |
-| element.style.cssText | ✓ | バルク書き込み。セッションバッファに複数のMutation::SetInlineStyleエントリを記録。 |
+| element.style.cssText | ✓ | 1 回の CSSOM 操作としてインライン宣言ブロックを置き換える。 |
 | getComputedStyle().getPropertyValue() | ✓ | 個別プロパティ読み取り。PluginRegistry経由でCssPropertyHandlerプラグインにディスパッチ。 |
 
 CSSOMは現在すべてcoreでcompat APIがない。数十年にわたるレガシーAPI（document.all、attachEvent、ライブコレクション）を蓄積したDOMと異なり、CSSOMは比較的若くクリーンである。ただし、CssomSpecLevel enumはLegacy/Deprecated階層のアーキテクチャ的準備を含む——例えばIE時代の`element.currentStyle`や`element.runtimeStyle`がcompatに必要になった場合に対応可能。
@@ -162,4 +142,4 @@ pub enum StyleSheetOwner {
 }
 ```
 
-スクリプトがCSSOM経由でスタイルシートを変更すると（例：`sheet.insertRule()`）、変更はセッションバッファを経由する。flush時にStyleSystemは影響を受けたスタイルシートの変更通知を受け、変更されたルールにマッチする要素のみをターゲットとしたスタイル再計算をトリガーする。
+ルールの挿入に成功すると、同じ呼び出しスタック内で一覧から新しいルールを読める。スタイルシステムは影響するスタイルを解決する際に更新済みのスタイルシートを使う。
