@@ -77,10 +77,12 @@ fn snapshot_keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<PropertyKey>, VmE
         }
     }
     // Named platform objects supply their own key order.
-    let named = matches!(vm.get_object(id).kind, ObjectKind::DOMStringMap { .. });
+    let is_named_platform_object =
+        matches!(vm.get_object(id).kind, ObjectKind::DOMStringMap { .. });
     #[cfg(feature = "compat-webapi")]
-    let named = named || matches!(vm.get_object(id).kind, ObjectKind::Storage { .. });
-    if named {
+    let is_named_platform_object =
+        is_named_platform_object || matches!(vm.get_object(id).kind, ObjectKind::Storage { .. });
+    if is_named_platform_object {
         names.extend(
             collect_own_keys_es_order(vm, id)?
                 .into_iter()
