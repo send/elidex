@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::instance::{AnimationInstance, TransitionInstance};
+use crate::instance::{AnimationInstance, AnimationPhase, TransitionInstance};
 use crate::parse::KeyframesRule;
 
 use crate::EntityId;
@@ -15,10 +15,6 @@ const MAX_TRANSITIONS_PER_ENTITY: usize = 256;
 
 /// Maximum total events emitted per `tick()` call across all entities.
 const MAX_EVENTS_PER_TICK: usize = 10_000;
-
-/// Cap iteration events per tick to prevent billions of events when dt is
-/// very large relative to duration.
-const MAX_ITERATION_EVENTS_PER_TICK: u32 = 1000;
 
 mod keyframe_index;
 mod stylesheets;
@@ -290,13 +286,13 @@ impl ActiveAnimations {
             }
             trans.elapsed += dt;
 
-            // CSS Transitions L2 §6.1: elapsedTime = max(min(-delay, duration), 0).
+            // CSS Transitions 2 §5.1: interval start for a single forward transition.
             let delay_elapsed = f64::from(-trans.delay)
                 .min(f64::from(trans.duration))
                 .max(0.0);
 
             // Dispatch transitionrun once — fired when the transition is
-            // first ticked (CSS Transitions §6.1).
+            // first ticked (CSS Transitions 2 §5.1, leaving idle).
             if !trans.run_event_dispatched {
                 trans.run_event_dispatched = true;
                 push_transition_event(
@@ -346,151 +342,75 @@ impl ActiveAnimations {
         dt: f64,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
+        use AnimationEventKind::{End, Iteration, Start};
+        use AnimationPhase::{Active, After, Before};
+
         for anim in animations {
             if events.len() >= MAX_EVENTS_PER_TICK {
                 break;
             }
-            if anim.start_time.is_none()
-                || anim.finished
-                || anim.play_state == crate::style::PlayState::Paused
-            {
+            if anim.start_time.is_none() || anim.play_state() == crate::style::PlayState::Paused {
                 continue;
             }
-            anim.elapsed += dt;
-            let active_time = anim.elapsed - f64::from(anim.delay());
-            if active_time < 0.0 {
-                continue;
-            }
-
-            Self::emit_animation_start(entity, anim, events);
-
+            let elapsed = anim.elapsed + dt;
+            let active_time = elapsed - f64::from(anim.delay());
             let total = Self::total_active_duration(anim);
-
-            Self::emit_iteration_events(entity, anim, active_time, total, events);
-
-            Self::check_animation_end(entity, anim, active_time, total, events);
-        }
-    }
-
-    /// Emit `animationstart` when the delay phase ends.
-    /// For negative delays, the animation starts partway into the active phase,
-    /// so `elapsedTime = min(|delay|, active_duration)`. Per CSS Animations L1 §4.3.2.
-    fn emit_animation_start(
-        entity: EntityId,
-        anim: &mut AnimationInstance,
-        events: &mut Vec<(EntityId, AnimationEvent)>,
-    ) {
-        if anim.start_event_dispatched {
-            return;
-        }
-        anim.start_event_dispatched = true;
-        // CSS Animations L1 §4.2: elapsedTime = max(min(-delay, active_duration), 0).
-        let active_duration = Self::total_active_duration(anim);
-        let start_elapsed = f64::from(-anim.delay()).min(active_duration).max(0.0);
-        events.push((
-            entity,
-            AnimationEvent::Animation(AnimationEventData {
-                kind: AnimationEventKind::Start,
-                list_position: anim.list_position,
-                instance: anim.id,
-                scheduled: anim
-                    .start_time
-                    .map(|start| start + (f64::from(anim.delay()) + start_elapsed).max(0.0)),
-                name: anim.name().to_string(),
-                elapsed_time: start_elapsed,
-            }),
-        ));
-    }
-
-    /// Detect iteration changes and emit `animationiteration` events.
-    fn emit_iteration_events(
-        entity: EntityId,
-        anim: &mut AnimationInstance,
-        active_time: f64,
-        total: f64,
-        events: &mut Vec<(EntityId, AnimationEvent)>,
-    ) {
-        let dur = f64::from(anim.duration());
-        if dur <= 0.0 || total <= 0.0 {
-            return;
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let new_iteration = if active_time >= total {
-            // Completion emits end at the last boundary, once.
-            (total / dur).ceil() - 1.0
-        } else {
-            (active_time / dur).floor()
-        }
-        .min(f64::from(u32::MAX)) as u32;
-        if new_iteration <= anim.current_iteration {
-            return;
-        }
-        // Cap iteration events per tick to prevent DoS from large dt values.
-        // Per CSS Animations L1 §4.6, all iterations should fire events;
-        // this is a pragmatic limit for safety.
-        let emit_start = new_iteration
-            .saturating_sub(MAX_ITERATION_EVENTS_PER_TICK - 1)
-            .max(anim.current_iteration + 1);
-        let emit_end = new_iteration.min(emit_start.saturating_add(MAX_ITERATION_EVENTS_PER_TICK));
-        if emit_start > emit_end {
-            return;
-        }
-        for iter in emit_start..=emit_end {
-            if events.len() >= MAX_EVENTS_PER_TICK {
-                break;
-            }
-            let elapsed = f64::from(iter) * f64::from(anim.duration());
-            let elapsed_time = if elapsed.is_finite() {
-                elapsed
+            let phase = if active_time < 0.0 {
+                AnimationPhase::Before
+            } else if active_time >= total {
+                AnimationPhase::After
             } else {
-                f64::MAX
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let iteration = (active_time / f64::from(anim.duration())).floor() as u32;
+                AnimationPhase::Active(iteration)
             };
-            events.push((
-                entity,
-                AnimationEvent::Animation(AnimationEventData {
-                    kind: AnimationEventKind::Iteration,
-                    list_position: anim.list_position,
-                    instance: anim.id,
-                    scheduled: anim
-                        .start_time
-                        .map(|start| start + (f64::from(anim.delay()) + elapsed_time).max(0.0)),
-                    name: anim.name().to_string(),
-                    elapsed_time,
-                }),
-            ));
+            if anim.phase == AnimationPhase::After && phase == AnimationPhase::After {
+                continue;
+            }
+            anim.elapsed = elapsed;
+            let previous = std::mem::replace(&mut anim.phase, phase);
+            // CSS Animations 2 §5.1 compares consecutive sampled phases. The
+            // elapsed time for a skipped iteration is the last crossed boundary.
+            let start = f64::from(-anim.delay()).clamp(0.0, total);
+            let mut emit = |kind, elapsed_time: f64| {
+                events.push((
+                    entity,
+                    AnimationEvent::Animation(AnimationEventData {
+                        kind,
+                        list_position: anim.list_position,
+                        instance: anim.id,
+                        scheduled: anim
+                            .start_time
+                            .map(|t| t + (f64::from(anim.delay()) + elapsed_time).max(0.0)),
+                        name: anim.name().to_string(),
+                        elapsed_time,
+                    }),
+                ));
+            };
+            match (previous, phase) {
+                (Before, Active(_)) => emit(Start, start),
+                (Before, After) => {
+                    emit(Start, start);
+                    emit(End, total);
+                }
+                (Active(_), After) => emit(End, total),
+                (Active(_), Before) => emit(End, start),
+                (After, Active(_)) => emit(Start, total),
+                (After, Before) => {
+                    emit(Start, total);
+                    emit(End, start);
+                }
+                (Active(old), Active(new)) if old != new => {
+                    let boundary = if old > new {
+                        f64::from(new) + 1.0
+                    } else {
+                        f64::from(new)
+                    };
+                    emit(Iteration, boundary * f64::from(anim.duration()));
+                }
+                _ => {}
+            }
         }
-        anim.current_iteration = new_iteration;
-    }
-
-    /// Check if the animation has ended and emit `animationend` if so.
-    fn check_animation_end(
-        entity: EntityId,
-        anim: &mut AnimationInstance,
-        active_time: f64,
-        total: f64,
-        events: &mut Vec<(EntityId, AnimationEvent)>,
-    ) {
-        if active_time < total || !total.is_finite() {
-            return;
-        }
-        anim.finished = true;
-        if anim.end_event_dispatched {
-            return;
-        }
-        anim.end_event_dispatched = true;
-        events.push((
-            entity,
-            AnimationEvent::Animation(AnimationEventData {
-                kind: AnimationEventKind::End,
-                list_position: anim.list_position,
-                instance: anim.id,
-                scheduled: anim
-                    .start_time
-                    .map(|start| start + (f64::from(anim.delay()) + total).max(0.0)),
-                name: anim.name().to_string(),
-                elapsed_time: total.max(0.0),
-            }),
-        ));
     }
 
     /// Compute the total active duration for an animation.
@@ -504,31 +424,39 @@ impl ActiveAnimations {
         }
     }
 
-    /// Update retained CSS animation list positions and pause/resume at the frozen time.
-    pub fn update_animation_positions(
+    /// Apply current positional longhands to survivors and publish them in CSS composite order.
+    pub fn update_animation_properties(
         &mut self,
-        names: &[String],
-        states: &[crate::style::PlayState],
+        style: &crate::style::AnimStyle,
         time: Option<f64>,
     ) {
-        let mut available = names.iter().enumerate().collect::<Vec<_>>();
         for anim in &mut self.animations {
-            if let Some(index) = available
-                .iter()
-                .position(|(_, name)| name.as_str() == anim.name())
+            // An unchanged slot also identifies a particular occurrence of a repeated name.
+            let position = if style
+                .animation_name
+                .get(anim.list_position)
+                .is_some_and(|name| name == anim.name())
             {
-                let (position, _) = available.remove(index);
-                anim.list_position = position;
-                let state = states
-                    .get(position % states.len().max(1))
-                    .copied()
-                    .unwrap_or_default();
-                if anim.play_state == crate::style::PlayState::Paused && state != anim.play_state {
-                    anim.start_time = time.map(|now| now - anim.elapsed);
-                }
-                anim.play_state = state;
+                anim.list_position
+            } else if let Some(index) = style
+                .animation_name
+                .iter()
+                .position(|name| name == anim.name())
+            {
+                index
+            } else {
+                continue;
+            };
+            let spec = style.animation_spec(position);
+            if anim.play_state() == crate::style::PlayState::Paused
+                && spec.play_state != anim.play_state()
+            {
+                anim.start_time = time.map(|now| now - anim.elapsed);
             }
+            anim.list_position = position;
+            anim.spec = spec;
         }
+        self.animations.sort_by_key(|anim| anim.list_position);
     }
 
     /// Ordered transitions on the target.
@@ -552,7 +480,7 @@ impl ActiveAnimations {
             || self
                 .animations
                 .iter()
-                .any(|a| !a.finished && a.play_state != crate::style::PlayState::Paused)
+                .any(|a| !a.is_finished() && a.play_state() != crate::style::PlayState::Paused)
     }
 
     /// Cancel all running animations for an entity, emitting `animationcancel` events.
@@ -597,7 +525,7 @@ impl ActiveAnimations {
             if !matches(anim) {
                 return true;
             }
-            if !anim.finished {
+            if !anim.is_finished() {
                 let elapsed_time = (anim.elapsed - f64::from(anim.delay()))
                     .clamp(0.0, Self::total_active_duration(anim));
                 events.push((
@@ -674,10 +602,7 @@ fn push_transition_event(
 
 /// Returns `true` if the animation should be kept in the active list.
 fn should_retain_animation(a: &AnimationInstance) -> bool {
-    if !a.finished {
-        return true;
-    }
-    if !a.end_event_dispatched {
+    if !a.is_finished() {
         return true;
     }
     // Keep animations that need to hold their fill value.

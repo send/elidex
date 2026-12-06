@@ -4,6 +4,40 @@ use crate::timing::TimingFunction;
 use elidex_plugin::{CssValue, LengthUnit};
 
 #[test]
+fn iteration_events_follow_sampled_phase_changes() {
+    use crate::style::{IterationCount, PlayState};
+    use AnimationEventKind::{End, Iteration, Start};
+    let spec = make_anim_spec(
+        "count",
+        1.0,
+        IterationCount::Number(3.0),
+        PlayState::Running,
+    );
+    for intermediate in [false, true] {
+        let mut target = ActiveAnimations::new(2);
+        target.add_animation(1, AnimationInstance::new(&spec, 0.0));
+        let mut sample = |now| {
+            let mut events = Vec::new();
+            target.sample_at(1, now, &mut events);
+            events
+                .into_iter()
+                .map(|(_, event)| {
+                    let AnimationEvent::Animation(a) = event else {
+                        panic!("expected animation")
+                    };
+                    (a.kind, a.elapsed_time)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sample(0.0), [(Start, 0.0)]);
+        if intermediate {
+            assert_eq!(sample(2.4), [(Iteration, 2.0)]);
+        }
+        assert_eq!(sample(3.1), [(End, 3.0)]);
+    }
+}
+
+#[test]
 fn has_running_false_when_all_finished() {
     let mut engine = ActiveAnimations::new(0);
     let spec = make_anim_spec(

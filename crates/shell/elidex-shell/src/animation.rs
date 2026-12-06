@@ -213,10 +213,9 @@ pub(crate) fn sync_css_animations(
 ) {
     use elidex_css_anim::instance::AnimationInstance;
 
-    // Build lookup from entity_bits -> old animation names (ordered Vec).
-    let old_names_map: HashMap<u64, Vec<String>> = old_styles
+    let previous_styles: HashMap<u64, &AnimStyle> = old_styles
         .iter()
-        .map(|(bits, anim_style, _)| (*bits, anim_style.animation_name.clone()))
+        .map(|(bits, anim_style, _)| (*bits, anim_style))
         .collect();
 
     // Collect current AnimStyle data for all entities.
@@ -249,10 +248,16 @@ pub(crate) fn sync_css_animations(
             .world_mut()
             .remove_one::<RestartCssEffects>(entity)
             .is_ok();
-        let old_names_vec: Vec<&str> = old_names_map
+        let previous = previous_styles
             .get(entity_bits)
-            .filter(|_| !restart)
-            .map_or_else(Vec::new, |names| names.iter().map(String::as_str).collect());
+            .copied()
+            .filter(|_| !restart);
+        if previous == Some(anim_style) {
+            continue;
+        }
+        let old_names_vec: Vec<&str> = previous.map_or_else(Vec::new, |style| {
+            style.animation_name.iter().map(String::as_str).collect()
+        });
         let new_names_vec: Vec<&str> = anim_style
             .animation_name
             .iter()
@@ -284,7 +289,7 @@ pub(crate) fn sync_css_animations(
                 if result.animation_engine.get_keyframes(name).is_none() {
                     continue;
                 }
-                let spec = build_animation_spec(name, i, anim_style);
+                let spec = anim_style.animation_spec(i);
                 let mut instance = AnimationInstance::on_timeline(&spec, timeline_time);
                 instance.list_position = i;
                 ensure_target(&mut result.dom, entity, result.document);
@@ -297,11 +302,7 @@ pub(crate) fn sync_css_animations(
             }
         }
         if let Ok(mut effects) = result.dom.world().get::<&mut ActiveAnimations>(entity) {
-            effects.update_animation_positions(
-                &anim_style.animation_name,
-                &anim_style.animation_play_state,
-                timeline_time,
-            );
+            effects.update_animation_properties(anim_style, timeline_time);
         }
     }
 
@@ -309,8 +310,8 @@ pub(crate) fn sync_css_animations(
     // (no longer in `current` because filter requires non-empty animation_name).
     let current_set: std::collections::HashSet<u64> =
         current.iter().map(|(bits, _)| *bits).collect();
-    for (entity_bits, old_names) in &old_names_map {
-        if !old_names.is_empty() && !current_set.contains(entity_bits) {
+    for (entity_bits, previous) in &previous_styles {
+        if !previous.animation_name.is_empty() && !current_set.contains(entity_bits) {
             let events = cancel_target_animations(&result.dom, *entity_bits);
             cancel_events.extend(events);
         }
@@ -325,68 +326,6 @@ pub(crate) fn sync_css_animations(
 fn has_repeated_names(names: &[&str]) -> bool {
     let mut seen = std::collections::HashSet::new();
     names.iter().any(|name| !seen.insert(*name))
-}
-
-/// Build a `SingleAnimationSpec` from `AnimStyle` lists with CSS cycling.
-///
-/// CSS Animations L1 5.2: when animation property lists have different lengths,
-/// values cycle (index mod `list.len()`).
-fn build_animation_spec(
-    name: &str,
-    index: usize,
-    anim_style: &AnimStyle,
-) -> elidex_css_anim::SingleAnimationSpec {
-    use elidex_css_anim::style::{
-        AnimationDirection, AnimationFillMode, IterationCount, PlayState,
-    };
-    use elidex_css_anim::timing::TimingFunction;
-
-    let cycle = |list_len: usize| -> usize {
-        if list_len == 0 {
-            0
-        } else {
-            index % list_len
-        }
-    };
-
-    elidex_css_anim::SingleAnimationSpec {
-        name: name.to_string(),
-        duration: anim_style
-            .animation_duration
-            .get(cycle(anim_style.animation_duration.len()))
-            .copied()
-            .unwrap_or(0.0),
-        timing_function: anim_style
-            .animation_timing_function
-            .get(cycle(anim_style.animation_timing_function.len()))
-            .cloned()
-            .unwrap_or(TimingFunction::EASE),
-        delay: anim_style
-            .animation_delay
-            .get(cycle(anim_style.animation_delay.len()))
-            .copied()
-            .unwrap_or(0.0),
-        iteration_count: anim_style
-            .animation_iteration_count
-            .get(cycle(anim_style.animation_iteration_count.len()))
-            .copied()
-            .unwrap_or(IterationCount::default()),
-        direction: anim_style
-            .animation_direction
-            .get(cycle(anim_style.animation_direction.len()))
-            .copied()
-            .unwrap_or(AnimationDirection::default()),
-        fill_mode: anim_style
-            .animation_fill_mode
-            .get(cycle(anim_style.animation_fill_mode.len()))
-            .copied()
-            .unwrap_or(AnimationFillMode::default()),
-        play_state: anim_style
-            .animation_play_state
-            .get(cycle(anim_style.animation_play_state.len()))
-            .copied()
-            .unwrap_or(PlayState::default()),
-    }
 }
 
 /// Compare old vs new computed values for the given transition-property lists,

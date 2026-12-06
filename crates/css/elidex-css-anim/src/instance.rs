@@ -22,34 +22,20 @@ pub struct AnimationInstance {
     pub id: EffectId,
     /// Position in the current animation-name list.
     pub list_position: usize,
-    /// The `@keyframes` name.
-    name: String,
-    /// Duration in seconds.
-    duration: f32,
-    /// Timing function.
-    timing_function: TimingFunction,
-    /// Delay in seconds (can be negative for a head start).
-    delay: f32,
-    /// Iteration count.
-    iteration_count: IterationCount,
-    /// Direction.
-    direction: AnimationDirection,
-    /// Fill mode.
-    fill_mode: AnimationFillMode,
-    /// Play state.
-    pub(crate) play_state: PlayState,
+    /// Current CSS list entry. Playback identity and sampled time survive style edits.
+    pub(crate) spec: crate::SingleAnimationSpec,
     /// Elapsed time since the animation started (after delay), in seconds.
     pub(crate) elapsed: f64,
     /// The time at which this animation was started (document time).
     pub(crate) start_time: Option<f64>,
-    /// Whether the animation has finished.
-    pub(crate) finished: bool,
-    /// Whether the `animationend` event has been dispatched.
-    pub(crate) end_event_dispatched: bool,
-    /// Whether the `animationstart` event has been dispatched.
-    pub(crate) start_event_dispatched: bool,
-    /// The last known iteration number (for `animationiteration` detection).
-    pub(crate) current_iteration: u32,
+    pub(crate) phase: AnimationPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnimationPhase {
+    Before,
+    Active(u32),
+    After,
 }
 
 impl AnimationInstance {
@@ -64,69 +50,59 @@ impl AnimationInstance {
         Self {
             id: EffectId::allocate(),
             list_position: 0,
-            name: spec.name.clone(),
-            duration: spec.duration,
-            timing_function: spec.timing_function.clone(),
-            delay: spec.delay,
-            iteration_count: spec.iteration_count,
-            direction: spec.direction,
-            fill_mode: spec.fill_mode,
-            play_state: spec.play_state,
+            spec: spec.clone(),
             elapsed: 0.0,
             start_time,
-            finished: false,
-            end_event_dispatched: false,
-            start_event_dispatched: false,
-            current_iteration: 0,
+            phase: AnimationPhase::Before,
         }
     }
 
     /// The `@keyframes` name.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        &self.spec.name
     }
 
     /// Duration in seconds.
     #[must_use]
     pub fn duration(&self) -> f32 {
-        self.duration
+        self.spec.duration
     }
 
     /// Delay in seconds (can be negative for a head start).
     #[must_use]
     pub fn delay(&self) -> f32 {
-        self.delay
+        self.spec.delay
     }
 
     /// Timing function.
     #[must_use]
     pub fn timing_function(&self) -> &TimingFunction {
-        &self.timing_function
+        &self.spec.timing_function
     }
 
     /// Iteration count.
     #[must_use]
     pub fn iteration_count(&self) -> IterationCount {
-        self.iteration_count
+        self.spec.iteration_count
     }
 
     /// Direction.
     #[must_use]
     pub fn direction(&self) -> AnimationDirection {
-        self.direction
+        self.spec.direction
     }
 
     /// Fill mode.
     #[must_use]
     pub fn fill_mode(&self) -> AnimationFillMode {
-        self.fill_mode
+        self.spec.fill_mode
     }
 
     /// Play state.
     #[must_use]
     pub fn play_state(&self) -> PlayState {
-        self.play_state
+        self.spec.play_state
     }
 
     /// The time at which this animation was started (document time).
@@ -143,13 +119,13 @@ impl AnimationInstance {
     /// Pausing holds the resolved current time.
     pub fn hold_time(&self) -> Option<f64> {
         self.current_time()
-            .filter(|_| self.play_state == PlayState::Paused)
+            .filter(|_| self.spec.play_state == PlayState::Paused)
     }
 
     /// Whether the animation has finished.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.finished
+        self.phase == AnimationPhase::After
     }
 
     /// Compute the current iteration progress (0.0..=1.0), accounting for
@@ -161,11 +137,11 @@ impl AnimationInstance {
     #[allow(clippy::cast_possible_truncation)]
     pub fn progress(&self) -> Option<f32> {
         self.start_time?;
-        let active_time = self.elapsed - f64::from(self.delay);
+        let active_time = self.elapsed - f64::from(self.spec.delay);
 
         if active_time < 0.0 {
             // In delay phase
-            return match self.fill_mode {
+            return match self.spec.fill_mode {
                 AnimationFillMode::Backwards | AnimationFillMode::Both => {
                     // CSS Animations §3.9: directed progress (timing applied per-interval).
                     Some(self.directed_progress(0, 0.0))
@@ -174,25 +150,25 @@ impl AnimationInstance {
             };
         }
 
-        if self.duration <= 0.0 {
+        if self.spec.duration <= 0.0 {
             // CSS Animations §3.9: zero-duration animations still respect
             // direction and fill-mode. The final iteration's directed progress
             // determines the output value.
             return Some(self.directed_progress(self.final_iteration(), 1.0));
         }
 
-        let dur = f64::from(self.duration);
-        let total_duration = match self.iteration_count {
+        let dur = f64::from(self.spec.duration);
+        let total_duration = match self.spec.iteration_count {
             IterationCount::Number(n) => f64::from(n) * dur,
             IterationCount::Infinite => f64::INFINITY,
         };
 
         if active_time >= total_duration {
             // Finished
-            return match self.fill_mode {
+            return match self.spec.fill_mode {
                 AnimationFillMode::Forwards | AnimationFillMode::Both => {
                     let final_iteration = self.final_iteration();
-                    let iteration_n = match self.iteration_count {
+                    let iteration_n = match self.spec.iteration_count {
                         IterationCount::Number(n) => n,
                         IterationCount::Infinite => 1.0,
                     };
@@ -225,7 +201,7 @@ impl AnimationInstance {
         clippy::cast_possible_truncation
     )]
     fn final_iteration(&self) -> u32 {
-        match self.iteration_count {
+        match self.spec.iteration_count {
             IterationCount::Number(n) => {
                 if n <= 0.0 {
                     return 0;
@@ -250,7 +226,7 @@ impl AnimationInstance {
 
     /// Compute direction-adjusted progress for a given iteration.
     fn direction_for_iteration(&self, iteration: u32, raw: f32) -> f32 {
-        let reversed = match self.direction {
+        let reversed = match self.spec.direction {
             AnimationDirection::Normal => false,
             AnimationDirection::Reverse => true,
             AnimationDirection::Alternate => iteration % 2 == 1,

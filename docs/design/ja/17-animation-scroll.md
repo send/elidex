@@ -62,7 +62,7 @@ vsyncシグナル到着
   └─ フレーム完了。イベントループが次のイベントバッチを再開。
 ```
 
-ステップ5–6（Observer）はさらなるDOM変更をトリガーしうるため、再フラッシュとアニメーション再tickが必要になりうる。FrameProducerはこの再入ループを上限設定（最大4回、Chromiumと同一）して無限Observerサイクルを防止。
+ステップ5–6のObserverコールバックで行うDOM操作は、ECSを同期的に更新する。その効果を順に配信してから、FrameProducerは同じ固定フレーム時刻で派生データを準備し、スタイルを再計算できる。Observerの配信は1フレームにつき最大4回とする。
 
 ### 17.2.3 インターフェース
 
@@ -79,8 +79,8 @@ pub struct FrameProducer {
 impl FrameProducer {
     /// スクリプト側ステップ完了後にイベントループから呼び出される。
     pub fn produce(&mut self, world: &mut World, frame_time: FrameTime) {
-        // ステップ4: アニメーションtick
-        let compositor_updates = self.animation_engine.tick(world, frame_time);
+        // ステップ4: 固定フレーム時刻でサンプル
+        let compositor_updates = self.animation_engine.sample(world, frame_time);
 
         // ステップ5–6: Observer（最大4回まで再入）
         let mut observer_rounds = 0;

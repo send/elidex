@@ -163,6 +163,7 @@ impl CssPropertyHandler for AnimHandler {
 ///
 /// Also used as the parameter type for [`instance::AnimationInstance::new`]
 /// to avoid a 9-parameter constructor.
+#[derive(Clone, Debug)]
 pub struct SingleAnimationSpec {
     pub name: String,
     pub duration: f32,

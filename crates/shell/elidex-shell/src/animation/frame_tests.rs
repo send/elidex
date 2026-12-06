@@ -273,7 +273,12 @@ fn selected_document_ticks_and_drains_without_consuming_another_document() {
         )
         .unwrap();
     let mut b_effects = ActiveAnimations::new(second.to_bits().get());
-    let mut spec = build_animation_spec("z", 0, &p.dom.world().get::<&AnimStyle>(a).unwrap());
+    let mut spec = p
+        .dom
+        .world()
+        .get::<&AnimStyle>(a)
+        .unwrap()
+        .animation_spec(0);
     spec.play_state = elidex_css_anim::style::PlayState::Paused;
     b_effects.add_animation(
         b.to_bits().get(),
@@ -544,10 +549,14 @@ fn unresolved_activation_and_pause_exclude_inactive_and_paused_time() {
     );
     assert!(matches!(&events[..],[(_,AnimationEvent::Animation(e))] if e.elapsed_time==0.25));
     target.sample_at(2, 4.5, &mut events);
-    let names = vec!["pending".into()];
-    target.update_animation_positions(
-        &names,
-        &[elidex_css_anim::style::PlayState::Paused],
+    target.update_animation_properties(
+        &AnimStyle {
+            animation_name: vec![spec.name],
+            animation_duration: vec![spec.duration],
+            animation_delay: vec![spec.delay],
+            animation_play_state: vec![elidex_css_anim::style::PlayState::Paused],
+            ..AnimStyle::default()
+        },
         Some(4.5),
     );
     target.sample_at(2, 12.0, &mut events);

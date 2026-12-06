@@ -37,6 +37,47 @@ pub struct AnimStyle {
     pub animation_play_state: Vec<PlayState>,
 }
 
+impl AnimStyle {
+    /// Resolve the longhands for one entry in animation-name, cycling shorter lists.
+    ///
+    /// # Panics
+    /// Panics if `position` is outside the animation-name list.
+    #[must_use]
+    pub fn animation_spec(&self, position: usize) -> crate::SingleAnimationSpec {
+        fn value_at<T: Clone>(list: &[T], position: usize, initial: T) -> T {
+            list.get(position % list.len().max(1))
+                .cloned()
+                .unwrap_or(initial)
+        }
+        crate::SingleAnimationSpec {
+            name: self.animation_name[position].clone(),
+            duration: value_at(&self.animation_duration, position, 0.0),
+            timing_function: value_at(
+                &self.animation_timing_function,
+                position,
+                TimingFunction::EASE,
+            ),
+            delay: value_at(&self.animation_delay, position, 0.0),
+            iteration_count: value_at(
+                &self.animation_iteration_count,
+                position,
+                IterationCount::default(),
+            ),
+            direction: value_at(
+                &self.animation_direction,
+                position,
+                AnimationDirection::default(),
+            ),
+            fill_mode: value_at(
+                &self.animation_fill_mode,
+                position,
+                AnimationFillMode::default(),
+            ),
+            play_state: value_at(&self.animation_play_state, position, PlayState::default()),
+        }
+    }
+}
+
 /// Which properties to transition.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum TransitionProperty {

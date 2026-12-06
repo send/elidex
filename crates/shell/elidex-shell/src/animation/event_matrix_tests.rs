@@ -2,6 +2,62 @@
 use super::*;
 
 #[test]
+fn reordering_distinct_running_effects_changes_the_published_winner() {
+    let mut p = crate::build_pipeline_interactive(
+        "<div></div>",
+        "@keyframes low { from { opacity:0.25 } to { opacity:0.25 } } @keyframes high { from { opacity:0.75 } to { opacity:0.75 } } div {animation-name:low,high;animation-duration:10s;animation-timing-function:linear} .swap {animation-name:high,low}",
+    );
+    let target = p.dom.query_by_tag("div")[0];
+    crate::re_render(&mut p);
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(target)
+            .unwrap()
+            .opacity,
+        0.75,
+        "initial winner"
+    );
+    p.dom.set_attribute(target, "class", "swap");
+    crate::re_render(&mut p);
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_plugin::ComputedStyle>(target)
+            .unwrap()
+            .opacity,
+        0.25,
+        "winner after changing the list"
+    );
+}
+
+#[test]
+fn reordered_survivor_finishes_at_its_current_list_duration() {
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "@keyframes first {from {opacity:0} to {opacity:1}} @keyframes second {from {opacity:1} to {opacity:0}} div {animation-name:first,second;animation-duration:2s,8s;animation-timing-function:linear} .swap {animation-name:second,first}",
+    );
+    let origin = clock(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(1));
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "swap");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_secs(2));
+    let finished: Vec<_> = frames(&p)
+        .into_iter()
+        .filter_map(|(_, event)| match event {
+            AnimationEvent::Animation(a)
+                if a.kind == elidex_css_anim::engine::AnimationEventKind::End =>
+            {
+                Some(a.name)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finished, ["second"]);
+}
+
+#[test]
 fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
     for reuse in [false, true] {
         let mut pipeline = build_pipeline_interactive(
@@ -14,6 +70,7 @@ fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
         eval(&mut pipeline, "var t=document.getElementById('target'); t.setAttribute('events',''); for(const kind of ['animationstart','animationiteration','animationend','animationcancel','transitionrun','transitionstart','transitionend','transitioncancel']) t.addEventListener(kind,e=>t.setAttribute('events',t.getAttribute('events')+e.type+';'));");
         pipeline.dom.set_attribute(target, "class", "run");
         re_render(&mut pipeline);
+        pipeline.produce_animation_events(1.0);
         pipeline
             .dom
             .world()
@@ -382,8 +439,8 @@ fn document_drains_keep_each_producers_full_batch_and_instance_ids() {
         let mut effects = ActiveAnimations::new(doc.to_bits().get());
         {
             let style = pipeline.dom.world().get::<&AnimStyle>(target).unwrap();
-            for (i, name) in ["short", "long"].iter().enumerate() {
-                let mut anim = AnimationInstance::new(&build_animation_spec(name, i, &style), 0.0);
+            for i in 0..style.animation_name.len() {
+                let mut anim = AnimationInstance::new(&style.animation_spec(i), 0.0);
                 anim.list_position = i;
                 effects.add_animation(target.to_bits().get(), anim);
             }
@@ -406,6 +463,8 @@ fn document_drains_keep_each_producers_full_batch_and_instance_ids() {
             .world_mut()
             .insert_one(target, effects)
             .unwrap();
+        pipeline.produce_animation_events(0.0);
+        pipeline.produce_animation_events(1.0);
         pipeline
             .dom
             .world()

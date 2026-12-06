@@ -62,7 +62,7 @@ vsync signal arrives
   └─ Frame complete. Event loop resumes for next event batch.
 ```
 
-Steps 5–6 (Observers) may trigger further DOM mutations, which require re-flushing and potentially re-ticking animations. The FrameProducer caps this re-entrant loop (maximum 4 iterations, matching Chromium) to prevent infinite observer cycles.
+DOM operations in observer callbacks (steps 5–6) update ECS synchronously. After their effects are delivered in order, FrameProducer can prepare derived projections and resolve style again at the same frozen frame time. It limits observer delivery to four rounds per frame.
 
 ### 17.2.3 Interface
 
@@ -79,8 +79,8 @@ pub struct FrameProducer {
 impl FrameProducer {
     /// Called by the event loop after script-side steps are complete.
     pub fn produce(&mut self, world: &mut World, frame_time: FrameTime) {
-        // Step 4: Animation tick
-        let compositor_updates = self.animation_engine.tick(world, frame_time);
+        // Step 4: Sample at the frozen frame time
+        let compositor_updates = self.animation_engine.sample(world, frame_time);
 
         // Steps 5–6: Observers (may re-enter up to 4 times)
         let mut observer_rounds = 0;
