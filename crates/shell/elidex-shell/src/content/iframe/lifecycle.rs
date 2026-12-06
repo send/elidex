@@ -478,16 +478,27 @@ mod tests {
             .expect("an <iframe> entity carrying IframeData should exist")
     }
 
-    #[test]
-    fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
-        thread_local! {
-            static VISITS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-        }
+    thread_local! {
+        static ANIMATION_VISITS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record_child_animation_phases(state: &mut ContentState) {
         fn record(p: &mut crate::PipelineResult) {
             let child = p.dom.query_by_tag("main")[0];
-            VISITS.with_borrow_mut(|log| log.push(p.dom.get_attribute(child, "id").unwrap()));
+            ANIMATION_VISITS
+                .with_borrow_mut(|log| log.push(p.dom.get_attribute(child, "id").unwrap()));
         }
+        ANIMATION_VISITS.take();
+        for (_, entry) in state.iframes.iter_mut() {
+            let IframeHandle::InProcess(ip) = &mut entry.handle else {
+                panic!("expected srcdoc")
+            };
+            ip.pipeline.after_animation_production(record);
+        }
+    }
 
+    #[test]
+    fn sibling_documents_enter_the_animation_phase_in_live_container_order() {
         let (mut state, _guard) = build_test_content_state(
             r#"<iframe id="first" srcdoc="<main id='a'></main>"></iframe><iframe srcdoc="<main id='b'></main>"></iframe>"#,
             "",
@@ -501,15 +512,44 @@ mod tests {
             .unwrap();
         let parent = state.pipeline.dom.get_parent(first).unwrap();
         for expected in [["a", "b"], ["b", "a"]] {
-            for (_, entry) in state.iframes.iter_mut() {
-                let IframeHandle::InProcess(ip) = &mut entry.handle else {
-                    panic!("expected srcdoc")
-                };
-                ip.pipeline.after_animation_production(record);
-            }
-            super::super::advance_iframe_animation_frames(&mut state, std::time::Instant::now());
-            assert_eq!(VISITS.take(), expected);
+            record_child_animation_phases(&mut state);
+            super::super::advance_document_animation_frames(&mut state, std::time::Instant::now());
+            assert_eq!(ANIMATION_VISITS.take(), expected);
             assert!(state.pipeline.dom.append_child(parent, first));
+        }
+    }
+
+    #[test]
+    fn parent_animation_listener_reorder_takes_effect_next_frame() {
+        let (mut state, _guard) = build_test_content_state(
+            r#"<div id="target"></div><iframe id="first" srcdoc="<main id='a'></main>"></iframe><iframe srcdoc="<main id='b'></main>"></iframe>"#,
+            "@keyframes fade {from {opacity:0} to {opacity:1}} .run {animation-name:fade; animation-duration:10s}",
+        );
+        let install = state.pipeline.eval_script(
+            r"
+            var t = document.getElementById('target');
+            t.addEventListener('animationstart', () => {
+                var first = document.getElementById('first');
+                first.parentNode.appendChild(first);
+                t.setAttribute('moved', 'yes');
+            });
+            t.setAttribute('class', 'run');
+        ",
+        );
+        assert!(install.error.is_none(), "{:?}", install.error);
+        crate::re_render(&mut state.pipeline);
+        let target = state.pipeline.dom.query_by_tag("div")[0];
+        let mut last_frame = std::time::Instant::now();
+        for expected in [["a", "b"], ["b", "a"]] {
+            record_child_animation_phases(&mut state);
+            assert!(
+                crate::content::event_loop::pump_turn(&mut state, &mut last_frame).is_continue()
+            );
+            assert_eq!(
+                state.pipeline.dom.get_attribute(target, "moved").as_deref(),
+                Some("yes")
+            );
+            assert_eq!(ANIMATION_VISITS.take(), expected);
         }
     }
 

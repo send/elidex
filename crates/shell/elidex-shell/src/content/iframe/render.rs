@@ -83,12 +83,13 @@ pub(in crate::content) fn next_iframe_timer_deadline(
         .min()
 }
 
-/// HTML update the rendering, steps 2 and 11: process in-process child documents
-/// after the parent, in the live shadow-including order of their containers.
-pub(in crate::content) fn advance_iframe_animation_frames(
+/// HTML “update the rendering” step 2 selects documents in container order before
+/// step 11 dispatches animation events. A listener can reorder containers for the next frame.
+/// Returns the parent's render request; each child retains its own request.
+pub(in crate::content) fn advance_document_animation_frames(
     state: &mut crate::content::ContentState,
     now: std::time::Instant,
-) {
+) -> bool {
     let dom = &state.pipeline.dom;
     let mut children: Vec<_> = state
         .iframes
@@ -102,9 +103,11 @@ pub(in crate::content) fn advance_iframe_animation_frames(
         })
         .collect();
     children.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    let parent_needs_render = state.pipeline.advance_animation_frame(now);
     for (_, child) in children {
         child.needs_render |= child.pipeline.advance_animation_frame(now);
     }
+    parent_needs_render
 }
 
 /// Drain timers for in-process (same-origin) iframes.
