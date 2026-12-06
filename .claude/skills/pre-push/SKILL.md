@@ -26,16 +26,11 @@ cargo fmt --all
 
 ### Stage 2 — Verify
 ```sh
-mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test + ci-sweep cleanup (no-op without cargo-sweep) — CLAUDE.md "Push 前"
+mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after them (`depends_post`; no-op without cargo-sweep) — CLAUDE.md "Push 前"
 ```
 Machine-wide, only one local `mise run` at a time: see `/drive` §8 (interim rule, PM 968).
 
 All jobs must be green. (`test-all` includes doc-tests; cargo tasks are `--all-features`-gated except `check-default` (the default-features check), so feature-gated code is covered.)
-
-Fallback: if `mise run ci` reports a spurious `target/`-missing failure (the `ci-sweep` cleanup task can race the build and wipe `target/` mid-compile), re-run the verification jobs serially — this sidesteps the race by omitting `ci-sweep`:
-```sh
-mise run check && mise run check-default && mise run lint && mise run test-all && mise run doc && mise run deny && mise run trip-wires && mise run tools-test
-```
 
 ### Stage 3 — `/simplify`
 Invoke the `simplify` skill. Quality-only pass — reuse / simplification / efficiency / altitude cleanups, read from the range and applied to the working tree. It does not hunt bugs (that's Stage 4); the two are complementary, not redundant. `/simplify` is the pipeline's only auto-apply stage (it mutates the working tree directly), so placing it here ensures both the ci re-verify (Stage 2 re-run) and the bug net (Stage 4) validate its output.

@@ -443,7 +443,8 @@ read. These sit with the tamper slot `#11-aiii-gate-tamper-hardening` (§8.3's r
 **The reader → `tomllib`** (C3; body :270–277). `mise_problems(text)` parses with `tomllib.loads` (a
 `TOMLDecodeError` is one problem naming its message) and asserts over the document: `tasks` a table;
 `tasks.ci` a table with keys within `{description, depends}`, `depends` a list of strings containing
-`"tools-test"`; `tasks.tools-test` a table with keys within `{description, run}` (an allowlist — `sources`,
+`"tools-test"` (2026-12-06, PM 1606: `depends_post`, a list of strings, joined the allowlist so that ci-sweep runs
+after the checks; `depends` still carries the `"tools-test"` requirement); `tasks.tools-test` a table with keys within `{description, run}` (an allowlist — `sources`,
 `outputs`, `env`, `dir`, any future key red, naming it; M2 generalised, A-iii D1's direction), `run` exactly
 `bash scripts/python-suites.sh`. Deleted, no shim (CLAUDE.md): `_TKEY`, `_THEADER`, `_TPART`, `_toml_key_path`,
 `_toml_value`, `_CLOSED`, `_scan_strings`, `mise_sections`. The module docstring: "`ci.yml` is read as text (no
