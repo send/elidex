@@ -183,6 +183,7 @@ fn load_iframe_from_url(
                     state,
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
+                    ctx.visible,
                 );
             }
 
@@ -323,6 +324,7 @@ pub(in crate::content) fn make_out_of_process_entry(
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    visible: bool,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
@@ -365,6 +367,8 @@ pub(in crate::content) fn make_out_of_process_entry(
             None,
         );
 
+        use elidex_script_session::HostDriver;
+        oop_pipeline.runtime.set_visibility(visible);
         oop_pipeline.transition_generation = transition_generation;
         iframe_thread_main(oop_pipeline, &iframe_chan);
     });

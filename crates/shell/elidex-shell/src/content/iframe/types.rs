@@ -18,6 +18,8 @@ use crate::PipelineResult;
 #[derive(Debug)]
 #[allow(dead_code)] // Variants constructed by parent thread for IPC dispatch.
 pub enum BrowserToIframe {
+    /// Top-level visibility changed before the next rendering opportunity.
+    VisibilityChanged(bool),
     /// Navigate the iframe to a new URL.
     Navigate(url::Url),
     /// Mouse click at iframe-local coordinates.
@@ -115,6 +117,20 @@ pub enum IframeHandle {
     OutOfProcess(OutOfProcessIframe),
 }
 
+impl IframeHandle {
+    pub(in crate::content) fn set_visibility(&mut self, visible: bool) {
+        use elidex_script_session::HostDriver;
+        match self {
+            Self::InProcess(child) => child.pipeline.runtime.set_visibility(visible),
+            Self::OutOfProcess(child) => {
+                let _ = child
+                    .channel
+                    .send(BrowserToIframe::VisibilityChanged(visible));
+            }
+        }
+    }
+}
+
 /// An iframe entry stored in the `IframeRegistry`.
 pub struct IframeEntry {
     /// Handle to the iframe's pipeline (in-process or out-of-process).
@@ -137,6 +153,7 @@ pub struct IframeEntry {
 
 /// Context from the parent document needed to load an iframe.
 pub struct IframeLoadContext<'a> {
+    pub(super) visible: bool,
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,

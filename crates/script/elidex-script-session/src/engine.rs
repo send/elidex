@@ -585,6 +585,9 @@ pub trait HostDriver {
     /// is `true` and `document.visibilityState` is `"hidden"`.
     fn set_visibility(&mut self, visible: bool);
 
+    /// Whether the document is visible for HTML rendering opportunities.
+    fn is_visible(&self) -> bool;
+
     /// Drain the scroll offset a script requested via `window.scrollTo` /
     /// `scrollBy` (CSSOM View §4) since the last turn, for the shell to apply to
     /// the viewport and then echo back via [`set_scroll_offset`](Self::set_scroll_offset).

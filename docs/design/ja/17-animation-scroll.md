@@ -196,10 +196,10 @@ pub enum PlayState {
 }
 ```
 
-`DocumentTimeline`はECSリソース（ドキュメント/World単位で1つ）：
+各文書エンティティは自身の既定の `DocumentTimeline` を所有する。イベントループはその文書の描画更新の開始時にタイムラインを進める。
 
 ```rust
-/// ECSリソース：ドキュメントのデフォルトタイムライン。
+/// 文書エンティティに付く既定のタイムライン。
 pub struct DocumentTimeline {
     pub current_time: f64,         // ミリ秒
     pub origin_time: Instant,      // ドキュメント作成時
@@ -347,14 +347,15 @@ pub fn create_animation(
     };
 
     let id = instance.id;
-    self.mutation_buffer.add_animation(entity, instance);
+    self.world.get_or_insert_default::<ActiveAnimations>(entity)
+        .animations.push(instance);
     id
 }
 ```
 
 ## 17.4 AnimationEngine
 
-### 17.4.1 Tick
+### 17.4.1 文書の確定時刻でのサンプリング
 
 AnimationEngineはECS並列クエリを使用してすべてのアクティブアニメーションをサンプリング：
 
@@ -365,24 +366,20 @@ pub struct AnimationEngine {
 }
 
 impl AnimationEngine {
-    pub fn tick(
+    pub fn sample(
         &mut self,
         world: &mut World,
         frame_time: FrameTime,
     ) -> Vec<CompositorAnimationUpdate> {
-        // ドキュメントタイムラインを進める
-        world.resource_mut::<DocumentTimeline>().advance(frame_time.instant);
-
-        let timeline_time = world.resource::<DocumentTimeline>().current_time;
+        // イベントループはコールバックより前にこの文書の時刻を確定する（§17.2.2）。
+        let timeline_time = frame_time.document_time;
         self.compositor_updates.clear();
 
         // 並列クエリ：各エンティティが独立して処理。
-        // 並列クロージャ内での&mut self借用競合を回避するためスレッドローカルアキュムレータを使用。
         let interpolator = &self.interpolator;
-        let finish_events: Mutex<Vec<(Entity, AnimationId)>> = Mutex::new(Vec::new());
 
-        world.par_query::<(Entity, &mut ActiveAnimations, &mut ComputedStyle)>()
-            .for_each(|(entity, anims, style)| {
+        world.document(frame_time.document).par_query::<(&mut ActiveAnimations, &mut ComputedStyle)>()
+            .for_each(|(anims, style)| {
                 anims.animations.retain_mut(|anim| {
                     if anim.play_state != PlayState::Running {
                         return anim.play_state != PlayState::Idle;
@@ -417,7 +414,6 @@ impl AnimationEngine {
                                 style.set(anim.target_property, value);
                             }
                             anim.play_state = PlayState::Finished;
-                            finish_events.lock().unwrap().push((entity, anim.id));
                         }
                         AnimationPhase::Idle => {
                             // アクティブセットから除去
@@ -427,11 +423,6 @@ impl AnimationEngine {
                     true
                 });
             });
-
-        // 並列クエリ完了後にfinishイベントをディスパッチ
-        for (entity, anim_id) in finish_events.into_inner().unwrap() {
-            self.queue_finish_event(entity, anim_id);
-        }
 
         std::mem::take(&mut self.compositor_updates)
     }
@@ -880,7 +871,7 @@ StyleSystem.resolve()
 | --- | --- | --- |
 | FrameProducerドライバ | イベントループ（第5章） | アプリ独自のメインループまたはイベントループ |
 | デフォルトFramePolicy | Vsync | OnDemand（第15章§15.8） |
-| DocumentTimeline | ドキュメントごとに自動作成 | World初期化時に作成 |
+| DocumentTimeline | ドキュメントごとに自動作成 | アプリの文書の初期化時に作成 |
 | コンポジタ昇格 | 自動 | 自動（同一ロジック） |
 | rAF利用可能性 | あり（HTML仕様） | あり（elidex-app API経由で公開） |
 | スクロール連動アニメーション | フルサポート | スクロールコンテナが存在すれば利用可能 |

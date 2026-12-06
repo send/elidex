@@ -721,6 +721,15 @@ impl HostDriver for ElidexJsEngine {
         }
     }
 
+    fn is_visible(&self) -> bool {
+        !self
+            .vm
+            .inner
+            .host_data
+            .as_deref()
+            .is_some_and(HostData::is_tab_hidden)
+    }
+
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {
         self.vm.take_pending_scroll()
     }

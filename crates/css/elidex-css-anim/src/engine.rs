@@ -276,9 +276,6 @@ impl ActiveAnimations {
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
         for trans in transitions {
-            if events.len() >= MAX_EVENTS_PER_TICK {
-                break;
-            }
             if trans.finished {
                 continue;
             }
@@ -344,9 +341,6 @@ impl ActiveAnimations {
         use AnimationPhase::{Active, After, Before};
 
         for anim in animations {
-            if events.len() >= MAX_EVENTS_PER_TICK {
-                break;
-            }
             let Some(origin) = anim.start_time else {
                 continue;
             };
@@ -361,17 +355,18 @@ impl ActiveAnimations {
             } else if anim.reached_active_end(active_time, total) {
                 AnimationPhase::After
             } else {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let iteration = (active_time / f64::from(anim.duration())).floor() as u32;
-                AnimationPhase::Active(iteration)
+                AnimationPhase::Active(anim.current_iteration(active_time))
             };
-            let previous = anim.last_frame_phase.replace(phase).unwrap_or(Before);
+            let previous = anim.last_frame_phase.as_ref().unwrap_or(&Before);
             let timing_edit = anim.timing_edit.take();
             // CSS Animations 2 §5.1 compares consecutive sampled phases. The
             // elapsed time for a skipped iteration is the last crossed boundary.
             let start = f64::from(-anim.delay()).clamp(0.0, total);
-            let mut emit = |kind, elapsed_time: f64| {
-                let boundary = origin + (f64::from(anim.delay()) + elapsed_time).max(0.0);
+            let mut emit = |kind, elapsed_time: f64, local_boundary: f64| {
+                if events.len() >= MAX_EVENTS_PER_TICK {
+                    return;
+                }
+                let boundary = origin + local_boundary.max(0.0);
                 // VM-defined scheduling for timing edits. A boundary crossed by
                 // the edit occurred at the edit instant. Its payload still uses
                 // CSS Animations 2 §5.1 interval time, including on a reverse crossing.
@@ -392,29 +387,27 @@ impl ActiveAnimations {
                     }),
                 ));
             };
-            match (previous, phase) {
-                (Before, Active(_)) => emit(Start, start),
+            let delay = f64::from(anim.delay());
+            match (previous, &phase) {
+                (Before, Active(_)) => emit(Start, start, delay + start),
                 (Before, After) => {
-                    emit(Start, start);
-                    emit(End, total);
+                    emit(Start, start, delay + start);
+                    emit(End, total, delay + total);
                 }
-                (Active(_), After) => emit(End, total),
-                (Active(_), Before) => emit(End, start),
-                (After, Active(_)) => emit(Start, total),
+                (Active(_), After) => emit(End, total, delay + total),
+                (Active(_), Before) => emit(End, start, delay + start),
+                (After, Active(_)) => emit(Start, total, delay + total),
                 (After, Before) => {
-                    emit(Start, total);
-                    emit(End, start);
+                    emit(Start, total, delay + total);
+                    emit(End, start, delay + start);
                 }
                 (Active(old), Active(new)) if old != new => {
-                    let boundary = if old > new {
-                        f64::from(new) + 1.0
-                    } else {
-                        f64::from(new)
-                    };
-                    emit(Iteration, boundary * f64::from(anim.duration()));
+                    let (elapsed, local) = new.boundary(anim.duration(), anim.delay(), old > new);
+                    emit(Iteration, elapsed, local);
                 }
                 _ => {}
             }
+            anim.last_frame_phase = Some(phase);
         }
     }
 
@@ -583,6 +576,9 @@ fn push_transition_event(
     instance: &TransitionInstance,
     elapsed_time: f64,
 ) {
+    if kind != TransitionEventKind::Cancel && events.len() >= MAX_EVENTS_PER_TICK {
+        return;
+    }
     events.push((
         entity,
         AnimationEvent::Transition(TransitionEventData {

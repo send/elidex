@@ -64,6 +64,9 @@ pub(super) fn iframe_thread_main(
         match channel.recv_timeout(timeout) {
             Ok(msg) => match msg {
                 BrowserToIframe::Shutdown => break,
+                BrowserToIframe::VisibilityChanged(visible) => {
+                    pipeline.runtime.set_visibility(visible)
+                }
                 BrowserToIframe::MouseClick(click) => {
                     dispatch_click_in_pipeline(&mut pipeline, &click);
                 }
@@ -248,6 +251,9 @@ fn handle_navigate(
     // handoff are out of scope until a production Navigate sender exists.
     match crate::build_pipeline_from_url(url, viewport, Some(inputs)) {
         Ok(mut new_pipeline) => {
+            new_pipeline
+                .runtime
+                .set_visibility(pipeline.runtime.is_visible());
             new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
             let _ = channel.send(IframeToBrowser::DisplayListReady(

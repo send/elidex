@@ -90,6 +90,11 @@ pub(in crate::content) fn advance_document_animation_frames(
     state: &mut crate::content::ContentState,
     now: std::time::Instant,
 ) -> bool {
+    // HTML step 3 excludes hidden documents from this opportunity, even if
+    // the turn was woken by input or a timer. Descendants share the tab visibility.
+    if !state.pipeline.runtime.is_visible() {
+        return false;
+    }
     let dom = &state.pipeline.dom;
     let mut children: Vec<_> = state
         .iframes
@@ -98,6 +103,9 @@ pub(in crate::content) fn advance_document_animation_frames(
             let IframeHandle::InProcess(ip) = &mut entry.handle else {
                 return None;
             };
+            if !ip.pipeline.runtime.is_visible() {
+                return None;
+            }
             let key = crate::animation::document_order_key(dom, state.pipeline.document, entity)?;
             Some((key, ip))
         })

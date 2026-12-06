@@ -196,10 +196,10 @@ pub enum PlayState {
 }
 ```
 
-The `DocumentTimeline` is an ECS resource (one per document/World):
+Each document entity owns its default `DocumentTimeline`. The event loop advances it at the start of that document’s rendering update.
 
 ```rust
-/// ECS resource: the default timeline for the document.
+/// Default timeline attached to the document entity.
 pub struct DocumentTimeline {
     pub current_time: f64,         // in milliseconds
     pub origin_time: Instant,      // when the document was created
@@ -347,14 +347,15 @@ pub fn create_animation(
     };
 
     let id = instance.id;
-    self.mutation_buffer.add_animation(entity, instance);
+    self.world.get_or_insert_default::<ActiveAnimations>(entity)
+        .animations.push(instance);
     id
 }
 ```
 
 ## 17.4 AnimationEngine
 
-### 17.4.1 Tick
+### 17.4.1 Sampling at the frozen document time
 
 The AnimationEngine uses ECS parallel queries to sample all active animations:
 
@@ -365,24 +366,20 @@ pub struct AnimationEngine {
 }
 
 impl AnimationEngine {
-    pub fn tick(
+    pub fn sample(
         &mut self,
         world: &mut World,
         frame_time: FrameTime,
     ) -> Vec<CompositorAnimationUpdate> {
-        // Advance the document timeline
-        world.resource_mut::<DocumentTimeline>().advance(frame_time.instant);
-
-        let timeline_time = world.resource::<DocumentTimeline>().current_time;
+        // The event loop froze this document’s time before animation frame callbacks (§17.2.2).
+        let timeline_time = frame_time.document_time;
         self.compositor_updates.clear();
 
         // Parallel query: each entity processed independently.
-        // Uses thread-local accumulator to avoid &mut self borrow conflict in parallel closure.
         let interpolator = &self.interpolator;
-        let finish_events: Mutex<Vec<(Entity, AnimationId)>> = Mutex::new(Vec::new());
 
-        world.par_query::<(Entity, &mut ActiveAnimations, &mut ComputedStyle)>()
-            .for_each(|(entity, anims, style)| {
+        world.document(frame_time.document).par_query::<(&mut ActiveAnimations, &mut ComputedStyle)>()
+            .for_each(|(anims, style)| {
                 anims.animations.retain_mut(|anim| {
                     if anim.play_state != PlayState::Running {
                         return anim.play_state != PlayState::Idle;
@@ -417,7 +414,6 @@ impl AnimationEngine {
                                 style.set(anim.target_property, value);
                             }
                             anim.play_state = PlayState::Finished;
-                            finish_events.lock().unwrap().push((entity, anim.id));
                         }
                         AnimationPhase::Idle => {
                             // Remove from active set
@@ -427,11 +423,6 @@ impl AnimationEngine {
                     true
                 });
             });
-
-        // Dispatch finish events after parallel query completes
-        for (entity, anim_id) in finish_events.into_inner().unwrap() {
-            self.queue_finish_event(entity, anim_id);
-        }
 
         std::mem::take(&mut self.compositor_updates)
     }
@@ -880,7 +871,7 @@ This avoids the StyleSystem overwriting animated values during its cascade, whil
 | --- | --- | --- |
 | FrameProducer driver | Event loop (Ch. 5) | App's own main loop or event loop |
 | Default FramePolicy | Vsync | OnDemand (Ch. 15 §15.8) |
-| DocumentTimeline | Auto-created per document | Created on World initialization |
+| DocumentTimeline | Auto-created per document | Created with the app document |
 | Compositor promotion | Automatic | Automatic (same logic) |
 | rAF availability | Yes (HTML spec) | Yes (exposed via elidex-app API) |
 | Scroll-linked animations | Full support | Available if scroll containers exist |

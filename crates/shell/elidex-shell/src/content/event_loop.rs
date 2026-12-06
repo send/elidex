@@ -747,3 +747,31 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[test]
+fn hidden_document_does_not_drain_events() {
+    use super::test_support::build_test_content_state;
+    let (mut state, browser) = build_test_content_state(
+        "<div id='x'></div>",
+        "@keyframes a {from {opacity:0} to {opacity:1}} #x {animation:a 4s linear infinite}",
+    );
+    let res = state.pipeline.eval_script("document.getElementById('x').addEventListener('animationstart', () => document.getElementById('x').setAttribute('delivery', document.visibilityState));");
+    assert!(res.error.is_none(), "{:?}", res.error);
+    browser
+        .send(BrowserToContent::VisibilityChanged { visible: false })
+        .unwrap();
+    let mut frame = Instant::now();
+    assert!(pump_turn(&mut state, &mut frame).is_continue());
+    let dom = &state.pipeline.dom;
+    let x = dom.find_by_id(state.pipeline.document, "x").unwrap();
+    assert_eq!(dom.get_attribute(x, "delivery"), None);
+    browser
+        .send(BrowserToContent::VisibilityChanged { visible: true })
+        .unwrap();
+    assert!(pump_turn(&mut state, &mut frame).is_continue());
+    assert_eq!(
+        state.pipeline.dom.get_attribute(x, "delivery").as_deref(),
+        Some("visible")
+    );
+}

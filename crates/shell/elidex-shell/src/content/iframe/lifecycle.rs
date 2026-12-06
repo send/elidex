@@ -387,6 +387,7 @@ fn build_load_context<'a>(
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
     IframeLoadContext {
+        visible: state.pipeline.runtime.is_visible(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.url.as_ref(),
@@ -417,6 +418,9 @@ fn register_iframe_entry(
 ) {
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
+        ip.pipeline
+            .runtime
+            .set_visibility(state.pipeline.runtime.is_visible());
     }
 
     entry.loaded_src.clone_from(&data.src);

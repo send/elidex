@@ -319,6 +319,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             event.bubbles = true;
             event.cancelable = false;
             state.pipeline.runtime.set_visibility(visible);
+            for (_, child) in state.iframes.iter_mut() {
+                child.handle.set_visibility(visible);
+            }
             state.pipeline.dispatch_event(&mut event);
             state.re_render();
             state.send_display_list();

@@ -288,6 +288,9 @@ pub(super) fn handle_navigate(
                 None,
                 history_seed,
             );
+            new_pipeline
+                .runtime
+                .set_visibility(state.pipeline.runtime.is_visible());
             new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
             state.pipeline = new_pipeline;
             // Focus lives in the new pipeline's `EcsDom` (empty by construction

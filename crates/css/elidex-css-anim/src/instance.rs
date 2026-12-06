@@ -34,12 +34,15 @@ pub struct AnimationInstance {
     pub(crate) timing_edit: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum AnimationPhase {
     Before,
-    Active(u32),
+    Active(IterationIndex),
     After,
 }
+
+mod iteration;
+use iteration::IterationIndex;
 
 impl AnimationInstance {
     /// Create a new animation instance from a spec and start time.
@@ -138,6 +141,10 @@ impl AnimationInstance {
             IterationCount::Number(n) => f64::from(n) * f64::from(self.duration()),
             IterationCount::Infinite => f64::INFINITY,
         }
+    }
+
+    pub(crate) fn current_iteration(&self, active_time: f64) -> IterationIndex {
+        IterationIndex::at(self, active_time)
     }
 
     /// Compare local time minus delay with the exact finite duration product.
