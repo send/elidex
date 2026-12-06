@@ -79,8 +79,8 @@ pub fn detect_transitions(
             property: property.clone(),
             from: old_value.clone(),
             to: new_value.clone(),
-            duration,
-            delay,
+            duration: crate::time::duration(duration),
+            delay: crate::time::delay(delay),
             timing_function: timing,
         });
 

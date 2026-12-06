@@ -64,7 +64,7 @@ pub(in crate::content) fn any_iframe_needs_render(state: &crate::content::Conten
 pub(in crate::content) fn any_iframe_needs_animation_frame(
     state: &crate::content::ContentState,
 ) -> bool {
-    state.iframes.iter().any(|(_,entry)| matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_animation_frame()))
+    state.pipeline.runtime.is_visible() && state.iframes.iter().any(|(_,entry)| matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_animation_frame()))
 }
 
 /// Earliest pending timer deadline across in-process iframes. PEEK only —

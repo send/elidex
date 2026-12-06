@@ -320,7 +320,11 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             event.cancelable = false;
             state.pipeline.runtime.set_visibility(visible);
             for (_, child) in state.iframes.iter_mut() {
-                child.handle.set_visibility(visible);
+                if let super::iframe::IframeHandle::OutOfProcess(child) = &child.handle {
+                    let _ = child.channel.send(
+                        super::iframe::BrowserToIframe::AncestorRenderingEligible(visible),
+                    );
+                }
             }
             state.pipeline.dispatch_event(&mut event);
             state.re_render();

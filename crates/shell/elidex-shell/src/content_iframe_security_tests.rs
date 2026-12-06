@@ -599,3 +599,25 @@ fn navigate_inputs_credentialless_stays_opaque() {
         "the credentialless flag rides through so the NEXT navigation stays opaque too"
     );
 }
+
+#[test]
+fn hidden_parent_skips_child_sample_without_changing_child_visibility() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        r#"<iframe srcdoc='<style>@keyframes fade { to {opacity:0} } #x {animation:fade 4s infinite}</style><div id="x"></div><script>document.getElementById("x").addEventListener("animationstart", () => document.getElementById("x").setAttribute("started", document.visibilityState));document.addEventListener("visibilitychange", () => document.getElementById("x").setAttribute("visibility-event","seen"));</script>'></iframe>"#,
+        url::Url::parse("https://parent.example/").unwrap(),
+    );
+    for visible in [false, true] {
+        super::message_dispatch::handle_message_public(
+            crate::ipc::BrowserToContent::VisibilityChanged { visible },
+            &mut state,
+        );
+        super::iframe::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        let child = &in_process_entry(&state).pipeline;
+        assert!(child.runtime.is_visible());
+        assert_eq!(probe_attr(child, "x", "visibility-event"), None);
+        assert_eq!(
+            probe_attr(child, "x", "started").as_deref(),
+            visible.then_some("visible")
+        );
+    }
+}

@@ -367,10 +367,8 @@ pub(in crate::content) fn make_out_of_process_entry(
             None,
         );
 
-        use elidex_script_session::HostDriver;
-        oop_pipeline.runtime.set_visibility(visible);
         oop_pipeline.transition_generation = transition_generation;
-        iframe_thread_main(oop_pipeline, &iframe_chan);
+        iframe_thread_main(oop_pipeline, &iframe_chan, visible);
     });
 
     IframeEntry {

@@ -56,7 +56,11 @@ impl AnimationInstance {
         Self {
             id: EffectId::allocate(),
             list_position: 0,
-            spec: spec.clone(),
+            spec: crate::SingleAnimationSpec {
+                duration: crate::time::duration(spec.duration),
+                delay: crate::time::delay(spec.delay),
+                ..spec.clone()
+            },
             elapsed: 0.0,
             start_time,
             last_frame_phase: None,
@@ -147,20 +151,8 @@ impl AnimationInstance {
         IterationIndex::at(self, active_time)
     }
 
-    /// Compare local time minus delay with the exact finite duration product.
-    #[allow(clippy::float_cmp)]
     pub(crate) fn reached_active_end(&self, active_time: f64, duration: f64) -> bool {
-        if active_time != duration || !duration.is_finite() {
-            return active_time >= duration;
-        }
-        // On a rounded tie, subtract the larger clock operand from the sum
-        // first (FastTwoSum) to recover the sign of the discarded residual.
-        let delay = f64::from(self.delay());
-        if self.elapsed.abs() >= delay.abs() {
-            self.elapsed - duration >= delay
-        } else {
-            self.elapsed >= duration + delay
-        }
+        crate::time::reached_end(self.elapsed, self.delay(), active_time, duration)
     }
 
     /// Compute the current iteration progress (0.0..=1.0), accounting for
@@ -316,9 +308,9 @@ impl TransitionInstance {
             property,
             from,
             to,
-            duration,
+            duration: crate::time::duration(duration),
             timing_function,
-            delay,
+            delay: crate::time::delay(delay),
             elapsed: 0.0,
             finished: false,
             end_event_dispatched: false,
@@ -343,10 +335,16 @@ impl TransitionInstance {
             return Some(self.from.clone());
         }
         let dur = f64::from(self.duration);
-        if self.duration <= 0.0 || active_time >= dur {
+        if crate::time::reached_end(self.elapsed, self.delay, active_time, dur) {
             return Some(self.to.clone());
         }
+        // An active sample must stay on the near side of a steps() endpoint.
         let raw_progress = (active_time / dur) as f32;
+        let raw_progress = if matches!(self.timing_function, TimingFunction::Steps(..)) {
+            raw_progress.min(1.0_f32.next_down())
+        } else {
+            raw_progress
+        };
         let eased = self.timing_function.sample(raw_progress);
         crate::interpolate::interpolate(&self.from, &self.to, eased, &self.property)
     }
@@ -515,7 +513,7 @@ mod tests {
                 direction,
                 AnimationFillMode::None,
             );
-            // 2^55 modulo six is two: two seconds into an even iteration.
+            // The bounded delay magnitude (2^31) is two modulo six.
             assert_eq!(anim.progress(), Some(expected), "{direction:?}");
         }
     }
@@ -551,14 +549,19 @@ mod tests {
                 Infinite,
                 [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
             ),
-            // 2^56 is four modulo six: one second into an odd iteration.
+            // 2^30 is four modulo six: one second into an odd iteration.
             (
                 3.0,
-                -2.0_f32.powi(56),
+                -2.0_f32.powi(30),
                 Infinite,
                 [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
             ),
-            (3.0, -f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
+            (
+                3.0,
+                -f32::MAX,
+                Infinite,
+                [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0],
+            ),
             (f32::from_bits(1), -f32::MAX, Infinite, [0.0, 1.0, 0.0, 1.0]),
             (f32::MAX, -f32::MAX, Infinite, [0.0, 1.0, 1.0, 0.0]),
             (3.0, -f32::MAX, Number(2.25), [0.25, 0.75, 0.25, 0.75]),
@@ -576,6 +579,34 @@ mod tests {
             }
         }
         assert!(mismatches.is_empty(), "{mismatches:?}");
+    }
+
+    #[test]
+    fn constructed_effects_normalize_timing_inputs() {
+        let anim = make_anim(
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            IterationCount::Infinite,
+            AnimationDirection::Normal,
+            AnimationFillMode::Both,
+        );
+        assert_eq!(
+            (anim.duration(), anim.delay()),
+            (crate::time::MAX_TIME, -crate::time::MAX_TIME)
+        );
+        assert!(anim.progress().unwrap().is_finite());
+        let trans = TransitionInstance::new(
+            "opacity".into(),
+            CssValue::Number(0.0),
+            CssValue::Number(1.0),
+            f32::from_bits(1),
+            f32::INFINITY,
+            TimingFunction::Linear,
+        );
+        assert_eq!(
+            (trans.duration, trans.delay),
+            (crate::time::MIN_DURATION, crate::time::MAX_TIME)
+        );
     }
 
     #[test]

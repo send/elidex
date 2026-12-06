@@ -15,6 +15,10 @@ pub(crate) enum IterationIndex {
 
 impl IterationIndex {
     pub(super) fn at(anim: &AnimationInstance, active_time: f64) -> Self {
+        debug_assert!(
+            (crate::time::MIN_DURATION..=crate::time::MAX_TIME).contains(&anim.duration())
+        );
+        debug_assert!(anim.delay().abs() <= crate::time::MAX_TIME);
         let duration = f64::from(anim.duration());
         let candidate = (active_time / duration).floor();
         if candidate < f64::from(SMALL_LIMIT) {
@@ -72,7 +76,7 @@ impl IterationIndex {
                 };
                 let elapsed = (n + u8::from(next)) * in_units(duration, unit);
                 let local = &elapsed + in_units(delay, unit);
-                (seconds(&elapsed, unit), seconds(&local, unit))
+                (seconds(&elapsed, unit), scheduled_seconds(&local, unit))
             }
         }
     }
@@ -90,4 +94,68 @@ fn seconds(value: &BigInt, unit: i16) -> f64 {
     let shift = value.bits().saturating_sub(1023);
     let mantissa = (value >> shift).to_f64().expect("at most 1023 bits");
     mantissa * 2.0_f64.powi(i32::from(unit) + i32::try_from(shift).expect("binary clock width"))
+}
+
+/// Round the signed scheduling boundary once, after the delay was added in integer units.
+fn scheduled_seconds(value: &BigInt, unit: i16) -> f64 {
+    let magnitude = value.magnitude();
+    let shift = magnitude.bits().saturating_sub(53);
+    let mut significand = (magnitude >> shift).to_u64().expect("at most 53 bits");
+    if shift > 0 && magnitude.bit(shift - 1) {
+        let above_half = magnitude
+            .trailing_zeros()
+            .is_some_and(|zeros| zeros < shift - 1);
+        if above_half || significand % 2 == 1 {
+            significand += 1;
+        }
+    }
+    // The only possible carry is exactly 2^53, also representable in binary64.
+    #[allow(clippy::cast_precision_loss)]
+    let rounded = significand as f64
+        * 2.0_f64.powi(i32::from(unit) + i32::try_from(shift).expect("binary clock width"));
+    if value.sign() == num_bigint::Sign::Minus {
+        -rounded
+    } else {
+        rounded
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        style::{AnimStyle, IterationCount},
+        SingleAnimationSpec,
+    };
+
+    fn reverse_boundary(local: f64, duration: f32, delay: f32) -> f64 {
+        let mut style = AnimStyle::default();
+        style.animation_name.push("test".into());
+        let spec = SingleAnimationSpec {
+            duration,
+            delay,
+            iteration_count: IterationCount::Infinite,
+            ..style.animation_spec(0)
+        };
+        let mut anim = AnimationInstance::new(&spec, 0.0);
+        anim.elapsed = local;
+        let index = IterationIndex::at(&anim, local - f64::from(delay));
+        index.boundary(duration, delay, true).1
+    }
+
+    #[test]
+    fn reverse_boundary_rounds_the_positive_delay_above_halfway() {
+        assert_eq!(
+            reverse_boundary(626_540.118_104_424, 0.00054164958, 2.3827069e-26),
+            626_540.118_467_860_3
+        );
+    }
+
+    #[test]
+    fn reverse_boundary_preserves_a_small_delay_at_a_larger_index() {
+        assert_eq!(
+            reverse_boundary(863_598.362_758_403, 0.00018637409, 2.3331782e-22),
+            863_598.362_828_051_1
+        );
+    }
 }

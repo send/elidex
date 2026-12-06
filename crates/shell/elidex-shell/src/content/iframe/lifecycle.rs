@@ -418,9 +418,6 @@ fn register_iframe_entry(
 ) {
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
-        ip.pipeline
-            .runtime
-            .set_visibility(state.pipeline.runtime.is_visible());
     }
 
     entry.loaded_src.clone_from(&data.src);

@@ -26,6 +26,7 @@ pub mod interpolate;
 pub mod parse;
 pub mod resolve;
 pub mod style;
+mod time;
 pub mod timeline;
 pub mod timing;
 

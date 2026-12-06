@@ -26,15 +26,19 @@ pub fn resolve_transition_property(value: &CssValue) -> Vec<TransitionProperty> 
 /// Resolve a parsed time list (single Time or List of Time) into seconds.
 #[must_use]
 pub fn resolve_time_list(value: &CssValue) -> Vec<f32> {
+    resolve_times(value, crate::time::delay)
+}
+
+fn resolve_times(value: &CssValue, convert: fn(f32) -> f32) -> Vec<f32> {
     match value {
-        CssValue::Time(t) => vec![*t],
-        CssValue::Number(n) => vec![*n],
+        CssValue::Time(t) => vec![convert(*t)],
+        CssValue::Number(n) => vec![convert(*n)],
         CssValue::List(items) => items
             .iter()
             .take(MAX_LIST_ITEMS)
             .map(|v| match v {
-                CssValue::Time(t) => *t,
-                CssValue::Number(n) => *n,
+                CssValue::Time(t) => convert(*t),
+                CssValue::Number(n) => convert(*n),
                 _ => 0.0,
             })
             .collect(),
@@ -153,13 +157,17 @@ pub const ANIM_LONGHAND_NAMES: &[&str] = crate::LONGHAND_NAMES;
 pub fn resolve_anim_property(name: &str, value: &CssValue, style: &mut AnimStyle) {
     match name {
         "transition-property" => style.transition_property = resolve_transition_property(value),
-        "transition-duration" => style.transition_duration = resolve_time_list(value),
+        "transition-duration" => {
+            style.transition_duration = resolve_times(value, crate::time::duration)
+        }
         "transition-timing-function" => {
             style.transition_timing_function = resolve_timing_function_list(value);
         }
         "transition-delay" => style.transition_delay = resolve_time_list(value),
         "animation-name" => style.animation_name = resolve_animation_names(value),
-        "animation-duration" => style.animation_duration = resolve_time_list(value),
+        "animation-duration" => {
+            style.animation_duration = resolve_times(value, crate::time::duration)
+        }
         "animation-timing-function" => {
             style.animation_timing_function = resolve_timing_function_list(value);
         }
@@ -193,6 +201,39 @@ mod tests {
         assert_eq!(props[0], TransitionProperty::Property("opacity".into()));
         assert_eq!(props[1], TransitionProperty::Property("width".into()));
         assert_eq!(props[2], TransitionProperty::Property("color".into()));
+    }
+
+    #[test]
+    fn nonfinite_and_adjacent_times_are_bounded_before_sampling() {
+        use crate::time::{MAX_TIME, MIN_DURATION};
+        for (v, duration, delay) in [
+            (f32::INFINITY, MAX_TIME, MAX_TIME),
+            (f32::NEG_INFINITY, 0.0, -MAX_TIME),
+            (f32::NAN, 0.0, 0.0),
+            (
+                MIN_DURATION.next_down(),
+                MIN_DURATION,
+                MIN_DURATION.next_down(),
+            ),
+            (MAX_TIME.next_up(), MAX_TIME, MAX_TIME),
+            (-MAX_TIME, 0.0, -MAX_TIME),
+            ((-MAX_TIME).next_down(), 0.0, -MAX_TIME),
+            ((-MAX_TIME).next_up(), 0.0, (-MAX_TIME).next_up()),
+        ] {
+            let mut style = AnimStyle::default();
+            for property in [
+                "animation-duration",
+                "transition-duration",
+                "animation-delay",
+                "transition-delay",
+            ] {
+                resolve_anim_property(property, &CssValue::Time(v), &mut style);
+            }
+            assert_eq!(style.transition_duration, [duration]);
+            assert_eq!(style.animation_duration, [duration]);
+            assert_eq!(style.transition_delay, [delay]);
+            assert_eq!(style.animation_delay, [delay]);
+        }
     }
 
     #[test]

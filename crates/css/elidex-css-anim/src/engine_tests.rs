@@ -626,21 +626,67 @@ fn tick(effects: &mut ActiveAnimations, dt: f64) -> Vec<(EntityId, AnimationEven
 }
 
 #[test]
+fn absolute_time_is_independent_of_intermediate_samples() {
+    use crate::style::{IterationCount, PlayState};
+    let spec = make_anim_spec("a", 0.01, IterationCount::Infinite, PlayState::Running);
+    for intermediate in [false, true] {
+        let mut target = ActiveAnimations::new(2);
+        target.add_animation(1, AnimationInstance::new(&spec, 0.0));
+        target.sample_at(1, 0.0, &mut Vec::new());
+        if intermediate {
+            target.sample_at(1, 0.001, &mut Vec::new());
+        }
+        target.sample_at(1, 0.013, &mut Vec::new());
+        assert_eq!(target.active_animations()[0].current_time(), Some(0.013));
+    }
+}
+
+#[test]
+fn transition_end_uses_the_exact_clock_boundary() {
+    use crate::timing::StepPosition;
+    let mut target = ActiveAnimations::new(2);
+    let transition = TransitionInstance::new(
+        "opacity".into(),
+        CssValue::Number(0.0),
+        CssValue::Number(1.0),
+        33_554_432.0,
+        -33_554_430.0,
+        TimingFunction::Steps(1, StepPosition::JumpEnd),
+    );
+    assert!(target.add_transition(1, transition).is_empty());
+    target.sample_at(1, 0.0, &mut Vec::new());
+    let mut events = Vec::new();
+    target.sample_at(1, 1.999_999_999, &mut events);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(
+        target.active_transitions()[0].current_value(),
+        Some(CssValue::Number(0.0))
+    );
+    target.sample_at(1, 2.0, &mut events);
+    assert!(
+        matches!(&events[..], [(_, AnimationEvent::Transition(e))] if e.kind == TransitionEventKind::End && e.scheduled == Some(2.0))
+    );
+    events.clear();
+    target.sample_at(1, 2.000_000_001, &mut events);
+    assert!(events.is_empty() && target.active_transitions().is_empty());
+}
+
+#[test]
 fn iteration_events_after_u32() {
     use crate::style::{IterationCount, PlayState};
     let mut spec = make_anim_spec(
         "a",
-        2.0_f32.powi(-24),
+        crate::time::MIN_DURATION,
         IterationCount::Infinite,
         PlayState::Running,
     );
-    spec.delay = -256.0;
+    spec.delay = -4096.0;
     let mut target = ActiveAnimations::new(2);
     target.add_animation(1, AnimationInstance::new(&spec, 0.0));
     target.sample_at(1, 0.0, &mut Vec::new());
     let mut events = Vec::new();
     target.sample_at(1, 1.0, &mut events);
-    assert!(events.iter().any(|(_, e)| matches!(e, AnimationEvent::Animation(a) if a.kind == AnimationEventKind::Iteration && a.elapsed_time == 257.0)), "{events:?}");
+    assert!(events.iter().any(|(_, e)| matches!(e, AnimationEvent::Animation(a) if a.kind == AnimationEventKind::Iteration && a.elapsed_time == 4097.0)), "{events:?}");
 }
 
 #[test]
@@ -674,16 +720,16 @@ fn queue_load_preserves_sample() {
 }
 
 #[test]
-fn subnormal_duration_keeps_adjacent_iteration_boundaries_distinct() {
+fn short_duration_keeps_adjacent_iteration_boundaries_distinct() {
     use crate::style::{IterationCount, PlayState};
-    let unit = f32::from_bits(2);
+    let unit = crate::time::MIN_DURATION;
     let mut spec = make_anim_spec(
         "a",
         3.0 * unit,
         IterationCount::Infinite,
         PlayState::Running,
     );
-    spec.delay = -256.0;
+    spec.delay = -2.0_f32.powi(30);
     let mut target = ActiveAnimations::new(2);
     target.add_animation(1, AnimationInstance::new(&spec, 0.0));
     target.sample_at(1, 0.0, &mut Vec::new());
@@ -693,7 +739,7 @@ fn subnormal_duration_keeps_adjacent_iteration_boundaries_distinct() {
     let boundary = 2.0 * f64::from(unit);
     target.sample_at(1, boundary, &mut events);
     assert!(matches!(&events[..], [(_, AnimationEvent::Animation(a))]
-        if a.kind == AnimationEventKind::Iteration && a.elapsed_time == 256.0 && a.scheduled == Some(boundary)));
+        if a.kind == AnimationEventKind::Iteration && a.elapsed_time == 2.0_f64.powi(30) + boundary && a.scheduled == Some(boundary)));
 }
 
 #[test]

@@ -51,13 +51,13 @@ impl AnimStyle {
         }
         crate::SingleAnimationSpec {
             name: self.animation_name[position].clone(),
-            duration: value_at(&self.animation_duration, position, 0.0),
+            duration: crate::time::duration(value_at(&self.animation_duration, position, 0.0)),
             timing_function: value_at(
                 &self.animation_timing_function,
                 position,
                 TimingFunction::EASE,
             ),
-            delay: value_at(&self.animation_delay, position, 0.0),
+            delay: crate::time::delay(value_at(&self.animation_delay, position, 0.0)),
             iteration_count: value_at(
                 &self.animation_iteration_count,
                 position,

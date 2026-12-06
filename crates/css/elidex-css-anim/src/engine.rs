@@ -16,6 +16,21 @@ const MAX_TRANSITIONS_PER_ENTITY: usize = 256;
 /// Maximum total events emitted per `tick()` call across all entities.
 const MAX_EVENTS_PER_TICK: usize = 10_000;
 
+#[derive(Clone, Copy)]
+enum SampleTime {
+    Delta(f64),
+    Document(f64),
+}
+
+impl SampleTime {
+    fn local(self, start: f64, previous: f64) -> f64 {
+        match self {
+            Self::Delta(delta) => previous + delta,
+            Self::Document(now) => (now - start).max(previous),
+        }
+    }
+}
+
 mod keyframe_index;
 mod stylesheets;
 use keyframe_index::IndexedRule;
@@ -189,9 +204,7 @@ impl ActiveAnimations {
         if !dt.is_finite() || dt < 0.0 {
             return;
         }
-        Self::tick_transitions(entity, &mut self.transitions, dt, events);
-        Self::tick_animations(entity, &mut self.animations, dt, events);
-        self.finish_sample();
+        self.sample(entity, SampleTime::Delta(dt), events);
     }
 
     /// Sample against absolute document time, resolving newly activated effects once.
@@ -204,15 +217,17 @@ impl ActiveAnimations {
         if !time.is_finite() || time < 0.0 {
             return;
         }
-        for trans in &mut self.transitions {
-            let delta = (time - trans.start_time - trans.elapsed).max(0.0);
-            Self::tick_transitions(entity, std::slice::from_mut(trans), delta, events);
-        }
-        for anim in &mut self.animations {
-            let start = *anim.start_time.get_or_insert(time);
-            let delta = (time - start - anim.elapsed).max(0.0);
-            Self::tick_animations(entity, std::slice::from_mut(anim), delta, events);
-        }
+        self.sample(entity, SampleTime::Document(time), events);
+    }
+
+    fn sample(
+        &mut self,
+        entity: EntityId,
+        time: SampleTime,
+        events: &mut Vec<(EntityId, AnimationEvent)>,
+    ) {
+        Self::tick_transitions(entity, &mut self.transitions, time, events);
+        Self::tick_animations(entity, &mut self.animations, time, events);
         self.finish_sample();
     }
 
@@ -272,14 +287,14 @@ impl ActiveAnimations {
     fn tick_transitions(
         entity: EntityId,
         transitions: &mut [TransitionInstance],
-        dt: f64,
+        time: SampleTime,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
         for trans in transitions {
             if trans.finished {
                 continue;
             }
-            trans.elapsed += dt;
+            trans.elapsed = time.local(trans.start_time, trans.elapsed);
 
             // CSS Transitions 2 §5.1: interval start for a single forward transition.
             let delay_elapsed = f64::from(-trans.delay)
@@ -314,7 +329,12 @@ impl ActiveAnimations {
                 );
             }
 
-            if active_time >= f64::from(trans.duration) {
+            if crate::time::reached_end(
+                trans.elapsed,
+                trans.delay,
+                active_time,
+                f64::from(trans.duration),
+            ) {
                 trans.finished = true;
                 if !trans.end_event_dispatched {
                     trans.end_event_dispatched = true;
@@ -334,19 +354,22 @@ impl ActiveAnimations {
     fn tick_animations(
         entity: EntityId,
         animations: &mut [AnimationInstance],
-        dt: f64,
+        time: SampleTime,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) {
         use AnimationEventKind::{End, Iteration, Start};
         use AnimationPhase::{Active, After, Before};
 
         for anim in animations {
+            if let SampleTime::Document(now) = time {
+                anim.start_time.get_or_insert(now);
+            }
             let Some(origin) = anim.start_time else {
                 continue;
             };
             let paused = anim.play_state() == crate::style::PlayState::Paused;
             if !paused {
-                anim.elapsed += dt;
+                anim.elapsed = time.local(origin, anim.elapsed);
             }
             let active_time = anim.elapsed - f64::from(anim.delay());
             let total = anim.active_duration();

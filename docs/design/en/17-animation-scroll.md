@@ -116,8 +116,23 @@ loop {
     handle_event(&mut world, event);
 
     if world.resource::<DirtyFlag>().is_set() {
-        let frame_time = FrameTime::now();
-        frame_producer.produce(&mut world, frame_time);
+        let instant = Instant::now();
+        let documents = selected_documents(&world);
+        let mut frames = Vec::new();
+        for document in documents {
+            let timeline = world.get_mut::<DocumentTimeline>(document);
+            timeline.advance(instant);
+            frames.push(FrameTime { document, document_time: timeline.current_time });
+        }
+        for &frame_time in &frames {
+            deliver_animation_events(&mut world, frame_time);
+        }
+        for &frame_time in &frames {
+            run_frame_callbacks(&mut world, frame_time);
+        }
+        for frame_time in frames {
+            frame_producer.produce(&mut world, frame_time);
+        }
         world.resource_mut::<DirtyFlag>().clear();
     }
 }
@@ -381,8 +396,8 @@ impl AnimationEngine {
         world.document(frame_time.document).par_query::<(&mut ActiveAnimations, &mut ComputedStyle)>()
             .for_each(|(anims, style)| {
                 anims.animations.retain_mut(|anim| {
-                    if anim.play_state != PlayState::Running {
-                        return anim.play_state != PlayState::Idle;
+                    if anim.play_state == PlayState::Idle {
+                        return false;
                     }
 
                     // Skip compositor-promoted animations (compositor handles sampling)
@@ -392,33 +407,10 @@ impl AnimationEngine {
 
                     // Sample the animation
                     let local_time = anim.timing.local_time(timeline_time);
-                    match anim.timing.phase(local_time) {
-                        AnimationPhase::Before => {
-                            if anim.timing.fill == FillMode::Backwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(0.0, interpolator);
-                                style.set(anim.target_property, value);
-                            }
-                        }
-                        AnimationPhase::Active(progress) => {
-                            let eased = anim.timing.easing.ease(progress);
-                            let value = anim.keyframes.sample(eased, interpolator);
-                            style.set(anim.target_property, value);
-                        }
-                        AnimationPhase::After => {
-                            if anim.timing.fill == FillMode::Forwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(1.0, interpolator);
-                                style.set(anim.target_property, value);
-                            }
-                            anim.play_state = PlayState::Finished;
-                        }
-                        AnimationPhase::Idle => {
-                            // Remove from active set
-                            return false;
-                        }
+                    if let Some(progress) = anim.timing.directed_progress(local_time) {
+                        let eased = anim.timing.easing.ease(progress);
+                        let value = anim.keyframes.sample(eased, interpolator);
+                        style.set(anim.target_property, value);
                     }
                     true
                 });
@@ -852,7 +844,7 @@ impl AnimationEngine {
 After the AnimationEngine ticks and writes to `ComputedStyle`, the StyleSystem's subsequent resolve pass must account for animated values. The interaction follows this order:
 
 ```
-AnimationEngine.tick()
+AnimationEngine.sample(world, frame_time)
   → writes animated values to ComputedStyle
   → sets AnimationDirtyFlag on affected entities
 
