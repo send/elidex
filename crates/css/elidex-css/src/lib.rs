@@ -3,6 +3,8 @@
 //! Provides CSS tokenization, property parsing, selector matching,
 //! and typed CSS value representations.
 
+mod comma_list;
+pub use comma_list::map_comma_list;
 mod declaration;
 pub mod escape;
 pub mod media;

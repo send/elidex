@@ -1,6 +1,5 @@
 //! CSS animation/transition property parsing and `@keyframes` rule parsing.
 
-use crate::style::TransitionProperty;
 use crate::timing::{StepPosition, TimingFunction};
 use elidex_plugin::{CssValue, ParseError, PropertyDeclaration};
 
@@ -146,33 +145,19 @@ pub fn parse_transition_property(
         let ident = i
             .expect_ident()
             .map_err(|_| parse_err("transition-property", "expected identifier"))?;
-        let lower = ident.to_ascii_lowercase();
-        Ok(match lower.as_str() {
-            "none" => TransitionProperty::None,
-            "all" => TransitionProperty::All,
-            _ => TransitionProperty::Property(lower),
-        })
+        Ok(ident.to_ascii_lowercase())
     })?;
     // CSS Transitions Level 1: `none` is a standalone value.  If it appears
     // anywhere in a multi-value list, treat the whole list as `none`.
-    if props.len() > 1 && props.iter().any(|p| matches!(p, TransitionProperty::None)) {
-        props = vec![TransitionProperty::None];
+    if props.len() > 1 && props.iter().any(|p| p == "none") {
+        props = vec!["none".into()];
     }
     // Serialize as a verbatim keyword list via `CssValue::RawTokens`
     // (NOT `CssValue::String`, which `to_css_string` quotes as a CSS
     // string — `transition-property: "opacity"` would not re-parse).
-    let serialized = props
-        .iter()
-        .map(|p| match p {
-            TransitionProperty::None => "none".to_string(),
-            TransitionProperty::All => "all".to_string(),
-            TransitionProperty::Property(name) => name.clone(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     Ok(vec![PropertyDeclaration::new(
         "transition-property",
-        CssValue::RawTokens(serialized),
+        crate::identifier_list_value(props.iter().map(String::as_str)),
     )])
 }
 
@@ -230,10 +215,9 @@ pub fn parse_animation_name(
         }
         Ok(ident.to_string())
     })?;
-    let serialized = names.join(", ");
     Ok(vec![PropertyDeclaration::new(
         "animation-name",
-        CssValue::RawTokens(serialized),
+        crate::identifier_list_value(names.iter().map(String::as_str)),
     )])
 }
 
@@ -742,7 +726,7 @@ pub fn parse_transition_shorthand(
     }
 
     let values = [
-        CssValue::RawTokens(properties.join(", ")),
+        crate::identifier_list_value(properties.iter().map(String::as_str)),
         crate::time_list_value(&durations),
         crate::display_list_value(&timing_fns),
         crate::time_list_value(&delays),

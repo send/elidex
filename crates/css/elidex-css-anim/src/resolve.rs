@@ -16,10 +16,13 @@ pub fn resolve_transition_property(value: &CssValue) -> Vec<TransitionProperty> 
         CssValue::Keyword(k) => k.as_str(),
         _ => return vec![TransitionProperty::All],
     };
-    split_comma_list(s, |p| match p {
-        "none" => TransitionProperty::None,
-        "all" => TransitionProperty::All,
-        _ => TransitionProperty::Property(p.to_string()),
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let name = decode_identifier(part);
+        match name.as_str() {
+            "none" => TransitionProperty::None,
+            "all" => TransitionProperty::All,
+            _ => TransitionProperty::Property(name),
+        }
     })
 }
 
@@ -54,7 +57,7 @@ pub fn resolve_timing_function_list(value: &CssValue) -> Vec<TimingFunction> {
         _ => return vec![TimingFunction::default()],
     };
     // Each entry could be a keyword or a function — re-parse
-    split_comma_list(s, |part| {
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
         let mut pi = cssparser::ParserInput::new(part);
         let mut parser = cssparser::Parser::new(&mut pi);
         crate::parse::parse_timing_function(&mut parser).unwrap_or_default()
@@ -69,7 +72,18 @@ pub fn resolve_animation_names(value: &CssValue) -> Vec<String> {
         CssValue::Keyword(k) => k.as_str(),
         _ => return Vec::new(),
     };
-    split_comma_list(s, str::to_string)
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, decode_identifier)
+}
+
+fn decode_identifier(part: &str) -> String {
+    let mut input = cssparser::ParserInput::new(part);
+    let mut parser = cssparser::Parser::new(&mut input);
+    if let Ok(name) = parser.expect_ident_cloned() {
+        if parser.is_exhausted() {
+            return name.to_string();
+        }
+    }
+    part.trim().to_owned()
 }
 
 /// Resolve a comma-separated string into iteration count list.
@@ -79,7 +93,8 @@ pub fn resolve_iteration_counts(value: &CssValue) -> Vec<IterationCount> {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         _ => return vec![IterationCount::default()],
     };
-    split_comma_list(s, |part| {
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let part = part.trim();
         if part.eq_ignore_ascii_case("infinite") {
             IterationCount::Infinite
         } else {
@@ -126,24 +141,13 @@ pub fn resolve_play_states(value: &CssValue) -> Vec<PlayState> {
     })
 }
 
-/// Split a comma-separated string into items, applying `mapper` to each trimmed part.
-///
-/// Limits the result to `MAX_LIST_ITEMS` entries to prevent unbounded growth.
-fn split_comma_list<T>(input: &str, mapper: impl Fn(&str) -> T) -> Vec<T> {
-    input
-        .split(',')
-        .take(MAX_LIST_ITEMS)
-        .map(|s| mapper(s.trim()))
-        .collect()
-}
-
 fn resolve_keyword_list<T: Default>(value: &CssValue, f: impl Fn(&str) -> T) -> Vec<T> {
     let s = match value {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         CssValue::Keyword(k) => k.as_str(),
         _ => return vec![T::default()],
     };
-    split_comma_list(s, f)
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| f(part.trim()))
 }
 
 /// Animation/transition longhand property names handled by this module.
