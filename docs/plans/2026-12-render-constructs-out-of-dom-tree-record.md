@@ -219,6 +219,8 @@ and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (
 
 **Second Step 4.5 on `6727ee74` (rev 2.4.2).** CRIT 0 / IMP 1 / MIN 5. NF-2: the contract publishes at most one outcome per pass, nothing for a target that stays disappeared (§4). NF-3: "a pair that generates no box" replaces "an element that generates no box" (§4 table, the `display: none` item). NF-4: removal at a visited origin is keyed on routed (c) (§4 table, §2 I-writer × I-source). NF-6: CSS Display 3 §2.5 quoted in full. NF-5 is folded into NF-1. NF-1 (the box-generation predicate has more callers than ruling (b) item (2)'s one call site) is held for the architect's ruling on that item's wording (PM, 2026-12-06). NF-1 applied at rev 2.4.3 per PM 1595 (`rulings/2026-12-06-replaced-origin-suppression-one-predicate.md` r1: 2′, 3′, item 6; NF-5 with it): §4 contract table (replacedness row), §4 "The box" and the outcome key, §2 I-writer (c), §3 Pseudo 4 §4.1 row, §5 "Routed" (c) (callers, home, item 6), §5.1 slot row ((2′), (3′), (6)), §6 C-idem, new C-replaced-gen and the slot's defer row, §7 intro and proposal 9's clause.
 
+**Final focused check on `f7036350` (rev 2.4.4).** CRIT 0 / IMP 1 / MIN 5. NF3-3 (C-a11y-labelledby-hidden wording), NF3-4 (the visited-origin removal in "One reconciler per fact" and the BX-3 row), NF3-5 (C-replaced-gen: the instance check is slice 5's), NF3-6 (header clause for rev 2.4.2) applied. NF3-1 (the predicate's inputs cannot see a `display: none` ancestor) and NF3-2 (element and pair forms) are held for the architect's ruling on 2′'s wording (PM, 2026-12-06).
+
 ### §8.1 Settled (record only)
 
 Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
