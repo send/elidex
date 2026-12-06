@@ -1,7 +1,6 @@
 //! CSS easing / timing functions.
 //!
-//! Cubic-bezier solver uses Newton-Raphson iteration (8 steps) with bisection
-//! fallback, matching browser implementations. `steps()` implements all four
+//! Cubic-bezier inversion bisects the curve parameter. `steps()` implements all four
 //! jump positions from CSS Easing Functions Level 2.
 
 use std::fmt;
@@ -12,7 +11,7 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimingFunction {
     /// Cubic bezier curve `cubic-bezier(x1, y1, x2, y2)`.
-    /// Per CSS Easing Functions L1 §2.1, x1 and x2 must be in [0, 1].
+    /// Per CSS Easing Functions L1 §2.2, x1 and x2 must be in [0, 1].
     /// Validated at parse time; no runtime check.
     CubicBezier(f32, f32, f32, f32),
     /// `steps(count, position)`.
@@ -119,11 +118,6 @@ fn match_named_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> Option<&'static str
     None
 }
 
-// --- Cubic bezier solver ---
-//
-// We solve for t on the X curve, then evaluate Y at that t.
-// Uses Newton-Raphson with bisection fallback (matches browser implementations).
-
 /// Named cubic-bezier curves for Display serialization.
 /// Values must match `TimingFunction::EASE` / `EASE_IN` / `EASE_OUT` / `EASE_IN_OUT`.
 const NAMED_CURVES: &[(&str, f32, f32, f32, f32)] = &[
@@ -158,8 +152,10 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
         return x;
     }
 
-    // Invert relative to the nearer endpoint to retain a small distance from it.
-    let reflected = x > 0.5;
+    // Near the upper endpoint, invert its distance from 1. Around the middle
+    // keep the original control points so reflecting cannot erase a small x2.
+    let centered = (0.25..=0.75).contains(&x);
+    let reflected = x > 0.75;
     let (a, b, target) = if reflected {
         (1.0 - x2, 1.0 - x1, 1.0 - x)
     } else {
@@ -174,15 +170,15 @@ fn cubic_bezier_sample(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
             break mid;
         }
         let v = 1.0 - mid;
-        let residual = if a == 1.0 && b == 0.0 && target >= 0.25 {
-            // This curve has a stationary inflection at its midpoint.
-            4.0 * (mid - 0.5).powi(3) - (target - 0.5)
+        let residual = if centered {
+            // For controls (1, 0), x(u) - 1/2 = 4(u - 1/2)³. Add the
+            // Bernstein contributions of the actual control displacements
+            // directly to that residual, before adding any order-one value.
+            let perturbation = 3.0 * mid * v * (v * (a - 1.0) + mid * b);
+            (4.0 * (mid - 0.5).powi(3) - (target - 0.5)) + perturbation
         } else {
             mid * (3.0 * v * (v * a + mid * b) + mid * mid) - target
         };
-        if residual == 0.0 {
-            break mid;
-        }
         if residual < 0.0 {
             lo = mid;
         } else {

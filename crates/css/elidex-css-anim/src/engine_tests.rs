@@ -823,6 +823,34 @@ fn transition_selects_interior_and_final_steps_at_their_boundaries() {
 }
 
 #[test]
+fn cubic_transition_near_stationary_midpoint() {
+    let mut transition = TransitionInstance::new(
+        "opacity".into(),
+        CssValue::Number(0.0),
+        CssValue::Number(1.0),
+        1.0,
+        0.0,
+        TimingFunction::CubicBezier(1.0, 0.0, 2.0_f32.powi(-60), 0.0),
+    );
+    // With u = 1/2 + d, x - 1/2 = 4d³ + 3·2⁻⁶⁰·u²·(1-u).
+    // Reference y = u³ from 100-decimal-digit bisection of the Bernstein curve.
+    for (time, expected) in [
+        (0.5_f64.next_down(), 0.124_998_194_163_868_4),
+        (0.5, 0.124_999_675_073_893_04),
+        (0.5_f64.next_up(), 0.125_002_268_589_387_3),
+    ] {
+        transition.elapsed = time;
+        let Some(CssValue::Number(actual)) = transition.current_value() else {
+            panic!("missing opacity at {time}");
+        };
+        assert!(
+            (f64::from(actual) - expected).abs() <= f64::from(actual.next_up() - actual),
+            "at {time}: {actual} vs {expected}"
+        );
+    }
+}
+
+#[test]
 fn precision_cubic_transition() {
     let transition = TransitionInstance::new(
         "opacity".into(),
