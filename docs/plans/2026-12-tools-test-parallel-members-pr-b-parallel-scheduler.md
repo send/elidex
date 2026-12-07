@@ -766,7 +766,7 @@ slot にしない (前者を直す機構は member の側にあり、admission �
 上限を持つなら、その PR の `tools` job が揺れ得る (§5 行 9)。走査で見つかった PR は umbrella §6 に行を足す。
 
 この PR 自身は set に member を 2 本足す (21 → 23、scripts の root は 6 → 8、draft 4.2)。`PIN_FILES` (fixtures) と header の pins の
-段落を同時に触る PR があれば (下の 2 つが触るかは未確認、走査で見る)、後に入る側が 2 本の名前を両方とも合わせる。
+段落を同時に触る PR があれば (下の 2 つは触らない — driver が 2026-12-08 に確かめた: `git grep -n 'PIN_FILES' 375369ec -- docs/plans/2026-10-python-pin-pr2-*.md` と `78a78c4f -- docs/plans/2026-12-local-ci-exclusive-lock.md` が 0 件、対照の同じ式は `278a6d62 -- docs/plans` で 17 件。PR-2 の plan の「§9 SM1–SM6」は plan の sweep の行の番号で、`SM_MUTANTS` の id ではない)、後に入る側が 2 本の名前を両方とも合わせる。
 
 **編集する file が重なる既知の相手 (draft 4)**:
 
