@@ -15,7 +15,7 @@ by this lane.
 **Nature**: repo infrastructure — one driver script and its pins, one `mise` task, one CI job, and the project
 docs that enumerate `mise run ci` and the CI jobs. Zero `crates/**` diff, zero `_webref` diff, zero
 gate-semantics change.
-**Status**: plan-memo draft 6 — **implemented in this PR** (`scripts/python-suites.sh`, `scripts/test_python_suites_{driver,regime,ci}.py` and their two helper
+**Status**: plan-memo draft 6 — **implemented in this PR** (`scripts/python-suites.sh`, `scripts/test_python_suites_{driver,regime,ci}.py` (+ `member`, tools-test PR-a) and their two helper
 modules, `mise.toml`, `ci.yml`, §4.6's docs), with the ten first-fix items the user carried from the draft-6 re-check
 into the implementation applied below (2026-10-24).
 
@@ -26,7 +26,7 @@ command that reproduces it at `origin/main`**. The one exception is §8's wall-c
 measurements with their frame.
 
 **Altitude (draft 6).** The memo states **properties**; the implementation PR chooses the mechanism and
-proves each property with a pin in `scripts/test_python_suites_{driver,regime,ci}.py`. Mechanism detail earlier drafts wrote in
+proves each property with a pin in `scripts/test_python_suites_{driver,regime,member,ci}.py`. Mechanism detail earlier drafts wrote in
 prose (the text readers' grammar, the guard's internals, the list of guarded functions) is not specified
 here: each such detail is a row of **§6.1 Property → pin**, which is what the pre-push review and Codex check
 the implementation against, row by row.
@@ -190,7 +190,12 @@ request targeting `main`. Two helper modules sit beside them and are **not** set
    reviewed diff.
 4. **The roots** are the set's unique dirnames, derived on every run — no fixed root list to forget to extend.
    **Each root runs in its own interpreter, non-recursively**: it loads exactly the set members whose dirname is
-   that root, as top-level modules from an explicit list; the loader never walks a directory. Why: `_webref` is
+   that root, as top-level modules from an explicit list; the loader never walks a directory. *(Amended
+   2026-12-07 by tools-test PR-a: the unit is now the **member**, not the root. Each member runs alone in its
+   own interpreter, one at a time in (root, member) order; `sys.path[0]` is still the member's root and the
+   module name no longer carries an index. The reasons below that concern a root — a recursive `discover`
+   and `.claude/tools` — are unchanged; "one process per root" now reads "one process per member", which keeps
+   same-named modules apart a fortiori.)* Why: `_webref` is
    a package, so a recursive `discover` rooted at `.claude/tools` would collect `_webref`'s suites a second
    time under a package-qualified import name (Q9 plants that shape), and `.claude/tools` becomes a root the
    day a `test_*.py` lands directly in it. One process per root also keeps two roots' same-named modules apart.
@@ -262,7 +267,7 @@ suites (§5 row 2).
 
 ### §4.3 The network question — answered in the script, with a stated limit
 
-The script runs each root's interpreter under an **offline regime** with two halves, placed where every
+The script runs each member's interpreter under an **offline regime** *(amended 2026-12-07 by tools-test PR-a: was "each root's")* with two halves, placed where every
 stdlib network client passes — the socket layer — rather than at named clients:
 
 - **The socket guard (behaviour half).** Property: **network access through Python's socket layer —
@@ -275,10 +280,13 @@ stdlib network client passes — the socket layer — rather than at named clien
   covers are exactly those T-net plants (G1–G5, the resolvers `gethostbyname` / `gethostbyname_ex` /
   `gethostbyaddr` / `getnameinfo` included beside `getaddrinfo`).
 - **The environment half.** The **regime keys**: `PYTHONPATH` (the guard's entry), `http_proxy` /
-  `https_proxy` (a closed local port), `NO_PROXY` / `no_proxy` (absent — an inherited `NO_PROXY=*` would
-  bypass the proxy), `XDG_CACHE_HOME` (a fresh empty directory). The loader **restores the regime keys before each member** (in
-  `os.environ` and the process environment), so one member's mutation cannot silently unguard a later
-  member's conforming children (G11).
+  `https_proxy` (a port the driver holds bound, never listening, for the whole run — amended 2026-12-07 by
+  tools-test PR-a, was a closed local port; the claim is that no connection to it succeeds during the run, not
+  that no other socket can bind it), `NO_PROXY` / `no_proxy` (absent — an inherited `NO_PROXY=*` would
+  bypass the proxy), `XDG_CACHE_HOME` (a fresh empty directory, per member). Each member runs in its own
+  interpreter started from the regime, so one member's mutation cannot silently unguard a later
+  member's conforming children (G11; amended 2026-12-07 by tools-test PR-a, was a loader restore before each
+  member, now removed: the isolation is the process boundary).
 
 **The limit, stated once — the unguarded-child class**, by property: **a child whose environment differs
 from the regime (of the nearest enclosing driver run — a nested driver sets its own) on any regime key** —
@@ -454,11 +462,11 @@ file, test, plant or line. Driver rows run in scratch repos (§6).
 | **P3** | 3(b)'s predicate is syntactic: a top-level `__main__` guard **and** the constant `'--self-test'`, never a string grep | red: `a/tool.py` with guard + constant, named by no member; **green controls**: constant without guard; guard without constant; guard + `--self-test` only in a comment; guard nested in a function (not top-level) |
 | **P4** | *named by path*: one constant, root-relative or member-dir-relative | green: `a/test_tool.py` holding `"tool.py"`; a member elsewhere holding `"a/tool.py"`; **red**: a second `b/tool.py` beside `a/test_tool.py`'s `"tool.py"` stays red naming `b/tool.py` (filename is not a name); a member holding `"a/" + "tool.py"` (assembled) leaves `a/tool.py` red |
 | **P5** | S1: set members are excluded from 3(a) and 3(b) | green: a member `a/test_wrap.py` with `if __name__ == "__main__": unittest.main()` **and** the constant `"--self-test"`, named by nothing, defining a passing `TestCase` |
-| **P6** | the pins are members and never credit a live entry point | a test parses each of the five pin files (the three members and the two helper modules; no driver run) and, calling **the driver's own** entry-point and named-by-path predicates, asserts it names by path none of the live tree's tracked **non-member entry points** (its fixture paths name files inside scratch repos only); **control**: the same predicate credits a planted root-relative and member-dir-relative constant, and does not credit a member-dir-relative constant against another directory; **completeness**: a tracked file a pin file imports, and every tracked `.py` importing a pin helper module, is itself in `PIN_FILES` — an import's dotted names (and `from M import n` as `M.n`) resolve against the importer's directory, `scripts/` and the root, as a module or a package; a relative import (`from . import x`; `scripts/` is not a package) and a module loaded by a computed name (`importlib`, `__import__`) are outside the check (the helper set is derived from the imports; the control asserts it contains the fixtures and readers modules, and that a subdirectory helper `from pins.launch import go` and `from scripts import python_suites_fixtures` both resolve); **positive control**: the driver's entry-point predicate is True for a planted `__main__` guard plus `'--self-test'`, and False for each half alone |
+| **P6** | the pins are members and never credit a live entry point | a test parses each of the pin files (the four members and the two helper modules; no driver run) and, calling **the driver's own** entry-point and named-by-path predicates, asserts it names by path none of the live tree's tracked **non-member entry points** (its fixture paths name files inside scratch repos only); **control**: the same predicate credits a planted root-relative and member-dir-relative constant, and does not credit a member-dir-relative constant against another directory; **completeness**: a tracked file a pin file imports, and every tracked `.py` importing a pin helper module, is itself in `PIN_FILES` — an import's dotted names (and `from M import n` as `M.n`) resolve against the importer's directory, `scripts/` and the root, as a module or a package; a relative import (`from . import x`; `scripts/` is not a package) and a module loaded by a computed name (`importlib`, `__import__`) are outside the check (the helper set is derived from the imports; the control asserts it contains the fixtures and readers modules, and that a subdirectory helper `from pins.launch import go` and `from scripts import python_suites_fixtures` both resolve); **positive control**: the driver's entry-point predicate is True for a planted `__main__` guard plus `'--self-test'`, and False for each half alone |
 | **P7** | a tracked `.py` that does not parse under the running interpreter is red, member or not | red: non-member `bad.py` with a syntax error; red: member `test_bad.py` with a syntax error |
 | **P8** | step 3's `*.py` population is not reinterpretable from the environment | a scratch repo with a non-member `TestCase` run with `GIT_NOGLOB_PATHSPECS=1` (and `GIT_GLOB_PATHSPECS=1`, `GIT_LITERAL_PATHSPECS=1`) is still red naming it, and never reads "0 tracked .py parsed" (the driver's git runs with every `GIT_*` removed and the pathspec `:(glob)**/*.py`; members ⊆ that population is asserted) |
 | **P9** | 3(a) resolves every `unittest.<x>` import form or fails closed | red, each in its own non-member: `import unittest.mock` + `unittest.TestCase`; `import unittest.util` + `unittest.IsolatedAsyncioTestCase`; `import unittest.async_case` + `unittest.async_case.IsolatedAsyncioTestCase`; `import unittest.case as c`; `from unittest import mock, async_case as ac`; `from unittest.async_case import IsolatedAsyncioTestCase`; `T: type = unittest.TestCase`; `T = U = unittest.TestCase`; red naming the file: `importlib.import_module("unittest.case")` and `__import__("unittest")`; **control**: `import unittest.mock` with no `TestCase` base is green |
-| **P10** | a member is loaded from its own path | a member whose sibling inserts its parent directory on `sys.path`, with a same-named passing `test_refresh.py` one directory up: the failing real `t/w/test_refresh.py` is reported red |
+| **P10** | a member is loaded from its own path | *(amended 2026-12-07 by tools-test PR-a: a sibling's `sys.path` change no longer reaches a member, so the shape changed.)* a chained `sitecustomize` (appended to `PYTHONPATH`) puts a passing module named like the member's stem into `sys.modules`: the failing real `t/test_refresh.py` is reported red; a loader that imports by name runs the stand-in and is green (SM12) |
 | **P11** | a `test_*` whose body we cannot show runs is red (calling it runs no body): a generator / async generator function on any class, or a coroutine function on a class that is not `IsolatedAsyncioTestCase`; the only exemption is a coroutine function on an `IsolatedAsyncioTestCase` | all 8 cells of function kind (plain / coroutine / generator / async generator) × class (`TestCase` / `IsolatedAsyncioTestCase`), each asserted by name: the 5 red cells (coroutine on `TestCase`; generator and async generator on both) are red naming the test; the 3 runs cells (plain on both; coroutine on `IsolatedAsyncioTestCase`) print a marker from the body and are not named red |
 | **P12** | a failing `subTest` is red naming the subtest | `for i in range(3): with self.subTest(i=i): assertNotEqual(i, 1)` makes the run name `::S.test_x (i=1)` and not `(i=0)` / `(i=2)` |
 | **R1** | keys are recognised in any quoting, and keys differing only in quoting are duplicates | in the `tools` region, `"needs": changes` and `'if': x` each read as exactly `job key 'needs' is not in the tools-job allowlist` / `... 'if' ...`; `tools:` + `"tools":`, `pull_request:` + `"pull_request":` and `timeout-minutes` + `"timeout-minutes"` each raise `ReaderError` (duplicate) |
@@ -486,8 +494,8 @@ file, test, plant or line. Driver rows run in scratch repos (§6).
 | **G10** | B1: the class is defined by regime-key difference, not by spawn mechanism | under the regime, the test asserts: a child with `env={**os.environ, "PYTHONPATH": d}` (guard entry dropped) **can** connect, and a child spawned after the parent sets `os.environ["NO_PROXY"] = "*"` sees it — each **in** the class (the limit is real, documented by a passing assertion); "connect" is a raw `socket.connect` to a `127.0.0.1` listener the same test opens (no proxy, no name resolution, no external host), so G10 needs no network and holds offline (L4); any `os.environ` change G10 makes happens inside a scratch-repo member's own process and is restored before the member returns; a child that `os.execve`s `sys.executable` with `os.environ`, and one with `env={**os.environ, "X": "1"}`, **cannot** connect — **outside** the class, as does the same `os.execve` from a forked intermediate; **control**: a non-network `sys.executable` child passes |
 | **G12** | the caller's `GIT_*` reach neither the driver's git nor a member | the driver run with `GIT_DIR` / `GIT_INDEX_FILE` pointing at a decoy path; a member asserts no `GIT_*` in its environment and runs `git init` + `git add` in a tempdir; the decoy is never created |
 | **G13** | the guard denies `connect` / `connect_ex` for every family except `AF_UNIX` | a member using an `AF_UNIX` `socketpair`, bind/listen/`connect`/`connect_ex`, and on Linux `multiprocessing.get_context("forkserver")` (only that part is skipped elsewhere) is green; in the same member an `AF_INET` `connect` / `connect_ex` raises the regime error |
-| **G14** | the install marker is never re-stamped | a chained `sitecustomize` that bumps the marker: the loader exits 98 naming the guard, no test runs; a member that bumps it makes the next member's count test red (the restore leaves the marker as the member left it) |
-| **G11** | the loader restores the regime before each member — the keys **and** the socket guard, in one step used per member | two members in one root: the first mutates `NO_PROXY`, `PYTHONPATH` (via `os.environ`) and `https_proxy` (via `os.putenv`); the second asserts a `/bin/sh -c env` child sees the regime's values and a `sys.executable` child is still refused a loopback connect — green only if the keys were restored; the checker is one test per arm (`NO_PROXY`, `https_proxy` via `putenv`, guard via a child connect); **leak control**: one member, one test per arm, each red as `FAILED` naming it, with the mutator, checker and leak member built from shared snippets; **guard control**: two members in one root, the first putting the original `socket.socket.connect` back (`socket._socket.socket.connect`), the second connecting to a loopback listener — green without the regime, red with it (the loader re-installed the guard for the second) |
+| **G14** | the install marker is never re-stamped | a chained `sitecustomize` that bumps the marker: the loader exits 98 naming the guard, no test runs; *(amended 2026-12-07 by tools-test PR-a)* a member that bumps it does not reach the next member (its own process: green), and inside one member a count test after the bump is red (the loader never puts the marker back) |
+| **G11** | *(amended 2026-12-07 by tools-test PR-a: the restore is gone; the property is that a member's process-internal change to the keys or the guard does not reach the next member, by the process boundary; SM1 is killed by both arms.)* the loader restores the regime before each member — the keys **and** the socket guard, in one step used per member | two members in one root: the first mutates `NO_PROXY`, `PYTHONPATH` (via `os.environ`) and `https_proxy` (via `os.putenv`); the second asserts a `/bin/sh -c env` child sees the regime's values and a `sys.executable` child is still refused a loopback connect — green only if the keys were restored; the checker is one test per arm (`NO_PROXY`, `https_proxy` via `putenv`, guard via a child connect); **leak control**: one member, one test per arm, each red as `FAILED` naming it, with the mutator, checker and leak member built from shared snippets; **guard control**: two members in one root, the first putting the original `socket.socket.connect` back (`socket._socket.socket.connect`), the second connecting to a loopback listener — green without the regime, red with it (the loader re-installed the guard for the second) |
 
 ---
 
@@ -515,7 +523,7 @@ one way — by being a tracked `test_*.py` (§4.2), which step 3 makes the only 
 ## §8 Budget — lines and wall clock
 
 **Lines.** Six new files under `scripts/` (the driver `python-suites.sh`, the three pin files
-`test_python_suites_{driver,regime,ci}.py`, and the helper modules `python_suites_fixtures.py` /
+`test_python_suites_{driver,regime,member,ci}.py` (`member` added 2026-12-07 by tools-test PR-a), and the helper modules `python_suites_fixtures.py` /
 `python_suites_readers.py`); `mise.toml` and `ci.yml` gain a task and a job; §4.6's docs gain a
 phrase or a paragraph each. No touched file is near a split (`git show origin/main:<file> | wc -l` for each).
 
@@ -569,7 +577,10 @@ separate the script from the job that is its only observable. It is separate fro
 steps; mise `[settings]` / `[env]`; socket rebind / reload; an unclosed scalar in an earlier job. **Defect**:
 gate inputs that a deliberate edit could use to mask the job (threat model: accidental drift only).
 **Trigger**: the user adds deliberate tampering to the threat model, or a PR touches the tools job's step
-composition / mise `[settings]` / `[env]` / jobs before `tools`. **Re-eval**: 2026-12-31. Registered by the PM
+composition / mise `[settings]` / `[env]` / jobs before `tools`. **Re-eval**: 2026-12-31. *(Amended 2026-12-07 by tools-test PR-a: of the "socket rebind / reload" item, the
+reload / monkeypatch path — an earlier member replacing the guard or the loader inside the same interpreter
+for a later member — no longer exists, since each member has its own process; the chained `sitecustomize`
+path, which runs at startup, remains. The slot stays open.)* Registered by the PM
 at landing, like the one below; the per-PR ≤3 audit count is 1 own + 1 registered.
 
 **Registered here because A-iii adds a CI job**: **`#11-elidex-ci-required-status-checks`** — the ruleset has

@@ -1,6 +1,6 @@
 """Shared fixtures for the python-suites pins (slice A-iii, memo §6).
 
-Imported by the three pin files (`test_python_suites_{driver,regime,ci}.py`).
+Imported by the four pin files (`test_python_suites_{driver,regime,member,ci}.py`).
 This module is NOT a set member and defines no `unittest.TestCase` subclass:
 the driver's complement check (a) fails any tracked non-`test_*.py` file that
 does, so `DriverCase` is a plain mixin that each pin class combines with
@@ -38,6 +38,7 @@ LAUNCH_TIMEOUT = 600
 PIN_FILES = (
     "scripts/test_python_suites_driver.py",
     "scripts/test_python_suites_regime.py",
+    "scripts/test_python_suites_member.py",
     "scripts/test_python_suites_ci.py",
     "scripts/python_suites_fixtures.py",
     "scripts/python_suites_readers.py",
@@ -49,8 +50,10 @@ PIN_FILES = (
 # disagree on the key set).
 
 
-def _load_driver_module():
-    text = DRIVER.read_text(encoding="utf-8")
+def load_driver_module(text=None):
+    """The PY_DRIVER heredoc of `text` (default: the live driver) as a module."""
+    if text is None:
+        text = DRIVER.read_text(encoding="utf-8")
     m = re.search(r"<<'PY_DRIVER'\n(.*?)\nPY_DRIVER\n", text, re.S)
     if m is None:
         raise AssertionError("scripts/python-suites.sh: no PY_DRIVER heredoc")
@@ -59,7 +62,7 @@ def _load_driver_module():
     return mod
 
 
-DRV = _load_driver_module()
+DRV = load_driver_module()
 REGIME_KEYS = DRV.REGIME_KEYS
 GUARD_MSG = "python-suites offline regime"
 
@@ -200,7 +203,12 @@ class Scratch:
     def __init__(self, case, files):
         self.dir = case.tmpdir("python-suites-pin-")
         (self.dir / "scripts").mkdir()
-        shutil.copy(str(DRIVER), str(self.dir / "scripts" / "python-suites.sh"))
+        # A source mutant (the SM tests) sets `case.driver_override` to the mutated driver text.
+        override = getattr(case, "driver_override", None)
+        if override is None:
+            shutil.copy(str(DRIVER), str(self.dir / "scripts" / "python-suites.sh"))
+        else:
+            (self.dir / "scripts" / "python-suites.sh").write_text(override, encoding="utf-8")
         # The driver's Step 1 reads the pin and runs its reader from its own tree (scratch
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
@@ -307,3 +315,76 @@ class T(unittest.TestCase):
         self.assertTrue(True)
 """
 
+
+# ---------------------------------------------------------------------------
+# Source mutants of the member-interpreter driver (PR-a, memo §6.3): id -> ((find, replace), ...).
+# Every find occurs exactly once in the live driver (`mutated_driver` asserts it: a stale row is red).
+# Each id is killed by pins in one of the pin files, which pick theirs from this one table.
+
+SM_MUTANTS = {
+    # one interpreter per root again: the loader first runs the root's earlier members in-process
+    "SM1": (
+        (
+            "    os.chdir(root)\n    # Loaded from its PATH",
+            "    os.chdir(root)\n"
+            "    for _f in sorted(os.listdir(rootdir)):\n"
+            "        _p = posixpath.join(rdir, _f)\n"
+            "        if _f.startswith('test_') and _f.endswith('.py') and _p < member:\n"
+            "            _s = importlib.util.spec_from_file_location('prior_' + _f[:-3], os.path.join(root, _p))\n"
+            "            _m = importlib.util.module_from_spec(_s)\n"
+            "            _s.loader.exec_module(_m)\n"
+            "            unittest.TestLoader().loadTestsFromModule(_m).run(unittest.TestResult())\n"
+            "    # Loaded from its PATH",
+        ),
+    ),
+    # XDG_CACHE_HOME shared by the members of a root
+    "SM6": (
+        (
+            '                cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)\n                os.mkdir(cache_dir)\n',
+            '                cache_dir = os.path.join(tmp, "xdg-cache-" + rdir.replace("/", "_"))\n'
+            "                os.makedirs(cache_dir, exist_ok=True)\n",
+        ),
+    ),
+    # the proxy port is released as soon as it is read (the old closed_local_port)
+    "SM7": (("        port = holder.getsockname()[1]\n", "        port = holder.getsockname()[1]\n        holder.close()\n"),),
+    # the loader gets the driver's environment, not the member's regime
+    "SM8": (("env = regime_env(os.environ, guard_dir, port, cache_dir)", "env = dict(os.environ)"),),
+    # a member is imported by its name, not loaded from its path
+    "SM12": (
+        (
+            "        spec = importlib.util.spec_from_file_location(modname, path)\n"
+            "        mod = importlib.util.module_from_spec(spec)\n"
+            "        sys.modules[modname] = mod\n"
+            "        spec.loader.exec_module(mod)\n",
+            "        mod = importlib.import_module(posixpath.splitext(posixpath.basename(member))[0])\n"
+            "        sys.modules[modname] = mod\n",
+        ),
+    ),
+    # a loader that ends without a result stops the rest of the root
+    "SM14": (("                say(verdict)\n", "                say(verdict)\n                if result is None:\n                    break\n"),),
+    # the verdict lines come after every member
+    "SM15": (
+        ("                say(verdict)\n", "                late.append(verdict)\n"),
+        ("    started = time.monotonic()\n", "    started = time.monotonic()\n    late = []\n"),
+        ("    if failures:\n        for f in failures:", "    for v in late:\n        say(v)\n    if failures:\n        for f in failures:"),
+    ),
+    # the held socket sets SO_REUSEADDR
+    "SM19": (
+        (
+            '        s.bind(("127.0.0.1", 0))\n',
+            "        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n" '        s.bind(("127.0.0.1", 0))\n',
+        ),
+    ),
+    # the held socket listens
+    "SM20": (("    return s\n", "    s.listen(1)\n    return s\n"),),
+}
+
+
+def mutated_driver(mid):
+    """The live driver text with mutant `mid` applied; each find must occur exactly once."""
+    text = DRIVER.read_text(encoding="utf-8")
+    for find, replace in SM_MUTANTS[mid]:
+        if text.count(find) != 1:
+            raise AssertionError("stale row %s: its find text must occur exactly once in %s" % (mid, DRIVER.name))
+        text = text.replace(find, replace)
+    return text

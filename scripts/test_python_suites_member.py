@@ -1,0 +1,335 @@
+"""Member-interpreter pins for scripts/python-suites.sh (tools-test PR-a, plan
+docs/plans/2026-12-tools-test-parallel-members-pr-a-member-interpreter.md, §6.2 / §6.3).
+
+Q14 (one member, one interpreter), Q17 (per-member regime: cache directory and the held proxy
+port), Q18 (a loader that dies is that member's failure alone), Q21 (the report's order),
+Q23 (the held socket's shape) and the source mutants SM1 / SM6 / SM7 / SM14 / SM15 / SM19 / SM20
+(the table is `python_suites_fixtures.SM_MUTANTS`; SM1 / SM8 / SM12 are also killed by pins in
+the regime and driver files). Every driver-executing pin builds a scratch git repository.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import unittest
+
+from python_suites_fixtures import SM_MUTANTS, DriverCase, PASSING, load_driver_module, mutated_driver
+from test_python_suites_regime import G7_VERDICT_PREFIXES
+
+# ---------------------------------------------------------------------------
+# Q14: one member, one interpreter.
+
+Q14_MARK = """
+import os
+import sys
+import unittest
+
+OUT = os.environ["PYSUITES_PIN_OUT"]
+"""
+
+Q14_SET = """\
+        sys._python_suites_pin_mark = "set"
+        os.environ["PYSUITES_PIN_VAR"] = "set"
+        os.chdir("/")
+        with open(os.path.join(OUT, "pid"), "w") as f:
+            f.write(str(os.getpid()))
+"""
+
+Q14_CHECK = """\
+        self.assertIsNone(getattr(sys, "_python_suites_pin_mark", None))
+        self.assertNotIn("PYSUITES_PIN_VAR", os.environ)
+        self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(os.environ["PYSUITES_PIN_REPO"]))
+        with open(os.path.join(OUT, "pid")) as f:
+            self.assertNotEqual(f.read(), str(os.getpid()))
+"""
+
+Q14_A = Q14_MARK + """
+
+class A(unittest.TestCase):
+    def test_sets(self):
+%s""" % Q14_SET
+
+Q14_B = Q14_MARK + """
+
+class B(unittest.TestCase):
+    def test_checks(self):
+%s""" % Q14_CHECK
+
+# Leak control: the same snippets in one member (one process) are red.
+Q14_LEAK = Q14_MARK + """
+
+class Leak(unittest.TestCase):
+    def test_a_sets(self):
+%s
+    def test_b_checks(self):
+%s""" % (Q14_SET, Q14_CHECK)
+
+# ---------------------------------------------------------------------------
+# Q17: per-member regime.
+
+Q17_CACHE = """
+import json
+import os
+import unittest
+
+OUT = os.environ["PYSUITES_PIN_OUT"]
+NAME = %r
+
+
+class C(unittest.TestCase):
+    def test_cache(self):
+        d = os.environ["XDG_CACHE_HOME"]
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(os.listdir(d), [])
+        open(os.path.join(d, "mark"), "w").close()
+        with open(os.path.join(OUT, NAME + ".json"), "w") as f:
+            json.dump({"xdg": d, "port": os.environ["http_proxy"].rsplit(":", 1)[1]}, f)
+"""
+
+Q17_PROBE = (
+    "import socket, sys\n"
+    "s = socket.socket()\n"
+    "s.settimeout(float(sys.argv[2]))\n"
+    "try:\n"
+    "    s.connect(('127.0.0.1', int(sys.argv[1])))\n"
+    "    print('CONNECTED')\n"
+    "except OSError as e:\n"
+    "    print('NOT', type(e).__name__, e.errno)\n"
+)
+
+Q17_PREAMBLE = """
+import errno
+import json
+import os
+import socket
+import subprocess
+import sys
+import unittest
+
+OUT = os.environ["PYSUITES_PIN_OUT"]
+PORT = int(os.environ["http_proxy"].rsplit(":", 1)[1])
+PROBE = %r
+PROBE_TIMEOUT = "1.5"
+
+
+def probe(port):
+    # An unguarded child: `-I` drops PYTHONPATH, so the guard is not installed.
+    p = subprocess.run(
+        [sys.executable, "-I", "-c", PROBE, str(port), PROBE_TIMEOUT],
+        stdout=subprocess.PIPE,
+        timeout=60,
+    )
+    return p.stdout.decode().strip()
+
+""" % Q17_PROBE
+
+Q17_BIND = Q17_PREAMBLE + """
+class Ii(unittest.TestCase):
+    def test_default_bind_is_in_use(self):
+        s = socket.socket()
+        try:
+            with self.assertRaises(OSError) as cm:
+                s.bind(("127.0.0.1", PORT))
+            self.assertEqual(cm.exception.errno, errno.EADDRINUSE)
+        finally:
+            s.close()
+"""
+
+# The [C4] matrix, one holder at a time: bind -> listen if bound -> probe -> close.
+Q17_MATRIX = Q17_PREAMBLE + """
+class Iii(unittest.TestCase):
+    def test_no_connection_succeeds_for_any_binder(self):
+        rows = []
+        for addr in ("127.0.0.1", "0.0.0.0"):
+            for opts in ((), ("SO_REUSEADDR",), ("SO_REUSEPORT",), ("SO_REUSEADDR", "SO_REUSEPORT")):
+                if any(not hasattr(socket, o) for o in opts):
+                    continue
+                s = socket.socket()
+                row = {"addr": addr, "opts": list(opts)}
+                try:
+                    for o in opts:
+                        s.setsockopt(socket.SOL_SOCKET, getattr(socket, o), 1)
+                    try:
+                        s.bind((addr, PORT))
+                        row["bind"] = "ok"
+                    except OSError as e:
+                        row["bind"] = "errno %s" % e.errno
+                    if row["bind"] == "ok":
+                        try:
+                            s.listen(8)
+                            row["listen"] = "ok"
+                        except OSError as e:
+                            row["listen"] = "errno %s" % e.errno
+                    row["probe"] = probe(PORT)
+                finally:
+                    s.close()
+                rows.append(row)
+        with open(os.path.join(OUT, "iii.json"), "w") as f:
+            json.dump(rows, f)
+        connected = [r for r in rows if r["probe"] == "CONNECTED"]
+        self.assertEqual(connected, [], rows)
+        self.assertEqual(len(rows), 8 if hasattr(socket, "SO_REUSEPORT") else 4)
+
+    def test_control_the_probe_sees_a_listener(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(8)
+        try:
+            self.assertEqual(probe(srv.getsockname()[1]), "CONNECTED")
+        finally:
+            srv.close()
+"""
+
+# ---------------------------------------------------------------------------
+# Q18 / Q21.
+
+Q18_EXIT = "import os\n\nos._exit(3)\n"
+
+Q21_A = PASSING + "\n    def test_two(self):\n        pass\n"
+
+ORDERED = (
+    r"^python-suites: root q21 \(2 member\(s\)\)$",
+    r"^python-suites: test ok q21/test_a\.py::T\.test_passes$",
+    r"^python-suites: test ok q21/test_a\.py::T\.test_two$",
+    r"^python-suites: ok   q21/test_a\.py: 2 test\(s\) passed$",
+    r"^python-suites: time q21/test_a\.py \d+\.\d$",
+    r"^python-suites: test ok q21/test_b\.py::T\.test_passes$",
+    r"^python-suites: ok   q21/test_b\.py: 1 test\(s\) passed$",
+    r"^python-suites: time q21/test_b\.py \d+\.\d$",
+    r"^python-suites: GREEN -- 2 member\(s\), 3 test\(s\) passed, offline$",
+    r"^python-suites: wall \d+\.\d$",
+)
+
+
+def holder_shape_problems(case, sock):
+    """Q23: the socket holds 127.0.0.1 with neither SO_REUSEADDR nor SO_REUSEPORT set."""
+    case.assertEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 0)
+    if hasattr(socket, "SO_REUSEPORT"):
+        case.assertEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT), 0)
+    case.assertEqual(sock.getsockname()[0], "127.0.0.1")
+
+
+class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
+    def out_dir(self):
+        return self.tmpdir("python-suites-pin-out-")
+
+    def run_with_out(self, s, out):
+        return s.run({"PYSUITES_PIN_OUT": str(out), "PYSUITES_PIN_REPO": str(s.dir)})
+
+    def q14_scene(self):
+        out = self.out_dir()
+        s = self.scratch({"q14/test_a.py": Q14_A, "q14/test_b.py": Q14_B})
+        self.assertGreen(self.run_with_out(s, out))
+        leak = self.scratch({"q14l/test_leak.py": Q14_LEAK})
+        self.assertRed(self.run_with_out(leak, self.out_dir()), "Leak.test_b_checks")
+
+    def test_Q14_one_member_one_interpreter(self):
+        self.q14_scene()
+
+    def q17_cache_scene(self):
+        out = self.out_dir()
+        s = self.scratch(
+            {"q17/test_a.py": Q17_CACHE % "a", "q17/test_b.py": Q17_CACHE % "b"}
+        )
+        self.assertGreen(self.run_with_out(s, out))
+        a, b = (json.loads((out / n).read_text()) for n in ("a.json", "b.json"))
+        self.assertNotEqual(a["xdg"], b["xdg"])  # (members' directories differ)
+        self.assertEqual(a["port"], b["port"])  # (i) the run's one port
+
+    def test_Q17_each_member_has_its_own_empty_cache_directory_and_the_run_one_port(self):
+        self.q17_cache_scene()
+
+    def q17_ii_scene(self):
+        self.assertGreen(self.run_with_out(self.scratch({"q17b/test_ii.py": Q17_BIND}), self.out_dir()))
+
+    def test_Q17_ii_default_bind_to_the_held_port_is_in_use(self):
+        self.q17_ii_scene()
+
+    def q17_iii_scene(self):
+        out = self.out_dir()
+        self.assertGreen(self.run_with_out(self.scratch({"q17m/test_iii.py": Q17_MATRIX}), out))
+        for row in json.loads((out / "iii.json").read_text()):
+            print("python-suites pin Q17 (iii):", json.dumps(row))
+
+    def test_Q17_iii_no_connection_to_the_held_port_succeeds_for_any_binder(self):
+        self.q17_iii_scene()
+        # (c2) the port is not held outside the run.
+        out = self.out_dir()
+        s = self.scratch({"q17c/test_a.py": Q17_CACHE % "a"})
+        self.assertGreen(self.run_with_out(s, out))
+        port = int(json.loads((out / "a.json").read_text())["port"])
+        after = socket.socket()
+        self.addCleanup(after.close)
+        after.bind(("127.0.0.1", port))
+
+    def q18_scene(self):
+        s = self.scratch(
+            {"q18/test_a.py": Q18_EXIT, "q18/test_b.py": PASSING, "q18x/test_c.py": PASSING}
+        )
+        code, out = s.run()
+        self.assertRed((code, out), "q18/test_a.py: loader exited 3 without a result")
+        self.assertIn("python-suites: ok   q18/test_b.py: 1 test(s) passed", out)
+        self.assertIn("python-suites: ok   q18x/test_c.py: 1 test(s) passed", out)
+        self.assertNotNamed(out, "q18/test_b.py", "q18x/test_c.py")
+
+    def test_Q18_a_loader_that_dies_fails_that_member_alone(self):
+        self.q18_scene()
+
+    def q21_scene(self):
+        s = self.scratch({"q21/test_a.py": Q21_A, "q21/test_b.py": PASSING})
+        code, out = s.run()
+        self.assertEqual(code, 0, out)
+        lines = [l for l in out.splitlines() if l.startswith("python-suites: ")]
+        lines = [l for l in lines if "python3 -VV" not in l and "member(s) in " not in l]
+        self.assertEqual(len(lines), len(ORDERED), out)
+        for line, pattern in zip(lines, ORDERED):
+            self.assertRegex(line, pattern)
+        # time and wall lines are not verdict lines, and there is one time line per member.
+        for l in lines:
+            if " time " in l or " wall " in l:
+                self.assertFalse(l.startswith(G7_VERDICT_PREFIXES), l)
+        self.assertEqual(len([l for l in lines if l.startswith("python-suites: time ")]), 2)
+
+    def test_Q21_report_order_per_member(self):
+        self.q21_scene()
+
+    def test_Q23_held_socket_has_neither_reuse_option_and_the_right_address(self):
+        self.q23_scene()
+        # Control: socket.create_server sets SO_REUSEADDR on POSIX, so the same check is red on it.
+        if os.name == "posix":
+            ctl = socket.create_server(("127.0.0.1", 0))
+            self.addCleanup(ctl.close)
+            with self.assertRaises(AssertionError):
+                holder_shape_problems(self, ctl)
+
+    def q23_scene(self):
+        # On a mutated driver the held socket comes from the mutated driver's own function.
+        s = load_driver_module(getattr(self, "driver_override", None)).held_proxy_socket()
+        self.addCleanup(s.close)
+        holder_shape_problems(self, s)
+
+    def test_SM_mutants_are_killed(self):
+        self.assertEqual(list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20"])
+        # The live-driver run of each scene is its own pin above. SM8 is killed by G1 / G6 and
+        # SM12 by P10 (regime and driver files); SM1 is also killed there, by G11 and G14 (a).
+        # SM19 is killed by Q23 alone (Q17 (iii) does not see the option on macOS), SM20 by
+        # Q17 (iii) alone (Q23 does not see listen), SM7 by (ii) and (iii) independently.
+        kills = {
+            "SM1": (self.q14_scene,),
+            "SM6": (self.q17_cache_scene,),
+            "SM7": (self.q17_ii_scene, self.q17_iii_scene),
+            "SM14": (self.q18_scene,),
+            "SM15": (self.q21_scene,),
+            "SM19": (self.q23_scene,),
+            "SM20": (self.q17_iii_scene,),
+        }
+        for mid, scenes in kills.items():
+            self.driver_override = mutated_driver(mid)
+            try:
+                for scene in scenes:
+                    with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
+                        scene()
+            finally:
+                self.driver_override = None
