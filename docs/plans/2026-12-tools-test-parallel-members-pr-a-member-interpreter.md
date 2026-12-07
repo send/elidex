@@ -200,10 +200,10 @@ G6 の spelling tie は今 `text.index("Environment half")` から `text.index("
 - **install-once の marker と exit 97**: 変更なし。guard は loader の起動時に入り、入らなければ exit 97 (fail closed)。
 - **exit 98 (marker ≠ 1)**: 変更なし。loader は member を load する前に marker を確かめる。報告は member を名指しする
   (`FAIL <member>: loader exited 98 without a result`。今は root を名指し)。
-- **guard が publish する table (`GUARD_TABLE` / `_TABLE`) を削除する.** table の唯一の読み手は `_restore_regime` の guard の
-  再設置で、§4.4 でそれが消える。「table が空なら 98」の分岐も同時に消える。根拠: 設計原則 (*Design discipline* — dead code
-  は削除、後方互換を維持しない)。header の Behaviour half に table への言及は無い (Environment half の後の段落の
-  "(re-installed from the table the guard publishes)" だけで、§4.2 の案文がその段落ごと置き換える)。
+- **guard が publish する table (`GUARD_TABLE` / `_TABLE`) は残す** (PM 1642 で改訂。draft 6 までは削除だった)。読み手は
+  `_restore_regime` の再設置から、`load()` の同一性の検査に替わる: member を import する前に、table が空なら 98
+  (`published no table`)、entry が 1 つでも置き換わっていれば 98 (`was displaced`)。再 install はしない。header の
+  Behaviour half にこの 98 の条件を書く (§4.6、pin Q24、SM21)。
 - 入れ子の driver (pin の scratch run) で guard が marker を見て skip する性質: 変更なし (G7)。
 
 ### §4.4 `_restore_regime` — 削除する (J1 × J2)
@@ -336,8 +336,9 @@ id の列を assert する。find / replace の文字列は実装が決める (m
 | SM14 | loader が結果なしに終わったら同じ root の残りを走らせない | Q18 |
 | SM15 | verdict 行を root の全 member の後にまとめて出す (今の形) | Q21 |
 | SM19 | 保持する socket に `SO_REUSEADDR` を付ける (または `socket.create_server` で作る) | Q23 (macOS でも Linux でも)。Linux では Q17 の (iii) も殺す見込み (Ra2) |
-| SM21 | loader の `load()` から guard の entry の同一性の検査を外す | Q24 |
 | SM20 | 保持する socket が `listen()` する (`held_proxy_socket` に `listen()` を足す) | Q17 の (iii): probe の connect が成功する。8 組のどれでも殺す (bind が `EADDRINUSE` の組も probe は走る)。macOS は測定済み (対照 = listen しない: 全組 timeout、変異: 全組 CONNECTED、python 3.15.2、darwin、2026-12-07、3 回目の re-review)。Linux は未測定 (listen している socket への connect は accept 前に handshake が済む見込み)。Ra2 で確かめる |
+| SM21 | loader の `load()` から guard の entry の同一性の検査を外す | Q24 |
+| SM22 | loader の `load()` から「table が空なら 98」の検査を外す | Q24 の 2 つ目の場面 (undo が table も消す) |
 
 **SM にしないもの**: 0 件。draft 3 は「保持する socket に `SO_REUSEADDR` を付ける」変異を、macOS では Q17 の結果が変わらない ([C4] の行列) ので SM にしなかった。re-review (2026-12-07) の IMP を受けて、option を直接読む Q23 を足し、SM19 として表に入れた。Linux では Q17 の (iii) も殺す見込み ([C4] の出典の `inet_bind_conflict`)。
 
@@ -415,12 +416,12 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 ## §12 Exit criterion
 
 1. **Green**: Ra1 と Ra2 が緑。
-2. **pin**: §6.1 の変更と §6.2 の Q14・Q17・Q18・Q21・Q23・Q24 が緑、§6.3 の 10 の変異が全部殺される。
+2. **pin**: §6.1 の変更と §6.2 の Q14・Q17・Q18・Q21・Q23・Q24 が緑、§6.3 の 11 の変異が全部殺される。
 3. **§5 行 8 が live tree で 0 件**: Ra1 が緑であること。
 4. **header**: step 4・Environment half の文言が §4 の案文どおり、G6 が新しい目印で緑。
-5. **tree**: `_restore_regime`・`GUARD_TABLE`・`_TABLE` が `scripts/python-suites.sh` に無い
-   `load` の `snapshot` も無い (`/usr/bin/grep -c '_restore_regime\|_TABLE\|snapshot' scripts/python-suites.sh` が 0。対照:
-   origin/main では 9 行)。古くなる文も無い: `/usr/bin/grep -c 'per-root\|closed local port' scripts/python-suites.sh` が 0
+5. **tree**: `_restore_regime` が `scripts/python-suites.sh` に無い。`load` の `snapshot` も無い
+   (`/usr/bin/grep -c '_restore_regime\|snapshot' scripts/python-suites.sh` が 0。`GUARD_TABLE` / `_TABLE` は §4.3 の改訂で
+   残る)。古くなる文も無い: `/usr/bin/grep -c 'per-root\|closed local port' scripts/python-suites.sh` が 0
    (対照: origin/main では 3 行 — :10、:73、:544)、`/usr/bin/grep -c 'closed_local_port' scripts/python-suites.sh` が 0 (対照: origin/main では 2 行)、`/usr/bin/grep -c "each root's interpreter\|(a closed local
    port)\|restores the regime keys before each member" docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md` が 0
    (対照: origin/main では 3 行)。
@@ -473,4 +474,4 @@ gh pr list --state open --limit 200 --json number --jq '.[].number' | while read
 - **draft 4 (2026-12-07、driver)**: focused re-review (c7ed09b7) の IMP 1・MIN 3 を当てた。保持する socket の option を直接読む Q23 と、それが殺す SM19 を足した (macOS でも殺せる)。Q17 (iii) は 1 組ずつ測る形にし、(ii) と (iii) を別の test method に分けた。`closed_local_port` は `held_proxy_socket` に改名する (§4.2、§12 の 5)。記録: `handoff/ci-tools/ci-speed/pr-a-plan-review-ccaa5b48.md`。
 - **draft 5 (2026-12-07、driver)**: 2 回目の focused re-review (99393cfe) の IMP 1・MIN 4 を当てた。Q23 から `SO_ACCEPTCONN` を外した (macOS では読めない。listen の有無は Q17 が守る)。socket の close を明記した。§11 の古い参照を直した。§8 の延びの見積りを、組の数 × run の数の式に直した。題と §0 を draft 5 にした。
 - **draft 6 (2026-12-07、driver)**: 3 回目の focused re-review (ae8067f4) の IMP 1・MIN 2 を当てた。SM20 (保持する socket が listen する。Q17 の (iii) が殺す) を足した。§4.2 の Q23 の旧い記述と、§8 の括弧を直した。
-- **draft 6 への追記 (2026-12-07、driver、PM 1642)**: code review の指摘を当てた。旧い restore は chained `sitecustomize` の起動時の un-guard も直していたが、PR-a で restore を外して loader が marker だけを見るようになり、その経路が緑の "offline" になっていた。option B を採った: guard が (owner, 属性名, 入れた関数) の表を publish し、`load()` が member の import の前に全 entry の `is` を照合して、1 つでも違えば FAIL (member と最初の属性) で 98。再 install はしない。pin Q24 と mutant SM21 (§6.2、§6.3、§12 の 10 の変異)、§4.6 の項目 (7) の注記を足した。項目 (7) はなお閉じない。
+- **draft 6 への追記 (2026-12-07、driver、PM 1642)**: code review の指摘を当てた。旧い restore は chained `sitecustomize` の起動時の un-guard も直していたが、PR-a で restore を外して loader が marker だけを見るようになり、その経路が緑の "offline" になっていた。option B を採った: guard が (owner, 属性名, 入れた関数) の表を publish し、`load()` が member の import の前に全 entry の `is` を照合して、1 つでも違えば FAIL (member と最初の属性) で 98。再 install はしない。pin Q24 と mutant SM21 (§6.2、§6.3、§12 の 10 の変異)、§4.6 の項目 (7) の注記を足した。項目 (7) はなお閉じない。focused re-review (13a04945) の IMP 2・MIN 2 を当てた: table が空なら 98 (Q24 の 2 つ目の場面、SM22 が殺される。変異は 11)、§4.3 と §12 の 5 を table を残す形に直し、header に 98 の条件を足し、§6.3 の SM21 の行を末尾に移した。
