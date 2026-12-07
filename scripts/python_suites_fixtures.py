@@ -214,8 +214,7 @@ class Scratch:
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
         shutil.copy(str(REPO / "scripts" / "python_pin.py"), str(self.dir / "scripts" / "python_pin.py"))
-        # The driver installs the offline guard from this file (scripts/python_suites_guard.py).
-        shutil.copy(str(GUARD), str(self.dir / "scripts" / "python_suites_guard.py"))
+        shutil.copy(str(GUARD), str(self.dir / GUARD.relative_to(REPO)))
         for rel, body in files.items():
             p = self.dir / rel
             p.parent.mkdir(parents=True, exist_ok=True)

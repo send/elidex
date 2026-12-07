@@ -763,7 +763,7 @@ if __name__ == "__main__":
 PY_DRIVER
 
 guard_src="$root/scripts/python_suites_guard.py"
-# Fail closed: a missing or unreadable guard file must never mean an unguarded run.
+# Fail closed (header, Behaviour half).
 if [ ! -f "$guard_src" ] || ! cp "$guard_src" "$tmp/guard/sitecustomize.py"; then
   echo "python-suites: FAIL guard: cannot install the offline guard from $guard_src -- refusing to run unguarded" >&2
   exit 1
