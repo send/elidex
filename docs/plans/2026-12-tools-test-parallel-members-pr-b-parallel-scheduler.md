@@ -99,7 +99,7 @@ J3・J5・J6 を含む 18 組:
 | J5 × J7 | 中断の入口 (`exec` の後は driver の PID の 1 つ)、signal 3 種、tmp の削除の順を header の INTERRUPTION に書き、Q19 と Q22 が結ぶ |
 | J5 × J8 | CI の job timeout や cancel は外側の中断で、driver が handler を持つ signal で届けば、終わった member の block と走っていた member の途中の block が log に残る |
 | J1 × J6 | member の間の process 内の状態漏れは PR-a で無くなっているので、負荷での失敗は「待ちの上限」か「共有の資源」のどちらかに絞られる。後者は §4.5 の census |
-| J2 × J6 | proxy の port は保持されているので、同時に走る member が bind する loopback listener がその port を取ることはない |
+| J2 × J6 | proxy の port は driver が保持している (`127.0.0.1`、option なし、listen なし) ので、同時に走る member が loopback listener を開いても、その port への connect が成功することはない (umbrella §0.5 [C4]、PR-a plan §4.2。主張は member がその port を bind できるかどうかに依らない) |
 | J4 × J6 | time 行は唯一の非決定的な値で、verdict prefix に含めない。負荷の測定はこの行を読む |
 | J6 × J7 | wall-clock の待ちを持つ member の census は command で再現できる形で §8.2 に書く (header には書かない。member の性質なので) |
 | J6 × J8 | 負荷の測定と timeout の再導出は同じ final head の run を使う |

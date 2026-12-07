@@ -43,9 +43,48 @@ spec の節番号を持つ参照は無い (`webref` の範囲外)。設計が前
 | [C1] | bash: `trap … EXIT` を持つ script が foreground の子を待っている間に SIGTERM を受けると、EXIT trap は子が生きている間に走る (順: 子の開始 → trap の開始 → trap の終了 → 子の終了、exit 143) | 測定 F3 (scout、bash 3.2.57 = `/bin/bash` と 5.3.20 の両方。log は session の scratchpad の `f3/`、driver と designer が読んだ) | PR-b plan §4.3 (tmp の所有)、pin Q22 |
 | [C2] | bash: `exec <command>` は shell を置き換える — PID は同じで、EXIT trap は走らない (exec した子に SIGTERM を送ると、trap の記録が無いまま exit 143) | 測定 (designer、同じ 2 つの bash。`trap 'echo … >> log' EXIT; exec sh -c '…'` に SIGTERM、log に trap の行が無く、bash の `$$` と子の `$$` が一致) | PR-b plan §4.3、pin Q22 |
 | [C3] | bash: 明示の `trap … TERM` を置いた時の順 | **未測定**。この family の機構は依存しない (PR-b plan §4.3 が棄却した案の側) | — |
-| [C4] | TCP: bind 済みで listen していない loopback の port は、他の socket が bind できず (`EADDRINUSE`、`SO_REUSEADDR` 付きでも)、connect は成功しない | 測定 (designer、python 3.15.2、macOS): bind は errno 48。connect は **拒否ではなく `ETIMEDOUT`、約 7.9 s** (閉じた port は即時に `ECONNREFUSED`)。Linux の connect の結果は未測定で、設計は依存しない (主張は「bind できない」と「listen が無い」だけ) | PR-a plan §4.2、pin Q17 |
+| [C4] | TCP: `SO_REUSEADDR` も `SO_REUSEPORT` も付けない socket が `127.0.0.1:P` に bind して listen しないまま保持している間、`127.0.0.1:P` への connect は成功しない — 他の socket が P に bind や listen を試みても。他の socket が bind できるかどうかは主張に含めない (platform と相手の option・address で変わる) | macOS: 測定 (表の下の「[C4] の測定の行列」)。Linux: 未測定 — 出典は表の下の「[C4] の Linux の出典」、測るのは PR-a の Ra2 (GitHub の `tools` の run の pin Q17、PR-a plan §8・§12 の 8) | PR-a plan §4.2、pin Q17 |
 | [C5] | CPython: `os.process_cpu_count()` (この process が使える CPU 数、None があり得る) | 測定 (pin の interpreter 3.15.2 で 10 を返す)。Linux の runner の値は PR-b の run の jobs 行が記録する | PR-b plan §4.1 |
 | [C6] | POSIX: session と process group — 新しい session で起動した子は端末の foreground group に属さず、group への signal は leader の PID を key に送れる | CPython の `subprocess` の `start_new_session` と `os.killpg` で使う。振る舞いは pin Q19 が確かめる | PR-b plan §4.3 |
+
+**[C4] の測定の行列** (designer が自分で走らせた、2026-12-07、python 3.15.2、macOS 26.6.2 arm64 = Darwin 25.6.0。script は
+session の scratchpad の `f1/m.py` と、Axis 4 の reviewer の `ax4/t.py`・`ax4/t2.py` の再実行で、結果は一致)。保持側 (holder) は
+`127.0.0.1:P` に bind して listen しない。binder は同じ P に bind を試み、成功したら listen する。その後で別の socket が
+`127.0.0.1:P` に connect する (timeout 3 s)。holder の `SO_REUSEADDR` の有無の両方で測り、16 通りすべてで holder の option に
+よる差は無かった。
+
+| binder の address | binder の option | binder の bind | その後の `127.0.0.1:P` への connect |
+|---|---|---|---|
+| `127.0.0.1` (exact) | なし / `SO_REUSEADDR` / `SO_REUSEPORT` / 両方 | `EADDRINUSE` (errno 48)、4 通りとも | 成功しない (timeout) |
+| `0.0.0.0` (wildcard) | なし | `EADDRINUSE` | 成功しない (timeout) |
+| `0.0.0.0` (wildcard) | `SO_REUSEADDR` / `SO_REUSEPORT` / 両方 | **成功**、listen も成功、3 通りとも | 成功しない (timeout。wildcard の listener は接続を受けない — exact の holder が勝つ) |
+
+- binder が無い時、timeout を置かない connect は `ETIMEDOUT`、7.8 s。close した port への connect は即時に `ECONNREFUSED`。
+- `socket.socket()` は既定で `SO_REUSEADDR` / `SO_REUSEPORT` を付けない (`getsockopt` が 0)。`socket.create_server` は
+  `SO_REUSEADDR` を付ける (`getsockopt` が 0 でない)。
+- 読み: macOS で「他の socket は bind できない」は exact の address でしか成り立たない。draft 2 の「`SO_REUSEADDR` 付きでも
+  bind できない」は測定の範囲より広かった (plan-review A4-1)。主張を connect の側に置き直した。
+
+**[C4] の Linux の出典** (ここでは Linux を走らせられないので、primary source の引用だけ。すべて**未測定**):
+
+- socket(7) (Linux man-pages 6.19) `SO_REUSEADDR`: "Indicates that the rules used in validating addresses supplied in a
+  bind(2) call should allow reuse of local addresses. For AF_INET sockets this means that a socket may bind, except when
+  there is an active listening socket bound to the address. When the listening socket is bound to INADDR_ANY with a specific
+  port then it is not possible to bind to this port for any local address." — この文は、先に bind した側が option を
+  持たない時にどうなるかを言っていない。
+- socket(7) `SO_REUSEPORT`: "This option must be set on each socket (including the first socket) prior to calling bind(2) on
+  the socket." — holder は付けないので、binder の `SO_REUSEPORT` は効かない。
+- ip(7): "only one IP socket may be bound to any given local (address, port) pair." — 既定の option の exact の bind が
+  失敗することの根拠 (Q17 の (ii))。
+- kernel の source `net/ipv4/inet_connection_sock.c` の `inet_bind_conflict` (tag v6.12 で読んだ): 衝突を緩める枝の条件は
+  `sk->sk_reuse && sk2->sk_reuse && sk2->sk_state != TCP_LISTEN` で、**両側**の `SO_REUSEADDR` を要する。そうでない枝は、両側が
+  `sk_reuseport` を持たない限り衝突を返す。holder はどちらの option も持たないので、この関数に届いた組は binder の option に
+  依らず衝突になる。読んでいないもの: この関数の前にある address の一致の判定 (wildcard と exact の比べ方) と、runner の
+  kernel の版でのこの関数の形 — だから wildcard の行と全体の結論は Ra2 の測定に置く。
+- connect(2) `ECONNREFUSED`: "A connect() on a stream socket found no one listening on the remote address." — bind 済みで
+  listen していない port への connect の Linux での失敗の形の見込み。
+- 読み: Linux では holder が `SO_REUSEADDR` を持つと、同じ option の binder が exact の address に bind して listen でき、
+  connect が成功し得る。holder に option を付けないことが主張の要 (PR-a plan §4.2 の決定、§6.3 の「SM にしないもの」)。
 
 ---
 
@@ -101,7 +140,8 @@ J1〜J8 は 1 つの観測 (driver の run が set 全体を隔離して offline
 
 1. `load` は member 1 つだけを受け取り、`_restore_regime` と guard の table は存在しない。
 2. `regime_env` は member ごとに呼ばれ、`XDG_CACHE_HOME` は member ごとの新しい空の directory、proxy の port は driver が
-   run の間 bind したまま保持している。
+   run の間 `127.0.0.1` に bind したまま (`SO_REUSEADDR` / `SO_REUSEPORT` なし、listen なし) 保持している。その port への connect
+   は run の間成功しない ([C4])。
 3. 報告の stdout の形は member ごとに「member の出力 → verdict 行 → time 行」で、最後に要約と wall 行がある。
 4. loader が結果なしに終わった時、その member だけが名指しされ、他の member は走って報告される。
 5. live tree で「前の member の副作用に依って緑だった member」は 0 件 (PR-a の緑の run が証拠)。
@@ -208,7 +248,7 @@ J6・J8、§4.5・§4.7・§4.8・§8、Q15・Q16・Q19・Q20) を、中身が�
 | 相手 | 面 | 決め方 |
 |---|---|---|
 | **A-iii memo** (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`、plan of record) | step 4、Environment half、G11 / G14 / P10 の行、pin の file 数 | 各 PR が改訂注記で書き換える (python-pin PR-1 の先例と同じ形)。正準形を別々に決めない — header が SSoT、A-iii memo はその記録 |
-| **python-pin program** (`docs/plans/2026-10-python-pin-umbrella.md`、PR-2a `docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`、PR-2) | githooks の member (set の一部) とその時間、header の Step 1 の区間、`tools` の timeout の再導出 (PR-2 も再導出する) | 文面は重ならない (この program は step 4 と regime と bash 部の最後の行、python-pin は Step 1)。timeout の行は後に入る PR が自分の run から足す (raise-only) |
+| **python-pin program** (`docs/plans/2026-10-python-pin-umbrella.md`、PR-2a `docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`、PR-2) | githooks の member (set の一部) とその時間、header の Step 1 の区間、`tools` の timeout の再導出 (PR-2 も再導出する) | header の文面は重ならない (この program は step 4 と regime と bash 部の最後の行、python-pin は Step 1)。timeout の行は後に入る PR が自分の run から足す (raise-only)。**編集する file は重なる**: PR-2 (plan `375369ec`、未 push) の実装と PR-a は、`scripts/test_python_suites_driver.py`・A-iii memo・`ci.yml` の `tools` の comment を両方が編集する。後に入る側が rebase で文面を合わせる (PR-a plan §13) |
 | **ci-lock** (CI/tools lane、`tools` に Q / R 群と mutation proof の suite を足す予定) | `tools` の set と時間、ci.yml の `tools` comment | どちらが先でも、後の PR が final head で測り直す |
 | **案 3 / 案 4** (ci-speed の design §6) | `mise.toml` の `tasks.ci`、既定の J | この program は `mise.toml` に触れない。既定の J (= CPU の半分、PR-b plan §4.1) は、今の `tasks.ci` の形 (cargo の task と `tools-test` が同時に走る) の下で PR-b の R2 / R3 が確かめたもの。案 3 / 案 4 が `tasks.ci` の形を変えるなら、その PR が自分の final head で R3 を回し直す (architect r1 の注 (2)) |
 | **ADR / docs/design / docs/architecture** | 無い (`git grep -l -i 'python-suites\|tools-test' -- docs/design docs/architecture` は 0 件、2026-12-07。対照: 同じ式を `-- scripts .github` に向けると hit する) | — |
@@ -270,3 +310,6 @@ PR-a plan §5 行 8 と §12。F3 → §0.5 [C1]、PR-b plan §4.3。
   接尾辞の無い名前が「program 全体」と「その 1 片」のどちらを指すか曖昧になる)。PM 1640 の条件を PR-b plan §8.2 に書いた。
   scout の F1〜F3 を畳んだ。F3 で draft 1 §4.7 の前提が崩れたので tmp の所有を driver に移した。draft 1 §4.2 の「bind 済みの
   port への connect は拒否される」は macOS で成り立たないと測って直した ([C4])。分け方の調整 4 点 (§5.5)。
+- Draft 2 の改訂 (2026-12-07、PR-a の `/elidex-plan-review` の Fix decision F1・F5): [C4] を「connect は成功しない」の主張と
+  測定の行列・Linux の出典に書き直した (§0.5。draft 2 の「`SO_REUSEADDR` 付きでも bind できない」は macOS の wildcard の bind で
+  成り立たない)。§2 の前提 2 と §6 の python-pin の行 (編集する file の重なり) を合わせた。
