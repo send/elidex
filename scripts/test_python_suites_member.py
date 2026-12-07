@@ -3,7 +3,8 @@ docs/plans/2026-12-tools-test-parallel-members-pr-a-member-interpreter.md, §6.2
 
 Q14 (one member, one interpreter), Q17 (per-member regime: cache directory and the held proxy
 port), Q18 (a loader that dies is that member's failure alone), Q21 (the report's order),
-Q23 (the held socket's shape) and the source mutants SM1 / SM6 / SM7 / SM14 / SM15 / SM19 / SM20
+Q23 (the held socket's shape), Q24 (a displaced guard entry is refused) and the source mutants
+SM1 / SM6 / SM7 / SM14 / SM15 / SM19 / SM20 / SM21
 (the table is `python_suites_fixtures.SM_MUTANTS`; SM1 / SM8 / SM12 are also killed by pins in
 the regime and driver files). Every driver-executing pin builds a scratch git repository.
 """
@@ -315,8 +316,29 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
         self.addCleanup(s.close)
         assert_holder_shape(self, s)
 
+    def q24_scene(self):
+        # A chained sitecustomize (after the guard on PYTHONPATH) puts the original connect back at
+        # startup: the loader refuses (98) and names the member; the same root without it is green.
+        undo = self.tmpdir("python-suites-undo-")
+        (undo / "sitecustomize.py").write_text(
+            "import socket, _socket\nsocket.socket.connect = _socket.socket.connect\n", encoding="utf-8"
+        )
+        s = self.scratch({"q24/test_ok.py": PASSING})
+        code, out = s.run({"PYTHONPATH": self.pythonpath_after(undo)})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("loader exited 98", out)
+        self.assertIn("FAIL q24/test_ok.py: the offline guard's socket.connect was displaced", out)
+        self.assertIn("-- refusing to run", out)
+        self.assertNotIn("test ok", out)
+        self.assertGreen(self.scratch({"q24/test_ok.py": PASSING}).run())
+
+    def test_Q24_a_displaced_guard_entry_is_refused_before_the_member_is_imported(self):
+        self.q24_scene()
+
     def test_SM_mutants_are_killed(self):
-        self.assertEqual(list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20"])
+        self.assertEqual(
+            list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20", "SM21"]
+        )
         # The live-driver run of each scene is its own pin above. SM8 is killed by G1 / G6 and
         # SM12 by P10 (regime and driver files); SM1 is also killed there, by G11 and G14 (a).
         # SM19 is killed by Q23 alone (Q17 (iii) does not see the option on macOS), SM20 by
@@ -329,6 +351,7 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
             "SM15": (self.q21_scene,),
             "SM19": (self.q23_scene,),
             "SM20": (self.q17_iii_scene,),
+            "SM21": (self.q24_scene,),
         }
         for mid, scenes in kills.items():
             with self.subTest(mid=mid):

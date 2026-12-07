@@ -392,6 +392,8 @@ SM_MUTANTS = {
     ),
     # the held socket listens
     "SM20": (("    return s\n", "    s.listen(1)\n    return s\n"),),
+    # the loader does not check that the guard's entries are still in place
+    "SM21": (("        if getattr(owner, name, None) is not value:\n", "        if False:\n"),),
 }
 
 

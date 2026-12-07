@@ -232,6 +232,7 @@ ALL_PY_PATHSPEC = ":(glob)**/*.py"
 SELF_TEST_FLAG = "--self-test"
 TESTCASE_BASES = ("TestCase", "IsolatedAsyncioTestCase")
 GUARD_MARK = "_python_suites_guard_installs"
+GUARD_TABLE = "_python_suites_guard_table"  # [(owner, name, installed function)], published by the guard
 # The keys the regime sets or clears: regime_env writes each by hand (their values differ),
 # and the pins (G6 / G11 and the SM8 kill) read this tuple as the contract, so keep the two in step.
 REGIME_KEYS = (
@@ -673,6 +674,14 @@ def load(root, rdir, out, member):
             " (marker %r) -- refusing to run" % (member, getattr(socket, GUARD_MARK, 0))
         )
         sys.exit(98)
+    for owner, name, value in getattr(socket, GUARD_TABLE, ()):
+        if getattr(owner, name, None) is not value:
+            say(
+                "FAIL %s: the offline guard's %s.%s was displaced before the member was"
+                " imported -- refusing to run"
+                % (member, getattr(owner, "__name__", owner), name)
+            )
+            sys.exit(98)
     rootdir = os.path.join(root, rdir)
     here = os.path.dirname(os.path.abspath(__file__))
     if sys.path and os.path.abspath(sys.path[0] or ".") == here:
@@ -747,6 +756,7 @@ import os
 import sys
 
 _MARK = "_python_suites_guard_installs"
+_TABLE = "_python_suites_guard_table"
 
 
 class _OfflineRegimeError(OSError):
@@ -799,6 +809,7 @@ def _install():
     ]
     for owner, name, fn in table:
         setattr(owner, name, fn)
+    setattr(socket, _TABLE, table)  # the loader checks these are still in place
     setattr(socket, _MARK, getattr(socket, _MARK, 0) + 1)
 
 
