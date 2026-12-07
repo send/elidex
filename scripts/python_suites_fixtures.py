@@ -397,6 +397,8 @@ SM_MUTANTS = {
     # the loader does not check that the guard's entries are still in place
     "SM21": (("        if getattr(owner, name, None) is not value:\n", "        if False:\n"),),
     "SM22": (("    if not table:\n", "    if False:\n"),),
+    # 3(b) does not leave the driver's own file out of its population
+    "SM23": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
 }
 
 

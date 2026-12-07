@@ -6,7 +6,7 @@ port), Q18 (a loader that dies is that member's failure alone), Q21 (the report'
 Q23 (the held socket's shape), Q24 (a displaced guard entry is refused) and the source mutants
 SM1 / SM6 / SM7 / SM14 / SM15 / SM19 / SM20 / SM21 / SM22
 (the table is `python_suites_fixtures.SM_MUTANTS`; SM1 / SM8 / SM12 are also killed by pins in
-the regime and driver files). Every driver-executing pin builds a scratch git repository.
+the regime and driver files, and SM23 only by a pin in the driver file). Every driver-executing pin builds a scratch git repository.
 """
 
 from __future__ import annotations
@@ -349,10 +349,10 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
 
     def test_SM_mutants_are_killed(self):
         self.assertEqual(
-            list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20", "SM21", "SM22"]
+            list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20", "SM21", "SM22", "SM23"]
         )
         # The live-driver run of each scene is its own pin above. SM8 is killed by G1 / G6 and
-        # SM12 by P10 (regime and driver files); SM1 is also killed there, by G11 and G14 (a).
+        # SM12 by P10 and SM23 by P5b (regime and driver files); SM1 is also killed there, by G11 and G14 (a).
         # SM19 is killed by Q23 alone (Q17 (iii) does not see the option on macOS), SM20 by
         # Q17 (iii) alone (Q23 does not see listen), SM7 by (ii) and (iii) independently.
         kills = {

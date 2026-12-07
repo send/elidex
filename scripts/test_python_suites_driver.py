@@ -662,6 +662,32 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         self.assertTrue(DRV.names_by_path({"tool.py"}, "scripts/tool.py", PIN_FILES[0]))
         self.assertFalse(DRV.names_by_path({"tool.py"}, "x/tool.py", PIN_FILES[0]))
 
+    def driver_file_scene(self):
+        # Every scratch tree tracks scripts/python_suites_driver.py, which has a top-level __main__
+        # guard and the "--self-test" constant, and no scratch member names it: 3(b) leaves it out.
+        # a/tool.py, an entry point no member names, is the control that 3(b) still runs.
+        tool = 'if __name__ == "__main__":\n    print("--self-test")\n'
+        s = self.scratch({"ok/test_ok.py": PASSING, "a/tool.py": tool})
+        out = self.assertRed(s.run(), "a/tool.py is a --self-test entry point")
+        self.assertNotNamed(out, "scripts/python_suites_driver.py")
+        return out
+
+    def test_P5b_the_driver_file_is_outside_3b(self):
+        self.driver_file_scene()
+
+    def test_SM23_mutant_is_killed(self):
+        # SM23: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
+        # The scene is red on the mutant, and the run names the driver's file on a 3(b) FAIL line.
+        self.assertMutantKilled("SM23", self.driver_file_scene)
+        self.driver_override = fixtures.mutated_driver("SM23")
+        try:
+            self.assertRed(
+                self.scratch({"ok/test_ok.py": PASSING}).run(),
+                "scripts/python_suites_driver.py is a --self-test entry point",
+            )
+        finally:
+            self.driver_override = None
+
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(
             {"ok/test_ok.py": PASSING, "bad.py": "def (:\n", "q/test_bad.py": "class (:\n"}
