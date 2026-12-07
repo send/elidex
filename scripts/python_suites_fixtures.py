@@ -334,6 +334,18 @@ def wait_until(pred, cap, what):
         time.sleep(0.05)
 
 
+def gone(pid):
+    """Is process `pid` gone? PermissionError reads as gone here: a scratch member's pid that now
+    names a process this user may not signal was reused after ours ended. (The driver's own
+    `_group_alive` reads PermissionError as alive, so it waits out the grace for such a group; it
+    stays as it is, since the driver is a heredoc and cannot import this module.)"""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return True
+    return False
+
+
 def read_ids(out, name):
     """The ids a scratch member recorded with `record_ids(name)` (after it has written them)."""
     with open(os.path.join(str(out), "ids-%s.json" % name)) as f:
@@ -343,9 +355,9 @@ def read_ids(out, name):
 class RecordedGroups:
     """The process groups the members of one scratch run recorded (`ids-*.json` under `out`).
 
-    `prune` (after every launch returns) forgets the groups that no longer exist, so an ID kept is
-    one still alive, which the system does not reuse; `kill` (in the scene run's `finally`, assert
-    failures included) sends SIGKILL to every group kept. Only recorded IDs are signalled -- never a
+    `run` is one scratch run of the scene; `prune` (after every run returns) forgets the groups that
+    no longer exist, so an ID kept is one still alive, which the system does not reuse; `kill` (on
+    leaving `DriverCase.recorded`, assert failures included) sends SIGKILL to every group kept. Only recorded IDs are signalled -- never a
     name pattern -- and never this process's own group. An orphan left after the SIGKILL is
     reaped by init."""
 
@@ -364,6 +376,16 @@ class RecordedGroups:
                 for g in [ids.get("pgid")] + list(ids.get("child_pgids", [])):
                     if isinstance(g, int) and g > 1 and g != os.getpgrp():
                         self.pgids.add(g)
+
+    def run(self, scratch, extra_env, cap=H, **kw):
+        """`scratch.run` with `_launch`'s cap = `cap` (its timeout is reported as the hang it is),
+        pruning the members' recorded groups after it returns."""
+        try:
+            return scratch.run(extra_env, timeout=cap, **kw)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("hung: scratch run after %g s" % cap) from None
+        finally:
+            self.prune()
 
     def prune(self):
         self.record()
@@ -453,15 +475,15 @@ class DriverCase:
                 if hung is not None:
                     self.assertIn("hung: " + hung + " after", str(cm.exception), "%s: not killed by the hang" % mid)
 
-    def recorded_run(self, scratch, groups, extra_env, cap=H, **kw):
-        """One scratch run of a scheduling / interruption scene: `_launch`'s cap is `cap` (its timeout
-        is reported as the hang it is), and the members' recorded groups are pruned after it returns."""
+    @contextlib.contextmanager
+    def recorded(self, prefix):
+        """One scheduling / interruption scene run: a `RecordedGroups` over a fresh directory (its
+        `out`, the members' PYSUITES_PIN_OUT), whose groups are killed on leaving the block."""
+        groups = RecordedGroups(self.tmpdir(prefix))
         try:
-            return scratch.run(extra_env, timeout=cap, **kw)
-        except subprocess.TimeoutExpired:
-            raise AssertionError("hung: scratch run after %g s" % cap) from None
+            yield groups
         finally:
-            groups.prune()
+            groups.kill()
 
     def assertBaselineGreen(self, scratch, member, extra_env=None):
         code, out = scratch.baseline(member, extra_env)
@@ -521,7 +543,7 @@ SM_MUTANTS = {
     # XDG_CACHE_HOME shared by the members of a root
     "SM6": (
         (
-            '        cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)\n        os.mkdir(cache_dir)\n',
+            '        cache_dir = member_file(k, "xdg-cache")\n        os.mkdir(cache_dir)\n',
             '        cache_dir = os.path.join(tmp, "xdg-cache-" + rdir.replace("/", "_"))\n'
             "        os.makedirs(cache_dir, exist_ok=True)\n",
         ),
@@ -566,9 +588,9 @@ SM_MUTANTS = {
     # on a stop signal the directory goes before the loaders are stopped
     "SM16": (("            stop_loaders(live)\n", "            shutil.rmtree(tmp, ignore_errors=True)\n            stop_loaders(live)\n"),),
     # no SIGKILL after the grace
-    "SM17": (("            _signal_group(proc.pid, signal.SIGKILL)  # after the grace\n", "            pass\n"),),
+    "SM17": (("    kill_loaders(live, alive)  # SIGKILL after the grace\n", "    kill_loaders(live, lambda proc: False)\n"),),
     # a member still running at the stop is named without its output so far
-    "SM18": (("                    block(k)  # its output so far\n", "                    pass\n"),),
+    "SM18": (("                block(k)  # its output so far\n", "                pass\n"),),
     # the held socket sets SO_REUSEADDR
     "SM19": (
         (

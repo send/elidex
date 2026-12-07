@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from python_suites_fixtures import H, H_M, SCRATCH_HELPERS, DriverCase, RecordedGroups, fail_lines
+from python_suites_fixtures import H, H_M, SCRATCH_HELPERS, DriverCase, fail_lines
 
 # ---------------------------------------------------------------------------
 # Q15 (i): two members overlap. Each waits for the other's mark, so with J = 2 both waits end on
@@ -144,18 +144,14 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
     def q15_overlap_scene(self, cap=H):
         # (i) J = 2: green, both waits end on the other's write. Control: one at a time, `a` not
         # waiting -- `b` starts after `a` ended and says so.
+        s = self.scratch({"q15/test_a.py": Q15_A, "q15/test_b.py": Q15_B})
         for jobs, extra, red in ((2, {}, False), (1, {"PYSUITES_PIN_SOLO": "1"}, True)):
-            out = self.tmpdir("python-suites-pin-q15-")
-            groups = RecordedGroups(out)
-            try:
-                s = self.scratch({"q15/test_a.py": Q15_A, "q15/test_b.py": Q15_B})
-                result = self.recorded_run(s, groups, self.env(out, jobs, PYSUITES_PIN_CAP=str(cap), **extra))
+            with self.recorded("python-suites-pin-q15-") as rec:
+                result = rec.run(s, self.env(rec.out, jobs, PYSUITES_PIN_CAP=str(cap), **extra))
                 if red:
                     self.assertIn("a ended before b started", self.assertRed(result, "q15/test_b.py::B.test_b"))
                 else:
                     self.assertGreen(result)
-            finally:
-                groups.kill()
 
     def test_Q15_i_members_overlap(self):
         self.q15_overlap_scene()
@@ -172,15 +168,11 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
 
     def q16_scene(self):
         runs = {}
+        s = self.scratch({"q16/test_a.py": Q16_A, "q16/test_b.py": Q16_B})
         for jobs, extra in ((2, {}), (1, {"PYSUITES_PIN_SOLO": "1"})):
-            out = self.tmpdir("python-suites-pin-q16-")
-            groups = RecordedGroups(out)
-            try:
-                s = self.scratch({"q16/test_a.py": Q16_A, "q16/test_b.py": Q16_B})
-                code, runs[jobs] = self.recorded_run(s, groups, self.env(out, jobs, **extra))
+            with self.recorded("python-suites-pin-q16-") as rec:
+                code, runs[jobs] = rec.run(s, self.env(rec.out, jobs, **extra))
                 self.assertEqual(code, 0, runs[jobs])
-            finally:
-                groups.kill()
         # The same report, byte for byte, whatever J and whichever member ended first.
         self.assertEqual(masked(runs[2]), masked(runs[1]))
         lines = runs[2].splitlines()
@@ -195,9 +187,10 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         self.q16_scene()
 
     def q20_scene(self):
-        files = {"q20/test_a.py": Q20_MEMBER, "q20/test_b.py": Q20_MEMBER}
+        # One tree for every run: the runs differ only in their environment.
+        s = self.scratch({"q20/test_a.py": Q20_MEMBER, "q20/test_b.py": Q20_MEMBER})
         for bad in Q20_BAD:
-            code, out = self.scratch(files).run({"PYSUITES_JOBS": bad})
+            code, out = s.run({"PYSUITES_JOBS": bad})
             self.assertNotEqual(code, 0, out)
             self.assertIn(
                 "python-suites: FAIL jobs: PYSUITES_JOBS=%r is not a positive decimal integer" % bad,
@@ -206,11 +199,11 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
             )
             self.assertFalse([l for l in out.splitlines() if l.startswith("python-suites: test ")], out)
         # Set: J from it, and no loader sees it.
-        code, out = self.scratch(files).run({"PYSUITES_JOBS": "2"})
+        code, out = s.run({"PYSUITES_JOBS": "2"})
         self.assertGreen((code, out))
         self.assertIn("python-suites: jobs 2 (PYSUITES_JOBS)", out.splitlines())
         # Unset: J from the CPUs this process may use.
-        code, out = self.scratch(files).run({"PYSUITES_JOBS": None})
+        code, out = s.run({"PYSUITES_JOBS": None})
         self.assertGreen((code, out))
         jobs = [l for l in out.splitlines() if l.startswith("python-suites: jobs ")]
         self.assertEqual(len(jobs), 1, out)

@@ -29,7 +29,7 @@ from python_suites_fixtures import (
     PASSING,
     SCRATCH_HELPERS,
     DriverCase,
-    RecordedGroups,
+    gone,
     read_ids,
     wait_until,
 )
@@ -119,44 +119,31 @@ ORDER = (
 )
 
 
-def gone(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return True  # not ours: the pid was reused
-    return False
-
-
 class TestInterruptionPins(DriverCase, unittest.TestCase):
     def q19_scene(self, path, cap=H):
         sig, how, ignore_sigint, ignoring_child = PATHS[path]
-        out = self.tmpdir("python-suites-pin-q19-")
-        groups = RecordedGroups(out)
-        env = {"PYSUITES_PIN_OUT": str(out), "PYSUITES_PIN_CAP": str(cap), "PYSUITES_JOBS": "2"}
-        if ignoring_child:
-            env["PYSUITES_PIN_IGNORING_CHILD"] = "1"
         # J = 2: `a` ends and `c` takes its slot; `b` and `c` hold both slots, so `d` never starts.
         files = {"q19/test_a.py": Q19_A, "q19/test_b.py": Q19_B, "q19/test_c.py": Q19_C, "q19/test_d.py": Q19_D}
+        with self.recorded("python-suites-pin-q19-") as rec:
+            out = rec.out
+            env = {"PYSUITES_PIN_OUT": out, "PYSUITES_PIN_CAP": str(cap), "PYSUITES_JOBS": "2"}
+            if ignoring_child:
+                env["PYSUITES_PIN_IGNORING_CHILD"] = "1"
 
-        def during(proc):
-            wait_until(
-                lambda: all(os.path.exists(os.path.join(out, "ids-%s.json" % n)) for n in "bc"),
-                cap,
-                "the pid files of b and c",
-            )
-            # Q22 (1): `b`'s parent is the PID the pin started -- the driver, since the shell exec'd it.
-            self.assertEqual(read_ids(out, "b")["ppid"], proc.pid, "Q22 (1): b's parent is not the started PID")
-            if how == "group":
-                os.killpg(proc.pid, sig)
-            else:
-                os.kill(proc.pid, sig)
+            def during(proc):
+                wait_until(
+                    lambda: all(os.path.exists(os.path.join(out, "ids-%s.json" % n)) for n in "bc"),
+                    cap,
+                    "the pid files of b and c",
+                )
+                # Q22 (1): `b`'s parent is the PID the pin started -- the driver, since the shell exec'd it.
+                self.assertEqual(read_ids(out, "b")["ppid"], proc.pid, "Q22 (1): b's parent is not the started PID")
+                if how == "group":
+                    os.killpg(proc.pid, sig)
+                else:
+                    os.kill(proc.pid, sig)
 
-        try:
-            code, text = self.recorded_run(
-                self.scratch(files), groups, env, cap=cap, during=during, ignore_sigint=ignore_sigint
-            )
+            code, text = rec.run(self.scratch(files), env, cap=cap, during=during, ignore_sigint=ignore_sigint)
             # (3) `b` got SIGINT and its handler ran (its first act is the mark); Q22 (2) the run's
             # directory still existed then. (Checked first: a driver that removes the directory
             # early may also lose its report, and the directory is what this row is about.)
@@ -178,8 +165,6 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             wait_until(lambda: all(gone(p) for p in pids), cap, "b, its children and c to be gone")
             # Q22 (3) the directory is gone once the driver has ended.
             self.assertFalse(os.path.exists(b["tmp"]), "Q22 (3): %s outlived the driver" % b["tmp"])
-        finally:
-            groups.kill()
 
     def test_Q19_Q22_i_sigint_to_the_process_group(self):
         self.q19_scene("i")
@@ -195,18 +180,14 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
 
     def test_Q22_directory_gone_after_a_green_and_a_red_run(self):
         for body, green in ((Q22_GREEN, True), (Q22_RED, False)):
-            out = self.tmpdir("python-suites-pin-q22-")
-            groups = RecordedGroups(out)
-            try:
-                result = self.recorded_run(self.scratch({"q22/test_g.py": body}), groups, {"PYSUITES_PIN_OUT": str(out)})
+            with self.recorded("python-suites-pin-q22-") as rec:
+                result = rec.run(self.scratch({"q22/test_g.py": body}), {"PYSUITES_PIN_OUT": rec.out})
                 if green:
                     self.assertGreen(result)
                 else:
                     self.assertRed(result, "q22/test_g.py::G.test_fails")
-                tmp = read_ids(out, "g")["tmp"]
+                tmp = read_ids(rec.out, "g")["tmp"]
                 self.assertFalse(os.path.exists(tmp), "Q22 (3): %s outlived the driver" % tmp)
-            finally:
-                groups.kill()
 
     def test_SM_mutants_are_killed(self):
         # Every mutant runs path (ii) only (the four paths are the pins above). SM17's expected

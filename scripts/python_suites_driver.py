@@ -321,21 +321,30 @@ def _signal_group(pid, sig):
         pass
 
 
+def kill_loaders(live, alive=lambda proc: True):
+    """SIGKILL to the group of every loader in `live` that `alive` reports, then reap every loader."""
+    for proc, _ in live.values():
+        if alive(proc):
+            _signal_group(proc.pid, signal.SIGKILL)
+    for proc, _ in live.values():
+        proc.wait()
+
+
 def stop_loaders(live):
     """SIGINT to every live loader's group, the grace (cut short by a second signal),
     SIGKILL to any group still alive, then reap every loader."""
+
+    def alive(proc):
+        return proc.poll() is None or _group_alive(proc.pid)
+
     for proc, _ in live.values():
         _signal_group(proc.pid, signal.SIGINT)
     deadline = time.monotonic() + GRACE
     while _Stop.count < 2 and time.monotonic() < deadline:
-        if not any(proc.poll() is None or _group_alive(proc.pid) for proc, _ in live.values()):
+        if not any(alive(proc) for proc, _ in live.values()):
             break
         time.sleep(POLL)
-    for proc, _ in live.values():
-        if proc.poll() is None or _group_alive(proc.pid):
-            _signal_group(proc.pid, signal.SIGKILL)  # after the grace
-    for proc, _ in live.values():
-        proc.wait()
+    kill_loaders(live, alive)  # SIGKILL after the grace
 
 
 def run(root, tmp):
@@ -396,8 +405,14 @@ def schedule(root, tmp):
     total = 0
     started = time.monotonic()
     live = {}  # k -> (loader, start time), at most `jobs`
-    done = {}  # k -> (exit status, seconds), not yet reported
+    # k -> (exit status, seconds, None) once its loader has ended, or (None, None, "still running" /
+    # "not started") once the run is stopped; not yet reported
+    done = {}
     shown = []  # the roots whose heading is out
+
+    def member_file(k, stem, ext=""):
+        """Member k's file (or directory) in the run's directory."""
+        return os.path.join(tmp, "%s-%d%s" % (stem, k, ext))
 
     def heading(k):
         rdir = order[k][0]
@@ -406,7 +421,7 @@ def schedule(root, tmp):
             say("root %s (%d member(s))" % (rdir or ".", len(roots[rdir])))
 
     def block(k):
-        with open(os.path.join(tmp, "block-%d.txt" % k), "rb") as f:
+        with open(member_file(k, "block", ".txt"), "rb") as f:
             data = f.read()
         if data and not data.endswith(b"\n"):
             data += b"\n"
@@ -416,11 +431,11 @@ def schedule(root, tmp):
 
     def start(k):
         rdir, m = order[k]
-        cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)
+        cache_dir = member_file(k, "xdg-cache")
         os.mkdir(cache_dir)
-        out = os.path.join(tmp, "result-%d.json" % k)
+        out = member_file(k, "result", ".json")
         env = regime_env(base, guard_dir, port, cache_dir)
-        with open(os.path.join(tmp, "block-%d.txt" % k), "wb") as f:
+        with open(member_file(k, "block", ".txt"), "wb") as f:
             proc = subprocess.Popen(
                 [sys.executable, script, "load", root, rdir, out, m],
                 env=env,
@@ -431,11 +446,19 @@ def schedule(root, tmp):
         live[k] = (proc, time.monotonic())
 
     def release(k):
+        """Member k's heading (if its root's is not out yet), its block, its verdict line and, if
+        its loader ended, its time line; the member's result, None if it has none."""
         nonlocal total
         m = order[k][1]
-        out = os.path.join(tmp, "result-%d.json" % k)
-        returncode, elapsed = done.pop(k)
+        out = member_file(k, "result", ".json")
+        returncode, elapsed, interrupted = done.pop(k)
         heading(k)
+        if interrupted is not None:
+            if interrupted == "still running":
+                block(k)  # its output so far
+            failures.append("%s: interrupted (%s)" % (m, interrupted))
+            say("FAIL " + failures[-1])
+            return None
         block(k)
         result = None
         wrote = returncode == 0 and os.path.exists(out)
@@ -482,34 +505,24 @@ def schedule(root, tmp):
                 nxt += 1
             for k, (proc, t0) in list(live.items()):
                 if proc.poll() is not None:
-                    done[k] = (proc.returncode, time.monotonic() - t0)
+                    done[k] = (proc.returncode, time.monotonic() - t0, None)
                     del live[k]
+            # `result` is read by no live line: SM14's mutant reads it.
             while rel in done:
                 result = release(rel)
                 rel += 1
             if rel < len(order) and _Stop.signum is None:
                 time.sleep(POLL)
         if _Stop.signum is not None:
-            running = set(live)
+            for k in range(rel, len(order)):
+                if k not in done:
+                    done[k] = (None, None, "still running" if k in live else "not started")
             stop_loaders(live)
             live.clear()
             for k in range(rel, len(order)):
-                m = order[k][1]
-                if k in done:
-                    release(k)
-                    continue
-                heading(k)
-                if k in running:
-                    block(k)  # its output so far
-                    failures.append("%s: interrupted (still running)" % m)
-                else:
-                    failures.append("%s: interrupted (not started)" % m)
-                say("FAIL " + failures[-1])
+                release(k)
     except BaseException:
-        for proc, _ in live.values():
-            _signal_group(proc.pid, signal.SIGKILL)
-        for proc, _ in live.values():
-            proc.wait()
+        kill_loaders(live)
         raise
     finally:
         holder.close()
