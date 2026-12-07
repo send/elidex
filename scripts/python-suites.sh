@@ -7,7 +7,7 @@
 # neither caller can skip a part of them. Plan of record:
 # docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md (slice A-iii).
 #
-# The Python half (driver, per-root loader, complement checks) and the offline
+# The Python half (driver, per-member loader, complement checks) and the offline
 # guard are the two heredocs below, so the procedure has one home. They need the
 # pinned interpreter's standard library and nothing else.
 #
@@ -49,13 +49,15 @@
 #        only.
 #    A tracked `.py` -- member or not -- that does not parse under the running
 #    interpreter fails, naming it.
-# 4. The roots are the set's unique dirnames, derived on every run. Each root
-#    runs in its own interpreter, NON-recursively: it imports exactly the set
-#    members whose dirname is that root, each loaded from its PATH under a
-#    unique module name (sys.path[0] = the root, cwd = the repository root), in
-#    sorted order; a member that does not come from its own path fails, naming
-#    both. The loader never walks a directory. Every root runs under the offline
-#    regime below.
+# 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER
+#    runs in its own interpreter (the loader), NON-recursively, one at a time in (root,
+#    member) order: the loader imports exactly that one member, loaded from its PATH
+#    under a module name that is not its stem (sys.path[0] = the member's root, cwd =
+#    the repository root); a member that does not come from its own path fails,
+#    naming both. The loader never walks a directory. A member's output is followed
+#    by its verdict line and its time line. A loader that ends without a result fails
+#    that member alone, by name; the other members still run. Every loader runs under
+#    the offline regime below.
 # 5. Every member contributes at least one test that executed and passed, else
 #    the run fails naming the file. A test counts only if it executed and
 #    passed: a failure, an error, a skip, an expected failure or an unexpected
@@ -68,16 +70,18 @@
 # ----------------------------------------------------------------------------
 # THE OFFLINE REGIME
 #
-# Environment half -- the REGIME KEYS, set for every root's interpreter:
+# Environment half -- the REGIME KEYS, set for every member's interpreter:
 #   PYTHONPATH            the guard's directory, first (inherited entries kept after it)
-#   http_proxy/https_proxy  http://127.0.0.1:<a closed local port>
+#   http_proxy/https_proxy  http://127.0.0.1:<a local port the driver holds bound, not listening, for the run>
 #   NO_PROXY/no_proxy     absent
-#   XDG_CACHE_HOME        a fresh empty directory per root
+#   XDG_CACHE_HOME        a fresh empty directory per member
 #   GIT_*                 every variable dropped (the driver's own git calls too)
-# Before each member is imported and run, the loader restores the regime in one
-# step: these keys (os.environ and the process environment) AND the socket guard
-# (re-installed from the table the guard publishes), so one member's mutation
-# cannot unguard the next member or its children.
+# Each loader starts from the regime and runs one member, so nothing a member does in
+# its own process -- to these keys, the socket guard or anything else -- reaches
+# another member. The proxy port is held by one socket bound to 127.0.0.1 with
+# neither SO_REUSEADDR nor SO_REUSEPORT, never listening, until the run ends: the
+# claim is that no connection to it succeeds during the run (how it fails -- refused
+# or timed out -- is the platform's), not that no other socket can bind the port.
 #
 # Behaviour half -- the socket guard, a `sitecustomize.py` in the guard
 # directory, so it is installed at interpreter startup in the loader and in every
@@ -94,7 +98,9 @@
 # without the guard still runs. If the guard itself fails to install, the
 # process exits 97 (fail closed) -- CPython's `site` would otherwise print the
 # error and carry on unguarded. The loader also refuses to run (exit 98) unless
-# the marker says the guard is installed exactly once.
+# the marker says the guard is installed exactly once, the table the guard
+# published (the functions it installed) is present and non-empty, and every
+# entry of it is still in place when the member is about to be imported.
 #
 # THE STATED LIMIT -- the unguarded-child class: a child whose environment
 # differs from the regime (of the nearest enclosing driver run) on any regime key
@@ -129,7 +135,7 @@
 # Step 3(b) checks the naming clause; the other clauses are the wrapper's own
 # test body, reviewed in the wrapper's PR.
 #
-# The pins for every clause above live in scripts/test_python_suites_{driver,regime,ci}.py
+# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,ci}.py
 # (set members, so they run here too, with the helper modules python_suites_fixtures.py /
 # python_suites_readers.py, which are not members; none ever runs this driver on the live tree --
 # only on scratch repositories). `scripts/test_python_pin.py` (Step 1's reader and refusal)
@@ -214,6 +220,7 @@ import os
 import posixpath
 import subprocess
 import sys
+import time
 import traceback
 import unittest
 import warnings
@@ -227,7 +234,9 @@ ALL_PY_PATHSPEC = ":(glob)**/*.py"
 SELF_TEST_FLAG = "--self-test"
 TESTCASE_BASES = ("TestCase", "IsolatedAsyncioTestCase")
 GUARD_MARK = "_python_suites_guard_installs"
-GUARD_TABLE = "_python_suites_guard_table"  # [(owner, name, guarded value)], published by the guard
+GUARD_TABLE = "_python_suites_guard_table"  # [(owner, name, installed function)], published by the guard
+# The keys the regime sets or clears: regime_env writes each by hand (their values differ),
+# and the pins (G6 / G11 and the SM8 kill) read this tuple as the contract, so keep the two in step.
 REGIME_KEYS = (
     "PYTHONPATH",
     "http_proxy",
@@ -439,15 +448,21 @@ def git_lines(root, *args):
     return sorted(p for p in out.decode("utf-8", "surrogateescape").split("\0") if p)
 
 
-def closed_local_port():
+def held_proxy_socket():
+    """The socket that holds the proxy port for the run: bound to 127.0.0.1, with
+    neither SO_REUSEADDR nor SO_REUSEPORT (no setsockopt; not socket.create_server,
+    which CPython makes set SO_REUSEADDR off Windows), never listening. The caller
+    closes it at the run's end. The driver's claim is that no connection to the port
+    succeeds in between ([C4]: measured on macOS; Linux pending the Ra2 run)."""
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-    finally:
+    except BaseException:
         s.close()
+        raise
+    return s
 
 
 def regime_env(base, guard_dir, port, cache_dir):
@@ -498,67 +513,78 @@ def run(root, tmp):
     guard_dir = os.path.join(tmp, "guard")
     script = os.path.abspath(__file__)
     total = 0
-    for i, (rdir, rmembers) in enumerate(sorted(roots.items())):
-        cache_dir = os.path.join(tmp, "xdg-cache-%d" % i)
-        os.mkdir(cache_dir)
-        out = os.path.join(tmp, "result-%d.json" % i)
-        env = regime_env(os.environ, guard_dir, closed_local_port(), cache_dir)
-        say("root %s (%d member(s))" % (rdir or ".", len(rmembers)))
-        proc = subprocess.run(
-            [sys.executable, script, "load", root, rdir, out] + rmembers,
-            env=env,
-            cwd=root,
-        )
-        if proc.returncode != 0 or not os.path.exists(out):
-            failures.append(
-                "root %s: loader exited %d without a result" % (rdir or ".", proc.returncode)
-            )
-            continue
-        with open(out) as f:
-            result = json.load(f)
-        for m in rmembers:
-            r = result.get(m)
-            if r is None:
-                failures.append("%s: no result from the loader" % m)
-                continue
-            for p in r["problems"]:
-                failures.append(p)
-            if r["passed"] == 0:
-                failures.append("%s: no test executed and passed (step 5)" % m)
-            total += r["passed"]
-            say(
-                "%s %s: %d test(s) passed"
-                % ("ok  " if r["passed"] and not r["problems"] else "FAIL", m, r["passed"])
-            )
+    started = time.monotonic()
+    holder = held_proxy_socket()
+    try:
+        port = holder.getsockname()[1]
+        k = 0
+        for rdir, rmembers in sorted(roots.items()):
+            say("root %s (%d member(s))" % (rdir or ".", len(rmembers)))
+            for m in sorted(rmembers):
+                cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)
+                os.mkdir(cache_dir)
+                out = os.path.join(tmp, "result-%d.json" % k)
+                k += 1
+                env = regime_env(os.environ, guard_dir, port, cache_dir)
+                sys.stdout.flush()
+                sys.stderr.flush()
+                t0 = time.monotonic()
+                proc = subprocess.run(
+                    [sys.executable, script, "load", root, rdir, out, m],
+                    env=env,
+                    cwd=root,
+                )
+                elapsed = time.monotonic() - t0
+                result = None
+                wrote = proc.returncode == 0 and os.path.exists(out)
+                if wrote:
+                    try:
+                        with open(out) as f:
+                            result = json.load(f).get(m)
+                    except (OSError, ValueError, AttributeError):
+                        result = None  # unreadable or not a dict: the member fails, the run goes on
+                if not (
+                    isinstance(result, dict)
+                    and isinstance(result.get("passed"), int)
+                    and isinstance(result.get("problems"), list)
+                ):
+                    result = None
+                if result is None:
+                    failures.append(
+                        "%s: no result from the loader" % m
+                        if wrote
+                        else "%s: loader exited %d without a result" % (m, proc.returncode)
+                    )
+                    verdict = "FAIL " + failures[-1]
+                else:
+                    failures.extend(result["problems"])
+                    if result["passed"] == 0:
+                        failures.append("%s: no test executed and passed (step 5)" % m)
+                    total += result["passed"]
+                    verdict = "%s %s: %d test(s) passed" % (
+                        "ok  " if result["passed"] and not result["problems"] else "FAIL",
+                        m,
+                        result["passed"],
+                    )
+                say(verdict)
+                say("time %s %.1f" % (m, elapsed))
+    finally:
+        holder.close()
 
     if failures:
         for f in failures:
             say("FAIL " + f)
         say("RED -- %d failure(s)" % len(failures))
-        return 1
-    say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
-    return 0
+        code = 1
+    else:
+        say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
+        code = 0
+    say("wall %.1f" % (time.monotonic() - started))
+    return code
 
 
 # --------------------------------------------------------------------------
-# The per-root loader (runs under the regime).
-
-
-def _restore_regime(snapshot, guard):
-    """The one way the regime is put back: the REGIME_KEYS environment and the
-    socket guard (re-installed from the guard's own table), so a member that
-    undid either in-process cannot leave a later member unguarded. The install
-    marker is left as the member left it: stamping it here would hide a member
-    (or a chained sitecustomize) that changed the count."""
-    for k, v in snapshot.items():
-        if v is None:
-            os.environ.pop(k, None)
-            if hasattr(os, "unsetenv"):
-                os.unsetenv(k)
-        else:
-            os.environ[k] = v
-    for owner, name, value in guard:
-        setattr(owner, name, value)
+# The per-member loader (runs under the regime).
 
 
 class _Result(unittest.TestResult):
@@ -646,20 +672,27 @@ def _flatten(suite):
             yield t
 
 
-def load(root, rdir, out, members):
+def load(root, rdir, out, member):
     import socket
 
     if getattr(socket, GUARD_MARK, 0) != 1:
         say(
-            "FAIL root %s: the offline guard is not installed exactly once"
-            " (marker %r) -- refusing to run" % (rdir or ".", getattr(socket, GUARD_MARK, 0))
+            "FAIL %s: the offline guard is not installed exactly once"
+            " (marker %r) -- refusing to run" % (member, getattr(socket, GUARD_MARK, 0))
         )
         sys.exit(98)
-    guard = list(getattr(socket, GUARD_TABLE, ()))
-    if not guard:
-        say("FAIL root %s: the offline guard published no table -- refusing to run" % (rdir or "."))
+    table = getattr(socket, GUARD_TABLE, None)
+    if not table:
+        say("FAIL %s: the offline guard published no table -- refusing to run" % member)
         sys.exit(98)
-    snapshot = {k: os.environ.get(k) for k in REGIME_KEYS}
+    for owner, name, value in table:
+        if getattr(owner, name, None) is not value:
+            say(
+                "FAIL %s: the offline guard's %s.%s was displaced before the member was"
+                " imported -- refusing to run"
+                % (member, getattr(owner, "__name__", owner), name)
+            )
+            sys.exit(98)
     rootdir = os.path.join(root, rdir)
     here = os.path.dirname(os.path.abspath(__file__))
     if sys.path and os.path.abspath(sys.path[0] or ".") == here:
@@ -667,64 +700,59 @@ def load(root, rdir, out, members):
     else:
         sys.path.insert(0, rootdir)
     os.chdir(root)
-    results = {}
-    for n, member in enumerate(sorted(members)):
-        _restore_regime(snapshot, guard)
-        # Loaded from its PATH under a unique name: a same-named module elsewhere
-        # on sys.path or in sys.modules can never stand in for the member.
-        modname = "%s%d_%s" % (MEMBER_MODULE_PREFIX, n, posixpath.splitext(posixpath.basename(member))[0])
-        r = _Result(member, modname)
-        try:
-            path = os.path.join(root, member)
-            spec = importlib.util.spec_from_file_location(modname, path)
-            mod = importlib.util.module_from_spec(spec)
-            sys.modules[modname] = mod
-            spec.loader.exec_module(mod)
-            if os.path.realpath(getattr(mod, "__file__", "") or "") != os.path.realpath(path):
-                raise ImportError(
-                    "member %s loaded from %s, not from %s"
-                    % (member, getattr(mod, "__file__", None), path)
-                )
-            loader = unittest.TestLoader()
-            suite = loader.loadTestsFromModule(mod)
-            for t in _flatten(suite):
-                kind = _never_runs_body(t)
-                if kind:
-                    where = (
-                        " on a class that is not IsolatedAsyncioTestCase"
-                        if kind == "coroutine function"
-                        else ""
-                    )
-                    r.problems.append(
-                        "%s::%s is a %s%s (calling it runs no body)"
-                        % (member, t.id()[len(modname) + 1 :], kind, where)
-                    )
-            for e in loader.errors:
-                r.problems.append("%s: loader error: %s" % (member, e.strip().splitlines()[-1]))
-                sys.stdout.write(e)
-            suite.run(r)
-        except KeyboardInterrupt:
-            raise
-        except BaseException:
-            tb = traceback.format_exc()
-            sys.stdout.write(tb)
-            r.problems.append(
-                "%s: import failed (%s)" % (member, tb.strip().splitlines()[-1])
+    # Loaded from its PATH under a name that is not its stem: a same-named module
+    # elsewhere on sys.path or in sys.modules can never stand in for the member.
+    modname = MEMBER_MODULE_PREFIX + posixpath.splitext(posixpath.basename(member))[0]
+    r = _Result(member, modname)
+    try:
+        path = os.path.join(root, member)
+        spec = importlib.util.spec_from_file_location(modname, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[modname] = mod
+        spec.loader.exec_module(mod)
+        if os.path.realpath(getattr(mod, "__file__", "") or "") != os.path.realpath(path):
+            raise ImportError(
+                "member %s loaded from %s, not from %s"
+                % (member, getattr(mod, "__file__", None), path)
             )
-        results[member] = {"passed": r.passed, "problems": r.problems}
-        sys.stdout.flush()
-    _restore_regime(snapshot, guard)
+        loader = unittest.TestLoader()
+        suite = loader.loadTestsFromModule(mod)
+        for t in _flatten(suite):
+            kind = _never_runs_body(t)
+            if kind:
+                where = (
+                    " on a class that is not IsolatedAsyncioTestCase"
+                    if kind == "coroutine function"
+                    else ""
+                )
+                r.problems.append(
+                    "%s::%s is a %s%s (calling it runs no body)"
+                    % (member, t.id()[len(modname) + 1 :], kind, where)
+                )
+        for e in loader.errors:
+            r.problems.append("%s: loader error: %s" % (member, e.strip().splitlines()[-1]))
+            sys.stdout.write(e)
+        suite.run(r)
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        tb = traceback.format_exc()
+        sys.stdout.write(tb)
+        r.problems.append(
+            "%s: import failed (%s)" % (member, tb.strip().splitlines()[-1])
+        )
+    sys.stdout.flush()
     with open(out, "w") as f:
-        json.dump(results, f)
+        json.dump({member: {"passed": r.passed, "problems": r.problems}}, f)
     return 0
 
 
 def main(argv):
     if argv[:1] == ["run"] and len(argv) == 3:
         return run(argv[1], argv[2])
-    if argv[:1] == ["load"] and len(argv) >= 4:
-        return load(argv[1], argv[2], argv[3], argv[4:])
-    say("FAIL usage: python_suites.py run ROOT TMP | load ROOT RDIR OUT MEMBER...")
+    if argv[:1] == ["load"] and len(argv) == 5:
+        return load(argv[1], argv[2], argv[3], argv[4])
+    say("FAIL usage: python_suites.py run ROOT TMP | load ROOT RDIR OUT MEMBER")
     return 2
 
 
@@ -792,7 +820,7 @@ def _install():
     ]
     for owner, name, fn in table:
         setattr(owner, name, fn)
-    setattr(socket, _TABLE, table)  # the loader re-installs it before each member
+    setattr(socket, _TABLE, table)  # the loader checks these are still in place
     setattr(socket, _MARK, getattr(socket, _MARK, 0) + 1)
 
 

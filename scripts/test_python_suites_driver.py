@@ -688,14 +688,29 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         self.assertNotNamed(out, "p9z/helper.py")
 
     def test_P10_member_is_loaded_from_its_own_path(self):
-        # The live _webref idiom: a member puts its parent directory on sys.path; a
-        # later member of the same root, imported by name, would resolve to the
-        # same-named file of another root and the real file would never run.
+        self.p10_scene()
+
+    def p10_scene(self):
+        # A chained sitecustomize (appended to PYTHONPATH after the guard, so it runs at the
+        # loader's start -- G8's route) puts a green module named like the member's stem into
+        # sys.modules. A loader that imports the member by name would run that stand-in; one that
+        # loads it from its path runs the real (failing) file, so the run is red.
+        site = self.tmpdir("python-suites-standin-")
+        real = "t/test_refresh.py"
+        (site / "sitecustomize.py").write_text(
+            "import os, sys, types, unittest\n"
+            "m = types.ModuleType('test_refresh')\n"
+            "m.__file__ = os.environ['PYSUITES_PIN_REAL']\n"
+            "class Fake(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        pass\n"
+            "m.Fake = Fake\n"
+            "sys.modules['test_refresh'] = m\n",
+            encoding="utf-8",
+        )
         s = self.scratch(
             {
-                "t/w/test_a.py": PASSING
-                + "\nimport os, sys\nsys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n",
-                "t/w/test_refresh.py": """
+                real: """
                     import unittest
 
 
@@ -703,10 +718,16 @@ class TestComplementPins(DriverCase, unittest.TestCase):
                         def test_fails(self):
                             self.fail("the real member ran")
                 """,
-                "t/test_refresh.py": PASSING,
             }
         )
-        self.assertRed(s.run(), "t/w/test_refresh.py::Real.test_fails")
+        env = {"PYTHONPATH": self.pythonpath_after(site), "PYSUITES_PIN_REAL": str(s.dir / real)}
+        out = self.assertRed(s.run(env), "t/test_refresh.py::Real.test_fails")
+        self.assertNotIn("Fake", out)
+
+    def test_SM12_mutant_is_killed(self):
+        # SM12: the member is imported by its name (python_suites_fixtures.SM_MUTANTS); P10 is red-expected.
+        # The live-driver run of the scene is test_P10_member_is_loaded_from_its_own_path.
+        self.assertMutantKilled("SM12", self.p10_scene)
 
     def test_P11_function_kind_by_class_eight_cells(self):
         # function kind (plain / coroutine / generator / async generator) x class
