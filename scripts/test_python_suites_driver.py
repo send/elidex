@@ -60,6 +60,15 @@ class TestDriverPins(DriverCase, unittest.TestCase):
             assert hit is not None
             self.assertGreater(int(hit.group(1)), 0)
 
+    def test_G15_guard_file_missing_refuses_to_run(self):
+        # G15: the offline guard is copied from scripts/python_suites_guard.py: without it the
+        # run is refused before any member loads, never run unguarded (Q1 is the control).
+        s = self.scratch({"test_top.py": PASSING})
+        (s.dir / "scripts" / "python_suites_guard.py").unlink()
+        code, out = s.run()
+        self.assertRed((code, out), "guard: cannot install the offline guard")
+        self.assertNotIn("member(s) in", out)
+
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(
             {

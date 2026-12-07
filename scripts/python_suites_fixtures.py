@@ -29,6 +29,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DRIVER = REPO / "scripts" / "python-suites.sh"
+GUARD = REPO / "scripts" / "python_suites_guard.py"
 LAUNCH_TIMEOUT = 600
 
 # Every file that is part of the pins (members and helper modules). P6 and G9
@@ -213,6 +214,7 @@ class Scratch:
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
         shutil.copy(str(REPO / "scripts" / "python_pin.py"), str(self.dir / "scripts" / "python_pin.py"))
+        shutil.copy(str(GUARD), str(self.dir / GUARD.relative_to(REPO)))
         for rel, body in files.items():
             p = self.dir / rel
             p.parent.mkdir(parents=True, exist_ok=True)
