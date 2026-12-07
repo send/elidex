@@ -24,7 +24,9 @@ from python_suites_fixtures import (
     PIN_FILES,
     REGIME_KEYS,
     REPO,
+    SM_MUTANTS,
     UNGUARDED_LAUNCHES,
+    G7_VERDICT_PREFIXES,
     DriverCase,
     PASSING,
     _launch,
@@ -311,7 +313,6 @@ class Raw(unittest.TestCase):
 """
 
 # The driver's per-member verdict lines; the nested member compares the same prefixes.
-G7_VERDICT_PREFIXES = ("python-suites: test ", "python-suites: FAIL ", "python-suites: ok ", "python-suites: RED")
 
 G7_NESTED_MEMBER = """
 import json
@@ -879,10 +880,10 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
             ("SM1", (self.g11_keys_scene, self.g11_guard_scene, self.g14_scene)),
             ("SM8", (self.g1_scene, self.g6_launch)),
         )
-        self.assertEqual([m for m, _ in kills], ["SM1", "SM8"])
+        self.assertTrue(all(m in SM_MUTANTS for m, _ in kills), [m for m, _ in kills])
         # The pins themselves run under the regime; a mutant that hands the loader the driver's
         # own environment is only observable when that environment is not already the regime.
         bare = {k: v for k, v in os.environ.items() if k not in REGIME_KEYS}
         for mid, scenes in kills:
-            with mock.patch.dict(os.environ, bare, clear=True):
+            with self.subTest(mid=mid), mock.patch.dict(os.environ, bare, clear=True):
                 self.assertMutantKilled(mid, *scenes)

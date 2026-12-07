@@ -726,7 +726,7 @@ class TestComplementPins(DriverCase, unittest.TestCase):
 
     def test_SM12_mutant_is_killed(self):
         # SM12: the member is imported by its name (python_suites_fixtures.SM_MUTANTS); P10 is red-expected.
-        self.p10_scene()
+        # The live-driver run of the scene is test_P10_member_is_loaded_from_its_own_path.
         self.assertMutantKilled("SM12", self.p10_scene)
 
     def test_P11_function_kind_by_class_eight_cells(self):

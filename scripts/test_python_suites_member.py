@@ -15,8 +15,7 @@ import os
 import socket
 import unittest
 
-from python_suites_fixtures import SM_MUTANTS, DriverCase, PASSING, load_driver_module
-from test_python_suites_regime import G7_VERDICT_PREFIXES
+from python_suites_fixtures import G7_VERDICT_PREFIXES, SM_MUTANTS, DriverCase, PASSING, load_driver_module
 
 # ---------------------------------------------------------------------------
 # Q14: one member, one interpreter.
@@ -140,8 +139,7 @@ class Ii(unittest.TestCase):
 # The [C4] matrix, one holder at a time: bind -> listen if bound -> probe -> close.
 Q17_MATRIX = Q17_PREAMBLE + """
 class Iii(unittest.TestCase):
-    def test_no_connection_succeeds_for_any_binder(self):
-        rows = []
+    def measure(self, rows):
         for addr in ("127.0.0.1", "0.0.0.0"):
             for opts in ((), ("SO_REUSEADDR",), ("SO_REUSEPORT",), ("SO_REUSEADDR", "SO_REUSEPORT")):
                 if any(not hasattr(socket, o) for o in opts):
@@ -166,8 +164,15 @@ class Iii(unittest.TestCase):
                 finally:
                     s.close()
                 rows.append(row)
-        with open(os.path.join(OUT, "iii.json"), "w") as f:
-            json.dump(rows, f)
+
+    def test_no_connection_succeeds_for_any_binder(self):
+        rows = []
+        try:
+            self.measure(rows)
+        finally:
+            # Written even when a row raises, so the rows measured so far still reach Ra2.
+            with open(os.path.join(OUT, "iii.json"), "w") as f:
+                json.dump(rows, f)
         connected = [r for r in rows if r["probe"] == "CONNECTED"]
         self.assertEqual(connected, [], rows)
         self.assertEqual(len(rows), 8 if hasattr(socket, "SO_REUSEPORT") else 4)
@@ -203,7 +208,7 @@ ORDERED = (
 )
 
 
-def holder_shape_problems(case, sock):
+def assert_holder_shape(case, sock):
     """Q23: the socket holds 127.0.0.1 with neither SO_REUSEADDR nor SO_REUSEPORT set."""
     case.assertEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 0)
     if hasattr(socket, "SO_REUSEPORT"):
@@ -302,13 +307,13 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
             ctl = socket.create_server(("127.0.0.1", 0))
             self.addCleanup(ctl.close)
             with self.assertRaises(AssertionError):
-                holder_shape_problems(self, ctl)
+                assert_holder_shape(self, ctl)
 
     def q23_scene(self):
         # On a mutated driver the held socket comes from the mutated driver's own function.
         s = load_driver_module(getattr(self, "driver_override", None)).held_proxy_socket()
         self.addCleanup(s.close)
-        holder_shape_problems(self, s)
+        assert_holder_shape(self, s)
 
     def test_SM_mutants_are_killed(self):
         self.assertEqual(list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20"])
@@ -326,4 +331,5 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
             "SM20": (self.q17_iii_scene,),
         }
         for mid, scenes in kills.items():
-            self.assertMutantKilled(mid, *scenes)
+            with self.subTest(mid=mid):
+                self.assertMutantKilled(mid, *scenes)

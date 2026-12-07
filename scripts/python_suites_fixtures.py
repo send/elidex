@@ -254,6 +254,10 @@ class Scratch:
         )
 
 
+# The driver's verdict-line prefixes (G7 in the regime pins, Q21 in the member pins).
+G7_VERDICT_PREFIXES = ("python-suites: test ", "python-suites: FAIL ", "python-suites: ok ", "python-suites: RED")
+
+
 def fail_lines(out):
     return [l for l in out.splitlines() if l.startswith("python-suites: FAIL")]
 

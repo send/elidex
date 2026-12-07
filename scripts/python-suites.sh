@@ -534,8 +534,13 @@ def run(root, tmp):
                 result = None
                 wrote = proc.returncode == 0 and os.path.exists(out)
                 if wrote:
-                    with open(out) as f:
-                        result = json.load(f).get(m)
+                    try:
+                        with open(out) as f:
+                            result = json.load(f).get(m)
+                    except (OSError, ValueError, AttributeError):
+                        result = None  # unreadable or not a dict: the member fails, the run goes on
+                if not isinstance(result, dict):
+                    result = None
                 if result is None:
                     failures.append(
                         "%s: no result from the loader" % m
