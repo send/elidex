@@ -523,7 +523,7 @@ one way — by being a tracked `test_*.py` (§4.2), which step 3 makes the only 
 ## §8 Budget — lines and wall clock
 
 **Lines.** Six new files under `scripts/` (the driver `python-suites.sh`, the three pin files
-`test_python_suites_{driver,regime,member,ci}.py` (`member` added 2026-12-07 by tools-test PR-a), and the helper modules `python_suites_fixtures.py` /
+`test_python_suites_{driver,regime,ci}.py`, and since 2026-12-07 a fourth, `test_python_suites_member.py`, added by tools-test PR-a (a seventh file), and the helper modules `python_suites_fixtures.py` /
 `python_suites_readers.py`); `mise.toml` and `ci.yml` gain a task and a job; §4.6's docs gain a
 phrase or a paragraph each. No touched file is near a split (`git show origin/main:<file> | wc -l` for each).
 

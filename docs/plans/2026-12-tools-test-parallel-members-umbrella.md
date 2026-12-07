@@ -12,7 +12,7 @@ SSoT) とその pin、`ci.yml` の `tools` job の comment、plan of record
 - [PR-a plan](2026-12-tools-test-parallel-members-pr-a-member-interpreter.md) — 各 member を自分の interpreter で、直列のまま。
 - [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md) — 上限 J の並列、捕獲と解放の順、中断、予算。
 
-**Status**: draft 2 (2026-12-07)、実装前。branch `ci-tools-test-parallel` (origin/main `7936eafd` から)。draft 1 は 1 本の memo
+**Status**: draft 2 (2026-12-07)。PR-a は実装済みで同じ branch の PR、PR-b は実装前。branch `ci-tools-test-parallel` (origin/main `7936eafd` から)。draft 1 は 1 本の memo
 (`docs/plans/2026-12-tools-test-parallel-members.md`、commit `d93bdec7`) で、この commit で 3 本に置き換えた (§10)。
 
 **決まっていること (この family では開き直さない)**:

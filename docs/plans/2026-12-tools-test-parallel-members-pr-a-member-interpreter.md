@@ -12,7 +12,7 @@
 (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の diff は 0。gate の
 意味 (何が red か) の変更は §5 に列挙したものだけ。
 
-**Status**: draft 6 (2026-12-07、plan-review の F1〜F6 と、3 回の focused re-review の指摘を反映)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `7936eafd`。file・symbol・
+**Status**: draft 6 (2026-12-07、plan-review の F1〜F6 と、3 回の focused re-review の指摘を反映)。実装は branch `ci-tools-test-parallel` のこの PR (code review の指摘と PM 1642 の追記は §14)。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `7936eafd`。file・symbol・
 件数は 2026-12-07 にそこで読んだもので、command を横に書く。
 
 **決まっていること (開き直さない)**: umbrella §0 (案 (B)、PM 1639、PM 1640) と umbrella §5 の切り方。この PR に並列は無い —
