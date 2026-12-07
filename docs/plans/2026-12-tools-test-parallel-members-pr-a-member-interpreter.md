@@ -40,7 +40,7 @@ preflight はこの label を unmapped として soft-warn し exit 0 になる�
 | Spec section | Step | Branch | Touch | Full enum | User-input flow |
 |---|---|---|---|---|---|
 | none (this memo) §4.1 | header step 4 (実行単位) | member ごとの interpreter / 1 つずつ (root, member) 順 / `sys.path` の先頭 = member の root / cwd = repo root / module 名 / directory を歩かない / path 以外から来た member は red / `load` に member が 1 つでない呼び出し | `run` の loop、`load`、`main` の usage | ✓ step 4 の文の節すべて | no |
-| none (this memo) §4.2 | Environment half | `PYTHONPATH` / proxy 2 key (port の保持: `127.0.0.1` の exact、`SO_REUSEADDR` / `SO_REUSEPORT` なし、listen なし) / `NO_PROXY` 2 key / `XDG_CACHE_HOME` / `GIT_*` | `regime_env` の呼び出し、`closed_local_port` | ✓ `REGIME_KEYS` の 6 key と `GIT_*` (G6 の spelling tie と同じ集合) | no |
+| none (this memo) §4.2 | Environment half | `PYTHONPATH` / proxy 2 key (port の保持: `127.0.0.1` の exact、`SO_REUSEADDR` / `SO_REUSEPORT` なし、listen なし) / `NO_PROXY` 2 key / `XDG_CACHE_HOME` / `GIT_*` | `regime_env` の呼び出し、`closed_local_port` → `held_proxy_socket` (NEW) | ✓ `REGIME_KEYS` の 6 key と `GIT_*` (G6 の spelling tie と同じ集合) | no |
 | none (this memo) §4.3 | Behaviour half | install-once の marker / exit 97 / exit 98 (marker) / exit 98 (table が空) / guard の table | guard heredoc の `_install`、`load` の冒頭 | ✓ 97 と 98 の発生箇所すべて (`/usr/bin/grep -n 'exit(9[78])\|_exit(97)' scripts/python-suites.sh`: 3 行、verified 2026-12-07) | no |
 | none (this memo) §4.4 | 復元 | `_restore_regime` の定義 / member の前の呼び出し / 最後の呼び出し | `load` | ✓ (`/usr/bin/grep -n '_restore_regime' scripts/python-suites.sh`: 3 行、verified 2026-12-07) | no |
 | none (this memo) §4.5 | 報告の形 | root の見出し / member の出力 / verdict 行 3 種 / time 行 / 要約 / wall 行 / 結果なしで終わった loader | `run` の結果処理 | ✓ verdict prefix 4 種 (`G7_VERDICT_PREFIXES`: `test` / `FAIL` / `ok` / `RED`) と新しい 2 行種 (time、wall) | no |
@@ -146,7 +146,7 @@ header step 4 の案文 (英語、header の文体のまま。PR-b が J と捕�
   - **保持する socket の形 (決定)**: `socket.socket(AF_INET, SOCK_STREAM)` を `("127.0.0.1", 0)` に bind する (今の
     `closed_local_port` と同じ address)。`SO_REUSEADDR` も `SO_REUSEPORT` も付けない (`setsockopt` を呼ばない。
     `socket.create_server` は使わない — POSIX で `SO_REUSEADDR` を付ける。測定: `getsockopt` が 0 でない値を返す、python
-    3.15.2、macOS、2026-12-07)。`listen` を呼ばない。run の終わりまで close しない。根拠: 設計原則 (*Security by
+    3.15.2、macOS、2026-12-07)。`listen` を呼ばない。run の終わりまで close しない。関数は `held_proxy_socket` (NEW) に改名し、保持した socket を返す (今の `closed_local_port` は番号だけを返して close する。意味が反転するので名前も変える。re-review 2026-12-07)。option が 0 で listen していないことは Q23 が platform に依らず pin する。根拠: 設計原則 (*Security by
     structure*) と [C4] — option を付けないことは Linux で主張の要になる (保持側が `SO_REUSEADDR` を持つと、同じ option の
     binder が exact の address に bind して listen できる、[C4] の Linux の出典の `inet_bind_conflict`)。
   - **regime の主張 (これだけ)**: run の間、`127.0.0.1:<port>` への connect は成功しない — 他の socket がその port に bind や
@@ -312,8 +312,9 @@ driver を走らせない、scratch repository、全 `GIT_*` を落とす、laun
 | Pin | 性質 (§2) | 形 (control 付き) |
 |---|---|---|
 | **Q14** | J1: 1 member 1 interpreter | 同じ root の `a` と `b`。`a` は `sys` の属性に印を付け、regime 以外の環境変数を立て、cwd を変え、`os.getpid()` を pin が渡した directory に書く。`b` は印と変数が無いこと、cwd が repo root であること、自分の pid が `a` の pid と違うことを assert。**leak control**: 同じ snippet を 1 member の 2 test に入れると red (検出器が漏れを見られる) |
-| **Q17** | J2: member ごとの regime | 同じ root の `a` と `b`。**cache**: 各 member は `XDG_CACHE_HOME` が存在して空であることを assert して印の file を書く (`b` は `a` の印を見ない)。両者の `XDG_CACHE_HOME` が違う (pin が渡した directory に書いた値で比べる)。**proxy** (P = `http_proxy` の port): (i) 両者の P が同じ。(ii) member が既定の option で `127.0.0.1:P` に bind を試みて `EADDRINUSE`。(iii) member が [C4] の行列の binder (address: `127.0.0.1` / `0.0.0.0` × option: なし / `SO_REUSEADDR` / `SO_REUSEPORT` / 両方) を順に試し、bind できたものは listen して開いたままにする。各 bind の結果は pin が渡した directory に記録するだけで、(ii) の 1 つ以外は assert しない (platform で変わる)。その状態で unguarded な子 (`sys.executable -I`。guard の下の process では connect の前に guard が止めるので、主張の対象である unguarded-child class の子で確かめる) が `127.0.0.1:P` に connect して**成功しない** (拒否でも timeout でもよい。結果の種別は記録する。timeout の値は実装が選ぶ — loopback の成功は即時なので短くてよい)。(ii) と (iii) の assertion は両 platform で同じ式。**control**: (c1) 同じ子の probe を、member 自身が `bind(("127.0.0.1", 0))` して listen している port に向けると成功する (検出器が成功を見られる)。(c2) run が終わった後、pin 自身が P に bind できる (port は run の外では保持されない) |
+| **Q17** | J2: member ごとの regime | 同じ root の `a` と `b`。**cache**: 各 member は `XDG_CACHE_HOME` が存在して空であることを assert して印の file を書く (`b` は `a` の印を見ない)。両者の `XDG_CACHE_HOME` が違う (pin が渡した directory に書いた値で比べる)。**proxy** (P = `http_proxy` の port): (i) 両者の P が同じ。(ii) member が既定の option で `127.0.0.1:P` に bind を試みて `EADDRINUSE`。(iii) member が [C4] の行列の binder (address: `127.0.0.1` / `0.0.0.0` × option: なし / `SO_REUSEADDR` / `SO_REUSEPORT` / 両方) を **1 組ずつ** 試す。組ごとに、bind する → bind できたら listen する → 下の probe を走らせる → その binder を close してから次の組に進む。こうすると、記録の 1 行は [C4] の行列の 1 マス (holder は driver の 1 つ) に対応し、connect が成功した時はどの組が原因かを記録から言える。各 bind の結果は pin が渡した directory に記録するだけで、(ii) の 1 つ以外は assert しない (platform で変わる)。(ii) と (iii) は別の test method にして、片方が red でももう片方が走るようにする (SM7 を両方が独立に殺すため)。各組の probe: unguarded な子 (`sys.executable -I`。guard の下の process では connect の前に guard が止めるので、主張の対象である unguarded-child class の子で確かめる) が `127.0.0.1:P` に connect して**成功しない** (拒否でも timeout でもよい。結果の種別は記録する。timeout の値は実装が選ぶ — loopback の成功は即時なので短くてよい)。(ii) と (iii) の assertion は両 platform で同じ式。**control**: (c1) 同じ子の probe を、member 自身が `bind(("127.0.0.1", 0))` して listen している port に向けると成功する (検出器が成功を見られる)。(c2) run が終わった後、pin 自身が P に bind できる (port は run の外では保持されない) |
 | **Q18** | J4: 失敗の帰属 | 同じ root の `a` (import 中に `os._exit(3)`)、`b` (緑)、別の root の `c` (緑)。run は red で `FAIL a: loader exited 3 without a result` を名指し、`b` と `c` は `ok` 行を持つ |
+| **Q23** | J2: 保持する socket の形 (platform に依らない) | pin が `python_suites_fixtures.DRV` (driver の heredoc を path から load した module、既存) の `held_proxy_socket` を呼ぶ。返った socket について: `getsockopt(SOL_SOCKET, SO_REUSEADDR) == 0`、`SO_REUSEPORT` が定義された platform では同じく 0、`SO_ACCEPTCONN` が定義された platform では 0 (listen していない)、`getsockname()[0] == "127.0.0.1"`。**control**: 同じ検査を `socket.create_server(("127.0.0.1", 0))` が返す socket に当てると `SO_REUSEADDR` の assert が red になる (POSIX。検出器が 0 でない値を見られる)。Q17 の (iii) が Linux でしか殺せない「保持側の option」の退行を、macOS でも殺す (re-review の IMP、設計原則 *Security by structure*) |
 | **Q21** | J4: 報告の形 | 同じ root の `a` (2 test) と `b` (1 test)。stdout の行の順が: root の見出し → `a` の test 行 2 本 → `a` の ok 行 → `a` の time 行 → `b` の test 行 → `b` の ok 行 → `b` の time 行 → GREEN → wall 行。time 行は member ごとにちょうど 1 回で、形は `python-suites: time <m> <数字>.<1 桁>`。time 行と wall 行は `G7_VERDICT_PREFIXES` のどれでも始まらない |
 
 ### §6.3 変異 (SM、DM と同じ形)
@@ -332,12 +333,9 @@ id の列を assert する。find / replace の文字列は実装が決める (m
 | SM12 | member を path でなく名前で import する | P10 (§6.1 の新しい形) |
 | SM14 | loader が結果なしに終わったら同じ root の残りを走らせない | Q18 |
 | SM15 | verdict 行を root の全 member の後にまとめて出す (今の形) | Q21 |
+| SM19 | 保持する socket に `SO_REUSEADDR` を付ける (または `socket.create_server` で作る) | Q23 (macOS でも Linux でも)。Linux では Q17 の (iii) も殺す見込み (Ra2) |
 
-**SM にしないもの (stated)**: 「保持する socket に `SO_REUSEADDR` を付ける」変異。macOS では結果が変わらない ([C4] の行列:
-保持側の option で bind も connect も同じ) ので、local の run はこの変異を殺せない。SM は走る platform のどこでも殺される
-必要があるので表に入れない。Linux では Q17 の (iii) が殺す見込み ([C4] の出典の `inet_bind_conflict`: 両側が `SO_REUSEADDR`
-を持ち相手が listen していなければ衝突にならない → member の listener が exact の address で接続を受ける)。この選択を
-守るのは §4.2 の決定の文、header の案文 ("with neither SO_REUSEADDR nor SO_REUSEPORT")、Linux の `tools` run の Q17。
+**SM にしないもの**: 0 件。draft 3 は「保持する socket に `SO_REUSEADDR` を付ける」変異を、macOS では Q17 の結果が変わらない ([C4] の行列) ので SM にしなかった。re-review (2026-12-07) の IMP を受けて、option を直接読む Q23 を足し、SM19 として表に入れた。Linux では Q17 の (iii) も殺す見込み ([C4] の出典の `inet_bind_conflict`)。
 
 ---
 
@@ -415,13 +413,13 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 ## §12 Exit criterion
 
 1. **Green**: Ra1 と Ra2 が緑。
-2. **pin**: §6.1 の変更と §6.2 の Q14・Q17・Q18・Q21 が緑、§6.3 の 7 つの変異が全部殺される。
+2. **pin**: §6.1 の変更と §6.2 の Q14・Q17・Q18・Q21・Q23 が緑、§6.3 の 8 つの変異が全部殺される。
 3. **§5 行 8 が live tree で 0 件**: Ra1 が緑であること。
 4. **header**: step 4・Environment half の文言が §4 の案文どおり、G6 が新しい目印で緑。
 5. **tree**: `_restore_regime`・`GUARD_TABLE`・`_TABLE` が `scripts/python-suites.sh` に無い
    `load` の `snapshot` も無い (`/usr/bin/grep -c '_restore_regime\|_TABLE\|snapshot' scripts/python-suites.sh` が 0。対照:
    origin/main では 9 行)。古くなる文も無い: `/usr/bin/grep -c 'per-root\|closed local port' scripts/python-suites.sh` が 0
-   (対照: origin/main では 3 行 — :10、:73、:544)、`/usr/bin/grep -c "each root's interpreter\|(a closed local
+   (対照: origin/main では 3 行 — :10、:73、:544)、`/usr/bin/grep -c 'closed_local_port' scripts/python-suites.sh` が 0 (対照: origin/main では 2 行)、`/usr/bin/grep -c "each root's interpreter\|(a closed local
    port)\|restores the regime keys before each member" docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md` が 0
    (対照: origin/main では 3 行)。
 6. **umbrella の前提**: umbrella §2 の「PR-b が PR-a の終わりの状態に置く前提」の 5 項が成り立つ。
@@ -470,3 +468,4 @@ gh pr list --state open --limit 200 --json number --jq '.[].number' | while read
   Linux の出典で書き直し、Q17 を両 platform で同じ式にし、Ra2 を Linux の測定に置いた (§4.2、§5 行 5・6、§6.2、§6.3、§8、
   §12 の 8)。F2: connect(2) の出典、約 8 s は Ra1 だけ (§4.2、§8)。F3: 古くなる文 3 か所 (§4.6、§12 の 5)。F4: `snapshot`
   (§4.4、§12 の 5)。F5: python-pin PR-2 との file の重なり (§13)。F6: tamper slot の項目 (7) (§4.6、§11)。
+- **draft 4 (2026-12-07、driver)**: focused re-review (c7ed09b7) の IMP 1・MIN 3 を当てた。保持する socket の option を直接読む Q23 と、それが殺す SM19 を足した (macOS でも殺せる)。Q17 (iii) は 1 組ずつ測る形にし、(ii) と (iii) を別の test method に分けた。`closed_local_port` は `held_proxy_socket` に改名する (§4.2、§12 の 5)。記録: `handoff/ci-tools/ci-speed/pr-a-plan-review-ccaa5b48.md`。
