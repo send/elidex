@@ -286,7 +286,7 @@ stdlib network client passes — the socket layer — rather than at named clien
   bypass the proxy), `XDG_CACHE_HOME` (a fresh empty directory, per member). Each member runs in its own
   interpreter started from the regime, so one member's mutation cannot silently unguard a later
   member's conforming children (G11; amended 2026-12-07 by tools-test PR-a, was a loader restore before each
-  member, now removed: the isolation is the process boundary; the old restore also repaired a startup un-guarding by a chained `sitecustomize`, which PR-a keeps by refusing (exit 98) when any entry of the guard's published table is displaced before the member is imported, PM 1642, pin Q24).
+  member, now removed: the isolation is the process boundary; the old restore also repaired a startup un-guarding by a chained `sitecustomize`, which PR-a keeps by refusing (exit 98) when the guard's published table is missing or empty, or any entry of it is displaced, before the member is imported, PM 1642, pin Q24).
 
 **The limit, stated once — the unguarded-child class**, by property: **a child whose environment differs
 from the regime (of the nearest enclosing driver run — a nested driver sets its own) on any regime key** —

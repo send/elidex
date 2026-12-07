@@ -98,9 +98,9 @@
 # without the guard still runs. If the guard itself fails to install, the
 # process exits 97 (fail closed) -- CPython's `site` would otherwise print the
 # error and carry on unguarded. The loader also refuses to run (exit 98) unless
-# the marker says the guard is installed exactly once, and unless every entry the
-# guard published (the functions it installed) is still in place when the member
-# is about to be imported.
+# the marker says the guard is installed exactly once, the table the guard
+# published (the functions it installed) is present and non-empty, and every
+# entry of it is still in place when the member is about to be imported.
 #
 # THE STATED LIMIT -- the unguarded-child class: a child whose environment
 # differs from the regime (of the nearest enclosing driver run) on any regime key
