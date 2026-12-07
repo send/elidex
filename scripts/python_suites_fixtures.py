@@ -18,7 +18,6 @@ from __future__ import annotations
 import atexit
 import os
 import posixpath
-import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DRIVER = REPO / "scripts" / "python-suites.sh"
+DRIVER_PY = REPO / "scripts" / "python_suites_driver.py"
 GUARD = REPO / "scripts" / "python_suites_guard.py"
 LAUNCH_TIMEOUT = 600
 
@@ -46,20 +46,17 @@ PIN_FILES = (
 )
 
 # ---------------------------------------------------------------------------
-# The driver's own Python half, loaded from the heredoc (P6 calls its
+# The driver's own Python half, loaded from its file (P6 calls its
 # predicates; REGIME_KEYS comes from it so the pins and the driver cannot
 # disagree on the key set).
 
 
 def load_driver_module(text=None):
-    """The PY_DRIVER heredoc of `text` (default: the live driver) as a module."""
+    """The driver's Python half `text` (default: the live scripts/python_suites_driver.py) as a module."""
     if text is None:
-        text = DRIVER.read_text(encoding="utf-8")
-    m = re.search(r"<<'PY_DRIVER'\n(.*?)\nPY_DRIVER\n", text, re.S)
-    if m is None:
-        raise AssertionError("scripts/python-suites.sh: no PY_DRIVER heredoc")
+        text = DRIVER_PY.read_text(encoding="utf-8")
     mod = types.ModuleType("python_suites_driver")
-    exec(compile(m.group(1), str(DRIVER) + ":PY_DRIVER", "exec"), mod.__dict__)
+    exec(compile(text, str(DRIVER_PY), "exec"), mod.__dict__)
     return mod
 
 
@@ -204,12 +201,14 @@ class Scratch:
     def __init__(self, case, files):
         self.dir = case.tmpdir("python-suites-pin-")
         (self.dir / "scripts").mkdir()
-        # A source mutant (the SM tests) sets `case.driver_override` to the mutated driver text.
+        # A source mutant (the SM tests) sets `case.driver_override` to the mutated text of
+        # scripts/python_suites_driver.py; scripts/python-suites.sh is always the live one.
+        shutil.copy(str(DRIVER), str(self.dir / "scripts" / "python-suites.sh"))
         override = getattr(case, "driver_override", None)
         if override is None:
-            shutil.copy(str(DRIVER), str(self.dir / "scripts" / "python-suites.sh"))
+            shutil.copy(str(DRIVER_PY), str(self.dir / DRIVER_PY.relative_to(REPO)))
         else:
-            (self.dir / "scripts" / "python-suites.sh").write_text(override, encoding="utf-8")
+            (self.dir / DRIVER_PY.relative_to(REPO)).write_text(override, encoding="utf-8")
         # The driver's Step 1 reads the pin and runs its reader from its own tree (scratch
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
@@ -335,7 +334,8 @@ class T(unittest.TestCase):
 
 # ---------------------------------------------------------------------------
 # Source mutants of the member-interpreter driver (PR-a, memo §6.3): id -> ((find, replace), ...).
-# Every find occurs exactly once in the live driver (`mutated_driver` asserts it: a stale row is red).
+# Every find occurs exactly once in the live scripts/python_suites_driver.py (`mutated_driver` asserts
+# it: a stale row is red).
 # Each id is killed by pins in one of the pin files, which pick theirs from this one table.
 
 SM_MUTANTS = {
@@ -401,10 +401,10 @@ SM_MUTANTS = {
 
 
 def mutated_driver(mid):
-    """The live driver text with mutant `mid` applied; each find must occur exactly once."""
-    text = DRIVER.read_text(encoding="utf-8")
+    """The live scripts/python_suites_driver.py text with mutant `mid` applied; each find must occur exactly once."""
+    text = DRIVER_PY.read_text(encoding="utf-8")
     for find, replace in SM_MUTANTS[mid]:
         if text.count(find) != 1:
-            raise AssertionError("stale row %s: its find text must occur exactly once in %s" % (mid, DRIVER.name))
+            raise AssertionError("stale row %s: its find text must occur exactly once in %s" % (mid, DRIVER_PY.name))
         text = text.replace(find, replace)
     return text

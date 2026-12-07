@@ -69,6 +69,15 @@ class TestDriverPins(DriverCase, unittest.TestCase):
         self.assertRed((code, out), "guard: cannot install the offline guard")
         self.assertNotIn("member(s) in", out)
 
+    def test_G16_driver_file_missing_refuses_to_run(self):
+        # G16: the driver is copied from scripts/python_suites_driver.py: without it the run is
+        # refused before any member loads (Q1 is the control).
+        s = self.scratch({"test_top.py": PASSING})
+        (s.dir / "scripts" / "python_suites_driver.py").unlink()
+        code, out = s.run()
+        self.assertRed((code, out), "driver: cannot install the driver")
+        self.assertNotIn("member(s) in", out)
+
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(
             {
@@ -632,8 +641,8 @@ class TestComplementPins(DriverCase, unittest.TestCase):
             self.assertTrue(path in PIN_FILES or not imports(path) & helpers, "%s imports a pin helper but is not a pin file" % path)
         entry_points = []
         for path in tracked:
-            if re.search(DRV.MEMBER_RE, path):
-                continue  # members are not entry points for 3(b)
+            if re.search(DRV.MEMBER_RE, path) or path == "scripts/python_suites_driver.py":
+                continue  # members, and the driver's own file (header step 3(b)), are not entry points for 3(b)
             if DRV.is_self_test_entry_point(trees[path]):
                 entry_points.append(path)
         for e in entry_points:
