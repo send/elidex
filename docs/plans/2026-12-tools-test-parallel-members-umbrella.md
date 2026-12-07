@@ -210,7 +210,7 @@ J6・J8、§4.5・§4.7・§4.8・§8、Q15・Q16・Q19・Q20) を、中身が�
 | **A-iii memo** (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`、plan of record) | step 4、Environment half、G11 / G14 / P10 の行、pin の file 数 | 各 PR が改訂注記で書き換える (python-pin PR-1 の先例と同じ形)。正準形を別々に決めない — header が SSoT、A-iii memo はその記録 |
 | **python-pin program** (`docs/plans/2026-10-python-pin-umbrella.md`、PR-2a `docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`、PR-2) | githooks の member (set の一部) とその時間、header の Step 1 の区間、`tools` の timeout の再導出 (PR-2 も再導出する) | 文面は重ならない (この program は step 4 と regime と bash 部の最後の行、python-pin は Step 1)。timeout の行は後に入る PR が自分の run から足す (raise-only) |
 | **ci-lock** (CI/tools lane、`tools` に Q / R 群と mutation proof の suite を足す予定) | `tools` の set と時間、ci.yml の `tools` comment | どちらが先でも、後の PR が final head で測り直す |
-| **案 3 / 案 4** (ci-speed の design §6) | `mise.toml` の `tasks.ci` | この program は `mise.toml` に触れない |
+| **案 3 / 案 4** (ci-speed の design §6) | `mise.toml` の `tasks.ci`、既定の J | この program は `mise.toml` に触れない。既定の J (= CPU の半分、PR-b plan §4.1) は、今の `tasks.ci` の形 (cargo の task と `tools-test` が同時に走る) の下で PR-b の R2 / R3 が確かめたもの。案 3 / 案 4 が `tasks.ci` の形を変えるなら、その PR が自分の final head で R3 を回し直す (architect r1 の注 (2)) |
 | **ADR / docs/design / docs/architecture** | 無い (`git grep -l -i 'python-suites\|tools-test' -- docs/design docs/architecture` は 0 件、2026-12-07。対照: 同じ式を `-- scripts .github` に向けると hit する) | — |
 
 ---
@@ -237,12 +237,16 @@ draft 1 の Q1 (1 PR か分割か) と Q2 (R3 の幅) は削除した — PM 163
 
 **PM への問い**: 0 件。
 
-**事実の確認 (scout に回す。対象の PR の実装の前に要る)** — 番号は欠番あり (FQ2 は designer が grep で答えた、PR-a plan §4.1):
+**事実の確認**: 残りは 0 件。番号に欠番がある (FQ2 は designer が grep で答えた、PR-a plan §4.1)。
 
-- **FQ1 (PR-b の前)**: F1 の読み残し 2 本 — `.claude/tools/_webref/test_refresh.py` と
-  `.claude/tools/_webref/test_inventory_diff.py` が、tempfile で一意にしない固定の path に書くか、固定の port を bind するか。
-  F1 の結論 (他の member は 0 件) はこの 2 本を除いた範囲のもの。
-- **FQ3 (PR-b の前)**: scratch の set の最大 (draft 1 は「G7 の 7 member」と書いた。PR-b plan §4.4 の上限の式の入力)。
+- **FQ1 (閉じた、2026-12-07、driver)**: 読み残しの 2 本も、固定の path への書き込みと固定の port は 0 件だった。
+  - `test_refresh.py` が書くのは `tempfile.TemporaryDirectory()` の下だけ。
+  - `test_inventory_diff.py` は純粋関数 (`_webref.diff.diff_inventories`、`_webref.inventory._tc39_ref_id`) を呼ぶだけ。
+  - 対照: 同じ検索式が `test_refresh.py` の `tempfile` と `write_text` に当たる。
+  - これで F1 の結論は 20 member の全体について成り立つ → PR-b plan §4.5。記録: `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/ci-tools/ci-speed/an2-fq1-fq3-2026-12-07.md`
+- **FQ3 (閉じた、同日、driver)**: scratch の set の最大は 7 member。`test_python_suites_regime.py` の G7 が、plant 6 本と `c/test_count.py` を使う。
+  - 方法: pin と fixtures の dict literal を AST で走査した。member を含む literal は 40 個で、動的に足される key は `helper.py` (member ではない) だけ。
+  - draft 1 の値は正しかった → PR-b plan §4.4。記録: 同じ file。
 
 **scout が 2026-12-07 に答えたもの** (どこに畳んだか): F1 (固定の path への書き込みは 0 件、port は `bind((host, 0))`、読むだけの
 machine 状態への依存が 2 つ) → PR-b plan §4.5。F2 (前の member の process 内の状態に依る member は、読んだ範囲で 0 件) →

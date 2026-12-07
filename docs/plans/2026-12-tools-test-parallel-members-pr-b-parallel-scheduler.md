@@ -261,7 +261,7 @@ pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新し
 
 - **上限**: 外側の J 個の loader のうち、driver を起動する pin member は同時に高々 4 本。各々が 1 度に起動する scratch driver
   は 1 つ (pin の test は member の中で直列)。よって process の数は J + 4 × min(J, S) + (G7 の入れ子の 1 段) で抑えられる。
-  S は scratch の set の最大 (draft 1 は「G7 の 7 member」と書いた。umbrella §9 FQ3 で確かめ、Q15 の 3 member と並べる)。
+  S は scratch の set の最大で、**7** (G7。umbrella §9 FQ3 で確かめた。2026-12-07 の pin の dict literal の AST 走査)。Q15 の 3 member と並べる。
 - **`_launch` の中断経路**: 今は例外で scratch driver の group に SIGKILL を送る。この PR の後は scratch driver の loader が
   別の session にいるので、SIGKILL では loader が残る。よって `_launch` は SIGINT → 待ち (driver の猶予 + 余裕) → SIGKILL の
   順にする (§4.3 と同じ順)。G9 の accounting (全 launch が `_launch` を通る) は変えない。
@@ -275,11 +275,16 @@ pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新し
 - **読むだけの machine 状態への依存** (2 つ): `scripts/test_python_pin.py` は `MISE_STATE_DIR` か `~/.local/state/mise` を
   読み、`.claude/tools/test_ecs_mission_ratchet.py` は `~/.claude/hooks/ecs-mission-guard.py` を読む。読むだけなので並列で
   競合しない。この PR は変えない。
-- **読み残し**: `.claude/tools/_webref/test_refresh.py` と `.claude/tools/_webref/test_inventory_diff.py` (umbrella §9 FQ1)。
-  実装の前に scout が読む。書き込みが見つかれば、直すのはその member で (tempfile へ)、この plan を改訂して範囲に入れる。
+- **読み残し**: 0 件。`.claude/tools/_webref/test_refresh.py` と `.claude/tools/_webref/test_inventory_diff.py` は umbrella §9 FQ1 で閉じた (固定の path も port も 0 件)。census は 20 member の全体に及ぶ。
 
 census は読んだ結果で、走らせた結果ではない。走らせた確認は §8.2 の R1〜R3。以後に足される member が固定の path に書けば、
 それは member の欠陥で、R の形の測定か `tools` の flake として現れる (§13)。
+
+**後から足す member に求めること (J6、architect r1 の注 (3))**: この PR の後、set に入る member は次を満たす。header には
+書かない (member の性質なので、§2 の J6 × J7)。各 PR の review が、その member について確かめる。
+- (a) 書き込みは `tempfile` / `mkdtemp` の下だけにし、port は `bind((host, 0))` にする。固定の path、固定の port、固定名の lock は使わない。
+- (b) wall-clock の待ち (`timeout=`、`time.sleep`、readiness loop) を持つなら、その上限は「既定の J 本の member と nextest が同時に走る」負荷の下でも足りる値にする。その member の PR は、自分の final head で R2 の形 (nextest と同時) を 1 回回し、その time 行を PR に書く。
+- (c) 前の member の process 内の状態に頼らない。PR-a の後は、別の interpreter なので頼れない。
 
 ### §4.6 記録の更新
 
@@ -458,7 +463,7 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 
 **PM への問い**: 0 件 (draft 1 の Q2 = R3 の幅は PM 1640 が答えた。§8.2)。
 
-**事実の確認 (scout。実装の前)**: umbrella §9 の FQ1 (読み残しの 2 本、§4.5) と FQ3 (scratch の set の最大、§4.4)。
+**事実の確認**: 0 件。umbrella §9 の FQ1 (→ §4.5) と FQ3 (→ §4.4) は 2026-12-07 に閉じた。
 
 **測定で確かめること (実装の中で)**: CI の cancel と job timeout が driver にどの signal をどの間隔で送るかは測っていない。
 §4.3 の手順は SIGINT・SIGTERM・SIGHUP のどれでも同じなので設計は依存しないが、猶予 (5 s) が外側の kill より長ければ、
@@ -479,11 +484,14 @@ slot にしない (前者を直す機構は member の側にあり、admission �
 1. **Green**: `bash scripts/python-suites.sh` が pin の interpreter で緑 (§8.2 の R1〜R3)、`tools` job が緑 (R4)。
 2. **pin**: §6.1 の変更と §6.2 の Q15・Q16・Q19・Q20・Q22 が緑、§6.3 の 11 の変異が全部殺される。
 3. **下限**: R1 の wall ≤ 1.2 × 同じ run の最長の time 行。
-4. **§5 行 9 が live tree で 0 件**: R1〜R3 が緑で、umbrella §9 FQ1 が「書き込みなし」か、見つかった書き込みが直されている。
+4. **§5 行 9 が live tree で 0 件**: R1〜R3 が緑 (umbrella §9 FQ1 は「書き込みなし」で閉じた)。
 5. **header**: step 4 と INTERRUPTION の文言が §4 の案文どおり。
 6. **tree**: bash 部の最後の行が `exec` で、`run` の外に tmp を消す場所が `exec` の後に無い。
 7. **記録**: §8.2 の census と R1〜R4 の数字、R3 の前後の `pgrep` の記録、§8.3 の timeout の行、§10 の「未測定」が PR に
    揃っている。A-iii memo の改訂注記が入っている。
+8. **landing の報告 (architect r1 の注 (1))**: 残る下限とその member を書く。今の見込みは `.claude/tools/githooks/test_githooks_admission.py` の約 350 s (M1)。R1 の最長の time 行で置き直す。
+   - 下げる道: 長い member を file で割る (例: admission の H12 の行列 test 群を別の `test_*.py` に分ける)。並列の単位は member なので、割れば J の中で並ぶ。
+   - 割るのはこの PR の範囲の外で、割る側の member の PR が行う。
 
 ---
 
