@@ -1,4 +1,4 @@
-# PR-a plan — tools-test: set member ごとに 1 つの interpreter (直列のまま) (draft 3、2026-12-07)
+# PR-a plan — tools-test: set member ごとに 1 つの interpreter (直列のまま) (draft 5、2026-12-07)
 
 ## §0 Status
 
@@ -12,7 +12,7 @@
 (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の diff は 0。gate の
 意味 (何が red か) の変更は §5 に列挙したものだけ。
 
-**Status**: draft 3 (2026-12-07、plan-review の F1〜F6 を反映)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `7936eafd`。file・symbol・
+**Status**: draft 5 (2026-12-07、plan-review の F1〜F6 と、2 回の focused re-review の指摘を反映)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `7936eafd`。file・symbol・
 件数は 2026-12-07 にそこで読んだもので、command を横に書く。
 
 **決まっていること (開き直さない)**: umbrella §0 (案 (B)、PM 1639、PM 1640) と umbrella §5 の切り方。この PR に並列は無い —
@@ -314,7 +314,7 @@ driver を走らせない、scratch repository、全 `GIT_*` を落とす、laun
 | **Q14** | J1: 1 member 1 interpreter | 同じ root の `a` と `b`。`a` は `sys` の属性に印を付け、regime 以外の環境変数を立て、cwd を変え、`os.getpid()` を pin が渡した directory に書く。`b` は印と変数が無いこと、cwd が repo root であること、自分の pid が `a` の pid と違うことを assert。**leak control**: 同じ snippet を 1 member の 2 test に入れると red (検出器が漏れを見られる) |
 | **Q17** | J2: member ごとの regime | 同じ root の `a` と `b`。**cache**: 各 member は `XDG_CACHE_HOME` が存在して空であることを assert して印の file を書く (`b` は `a` の印を見ない)。両者の `XDG_CACHE_HOME` が違う (pin が渡した directory に書いた値で比べる)。**proxy** (P = `http_proxy` の port): (i) 両者の P が同じ。(ii) member が既定の option で `127.0.0.1:P` に bind を試みて `EADDRINUSE`。(iii) member が [C4] の行列の binder (address: `127.0.0.1` / `0.0.0.0` × option: なし / `SO_REUSEADDR` / `SO_REUSEPORT` / 両方) を **1 組ずつ** 試す。組ごとに、bind する → bind できたら listen する → 下の probe を走らせる → その binder を close してから次の組に進む。こうすると、記録の 1 行は [C4] の行列の 1 マス (holder は driver の 1 つ) に対応し、connect が成功した時はどの組が原因かを記録から言える。各 bind の結果は pin が渡した directory に記録するだけで、(ii) の 1 つ以外は assert しない (platform で変わる)。(ii) と (iii) は別の test method にして、片方が red でももう片方が走るようにする (SM7 を両方が独立に殺すため)。各組の probe: unguarded な子 (`sys.executable -I`。guard の下の process では connect の前に guard が止めるので、主張の対象である unguarded-child class の子で確かめる) が `127.0.0.1:P` に connect して**成功しない** (拒否でも timeout でもよい。結果の種別は記録する。timeout の値は実装が選ぶ — loopback の成功は即時なので短くてよい)。(ii) と (iii) の assertion は両 platform で同じ式。**control**: (c1) 同じ子の probe を、member 自身が `bind(("127.0.0.1", 0))` して listen している port に向けると成功する (検出器が成功を見られる)。(c2) run が終わった後、pin 自身が P に bind できる (port は run の外では保持されない) |
 | **Q18** | J4: 失敗の帰属 | 同じ root の `a` (import 中に `os._exit(3)`)、`b` (緑)、別の root の `c` (緑)。run は red で `FAIL a: loader exited 3 without a result` を名指し、`b` と `c` は `ok` 行を持つ |
-| **Q23** | J2: 保持する socket の形 (platform に依らない) | pin が `python_suites_fixtures.DRV` (driver の heredoc を path から load した module、既存) の `held_proxy_socket` を呼ぶ。返った socket について: `getsockopt(SOL_SOCKET, SO_REUSEADDR) == 0`、`SO_REUSEPORT` が定義された platform では同じく 0、`SO_ACCEPTCONN` が定義された platform では 0 (listen していない)、`getsockname()[0] == "127.0.0.1"`。**control**: 同じ検査を `socket.create_server(("127.0.0.1", 0))` が返す socket に当てると `SO_REUSEADDR` の assert が red になる (POSIX。検出器が 0 でない値を見られる)。Q17 の (iii) が Linux でしか殺せない「保持側の option」の退行を、macOS でも殺す (re-review の IMP、設計原則 *Security by structure*) |
+| **Q23** | J2: 保持する socket の形 (platform に依らない) | pin が `python_suites_fixtures.DRV` (driver の heredoc を path から load した module、既存) の `held_proxy_socket` を呼ぶ。返った socket について: `getsockopt(SOL_SOCKET, SO_REUSEADDR) == 0`、`SO_REUSEPORT` が定義された platform では同じく 0、`getsockname()[0] == "127.0.0.1"`。listen していないことは Q23 では見ない。macOS では `SO_ACCEPTCONN` が定義されているのに `getsockopt` が `ENOPROTOOPT` を返すので (測定: python 3.15.2、darwin、2026-12-07)、listen の有無は platform に依らない形では読めない。listen していないことは Q17 の (iii) が connect の結果として守る。pin は、返った socket と control の socket を `addCleanup` で close する。**control**: 同じ検査を `socket.create_server(("127.0.0.1", 0))` が返す socket に当てると `SO_REUSEADDR` の assert が red になる (POSIX。検出器が 0 でない値を見られる)。Q17 の (iii) が Linux でしか殺せない「保持側の option」の退行を、macOS でも殺す (re-review の IMP、設計原則 *Security by structure*) |
 | **Q21** | J4: 報告の形 | 同じ root の `a` (2 test) と `b` (1 test)。stdout の行の順が: root の見出し → `a` の test 行 2 本 → `a` の ok 行 → `a` の time 行 → `b` の test 行 → `b` の ok 行 → `b` の time 行 → GREEN → wall 行。time 行は member ごとにちょうど 1 回で、形は `python-suites: time <m> <数字>.<1 桁>`。time 行と wall 行は `G7_VERDICT_PREFIXES` のどれでも始まらない |
 
 ### §6.3 変異 (SM、DM と同じ形)
@@ -373,8 +373,7 @@ driver に報告する (分割の seam は driver 側の判断)。
 見るため。約 8 s という数字は macOS の Ra1 だけのもの (bind 済みで listen していない port への connect が約 7.8 s で
 `ETIMEDOUT`、[C4])。Linux の Ra2 では同じ接続が即時に拒否される見込み (connect(2)、未測定) なので、Ra2 の time 行にこの増分は
 現れない見込みで、Ra2 に「増分が無いこと」の合格条件は置かない。Q17 自身は意図して connect を試みるので、macOS では probe
-の timeout の分だけ `scripts/test_python_suites_member.py` の time 行が延びる (Q17 の scratch run と SM6 / SM7 の mutant
-の run の回数 × timeout。値は実装が選び、PR に記録する)。合計が M1 (a) の 787 s より明らかに延びた時 (目安: 1.1 倍を越える) は、member ごとの比を添えて driver に返す。
+の timeout の分だけ `scripts/test_python_suites_member.py` の time 行が延びる。延びの上限は (Q17 の (iii) の組の数 8) × (Q17 を走らせる scratch run の数 = 緑の run 1 + Q17 で殺す mutant の run (SM6・SM7)) × probe の timeout。SM19 の mutant run は Q23 で殺し、local では Q17 を走らせない。値は実装が選び、PR に記録する)。合計が M1 (a) の 787 s より明らかに延びた時 (目安: 1.1 倍を越える) は、member ごとの比を添えて driver に返す。
 
 **`tools` の timeout の再導出**: ci.yml の規則 (「a PR that adds suite cost re-derives `timeout-minutes` in the same PR from its
 own run of this job」) に従う。Ra2 の end-to-end の時間 t 分から `ceil(4 × t)` を計算し、22 を越えなければ 22 のまま
@@ -403,8 +402,7 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 ## §11 Defer slots + per-PR ≤3 audit
 
 **0 件**。§4.2 の stated (失敗の形が platform 依存) は範囲の明示で、欠陥ではない (regime の主張は「proxy 経由の接続が成功
-しない」で、それは保たれる。bind の成否は主張に含めない)。§6.3 の「SM にしないもの」も範囲の明示 (Linux の run の Q17 が
-守る)。**既存の slot への影響**: `#11-aiii-gate-tamper-hardening` の項目 (7) のうち reload / monkeypatch の経路は、member
+しない」で、それは保たれる。bind の成否は主張に含めない)。(§6.3 の「SM にしないもの」は draft 4 で 0 件になった。保持側の option は Q23 が守る。)**既存の slot への影響**: `#11-aiii-gate-tamper-hardening` の項目 (7) のうち reload / monkeypatch の経路は、member
 ごとの process で構造上無くなる。chained `sitecustomize` の経路は残る (§4.6)。slot は閉じない。台帳の文言の更新は landing
 の報告で PM に出す。中断の扱い (§5 行 9) は defer ではなく PR-b の scope で、受け側は PR-b plan §4.3。
 
@@ -469,3 +467,4 @@ gh pr list --state open --limit 200 --json number --jq '.[].number' | while read
   §12 の 8)。F2: connect(2) の出典、約 8 s は Ra1 だけ (§4.2、§8)。F3: 古くなる文 3 か所 (§4.6、§12 の 5)。F4: `snapshot`
   (§4.4、§12 の 5)。F5: python-pin PR-2 との file の重なり (§13)。F6: tamper slot の項目 (7) (§4.6、§11)。
 - **draft 4 (2026-12-07、driver)**: focused re-review (c7ed09b7) の IMP 1・MIN 3 を当てた。保持する socket の option を直接読む Q23 と、それが殺す SM19 を足した (macOS でも殺せる)。Q17 (iii) は 1 組ずつ測る形にし、(ii) と (iii) を別の test method に分けた。`closed_local_port` は `held_proxy_socket` に改名する (§4.2、§12 の 5)。記録: `handoff/ci-tools/ci-speed/pr-a-plan-review-ccaa5b48.md`。
+- **draft 5 (2026-12-07、driver)**: 2 回目の focused re-review (99393cfe) の IMP 1・MIN 4 を当てた。Q23 から `SO_ACCEPTCONN` を外した (macOS では読めない。listen の有無は Q17 が守る)。socket の close を明記した。§11 の古い参照を直した。§8 の延びの見積りを、組の数 × run の数の式に直した。題と §0 を draft 5 にした。
