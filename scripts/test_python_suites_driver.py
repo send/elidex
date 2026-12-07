@@ -60,8 +60,8 @@ class TestDriverPins(DriverCase, unittest.TestCase):
             assert hit is not None
             self.assertGreater(int(hit.group(1)), 0)
 
-    def test_guard_file_missing_refuses_to_run(self):
-        # The offline guard is copied from scripts/python_suites_guard.py: without it the
+    def test_G15_guard_file_missing_refuses_to_run(self):
+        # G15: the offline guard is copied from scripts/python_suites_guard.py: without it the
         # run is refused before any member loads, never run unguarded (Q1 is the control).
         s = self.scratch({"test_top.py": PASSING})
         (s.dir / "scripts" / "python_suites_guard.py").unlink()
