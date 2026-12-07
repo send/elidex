@@ -145,7 +145,9 @@ runs the Python suites.**
 
 `scripts/python-suites.sh` (where `main` puts CI-invoked drivers: `ci-sweep.sh`, `doc-changed.sh`,
 `trip-wires.sh`), `set -euo pipefail`; its Python half (loader, counts, complement checks) is a heredoc in
-the same file, so the procedure has one home. `mise.toml` gains `[tasks.tools-test]` running it, added to
+the same file, so the procedure has one home. *(Amended 2026-12-08, prereq of tools-test PR-b, PM 1643: the offline
+guard moved out of its heredoc to `scripts/python_suites_guard.py`, which the driver copies to `sitecustomize.py` in the guard
+directory; the procedure's home remains the header of `scripts/python-suites.sh`.)* `mise.toml` gains `[tasks.tools-test]` running it, added to
 `[tasks.ci].depends`; `ci.yml` gains a `tools` job that is **deliberately ungated** — no `needs:`, no `if:`, no
 path-filter entry — with one `actions/setup-python` step consuming `.tool-versions` (§4.4; amended 2026-11-06 by #601, python-pin PR-1). A-iii's
 pins ship beside the driver as three set members, `scripts/test_python_suites_driver.py` (driver + complement

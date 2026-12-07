@@ -23,6 +23,7 @@ SSoT) とその pin、`ci.yml` の `tools` job の comment、plan of record
   これで閉じた。
 - **PM 1640** — PR-b の測定 R3 (nextest と同時に、J = CPU 数) は 1 回だけ許される。review の agent や他の測定と同時に
   走らせない。条件は PR-b plan §8.2 に書いた。draft 1 の §10 Q2 はこれで閉じた。
+- **PM 1643** (2026-12-08) — PR-b の base は prereq の後 (`scripts/python-suites.sh` が 1000 行を超えるため、offline guard を `scripts/python_suites_guard.py` に移した。振る舞いは変えない)。
 
 **gate の順**: umbrella の草稿は `/elidex-plan-review` の前に PM に出す (path と head)。PM が architect の構造 review に回し、
 PASS と PM の go の後に per-PR plan の plan-review を回す (`/drive` §2 の umbrella の入口、`/architect` §4)。PR-a と PR-b は
