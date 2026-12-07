@@ -271,6 +271,10 @@ jobs:
   # from its own run of this job (the job's one leg), e.g.
   #   gh run view <run-id> --json jobs \
   #     --jq '.jobs[] | select(.name | startswith("Python suites")) | [.name, .startedAt, .completedAt]'
+  # Since tools-test PR-b the members run up to J at once (the script's header, step 4), so a
+  # member with a wall-clock wait (`timeout=`, `time.sleep`, a readiness loop) sizes it for J
+  # members and nextest at once, and its PR also records, from its own final head, one run of
+  # the driver beside nextest and the member's time line from it.
   # PR #549 measured this job before the plan-memo checker's self-test joined
   # it: on its run (run 40168647140) the slower leg ("3.9") took 25 s end to end.
   # PR #510 then added that self-test and its mutation proof and re-derived the
