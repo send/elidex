@@ -15,7 +15,7 @@ import os
 import socket
 import unittest
 
-from python_suites_fixtures import SM_MUTANTS, DriverCase, PASSING, load_driver_module, mutated_driver
+from python_suites_fixtures import SM_MUTANTS, DriverCase, PASSING, load_driver_module
 from test_python_suites_regime import G7_VERDICT_PREFIXES
 
 # ---------------------------------------------------------------------------
@@ -326,10 +326,4 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
             "SM20": (self.q17_iii_scene,),
         }
         for mid, scenes in kills.items():
-            self.driver_override = mutated_driver(mid)
-            try:
-                for scene in scenes:
-                    with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
-                        scene()
-            finally:
-                self.driver_override = None
+            self.assertMutantKilled(mid, *scenes)

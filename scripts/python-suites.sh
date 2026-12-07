@@ -232,6 +232,8 @@ ALL_PY_PATHSPEC = ":(glob)**/*.py"
 SELF_TEST_FLAG = "--self-test"
 TESTCASE_BASES = ("TestCase", "IsolatedAsyncioTestCase")
 GUARD_MARK = "_python_suites_guard_installs"
+# The keys the regime sets or clears: regime_env writes each by hand (their values differ),
+# and the pins (G6 / G11 and the SM8 kill) read this tuple as the contract, so keep the two in step.
 REGIME_KEYS = (
     "PYTHONPATH",
     "http_proxy",
@@ -530,14 +532,15 @@ def run(root, tmp):
                 )
                 elapsed = time.monotonic() - t0
                 result = None
-                if proc.returncode == 0 and os.path.exists(out):
+                wrote = proc.returncode == 0 and os.path.exists(out)
+                if wrote:
                     with open(out) as f:
                         result = json.load(f).get(m)
                 if result is None:
                     failures.append(
-                        "%s: loader exited %d without a result" % (m, proc.returncode)
-                        if proc.returncode != 0 or not os.path.exists(out)
-                        else "%s: no result from the loader" % m
+                        "%s: no result from the loader" % m
+                        if wrote
+                        else "%s: loader exited %d without a result" % (m, proc.returncode)
                     )
                     verdict = "FAIL " + failures[-1]
                 else:
@@ -559,11 +562,12 @@ def run(root, tmp):
         for f in failures:
             say("FAIL " + f)
         say("RED -- %d failure(s)" % len(failures))
-        say("wall %.1f" % (time.monotonic() - started))
-        return 1
-    say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
+        code = 1
+    else:
+        say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
+        code = 0
     say("wall %.1f" % (time.monotonic() - started))
-    return 0
+    return code
 
 
 # --------------------------------------------------------------------------

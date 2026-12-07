@@ -727,9 +727,7 @@ class TestComplementPins(DriverCase, unittest.TestCase):
     def test_SM12_mutant_is_killed(self):
         # SM12: the member is imported by its name (python_suites_fixtures.SM_MUTANTS); P10 is red-expected.
         self.p10_scene()
-        self.driver_override = fixtures.mutated_driver("SM12")
-        with self.assertRaises(AssertionError, msg="SM12 survived P10"):
-            self.p10_scene()
+        self.assertMutantKilled("SM12", self.p10_scene)
 
     def test_P11_function_kind_by_class_eight_cells(self):
         # function kind (plain / coroutine / generator / async generator) x class

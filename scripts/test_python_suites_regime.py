@@ -29,7 +29,6 @@ from python_suites_fixtures import (
     PASSING,
     _launch,
     base_env,
-    mutated_driver,
     regime_changes,
 )
 
@@ -470,15 +469,15 @@ class A(unittest.TestCase):
 
 G11_CHECKER = G11_PREAMBLE + """
 class B(unittest.TestCase):
-    def test_no_proxy_restored(self):
+    def test_no_proxy_not_leaked(self):
 %s
-    def test_https_proxy_restored(self):
+    def test_https_proxy_not_leaked(self):
 %s
     def test_child_still_guarded(self):
 %s""" % (G11_ARM_NO_PROXY, G11_ARM_PROXY, G11_ARM_GUARD)
 
 # Detector control: a member that mutates the keys and then runs one arm's check in-process,
-# with no loader restore between them, must see the leak (red) -- one test per arm, each
+# in one process, must see the leak (red) -- one test per arm, each
 # red on its own.
 G11_LEAK_MEMBER = G11_PREAMBLE + """
 class Leak(unittest.TestCase):
@@ -881,15 +880,9 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
             ("SM8", (self.g1_scene, self.g6_launch)),
         )
         self.assertEqual([m for m, _ in kills], ["SM1", "SM8"])
+        # The pins themselves run under the regime; a mutant that hands the loader the driver's
+        # own environment is only observable when that environment is not already the regime.
+        bare = {k: v for k, v in os.environ.items() if k not in REGIME_KEYS}
         for mid, scenes in kills:
-            self.driver_override = mutated_driver(mid)
-            # The pins themselves run under the regime; a mutant that hands the loader the driver's
-            # own environment is only observable when that environment is not already the regime.
-            bare = {k: v for k, v in os.environ.items() if k not in REGIME_KEYS}
-            try:
-                with mock.patch.dict(os.environ, bare, clear=True):
-                    for scene in scenes:
-                        with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
-                            scene()
-            finally:
-                self.driver_override = None
+            with mock.patch.dict(os.environ, bare, clear=True):
+                self.assertMutantKilled(mid, *scenes)
