@@ -307,8 +307,11 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 **後から足す member に求めること (J6、architect r1 の注 (3))**: この PR の後、set に入る member は次を満たす。header には
 書かない (member の性質なので、§2 の J6 × J7)。置き場は項目ごとに分ける (review の慣行だけに置かない):
 - (a) 書き込みは `tempfile` / `mkdtemp` の下だけにし、port は `bind((host, 0))` にする。固定の path、固定の port、固定名の lock は使わない。
-  **置き場は未決 (§10)**: これは suite の cost / 時間ではなく member の実行時の契約なので、`tools` comment の timeout の規則には
-  載らず、header には J6 × J7 で置かない。
+  **置き場**: header の THE PROCEDURE の step 4 (§4.1 の案文) に、set に入る member の契約として 1 文足す (draft 4 の driver の
+  決定)。J6 × J7 が header から外したのは wall-clock の待ちを持つ member の census (今の member の性質の一覧で、member が
+  増減すると古くなる) であって、set に入る全 member に掛かる規則ではない。規則は THE PROCEDURE (one way for a suite to
+  enter) の領分で、member の作者が入口として読む場所でもある。文言は実装が書く (例: 「a member writes only under its own
+  `tempfile` directory and binds only `(host, 0)`: no fixed path, port or lock name, since up to J members run at once」)。
 - (b) wall-clock の待ち (`timeout=`、`time.sleep`、readiness loop) を持つなら、その上限は「既定の J 本の member と nextest が同時に走る」負荷の下でも足りる値にする。その member の PR は、自分の final head で R2 の形 (nextest と同時) を 1 回回し、その time 行を PR に書く。
   **置き場**: `ci.yml` の `tools` job の comment。既存の規則「a PR that adds suite cost re-derives `timeout-minutes` in the same PR
   from its own run of this job」を、この PR が同じ comment を編集する時に延ばす (§4.6): 「a member with a wall-clock wait also
@@ -318,7 +321,7 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 
 ### §4.6 記録の更新
 
-- **header** (`scripts/python-suites.sh`): step 4 (§4.1 の案文)、INTERRUPTION の小節 (§4.3 の案文)、pins の段落の file 名に
+- **header** (`scripts/python-suites.sh`): step 4 (§4.1 の案文、§4.5 の (a) の member の契約の 1 文を含む)、INTERRUPTION の小節 (§4.3 の案文)、pins の段落の file 名に
   `sched` を足す、冒頭の「The Python half …」の段落 (#916 が guard の file を名指す形に書き換えた後の文面) に `exec` の 1 文。
   bash 部の最後の 2 つ (#916 が足した guard の copy と、その次の driver の起動の行) のうち、起動の行を `exec` にする (§4.3)。
 - **A-iii memo**: 改訂注記の形 (「(amended 2026-12-XX by #<n>, tools-test PR-b)」) で、§4.2 の step 4 と §6 の pin の file 数。
@@ -574,7 +577,7 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 
 ## §10 Open questions
 
-**PM への問い**: 1 件 (下の「要求 (a) の置き場」、draft 4)。draft 1 の Q2 = R3 の幅は PM 1640 が答えた (§8.2)。
+**PM への問い**: 0 件 (draft 4 の designer が開いた「要求 (a) の置き場」は driver が決めた: header の THE PROCEDURE step 4、§4.5)。draft 1 の Q2 = R3 の幅は PM 1640 が答えた (§8.2)。
 
 **事実の確認**: 0 件。umbrella §9 の FQ1 (→ §4.5) と FQ3 (→ §4.4) は 2026-12-07 に閉じた (draft 3 で umbrella §9 の「閉じた」を
 確かめた。PR-a が足した 21 本目の member も §4.5・§4.4 で読んだ)。
@@ -588,11 +591,6 @@ bind は errno 98、probe は `NOT ConnectionRefusedError 111`)。[C5] に触れ
 測る (draft 3 の「未測定」の記録は受け側が無かったので置き換えた)。§4.3 の手順は SIGINT・SIGTERM・SIGHUP のどれでも
 同じなので設計は依存しないが、猶予 (5 s) が外側の kill より長ければ途中の block が log に残らない — R5 の (2) がそれで、
 その時は plan に戻る。job timeout の経路は hang の時にしか通らないので測らない (§8.2)。
-
-**後から足す member の要求 (a) の置き場 (IMP-4、driver / PM への問い)**: §4.5 の (a) (書き込みは `mkdtemp` の下、port は
-`bind(0)`、固定名の lock を使わない) は suite の cost / 時間ではなく member の実行時の契約なので、`tools` comment の Timeout の
-規則に載せられず、header にも J6 × J7 で置かない。恒久の置き場 (例: header の THE PROCEDURE に member の契約として足すか、
-census の再走査を landing checklist に置くか) は driver が決める。決まるまでは §13 の走査と各 PR の review が受ける。
 
 ---
 
@@ -693,7 +691,7 @@ slot にしない (前者を直す機構は member の側にあり、admission �
     外す) を直した。見直して形が違うと判断したもの: Q15 (ii) の 5 s と Q16 の待ち (窓: 尽きても緑、変異の検出だけが弱まる。
     Q16 は 20 s を H に)。§12 の 10。
   - IMP-4: §4.5 の (b) の置き場を `ci.yml` の `tools` comment の Timeout の規則の延長に (§4.6、§12 の 7)。(a) は member の実行時の
-    契約なので移さず §10 の問いに。(c) は J1 の構造が強制するので置き場が要らない。
+    契約なので header の THE PROCEDURE step 4 に (driver の決定、§4.5)。(c) は J1 の構造が強制するので置き場が要らない。
   - M1: §8.2 に R5 (GitHub run の cancel 1 回、log の読み方 (1) / (2) と、(2) の時は plan に戻る)。§10 の「未測定」を置き換えた。
   - M2: §11 に slot の草稿 `#11-tools-test-admission-floor` (trigger 170 s、Re-eval 2027-03-31)。§11 は 1 件。§12 の 8 に受け側。
   - M3: §7 に 1000 行の確認 (部分ごとの +127〜172、772 → 899〜944 行)。
