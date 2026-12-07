@@ -1,4 +1,4 @@
-# PR-b plan — tools-test: 上限 J の並列、捕獲と解放の順、中断と tmp の所有 (draft 2、2026-12-07)
+# PR-b plan — tools-test: 上限 J の並列、捕獲と解放の順、中断と tmp の所有 (draft 3、2026-12-07)
 
 ## §0 Status
 
@@ -12,9 +12,10 @@
 comment、A-iii memo (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の
 diff は 0。gate の意味 (何が red か) の変更は §5 に列挙したものだけ。
 
-**Status**: draft 2 (2026-12-07)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: PR-a の landing の後の origin/main。
-この draft は origin/main `7936eafd` と PR-a plan の終わりの状態 (umbrella §2 の前提 5 項) に対して書いた。PR-a の landing の
-後、plan-review の前に、§8.1 の見積りを PR-a の run の time 行で置き直し、symbol の事実を読み直す (umbrella §10 の 3)。
+**Status**: draft 3 (2026-12-07)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `e3c05334` (PR-a = #915 の
+merge)。draft 2 は `7936eafd` と PR-a plan の終わりの状態に対して書いた。draft 3 は umbrella §10 の 3 の置き直しを済ませた:
+§8.1 の見積りを PR-a の run 47841918875 の time 行 (Linux) と M1 (a) (macOS) で置き直し、PR-a が入れた symbol の事実を
+`e3c05334` の tree で読み直した (§6.1・§6.3・§7・§8)。設計の前提を崩した事実は 0 件。
 
 **決まっていること (開き直さない)**: umbrella §0 (案 (B)、PM 1639、PM 1640) と umbrella §5 の切り方。
 
@@ -25,7 +26,8 @@ diff は 0。gate の意味 (何が red か) の変更は §5 に列挙したも
 
 PR-a の後の driver は member を 1 つずつ、それぞれの interpreter で走らせる。この PR はそれを上限 J で同時に走らせる。
 同時に走ると 3 つのことが要る: 終わった順を報告に出さないこと (出力の捕獲と解放の順)、中断で全部を止めること (signal と
-tmp の所有)、負荷で緑が崩れないことの測定。local の単独の wall の下限は最長の member (M1 で admission、約 351 s) になる。
+tmp の所有)、負荷で緑が崩れないことの測定。local の単独の wall の下限は最長の member (macOS の M1 で admission、約 350 s。Linux の PR-a の run では
+`test_plan_memo_umbrella_check.py` の 111.6 s が最長で、admission は 108.2 s) になる。
 
 ---
 
@@ -41,7 +43,7 @@ unmapped として soft-warn し exit 0)。
 | none (this memo) §4.2 | 捕獲と解放 | member の file / stdout と stderr / 解放の順 / 見出し / 中断時の途中の block | `run` の結果処理 | ✓ verdict prefix 4 種 (`G7_VERDICT_PREFIXES`) と time・wall・jobs の 3 行種 | no |
 | none (this memo) §4.3 | 中断と tmp の所有 | `exec` / `exec` の前の失敗 / SIGINT・SIGTERM・SIGHUP / 猶予後の SIGKILL / 2 つ目の signal / 終わった・走っていた・始まっていない member / tmp の削除 (正常・red・中断・例外) / SIGKILL (stated) | bash 部の `trap` と最後の行、`run` | ✓ driver の終わり方 4 種と signal 3 種 | no |
 | none (this memo) §4.4 | 入れ子 | scratch driver の J / fan-out の上限 / `_launch` の中断経路 | `python_suites_fixtures._launch` | ✓ scratch の driver を起動する pin member (PR-a の後で 3 本: driver・regime・member、この PR で sched が加わり 4 本) | no |
-| none (this memo) §4.5 | 共有資源 | 固定の path への書き込み / port / 読むだけの machine 状態 / 読み残し | (変更なし。census) | ✗ 読み残し 2 本 (umbrella §9 FQ1) | no |
+| none (this memo) §4.5 | 共有資源 | 固定の path への書き込み / port / 読むだけの machine 状態 / 読み残し | (変更なし。census) | ✓ 21 member (umbrella §9 FQ1 で閉じた 20 本と、PR-a が足した `test_python_suites_member.py`) | no |
 | none (this memo) §8 | 時間 | 見積り / 負荷の測定 R1〜R4 / `tools` の `timeout-minutes` の再導出 / local critical path | `ci.yml` の `tools` comment | ✓ | no |
 
 ### §3.1 User-input touch audit + discovery method
@@ -49,8 +51,8 @@ unmapped として soft-warn し exit 0)。
 **web-content の入力は無い。** 入力は CI の trigger、tracked file の集合、driver の環境変数 (新しく `PYSUITES_JOBS`、§4.1)。
 `PYSUITES_JOBS` は driver が読んで検査し、loader に渡さない。
 
-**Discovery method.** PR-a plan §3.1 と同じ。member ごとの時間は M1 の log (`m1-2026-12-07/m1a.log`、`m1b.log`) と、PR-a の
-landing の後はその run の time 行。
+**Discovery method.** PR-a plan §3.1 と同じ。member ごとの時間は M1 の log (`m1-2026-12-07/m1a.log`、`m1b.log`、macOS) と、
+PR-a の run 47841918875 の `Python suites` job の time 行 (Linux、§8.1)。
 
 ---
 
@@ -99,7 +101,7 @@ J3・J5・J6 を含む 18 組:
 | J5 × J7 | 中断の入口 (`exec` の後は driver の PID の 1 つ)、signal 3 種、tmp の削除の順を header の INTERRUPTION に書き、Q19 と Q22 が結ぶ |
 | J5 × J8 | CI の job timeout や cancel は外側の中断で、driver が handler を持つ signal で届けば、終わった member の block と走っていた member の途中の block が log に残る |
 | J1 × J6 | member の間の process 内の状態漏れは PR-a で無くなっているので、負荷での失敗は「待ちの上限」か「共有の資源」のどちらかに絞られる。後者は §4.5 の census |
-| J2 × J6 | proxy の port は driver が保持している (`127.0.0.1`、option なし、listen なし) ので、同時に走る member が loopback listener を開いても、その port への connect が成功することはない (umbrella §0.5 [C4]、PR-a plan §4.2。主張は member がその port を bind できるかどうかに依らない) |
+| J2 × J6 | proxy の port は driver が保持している (`127.0.0.1`、option なし、listen なし) ので、同時に走る member が loopback listener を開いても、その port への connect が成功することはない (umbrella §0.5 [C4]、PR-a plan §4.2。主張は member がその port を bind できるかどうかに依らない)。[C4] は PR-a の性質 (J2) で、この PR は足しも頼り直しもしない (§10) |
 | J4 × J6 | time 行は唯一の非決定的な値で、verdict prefix に含めない。負荷の測定はこの行を読む |
 | J6 × J7 | wall-clock の待ちを持つ member の census は command で再現できる形で §8.2 に書く (header には書かない。member の性質なので) |
 | J6 × J8 | 負荷の測定と timeout の再導出は同じ final head の run を使う |
@@ -144,6 +146,9 @@ lens:
   `REGIME_KEYS` にも unguarded-child class の定義にも入れない。
 - **jobs 行**: `python-suites: jobs <J> (<source>)` を set 行の後に出す。source は `PYSUITES_JOBS` か
   `process_cpu_count()=<n>`。verdict prefix ではない。
+- **[C5] への依り方**: 既定の J の入力として API の存在と None の可能性だけを使い、値には依らない (pin は `PYSUITES_JOBS` で
+  J を固定し、Q20 は source の接頭辞だけを見る)。GitHub の public repository の `ubuntu-24.04` の標準 runner は 4 vCPU なので
+  J = 2 の見込み (未測定。PR-b の run の jobs 行が記録する)。
 - **開始順**: (root, member) の順 (報告と同じ key)。所要時間の記録で長いものを先に起動する案は棄却: 時間の記録は 2 つ目の
   registry で、run の外の状態を持つ (*One issue, one way* と、set が「見つける、列挙しない」という A-iii の原則に反する)。
   開始順の費用は §8.1 の見積りに出す。
@@ -259,9 +264,11 @@ header の新しい小節の案文:
 pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新しい `sched`) は scratch repository で driver を
 起動する。入れ子の driver も同じ規則で J を決める (上書きは継がない、§4.1)。入れ子の幅は `min(既定 J, scratch の set)`。
 
-- **上限**: 外側の J 個の loader のうち、driver を起動する pin member は同時に高々 4 本。各々が 1 度に起動する scratch driver
+- **上限**: 外側の J 個の loader のうち、driver を起動する pin member は同時に高々 4 本 (`e3c05334` で scratch driver を起動する
+  のは driver・regime・member の 3 本。`test_python_suites_ci.py` は起動しない)。各々が 1 度に起動する scratch driver
   は 1 つ (pin の test は member の中で直列)。よって process の数は J + 4 × min(J, S) + (G7 の入れ子の 1 段) で抑えられる。
-  S は scratch の set の最大で、**7** (G7。umbrella §9 FQ3 で確かめた。2026-12-07 の pin の dict literal の AST 走査)。Q15 の 3 member と並べる。
+  S は scratch の set の最大で、**7** (G7。umbrella §9 FQ3 で確かめた。2026-12-07 の pin の dict literal の AST 走査。PR-a が足した
+  `test_python_suites_member.py` の scratch の set は最大 3 (Q18) で、7 を変えない)。Q15 の 3 member と並べる。
 - **`_launch` の中断経路**: 今は例外で scratch driver の group に SIGKILL を送る。この PR の後は scratch driver の loader が
   別の session にいるので、SIGKILL では loader が残る。よって `_launch` は SIGINT → 待ち (driver の猶予 + 余裕) → SIGKILL の
   順にする (§4.3 と同じ順)。G9 の accounting (全 launch が `_launch` を通る) は変えない。
@@ -275,7 +282,10 @@ pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新し
 - **読むだけの machine 状態への依存** (2 つ): `scripts/test_python_pin.py` は `MISE_STATE_DIR` か `~/.local/state/mise` を
   読み、`.claude/tools/test_ecs_mission_ratchet.py` は `~/.claude/hooks/ecs-mission-guard.py` を読む。読むだけなので並列で
   競合しない。この PR は変えない。
-- **読み残し**: 0 件。`.claude/tools/_webref/test_refresh.py` と `.claude/tools/_webref/test_inventory_diff.py` は umbrella §9 FQ1 で閉じた (固定の path も port も 0 件)。census は 20 member の全体に及ぶ。
+- **読み残し**: 0 件。`.claude/tools/_webref/test_refresh.py` と `.claude/tools/_webref/test_inventory_diff.py` は umbrella §9 FQ1 で閉じた (固定の path も port も 0 件)。
+  PR-a が足した `scripts/test_python_suites_member.py` は draft 3 で読んだ: 書き込みは `self.tmpdir(...)` (`mkdtemp`) と
+  scratch run の `XDG_CACHE_HOME` の下だけ、bind は `0` か scratch driver が保持する port (kernel が選ぶ) だけ。census は
+  `e3c05334` の 21 member の全体に及ぶ。
 
 census は読んだ結果で、走らせた結果ではない。走らせた確認は §8.2 の R1〜R3。以後に足される member が固定の path に書けば、
 それは member の欠陥で、R の形の測定か `tools` の flake として現れる (§13)。
@@ -293,8 +303,8 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 - **A-iii memo**: 改訂注記の形 (「(amended 2026-12-XX by #<n>, tools-test PR-b)」) で、§4.2 の step 4 と §6 の pin の file 数。
 - **`scripts/python_suites_fixtures.py`**: docstring の pin file 名、`PIN_FILES` に `scripts/test_python_suites_sched.py`、
   `_launch` の中断経路 (§4.4)。
-- **ci.yml の `tools` comment**: timeout の再導出の行 (§8.3)。`timeout-minutes` の値と job の構造は変えない (値が 22 を
-  越えた時だけ上げる)。
+- **ci.yml の `tools` comment**: timeout の再導出の行 (§8.3)。`timeout-minutes` の値と job の構造は変えない (今の値は
+  PR #915 が上げた 24。`ceil(4 × t)` が 24 を越えた時だけ上げる)。
 - **mise.toml**: 変更なし。
 
 ---
@@ -305,7 +315,7 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 
 | # | Input | PR-a の後 | After |
 |---|---|---|---|
-| 1 | local の単独の wall (M1 (a) と同じ条件) | member の時間の合計 (M1 (a) で 787 s の前後) | 約 353 s の見込み (§8.1、J = 5) |
+| 1 | local の単独の wall (M1 (a) と同じ条件) | member の時間の合計 (M1 (a) で 787 s、PR-a の local run で 781 s) | 約 351 s の見込み (§8.1、J = 5) |
 | 2 | 正常な run の出力の出方 | member の出力が live で流れる | member が終わり、前の member が全部報告されてから block で出る。jobs 行が増える |
 | 3 | loader の stderr | driver の stderr に直接 | member の block の中 (stdout と同じ descriptor) |
 | 4 | `PYSUITES_JOBS=0` / `-1` / `x` / 空 / 前後に空白 | 無視 (変数が無い) | **red**、member を走らせる前に名指し |
@@ -332,12 +342,12 @@ offline) は変えない。
 | Row | 今の性質 (PR-a の後) | 変更 |
 |---|---|---|
 | **G7** | 入れ子の run の verdict 行が直接の run と一致 | 性質は変更なし (同じ machine の 2 run なので J は同じ。捕獲の後も verdict 行の列は決定的)。jobs 行は prefix の外 |
-| **Q14** (PR-a) | 1 member 1 interpreter | `PYSUITES_JOBS=1` と `=2` の両方で緑であることを足す |
-| **Q21** (PR-a) | 報告の行の順 | jobs 行の位置 (set 行の後) を足す。残りは同じ |
+| **Q14** (PR-a) | 1 member 1 interpreter (`Q14_A` が印と pid の file を書き、`Q14_B` がそれを読んで別の process であることを見る。leak の対照は 1 member に同じ 2 つ) | `PYSUITES_JOBS=1` と `=2` の両方で緑であることを足す。landed の `Q14_CHECK` は `a` の pid の file を待たずに開くので、`=2` では `b` が先に読むと偽の red になる — `=2` の形では `b` がその file を上限付きで待つ (正しい driver では待ち切らない。Q16 と同じ形)。SM1 を殺すことは変えない |
+| **Q21** (PR-a) | 報告の行の順 (`ORDERED`: root の見出し → test 行 → verdict 行 → time 行、最後に GREEN と wall。set 行と `python3 -VV` の行は比べる前に落とす) | jobs 行の位置 (set 行の後) を足す。そのために set 行を落とさずに `ORDERED` に入れ、その次に jobs 行を置く。残りは同じ |
 | **P6** | pin file の集合が閉じている | `PIN_FILES` に `scripts/test_python_suites_sched.py` を足す |
 | **G9** | 全 launch が `_launch` を通る | 変更なし。Q19 の launch も `_launch` を通す (signal を送る間の callback を `_launch` が受ける形などは実装が選ぶ) |
 | G11・G14・P10・Q18 | (PR-a plan §6) | 変更なし |
-| **Q17** (PR-a) | (c2): run の後に、run が使った port を再 bind できる | **PR-a からの受け取り** (PR-a の `/code-review` と `/elidex-review` Axis 3、2026-12-07): run が閉じた port を他の process が再 bind の前に取ると `EADDRINUSE` で red になる (driver と無関係)。J 並列と census (a) の kernel が選ぶ port で起きやすくなる。PR-b の plan-review で、(c2) の確かめ方 (再 bind を外す・取り合いを区別する・別の観測に替える) を決める。それまで (i)〜(iii) は変更なし |
+| **Q17** (PR-a) | (i) member ごとの空の `XDG_CACHE_HOME` と run で 1 つの port、(ii) 保持中の port への既定の bind は `EADDRINUSE`、(iii) [C4] の行列で connect が成功しない、(c2): run の後に、run が使った port を再 bind できる (`test_Q17_iii_…` の後半。code の comment がこの行を受け側に名指している) | **PR-a からの受け取り** (PR-a の `/code-review` と `/elidex-review` Axis 3、2026-12-07): run が閉じた port を他の process が再 bind の前に取ると `EADDRINUSE` で red になる (driver と無関係)。J 並列と census (a) の kernel が選ぶ port で起きやすくなる。PR-b の plan-review で、(c2) の確かめ方 (再 bind を外す・取り合いを区別する・別の観測に替える) を決める。それまで (i)〜(iii) は変更なし |
 
 ### §6.2 新しい pin (すべて `scripts/test_python_suites_sched.py`)
 
@@ -351,7 +361,20 @@ offline) は変えない。
 
 ### §6.3 変異 (SM、DM と同じ形)
 
-規則は PR-a plan §6.3 と同じ。id は draft 1 の番号を保つ。
+規則は PR-a plan §6.3 と同じ。id は draft 1 の番号を保つ。置き場は PR-a と同じ 1 つの表
+`python_suites_fixtures.SM_MUTANTS` (id → (find, replace) の組)、適用は `mutated_driver`、判定は `DriverCase.assertMutantKilled`。
+`e3c05334` の表の id は SM1・SM6・SM7・SM8・SM12・SM14・SM15・SM19・SM20・SM21・SM22 で、下の 11 個と重ならない。
+`mutated_driver` は file 全体 (bash 部を含む) に適用するので、bash 部の変異 SM13 も同じ表に載る。
+
+この PR で要ること (`e3c05334` の tree から):
+
+- `test_python_suites_member.py` の `test_SM_mutants_are_killed` は `list(SM_MUTANTS)` を PR-a の 11 個の列と比べている (閉じた
+  列)。この PR はその列を 22 個に広げるか、PR-b の id の列を `test_python_suites_sched.py` 側で別に閉じる (どちらかは実装が選ぶ。
+  表は 1 つのまま)。
+- PR-a の行のうち find が `run` の本体にあるもの (SM6 の cache_dir、SM7 の port、SM8 の `regime_env`、SM14・SM15 の
+  `say(verdict)` の周り) は、この PR が `run` を書き換えると find が一致しなくなり得る。`mutated_driver` は find が 1 回だけ
+  現れることを assert するので、古い行は red になる (黙って生き残らない)。この PR で find を新しい `run` に合わせ直し、
+  振る舞いの変異の意味は変えない。
 
 | Id | 変異 (振る舞い) | 殺す pin |
 |---|---|---|
@@ -374,11 +397,12 @@ offline) は変えない。
 **VM host/ / ECS-native**: 対象外 (`crates/` に触れない)。
 
 **変更する file** (実装 PR の `git diff --name-only origin/main...HEAD` の見込み): `scripts/python-suites.sh`、
-`scripts/test_python_suites_sched.py` (NEW)、`scripts/test_python_suites_member.py` (Q14・Q21 の追加)、
+`scripts/test_python_suites_sched.py` (NEW)、`scripts/test_python_suites_member.py` (Q14・Q21 の追加、SM の閉じた列、§6.3)、
 `scripts/python_suites_fixtures.py`、`.github/workflows/ci.yml` (comment だけ)、
 `docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md` (改訂注記)、この memo と umbrella (landing の記録)。
 
-**1000 行**: PR-a の landing の後に `wc -l` を取り直す。`scripts/python-suites.sh` は origin/main で 830 行で、scheduler・
+**1000 行**: `e3c05334` で `scripts/python-suites.sh` 858 行、`scripts/python_suites_fixtures.py` 408 行、
+`scripts/test_python_suites_member.py` 371 行 (`wc -l`)。`scripts/python-suites.sh` は scheduler・
 捕獲・中断・header の INTERRUPTION で増える。実装の途中で 1000 行を越える見込みになったら、越える前に止めて driver に
 報告する (分割の seam は driver 側の判断)。
 
@@ -389,19 +413,33 @@ offline) は変えない。
 
 ## §8 Budget — 時間の見積り・測定・timeout
 
-### §8.1 見積り (M1 (a) の member の時間から、開始は (root, member) 順)
+### §8.1 見積り (member の time 行から、開始は (root, member) 順)
 
-| J | admission の開始 | 見積りの wall | 根拠 |
-|---|---:|---:|---|
-| 1 (直列) | — | 約 787 s | M1 (a) の合計 |
-| 2 | 約 115 s | 約 466 s | `.claude/tools` の root の 3 本の長い member が先に枠を取る |
-| 3 | 約 30 s | 約 380 s | |
-| 4 | 約 24 s | 約 374 s | |
-| 5 (local の既定) | 約 3 s | 約 353 s | 2 つの速い枠が `_webref` を流し、githooks の 2 本が数秒で始まる |
+方法 (draft 2 と同じ): member ごとの測定時間を (root, member) 順に J 個の枠へ詰める (空いた枠に次の member を入れる)。
+待ち・起動の費用・負荷による伸びは入れない。入力は 2 つで、どちらも**直列の run での測定**、表の wall は**推定**。
 
-推定であって測定ではない (M1 の各 member の時間を足し合わせた。M1 は root ごとの interpreter での時間)。nextest と同時の
-場合、admission は M1 (b) で 1.11 倍だったので、wall は約 390 s の見込み。**PR-a の landing の後、この表を PR-a の run の
-time 行から置き直す** (umbrella §10 の 3)。
+- **Linux**: PR-a の run 47841918875 (`Python suites` job、`ubuntu-24.04`、PR head `c042a988`、merge `e3c05334`) の 21 本の
+  `python-suites: time` 行。合計 337.3 s、wall 行 337.4 s、job の end-to-end 346 s。最長は `test_plan_memo_umbrella_check.py`
+  111.6 s、次が admission 108.2 s。
+- **macOS**: M1 (a) (`m1a.log`、`7936eafd`、python 3.15.2、10 コア) の 20 本の時間。合計 786 s、admission 350.2 s。PR-a が
+  足した `test_python_suites_member.py` は M1 に無いので、Linux の 13.8 s を `test_python_suites_driver.py` の比 (12.57 / 8.6)
+  で伸ばした約 20 s を入れた (推定。21 本の合計 806 s。どの J でも critical path に乗らない)。PR-a の local の直列 run
+  (`23d7d824`、tools-test 単独) は 781 s で、M1 (a) と同じ水準 (member ごとの値は無い)。
+
+| J | Linux: admission の開始 | Linux: 見積りの wall | macOS: admission の開始 | macOS: 見積りの wall | 根拠 |
+|---|---:|---:|---:|---:|---|
+| 1 (直列) | 153 s | 337 s (測定 337.4) | 236 s | 806 s (M1 (a) の 20 本で 787、PR-a の local で 781) | 合計 |
+| 2 (Linux の runner の見込みの既定) | 32 s | 約 169 s | 116 s | 約 466 s | `.claude/tools` の root の長い member が先に枠を取る |
+| 3 | 11 s | 約 120 s | 30 s | 約 380 s | |
+| 4 | 10 s | 約 118 s | 24 s | 約 374 s | |
+| 5 (local の既定) | 1 s | 約 112 s | 1 s | 約 351 s | 2 つの速い枠が `_webref` を流し、githooks の 2 本がすぐ始まる |
+
+下限は最長の member: Linux は umbrella-check の 111.6 s、macOS は admission の 350 s。macOS で nextest と同時の場合、
+admission は M1 (b) で 1.11 倍だったので、J = 5 の wall は約 390 s の見込み。PR-a の local の `mise run ci` の中の tools-test は
+約 920〜1015 s (cargo と重なった値、§8.2 の critical path と並べる)。
+
+**R4 の見込み**: runner の J が 2 なら、member の wall は約 169 s、job の end-to-end は約 346 − 337 + 169 ≈ 178 s
+(Q15〜Q22 と変異の分は入れていない)。§8.3 の `ceil(4 × t)` は約 12 で 24 を越えない見込み。
 
 ### §8.2 負荷耐性と critical path の測定 (final head で、J6 / J8)
 
@@ -411,10 +449,10 @@ time 行から置き直す** (umbrella §10 の 3)。
 git grep -n -P 'timeout\s*=|time\.sleep\(|deadline|monotonic\(|TIMEOUT' -- ':(glob)**/test_*.py' scripts/python_suites_fixtures.py
 ```
 
-`7936eafd` では次の file に hit がある (`… | awk -F: '{print $1}' | sort -u`、verified 2026-12-07):
+`e3c05334` では次の file に hit がある (`… | awk -F: '{print $1}' | sort -u`、verified 2026-12-07、draft 3):
 `_webref/test_body_respec.py`、`githooks/test_githooks_admission.py`、`test_ecs_mission_ratchet_rev.py`、
-`test_review_watch.py`、`python_suites_fixtures.py`、`test_python_pin.py`、`test_python_suites_regime.py`、
-`test_tracked_tool_config.py`。
+`test_review_watch.py`、`python_suites_fixtures.py`、`test_python_pin.py`、`test_python_suites_member.py` (PR-a が足した。
+Q17 の probe の `timeout=60`)、`test_python_suites_regime.py`、`test_tracked_tool_config.py`。
 
 **条件** (M1 と同じ。user の global 規則に従う): checkout = final head (sha を記録)。python = pin の install を絶対 path で
 PATH の先頭に置き、mise は呼ばない。`rustc --version` と `cargo nextest --version` を同じ command の中で出す。
@@ -441,14 +479,16 @@ process に数えない。どの run も review の fan-out と並走させな�
 tiering 規則の「計測が前提を崩した後の立て直し」)。
 
 **local の critical path**: 実装 PR の pre-push の `mise run ci` の log から `tools-test` の task の時間を記録する (追加の測定は
-しない)。M1 (a) の 787 s、ci-speed の design §3.5 の 1131〜1313 s (cargo と重なった値) と並べる。
+しない)。M1 (a) の 787 s、PR-a の `23d7d824` の 781 s (単独) と約 920〜1015 s (`mise run ci` の中)、ci-speed の design §3.5 の
+1131〜1313 s (cargo と重なった値) と並べる。
 
 ### §8.3 `tools` の timeout の再導出
 
 ci.yml の規則 (「a PR that adds suite cost re-derives `timeout-minutes` in the same PR from its own run of this job」) に従う。
 この PR は Q15〜Q22 と変異を足し (cost を足す)、実行を並列にする (cost を減らす)。R4 の run の end-to-end の時間 t 分から
-`ceil(4 × t)` を計算し、22 を越えなければ 22 のまま (raise-only、comment の PR #586 の行の先例。PR-a の行の次に足す)。
-comment に 1 行足す: PR 番号、run id、end-to-end の秒、jobs 行の J、`ceil(4 × t) = k, not above 22, so the value stays 22`。
+`ceil(4 × t)` を計算し、今の値 24 (PR #915 の run 47841918875、346 s、`ceil(4 x 5.77 min) = 24` で 22 から上げた) を越えなければ
+24 のまま、越えた時だけ上げる (raise-only、comment の PR #586 の行の先例。PR #915 の行の次に足す)。comment に 1 行足す: PR 番号、
+run id、end-to-end の秒、jobs 行の J、`ceil(4 x t min) = k, not above 24, so the value stays 24` (§8.1 の見込みは k ≈ 12)。
 
 ---
 
@@ -464,7 +504,13 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 
 **PM への問い**: 0 件 (draft 1 の Q2 = R3 の幅は PM 1640 が答えた。§8.2)。
 
-**事実の確認**: 0 件。umbrella §9 の FQ1 (→ §4.5) と FQ3 (→ §4.4) は 2026-12-07 に閉じた。
+**事実の確認**: 0 件。umbrella §9 の FQ1 (→ §4.5) と FQ3 (→ §4.4) は 2026-12-07 に閉じた (draft 3 で umbrella §9 の「閉じた」を
+確かめた。PR-a が足した 21 本目の member も §4.5・§4.4 で読んだ)。
+
+**umbrella [C4] / [C5] への依り方 (draft 3)**: [C4] に触れるのは §2 の J2 × J6 だけで、PR-a が成り立たせた性質 (J2) を与件として
+引くだけ — この PR は保持する socket にも proxy の regime にも手を入れず、J 並列で変わるのは port を同時に使う member の数だけ
+なので、主張 (connect が成功しない) の範囲は変わらない。Linux の値は PR-a の run 47841918875 の Q17 (iii) が記録した (8 組とも
+bind は errno 98、probe は `NOT ConnectionRefusedError 111`)。[C5] に触れるのは §4.1 の既定の J だけで、値には依らない (§4.1)。
 
 **測定で確かめること (実装の中で)**: CI の cancel と job timeout が driver にどの signal をどの間隔で送るかは測っていない。
 §4.3 の手順は SIGINT・SIGTERM・SIGHUP のどれでも同じなので設計は依存しないが、猶予 (5 s) が外側の kill より長ければ、
@@ -490,7 +536,8 @@ slot にしない (前者を直す機構は member の側にあり、admission �
 6. **tree**: bash 部の最後の行が `exec` で、`run` の外に tmp を消す場所が `exec` の後に無い。
 7. **記録**: §8.2 の census と R1〜R4 の数字、R3 の前後の `pgrep` の記録、§8.3 の timeout の行、§10 の「未測定」が PR に
    揃っている。A-iii memo の改訂注記が入っている。
-8. **landing の報告 (architect r1 の注 (1))**: 残る下限とその member を書く。今の見込みは `.claude/tools/githooks/test_githooks_admission.py` の約 350 s (M1)。R1 の最長の time 行で置き直す。
+8. **landing の報告 (architect r1 の注 (1))**: 残る下限とその member を書く。今の見込みは macOS で `.claude/tools/githooks/test_githooks_admission.py` の約 350 s (M1)、Linux で
+   `.claude/tools/test_plan_memo_umbrella_check.py` の 111.6 s (PR-a の run 47841918875)。R1 と R4 の最長の time 行で置き直す。
    - 下げる道: 長い member を file で割る (例: admission の H12 の行列 test 群を別の `test_*.py` に分ける)。並列の単位は member なので、割れば J の中で並ぶ。
    - 割るのはこの PR の範囲の外で、割る側の member の PR が行う。
 
@@ -519,3 +566,7 @@ slot にしない (前者を直す機構は member の側にあり、admission �
   F3 で崩れた前提を直して tmp の所有を driver に移す (§4.3、`exec`)、中断の経路を 3 つから「driver の PID の 1 つ」に、
   SIGHUP と 2 つ目の signal と「始まっていない member」の扱いを足す、中断時に途中の block を出す (§4.2)、loader が SIGINT を
   既定に戻す、F1 を §4.5 に畳む、PM 1640 の条件を R3 に書く (§8.2)、Q22・SM13・SM16〜SM18 を足す。
+- Draft 3 (2026-12-07、base `e3c05334` = PR-a #915 の merge): umbrella §10 の 3 の置き直し。§8.1 を PR-a の run 47841918875 の
+  Linux の time 行と M1 (a) で置き直した。PR-a の事実 (`SM_MUTANTS` の閉じた列と `run` に anchor した行、Q14・Q17・Q21 の
+  landed の形、21 member、`timeout-minutes` 24、[C4] の Linux の値) を §6.1・§6.3・§4.5・§4.6・§8・§10 に反映した。前提を
+  崩した事実は 0 件。
