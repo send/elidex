@@ -1,0 +1,405 @@
+# PR-a plan — tools-test: set member ごとに 1 つの interpreter (直列のまま) (draft 2、2026-12-07)
+
+## §0 Status
+
+**Lane**: CI/tools。**Program**: tools-test の member 並列、umbrella
+[umbrella](2026-12-tools-test-parallel-members-umbrella.md) (以下「umbrella」)。**Slice**: PR-a、umbrella §5.1 の 1 行目。
+**次の slice**: [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md) (並列。この PR の後)。
+
+**Nature**: repo infrastructure — `scripts/python-suites.sh` (driver と guard の heredoc、header)、その pin
+(`scripts/test_python_suites_{driver,regime}.py`、helper `scripts/python_suites_fixtures.py`、新しい member
+`scripts/test_python_suites_member.py` (NEW))、`ci.yml` の `tools` job の comment (timeout の行)、A-iii memo
+(`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の diff は 0。gate の
+意味 (何が red か) の変更は §5 に列挙したものだけ。
+
+**Status**: draft 2 (2026-12-07)、実装前。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `7936eafd`。file・symbol・
+件数は 2026-12-07 にそこで読んだもので、command を横に書く。
+
+**決まっていること (開き直さない)**: umbrella §0 (案 (B)、PM 1639、PM 1640) と umbrella §5 の切り方。この PR に並列は無い —
+`PYSUITES_JOBS`、scheduler、出力の捕獲、中断の扱い、bash 部の `exec` は PR-b のもの。
+
+**Altitude**: memo は性質を決め、mechanism は実装が選び、各性質を §6 の pin で示す (A-iii memo draft 6 と同じ)。ただし header
+の step 4 と regime の文言は SSoT の変更そのものなので、§4.1 / §4.2 に案文を置く。
+
+### §0.1 What this PR is
+
+今の driver は root ごとに 1 つの interpreter を起こし、その中で root の member を直列に load する (`run` の root loop と
+`load` の member loop)。この PR は loader の単位を member に下げる: driver は member を (root, member) の順に 1 つずつ、
+それぞれ新しい interpreter で走らせる。member の間の隔離は `_restore_regime` (復元) ではなく process の境界 (構造) で
+成り立つ。時間は縮めない。
+
+---
+
+## §3. Spec coverage map
+
+**No spec surface** — shell script・その pin・CI job の comment・plan memo だけで、spec が定める振る舞いに触れない。外部の参照
+は umbrella §0.5 の表 (この PR が使うのは [C4]) で、`webref` の範囲外。表は tooling plan の既存の形
+(`docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-liveness-2.md` §3 の「none (this memo) §N」行) に従う。
+preflight はこの label を unmapped として soft-warn し exit 0 になる。
+
+| Spec section | Step | Branch | Touch | Full enum | User-input flow |
+|---|---|---|---|---|---|
+| none (this memo) §4.1 | header step 4 (実行単位) | member ごとの interpreter / 1 つずつ (root, member) 順 / `sys.path` の先頭 = member の root / cwd = repo root / module 名 / directory を歩かない / path 以外から来た member は red / `load` に member が 1 つでない呼び出し | `run` の loop、`load`、`main` の usage | ✓ step 4 の文の節すべて | no |
+| none (this memo) §4.2 | Environment half | `PYTHONPATH` / proxy 2 key / `NO_PROXY` 2 key / `XDG_CACHE_HOME` / `GIT_*` | `regime_env` の呼び出し、`closed_local_port` | ✓ `REGIME_KEYS` の 6 key と `GIT_*` (G6 の spelling tie と同じ集合) | no |
+| none (this memo) §4.3 | Behaviour half | install-once の marker / exit 97 / exit 98 (marker) / exit 98 (table が空) / guard の table | guard heredoc の `_install`、`load` の冒頭 | ✓ 97 と 98 の発生箇所すべて (`/usr/bin/grep -n 'exit(9[78])\|_exit(97)' scripts/python-suites.sh`: 3 行、verified 2026-12-07) | no |
+| none (this memo) §4.4 | 復元 | `_restore_regime` の定義 / member の前の呼び出し / 最後の呼び出し | `load` | ✓ (`/usr/bin/grep -n '_restore_regime' scripts/python-suites.sh`: 3 行、verified 2026-12-07) | no |
+| none (this memo) §4.5 | 報告の形 | root の見出し / member の出力 / verdict 行 3 種 / time 行 / 要約 / wall 行 / 結果なしで終わった loader | `run` の結果処理 | ✓ verdict prefix 4 種 (`G7_VERDICT_PREFIXES`: `test` / `FAIL` / `ok` / `RED`) と新しい 2 行種 (time、wall) | no |
+| none (this memo) §8 | 時間 | `tools` の `timeout-minutes` の再導出 | `ci.yml` の `tools` comment | ✓ | no |
+
+### §3.1 User-input touch audit + discovery method
+
+**web-content の入力は無い。** 入力は CI の trigger と tracked file の集合。この PR は driver の環境変数を足さない。
+
+**Discovery method.** repo の事実は origin/main (`7936eafd`) に対する `git` / `grep` を主張の横に書く。0 件が判定を決める
+検索は `/usr/bin/grep` か `git grep -w` / `-P` で、対照 (同じ式で既知の hit が出ること) を付ける。
+
+---
+
+## §1 Ideal anchor — 隔離は構造で
+
+A-iii の step 4 は「root ごとに 1 つの interpreter」を選んだ。理由は非再帰 (Q9)、同名 module の分離、regime の 1 回の設定。
+どれも root より細かい単位でも成り立つ。一方、root 単位では member の間の隔離が不完全である: `_restore_regime` が戻すのは
+`REGIME_KEYS` と socket guard だけで、`sys.modules`・cwd・`sys.path`・その他の環境変数・process の状態は前の member から次の
+member へ残る。
+
+member ごとの interpreter にすると、隔離は「復元に頼る」から「構造で成り立つ」に変わる (CLAUDE.md *Security by structure* を
+tooling に当てた形)。復元の機構は dead code になるので削除する (*Design discipline*)。
+
+---
+
+## §2 Coupled invariants
+
+この PR が成立させるのは J1・J2・J4 (形と帰属)、掛かるのは J7・J8 (umbrella §2 の表)。J3・J5・J6 は PR-b。
+
+- **J1 — one member, one interpreter.** set の各 member はそれだけを load する loader process で走る。`sys.path` の先頭 =
+  member の dirname、cwd = repo root、path から stem と違う module 名で load し、directory を歩かない。member の process 内の
+  変更は他の member に届かない。
+- **J2 — 各 member が regime の下で始まる.** 各 loader の環境は driver が `regime_env` で作る。guard は loader の起動時に
+  1 回だけ入る (marker = 1、さもなくば exit 98)。`XDG_CACHE_HOME` は member ごとに新しい空の directory。proxy の port は
+  run の間 driver が bind して listen しないまま保持する。
+- **J4 — 報告の形と帰属 (直列の下で).** member ごとに「member の出力 → verdict 行 → time 行」が隣り合い、(root, member) の
+  順に出る。verdict 行の列は tree と各 member の結果だけで決まる。失敗は member ごとに名指しされ、1 つの member の loader が
+  結果なしに終わっても他の member は走って報告される。
+- **J7 — header が SSoT で、pin と結ばれている.** step 4 と regime の文言は header にあり、pin (G6 の spelling tie、§6 の行)
+  がその文言と振る舞いを結ぶ。
+- **J8 — 予算.** この PR は pin と変異を足し、interpreter の起動を member の数だけ増やす。`tools` の `timeout-minutes` を
+  ci.yml の規則で再導出する。
+
+| pair | intersection |
+|---|---|
+| J1 × J2 | regime は interpreter の属性なので、interpreter が member ごとになれば regime の設定も member ごと (`regime_env` の呼び出しが member ごと)。復元の必要が消える (§4.4) |
+| J1 × J4 | 1 member の出力は 1 つの loader の出力に閉じ、driver は loader が終わってから verdict 行と time 行を出すので、直列では捕獲なしで連続した block になる。loader が死んでも失うのはその member の結果だけ |
+| J1 × J7 | header の step 4 の文が「member ごと」を言い、P10 (path から load) と Q14 (1 member 1 interpreter) が振る舞いを結ぶ |
+| J1 × J8 | interpreter の起動は root の数から member の数に増える。増分は time 行と wall 行で測り、M1 (a) の合計と並べる (§8) |
+| J2 × J4 | regime の失敗 (97 / 98) は member の verdict として、その member の位置で名指しされる (`FAIL <member>: loader exited 97 without a result`) |
+| J2 × J7 | G6 の spelling tie は header の Environment-half の区間を読む。区間の終わりの目印 (今は "Before each member") が文言の変更で動くので、G6 は同じ commit で目印を更新する (§6.1) |
+| J2 × J8 | `XDG_CACHE_HOME` を member ごとに作るのは mkdir が member の数だけ。proxy の port の保持は socket 1 つ。時間への影響は time 行で確かめる |
+| J4 × J7 | 報告の形 (member の出力、verdict 行、time 行、wall 行) は header の step 4 に書き、G7 (入れ子の verdict の一致) と Q21 (行の順) が結ぶ |
+| J4 × J8 | time 行があるので、以後の run は member ごとの時間を log に残す。PR-b の見積りはこの行から置く (umbrella §10 の 3) |
+| J7 × J8 | header は時間の数字を持たない。数字は ci.yml の comment (規則の再導出の記録) と PR の記録だけ |
+
+---
+
+## §4 The design
+
+### §4.1 Step 4 — 実行単位 (J1)
+
+決定 (根拠の段を各行に):
+
+- **loader は member 1 つだけを受け取る.** `load ROOT RDIR OUT MEMBER` の形で、member が 1 つでない呼び出しは usage の失敗。
+  根拠: 設計原則 (*Security by structure* — 2 つ目の member を同じ interpreter に入れる経路そのものを無くす)。
+- **driver は member を (root, member) の順に 1 つずつ走らせる.** root を sorted 順、root の中で member を sorted 順 (今の
+  2 重 loop と同じ順)。根拠: 設計原則 (*One issue, one way* — 順の key は 1 つで、PR-b の開始順と解放順も同じ key)。
+- **`sys.path` の先頭 = member の dirname (= その member の root)、cwd = repo root** (今と同じ値)。根拠: A-iii memo §4.2
+  step 4 の理由がそのまま成り立つ — `_webref` の sibling import の idiom は member の directory が先頭にあることに依る。
+- **module 名は `python_suites_member_<stem>`.** 今は `python_suites_member_<n>_<stem>` で、n は同じ interpreter の中の
+  member を分ける番号。1 process に member は 1 つなので番号の役目が無くなり、消す (*Design discipline*: 役目の無いものを
+  残さない)。stem と違う名前であることは保つ: member 自身や sibling が stem で import した時に loader の module と別物になり、
+  「path から load したものが走る」性質が残る。番号に依る読み手は driver の外に無い (`git grep -n
+  'python_suites_member_\|MEMBER_MODULE_PREFIX' -- scripts .claude` は `scripts/python-suites.sh` の 2 行だけ、
+  verified 2026-12-07。同じ式がその 2 行を出すのが対照)。
+- **directory を歩かない**、**path 以外から来た member は red (両方を名指し)**: 変更なし。
+- **roots**: set の dirname の集合として毎回導出する (変更なし)。root は `sys.path` の先頭の値と報告の見出し
+  (`root <r> (<n> member(s))`) にだけ使う。
+
+header step 4 の案文 (英語、header の文体のまま。PR-b が J と捕獲の文を足す):
+
+```text
+# 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER runs
+#    in its own interpreter (the loader), NON-recursively, one at a time in (root,
+#    member) order: the loader imports exactly that one member, loaded from its PATH
+#    under a module name that is not its stem (sys.path[0] = the member's root, cwd =
+#    the repository root); a member that does not come from its own path fails,
+#    naming both. The loader never walks a directory. A member's output is followed
+#    by its verdict line and its time line. A loader that ends without a result fails
+#    that member alone, by name; the other members still run. Every loader runs under
+#    the offline regime below.
+```
+
+### §4.2 Environment half — member ごとの regime (J2)
+
+- **`XDG_CACHE_HOME`: member ごとに新しい空の directory.** 根拠: 設計原則 (*Security by structure* — member の間で共有される
+  書き込み先を無くす。J1 の「他の member に届かない」は process の中だけでなく、regime が渡す directory にも及ぶ)。
+- **proxy の port: run に 1 つ、driver が run の間 bind したまま listen しない socket で保持する.** 今の `closed_local_port`
+  は bind して番号を取り、すぐ close する。close した port は run の間に他の process (member が開く loopback listener を
+  含む) が取り得るので、「閉じている」ことは構造で保たれていない。保持すれば、他の socket はその port を bind できず、
+  listen が無いので connect は成功しない (umbrella §0.5 [C4]、測定)。port は読むだけの値なので member の間で共有してよい。
+  - lens: *Security by structure* → 保持。*Ideal over pragmatic* → 保持。*One issue, one way* → port は run に 1 つ (member
+    ごとに取り直さない)。全行が同じ案。
+  - 棄却した案: (i) 今のまま (bind して close) — 「閉じている」が運に依る。(ii) driver が listen して accept した接続を
+    すぐ切る — 失敗を速くするためだけに driver に thread を足す。速く失敗することは regime の主張ではない。
+  - **stated**: 失敗の形は platform が決める。macOS では bind 済みで listen していない port への connect は拒否ではなく
+    `ETIMEDOUT` (測定で約 7.9 s、[C4])。影響を受けるのは unguarded-child class のうち proxy 経由で接続を試みる子だけ
+    (guard の下の Python は connect の前に guard が止める)。pin はそういう接続をしていない (`git grep -n -i 'proxy' --
+    'scripts/test_python_suites_*.py' scripts/python_suites_fixtures.py` の hit は環境変数の値の検査だけ、2026-12-07)。
+    live tree の member にそういう子があれば、§8 の time 行に約 8 s の倍数の増分として現れる — その時は止めて driver に返す。
+- `PYTHONPATH` (guard の directory が先頭)・`NO_PROXY` / `no_proxy` (無し)・`GIT_*` (全部落とす): 値の作り方は変えない。
+  `regime_env` を member ごとに呼ぶ。
+
+Environment half の案文:
+
+```text
+# Environment half -- the REGIME KEYS, set for every member's interpreter:
+#   PYTHONPATH            the guard's directory, first (inherited entries kept after it)
+#   http_proxy/https_proxy  http://127.0.0.1:<a local port the driver holds bound, not listening, for the run>
+#   NO_PROXY/no_proxy     absent
+#   XDG_CACHE_HOME        a fresh empty directory per member
+#   GIT_*                 every variable dropped (the driver's own git calls too)
+# Each loader starts from the regime and runs one member, so nothing a member does in
+# its own process -- to these keys, the socket guard or anything else -- reaches
+# another member.
+```
+
+G6 の spelling tie は今 `text.index("Environment half")` から `text.index("Before each member")` までを読む。案文では区間の
+後ろの段落が "Each loader starts" で始まるので、G6 の終わりの目印をそれに替える (§6.1)。list の行の集合は変わらない。
+
+### §4.3 Behaviour half — marker・97・98・table (J2)
+
+- **install-once の marker と exit 97**: 変更なし。guard は loader の起動時に入り、入らなければ exit 97 (fail closed)。
+- **exit 98 (marker ≠ 1)**: 変更なし。loader は member を load する前に marker を確かめる。報告は member を名指しする
+  (`FAIL <member>: loader exited 98 without a result`。今は root を名指し)。
+- **guard が publish する table (`GUARD_TABLE` / `_TABLE`) を削除する.** table の唯一の読み手は `_restore_regime` の guard の
+  再設置で、§4.4 でそれが消える。「table が空なら 98」の分岐も同時に消える。根拠: 設計原則 (*Design discipline* — dead code
+  は削除、後方互換を維持しない)。header の Behaviour half に table への言及は無い (Environment half の後の段落の
+  "(re-installed from the table the guard publishes)" だけで、§4.2 の案文がその段落ごと置き換える)。
+- 入れ子の driver (pin の scratch run) で guard が marker を見て skip する性質: 変更なし (G7)。
+
+### §4.4 `_restore_regime` — 削除する (J1 × J2)
+
+今の役目は「前の member が process の中で regime key か socket guard を変えても、次の member を守る」こと。member ごとの
+interpreter では「次の member」が同じ process に存在しない。loader は member の後に結果の JSON を file に書くだけで、
+network も regime key も使わない。よって呼び出し 2 か所と定義を削除する。根拠: 設計原則 (*Design discipline* — 機構が構造で
+成り立つなら復元の機構は dead code)。
+
+- 同じ member の中の test 同士は loader が隔離しない (今も隔離していない。`_restore_regime` は member の前にしか走らない)。
+  変更なし。
+- G11 (2 本) と G14 の後半はこの関数の pin だった。性質を「member の間の隔離」に言い直して残す (§6.1)。
+
+### §4.5 報告の形 (J4)
+
+決定:
+
+- **loader の出力は今と同じく driver の stdout / stderr を継ぐ** (捕獲しない)。driver は loader を起動する前に自分の出力を
+  flush する。直列なので、member の出力は他の member の行と混ざらない。捕獲と解放の順は PR-b (umbrella §5.5 の 1)。
+- **member ごとの順**: root の最初の member の前に `root <r> (<n> member(s))` の見出し → 「member の出力 (test 行・
+  traceback・member の子の出力)」→ verdict 行 → time 行。今は root の全 member の test 行の後に root の verdict 行がまとまって
+  出る。
+- **verdict 行**: 結果がある時は今と同じ `ok   <m>: <n> test(s) passed` / `FAIL <m>: <n> test(s) passed`。loader が結果なしに
+  終わった時は `FAIL <m>: loader exited <rc> without a result`。
+- **失敗の帰属**: loader が結果なしに終わったら、その member だけを名指しし、同じ root の他の member は普通に走って報告
+  される (今は root 全体を 1 行で失い、その root の残りの member が走らない)。
+- **time 行**: `python-suites: time <m> <秒、小数 1 桁>` (loader の起動から終了まで)。verdict prefix ではない
+  (`G7_VERDICT_PREFIXES` の 4 種に入らない) ので、G7 の比較に現れない。
+- **最後の要約**: complement の失敗 (step 3) → member の問題を (root, member) 順 → `RED -- <n> failure(s)` か
+  `GREEN -- <m> member(s), <t> test(s) passed, offline`。今と同じ形。その後に `python-suites: wall <秒、小数 1 桁>` を 1 行。
+
+### §4.6 記録の更新
+
+- **header** (`scripts/python-suites.sh`): step 4 (§4.1 の案文)、Environment half と次の段落 (§4.2 の案文)、pins の段落の
+  file 名 (`{driver,regime,ci}` に `member` を足す)、"The Python half (driver, per-root loader, …)" の "per-root" を
+  "per-member" に。
+- **A-iii memo**: 改訂注記の形 (「(amended 2026-12-XX by #<n>, tools-test PR-a)」、python-pin PR-1 の先例と同じ) で、§4.2 の
+  step 4、§4.3 の Environment half の段落 (「restores the regime keys before each member」、
+  `grep -c` で 1 行、2026-12-07)、§6 の pin の file 数、§6.1 の G11 / G14 / P10 の行を書き換える。
+- **`scripts/python_suites_fixtures.py`**: docstring の pin file 名、`PIN_FILES` に `scripts/test_python_suites_member.py`。
+- **ci.yml の `tools` comment**: timeout の再導出の行 (§8)。`timeout-minutes` の値と job の構造は変えない。
+- **mise.toml**: 変更なし。
+
+---
+
+## §5 Behaviour deltas
+
+| # | Input | `origin/main` | After |
+|---|---|---|---|
+| 1 | 同じ root の 2 member、前の member が `os.environ` の regime 以外の key・`sys.modules`・cwd を変える | 次の member に残る (復元は regime key と guard だけ) | 残らない (別 process) |
+| 2 | member が import 中に `os._exit(3)` / segfault | root 全体が「loader exited」、同じ root の後の member は走らず無報告 | その member だけが red で名指し、他の member は走って報告される |
+| 3 | 正常な run の出力 | root ごとに「全 member の test 行」→「各 member の ok 行」 | member ごとに「出力」→「ok / FAIL 行」→「time 行」。最後に wall 行 |
+| 4 | 同じ root の 2 member が同じ `XDG_CACHE_HOME` に書く | 共有 (root ごと) | member ごとに別 |
+| 5 | proxy の port を run の途中で他の process が bind しようとする | bind できる (port は手放されている) | `EADDRINUSE` |
+| 6 | unguarded な子が proxy 経由で接続を試みる | 即時に拒否 (port が取られていなければ) | 成功しない。形は platform 依存 (macOS は約 7.9 s の timeout、[C4]) |
+| 7 | guard が table を publish しない | exit 98 | 対象外 (table は無い。98 は marker ≠ 1 だけ) |
+| 8 | 前の member の副作用に依って緑だった member | 緑 | **red** (それ自体が隔離の欠陥の発見) |
+| 9 | Ctrl-C / SIGTERM | 中断の扱いは無い (Ctrl-C で走っている loader は止まり、残りは無報告。bash への SIGTERM は umbrella §4 の行) | 同じ (中断の扱いは PR-b。この PR は変えない) |
+
+**Newly-red**: 8 だけ。live tree で 0 件が landing の条件 (§12)。scout が読んだ範囲では 0 件 (F2、2026-12-07): 前の member の
+process 内の状態に依る member は見つからなかった。気づいた点は 2 つで、どちらも向きが逆 (前の member が残す側):
+`.claude/tools/_webref/test_body_respec.py` は `ELIDEX_WEBREF_NO_CACHE` を pop して戻さず、
+`_webref/sources/webref_data.py` の `_INDEX` を patch する。この PR の後はどちらも次の member に届かない。F2 は読んだ結果で、
+member を単独で走らせた確認ではない — この PR の緑の run (各 member が単独の interpreter) がその確認になる。それ以外の gate の
+意味 (set・complement・skip-is-red・offline) は変えない。
+
+---
+
+## §6 Pins
+
+pin は既存の `scripts/test_python_suites_{driver,regime}.py` と、新しい member `scripts/test_python_suites_member.py` (NEW)
+にある。新しい file に分けるのは、member の隔離と報告の形の pin が 1 つのまとまりで、既存の pin file (`wc -l`: driver 806、
+regime 853、2026-12-07) に足すと 1000 行に近づくから (CLAUDE.md *1000-line debt*)。A-iii memo §6 の規則 (live tree で
+driver を走らせない、scratch repository、全 `GIT_*` を落とす、launch は `_launch` を通る (G9)) はそのまま。
+
+### §6.1 既存の pin で変わるもの
+
+| Row | 今の性質 | 変更 |
+|---|---|---|
+| **G6** | spelling tie: header の Environment-half の list = `REGIME_KEYS` + `GIT_*` | 区間の終わりの目印を "Before each member" から §4.2 の案文の "Each loader starts" へ。list の集合と残りの assertion は同じ |
+| **G7** | marker が loader と子で 1、入れ子の run の verdict 行が直接の run と一致、install 失敗で 97 | 性質は変更なし (verdict 行の列は直列で決定的、time 行と wall 行は prefix の外)。97 の assertion の文言は新しい verdict 行 (`<member>: loader exited 97 without a result`) に合わせる |
+| **G11** (2 本) | loader が member の前に regime key と guard を復元する | 性質を「member の process 内の変更は他の member に届かない」に言い直す (test 名も)。fixture (mutator と checker、undo と connect) と leak control はそのまま。SM1 を殺す pin の 1 つになる |
+| **G14** | 前半: chained sitecustomize が marker を上げると 98。後半: 前の member が上げた marker を次の member の count test が見る | 前半は変更なし。後半は 2 つに分ける: (a) 2 member で、bump した member の次の member の count test は **緑** (別 process、SM1 を殺す)。(b) 1 member の中で bump する test の後の count test は **red** (loader は member の中で marker を戻さない) |
+| **P10** | sibling member が親 directory を `sys.path` に入れても、同名の別 file ではなく本物が走る | sibling の変更は別 process なので届かなくなり、今の形は name-import の変異を殺せない。形を替える: `PYTHONPATH` に後置した directory の chained `sitecustomize` が、member の stem と同名で緑の module を起動時に `sys.modules` に入れる (G8 と同じ「後置の sitecustomize」の経路)。path から load する loader では本物 (失敗する) が走って red、名前で import する変異 (SM12) では偽物が走って緑 |
+| **Q1** | 全 member が count 付きで名指し | 変更なし (正規表現は `ok   <m>: <n> test(s) passed` の行で、位置に依らない) |
+| **Q9** | 非再帰、test id はちょうど 1 回 | 変更なし |
+| **P6** | pin file の集合が閉じている | `PIN_FILES` に `scripts/test_python_suites_member.py` を足す (P6 の完全性の検査が要求する) |
+| **G9** | 全 launch が `_launch` を通り、regime を変える launch は名前付き | 変更なし |
+| DM / FM | Step 1 の変異 | 変更なし |
+
+### §6.2 新しい pin (すべて `scripts/test_python_suites_member.py`)
+
+| Pin | 性質 (§2) | 形 (control 付き) |
+|---|---|---|
+| **Q14** | J1: 1 member 1 interpreter | 同じ root の `a` と `b`。`a` は `sys` の属性に印を付け、regime 以外の環境変数を立て、cwd を変え、`os.getpid()` を pin が渡した directory に書く。`b` は印と変数が無いこと、cwd が repo root であること、自分の pid が `a` の pid と違うことを assert。**leak control**: 同じ snippet を 1 member の 2 test に入れると red (検出器が漏れを見られる) |
+| **Q17** | J2: member ごとの regime | 同じ root の `a` と `b`。各 member は `XDG_CACHE_HOME` が存在して空であることを assert して印の file を書く (`b` は `a` の印を見ない)。両者の `XDG_CACHE_HOME` が違う (pin が渡した directory に書いた値で比べる)。proxy: 両者の `http_proxy` の port が同じで、member がその port に bind を試みて `EADDRINUSE`。**control**: run が終わった後、pin 自身が同じ port に bind できる (port は run の外では保持されない) |
+| **Q18** | J4: 失敗の帰属 | 同じ root の `a` (import 中に `os._exit(3)`)、`b` (緑)、別の root の `c` (緑)。run は red で `FAIL a: loader exited 3 without a result` を名指し、`b` と `c` は `ok` 行を持つ |
+| **Q21** | J4: 報告の形 | 同じ root の `a` (2 test) と `b` (1 test)。stdout の行の順が: root の見出し → `a` の test 行 2 本 → `a` の ok 行 → `a` の time 行 → `b` の test 行 → `b` の ok 行 → `b` の time 行 → GREEN → wall 行。time 行は member ごとにちょうど 1 回で、形は `python-suites: time <m> <数字>.<1 桁>`。time 行と wall 行は `G7_VERDICT_PREFIXES` のどれでも始まらない |
+
+### §6.3 変異 (SM、DM と同じ形)
+
+DM の規則に従う: (id, file, find, replace, 殺す pin)。find の文字列は live の file にちょうど 1 回ある (stale な行は red)。
+置換を scratch の写しに書き、殺す pin の場面を mutant の scratch で走らせて fail することを assert する。1 つの test が SM の
+id の列を assert する。find / replace の文字列は実装が決める (mechanism の詳細なので)。id は draft 1 の番号を保ち、PR-b の
+番号と重ならない (PR-b: SM2〜SM5、SM9〜SM11、SM13、SM16〜SM18)。
+
+| Id | 変異 (振る舞い) | 殺す pin |
+|---|---|---|
+| SM1 | root ごとに 1 loader に戻す (2 member を 1 interpreter に) | Q14、G11 (2 本)、G14 (a) |
+| SM6 | `XDG_CACHE_HOME` を root ごとに共有 | Q17 |
+| SM7 | proxy の port を今の `closed_local_port` のように閉じて手放す | Q17 |
+| SM8 | loader に regime ではなく driver の環境を渡す (member ごとの regime を落とす) | G1、G6 (既存の plant が member ごとに走る) |
+| SM12 | member を path でなく名前で import する | P10 (§6.1 の新しい形) |
+| SM14 | loader が結果なしに終わったら同じ root の残りを走らせない | Q18 |
+| SM15 | verdict 行を root の全 member の後にまとめて出す (今の形) | Q21 |
+
+---
+
+## §7 Layering check / scope
+
+**VM host/ / ECS-native**: 対象外 (`crates/` に触れない)。
+
+**変更する file** (実装 PR の `git diff --name-only origin/main...HEAD` の見込み): `scripts/python-suites.sh`、
+`scripts/test_python_suites_driver.py`、`scripts/test_python_suites_regime.py`、`scripts/test_python_suites_member.py` (NEW)、
+`scripts/python_suites_fixtures.py`、`.github/workflows/ci.yml` (comment だけ)、
+`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md` (改訂注記)、この memo と umbrella (landing の記録)。
+`scripts/test_python_suites_ci.py` は変わらない見込み (ci.yml の構造を変えないので)。
+
+**1000 行**: `wc -l` (2026-12-07): `scripts/python-suites.sh` 830、`scripts/test_python_suites_driver.py` 806、
+`scripts/test_python_suites_regime.py` 853、`scripts/python_suites_fixtures.py` 309。driver は `_restore_regime` と table の
+削除で減り、member の loop と time 行で増える。実装の途中でどれかが 1000 行を越える見込みになったら、越える前に止めて
+driver に報告する (分割の seam は driver 側の判断)。
+
+**One issue, one way**: 実行単位は member の 1 種類。root ごとの loader と member ごとの loader は共存しない (umbrella §5.3)。
+
+---
+
+## §8 Budget — 測定と timeout
+
+**条件** (user の global 規則に従う): checkout = final head (sha を記録)。python = pin の install を絶対 path で PATH の先頭に
+置き、mise は呼ばない。測定の process は同時に 1 本。review の agent や他の測定と同時に走らせない。
+
+| Run | 内容 | 回数 | 合格 |
+|---|---|---|---|
+| **Ra1** | `bash scripts/python-suites.sh` 単独、local | 1 回 | GREEN (§5 行 8 が live tree で 0 件) |
+| **Ra2** | 実装 PR の GitHub run の `tools` job | final head の run | GREEN |
+
+記録するもの: 各 run の wall 行と member ごとの time 行。Ra1 は M1 (a) の member ごとの時間
+(`m1-2026-12-07/m1a.log`) と並べ、member ごとの比を出す — interpreter の起動の増分と、§4.2 の stated (約 8 s の倍数の増分) を
+見るため。合計が M1 (a) の 787 s より明らかに延びた時 (目安: 1.1 倍を越える) は、member ごとの比を添えて driver に返す。
+
+**`tools` の timeout の再導出**: ci.yml の規則 (「a PR that adds suite cost re-derives `timeout-minutes` in the same PR from its
+own run of this job」) に従う。Ra2 の end-to-end の時間 t 分から `ceil(4 × t)` を計算し、22 を越えなければ 22 のまま
+(raise-only、comment の PR #586 の行の先例)。comment に 1 行足す: PR 番号、run id、end-to-end の秒、
+`ceil(4 × t) = k, not above 22, so the value stays 22` (越えた時は値を上げてその導出を書く)。
+
+---
+
+## §9 Edge-dense assessment
+
+program 全体は edge-dense (umbrella §2: 8 つの不変条件、28 組) で、PM 1639 が umbrella + per-PR plan に分けた。この memo は
+その per-PR slice で、この PR の 5 つの不変条件の 10 組を §2 に列挙した。実装前の `/elidex-plan-review` は必須。承認済みの
+umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
+
+---
+
+## §10 Open questions
+
+**PM への問い**: 0 件。
+
+**事実の確認**: この PR の実装の前に要るものは 0 件 (module 名の番号に依る読み手は §4.1 で確かめた)。umbrella §9 の FQ1 と FQ3
+は PR-b のもの。
+
+---
+
+## §11 Defer slots + per-PR ≤3 audit
+
+**0 件**。§4.2 の stated (失敗の形が platform 依存) は範囲の明示で、欠陥ではない (regime の主張は「proxy 経由の接続が成功
+しない」で、それは保たれる)。中断の扱い (§5 行 9) は defer ではなく PR-b の scope で、受け側は PR-b plan §4.3。
+
+---
+
+## §12 Exit criterion
+
+1. **Green**: Ra1 と Ra2 が緑。
+2. **pin**: §6.1 の変更と §6.2 の Q14・Q17・Q18・Q21 が緑、§6.3 の 7 つの変異が全部殺される。
+3. **§5 行 8 が live tree で 0 件**: Ra1 が緑であること。
+4. **header**: step 4・Environment half の文言が §4 の案文どおり、G6 が新しい目印で緑。
+5. **tree**: `_restore_regime`・`GUARD_TABLE`・`_TABLE` が `scripts/python-suites.sh` に無い
+   (`/usr/bin/grep -c '_restore_regime\|_TABLE' scripts/python-suites.sh` が 0。対照: origin/main では 7 行)。
+6. **umbrella の前提**: umbrella §2 の「PR-b が PR-a の終わりの状態に置く前提」の 5 項が成り立つ。
+7. **記録**: §8 の数字と timeout の行が PR に揃っている。A-iii memo の改訂注記が入っている。
+
+---
+
+## §13 Coordination
+
+相手の一覧は umbrella §6。**lane の事実は導出する** (A-iii memo §13 の形): landing の前に全 open PR を走査する。
+
+```sh
+gh pr list --state open --limit 200 --json number --jq '.[].number' | while read n; do git fetch -q origin "refs/pull/$n/head" && git diff --stat origin/main...FETCH_HEAD -- scripts/python-suites.sh 'scripts/test_python_suites_*.py' scripts/python_suites_fixtures.py .github/workflows/ci.yml ':(glob)**/test_*.py' | sed "s/^/#$n /"; done
+```
+
+新しい `test_*.py` を足す PR は、この PR の後では自分の interpreter で走る。その member が同じ root の前の member の副作用に
+依っていれば、その PR の `tools` job が red になる (§5 行 8)。走査で見つかった PR は umbrella §6 に行を足す。
+
+**Landing checklist**
+
+1. 上の走査を再実行する。
+2. §12 を全部満たす。
+3. landing を PM に報告する: §8 の数字、time 行の log の場所 (PR-b の見積りの入力)。
+
+---
+
+## §14 Provenance
+
+- Draft 1 (2026-12-07、`d93bdec7`): 1 本の memo (`docs/plans/2026-12-tools-test-parallel-members.md`) の §4.1〜§4.4・§4.6 の
+  一部、pin の §6.1、Q14・Q17・Q18、SM1・SM6・SM7・SM8・SM12。
+- Draft 2 (2026-12-07): PM 1639 で per-PR plan に分けた。draft 1 からの変更: 出力の捕獲を PR-b へ (umbrella §5.5 の 1)、
+  module 名の番号を消す (§4.1)、proxy の port の前提を測定で直す (§4.2、[C4])、Q21・SM14・SM15 を足す、Q17 の control を
+  「run の後に bind できる」に替える、timeout の再導出をこの PR にも置く (§8)、F2 を §5 に畳む。
