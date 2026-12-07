@@ -190,14 +190,15 @@ J1〜J8 は 1 つの観測 (driver の run が set 全体を隔離して offline
 | # | Slice | Primary module(s) | Slot | Tier | Deps |
 |---|---|---|---|---|---|
 | 1 | **PR-a — member ごとの interpreter (直列のまま)。** J1・J2 を成立させ、J4 の形と帰属を直列の下で成立させる。`_restore_regime` と guard の table を削除する。plan = [PR-a plan](2026-12-tools-test-parallel-members-pr-a-member-interpreter.md)。Acceptance: その §12 (exit criterion) | `scripts/python-suites.sh`、`scripts/test_python_suites_{driver,regime}.py`、`scripts/test_python_suites_member.py` (NEW)、`scripts/python_suites_fixtures.py` | — | T1 | — |
-| 2 | **PR-b — 上限 J の並列、捕獲と解放の順、中断と tmp の所有、予算。** J3・J5・J6 を成立させ、J4 を J > 1 の下で保つ。plan = [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md)。Acceptance: その §12 (exit criterion) | `scripts/python-suites.sh`、`scripts/test_python_suites_sched.py` (NEW)、`scripts/python_suites_fixtures.py`、`.github/workflows/ci.yml` (comment) | — | T1 と T2 | 1 |
+| 2 | **PR-b — 上限 J の並列、捕獲と解放の順、中断と tmp の所有、予算。** J3・J5・J6 を成立させ、J4 を J > 1 の下で保つ。plan = [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md)。Acceptance: その §12 (exit criterion) | `scripts/python-suites.sh`、`scripts/test_python_suites_sched.py` (NEW)、`scripts/test_python_suites_member.py` (Q14・Q17 (c2)・Q21、PR-b plan §6.1)、`scripts/python_suites_fixtures.py`、`.github/workflows/ci.yml` (comment)、A-iii memo (改訂注記) | — | T1 と T2 | 1 |
 
 ### §5.2 切り方の根拠
 
 境界は不変条件の軸に沿う。PR-a は **隔離の軸** (member の process が何であり、何の下で始まるか — J1・J2 と、その単位での
 報告の形)。PR-b は **時間の軸** (いつ、いくつ同時に走り、どう止まり、いくらかかるか — J3・J5・J6・J8 と、並列の下での J4)。
 2 つの軸は観測が別である: PR-a の pin は J を知らず (`PYSUITES_JOBS` は PR-a に存在しない)、PR-b の pin は member の process の
-中身を見ない (在席の file・出力の順・PID だけを見る)。持ち主はどちらも CI/tools lane で、分野の境界をまたがない。
+中の regime (J2 の主張) を見ない (在席の file・出力の順・PID と、scheduler と中断に関わる 2 点だけを見る: member の環境に
+`PYSUITES_JOBS` が無いこと (PR-b plan Q20) と、`KeyboardInterrupt` の時点で tmp が在ること (同 Q22 (2)))。持ち主はどちらも CI/tools lane で、分野の境界をまたがない。
 
 A-iii memo §9 の「分けると script とその唯一の観測が離れる」理由はここでは成り立たない: 各 slice が自分の pin という観測を
 持つ。
@@ -238,7 +239,8 @@ J6・J8、§4.5・§4.7・§4.8・§8、Q15・Q16・Q19・Q20) を、中身が�
    PR-b が書き足す)。負荷の測定 (R1〜R4) と local の critical path は PR-b だけ。
 4. **新しい pin の file を 2 本に。** draft 1 は Q14〜Q20 を 1 本 (`test_python_suites_sched.py`) に置いた。PR-a の pin
    (Q14・Q17・Q18) は scheduler の pin ではないので `scripts/test_python_suites_member.py` (NEW、PR-a) に、PR-b の pin は
-   `scripts/test_python_suites_sched.py` (NEW、PR-b) に置く。どちらも既存の pin file (806 行と 853 行) を 1000 行に近づけない。
+   `scripts/test_python_suites_sched.py` (NEW、PR-b) に置く。どちらも既存の pin file (`test_python_suites_driver.py` と `test_python_suites_regime.py`。PM 1639 の時点で 806 行と 853 行、
+`278a6d62` で 836 行と 889 行) を 1000 行に近づけない。
 
 加えて、draft 1 に無かった機構が 1 つ入った: F3 ([C1]) が draft 1 §4.7 の前提 (bash が driver を待ってから EXIT trap で tmp を
 消す) を崩したので、PR-b は tmp の所有を driver に移す (PR-b plan §4.3)。これは J5 の中で、分け方は変えない。
@@ -251,7 +253,7 @@ J6・J8、§4.5・§4.7・§4.8・§8、Q15・Q16・Q19・Q20) を、中身が�
 |---|---|---|
 | **A-iii memo** (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`、plan of record) | step 4、Environment half、G11 / G14 / P10 の行、pin の file 数 | 各 PR が改訂注記で書き換える (python-pin PR-1 の先例と同じ形)。正準形を別々に決めない — header が SSoT、A-iii memo はその記録 |
 | **python-pin program** (`docs/plans/2026-10-python-pin-umbrella.md`、PR-2a `docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md`、PR-2) | githooks の member (set の一部) とその時間、header の Step 1 の区間、`tools` の timeout の再導出 (PR-2 も再導出する) | header の文面は重ならない (この program は step 4 と regime と bash 部の最後の行、python-pin は Step 1)。timeout の行は後に入る PR が自分の run から足す (raise-only)。**編集する file は重なる**: PR-2 (plan `375369ec`、未 push) の実装と PR-a は、`scripts/test_python_suites_driver.py`・A-iii memo・`ci.yml` の `tools` の comment を両方が編集する。後に入る側が rebase で文面を合わせる (PR-a plan §13) |
-| **ci-lock** (CI/tools lane、`tools` に Q / R 群と mutation proof の suite を足す予定) | `tools` の set と時間、ci.yml の `tools` comment | どちらが先でも、後の PR が final head で測り直す |
+| **ci-lock** (CI/tools lane、plan `78a78c4f`、`tools` に Q / R 群と mutation proof の suite の member 4 本を足す予定。signal・SIGKILL・hold-until-told の子・`start_new_session` を使う) | `tools` の set と時間、ci.yml の `tools` comment。PR-b の process の木の変更 (PR-b plan §5 行 7: loader は自分の session、SIGINT の handler は `default_int_handler`) — `start_new_session` の子は driver の中断の signal を受けないので member が自分で止める (同 §4.3 の限界 (i))。PR-b plan §4.5 の後から足す member の要求 ((a) temp の state dir、(b) 待ちのある member の nextest と同時の run) | どちらが先でも、後の PR が final head で測り直す。process の木と §4.5 の要求は PR-b plan §13 |
 | **案 3 / 案 4** (ci-speed の design §6) | `mise.toml` の `tasks.ci`、既定の J | この program は `mise.toml` に触れない。既定の J (= CPU の半分、PR-b plan §4.1) は、今の `tasks.ci` の形 (cargo の task と `tools-test` が同時に走る) の下で PR-b の R2 / R3 が確かめたもの。案 3 / 案 4 が `tasks.ci` の形を変えるなら、その PR が自分の final head で R3 を回し直す (architect r1 の注 (2)) |
 | **ADR / docs/design / docs/architecture** | 無い (`git grep -l -i 'python-suites\|tools-test' -- docs/design docs/architecture` は 0 件、2026-12-07。対照: 同じ式を `-- scripts .github` に向けると hit する) | — |
 
