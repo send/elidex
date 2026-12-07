@@ -336,7 +336,8 @@ offline) は変えない。
 | **Q21** (PR-a) | 報告の行の順 | jobs 行の位置 (set 行の後) を足す。残りは同じ |
 | **P6** | pin file の集合が閉じている | `PIN_FILES` に `scripts/test_python_suites_sched.py` を足す |
 | **G9** | 全 launch が `_launch` を通る | 変更なし。Q19 の launch も `_launch` を通す (signal を送る間の callback を `_launch` が受ける形などは実装が選ぶ) |
-| G11・G14・P10・Q17・Q18 | (PR-a plan §6) | 変更なし |
+| G11・G14・P10・Q18 | (PR-a plan §6) | 変更なし |
+| **Q17** (PR-a) | (c2): run の後に、run が使った port を再 bind できる | **PR-a からの受け取り** (PR-a の `/code-review` と `/elidex-review` Axis 3、2026-12-07): run が閉じた port を他の process が再 bind の前に取ると `EADDRINUSE` で red になる (driver と無関係)。J 並列と census (a) の kernel が選ぶ port で起きやすくなる。PR-b の plan-review で、(c2) の確かめ方 (再 bind を外す・取り合いを区別する・別の観測に替える) を決める。それまで (i)〜(iii) は変更なし |
 
 ### §6.2 新しい pin (すべて `scripts/test_python_suites_sched.py`)
 

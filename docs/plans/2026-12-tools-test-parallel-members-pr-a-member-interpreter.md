@@ -406,7 +406,8 @@ umbrella の下で plan-review を通れば終端の単位 (umbrella §5.4)。
 
 ## §11 Defer slots + per-PR ≤3 audit
 
-**0 件**。§4.2 の stated (失敗の形が platform 依存) は範囲の明示で、欠陥ではない (regime の主張は「proxy 経由の接続が成功
+**0 件** (slot としては)。PR の間の受け渡しが 1 件: Q17 (c2) の再 bind の取り合い (run が閉じた port を他の process が先に取ると
+red) は、PR-b の plan §6.1 の Q17 の行が受ける (J 並列で起きやすくなるため。test の (c2) の comment にも同じ受け先を書いた)。§4.2 の stated (失敗の形が platform 依存) は範囲の明示で、欠陥ではない (regime の主張は「proxy 経由の接続が成功
 しない」で、それは保たれる。bind の成否は主張に含めない)。(§6.3 の「SM にしないもの」は draft 4 で 0 件になった。保持側の option は Q23 が守る。)**既存の slot への影響**: `#11-aiii-gate-tamper-hardening` の項目 (7) のうち reload / monkeypatch の経路は、member
 ごとの process で構造上無くなる。chained `sitecustomize` の経路は残る (§4.6)。slot は閉じない。台帳の文言の更新は landing
 の報告で PM に出す。中断の扱い (§5 行 9) は defer ではなく PR-b の scope で、受け側は PR-b plan §4.3。

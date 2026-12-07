@@ -261,7 +261,9 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
 
     def test_Q17_iii_no_connection_to_the_held_port_succeeds_for_any_binder(self):
         self.q17_iii_scene()
-        # (c2) the port is not held outside the run.
+        # (c2) the port is not held outside the run. Known race: another process can take the freed
+        # port before this re-bind (EADDRINUSE, red for a reason outside the driver). Receiver: the
+        # PR-b plan §6.1 Q17 row (J-wide parallelism makes it likelier), decided at PR-b's plan-review.
         out = self.out_dir()
         s = self.scratch({"q17c/test_a.py": Q17_CACHE % "a"})
         self.assertGreen(self.run_with_out(s, out))

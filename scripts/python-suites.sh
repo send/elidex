@@ -542,7 +542,11 @@ def run(root, tmp):
                             result = json.load(f).get(m)
                     except (OSError, ValueError, AttributeError):
                         result = None  # unreadable or not a dict: the member fails, the run goes on
-                if not isinstance(result, dict):
+                if not (
+                    isinstance(result, dict)
+                    and isinstance(result.get("passed"), int)
+                    and isinstance(result.get("problems"), list)
+                ):
                     result = None
                 if result is None:
                     failures.append(
