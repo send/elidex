@@ -84,9 +84,10 @@
 # claim is that no connection to it succeeds during the run (how it fails -- refused
 # or timed out -- is the platform's), not that no other socket can bind the port.
 #
-# Behaviour half -- the socket guard, `scripts/python_suites_guard.py` installed as
-# `sitecustomize.py` in the guard directory, so it is installed at interpreter
-# startup in the loader and in every Python child that inherits the regime. In a guarded process these fail with an
+# Behaviour half -- the socket guard, `scripts/python_suites_guard.py` copied to
+# `sitecustomize.py` in the guard directory (a missing guard file stops the run),
+# so it is installed at interpreter startup in the loader and in every Python
+# child that inherits the regime. In a guarded process these fail with an
 # OSError whose message starts "python-suites offline regime:":
 #   socket.socket.connect, socket.socket.connect_ex (every family except AF_UNIX:
 #   AF_INET, AF_INET6 and any family not known here are denied; AF_UNIX is local
