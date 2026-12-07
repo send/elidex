@@ -7,40 +7,54 @@ Q23 (the held socket's shape), Q24 (a displaced guard entry is refused) and the 
 SM1 / SM6 / SM7 / SM14 / SM15 / SM19 / SM20 / SM21 / SM22
 (the table is `python_suites_fixtures.SM_MUTANTS`; SM1 / SM8 / SM12 are also killed by pins in
 the regime and driver files, and SM26 only by a pin in the driver file). Every driver-executing pin builds a scratch git repository.
+PR-b (plan docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md §6.1) set J
+explicitly in Q14, made Q17 (c2) an event check and added the jobs line to Q21; the closed list of
+SM_MUTANTS is checked here, against every pin file's kill tests (§6.3).
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import os
+import re
 import socket
 import unittest
 
-from python_suites_fixtures import G7_VERDICT_PREFIXES, SM_MUTANTS, DriverCase, PASSING, load_driver_module
+from python_suites_fixtures import (
+    G7_VERDICT_PREFIXES,
+    PIN_FILES,
+    REPO,
+    SCRATCH_HELPERS,
+    SM_MUTANTS,
+    DriverCase,
+    PASSING,
+    load_driver_module,
+)
 
 # ---------------------------------------------------------------------------
 # Q14: one member, one interpreter.
 
-Q14_MARK = """
-import os
+Q14_MARK = SCRATCH_HELPERS + """
 import sys
 import unittest
-
-OUT = os.environ["PYSUITES_PIN_OUT"]
 """
 
+# The pid file goes through write_atomic (a temporary name, then os.replace): with J = 2 the
+# checker may open it the moment it appears, and must never read it empty.
 Q14_SET = """\
         sys._python_suites_pin_mark = "set"
         os.environ["PYSUITES_PIN_VAR"] = "set"
         os.chdir("/")
-        with open(os.path.join(OUT, "pid"), "w") as f:
-            f.write(str(os.getpid()))
+        write_atomic("pid", str(os.getpid()))
 """
 
+# With J = 2 the two members start together: the checker waits (cap H) for the setter's pid file.
 Q14_CHECK = """\
         self.assertIsNone(getattr(sys, "_python_suites_pin_mark", None))
         self.assertNotIn("PYSUITES_PIN_VAR", os.environ)
         self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(os.environ["PYSUITES_PIN_REPO"]))
+        wait_for("pid", CAP, "the checker waits for the setter's pid file")
         with open(os.path.join(OUT, "pid")) as f:
             self.assertNotEqual(f.read(), str(os.getpid()))
 """
@@ -69,12 +83,9 @@ class Leak(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Q17: per-member regime.
 
-Q17_CACHE = """
-import json
-import os
+Q17_CACHE = SCRATCH_HELPERS.replace("%", "%%") + """
 import unittest
 
-OUT = os.environ["PYSUITES_PIN_OUT"]
 NAME = %r
 
 
@@ -84,8 +95,9 @@ class C(unittest.TestCase):
         self.assertTrue(os.path.isdir(d))
         self.assertEqual(os.listdir(d), [])
         open(os.path.join(d, "mark"), "w").close()
-        with open(os.path.join(OUT, NAME + ".json"), "w") as f:
-            json.dump({"xdg": d, "port": os.environ["http_proxy"].rsplit(":", 1)[1]}, f)
+        port = os.environ["http_proxy"].rsplit(":", 1)[1]
+        # pid and pgid for (c2): the loader is its own process group's leader (header INTERRUPTION).
+        write_atomic(NAME + ".json", json.dumps({"xdg": d, "port": port, "pid": os.getpid(), "pgid": os.getpgrp()}))
 """
 
 Q17_PROBE = (
@@ -196,6 +208,8 @@ Q18_EXIT = "import os\n\nos._exit(3)\n"
 Q21_A = PASSING + "\n    def test_two(self):\n        pass\n"
 
 ORDERED = (
+    r"^python-suites: 2 member\(s\) in 1 root\(s\); \d+ tracked \.py parsed$",
+    r"^python-suites: jobs [12] \((PYSUITES_JOBS|process_cpu_count\(\)=(\d+|None))\)$",
     r"^python-suites: root q21 \(2 member\(s\)\)$",
     r"^python-suites: test ok q21/test_a\.py::T\.test_passes$",
     r"^python-suites: test ok q21/test_a\.py::T\.test_two$",
@@ -221,15 +235,20 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
     def out_dir(self):
         return self.tmpdir("python-suites-pin-out-")
 
-    def run_with_out(self, s, out):
-        return s.run({"PYSUITES_PIN_OUT": str(out), "PYSUITES_PIN_REPO": str(s.dir)})
+    def run_with_out(self, s, out, jobs=None):
+        env = {"PYSUITES_PIN_OUT": str(out), "PYSUITES_PIN_REPO": str(s.dir)}
+        if jobs is not None:
+            env["PYSUITES_JOBS"] = str(jobs)
+        return s.run(env)
 
     def q14_scene(self):
-        out = self.out_dir()
-        s = self.scratch({"q14/test_a.py": Q14_A, "q14/test_b.py": Q14_B})
-        self.assertGreen(self.run_with_out(s, out))
+        # Every form sets J (PR-b plan §6.1 Q14): one member at a time, two at once (the checker
+        # waits for the setter's pid file), and the leak control (one member) one at a time.
+        for jobs in (1, 2):
+            s = self.scratch({"q14/test_a.py": Q14_A, "q14/test_b.py": Q14_B})
+            self.assertGreen(self.run_with_out(s, self.out_dir(), jobs))
         leak = self.scratch({"q14l/test_leak.py": Q14_LEAK})
-        self.assertRed(self.run_with_out(leak, self.out_dir()), "Leak.test_b_checks")
+        self.assertRed(self.run_with_out(leak, self.out_dir(), 1), "Leak.test_b_checks")
 
     def test_Q14_one_member_one_interpreter(self):
         self.q14_scene()
@@ -261,16 +280,19 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
 
     def test_Q17_iii_no_connection_to_the_held_port_succeeds_for_any_binder(self):
         self.q17_iii_scene()
-        # (c2) the port is not held outside the run. Known race: another process can take the freed
-        # port before this re-bind (EADDRINUSE, red for a reason outside the driver). Receiver: the
-        # PR-b plan §6.1 Q17 row (J-wide parallelism makes it likelier), decided at PR-b's plan-review.
+        # (c2) nothing of the run outlives it, checked as an event that does not depend on who binds
+        # the freed port next (the check PR-b plan §6.1's Q17 row decided): once the scratch driver
+        # has returned (`_launch` reaped it), the loader's process group is gone. The loader must
+        # lead its group first -- otherwise killpg(pid, 0) is ESRCH while it lives, a vacuous pass.
+        # Outside the check: a descendant that left the group (header INTERRUPTION's stated limit);
+        # this member starts none, and the held socket is the driver's alone (not inherited).
         out = self.out_dir()
         s = self.scratch({"q17c/test_a.py": Q17_CACHE % "a"})
         self.assertGreen(self.run_with_out(s, out))
-        port = int(json.loads((out / "a.json").read_text())["port"])
-        after = socket.socket()
-        self.addCleanup(after.close)
-        after.bind(("127.0.0.1", port))
+        ids = json.loads((out / "a.json").read_text())
+        self.assertEqual(ids["pgid"], ids["pid"], ids)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(ids["pid"], 0)
 
     def q18_scene(self):
         s = self.scratch(
@@ -290,7 +312,7 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
         code, out = s.run()
         self.assertEqual(code, 0, out)
         lines = [l for l in out.splitlines() if l.startswith("python-suites: ")]
-        lines = [l for l in lines if "python3 -VV" not in l and "member(s) in " not in l]
+        lines = [l for l in lines if "python3 -VV" not in l]
         self.assertEqual(len(lines), len(ORDERED), out)
         for line, pattern in zip(lines, ORDERED):
             self.assertRegex(line, pattern)
@@ -347,10 +369,25 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
     def test_Q24_a_displaced_guard_entry_is_refused_before_the_member_is_imported(self):
         self.q24_scene()
 
+    def test_SM_table_is_closed_over_the_pin_files(self):
+        # The one table, closed (PR-b plan §6.3): its ids are exactly the union of the ids the pin
+        # files' kill tests name. One id may be killed in several files (SM1: member and regime).
+        named = {}
+        for rel in PIN_FILES:
+            if not os.path.basename(rel).startswith("test_"):
+                continue  # the helper modules hold the table, they kill nothing
+            tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.fullmatch(r"SM\d+", n.value):
+                    named.setdefault(n.value, set()).add(os.path.basename(rel))
+        self.assertEqual(sorted(SM_MUTANTS, key=lambda m: int(m[2:])), list(SM_MUTANTS))
+        self.assertEqual(set(named), set(SM_MUTANTS), named)
+        # PR-b's eleven: each is killed in exactly one of the scheduling and interruption pin files.
+        files = {"test_python_suites_sched.py", "test_python_suites_interrupt.py"}
+        for mid in ("SM2", "SM3", "SM4", "SM5", "SM9", "SM10", "SM11", "SM13", "SM16", "SM17", "SM18"):
+            self.assertEqual(len(named.get(mid, set()) & files), 1, (mid, named.get(mid)))
+
     def test_SM_mutants_are_killed(self):
-        self.assertEqual(
-            list(SM_MUTANTS), ["SM1", "SM6", "SM7", "SM8", "SM12", "SM14", "SM15", "SM19", "SM20", "SM21", "SM22", "SM26"]
-        )
         # The live-driver run of each scene is its own pin above. SM8 is killed by G1 / G6 and
         # SM12 by P10 and SM26 by P5b (regime and driver files); SM1 is also killed there, by G11 and G14 (a).
         # SM19 is killed by Q23 alone (Q17 (iii) does not see the option on macOS), SM20 by

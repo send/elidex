@@ -1,6 +1,6 @@
 """Shared fixtures for the python-suites pins (slice A-iii, memo §6).
 
-Imported by the four pin files (`test_python_suites_{driver,regime,member,ci}.py`).
+Imported by the six pin files (`test_python_suites_{driver,regime,member,sched,interrupt,ci}.py`).
 This module is NOT a set member and defines no `unittest.TestCase` subclass:
 the driver's complement check (a) fails any tracked non-`test_*.py` file that
 does, so `DriverCase` is a plain mixin that each pin class combines with
@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import json
 import os
 import posixpath
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import types
 from pathlib import Path
 
@@ -41,6 +44,8 @@ PIN_FILES = (
     "scripts/test_python_suites_driver.py",
     "scripts/test_python_suites_regime.py",
     "scripts/test_python_suites_member.py",
+    "scripts/test_python_suites_sched.py",
+    "scripts/test_python_suites_interrupt.py",
     "scripts/test_python_suites_ci.py",
     "scripts/python_suites_fixtures.py",
     "scripts/python_suites_readers.py",
@@ -165,7 +170,11 @@ def regime_changes(env, ref=None):
     return changed
 
 
-def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT):
+def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None):
+    """Run `argv` in its own session and return (exit status, combined output). `during(proc)`,
+    if given, runs once the process has started (e.g. to signal it). On any exception -- a timeout
+    or `during` failing -- the process group gets SIGINT, the driver's grace plus a margin, then
+    SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
         raise AssertionError(
@@ -183,13 +192,20 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT):
         start_new_session=True,
     )
     try:
+        if during is not None:
+            during(proc)
         stdout, _ = proc.communicate(timeout=timeout)
     except BaseException:
-        try:
-            os.killpg(proc.pid, 9)
-        except OSError:
-            pass
-        proc.communicate()
+        for sig, wait in ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None)):
+            try:
+                os.killpg(proc.pid, sig)
+            except OSError:
+                pass
+            try:
+                proc.communicate(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
         raise
     return proc.returncode, stdout.decode("utf-8", "replace")
 
@@ -203,13 +219,14 @@ class Scratch:
         self.dir = case.tmpdir("python-suites-pin-")
         (self.dir / "scripts").mkdir()
         # A source mutant (the SM tests) sets `case.driver_override` to the mutated text of
-        # scripts/python_suites_driver.py; scripts/python-suites.sh is always the live one.
-        shutil.copy(str(DRIVER), str(self.dir / "scripts" / "python-suites.sh"))
-        override = getattr(case, "driver_override", None)
-        if override is None:
-            shutil.copy(str(DRIVER_PY), str(self.dir / DRIVER_PY.relative_to(REPO)))
-        else:
-            (self.dir / DRIVER_PY.relative_to(REPO)).write_text(override, encoding="utf-8")
+        # scripts/python_suites_driver.py and `case.shell_override` to that of
+        # scripts/python-suites.sh (None: the live file).
+        for src, attr in ((DRIVER, "shell_override"), (DRIVER_PY, "driver_override")):
+            override = getattr(case, attr, None)
+            if override is None:
+                shutil.copy(str(src), str(self.dir / src.relative_to(REPO)))
+            else:
+                (self.dir / src.relative_to(REPO)).write_text(override, encoding="utf-8")
         # The driver's Step 1 reads the pin and runs its reader from its own tree (scratch
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
@@ -232,15 +249,19 @@ class Scratch:
         out = self.git("ls-files", "-z", "--", DRV.MEMBER_PATHSPEC)
         return sorted(p for p in out.split("\0") if p)
 
-    def run(self, extra_env=None, purpose="driver"):
+    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore_sigint=False):
+        """The scratch driver; an `extra_env` value of None removes that key. `ignore_sigint`
+        starts the driver with SIGINT ignored (as a shell's background job is)."""
         e = base_env()
-        e.update(extra_env or {})
-        return _launch(
-            ["bash", self.dir / "scripts" / "python-suites.sh"],
-            env=e,
-            cwd=self.dir,
-            purpose=purpose,
-        )
+        for k, v in (extra_env or {}).items():
+            if v is None:
+                e.pop(k, None)
+            else:
+                e[k] = v
+        argv = ["bash", self.dir / "scripts" / "python-suites.sh"]
+        if ignore_sigint:
+            argv = [sys.executable, "-c", IGNORE_SIGINT_THEN_EXEC] + argv
+        return _launch(argv, env=e, cwd=self.dir, purpose=purpose, timeout=timeout, during=during)
 
     def baseline(self, member, extra_env=None):
         """G9: run one member outside the regime; it must be green."""
@@ -254,6 +275,112 @@ class Scratch:
             cwd=self.dir / rel,
             purpose="g9-baseline",
         )
+
+
+# The launcher `Scratch.run(ignore_sigint=True)` puts in front of the driver: it execs, so the
+# PID `_launch` started is still the driver's.
+IGNORE_SIGINT_THEN_EXEC = "import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_IGN); os.execvp(sys.argv[1], sys.argv[1:])"
+
+
+# ---------------------------------------------------------------------------
+# Shared by the scheduling and interruption pins (tools-test PR-b, plan §6 / §4.4): the hang cap,
+# the pid / mark files and the cleanup of the process groups a scratch run's members recorded.
+
+# The one hang cap of the live-driver path (plan §6): every wait for an event the driver causes.
+H = 120.0
+# The cap of a mutant run whose expected failure IS a hang (SM2, SM17), so each costs H_M, not H.
+H_M = 20.0
+
+# Source for scratch members (pasted in): files written under a temporary name, then `os.replace`d,
+# so a reader never sees a partial file; a wait that runs out fails as `hung: <what> after <cap> s`.
+SCRATCH_HELPERS = """
+import json
+import os
+import time
+
+OUT = os.environ["PYSUITES_PIN_OUT"]
+CAP = float(os.environ.get("PYSUITES_PIN_CAP", "%g"))
+
+
+def write_atomic(name, text):
+    path = os.path.join(OUT, name)
+    tmp = "%%s.%%d.tmp" %% (path, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def record_ids(name, **extra):
+    # The pin kills the recorded groups after the run (python_suites_fixtures.RecordedGroups).
+    write_atomic("ids-%%s.json" %% name, json.dumps(dict(extra, pid=os.getpid(), pgid=os.getpgrp())))
+
+
+def wait_for(name, cap, what):
+    path = os.path.join(OUT, name)
+    end = time.monotonic() + cap
+    while not os.path.exists(path):
+        if time.monotonic() > end:
+            raise AssertionError("hung: %%s after %%g s" %% (what, cap))
+        time.sleep(0.05)
+""" % H
+
+
+def wait_until(pred, cap, what):
+    """Wait for `pred()`; running out of `cap` is `AssertionError("hung: <what> after <cap> s")`."""
+    end = time.monotonic() + cap
+    while not pred():
+        if time.monotonic() > end:
+            raise AssertionError("hung: %s after %g s" % (what, cap))
+        time.sleep(0.05)
+
+
+def read_ids(out, name):
+    """The ids a scratch member recorded with `record_ids(name)` (after it has written them)."""
+    with open(os.path.join(str(out), "ids-%s.json" % name)) as f:
+        return json.load(f)
+
+
+class RecordedGroups:
+    """The process groups the members of one scratch run recorded (`ids-*.json` under `out`).
+
+    `prune` (after every launch returns) forgets the groups that no longer exist, so an ID kept is
+    one still alive, which the system does not reuse; `kill` (in the scene run's `finally`, assert
+    failures included) sends SIGKILL to every group kept. Only recorded IDs are signalled -- never a
+    name pattern -- and never this process's own group. An orphan left after the SIGKILL is
+    reaped by init."""
+
+    def __init__(self, out):
+        self.out = str(out)
+        self.pgids = set()
+
+    def record(self):
+        for name in os.listdir(self.out):
+            if name.startswith("ids-") and name.endswith(".json"):
+                try:
+                    with open(os.path.join(self.out, name)) as f:
+                        ids = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                for g in [ids.get("pgid")] + list(ids.get("child_pgids", [])):
+                    if isinstance(g, int) and g > 1 and g != os.getpgrp():
+                        self.pgids.add(g)
+
+    def prune(self):
+        self.record()
+        for g in sorted(self.pgids):
+            try:
+                os.killpg(g, 0)
+            except (ProcessLookupError, PermissionError):
+                self.pgids.discard(g)
+
+    def kill(self):
+        self.record()
+        for g in sorted(self.pgids):
+            try:
+                os.killpg(g, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        self.pgids.clear()
 
 
 # The driver's verdict-line prefixes (G7 in the regime pins, Q21 in the member pins).
@@ -309,18 +436,32 @@ class DriverCase:
     @contextlib.contextmanager
     def mutant(self, mid):
         """`Scratch` runs source mutant `mid` (SM_MUTANTS) inside the block, the live driver after it."""
-        self.driver_override = mutated_driver(mid)
+        texts = mutated_texts(mid)
+        self.driver_override, self.shell_override = texts[DRIVER_PY], texts[DRIVER]
         try:
             yield
         finally:
-            self.driver_override = None
+            self.driver_override = self.shell_override = None
 
-    def assertMutantKilled(self, mid, *scenes):
-        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`."""
+    def assertMutantKilled(self, mid, *scenes, hung=None):
+        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`. With
+        `hung`, the failure must also be that wait running out (`hung: <hung> after ...`)."""
         with self.mutant(mid):
             for scene in scenes:
-                with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
+                with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)) as cm:
                     scene()
+                if hung is not None:
+                    self.assertIn("hung: " + hung + " after", str(cm.exception), "%s: not killed by the hang" % mid)
+
+    def recorded_run(self, scratch, groups, extra_env, cap=H, **kw):
+        """One scratch run of a scheduling / interruption scene: `_launch`'s cap is `cap` (its timeout
+        is reported as the hang it is), and the members' recorded groups are pruned after it returns."""
+        try:
+            return scratch.run(extra_env, timeout=cap, **kw)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("hung: scratch run after %g s" % cap) from None
+        finally:
+            groups.prune()
 
     def assertBaselineGreen(self, scratch, member, extra_env=None):
         code, out = scratch.baseline(member, extra_env)
@@ -339,10 +480,13 @@ class T(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Source mutants of the member-interpreter driver (PR-a, memo §6.3): id -> ((find, replace), ...).
-# Every find occurs exactly once in the live scripts/python_suites_driver.py (`mutated_driver` asserts
-# it: a stale row is red).
+# Source mutants of the driver (tools-test PR-a and PR-b, their plans' §6.3): id -> ((find, replace), ...).
+# Every find occurs exactly once in the live scripts/python_suites_driver.py and
+# scripts/python-suites.sh together (`mutated_texts` asserts it: a stale row is red); the bash
+# part's mutant (SM13) is a row of the same table.
 # Each id is killed by pins in one of the pin files, which pick theirs from this one table.
+# The table is closed: its ids are exactly those the pin files' kill tests name
+# (test_python_suites_member.py).
 
 SM_MUTANTS = {
     # one interpreter per root again: the loader first runs the root's earlier members in-process
@@ -360,18 +504,38 @@ SM_MUTANTS = {
             "    # Loaded from its PATH",
         ),
     ),
+    # J is ignored: one member at a time
+    "SM2": (("len(live) < jobs", "len(live) < 1"),),
+    # no bound: every member at once
+    "SM3": (("len(live) < jobs", "len(live) < len(order)"),),
+    # blocks are released in the order members finish
+    "SM4": (
+        (
+            "            while rel in done:\n                result = release(rel)\n                rel += 1\n",
+            "            while False:\n                pass\n",
+        ),
+        ("                    del live[k]\n", "                    del live[k]\n                    release(k)\n                    rel += 1\n"),
+    ),
+    # a member's output is streamed, not held as a block
+    "SM5": (("stdout=f, stderr=subprocess.STDOUT,", "stdout=None, stderr=None,"),),
     # XDG_CACHE_HOME shared by the members of a root
     "SM6": (
         (
-            '                cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)\n                os.mkdir(cache_dir)\n',
-            '                cache_dir = os.path.join(tmp, "xdg-cache-" + rdir.replace("/", "_"))\n'
-            "                os.makedirs(cache_dir, exist_ok=True)\n",
+            '        cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)\n        os.mkdir(cache_dir)\n',
+            '        cache_dir = os.path.join(tmp, "xdg-cache-" + rdir.replace("/", "_"))\n'
+            "        os.makedirs(cache_dir, exist_ok=True)\n",
         ),
     ),
     # the proxy port is released as soon as it is read (the old closed_local_port)
     "SM7": (("        port = holder.getsockname()[1]\n", "        port = holder.getsockname()[1]\n        holder.close()\n"),),
     # the loader gets the driver's environment, not the member's regime
-    "SM8": (("env = regime_env(os.environ, guard_dir, port, cache_dir)", "env = dict(os.environ)"),),
+    "SM8": (("env = regime_env(base, guard_dir, port, cache_dir)", "env = dict(os.environ)"),),
+    # on a stop signal the driver leaves without stopping or reaping its loaders
+    "SM9": (("            stop_loaders(live)\n            live.clear()\n", "            live.clear()\n"),),
+    # PYSUITES_JOBS reaches the loaders
+    "SM10": (("    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)\n", ""),),
+    # a bad PYSUITES_JOBS silently falls back to the default
+    "SM11": (('        return None, "%s=%r is not a positive decimal integer" % (JOBS_VAR, raw)\n', "        raw = None\n"),),
     # a member is imported by its name, not loaded from its path
     "SM12": (
         (
@@ -383,14 +547,28 @@ SM_MUTANTS = {
             "        sys.modules[modname] = mod\n",
         ),
     ),
-    # a loader that ends without a result stops the rest of the root
-    "SM14": (("                say(verdict)\n", "                say(verdict)\n                if result is None:\n                    break\n"),),
-    # the verdict lines come after every member
+    # the shell runs the driver as its child again (no `exec`): its EXIT trap removes the directory
+    "SM13": (('exec python3 -I "$tmp/driver/python_suites.py" run', 'python3 -I "$tmp/driver/python_suites.py" run'),),
+    # a loader that ends without a result ends the run: no later member is started or reported
+    "SM14": (
+        (
+            "                result = release(rel)\n                rel += 1\n",
+            "                result = release(rel)\n                rel += 1\n"
+            "                if result is None:\n                    rel = len(order)\n",
+        ),
+    ),
+    # the verdict lines are held back and come after every member
     "SM15": (
-        ("                say(verdict)\n", "                late.append(verdict)\n"),
-        ("    started = time.monotonic()\n", "    started = time.monotonic()\n    late = []\n"),
+        ("        say(verdict)\n", "        late.append(verdict)\n"),
+        ("    total = 0\n    started = time.monotonic()\n", "    total = 0\n    started = time.monotonic()\n    late = []\n"),
         ("    if failures:\n        for f in failures:", "    for v in late:\n        say(v)\n    if failures:\n        for f in failures:"),
     ),
+    # on a stop signal the directory goes before the loaders are stopped
+    "SM16": (("            stop_loaders(live)\n", "            shutil.rmtree(tmp, ignore_errors=True)\n            stop_loaders(live)\n"),),
+    # no SIGKILL after the grace
+    "SM17": (("            _signal_group(proc.pid, signal.SIGKILL)  # after the grace\n", "            pass\n"),),
+    # a member still running at the stop is named without its output so far
+    "SM18": (("                    block(k)  # its output so far\n", "                    pass\n"),),
     # the held socket sets SO_REUSEADDR
     "SM19": (
         (
@@ -408,11 +586,17 @@ SM_MUTANTS = {
 }
 
 
-def mutated_driver(mid):
-    """The live scripts/python_suites_driver.py text with mutant `mid` applied; each find must occur exactly once."""
-    text = DRIVER_PY.read_text(encoding="utf-8")
+def mutated_texts(mid):
+    """{DRIVER_PY: text, DRIVER: text} with mutant `mid` applied, None for a file the row leaves alone;
+    each find must occur exactly once in the two live files together."""
+    text = {path: path.read_text(encoding="utf-8") for path in (DRIVER_PY, DRIVER)}
+    touched = set()
     for find, replace in SM_MUTANTS[mid]:
-        if text.count(find) != 1:
-            raise AssertionError("stale row %s: its find text must occur exactly once in %s" % (mid, DRIVER_PY.name))
-        text = text.replace(find, replace)
-    return text
+        hits = [path for path in text if find in text[path]]
+        if len(hits) != 1 or text[hits[0]].count(find) != 1:
+            raise AssertionError(
+                "stale row %s: its find text must occur exactly once in %s and %s" % (mid, DRIVER_PY.name, DRIVER.name)
+            )
+        text[hits[0]] = text[hits[0]].replace(find, replace)
+        touched.add(hits[0])
+    return {path: (text[path] if path in touched else None) for path in text}

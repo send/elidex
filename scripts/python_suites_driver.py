@@ -8,6 +8,9 @@ import inspect
 import json
 import os
 import posixpath
+import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -36,6 +39,14 @@ REGIME_KEYS = (
     "XDG_CACHE_HOME",
 )
 MEMBER_MODULE_PREFIX = "python_suites_member_"
+# Header step 4: the one override of J, read and checked here and never passed to a loader.
+JOBS_VAR = "PYSUITES_JOBS"
+JOBS_RE = re.compile(r"[1-9][0-9]*")
+# Header INTERRUPTION: the signals the driver handles, and the grace (driver-defined)
+# between the SIGINT to the loaders' groups and the SIGKILL to any group still alive.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+GRACE = 5.0
+POLL = 0.05
 
 
 def say(msg):
@@ -243,7 +254,7 @@ def held_proxy_socket():
     neither SO_REUSEADDR nor SO_REUSEPORT (no setsockopt; not socket.create_server,
     which CPython makes set SO_REUSEADDR off Windows), never listening. The caller
     closes it at the run's end. The driver's claim is that no connection to the port
-    succeeds in between ([C4]: measured on macOS; Linux pending the Ra2 run)."""
+    succeeds in between ([C4]: measured on macOS; on Linux by PR #915's Ra2 run, all 8 ECONNREFUSED)."""
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -267,12 +278,88 @@ def regime_env(base, guard_dir, port, cache_dir):
     return env
 
 
+def jobs_setting(n):
+    """(J, source) for a set of n members, or (None, failure) for a bad override."""
+    raw = os.environ.get(JOBS_VAR)
+    if raw is not None and not JOBS_RE.fullmatch(raw):
+        return None, "%s=%r is not a positive decimal integer" % (JOBS_VAR, raw)
+    if raw is not None:
+        j, source = int(raw), JOBS_VAR
+    else:
+        cpus = os.process_cpu_count()
+        j, source = max(1, (cpus or 0) // 2), "process_cpu_count()=%s" % cpus
+    return min(j, n), source
+
+
+class _Stop:
+    """The first stop signal received (its number) and how many arrived."""
+
+    signum = None
+    count = 0
+
+
+def _on_stop_signal(signum, frame):
+    _Stop.count += 1
+    if _Stop.signum is None:
+        _Stop.signum = signum
+
+
+def _group_alive(pid):
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def _signal_group(pid, sig):
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def stop_loaders(live):
+    """SIGINT to every live loader's group, the grace (cut short by a second signal),
+    SIGKILL to any group still alive, then reap every loader."""
+    for proc, _ in live.values():
+        _signal_group(proc.pid, signal.SIGINT)
+    deadline = time.monotonic() + GRACE
+    while _Stop.count < 2 and time.monotonic() < deadline:
+        if not any(proc.poll() is None or _group_alive(proc.pid) for proc, _ in live.values()):
+            break
+        time.sleep(POLL)
+    for proc, _ in live.values():
+        if proc.poll() is None or _group_alive(proc.pid):
+            _signal_group(proc.pid, signal.SIGKILL)  # after the grace
+    for proc, _ in live.values():
+        proc.wait()
+
+
 def run(root, tmp):
+    """Header INTERRUPTION: whatever the ending, every loader is reaped (the
+    scheduler) before the temporary directory goes (here)."""
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is not signal.SIG_IGN:
+            signal.signal(sig, _on_stop_signal)
+    try:
+        return schedule(root, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def schedule(root, tmp):
     failures = []
 
     members = git_lines(root, "ls-files", "-z", "--", MEMBER_PATHSPEC)
     if not members:
         say("FAIL set: git ls-files '%s' is empty -- nothing to run" % MEMBER_PATHSPEC)
+        return 1
+    jobs, source = jobs_setting(len(members))
+    if jobs is None:
+        say("FAIL jobs: " + source)
         return 1
     all_py = git_lines(root, "ls-files", "-z", "--", ALL_PY_PATHSPEC)
     outside = sorted(set(members) - set(all_py))
@@ -295,69 +382,135 @@ def run(root, tmp):
     roots = {}
     for m in members:
         roots.setdefault(posixpath.dirname(m), []).append(m)
+    order = [(rdir, m) for rdir, rmembers in sorted(roots.items()) for m in sorted(rmembers)]
     say(
         "%d member(s) in %d root(s); %d tracked .py parsed"
         % (len(members), len(roots), len(trees))
     )
+    say("jobs %d (%s)" % (jobs, source))
 
     guard_dir = os.path.join(tmp, "guard")
     script = os.path.abspath(__file__)
+    base = dict(os.environ)
+    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)
     total = 0
     started = time.monotonic()
+    live = {}  # k -> (loader, start time), at most `jobs`
+    done = {}  # k -> (exit status, seconds), not yet reported
+    shown = []  # the roots whose heading is out
+
+    def heading(k):
+        rdir = order[k][0]
+        if not shown or shown[-1] != rdir:
+            shown.append(rdir)
+            say("root %s (%d member(s))" % (rdir or ".", len(roots[rdir])))
+
+    def block(k):
+        with open(os.path.join(tmp, "block-%d.txt" % k), "rb") as f:
+            data = f.read()
+        if data and not data.endswith(b"\n"):
+            data += b"\n"
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+
+    def start(k):
+        rdir, m = order[k]
+        cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)
+        os.mkdir(cache_dir)
+        out = os.path.join(tmp, "result-%d.json" % k)
+        env = regime_env(base, guard_dir, port, cache_dir)
+        with open(os.path.join(tmp, "block-%d.txt" % k), "wb") as f:
+            proc = subprocess.Popen(
+                [sys.executable, script, "load", root, rdir, out, m],
+                env=env,
+                cwd=root,
+                stdout=f, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        live[k] = (proc, time.monotonic())
+
+    def release(k):
+        nonlocal total
+        m = order[k][1]
+        out = os.path.join(tmp, "result-%d.json" % k)
+        returncode, elapsed = done.pop(k)
+        heading(k)
+        block(k)
+        result = None
+        wrote = returncode == 0 and os.path.exists(out)
+        if wrote:
+            try:
+                with open(out) as f:
+                    result = json.load(f).get(m)
+            except (OSError, ValueError, AttributeError):
+                result = None  # unreadable or not a dict: the member fails, the run goes on
+        if not (
+            isinstance(result, dict)
+            and isinstance(result.get("passed"), int)
+            and isinstance(result.get("problems"), list)
+        ):
+            result = None
+        if result is None:
+            failures.append(
+                "%s: no result from the loader" % m
+                if wrote
+                else "%s: loader exited %d without a result" % (m, returncode)
+            )
+            verdict = "FAIL " + failures[-1]
+        else:
+            failures.extend(result["problems"])
+            if result["passed"] == 0:
+                failures.append("%s: no test executed and passed (step 5)" % m)
+            total += result["passed"]
+            verdict = "%s %s: %d test(s) passed" % (
+                "ok  " if result["passed"] and not result["problems"] else "FAIL",
+                m,
+                result["passed"],
+            )
+        say(verdict)
+        say("time %s %.1f" % (m, elapsed))
+        return result
+
     holder = held_proxy_socket()
     try:
         port = holder.getsockname()[1]
-        k = 0
-        for rdir, rmembers in sorted(roots.items()):
-            say("root %s (%d member(s))" % (rdir or ".", len(rmembers)))
-            for m in sorted(rmembers):
-                cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)
-                os.mkdir(cache_dir)
-                out = os.path.join(tmp, "result-%d.json" % k)
-                k += 1
-                env = regime_env(os.environ, guard_dir, port, cache_dir)
-                sys.stdout.flush()
-                sys.stderr.flush()
-                t0 = time.monotonic()
-                proc = subprocess.run(
-                    [sys.executable, script, "load", root, rdir, out, m],
-                    env=env,
-                    cwd=root,
-                )
-                elapsed = time.monotonic() - t0
-                result = None
-                wrote = proc.returncode == 0 and os.path.exists(out)
-                if wrote:
-                    try:
-                        with open(out) as f:
-                            result = json.load(f).get(m)
-                    except (OSError, ValueError, AttributeError):
-                        result = None  # unreadable or not a dict: the member fails, the run goes on
-                if not (
-                    isinstance(result, dict)
-                    and isinstance(result.get("passed"), int)
-                    and isinstance(result.get("problems"), list)
-                ):
-                    result = None
-                if result is None:
-                    failures.append(
-                        "%s: no result from the loader" % m
-                        if wrote
-                        else "%s: loader exited %d without a result" % (m, proc.returncode)
-                    )
-                    verdict = "FAIL " + failures[-1]
+        nxt = rel = 0  # the next member to start / to report
+        while rel < len(order) and _Stop.signum is None:
+            while nxt < len(order) and len(live) < jobs and _Stop.signum is None:
+                start(nxt)
+                nxt += 1
+            for k, (proc, t0) in list(live.items()):
+                if proc.poll() is not None:
+                    done[k] = (proc.returncode, time.monotonic() - t0)
+                    del live[k]
+            while rel in done:
+                result = release(rel)
+                rel += 1
+            if rel < len(order) and _Stop.signum is None:
+                time.sleep(POLL)
+        if _Stop.signum is not None:
+            running = set(live)
+            stop_loaders(live)
+            live.clear()
+            for k in range(rel, len(order)):
+                m = order[k][1]
+                if k in done:
+                    release(k)
+                    continue
+                heading(k)
+                if k in running:
+                    block(k)  # its output so far
+                    failures.append("%s: interrupted (still running)" % m)
                 else:
-                    failures.extend(result["problems"])
-                    if result["passed"] == 0:
-                        failures.append("%s: no test executed and passed (step 5)" % m)
-                    total += result["passed"]
-                    verdict = "%s %s: %d test(s) passed" % (
-                        "ok  " if result["passed"] and not result["problems"] else "FAIL",
-                        m,
-                        result["passed"],
-                    )
-                say(verdict)
-                say("time %s %.1f" % (m, elapsed))
+                    failures.append("%s: interrupted (not started)" % m)
+                say("FAIL " + failures[-1])
+    except BaseException:
+        for proc, _ in live.values():
+            _signal_group(proc.pid, signal.SIGKILL)
+        for proc, _ in live.values():
+            proc.wait()
+        raise
     finally:
         holder.close()
 
@@ -370,7 +523,7 @@ def run(root, tmp):
         say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
         code = 0
     say("wall %.1f" % (time.monotonic() - started))
-    return code
+    return 128 + _Stop.signum if _Stop.signum is not None else code
 
 
 # --------------------------------------------------------------------------
@@ -465,6 +618,10 @@ def _flatten(suite):
 def load(root, rdir, out, member):
     import socket
 
+    # Header INTERRUPTION: the driver stops a loader with SIGINT. CPython keeps an
+    # inherited SIG_IGN, so put the handler back: the member then gets
+    # KeyboardInterrupt and runs its own cleanup (SIG_DFL would skip it).
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     if getattr(socket, GUARD_MARK, 0) != 1:
         say(
             "FAIL %s: the offline guard is not installed exactly once"
