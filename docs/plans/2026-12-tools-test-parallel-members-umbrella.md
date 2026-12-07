@@ -23,7 +23,7 @@ SSoT) とその pin、`ci.yml` の `tools` job の comment、plan of record
   これで閉じた。
 - **PM 1640** — PR-b の測定 R3 (nextest と同時に、J = CPU 数) は 1 回だけ許される。review の agent や他の測定と同時に
   走らせない。条件は PR-b plan §8.2 に書いた。draft 1 の §10 Q2 はこれで閉じた。
-- **PM 1643** (2026-12-08) — PR-b の base は prereq の後 (PR-b の後に `scripts/python-suites.sh` が 1000 行を越える見込み (base で 858 行、PR-b で 985〜1030 行) なので、touch-time split として offline guard を先に `scripts/python_suites_guard.py` に移した。振る舞いは変えない。refuse の pin G15 を足した)。以下の本文の「guard の heredoc」は、この後は `scripts/python_suites_guard.py` を指す。
+- **PM 1643** (2026-12-08) — PR-b の base は prereq の後 (PR-b の後に `scripts/python-suites.sh` が 1000 行を越える見込み (base で 858 行、PR-b で 985〜1030 行) なので、touch-time split として offline guard を先に `scripts/python_suites_guard.py` に移した。振る舞いは変えない。refuse の pin G15 を足した)。以下の本文で guard の本文 (`_install`、`_TABLE`、exit 97) を指す「guard の heredoc」は、この後は `scripts/python_suites_guard.py` を指す (`GUARD_TABLE` と `load` は driver の側に残る)。
 
 **gate の順**: umbrella の草稿は `/elidex-plan-review` の前に PM に出す (path と head)。PM が architect の構造 review に回し、
 PASS と PM の go の後に per-PR plan の plan-review を回す (`/drive` §2 の umbrella の入口、`/architect` §4)。PR-a と PR-b は
