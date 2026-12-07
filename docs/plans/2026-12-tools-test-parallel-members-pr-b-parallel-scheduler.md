@@ -590,7 +590,7 @@ scene 1 つが長い) と 5 の変異で約 300〜380 行。どちらも 1000 �
 | 固定の待ち: sched = Q15 (ii) の窓 2 回 (10) と SM3 の窓 (5)。interrupt = Q19 (ii) の猶予 (5)、SM16・SM18 の猶予 (5 + 5)、`_launch` の中断経路の SIGINT → 猶予 + 余裕 → SIGKILL を払う SM13 (Q22 (1) の assert が callback を抜ける時) と SM17 (H_m が尽きた後) (各 5〜7.5、計 10〜15、MIN-e) | 約 15 | 約 25〜30 |
 | hang で殺す変異 × H_m (20 s): sched = SM2、interrupt = SM17 (SM9 は Q19 (3) の event で殺すので払わない、IMP-1) | 約 20 | 約 20 |
 | scratch run の数 (pin 本体: sched 12 = Q15 (i) 2・(ii) 1・Q16 2・Q20 7、interrupt 6 = Q19 4・Q22 の緑と red。変異: interrupt 5 = 各 1 つの経路 (ii) の scene、sched は残りの約 21 = SM10・SM11 が Q20 の 7 run ずつ、SM2・SM4・SM5 が 2、SM3 が 1) × 1 回 0.3〜0.5 s (PR-a の run の `test_python_suites_driver.py` 8.6 s と `test_python_suites_member.py` 13.8 s から) | 33 回、約 10〜17 | 11 回、約 3〜6 |
-| 計 (下端は部分の和の下端、上端は起動の費用の幅を足した値) | **約 50 (45〜60)** | **約 52 (48〜70)** |
+| 計 (下端は部分の和の下端。上端は部分の和の上端 (sched 52、interrupt 56) に、負荷の下の interpreter の起動の揺れの余裕 (sched +8、interrupt +14、draft 4.2 の幅を引き継いだ推定) を足した値) | **約 50 (45〜60)** | **約 52 (48〜70)** |
 
 部分の和は sched 45〜52、interrupt 48〜56 (draft 4.2 の interrupt の下端 55 は部分の和の下端 58 を下回っていた、MIN-f)。
 2 本の和は約 102 s (93〜130)。draft 4.2 の約 110 s から、SM9 の H_m (−20) と SM13・SM17 の猶予の費用 (+10〜15) の差だけ
@@ -598,7 +598,7 @@ scene 1 つが長い) と 5 の変異で約 300〜380 行。どちらも 1000 �
 上の配り方 (変異の scene の run の数) は推定。macOS は driver の pin の比 (12.57 / 8.6) で伸ばして sched 約 73 s (66〜88)、interrupt
 約 76 s (70〜102) (固定の待ちも同じ比で伸ばすので、macOS の値は高めの側)。H_m を置かずに H で殺すと、hang の
 変異 (draft 4 の数え方で SM2・SM9・SM13×2・SM17) だけで 5 × 120 = 600 s 足される (IMP-A が指摘した形)。draft 4.1 は H_m に加えて、
-SM13 を signal の前の Q22 (1) で殺し (hang を待たない、2 × H_m = 40 s)、draft 4.3 は SM9 を Q19 (3) で殺し (H_m = 20 s)、SIGKILL の経路を Q19 の経路 (ii) だけに置き (猶予 3 回 =
+SM13 を signal の前の Q22 (1) で殺し (hang を待たない、2 × H_m = 40 s)、draft 4.3 は SM9 を Q19 (3) の event で殺し (H_m の 20 s を払わない)、SIGKILL の経路を Q19 の経路 (ii) だけに置き (猶予 3 回 =
 15 s)、Q22 を Q19 の run に当てた (4 run、約 20 s) (§6.2・§6.3)。
 
 2 本は scripts の root で `(root, member)` 順に並ぶ: `test_python_suites_driver.py` → **interrupt** → `test_python_suites_member.py`
