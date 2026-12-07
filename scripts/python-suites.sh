@@ -451,8 +451,9 @@ def git_lines(root, *args):
 def held_proxy_socket():
     """The socket that holds the proxy port for the run: bound to 127.0.0.1, with
     neither SO_REUSEADDR nor SO_REUSEPORT (no setsockopt; not socket.create_server,
-    which sets SO_REUSEADDR on POSIX), never listening. The caller closes it at the
-    run's end, so no connection to the port succeeds in between."""
+    which CPython makes set SO_REUSEADDR off Windows), never listening. The caller
+    closes it at the run's end. The driver's claim is that no connection to the port
+    succeeds in between ([C4]: measured on macOS; Linux pending the Ra2 run)."""
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

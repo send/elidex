@@ -305,7 +305,7 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
 
     def test_Q23_held_socket_has_neither_reuse_option_and_the_right_address(self):
         self.q23_scene()
-        # Control: socket.create_server sets SO_REUSEADDR on POSIX, so the same check is red on it.
+        # Control: CPython's socket.create_server sets SO_REUSEADDR off Windows, so the same check is red on it.
         if os.name == "posix":
             ctl = socket.create_server(("127.0.0.1", 0))
             self.addCleanup(ctl.close)

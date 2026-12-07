@@ -45,7 +45,7 @@ spec の節番号を持つ参照は無い (`webref` の範囲外)。設計が前
 | [C3] | bash: 明示の `trap … TERM` を置いた時の順 | **未測定**。この family の機構は依存しない (PR-b plan §4.3 が棄却した案の側) | — |
 | [C4] | TCP: `SO_REUSEADDR` も `SO_REUSEPORT` も付けない socket が `127.0.0.1:P` に bind して listen しないまま保持している間、`127.0.0.1:P` への connect は成功しない — 他の socket が P に bind や listen を試みても。他の socket が bind できるかどうかは主張に含めない (platform と相手の option・address で変わる) | macOS: 測定 (表の下の「[C4] の測定の行列」)。Linux: 未測定 — 出典は表の下の「[C4] の Linux の出典」、測るのは PR-a の Ra2 (GitHub の `tools` の run の pin Q17、PR-a plan §8・§12 の 8) | PR-a plan §4.2、pin Q17 |
 | [C5] | CPython: `os.process_cpu_count()` (この process が使える CPU 数、None があり得る) | 測定 (pin の interpreter 3.15.2 で 10 を返す)。Linux の runner の値は PR-b の run の jobs 行が記録する | PR-b plan §4.1 |
-| [C6] | POSIX: session と process group — 新しい session で起動した子は端末の foreground group に属さず、group への signal は leader の PID を key に送れる | CPython の `subprocess` の `start_new_session` と `os.killpg` で使う。振る舞いは pin Q19 が確かめる | PR-b plan §4.3 |
+| [C6] | POSIX: session と process group — 新しい session で起動した子は端末の foreground group に属さず、group への signal は leader の PID を key に送れる | CPython の `subprocess` の `start_new_session` (setsid(2)) と `os.killpg` (killpg(2)) で使う。未測定 — 振る舞いは PR-b の pin Q19 が測る | PR-b plan §4.3 |
 
 **[C4] の測定の行列** (designer が自分で走らせた、2026-12-07、python 3.15.2、macOS 26.6.2 arm64 = Darwin 25.6.0。script は
 session の scratchpad の `f1/m.py` と、Axis 4 の reviewer の `ax4/t.py`・`ax4/t2.py` の再実行で、結果は一致)。保持側 (holder) は

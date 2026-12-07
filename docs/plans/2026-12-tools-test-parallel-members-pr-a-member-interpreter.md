@@ -145,7 +145,7 @@ header step 4 の案文 (英語、header の文体のまま。PR-b が J と捕�
   含む) が取って listen でき、そうなると proxy 経由の接続が成功する。「閉じている」ことは構造で保たれていない。
   - **保持する socket の形 (決定)**: `socket.socket(AF_INET, SOCK_STREAM)` を `("127.0.0.1", 0)` に bind する (今の
     `closed_local_port` と同じ address)。`SO_REUSEADDR` も `SO_REUSEPORT` も付けない (`setsockopt` を呼ばない。
-    `socket.create_server` は使わない — POSIX で `SO_REUSEADDR` を付ける。測定: `getsockopt` が 0 でない値を返す、python
+    `socket.create_server` は使わない — CPython の実装が Windows 以外で `SO_REUSEADDR` を付ける (POSIX の要件ではない)。測定: `getsockopt` が 0 でない値を返す、python
     3.15.2、macOS、2026-12-07)。`listen` を呼ばない。run の終わりまで close しない。関数は `held_proxy_socket` (NEW) に改名し、保持した socket を返す (今の `closed_local_port` は番号だけを返して close する。意味が反転するので名前も変える。re-review 2026-12-07)。option が 0 であることは Q23 が platform に依らず pin する。listen していないことは Q17 の (iii) が connect の結果として pin する (SM20)。根拠: 設計原則 (*Security by
     structure*) と [C4] — option を付けないことは Linux で主張の要になる (保持側が `SO_REUSEADDR` を持つと、同じ option の
     binder が exact の address に bind して listen できる、[C4] の Linux の出典の `inet_bind_conflict`)。
