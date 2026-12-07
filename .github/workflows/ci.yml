@@ -291,6 +291,8 @@ jobs:
   # the one leg 154 s end to end; ceil(4 x 2.57 min) = 11, not above 22, so the value stays 22.
   # PR #859 (P-i-1) added the C1-C5 pins to an existing member and measured its run 47076042828:
   # the one leg 195 s end to end; ceil(4 x 3.25 min) = 13, not above 22, so the value stays 22.
+  # PR #915 (tools-test PR-a) runs each member in its own interpreter and measured its run 47841918875:
+  # the one leg 346 s end to end; ceil(4 x 5.77 min) = 24, above 22, so the value is raised to 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
@@ -302,7 +304,7 @@ jobs:
   # `trip-wires` above, whose comment says where the required list lives.
   tools:
     name: Python suites
-    timeout-minutes: 22
+    timeout-minutes: 24
     # Pinned, not `ubuntu-latest`: the manifest serves builds per image; the pinned
     # patch must have one for ubuntu-24.04 x64 (umbrella records R§4.1, row 2).
     # Re-check at each bump and when ubuntu-24.04 retires.
