@@ -303,6 +303,7 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 - **A-iii memo**: 改訂注記の形 (「(amended 2026-12-XX by #<n>, tools-test PR-b)」) で、§4.2 の step 4 と §6 の pin の file 数。
 - **`scripts/python_suites_fixtures.py`**: docstring の pin file 名、`PIN_FILES` に `scripts/test_python_suites_sched.py`、
   `_launch` の中断経路 (§4.4)。
+- **`held_proxy_socket` の docstring** (`scripts/python-suites.sh`): "Linux pending the Ra2 run" を、PR #915 の Ra2 の測定 (8 組とも接続しない、`ECONNREFUSED`) に書き換える (PR-a の §12 の 8 の残り。この PR が header を触るので一緒に直す)。
 - **ci.yml の `tools` comment**: timeout の再導出の行 (§8.3)。`timeout-minutes` の値と job の構造は変えない (今の値は
   PR #915 が上げた 24。`ceil(4 × t)` が 24 を越えた時だけ上げる)。
 - **mise.toml**: 変更なし。

@@ -45,7 +45,7 @@ spec の節番号を持つ参照は無い (`webref` の範囲外)。設計が前
 | [C1] | bash: `trap … EXIT` を持つ script が foreground の子を待っている間に SIGTERM を受けると、EXIT trap は子が生きている間に走る (順: 子の開始 → trap の開始 → trap の終了 → 子の終了、exit 143) | 測定 F3 (scout、bash 3.2.57 = `/bin/bash` と 5.3.20 の両方。log は session の scratchpad の `f3/`、driver と designer が読んだ) | PR-b plan §4.3 (tmp の所有)、pin Q22 |
 | [C2] | bash: `exec <command>` は shell を置き換える — PID は同じで、EXIT trap は走らない (exec した子に SIGTERM を送ると、trap の記録が無いまま exit 143) | 測定 (designer、同じ 2 つの bash。`trap 'echo … >> log' EXIT; exec sh -c '…'` に SIGTERM、log に trap の行が無く、bash の `$$` と子の `$$` が一致) | PR-b plan §4.3、pin Q22 |
 | [C3] | bash: 明示の `trap … TERM` を置いた時の順 | **未測定**。この family の機構は依存しない (PR-b plan §4.3 が棄却した案の側) | — |
-| [C4] | TCP: `SO_REUSEADDR` も `SO_REUSEPORT` も付けない socket が `127.0.0.1:P` に bind して listen しないまま保持している間、`127.0.0.1:P` への connect は成功しない — 他の socket が P に bind や listen を試みても。他の socket が bind できるかどうかは主張に含めない (platform と相手の option・address で変わる) | macOS: 測定 (表の下の「[C4] の測定の行列」)。Linux: 未測定 — 出典は表の下の「[C4] の Linux の出典」、測るのは PR-a の Ra2 (GitHub の `tools` の run の pin Q17、PR-a plan §8・§12 の 8) | PR-a plan §4.2、pin Q17 |
+| [C4] | TCP: `SO_REUSEADDR` も `SO_REUSEPORT` も付けない socket が `127.0.0.1:P` に bind して listen しないまま保持している間、`127.0.0.1:P` への connect は成功しない — 他の socket が P に bind や listen を試みても。他の socket が bind できるかどうかは主張に含めない (platform と相手の option・address で変わる) | macOS: 測定 (表の下の「[C4] の測定の行列」)。Linux: 測定 (PR #915 の Ra2、run 47841918875、ubuntu-24.04、python 3.15.2: Q17 (iii) の 8 組とも bind は errno 98 (`EADDRINUSE`)、probe の connect は即時の `ECONNREFUSED` (111)。どの組も接続しない)。出典は表の下の「[C4] の Linux の出典」 | PR-a plan §4.2、pin Q17 |
 | [C5] | CPython: `os.process_cpu_count()` (この process が使える CPU 数、None があり得る) | 測定 (pin の interpreter 3.15.2 で 10 を返す)。Linux の runner の値は PR-b の run の jobs 行が記録する | PR-b plan §4.1 |
 | [C6] | POSIX: session と process group — 新しい session で起動した子は端末の foreground group に属さず、group への signal は leader の PID を key に送れる | CPython の `subprocess` の `start_new_session` (setsid(2)) と `os.killpg` (killpg(2)) で使う。未測定 — 振る舞いは PR-b の pin Q19 が測る | PR-b plan §4.3 |
 
@@ -67,7 +67,7 @@ session の scratchpad の `f1/m.py` と、Axis 4 の reviewer の `ax4/t.py`・
 - 読み: macOS で「他の socket は bind できない」は exact の address でしか成り立たない。draft 2 の「`SO_REUSEADDR` 付きでも
   bind できない」は測定の範囲より広かった (plan-review A4-1)。主張を connect の側に置き直した。
 
-**[C4] の Linux の出典** (ここでは Linux を走らせられないので、primary source の引用だけ。すべて**未測定**):
+**[C4] の Linux の出典** (書いた時点では Linux を走らせられなかったので primary source の引用だけ。2026-12-07 に PR #915 の Ra2 が測り、予測どおりだった — 上の表の [C4] の行):
 
 - socket(7) (Linux man-pages 6.19) `SO_REUSEADDR`: "Indicates that the rules used in validating addresses supplied in a
   bind(2) call should allow reuse of local addresses. For AF_INET sockets this means that a socket may bind, except when
