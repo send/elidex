@@ -533,6 +533,9 @@ hang そのものが期待する失敗なので、H_m が尽きることが kill
 `python_suites_fixtures.SM_MUTANTS` (id → (find, replace) の組)、適用は `mutated_driver`、判定は `DriverCase.assertMutantKilled`。
 `278a6d62` の表の id (#916 は表を変えていない) は SM1・SM6・SM7・SM8・SM12・SM14・SM15・SM19・SM20・SM21・SM22 で、下の 14 個と重ならない。
 `mutated_driver` は file 全体 (bash 部を含む) に適用するので、bash 部の変異 SM13 も同じ表に載る。
+*(rebase onto `003aaef3`, #917)*: driver は `scripts/python_suites_driver.py` に移ったので、適用は `mutated_texts` に
+なった — 各 find を `scripts/python_suites_driver.py` と `scripts/python-suites.sh` のうちそれを含むちょうど 1 つに当てる
+(2 つを合わせて 1 回だけ現れることを assert)。SM13 は bash の file に、他の行は driver の file に当たる。表は 1 つのまま。
 
 この PR で要ること (`278a6d62` の tree から):
 
@@ -624,6 +627,12 @@ cohesion: bash 部 = 起動と tmp の用意、driver = Python の 1 つの prog
 の prereq か) は scope の問いで PM に上げる** (§10、この memo は決めない)。`held_proxy_socket` の docstring の書き換え (§4.6) は
 行数を変えない見込み。`scripts/python_suites_fixtures.py` は `_launch` の中断経路と `PIN_FILES` の 2 行、2 つの pin file が共に使う
 helper (cap の変換、記録した group の cleanup、一時名 + `os.replace` の書き方、§4.6) で 410 + 約 25〜40 ≈ 435〜450 行。
+
+**置き直し (rebase onto `003aaef3`、#917)**: #917 が driver の heredoc を `scripts/python_suites_driver.py` に移した (上の分割の
+seam、PM 1646)。上の表の driver の部分は driver の file に、bash 部と header の部分は `scripts/python-suites.sh` に入る。実装の
+後の行数 (`wc -l`): `scripts/python-suites.sh` 267 行、`scripts/python_suites_driver.py` 747 行で、どちらも 1000 から遠い。
+`scripts/python_suites_fixtures.py` は 648 行 (上の見込み 435〜450 を、記録した group の後始末・launcher・
+`mutated_texts` と 3 つの変異の行で越えた)。
 
 **新しい pin file の行数 (draft 4.2、推定)**: 比べる先は PR-a の `scripts/test_python_suites_member.py` (371 行で Q14・Q17・Q18・Q21 と
 11 の変異の kill)。`scripts/test_python_suites_sched.py` は 4 つの scene (Q15 (i)・(ii)、Q16、Q20) と 6 の変異で約 250〜330 行、
