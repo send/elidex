@@ -49,8 +49,9 @@
 #        exact string equality). A bare filename elsewhere, or a path assembled
 #        from several constants, is not a name. (b) checks the naming clause
 #        only. The one path `scripts/python_suites_driver.py` is outside (b)'s
-#        population: it is the checker, not a self-test entry point, and has the
-#        guard and the constant only because the driver is a tracked `.py`.
+#        population: it is the checker, not a self-test entry point (its guard
+#        launches it, its constant is (b)'s own needle); only being a tracked
+#        `.py` puts it under (b)'s predicate.
 #    A tracked `.py` -- member or not -- that does not parse under the running
 #    interpreter fails, naming it.
 # 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER

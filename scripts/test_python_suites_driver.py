@@ -641,7 +641,7 @@ class TestComplementPins(DriverCase, unittest.TestCase):
             self.assertTrue(path in PIN_FILES or not imports(path) & helpers, "%s imports a pin helper but is not a pin file" % path)
         entry_points = []
         for path in tracked:
-            if re.search(DRV.MEMBER_RE, path) or path == "scripts/python_suites_driver.py":
+            if re.search(DRV.MEMBER_RE, path) or path == fixtures.DRIVER_PY.relative_to(fixtures.REPO).as_posix():
                 continue  # members, and the driver's own file (header step 3(b)), are not entry points for 3(b)
             if DRV.is_self_test_entry_point(trees[path]):
                 entry_points.append(path)
