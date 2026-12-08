@@ -7,7 +7,8 @@ import sys
 
 # Header INTERRUPTION: the signals the driver handles. Its handlers go in first, before the start-up
 # imports, so a stop that comes during them is pending, not lost; a loader (`load`) installs none.
-STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# A stop signal inherited as ignored (SIG_IGN) gets no handler: the caller chose to ignore it.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 
 class _Stop:
@@ -326,6 +327,9 @@ def _exit_status(proc):
 
 
 def _signal_group(pid, sig):
+    """`sig` to loader `pid`'s group. ESRCH: the group is gone. EPERM: macOS refuses a group
+    that holds only its zombie leader; the ID is still this driver's unreaped child's, so it
+    names no other group, and nothing is left that the driver could stop."""
     try:
         os.killpg(pid, sig)
     except (ProcessLookupError, PermissionError):
@@ -357,7 +361,9 @@ def stop_loaders(loaders):
 
 def run(root, tmp):
     """Header INTERRUPTION: whatever the ending, every loader is reaped (the scheduler) before
-    the temporary directory goes (here); a stop signal makes the exit 128 + its number."""
+    the temporary directory goes (here); a stop signal makes the exit 128 + the first one's number."""
+    # An inherited SIG_IGN would reap the loaders by itself, freeing a group ID still to be signalled.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     # Our source is in `tmp`: hold its lines (mtime None: never re-read) for a later traceback.
     lines = linecache.getlines(__file__)
     linecache.cache[__file__] = (sum(map(len, lines)), None, lines, __file__)

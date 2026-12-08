@@ -382,9 +382,10 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
                     named.setdefault(n.value, set()).add(os.path.basename(rel))
         self.assertEqual(sorted(SM_MUTANTS, key=lambda m: int(m[2:])), list(SM_MUTANTS))
         self.assertEqual(set(named), set(SM_MUTANTS), named)
-        # PR-b's eleven: each is killed in exactly one of the scheduling and interruption pin files.
+        # PR-b's fourteen: each is killed in exactly one of the scheduling and interruption pin files.
         files = {"test_python_suites_sched.py", "test_python_suites_interrupt.py"}
-        for mid in ("SM2", "SM3", "SM4", "SM5", "SM9", "SM10", "SM11", "SM13", "SM16", "SM17", "SM18"):
+        pr_b = ("SM2", "SM3", "SM4", "SM5", "SM9", "SM10", "SM11", "SM13", "SM16", "SM17", "SM18", "SM23", "SM24", "SM25")
+        for mid in pr_b:
             self.assertEqual(len(named.get(mid, set()) & files), 1, (mid, named.get(mid)))
 
     def test_SM_mutants_are_killed(self):

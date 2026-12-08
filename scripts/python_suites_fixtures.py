@@ -249,9 +249,10 @@ class Scratch:
         out = self.git("ls-files", "-z", "--", DRV.MEMBER_PATHSPEC)
         return sorted(p for p in out.split("\0") if p)
 
-    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore_sigint=False):
-        """The scratch driver; an `extra_env` value of None removes that key. `ignore_sigint`
-        starts the driver with SIGINT ignored (as a shell's background job is)."""
+    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=()):
+        """The scratch driver; an `extra_env` value of None removes that key. `ignore` (signal
+        numbers) starts the driver with those signals ignored (as a shell's background job ignores
+        SIGINT, or `nohup` SIGHUP) and with no core file (RLIMIT_CORE 0)."""
         e = base_env()
         for k, v in (extra_env or {}).items():
             if v is None:
@@ -259,8 +260,8 @@ class Scratch:
             else:
                 e[k] = v
         argv = ["bash", self.dir / "scripts" / "python-suites.sh"]
-        if ignore_sigint:
-            argv = [sys.executable, "-c", IGNORE_SIGINT_THEN_EXEC] + argv
+        if ignore:
+            argv = [sys.executable, "-c", IGNORE_THEN_EXEC, ",".join(str(int(n)) for n in ignore)] + argv
         return _launch(argv, env=e, cwd=self.dir, purpose=purpose, timeout=timeout, during=during)
 
     def baseline(self, member, extra_env=None):
@@ -277,9 +278,15 @@ class Scratch:
         )
 
 
-# The launcher `Scratch.run(ignore_sigint=True)` puts in front of the driver: it execs, so the
-# PID `_launch` started is still the driver's.
-IGNORE_SIGINT_THEN_EXEC = "import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_IGN); os.execvp(sys.argv[1], sys.argv[1:])"
+# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it execs, so the PID `_launch`
+# started is still the driver's.
+IGNORE_THEN_EXEC = (
+    "import os, resource, signal, sys\n"
+    "resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
+    "for n in sys.argv[1].split(','):\n"
+    "    signal.signal(int(n), signal.SIG_IGN)\n"
+    "os.execvp(sys.argv[2], sys.argv[2:])\n"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +295,7 @@ IGNORE_SIGINT_THEN_EXEC = "import os, signal, sys; signal.signal(signal.SIGINT, 
 
 # The one hang cap of the live-driver path (plan §6): every wait for an event the driver causes.
 H = 120.0
-# The cap of a mutant run whose expected failure IS a hang (SM2, SM17), so each costs H_M, not H.
+# The cap of a mutant run whose expected failure IS a hang (SM2, SM17, SM24), so each costs H_M, not H.
 H_M = 20.0
 
 # Source for scratch members (pasted in): files written under a temporary name, then `os.replace`d,
@@ -600,6 +607,26 @@ SM_MUTANTS = {
     # the loader does not check that the guard's entries are still in place
     "SM21": (("        if getattr(owner, name, None) is not value:\n", "        if False:\n"),),
     "SM22": (("    if not table:\n", "    if False:\n"),),
+    # SIGQUIT is not a stop signal: it ends the driver at its default action (PR-b, PM 1644)
+    "SM23": (
+        (
+            "STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)",
+            "STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)",
+        ),
+    ),
+    # the stop steps signal only the live loaders' groups, not a finished loader's (PR-b, PM 1645)
+    "SM24": (
+        (
+            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGINT)",
+            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGINT)",
+        ),
+        (
+            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
+            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
+        ),
+    ),
+    # a stop signal inherited as ignored gets a handler anyway
+    "SM25": (("        if signal.getsignal(_sig) is not signal.SIG_IGN:\n", "        if True:\n"),),
     # 3(b) does not leave the driver's own file out of its population
     "SM26": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
 }

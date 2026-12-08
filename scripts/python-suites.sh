@@ -133,16 +133,16 @@
 # The last step of this script is `exec`: from then on the process the caller
 # launched IS the Python driver, and the temporary directory is the driver's to
 # remove. Each loader runs in its own session, and the driver sees a loader's exit
-# without reaping it, so a group ID it signals is never reused. A stop signal inherited
-# as ignored gets no handler. On SIGINT, SIGTERM or SIGHUP the driver starts no further
-# loader, sends SIGINT to the process group of every loader it started (by the PID it
-# started), waits a grace period for them to exit (a second signal ends the grace),
-# sends SIGKILL to those groups, reaps them all, and prints the report in (root, member)
-# order: a finished member as usual, an unfinished one by name -- `interrupted (still
-# running)` after its output so far, or `interrupted (not started)`. It then removes the
-# temporary directory and exits 128 + the signal number. A run that ends otherwise
-# stops the groups the same way first. The directory is never removed while a loader is
-# alive. THE STATED LIMIT: a descendant that left its loader's process group is
+# without reaping it until the end, so a group ID it signals is never reused. A stop
+# signal inherited as ignored gets no handler. On SIGINT, SIGTERM, SIGHUP or SIGQUIT
+# the driver starts no further loader, sends SIGINT to the process group of every
+# loader it started (by the PID it started), waits a grace period for the live ones to
+# exit (a second signal ends the grace), sends SIGKILL to all those groups, reaps them
+# all, and prints the report in (root, member) order: a finished member as usual, an
+# unfinished one by name -- `interrupted (still running)` after its output so far, or
+# `interrupted (not started)`. It then removes the temporary directory and exits
+# 128 + the number of the first stop signal. A run that ends otherwise stops the groups
+# the same way first. The directory is never removed while a loader is alive. THE STATED LIMIT: a descendant that left its loader's process group is
 # stopped only by its own parent's cleanup; SIGKILL to the driver leaves loaders and
 # the directory behind.
 #

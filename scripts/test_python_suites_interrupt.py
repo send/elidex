@@ -1,19 +1,24 @@
 """Interruption pins for scripts/python-suites.sh (tools-test PR-b, plan
 docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md, §6.2 / §6.3).
 
-Q19 (an interrupted run leaves no loader behind: every live loader's group is stopped and reaped,
+Q19 (an interrupted run leaves no loader behind: every loader's group is stopped and reaped,
 finished members are reported, unfinished ones are named, the exit is 128 + the signal number),
 Q22 (the driver owns the temporary directory: the caller's PID is the driver's after `exec`, the
 directory exists while a loader runs and is gone once the driver has ended -- interrupted, green or
-red) and the source mutants SM9 / SM13 / SM16 / SM17 / SM18 (the table is
-`python_suites_fixtures.SM_MUTANTS`). Q22 asserts on Q19's runs (one tree, not paid twice).
+red), Q23 (the four stop signals, one per Q19 path, and a stop signal inherited as ignored gets no
+handler), Q24 (a finished loader's group is stopped too: a child a member left in it is gone after
+the run) and the source mutants SM9 / SM13 / SM16 / SM17 / SM18 / SM23 / SM24 / SM25 (the table is
+`python_suites_fixtures.SM_MUTANTS`). Q22, Q23 and Q24 assert on Q19's runs and on Q22's green and
+red runs (one tree, not paid twice).
 
 Time: only events and order are asserted, every wait for an event the driver causes is capped at H,
 and a cap that runs out is `hung: <wait> after <cap> s`. The one exception (plan §6, MIN-1): Q19 (3)
 / Q22 (2) need `b`'s SIGINT handler to run within the driver's grace -- it writes its mark first,
 before anything else, so a miss is red naming Q19 (3). A member waiting for a mark that never comes
-caps itself at twice the scene's cap, and so does the child that ignores SIGINT; SM17's run, whose
-expected failure is the hang, uses H_M. The recorded groups are killed after every scene run.
+caps itself at twice the scene's cap, and so does the child that ignores SIGINT; SM17's and SM24's
+runs, whose expected failure is a hang, use H_M. The recorded groups are killed after every scene
+run, and each scene's scratch driver makes its temporary directory under the test's own (TMPDIR),
+so one a killed driver leaves behind goes with the test.
 """
 
 from __future__ import annotations
@@ -44,7 +49,30 @@ import unittest
 REGIME_TMP = os.path.dirname(os.environ["PYTHONPATH"].split(os.pathsep)[0])
 """
 
-Q19_A = PASSING
+# Q24: a member that leaves a child in its own group (no new session, not waited for) and ends green.
+# The child records its ids, then waits for a mark that never comes (twice the cap).
+LEAVES_A_CHILD = Q19_PRELUDE + """
+LEFT = (
+    "import json, os, sys, time\\n"
+    "p = os.path.join(sys.argv[1], 'ids-%s.json' % sys.argv[2])\\n"
+    "t = '%s.%d.tmp' % (p, os.getpid())\\n"
+    "with open(t, 'w') as f:\\n"
+    "    f.write(json.dumps({'pid': os.getpid(), 'pgid': os.getpgrp()}))\\n"
+    "os.replace(t, p)\\n"
+    "time.sleep(float(sys.argv[3]))  # python_suites_pin_child\\n"
+)
+
+
+def leave_a_child(name):
+    subprocess.Popen([sys.executable, "-c", LEFT, OUT, name, str(2 * CAP)])
+    wait_for("ids-%s.json" % name, CAP, "%s's child records its ids" % name)
+"""
+
+Q19_A = LEAVES_A_CHILD + """
+class A(unittest.TestCase):
+    def test_a(self):
+        leave_a_child("a-child")
+"""
 
 # b: its own SIGINT handler (the mark first), one child, on path (ii) also a child that ignores
 # SIGINT; after KeyboardInterrupt it waits for its children, so on path (ii) only the driver's
@@ -90,11 +118,12 @@ class C(unittest.TestCase):
 
 Q19_D = PASSING
 
-# Q22's green and red runs: one member that records the run's directory.
-Q22_GREEN = Q19_PRELUDE + """
+# Q22's green and red runs: one member that records the run's directory and leaves a child (Q24).
+Q22_GREEN = LEAVES_A_CHILD + """
 class G(unittest.TestCase):
     def test_records(self):
         record_ids("g", tmp=REGIME_TMP)
+        leave_a_child("g-child")
 """
 
 Q22_RED = Q22_GREEN + """
@@ -102,13 +131,19 @@ Q22_RED = Q22_GREEN + """
         self.fail("planted")
 """
 
-# path -> (signal, how it is sent, the driver started with SIGINT ignored, b starts the SIGINT-ignoring child)
+# path -> (the signals sent, in order; how; the signals the driver starts with ignored; b starts the
+# SIGINT-ignoring child; the stop signal that decides the status). Q23: one stop signal per path.
+# On (iv) the driver inherits SIGHUP as ignored, so it installs no handler for it: the SIGHUP sent
+# first is discarded and SIGQUIT is the first stop signal (131). A driver that handled SIGHUP anyway
+# would end 129 (its handler runs first, and the first stop signal decides).
 PATHS = {
-    "i": (signal.SIGINT, "group", False, False),
-    "ii": (signal.SIGTERM, "pid", False, True),
-    "iii": (signal.SIGHUP, "pid", False, False),
-    "iv": (signal.SIGTERM, "pid", True, False),
+    "i": ((signal.SIGINT,), "group", (), False, signal.SIGINT),
+    "ii": ((signal.SIGTERM,), "pid", (), True, signal.SIGTERM),
+    "iii": ((signal.SIGHUP,), "pid", (), False, signal.SIGHUP),
+    "iv": ((signal.SIGHUP, signal.SIGQUIT), "pid", (signal.SIGINT, signal.SIGHUP), False, signal.SIGQUIT),
 }
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)  # header INTERRUPTION
 
 ORDER = (
     "python-suites: ok   q19/test_a.py: 1 test(s) passed",
@@ -121,13 +156,24 @@ ORDER = (
 
 
 class TestInterruptionPins(DriverCase, unittest.TestCase):
+    def scene_env(self, out, cap):
+        """The members' out directory and cap, and TMPDIR under the test's own directory (outside
+        the scratch work tree): a driver killed before its cleanup leaves its directory there."""
+        return {"PYSUITES_PIN_OUT": out, "PYSUITES_PIN_CAP": str(cap), "TMPDIR": str(self.tmpdir("python-suites-pin-tmp-"))}
+
+    def assertChildGone(self, out, name, cap):
+        """Q24: the child member `name`'s loader left in its group is gone once the driver has ended
+        (stopped with the group, then reaped by init)."""
+        pid = read_ids(out, name)["pid"]
+        wait_until(lambda: gone(pid), cap, "leftover child")
+
     def q19_scene(self, path, cap=H):
-        sig, how, ignore_sigint, ignoring_child = PATHS[path]
+        sigs, how, ignore, ignoring_child, status_sig = PATHS[path]
         # J = 2: `a` ends and `c` takes its slot; `b` and `c` hold both slots, so `d` never starts.
         files = {"q19/test_a.py": Q19_A, "q19/test_b.py": Q19_B, "q19/test_c.py": Q19_C, "q19/test_d.py": Q19_D}
         with self.recorded("python-suites-pin-q19-") as rec:
             out = rec.out
-            env = {"PYSUITES_PIN_OUT": out, "PYSUITES_PIN_CAP": str(cap), "PYSUITES_JOBS": "2"}
+            env = dict(self.scene_env(out, cap), PYSUITES_JOBS="2")
             if ignoring_child:
                 env["PYSUITES_PIN_IGNORING_CHILD"] = "1"
 
@@ -139,12 +185,19 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                 )
                 # Q22 (1): `b`'s parent is the PID the pin started -- the driver, since the shell exec'd it.
                 self.assertEqual(read_ids(out, "b")["ppid"], proc.pid, "Q22 (1): b's parent is not the started PID")
-                if how == "group":
-                    os.killpg(proc.pid, sig)
-                else:
-                    os.kill(proc.pid, sig)
+                for sig in sigs:
+                    if how == "group":
+                        os.killpg(proc.pid, sig)
+                    else:
+                        os.kill(proc.pid, sig)
 
-            code, text = rec.run(self.scratch(files), env, cap=cap, during=during, ignore_sigint=ignore_sigint)
+            code, text = rec.run(self.scratch(files), env, cap=cap, during=during, ignore=ignore)
+            # (1), its first half (Q23): the driver was not killed by a signal left at its default
+            # action (a negative status here), and did not end by a stop signal other than this
+            # path's. Checked before the marks: a driver that took the wrong signal as its first
+            # stop may also cut the grace short.
+            other = [128 + n for n in STOP_SIGNALS if n != status_sig]
+            self.assertFalse(code < 0 or code in other, "Q19 (1) / Q23: status %d, not %d\n%s" % (code, 128 + status_sig, text))
             # (3) `b` got SIGINT and its handler ran (its first act is the mark); Q22 (2) the run's
             # directory still existed then. (Checked first: a driver that removes the directory
             # early may also lose its report, and the directory is what this row is about.)
@@ -152,8 +205,8 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             self.assertTrue(os.path.exists(mark), "Q19 (3): b has no KeyboardInterrupt mark\n" + text)
             with open(mark) as f:
                 self.assertTrue(json.load(f)["tmp_existed"], "Q22 (2): the directory was gone at b's SIGINT")
-            # (1) the driver ended, with 128 + the signal number.
-            self.assertEqual(code, 128 + sig, text)
+            # (1) the driver ended, with 128 + the number of the first stop signal it handled (Q23).
+            self.assertEqual(code, 128 + status_sig, text)
             # (2) finished, still running (after its output so far), not started -- in that order.
             lines = text.splitlines()
             for line in ORDER:
@@ -166,29 +219,38 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             wait_until(lambda: all(gone(p) for p in pids), cap, "b, its children and c to be gone")
             # Q22 (3) the directory is gone once the driver has ended.
             self.assertFalse(os.path.exists(b["tmp"]), "Q22 (3): %s outlived the driver" % b["tmp"])
+            # Q24: the child `a` left in its finished loader's group is gone (in the scene's body,
+            # before the recorded groups are killed on leaving the block).
+            self.assertChildGone(out, "a-child", cap)
 
-    def test_Q19_Q22_i_sigint_to_the_process_group(self):
+    def test_Q19_Q22_Q23_Q24_i_sigint_to_the_process_group(self):
         self.q19_scene("i")
 
-    def test_Q19_Q22_ii_sigterm_to_the_pid_with_a_child_that_ignores_sigint(self):
+    def test_Q19_Q22_Q23_Q24_ii_sigterm_to_the_pid_with_a_child_that_ignores_sigint(self):
         self.q19_scene("ii")
 
-    def test_Q19_Q22_iii_sighup_to_the_pid(self):
+    def test_Q19_Q22_Q23_Q24_iii_sighup_to_the_pid(self):
         self.q19_scene("iii")
 
-    def test_Q19_Q22_iv_sigterm_to_a_driver_started_with_sigint_ignored(self):
+    def test_Q19_Q22_Q23_Q24_iv_sighup_then_sigquit_to_a_driver_started_with_sigint_and_sighup_ignored(self):
         self.q19_scene("iv")
 
-    def test_Q22_directory_gone_after_a_green_and_a_red_run(self):
-        for body, green in ((Q22_GREEN, True), (Q22_RED, False)):
-            with self.recorded("python-suites-pin-q22-") as rec:
-                result = rec.run(self.scratch({"q22/test_g.py": body}), {"PYSUITES_PIN_OUT": rec.out})
-                if green:
-                    self.assertGreen(result)
-                else:
-                    self.assertRed(result, "q22/test_g.py::G.test_fails")
-                tmp = read_ids(rec.out, "g")["tmp"]
-                self.assertFalse(os.path.exists(tmp), "Q22 (3): %s outlived the driver" % tmp)
+    def q22_scene(self, green, cap=H):
+        body = Q22_GREEN if green else Q22_RED
+        with self.recorded("python-suites-pin-q22-") as rec:
+            result = rec.run(self.scratch({"q22/test_g.py": body}), self.scene_env(rec.out, cap), cap=cap)
+            if green:
+                self.assertGreen(result)
+            else:
+                self.assertRed(result, "q22/test_g.py::G.test_fails")
+            tmp = read_ids(rec.out, "g")["tmp"]
+            self.assertFalse(os.path.exists(tmp), "Q22 (3): %s outlived the driver" % tmp)
+            # Q24: the child the finished member left in its group is gone after the run.
+            self.assertChildGone(rec.out, "g-child", cap)
+
+    def test_Q22_Q24_green_and_red_runs(self):
+        self.q22_scene(True)
+        self.q22_scene(False)
 
     def test_SM_mutants_are_killed(self):
         # Every mutant runs path (ii) only (the four paths are the pins above). SM17's expected
@@ -199,8 +261,22 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
         def q19_ii_scene_hm():
             self.q19_scene("ii", H_M)
 
+        def q19_iv_scene():
+            self.q19_scene("iv")
+
+        def q22_green_scene_hm():
+            self.q22_scene(True, H_M)
+
         for mid in ("SM9", "SM13", "SM16", "SM18"):
             with self.subTest(mid=mid):
                 self.assertMutantKilled(mid, q19_ii_scene)
         with self.subTest(mid="SM17"):
             self.assertMutantKilled("SM17", q19_ii_scene_hm, hung="scratch run")
+        # Q23: path (iv) -- SIGQUIT left at its default action kills the driver (SM23); a handler on
+        # the inherited SIG_IGN makes the discarded SIGHUP the first stop signal, 129 (SM25).
+        for mid in ("SM23", "SM25"):
+            with self.subTest(mid=mid):
+                self.assertMutantKilled(mid, q19_iv_scene)
+        # Q24: only the live loaders' groups are stopped, so the green run's leftover child stays.
+        with self.subTest(mid="SM24"):
+            self.assertMutantKilled("SM24", q22_green_scene_hm, hung="leftover child")

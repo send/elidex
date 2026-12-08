@@ -9,7 +9,7 @@ here gets no signal (the interruption pins are test_python_suites_interrupt.py).
 
 Time: on the live driver's path only events and order are asserted. Every wait for an event the
 driver causes is capped at H; a cap that runs out is `hung: <wait> after <cap> s`. The two windows
-(Q15 (ii)'s presence window, Q16's wait for `b` to be gone) end green when they run out: their
+(Q15 (ii)'s presence window, Q16's wait for `c`'s start mark) end green when they run out: their
 length only sets how strongly SM3 / SM4 are seen. SM2's run, whose expected failure is the hang,
 uses H_M. Every scratch member that records its ids is stopped by its recorded group after its run.
 """
@@ -74,8 +74,11 @@ class P(unittest.TestCase):
 """
 
 # ---------------------------------------------------------------------------
-# Q16: `a` prints a line, waits (a window) until `b` -- which prints one line -- has ended and been
-# reaped, then prints a line on stderr. With J = 2, `b` finishes first.
+# Q16 (plan §6.2, draft 4.5): `a` prints a line, waits (a window) for `c`'s START mark, then prints
+# a line on stderr; `b` prints one line; `c` writes its start mark first, then prints one line. With
+# J = 2, `a` and `b` start; `c` starts only once the driver has seen `b` end and freed its slot, so
+# "the driver sees b end -> c starts -> a ends" is ordered by events alone (not by the driver's poll
+# interval or by how long b's interpreter takes to shut down).
 
 Q16_A = SCRATCH_HELPERS + """
 import sys
@@ -84,21 +87,13 @@ import unittest
 
 class A(unittest.TestCase):
     def test_a(self):
+        record_ids("a")
         print("q16 a: first line", flush=True)
         if not os.environ.get("PYSUITES_PIN_SOLO"):
             try:
-                wait_for("ids-b.json", CAP, "a waits for b's ids")
-                with open(os.path.join(OUT, "ids-b.json")) as f:
-                    pid = json.load(f)["pid"]
-                end = time.monotonic() + CAP
-                while time.monotonic() < end:
-                    try:
-                        os.kill(pid, 0)
-                    except ProcessLookupError:
-                        break
-                    time.sleep(0.05)
+                wait_for("c-start", CAP, "a waits for c's start")
             except AssertionError:
-                pass  # a window: running out only weakens what SM4 can show
+                pass  # a window: running out only weakens what SM4 / SM5 can show
         print("q16 a: last line, on stderr", file=sys.stderr, flush=True)
 """
 
@@ -108,8 +103,19 @@ import unittest
 
 class B(unittest.TestCase):
     def test_b(self):
-        print("q16 b: its line", flush=True)
         record_ids("b")
+        print("q16 b: its line", flush=True)
+"""
+
+Q16_C = SCRATCH_HELPERS + """
+import unittest
+
+
+class C(unittest.TestCase):
+    def test_c(self):
+        write_atomic("c-start", "")
+        record_ids("c")
+        print("q16 c: its line", flush=True)
 """
 
 # ---------------------------------------------------------------------------
@@ -168,7 +174,7 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
 
     def q16_scene(self):
         runs = {}
-        s = self.scratch({"q16/test_a.py": Q16_A, "q16/test_b.py": Q16_B})
+        s = self.scratch({"q16/test_a.py": Q16_A, "q16/test_b.py": Q16_B, "q16/test_c.py": Q16_C})
         for jobs, extra in ((2, {}), (1, {"PYSUITES_PIN_SOLO": "1"})):
             with self.recorded("python-suites-pin-q16-") as rec:
                 code, runs[jobs] = rec.run(s, self.env(rec.out, jobs, **extra))
@@ -177,11 +183,12 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         self.assertEqual(masked(runs[2]), masked(runs[1]))
         lines = runs[2].splitlines()
         first, last = lines.index("q16 a: first line"), lines.index("q16 a: last line, on stderr")
-        # One block: a's two lines are adjacent (nothing of b's between them), and the stderr line
+        # One block: a's two lines are adjacent (nothing of b's or c's between them), and the stderr line
         # is inside the block, before a's verdict line.
         self.assertEqual(last, first + 1, runs[2])
         self.assertLess(last, lines.index("python-suites: ok   q16/test_a.py: 1 test(s) passed"), runs[2])
         self.assertLess(last, lines.index("q16 b: its line"), runs[2])
+        self.assertLess(last, lines.index("q16 c: its line"), runs[2])
 
     def test_Q16_report_does_not_depend_on_J_or_on_finishing_order(self):
         self.q16_scene()
