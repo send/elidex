@@ -69,6 +69,15 @@ class TestDriverPins(DriverCase, unittest.TestCase):
         self.assertRed((code, out), "guard: cannot install the offline guard")
         self.assertNotIn("member(s) in", out)
 
+    def test_G16_driver_file_missing_refuses_to_run(self):
+        # G16: the driver is copied from scripts/python_suites_driver.py: without it the run is
+        # refused before any member loads (Q1 is the control).
+        s = self.scratch({"test_top.py": PASSING})
+        (s.dir / fixtures.DRIVER_PY.relative_to(fixtures.REPO)).unlink()
+        code, out = s.run()
+        self.assertRed((code, out), "driver: cannot install the driver")
+        self.assertNotIn("member(s) in", out)
+
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(
             {
@@ -632,8 +641,8 @@ class TestComplementPins(DriverCase, unittest.TestCase):
             self.assertTrue(path in PIN_FILES or not imports(path) & helpers, "%s imports a pin helper but is not a pin file" % path)
         entry_points = []
         for path in tracked:
-            if re.search(DRV.MEMBER_RE, path):
-                continue  # members are not entry points for 3(b)
+            if re.search(DRV.MEMBER_RE, path) or path == fixtures.DRIVER_PY.relative_to(fixtures.REPO).as_posix():
+                continue  # members, and the driver's own file (header step 3(b)), are not entry points for 3(b)
             if DRV.is_self_test_entry_point(trees[path]):
                 entry_points.append(path)
         for e in entry_points:
@@ -652,6 +661,29 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         self.assertTrue(DRV.names_by_path(constants | {"x/tool.py"}, "x/tool.py", PIN_FILES[0]))
         self.assertTrue(DRV.names_by_path({"tool.py"}, "scripts/tool.py", PIN_FILES[0]))
         self.assertFalse(DRV.names_by_path({"tool.py"}, "x/tool.py", PIN_FILES[0]))
+
+    def driver_file_scene(self):
+        # Every scratch tree tracks scripts/python_suites_driver.py, which has a top-level __main__
+        # guard and the "--self-test" constant, and no scratch member names it: 3(b) leaves it out.
+        # a/tool.py, an entry point no member names, is the control that 3(b) still runs.
+        tool = 'if __name__ == "__main__":\n    print("--self-test")\n'
+        s = self.scratch({"ok/test_ok.py": PASSING, "a/tool.py": tool})
+        out = self.assertRed(s.run(), "a/tool.py is a --self-test entry point")
+        self.assertNotNamed(out, "scripts/python_suites_driver.py")
+        return out
+
+    def test_P5b_the_driver_file_is_outside_3b(self):
+        self.driver_file_scene()
+
+    def test_SM26_mutant_is_killed(self):
+        # SM26: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
+        # The scene is red on the mutant, and the run names the driver's file on a 3(b) FAIL line.
+        self.assertMutantKilled("SM26", self.driver_file_scene)
+        with self.mutant("SM26"):
+            self.assertRed(
+                self.scratch({"ok/test_ok.py": PASSING}).run(),
+                "scripts/python_suites_driver.py is a --self-test entry point",
+            )
 
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(
