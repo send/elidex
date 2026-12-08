@@ -53,6 +53,7 @@ from python_suites_fixtures import (
     before_signals,
     gone,
     read_ids,
+    read_json,
     wait_until,
 )
 
@@ -285,18 +286,6 @@ def tearDownModule():
         raise AssertionError("(r1) new crash report(s) of a pin process or unreadable: %s" % ", ".join(bad))
 
 
-def remember_pids(out):
-    """Every PID the scene's scratch members recorded (their own and their children's), for (r1)."""
-    for name in os.listdir(out):
-        if name.startswith("ids-") and name.endswith(".json"):
-            try:
-                with open(os.path.join(out, name)) as f:
-                    ids = json.load(f)
-            except (OSError, ValueError):
-                continue
-            PIN_PIDS.update(p for p in [ids.get("pid")] + list(ids.get("children", [])) if isinstance(p, int))
-
-
 class TestInterruptionPins(DriverCase, unittest.TestCase):
     def scene_env(self, out, cap):
         """The members' out directory and cap, and TMPDIR under the test's own directory (outside
@@ -308,7 +297,7 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
         """`Scratch` copies the driver (a mutant's text, if one is active) with the fault injections
         `pairs` ((find, replace), each find exactly once in the tracked driver and in that text)."""
         tracked = DRIVER_PY.read_text(encoding="utf-8")
-        before = self.overrides if hasattr(self, "overrides") else None
+        before = getattr(self, "overrides", None)
         text = (before or {}).get(DRIVER_PY, tracked)
         for find, replace in pairs:
             self.assertEqual(tracked.count(find), 1, "fault injection: %r is not once in the tracked driver" % find)
@@ -327,10 +316,8 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
         wait_until(lambda: gone(pid), cap, "leftover child")
 
     def read_mark(self, out, name):
-        path = os.path.join(out, name + ".json")
-        self.assertTrue(os.path.exists(path), "(%s) the driver wrote no mark" % name)
-        with open(path) as f:
-            return json.load(f)
+        self.assertTrue(os.path.exists(os.path.join(out, name + ".json")), "(%s) the driver wrote no mark" % name)
+        return read_json(out, name + ".json")
 
     def assertD1(self, d1):
         """Path (iv), before any signal: the block is SIGTERM and SIGQUIT exactly (the inherited
@@ -409,7 +396,7 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                     self.scratch(files), env, cap=cap, during=during, ignore=ignore, mask=mask, core_soft=soft
                 )
             finally:
-                remember_pids(out)
+                PIN_PIDS.update(rec.pids)
             # (1) first: the driver ended by this path's first stop signal N (Q25), so a calling script
             # stops too: −N. Not 128 + N (SM28), not another signal (on (i), the SIGHUP pending since
             # the ending began must not win, SM42). Checked before the marks: a driver that took the
@@ -418,10 +405,9 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             if path == "iv":
                 self.assertEqual(code, 128 + first, "Q19 (1): status is %d, not %d\n%s" % (code, 128 + first, text))
                 self.assertD2(self.read_mark(out, "d2"))
-            elif path == "i":
-                self.assertEqual(code, -first, "(e2) status is %d, not %d\n%s" % (code, -first, text))
             else:
-                self.assertEqual(code, -first, "Q19 (1): status is %d, not %d\n%s" % (code, -first, text))
+                label = "(e2)" if path == "i" else "Q19 (1)"
+                self.assertEqual(code, -first, "%s status is %d, not %d\n%s" % (label, code, -first, text))
             # (3) `b` got SIGINT and its handler ran (its first act is the mark); Q22 (2) the run's
             # directory still existed then. (Checked first: a driver that removes the directory
             # early may also lose its report, and the directory is what this row is about.)
@@ -469,7 +455,7 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                 scratch = self.scratch({"q22/test_g.py": body})
                 result = rec.run(scratch, self.scene_env(rec.out, cap), cap=cap, during=self.launch_recorder, ignore=())
             finally:
-                remember_pids(rec.out)
+                PIN_PIDS.update(rec.pids)
             if green:
                 self.assertGreen(result)
             else:
@@ -519,7 +505,6 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
         # unreadable; a pin PID decides before the type does.
         me = os.getpid()
         crash = '{"bug_type":"309","name":"python3"}\n{"pid": 4242, "parentPid": 4241, "procName": "python3"}'
-        self.assertEqual(json.loads(crash.partition("\n")[2])["pid"], 4242)
         self.assertEqual(ips_verdict(crash, {4242}), "pin")
         self.assertEqual(ips_verdict(crash, {4241}), "pin")
         self.assertEqual(ips_verdict(crash, {me}), "other")

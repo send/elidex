@@ -395,17 +395,9 @@ def install(root, tmp):
     """The driver's copy of itself and the guard's, into the run's directory `tmp`: the FAIL text
     of the first that fails (fail closed), else None. Each loader runs the driver's copy."""
     guard_src = os.path.join(root, "scripts", "python_suites_guard.py")
-    for sub, name, src, refusal in (
-        ("driver", "python_suites.py", __file__, "driver: cannot install the driver from %s -- refusing to run"),
-        (
-            "guard",
-            "sitecustomize.py",
-            guard_src,
-            "guard: cannot install the offline guard from %s -- refusing to run unguarded",
-        ),
-    ):
+
+    def put(sub, name, data, refusal, src):
         try:
-            data = SOURCE if sub == "driver" else _read(src)
             if data is None:
                 raise OSError("unreadable when the driver started")
             os.mkdir(os.path.join(tmp, sub))
@@ -413,7 +405,17 @@ def install(root, tmp):
                 f.write(data)
         except OSError:
             return refusal % src
-    return None
+        return None
+
+    try:
+        guard = _read(guard_src)
+    except OSError:
+        guard = None  # put() refuses it the same way
+    return put(
+        "driver", "python_suites.py", SOURCE, "driver: cannot install the driver from %s -- refusing to run", __file__
+    ) or put(
+        "guard", "sitecustomize.py", guard, "guard: cannot install the offline guard from %s -- refusing to run unguarded", guard_src
+    )
 
 
 def finish(code):
@@ -513,7 +515,7 @@ def schedule(root, tmp):
     # k -> (exit status, seconds, None) once its loader has ended, or (None, None, "still running" /
     # "not started") once the run is stopped; not yet reported
     done = {}
-    shown = []  # the roots whose heading is out
+    shown = None  # the root whose heading was shown last
 
     def member_file(k, stem, ext=""):
         """Member k's file (or directory) in the run's directory."""
@@ -521,8 +523,9 @@ def schedule(root, tmp):
 
     def heading(k):
         rdir = order[k][0]
-        if not shown or shown[-1] != rdir:
-            shown.append(rdir)
+        nonlocal shown
+        if shown != rdir:
+            shown = rdir
             say("root %s (%d member(s))" % (rdir or ".", len(roots[rdir])))
 
     def block(k):
@@ -601,6 +604,14 @@ def schedule(root, tmp):
         say(verdict)
         say("time %s %.1f" % (m, elapsed))
 
+    def collect():
+        """Move the loaders that have ended from `live` to `done`."""
+        for k, (proc, t0) in list(live.items()):
+            status = _exit_status(proc)
+            if status is not None:
+                done[k] = (status, time.monotonic() - t0, None)
+                del live[k]
+
     holder = held_proxy_socket()
     try:
         port = holder.getsockname()[1]
@@ -611,22 +622,14 @@ def schedule(root, tmp):
             if Stops.first is not None:
                 break
             time.sleep(POLL)
-            for k, (proc, t0) in list(live.items()):
-                status = _exit_status(proc)
-                if status is not None:
-                    done[k] = (status, time.monotonic() - t0, None)
-                    del live[k]
+            collect()
             while rel in done:
                 release(rel)
                 rel += 1
             while nxt < len(order) and len(live) < jobs:
                 start(nxt)
                 nxt += 1
-        for k, (proc, t0) in list(live.items()):  # only after a stop signal: one more look, a loader may have ended
-            status = _exit_status(proc)
-            if status is not None:
-                done[k] = (status, time.monotonic() - t0, None)
-                del live[k]
+        collect()  # only after a stop signal: one more look, a loader may have ended
         for k in range(rel, len(order)):
             if k not in done:
                 done[k] = (None, None, "still running" if k in live else "not started")

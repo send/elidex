@@ -386,10 +386,14 @@ def gone(pid):
     return False
 
 
+def read_json(out, filename):
+    with open(os.path.join(str(out), filename)) as f:
+        return json.load(f)
+
+
 def read_ids(out, name):
     """The ids a scratch member recorded with `record_ids(name)` (after it has written them)."""
-    with open(os.path.join(str(out), "ids-%s.json" % name)) as f:
-        return json.load(f)
+    return read_json(out, "ids-%s.json" % name)
 
 
 class RecordedGroups:
@@ -404,17 +408,19 @@ class RecordedGroups:
     def __init__(self, out):
         self.out = str(out)
         self.pgids = set()
+        self.pids = set()  # the members' own PIDs and their children's, for the crash-report check
         self.read = set()  # the ids files already recorded: a group `prune` dropped never comes back
 
     def record(self):
         for name in sorted(set(os.listdir(self.out)) - self.read):
             if name.startswith("ids-") and name.endswith(".json"):
                 try:
-                    with open(os.path.join(self.out, name)) as f:
-                        g = json.load(f).get("pgid")
+                    ids = read_json(self.out, name)
+                    g = ids.get("pgid")
                 except (OSError, ValueError, AttributeError):
                     continue
                 self.read.add(name)
+                self.pids.update(p for p in [ids.get("pid")] + list(ids.get("children", [])) if isinstance(p, int))
                 if isinstance(g, int) and g > 1 and g != os.getpgrp():
                     self.pgids.add(g)
 
@@ -575,9 +581,12 @@ SM_MUTANTS = {
     "SM4": (
         (
             "            while rel in done:\n                release(rel)\n                rel += 1\n",
-            "            while False:\n                pass\n",
+            "            rel = getattr(collect, 'n', 0)\n",
         ),
-        ("                    del live[k]\n", "                    del live[k]\n                    release(k)\n                    rel += 1\n"),
+        (
+            "                del live[k]\n",
+            "                del live[k]\n                release(k)\n                collect.n = getattr(collect, 'n', 0) + 1\n",
+        ),
     ),
     # a member's output is streamed, not held as a block
     "SM5": (("stdout=f, stderr=subprocess.STDOUT,", "stdout=None, stderr=None,"),),
