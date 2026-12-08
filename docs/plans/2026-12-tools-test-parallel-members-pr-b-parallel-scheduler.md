@@ -1,4 +1,4 @@
-# PR-b plan — tools-test: 上限 J の並列、捕獲と解放の順、中断と tmp の所有 (draft 4.5、2026-12-08)
+# PR-b plan — tools-test: 上限 J の並列、捕獲と解放の順、中断と tmp の所有 (draft 4.6、2026-12-08)
 
 ## §0 Status
 
@@ -9,16 +9,24 @@
 
 **Nature**: repo infrastructure — `scripts/python-suites.sh` (driver の `run`、bash 部の最後の行、header)、新しい pin の member 2 本
 `scripts/test_python_suites_sched.py` (NEW、scheduling) と `scripts/test_python_suites_interrupt.py` (NEW、interruption)、既存の pin `scripts/test_python_suites_member.py` (Q14・Q17 (c2)・Q21、§6.1)、
-helper `scripts/python_suites_fixtures.py` (`_launch`)、`ci.yml` の `tools` job の comment、A-iii memo (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の
+helper `scripts/python_suites_fixtures.py` (`_launch`)、driver の file `scripts/python_suites_driver.py` (tmp を作ること、guard と自分の copy、終わり方、job control の停止)、既存の pin `scripts/test_python_suites_driver.py` (G15・G16 の置き場の移動、§6.1)、`ci.yml` の `tools` job の comment、A-iii memo (`docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md`) の改訂注記。`crates/**` と `_webref` の
 diff は 0。gate の意味 (何が red か) の変更は §5 に列挙したものだけ。
 
-**Status**: draft 4.5 (2026-12-08)、実装前。draft 4.5 は plan delta 6 (draft 4.4) の焦点を絞った再 review (`229249f7`) の指摘
+**Status**: draft 4.6 (2026-12-08)、実装前。draft 4.6 は plan delta 8 (PM 1650 と、PM が付けた条件 2 つ): (1) 止める signal で中断された
+driver は、片付けの後に最初の止める signal で自分を終わらせる (SIG_DFL に戻して自分に送る。SIGQUIT は先に `RLIMIT_CORE` を 0。返った
+時だけ `128 + N`) — 呼び出した shell の script が子の signal による死を見て止まるため (§4.3、Q19 (1)、SM28)。(2) job control の停止
+(SIGTSTP・SIGTTIN・SIGTTOU) を限界にせず、driver が loader の group を SIGSTOP で止めて同じ signal で自分も止まり、再開で SIGCONT を
+送る (§4.3、Q28、SM29〜SM31・SM33・SM34)。(3) 起動の窓 (bash の `exec` の後、driver の handler の前) を構造で閉じる: tmp を作るのは
+driver で、handler を入れた後 (§4.3、Q27、SM32)。guard の copy も driver に移るので、G15・G16 が新しい置き場で同じ失敗を捕まえる
+(§6.1、SM35・SM36、PM の条件 (a))。pin は crash report を 1 つも作らない: core を書く signal を既定の動作のままの process に送らず、
+Q25 の経路 (iv) は driver の写しの終わりの 1 文を差し替えて判定する (§6、PM の条件 (b))。決まった決定 (PM 1644・PM 1645・§4.3.1 の
+(A)) は変えない。draft 4.5 は plan delta 6 (draft 4.4) の焦点を絞った再 review (`229249f7`) の指摘
 (IMP-1・IMP-2、MIN-3〜9) を入れた: macOS の zombie だけの group への `killpg` の `EPERM` を無視 (§4.3.1)、Q16 を event だけの形 (member `c`、
 §6.2)、変異 SM25 (継いだ SIG_IGN にも handler を入れる、§6.3)、zombie の上限、50 ms の poll とその理由、`Popen` の reap の禁止 (§4.3.1)、
 §7 の行数の置き直しと分割の問い (PM へ)、§8.1。決まった決定 (PM 1644・PM 1645・§4.3.1 の (A)) は変えない。
 draft 4.4 は plan delta 6 (PM 1644: SIGQUIT、PM 1645: 終わった loader の group も止める、Q25・Q26・SM23・SM24)。draft 4.3 以前の
 変更は §14。`/elidex-plan-review` 必須 (§9)。**Base**: origin/main `278a6d62` (#916 の merge = PM 1643 の prereq: offline guard を
-`scripts/python_suites_guard.py` に移し、driver は bash 部で `$tmp/guard/sitecustomize.py` に copy する (fail closed、pin G15)。
+`scripts/python_suites_guard.py` に移し、driver は bash 部で `$tmp/guard/sitecustomize.py` に copy する (fail closed、pin G15。draft 4.6 から copy は driver が行う、§4.3)。
 `scripts/python-suites.sh` は 772 行)。
 
 **決まっていること (開き直さない)**: umbrella §0 (案 (B)、PM 1639、PM 1640) と umbrella §5 の切り方。
@@ -45,7 +53,7 @@ unmapped として soft-warn し exit 0)。
 |---|---|---|---|---|---|
 | none (this memo) §4.1 | 並列度 J | 既定 / 上書き / 不正値 5 種 / set の大きさで頭打ち / loader に渡さない / jobs 行 / 開始順 | `run` の scheduler (NEW) | ✓ | no (入力は環境変数 1 つ) |
 | none (this memo) §4.2 | 捕獲と解放 | member の file / stdout と stderr / 解放の順 / 見出し / 中断時の途中の block | `run` の結果処理 | ✓ verdict prefix 4 種 (`G7_VERDICT_PREFIXES`) と time・wall・jobs の 3 行種 | no |
-| none (this memo) §4.3 | 中断と tmp の所有 | `exec` / `exec` の前の失敗 / SIGINT・SIGTERM・SIGHUP・SIGQUIT / 継いだ SIG_IGN / 猶予後の SIGKILL / 2 つ目の signal / 終わった・走っていた・始まっていない member / 終わった loader の group (§4.3.1) / tmp の削除 (正常・red・中断・例外) / SIGKILL (stated) | bash 部の `trap` と最後の行、`run` | ✓ driver の終わり方 4 種と signal 4 種 | no |
+| none (this memo) §4.3 | 中断と tmp の所有 | `exec` / `exec` の前の失敗 / 起動の窓 (handler の前、tmp はまだ無い) / tmp を作る (handler の後) と guard・自分の copy の失敗 / SIGINT・SIGTERM・SIGHUP・SIGQUIT / 継いだ SIG_IGN / 猶予後の SIGKILL / 2 つ目の signal / 終わった・走っていた・始まっていない member / 終わった loader の group (§4.3.1) / tmp の削除 (正常・red・中断・例外・copy の失敗) / 最初の止める signal での死 (返った時の `128 + N`) / SIGTSTP・SIGTTIN・SIGTTOU (走っている間・猶予の間・最後の reap の後) と SIGCONT / SIGKILL・SIGSTOP (stated) | bash 部の `trap` と最後の行、driver の `run` | ✓ driver の終わり方 5 種、止める signal 4 種と job control の停止 3 種 | no |
 | none (this memo) §4.4 | 入れ子 | scratch driver の J / fan-out の上限 / `_launch` の中断経路 / scratch の loader の後始末 (scene の run ごと) と来ない待ちの上限 | `python_suites_fixtures._launch` | ✓ scratch の driver を起動する pin member (PR-a の後で 3 本: driver・regime・member、この PR で sched・interrupt が加わり 5 本) | no |
 | none (this memo) §4.5 | 共有資源 | 固定の path への書き込み / port / 読むだけの machine 状態 / 読み残し | (変更なし。census) | ✓ 21 member (umbrella §9 FQ1 で閉じた 20 本と、PR-a が足した `test_python_suites_member.py`) | no |
 | none (this memo) §8 | 時間 | 見積り / 負荷の測定 R1〜R4 / `tools` の `timeout-minutes` の再導出 / local critical path | `ci.yml` の `tools` comment | ✓ | no |
@@ -81,8 +89,10 @@ ownership and phases*)。今は bash が tmp を持ち、Python の driver が l
 - **J4 — 報告の決定性と帰属 (J > 1 の下で).** verdict 行の列は tree と各 member の結果だけで決まり、J にも終わった順にも
   依らない。各 member の出力は 1 つの連続した block で、(root, member) の順に出る。
 - **J5 — 中断で子を残さない.** 中断された run は、起動した loader の process group をすべて止め (追跡している PID で。終わった
-  loader の group を含む、§4.3.1)、終わった member を順に報告し、終わっていない member を名指しし、非 0 で終わる。正常な終わり方
-  でも tmp を消す前に同じ手順で group を止める。tmp は loader が全部 reap された後に消える。
+  loader の group を含む、§4.3.1)、終わった member を順に報告し、終わっていない member を名指しし、最初の止める signal で自分を
+  終わらせる (PM 1650)。正常な終わり方でも tmp を消す前に同じ手順で group を止める。tmp は driver が handler を入れた後に作り
+  (PM 1650)、loader が全部 reap された後に消える。driver が job control の停止 signal (SIGTSTP・SIGTTIN・SIGTTOU) で止まっている間、
+  reap していない loader の group も止まっている (PM 1650)。
 - **J6 — 負荷耐性.** wall-clock の待ち (`timeout=` / `time.sleep` / readiness loop) を持つ member が、互いに、また nextest と
   同時に走っても緑である。推測ではなく final head での測定 (§8) で示す。
 - **J7 — header が SSoT.** J の規則、捕獲と解放、中断の文言は header にあり、pin がその文言と振る舞いを結ぶ。
@@ -102,9 +112,9 @@ J3・J5・J6 を含む 18 組:
 | J1 × J5 | 止める単位は loader の process group (= member)。group の leader は driver が起動した PID で、名前の pattern で探さない。leader は終わりの手順まで reap しないので、その PGID は run の間ほかの group に再利用されない (§4.3.1) |
 | J2 × J5 | guard は loader の中の性質で、中断の経路は driver の外側から process group に届く。guard は signal に関わらない。regime が渡す directory (guard・cache) は tmp の下にあり、loader が生きている間は消えない (§4.3) |
 | J4 × J5 | 中断の報告も決定的な順: 終わった member の block を順に解放し、走っていた member は途中の block の後に、始まっていない member はそのまま、順に名指しする |
-| J5 × J6 | 中断の猶予 (SIGINT から SIGKILL まで) は driver が決めた値 (driver-defined)。負荷で猶予内に止まらない member は SIGKILL で止まる |
-| J5 × J7 | 中断の入口 (`exec` の後は driver の PID の 1 つ)、signal 4 種 (継いだ SIG_IGN は除く)、止める group の範囲、tmp の削除の順を header の INTERRUPTION に書き、Q19・Q22・Q25・Q26 が結ぶ |
-| J5 × J8 | CI の job timeout や cancel は外側の中断で、driver が handler を持つ signal で届けば、終わった member の block と走っていた member の途中の block が log に残る |
+| J5 × J6 | 中断の猶予 (SIGINT から SIGKILL まで) は driver が決めた値 (driver-defined)。負荷で猶予内に止まらない member は SIGKILL で止まる。猶予は driver が止まっていた時間 (job control の停止) を数えない (PM 1650、§4.3) |
+| J5 × J7 | 中断の入口 (`exec` の後は driver の PID の 1 つ)、signal 4 種 (継いだ SIG_IGN は除く)、止める group の範囲、tmp を作る時と消す順、終わり方 (最初の止める signal での死)、job control の停止 3 種と SIGCONT を header の INTERRUPTION に書き、Q19・Q22・Q25・Q26・Q27・Q28 が結ぶ |
+| J5 × J8 | CI の job timeout や cancel は外側の中断で、driver が handler を持つ signal で届けば、終わった member の block と走っていた member の途中の block が log に残る。driver はその signal で死ぬので、step の結果は signal による終わりとして runner に見える (R5 で読む、§10) |
 | J1 × J6 | member の間の process 内の状態漏れは PR-a で無くなっているので、負荷での失敗は「待ちの上限」か「共有の資源」のどちらかに絞られる。後者は §4.5 の census |
 | J2 × J6 | proxy の port は driver が保持している (`127.0.0.1`、option なし、listen なし) ので、同時に走る member が loopback listener を開いても、その port への connect が成功することはない (umbrella §0.5 [C4]、PR-a plan §4.2。主張は member がその port を bind できるかどうかに依らない)。[C4] は PR-a の性質 (J2) で、この PR は足しも頼り直しもしない (§10) |
 | J4 × J6 | time 行は唯一の非決定的な値で、verdict prefix に含めない。負荷の測定はこの行を読む |
@@ -225,15 +235,48 @@ tmp を消す」と書いた。測定はこれを否定する (umbrella §0.5 [C
 
 **決定 (a) — bash は `exec` で driver に置き換わり、tmp は driver が消す:**
 
-- **bash 部の最後の行を `exec python3 -I … run "$root" "$tmp"` にする.** `exec` の後、caller が起動した PID は Python の driver
-  そのもので、bash は存在しない (umbrella §0.5 [C2]: PID は同じ、EXIT trap は走らない)。「bash への signal」という経路が
-  無くなる。
-- **`exec` の前に bash が持つものは bash が片付ける.** pin の一時 file (`pin_err`) は `exec` の直前に消す。EXIT trap は残す —
-  `exec` より前の失敗 (Step 1 の拒否、driver の heredoc の書き出しの失敗、#916 が足した guard の copy
-  (`scripts/python_suites_guard.py` → `$tmp/guard/sitecustomize.py`) の失敗、`exec` 自体の失敗) では bash が `exec` せずに終わり、trap が
-  tmp と `pin_err` を消す。その時点で loader は 1 つも存在しない。
-- **`exec` の後、tmp は driver が消す.** driver は終わり方のすべて (GREEN、RED、中断、例外) で、起動した loader を全部 reap
-  した後に tmp を消す。driver 自身の source は tmp の中にあるが、load 済みなので削除は実行に影響しない。
+- **bash 部の最後の行を `exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"` にする.** `exec` の後、caller が起動した
+  PID は Python の driver そのもので、bash は存在しない (umbrella §0.5 [C2]: PID は同じ、EXIT trap は走らない)。「bash への signal」
+  という経路が無くなる。bash は driver の file が在ることだけを確かめ (無ければ今の `FAIL driver` の文言・stderr・exit 1 で止まる、
+  G16)、tmp を作らない (draft 4.6、PM 1650 (3))。
+- **`exec` の前に bash が持つものは bash が片付ける.** bash が持つのは pin の一時 file (`pin_err`) だけで、`exec` の直前に消す。EXIT
+  trap は残す — `exec` より前の失敗 (Step 1 の拒否、driver の file が無い、`exec` 自体の失敗) では bash が `exec` せずに終わり、trap が
+  `pin_err` を消す。その時点で loader も tmp も存在しない。
+- **tmp は driver が作り、driver が消す (draft 4.6、PM 1650 (3)).** driver は止める signal の handler を module の最初 (`signal` 以外の
+  import より前) に入れ、その直後に自分の source の byte を 1 度読む。tmp を作るのは `run` の中で、handler の後: `mkdtemp`
+  (`${TMPDIR:-/tmp}` の下、名前は今の `python-suites.XXXXXX` の形) → `driver/python_suites.py` に読んだ byte を書く (loader はこの
+  copy を走らせる) → guard の file を `guard/sitecustomize.py` に copy する。2 つの copy は 1 つの関数で、どちらも fail closed: 失敗
+  すると今の bash と同じ文言の `FAIL` 行 (guard は `FAIL guard: cannot install the offline guard from <path> -- refusing to run
+  unguarded`、自分の copy は `FAIL driver: cannot install the driver from <path> -- refusing to run`) を stderr に出し、作った tmp を
+  消して exit 1 (G15、SM35・SM36、§6.1)。作った直後から、終わり方のすべて (GREEN、RED、中断、例外、copy の失敗) で、起動した loader を
+  全部 reap した後に tmp を消す。消すのは `mkdtemp` が返した path だけで、引数で受けた directory を消す経路は無い (`run` は TMP を
+  引数に取らない)。
+- **起動の窓 (draft 4.6、PM 1650 (3)).** draft 4.5 の形 (bash が tmp を作り、driver の copy と guard を入れてから `exec`) では、`exec`
+  の後・driver の handler の前 (interpreter の起動、PATH の `python3` が shim ならその実行、driver の先頭の数行) に止める signal が
+  届くと、driver は既定の動作で終わり、bash の EXIT trap はもう無いので tmp が残った。
+
+  lens — 窓をどう扱うか (案: (x) tmp を作るのを handler の後の driver に移す、(y) STATED LIMIT に書く):
+  - *Concurrency by ownership and phases* → (x)。tmp の寿命 (作る・使う・消す) が 1 つの process に収まり、所有の移転そのものが
+    無くなる (§1 の「所有は移転する」より強い形)。
+  - *Security by structure* → (x)。窓の中で死んだ driver が残すものが無いことを、signal の届く時刻ではなく作る順で成り立たせる。
+  - *One issue, one way* → (x)。tmp を作る場所と消す場所が driver の `run` の 1 か所に並ぶ。bash の `mktemp -d` / `mkdir` / 2 つの
+    `cp` が無くなる。
+  - *Design discipline* (新しい機構を足す前に既存のもので) → (x)。足すのは `tempfile.mkdtemp` と copy だけで、bash 部から同じ
+    量が消える。
+  - *Ideal over pragmatic* → (x)。(y) は閉じられる窓を記録するだけ。
+
+  全行が (x)。棄却: (y)。(z) bash が `exec` の前に止める signal を SIG_IGN にする — 継いだ SIG_IGN には handler を入れない規則
+  (driver の先頭、PM 1644) と衝突する (PM 1650 が棄却)。(w) bash が `exec` をまたいで signal を block する (block と保留は
+  `exec` を越える) — bash 3.2 に signal mask を変える builtin が無く、mask を変える小さな launcher を間に挟むとその launcher の起動
+  に同じ窓ができる。
+
+  **決定 (x)**: 窓の中で止める signal が既定の動作で driver を終わらせても、loader は 1 つも無く、tmp もまだ無い。残るのは何も無い
+  (bash の `pin_err` は `exec` の前に消えている)。SIGINT は CPython が起動時に `default_int_handler` を入れるので、窓の中では
+  `KeyboardInterrupt` で終わる (3.8 から CPython は自分に SIGINT を送り直して終わる)。どちらでも残るものは無い。
+  **残る非主張 (limit ではない)**: loader が走らせる copy は driver が先頭で読んだ byte で、interpreter が読んだ byte と同じことは、
+  その間 (同じ process の起動の数 ms) に tracked file が置き換えられない限りにおいて。draft 4.5 の bash の copy は driver 自身が
+  走る file だったので完全に同じだった。この差は gate の意味に入らない: CI の checkout は run の間に変わらず、local で run の
+  途中に tree を書き換えた時は、member 自身も run を通して読まれ続けるので verdict は元から定まらない。
 - **各 loader は自分の session で起動し、driver はその leader の PID を持つ** (umbrella §0.5 [C6])。端末の Ctrl-C は foreground
   の group (driver) にだけ届き、loader には driver が送る。driver だけに signal を送る supervisor (CI の cancel、`timeout`) でも
   同じ結果になる。名前の pattern で process を探さない。
@@ -250,15 +293,83 @@ tmp を消す」と書いた。測定はこれを否定する (umbrella §0.5 [C
 - **driver が 4 つのどれかを受けたら**: 新しい loader を起動しない → 起動した loader の group すべて (生きているもの・終わったもの、
   §4.3.1) に SIGINT → 猶予 (生きている loader が全部終わるか 5 s、driver-defined) の後、全 group に SIGKILL → 全 loader を reap → 報告 (終わった member の block を順に解放。
   走っていた member は途中の block の後に `FAIL <m>: interrupted (still running)`、始まっていない member は
-  `FAIL <m>: interrupted (not started)`。どれも (root, member) の順) → `RED` → tmp を消す → `128 + signal 番号` で終わる
-  (SIGINT は 130、SIGTERM は 143、SIGHUP は 129、SIGQUIT は 131)。SIGINT を先に送るのは、member の中の後始末 (pin の `_launch` が scratch
+  `FAIL <m>: interrupted (not started)`。どれも (root, member) の順) → `RED` → tmp を消す → **最初の止める signal で自分を終わらせる** (次の
+  bullet、draft 4.6、PM 1650 (1))。SIGINT を先に送るのは、member の中の後始末 (pin の `_launch` が scratch
   driver を止める経路、admission の `killpg`) を走らせるため。猶予の間に 2 つ目の signal が来たら、残りの猶予を待たずに
-  SIGKILL に進む。終了の status は**最初に受けた**止める signal で決まる (2 つ目は猶予を打ち切るだけ。Q25 (iv)・SM25 が見る)。
-- **限界 (stated)**: (i) loader の group を離れた子孫 (自分で `start_new_session` / `setsid` した process) には driver の
-  signal は届かない。止まるのは、その親が SIGINT で後始末をした時だけ。admission は自分の hook の子を `start_new_session` で
-  起動して自分で `killpg` している (`git grep -n 'start_new_session\|killpg' --
-  .claude/tools/githooks/test_githooks_admission.py`)。(ii) driver への SIGKILL は handler を通らない: loader と tmp が残る
-  (今も bash への SIGKILL で同じ)。
+  SIGKILL に進む。driver を終わらせるのは**最初に受けた**止める signal (2 つ目は猶予を打ち切るだけ。Q25 (iv)・SM25 が見る)。
+- **終わり方 — 最初の止める signal での死 (draft 4.6、PM 1650 (1)).** 止める手順・報告・tmp の削除の後、driver は stdout と stderr を
+  flush し、最初の止める signal N の disposition を SIG_DFL に戻し (SIGQUIT の時は先に `RLIMIT_CORE` の soft の上限を 0 にして core
+  file を残さない)、自分に N を送る (`os.kill(os.getpid(), N)`)。driver は N で死に、caller には「signal N による終わり」が見える
+  (shell の `$?` は 128 + N、`Popen` の returncode は −N)。送った呼び出しが返った時だけ (N が driver の外で block されている等)
+  `128 + N` で exit する (fallback)。
+  理由: shell は、foreground の子が SIGINT による死で終わった時にだけ自分の script を止める。子が handler の後に `exit(130)` で
+  終わると、`python-suites.sh; next` の形の呼び出し側の script は続く (probe P2、delta 8 の designer、2026-12-08: `/bin/bash` 3.2.57 で
+  `child; echo CONTINUED` は子の exit 130 で `CONTINUED` を出し、子が SIGINT を送り直すと bash 自身も SIGINT で死んだ)。4 つの signal に
+  同じ規則を当てる (手順は signal に依らず 1 つ、*One issue, one way*)。
+  残余 (production の側、verdict に無害): SIGQUIT の死では、macOS は `RLIMIT_CORE` が 0 でも ReportCrash の report
+  (`~/Library/Logs/DiagnosticReports/python3.*.ips`) を書く (probe P4)。Linux で `core_pattern` が pipe (systemd-coredump) の時は 0 でも
+  記録が残り得る。端末の Ctrl-\ は PR-a の後も foreground の group (python の driver と loader を含む) を SIGQUIT で終わらせていたので、
+  利用者の側では増えない。pin の側は 1 つも作らない (§6 の「crash report を作らない」、PM の条件 (b))。
+- **job control の停止 — SIGTSTP・SIGTTIN・SIGTTOU と SIGCONT (draft 4.6、PM 1650 (2)).** loader が自分の session に移ったので、端末の
+  Ctrl-Z (foreground の group への SIGTSTP) と、背景の job が端末を読む時の SIGTTIN・`stty tostop` の下で書く時の SIGTTOU は、
+  driver の group にだけ届く。loader は制御端末を持たない自分の session にいるので、端末からこの 3 つを受けることは無い。PR-a の後は
+  bash・driver・loader が同じ group で一緒に止まっていたので、driver だけが止まり loader が走り続けるのは PR-a に無かった後退で、
+  PM 1644 (SIGQUIT) と同じ読みで限界にせず直す。SIGTTIN・SIGTTOU も同じ後退なので限界に書かず、SIGTSTP と同じ 1 つの機構に載せる
+  (driver の決定。PM 1650 の読み: PR-a からの後退は限界として書かない)。3 つは 1 つの集合 (job control の停止 signal) で、handler・
+  応じ方・期間・継いだ SIG_IGN の規則を共有する (*One issue, one way*)。
+  - **handler の期間**: driver は 3 つの handler を、最初の loader を起動する直前に入れ、最後の reap の後に SIG_DFL に戻す。
+    reap していない loader が無い間 (起動の時、最後の reap の後) は既定の動作 (driver が止まる) がそのまま正しい — 転送する
+    相手が居ない。継いだ SIG_IGN には入れず、戻しもしない (止める signal と同じ規則。caller が無視を選んだ run はその signal で
+    止まらない。loader と member の子も `exec` をまたいで SIG_IGN を継ぐので、run の全体が同じに振る舞う)。
+  - **応じ方**: 受けた signal を S として (応じる前に複数受けた時は最初のもの)、reap していない各 loader の group (終わった loader の
+    group を含む、§4.3.1) に SIGSTOP → S を SIG_DFL にして自分に S を送る (止まる) → 戻ったら (= SIGCONT で再開した) 同じ各 group に
+    SIGCONT → S の handler を入れ直す。
+  - **handler はその場で応じ、loader の起動の区間だけは後で (draft 4.6、delta 8 の designer)**: handler は、loader の起動の区間
+    (`Popen` の fork から `loaders` への追加まで) の外ではその場で上の順に応じ、区間の中では記録だけして、区間の終わりで記録を
+    読んで応じる。区間の中で応じないのは、fork した loader がまだ `loaders` に無く、止め損ねるため。delta 8 の草稿の形 (handler は
+    記録だけで、scheduler と猶予の loop の各回で読む) を取らないのは SIGTTOU のため: `stty tostop` の下で背景の driver が端末に
+    書くと、kernel は driver の group に SIGTTOU を送って `write` を中断し (handler があると `EINTR`)、CPython は handler を走らせた後に
+    同じ `write` を再び試す (PEP 475) ので、記録だけの handler では driver が `write` の再試行と SIGTTOU を繰り返して loop に戻らない
+    (kernel の規則から導いた。tty の要る probe はしていない)。その場で止まれば、`fg` の後の再試行は foreground で通り、`bg` のまま
+    なら再び止まる。応じている間に来た job control の停止 signal は記録だけにして、応じ終わりに記録があればもう 1 回応じる (1 回に
+    畳む)。止める signal の handler は今の形のまま: 応じている途中に来た止める signal は、再開の後に止める手順が扱う。
+  - **SIGSTOP を loader に、S を自分に**: loader の group に SIGTSTP・SIGTTIN・SIGTTOU を送っても止まらない。各 loader は自分の
+    session の leader で、その group は orphaned process group であり、既定の動作が止めることになるこの 3 つを kernel は捨てる
+    (POSIX XSH 2.4.3。probe P1、delta 8 の designer: macOS で `killpg(SIGTSTP)` の後も `Ss`、SIGSTOP では `Ts`。Linux は未 probe、規則は
+    同じ)。member が 3 つを自分で扱う余地を残す理由も無い (member は端末を持たない)。driver 自身は S で止まる: caller (shell) には
+    「S で止まった」が見え、driver の group が orphaned の時 (再開できる shell が居ない) は kernel が同じ規則で捨てるので、driver は
+    止まらずに戻り、直ちに loader を SIGCONT で再開する (probe P3 (b))。SIGSTOP で自分を止めると、その場合に誰も再開しない
+    process が残る。
+  - **猶予は止まっていた時間を数えない**: 止める手順の猶予の間に応じた時、driver は猶予の締め切りを止まっていた時間だけ後ろに
+    ずらす (再開した member が後始末を 5 s 分続けられるように)。pin しない: 区別には経過時間の assert が要る (§6 の時間の規則)。
+  - **time 行**: member の time 行は loader の起動から終了までの wall で、止まっていた時間を含む (driver-defined、§4.2 の要約と
+    同じ扱いで verdict に入らない)。
+  - **重なり** (どれも同じ 1 つの応じ方で決まる):
+    - *起動の時* (handler の前、最初の loader の前): S は既定の動作で driver を止める。loader は無い。再開すると続きを走る。
+    - *猶予の間*: handler がその場で応じる。SIGINT を受けて後始末中の member も止まり、再開で続ける。
+    - *最後の reap の後*: handler は SIG_DFL に戻っているので既定の動作 (driver だけが止まる。reap した PID には送らない — ID が
+      空いているため、§4.3.1)。最後の reap と SIG_DFL への戻しの間に来た S は、reap していない group が無いので自分だけが止まる。
+    - *止まっている間の止める signal*: 止まった process への signal (SIGKILL・SIGCONT 以外) は再開まで保留される。再開すると
+      driver はまず各 group に SIGCONT を送り (応じ方の最後)、その後に止める手順に入るので、SIGINT は再開した loader に届く。
+      bash の `kill %1` は止まった job に SIGCONT も送り、端末を閉じた時は kernel が orphaned になった止まっている group に SIGHUP
+      と SIGCONT を送るので、どちらも再開してから止める手順に入る。
+    - *止まっている間の S*: 止まった driver は S の disposition が SIG_DFL なので、もう 1 度止まるだけ (何も起きない)。
+  - **不変条件との突き合わせ** (衝突は無い):
+    - `WNOWAIT` で PGID を押さえる (§4.3.1): SIGSTOP・SIGCONT は `os.killpg` で、送る相手は reap していない loader の group だけ。
+      `waitid` は `WEXITED` だけを見るので、止まった loader を終わったと読まない (`WSTOPPED`・`WCONTINUED` を求めない)。
+    - 止める手順の前に reap しない: handler の中の転送は `killpg` と自分への `kill` だけで、`Popen.poll` / `wait` / `send_signal` を
+      呼ばない。zombie だけの group への `EPERM` と `ESRCH` は今の `_signal_group` のとおり無視する。
+    - SIGCHLD を SIG_DFL に戻す: loader の停止と再開は driver に SIGCHLD を生むが、SIG_DFL では捨てられるだけで、子の自動の reap は
+      起きない (自動の reap は SIG_IGN の時だけ)。
+    - 継いだ SIG_IGN には handler を入れない: 3 つにも同じ規則を当てる (上)。非対話の bash は background の子の SIGTSTP を
+      SIG_IGN にしない (probe P5。非対話の shell が SIG_IGN にするのは SIGINT と SIGQUIT)。
+    - 終わり方 (上の bullet): 止める signal での死は最後の reap の後で、その時 3 つは SIG_DFL に戻っている。
+- **限界 (stated)**: (i) loader の group を離れた子孫 (自分で `start_new_session` / `setsid` した process) には driver の signal (止める
+  手順の SIGINT・SIGKILL、job control の停止の SIGSTOP・SIGCONT) は届かない。止まるのは、その親が SIGINT で後始末をした時だけ。
+  admission は自分の hook の子を `start_new_session` で起動して自分で `killpg` している (`git grep -n 'start_new_session\|killpg' --
+  .claude/tools/githooks/test_githooks_admission.py`)。(ii) driver への SIGKILL は handler を通らない: loader と tmp が残る (今も bash
+  への SIGKILL で同じ)。SIGSTOP 中の loader は止まったまま残る。(iii) driver への SIGSTOP (Ctrl-Z の SIGTSTP ではなく、handler を
+  持てない signal) は driver だけを止める。起動の窓は限界ではない (上の「起動の窓」で構造的に閉じた)。
 
 header の新しい小節の案文:
 
@@ -267,21 +378,29 @@ header の新しい小節の案文:
 # INTERRUPTION
 #
 # The last step of this script is `exec`: from then on the process the caller
-# launched IS the Python driver, and the temporary directory is the driver's to
-# remove. Each loader runs in its own session, and the driver sees a loader's exit
-# without reaping it until the end, so a group ID it signals is never reused. A stop
-# signal inherited as ignored gets no handler. On SIGINT, SIGTERM, SIGHUP or SIGQUIT
-# the driver starts no further loader, sends SIGINT to the process group of every
-# loader it started (by the PID it started), waits a grace period for the live ones to
-# exit (a second signal ends the grace), sends SIGKILL to all those groups, reaps them
-# all, and prints the report: finished members as usual, then each unfinished member
-# by name -- `interrupted (still running)` after its output so far, or `interrupted
-# (not started)`. It then removes the temporary directory and exits 128 + the signal
-# number. A run that ends otherwise stops the groups the same way first. The
-# directory is never removed while a loader is
-# alive. THE STATED LIMIT: a descendant that left its loader's process group is
-# stopped only by its own parent's cleanup; SIGKILL to the driver leaves loaders and
-# the directory behind.
+# launched IS the Python driver. The driver puts its signal handlers in first,
+# then makes the temporary directory, and is the one to remove it: a stop signal
+# before the handlers ends a driver that has made nothing and started nothing.
+# Each loader runs in its own session, and the driver sees a loader's exit
+# without reaping it until the end, so a group ID it signals is never reused. A
+# signal inherited as ignored gets no handler. On SIGINT, SIGTERM, SIGHUP or
+# SIGQUIT the driver starts no further loader, sends SIGINT to the process group
+# of every loader it started (by the PID it started), waits a grace period for the
+# live ones to exit (a second signal ends the grace), sends SIGKILL to all those
+# groups, reaps them all, and prints the report in (root, member) order: a
+# finished member as usual, an unfinished one by name -- `interrupted (still
+# running)` after its output so far, or `interrupted (not started)`. It then
+# removes the temporary directory and ends itself by the first stop signal, at
+# its default action and without a core file, so a calling script stops too
+# (128 + the signal number only if that returns). A run that ends otherwise stops
+# the groups the same way first. The directory is never removed while a loader is
+# alive. On SIGTSTP (Ctrl-Z), SIGTTIN or SIGTTOU, while a loader is unreaped, the
+# driver sends SIGSTOP to all those groups (a loader's own session discards those
+# three), stops itself by the same signal, and when continued sends them SIGCONT;
+# the grace does not count the time stopped. THE STATED LIMIT: a descendant that
+# left its loader's process group gets none of these signals and is stopped only
+# by its own parent's cleanup; SIGKILL to the driver leaves loaders and the
+# directory behind, and SIGSTOP to it stops the driver alone.
 ```
 
 ### §4.3.1 終わった loader の group と PGID の再利用 (PM 1645)
@@ -324,6 +443,9 @@ group に届く (review の finding 4)。
   5 s、2 つ目の signal で打ち切り) → 全 group に SIGKILL → 全 loader を reap → tmp を消す。正常な終わり方では生きている loader が
   居ないので、猶予は即座に終わる (終わった member の子は SIGINT の直後に SIGKILL を受ける。終わった member の後始末は member の
   側の責任で、driver はその子の終わりを poll せずには見られない)。
+- **SIGSTOP と SIGCONT も同じ集合に (draft 4.6、PM 1650 (2))**: job control の停止の転送 (§4.3) は止める手順と同じ集合 — reap して
+  いない loader の group すべて (終わった loader の group を含む) — に `_signal_group` で送る。最後の reap の後は送らない (ID が
+  空くため)。終わった loader が group に残した子 (Q26 の形) も止まり、再開する。
 - **`ESRCH` と `EPERM` を無視する (draft 4.5、IMP-1)**: 記録した group への `killpg` は、macOS では group に zombie (leader) しか
   居ない時 `EPERM` を返す (signal 0・SIGINT・SIGKILL のどれも。zombie の leader と生きている子が居る group には成功する。reviewer
   の probe、Python 3.15.2)。Linux は 0 を返す (未 probe)。`EPERM` にここで他の意味は無い: `WNOWAIT` の下ではその PGID は driver
@@ -350,8 +472,17 @@ pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新し
   S は scratch の set の最大で、**7** (G7。umbrella §9 FQ3 で確かめた。2026-12-07 の pin の dict literal の AST 走査。PR-a が足した
   `test_python_suites_member.py` の scratch の set は最大 3 (Q18) で、7 を変えない)。Q15 の 3 member と並べる。
 - **`_launch` の中断経路**: 今は例外で scratch driver の group に SIGKILL を送る。この PR の後は scratch driver の loader が
-  別の session にいるので、SIGKILL では loader が残る。よって `_launch` は SIGINT → 待ち (driver の猶予 + 余裕) → SIGKILL の
-  順にする (§4.3 と同じ順)。G9 の accounting (全 launch が `_launch` を通る) は変えない。
+  別の session にいるので、SIGKILL では loader が残る。よって `_launch` は SIGINT → SIGCONT → 待ち (driver の猶予 + 余裕) →
+  SIGKILL の順にする (§4.3 と同じ順)。SIGCONT は、Q28 の stage (§6.2) で止まっている scratch driver が SIGINT を受けて止める手順に
+  入れるようにするためで、止まっていない driver には何も起こさない (draft 4.6)。G9 の accounting (全 launch が `_launch` を通る) は
+  変えない。
+- **Q19 の scene の起動の形 (draft 4.6、PM 1650 (2))**: Q19 の scene は scratch run を、pin の session の中の新しい process group で
+  起動する (`start_new_session` ではなく `process_group=0` の形。`_launch` が選べるようにし、G9 の accounting は変えない)。新しい
+  session では scratch driver の group が orphaned になり、driver の自分への SIGTSTP・SIGTTOU を kernel が捨てるので (probe P3 (b))、
+  Q28 の停止が起きない。pin (= その scene を走らせている loader) は同じ session の別の group にいるので、scratch driver の group は
+  orphaned ではない。group への signal (経路 (i) の SIGINT、`_launch` の中断経路、timeout) は今のまま group に届く。scratch の
+  launcher は 4 つの止める signal に加えて job control の停止 signal 3 つも SIG_DFL に戻す (pin の側で無視されていても、scene の
+  結果を決めないため)。
 - **scratch の loader の後始末 (draft 4.1、IMP-B。draft 4.3、MIN-a・MIN-b)**: `_launch` が止めるのは scratch driver の group だけで、
   scratch の loader は別の session にいる。正しい driver では loader は driver が reap するが、変異の run (SM9 は loader を止めない、
   SM17 は `b` が SIGINT を無視する子を `wait` したまま残る、SM13 は bash だけが終わる) と、pin の assert が途中で落ちた run では、
@@ -414,8 +545,18 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 ### §4.6 記録の更新
 
 - **header** (`scripts/python-suites.sh`): step 4 (§4.1 の案文、§4.5 の (a) の member の契約の 1 文を含む)、INTERRUPTION の小節 (§4.3 の案文)、pins の段落の file 名に
-  `sched` と `interrupt` を足す (どちらも pin file、draft 4.2)、冒頭の「The Python half …」の段落 (#916 が guard の file を名指す形に書き換えた後の文面) に `exec` の 1 文。
-  bash 部の最後の 2 つ (#916 が足した guard の copy と、その次の driver の起動の行) のうち、起動の行を `exec` にする (§4.3)。
+  `sched` と `interrupt` を足す (どちらも pin file、draft 4.2)、冒頭の「The Python half …」の段落の 2 文目を「scripts/python_suites_driver.py and the offline guard is
+  scripts/python_suites_guard.py. The bash part ends by `exec`-ing the driver, which puts its signal handlers in first and then makes
+  the temporary directory, copies itself and the guard into it (a missing one stops the run) and owns it (INTERRUPTION below). They
+  need …」の形にする (draft 4.6、§4.3)。bash 部の `mktemp -d` / `mkdir` / 2 つの `cp` は driver に移り (driver の file の有無の確かめは
+  bash に残る、G16)、最後の行は `exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"` (§4.3)。
+- **driver の file** (`scripts/python_suites_driver.py`、draft 4.6): 先頭の comment を `# The python-suites driver.
+  scripts/python-suites.sh exec's this file; it copies itself to driver/python_suites.py in the temporary directory it makes, and each
+  loader runs that copy.` に、`main` の usage を `run ROOT` に直す。`STOP_SIGNALS` の上の comment に「SIGTSTP, SIGTTIN and SIGTTOU are
+  handled only while a loader is unreaped, under the same inherited-SIG_IGN rule」の 1 文。`run` の docstring の `a stop signal makes
+  the exit 128 + the first one's number` は `a stop signal ends the driver by that signal (128 + its number only if re-sending it
+  returns)` に。`run` の冒頭の `linecache` の保持 (driver の source が tmp にあった時の理由) は、driver が tracked file から走るので
+  消す (dead code)。
 - **A-iii memo**: 改訂注記の形 (「(amended 2026-12-XX by #<n>, tools-test PR-b)」) で、§4.2 の step 4 と §6 の pin の file 数。
 - **`scripts/python_suites_fixtures.py`**: docstring の pin file 名、`PIN_FILES` に `scripts/test_python_suites_sched.py` と
   `scripts/test_python_suites_interrupt.py`、`_launch` の中断経路 (§4.4)。2 つの pin file が共に使うもの — cap を引数に取る scene の
@@ -440,12 +581,15 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
 | 2 | 正常な run の出力の出方 | member の出力が live で流れる | member が終わり、前の member が全部報告されてから block で出る。jobs 行が増える |
 | 3 | loader の stderr | driver の stderr に直接 | member の block の中 (stdout と同じ descriptor) |
 | 4 | `PYSUITES_JOBS=0` / `-1` / `x` / 空 / 前後に空白 | 無視 (変数が無い) | **red**、member を走らせる前に名指し |
-| 5 | Ctrl-C | 走っている loader が止まり、残りは無報告 | 全 loader の group を止め、終わった member を報告、走っていた member と始まっていない member を名指し、130 |
-| 6 | caller が起動した PID への SIGTERM | bash が EXIT trap で tmp を消して終わり、driver と loader は走り続ける ([C1]) | driver が受け、全 loader を止めて reap し、報告し、tmp を消し、143 |
+| 5 | Ctrl-C | 走っている loader が止まり、残りは無報告 | 全 loader の group を止め、終わった member を報告、走っていた member と始まっていない member を名指し、tmp を消して SIGINT で自分を終わらせる (shell の `$?` は 130、呼び出した script も止まる。PM 1650) |
+| 6 | caller が起動した PID への SIGTERM | bash が EXIT trap で tmp を消して終わり、driver と loader は走り続ける ([C1]) | driver が受け、全 loader を止めて reap し、報告し、tmp を消し、SIGTERM で自分を終わらせる (`$?` は 143) |
 | 7 | process の木 | bash → driver → loader (同じ group) | driver (caller が起動した PID) → loader (それぞれ自分の session) |
 | 8 | pin の `_launch` の例外経路 | scratch driver の group に SIGKILL | SIGINT → 待ち → SIGKILL |
-| 6a | 端末の Ctrl-\ (SIGQUIT) | foreground の group (bash・driver・loader) が既定の動作 (core) で終わる | driver が受け、行 6 と同じ手順で 131 (PM 1644) |
+| 6a | 端末の Ctrl-\ (SIGQUIT) | foreground の group (bash・driver・loader) が既定の動作 (core) で終わる | driver が受け、行 6 と同じ手順の後、core file なしで SIGQUIT で自分を終わらせる (`$?` は 131。macOS は crash report を 1 つ書く — PR-a の後は group の python の数だけ書いていた。PM 1644・PM 1650) |
 | 6b | 終わった member が自分の group に残した子 | run の後も走り続ける | 中断でも正常な終わりでも、tmp を消す前に driver が止める (§4.3.1、PM 1645) |
+| 6c | 端末の Ctrl-Z (SIGTSTP)、背景の job の端末の読み (SIGTTIN)・`stty tostop` の下の書き (SIGTTOU) と `fg` / `bg` | group (bash・driver・loader) が一緒に止まり、一緒に再開する | driver が loader の group すべてを SIGSTOP で止めてから同じ signal で自分も止まり、再開で SIGCONT を送る。猶予は止まっていた時間を数えない (PM 1650) |
+| 6d | `exec` の後・driver の handler の前に届く止める signal | (bash が `exec` しないので該当なし。bash への signal は [C1] の欠陥) | driver が既定の動作で終わる。loader も tmp もまだ無いので残るものは無い (draft 4.5 の形では tmp が残った。PM 1650) |
+| 6e | guard の file か driver の file が無い | bash が `FAIL guard` / `FAIL driver` を stderr に出して exit 1 | 同じ文言と exit 1。driver の file は bash が `exec` の前に確かめ (G16)、guard は driver が handler と `mkdtemp` の後に copy して、失敗では作った tmp を消す (G15、§6.1) |
 | 9 | 同じ時刻に走ることで壊れる member (共有の path、待ちの上限) | 緑 (直列) | **red か揺れる** (§4.5 の census と §8.2 の測定で live tree に 0 件を示す) |
 
 **Newly-red**: 4 と 9。9 は live tree で 0 件が landing の条件 (§12)。それ以外の gate の意味 (set・complement・skip-is-red・
@@ -459,12 +603,15 @@ offline) は変えない。
 
 - **`scripts/test_python_suites_sched.py` (NEW、scheduling)**: 上限 J、開始と終了の重なり、捕獲と順の解放、jobs 行、`PYSUITES_JOBS`
   の検査と非継承 — Q15・Q16・Q20 と、それを殺す変異 SM2・SM3・SM4・SM5・SM10・SM11。正しい driver の run は signal を受けずに終わる。
-- **`scripts/test_python_suites_interrupt.py` (NEW、interruption)**: signal、猶予、SIGKILL、tmp の所有と削除の順、後始末 — Q19・Q22・
-  Q25・Q26 と、それを殺す変異 SM9・SM13・SM16・SM17・SM18・SM23・SM24・SM25。Q25・Q26 も Q19・Q22 の run に assert を当てる (draft 4.4)。Q22 は Q19 の scene の結果に assert を当てるので (§6.2)、2 つは同じ file に要る。
+- **`scripts/test_python_suites_interrupt.py` (NEW、interruption)**: signal、猶予、SIGKILL、tmp の所有と削除の順、後始末、終わり方、
+  job control の停止、起動の窓 — Q19・Q22・Q25・Q26・Q27・Q28 と、それを殺す変異 SM9・SM13・SM16・SM17・SM18・SM23・SM24・SM25・
+  SM28・SM29・SM30・SM31・SM32・SM33・SM34。Q25・Q26・Q28 も Q19・Q22 の run に assert を当てる (draft 4.4、draft 4.6)。Q22 は Q19 の
+  scene の結果に assert を当てるので (§6.2)、2 つは同じ file に要る。
+- **`scripts/test_python_suites_driver.py` (既存、draft 4.6)**: G15・G16 の置き場の移動 (§6.1) と、それを殺す変異 SM35・SM36。
 
 seam の根拠: 2 つの群は scene を共有しない (Q22 だけが Q19 の run を使い、同じ側にある)。並列の単位は member なので、割ると
-2 つは J の中で並ぶ (§8.1)。PR-b の 14 個の変異は、それぞれ sched と interrupt のちょうど 1 つ (それが殺す scene の file) に載る
-(SM2 は Q15 (i) を殺すので sched。landed の変異の置き場は変えない、§6.3)。
+2 つは J の中で並ぶ (§8.1)。PR-b の 23 個の変異は、それぞれ pin file のちょうど 1 つ (それが殺す scene の file。SM35・SM36 は G15 の
+`test_python_suites_driver.py`、ほかは sched か interrupt) に載る (SM2 は Q15 (i) を殺すので sched。landed の変異の置き場は変えない、§6.3)。
 2 つの file は共に pin file で (P6 の `PIN_FILES`、header の pins の段落、§4.6)、共に使う helper は fixtures に 1 つ置く (§4.6)。
 A-iii memo §6 の規則 (live tree で driver を走らせない、scratch repository、全
 `GIT_*` を落とす、launch は `_launch` を通る (G9)) はそのまま。
@@ -495,13 +642,57 @@ hang そのものが期待する失敗なので、H_m が尽きることが kill
   2 つの変異は、kill の判定で message にその待ちの名前があることも見る (PR-a の行の判定 = 任意の `AssertionError` は変えない。
   PR-b の 2 つの file の側の判定だけ。fixtures に 1 つ置く、§4.6)。`assertMutantKilled` は msg に `scene.__name__` を使うので、cap を束ねた scene は
   名前を持つ形 (内側の `def` など、`functools.partial` ではない) で渡す。
-- **既知の例外 1 つ (draft 4.1、MIN-1)**: Q19 (3) (`b` が `KeyboardInterrupt` の印を書く) と Q22 (2) は、driver の SIGINT から
-  SIGKILL までの猶予 (5 s) の中で `b` の handler が走ることに依る。猶予は driver が約束した値でこの pin の対象そのもので、
-  `b` は自分の SIGINT の handler を入れ、その最初の処理として印を書く (他の処理の前、下の書き方で原子的に)。間に合わない時は
-  Q19 (3) を名指して red になる (黙って緑にならない)。経過時間を assert する箇所はこれ以外に無い。
+- **既知の例外 1 つ (draft 4.1、MIN-1。draft 4.6 で同じ猶予に 1 つ足した)**: Q19 (3) (`b` が `KeyboardInterrupt` の印を書く) と Q22 (2)
+  は、driver の SIGINT から SIGKILL までの猶予 (5 s) の中で `b` の handler が走ることに依る。Q28 (ii) は同じ猶予の中で、`b` の印を
+  見た pin の SIGTTOU が driver に届くことに依る (`b` の印が出てから猶予の残りは pin の反応 1 回分より桁で長い)。猶予は driver が
+  約束した値でこの pin の対象そのもので、`b` は自分の SIGINT の handler を入れ、その最初の処理として印を書く (他の処理の前、下の
+  書き方で原子的に)。間に合わない時は Q19 (3) か Q28 (ii) を名指して red になる (黙って緑にならない)。経過時間に依る箇所はこれ
+  以外に無い。
 - **pid と印の file の書き方 (draft 4.1、MIN-4)**: この PR の scene (sched と interrupt の pin と、§6.1 の Q14・Q17 (c2)) で scratch の member
   が書く pid の file と印の file は、同じ directory の一時名に書いてから `os.replace` で置く。読む側は file が現れた時点で
   中身が揃っている (空の file を読んで `assertNotEqual` などが空振りすることが無い)。
+
+**crash report を作らない (draft 4.6、PM の条件 (b))**: pin は sandbox の外の user の state に書かない。macOS は process が core を書く
+signal (SIGQUIT・SIGILL・SIGTRAP・SIGABRT・SIGFPE・SIGBUS・SIGSEGV・SIGSYS) で死ぬたびに `~/Library/Logs/DiagnosticReports/` に `.ips`
+を書く (`RLIMIT_CORE` が 0 でも、probe P4)。PM は 2026-12-08 に SIGQUIT の report を 16 件数えた (10:46〜12:10 JST、親は python3)。
+**1 回の run で増える report は 0** にする。
+
+- **列挙 — どの scene・変異が core を書く signal で死ぬ process を作るか** (draft 4.5 の tree と draft 4.6 の設計。`git grep -n -E
+  'SIGQUIT|SIGILL|SIGTRAP|SIGABRT|SIGFPE|SIGBUS|SIGSEGV|SIGSYS|os\.abort' -- '*.py' '*.sh'` の hit は `scripts/python_suites_driver.py`・
+  `scripts/python-suites.sh`・`scripts/python_suites_fixtures.py`・`scripts/test_python_suites_interrupt.py` の SIGQUIT だけ、`fd5e18cb`、
+  2026-12-08。SIGQUIT の行が同じ式で出ることが対照):
+  - **SM23 の run** (経路 (iv)): 変異の driver は SIGQUIT を既定の動作のまま受けて死ぬ。draft 4.5 の tree で既に run ごとに 1 つ
+    書く (PM の 16 件の出どころと読める。未確認)。
+  - **Q25 の経路 (iv) の pin 本体**: draft 4.6 の正しい driver は最初の止める signal (SIGQUIT) を SIG_DFL に戻して自分に送るので、
+    差し替えなしでは run ごとに 1 つ書く。
+  - 死なないもの: SM25 の run (SIGQUIT を受けるが handler が扱い、SIGHUP で死ぬ)、Q27 と SM32 (SIGTERM)、SM28 と経路 (i)〜(iii) (SIGINT・
+    SIGTERM・SIGHUP)、Q28 の stage と SM29〜SM31・SM33・SM34 (停止は死ではない)、`_launch` の中断経路と §4.4 の後始末 (SIGINT・
+    SIGCONT・SIGKILL)。どれも core を書く signal ではない。
+- **判定の形 — 死なせない**:
+  - **規則**: pin は core を書く signal を、それを既定の動作のまま持つ process に送らない。送る前に、相手がその signal に handler を
+    持つことを印で確かめる。
+  - **Q25 の経路 (iv)**: scene は scratch の driver の写しに差し替えを 2 つ当てる (fault injection。Q27 と同じく変異と同じ当て方で、
+    find がちょうど 1 回現れることを assert し、SM の表には載せない): (d1) 止める signal と job control の停止 signal の handler を
+    入れ終えた所に、7 つの signal の disposition (handler / SIG_IGN / SIG_DFL) を印に書く 1 文を足す。pin は `_launch` の callback の
+    中で、signal を 1 つも送る前にこの印を読み、SIGINT と SIGHUP が SIG_IGN (継いだ)、SIGTERM と SIGQUIT が handler であることを
+    assert する。外れたら SIGQUIT を送らずに red (`_launch` の中断経路が送るのは SIGINT・SIGCONT・SIGKILL だけ)。(d2) 終わり方の
+    自分への送り直しの 1 文 (`os.kill(os.getpid(), N)`) を、「N・`RLIMIT_CORE` の soft の値・その時の N の disposition を印に書いて
+    `os._exit(128 + N)`」に置き換える。経路 (iv) の Q19 (1) は status 131 と印 (N = 3、soft = 0、SIG_DFL) を見る。
+  - SM23 (SIGQUIT を外す) は (d1) で SIGQUIT が SIG_DFL なので、SM25 (継いだ SIG_IGN にも handler) は (d1) で SIGHUP が handler なので、
+    どちらも signal を送る前に red になり、SIGQUIT は送られない。
+  - 経路 (i)〜(iii) は差し替えを当てず、本物の自分への送り直しを見る (−2・−15・−1)。SM28 は経路 (i) で殺す。**主張の範囲**:
+    SIGQUIT の時の自分への送り直しそのものは pin が走らせない。送り直しは signal に依らない 1 つの文で経路 (i)〜(iii) が走らせ、
+    SIGQUIT だけが違うのは `RLIMIT_CORE` を 0 にする 1 段で、それは (d2) の印が見る。
+  - **production に test 専用の分岐は入れない**: 差し替えは scene が作る scratch repository の driver の写しにだけ当たり、tracked の
+    `scripts/python_suites_driver.py` には条件も環境変数も足さない。find が一致しなくなれば scene が red になる (黙って本物の
+    SIGQUIT を送る形に戻らない)。
+- **0 の確かめ** (どちらも read-only。既存の file を消さず、新しい file を作らない):
+  - (r1) **interrupt の pin file の module の後始末** (macOS の時だけ): module の始めに `~/Library/Logs/DiagnosticReports/` の `*.ips` の
+    名前を控え、終わりに増えた file のうち、body の `pid` か `parentPid` が pin の process か、pin が起動・記録した PID (scratch driver・
+    記録した loader と子) のものがあれば red。他の session の crash は PID で外れる。report の書き込みは遅れ得るので、これは backstop。
+  - (r2) **§8.2 の R1 の各 run** の前と、終わりから 60 s 後に、同じ directory の `python*.ips` と `bash*.ips` の名前を控え、増えた数を
+    記録する (期待値 0。他の session の crash は pid と時刻で切り分けて記録)。
+  - Linux には crash report の機構が無い。core file は launcher の `RLIMIT_CORE` 0 のまま (§4.4)。
 
 ### §6.1 既存の pin で変わるもの
 
@@ -512,26 +703,30 @@ hang そのものが期待する失敗なので、H_m が尽きることが kill
 | **Q21** (PR-a) | 報告の行の順 (`ORDERED`: root の見出し → test 行 → verdict 行 → time 行、最後に GREEN と wall。set 行と `python3 -VV` の行は比べる前に落とす) | jobs 行の位置 (set 行の後) を足す。そのために set 行を落とさずに `ORDERED` に入れ、その次に jobs 行を置く。残りは同じ |
 | **P6** | pin file の集合が閉じている | `PIN_FILES` に `scripts/test_python_suites_sched.py` と `scripts/test_python_suites_interrupt.py` を足す (draft 4.2) |
 | **G9** | 全 launch が `_launch` を通る | 変更なし。Q19 の launch も `_launch` を通す (signal を送る間の callback を `_launch` が受ける形などは実装が選ぶ) |
+| **G15** (#916) | guard の file が無い run は、member を 1 つも load せずに拒否される。今: bash が `cp` の前に検査し、`FAIL guard: cannot install the offline guard from <path> -- refusing to run unguarded` を stderr に出して exit 1。pin (`test_G15_guard_file_missing_refuses_to_run`) が見るのは `_launch` の出力 (stderr を stdout に合わせたもの) で、exit が 0 でないこと、`FAIL` 行に `guard: cannot install the offline guard` があること、`member(s) in` の行が無いこと | **置き場が driver に移る** (§4.3): driver が handler と `mkdtemp` の後に copy し、失敗では同じ文言を stderr に出し、作った tmp を消して exit 1。pin の変更: (1) exit が **1 ちょうど** (signal による死でも `128 + N` でもない。bash の時と同じ値)、(2) 文言は今のまま (`FAIL` 行の `guard: cannot install the offline guard`)、(3) `member(s) in` の行が無い、(4) scene の `TMPDIR` (scene の directory の下、§4.4 と同じ置き場) が空 (driver が作った tmp を消し、bash の `pin_err` も無い)。stream は今の pin と同じく分けない (`_launch` は stderr を stdout に合わせる。stderr に出すことは driver の code と header の規則)。殺す変異: SM35 (copy の失敗で止まらずに走る、fail open) を (1)・(3) で、SM36 (copy の失敗で tmp を消さずに exit) を (4) で |
+| **G16** (#917) | driver の file が無い run は拒否される。今: bash が `[ -f ]` と `cp` で検査し、`FAIL driver: cannot install the driver from <path> -- refusing to run` を stderr に出して exit 1。pin (`test_G16_driver_file_missing_refuses_to_run`) が見るものは G15 と同じ形で、文言は `driver: cannot install the driver` | **検査は bash に残り、copy は driver に移る** (§4.3): bash は driver の file が在ることだけを確かめ (無ければ同じ文言・stderr・exit 1)、`exec` する。driver の自分の copy (先頭で読んだ byte を tmp に書く) の失敗は guard の copy と同じ 1 つの関数を通り、`FAIL driver` の同じ文言・exit 1・tmp の削除になる。pin の変更: (1) exit が 1 ちょうど、(2) 文言は今のまま、(3) `member(s) in` の行が無い、(4) scene の `TMPDIR` が空 (bash は tmp を作らず、`pin_err` は trap が消した)。(4) は SM32 (bash が `exec` の前に tmp を作る) も捕まえるが、SM32 の kill の置き場は Q27 のまま。driver の自分の copy の失敗は tree からは起こせない (作ったばかりの tmp への書き込みの失敗) ので pin しない — guard の copy と同じ関数なので、SM35・SM36 の kill がその関数の fail closed と削除を覆う。bash 部の `cp` / `mktemp` に find を持つ変異は無い (`SM_MUTANTS` で bash の file に当たるのは SM13 の `exec` の行だけ、`fd5e18cb`) |
 | G11・G14・P10・Q18 | (PR-a plan §6) | 変更なし |
 | **Q17** (PR-a) | (i) member ごとの空の `XDG_CACHE_HOME` と run で 1 つの port、(ii) 保持中の port への既定の bind は `EADDRINUSE`、(iii) [C4] の行列で connect が成功しない、(c2): run の後に、run が使った port を再 bind できる (`test_Q17_iii_…` の後半。code の comment がこの行を受け側に名指している) | **PR-a からの受け取り** (PR-a の `/code-review` と `/elidex-review` Axis 3、2026-12-07。landed の comment がこの行を受け側に名指している): run が閉じた port を他の process が再 bind の前に取ると `EADDRINUSE` で red になる (driver と無関係)。J 並列では他の member の `bind(0)` が空いた port を取り得るので、起きやすくなる。**決定 (draft 4)**: (c2) を、後で誰がその port を bind するかに依らない event の確かめに置き換える — scratch の driver が返った後、run の process がすべて居ない: driver は `_launch` が reap 済み、各 loader は member が自分の `os.getpid()` と `os.getpgrp()` を out の file に書き (§6 の書き方)、pin は**まず各 loader で pgid = PID を assert し** (§4.3 で loader は自分の session の leader。draft 4.1、MIN-2: 自分の session で起動しない変異では loader は driver の group にいて、`killpg(pid, 0)` は loader が生きていても `ESRCH` を返すので、この assert が無いと空振りの緑になる)、**それから**その group に `os.killpg(pid, 0)` を送って `ProcessLookupError` を見る。正しい driver は終わる前に loader を全部 reap する (J5) ので待ちは無い。**主張の範囲 (draft 4.1、MIN-3)**: `278a6d62` で保持中の socket (`held_proxy_socket`) を持つのは driver だけで、loader には継承されない (`pass_fds` なし、socket は既定で継承されない)。よってこの scene の性質は「driver の reap (`_launch`) と loader の group が全部居ないこと」で、group を離れた子孫はこの確かめの外 (§4.3 の限界 (i)。この scene の member は子を起動しない)。「run の process が全部居ない」とは主張しない。後の再 bind は確かめに使わない (外す)。(i)〜(iii) は変更なし |
 
-### §6.2 新しい pin (Q15・Q16・Q20 は `scripts/test_python_suites_sched.py`、Q19・Q22・Q25・Q26 は `scripts/test_python_suites_interrupt.py`)
+### §6.2 新しい pin (Q15・Q16・Q20 は `scripts/test_python_suites_sched.py`、Q19・Q22・Q25・Q26・Q27・Q28 は `scripts/test_python_suites_interrupt.py`)
 
 | Pin | 性質 (§2) | 形 (control 付き) |
 |---|---|---|
 | **Q15** (sched) | J3: 並列が起き、上限を守る | (i) 重なり: `a` は開始の印を書き、`b` の印を cap (§6: pin 本体は H、SM2 の run は H_m。scene が scratch の member に env で渡す) まで待ち、終了の印を書く。`b` は `a` の開始の印ができるのを cap まで待ち、`a` の終了の印がまだ無いことを assert して自分の印を書く。`PYSUITES_JOBS=2` で緑 (2 つは同時に起動されるので、どちらの待ちも相手の書き込みで終わる)。対照は `PYSUITES_JOBS=1` に `a` の待ちを省く env を付けた run で、`a` が終わってから `b` が始まるので `b` が `a` の終了の印を見て red (`b` の test を名指し) — 時間に依らない。(ii) 上限: 3 member、`PYSUITES_JOBS=2`。各 member は pin が渡した directory に在席の file を作り、5 s の窓のあいだ在席の数を見て、3 を見たら fail、そうでなければ自分の file を消して緑。窓は hang cap ではない: 正しい driver では 3 が同時に在席しないので窓が尽きても緑で、窓の長さは SM3 の検出の強さだけに効く |
 | **Q16** (sched) | J4: 報告が J と終わった順に依らない | member は `a`・`b`・`c` (draft 4.5、IMP-2)。`a` は開始時と終了時に 1 行ずつ (1 行は stderr に) 出し、間で `c` の**開始**の印を H まで待つ (窓: 来なくても緑。尽きると SM4・SM5 の検出だけが弱まる)。`b` は 1 行出して終わる。`c` は最初に開始の印を書き (§6 の書き方)、1 行出して終わる。`PYSUITES_JOBS=2` では `a` と `b` が先に起動され、`c` は driver が `b` の終わりを見て枠を空けた後にしか始まらないので、「driver が `b` の終わりを見る → `c` が始まる → `a` が終わる」が event だけで順に並ぶ (poll の間隔や `b` の interpreter の後始末の長さに依らない、§4.3.1)。この stdout と、`PYSUITES_JOBS=1` で `a` の待ちを省く env を付けた同じ 3 member の stdout を、time 行・wall 行の値と jobs 行の値を伏せて比べ、byte で一致。加えて `a` の 2 行が連続し、その間に `b`・`c` の行が無いこと (block の連続性)、`a` の stderr の行が stdout の block の中にあること。SM4 (`b` の block が毎回 `a` より前) と SM5 (`b` の行は毎回 `a` の終了の行より前に出るが、J=1 の対照では後に出るので、byte の比較が毎回合わない) は毎回の run で殺される |
-| **Q19** (interrupt) | J5: 中断で子を残さない | tree: `a` (すぐ緑)、`b` (自分の SIGINT の handler を入れる — handler は最初に `KeyboardInterrupt` の印を書き (印には自分の regime の directory が在るかも書く、Q22 (2))、それから `KeyboardInterrupt` を上げる (§6 の例外)。子 process を 1 つ (普通) 起動し、経路 (ii) の scene だけはもう 1 つ SIGINT を無視する子 (cap の 2 倍で自分から終わる、§4.4) を起動する。自分と子の pid・pgid を file に書き、1 行出して、来ない印を cap の 2 倍まで待つ (§4.4)。`KeyboardInterrupt` の後は子を `wait` する — 経路 (ii) では SIGINT を無視する子が終わらないので、`b` を終わらせるのは driver が猶予の後に group へ送る SIGKILL だけ)、`c` (pid・pgid を書いて同じ印を待つ)、`d` (緑)。`PYSUITES_JOBS=2`: `a` が終わると `c` が始まり、`b` と `c` が枠を持つので `d` は始まらない。pin は `_launch` の callback の中で pid の file ができるのを H まで待ち、Q22 (1) を assert してから signal を送る。経路: (i) scratch run の process group に SIGINT、(ii) 起動した PID に SIGTERM、(iii) 起動した PID に SIGHUP、(iv) SIGINT と SIGHUP を無視する設定で起動した driver の PID に SIGHUP を送り、続けて SIGQUIT (draft 4.4、Q25。draft 4.3 までは SIGTERM。SIGTERM は (ii) が持つ)。`a` は待たずに抜ける子を自分の group に 1 つ残す (Q26)。SIGKILL の経路 (SIGINT を無視する子) を (ii) の 1 つに置くのは、猶予の 5 s を 4 回払わないため (中断の手順は signal に依らず 1 つ、§4.3)。scratch run の `_launch` は `timeout=cap`。各経路で (どれも event と順、経過時間は見ない。(3) だけ §6 の例外): (1) driver が終わり、終了の status が `128 + signal 番号`。(2) `a` の `ok` 行が出る、`b` の 1 行の後に `interrupted (still running)`、`c` も `interrupted (still running)`、`d` は `interrupted (not started)`、この順。(3) `b` が `KeyboardInterrupt` の印を書いている。(4) `b`・その子・`c` の pid が居なくなる (`b` と `c` は driver が reap 済み。`b` の子は孤児として init が reap するので、pin は居なくなるのを cap まで待つ)。pin は記録した group を scene の run ごとに止める (§4.4)。SM17 (SIGKILL を送らない) では経路 (ii) で `b` が子の `wait` で止まり、driver は `b` を reap できず終わらないので、`_launch` の cap (H_m) が尽きて red (`hung: scratch run`)。SM9 (loader を止めずに抜ける) では `b` に SIGINT が届かないので、driver が終わった後の (3) で red (`KeyboardInterrupt` の印が無い。event で、(4) の待ちには届かない。cap は H のまま、draft 4.3) |
+| **Q19** (interrupt) | J5: 中断で子を残さない | tree: `a` (すぐ緑)、`b` (自分の SIGINT の handler を入れる — handler は最初に `KeyboardInterrupt` の印を書き (印には自分の regime の directory が在るかも書く、Q22 (2))、それから `KeyboardInterrupt` を上げる (§6 の例外)。子 process を 1 つ (普通) 起動し、経路 (ii) の scene だけはもう 1 つ SIGINT を無視する子 (cap の 2 倍で自分から終わる、§4.4) を起動する。自分と子の pid・pgid を file に書き、1 行出して、来ない印を cap の 2 倍まで待つ (§4.4)。`KeyboardInterrupt` の後は子を `wait` する — 経路 (ii) では SIGINT を無視する子が終わらないので、`b` を終わらせるのは driver が猶予の後に group へ送る SIGKILL だけ)、`c` (pid・pgid を書いて同じ印を待つ)、`d` (緑)。`PYSUITES_JOBS=2`: `a` が終わると `c` が始まり、`b` と `c` が枠を持つので `d` は始まらない。pin は `_launch` の callback の中で pid の file ができるのを H まで待ち、Q22 (1) を assert してから signal を送る。経路 (i) と (ii) では signal の前後に Q28 の stage が入る (Q28 の行)。scene は scratch run を pin の session の中の新しい process group で起動する (§4.4)。経路: (i) scratch run の process group に SIGINT、(ii) 起動した PID に SIGTERM、(iii) 起動した PID に SIGHUP、(iv) SIGINT と SIGHUP を無視する設定で起動した driver の PID に SIGHUP を送り、続けて SIGQUIT (draft 4.4、Q25。draft 4.3 までは SIGTERM。SIGTERM は (ii) が持つ)。`a` は待たずに抜ける子を自分の group に 1 つ残す (Q26)。SIGKILL の経路 (SIGINT を無視する子) を (ii) の 1 つに置くのは、猶予の 5 s を 4 回払わないため (中断の手順は signal に依らず 1 つ、§4.3)。scratch run の `_launch` は `timeout=cap`。各経路で (どれも event と順、経過時間は見ない。(3) だけ §6 の例外): (1) driver が経路の最初の止める signal N で死んでいる: `_launch` の返す status が −N (`Popen` の returncode。draft 4.6、PM 1650 (1))。`128 + M` の exit (再送を落とした driver、SM28) と、N 以外の signal での死は red。scene はこれを (3) より先に見る (最初の止める signal を取り違えた driver は猶予も打ち切り得るので)。経路 (iv) だけは §6 の「crash report を作らない」の差し替えで、status 131 と印を見る。(2) `a` の `ok` 行が出る、`b` の 1 行の後に `interrupted (still running)`、`c` も `interrupted (still running)`、`d` は `interrupted (not started)`、この順。(3) `b` が `KeyboardInterrupt` の印を書いている。(4) `b`・その子・`c` の pid が居なくなる (`b` と `c` は driver が reap 済み。`b` の子は孤児として init が reap するので、pin は居なくなるのを cap まで待つ)。pin は記録した group を scene の run ごとに止める (§4.4)。SM17 (SIGKILL を送らない) では経路 (ii) で `b` が子の `wait` で止まり、driver は `b` を reap できず終わらないので、`_launch` の cap (H_m) が尽きて red (`hung: scratch run`)。SM9 (loader を止めずに抜ける) では `b` に SIGINT が届かないので、driver が終わった後の (3) で red (`KeyboardInterrupt` の印が無い。event で、(4) の待ちには届かない。cap は H のまま、draft 4.3) |
 | **Q20** (sched) | J3: 上書きの検査と非継承 | `PYSUITES_JOBS` = `0` / `-1` / `x` / 空 / ` 2` のそれぞれで red、`jobs` の FAIL 行で名指し、`test` 行は 0。`PYSUITES_JOBS=2` の run で member が `PYSUITES_JOBS` を環境に持たないこと、jobs 行が `jobs 2 (PYSUITES_JOBS)` であること。上書きなしの run で jobs 行の source が `process_cpu_count()=` で始まること |
-| **Q25** (interrupt) | J5 × J7: 止める signal 4 種と継いだ SIG_IGN (PM 1644) | 新しい scratch run を足さず、Q19 の 4 経路に signal を 1 つずつ割り当てる: (i) SIGINT、(ii) SIGTERM、(iii) SIGHUP、(iv) SIGQUIT。各経路の Q19 (1)〜(4) と Q22 (3) が、その signal で handler の手順 (止める → reap → 報告 → tmp の削除 → `128 + N`) が走ったことを event で示す (4 つ目は 131)。継いだ SIG_IGN の側は経路 (iv): driver は SIGHUP の SIG_IGN を継いでいるので handler を入れず、pin が先に送る SIGHUP は捨てられ、次の SIGQUIT で 131 になる。SIG_IGN を上書きする driver なら SIGHUP の handler が先に走るか (CPython は保留中の handler を signal 番号の小さい順に走らせる)、SIGQUIT が 2 つ目の signal になるので、status は 129 で red。経過時間は見ない (status と順だけ) |
+| **Q25** (interrupt) | J5 × J7: 止める signal 4 種と継いだ SIG_IGN (PM 1644) | 新しい scratch run を足さず、Q19 の 4 経路に signal を 1 つずつ割り当てる: (i) SIGINT、(ii) SIGTERM、(iii) SIGHUP、(iv) SIGQUIT。経路 (i)〜(iii) の Q19 (1)〜(4) と Q22 (3) が、その signal で handler の手順 (止める → reap → 報告 → tmp の削除 → その signal での死) が走ったことを event で示す (−2・−15・−1)。経路 (iv) は crash report を作らない形 (§6、PM の条件 (b)): scene は driver の写しに 差し替え (d1)・(d2) を当て、pin は signal を送る前に disposition の印で SIGINT・SIGHUP が SIG_IGN (継いだ)、SIGTERM・SIGQUIT が handler であることを assert し、それから SIGHUP (捨てられる) と SIGQUIT を送る。終わりは差し替えた最後の 1 文で、status 131 と印 (N = 3、`RLIMIT_CORE` の soft = 0、N は SIG_DFL)。手順が SIGQUIT で走ったことは同じ経路の Q19 (2)〜(4) と Q22 (3) が示す。SM23 (SIGQUIT を外す) と SM25 (継いだ SIG_IGN にも handler) は disposition の印で、signal を送る前に red (draft 4.6。draft 4.5 までは SIGQUIT を送って status の 131 / 129 で見ていた)。経過時間は見ない (status・印・順だけ) |
 | **Q26** (interrupt) | J5: 終わった loader の group も止める (PM 1645、§4.3.1) | 新しい pin 本体の scratch run は足さない。Q22 の緑の run の 1 member と Q19 の `a` が、自分の group に子を 1 つ残して (`start_new_session` なし、待たない) 緑で終わる。子は pid・pgid を書いて来ない印を cap の 2 倍まで待つ (§4.4)。driver が終わった後、pin はその子の pid が居なくなるのを cap まで待つ (孤児は init が reap する。Q19 (4) と同じ形)。この待ちは **scene の本体の中**で、§4.4 の `finally` の後始末より前に置く (後始末が先に子を SIGKILL すると、SM24 の run でも子が居なくなり SM24 が生き残る。MIN-4)。緑の run は正常な終わり方の側、Q19 の 4 経路は中断の側を見る。event だけで、経過時間は assert しない |
+| **Q27** (interrupt) | J5: 起動の窓 (PM 1650 (3)) | scratch run を 1 つ足す (1 member、緑の `PASSING`、cap は H)。scene は scratch の driver の写しの先頭 (handler を入れる文より前) に、自分に SIGTERM を送る 1 文を足す (fault injection。`mutated_texts` と同じ当て方で、SM の表には載せない)。launcher が 4 つの止める signal を SIG_DFL にしているので、driver は bash の `exec` の後・handler の前に既定の動作で終わる — 時刻に依らずその窓を作る。assert: (1) status が −15 (SIGTERM による死)、(2) scene の `TMPDIR` (§4.4) が空 (bash の `pin_err` も run の directory も残っていない)。SM32 (bash が `exec` の前に run の directory を作る) は (2) で red。event だけで、経過時間は見ない |
+| **Q28** (interrupt) | J5: job control の停止で loader の group も止まり、再開で動く (PM 1650 (2)) | 新しい scratch run を足さず、Q19 の経路 (i) と (ii) に stage を 1 つずつ足す。scratch の `b`・`c`、`a` の残した子 (Q26)、経路 (ii) の SIGINT を無視する子は、来ない印を待つ間に印 `tick` も見て、見たら最初の 1 回だけ `ran-<名前>` を書く (§6 の書き方)。**(i) 走っている間、SIGTSTP** (経路 (i)、pid の file ができ Q22 (1) を見た後、SIGINT の前): pin は scratch driver の group に SIGTSTP (端末の Ctrl-Z の形) → driver が止まるのを cap まで待つ (pin は親なので `waitid(P_PID, driver, WSTOPPED \| WEXITED \| WNOHANG \| WNOWAIT)`。止まらずに終わったら red) → `tick` を書く → `b`・`c`・`a` の子の 3 つの state が全部 `T` (`ps -o stat=`) になるか、どれかの `ran-*` ができるかを cap まで待ち、`ran-*` なら red (driver が止まっている間に loader が走った。driver は自分を止める前に SIGSTOP を送り終えているので、`tick` は 3 つに SIGSTOP が保留された後に書かれ、正しい driver ではどれも `tick` を見る前に止まる) → driver の group に SIGCONT (`fg` の形) → 続けて経路 (i) の SIGINT。再開の性質はその後の Q19 (3) が示す (止まったままの `b` には SIGINT の handler が走らず、印が無い)。**(ii) 猶予の間、SIGTTOU** (経路 (ii)、SIGTERM の後): pin は `b` の `b-sigint` の印 (driver が SIGINT を送った = 猶予が始まった。`b` は SIGINT を無視する子を `wait` するので猶予は 5 s 続く) を cap まで待つ → driver の group に SIGTTOU (背景の job が `stty tostop` の下で端末に書いた時に kernel が送るものと同じ signal を kill で送る。scene に端末は無い) → driver が止まるのを cap まで待つ (止まらずに終わったら red) → `tick` を書く → SIGINT を無視する子の state が `T` になるか、その子の `ran-*` ができるかを cap まで待ち、`ran-*` なら red、その子が居なければ即座に red (driver が止まったのは SIGKILL の後 = 猶予の中で応じていない) → SIGCONT → 経路 (ii) の残り (猶予の後の SIGKILL)。2 つの stage は集合の 2 つの要素 (SIGTSTP・SIGTTOU) を送るので、集合を読まない driver も SIGTSTP だけを扱う driver も殺される (SIGTTIN は §6.3 の「SM にしないもの」)。(ii) は §6 の既知の例外に依る。event と順だけで、経過時間は assert しない |
 | **Q22** (interrupt) | J5: tmp の所有と削除の順 | Q19 の 4 つの run をそのまま使い (Q19 と同じ scene の結果に Q22 の assert を当てる。同じ tree の run を 2 度払わない)、加えて緑の run と red の run を 1 つずつ: (1) `b` の `os.getppid()` が pin の起動した PID と等しい (`exec`)。signal を送る前に callback の中で assert する。(2) `b` の handler が最初に書く印 (§6 の例外) で、自分の regime の directory (`PYTHONPATH` の先頭の親 = run の tmp) が存在したことを pin が assert。(3) driver が終わった後、その tmp が存在しない — 経路 (i)〜(iv) と、緑の run と、red の run のそれぞれで。**古い順を捕まえること**: bash が EXIT trap で tmp を消す形 (SM13) では、`b` の親は起動した PID (= bash) ではなくその子の driver なので、(1) が signal を送る前に偽になる (hang を待たない)。どれも経過時間ではなく event の有無 |
 
 ### §6.3 変異 (SM、DM と同じ形)
 
 規則は PR-a plan §6.3 と同じ。id は draft 1 の番号を保つ。置き場は PR-a と同じ 1 つの表
 `python_suites_fixtures.SM_MUTANTS` (id → (find, replace) の組)、適用は `mutated_driver`、判定は `DriverCase.assertMutantKilled`。
-`278a6d62` の表の id (#916 は表を変えていない) は SM1・SM6・SM7・SM8・SM12・SM14・SM15・SM19・SM20・SM21・SM22 で、下の 14 個と重ならない。
+`278a6d62` の表の id (#916 は表を変えていない) は SM1・SM6・SM7・SM8・SM12・SM14・SM15・SM19・SM20・SM21・SM22 で、下の 23 個と重ならない (#917 の SM26 も重ならない。SM27 は退役、下の「SM にしないもの」)。
 `mutated_driver` は file 全体 (bash 部を含む) に適用するので、bash 部の変異 SM13 も同じ表に載る。
 *(rebase onto `003aaef3`, #917)*: driver は `scripts/python_suites_driver.py` に移ったので、適用は `mutated_texts` に
 なった — 各 find を `scripts/python_suites_driver.py` と `scripts/python-suites.sh` のうちそれを含むちょうど 1 つに当てる
@@ -540,9 +735,9 @@ hang そのものが期待する失敗なので、H_m が尽きることが kill
 この PR で要ること (`278a6d62` の tree から):
 
 - `test_python_suites_member.py` の `test_SM_mutants_are_killed` は `list(SM_MUTANTS)` を PR-a の 11 個の列と比べている (閉じた
-  列)。この PR はその列を 25 個に広げるか、閉じた列の確かめを別の 1 か所に移す (どちらかは実装が選ぶ。表は 1 つのまま)。
+  列)。この PR はその列を広げるか、閉じた列の確かめを別の 1 か所に移す (どちらかは実装が選ぶ。表は 1 つのまま)。
   性質は 2 つで、別々に確かめる (draft 4.3、IMP-2):
-  - **PR-b の 14 個の変異**は、それぞれ kill の test を sched と interrupt のちょうど 1 つに持つ (下の表の File 列)。
+  - **PR-b の 23 個の変異**は、それぞれ kill の test を pin file のちょうど 1 つに持つ (下の表の File 列。SM35・SM36 は driver、ほかは sched か interrupt)。
   - **閉じた列**: `list(SM_MUTANTS)` が、すべての pin file の kill の test が名指す id の和に等しい。landed の置き場はそのまま
     (`278a6d62` で SM1 は `test_python_suites_member.py` と `test_python_suites_regime.py` の両方、SM8 は regime、SM12 は
     `test_python_suites_driver.py` で殺される。1 つの id が複数の file で殺されることはこの確かめの外で、landed の kill を
@@ -560,8 +755,10 @@ hang そのものが期待する失敗なので、H_m が尽きることが kill
   - SM15 が壊す性質 = **各 member の verdict 行と time 行はその member の block の直後に出る** (Q21 の `ORDERED`)。新しい
     形: 解放の時に verdict 行を溜め、全 member の後にまとめて出す。殺すのは Q21。
 
-hang で殺す変異は SM2・SM17・SM24 の 3 つで、その run だけ cap = H_m (§6。SM9 は Q19 (3) の event で殺す、draft 4.3)。Q19 で殺す変異 (SM9・SM13・SM16・SM17・SM18) の
-scene は経路 (ii) の 1 つだけを回し、SM23・SM25 は経路 (iv) の 1 つ、SM24 は Q22 の緑の run の 1 つだけを回す (4 経路を回すのは pin 本体)。どの変異の run も scratch の loader を残し得るので、§4.4 の
+hang で殺す変異は SM2・SM17・SM24 の 3 つで、その run だけ cap = H_m (§6。SM9 は Q19 (3) の event で殺す、draft 4.3)。Q19 で殺す変異 (SM9・SM13・SM16・SM17・SM18) と
+SM31・SM34 の scene は経路 (ii) の 1 つだけを回し、SM23・SM25 は経路 (iv) の 1 つ、SM28・SM29・SM30・SM33 は経路 (i) の 1 つ、SM24 は Q22 の
+緑の run の 1 つ、SM32 は Q27 の run の 1 つ、SM35・SM36 は G15 の run の 1 つだけを回す (4 経路を回すのは pin 本体)。draft 4.6 の 9 つは
+どれも hang ではなく event で殺す (cap は H のまま)。どの変異の run も scratch の loader を残し得るので、§4.4 の
 cleanup が scene の run ごとに後始末する。
 
 | Id | 変異 (振る舞い) | 殺す pin | File |
@@ -573,13 +770,37 @@ cleanup が scene の run ごとに後始末する。
 | SM9 | 中断で loader を止めずに抜ける | Q19 (ii) の (3) (`b` に SIGINT が届かず `KeyboardInterrupt` の印が無い。driver が終わった後の event で、cap は H のまま。残った `b`・`c` は §4.4 の run ごとの後始末が止める) | interrupt |
 | SM10 | `PYSUITES_JOBS` を loader に渡す | Q20 | sched |
 | SM11 | 不正な `PYSUITES_JOBS` を黙って既定にする | Q20 | sched |
-| SM13 | bash 部を `exec` しない形に戻し、tmp を EXIT trap で消す | Q22 (1) (経路 (ii) の scene、signal の前の callback で偽。hang を待たないので cap は H のまま) | interrupt |
+| SM13 | bash 部を `exec` しない形に戻す (driver を bash の子として走らせる。find は draft 4.6 の最後の行 `exec python3 -I "$root/scripts/python_suites_driver.py" run`) | Q22 (1) (経路 (ii) の scene、signal の前の callback で偽。hang を待たないので cap は H のまま) | interrupt |
 | SM16 | driver が loader を止める前に tmp を消す | Q22 (2) | interrupt |
 | SM17 | 猶予の後の SIGKILL を送らない | Q19 (ii)、cap = H_m (`b` が子の `wait` で止まり driver が終わらない。`_launch` の H_m が尽きて red) | interrupt |
 | SM18 | 中断時に走っていた member の途中の block を出さない | Q19 (`b` の 1 行) | interrupt |
-| SM23 | 止める signal の集合から SIGQUIT を外す (PM 1644) | Q25 (経路 (iv) の scene。SIGQUIT が既定の動作で driver を終わらせ、status が 131 でない。event で cap は H。scene は scratch の driver の `RLIMIT_CORE` を 0 にして core を残さない — 残余 (verdict に無害): Linux で `core_pattern` が pipe (systemd-coredump) の時は 0 でも記録が残り得、macOS は ReportCrash の report を書き得る。残った loader は §4.4 の後始末が止める。殺された driver は tmp を消さないが、その tmp は scene の directory の下にあり pin の tmpdir の後始末が消す (draft 4.5、MIN-9。置き場の規則は §4.4 の「interrupt の scene の `TMPDIR`」。draft 4.4 までは置き場を決めておらず、bash 部の `mktemp -d "${TMPDIR:-/tmp}/…"` が `/tmp` に残し得た)) | interrupt |
-| SM25 | 起動時に SIG_IGN を継いだ止める signal にも handler を入れる (draft 4.5、MIN-3) | Q25 (経路 (iv) の scene。捨てられるはずの SIGHUP で手順が始まり、最初の signal が status を決めるので 129 で 131 でない。event で cap は H) | interrupt |
+| SM23 | 止める signal の集合から SIGQUIT を外す (PM 1644) | Q25 (経路 (iv) の scene。signal を送る前の disposition の印 (d1) で SIGQUIT が SIG_DFL なので red。SIGQUIT は送られず、どの process も SIGQUIT で死なない (§6 の「crash report を作らない」、draft 4.6、PM の条件 (b))。event で cap は H。scratch driver は `_launch` の中断経路 (SIGINT・SIGCONT・SIGKILL) が止め、残った loader は §4.4 の後始末が止め、tmp は scene の `TMPDIR` の下にあって pin の tmpdir の後始末が消す (draft 4.5、MIN-9)。draft 4.5 までの殺し方 (SIGQUIT を送り、既定の動作で死んだ driver の status を見る) は macOS で run ごとに crash report を 1 つ書いた) | interrupt |
+| SM25 | 起動時に SIG_IGN を継いだ止める signal にも handler を入れる (draft 4.5、MIN-3) | Q25 (経路 (iv) の scene。disposition の印 (d1) で SIGHUP が handler なので、signal を送る前に red。event で cap は H) | interrupt |
 | SM24 | 止める手順で生きている loader の group だけに signal を送る (終わった loader の group を飛ばす、PM 1645) | Q26 (Q22 の緑の run、cap = H_m。残した子が居なくならず `hung: leftover child` で red。子は §4.4 の後始末が止める) | interrupt |
+| SM28 | 終わり方で最初の止める signal を自分に送らず、`128 + N` で exit する (draft 4.5 の形、PM 1650 (1)) | Q19 (1) (経路 (i) の scene、status が 130 で −2 でない。event で cap は H) | interrupt |
+| SM29 | job control の停止で loader の group に SIGSTOP を送らず、driver だけが止まる | Q28 (i) (経路 (i) の scene、driver が止まっている間に `b`・`c` が `tick` を見て `ran-*` を書く。event で cap は H。`_launch` の中断経路の SIGINT → SIGCONT で driver は止める手順を走らせて終わる) | interrupt |
+| SM30 | 再開で loader の group に SIGCONT を送らない | Q19 (3) (経路 (i) の scene、Q28 (i) の後。止まったままの `b` は SIGINT を処理できず、猶予の後の SIGKILL で終わるので印が無い。event で cap は H) | interrupt |
+| SM31 | 止める手順の猶予の間は job control の停止に応じない (scheduler の間と最後の reap の後だけで応じる) | Q28 (ii) (経路 (ii) の scene。driver は猶予の後の SIGKILL と reap の後に止まるので、止まった時に SIGINT を無視する子が居ない。event で cap は H) | interrupt |
+| SM32 | bash 部が `exec` の前に run の directory を作る (draft 4.5 の順、PM 1650 (3)) | Q27 (2) (scene の `TMPDIR` に directory が残る。event で cap は H) | interrupt |
+| SM33 | SIGSTOP を生きている loader の group にだけ送る (終わった loader の group を飛ばす。SM24 の job control 版) | Q28 (i) (経路 (i) の scene、`a` が残した子が `tick` を見て `ran-a-child` を書く。event で cap は H) | interrupt |
+| SM34 | job control の停止 signal の集合から SIGTTOU を外す (draft 4.6、driver の決定) | Q28 (ii) (経路 (ii) の scene。SIGTTOU が既定の動作で driver だけを止め、SIGINT を無視する子が `tick` を見て `ran-*` を書く。event で cap は H) | interrupt |
+| SM35 | guard の copy の失敗で止まらずに走る (fail open、PM の条件 (a)) | G15 (1)・(3) (exit が 1 でなく、`member(s) in` の行が出る。event) | driver |
+| SM36 | guard の copy の失敗で、作った tmp を消さずに exit 1 (PM の条件 (a)) | G15 (4) (scene の `TMPDIR` に directory が残る。event) | driver |
+
+**SM にしないもの (draft 4.6)**:
+
+- **SM27 は退役 (番号を再利用しない)**: 実装の commit `fd5e18cb` が足した変異 (`run ROOT TMP` が TMP を、自分の作った directory で
+  なくても消す) は、その guard (`os.path.realpath(tmp)` が driver 自身の写しの 2 つ上の directory = bash が作った tmp と等しい時だけ消す) と kill の test (`scripts/test_python_suites_driver.py`
+  の `test_SM27_mutant_is_killed`) とともに、(3) と同じ実装の commit で外す (driver の決定)。(3) の後の `run` は TMP を引数に取らず、
+  消すのは自分の `mkdtemp` が返した path だけなので、「作っていない directory を消さない」は構造で成り立ち、壊す変異の find が
+  残らない。SM27 の番号は後の変異に使わない (記録の読み違いを避けるため)。
+- **SIGTTIN を集合から外す変異**: 置かない。SIGTTIN は SIGTSTP・SIGTTOU と同じ 1 つの集合・同じ handler・同じ応じ方を通り、集合の
+  要素ごとに違う code は無い (§4.3)。Q28 の 2 つの stage は SIGTSTP と SIGTTOU を送るので、集合を読まない形と SIGTSTP だけを扱う形は
+  殺される。残るのは集合の定数から SIGTTIN だけが落ちる形で、それを殺すには 3 つ目の stage が要る (経路 (iii) か (iv) に足す)。
+  集合を 1 つの定数に置き、header の INTERRUPTION が 3 つを名指すこと (§12 の 5) で保つ。
+- **端末への書き込みから生じる SIGTTOU (記録だけの handler の livelock、§4.3)**: pin には端末 (pty) と別の scratch run が要るので
+  置かない。Q28 (ii) は SIGTTOU を kill で送るので、記録だけの handler と handler の中で応じる形を区別しない。性質は「handler は
+  loader の起動の区間の外でその場で応じる」構造 (§4.3) で保ち、§12 の 16 が tree で確かめる。
 
 ---
 
@@ -633,6 +854,18 @@ seam、PM 1646)。上の表の driver の部分は driver の file に、bash �
 後の行数 (`wc -l`): `scripts/python-suites.sh` 267 行、`scripts/python_suites_driver.py` 747 行で、どちらも 1000 から遠い。
 `scripts/python_suites_fixtures.py` は 648 行 (上の見込み 435〜450 を、記録した group の後始末・launcher・
 `mutated_texts` と 3 つの変異の行で越えた)。
+
+**draft 4.6 の差分 (推定、PM 1650 とその条件 2 つ。基準は `fd5e18cb` の `wc -l`)**: `scripts/python-suites.sh` (266 行) は header の
+INTERRUPTION (+7〜9) と冒頭の段落 (±0〜2)、bash 部から `mktemp -d`・`mkdir`・2 つの `cp` の塊が抜ける (−10〜−14、driver の file の有無の
+確かめは残る) ので、約 259〜265 行。`scripts/python_suites_driver.py` (760 行) は source の読み (+3〜5)、tmp を作ることと 2 つの copy
+(1 つの関数、fail closed、+12〜18)、終わり方 (+6〜9)、job control の停止 (3 つの集合・期間・その場で応じることと起動の区間・猶予の
+ずらし、+26〜38) が増え、`linecache` の保持と rmtree の guard が抜ける (−5〜−8) ので、約 800〜825 行。
+`scripts/test_python_suites_interrupt.py` (287 行) は Q27 の scene、Q28 の 2 つの stage、`tick` を見る scratch の member の待ち、経路 (iv)
+の差し替え (d1)・(d2)、crash report の確かめ (r1)、7 つの kill で約 +90〜140 (約 377〜427 行)。`scripts/python_suites_fixtures.py`
+(664 行) は `_launch` の process group の形と SIGCONT、launcher の job control の停止 3 つ、SM28〜SM36 の 9 行、SM27 の行の削除で約
++15〜30 (約 680〜695 行)。`scripts/test_python_suites_driver.py` (896 行) は G15・G16 の assert (+8〜14) と SM35・SM36 の kill (+8〜12)、
+SM27 の kill と `foreign_tmp_scene` の削除 (−15〜−25) で約 890〜905 行。どれも 1000 を越えない (`scripts/test_python_suites_driver.py` は
+1000 まで 100 行以内に残る)。
 
 **新しい pin file の行数 (draft 4.2、推定)**: 比べる先は PR-a の `scripts/test_python_suites_member.py` (371 行で Q14・Q17・Q18・Q21 と
 11 の変異の kill)。`scripts/test_python_suites_sched.py` は 4 つの scene (Q15 (i)・(ii)、Q16、Q20) と 6 の変異で約 250〜330 行、
@@ -736,6 +969,20 @@ SM23 (経路 (iv)、driver が既定の動作で終わるので猶予なし、0.
 806 + 74 + 108 ≈ **約 988 s (973〜1031)**。Linux の J = 1 は約 462 s (451〜490)、J = 2 は sched が critical path にあるので約 **234〜256 s**、
 macOS の J = 2 は約 521 s (507〜563)、J = 5 は約 351 s のまま。R4 は約 243〜265 s、§8.3 の k は約 17〜18 のまま。どれも R4 で置き直す。
 
+**draft 4.6 の差分 (推定、PM 1650 とその条件 2 つ。上の 2 つの表と draft 4.4・4.5 の差分に足す)**: interrupt の pin 本体は Q27 の run 1 つ
+(driver が handler の前で死ぬので bash 部の分だけ、0.3〜0.5 s) と、Q28 の 2 つの stage (停止の確かめと `ps` の数回、各 0.2〜0.5 s。
+(ii) の停止は猶予を延ばすが延びるのは止まっていた時間だけ) で約 +1 s (1〜2)。経路 (iv) の差し替えは run を足さない。変異の run:
+SM28・SM29・SM33 は経路 (i) (SIGINT を無視する子が無く猶予はすぐ終わる) で各 1〜2 s、SM32 は Q27 の run で 0.3〜0.5 s、SM30 は止まった
+ままの loader が猶予 5 s を使い切るので 6〜7 s、SM31・SM34 は経路 (ii) の猶予と `_launch` の中断経路で各 6〜8 s。SM23・SM25 は signal を
+送る前に red になり、`_launch` の中断経路で SIGINT を継いで無視する driver を猶予 + 余裕だけ待って SIGKILL するので、各 +5〜7.5 s
+(draft 4.5 の 0.3〜1 s から)。計 約 +39 s (33〜46)。interrupt は約 74 → **約 113 s (102〜138)** (Linux)、macOS は同じ比 (×1.46) で
+約 108 → 約 165 s (149〜202)。driver の pin の file は SM35・SM36 の run 2 つと SM27 の run の削除で約 +1 s (critical path の外)。
+Linux の J = 2 では interrupt (約 154 s に始まる) の終わりが約 267 s (256〜292) になり、sched の終わり (約 234 s) を越えるので critical
+path は interrupt とその枠で後に続く `test_tracked_tool_config.py` になる: wall は **約 267〜302 s** (下端: interrupt の中央の終わり。
+上端: draft 4.5 の上端 256 に足した 46 s が全部乗る時)。J = 1 は約 501 s (484〜536)、macOS の J = 1 は約 1045 s (1021〜1098)、macOS の
+J = 2 は sched と interrupt が同じ枠なので約 578 s (555〜630)、macOS の J = 5 は admission で決まり約 351 s のまま (interrupt は約 53 s に
+始まり約 218 s に終わる)。R4 は約 276〜311 s、§8.3 の k は約 19〜21 で 24 を越えない見込み。どれも R4 で置き直す。
+
 ### §8.2 負荷耐性と critical path の測定 (final head で、J6 / J8)
 
 **wall-clock の待ちの census** (実装 PR の final head で再実行して PR の記録に貼る):
@@ -775,7 +1022,7 @@ signal で、猶予と報告が runner の kill より先に済む。設計は�
 (§8.2 の「不合格の時」と同じ扱い。猶予の値か J5 × J8 の主張の範囲を設計として決め直す)。job timeout は R5 で代表させない
 (`timeout-minutes` は run の 4 倍で、届くのは hang の時だけ)。cancel は 1 回だけで、同じ head でやり直さない。
 
-記録するもの: 各 run の wall、member ごとの time 行、census の file に属する member の R2 / R1 の比。
+記録するもの: 各 run の wall、member ごとの time 行、census の file に属する member の R2 / R1 の比。macOS の R1 では各 run の前と終わりから 60 s 後の `~/Library/Logs/DiagnosticReports/` の `python*.ips`・`bash*.ips` の増えた数 (期待値 0、§6 の「crash report を作らない」の (r2)。read-only で、既存の file は消さない)。
 
 **不合格の時**: J の式や待ちの上限をその場で調整しない。失敗した test・run・比を添えて driver に返し、plan を改訂する
 (designer)。理由: 既定の J と開始順はこの memo の決定で、測定がそれを崩したら立て直しは設計の作業 (global CLAUDE.md の
@@ -845,25 +1092,30 @@ bind は errno 98、probe は `NOT ConnectionRefusedError 111`)。[C5] に触れ
   ことを測った run で見る形に置き換えた。**Owner**: CI/tools lane (割るのは githooks の member の PR)。
   **Re-eval-date**: 2027-03-31。
 
-**範囲の明示 (slot にしない)**: §4.4 の cleanup の残る範囲 (記録した group の ID の再利用、秒の窓) も同じ種類。§4.3 の限界 2 つ (group を離れた子孫、driver への SIGKILL) は guard の stated limit と同じ種類の「範囲の明示」で (終わった loader の group の ID の再利用は §4.3.1 が構造で閉じたので limit に入らない)、
-slot にしない (前者を直す機構は member の側にあり、admission は既に自分で止めている。後者は handler を通らない signal の
-性質)。
+**範囲の明示 (slot にしない)**: §4.4 の cleanup の残る範囲 (記録した group の ID の再利用、秒の窓) も同じ種類。§4.3 の限界 3 つ (group を離れた子孫、driver への SIGKILL、driver への SIGSTOP) は guard の stated limit と同じ種類の「範囲の明示」で
+(終わった loader の group の ID の再利用は §4.3.1 が、起動の窓は §4.3 (draft 4.6) が構造で閉じたので limit に入らない。job control の
+停止 3 つは §4.3 が直したので limit に入らない)、slot にしない (前者を直す機構は member の側にあり、admission は既に自分で止めている。
+後の 2 つは handler を持てない signal の性質)。
 
 ---
 
 ## §12 Exit criterion
 
 1. **Green**: `bash scripts/python-suites.sh` が pin の interpreter で緑 (§8.2 の R1〜R3)、`tools` job が緑 (R4)。
-2. **pin**: §6.1 の変更と §6.2 の Q15・Q16・Q19・Q20・Q22・Q25・Q26 が緑、§6.3 の 14 の変異が全部殺される。新しい pin は 2 本の member
-   (`scripts/test_python_suites_sched.py` に Q15・Q16・Q20 と SM2・SM3・SM4・SM5・SM10・SM11、`scripts/test_python_suites_interrupt.py`
-   に Q19・Q22・Q25・Q26 と SM9・SM13・SM16・SM17・SM18・SM23・SM24・SM25) で、両方が `PIN_FILES` (P6) と header の pins の段落にある。PR-b の 14 個の変異は
-   それぞれ kill の test を sched と interrupt のちょうど 1 つに持つ。それとは別に、閉じた列 `list(SM_MUTANTS)` が全 pin file の
+2. **pin**: §6.1 の変更 (G15・G16 を含む) と §6.2 の Q15・Q16・Q19・Q20・Q22・Q25・Q26・Q27・Q28 が緑、§6.3 の 23 の変異が全部殺される。
+   新しい pin は 2 本の member (`scripts/test_python_suites_sched.py` に Q15・Q16・Q20 と SM2・SM3・SM4・SM5・SM10・SM11、
+   `scripts/test_python_suites_interrupt.py` に Q19・Q22・Q25・Q26・Q27・Q28 と SM9・SM13・SM16・SM17・SM18・SM23・SM24・SM25・SM28・SM29・
+   SM30・SM31・SM32・SM33・SM34) で、両方が `PIN_FILES` (P6) と header の pins の段落にある。SM35・SM36 の kill は
+   `scripts/test_python_suites_driver.py` (G15)。PR-b の 23 個の変異はそれぞれ kill の test を pin file のちょうど 1 つに持つ。それとは別に、閉じた列 `list(SM_MUTANTS)` が全 pin file の
    kill の test が名指す id の和に等しいことを 1 か所で確かめる (landed の置き場 — SM1 は member と regime、SM8 は regime、SM12 は
    driver — は変えない。§6.3、draft 4.3)。
 3. **下限**: R1 の wall ≤ 1.2 × 同じ run の最長の time 行。
 4. **§5 行 9 が live tree で 0 件**: R1〜R3 が緑 (umbrella §9 FQ1 は「書き込みなし」で閉じた)。
 5. **header**: step 4 と INTERRUPTION の文言が §4 の案文どおり。
-6. **tree**: bash 部の最後の行が `exec` で、`run` の外に tmp を消す場所が `exec` の後に無い。
+6. **tree**: bash 部の最後の行が `exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"` で、bash 部に `mktemp -d` も `cp` も
+   無い (bash が作る一時の物は `pin_err` だけで、`exec` の前に消える)。driver は止める signal の handler を module の最初に入れ、tmp を
+   作るのは `run` の中 (handler の後) の 1 か所、消すのも `run` の 1 か所で、消す path は `mkdtemp` が返したものだけ。guard と自分の
+   copy は 1 つの関数 (draft 4.6)。
 7. **記録**: §8.2 の census と R1〜R4 の数字、R3 の前後の `pgrep` の記録、R5 の log の読み (§8.2 の (1) か (2)。(2) なら
    plan に戻った記録)、§8.3 の timeout の行、`tools` comment の Timeout の規則の延長 (§4.5 の (b)) が PR に揃っている。
    A-iii memo の改訂注記が入っている。
@@ -890,7 +1142,7 @@ slot にしない (前者を直す機構は member の側にあり、admission �
 12. **pid と印の file (draft 4.1、MIN-2・MIN-4)**: この PR の scene の pid と印の file が一時名 + `os.replace` で書かれ、Q17 (c2)
     が `killpg(pid, 0)` の前に pgid = PID を assert している。
 13. **止める signal (draft 4.4、PM 1644)**: driver の止める signal の集合が SIGINT・SIGTERM・SIGHUP・SIGQUIT の 4 つで、継いだ SIG_IGN
-    には handler を入れない。header の INTERRUPTION が §4.3 の案文どおり 4 つを名指す。Q25 が緑で SM23・SM25 が殺される。終了の status は最初に受けた止める signal で決まる (draft 4.5、MIN-3)。
+    には handler を入れない。header の INTERRUPTION が §4.3 の案文どおり 4 つを名指す。Q25 が緑で SM23・SM25 が殺される。driver は最初に受けた止める signal で自分を終わらせる (SIG_DFL に戻して自分に送る。SIGQUIT は `RLIMIT_CORE` を 0 にしてから。返った時だけ `128 + N`)。Q19 (1) は経路 (i)〜(iii) で −N を期待し、SM28 が殺される (draft 4.5、MIN-3。draft 4.6、PM 1650 (1))。
 14. **終わった loader の group (draft 4.4、PM 1645)**: driver は loader を止める手順の後まで reap せず (終わりは `WNOWAIT` で見る)、
     中断でも正常な終わり方でも「起動した loader の group すべて」に止める手順を当ててから tmp を消す。`run` に `killpg(pgid, 0)`
     の probe で group を選ぶ段が無い。Q26 が緑で SM24 が殺される (残した子の消滅の待ちは scene の本体で、後始末の前)。
@@ -898,6 +1150,24 @@ slot にしない (前者を直す機構は member の側にあり、admission �
     (`WNOWAIT`) で読む (IMP-1)。Q16 は member `c` の開始の印を待つ event だけの形で、SM4・SM5 が毎回の run で殺される (IMP-2)。
     driver は止める手順の前に `Popen.poll` / `wait` / `send_signal` を呼ばない (MIN-6)。interrupt の scene は scratch の driver の
     `TMPDIR` を scene の directory の下に向ける (MIN-9)。§10 の分割の問いに PM の答えがある (MIN-8)。
+16. **draft 4.6 (PM 1650)**: (2) job control の停止 signal (SIGTSTP・SIGTTIN・SIGTTOU) は 1 つの集合で、handler は最初の loader の前に
+    入り最後の reap の後に SIG_DFL に戻る (継いだ SIG_IGN には入れない)。handler は loader の起動の区間の外ではその場で応じ、区間の
+    中では記録して区間の終わりで応じる (記録だけの handler を待ちの loop で読む形が tree に無い、§4.3): reap していない loader の
+    group すべてに SIGSTOP → 受けた signal を SIG_DFL にして自分に送る → 再開で同じ group に SIGCONT。猶予は止まっていた時間を
+    数えない。Q28 が緑で SM29・SM30・SM31・SM33・SM34 が殺される。`_launch` の中断経路は SIGINT の後に SIGCONT を送り、Q19 の scene は
+    pin の session の中の新しい process group で scratch run を起動し、scratch の launcher は job control の停止 signal 3 つも SIG_DFL に
+    戻す。(3) Q27 が緑で SM32 が殺される。G15・G16 が §6.1 の形 (exit 1 ちょうど、今の文言、`member(s) in` なし、scene の `TMPDIR` が空)
+    で緑で、SM35・SM36 が殺される (PM の条件 (a))。実装の commit `fd5e18cb` の rmtree の guard・SM27・その kill の test は (3) と同じ
+    実装の commit で外れていて、`SM_MUTANTS` に SM27 が無く、後の変異もその番号を使っていない。
+17. **crash report (draft 4.6、PM の条件 (b))**: §6 の「crash report を作らない」のとおり、どの scene も core を書く signal を既定の
+    動作のままの process に送らない。Q25 の経路 (iv) は差し替え (d1)・(d2) で判定し、SM23・SM25 は signal を送る前に red になる。
+    interrupt の pin file の (r1) が緑で、macOS の R1 の (r2) が 0 件。tracked の driver に test 専用の分岐が無い。
+18. **実装の時に確かめる事実 (delta 8 の scout の問いを coder の確かめに。plan の問いではない)**: (a) driver を `run ROOT TMP` の形で
+    直接呼ぶ test が、SM27 の kill の test (`scripts/test_python_suites_driver.py` の `foreign_tmp_scene`) のほかにあるか (あれば `run ROOT` の
+    形に直す)。(b) `_launch` に `process_group=0` の形を足した時、G9 の accounting と、`start_new_session` に依る他の scene (timeout の
+    group kill) に影響が無いこと。(c) `ubuntu-24.04` の runner で `ps -o stat= -p <pid>` が使え (procps)、停止の state が `T` で出ること。
+    (d) G15・G16 の今の assert と、bash の `cp` / `mktemp` に find を持つ変異の有無は designer が `fd5e18cb` で読んだ (§6.1 の G15・G16 の
+    行) — 実装の時に同じ tree で一致を見直す。
 
 ---
 
@@ -990,3 +1260,38 @@ slot にしない (前者を直す機構は member の側にあり、admission �
   - MIN-8: §7 の行数を WIP の 997 行から置き直し 998〜1002 行。分割の seam (driver の heredoc、#916 の先例) を名指し、scope の問いとして PM に (§7、§10、§13)。
   - draft 4.5 の focused re-review (CRIT 0 / IMP 0 / MIN 4、driver が直した): §4.4 の後始末も `PermissionError` を無視 / Q16 の SM5 を殺す理由の文 / interrupt の scene の `TMPDIR` を §4.4 の規則に移し置き場を「test の `tmpdir` の下、作業ツリーの外」に / `run` の冒頭で SIGCHLD を SIG_DFL に戻す (§4.3.1)。
   - MIN-9: SM23 の core の残余 (pipe の `core_pattern`、ReportCrash) と、殺された driver の tmp は scene の directory の下 (`TMPDIR`) にあり pin の後始末が消すこと (§6.3)。
+- Draft 4.6 (2026-12-08、plan delta 8、PM 1650 と PM が付けた条件 2 つ、driver の決定 4 つ。基準は `fd5e18cb` (実装の commit。`18d9f9ca`
+  からの差分は code だけで、この memo は変わっていない)。全 lens が同じ案で、選択は開き直さない):
+  - PM 1650 (1): 中断された driver は片付け (報告・止める手順・tmp の削除) の後、最初の止める signal を SIG_DFL に戻して自分に送る
+    (SIGQUIT は先に `RLIMIT_CORE` の soft を 0)。`128 + N` は送った呼び出しが返った時だけの fallback。理由は shell が子の signal に
+    よる死を見た時だけ script を止めること (probe P2、`/bin/bash` 3.2.57)。Q19 (1) は −N を期待し、SM28 (再送を落とす) を足した
+    (§4.3、§6.2、§6.3、§12 の 13)。
+  - PM 1650 (2): Ctrl-Z を限界にせず、driver が reap していない loader の group すべてに SIGSTOP を送り、同じ signal で自分も止まり、
+    再開で SIGCONT を送る。SIGSTOP を loader に送るのは、loader の group が自分の session の orphaned process group で、SIGTSTP を kernel が
+    捨てるため (POSIX XSH 2.4.3、probe P1)。driver 自身を受けた signal で止めるのは、caller に停止が見え、driver の group が orphaned の時に
+    誰も再開しない停止を作らないため (probe P3)。§4.3.1 の (A)、止める手順の前に reap しないこと、SIGCHLD の SIG_DFL、継いだ SIG_IGN の
+    規則との衝突は無かった。Q28、SM29・SM30・SM31・SM33、`_launch` の中断経路の SIGCONT、Q19 の scene を process group で起動 (§4.3、§4.3.1、
+    §4.4、§6、§12 の 16)。STATED LIMIT に driver への SIGSTOP を足した (handler を持てない signal)。
+  - driver の決定 (SIGTTIN・SIGTTOU): PM に問わず、SIGTSTP と同じ機構に載せる (PM 1650 の読み: PR-a からの後退は限界として書かない)。
+    loader は制御端末の無い自分の session にいるので、この 2 つを受けるのは driver だけ。delta 8 の草稿の §10 の問いは消した。Q28 の
+    stage (ii) を SIGTTOU に、SM34 (集合から SIGTTOU を外す) を足し、SIGTTIN は §6.3 の「SM にしないもの」に理由を書いた。
+  - delta 8 の designer の発見: delta 8 の草稿の「handler は記録だけで、待ちの loop で応じる」形は、`stty tostop` の下で driver 自身の
+    端末への `write` が生む SIGTTOU で `write` の再試行と SIGTTOU を繰り返し、loop に戻らない (PEP 475 と kernel の規則から導いた。
+    tty の probe はしていない)。handler は loader の起動の区間の外でその場で応じ、区間の中だけ記録して区間の終わりで応じる形にした
+    (§4.3)。pin には端末が要るので SM にしない (§6.3)。
+  - PM 1650 (3): 起動の窓 (`exec` の後・driver の handler の前) を構造で閉じた: bash は tmp を作らず、driver が handler の後に `mkdtemp`
+    し、自分の source (先頭で読んだ byte) と guard を copy する。lens は全行が同じ案 (§4.3)。棄却: STATED LIMIT に書く、bash が SIG_IGN
+    にする (継いだ SIG_IGN の規則と衝突、PM 1650)、`exec` をまたいだ block (bash 3.2 に手段が無い)。Q27 と SM32。
+  - driver の決定 (SM27): 実装の commit `fd5e18cb` の rmtree の guard と SM27 とその kill の test は、(3) と同じ実装の commit で外す
+    (案ではなく決定)。「作っていない directory を消さない」は構造で成り立つ。SM27 の番号は退役 (§6.3)。
+  - driver の決定 (scout の問い): delta 8 の草稿の「実装前に scout で確かめたい事実」は、plan の問いではなく実装の時の確かめとして
+    §12 の 18 に置いた。G15・G16 の assert と bash の `cp` に find を持つ変異の有無は designer が `fd5e18cb` で読んだ (§6.1)。
+  - PM の条件 (a): guard の copy が bash から driver に移るので、G15 (#916) と G16 (#917) が新しい置き場でも同じ失敗を捕まえるよう、
+    §6.1 に 2 行 (各 pin の見るもの: 出力は stderr を合わせたもの、exit 1 ちょうど、今の文言、`member(s) in` なし、scene の `TMPDIR` が空)
+    と SM35・SM36 を足し、A-iii memo の §4.2 と §6.1 の G15・G16 の行に注記を足した (同じ commit)。
+  - PM の条件 (b): pin は crash report を作らない。core を書く signal で死ぬ process を作るのは SM23 の run (draft 4.5 の tree で既に) と
+    Q25 の経路 (iv) の pin 本体 (draft 4.6 の終わり方) の 2 つで、経路 (iv) を driver の写しへの差し替え (d1)・(d2) で判定し、SM23・SM25 を
+    signal を送る前に殺す形にした。production の driver に test 専用の分岐は無い。0 の確かめは (r1) (interrupt の pin file、macOS、PID で
+    照合) と (r2) (R1 の前後) (§6、§8.2、§12 の 17)。probe P4 (delta 8 の designer) は report を 1 つ作った (扱いは driver が PM に報告)。
+  - §0 の Nature と Status、§2 の J5 と 3 組、§3、§5 の行 5・6・6a と新しい 6c・6d・6e、§7 の行数、§8.1 の差分 (interrupt 約 113 s、
+    Linux の J = 2 は約 267〜302 s、R4 約 276〜311 s、k 約 19〜21。推定)、§11。
