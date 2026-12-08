@@ -5,16 +5,11 @@
 import signal
 import sys
 
-# Header INTERRUPTION: the signals the driver answers. The driver blocks STOP_SIGNALS first and
-# installs no handler; attend() reads the pending ones. A stop signal that was ignored at start is
-# left unblocked and ignored. A loader (`load`) blocks nothing.
-STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+# Header INTERRUPTION: the stop signals. The driver (`run`) and every loader (`load`) take the
+# first one as KeyboardInterrupt, once (`catch_stops`); nothing is blocked.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 if sys.argv[1:2] == ["run"] and len(sys.argv) == 3:  # `run ROOT`, read from argv alone
-    HELD = frozenset(s for s in STOP_SIGNALS if signal.getsignal(s) is not signal.SIG_IGN)
-    INHERITED_MASK = signal.pthread_sigmask(signal.SIG_BLOCK, HELD)
-    if signal.SIGINT in HELD:  # CPython's default_int_handler off: no KeyboardInterrupt in the driver
-        signal.signal(signal.SIGINT, signal.SIG_DFL)
     # The bytes each loader runs (driver/python_suites.py in the run's directory), read once.
     try:
         with open(__file__, "rb") as _f:
@@ -29,7 +24,6 @@ import json
 import os
 import posixpath
 import re
-import resource
 import shutil
 import subprocess
 import tempfile
@@ -62,8 +56,8 @@ MEMBER_MODULE_PREFIX = "python_suites_member_"
 # Header step 4: the one override of J, read and checked here and never passed to a loader.
 JOBS_VAR = "PYSUITES_JOBS"
 JOBS_RE = re.compile(r"[1-9][0-9]{0,5}")
-# Header INTERRUPTION: the grace (driver-defined) between the SIGINT to the loaders' groups
-# and the SIGKILL to every group.
+# Header INTERRUPTION: the grace (driver-defined) between the SIGTERM to each running loader
+# and its SIGKILL.
 GRACE = 5.0
 POLL = 0.05
 
@@ -310,80 +304,35 @@ def jobs_setting(n):
     return min(j, n), source
 
 
-def _exit_status(proc):
-    """Loader `proc`'s exit status, None while it runs. Observed without reaping it (WNOWAIT):
-    until it is reaped its PID, and so its group's ID, is not reused, so a signal to the group
-    never reaches an unrelated one."""
-    r = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-    if r is None:
-        return None
-    return r.si_status if r.si_code == os.CLD_EXITED else -r.si_status
-
-
-def _signal_group(pid, sig):
-    """`sig` to loader `pid`'s group. ESRCH: the group is gone. EPERM: macOS refuses a group
-    that holds only its zombie leader; the ID is still this driver's unreaped child's, so it
-    names no other group, and nothing is left that the driver could stop."""
-    try:
-        os.killpg(pid, sig)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
-def kill_loaders(loaders):
-    """SIGKILL to the group of every loader not yet reaped, then reap every loader."""
-    for proc in loaders:
-        if proc.returncode is None:
-            _signal_group(proc.pid, signal.SIGKILL)
-    for proc in loaders:
-        proc.wait()
-
-
-class Stops:
-    """The stop signals attend() has taken: the first one (its number) and how many. Only attend()
-    writes them."""
-
-    first = None
-    count = 0
-
-
-def attend():
-    """Header INTERRUPTION: the one place the driver answers a stop signal, at the head of the
-    scheduler's loop and of the grace's. Each pending stop signal is taken with sigwait (clearing
-    it, so a second of the same number shows), in STOP_SIGNALS order; the first ever taken is the
-    one the driver ends by. A pending signal outside HELD (one inherited blocked and ignored) is
-    not looked at."""
-    pend = signal.sigpending() & HELD
+def _stop(signum, frame):
+    """The first stop signal: KeyboardInterrupt, once. Later ones are ignored, so the cleanup
+    it starts is not cut short."""
     for s in STOP_SIGNALS:
-        if s in pend:
-            signal.sigwait({s})
-            Stops.count += 1
-            if Stops.first is None:
-                Stops.first = s
+        signal.signal(s, signal.SIG_IGN)
+    raise KeyboardInterrupt
 
 
-def _restore_mask():
-    """In a loader's child before its exec: back to the mask the driver was started with, so the
-    loader and its member see what the driver's caller gave (HELD is the driver's alone)."""
-    signal.pthread_sigmask(signal.SIG_SETMASK, INHERITED_MASK)
+def catch_stops(always=()):
+    """Header INTERRUPTION: `_stop` for every stop signal that was not ignored at start, and
+    for those in `always` even so."""
+    for s in STOP_SIGNALS:
+        if s in always or signal.getsignal(s) is not signal.SIG_IGN:
+            signal.signal(s, _stop)
 
 
-def stop_loaders(loaders):
-    """SIGINT to the group of every loader not yet reaped, the grace (until every loader has
-    exited, cut short once two stop signals have been taken in all -- an absolute count, whatever
-    path came here), SIGKILL to those groups, then reap every loader."""
-    for proc in loaders:
-        if proc.returncode is None:
-            _signal_group(proc.pid, signal.SIGINT)
+def stop_loaders(procs):
+    """Header INTERRUPTION, on the driver's way out by an exception: SIGTERM to each loader still
+    running (by PID, through Popen, which never signals a reaped one), up to GRACE for them to
+    end, SIGKILL to the rest, and every one reaped."""
+    for proc in procs:
+        proc.terminate()
     deadline = time.monotonic() + GRACE
-    while time.monotonic() < deadline:
-        attend()
-        if Stops.count >= 2:
-            break
-        if all(proc.returncode is not None or _exit_status(proc) is not None for proc in loaders):
-            break
-        time.sleep(POLL)
-    kill_loaders(loaders)  # SIGKILL after the grace
+    for proc in procs:
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 def _read(path):
@@ -418,34 +367,15 @@ def install(root, tmp):
     )
 
 
-def finish(code):
-    """Header INTERRUPTION: the four steps every ending of `run` takes, in this order: core files
-    off; the first stop signal taken, if any, re-sent to the driver itself (pending, since it is
-    blocked); unblock -- that signal alone if there is one, which ends the driver at its default
-    action, else every HELD one, so one still pending ends it too; then the ending's own exit
-    status (128 + the signal only if the unblock returned)."""
-    for stream in (sys.stdout, sys.stderr):
-        if stream is None:  # an interpreter started with fd 1 or 2 closed
-            continue
-        try:
-            stream.flush()
-        except OSError:
-            pass  # a reader that closed the pipe: the steps still run
-    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
-    first = Stops.first
-    if first is not None:
-        os.kill(os.getpid(), first)
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, {first} if first is not None else HELD)
-    return 128 + first if first is not None else code
-
-
 def run(root):
-    """Header INTERRUPTION: the driver makes the run's directory (its signals blocked already),
-    and whatever the ending, every loader is reaped (`schedule`) before the directory goes (here);
-    a stop signal ends the driver by that signal (128 + its number only if re-sending it returns)."""
-    # An inherited SIG_IGN would reap the loaders by itself, freeing a group ID still to be signalled.
+    """Header INTERRUPTION: the driver makes the run's directory and removes it at every ending,
+    after `schedule` has stopped and reaped its loaders. A run a stop signal ended fails with
+    one line and exits 1."""
+    # An inherited SIG_IGN would have the kernel reap the loaders, and Popen would then read
+    # every exit status as 0.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    tmp = error = None
+    catch_stops()
+    tmp = None
     code = 1
     try:
         tmp = tempfile.mkdtemp(prefix="python-suites.", dir=os.environ.get("TMPDIR") or "/tmp")
@@ -454,18 +384,13 @@ def run(root):
             print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)
         else:
             code = schedule(root, tmp)
-    except BaseException:  # the groups are stopped and reaped by now (schedule)
-        error = traceback.format_exc()
-    if tmp is not None:  # only the directory this run made
-        shutil.rmtree(tmp, ignore_errors=True)
-    if error is not None:
-        if sys.stderr is not None:  # fd 2 closed at start: nothing to write to, finish() still runs
-            try:
-                sys.stderr.write(error)
-                sys.stderr.flush()
-            except OSError:
-                pass
-    return finish(code)
+    except KeyboardInterrupt:
+        code = 1
+        say("FAIL run: stopped by a signal before every member was reported")
+    finally:
+        if tmp is not None:  # only the directory this run made
+            shutil.rmtree(tmp, ignore_errors=True)
+    return code
 
 
 def schedule(root, tmp):
@@ -514,10 +439,7 @@ def schedule(root, tmp):
     total = 0
     started = time.monotonic()
     live = {}  # k -> (loader, start time) while it runs, at most `jobs`
-    loaders = []  # every loader started, reaped only after the last signal to its group
-    # k -> (exit status, seconds, None) once its loader has ended, or (None, None, "still running" /
-    # "not started") once the run is stopped; not yet reported
-    done = {}
+    done = {}  # k -> (exit status, seconds) once its loader has ended; not yet reported
     shown = None  # the root whose heading was shown last
 
     def member_file(k, stem, ext=""):
@@ -552,26 +474,17 @@ def schedule(root, tmp):
                 env=env,
                 cwd=root,
                 stdout=f, stderr=subprocess.STDOUT,
-                start_new_session=True,
-                preexec_fn=_restore_mask,
             )
         live[k] = (proc, time.monotonic())
-        loaders.append(proc)
 
     def release(k):
-        """Member k's heading (if its root's is not out yet), its block, its verdict line and, if
-        its loader ended, its time line."""
+        """Member k's heading (if its root's is not out yet), its block, its verdict line and its
+        time line."""
         nonlocal total
         m = order[k][1]
         out = member_file(k, "result", ".json")
-        returncode, elapsed, interrupted = done.pop(k)
+        returncode, elapsed = done.pop(k)
         heading(k)
-        if interrupted is not None:
-            if interrupted == "still running":
-                block(k)  # its output so far
-            failures.append("%s: interrupted (%s)" % (m, interrupted))
-            say("FAIL " + failures[-1])
-            return
         block(k)
         result = None
         wrote = returncode == 0 and os.path.exists(out)
@@ -610,20 +523,17 @@ def schedule(root, tmp):
     def collect():
         """Move the loaders that have ended from `live` to `done`."""
         for k, (proc, t0) in list(live.items()):
-            status = _exit_status(proc)
+            status = proc.poll()
             if status is not None:
-                done[k] = (status, time.monotonic() - t0, None)
+                done[k] = (status, time.monotonic() - t0)
                 del live[k]
 
     holder = held_proxy_socket()
     try:
         port = holder.getsockname()[1]
         nxt = rel = 0  # the next member to start / to report
-        # One pass: attend, the wait, the ends seen and released, the free slots filled.
+        # One pass: the wait, the ends seen and released, the free slots filled.
         while rel < len(order):
-            attend()
-            if Stops.first is not None:
-                break
             time.sleep(POLL)
             collect()
             while rel in done:
@@ -632,18 +542,8 @@ def schedule(root, tmp):
             while nxt < len(order) and len(live) < jobs:
                 start(nxt)
                 nxt += 1
-        collect()  # only after a stop signal: one more look, a loader may have ended
-        for k in range(rel, len(order)):
-            if k not in done:
-                done[k] = (None, None, "still running" if k in live else "not started")
-        stop_loaders(loaders)  # at every ending: a finished loader's group may still hold descendants
-        for k in range(rel, len(order)):
-            release(k)
-    except BaseException:  # the groups are stopped the same way as at every other ending
-        try:
-            stop_loaders(loaders)
-        except BaseException:
-            kill_loaders(loaders)
+    except BaseException:  # a stop signal (KeyboardInterrupt) or a failure of the driver's own
+        stop_loaders([proc for proc, _ in live.values()])
         raise
     finally:
         holder.close()
@@ -652,9 +552,6 @@ def schedule(root, tmp):
         for f in failures:
             say("FAIL " + f)
         say("RED -- %d failure(s)" % len(failures))
-        code = 1
-    elif Stops.first is not None:  # every member was reported before the stop was seen
-        say("RED -- stopped by signal %d" % Stops.first)
         code = 1
     else:
         say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
@@ -760,10 +657,9 @@ def _flatten(suite):
 def load(root, rdir, out, member):
     import socket
 
-    # Header INTERRUPTION: the driver stops a loader with SIGINT. CPython keeps an
-    # inherited SIG_IGN, so put the handler back: the member then gets
-    # KeyboardInterrupt and runs its own cleanup (SIG_DFL would skip it).
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # Header INTERRUPTION: the first stop signal is KeyboardInterrupt in the member, so its own
+    # cleanup runs. SIGTERM always: it is what the driver stops a loader with.
+    catch_stops(always=(signal.SIGTERM,))
     if getattr(socket, GUARD_MARK, 0) != 1:
         say(
             "FAIL %s: the offline guard is not installed exactly once"

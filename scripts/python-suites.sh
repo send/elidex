@@ -10,9 +10,9 @@
 # The Python half (driver, per-member loader, complement checks) is
 # scripts/python_suites_driver.py and the offline guard is
 # scripts/python_suites_guard.py. The bash part ends by `exec`-ing the driver,
-# which blocks the signals it answers first and then makes the temporary
-# directory, copies itself and the guard into it (a missing one stops the run)
-# and owns it (INTERRUPTION below), so the procedure has one home, this header.
+# which makes the temporary directory, copies itself and the guard into it (a
+# missing one stops the run) and owns it (INTERRUPTION below), so the
+# procedure has one home, this header.
 # They need the pinned interpreter's standard library and nothing else.
 #
 # ----------------------------------------------------------------------------
@@ -132,52 +132,47 @@
 # INTERRUPTION
 #
 # The last step of this script is `exec`: from then on the process the caller
-# launched IS the Python driver. The driver's first act is to block the signals
-# it answers -- SIGINT, SIGTERM, SIGHUP and SIGQUIT (the stop signals) -- and
-# it installs no handler: a blocked signal stays pending, and the driver reads
-# the pending ones at one place, once per pass of its loop, and answers them
-# there. Only then does it make the temporary directory, and it is the one to
-# remove it: a stop signal before the block ends a driver that has made nothing
-# and started nothing. A stop signal that was ignored when the driver started
-# is left unblocked and ignored, so it is never pending and never answered; the
-# loaders ignore it too, except SIGINT, whose handler a loader puts back as
-# it starts its member: it is the signal the driver stops a loader with. Each
-# loader starts with the signal mask the driver itself was started with, in its
-# own session, and the driver sees a loader's exit without reaping it until the
-# end, so a group ID it signals is never reused. On a stop signal the driver
-# starts no further loader, sends SIGINT to the process group of every loader
-# it started (by the PID it started), waits a grace period for the live ones to
-# exit (once a second stop signal has been taken, by whatever path the driver
-# came to the grace, the grace ends), sends SIGKILL to all those groups,
-# reaps them all, and prints the report in (root, member) order: a finished
-# member as usual, an unfinished one by name -- `interrupted (still running)`
-# after its output so far, or `interrupted (not started)`. It then removes the
-# temporary directory and ends itself by the first stop signal, at its default
-# action and without a core file, so a calling script stops too (128 + the
-# signal number only if that returns). A run that ends otherwise stops the
-# groups the same way first. Every ending turns core files off and unblocks
-# the stop signals before it exits, so a stop signal that arrives at any point
-# up to the exit ends the run by a stop signal: none is left pending and
-# unanswered. The directory is never removed while a loader is alive. A stop
-# signal is answered at the loop's next pass, not at the instant it arrives.
-# THE STATED LIMIT: a descendant that left its loader's process group gets
-# none of these signals and is stopped only by its own parent's cleanup;
-# SIGKILL to the driver leaves loaders and the directory behind, and SIGSTOP
-# to it stops the driver alone. Job control is not passed on to the loaders
-# yet (#11-tools-test-job-control-parity): Ctrl-Z (SIGTSTP), SIGTTIN and
-# SIGTTOU are not blocked, so they stop the driver alone at their default
-# action, and the loaders, each in its own session, keep running until they
-# end -- before parallel members the whole group stopped together. Under
-# `stty tostop` a background driver stops when it writes to the terminal, as
-# before, but its loaders run on. Time the driver spends stopped counts
-# against the grace period. A stop signal that arrives while it is stopped
-# stays pending and is answered once it is continued. A SIGINT reaches no
-# member when it comes before the loader has put the handler back under an
-# inherited ignored SIGINT, or when the caller started the run with SIGINT
-# blocked (the loaders keep that mask); such a member is stopped only by the
-# SIGKILL after the grace. On SIGINT a loader runs only the current test's
-# cleanups (doCleanups): tearDown and the class and module cleanups are not
-# run.
+# launched IS the Python driver, and the driver makes the temporary directory
+# and is the one to remove it. The loaders run in the driver's own process
+# group -- the caller's -- so whatever the caller or a supervisor sends to that
+# group (a terminal's Ctrl-C; Claude Code's TaskStop: SIGTERM, then a kill
+# about 1.5 s later) reaches the driver and every loader directly. The driver
+# and each loader treat SIGINT, SIGTERM and SIGHUP alike (one that was ignored
+# when the run started stays ignored, except that a loader always takes
+# SIGTERM): the first raises KeyboardInterrupt, once, and later ones are
+# ignored, so the cleanup it starts is not cut short by a second signal. In a
+# loader the member's own cleanup then runs (its `finally` blocks and the
+# current test's doCleanups). In the driver -- on a stop signal or any other
+# exception -- no further loader starts; each loader still running gets SIGTERM
+# by its PID, then SIGKILL if it has not ended within a grace period, and is
+# reaped; only then is the directory removed. A run a stop signal ended has
+# reported the members released so far, fails with one line saying it was
+# stopped, and exits 1. A member that starts a process in a session or group
+# of its own stops it in a `finally` or an `addCleanup` of the test that
+# started it.
+# THE STATED LIMITS (this part is kept simple on purpose; each is fixed when
+# it hurts):
+# - SIGKILL to the driver alone leaves its loaders running until their members
+#   end, and the directory behind.
+# - A supervisor that kills the group soon after its first signal (TaskStop:
+#   about 1.5 s) cuts short any cleanup that takes longer; the directory may
+#   stay.
+# - A signal sent to the driver's PID alone is passed on to the loaders' PIDs
+#   only: a member's children are stopped by their member's cleanup or not at
+#   all. A process a member moved to a session or group of its own gets no
+#   signal, whoever was signalled.
+# - On KeyboardInterrupt a loader runs only the current test's cleanups:
+#   tearDown and the class and module fixtures are not run.
+# - A run that ends normally stops nothing: a child a finished member left
+#   behind runs on.
+# - SIGQUIT is not handled (the default action for the whole group; the
+#   directory stays). A stop signal the caller had blocked is never seen. A
+#   second stop signal does not shorten the grace period.
+# - A stop signal that arrives in the instant between a loader's start and the
+#   driver recording it, or while the driver is already stopping its loaders
+#   for an exception of its own, can leave a loader running until its member
+#   ends.
+# - What a GitHub Actions cancel sends is not measured.
 #
 # ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set

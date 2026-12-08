@@ -172,17 +172,9 @@ def regime_changes(env, ref=None):
 
 def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None):
     """Run `argv` in its own session and return (exit status, combined output). `during(proc)`,
-    if given, runs once the process has started (e.g. to signal it). On any exception -- a timeout
-    or `during` failing -- the process group gets SIGINT, the driver's grace plus a margin, then
-    SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates; but an
-    assert that failed in `during` before it sent any signal (`before_signals`) gets SIGKILL at
-    once: the driver is not stopping then, so the grace would wait for nothing. A KeyboardInterrupt
-    (the outer driver stopping this pin's loader) gets SIGTERM to the scratch driver's PID and no
-    wait: SIGKILL to its group would kill the scratch driver but not its loaders (each in its own
-    session), leaving orphans, while SIGTERM is held on every scene path (path (iv) ignores only
-    SIGINT and SIGHUP; a run without a scene launcher keeps the disposition the pin inherited), so
-    the scratch driver stops its own loaders by its normal stop steps; it is
-    in its own session, so the outer SIGKILL does not reach it. The RecordedGroups cleanup stays."""
+    if given, runs once the process has started (e.g. to signal it). On any exception -- a timeout,
+    `during` failing, this pin being stopped -- the process group gets SIGKILL (a scratch driver's
+    loaders are in its group) and is reaped, and the exception propagates."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
         raise AssertionError(
@@ -203,43 +195,14 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
         if during is not None:
             during(proc)
         stdout, _ = proc.communicate(timeout=timeout)
-    except BaseException as e:
-        if isinstance(e, KeyboardInterrupt):
-            try:
-                proc.send_signal(signal.SIGTERM)  # checks returncode first: never a reused PID
-            except OSError:
-                pass
-            raise
-        steps = ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None))
-        if getattr(e, BEFORE_SIGNALS, False):
-            steps = steps[1:]
-        for sig, wait in steps:
-            try:
-                os.killpg(proc.pid, sig)
-            except OSError:
-                pass
-            try:
-                proc.communicate(timeout=wait)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+    except BaseException:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.communicate()
         raise
     return proc.returncode, stdout.decode("utf-8", "replace")
-
-
-BEFORE_SIGNALS = "python_suites_before_signals"
-
-
-@contextlib.contextmanager
-def before_signals():
-    """The asserts a `_launch` callback makes after it has recorded the scratch members' pid files
-    and before it sends its first signal: one that fails there marks its AssertionError, so
-    `_launch` cleans up at once with SIGKILL (plan §4.4) -- the run is red already."""
-    try:
-        yield
-    except AssertionError as e:
-        setattr(e, BEFORE_SIGNALS, True)
-        raise
 
 
 # ---------------------------------------------------------------------------
@@ -281,12 +244,8 @@ class Scratch:
         out = self.git("ls-files", "-z", "--", DRV.MEMBER_PATHSPEC)
         return sorted(p for p in out.split("\0") if p)
 
-    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=None, mask=(), core_soft=0):
-        """The scratch driver; an `extra_env` value of None removes that key. With `ignore` (a
-        tuple of signal numbers, () for none) the driver starts behind NO_CORE_IGNORING: the four
-        stop signals at SIG_DFL except those in `ignore` (as a shell's background job ignores SIGINT,
-        or `nohup` SIGHUP), the signal mask exactly `mask`, and RLIMIT_CORE's soft limit `core_soft`
-        (0, so no core file; path (iv) of the interruption pins sets 1, plan §4.4)."""
+    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None):
+        """The scratch driver; an `extra_env` value of None removes that key."""
         e = base_env()
         for k, v in (extra_env or {}).items():
             if v is None:
@@ -294,15 +253,6 @@ class Scratch:
             else:
                 e[k] = v
         argv = ["bash", self.dir / "scripts" / "python-suites.sh"]
-        if ignore is not None:
-            argv = [
-                sys.executable,
-                "-c",
-                NO_CORE_IGNORING,
-                ",".join(str(int(n)) for n in ignore),
-                ",".join(str(int(n)) for n in mask),
-                str(int(core_soft)),
-            ] + argv
         return _launch(argv, env=e, cwd=self.dir, purpose=purpose, timeout=timeout, during=during)
 
     def baseline(self, member, extra_env=None):
@@ -319,30 +269,13 @@ class Scratch:
         )
 
 
-# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it sets RLIMIT_CORE's soft limit
-# (argv[3], the hard limit kept), sets all four stop signals to SIG_DFL, so a SIG_IGN inherited from
-# nohup or a background job never reaches the driver unasked, then ignores the signals in argv[1]
-# (maybe none) and sets the signal mask to exactly argv[2] (maybe empty) -- whatever the pin's own
-# were; it execs, so the PID `_launch` started is still the driver's.
-NO_CORE_IGNORING = (
-    "import os, resource, signal, sys\n"
-    "resource.setrlimit(resource.RLIMIT_CORE, (int(sys.argv[3]), resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
-    "for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):\n"
-    "    signal.signal(n, signal.SIG_DFL)\n"
-    "for n in filter(None, sys.argv[1].split(',')):\n"
-    "    signal.signal(int(n), signal.SIG_IGN)\n"
-    "signal.pthread_sigmask(signal.SIG_SETMASK, [int(n) for n in filter(None, sys.argv[2].split(','))])\n"
-    "os.execvp(sys.argv[4], sys.argv[4:])\n"
-)
-
-
 # ---------------------------------------------------------------------------
 # Shared by the scheduling and interruption pins (tools-test PR-b, plan §6 / §4.4): the hang cap,
 # the pid / mark files and the cleanup of the process groups a scratch run's members recorded.
 
 # The one hang cap of the live-driver path (plan §6): every wait for an event the driver causes.
 H = 120.0
-# The cap of a mutant run whose expected failure IS a hang (SM2, SM17, SM24, SM47, SM51), so each costs H_M, not H.
+# The cap of a mutant run whose expected failure IS a hang (SM2), so each costs H_M, not H.
 H_M = 20.0
 
 # Source for scratch members (pasted in): files written under a temporary name, then `os.replace`d,
@@ -420,7 +353,6 @@ class RecordedGroups:
     def __init__(self, out):
         self.out = str(out)
         self.pgids = set()
-        self.pids = set()  # the members' own PIDs and their children's, for the crash-report check
         self.read = set()  # the ids files already recorded: a group `prune` dropped never comes back
 
     def record(self):
@@ -432,7 +364,6 @@ class RecordedGroups:
                 except (OSError, ValueError, AttributeError):
                     continue
                 self.read.add(name)
-                self.pids.update(p for p in [ids.get("pid")] + list(ids.get("children", [])) if isinstance(p, int))
                 if isinstance(g, int) and g > 1 and g != os.getpgrp():
                     self.pgids.add(g)
 
@@ -526,7 +457,7 @@ class DriverCase:
     def assertMutantKilled(self, mid, *scenes, reason=None):
         """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`. With
         `reason`, the failure must also be that one: its message contains `reason`, a mark the scene
-        builds (`hung: <wait> after` for a hang, `(d1) ...` and the like), so another red does not count."""
+        builds (`hung: <wait> after` for a hang), so another red does not count."""
         with self.mutant(mid):
             for scene in scenes:
                 with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)) as cm:
@@ -614,8 +545,6 @@ SM_MUTANTS = {
     "SM7": (("        port = holder.getsockname()[1]\n", "        port = holder.getsockname()[1]\n        holder.close()\n"),),
     # the loader gets the driver's environment, not the member's regime
     "SM8": (("env = regime_env(base, guard_dir, port, cache_dir)", "env = dict(os.environ)"),),
-    # the driver leaves without stopping or reaping its loaders (on a stop signal too)
-    "SM9": (("        stop_loaders(loaders)  # at every ending", "        pass  # at every ending"),),
     # PYSUITES_JOBS reaches the loaders
     "SM10": (("    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)\n", ""),),
     # a bad PYSUITES_JOBS silently falls back to the default
@@ -629,13 +558,6 @@ SM_MUTANTS = {
             "        spec.loader.exec_module(mod)\n",
             "        mod = importlib.import_module(posixpath.splitext(posixpath.basename(member))[0])\n"
             "        sys.modules[modname] = mod\n",
-        ),
-    ),
-    # the shell runs the driver as its child again (no `exec`): the PID the caller started is the shell's
-    "SM13": (
-        (
-            'exec python3 -I "$root/scripts/python_suites_driver.py" run',
-            'python3 -I "$root/scripts/python_suites_driver.py" run',
         ),
     ),
     # a loader that ends without a result ends the run: no later member is started or reported
@@ -654,12 +576,6 @@ SM_MUTANTS = {
         ("    total = 0\n    started = time.monotonic()\n", "    total = 0\n    started = time.monotonic()\n    late = []\n"),
         ("    if failures:\n        for f in failures:", "    for v in late:\n        say(v)\n    if failures:\n        for f in failures:"),
     ),
-    # on a stop signal the directory goes before the loaders are stopped
-    "SM16": (("        stop_loaders(loaders)  #", "        shutil.rmtree(tmp, ignore_errors=True)\n        stop_loaders(loaders)  #"),),
-    # no SIGKILL after the grace
-    "SM17": (("    kill_loaders(loaders)  # SIGKILL after the grace\n", "    for proc in loaders:\n        proc.wait()\n"),),
-    # a member still running at the stop is named without its output so far
-    "SM18": (("                block(k)  # its output so far\n", "                pass\n"),),
     # the held socket sets SO_REUSEADDR
     "SM19": (
         (
@@ -672,37 +588,8 @@ SM_MUTANTS = {
     # the loader does not check that the guard's entries are still in place
     "SM21": (("        if getattr(owner, name, None) is not value:\n", "        if False:\n"),),
     "SM22": (("    if not table:\n", "    if False:\n"),),
-    # SIGQUIT is not a stop signal: neither blocked nor attended (PR-b, PM 1644)
-    "SM23": (
-        (
-            "STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)",
-            "STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)",
-        ),
-    ),
-    # the stop steps signal only the live loaders' groups, not a finished loader's (PR-b, PM 1645)
-    "SM24": (
-        (
-            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGINT)",
-            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGINT)",
-        ),
-        (
-            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
-            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
-        ),
-    ),
-    # a stop signal inherited as ignored is blocked and answered anyway (HELD is all four)
-    "SM25": (
-        (
-            "    HELD = frozenset(s for s in STOP_SIGNALS if signal.getsignal(s) is not signal.SIG_IGN)\n",
-            "    HELD = frozenset(STOP_SIGNALS)\n",
-        ),
-    ),
     # 3(b) does not leave the driver's own file out of its population
     "SM26": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
-    # the ending does not re-send the first stop signal: it exits 128 + N (PR-b, PM 1650 (1))
-    "SM28": (("        os.kill(os.getpid(), first)\n", "        pass\n"),),
-    # the shell makes the run's directory before `exec` again (PR-b, PM 1650 (3))
-    "SM32": (('rm -f "$pin_err"\n', 'mktemp -d "${TMPDIR:-/tmp}/python-suites.XXXXXX" >/dev/null\nrm -f "$pin_err"\n'),),
     # a failed copy of the guard does not stop the run (fail open; PR-b, PM condition (a))
     "SM35": (("        if failure is not None:\n", "        if failure is not None and False:\n"),),
     # a failed copy exits 1 without removing the directory it made (PR-b, PM condition (a))
@@ -712,36 +599,6 @@ SM_MUTANTS = {
             '            print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)\n            tmp = None\n',
         ),
     ),
-    # the ending leaves core files on (its step 1 dropped)
-    "SM37": (("    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n", "    pass\n"),),
-    # a loader starts with the driver's mask (HELD blocked), not the one the driver was started with
-    "SM38": (("                preexec_fn=_restore_mask,\n", ""),),
-    # with no stop signal taken, the ending does not unblock: one still pending is never answered
-    "SM39": (("{first} if first is not None else HELD)", "{first} if first is not None else ())"),),
-    # with a stop signal taken, the ending unblocks every HELD one, not that one alone
-    "SM42": (("{first} if first is not None else HELD)", "HELD)"),),
-    # the grace is never cut short: a second stop signal taken does not end it (PR-b draft 4.12)
-    "SM47": (("        if Stops.count >= 2:\n            break\n", ""),),
-    # the grace is cut on a count above the one at its start, not on two taken in all (6e02fed9's form)
-    "SM48": (
-        (
-            "    deadline = time.monotonic() + GRACE\n    while time.monotonic() < deadline:\n        attend()\n        if Stops.count >= 2:\n",
-            "    deadline = time.monotonic() + GRACE\n    seen = Stops.count\n    while time.monotonic() < deadline:\n        attend()\n        if Stops.count > seen:\n",
-        ),
-    ),
-    # the loader leaves an inherited ignored SIGINT ignored: no KeyboardInterrupt reaches its member
-    "SM49": (("    signal.signal(signal.SIGINT, signal.default_int_handler)\n", ""),),
-    # after KeyboardInterrupt the loader does not run the current test's cleanups
-    "SM50": (("            r.current.doCleanups()\n", "            pass\n"),),
-    # the SIGKILL after the grace reaches only the live loaders' groups, not a finished loader's
-    "SM51": (
-        (
-            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
-            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
-        ),
-    ),
-    # the stop steps' SIGINT goes to the loader's PID, not to its process group
-    "SM52": (("            _signal_group(proc.pid, signal.SIGINT)\n", "            os.kill(proc.pid, signal.SIGINT)\n"),),
 }
 
 

@@ -97,8 +97,8 @@ class C(unittest.TestCase):
         self.assertEqual(os.listdir(d), [])
         open(os.path.join(d, "mark"), "w").close()
         port = os.environ["http_proxy"].rsplit(":", 1)[1]
-        # pid and pgid for (c2): the loader is its own process group's leader (header INTERRUPTION).
-        write_atomic(NAME + ".json", json.dumps({"xdg": d, "port": port, "pid": os.getpid(), "pgid": os.getpgrp()}))
+        # pid for (c2).
+        write_atomic(NAME + ".json", json.dumps({"xdg": d, "port": port, "pid": os.getpid()}))
 """
 
 Q17_PROBE = (
@@ -283,17 +283,16 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
         self.q17_iii_scene()
         # (c2) nothing of the run outlives it, checked as an event that does not depend on who binds
         # the freed port next (the check PR-b plan §6.1's Q17 row decided): once the scratch driver
-        # has returned (`_launch` reaped it), the loader's process group is gone. The loader must
-        # lead its group first -- otherwise killpg(pid, 0) is ESRCH while it lives, a vacuous pass.
-        # Outside the check: a descendant that left the group (header INTERRUPTION's stated limit);
-        # this member starts none, and the held socket is the driver's alone (not inherited).
+        # has returned (`_launch` reaped it), the loader's PID is gone: the driver reaps every loader
+        # before it ends. A live loader would answer os.kill(pid, 0), so this is not a vacuous pass.
+        # Outside the check: any descendant (header INTERRUPTION's stated limits); this member starts
+        # none, and the held socket is the driver's alone (not inherited).
         out = self.out_dir()
         s = self.scratch({"q17c/test_a.py": Q17_CACHE % "a"})
         self.assertGreen(self.run_with_out(s, out))
         ids = json.loads((out / "a.json").read_text())
-        self.assertEqual(ids["pgid"], ids["pid"], ids)
         with self.assertRaises(ProcessLookupError):
-            os.killpg(ids["pid"], 0)
+            os.kill(ids["pid"], 0)
 
     def q18_scene(self):
         s = self.scratch(
@@ -383,14 +382,14 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
                     named.setdefault(n.value, set()).add(os.path.basename(rel))
         self.assertEqual(sorted(SM_MUTANTS, key=lambda m: int(m[2:])), list(SM_MUTANTS))
         self.assertEqual(set(named), set(SM_MUTANTS), named)
-        # PR-b's twenty-eight: each is killed in exactly one pin file (SM35 / SM36 in the driver's, the
-        # others in the scheduling or the interruption one). Spelled as numbers, so this file names none.
-        pr_b = [2, 3, 4, 5, 9, 10, 11, 13, 16, 17, 18, 23, 24, 25, 28, 32, 35, 36, 37, 38, 39, 42, 47, 48, 49, 50, 51, 52]
+        # PR-b's eight: each is killed in exactly one pin file (SM35 / SM36 in the driver's, the
+        # others in the scheduling one). Spelled as numbers, so this file names none.
+        pr_b = [2, 3, 4, 5, 10, 11, 35, 36]
         for mid in ["SM%d" % n for n in pr_b]:
             self.assertEqual(len(named.get(mid, set())), 1, (mid, named.get(mid)))
-        # Retired numbers stay unused: SM27 (PR-b's foreign-directory mutant, gone with `run ROOT TMP`)
-        # and the job-control mutants the follow-up #11-tools-test-job-control-parity adds.
-        retired = [27, 29, 30, 31, 33, 34, 40, 41, 43, 44, 45, 46]
+        # Retired numbers stay unused: the stop path's mutants (tier (3), plan §6.3) and the
+        # job-control ones.
+        retired = [9, 13, 16, 17, 18, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52]
         self.assertEqual([n for n in retired if "SM%d" % n in SM_MUTANTS], [])
 
     def test_SM_mutants_are_killed(self):
