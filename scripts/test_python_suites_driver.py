@@ -675,11 +675,11 @@ class TestComplementPins(DriverCase, unittest.TestCase):
     def test_P5b_the_driver_file_is_outside_3b(self):
         self.driver_file_scene()
 
-    def test_SM23_mutant_is_killed(self):
-        # SM23: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
+    def test_SM26_mutant_is_killed(self):
+        # SM26: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
         # The scene is red on the mutant, and the run names the driver's file on a 3(b) FAIL line.
-        self.assertMutantKilled("SM23", self.driver_file_scene)
-        self.driver_override = fixtures.mutated_driver("SM23")
+        self.assertMutantKilled("SM26", self.driver_file_scene)
+        self.driver_override = fixtures.mutated_driver("SM26")
         try:
             self.assertRed(
                 self.scratch({"ok/test_ok.py": PASSING}).run(),

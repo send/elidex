@@ -339,7 +339,7 @@ id の列を assert する。find / replace の文字列は実装が決める (m
 | SM20 | 保持する socket が `listen()` する (`held_proxy_socket` に `listen()` を足す) | Q17 の (iii): probe の connect が成功する。8 組のどれでも殺す (bind が `EADDRINUSE` の組も probe は走る)。macOS は測定済み (対照 = listen しない: 全組 timeout、変異: 全組 CONNECTED、python 3.15.2、darwin、2026-12-07、3 回目の re-review)。Linux は未測定 (listen している socket への connect は accept 前に handshake が済む見込み)。Ra2 で確かめる |
 | SM21 | loader の `load()` から guard の entry の同一性の検査を外す | Q24 |
 | SM22 | loader の `load()` から「table が空なら 98」の検査を外す | Q24 の 2 つ目の場面 (undo が table も消す) |
-| SM23 | step 3(b) の population から driver 自身の file (`scripts/python_suites_driver.py`) を除く 1 行を外す (2026-12-08、PR-b の prereq、PM 1647) | A-iii memo の P5b (scratch の木は driver の file を track し、どの scratch member もそれを名指さない) |
+| SM26 | step 3(b) の population から driver 自身の file (`scripts/python_suites_driver.py`) を除く 1 行を外す (2026-12-08、PR-b の prereq、PM 1647) | A-iii memo の P5b (scratch の木は driver の file を track し、どの scratch member もそれを名指さない) |
 
 **SM にしないもの**: 0 件。draft 3 は「保持する socket に `SO_REUSEADDR` を付ける」変異を、macOS では Q17 の結果が変わらない ([C4] の行列) ので SM にしなかった。re-review (2026-12-07) の IMP を受けて、option を直接読む Q23 を足し、SM19 として表に入れた。Linux では Q17 の (iii) も殺す見込み ([C4] の出典の `inet_bind_conflict`)。
 
