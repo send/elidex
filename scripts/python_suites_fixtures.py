@@ -16,6 +16,7 @@ named members of the unguarded-child class (`UNGUARDED_LAUNCHES`).
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import posixpath
 import shutil
@@ -305,16 +306,21 @@ class DriverCase:
         for n in names:
             self.assertFalse(any(n in l for l in fl), "%r wrongly named:\n%s" % (n, out))
 
-    def assertMutantKilled(self, mid, *scenes):
-        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`
-        (SM_MUTANTS): `Scratch` runs the mutated driver while `driver_override` is set."""
+    @contextlib.contextmanager
+    def mutant(self, mid):
+        """`Scratch` runs source mutant `mid` (SM_MUTANTS) inside the block, the live driver after it."""
         self.driver_override = mutated_driver(mid)
         try:
+            yield
+        finally:
+            self.driver_override = None
+
+    def assertMutantKilled(self, mid, *scenes):
+        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`."""
+        with self.mutant(mid):
             for scene in scenes:
                 with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
                     scene()
-        finally:
-            self.driver_override = None
 
     def assertBaselineGreen(self, scratch, member, extra_env=None):
         code, out = scratch.baseline(member, extra_env)

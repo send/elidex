@@ -73,7 +73,7 @@ class TestDriverPins(DriverCase, unittest.TestCase):
         # G16: the driver is copied from scripts/python_suites_driver.py: without it the run is
         # refused before any member loads (Q1 is the control).
         s = self.scratch({"test_top.py": PASSING})
-        (s.dir / "scripts" / "python_suites_driver.py").unlink()
+        (s.dir / fixtures.DRIVER_PY.relative_to(fixtures.REPO)).unlink()
         code, out = s.run()
         self.assertRed((code, out), "driver: cannot install the driver")
         self.assertNotIn("member(s) in", out)
@@ -679,14 +679,11 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         # SM26: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
         # The scene is red on the mutant, and the run names the driver's file on a 3(b) FAIL line.
         self.assertMutantKilled("SM26", self.driver_file_scene)
-        self.driver_override = fixtures.mutated_driver("SM26")
-        try:
+        with self.mutant("SM26"):
             self.assertRed(
                 self.scratch({"ok/test_ok.py": PASSING}).run(),
                 "scripts/python_suites_driver.py is a --self-test entry point",
             )
-        finally:
-            self.driver_override = None
 
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(
