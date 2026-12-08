@@ -174,7 +174,9 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
     """Run `argv` in its own session and return (exit status, combined output). `during(proc)`,
     if given, runs once the process has started (e.g. to signal it). On any exception -- a timeout
     or `during` failing -- the process group gets SIGINT, the driver's grace plus a margin, then
-    SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates."""
+    SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates; but an
+    assert that failed in `during` before it sent any signal (`before_signals`) gets SIGKILL at
+    once: the driver is not stopping then, so the grace would wait for nothing."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
         raise AssertionError(
@@ -195,8 +197,11 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
         if during is not None:
             during(proc)
         stdout, _ = proc.communicate(timeout=timeout)
-    except BaseException:
-        for sig, wait in ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None)):
+    except BaseException as e:
+        steps = ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None))
+        if getattr(e, BEFORE_SIGNALS, False):
+            steps = steps[1:]
+        for sig, wait in steps:
             try:
                 os.killpg(proc.pid, sig)
             except OSError:
@@ -208,6 +213,21 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
                 continue
         raise
     return proc.returncode, stdout.decode("utf-8", "replace")
+
+
+BEFORE_SIGNALS = "python_suites_before_signals"
+
+
+@contextlib.contextmanager
+def before_signals():
+    """The asserts a `_launch` callback makes after it has recorded the scratch members' pid files
+    and before it sends its first signal: one that fails there marks its AssertionError, so
+    `_launch` cleans up at once with SIGKILL (plan §4.4) -- the run is red already."""
+    try:
+        yield
+    except AssertionError as e:
+        setattr(e, BEFORE_SIGNALS, True)
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -249,11 +269,12 @@ class Scratch:
         out = self.git("ls-files", "-z", "--", DRV.MEMBER_PATHSPEC)
         return sorted(p for p in out.split("\0") if p)
 
-    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=None):
+    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=None, mask=(), core_soft=0):
         """The scratch driver; an `extra_env` value of None removes that key. With `ignore` (a
-        tuple of signal numbers, () for none) the driver starts behind NO_CORE_IGNORING: no core file
-        (RLIMIT_CORE 0, which SIGQUIT at its default action would otherwise write; SM23) and those
-        signals ignored (as a shell's background job ignores SIGINT, or `nohup` SIGHUP)."""
+        tuple of signal numbers, () for none) the driver starts behind NO_CORE_IGNORING: the four
+        stop signals at SIG_DFL except those in `ignore` (as a shell's background job ignores SIGINT,
+        or `nohup` SIGHUP), the signal mask exactly `mask`, and RLIMIT_CORE's soft limit `core_soft`
+        (0, so no core file; path (iv) of the interruption pins sets 1, plan §4.4)."""
         e = base_env()
         for k, v in (extra_env or {}).items():
             if v is None:
@@ -262,7 +283,14 @@ class Scratch:
                 e[k] = v
         argv = ["bash", self.dir / "scripts" / "python-suites.sh"]
         if ignore is not None:
-            argv = [sys.executable, "-c", NO_CORE_IGNORING, ",".join(str(int(n)) for n in ignore)] + argv
+            argv = [
+                sys.executable,
+                "-c",
+                NO_CORE_IGNORING,
+                ",".join(str(int(n)) for n in ignore),
+                ",".join(str(int(n)) for n in mask),
+                str(int(core_soft)),
+            ] + argv
         return _launch(argv, env=e, cwd=self.dir, purpose=purpose, timeout=timeout, during=during)
 
     def baseline(self, member, extra_env=None):
@@ -279,18 +307,20 @@ class Scratch:
         )
 
 
-# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it always sets RLIMIT_CORE 0 and
-# ignores the signals it is given (maybe none) -- all four stop signals first set to SIG_DFL, so a
-# SIG_IGN inherited from nohup or a background job never reaches the driver unasked; it execs, so
-# the PID `_launch` started is still the driver's.
+# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it sets RLIMIT_CORE's soft limit
+# (argv[3], the hard limit kept), sets all four stop signals to SIG_DFL, so a SIG_IGN inherited from
+# nohup or a background job never reaches the driver unasked, then ignores the signals in argv[1]
+# (maybe none) and sets the signal mask to exactly argv[2] (maybe empty) -- whatever the pin's own
+# were; it execs, so the PID `_launch` started is still the driver's.
 NO_CORE_IGNORING = (
     "import os, resource, signal, sys\n"
-    "resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
+    "resource.setrlimit(resource.RLIMIT_CORE, (int(sys.argv[3]), resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
     "for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):\n"
     "    signal.signal(n, signal.SIG_DFL)\n"
     "for n in filter(None, sys.argv[1].split(',')):\n"
     "    signal.signal(int(n), signal.SIG_IGN)\n"
-    "os.execvp(sys.argv[2], sys.argv[2:])\n"
+    "signal.pthread_sigmask(signal.SIG_SETMASK, [int(n) for n in filter(None, sys.argv[2].split(','))])\n"
+    "os.execvp(sys.argv[4], sys.argv[4:])\n"
 )
 
 
@@ -475,15 +505,16 @@ class DriverCase:
         finally:
             self.overrides = None
 
-    def assertMutantKilled(self, mid, *scenes, hung=None):
+    def assertMutantKilled(self, mid, *scenes, reason=None):
         """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`. With
-        `hung`, the failure must also be that wait running out (`hung: <hung> after ...`)."""
+        `reason`, the failure must also be that one: its message contains `reason`, a mark the scene
+        builds (`hung: <wait> after` for a hang, `(d1) ...` and the like), so another red does not count."""
         with self.mutant(mid):
             for scene in scenes:
                 with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)) as cm:
                     scene()
-                if hung is not None:
-                    self.assertIn("hung: " + hung + " after", str(cm.exception), "%s: not killed by the hang" % mid)
+                if reason is not None:
+                    self.assertIn(reason, str(cm.exception), "%s: red, but not for %r" % (mid, reason))
 
     @contextlib.contextmanager
     def recorded(self, prefix):
@@ -579,8 +610,13 @@ SM_MUTANTS = {
             "        sys.modules[modname] = mod\n",
         ),
     ),
-    # the shell runs the driver as its child again (no `exec`): its EXIT trap removes the directory
-    "SM13": (('exec python3 -I "$tmp/driver/python_suites.py" run', 'python3 -I "$tmp/driver/python_suites.py" run'),),
+    # the shell runs the driver as its child again (no `exec`): the PID the caller started is the shell's
+    "SM13": (
+        (
+            'exec python3 -I "$root/scripts/python_suites_driver.py" run',
+            'python3 -I "$root/scripts/python_suites_driver.py" run',
+        ),
+    ),
     # a loader that ends without a result ends the run: no later member is started or reported
     "SM14": (
         (
@@ -615,7 +651,7 @@ SM_MUTANTS = {
     # the loader does not check that the guard's entries are still in place
     "SM21": (("        if getattr(owner, name, None) is not value:\n", "        if False:\n"),),
     "SM22": (("    if not table:\n", "    if False:\n"),),
-    # SIGQUIT is not a stop signal: it ends the driver at its default action (PR-b, PM 1644)
+    # SIGQUIT is not a stop signal: neither blocked nor attended (PR-b, PM 1644)
     "SM23": (
         (
             "STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)",
@@ -633,18 +669,36 @@ SM_MUTANTS = {
             "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
         ),
     ),
-    # a stop signal inherited as ignored gets a handler anyway
-    "SM25": (("        if signal.getsignal(_sig) is not signal.SIG_IGN:\n", "        if True:\n"),),
-    # 3(b) does not leave the driver's own file out of its population
-    "SM26": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
-    # `run ROOT TMP` removes TMP whatever directory it is, not only the one this copy of the driver lives in
-    "SM27": (
+    # a stop signal inherited as ignored is blocked and answered anyway (HELD is all four)
+    "SM25": (
         (
-            "        if os.path.realpath(tmp) == os.path.dirname(os.path.dirname(os.path.realpath(__file__))):\n"
-            "            shutil.rmtree(tmp, ignore_errors=True)\n",
-            "        shutil.rmtree(tmp, ignore_errors=True)\n",
+            "    HELD = frozenset(s for s in STOP_SIGNALS if signal.getsignal(s) is not signal.SIG_IGN)\n",
+            "    HELD = frozenset(STOP_SIGNALS)\n",
         ),
     ),
+    # 3(b) does not leave the driver's own file out of its population
+    "SM26": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
+    # the ending does not re-send the first stop signal: it exits 128 + N (PR-b, PM 1650 (1))
+    "SM28": (("        os.kill(os.getpid(), first)\n", "        pass\n"),),
+    # the shell makes the run's directory before `exec` again (PR-b, PM 1650 (3))
+    "SM32": (('rm -f "$pin_err"\n', 'mktemp -d "${TMPDIR:-/tmp}/python-suites.XXXXXX" >/dev/null\nrm -f "$pin_err"\n'),),
+    # a failed copy of the guard does not stop the run (fail open; PR-b, PM condition (a))
+    "SM35": (("        if failure is not None:\n", "        if failure is not None and False:\n"),),
+    # a failed copy exits 1 without removing the directory it made (PR-b, PM condition (a))
+    "SM36": (
+        (
+            '            print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)\n',
+            '            print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)\n            tmp = None\n',
+        ),
+    ),
+    # the ending leaves core files on (its step 1 dropped)
+    "SM37": (("    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n", "    pass\n"),),
+    # a loader starts with the driver's mask (HELD blocked), not the one the driver was started with
+    "SM38": (("                preexec_fn=_restore_mask,\n", ""),),
+    # with no stop signal taken, the ending does not unblock: one still pending is never answered
+    "SM39": (("{first} if first is not None else HELD)", "{first} if first is not None else ())"),),
+    # with a stop signal taken, the ending unblocks every HELD one, not that one alone
+    "SM42": (("{first} if first is not None else HELD)", "HELD)"),),
 }
 
 

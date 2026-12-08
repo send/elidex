@@ -1,33 +1,26 @@
-# The python-suites driver. scripts/python-suites.sh copies this file to
-# python_suites.py in its temp driver directory and runs it from there.
+# The python-suites driver. scripts/python-suites.sh exec's this file; it copies itself to
+# driver/python_suites.py in the temporary directory it makes, and each loader runs that copy.
 """Python half of scripts/python-suites.sh -- see that file's header."""
 
 import signal
 import sys
 
-# Header INTERRUPTION: the signals the driver handles. Its handlers go in first, before the start-up
-# imports, so a stop that comes during them is pending, not lost; a loader (`load`) installs none.
-# A stop signal inherited as ignored (SIG_IGN) gets no handler: the caller chose to ignore it.
+# Header INTERRUPTION: the signals the driver answers. The driver blocks STOP_SIGNALS first and
+# installs no handler; attend() reads the pending ones. A stop signal that was ignored at start is
+# left unblocked and ignored. A loader (`load`) blocks nothing.
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
-
-class _Stop:
-    """The first stop signal received (its number) and how many arrived."""
-
-    signum = None
-    count = 0
-
-
-def _on_stop_signal(signum, frame):
-    _Stop.count += 1
-    if _Stop.signum is None:
-        _Stop.signum = signum
-
-
-if sys.argv[1:2] == ["run"]:
-    for _sig in STOP_SIGNALS:
-        if signal.getsignal(_sig) is not signal.SIG_IGN:
-            signal.signal(_sig, _on_stop_signal)
+if sys.argv[1:2] == ["run"] and len(sys.argv) == 3:  # `run ROOT`, read from argv alone
+    HELD = frozenset(s for s in STOP_SIGNALS if signal.getsignal(s) is not signal.SIG_IGN)
+    INHERITED_MASK = signal.pthread_sigmask(signal.SIG_BLOCK, HELD)
+    if signal.SIGINT in HELD:  # CPython's default_int_handler off: no KeyboardInterrupt in the driver
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+    # The bytes each loader runs (driver/python_suites.py in the run's directory), read once.
+    try:
+        with open(__file__, "rb") as _f:
+            SOURCE = _f.read()
+    except OSError:
+        SOURCE = None
 
 import ast
 import importlib.util
@@ -36,9 +29,10 @@ import json
 import os
 import posixpath
 import re
-import linecache
+import resource
 import shutil
 import subprocess
+import tempfile
 import time
 import traceback
 import unittest
@@ -345,40 +339,128 @@ def kill_loaders(loaders):
         proc.wait()
 
 
+class Stops:
+    """The stop signals attend() has taken: the first one (its number) and how many. Only attend()
+    writes them."""
+
+    first = None
+    count = 0
+
+
+def attend():
+    """Header INTERRUPTION: the one place the driver answers a stop signal, at the head of the
+    scheduler's loop and of the grace's. Each pending stop signal is taken with sigwait (clearing
+    it, so a second of the same number shows), in STOP_SIGNALS order; the first ever taken is the
+    one the driver ends by. A pending signal outside HELD (one inherited blocked and ignored) is
+    not looked at."""
+    pend = signal.sigpending() & HELD
+    for s in STOP_SIGNALS:
+        if s in pend:
+            signal.sigwait({s})
+            Stops.count += 1
+            if Stops.first is None:
+                Stops.first = s
+
+
+def _restore_mask():
+    """In a loader's child before its exec: back to the mask the driver was started with, so the
+    loader and its member see what the driver's caller gave (HELD is the driver's alone)."""
+    signal.pthread_sigmask(signal.SIG_SETMASK, INHERITED_MASK)
+
+
 def stop_loaders(loaders):
     """SIGINT to the group of every loader not yet reaped, the grace (until every loader has
-    exited, cut short by a second signal), SIGKILL to those groups, then reap every loader."""
+    exited, cut short by a further stop signal), SIGKILL to those groups, then reap every loader."""
     for proc in loaders:
         if proc.returncode is None:
             _signal_group(proc.pid, signal.SIGINT)
     deadline = time.monotonic() + GRACE
-    while _Stop.count < 2 and time.monotonic() < deadline:
+    seen = Stops.count
+    while time.monotonic() < deadline:
+        attend()
+        if Stops.count > seen:
+            break
         if all(proc.returncode is not None or _exit_status(proc) is not None for proc in loaders):
             break
         time.sleep(POLL)
     kill_loaders(loaders)  # SIGKILL after the grace
 
 
-def run(root, tmp):
-    """Header INTERRUPTION: whatever the ending, every loader is reaped (the scheduler) before
-    the temporary directory goes (here); a stop signal makes the exit 128 + the first one's number."""
+def _read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def install(root, tmp):
+    """The driver's copy of itself and the guard's, into the run's directory `tmp`: the FAIL text
+    of the first that fails (fail closed), else None. Each loader runs the driver's copy."""
+    guard_src = os.path.join(root, "scripts", "python_suites_guard.py")
+    for sub, name, src, refusal in (
+        ("driver", "python_suites.py", __file__, "driver: cannot install the driver from %s -- refusing to run"),
+        (
+            "guard",
+            "sitecustomize.py",
+            guard_src,
+            "guard: cannot install the offline guard from %s -- refusing to run unguarded",
+        ),
+    ):
+        try:
+            data = SOURCE if sub == "driver" else _read(src)
+            if data is None:
+                raise OSError("unreadable when the driver started")
+            os.mkdir(os.path.join(tmp, sub))
+            with open(os.path.join(tmp, sub, name), "xb") as f:
+                f.write(data)
+        except OSError:
+            return refusal % src
+    return None
+
+
+def finish(code):
+    """Header INTERRUPTION: the four steps every ending of `run` takes, in this order: core files
+    off; the first stop signal taken, if any, re-sent to the driver itself (pending, since it is
+    blocked); unblock -- that signal alone if there is one, which ends the driver at its default
+    action, else every HELD one, so one still pending ends it too; then the ending's own exit
+    status (128 + the signal only if the unblock returned)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except OSError:
+            pass  # a reader that closed the pipe: the steps still run
+    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+    first = Stops.first
+    if first is not None:
+        os.kill(os.getpid(), first)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {first} if first is not None else HELD)
+    return 128 + first if first is not None else code
+
+
+def run(root):
+    """Header INTERRUPTION: the driver makes the run's directory (its signals blocked already),
+    and whatever the ending, every loader is reaped (`schedule`) before the directory goes (here);
+    a stop signal ends the driver by that signal (128 + its number only if re-sending it returns)."""
     # An inherited SIG_IGN would reap the loaders by itself, freeing a group ID still to be signalled.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    # Our source is in `tmp`: hold its lines (mtime None: never re-read) for a later traceback.
-    lines = linecache.getlines(__file__)
-    linecache.cache[__file__] = (sum(map(len, lines)), None, lines, __file__)
+    tmp = error = None
+    code = 1
     try:
-        code = schedule(root, tmp)
-    except subprocess.CalledProcessError:
-        if _Stop.signum is None:
-            raise
-        code = 1  # git ended by the stop signal
-    finally:
-        # Only the directory python-suites.sh made for this copy of the driver ($tmp/driver/python_suites.py)
-        # is ours to remove; `run ROOT TMP` by hand with any other directory leaves it alone.
-        if os.path.realpath(tmp) == os.path.dirname(os.path.dirname(os.path.realpath(__file__))):
-            shutil.rmtree(tmp, ignore_errors=True)
-    return 128 + _Stop.signum if _Stop.signum is not None else code
+        tmp = tempfile.mkdtemp(prefix="python-suites.", dir=os.environ.get("TMPDIR") or "/tmp")
+        failure = install(root, tmp)
+        if failure is not None:
+            print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)
+        else:
+            code = schedule(root, tmp)
+    except BaseException:  # the groups are stopped and reaped by now (schedule)
+        error = traceback.format_exc()
+    if tmp is not None:  # only the directory this run made
+        shutil.rmtree(tmp, ignore_errors=True)
+    if error is not None:
+        try:
+            sys.stderr.write(error)
+            sys.stderr.flush()
+        except OSError:
+            pass
+    return finish(code)
 
 
 def schedule(root, tmp):
@@ -421,7 +503,7 @@ def schedule(root, tmp):
     say("jobs %d (%s)" % (jobs, source))
 
     guard_dir = os.path.join(tmp, "guard")
-    script = os.path.abspath(__file__)
+    script = os.path.join(tmp, "driver", "python_suites.py")  # install() wrote it
     base = dict(os.environ)
     base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)
     total = 0
@@ -465,6 +547,7 @@ def schedule(root, tmp):
                 cwd=root,
                 stdout=f, stderr=subprocess.STDOUT,
                 start_new_session=True,
+                preexec_fn=_restore_mask,
             )
         live[k] = (proc, time.monotonic())
         loaders.append(proc)
@@ -522,10 +605,12 @@ def schedule(root, tmp):
     try:
         port = holder.getsockname()[1]
         nxt = rel = 0  # the next member to start / to report
-        while rel < len(order) and _Stop.signum is None:
-            while nxt < len(order) and len(live) < jobs and _Stop.signum is None:
-                start(nxt)
-                nxt += 1
+        # One pass: attend, the wait, the ends seen and released, the free slots filled.
+        while rel < len(order):
+            attend()
+            if Stops.first is not None:
+                break
+            time.sleep(POLL)
             for k, (proc, t0) in list(live.items()):
                 status = _exit_status(proc)
                 if status is not None:
@@ -534,8 +619,9 @@ def schedule(root, tmp):
             while rel in done:
                 release(rel)
                 rel += 1
-            if rel < len(order) and _Stop.signum is None:
-                time.sleep(POLL)
+            while nxt < len(order) and len(live) < jobs:
+                start(nxt)
+                nxt += 1
         for k, (proc, t0) in list(live.items()):  # only after a stop signal: one more look, a loader may have ended
             status = _exit_status(proc)
             if status is not None:
@@ -561,8 +647,8 @@ def schedule(root, tmp):
             say("FAIL " + f)
         say("RED -- %d failure(s)" % len(failures))
         code = 1
-    elif _Stop.signum is not None:  # every member was reported before the stop was seen
-        say("RED -- stopped by signal %d" % _Stop.signum)
+    elif Stops.first is not None:  # every member was reported before the stop was seen
+        say("RED -- stopped by signal %d" % Stops.first)
         code = 1
     else:
         say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
@@ -748,11 +834,11 @@ def load(root, rdir, out, member):
 
 
 def main(argv):
-    if argv[:1] == ["run"] and len(argv) == 3:
-        return run(argv[1], argv[2])
+    if argv[:1] == ["run"] and len(argv) == 2:
+        return run(argv[1])
     if argv[:1] == ["load"] and len(argv) == 5:
         return load(argv[1], argv[2], argv[3], argv[4])
-    say("FAIL usage: python_suites.py run ROOT TMP | load ROOT RDIR OUT MEMBER")
+    say("FAIL usage: python_suites.py run ROOT | load ROOT RDIR OUT MEMBER")
     return 2
 
 

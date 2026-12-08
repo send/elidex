@@ -60,23 +60,39 @@ class TestDriverPins(DriverCase, unittest.TestCase):
             assert hit is not None
             self.assertGreater(int(hit.group(1)), 0)
 
-    def test_G15_guard_file_missing_refuses_to_run(self):
-        # G15: the offline guard is copied from scripts/python_suites_guard.py: without it the
-        # run is refused before any member loads, never run unguarded (Q1 is the control).
+    def refused_scene(self, missing, named):
+        # A run whose tracked file `missing` is gone is refused before any member loads: exit 1
+        # exactly (not a signal's death, not 128 + N), the FAIL line naming `named`, and nothing left
+        # in the scene's TMPDIR -- the driver removed the directory it made, the shell its pin file
+        # (PR-b plan §6.1).
         s = self.scratch({"test_top.py": PASSING})
-        (s.dir / "scripts" / "python_suites_guard.py").unlink()
-        code, out = s.run()
-        self.assertRed((code, out), "guard: cannot install the offline guard")
+        (s.dir / missing).unlink()
+        tmpdir = self.tmpdir("python-suites-pin-tmp-")
+        code, out = s.run({"TMPDIR": str(tmpdir)})
+        self.assertEqual(code, 1, out)
         self.assertNotIn("member(s) in", out)
+        self.assertRed((code, out), named)
+        self.assertEqual(sorted(os.listdir(tmpdir)), [], out)
+
+    def guard_missing_scene(self):
+        # G15: the driver copies the offline guard from scripts/python_suites_guard.py into the
+        # directory it makes: without it the run is refused, never run unguarded (Q1 is the control).
+        self.refused_scene("scripts/python_suites_guard.py", "guard: cannot install the offline guard")
+
+    def test_G15_guard_file_missing_refuses_to_run(self):
+        self.guard_missing_scene()
+
+    def test_SM35_SM36_mutants_are_killed(self):
+        # SM35: a failed copy does not stop the run; SM36: it exits 1 leaving the directory behind
+        # (python_suites_fixtures.SM_MUTANTS).
+        for mid in ("SM35", "SM36"):
+            with self.subTest(mid=mid):
+                self.assertMutantKilled(mid, self.guard_missing_scene)
 
     def test_G16_driver_file_missing_refuses_to_run(self):
-        # G16: the driver is copied from scripts/python_suites_driver.py: without it the run is
-        # refused before any member loads (Q1 is the control).
-        s = self.scratch({"test_top.py": PASSING})
-        (s.dir / fixtures.DRIVER_PY.relative_to(fixtures.REPO)).unlink()
-        code, out = s.run()
-        self.assertRed((code, out), "driver: cannot install the driver")
-        self.assertNotIn("member(s) in", out)
+        # G16: the shell checks scripts/python_suites_driver.py is there before it `exec`s it;
+        # without it the run is refused (Q1 is the control).
+        self.refused_scene(str(fixtures.DRIVER_PY.relative_to(fixtures.REPO)), "driver: cannot install the driver")
 
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(
@@ -684,34 +700,6 @@ class TestComplementPins(DriverCase, unittest.TestCase):
                 self.scratch({"ok/test_ok.py": PASSING}).run(),
                 "scripts/python_suites_driver.py is a --self-test entry point",
             )
-
-    def foreign_tmp_scene(self):
-        # `run ROOT TMP` by hand: the driver removes TMP only when it is the directory its own copy
-        # lives in ($tmp/driver/python_suites.py, as python-suites.sh lays it out). A set with no member
-        # ends the run at once, through the same `finally` as every other ending.
-        s = self.scratch({"x.py": "X = 1\n"})
-        home = self.tmpdir("python-suites-pin-home-")
-        (home / "driver").mkdir()
-        copy = home / "driver" / "python_suites.py"
-        shutil.copy(str(s.dir / "scripts" / "python_suites_driver.py"), str(copy))
-        foreign = self.tmpdir("python-suites-pin-foreign-")
-        (foreign / "keep.txt").write_text("kept\n", encoding="utf-8")
-        for tmp, goes in ((foreign, False), (home, True)):
-            code, out = _launch(
-                [sys.executable, "-I", copy, "run", s.dir, tmp], env=base_env(), cwd=s.dir, purpose="driver"
-            )
-            self.assertEqual(code, 1, out)
-            self.assertIn("nothing to run", out, out)
-            self.assertEqual(os.path.exists(tmp), not goes, "%s: %s" % (tmp, out))
-            if not goes:
-                self.assertTrue((tmp / "keep.txt").exists(), out)
-
-    def test_P5c_a_foreign_tmp_directory_is_left_alone(self):
-        self.foreign_tmp_scene()
-
-    def test_SM27_mutant_is_killed(self):
-        # SM27: `run ROOT TMP` removes TMP whatever directory it is (python_suites_fixtures.SM_MUTANTS).
-        self.assertMutantKilled("SM27", self.foreign_tmp_scene)
 
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(

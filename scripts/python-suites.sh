@@ -9,11 +9,11 @@
 #
 # The Python half (driver, per-member loader, complement checks) is
 # scripts/python_suites_driver.py and the offline guard is
-# scripts/python_suites_guard.py, both copied below (a missing one stops the
-# run), so the procedure has one home, this header. They need the pinned
-# interpreter's standard library and nothing else. The bash part ends by
-# `exec`-ing the driver, which from then on owns the temporary directory
-# (INTERRUPTION below).
+# scripts/python_suites_guard.py. The bash part ends by `exec`-ing the driver,
+# which blocks the signals it answers first and then makes the temporary
+# directory, copies itself and the guard into it (a missing one stops the run)
+# and owns it (INTERRUPTION below), so the procedure has one home, this header.
+# They need the pinned interpreter's standard library and nothing else.
 #
 # ----------------------------------------------------------------------------
 # THE PROCEDURE (one way for a suite to enter)
@@ -131,20 +131,45 @@
 # INTERRUPTION
 #
 # The last step of this script is `exec`: from then on the process the caller
-# launched IS the Python driver, and the temporary directory is the driver's to
-# remove. Each loader runs in its own session, and the driver sees a loader's exit
-# without reaping it until the end, so a group ID it signals is never reused. A stop
-# signal inherited as ignored gets no handler. On SIGINT, SIGTERM, SIGHUP or SIGQUIT
-# the driver starts no further loader, sends SIGINT to the process group of every
-# loader it started (by the PID it started), waits a grace period for the live ones to
-# exit (a second signal ends the grace), sends SIGKILL to all those groups, reaps them
-# all, and prints the report in (root, member) order: a finished member as usual, an
-# unfinished one by name -- `interrupted (still running)` after its output so far, or
-# `interrupted (not started)`. It then removes the temporary directory and exits
-# 128 + the number of the first stop signal. A run that ends otherwise stops the groups
-# the same way first. The directory is never removed while a loader is alive. THE STATED
-# LIMIT: a descendant that left its loader's process group is stopped only by its own
-# parent's cleanup; SIGKILL to the driver leaves loaders and the directory behind.
+# launched IS the Python driver. The driver's first act is to block the signals
+# it answers -- SIGINT, SIGTERM, SIGHUP and SIGQUIT (the stop signals) -- and
+# it installs no handler: a blocked signal stays pending, and the driver reads
+# the pending ones at one place, once per pass of its loop, and answers them
+# there. Only then does it make the temporary directory, and it is the one to
+# remove it: a stop signal before the block ends a driver that has made nothing
+# and started nothing. A stop signal that was ignored when the driver started
+# is left unblocked and ignored, so it is never pending and never answered; the
+# loaders ignore it too, except SIGINT, which a loader always takes: it is the
+# signal the driver stops a loader with. Each
+# loader starts with the signal mask the driver itself was started with, in its
+# own session, and the driver sees a loader's exit without reaping it until the
+# end, so a group ID it signals is never reused. On a stop signal the driver
+# starts no further loader, sends SIGINT to the process group of every loader
+# it started (by the PID it started), waits a grace period for the live ones to
+# exit (a second signal ends the grace), sends SIGKILL to all those groups,
+# reaps them all, and prints the report in (root, member) order: a finished
+# member as usual, an unfinished one by name -- `interrupted (still running)`
+# after its output so far, or `interrupted (not started)`. It then removes the
+# temporary directory and ends itself by the first stop signal, at its default
+# action and without a core file, so a calling script stops too (128 + the
+# signal number only if that returns). A run that ends otherwise stops the
+# groups the same way first. Every ending turns core files off and unblocks
+# the stop signals before it exits, so a stop signal that arrives at any point
+# up to the exit ends the run by a stop signal: none is left pending and
+# unanswered. The directory is never removed while a loader is alive. A stop
+# signal is answered at the loop's next pass, not at the instant it arrives.
+# THE STATED LIMIT: a descendant that left its loader's process group gets
+# none of these signals and is stopped only by its own parent's cleanup;
+# SIGKILL to the driver leaves loaders and the directory behind, and SIGSTOP
+# to it stops the driver alone. Job control is not passed on to the loaders
+# yet (#11-tools-test-job-control-parity): Ctrl-Z (SIGTSTP), SIGTTIN and
+# SIGTTOU are not blocked, so they stop the driver alone at their default
+# action, and the loaders, each in its own session, keep running until they
+# end -- before parallel members the whole group stopped together. Under
+# `stty tostop` a background driver stops when it writes to the terminal, as
+# before, but its loaders run on. Time the driver spends stopped counts
+# against the grace period. A stop signal that arrives while it is stopped
+# stays pending and is answered once it is continued.
 #
 # ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set
@@ -213,8 +238,7 @@ fi
 # kill). Its stderr is shown live and teed to a temp file; the trap is installed first so an
 # interrupt does not leave the file behind. (bash 3.2: no `wait` on a process substitution.)
 pin_err=""
-tmp=""
-trap 'rm -rf ${tmp:+"$tmp"} ${pin_err:+"$pin_err"}' EXIT
+trap 'rm -f ${pin_err:+"$pin_err"}' EXIT
 if ! pin_err="$(mktemp "${TMPDIR:-/tmp}/python-suites-pin.XXXXXX")"; then
   pin_err=""
   echo "python-suites: FAIL pin: cannot create a temp file under ${TMPDIR:-/tmp}" >&2
@@ -241,20 +265,11 @@ case "$pin_last" in
 esac
 echo "python-suites: python3 -VV: $(python3 -VV 2>&1 | tr '\n' ' ')"
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/python-suites.XXXXXX")"
-mkdir "$tmp/driver" "$tmp/guard"
-
 driver_src="$root/scripts/python_suites_driver.py"
-# Fail closed: no member loads without the driver from its tracked file.
-if [ ! -f "$driver_src" ] || ! cp "$driver_src" "$tmp/driver/python_suites.py"; then
+# Fail closed: no member loads without the driver from its tracked file. The driver
+# copies itself and the guard into the directory it makes (header, INTERRUPTION).
+if [ ! -f "$driver_src" ]; then
   echo "python-suites: FAIL driver: cannot install the driver from $driver_src -- refusing to run" >&2
-  exit 1
-fi
-
-guard_src="$root/scripts/python_suites_guard.py"
-# Fail closed (header, Behaviour half).
-if [ ! -f "$guard_src" ] || ! cp "$guard_src" "$tmp/guard/sitecustomize.py"; then
-  echo "python-suites: FAIL guard: cannot install the offline guard from $guard_src -- refusing to run unguarded" >&2
   exit 1
 fi
 
@@ -263,4 +278,4 @@ fi
 # it only cleans up a failure before it. What the shell alone holds goes first.
 rm -f "$pin_err"
 pin_err=""
-exec python3 -I "$tmp/driver/python_suites.py" run "$root" "$tmp"
+exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"

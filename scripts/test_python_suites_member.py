@@ -383,11 +383,15 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
                     named.setdefault(n.value, set()).add(os.path.basename(rel))
         self.assertEqual(sorted(SM_MUTANTS, key=lambda m: int(m[2:])), list(SM_MUTANTS))
         self.assertEqual(set(named), set(SM_MUTANTS), named)
-        # PR-b's fourteen: each is killed in exactly one of the scheduling and interruption pin files.
-        files = {"test_python_suites_sched.py", "test_python_suites_interrupt.py"}
-        pr_b = ("SM2", "SM3", "SM4", "SM5", "SM9", "SM10", "SM11", "SM13", "SM16", "SM17", "SM18", "SM23", "SM24", "SM25")
-        for mid in pr_b:
-            self.assertEqual(len(named.get(mid, set()) & files), 1, (mid, named.get(mid)))
+        # PR-b's twenty-two: each is killed in exactly one pin file (SM35 / SM36 in the driver's, the
+        # others in the scheduling or the interruption one). Spelled as numbers, so this file names none.
+        pr_b = [2, 3, 4, 5, 9, 10, 11, 13, 16, 17, 18, 23, 24, 25, 28, 32, 35, 36, 37, 38, 39, 42]
+        for mid in ["SM%d" % n for n in pr_b]:
+            self.assertEqual(len(named.get(mid, set())), 1, (mid, named.get(mid)))
+        # Retired numbers stay unused: SM27 (PR-b's foreign-directory mutant, gone with `run ROOT TMP`)
+        # and the job-control mutants the follow-up #11-tools-test-job-control-parity adds.
+        retired = [27, 29, 30, 31, 33, 34, 40, 41, 43, 44, 45, 46]
+        self.assertEqual([n for n in retired if "SM%d" % n in SM_MUTANTS], [])
 
     def test_SM_mutants_are_killed(self):
         # The live-driver run of each scene is its own pin above. SM8 is killed by G1 / G6 and

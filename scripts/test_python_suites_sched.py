@@ -225,7 +225,7 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         def q15_overlap_scene_hm():
             self.q15_overlap_scene(H_M)
 
-        self.assertMutantKilled("SM2", q15_overlap_scene_hm, hung="a waits for b's mark")
+        self.assertMutantKilled("SM2", q15_overlap_scene_hm, reason="hung: a waits for b's mark after")
         kills = {
             "SM3": (self.q15_bound_scene,),
             "SM4": (self.q16_scene,),
