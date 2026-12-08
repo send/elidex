@@ -685,6 +685,34 @@ class TestComplementPins(DriverCase, unittest.TestCase):
                 "scripts/python_suites_driver.py is a --self-test entry point",
             )
 
+    def foreign_tmp_scene(self):
+        # `run ROOT TMP` by hand: the driver removes TMP only when it is the directory its own copy
+        # lives in ($tmp/driver/python_suites.py, as python-suites.sh lays it out). A set with no member
+        # ends the run at once, through the same `finally` as every other ending.
+        s = self.scratch({"x.py": "X = 1\n"})
+        home = self.tmpdir("python-suites-pin-home-")
+        (home / "driver").mkdir()
+        copy = home / "driver" / "python_suites.py"
+        shutil.copy(str(s.dir / "scripts" / "python_suites_driver.py"), str(copy))
+        foreign = self.tmpdir("python-suites-pin-foreign-")
+        (foreign / "keep.txt").write_text("kept\n", encoding="utf-8")
+        for tmp, goes in ((foreign, False), (home, True)):
+            code, out = _launch(
+                [sys.executable, "-I", copy, "run", s.dir, tmp], env=base_env(), cwd=s.dir, purpose="driver"
+            )
+            self.assertEqual(code, 1, out)
+            self.assertIn("nothing to run", out, out)
+            self.assertEqual(os.path.exists(tmp), not goes, "%s: %s" % (tmp, out))
+            if not goes:
+                self.assertTrue((tmp / "keep.txt").exists(), out)
+
+    def test_P5c_a_foreign_tmp_directory_is_left_alone(self):
+        self.foreign_tmp_scene()
+
+    def test_SM27_mutant_is_killed(self):
+        # SM27: `run ROOT TMP` removes TMP whatever directory it is (python_suites_fixtures.SM_MUTANTS).
+        self.assertMutantKilled("SM27", self.foreign_tmp_scene)
+
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(
             {"ok/test_ok.py": PASSING, "bad.py": "def (:\n", "q/test_bad.py": "class (:\n"}

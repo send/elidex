@@ -280,11 +280,14 @@ class Scratch:
 
 
 # The launcher `Scratch.run(ignore=...)` puts in front of the driver: it always sets RLIMIT_CORE 0 and
-# ignores the signals it is given (maybe none); it execs, so the PID `_launch` started is still the
-# driver's.
+# ignores the signals it is given (maybe none) -- all four stop signals first set to SIG_DFL, so a
+# SIG_IGN inherited from nohup or a background job never reaches the driver unasked; it execs, so
+# the PID `_launch` started is still the driver's.
 NO_CORE_IGNORING = (
     "import os, resource, signal, sys\n"
     "resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
+    "for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):\n"
+    "    signal.signal(n, signal.SIG_DFL)\n"
     "for n in filter(None, sys.argv[1].split(',')):\n"
     "    signal.signal(int(n), signal.SIG_IGN)\n"
     "os.execvp(sys.argv[2], sys.argv[2:])\n"
@@ -582,7 +585,10 @@ SM_MUTANTS = {
     "SM14": (
         (
             "                release(rel)\n                rel += 1\n",
-            "                rel = rel + 1 if release(rel) is not None else len(order)\n",
+            "                seen = len(failures)\n"
+            "                release(rel)\n"
+            "                no_result = len(failures) > seen and failures[-1].endswith((\"without a result\", \"from the loader\"))\n"
+            "                rel = len(order) if no_result else rel + 1\n",
         ),
     ),
     # the verdict lines are held back and come after every member
@@ -631,6 +637,14 @@ SM_MUTANTS = {
     "SM25": (("        if signal.getsignal(_sig) is not signal.SIG_IGN:\n", "        if True:\n"),),
     # 3(b) does not leave the driver's own file out of its population
     "SM26": (('        if path != "scripts/python_suites_driver.py" and is_self_test_entry_point(tree)', "        if is_self_test_entry_point(tree)"),),
+    # `run ROOT TMP` removes TMP whatever directory it is, not only the one this copy of the driver lives in
+    "SM27": (
+        (
+            "        if os.path.realpath(tmp) == os.path.dirname(os.path.dirname(os.path.realpath(__file__))):\n"
+            "            shutil.rmtree(tmp, ignore_errors=True)\n",
+            "        shutil.rmtree(tmp, ignore_errors=True)\n",
+        ),
+    ),
 }
 
 

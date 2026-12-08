@@ -97,10 +97,11 @@ class B(unittest.TestCase):
             ignoring = subprocess.Popen([sys.executable, "-c", IGNORING, str(2 * CAP)], stdout=subprocess.PIPE)
             ignoring.stdout.readline()  # SIGINT is ignored from here on
             children.append(ignoring)
-        # The line first: the pin signals once the ids are written, and ORDER needs the line.
-        print("q19 b: running", flush=True)
-        record_ids("b", ppid=os.getppid(), tmp=REGIME_TMP, children=[c.pid for c in children])
         try:
+            # The line first: the pin signals once the ids are written, and ORDER needs the line.
+            # Inside the try, so a SIGINT between here and the wait still waits for the children.
+            print("q19 b: running", flush=True)
+            record_ids("b", ppid=os.getppid(), tmp=REGIME_TMP, children=[c.pid for c in children])
             wait_for("never", 2 * CAP, "b waits for a mark that never comes")
         except KeyboardInterrupt:
             for c in children:
@@ -218,11 +219,13 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             b, c = read_ids(out, "b"), read_ids(out, "c")
             pids = [b["pid"], c["pid"]] + b["children"]
             wait_until(lambda: all(gone(p) for p in pids), cap, "b, its children and c to be gone")
+            rec.prune()  # plan 4.4: the groups seen gone are dropped from the record
             # Q22 (3) the directory is gone once the driver has ended.
             self.assertFalse(os.path.exists(b["tmp"]), "Q22 (3): %s outlived the driver" % b["tmp"])
             # Q26: the child `a` left in its finished loader's group is gone (in the scene's body,
             # before the recorded groups are killed on leaving the block).
             self.assertChildGone(out, "a-child", cap)
+            rec.prune()
 
     def test_Q19_Q22_Q25_Q26_i_sigint_to_the_process_group(self):
         self.q19_scene("i")
@@ -248,6 +251,7 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             self.assertFalse(os.path.exists(tmp), "Q22 (3): %s outlived the driver" % tmp)
             # Q26: the child the finished member left in its group is gone after the run.
             self.assertChildGone(rec.out, "g-child", cap)
+            rec.prune()
 
     def test_Q22_Q26_green_and_red_runs(self):
         self.q22_scene(True)

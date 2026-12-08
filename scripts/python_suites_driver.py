@@ -374,7 +374,10 @@ def run(root, tmp):
             raise
         code = 1  # git ended by the stop signal
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        # Only the directory python-suites.sh made for this copy of the driver ($tmp/driver/python_suites.py)
+        # is ours to remove; `run ROOT TMP` by hand with any other directory leaves it alone.
+        if os.path.realpath(tmp) == os.path.dirname(os.path.dirname(os.path.realpath(__file__))):
+            shutil.rmtree(tmp, ignore_errors=True)
     return 128 + _Stop.signum if _Stop.signum is not None else code
 
 
@@ -479,7 +482,7 @@ def schedule(root, tmp):
                 block(k)  # its output so far
             failures.append("%s: interrupted (%s)" % (m, interrupted))
             say("FAIL " + failures[-1])
-            return None
+            return
         block(k)
         result = None
         wrote = returncode == 0 and os.path.exists(out)
@@ -514,7 +517,6 @@ def schedule(root, tmp):
             )
         say(verdict)
         say("time %s %.1f" % (m, elapsed))
-        return result  # read only by SM14's mutant (a loader without a result ends the run); the driver ignores it
 
     holder = held_proxy_socket()
     try:
@@ -534,14 +536,22 @@ def schedule(root, tmp):
                 rel += 1
             if rel < len(order) and _Stop.signum is None:
                 time.sleep(POLL)
-        for k in range(rel, len(order)):  # only after a stop signal
+        for k, (proc, t0) in list(live.items()):  # only after a stop signal: one more look, a loader may have ended
+            status = _exit_status(proc)
+            if status is not None:
+                done[k] = (status, time.monotonic() - t0, None)
+                del live[k]
+        for k in range(rel, len(order)):
             if k not in done:
                 done[k] = (None, None, "still running" if k in live else "not started")
         stop_loaders(loaders)  # at every ending: a finished loader's group may still hold descendants
         for k in range(rel, len(order)):
             release(k)
-    except BaseException:
-        kill_loaders(loaders)
+    except BaseException:  # the groups are stopped the same way as at every other ending
+        try:
+            stop_loaders(loaders)
+        except BaseException:
+            kill_loaders(loaders)
         raise
     finally:
         holder.close()
@@ -550,6 +560,9 @@ def schedule(root, tmp):
         for f in failures:
             say("FAIL " + f)
         say("RED -- %d failure(s)" % len(failures))
+        code = 1
+    elif _Stop.signum is not None:  # every member was reported before the stop was seen
+        say("RED -- stopped by signal %d" % _Stop.signum)
         code = 1
     else:
         say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
