@@ -215,6 +215,10 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         jobs = [l for l in out.splitlines() if l.startswith("python-suites: jobs ")]
         self.assertEqual(len(jobs), 1, out)
         self.assertRegex(jobs[0], r"^python-suites: jobs \d+ \(process_cpu_count\(\)=")
+        # Six digits is accepted; J is capped by the set size (a narrowed JOBS_RE is caught here).
+        code, out = s.run({"PYSUITES_JOBS": "999999"})
+        self.assertGreen((code, out))
+        self.assertIn("python-suites: jobs 2 (PYSUITES_JOBS)", out.splitlines())
 
     def test_Q20_jobs_override_is_checked_and_not_inherited(self):
         self.q20_scene()

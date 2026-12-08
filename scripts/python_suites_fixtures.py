@@ -176,9 +176,12 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
     or `during` failing -- the process group gets SIGINT, the driver's grace plus a margin, then
     SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates; but an
     assert that failed in `during` before it sent any signal (`before_signals`) gets SIGKILL at
-    once: the driver is not stopping then, so the grace would wait for nothing. So does a
-    KeyboardInterrupt (the outer driver stopping this pin's loader): the wait would outlast the
-    outer grace, whose SIGKILL reaches only this loader's group, not the scratch driver's session."""
+    once: the driver is not stopping then, so the grace would wait for nothing. A KeyboardInterrupt
+    (the outer driver stopping this pin's loader) gets SIGTERM to the scratch driver's PID and no
+    wait: SIGKILL to its group would kill the scratch driver but not its loaders (each in its own
+    session), leaving orphans, while SIGTERM is held on every scene path (path (iv) ignores only
+    SIGINT and SIGHUP), so the scratch driver stops its own loaders by its normal stop steps; it is
+    in its own session, so the outer SIGKILL does not reach it. The RecordedGroups cleanup stays."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
         raise AssertionError(
@@ -200,8 +203,14 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
             during(proc)
         stdout, _ = proc.communicate(timeout=timeout)
     except BaseException as e:
+        if isinstance(e, KeyboardInterrupt):
+            try:
+                os.kill(proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            raise
         steps = ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None))
-        if isinstance(e, KeyboardInterrupt) or getattr(e, BEFORE_SIGNALS, False):
+        if getattr(e, BEFORE_SIGNALS, False):
             steps = steps[1:]
         for sig, wait in steps:
             try:

@@ -459,11 +459,12 @@ def run(root):
     if tmp is not None:  # only the directory this run made
         shutil.rmtree(tmp, ignore_errors=True)
     if error is not None:
-        try:
-            sys.stderr.write(error)
-            sys.stderr.flush()
-        except OSError:
-            pass
+        if sys.stderr is not None:  # fd 2 closed at start: nothing to write to, finish() still runs
+            try:
+                sys.stderr.write(error)
+                sys.stderr.flush()
+            except OSError:
+                pass
     return finish(code)
 
 
@@ -545,7 +546,7 @@ def schedule(root, tmp):
         os.mkdir(cache_dir)
         out = member_file(k, "result", ".json")
         env = regime_env(base, guard_dir, port, cache_dir)
-        with open(member_file(k, "block", ".txt"), "ab") as f:  # O_APPEND: every writer lands at the end
+        with open(member_file(k, "block", ".txt"), "ab") as f:  # O_APPEND guarantees appending only for writes through this descriptor (inherited by the loader and its children); a child that reopens /dev/stdout by path gets a new description and may truncate or overwrite
             proc = subprocess.Popen(
                 [sys.executable, script, "load", root, rdir, out, m],
                 env=env,

@@ -453,6 +453,16 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                     cap,
                     "the pid files of b, c and a's child",
                 )
+                if os.path.exists(failed):
+                    # Still wait (cap H) for the loaders already expected, so the cleanup kills their groups.
+                    try:
+                        wait_until(
+                            lambda: all(os.path.exists(os.path.join(out, "ids-%s.json" % n)) for n in ("c", "a-child")),
+                            cap,
+                            "the pid files of c and a's child",
+                        )
+                    except AssertionError:
+                        pass
                 rec.record()
                 with before_signals():
                     if os.path.exists(failed):
