@@ -191,6 +191,7 @@ J1〜J8 は 1 つの観測 (driver の run が set 全体を隔離して offline
 |---|---|---|---|---|---|
 | 1 | **PR-a — member ごとの interpreter (直列のまま)。** J1・J2 を成立させ、J4 の形と帰属を直列の下で成立させる。`_restore_regime` と guard の table を削除する。plan = [PR-a plan](2026-12-tools-test-parallel-members-pr-a-member-interpreter.md)。Acceptance: その §12 (exit criterion) | `scripts/python-suites.sh`、`scripts/test_python_suites_{driver,regime}.py`、`scripts/test_python_suites_member.py` (NEW)、`scripts/python_suites_fixtures.py` | — | T1 | — |
 | 2 | **PR-b — 上限 J の並列、捕獲と解放の順、中断と tmp の所有、予算。** J3・J5・J6 を成立させ、J4 を J > 1 の下で保つ。plan = [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md)。Acceptance: その §12 (exit criterion) | `scripts/python-suites.sh`、`scripts/test_python_suites_sched.py` (NEW、Q15・Q16・Q20)、`scripts/test_python_suites_interrupt.py` (NEW、Q19・Q22。PR-b plan draft 4.2 で pin を 2 つの member に割った)、`scripts/test_python_suites_jobcontrol.py` (NEW、Q28・Q29・Q31・Q32。PR-b plan draft 4.10 で interrupt を割った)、`scripts/python_suites_scenes.py` (NEW、helper module。中断の scene の builder、同 draft の follow-up)、`scripts/test_python_suites_member.py` (Q14・Q17 (c2)・Q21、PR-b plan §6.1)、`scripts/python_suites_fixtures.py`、`.github/workflows/ci.yml` (comment)、A-iii memo (改訂注記) | — | T1 と T2 | 1 |
+| 3 | **job control parity (PR-b の後続の PR) — job control の停止を loader に渡す。** PR-b が header の THE STATED LIMIT に書いた差 (Ctrl-Z・SIGTTIN・SIGTTOU で driver だけが止まり、loader は走り続ける) を、PR-a の後と同じ振る舞いに戻す (J5 の job control の側)。plan = [job control parity](2026-12-tools-test-job-control-parity.md) (種。**未 plan-review** — 実装前に plan にして `/elidex-plan-review`)。順: PR-b の着地の後、githooks の P1 より先 (PM 1654・PM 1655)。Acceptance: plan にした時の §12 (exit criterion)。種の memo の §0 の「届けるもの」の 5 項が入力 | `scripts/python_suites_driver.py`、`scripts/python-suites.sh` (header の INTERRUPTION)、`scripts/test_python_suites_jobcontrol.py` (NEW、Q28・Q31・Q32)、`scripts/test_python_suites_interrupt.py`、`scripts/python_suites_fixtures.py`、A-iii memo (改訂注記) | `#11-tools-test-job-control-parity` | T1 | 2 |
 
 ### §5.2 切り方の根拠
 
@@ -261,7 +262,7 @@ J6・J8、§4.5・§4.7・§4.8・§8、Q15・Q16・Q19・Q20) を、中身が�
 
 ## §7 順序
 
-PR-a → PR-b。未着地の前提は無い (base は origin/main `7936eafd`)。python-pin PR-2a / PR-2 との前後は自由で、後に入る側が §6 の
+PR-a → PR-b → job control parity (§5.1 の 3 行目。PR-b の着地の後)。未着地の前提は無い (base は origin/main `7936eafd`)。python-pin PR-2a / PR-2 との前後は自由で、後に入る側が §6 の
 とおり測り直す。`dependency-order.md` (architect の state) への記入は architect の構造 review が決める — この program は
 engine の component を持たないので、技術的な依存は「python-pin PR-1 (着地済み) の後」だけ。
 
@@ -271,7 +272,8 @@ engine の component を持たないので、技術的な依存は「python-pin 
 
 | Slot | Why deferred | Trigger | Re-eval |
 |---|---|---|---|
-| — | 0 件。この program が残す欠陥は無い (PR-b plan §4.3 の「group を離れた子孫」は範囲の明示で、slot にしない) | — | — |
+| `#11-tools-test-job-control-parity` | PR-b は job control の停止を loader に渡さない (PR-b plan §4.3 の限界 (v)。PM 1654 = user の答えが、PM 1650 (2) の決定を覆さずに §5.1 の 3 行目の PR へ移した)。slot の文面は PR-b plan §11 | PR-b の着地 (その後、githooks の P1 より先) | 2026-12-22 |
+| — | ほかに 0 件 (PR-b plan §4.3 の「group を離れた子孫」は範囲の明示で、slot にしない) | — | — |
 
 ---
 
