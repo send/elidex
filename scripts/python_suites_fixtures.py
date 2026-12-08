@@ -180,7 +180,8 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
     (the outer driver stopping this pin's loader) gets SIGTERM to the scratch driver's PID and no
     wait: SIGKILL to its group would kill the scratch driver but not its loaders (each in its own
     session), leaving orphans, while SIGTERM is held on every scene path (path (iv) ignores only
-    SIGINT and SIGHUP), so the scratch driver stops its own loaders by its normal stop steps; it is
+    SIGINT and SIGHUP; a run without a scene launcher keeps the disposition the pin inherited), so
+    the scratch driver stops its own loaders by its normal stop steps; it is
     in its own session, so the outer SIGKILL does not reach it. The RecordedGroups cleanup stays."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
@@ -205,7 +206,7 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
     except BaseException as e:
         if isinstance(e, KeyboardInterrupt):
             try:
-                os.kill(proc.pid, signal.SIGTERM)
+                proc.send_signal(signal.SIGTERM)  # checks returncode first: never a reused PID
             except OSError:
                 pass
             raise

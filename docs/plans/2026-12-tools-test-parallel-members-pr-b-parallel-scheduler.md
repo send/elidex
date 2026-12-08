@@ -697,7 +697,7 @@ pin の member (`scripts/test_python_suites_{driver,regime,member}.py` と新し
     その時 `_launch` は SIGINT → 猶予 + 余裕 (7.5 s) の経路を通らず、scratch driver の **PID** に SIGTERM を送り、待たずに
     `KeyboardInterrupt` を投げ直す。理由: scratch driver の group への SIGKILL は scratch driver を殺すが、loader (それぞれ自分の session) は
     止めない — 止める手順を走らせる者がいなくなり、loader が孤児として残る。SIGTERM はどの scene の経路でも `HELD` にある (経路 (iv) が
-    無視するのは SIGINT と SIGHUP だけで、launcher は `ignore=()`) ので、scratch driver は自分の通常の止める手順で自分の loader を止める。
+    無視するのは SIGINT と SIGHUP だけで、launcher は `ignore=()`) ので、scratch driver は自分の通常の止める手順で自分の loader を止める (scene の launcher を通らない sched・member・driver の pin の素の run では、pin が継いだ disposition のまま。孤児は生まない)。送るのは `proc.send_signal` (reap 済みなら送らない)。
     scratch driver は自分の session にいるので、外側の SIGKILL は届かず、手順は外側の猶予の後も走り切る。記録した group への run ごとの
     SIGKILL (下の「scratch の loader の後始末」、`RecordedGroups` の `finally`) はそのまま残る。判定は例外の型 (`KeyboardInterrupt`) で、
     印は要らない。pin しない: 確かめには外側の driver が pin を中断する 2 段の入れ子の run が要り、守る性質は後始末で verdict ではない
@@ -829,7 +829,7 @@ census は読んだ結果で、走らせた結果ではない。走らせた確�
   `q19_scene`・`q22_scene` と scratch の member の text は、今の tree のとおり `scripts/test_python_suites_interrupt.py` に置く。
   draft 4.10 が builder を pin file の外 (fixtures、同 follow-up で scenes) に出したのは、interrupt と jobcontrol の 2 本が同じ builder を
   使うためだった。使う member が 1 本に戻ったので、外に出す理由が無い (*設計優先*: 新しい module を足す前に今あるもので)。1000 行の
-  規則からも要らない: fixtures の見込みは約 742〜753 行、interrupt の pin file は builder を含めて実測 731 行 (§7。
+  規則からも要らない: fixtures の見込みは約 742〜753 行、interrupt の pin file は builder を含めて実測 741 行 (§7。
   仮に builder を fixtures に置くと約 990〜1060 行で 1000 に届き得るので、builder は interrupt の pin file に残す — 決定は変わらない)。
   2 本目の使い手が現れる follow-up が、その時に builder の置き場を決める (§11 の slot)。Q19 (1)〜(6) と Q22 (1)〜(3) の assert は
   builder の中に 1 つだけある。
@@ -1295,7 +1295,7 @@ follow-up に移った。基準は branch の head の tree (`wc -l`、2026-12-0
 **draft 4.12 の置き直し (`6e02fed9` の実際の行数から)**: driver 849 行 (打ち切りの条件・`JOBS_RE`・`'ab'`・`finish` の `None` で ±0〜3)、
 header の INTERRUPTION は 40 → 47 行 (SIGINT の例外と打ち切りの文、限界 (vi)・(vii) の 6 行、+7)、interrupt の pin file 565 行に Q33 の
 builder・member・2 つの差し替え (+60〜90)、Q19 (5)・(6) と `c`・`b` の子・Q22 の子の text (+10〜18)、SM47〜SM52 の kill (+15〜25) で
-**約 650〜700 行** (実装 `91da8d1f` の実測は interrupt 731 行・fixtures 751 行。見込みの上端を越えたが 1000 から遠く、builder の置き場の判断は変わらない)、fixtures 727 行に `_launch` の `KeyboardInterrupt` の即時の片付け (+3〜6)、SM47〜SM52 の 6 行 (+12〜20) で **約 742〜753 行**、
+**約 650〜700 行** (実測は interrupt 741 行・fixtures 761 行 (`72578969`)。見込みの上端を越えたが 1000 から遠く、builder の置き場の判断は変わらない)、fixtures 727 行に `_launch` の `KeyboardInterrupt` の即時の片付け (+3〜6)、SM47〜SM52 の 6 行 (+12〜20) で **約 742〜753 行**、
 guard の file は header の 1〜2 行。どれも 1000 に届かない。
 
 どれも 1000 から遠い。**scenes は作らない (1000 行の規則の確認)**: draft 4.10 の follow-up が `scripts/python_suites_scenes.py` を
@@ -1867,7 +1867,7 @@ PM 1652・PM 1653・PM 1654。
     §4.3) と H_m (20 s、§6) の値はこの memo のまま。(b) interrupt の pin は 1 本: `scripts/test_python_suites_interrupt.py` (Q19・Q22・Q25・
     Q26・Q27・Q29・Q30・Q33)。(c) `q19_scene`・`q22_scene` の builder と scratch の member の text は interrupt の pin file の中に 1 つあり、
     fixtures に複製が無い (Q19 (1)〜(6)・Q22 (1)〜(3) の assert は builder の中)。fixtures と interrupt の pin file の行数を PR に記録する
-    (§7 の実測は interrupt 731 行・fixtures 751 行で、どちらも 1000 に届かない)。(d) `PIN_FILES` は 2 本の新しい pin file を名指し (helper の
+    (§7 の実測は interrupt 741 行・fixtures 761 行で、どちらも 1000 に届かない)。(d) `PIN_FILES` は 2 本の新しい pin file を名指し (helper の
     行は fixtures と readers のまま、P6 が緑)、閉じた列の確かめは全 pin file の和で緑。(e) R4 の time 行で interrupt と sched の 2 本を
     §8.1 の見込み (draft 4.12: 約 141 s と約 52 s) と並べて記録し、§8.3 の timeout は R4 の t から規則どおりに決める。
 
