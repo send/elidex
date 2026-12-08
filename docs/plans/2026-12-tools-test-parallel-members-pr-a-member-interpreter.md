@@ -2,6 +2,8 @@
 
 ## §0 Status
 
+> **読み替え (2026-12-08、PM 1646)**: 本 memo が `scripts/python-suites.sh` に対して引く driver の symbol・文・grep は、移動の後は `scripts/python_suites_driver.py` を指す (guard は #916 から `scripts/python_suites_guard.py`)。本 memo は landed の記録として本文の検索式を書き換えない (§4.3 の行だけは対象の file を足してある)。
+
 **Lane**: CI/tools。**Program**: tools-test の member 並列、umbrella
 [umbrella](2026-12-tools-test-parallel-members-umbrella.md) (以下「umbrella」)。**Slice**: PR-a、umbrella §5.1 の 1 行目。
 **次の slice**: [PR-b plan](2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md) (並列。この PR の後)。
