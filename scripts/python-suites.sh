@@ -172,6 +172,14 @@
 #   driver recording it, or while the driver is already stopping its loaders
 #   for an exception of its own, can leave a loader running until its member
 #   ends.
+# - A stop signal that arrives while the driver is outside its stop handling
+#   (making or removing the directory, or after the last member was reported)
+#   ends it with a traceback and exit 130; the directory may stay.
+# - A member's async cleanups (`addAsyncCleanup`, coroutine cleanups of an
+#   IsolatedAsyncioTestCase) do not run on KeyboardInterrupt: the test's
+#   event loop is already closed.
+# - A process a loader's cleanup starts inherits the stop signals ignored
+#   (SIGINT, SIGTERM, SIGHUP); stopping it takes SIGKILL.
 # - What a GitHub Actions cancel sends is not measured.
 #
 # ----------------------------------------------------------------------------

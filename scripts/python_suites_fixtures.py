@@ -494,8 +494,8 @@ class T(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Source mutants of the driver (tools-test PR-a and PR-b, their plans' §6.3): id -> ((find, replace), ...).
 # Every find occurs exactly once in the live scripts/python_suites_driver.py and
-# scripts/python-suites.sh together (`mutated_texts` asserts it: a stale row is red); the bash
-# part's mutant (SM13) is a row of the same table.
+# scripts/python-suites.sh together (`mutated_texts` asserts it: a stale row is red); no mutant of
+# the bash part remains (SM13 is retired).
 # Each id is killed by pins in one of the pin files, which pick theirs from this one table.
 # The table is closed: its ids are exactly those the pin files' kill tests name
 # (test_python_suites_member.py).

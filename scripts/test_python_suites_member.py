@@ -30,6 +30,7 @@ from python_suites_fixtures import (
     SM_MUTANTS,
     DriverCase,
     PASSING,
+    gone,
     load_driver_module,
 )
 
@@ -284,15 +285,14 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
         # (c2) nothing of the run outlives it, checked as an event that does not depend on who binds
         # the freed port next (the check PR-b plan §6.1's Q17 row decided): once the scratch driver
         # has returned (`_launch` reaped it), the loader's PID is gone: the driver reaps every loader
-        # before it ends. A live loader would answer os.kill(pid, 0), so this is not a vacuous pass.
+        # before it ends. A live loader would answer os.kill(pid, 0) (`gone`), so this is not a vacuous pass.
         # Outside the check: any descendant (header INTERRUPTION's stated limits); this member starts
         # none, and the held socket is the driver's alone (not inherited).
         out = self.out_dir()
         s = self.scratch({"q17c/test_a.py": Q17_CACHE % "a"})
         self.assertGreen(self.run_with_out(s, out))
         ids = json.loads((out / "a.json").read_text())
-        with self.assertRaises(ProcessLookupError):
-            os.kill(ids["pid"], 0)
+        self.assertTrue(gone(ids["pid"]))
 
     def q18_scene(self):
         s = self.scratch(

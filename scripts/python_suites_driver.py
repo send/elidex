@@ -660,6 +660,9 @@ def load(root, rdir, out, member):
     # Header INTERRUPTION: the first stop signal is KeyboardInterrupt in the member, so its own
     # cleanup runs. SIGTERM always: it is what the driver stops a loader with.
     catch_stops(always=(signal.SIGTERM,))
+    # stdout is the member's block file: line-buffered like stderr, so their lines keep their order
+    # and a loader that dies by a signal loses no finished line.
+    sys.stdout.reconfigure(line_buffering=True)
     if getattr(socket, GUARD_MARK, 0) != 1:
         say(
             "FAIL %s: the offline guard is not installed exactly once"
