@@ -1659,7 +1659,7 @@ pin file は約 650〜700 行の見込み (§7) で、割る理由にならな�
 (割ると builder の置き場がまた問いになる — draft 4.10 の scenes の経緯)。*Supported-surface testing* → 守る pin と変異は割っても同じ。
 *Ideal over pragmatic* → 割る効果は wall だけで、k は 24 の内側。割れた原則は無いが、wall が R4 で k = 24 に近づいた時 (t が約 340 s を
 越えた時) は、hang の H_m を払う変異の kill (SM17・SM24・SM47・SM51) を cohesion の seam で 2 本目に出す案が残る。決めるのは driver
-(member の分け方は draft 4.2 で driver が決めた種類の決定)。
+(member の分け方は draft 4.2 で driver が決めた種類の決定)。**driver は R4 の後に閉じる**: R4 で測った interrupt の member の t が上の閾値 (約 340 s) を越えた時だけ割り、越えなければ割らない。どちらの結果も PR に記録する。
 
 draft 4.1 の 1 件 (sched の pin を複数の member の file に割るか) は driver が決めた (draft 4.2): cohesion
 の seam で scheduling (`test_python_suites_sched.py`) と interruption (`test_python_suites_interrupt.py`) の 2 本に割る (§6 冒頭)。
@@ -1689,19 +1689,23 @@ bind は errno 98、probe は `NOT ConnectionRefusedError 111`)。[C5] に触れ
 分割は member の file を割る member 側の PR。§12 の 8)。下限を下げる道の受け側として 1 つ目を、PR-b が限界として残す job control の
 受け側として 2 つ目 (draft 4.11、PM 1654・PM 1655) を置く:
 
-- **`#11-tools-test-admission-floor`** — Defect: J 並列の後、`tools` job の member の wall の下限は最長の member で、
-  admission (`.claude/tools/githooks/test_githooks_admission.py` の `test_h12_start_form` が回す `H12_ROWS` の行列) が
-  その候補。**Trigger**: 測定した `tools` job の run (end-to-end) で、admission の time 行がその run の最長の time 行 (critical
-  path) で、かつ run の wall が admission の time 行の 1.2 倍以下の時 (= admission で下限に届いている。§12 の 3 と同じ基準)。
-  draft 4 の固定値 170 s (= Linux の J = 2 の見積りの wall) は、新しい pin の member が J = 2 の critical path に乗って見積りが約 278 s
-  (draft 4.1、1 本) / 約 233 s (draft 4.2、2 本に割った後) になった (§8.1) ので根拠を失った。値ではなく「admission が critical path の member で、wall がそれで決まっている」
-  ことを測った run で見る形に置き換えた。**Owner**: CI/tools lane (割るのは githooks の member の PR)。
-  **Re-eval-date**: 2027-03-31。
+<!-- BEGIN slot-text #11-tools-test-admission-floor -->
+
+**`#11-tools-test-admission-floor`** — Defect: J 並列の後、`tools` job の member の wall の下限は最長の member で、
+admission (`.claude/tools/githooks/test_githooks_admission.py` の `test_h12_start_form` が回す `H12_ROWS` の行列) が
+その候補。**Trigger**: 測定した `tools` job の run (end-to-end) で、admission の time 行がその run の最長の time 行 (critical
+path) で、かつ run の wall が admission の time 行の 1.2 倍以下の時 (= admission で下限に届いている。§12 の 3 と同じ基準)。
+draft 4 の固定値 170 s (= Linux の J = 2 の見積りの wall) は、新しい pin の member が J = 2 の critical path に乗って見積りが約 278 s
+(draft 4.1、1 本) / 約 233 s (draft 4.2、2 本に割った後) になった (§8.1) ので根拠を失った。値ではなく「admission が critical path の member で、wall がそれで決まっている」
+ことを測った run で見る形に置き換えた。**Owner**: CI/tools lane (割るのは githooks の member の PR)。
+**Re-eval-date**: 2027-03-31。
+
+<!-- END slot-text #11-tools-test-admission-floor -->
 
 <!-- BEGIN slot-text #11-tools-test-job-control-parity -->
 
 **`#11-tools-test-job-control-parity`** — owner **CI/tools**。**Re-eval-date**: 2026-12-22。**Trigger**: tools-test PR-b (umbrella
-`docs/plans/2026-12-tools-test-parallel-members-umbrella.md` §5.1 の 2 行目) の着地。**順**: PR-b の着地の後、githooks の P1 より先。
+`docs/plans/2026-12-tools-test-parallel-members-umbrella.md` §5.1 の 2 行目) の着地。**順**: PR-b の着地の後、githooks のテスト費用の提案の P1 (PM 1649) より先。
 **Edge-dense: 実装前の `/elidex-plan-review` 必須** (signal の block × job control × 端末の access control × orphaned の group ×
 再開の読み)。
 
@@ -1719,7 +1723,7 @@ PR-a に無かった後退 (PM 1650 (2) は限界にしないと決めていた�
 S1・S2。(3) **開いている指摘の処置** — draft 4.10 の review の IMP-1 (caller が SIGTTOU を block して driver を起動した時: `_pend_tostop` の
 条件に「SIGTTOU ∉ 継いだ mask」を足す 1 条件の修正)、MIN-3 (IMP-B を守る fd ごとの印の pin)、MIN-4 (S2 の後の例外の traceback が S2 を
 通るか)、IMP-2 (signal を送る前の即時の SIGKILL の時点で、記録の後に起動された loader — Q28 (iii)・Q32 の `d`・`e` — が記録に無い)。
-文面と修正の形は PM の記録が正。(4) pin Q28 (stage (i)〜(iii))・Q31 (pty、無ければ red)・Q32 (orphaned) と、変異 SM29・SM30・SM31・SM33・
+文面と修正の形は PM の記録 (PM 1653・PM 1654) が正で、4 つの指摘は種の memo [job control parity](2026-12-tools-test-job-control-parity.md) の §1 に並べてある。(4) pin Q28 (stage (i)〜(iii))・Q31 (pty、無ければ red)・Q32 (orphaned) と、変異 SM29・SM30・SM31・SM33・
 SM34・SM40・SM41・SM43・SM44・SM45・SM46 (番号はそのまま使う。PR-b はこの番号を退役として空けてある)。pin の member
 `scripts/test_python_suites_jobcontrol.py` と、2 本の member が使う scene の builder の置き場 (helper module に出すか)。SM38 の red の内容と、Q29 の「止める signal が無い」集合を `HELD` の 8 つに広げる。Q29 の assert (mask は `{SIGUSR1}` ちょうど。launcher が置く) は変えない。
 Linux での probe (E1)〜(E6)・(G1)〜(G8) の確かめ ((E7) は PR-b の §12 の 19 (d) が確かめ済みで、この follow-up はそれが足す分だけ見直す) と、本物の端末での end-to-end を 1 回 (PR に記録)。
@@ -1732,7 +1736,7 @@ PM 1652・PM 1653・PM 1654。
 
 **範囲の明示 (slot にしない)**: §4.4 の cleanup の残る範囲 (記録した group の ID の再利用、秒の窓) も同じ種類。§4.3 の限界 (i)〜(iii) (group を離れた子孫、driver への SIGKILL、driver への SIGSTOP) は guard の stated limit と同じ種類の「範囲の明示」で
 (終わった loader の group の ID の再利用は §4.3.1 が、起動の窓は §4.3 (draft 4.6) が構造で閉じたので limit に入らない)、slot にしない
-(前者を直す機構は member の側にあり、admission は既に自分で止めている。SIGKILL と SIGSTOP は block も読みもできない signal の性質)。
+(前者を直す機構は member の側にあり、admission は既に自分で止めている。SIGKILL と SIGSTOP は block も読みもできない signal の性質)。§4.3 の限界 (vi) (無視を継いだ loader の `load` 前の SIGINT と、caller が block した SIGINT) と (vii) (`KeyboardInterrupt` で走るのは `doCleanups()` だけ) も同じ種類で、どちらも PR-a の後に無かった差ではない: (vi) は PR-a の後の member (`subprocess.run`、session も signal の disposition・mask も変えない) も driver の process group の中で driver の disposition と mask を同じように継いでいたので、無視を継げば SIGINT は同じく捨てられ、block を継げば同じく保留に残った。(vii) は PR-a の後の `load` が `KeyboardInterrupt` を投げ直すだけで、unittest の `tearDown`・class・module の後始末は同じく走らず、PR-b はその上に test の `doCleanups()` を足すので、新しい差ではない。
 **限界 (v) (job control) は範囲の明示ではない**: PR-a に無かった差なので、上の slot を受け側にする (*TODO 先送り禁止*)。
 
 ---
@@ -1764,6 +1768,7 @@ PM 1652・PM 1653・PM 1654。
    - 下げる道: 長い member を file で割る (例: admission の H12 の行列 test 群を別の `test_*.py` に分ける)。並列の単位は member なので、割れば J の中で並ぶ。
    - 割るのはこの PR の範囲の外で、割る側の member の PR が行う。受け側は §11 の slot の草稿 `#11-tools-test-admission-floor`
      (PM が登録する)。
+   - interrupt の member を割るかの問い (§10 の driver への問い) は、driver が R4 の後に閉じる (割るのは R4 の t が約 340 s を越えた時だけ)。結果は PR に記録する。
 9. **Q17 (c2) (IMP-1)**: §6.1 の Q17 の行の event の確かめ (scratch の driver が返った後、各 loader の pgid = PID で、その
    process group が全部居ない) が緑で、再 bind の確かめは tree に無い。`scripts/test_python_suites_member.py` の (c2) の comment が
    「decided at PR-b's plan-review」ではなく §6.1 の Q17 の行を指している。
@@ -2226,7 +2231,7 @@ PM 1652・PM 1653・PM 1654。
     (Ctrl-Z で driver だけが止まる) が限界 (v) として残る。PM 1651 (機構は 1 つ) と PM 1653 (5) の case 4 (即時の片付け) は PR-b に残る。
   - **設計原則との関係**: scope を削る選択なので、*Ideal over pragmatic* の例外にあたる — user が明示して選んだ時だけ取れる路線で、
     PM 1654 がその明示 (user の答え、案 Y)。designer・driver の判断で取ったものではない。*TODO 先送り禁止* は §11 の slot (受け側、
-    Re-eval-date 2026-12-22、順は PR-b の着地の後・githooks の P1 より先) で満たす。*One issue, one way* は保たれる: 機構の規則は
+    Re-eval-date 2026-12-22、順は PR-b の着地の後・githooks のテスト費用の提案の P1 (PM 1649) より先) で満たす。*One issue, one way* は保たれる: 機構の規則は
     「応じる signal は block して `attend` で読み、応じない signal には触らない」で、停止 signal は SIGSTOP と同じ側に移るだけ
     (2 つ目の機構・handler・disposition の切り替えを足さない)。
   - **外したもの**: 停止 signal 3 つと SIGCONT の block (`JOB_SIGNALS`・`JOB_HELD`・`HELD` の SIGCONT)、job control の応じ方、述語

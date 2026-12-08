@@ -8,7 +8,7 @@
 出した job control の部分を切り出して置いたもの。
 
 **Lane**: CI/tools。**Program**: tools-test の member 並列 ([umbrella](2026-12-tools-test-parallel-members-umbrella.md) §5.1 の
-3 行目)。**順**: PR-b の着地の後、githooks の P1 より先。**Re-eval-date**: 2026-12-22。**Edge-dense**: 実装前の
+3 行目)。**順**: PR-b の着地の後、githooks のテスト費用の提案の P1 (PM 1649) より先。**Re-eval-date**: 2026-12-22。**Edge-dense**: 実装前の
 `/elidex-plan-review` 必須 (signal の block × job control × 端末の access control × orphaned の group × 再開の読み)。
 
 **決定の出どころ**: PM 1650 (2) (job control の停止を限界にせず直す)、PM 1651 (signal の機構は 1 つ: block して `attend` で読む)、
@@ -62,6 +62,8 @@ draft 4.10 の review が job control の部分に挙げ、PR-b では直さな�
   SM38 の red の内容と Q29 の「止める signal が無い」集合を「`HELD` の 8 つが無い」に広げる (Q29 の assert、mask は `{SIGUSR1}` ちょうど、は変えない)。
 - **`_launch` の中断経路**: PR-b の後の tree では SIGINT → 待ち → SIGKILL。この PR が SIGCONT を足す。
 - **限界の番号**: PR-b plan §4.3 の限界 (iv) は欠番、job control の限界は (v)。この PR が (v) を外す。
+- **猶予の打ち切り (draft 4.12、PM 1657)**: 猶予を打ち切るのは取った止める signal の数が 2 以上になった時 (絶対の数。猶予に入った時の数との比較ではない。pin は Q33、変異 SM47・SM48)。この PR が `attend` の返り値 (止まっていた時間) を猶予の deadline に足す時も、この条件は変えない。
+- **`_launch` の KeyboardInterrupt の経路 (draft 4.12)**: PR-b plan の `_launch` は自分への `KeyboardInterrupt` で `proc.send_signal` により scratch の driver の PID に SIGTERM を送り、待たない (SIGINT → 待ち → SIGKILL ではない)。上の「`_launch` の中断経路」の記述はこの形に置き換えて当てる。
 - **時間**: PR-b plan §8.1 の draft 4.11 の見込み (Linux の J = 2 で約 235 s、23 本) に、下の §8 の jobcontrol の列 (約 42 s) を足す
   形で置き直す。
 
