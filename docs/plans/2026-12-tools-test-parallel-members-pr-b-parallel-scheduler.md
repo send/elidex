@@ -1293,7 +1293,7 @@ follow-up に移った。基準は branch の head の tree (`wc -l`、2026-12-0
 **draft 4.12 の置き直し (`6e02fed9` の実際の行数から)**: driver 849 行 (打ち切りの条件・`JOBS_RE`・`'ab'`・`finish` の `None` で ±0〜3)、
 header の INTERRUPTION は 40 → 47 行 (SIGINT の例外と打ち切りの文、限界 (vi)・(vii) の 6 行、+7)、interrupt の pin file 565 行に Q33 の
 builder・member・2 つの差し替え (+60〜90)、Q19 (5)・(6) と `c`・`b` の子・Q22 の子の text (+10〜18)、SM47〜SM52 の kill (+15〜25) で
-**約 650〜700 行**、fixtures 727 行に `_launch` の `KeyboardInterrupt` の即時の片付け (+3〜6)、SM47〜SM52 の 6 行 (+12〜20) で **約 742〜753 行**、
+**約 650〜700 行** (実装 `91da8d1f` の実測は interrupt 731 行・fixtures 751 行。見込みの上端を越えたが 1000 から遠く、builder の置き場の判断は変わらない)、fixtures 727 行に `_launch` の `KeyboardInterrupt` の即時の片付け (+3〜6)、SM47〜SM52 の 6 行 (+12〜20) で **約 742〜753 行**、
 guard の file は header の 1〜2 行。どれも 1000 に届かない。
 
 どれも 1000 から遠い。**scenes は作らない (1000 行の規則の確認)**: draft 4.10 の follow-up が `scripts/python_suites_scenes.py` を
