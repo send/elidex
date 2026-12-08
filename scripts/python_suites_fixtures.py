@@ -336,9 +336,7 @@ def wait_until(pred, cap, what):
 
 def gone(pid):
     """Is process `pid` gone? PermissionError reads as gone here: a scratch member's pid that now
-    names a process this user may not signal was reused after ours ended. (The driver's own
-    `_group_alive` reads PermissionError as alive, so it waits out the grace for such a group; it
-    stays as it is, since the driver is a heredoc and cannot import this module.)"""
+    names a process this user may not signal was reused after ours ended."""
     try:
         os.kill(pid, 0)
     except (ProcessLookupError, PermissionError):
@@ -364,18 +362,19 @@ class RecordedGroups:
     def __init__(self, out):
         self.out = str(out)
         self.pgids = set()
+        self.read = set()  # the ids files already recorded: a group `prune` dropped never comes back
 
     def record(self):
-        for name in os.listdir(self.out):
+        for name in sorted(set(os.listdir(self.out)) - self.read):
             if name.startswith("ids-") and name.endswith(".json"):
                 try:
                     with open(os.path.join(self.out, name)) as f:
-                        ids = json.load(f)
-                except (OSError, ValueError):
+                        g = json.load(f).get("pgid")
+                except (OSError, ValueError, AttributeError):
                     continue
-                for g in [ids.get("pgid")] + list(ids.get("child_pgids", [])):
-                    if isinstance(g, int) and g > 1 and g != os.getpgrp():
-                        self.pgids.add(g)
+                self.read.add(name)
+                if isinstance(g, int) and g > 1 and g != os.getpgrp():
+                    self.pgids.add(g)
 
     def run(self, scratch, extra_env, cap=H, **kw):
         """`scratch.run` with `_launch`'s cap = `cap` (its timeout is reported as the hang it is),
@@ -396,7 +395,6 @@ class RecordedGroups:
                 self.pgids.discard(g)
 
     def kill(self):
-        self.record()
         for g in sorted(self.pgids):
             try:
                 os.killpg(g, signal.SIGKILL)
@@ -533,7 +531,7 @@ SM_MUTANTS = {
     # blocks are released in the order members finish
     "SM4": (
         (
-            "            while rel in done:\n                result = release(rel)\n                rel += 1\n",
+            "            while rel in done:\n                release(rel)\n                rel += 1\n",
             "            while False:\n                pass\n",
         ),
         ("                    del live[k]\n", "                    del live[k]\n                    release(k)\n                    rel += 1\n"),
@@ -552,8 +550,8 @@ SM_MUTANTS = {
     "SM7": (("        port = holder.getsockname()[1]\n", "        port = holder.getsockname()[1]\n        holder.close()\n"),),
     # the loader gets the driver's environment, not the member's regime
     "SM8": (("env = regime_env(base, guard_dir, port, cache_dir)", "env = dict(os.environ)"),),
-    # on a stop signal the driver leaves without stopping or reaping its loaders
-    "SM9": (("            stop_loaders(live)\n            live.clear()\n", "            live.clear()\n"),),
+    # the driver leaves without stopping or reaping its loaders (on a stop signal too)
+    "SM9": (("        stop_loaders(loaders)  # at every ending", "        pass  # at every ending"),),
     # PYSUITES_JOBS reaches the loaders
     "SM10": (("    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)\n", ""),),
     # a bad PYSUITES_JOBS silently falls back to the default
@@ -574,9 +572,8 @@ SM_MUTANTS = {
     # a loader that ends without a result ends the run: no later member is started or reported
     "SM14": (
         (
-            "                result = release(rel)\n                rel += 1\n",
-            "                result = release(rel)\n                rel += 1\n"
-            "                if result is None:\n                    rel = len(order)\n",
+            "                release(rel)\n                rel += 1\n",
+            "                rel = rel + 1 if release(rel) is not None else len(order)\n",
         ),
     ),
     # the verdict lines are held back and come after every member
@@ -586,9 +583,9 @@ SM_MUTANTS = {
         ("    if failures:\n        for f in failures:", "    for v in late:\n        say(v)\n    if failures:\n        for f in failures:"),
     ),
     # on a stop signal the directory goes before the loaders are stopped
-    "SM16": (("            stop_loaders(live)\n", "            shutil.rmtree(tmp, ignore_errors=True)\n            stop_loaders(live)\n"),),
+    "SM16": (("        stop_loaders(loaders)  #", "        shutil.rmtree(tmp, ignore_errors=True)\n        stop_loaders(loaders)  #"),),
     # no SIGKILL after the grace
-    "SM17": (("    kill_loaders(live, alive)  # SIGKILL after the grace\n", "    kill_loaders(live, lambda proc: False)\n"),),
+    "SM17": (("    kill_loaders(loaders)  # SIGKILL after the grace\n", "    for proc in loaders:\n        proc.wait()\n"),),
     # a member still running at the stop is named without its output so far
     "SM18": (("                block(k)  # its output so far\n", "                pass\n"),),
     # the held socket sets SO_REUSEADDR

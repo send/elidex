@@ -69,8 +69,9 @@ class B(unittest.TestCase):
             ignoring = subprocess.Popen([sys.executable, "-c", IGNORING, str(2 * CAP)], stdout=subprocess.PIPE)
             ignoring.stdout.readline()  # SIGINT is ignored from here on
             children.append(ignoring)
-        record_ids("b", ppid=os.getppid(), tmp=REGIME_TMP, children=[c.pid for c in children])
+        # The line first: the pin signals once the ids are written, and ORDER needs the line.
         print("q19 b: running", flush=True)
+        record_ids("b", ppid=os.getppid(), tmp=REGIME_TMP, children=[c.pid for c in children])
         try:
             wait_for("never", 2 * CAP, "b waits for a mark that never comes")
         except KeyboardInterrupt:
@@ -82,8 +83,8 @@ class B(unittest.TestCase):
 Q19_C = Q19_PRELUDE + """
 class C(unittest.TestCase):
     def test_c(self):
+        print("q19 c: running", flush=True)  # before the ids, as in b
         record_ids("c", tmp=REGIME_TMP)
-        print("q19 c: running", flush=True)
         wait_for("never", 2 * CAP, "c waits for a mark that never comes")
 """
 

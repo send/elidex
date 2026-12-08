@@ -2,6 +2,32 @@
 # python_suites.py in its temp driver directory and runs it from there.
 """Python half of scripts/python-suites.sh -- see that file's header."""
 
+import signal
+import sys
+
+# Header INTERRUPTION: the signals the driver handles. Its handlers go in first, before the start-up
+# imports, so a stop that comes during them is pending, not lost; a loader (`load`) installs none.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class _Stop:
+    """The first stop signal received (its number) and how many arrived."""
+
+    signum = None
+    count = 0
+
+
+def _on_stop_signal(signum, frame):
+    _Stop.count += 1
+    if _Stop.signum is None:
+        _Stop.signum = signum
+
+
+if sys.argv[1:2] == ["run"]:
+    for _sig in STOP_SIGNALS:
+        if signal.getsignal(_sig) is not signal.SIG_IGN:
+            signal.signal(_sig, _on_stop_signal)
+
 import ast
 import importlib.util
 import inspect
@@ -9,10 +35,9 @@ import json
 import os
 import posixpath
 import re
+import linecache
 import shutil
-import signal
 import subprocess
-import sys
 import time
 import traceback
 import unittest
@@ -42,9 +67,8 @@ MEMBER_MODULE_PREFIX = "python_suites_member_"
 # Header step 4: the one override of J, read and checked here and never passed to a loader.
 JOBS_VAR = "PYSUITES_JOBS"
 JOBS_RE = re.compile(r"[1-9][0-9]*")
-# Header INTERRUPTION: the signals the driver handles, and the grace (driver-defined)
-# between the SIGINT to the loaders' groups and the SIGKILL to any group still alive.
-STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# Header INTERRUPTION: the grace (driver-defined) between the SIGINT to the loaders' groups
+# and the SIGKILL to every group.
 GRACE = 5.0
 POLL = 0.05
 
@@ -291,27 +315,14 @@ def jobs_setting(n):
     return min(j, n), source
 
 
-class _Stop:
-    """The first stop signal received (its number) and how many arrived."""
-
-    signum = None
-    count = 0
-
-
-def _on_stop_signal(signum, frame):
-    _Stop.count += 1
-    if _Stop.signum is None:
-        _Stop.signum = signum
-
-
-def _group_alive(pid):
-    try:
-        os.killpg(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
+def _exit_status(proc):
+    """Loader `proc`'s exit status, None while it runs. Observed without reaping it (WNOWAIT):
+    until it is reaped its PID, and so its group's ID, is not reused, so a signal to the group
+    never reaches an unrelated one."""
+    r = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if r is None:
+        return None
+    return r.si_status if r.si_code == os.CLD_EXITED else -r.si_status
 
 
 def _signal_group(pid, sig):
@@ -321,42 +332,44 @@ def _signal_group(pid, sig):
         pass
 
 
-def kill_loaders(live, alive=lambda proc: True):
-    """SIGKILL to the group of every loader in `live` that `alive` reports, then reap every loader."""
-    for proc, _ in live.values():
-        if alive(proc):
+def kill_loaders(loaders):
+    """SIGKILL to the group of every loader not yet reaped, then reap every loader."""
+    for proc in loaders:
+        if proc.returncode is None:
             _signal_group(proc.pid, signal.SIGKILL)
-    for proc, _ in live.values():
+    for proc in loaders:
         proc.wait()
 
 
-def stop_loaders(live):
-    """SIGINT to every live loader's group, the grace (cut short by a second signal),
-    SIGKILL to any group still alive, then reap every loader."""
-
-    def alive(proc):
-        return proc.poll() is None or _group_alive(proc.pid)
-
-    for proc, _ in live.values():
-        _signal_group(proc.pid, signal.SIGINT)
+def stop_loaders(loaders):
+    """SIGINT to the group of every loader not yet reaped, the grace (until every loader has
+    exited, cut short by a second signal), SIGKILL to those groups, then reap every loader."""
+    for proc in loaders:
+        if proc.returncode is None:
+            _signal_group(proc.pid, signal.SIGINT)
     deadline = time.monotonic() + GRACE
     while _Stop.count < 2 and time.monotonic() < deadline:
-        if not any(alive(proc) for proc, _ in live.values()):
+        if all(proc.returncode is not None or _exit_status(proc) is not None for proc in loaders):
             break
         time.sleep(POLL)
-    kill_loaders(live, alive)  # SIGKILL after the grace
+    kill_loaders(loaders)  # SIGKILL after the grace
 
 
 def run(root, tmp):
-    """Header INTERRUPTION: whatever the ending, every loader is reaped (the
-    scheduler) before the temporary directory goes (here)."""
-    for sig in STOP_SIGNALS:
-        if signal.getsignal(sig) is not signal.SIG_IGN:
-            signal.signal(sig, _on_stop_signal)
+    """Header INTERRUPTION: whatever the ending, every loader is reaped (the scheduler) before
+    the temporary directory goes (here); a stop signal makes the exit 128 + its number."""
+    # Our source is in `tmp`: hold its lines (mtime None: never re-read) for a later traceback.
+    lines = linecache.getlines(__file__)
+    linecache.cache[__file__] = (sum(map(len, lines)), None, lines, __file__)
     try:
-        return schedule(root, tmp)
+        code = schedule(root, tmp)
+    except subprocess.CalledProcessError:
+        if _Stop.signum is None:
+            raise
+        code = 1  # git ended by the stop signal
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    return 128 + _Stop.signum if _Stop.signum is not None else code
 
 
 def schedule(root, tmp):
@@ -404,7 +417,8 @@ def schedule(root, tmp):
     base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)
     total = 0
     started = time.monotonic()
-    live = {}  # k -> (loader, start time), at most `jobs`
+    live = {}  # k -> (loader, start time) while it runs, at most `jobs`
+    loaders = []  # every loader started, reaped only after the last signal to its group
     # k -> (exit status, seconds, None) once its loader has ended, or (None, None, "still running" /
     # "not started") once the run is stopped; not yet reported
     done = {}
@@ -444,6 +458,7 @@ def schedule(root, tmp):
                 start_new_session=True,
             )
         live[k] = (proc, time.monotonic())
+        loaders.append(proc)
 
     def release(k):
         """Member k's heading (if its root's is not out yet), its block, its verdict line and, if
@@ -504,25 +519,23 @@ def schedule(root, tmp):
                 start(nxt)
                 nxt += 1
             for k, (proc, t0) in list(live.items()):
-                if proc.poll() is not None:
-                    done[k] = (proc.returncode, time.monotonic() - t0, None)
+                status = _exit_status(proc)
+                if status is not None:
+                    done[k] = (status, time.monotonic() - t0, None)
                     del live[k]
-            # `result` is read by no live line: SM14's mutant reads it.
             while rel in done:
-                result = release(rel)
+                release(rel)
                 rel += 1
             if rel < len(order) and _Stop.signum is None:
                 time.sleep(POLL)
-        if _Stop.signum is not None:
-            for k in range(rel, len(order)):
-                if k not in done:
-                    done[k] = (None, None, "still running" if k in live else "not started")
-            stop_loaders(live)
-            live.clear()
-            for k in range(rel, len(order)):
-                release(k)
+        for k in range(rel, len(order)):  # only after a stop signal
+            if k not in done:
+                done[k] = (None, None, "still running" if k in live else "not started")
+        stop_loaders(loaders)  # at every ending: a finished loader's group may still hold descendants
+        for k in range(rel, len(order)):
+            release(k)
     except BaseException:
-        kill_loaders(live)
+        kill_loaders(loaders)
         raise
     finally:
         holder.close()
@@ -536,7 +549,7 @@ def schedule(root, tmp):
         say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
         code = 0
     say("wall %.1f" % (time.monotonic() - started))
-    return 128 + _Stop.signum if _Stop.signum is not None else code
+    return code
 
 
 # --------------------------------------------------------------------------
@@ -550,6 +563,11 @@ class _Result(unittest.TestResult):
         self.modname = modname
         self.passed = 0
         self.problems = []
+        self.current = None  # the test last started
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.current = test
 
     def _name(self, test):
         tid = test.id()
@@ -694,6 +712,9 @@ def load(root, rdir, out, member):
             sys.stdout.write(e)
         suite.run(r)
     except KeyboardInterrupt:
+        # unittest re-raises KeyboardInterrupt before the test's doCleanups(): run them here.
+        if r.current is not None:
+            r.current.doCleanups()
         raise
     except BaseException:
         tb = traceback.format_exc()
