@@ -22,6 +22,7 @@ import socket
 import unittest
 
 from python_suites_fixtures import (
+    DRIVER_PY,
     G7_VERDICT_PREFIXES,
     PIN_FILES,
     REPO,
@@ -336,7 +337,7 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
 
     def q23_scene(self):
         # On a mutated driver the held socket comes from the mutated driver's own function.
-        s = load_driver_module(getattr(self, "driver_override", None)).held_proxy_socket()
+        s = load_driver_module((getattr(self, "overrides", None) or {}).get(DRIVER_PY)).held_proxy_socket()
         self.addCleanup(s.close)
         assert_holder_shape(self, s)
 

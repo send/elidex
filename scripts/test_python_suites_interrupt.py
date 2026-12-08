@@ -143,6 +143,7 @@ PATHS = {
     "iv": ((signal.SIGHUP, signal.SIGQUIT), "pid", (signal.SIGINT, signal.SIGHUP), False, signal.SIGQUIT),
 }
 
+# Written out by hand on purpose: an expectation independent of the implementation (the header's INTERRUPTION), not read from DRV.
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)  # header INTERRUPTION
 
 ORDER = (
@@ -223,16 +224,16 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             # before the recorded groups are killed on leaving the block).
             self.assertChildGone(out, "a-child", cap)
 
-    def test_Q19_Q22_Q23_Q24_i_sigint_to_the_process_group(self):
+    def test_Q19_Q22_Q25_Q26_i_sigint_to_the_process_group(self):
         self.q19_scene("i")
 
-    def test_Q19_Q22_Q23_Q24_ii_sigterm_to_the_pid_with_a_child_that_ignores_sigint(self):
+    def test_Q19_Q22_Q25_Q26_ii_sigterm_to_the_pid_with_a_child_that_ignores_sigint(self):
         self.q19_scene("ii")
 
-    def test_Q19_Q22_Q23_Q24_iii_sighup_to_the_pid(self):
+    def test_Q19_Q22_Q25_Q26_iii_sighup_to_the_pid(self):
         self.q19_scene("iii")
 
-    def test_Q19_Q22_Q23_Q24_iv_sighup_then_sigquit_to_a_driver_started_with_sigint_and_sighup_ignored(self):
+    def test_Q19_Q22_Q25_Q26_iv_sighup_then_sigquit_to_a_driver_started_with_sigint_and_sighup_ignored(self):
         self.q19_scene("iv")
 
     def q22_scene(self, green, cap=H):
@@ -248,7 +249,7 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             # Q26: the child the finished member left in its group is gone after the run.
             self.assertChildGone(rec.out, "g-child", cap)
 
-    def test_Q22_Q24_green_and_red_runs(self):
+    def test_Q22_Q26_green_and_red_runs(self):
         self.q22_scene(True)
         self.q22_scene(False)
 

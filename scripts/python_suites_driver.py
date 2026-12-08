@@ -468,7 +468,7 @@ def schedule(root, tmp):
 
     def release(k):
         """Member k's heading (if its root's is not out yet), its block, its verdict line and, if
-        its loader ended, its time line; the member's result, None if it has none."""
+        its loader ended, its time line."""
         nonlocal total
         m = order[k][1]
         out = member_file(k, "result", ".json")
@@ -514,7 +514,7 @@ def schedule(root, tmp):
             )
         say(verdict)
         say("time %s %.1f" % (m, elapsed))
-        return result
+        return result  # read only by SM14's mutant (a loader without a result ends the run); the driver ignores it
 
     holder = held_proxy_socket()
     try:

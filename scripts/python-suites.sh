@@ -142,9 +142,9 @@
 # unfinished one by name -- `interrupted (still running)` after its output so far, or
 # `interrupted (not started)`. It then removes the temporary directory and exits
 # 128 + the number of the first stop signal. A run that ends otherwise stops the groups
-# the same way first. The directory is never removed while a loader is alive. THE STATED LIMIT: a descendant that left its loader's process group is
-# stopped only by its own parent's cleanup; SIGKILL to the driver leaves loaders and
-# the directory behind.
+# the same way first. The directory is never removed while a loader is alive. THE STATED
+# LIMIT: a descendant that left its loader's process group is stopped only by its own
+# parent's cleanup; SIGKILL to the driver leaves loaders and the directory behind.
 #
 # ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set
@@ -212,7 +212,6 @@ fi
 # line means python3 did not get that far (e.g. a mise shim refusing an untrusted config, or a
 # kill). Its stderr is shown live and teed to a temp file; the trap is installed first so an
 # interrupt does not leave the file behind. (bash 3.2: no `wait` on a process substitution.)
-# The trap covers the steps before the final `exec`; after it the driver owns `$tmp`.
 pin_err=""
 tmp=""
 trap 'rm -rf ${tmp:+"$tmp"} ${pin_err:+"$pin_err"}' EXIT

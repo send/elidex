@@ -218,15 +218,15 @@ class Scratch:
     def __init__(self, case, files):
         self.dir = case.tmpdir("python-suites-pin-")
         (self.dir / "scripts").mkdir()
-        # A source mutant (the SM tests) sets `case.driver_override` to the mutated text of
-        # scripts/python_suites_driver.py and `case.shell_override` to that of
-        # scripts/python-suites.sh (None: the live file).
-        for src, attr in ((DRIVER, "shell_override"), (DRIVER_PY, "driver_override")):
-            override = getattr(case, attr, None)
-            if override is None:
-                shutil.copy(str(src), str(self.dir / src.relative_to(REPO)))
+        # A source mutant (the SM tests) sets `case.overrides` to {path: mutated text} for the files
+        # the mutant changes (scripts/python_suites_driver.py, scripts/python-suites.sh); the others
+        # are the live files.
+        overrides = getattr(case, "overrides", None) or {}
+        for src in (DRIVER, DRIVER_PY):
+            if src in overrides:
+                (self.dir / src.relative_to(REPO)).write_text(overrides[src], encoding="utf-8")
             else:
-                (self.dir / src.relative_to(REPO)).write_text(override, encoding="utf-8")
+                shutil.copy(str(src), str(self.dir / src.relative_to(REPO)))
         # The driver's Step 1 reads the pin and runs its reader from its own tree (scratch
         # repositories x I1): each scratch tree holds the live pin and the live reader.
         shutil.copy(str(REPO / ".tool-versions"), str(self.dir / ".tool-versions"))
@@ -249,10 +249,11 @@ class Scratch:
         out = self.git("ls-files", "-z", "--", DRV.MEMBER_PATHSPEC)
         return sorted(p for p in out.split("\0") if p)
 
-    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=()):
-        """The scratch driver; an `extra_env` value of None removes that key. `ignore` (signal
-        numbers) starts the driver with those signals ignored (as a shell's background job ignores
-        SIGINT, or `nohup` SIGHUP) and with no core file (RLIMIT_CORE 0)."""
+    def run(self, extra_env=None, purpose="driver", timeout=LAUNCH_TIMEOUT, during=None, ignore=None):
+        """The scratch driver; an `extra_env` value of None removes that key. With `ignore` (a
+        tuple of signal numbers, () for none) the driver starts behind NO_CORE_IGNORING: no core file
+        (RLIMIT_CORE 0, which SIGQUIT at its default action would otherwise write; SM23) and those
+        signals ignored (as a shell's background job ignores SIGINT, or `nohup` SIGHUP)."""
         e = base_env()
         for k, v in (extra_env or {}).items():
             if v is None:
@@ -260,8 +261,8 @@ class Scratch:
             else:
                 e[k] = v
         argv = ["bash", self.dir / "scripts" / "python-suites.sh"]
-        if ignore:
-            argv = [sys.executable, "-c", IGNORE_THEN_EXEC, ",".join(str(int(n)) for n in ignore)] + argv
+        if ignore is not None:
+            argv = [sys.executable, "-c", NO_CORE_IGNORING, ",".join(str(int(n)) for n in ignore)] + argv
         return _launch(argv, env=e, cwd=self.dir, purpose=purpose, timeout=timeout, during=during)
 
     def baseline(self, member, extra_env=None):
@@ -278,12 +279,13 @@ class Scratch:
         )
 
 
-# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it execs, so the PID `_launch`
-# started is still the driver's.
-IGNORE_THEN_EXEC = (
+# The launcher `Scratch.run(ignore=...)` puts in front of the driver: it always sets RLIMIT_CORE 0 and
+# ignores the signals it is given (maybe none); it execs, so the PID `_launch` started is still the
+# driver's.
+NO_CORE_IGNORING = (
     "import os, resource, signal, sys\n"
     "resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))\n"
-    "for n in sys.argv[1].split(','):\n"
+    "for n in filter(None, sys.argv[1].split(',')):\n"
     "    signal.signal(int(n), signal.SIG_IGN)\n"
     "os.execvp(sys.argv[2], sys.argv[2:])\n"
 )
@@ -464,11 +466,11 @@ class DriverCase:
     def mutant(self, mid):
         """`Scratch` runs source mutant `mid` (SM_MUTANTS) inside the block, the live driver after it."""
         texts = mutated_texts(mid)
-        self.driver_override, self.shell_override = texts[DRIVER_PY], texts[DRIVER]
+        self.overrides = texts
         try:
             yield
         finally:
-            self.driver_override = self.shell_override = None
+            self.overrides = None
 
     def assertMutantKilled(self, mid, *scenes, hung=None):
         """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`. With
@@ -633,7 +635,7 @@ SM_MUTANTS = {
 
 
 def mutated_texts(mid):
-    """{DRIVER_PY: text, DRIVER: text} with mutant `mid` applied, None for a file the row leaves alone;
+    """{path: text} of the files mutant `mid` changes (DRIVER_PY, DRIVER), the others left out;
     each find must occur exactly once in the two live files together."""
     text = {path: path.read_text(encoding="utf-8") for path in (DRIVER_PY, DRIVER)}
     touched = set()
@@ -645,4 +647,4 @@ def mutated_texts(mid):
             )
         text[hits[0]] = text[hits[0]].replace(find, replace)
         touched.add(hits[0])
-    return {path: (text[path] if path in touched else None) for path in text}
+    return {path: text[path] for path in touched}
