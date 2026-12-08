@@ -62,9 +62,10 @@
 #    (sys.path[0] = the member's root, cwd = the repository root); a member that does
 #    not come from its own path fails, naming both. The loader never walks a
 #    directory. At most J loaders run at once, started in (root, member) order. J is
-#    PYSUITES_JOBS when set (a positive decimal integer, else the run fails naming
-#    it), otherwise half the CPUs this process may use (at least 1); never more than
-#    the set. PYSUITES_JOBS is the driver's alone: no loader sees it. A member's
+#    PYSUITES_JOBS when set (a positive decimal integer of at most six digits,
+#    else the run fails naming it), otherwise half the CPUs this process may use
+#    (at least 1); never more than the set. PYSUITES_JOBS is the driver's alone:
+#    no loader sees it. A member's
 #    output (stdout and stderr, its children's included) is held until every member
 #    before it in that order has been reported, then printed as one block followed by
 #    its verdict line and its time line, so the report does not depend on J or on
@@ -139,14 +140,15 @@
 # remove it: a stop signal before the block ends a driver that has made nothing
 # and started nothing. A stop signal that was ignored when the driver started
 # is left unblocked and ignored, so it is never pending and never answered; the
-# loaders ignore it too, except SIGINT, which a loader always takes: it is the
-# signal the driver stops a loader with. Each
+# loaders ignore it too, except SIGINT, whose handler a loader puts back as
+# it starts its member: it is the signal the driver stops a loader with. Each
 # loader starts with the signal mask the driver itself was started with, in its
 # own session, and the driver sees a loader's exit without reaping it until the
 # end, so a group ID it signals is never reused. On a stop signal the driver
 # starts no further loader, sends SIGINT to the process group of every loader
 # it started (by the PID it started), waits a grace period for the live ones to
-# exit (a second signal ends the grace), sends SIGKILL to all those groups,
+# exit (once a second stop signal has been taken, by whatever path the driver
+# came to the grace, the grace ends), sends SIGKILL to all those groups,
 # reaps them all, and prints the report in (root, member) order: a finished
 # member as usual, an unfinished one by name -- `interrupted (still running)`
 # after its output so far, or `interrupted (not started)`. It then removes the
@@ -169,7 +171,13 @@
 # `stty tostop` a background driver stops when it writes to the terminal, as
 # before, but its loaders run on. Time the driver spends stopped counts
 # against the grace period. A stop signal that arrives while it is stopped
-# stays pending and is answered once it is continued.
+# stays pending and is answered once it is continued. A SIGINT reaches no
+# member when it comes before the loader has put the handler back under an
+# inherited ignored SIGINT, or when the caller started the run with SIGINT
+# blocked (the loaders keep that mask); such a member is stopped only by the
+# SIGKILL after the grace. On SIGINT a loader runs only the current test's
+# cleanups (doCleanups): tearDown and the class and module cleanups are not
+# run.
 #
 # ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set

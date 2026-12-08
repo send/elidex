@@ -131,7 +131,7 @@ class E(unittest.TestCase):
         self.assertNotIn("PYSUITES_JOBS", os.environ)
 """
 
-Q20_BAD = ("0", "-1", "x", "", " 2")
+Q20_BAD = ("0", "-1", "x", "", " 2", "1000000")
 
 
 def masked(out):
@@ -200,7 +200,7 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
             code, out = s.run({"PYSUITES_JOBS": bad})
             self.assertNotEqual(code, 0, out)
             self.assertIn(
-                "python-suites: FAIL jobs: PYSUITES_JOBS=%r is not a positive decimal integer" % bad,
+                "python-suites: FAIL jobs: PYSUITES_JOBS=%r is not a positive decimal integer of at most six digits" % bad,
                 fail_lines(out),
                 out,
             )

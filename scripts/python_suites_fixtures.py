@@ -176,7 +176,9 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
     or `during` failing -- the process group gets SIGINT, the driver's grace plus a margin, then
     SIGKILL (the driver's own order, header INTERRUPTION), and the exception propagates; but an
     assert that failed in `during` before it sent any signal (`before_signals`) gets SIGKILL at
-    once: the driver is not stopping then, so the grace would wait for nothing."""
+    once: the driver is not stopping then, so the grace would wait for nothing. So does a
+    KeyboardInterrupt (the outer driver stopping this pin's loader): the wait would outlast the
+    outer grace, whose SIGKILL reaches only this loader's group, not the scratch driver's session."""
     changed = regime_changes(env)
     if changed and purpose not in UNGUARDED_LAUNCHES:
         raise AssertionError(
@@ -199,7 +201,7 @@ def _launch(argv, *, env, purpose, cwd=None, timeout=LAUNCH_TIMEOUT, during=None
         stdout, _ = proc.communicate(timeout=timeout)
     except BaseException as e:
         steps = ((signal.SIGINT, DRV.GRACE + 2.5), (signal.SIGKILL, None))
-        if getattr(e, BEFORE_SIGNALS, False):
+        if isinstance(e, KeyboardInterrupt) or getattr(e, BEFORE_SIGNALS, False):
             steps = steps[1:]
         for sig, wait in steps:
             try:
@@ -330,7 +332,7 @@ NO_CORE_IGNORING = (
 
 # The one hang cap of the live-driver path (plan §6): every wait for an event the driver causes.
 H = 120.0
-# The cap of a mutant run whose expected failure IS a hang (SM2, SM17, SM24), so each costs H_M, not H.
+# The cap of a mutant run whose expected failure IS a hang (SM2, SM17, SM24, SM47, SM51), so each costs H_M, not H.
 H_M = 20.0
 
 # Source for scratch members (pasted in): files written under a temporary name, then `os.replace`d,
@@ -607,7 +609,7 @@ SM_MUTANTS = {
     # PYSUITES_JOBS reaches the loaders
     "SM10": (("    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)\n", ""),),
     # a bad PYSUITES_JOBS silently falls back to the default
-    "SM11": (('        return None, "%s=%r is not a positive decimal integer" % (JOBS_VAR, raw)\n', "        raw = None\n"),),
+    "SM11": (('        return None, "%s=%r is not a positive decimal integer of at most six digits" % (JOBS_VAR, raw)\n', "        raw = None\n"),),
     # a member is imported by its name, not loaded from its path
     "SM12": (
         (
@@ -708,6 +710,28 @@ SM_MUTANTS = {
     "SM39": (("{first} if first is not None else HELD)", "{first} if first is not None else ())"),),
     # with a stop signal taken, the ending unblocks every HELD one, not that one alone
     "SM42": (("{first} if first is not None else HELD)", "HELD)"),),
+    # the grace is never cut short: a second stop signal taken does not end it (PR-b draft 4.12)
+    "SM47": (("        if Stops.count >= 2:\n            break\n", ""),),
+    # the grace is cut on a count above the one at its start, not on two taken in all (6e02fed9's form)
+    "SM48": (
+        (
+            "    deadline = time.monotonic() + GRACE\n    while time.monotonic() < deadline:\n        attend()\n        if Stops.count >= 2:\n",
+            "    deadline = time.monotonic() + GRACE\n    seen = Stops.count\n    while time.monotonic() < deadline:\n        attend()\n        if Stops.count > seen:\n",
+        ),
+    ),
+    # the loader leaves an inherited ignored SIGINT ignored: no KeyboardInterrupt reaches its member
+    "SM49": (("    signal.signal(signal.SIGINT, signal.default_int_handler)\n", ""),),
+    # after KeyboardInterrupt the loader does not run the current test's cleanups
+    "SM50": (("            r.current.doCleanups()\n", "            pass\n"),),
+    # the SIGKILL after the grace reaches only the live loaders' groups, not a finished loader's
+    "SM51": (
+        (
+            "        if proc.returncode is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
+            "        if _exit_status(proc) is None:\n            _signal_group(proc.pid, signal.SIGKILL)",
+        ),
+    ),
+    # the stop steps' SIGINT goes to the loader's PID, not to its process group
+    "SM52": (("            _signal_group(proc.pid, signal.SIGINT)\n", "            os.kill(proc.pid, signal.SIGINT)\n"),),
 }
 
 

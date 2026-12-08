@@ -61,7 +61,7 @@ REGIME_KEYS = (
 MEMBER_MODULE_PREFIX = "python_suites_member_"
 # Header step 4: the one override of J, read and checked here and never passed to a loader.
 JOBS_VAR = "PYSUITES_JOBS"
-JOBS_RE = re.compile(r"[1-9][0-9]*")
+JOBS_RE = re.compile(r"[1-9][0-9]{0,5}")
 # Header INTERRUPTION: the grace (driver-defined) between the SIGINT to the loaders' groups
 # and the SIGKILL to every group.
 GRACE = 5.0
@@ -301,7 +301,7 @@ def jobs_setting(n):
     """(J, source) for a set of n members, or (None, failure) for a bad override."""
     raw = os.environ.get(JOBS_VAR)
     if raw is not None and not JOBS_RE.fullmatch(raw):
-        return None, "%s=%r is not a positive decimal integer" % (JOBS_VAR, raw)
+        return None, "%s=%r is not a positive decimal integer of at most six digits" % (JOBS_VAR, raw)
     if raw is not None:
         j, source = int(raw), JOBS_VAR
     else:
@@ -370,15 +370,15 @@ def _restore_mask():
 
 def stop_loaders(loaders):
     """SIGINT to the group of every loader not yet reaped, the grace (until every loader has
-    exited, cut short by a further stop signal), SIGKILL to those groups, then reap every loader."""
+    exited, cut short once two stop signals have been taken in all -- an absolute count, whatever
+    path came here), SIGKILL to those groups, then reap every loader."""
     for proc in loaders:
         if proc.returncode is None:
             _signal_group(proc.pid, signal.SIGINT)
     deadline = time.monotonic() + GRACE
-    seen = Stops.count
     while time.monotonic() < deadline:
         attend()
-        if Stops.count > seen:
+        if Stops.count >= 2:
             break
         if all(proc.returncode is not None or _exit_status(proc) is not None for proc in loaders):
             break
@@ -425,6 +425,8 @@ def finish(code):
     action, else every HELD one, so one still pending ends it too; then the ending's own exit
     status (128 + the signal only if the unblock returned)."""
     for stream in (sys.stdout, sys.stderr):
+        if stream is None:  # an interpreter started with fd 1 or 2 closed
+            continue
         try:
             stream.flush()
         except OSError:
@@ -543,7 +545,7 @@ def schedule(root, tmp):
         os.mkdir(cache_dir)
         out = member_file(k, "result", ".json")
         env = regime_env(base, guard_dir, port, cache_dir)
-        with open(member_file(k, "block", ".txt"), "wb") as f:
+        with open(member_file(k, "block", ".txt"), "ab") as f:  # O_APPEND: every writer lands at the end
             proc = subprocess.Popen(
                 [sys.executable, script, "load", root, rdir, out, m],
                 env=env,

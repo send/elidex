@@ -9,17 +9,19 @@ interrupted, green or red), Q25 (the four stop signals, one per Q19 path; a stop
 ignored is neither blocked nor answered), Q26 (a finished loader's group is stopped too), Q27 (a
 stop signal before the driver's block leaves nothing behind), Q29 (a loader runs with the mask the
 driver was started with), Q30 (a stop signal that arrives once the ending has begun still ends the
-run by that signal; with one taken, the driver always ends by it) and the source mutants SM9 / SM13
-/ SM16 / SM17 / SM18 / SM23 / SM24 / SM25 / SM28 / SM32 / SM37 / SM38 / SM39 / SM42 (the table is
-`python_suites_fixtures.SM_MUTANTS`). Q22, Q25, Q26, Q29 and Q30's second half assert on Q19's runs
+run by that signal; with one taken, the driver always ends by it), Q33 (the grace ends once two
+stop signals have been taken in all, whatever path came to it) and the source mutants SM9 / SM13
+/ SM16 / SM17 / SM18 / SM23 / SM24 / SM25 / SM28 / SM32 / SM37 / SM38 / SM39 / SM42 / SM47 / SM48 /
+SM49 / SM50 / SM51 / SM52 (the table is `python_suites_fixtures.SM_MUTANTS`). Q22, Q25, Q26, Q29 and Q30's second half assert on Q19's runs
 and on Q22's green and red runs (one tree, not paid twice).
 
 Time: only events and order are asserted, every wait for an event the driver causes is capped at H,
 and a cap that runs out is `hung: <wait> after <cap> s`. The one exception (plan §6, MIN-1): Q19 (3)
-/ Q22 (2) need `b`'s SIGINT handler to run within the driver's grace -- it writes its mark first,
-before anything else, so a miss is red naming Q19 (3). A member waiting for a mark that never comes
-caps itself at twice the scene's cap, and so does the child that ignores SIGINT; SM17's and SM24's
-runs, whose expected failure is a hang, use H_M. The recorded groups are killed after every scene
+/ Q22 (2), and on path (ii) Q19 (5), need `b`'s SIGINT handler and its ordinary child's to run
+within the driver's grace -- each writes its mark first, so a miss is red naming Q19 (3) or (s1).
+Q33 raises the scratch grace to 3600 s, so its runs end by the grace's cut alone. A member waiting
+for a mark that never comes caps itself at twice the scene's cap, and so does the child that ignores
+SIGINT; SM17's, SM24's, SM47's and SM51's runs, whose expected failure is a hang, use H_M. The recorded groups are killed after every scene
 run, and each scene's scratch driver makes its temporary directory under the test's own (TMPDIR),
 so one a killed driver leaves behind goes with the test. An assert that fails before the first
 signal is sent ends the scratch run at once with SIGKILL (`before_signals`, plan §4.4).
@@ -72,10 +74,14 @@ def mask():
 """
 
 # Q26: a member that leaves a child in its own group (no new session, not waited for) and ends green.
-# The child records its ids, then waits for a mark that never comes (twice the cap).
+# The child records its ids, then waits for a mark that never comes (twice the cap). With
+# `ignore_sigint` it ignores SIGINT from before its ids on, so only the SIGKILL to its finished
+# loader's group ends it (SM51).
 LEAVES_A_CHILD = Q19_PRELUDE + """
 LEFT = (
-    "import json, os, sys, time\\n"
+    "import json, os, signal, sys, time\\n"
+    "if sys.argv[4:] == ['ignore-sigint']:\\n"
+    "    signal.signal(signal.SIGINT, signal.SIG_IGN)\\n"
     "p = os.path.join(sys.argv[1], 'ids-%s.json' % sys.argv[2])\\n"
     "t = '%s.%d.tmp' % (p, os.getpid())\\n"
     "with open(t, 'w') as f:\\n"
@@ -85,8 +91,9 @@ LEFT = (
 )
 
 
-def leave_a_child(name):
-    subprocess.Popen([sys.executable, "-c", LEFT, OUT, name, str(2 * CAP)])
+def leave_a_child(name, ignore_sigint=False):
+    extra = ["ignore-sigint"] if ignore_sigint else []
+    subprocess.Popen([sys.executable, "-c", LEFT, OUT, name, str(2 * CAP)] + extra)
     wait_for("ids-%s.json" % name, CAP, "%s's child records its ids" % name)
 """
 
@@ -98,13 +105,39 @@ class A(unittest.TestCase):
 
 # b: its own SIGINT handler (the mark first), one child, on path (ii) also a child that ignores
 # SIGINT; after KeyboardInterrupt it waits for its children, so on path (ii) only the driver's
-# SIGKILL to the group ends it.
+# SIGKILL to the group ends it. Each child sets its SIGINT disposition, then prints `ready`; b reads
+# exactly that line before it records its ids (so before the pin signals), and any other line or EOF
+# is the child failing to start (`b-child-failed`), not a driver fault. The ordinary child's handler
+# writes its mark (Q19 (5)) and ends it.
 Q19_B = Q19_PRELUDE + """
-CHILD = "import sys, time; time.sleep(float(sys.argv[1]))  # python_suites_pin_child"
+CHILD = (
+    "import os, signal, sys, time\\n"
+    "def on_sigint(signum, frame):\\n"
+    "    p = os.path.join(sys.argv[2], 'b-child-sigint')\\n"
+    "    t = '%s.%d.tmp' % (p, os.getpid())\\n"
+    "    with open(t, 'w') as f:\\n"
+    "        f.write('1')\\n"
+    "    os.replace(t, p)\\n"
+    "    os._exit(0)\\n"
+    "signal.signal(signal.SIGINT, on_sigint)\\n"
+    "print('ready', flush=True)\\n"
+    "time.sleep(float(sys.argv[1]))  # python_suites_pin_child\\n"
+)
 IGNORING = (
     "import signal, sys, time; signal.signal(signal.SIGINT, signal.SIG_IGN); "
     "print('ready', flush=True); time.sleep(float(sys.argv[1]))  # python_suites_pin_child"
 )
+
+
+def started(source):
+    c = subprocess.Popen([sys.executable, "-c", source, str(2 * CAP), OUT], stdout=subprocess.PIPE)
+    line = c.stdout.readline()  # its SIGINT disposition is set from here on
+    if line != b"ready\\n":
+        c.kill()
+        c.wait()
+        write_atomic("b-child-failed", repr(line))
+        raise AssertionError("b's child failed to start: read %r, not 'ready'" % line)
+    return c
 
 
 class B(unittest.TestCase):
@@ -114,11 +147,14 @@ class B(unittest.TestCase):
             raise KeyboardInterrupt
 
         signal.signal(signal.SIGINT, on_sigint)
-        children = [subprocess.Popen([sys.executable, "-c", CHILD, str(2 * CAP)])]
+        children = [started(CHILD)]
         if os.environ.get("PYSUITES_PIN_IGNORING_CHILD"):
-            ignoring = subprocess.Popen([sys.executable, "-c", IGNORING, str(2 * CAP)], stdout=subprocess.PIPE)
-            ignoring.stdout.readline()  # SIGINT is ignored from here on
-            children.append(ignoring)
+            try:
+                children.append(started(IGNORING))
+            except AssertionError:
+                children[0].kill()
+                children[0].wait()
+                raise
         try:
             # The line first: the pin signals once the ids are written, and ORDER needs the line.
             # Inside the try, so a SIGINT between here and the wait still waits for the children.
@@ -131,9 +167,12 @@ class B(unittest.TestCase):
             raise
 """
 
+# c: no SIGINT handler of its own; its cleanup mark (Q19 (6)) is written only through the loader's
+# default_int_handler and its doCleanups() after KeyboardInterrupt.
 Q19_C = Q19_PRELUDE + """
 class C(unittest.TestCase):
     def test_c(self):
+        self.addCleanup(write_atomic, "c-cleanup", "1")
         print("q19 c: running", flush=True)  # before the ids, as in b
         record_ids("c", tmp=REGIME_TMP, mask=mask())
         wait_for("never", 2 * CAP, "c waits for a mark that never comes")
@@ -146,7 +185,7 @@ Q22_GREEN = LEAVES_A_CHILD + """
 class G(unittest.TestCase):
     def test_records(self):
         record_ids("g", tmp=REGIME_TMP)
-        leave_a_child("g-child")
+        leave_a_child("g-child", ignore_sigint=True)
 """
 
 Q22_RED = Q22_GREEN + """
@@ -220,6 +259,45 @@ STEP_1 = "    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(re
 
 def before_step_1(sig):
     return (STEP_1, "    os.kill(os.getpid(), signal.%s)\n" % sig.name + STEP_1)
+
+
+# Q33 (g1): the grace far beyond H, so a run ends only by the grace's cut, never by its time running out.
+G1 = ("GRACE = 5.0\n", "GRACE = 3600.0\n")
+# Q33 (g2): in the scheduler's loop, after its attend and before the next, the driver sends itself
+# SIGTERM (pending: blocked) and raises -- the stop steps are entered with the first stop signal
+# still pending, as when a report write fails.
+LOOP_SLEEP = "            time.sleep(POLL)\n"
+
+
+def g2(trigger):
+    return (
+        LOOP_SLEEP,
+        "            if os.path.exists(%r):\n"
+        "                os.kill(os.getpid(), signal.SIGTERM)\n"
+        "                raise RuntimeError('(g2) injected')\n" % trigger + LOOP_SLEEP,
+    )
+
+
+# Q33's one member: its SIGINT handler (only the driver's stop steps send it, so the grace has begun)
+# writes mark 1, waits for the pin's go, writes mark 2 and then waits; every wait is capped (twice the
+# cap), so a scratch driver whose grace is 3600 s is not left behind for an hour.
+Q33_G = SCRATCH_HELPERS + """
+import signal
+import unittest
+
+
+class G(unittest.TestCase):
+    def test_g(self):
+        def on_sigint(signum, frame):
+            write_atomic("g-grace-1", "")
+            wait_for("go", 2 * CAP, "g waits in the grace for the pin's go")
+            write_atomic("g-grace-2", "")
+            wait_for("never", 2 * CAP, "g waits in the grace for a mark that never comes")
+
+        signal.signal(signal.SIGINT, on_sigint)
+        record_ids("g")
+        wait_for("never", 2 * CAP, "g waits for a mark that never comes")
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -369,13 +447,17 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                 # b, c and the child a left (Q26): every loader of this run, recorded before any assert
                 # that may end the run at once (no loader starts after these: b and c hold both slots).
                 names = ("b", "c", "a-child")
+                failed = os.path.join(out, "b-child-failed")
                 wait_until(
-                    lambda: all(os.path.exists(os.path.join(out, "ids-%s.json" % n)) for n in names),
+                    lambda: os.path.exists(failed) or all(os.path.exists(os.path.join(out, "ids-%s.json" % n)) for n in names),
                     cap,
                     "the pid files of b, c and a's child",
                 )
                 rec.record()
                 with before_signals():
+                    if os.path.exists(failed):
+                        with open(failed) as f:
+                            raise AssertionError("Q19: b's child failed to start (not a driver fault): read %s" % f.read())
                     # Q22 (1): `b`'s parent is the PID the pin started -- the driver, since the shell exec'd it.
                     self.assertEqual(read_ids(out, "b")["ppid"], proc.pid, "Q22 (1): b's parent is not the started PID")
                     if path == "i":
@@ -415,6 +497,11 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             self.assertTrue(os.path.exists(mark), "Q19 (3): b has no KeyboardInterrupt mark\n" + text)
             with open(mark) as f:
                 self.assertTrue(json.load(f)["tmp_existed"], "Q22 (2): the directory was gone at b's SIGINT")
+            # (5) b's ordinary child got the driver's SIGINT: it went to b's group, not to b's PID alone.
+            self.assertTrue(os.path.exists(os.path.join(out, "b-child-sigint")), "(s1) b's child has no SIGINT mark\n" + text)
+            # (6) c, with no handler of its own, ran its cleanup: the loader's default_int_handler and
+            # its doCleanups() after KeyboardInterrupt.
+            self.assertTrue(os.path.exists(os.path.join(out, "c-cleanup")), "(c1) c's cleanup mark is missing\n" + text)
             # (2) finished, still running (after its output so far), not started -- in that order.
             lines = text.splitlines()
             for line in ORDER:
@@ -499,6 +586,60 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
     def test_Q30_a_stop_signal_once_the_ending_began_ends_the_run(self):
         self.q30_scene()
 
+    def q33_scene(self, exceptional, cap=H):
+        """Q33: the grace ends once two stop signals have been taken in all, whatever path came to it.
+        (a) the first taken in the scheduler's loop, the second in the grace; (b) the stop steps
+        entered by an exception (g2) with the first still pending, which alone does not end it."""
+        with self.recorded("python-suites-pin-q33-") as rec:
+            out = rec.out
+            trigger = os.path.join(out, "q33-trigger")
+            env = dict(self.scene_env(out, cap), PYSUITES_JOBS="1")
+
+            def at(name):
+                return os.path.join(out, name)
+
+            def during(proc):
+                PIN_PIDS.add(proc.pid)
+                wait_until(lambda: os.path.exists(at("ids-g.json")), cap, "g's pid file")
+                rec.record()
+
+                def seen(name):  # on (b), a run that ended first is the (g3) red below
+                    return os.path.exists(at(name)) or (exceptional and proc.poll() is not None)
+
+                if exceptional:
+                    Path(trigger).write_text("")
+                else:
+                    os.killpg(proc.pid, signal.SIGINT)  # the first: the scheduler's loop takes it
+                wait_until(lambda: seen("g-grace-1"), cap, "g's first grace mark")
+                Path(at("go")).write_text("")
+                wait_until(lambda: seen("g-grace-2"), cap, "g's second grace mark")
+                if not os.path.exists(at("g-grace-2")):
+                    raise AssertionError("(g3) run ended before g's second grace mark")
+                os.kill(proc.pid, signal.SIGHUP if exceptional else signal.SIGTERM)  # the second
+
+            injections = (G1, g2(trigger)) if exceptional else (G1,)
+            with self.injected(*injections):
+                try:
+                    code, text = rec.run(self.scratch({"q33/test_g.py": Q33_G}), env, cap=cap, during=during, ignore=())
+                finally:
+                    PIN_PIDS.update(rec.pids)
+            label = "Q33 (b)" if exceptional else "Q33 (a)"
+            first = signal.SIGTERM if exceptional else signal.SIGINT
+            # (1) the driver ends by the first stop signal: the second only cut the grace.
+            self.assertEqual(code, -first, "%s (1): status is %d, not %d\n%s" % (label, code, -first, text))
+            if exceptional:
+                self.assertIn("(g2) injected", text, "Q33 (b) (2): no traceback of the injected exception\n" + text)
+            else:
+                self.assertIn("python-suites: FAIL q33/test_g.py: interrupted (still running)", text.splitlines(), text)
+            self.assertEqual(sorted(os.listdir(env["TMPDIR"])), [], "%s (3): left in TMPDIR\n%s" % (label, text))
+            rec.prune()
+
+    def test_Q33_a_a_second_stop_signal_in_the_grace_ends_it(self):
+        self.q33_scene(False)
+
+    def test_Q33_b_a_first_stop_signal_pending_into_the_grace_does_not_end_it(self):
+        self.q33_scene(True)
+
     def test_r1_ips_parser_controls(self):
         # (r1)'s parser on literals, in memory (no file is written): a crash names its pid and
         # parentPid; a non-crash type without a pid is another's; an unknown type without one is
@@ -527,18 +668,23 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
                 self.assertMutantKilled(mid, q19_ii_scene)
         with self.subTest(mid="SM17"):
             self.assertMutantKilled("SM17", q19_ii_scene_hm, reason="hung: scratch run after")
+        # SM52: the stop steps' SIGINT reaches b but not b's ordinary child (Q19 (5)).
+        with self.subTest(mid="SM52"):
+            self.assertMutantKilled("SM52", q19_ii_scene, reason="(s1) b's child has no SIGINT mark")
 
     def test_SM_mutants_are_killed_on_path_i(self):
         def q19_i_scene():
             self.q19_scene("i")
 
         # SM28: 128 + N, not the signal; SM42: the pending SIGHUP wins; SM38: the loaders block HELD.
-        for mid, reason in (("SM28", "(e2) status is 130"), ("SM42", "(e2) status is -1"), ("SM38", "(m1) loader mask is")):
+        for mid, reason in (("SM28", "(e2) status is 130,"), ("SM42", "(e2) status is -1,"), ("SM38", "(m1) loader mask is")):
             with self.subTest(mid=mid):
                 self.assertMutantKilled(mid, q19_i_scene, reason=reason)
 
     def test_SM_mutants_are_killed_on_path_iv(self):
         # Q25: both red before any signal, by (d1); SIGQUIT is never sent to them. SM37 by (d2).
+        # SM49 / SM50 (Q19 (6)): the loader inherits SIGINT ignored here, so c's cleanup needs both the
+        # handler the loader puts back and its doCleanups(); SIGQUIT goes once, after (d1), as for SM37.
         def q19_iv_scene():
             self.q19_scene("iv")
 
@@ -546,6 +692,8 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
             ("SM23", "(d1) SIGQUIT is not blocked"),
             ("SM25", "(d1) SIGHUP is blocked though inherited as ignored"),
             ("SM37", "(d2) RLIMIT_CORE soft is 1"),
+            ("SM49", "(c1) c's cleanup mark is missing"),
+            ("SM50", "(c1) c's cleanup mark is missing"),
         ):
             with self.subTest(mid=mid):
                 self.assertMutantKilled(mid, q19_iv_scene, reason=reason)
@@ -559,7 +707,25 @@ class TestInterruptionPins(DriverCase, unittest.TestCase):
 
         with self.subTest(mid="SM24"):
             self.assertMutantKilled("SM24", q22_green_scene_hm, reason="hung: leftover child after")
+        # SM51 (Q26): the SIGKILL after the grace skips the finished loader's group, whose child
+        # ignores SIGINT, so it stays.
+        with self.subTest(mid="SM51"):
+            self.assertMutantKilled("SM51", q22_green_scene_hm, reason="hung: leftover child after")
         with self.subTest(mid="SM32"):
             self.assertMutantKilled("SM32", self.q27_scene, reason="Q27 (2)")
         with self.subTest(mid="SM39"):
             self.assertMutantKilled("SM39", self.q30_scene, reason="(e1) status is 0")
+
+    def test_SM_mutants_are_killed_on_the_grace_runs(self):
+        # SM47 (Q33 (a)): the grace is never cut, so the run hangs in its 3600 s; SM48 (Q33 (b)): the
+        # pending first signal cuts the grace, so g is killed before its second mark.
+        def q33_a_scene_hm():
+            self.q33_scene(False, H_M)
+
+        def q33_b_scene():
+            self.q33_scene(True)
+
+        with self.subTest(mid="SM47"):
+            self.assertMutantKilled("SM47", q33_a_scene_hm, reason="hung: scratch run after")
+        with self.subTest(mid="SM48"):
+            self.assertMutantKilled("SM48", q33_b_scene, reason="(g3) run ended before g's second grace mark")

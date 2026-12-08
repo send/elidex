@@ -383,9 +383,9 @@ class TestMemberInterpreterPins(DriverCase, unittest.TestCase):
                     named.setdefault(n.value, set()).add(os.path.basename(rel))
         self.assertEqual(sorted(SM_MUTANTS, key=lambda m: int(m[2:])), list(SM_MUTANTS))
         self.assertEqual(set(named), set(SM_MUTANTS), named)
-        # PR-b's twenty-two: each is killed in exactly one pin file (SM35 / SM36 in the driver's, the
+        # PR-b's twenty-eight: each is killed in exactly one pin file (SM35 / SM36 in the driver's, the
         # others in the scheduling or the interruption one). Spelled as numbers, so this file names none.
-        pr_b = [2, 3, 4, 5, 9, 10, 11, 13, 16, 17, 18, 23, 24, 25, 28, 32, 35, 36, 37, 38, 39, 42]
+        pr_b = [2, 3, 4, 5, 9, 10, 11, 13, 16, 17, 18, 23, 24, 25, 28, 32, 35, 36, 37, 38, 39, 42, 47, 48, 49, 50, 51, 52]
         for mid in ["SM%d" % n for n in pr_b]:
             self.assertEqual(len(named.get(mid, set())), 1, (mid, named.get(mid)))
         # Retired numbers stay unused: SM27 (PR-b's foreign-directory mutant, gone with `run ROOT TMP`)
