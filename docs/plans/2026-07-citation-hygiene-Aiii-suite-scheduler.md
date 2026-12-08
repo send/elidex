@@ -202,7 +202,10 @@ request targeting `main`. Two helper modules sit beside them and are **not** set
    (`PYSUITES_JOBS`, else half the CPUs the driver may use; never passed to a loader), started in (root, member)
    order, each loader in its own session; each member's output is held and released as one block in that order,
    so the report does not depend on J; the script ends by `exec`-ing the driver, which owns the temporary
-   directory and the interruption — the script header's step 4 and INTERRUPTION are the text.)* Why: `_webref` is
+   directory and, at every ending (green, red, an exception, a stop signal), stops and reaps every loader's
+   process group before it removes that directory, so a stopped run leaves no process it started behind
+   (the requirement since tools-test PR-b's plan draft 5.0; signalling its own death to the caller and job
+   control are no part of it) — the script header's step 4 and INTERRUPTION are the text.)* Why: `_webref` is
    a package, so a recursive `discover` rooted at `.claude/tools` would collect `_webref`'s suites a second
    time under a package-qualified import name (Q9 plants that shape), and `.claude/tools` becomes a root the
    day a `test_*.py` lands directly in it. One process per root also keeps two roots' same-named modules apart.
