@@ -1592,8 +1592,8 @@ S1・S2。(3) **開いている指摘の処置** — draft 4.10 の review の I
 通るか)、IMP-2 (signal を送る前の即時の SIGKILL の時点で、記録の後に起動された loader — Q28 (iii)・Q32 の `d`・`e` — が記録に無い)。
 文面と修正の形は PM の記録が正。(4) pin Q28 (stage (i)〜(iii))・Q31 (pty、無ければ red)・Q32 (orphaned) と、変異 SM29・SM30・SM31・SM33・
 SM34・SM40・SM41・SM43・SM44・SM45・SM46 (番号はそのまま使う。PR-b はこの番号を退役として空けてある)。pin の member
-`scripts/test_python_suites_jobcontrol.py` と、2 本の member が使う scene の builder の置き場 (helper module に出すか)。Q29・SM38 の
-期待値を `HELD` の 8 つに広げる。Linux での probe (E1)〜(E7)・(G1)〜(G7) の確かめと、本物の端末での end-to-end を 1 回 (PR に記録)。
+`scripts/test_python_suites_jobcontrol.py` と、2 本の member が使う scene の builder の置き場 (helper module に出すか)。SM38 の red の内容と、Q29 の「止める signal が無い」集合を `HELD` の 8 つに広げる。Q29 の assert (mask は `{SIGUSR1}` ちょうど。launcher が置く) は変えない。
+Linux での probe (E1)〜(E6)・(G1)〜(G8) の確かめ ((E7) は PR-b の §12 の 19 (d) が確かめ済みで、この follow-up はそれが足す分だけ見直す) と、本物の端末での end-to-end を 1 回 (PR に記録)。
 (5) header の限界の文を外し、PR-b plan §5 の行 6c の振る舞いを PR-a の後と同じにする。
 
 **plan の出どころ**: `docs/plans/2026-12-tools-test-job-control-parity.md` (種。未 plan-review)。決定の出どころは PM 1650 (2)・PM 1651・
@@ -1687,7 +1687,7 @@ PM 1652・PM 1653・PM 1654。
     報告・tmp の削除の間に呼ぶ所が無い。`attend` は引数も返り値も持たない。(e) **job control に触れない (draft 4.11)**: driver の file に
     停止 signal・SIGCONT・SIGSTOP・端末の読みの名前が無い — `git grep -n -E 'SIGTSTP|SIGTTIN|SIGTTOU|SIGCONT|SIGSTOP|termios|tcgetpgrp' --
     scripts/python_suites_driver.py` が 0 件 (対照: 同じ式の alternation に `SIGQUIT` を足すと hit が出る)。猶予の締め切りを後から
-    動かす文が無く、`os.killpg` で送る signal は SIGINT と SIGKILL だけ。(f) `_restore_mask` を渡す `Popen` は loader の
+    動かす文が無く、`os.killpg` で送る signal は SIGINT と SIGKILL だけ。この 0 件の確かめは comment も数えるので、job control を扱わない旨の説明は driver の comment に置かず、bash の header の INTERRUPTION にある (確かめは code だけを見る形のまま)。(f) `_restore_mask` を渡す `Popen` は loader の
     起動の 1 つで、`git` の helper は渡さない。`run` に `except subprocess.CalledProcessError` の枝が無い。(g) driver が `threading` を
     import しない。(h) `pthread_sigmask` を呼ぶ所は 3 つ: 設定の文 1b、`_restore_mask`、終わり方の段 3。
     Q29 が緑で SM38 が殺される。`_launch` の中断経路は SIGINT → 待ち → SIGKILL で、signal を送る前に red が決まった run は猶予を

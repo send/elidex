@@ -59,7 +59,7 @@ draft 4.10 の review が job control の部分に挙げ、PR-b では直さな�
 - **Q19 の scene の起動の形**: PR-b の後の tree では `_launch` の既定 (新しい session)。この PR が Q28 のために
   `process_group=0` の形を足す (下の §4 の中の §4.4 の引用)。launcher が SIG_DFL に戻す signal も止める 4 つだけになっている。
 - **Q29・SM38**: PR-b に残り、interrupt の member の経路 (i) にある (mask の期待値は「4 つの止める signal が無い」)。この PR は
-  期待値を「`HELD` の 8 つが無い」に広げる。
+  SM38 の red の内容と Q29 の「止める signal が無い」集合を「`HELD` の 8 つが無い」に広げる (Q29 の assert、mask は `{SIGUSR1}` ちょうど、は変えない)。
 - **`_launch` の中断経路**: PR-b の後の tree では SIGINT → 待ち → SIGKILL。この PR が SIGCONT を足す。
 - **限界の番号**: PR-b plan §4.3 の限界 (iv) は欠番、job control の限界は (v)。この PR が (v) を外す。
 - **時間**: PR-b plan §8.1 の draft 4.11 の見込み (Linux の J = 2 で約 235 s、23 本) に、下の §8 の jobcontrol の列 (約 42 s) を足す
