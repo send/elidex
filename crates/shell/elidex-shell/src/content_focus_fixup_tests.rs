@@ -370,6 +370,19 @@ fn in_process_iframe_timer_disabled_runs_focus_fixup_with_idle_parent() {
         assert_eq!(event_log(&ip.pipeline), "", "precondition: no blur yet");
     }
 
+    // Base = the engine's stamp `d` of the child's 20 ms timer.  The pump reads
+    // `Instant::now()` itself (the event loop's `tick_iframe_timers` is the path
+    // under test, so `d` cannot be passed to the drain directly), and 10 fast
+    // turns need not span 20 ms of wall-clock.  Sleep until the clock has
+    // passed `d`: this does not depend on elapsed wall-clock amounts, because
+    // `Instant` is monotonic, so every `now` the pump reads afterwards is >= d
+    // and the first turn's `d <= now` check holds.
+    let stamp = super::test_support::in_process_entry(&state)
+        .pipeline
+        .runtime
+        .next_timer_deadline()
+        .expect("precondition: child timer pending");
+    std::thread::sleep(stamp.saturating_duration_since(std::time::Instant::now()));
     // Pump turns until the child timer has been drained (bounded).
     let mut last_frame = std::time::Instant::now();
     for _ in 0..10 {
