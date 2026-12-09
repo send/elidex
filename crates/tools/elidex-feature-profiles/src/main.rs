@@ -54,7 +54,15 @@ fn passed(command: &mut Command) -> bool {
 impl run::Cargo for Real {
     fn metadata(&mut self) -> Result<String, String> {
         let mut command = cargo();
-        command.args(["metadata", "--no-deps", "--format-version", "1", "--locked"]);
+        command.args([
+            "metadata",
+            "--color",
+            "never",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--locked",
+        ]);
         captured(command, "cargo metadata")
     }
 

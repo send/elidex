@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+use crate::rows;
+
 /// A member's checked declaration. `profiles` is ordered by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Declaration {
@@ -73,11 +75,10 @@ fn profiles(value: &Value, features: &BTreeSet<String>, checked: &mut Checked) {
         return;
     };
     for (name, profile) in profiles {
-        if name == "default" {
-            checked.errors.push(
-                "profile `default` is not declarable (every member has the implicit `default` row)"
-                    .to_owned(),
-            );
+        if name == rows::DEFAULT || name == rows::DOC {
+            checked.errors.push(format!(
+                "profile `{name}` is not declarable (every member has the implicit `{name}` row)"
+            ));
             continue;
         }
         let what = format!("profile `{name}`");
@@ -209,6 +210,14 @@ mod tests {
         let c = run(r#"{"profiles":{"default":{"features":[]}}}"#, &[]);
         assert_eq!(c.errors.len(), 1);
         assert!(c.errors[0].contains("`default`"));
+    }
+
+    #[test]
+    fn profile_named_doc_is_an_error() {
+        // The doc row's label; a profile of that name would make report lines ambiguous.
+        let c = run(r#"{"profiles":{"doc":{"features":[]}}}"#, &[]);
+        assert_eq!(c.errors.len(), 1);
+        assert!(c.errors[0].contains("`doc`"));
     }
 
     #[test]

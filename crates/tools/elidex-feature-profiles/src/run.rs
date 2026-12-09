@@ -435,27 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_named_doc_still_runs_clippy() {
-        let mut fake = workspace(
-            r#"{"elidex":{"feature-profiles":{"profiles":{"doc":{"features":["engine"]}}}}}"#,
-        );
-        // Without `browser`, nothing enables `store/web`: store's doc row is `fixtures` only.
-        fake.trees.insert(
-            (
-                "store".to_owned(),
-                "--no-default-features --features fixtures".to_owned(),
-            ),
-            Ok("store v0.1.0 (/w/store)|fixtures|\n".to_owned()),
-        );
-        let (green, report) = go(&mut fake);
-        assert!(green, "{report}");
-        assert!(
-            lines(&report).iter().any(|l| l == "ok clippy js doc S"),
-            "{report}"
-        );
-    }
-
-    #[test]
     fn one_red_column_is_exit_red_and_others_still_run() {
         let mut fake = workspace(JS_OK);
         fake.red_clippy.push((

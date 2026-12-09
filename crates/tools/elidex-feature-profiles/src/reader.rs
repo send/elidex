@@ -33,7 +33,11 @@ pub type PackageKey = (String, String, Option<String>);
 pub type Resolve = BTreeMap<PackageKey, BTreeSet<String>>;
 
 /// The `cargo tree` arguments for a row, after `-p <member>` and the row flags.
-pub const TREE_ARGS: [&str; 6] = [
+/// `--color never`: CI sets `CARGO_TERM_COLOR=always`, under which cargo wraps
+/// the ` (*)` marker in escape codes that the grammar below does not accept.
+pub const TREE_ARGS: [&str; 8] = [
+    "--color",
+    "never",
     "-e",
     "normal,build",
     "--prefix",

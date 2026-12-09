@@ -20,9 +20,10 @@ description = "Run default-features clippy -D warnings (lib + bin, no dev-only f
 # normal-dependency features, not each member's own minimal configuration.
 # Feature unification under `--all-features` turns dev-only features on, which
 # hides a production site that only compiles with one (and a warning, e.g. an
-# import left unused, that only appears with them off); this task does not. In
-# CI the same property is checked per member, by each member's `default` row of
-# the `feature-profiles` job (`mise run check-profiles` runs those rows here).
+# import left unused, that only appears with them off); this task does not. CI
+# does not run this union: the `feature-profiles` job lints each member's own
+# rows (its `default` row and declared profiles; `mise run check-profiles` runs
+# them here), which is not the same set of configurations.
 run = "cargo clippy --workspace -- -D warnings"
 
 [tasks.test]
