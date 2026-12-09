@@ -297,6 +297,8 @@ jobs:
   # the one leg 195 s end to end; ceil(4 x 3.25 min) = 13, not above 22, so the value stays 22.
   # PR #915 (tools-test PR-a) runs each member in its own interpreter and measured its run 47841918875:
   # the one leg 346 s end to end; ceil(4 x 5.77 min) = 24, above 22, so the value is raised to 24.
+  # PR #918 (tools-test PR-b) runs the members in parallel (jobs 2 here) and measured its run 48129172001:
+  # the one leg 206 s end to end; ceil(4 x 3.43 min) = 14, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --

@@ -664,6 +664,21 @@ process に数えない。どの run も review の fan-out と並走させな�
 
 **R1〜R4 は draft 6.0 の実装の head で測り直す** (`51d20a48` までの R1〜R3 の値は、head が変わり interrupt の member が縮むので使わない)。
 
+**測定の記録 (head `2bdc3c48`、2026-12-09、macOS 10 CPU、python 3.15.2、rustc 1.99.1、cargo-nextest 0.9.130)**。各 run の前後で
+cargo / rustc / nextest / mise run は自分の測定以外 0 本、新しい crash report は 0 件 (95 → 95)。
+- **R1** (既定の J = 5、3 回直列): 3 回とも GREEN (23 member / 473 test)。wall 401.2 / 370.2 / 382.9 s、最長の time 行は 3 回とも
+  `githooks/test_githooks_admission.py` で 399.5 / 368.6 / 381.2 s (比 1.00)。合格。
+- **R2** (nextest と同時、3 回直列): driver は 3 回とも GREEN、wall 500.0 / 477.8 / 477.3 s (最長は同じ member、494.6 / 475.6 / 475.3 s)。
+  nextest は 3 回とも 13855 passed (Summary 331 / 326 / 316 s)。合格。R2 / R1 の比 (中央値): census の member は admission 1.25・install 1.54
+  (census 外)・ratchet_rev 1.32・python_pin 1.67・regime 1.45・member 1.15。CPU を取り合う member が伸びる (plan_memo_umbrella_check 3.99、
+  ecs_mission_ratchet 2.62)。待ちの上限で落ちたものは無い。
+- **R3** (`PYSUITES_JOBS=10`、nextest と同時、1 回): GREEN、wall 499.0 s (最長は同じ member で 498.3 s)。nextest 13855 passed
+  (Summary 339 s)。合格。
+- **R4** (run 48129172001、`tools` job 147700352484): GREEN、jobs 2 (process_cpu_count()=4)、wall 185.9 s、end-to-end 206 s。最長の
+  time 行は `githooks/test_githooks_admission.py` 98.7 s (critical path)、次が `test_plan_memo_umbrella_check.py` 89.8 s。§8.3 の式で
+  `ceil(4 x 3.43 min) = 14`、24 を越えないので値は 24 のまま (ci.yml の comment に 1 行)。
+- **critical path**: local・CI とも githooks admission。§8.1 の見込み (Linux J = 2 で約 195〜215 s) に対し R4 は 185.9 s。
+
 **R5 の読み方**: `stopped by a signal` の行が log にあれば、cancel は止める signal を driver (か group) に送り、driver が runner の kill より先に
 報告まで進んだ。無ければ kill が先に届いたか、signal が届いていない (§4.3 の限界)。どちらでも設計はその場で変えず、記録して PM に返す。
 
