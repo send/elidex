@@ -24,8 +24,10 @@ use std::process::{Command, ExitCode, Stdio};
 /// `Cargo.lock`); its stderr (and, for the compile columns, stdout) goes to the log.
 struct Real;
 
+/// The cargo that started this run (`cargo run` sets `CARGO`), so every row
+/// uses the same toolchain; plain `cargo` when started some other way.
 fn cargo() -> Command {
-    Command::new("cargo")
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
 fn captured(mut command: Command, what: &str) -> Result<String, String> {

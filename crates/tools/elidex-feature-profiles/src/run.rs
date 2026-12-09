@@ -157,7 +157,6 @@ fn plan<'m>(cargo: &mut dyn Cargo, members: &'m [Member]) -> Vec<Plan<'m>> {
                     resolve,
                     earlier
                         .iter()
-                        .filter(|e| e.shared_with.is_none())
                         .map(|e| (e.row.label.as_str(), e.resolve.as_ref().ok())),
                 )
                 .map(str::to_owned);
@@ -193,9 +192,11 @@ fn execute(cargo: &mut dyn Cargo, plans: &mut [Plan], report: &mut Report) {
             report.red("rustdoc", name, rows::DOC, "not run: declaration error");
             continue;
         }
-        for planned in plan.rows.iter().chain(plan.doc.as_ref()) {
+        // Whether a row is the doc row comes from where it sits, not from its
+        // label: a declared profile may be named `doc`.
+        let rows = plan.rows.iter().map(|p| (p, false));
+        for (planned, is_doc) in rows.chain(plan.doc.as_ref().map(|p| (p, true))) {
             let label = planned.row.label.as_str();
-            let is_doc = label == rows::DOC;
             if let Err(e) = &planned.resolve {
                 report.red("resolve", name, label, e);
             }
@@ -430,6 +431,27 @@ mod tests {
                 "rustdoc store ",
                 "rustdoc store --no-default-features --features fixtures,web",
             ]
+        );
+    }
+
+    #[test]
+    fn a_profile_named_doc_still_runs_clippy() {
+        let mut fake = workspace(
+            r#"{"elidex":{"feature-profiles":{"profiles":{"doc":{"features":["engine"]}}}}}"#,
+        );
+        // Without `browser`, nothing enables `store/web`: store's doc row is `fixtures` only.
+        fake.trees.insert(
+            (
+                "store".to_owned(),
+                "--no-default-features --features fixtures".to_owned(),
+            ),
+            Ok("store v0.1.0 (/w/store)|fixtures|\n".to_owned()),
+        );
+        let (green, report) = go(&mut fake);
+        assert!(green, "{report}");
+        assert!(
+            lines(&report).iter().any(|l| l == "ok clippy js doc S"),
+            "{report}"
         );
     }
 

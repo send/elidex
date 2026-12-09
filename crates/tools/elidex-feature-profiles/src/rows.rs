@@ -30,12 +30,11 @@ pub struct Row {
 }
 
 /// The flags selecting exactly `features` (and not `default`).
-pub fn exact_flags<S: AsRef<str>>(features: &[S]) -> Vec<String> {
+pub fn exact_flags(features: &[String]) -> Vec<String> {
     let mut flags = vec!["--no-default-features".to_owned()];
     if !features.is_empty() {
-        let list: Vec<&str> = features.iter().map(AsRef::as_ref).collect();
         flags.push("--features".to_owned());
-        flags.push(list.join(","));
+        flags.push(features.join(","));
     }
     flags
 }
