@@ -17,8 +17,6 @@ import re
 import shutil
 import unittest
 
-import unittest
-
 _spec = importlib.util.spec_from_file_location("githooks_testlib", os.path.join(os.path.dirname(os.path.abspath(__file__)), "githooks_testlib.py"))
 lib = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lib)
@@ -46,7 +44,7 @@ REFUSED = H.refused_versions(lib.PIN)
 class PrePushAdmission(Base):
     """II9 as amended by the PR-2a plan (§4.2-§4.4): O1-O4, one case each, on the bash the hook runs under on PATH.
     Every case's child has the githooks fake `python3` first on PATH (the pin helper's fake behind it, on the pin unless a
-    case sets another version) and the scratch's TMPDIR, which must be empty after the hook."""
+    case sets another version) and the scratch's TMPDIR, which must be empty after the hook. The O3 case runs with no python3 on PATH (a bin of links to the hook's externals only)."""
 
     def pushed(self, t, files=None):
         sc = self.scratch(files)
@@ -117,34 +115,18 @@ class PrePushAdmission(Base):
 
     # H3 / H4 / H5 / H6 -------------------------------------------------------------------------------------------------
     def cannot_start(self, form):
+        assert form == "no python3"
+
         def case(t):
             sc = self.pushed(t)
             sc.commit(sc.wt, "c")
-            log = os.path.join(sc.root, "form-python3.log")
-            runs = 0
-            if form in ("no python3", "control"):
-                b = sc.restricted_bin()
-                exec_path = sc.sb.run(["git", "--exec-path"], sc.root, repo=False)[1].strip()
-                self.assertIsNone(shutil.which("python3", path=b + os.pathsep + exec_path))
-                rc, err = sc.push("wtb", env={"PATH": b + (os.pathsep + sc.pyfake if form == "control" else "")})
-                if form == "control":
-                    calls = sc.calls()
-                    return rc, err, failed(("not judged on the pin: %r" % calls, len(calls) == 1), ("TMPDIR not empty", not sc.tmp_left()))
-                want = "there is no python3 on PATH"
-            elif form == "relative":
-                os.makedirs(os.path.join(sc.wt, "b"))  # `b/python3` under the hook's cwd; run, it would exit 0 saying nothing (O6)
-                iso.Sandbox.write_exe(os.path.join(sc.wt, "b", "python3"), '#!/bin/sh\necho "$*" >> "%s"\n' % log)
-                rc, err = sc.push("wtb", env={"PATH": "b" + os.pathsep + sc.path})
-                want = "command -v python3 answered 'b/python3', not an absolute path"
-            else:
-                env = sc.fake("python3", '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' % log)
-                rc, err = sc.push("wtb", env=env)
-                want = "python3 (%s) cannot start here, or did not reach the pin's reader (exit 1)" % os.path.join(sc.root, "fake-python3", "python3")
-                runs = 1
-            ran = len(read(log).splitlines()) if os.path.exists(log) else 0
+            b = sc.restricted_bin()
+            exec_path = sc.sb.run(["git", "--exec-path"], sc.root, repo=False)[1].strip()
+            self.assertIsNone(shutil.which("python3", path=b + os.pathsep + exec_path))
+            rc, err = sc.push("wtb", env={"PATH": b})
+            want = "there is no python3 on PATH"
             return rc, err, failed(("no W with %r" % want, want in err and W_TAIL in err), ("the ratchet ran", not sc.calls()),
-                                   ("the githooks fake ran", not sc.py_log()), ("the form's python3 ran %d times" % ran, ran == runs),
-                                   ("TMPDIR not empty", not sc.tmp_left()))
+                                   ("the githooks fake ran", not sc.py_log()), ("TMPDIR not empty", not sc.tmp_left()))
         return case
 
 

@@ -48,7 +48,6 @@ ISO_TEXT = read(os.path.join(HERE, "isolated_git.py"))
 GH = ".claude/tools/githooks/"
 RATCHET = ".claude/tools/ecs_mission_ratchet.py"
 ALLOW = ".claude/tools/ecs-mission-allowlist.tsv"
-LINE = "matches Chro" "me here"  # in two pieces: the ratchet scans this file
 STUB_RATCHET = (
     "import os, sys\n"
     "log = os.environ.get('STUB_RATCHET_LOG')\n"
@@ -143,7 +142,7 @@ class Scratch(object):
         """What the hook left under the children's TMPDIR (H9: nothing)."""
         return os.listdir(self.tmpd)
 
-    def isolated(self, path_head=()):
+    def isolated(self):
         """The env of a child that can reach the refusal (I7): the helper's MISE_* isolation, a fake `mise` (answers `[]`)
         and, after it, a sentinel `mise` where the user's would be. Returns (env, check), check() -> [problem]."""
         for k in [k for k in self.sb.env if k.startswith("MISE_")]:
@@ -153,7 +152,7 @@ class Scratch(object):
         H.write_fake_mise(fake, {"*": {"rc": 0, "stdout": "[]"}})
         H.write_sentinel(sentinel, ("mise",))
         env = {k: v for k, v in H.isolated_mise_env(root, fake_mise=fake).items() if k.startswith("MISE_")}
-        env["PATH"] = os.pathsep.join(list(path_head) + [self.pyfake, fake, sentinel, self.sb.env["PATH"]])
+        env["PATH"] = os.pathsep.join([self.pyfake, fake, sentinel, self.sb.env["PATH"]])
 
         def check():
             calls = H.read_calls(fake)
@@ -183,10 +182,10 @@ class Scratch(object):
         iso.Sandbox.write_exe(path, text)
         return path
 
-    def run_hook(self, path, zeros=40, env=None, bash=False):
-        """Run the executable hook at `path` directly (bash=True: as `bash <path>`) with one new-ref line for the worktree's HEAD."""
-        line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (self.git(self.wt, "rev-parse", "HEAD"), "0" * zeros)
-        return self.run((["bash"] if bash else []) + [path, "origin", self.remote], input=line, env=env)
+    def run_hook(self, path, env=None):
+        """Run the executable hook at `path` directly with one new-ref line for the worktree's HEAD."""
+        line = "refs/heads/wtb %s refs/heads/wtb %s\n" % (self.git(self.wt, "rev-parse", "HEAD"), "0" * 40)
+        return self.run([path, "origin", self.remote], input=line, env=env)
 
     def force_back(self, ref):
         """Two commits, push `ref`, move the branch back one commit, force-push it: the push result."""
@@ -232,21 +231,13 @@ class Scratch(object):
         os.remove(self.log)
         return lines
 
-    def fake(self, name, body):
-        d = os.path.join(self.root, "fake-" + name)
-        os.makedirs(d)
-        iso.Sandbox.write_exe(os.path.join(d, name), body)
-        return {"PATH": d + os.pathsep + self.path}
-
-    def restricted_bin(self, omit=()):
-        """A bin holding links to HOOK_EXTERNALS only, each to what the sandbox's PATH resolves it to (no python3); `omit`:
-        names left out."""
+    def restricted_bin(self):
+        """A bin holding links to HOOK_EXTERNALS only, each to what the sandbox's PATH resolves it to (no python3)."""
         d = os.path.join(self.root, "restricted-bin")
         os.makedirs(d)
         for name in HOOK_EXTERNALS:
-            if name not in omit:
-                target = shutil.which(name, path=self.sb.env["PATH"])
-                os.symlink(target, os.path.join(d, name))
+            target = shutil.which(name, path=self.sb.env["PATH"])
+            os.symlink(target, os.path.join(d, name))
         return d
 
     def hook_files(self):

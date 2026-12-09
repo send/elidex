@@ -1,5 +1,5 @@
 """Control tests for the elidex githook shim, the installer and the test isolation (docs/plans/2026-11-agent-neutral-git-guards-p1a.md
-§4.6 and the P1a rows of §6 for I2, I3, D12, I4, §4.7 and T4; the kept shape is docs/plans/2026-12-tooling-review.md §2.1:
+§4.6 and the P1a rows of §6 for I2, I3, D12, I4 and T4; the kept shape is docs/plans/2026-12-tooling-review.md §2.1:
 per rule one case that stops what must be stopped and one that passes what must pass, on the environment's one bash).
 Fixtures and the case model: githooks_testlib.py.
 

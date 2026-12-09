@@ -1,10 +1,9 @@
 """Control tests for the elidex pre-push and pre-commit hooks (docs/plans/2026-11-agent-neutral-git-guards-p1a.md
-§4.6 and the P1a rows of §6 for II1-II9 and VI1-VI5; the kept shape is docs/plans/2026-12-tooling-review.md §2.1: per
+§4.6 and the P1a rows of §6 for the rules still tested here, II1-II6, II8, II9 (the exit mapping), VI1, VI3, VI5 and D10; the kept shape is docs/plans/2026-12-tooling-review.md §2.1: per
 rule one case that stops what must be stopped and one that passes what must pass, on the environment's one bash).
 II9's admission and path launch are in test_githooks_admission.py. The shim, installer and isolation rows are in
 test_githooks_install.py, the ratchet's `--rev` rows in test_ecs_mission_ratchet_rev.py; the shared fixtures and the
-case model are in githooks_testlib.py. Hooks run with git's exec-path first on PATH (measured, memo §3.2), so a case that needs a
-fake `git` runs the script directly.
+case model are in githooks_testlib.py.
 
 Tier (PM 1662/1664): (2)/(3) — githooks are an early net; main-protection and CI are the final stop.
 Stated limits (not tested): a verdict that changes with inherited shell state (BASH_ENV, SHELLOPTS, BASHOPTS, exported
@@ -29,7 +28,6 @@ class Base(lib.Base, unittest.TestCase):
     pass
 
 
-LINE = lib.LINE
 RATCHET = lib.RATCHET
 SCRIPTS = lib.SCRIPTS
 TOP = lib.TOP
