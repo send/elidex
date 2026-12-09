@@ -11,7 +11,7 @@
 //! - [`settle_promise`] — called from `interpreter::call` when a
 //!   `PromiseResolver` object is invoked.
 //! - [`create_promise`] — public helper used by the constructor.
-//! - Registration lives in [`globals::register_promise_global`].
+//! - Registration lives in [`VmInner::register_promise_global`](super::VmInner::register_promise_global).
 
 use super::natives_promise_reaction::{run_reaction, then_impl_internal};
 use super::shape;
@@ -112,7 +112,7 @@ pub(super) fn create_resolver_pair(vm: &mut VmInner, promise: ObjectId) -> (Obje
 /// Each owner channel has a gate that makes a settle a no-op once the owner
 /// is final: [`settle_promise_gated`]'s already-resolved check
 /// (ECMA-262 CreateResolvingFunctions, the resolve function's step 2.a and
-/// the reject function's step 4.a: "If promiseOrEmpty.[[Value]] is empty,
+/// the reject function's step 4.a: "If promiseOrEmpty.\[\[Value\]\] is empty,
 /// return undefined"), `host::readable_stream`'s `error_stream` on a stream
 /// that is not readable (Streams *ReadableStreamDefaultControllerError*
 /// step 2) and `readable_stream::fail_step`'s missing-entry guard.  The spec

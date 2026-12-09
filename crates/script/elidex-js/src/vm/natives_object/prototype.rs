@@ -1,5 +1,5 @@
 //! Object prototype-related methods — both Object static methods that
-//! manipulate the [[Prototype]] (create, getPrototypeOf, setPrototypeOf, is)
+//! manipulate the \[\[Prototype\]\] (create, getPrototypeOf, setPrototypeOf, is)
 //! and Object.prototype methods (hasOwnProperty, valueOf, isPrototypeOf,
 //! propertyIsEnumerable).
 

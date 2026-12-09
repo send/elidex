@@ -254,7 +254,7 @@ fn require_data_view_parts(
 /// Checks the DataView brand and throws TypeError for a detached buffer.
 /// GetViewValue (§25.3.1.5 step 8) and SetViewValue (§25.3.1.6 step 10)
 /// throw when IsViewOutOfBounds returns true (§25.3.1.4 step 3 for detachment).
-/// The buffer getter (§25.3.4.1) reads [[ViewedArrayBuffer]] directly.
+/// The buffer getter (§25.3.4.1) reads \[\[ViewedArrayBuffer\]\] directly.
 fn data_view_require_attached(
     ctx: &NativeContext<'_>,
     this: JsValue,

@@ -1,6 +1,6 @@
 //! Shape-transition and property-operation helpers for [`VmInner`].
 //!
-//! Split out of [`super::mod`] to keep that file under the
+//! Split out of [`super`] to keep that file under the
 //! project's 1000-line convention.  All APIs remain `pub(crate)` —
 //! call sites are unaffected by the move.
 
@@ -257,7 +257,7 @@ impl VmInner {
 
     // -- Native function helpers ---------------------------------------------
 
-    /// Helper: create a [`CallShape::CallableOnly`] native function object —
+    /// Helper: create a [`CallShape::CallableOnly`](value::CallShape::CallableOnly) native function object —
     /// callable with `Foo(...)`, `new Foo(...)` throws "`{name}` is not a
     /// constructor", refused by `admit_construct`
     /// (`ConstructAdmission::CallableOnlyNative`); a built-in has
@@ -274,7 +274,7 @@ impl VmInner {
         self.create_native_function_impl(name_id, func, super::value::CallShape::CallableOnly)
     }
 
-    /// Helper: create a [`CallShape::Ordinary`] native function object —
+    /// Helper: create a [`CallShape::Ordinary`](value::CallShape::Ordinary) native function object —
     /// accepts both `Foo(...)` and `new Foo(...)`.  ECMA-262 §10.3
     /// built-ins like `Array`, `Object`, `Error` and most legacy DOM
     /// pseudo-constructors land here.
@@ -287,7 +287,7 @@ impl VmInner {
         self.create_native_function_impl(name_id, func, super::value::CallShape::Ordinary)
     }
 
-    /// Helper: create a [`CallShape::ConstructorOnly`] native function
+    /// Helper: create a [`CallShape::ConstructorOnly`](value::CallShape::ConstructorOnly) native function
     /// object — `new Foo(...)` accepted, bare `Foo(...)` throws the
     /// canonical WebIDL §3.7.1 step 1.2 TypeError at the dispatch site.
     /// Used by every WebIDL Interface-object ctor + the core-VM Promise
@@ -305,7 +305,7 @@ impl VmInner {
         self.create_native_function_impl(name_id, func, super::value::CallShape::ConstructorOnly)
     }
 
-    /// Helper: create a [`CallShape::IllegalConstructor`] native function
+    /// Helper: create a [`CallShape::IllegalConstructor`](value::CallShape::IllegalConstructor) native function
     /// object — BOTH `new Foo(...)` and bare `Foo(...)` throw the
     /// canonical `"Failed to construct '{name}': Illegal constructor"`
     /// TypeError at the dispatch site (`admit_construct` / `call_dispatch`), per the WebIDL §3.7.1
@@ -413,7 +413,7 @@ impl VmInner {
     /// whose getter/setter share a single backend fn each, parametrized by
     /// `key_sid` via [`Self::create_native_function_bound`].  Mirrors
     /// [`Self::install_accessor_pair`] (`setter` is `Option` — a `None` setter
-    /// keeps the read-only [[Set]] semantics, vs. a no-op setter which would
+    /// keeps the read-only \[\[Set\]\] semantics, vs. a no-op setter which would
     /// suppress the strict-mode assignment TypeError) but threads the bound
     /// key, so an accessor *family* (e.g. event-handler IDL attributes)
     /// installs N real prototype accessors over one backend fn pair.

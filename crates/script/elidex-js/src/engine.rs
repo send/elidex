@@ -174,7 +174,7 @@ impl ElidexJsEngine {
 
 /// The one place `EvalResult`'s `outcome.is_err() <=> error.is_some()`
 /// pairing is built: a failure carries its message in `error`.  The message
-/// is [`VmInner::exception_text`] of the failure (one formatter for one
+/// is [`VmInner::exception_text`](crate::vm::VmInner::exception_text) of the failure (one formatter for one
 /// `VmError`), produced by the caller while the thrown value is still live
 /// (`drain_timers` does so at fire time).
 fn eval_result(r: Result<(), String>) -> EvalResult {
