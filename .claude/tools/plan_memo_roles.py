@@ -75,9 +75,8 @@ LICENSE_BEFORE = re.compile(
     # those positions -- it admits a digit and a single letter the bare pass
     # declines, and takes the same token otherwise -- so the case is not rare,
     # it is empty.  Measured both ways before deleting, and RE-RUNNABLE rather
-    # than a count that goes stale: drop this clause and run `--self-test`
-    # plus the #506 `--worklist` -- NO control turns red and the census is
-    # byte-identical -- and do the same to the `_TRAILING_NOUN` substitution
+    # than a count that goes stale: drop this clause and run the #506
+    # `--worklist` -- the census is byte-identical -- and do the same to the `_TRAILING_NOUN` substitution
     # at `3a9f61a0`, which was already dead there.  It is deleted rather than
     # ported because a clause nothing can reach reports coverage this rule
     # does not have.
@@ -122,7 +121,7 @@ LICENSE_AFTER = re.compile(phrase(
 # ⚠ AND IT CARRIES NO BOUNDARY OF ITS OWN.  `LICENSE_BEFORE` opens with
 # `BEFORE`, so `grandchild of 9z` is not the licensing phrase -- and that edge
 # is stated THERE, once.  Spelling it here as well would make this index a
-# second, silent statement of it: a mutant that dropped `BEFORE` from the
+# second, silent statement of it: a mutant (self-test removed in tooling review PR-3) that dropped `BEFORE` from the
 # pattern then survived, because the index went on rejecting the site the
 # pattern had stopped rejecting (measured, PR #510 R31-4).  A superset of the
 # starts is all this needs to be -- what it must never do is miss one -- and
@@ -313,7 +312,6 @@ def classify(m):
 # be authoritative.  Here it is merely ranked LOW and still printed.
 # --------------------------------------------------------------------------
 
-# "R22 gap" and "R22 ws roles" mutant rows find these compile lines by name.
 ROLE_ORDERING = re.compile(phrase(
     r"\b(?:before|after|first|second|prerequisite|gates?|gated|blocked|blocks|"
     r"depends?|dependent|deps|sequenced|order(?:ed|ing)?|precede|follows?|"

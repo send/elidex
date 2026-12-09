@@ -185,6 +185,9 @@
 # ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set
 #
+# (As of tooling review PR-3 no tracked command-shaped self-test uses this
+# contract; it stays for the next one.)
+#
 # A self-test that is a command rather than a unittest module enters as a thin
 # tracked `test_*.py` beside it (the wrapper). The contract:
 #   - the command's self-test is reached by the flag `--self-test` from a

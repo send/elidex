@@ -41,10 +41,8 @@ Every class here is ASCII by spelling (`\\b` / `\\w` / `\\d` are Unicode in
 a str pattern): `次のSlice C` has no Unicode word boundary before `Slice`,
 and both naming sites went unreported under `\\b` (PR #510 R9).
 
-The self-test's spelling sweep (`plan_memo_selftest_properties.py::
-id_spelling_sweep_control`) reads every other module's string constants
-for a second spelling of these classes; a reader that needs an ASCII
-alphanumeric boundary composes `ALNUM` rather than writing it.
+A reader that needs an ASCII alphanumeric boundary composes `ALNUM`
+rather than writing it.
 """
 
 import re
@@ -62,7 +60,7 @@ word boundary every anchor in these modules reads (through `BEFORE` /
 # terminal, assertion (b) never looked at the row's `Deps`, and the run exited
 # 0.  This is the id grammar's file because that is where the other "spelled
 # once and every reader composes it" constants already live (`BEFORE` / `AFTER`
-# / `ALNUM`), and `id_spelling_sweep_control` is the precedent for enforcing it.
+# / `ALNUM`).
 DASH = "\u2014\u2013-"                      # em dash, en dash, hyphen-minus
 DASH_CLASS = "[" + DASH + "]"
 
@@ -70,8 +68,7 @@ BEFORE = "(?<!%s)" % ALNUM
 AFTER = "(?!%s)" % ALNUM
 """The ASCII word boundary, as the two lookarounds that spell it -- the ONE
 composition every reader outside this module uses, so no other module writes
-the class (`plan_memo_selftest_properties.id_spelling_sweep_control` sweeps for
-exactly that).  `\\b` is NOT it: it is Unicode in a str pattern (`次のSlice C`
+the class.  `\\b` is NOT it: it is Unicode in a str pattern (`次のSlice C`
 has no boundary before `Slice`), and under `re.ASCII` it still counts `_` as a
 word character where this grammar does not."""
 
@@ -137,8 +134,7 @@ this alternation.  Every composer that reads "a row id here" composes
 `ROW_ID`; a composer built on `SHORT_ID` alone read the slug form of the
 same position as prose -- the marker attributed to a slug row made that
 row an umbrella, no attribution finding, a wrong census, exit 0 (PR #510
-R20; the R14 spelling sweep reads spellings, not kind coverage -- the
-self-test's `row_kind_coverage_control` is the kind half)."""
+R20)."""
 
 ROW_ID = "(?:%s)" % "|".join(dict(KINDS)[k] for k in ROW_KINDS)
 """The ONE "a row id" alternation, in `KINDS` order (slug before short: the
@@ -173,8 +169,6 @@ def balanced(m, tag=""):
 # each begin with a fixed character (`#`, `[`, an ASCII alphanumeric), makes
 # every position the engine rejects cost O(1); the decoration is then WALKED
 # outward from the core it belongs to, once (`_decor_start` / `_decor_end`).
-# `plan_memo_selftest_properties.leading_run_scan_control` is the sweep that
-# reports the retired shape wherever it is written next.
 _CORE = re.compile("|".join("(?P<%s>%s)" % kv for kv in KINDS))
 _KIND = {kind: re.compile(core) for kind, core in KINDS}
 
@@ -277,11 +271,9 @@ def tokens(text, pos=0, endpos=None):
     a character of the text is walked by at most one of them, so the scan is
     linear in the text and not in the runs inside it.
 
-    IT READS THE SAME LANGUAGE, which is a claim and not a hope: the
-    self-test's `id_scan_grammar_agreement_control` runs this scan and
-    `decorated_id`'s own composition over an exhaustively generated corpus of
-    decoration and id characters and requires every token -- kind, id, both
-    extents and both decorations -- to be identical."""
+    IT READS THE SAME LANGUAGE as `decorated_id`'s own composition: every
+    token -- kind, id, both extents and both decorations -- is meant to be
+    identical (no test pins this since the self-test was cut, PR-3)."""
     hi = len(text) if endpos is None else endpos
     lo = pos
     for m in _CORE.finditer(text, pos, hi):
