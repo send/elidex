@@ -9,9 +9,11 @@
 #
 # The Python half (driver, per-member loader, complement checks) is
 # scripts/python_suites_driver.py and the offline guard is
-# scripts/python_suites_guard.py, both copied below (a missing one stops the
-# run), so the procedure has one home, this header. They need the pinned
-# interpreter's standard library and nothing else.
+# scripts/python_suites_guard.py. The bash part ends by `exec`-ing the driver,
+# which makes the temporary directory, copies itself and the guard into it (a
+# missing one stops the run) and owns it (INTERRUPTION below), so the
+# procedure has one home, this header.
+# They need the pinned interpreter's standard library and nothing else.
 #
 # ----------------------------------------------------------------------------
 # THE PROCEDURE (one way for a suite to enter)
@@ -54,15 +56,24 @@
 #        `.py` puts it under (b)'s predicate.
 #    A tracked `.py` -- member or not -- that does not parse under the running
 #    interpreter fails, naming it.
-# 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER
-#    runs in its own interpreter (the loader), NON-recursively, one at a time in (root,
-#    member) order: the loader imports exactly that one member, loaded from its PATH
-#    under a module name that is not its stem (sys.path[0] = the member's root, cwd =
-#    the repository root); a member that does not come from its own path fails,
-#    naming both. The loader never walks a directory. A member's output is followed
-#    by its verdict line and its time line. A loader that ends without a result fails
-#    that member alone, by name; the other members still run. Every loader runs under
-#    the offline regime below.
+# 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER runs
+#    in its own interpreter (the loader), NON-recursively: the loader imports exactly
+#    that one member, loaded from its PATH under a module name that is not its stem
+#    (sys.path[0] = the member's root, cwd = the repository root); a member that does
+#    not come from its own path fails, naming both. The loader never walks a
+#    directory. At most J loaders run at once, started in (root, member) order. J is
+#    PYSUITES_JOBS when set (a positive decimal integer of at most six digits,
+#    else the run fails naming it), otherwise half the CPUs this process may use
+#    (at least 1); never more than the set. PYSUITES_JOBS is the driver's alone:
+#    no loader sees it. A member's
+#    output (stdout and stderr, its children's included) is held until every member
+#    before it in that order has been reported, then printed as one block followed by
+#    its verdict line and its time line, so the report does not depend on J or on
+#    which member finishes first. A loader that ends without a result fails that
+#    member alone, by name; the other members still run. A member writes only under
+#    its own tempfile directory and binds only (host, 0): no fixed path, port or lock
+#    name, since up to J members run at once. Every loader runs under the offline
+#    regime below.
 # 5. Every member contributes at least one test that executed and passed, else
 #    the run fails naming the file. A test counts only if it executed and
 #    passed: a failure, an error, a skip, an expected failure or an unexpected
@@ -118,6 +129,60 @@
 # loader and every child outside the class, over the functions listed above.
 #
 # ----------------------------------------------------------------------------
+# INTERRUPTION
+#
+# The last step of this script is `exec`: from then on the process the caller
+# launched IS the Python driver, and the driver makes the temporary directory
+# and is the one to remove it. The loaders run in the driver's own process
+# group -- the caller's -- so whatever the caller or a supervisor sends to that
+# group (a terminal's Ctrl-C; Claude Code's TaskStop: SIGTERM, then a kill
+# about 1.5 s later) reaches the driver and every loader directly. The driver
+# and each loader treat SIGINT, SIGTERM and SIGHUP alike (one that was ignored
+# when the run started stays ignored, except that a loader always takes
+# SIGTERM): the first raises KeyboardInterrupt, once, and later ones are
+# ignored, so the cleanup it starts is not cut short by a second signal. In a
+# loader the member's own cleanup then runs (its `finally` blocks and the
+# current test's doCleanups). In the driver -- on a stop signal or any other
+# exception -- no further loader starts; each loader still running gets SIGTERM
+# by its PID, then SIGKILL if it has not ended within a grace period, and is
+# reaped; only then is the directory removed. A run a stop signal ended has
+# reported the members released so far, fails with one line saying it was
+# stopped, and exits 1. A member that starts a process in a session or group
+# of its own stops it in a `finally` or an `addCleanup` of the test that
+# started it.
+# THE STATED LIMITS (this part is kept simple on purpose; each is fixed when
+# it hurts):
+# - SIGKILL to the driver alone leaves its loaders running until their members
+#   end, and the directory behind.
+# - A supervisor that kills the group soon after its first signal (TaskStop:
+#   about 1.5 s) cuts short any cleanup that takes longer; the directory may
+#   stay.
+# - A signal sent to the driver's PID alone is passed on to the loaders' PIDs
+#   only: a member's children are stopped by their member's cleanup or not at
+#   all. A process a member moved to a session or group of its own gets no
+#   signal, whoever was signalled.
+# - On KeyboardInterrupt a loader runs only the current test's cleanups:
+#   tearDown and the class and module fixtures are not run.
+# - A run that ends normally stops nothing: a child a finished member left
+#   behind runs on.
+# - SIGQUIT is not handled (the default action for the whole group; the
+#   directory stays). A stop signal the caller had blocked is never seen. A
+#   second stop signal does not shorten the grace period.
+# - A stop signal that arrives in the instant between a loader's start and the
+#   driver recording it, or while the driver is already stopping its loaders
+#   for an exception of its own, can leave a loader running until its member
+#   ends.
+# - A stop signal that arrives while the driver is outside its stop handling
+#   (making or removing the directory, or after the last member was reported)
+#   ends it with a traceback and exit 130; the directory may stay.
+# - A member's async cleanups (`addAsyncCleanup`, coroutine cleanups of an
+#   IsolatedAsyncioTestCase) do not run on KeyboardInterrupt: the test's
+#   event loop is already closed.
+# - A process a loader's cleanup starts inherits the stop signals ignored
+#   (SIGINT, SIGTERM, SIGHUP); stopping it takes SIGKILL.
+# - What a GitHub Actions cancel sends is not measured.
+#
+# ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set
 #
 # A self-test that is a command rather than a unittest module enters as a thin
@@ -141,7 +206,7 @@
 # Step 3(b) checks the naming clause; the other clauses are the wrapper's own
 # test body, reviewed in the wrapper's PR.
 #
-# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,ci}.py
+# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,sched,interrupt,ci}.py
 # (set members, so they run here too, with the helper modules python_suites_fixtures.py /
 # python_suites_readers.py, which are not members; none ever runs this driver on the live tree --
 # only on scratch repositories). `scripts/test_python_pin.py` (Step 1's reader and refusal)
@@ -184,8 +249,7 @@ fi
 # kill). Its stderr is shown live and teed to a temp file; the trap is installed first so an
 # interrupt does not leave the file behind. (bash 3.2: no `wait` on a process substitution.)
 pin_err=""
-tmp=""
-trap 'rm -rf ${tmp:+"$tmp"} ${pin_err:+"$pin_err"}' EXIT
+trap 'rm -f ${pin_err:+"$pin_err"}' EXIT
 if ! pin_err="$(mktemp "${TMPDIR:-/tmp}/python-suites-pin.XXXXXX")"; then
   pin_err=""
   echo "python-suites: FAIL pin: cannot create a temp file under ${TMPDIR:-/tmp}" >&2
@@ -212,21 +276,17 @@ case "$pin_last" in
 esac
 echo "python-suites: python3 -VV: $(python3 -VV 2>&1 | tr '\n' ' ')"
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/python-suites.XXXXXX")"
-mkdir "$tmp/driver" "$tmp/guard"
-
 driver_src="$root/scripts/python_suites_driver.py"
-# Fail closed: no member loads without the driver from its tracked file.
-if [ ! -f "$driver_src" ] || ! cp "$driver_src" "$tmp/driver/python_suites.py"; then
+# Fail closed: no member loads without the driver from its tracked file. The driver
+# copies itself and the guard into the directory it makes (header, INTERRUPTION).
+if [ ! -f "$driver_src" ]; then
   echo "python-suites: FAIL driver: cannot install the driver from $driver_src -- refusing to run" >&2
   exit 1
 fi
 
-guard_src="$root/scripts/python_suites_guard.py"
-# Fail closed (header, Behaviour half).
-if [ ! -f "$guard_src" ] || ! cp "$guard_src" "$tmp/guard/sitecustomize.py"; then
-  echo "python-suites: FAIL guard: cannot install the offline guard from $guard_src -- refusing to run unguarded" >&2
-  exit 1
-fi
-
-python3 -I "$tmp/driver/python_suites.py" run "$root" "$tmp"
+# The last step (header, INTERRUPTION): the driver replaces this shell, so the PID
+# the caller started is the driver's and the trap above never runs after this line;
+# it only cleans up a failure before it. What the shell alone holds goes first.
+rm -f "$pin_err"
+pin_err=""
+exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"

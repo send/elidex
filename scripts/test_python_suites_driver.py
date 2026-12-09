@@ -60,23 +60,39 @@ class TestDriverPins(DriverCase, unittest.TestCase):
             assert hit is not None
             self.assertGreater(int(hit.group(1)), 0)
 
-    def test_G15_guard_file_missing_refuses_to_run(self):
-        # G15: the offline guard is copied from scripts/python_suites_guard.py: without it the
-        # run is refused before any member loads, never run unguarded (Q1 is the control).
+    def refused_scene(self, missing, named):
+        # A run whose tracked file `missing` is gone is refused before any member loads: exit 1
+        # exactly (not a signal's death, not 128 + N), the FAIL line naming `named`, and nothing left
+        # in the scene's TMPDIR -- the driver removed the directory it made, the shell its pin file
+        # (PR-b plan §6.1).
         s = self.scratch({"test_top.py": PASSING})
-        (s.dir / "scripts" / "python_suites_guard.py").unlink()
-        code, out = s.run()
-        self.assertRed((code, out), "guard: cannot install the offline guard")
+        (s.dir / missing).unlink()
+        tmpdir = self.tmpdir("python-suites-pin-tmp-")
+        code, out = s.run({"TMPDIR": str(tmpdir)})
+        self.assertEqual(code, 1, out)
         self.assertNotIn("member(s) in", out)
+        self.assertRed((code, out), named)
+        self.assertEqual(sorted(os.listdir(tmpdir)), [], out)
+
+    def guard_missing_scene(self):
+        # G15: the driver copies the offline guard from scripts/python_suites_guard.py into the
+        # directory it makes: without it the run is refused, never run unguarded (Q1 is the control).
+        self.refused_scene("scripts/python_suites_guard.py", "guard: cannot install the offline guard")
+
+    def test_G15_guard_file_missing_refuses_to_run(self):
+        self.guard_missing_scene()
+
+    def test_SM35_SM36_mutants_are_killed(self):
+        # SM35: a failed copy does not stop the run; SM36: it exits 1 leaving the directory behind
+        # (python_suites_fixtures.SM_MUTANTS).
+        for mid in ("SM35", "SM36"):
+            with self.subTest(mid=mid):
+                self.assertMutantKilled(mid, self.guard_missing_scene)
 
     def test_G16_driver_file_missing_refuses_to_run(self):
-        # G16: the driver is copied from scripts/python_suites_driver.py: without it the run is
-        # refused before any member loads (Q1 is the control).
-        s = self.scratch({"test_top.py": PASSING})
-        (s.dir / fixtures.DRIVER_PY.relative_to(fixtures.REPO)).unlink()
-        code, out = s.run()
-        self.assertRed((code, out), "driver: cannot install the driver")
-        self.assertNotIn("member(s) in", out)
+        # G16: the shell checks scripts/python_suites_driver.py is there before it `exec`s it;
+        # without it the run is refused (Q1 is the control).
+        self.refused_scene(str(fixtures.DRIVER_PY.relative_to(fixtures.REPO)), "driver: cannot install the driver")
 
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(

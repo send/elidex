@@ -1,6 +1,7 @@
-# The python-suites offline guard. scripts/python-suites.sh copies this file to
-# `sitecustomize.py` in the guard directory, installed through PYTHONPATH; it
-# runs at interpreter startup, before any member loads.
+# The python-suites offline guard. The python-suites driver's install()
+# (scripts/python_suites_driver.py) copies this file to `sitecustomize.py` in the
+# guard directory of the run's temporary directory, installed through
+# PYTHONPATH; it runs at interpreter startup, before any member loads.
 import os
 import sys
 

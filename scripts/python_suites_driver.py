@@ -1,6 +1,21 @@
-# The python-suites driver. scripts/python-suites.sh copies this file to
-# python_suites.py in its temp driver directory and runs it from there.
+# The python-suites driver. scripts/python-suites.sh exec's this file; it copies itself to
+# driver/python_suites.py in the temporary directory it makes, and each loader runs that copy.
 """Python half of scripts/python-suites.sh -- see that file's header."""
+
+import signal
+import sys
+
+# Header INTERRUPTION: the stop signals. The driver (`run`) and every loader (`load`) take the
+# first one as KeyboardInterrupt, once (`catch_stops`); nothing is blocked.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+if sys.argv[1:2] == ["run"] and len(sys.argv) == 3:  # `run ROOT`, read from argv alone
+    # The bytes each loader runs (driver/python_suites.py in the run's directory), read once.
+    try:
+        with open(__file__, "rb") as _f:
+            SOURCE = _f.read()
+    except OSError:
+        SOURCE = None
 
 import ast
 import importlib.util
@@ -8,8 +23,10 @@ import inspect
 import json
 import os
 import posixpath
+import re
+import shutil
 import subprocess
-import sys
+import tempfile
 import time
 import traceback
 import unittest
@@ -36,6 +53,13 @@ REGIME_KEYS = (
     "XDG_CACHE_HOME",
 )
 MEMBER_MODULE_PREFIX = "python_suites_member_"
+# Header step 4: the one override of J, read and checked here and never passed to a loader.
+JOBS_VAR = "PYSUITES_JOBS"
+JOBS_RE = re.compile(r"[1-9][0-9]{0,5}")
+# Header INTERRUPTION: the grace (driver-defined) between the SIGTERM to each running loader
+# and its SIGKILL.
+GRACE = 5.0
+POLL = 0.05
 
 
 def say(msg):
@@ -243,7 +267,7 @@ def held_proxy_socket():
     neither SO_REUSEADDR nor SO_REUSEPORT (no setsockopt; not socket.create_server,
     which CPython makes set SO_REUSEADDR off Windows), never listening. The caller
     closes it at the run's end. The driver's claim is that no connection to the port
-    succeeds in between ([C4]: measured on macOS; Linux pending the Ra2 run)."""
+    succeeds in between ([C4]: measured on macOS; on Linux by PR #915's Ra2 run, all 8 ECONNREFUSED)."""
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -267,12 +291,118 @@ def regime_env(base, guard_dir, port, cache_dir):
     return env
 
 
-def run(root, tmp):
+def jobs_setting(n):
+    """(J, source) for a set of n members, or (None, failure) for a bad override."""
+    raw = os.environ.get(JOBS_VAR)
+    if raw is not None and not JOBS_RE.fullmatch(raw):
+        return None, "%s=%r is not a positive decimal integer of at most six digits" % (JOBS_VAR, raw)
+    if raw is not None:
+        j, source = int(raw), JOBS_VAR
+    else:
+        cpus = os.process_cpu_count()
+        j, source = max(1, (cpus or 0) // 2), "process_cpu_count()=%s" % cpus
+    return min(j, n), source
+
+
+def _stop(signum, frame):
+    """The first stop signal: KeyboardInterrupt, once. Later ones are ignored, so the cleanup
+    it starts is not cut short."""
+    for s in STOP_SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
+def catch_stops(always=()):
+    """Header INTERRUPTION: `_stop` for every stop signal that was not ignored at start, and
+    for those in `always` even so."""
+    for s in STOP_SIGNALS:
+        if s in always or signal.getsignal(s) is not signal.SIG_IGN:
+            signal.signal(s, _stop)
+
+
+def stop_loaders(procs):
+    """Header INTERRUPTION, on the driver's way out by an exception: SIGTERM to each loader still
+    running (by PID, through Popen, which never signals a reaped one), up to GRACE for them to
+    end, SIGKILL to the rest, and every one reaped."""
+    for proc in procs:
+        proc.terminate()
+    deadline = time.monotonic() + GRACE
+    for proc in procs:
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def _read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def install(root, tmp):
+    """The driver's copy of itself and the guard's, into the run's directory `tmp`: the FAIL text
+    of the first that fails (fail closed), else None. Each loader runs the driver's copy."""
+    guard_src = os.path.join(root, "scripts", "python_suites_guard.py")
+
+    def put(sub, name, data, refusal, src):
+        try:
+            if data is None:
+                raise OSError("unreadable when the driver started")
+            os.mkdir(os.path.join(tmp, sub))
+            with open(os.path.join(tmp, sub, name), "xb") as f:
+                f.write(data)
+        except OSError:
+            return refusal % src
+        return None
+
+    try:
+        guard = _read(guard_src)
+    except OSError:
+        guard = None  # put() refuses it the same way
+    return put(
+        "driver", "python_suites.py", SOURCE, "driver: cannot install the driver from %s -- refusing to run", __file__
+    ) or put(
+        "guard", "sitecustomize.py", guard, "guard: cannot install the offline guard from %s -- refusing to run unguarded", guard_src
+    )
+
+
+def run(root):
+    """Header INTERRUPTION: the driver makes the run's directory and removes it at every ending,
+    after `schedule` has stopped and reaped its loaders. A run a stop signal ended fails with
+    one line and exits 1."""
+    # An inherited SIG_IGN would have the kernel reap the loaders, and Popen would then read
+    # every exit status as 0.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    catch_stops()
+    tmp = None
+    code = 1
+    try:
+        tmp = tempfile.mkdtemp(prefix="python-suites.", dir=os.environ.get("TMPDIR") or "/tmp")
+        failure = install(root, tmp)
+        if failure is not None:
+            print("%s FAIL %s" % (PREFIX, failure), file=sys.stderr, flush=True)
+        else:
+            code = schedule(root, tmp)
+    except KeyboardInterrupt:
+        code = 1
+        say("FAIL run: stopped by a signal before every member was reported")
+    finally:
+        if tmp is not None:  # only the directory this run made
+            shutil.rmtree(tmp, ignore_errors=True)
+    return code
+
+
+def schedule(root, tmp):
     failures = []
 
     members = git_lines(root, "ls-files", "-z", "--", MEMBER_PATHSPEC)
     if not members:
         say("FAIL set: git ls-files '%s' is empty -- nothing to run" % MEMBER_PATHSPEC)
+        return 1
+    jobs, source = jobs_setting(len(members))
+    if jobs is None:
+        say("FAIL jobs: " + source)
         return 1
     all_py = git_lines(root, "ls-files", "-z", "--", ALL_PY_PATHSPEC)
     outside = sorted(set(members) - set(all_py))
@@ -295,69 +425,126 @@ def run(root, tmp):
     roots = {}
     for m in members:
         roots.setdefault(posixpath.dirname(m), []).append(m)
+    order = [(rdir, m) for rdir, rmembers in sorted(roots.items()) for m in sorted(rmembers)]
     say(
         "%d member(s) in %d root(s); %d tracked .py parsed"
         % (len(members), len(roots), len(trees))
     )
+    say("jobs %d (%s)" % (jobs, source))
 
     guard_dir = os.path.join(tmp, "guard")
-    script = os.path.abspath(__file__)
+    script = os.path.join(tmp, "driver", "python_suites.py")  # install() wrote it
+    base = dict(os.environ)
+    base.pop(JOBS_VAR, None)  # the driver's alone (header step 4)
     total = 0
     started = time.monotonic()
+    live = {}  # k -> (loader, start time) while it runs, at most `jobs`
+    done = {}  # k -> (exit status, seconds) once its loader has ended; not yet reported
+    shown = None  # the root whose heading was shown last
+
+    def member_file(k, stem, ext=""):
+        """Member k's file (or directory) in the run's directory."""
+        return os.path.join(tmp, "%s-%d%s" % (stem, k, ext))
+
+    def heading(k):
+        rdir = order[k][0]
+        nonlocal shown
+        if shown != rdir:
+            shown = rdir
+            say("root %s (%d member(s))" % (rdir or ".", len(roots[rdir])))
+
+    def block(k):
+        with open(member_file(k, "block", ".txt"), "rb") as f:
+            data = f.read()
+        if data and not data.endswith(b"\n"):
+            data += b"\n"
+        sys.stdout.flush()
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+
+    def start(k):
+        rdir, m = order[k]
+        cache_dir = member_file(k, "xdg-cache")
+        os.mkdir(cache_dir)
+        out = member_file(k, "result", ".json")
+        env = regime_env(base, guard_dir, port, cache_dir)
+        with open(member_file(k, "block", ".txt"), "ab") as f:  # O_APPEND guarantees appending only for writes through this descriptor (inherited by the loader and its children); a child that reopens /dev/stdout by path gets a new description and may truncate or overwrite
+            proc = subprocess.Popen(
+                [sys.executable, script, "load", root, rdir, out, m],
+                env=env,
+                cwd=root,
+                stdout=f, stderr=subprocess.STDOUT,
+            )
+        live[k] = (proc, time.monotonic())
+
+    def release(k):
+        """Member k's heading (if its root's is not out yet), its block, its verdict line and its
+        time line."""
+        nonlocal total
+        m = order[k][1]
+        out = member_file(k, "result", ".json")
+        returncode, elapsed = done.pop(k)
+        heading(k)
+        block(k)
+        result = None
+        wrote = returncode == 0 and os.path.exists(out)
+        if wrote:
+            try:
+                with open(out) as f:
+                    result = json.load(f).get(m)
+            except (OSError, ValueError, AttributeError):
+                result = None  # unreadable or not a dict: the member fails, the run goes on
+        if not (
+            isinstance(result, dict)
+            and isinstance(result.get("passed"), int)
+            and isinstance(result.get("problems"), list)
+        ):
+            result = None
+        if result is None:
+            failures.append(
+                "%s: no result from the loader" % m
+                if wrote
+                else "%s: loader exited %d without a result" % (m, returncode)
+            )
+            verdict = "FAIL " + failures[-1]
+        else:
+            failures.extend(result["problems"])
+            if result["passed"] == 0:
+                failures.append("%s: no test executed and passed (step 5)" % m)
+            total += result["passed"]
+            verdict = "%s %s: %d test(s) passed" % (
+                "ok  " if result["passed"] and not result["problems"] else "FAIL",
+                m,
+                result["passed"],
+            )
+        say(verdict)
+        say("time %s %.1f" % (m, elapsed))
+
+    def collect():
+        """Move the loaders that have ended from `live` to `done`."""
+        for k, (proc, t0) in list(live.items()):
+            status = proc.poll()
+            if status is not None:
+                done[k] = (status, time.monotonic() - t0)
+                del live[k]
+
     holder = held_proxy_socket()
     try:
         port = holder.getsockname()[1]
-        k = 0
-        for rdir, rmembers in sorted(roots.items()):
-            say("root %s (%d member(s))" % (rdir or ".", len(rmembers)))
-            for m in sorted(rmembers):
-                cache_dir = os.path.join(tmp, "xdg-cache-%d" % k)
-                os.mkdir(cache_dir)
-                out = os.path.join(tmp, "result-%d.json" % k)
-                k += 1
-                env = regime_env(os.environ, guard_dir, port, cache_dir)
-                sys.stdout.flush()
-                sys.stderr.flush()
-                t0 = time.monotonic()
-                proc = subprocess.run(
-                    [sys.executable, script, "load", root, rdir, out, m],
-                    env=env,
-                    cwd=root,
-                )
-                elapsed = time.monotonic() - t0
-                result = None
-                wrote = proc.returncode == 0 and os.path.exists(out)
-                if wrote:
-                    try:
-                        with open(out) as f:
-                            result = json.load(f).get(m)
-                    except (OSError, ValueError, AttributeError):
-                        result = None  # unreadable or not a dict: the member fails, the run goes on
-                if not (
-                    isinstance(result, dict)
-                    and isinstance(result.get("passed"), int)
-                    and isinstance(result.get("problems"), list)
-                ):
-                    result = None
-                if result is None:
-                    failures.append(
-                        "%s: no result from the loader" % m
-                        if wrote
-                        else "%s: loader exited %d without a result" % (m, proc.returncode)
-                    )
-                    verdict = "FAIL " + failures[-1]
-                else:
-                    failures.extend(result["problems"])
-                    if result["passed"] == 0:
-                        failures.append("%s: no test executed and passed (step 5)" % m)
-                    total += result["passed"]
-                    verdict = "%s %s: %d test(s) passed" % (
-                        "ok  " if result["passed"] and not result["problems"] else "FAIL",
-                        m,
-                        result["passed"],
-                    )
-                say(verdict)
-                say("time %s %.1f" % (m, elapsed))
+        nxt = rel = 0  # the next member to start / to report
+        # One pass: the wait, the ends seen and released, the free slots filled.
+        while rel < len(order):
+            time.sleep(POLL)
+            collect()
+            while rel in done:
+                release(rel)
+                rel += 1
+            while nxt < len(order) and len(live) < jobs:
+                start(nxt)
+                nxt += 1
+    except BaseException:  # a stop signal (KeyboardInterrupt) or a failure of the driver's own
+        stop_loaders([proc for proc, _ in live.values()])
+        raise
     finally:
         holder.close()
 
@@ -384,6 +571,11 @@ class _Result(unittest.TestResult):
         self.modname = modname
         self.passed = 0
         self.problems = []
+        self.current = None  # the test last started
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.current = test
 
     def _name(self, test):
         tid = test.id()
@@ -465,6 +657,12 @@ def _flatten(suite):
 def load(root, rdir, out, member):
     import socket
 
+    # Header INTERRUPTION: the first stop signal is KeyboardInterrupt in the member, so its own
+    # cleanup runs. SIGTERM always: it is what the driver stops a loader with.
+    catch_stops(always=(signal.SIGTERM,))
+    # stdout is the member's block file: line-buffered like stderr, so their lines keep their order
+    # and a loader that dies by a signal loses no finished line.
+    sys.stdout.reconfigure(line_buffering=True)
     if getattr(socket, GUARD_MARK, 0) != 1:
         say(
             "FAIL %s: the offline guard is not installed exactly once"
@@ -524,6 +722,9 @@ def load(root, rdir, out, member):
             sys.stdout.write(e)
         suite.run(r)
     except KeyboardInterrupt:
+        # unittest re-raises KeyboardInterrupt before the test's doCleanups(): run them here.
+        if r.current is not None:
+            r.current.doCleanups()
         raise
     except BaseException:
         tb = traceback.format_exc()
@@ -538,11 +739,11 @@ def load(root, rdir, out, member):
 
 
 def main(argv):
-    if argv[:1] == ["run"] and len(argv) == 3:
-        return run(argv[1], argv[2])
+    if argv[:1] == ["run"] and len(argv) == 2:
+        return run(argv[1])
     if argv[:1] == ["load"] and len(argv) == 5:
         return load(argv[1], argv[2], argv[3], argv[4])
-    say("FAIL usage: python_suites.py run ROOT TMP | load ROOT RDIR OUT MEMBER")
+    say("FAIL usage: python_suites.py run ROOT | load ROOT RDIR OUT MEMBER")
     return 2
 
 
