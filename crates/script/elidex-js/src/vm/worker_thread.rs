@@ -250,7 +250,7 @@ fn drain_outgoing(vm: &mut Vm, channel: &WorkerChannel) {
 /// Resolve a human-readable message for an uncaught worker-script error
 /// (WHATWG HTML §10.2.5 — the `message` of the `error` event). For a thrown
 /// `Error` instance, read its `message` property (the VM is still live after
-/// the failed `eval`); for everything else fall back to the [`VmError`]'s own
+/// the failed `eval`); for everything else fall back to the [`VmError`](super::value::VmError)'s own
 /// diagnostic message.
 fn uncaught_error_message(vm: &mut Vm, error: &super::value::VmError) -> String {
     use super::value::{JsValue, PropertyKey, VmErrorKind};

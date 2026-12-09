@@ -80,7 +80,7 @@ pub enum Mutation {
     },
     /// Set the text content of a text node.
     ///
-    /// Currently only updates the [`TextContent`](elidex_ecs::TextContent)
+    /// Currently only updates the [`TextContent`]
     /// component directly. Full DOM `textContent` setter semantics for
     /// element nodes (removing all children and inserting a single text
     /// node) will be implemented in a later milestone.

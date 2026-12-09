@@ -1,7 +1,7 @@
 //! ECMA-262 §21.4 Date objects — constructor, statics, and prototype methods.
 //!
 //! The `[[DateValue]]` internal slot lives directly in
-//! [`ObjectKind::Date`](super::value::ObjectKind::Date) as an `f64` time value
+//! [`ObjectKind::Date`] as an `f64` time value
 //! (milliseconds since the Unix epoch, or `NaN` for an Invalid Date). See
 //! [`algorithms`] for the §21.4.1 time-value math and the **UTC-baseline**
 //! rationale.

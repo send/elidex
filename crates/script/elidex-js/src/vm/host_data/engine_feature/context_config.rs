@@ -139,7 +139,7 @@ impl HostData {
     /// Install the document's security origin (WHATWG HTML §7.1.1).  The
     /// embedder's load path computes it (`SecurityOrigin::from_url`, or the
     /// opaque sandbox origin via the shell's `apply_sandbox_origin`)
-    /// and installs it before scripts run; [`super::VmInner::document_origin`]
+    /// and installs it before scripts run; [`VmInner::document_origin`](crate::vm::VmInner::document_origin)
     /// reads it (falling back to the `current_url`-derived origin when unset).
     pub(crate) fn set_origin(&mut self, origin: elidex_plugin::SecurityOrigin) {
         self.document_origin_override = Some(origin);
@@ -147,13 +147,13 @@ impl HostData {
 
     /// The installed document-origin override, if any.  `None` ⇒ the
     /// resolver derives the origin from `current_url`
-    /// (see [`super::VmInner::document_origin`]).
+    /// (see [`VmInner::document_origin`](crate::vm::VmInner::document_origin)).
     pub(crate) fn document_origin_override(&self) -> Option<&elidex_plugin::SecurityOrigin> {
         self.document_origin_override.as_ref()
     }
 
     /// The per-VM stable opaque fallback origin (see the field docs) — used
-    /// by [`super::VmInner::document_origin`] for the no-override +
+    /// by [`VmInner::document_origin`](crate::vm::VmInner::document_origin) for the no-override +
     /// opaque-`current_url` case so the origin stays identity-stable.
     pub(crate) fn fallback_opaque_origin(&self) -> &elidex_plugin::SecurityOrigin {
         &self.fallback_opaque_origin
