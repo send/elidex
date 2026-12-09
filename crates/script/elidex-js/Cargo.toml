@@ -13,13 +13,11 @@ categories = ["web-programming", "parsing"]
 [features]
 default = []
 # A1 Web-API core/compat gate (independent of `engine`, additive — NOT
-# implied-by `engine`, so an `App`-profile build can select `engine` alone to
-# compile the compat shims out). A *browser* embedder must enable `engine` +
-# `compat-webapi` together; when `compat-webapi` is off the VM applies a hard
-# ceiling that excludes every `Legacy` Web/DOM API regardless of the runtime
-# `EngineMode` (see `vm/init.rs`). No such embedder wires `elidex-js` yet — the
-# shell still runs the boa engine (S5 cutover pending) — so today this feature
-# is exercised only via `--all-features` (CI) and the VM's own tests.
+# implied-by `engine`, so a build can select `engine` alone to compile the compat
+# shims out). The profiles built from these features are declared in
+# `[package.metadata.elidex.feature-profiles]` below. When `compat-webapi` is off
+# the VM applies a hard ceiling that excludes every `Legacy` Web/DOM API
+# regardless of the runtime `EngineMode` (see `vm/init.rs`).
 #
 # A2 demotes the Web Storage family into `Legacy`, so `compat-webapi` now also
 # (a) compile-gates the in-`elidex-js` storage glue (`vm/host/storage*.rs` +
@@ -222,6 +220,14 @@ required-features = ["engine"]
 name = "dom_collection"
 harness = false
 required-features = ["engine"]
+
+# The feature profiles this member is built in; `crates/tools/elidex-feature-profiles`
+# derives the CI rows (clippy + rustdoc) from this table.
+[package.metadata.elidex.feature-profiles.profiles.app]
+features = ["engine"]
+
+[package.metadata.elidex.feature-profiles.profiles.browser]
+features = ["engine", "compat-webapi"]
 
 [lints]
 workspace = true

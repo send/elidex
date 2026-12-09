@@ -44,8 +44,8 @@
 | I | tracked_tool_config (+ test) | tracked な道具の設定が `python` を名指してよい場所 (T5) | #586、#601 | AI | 0.3 s | 293 / 839 / – | 検査は**残す** (軽い。Q1 次第で CI の外へ)。test は smoke に縮める (≈ −0.6k 行) | pin を迂回した設定は tools job の版のずれとして現れる |
 | J1–J5 | 層の trip-wire (layout-box-reader + allowlist、native-ctor-guard、wasm-runtime、wasm-vm) と driver `trip-wires.sh` | `crates/` の crate / 層の境界 | #488、#496、#248 / #250 / #615、#239、#246 | **E、tier (1)** | 計 ≈3.5 s mac | ≈1.0k / 小 / tsv 134 | **残す、変えない** | レビューだけ |
 | J6 | `check-fixture-boundary.sh` | `elidex-ecs` の `fixtures` feature は dev-dependencies からだけ | #608 | **E、tier (1)** | 0.9 s | 36 | **残す** | なし |
-| K | `doc-changed.sh`、`ci-sweep.sh` | rustdoc の fast path、`target/` の掃除 | – | どちらでもない (開発の使い勝手) | mise だけ | 70 | **そのまま** | CI の `doc` job |
-| L | `.github` (ci.yml の job、audit、codeql、dependabot、pin した action) | check / doc / deny / codeql / dependabot / pin。`tools` job と `CI result` は AI 側の family も運ぶ | Phase 0、#69 / #70 / #540、#435 / #682、#871 / #904 | E。`CI result` の集約は **tier (1)** | – | 608 | **残す**。`tools` と `trip-wires` の always-run は保つ (PM 1664)。AI 側の member が減っても job の形は変えない | main-protection が `CI result` を要求 (ruleset は今回読み直していない) |
+| K | `doc-changed.sh`、`ci-sweep.sh` | rustdoc の fast path、`target/` の掃除 | – | どちらでもない (開発の使い勝手) | mise だけ | 70 | **そのまま** | CI の `doc` job (改訂の注記: CI の `doc` job は PR-M1 で退役、local の `doc-changed.sh` は残す (PM 1672)) |
+| L | `.github` (ci.yml の job、audit、codeql、dependabot、pin した action) | check / doc / deny / codeql / dependabot / pin。`tools` job と `CI result` は AI 側の family も運ぶ | Phase 0、#69 / #70 / #540、#435 / #682、#871 / #904 | E。`CI result` の集約は **tier (1)** | – | 608 | **残す**。`tools` と `trip-wires` の always-run は保つ (PM 1664)。AI 側の member が減っても job の形は変えない | main-protection が `CI result` を要求 (ruleset は今回読み直していない) (改訂の注記: ci.yml の `doc` job は PR-M1 で退役 (U0、PM 559)。後継は `feature-profiles`) |
 
 **読みごとの行数 (概算)**: E ≈6〜9k、AI ≈45k、runner ≈6k。この plan の案を全部採ると、消える行は AI 側の test と harness で ≈12〜13k (A2 の mutant 4.8k + C3 ≈4k + E2 ≈1.6k + F2 / G / H / I ≈2k)、A2 の control を smoke まで縮めれば更に ≈10k 以上。
 

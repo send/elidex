@@ -41,20 +41,22 @@ Thanks for your interest in contributing!
 ## CI
 
 Pull requests are tested on Ubuntu, macOS, and Windows. CI checks (the
-clippy / test / doc steps run with `--all-features` so feature-gated code
+clippy / test steps run with `--all-features` so feature-gated code
 paths like `#![cfg(feature = "engine")]` are exercised; `cargo fmt --check`
 doesn't depend on feature selection, and `cargo deny check` takes its feature
 selection from `deny.toml` (`[graph] all-features`), so neither needs the
-flag; the one deliberate exception is the default-features clippy,
-which verifies production builds compile with no dev-only feature on —
-rationale in the step's comment in `.github/workflows/ci.yml`):
+flag; rustdoc and the default-configuration clippy instead run per
+feature-profile row — each member's `default` row and each profile it
+declares, lib + bin with no dev-only feature on, plus one doc row per member —
+in the `feature-profiles` job, whose comment in `.github/workflows/ci.yml`
+gives the rationale):
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - `cargo nextest run --workspace --all-features` (unit tests, no doc-tests)
 - `cargo test --workspace --doc --all-features` (doc-tests only)
-- `cargo doc --workspace --no-deps --all-features` (with `-D warnings`)
-- `cargo clippy --workspace -- -D warnings` (default features, lib + bin)
+- `cargo run -p elidex-feature-profiles` (the `feature-profiles` job: per row,
+  `cargo clippy -D warnings` and `cargo doc --document-private-items` with `-D warnings`)
 - `cargo deny check` (licenses and vulnerabilities)
 - `bash scripts/python-suites.sh` (the `tools` job: every tracked `test_*.py`, offline, on
   the Python version `.tool-versions` pins)

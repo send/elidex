@@ -113,37 +113,53 @@ jobs:
       - name: Run doc-tests
         run: cargo test --workspace --doc --all-features
 
-      # The only compiling step without `--all-features` (fmt compiles nothing):
-      # clippy with `-D warnings` over
-      # lib + bin targets (default targets; deliberately not `--all-targets`, since
-      # tests/benches/examples legitimately enable dev features) with no
-      # dev-only feature on. Under resolver 2 that is the union of the
-      # workspace members' normal-dependency features, not each member's own
-      # minimal configuration. Feature unification under `--all-features`
-      # turns dev-only features on, which hides a production site that only
-      # compiles with one (and a warning, e.g. an import left unused, that only
-      # appears with them off); this step does not. It runs last so a failure here
-      # does not skip clippy / tests, and on all 3 OS because default-feature
-      # builds differ per target (`cfg(target_os/windows/unix)` sites exist in
-      # crates/). The Layout lane's C0 program (its slice C0b, not the K2
-      # slice of that name) adds, as the step directly after this one, the
-      # assertion that `fixtures` is enabled only from dev-dependencies. The
-      # general test-only-feature boundary is `#11-test-only-feature-boundary-guard`.
-      - name: Clippy (default features, no dev-only feature)
-        run: cargo clippy --workspace -- -D warnings
-
-      # The assertion the comment above names: `fixtures` (the ownerless node
-      # creators) is enabled from [dev-dependencies] only. Its own step, so neither
-      # this nor the Clippy step's exit status masks or skips the other.
+      # `fixtures` (the ownerless node creators) is enabled from [dev-dependencies]
+      # only -- never from a normal or build dependency (its scope is in the
+      # script's header). Its own step, so no other step's exit status masks or
+      # skips it. The general test-only-feature boundary is
+      # `#11-test-only-feature-boundary-guard`.
       - name: Fixture boundary (fixtures enabled from dev-dependencies only)
         run: bash scripts/check-fixture-boundary.sh
 
-  doc:
-    name: Documentation
+  # Every feature-profile row, on three OS: for each workspace member, its
+  # `default` row and each profile it declares, `cargo clippy -p <member> <flags>
+  # -- -D warnings` and `cargo doc -p <member> --no-deps --document-private-items
+  # <flags>` with `RUSTDOCFLAGS=-D warnings` (lib + bin targets, no dev-only
+  # feature); plus one rustdoc doc row per member that also reads the code gated
+  # on its test-only features and on features only another member's row turns on.
+  # A configuration-specific defect (code that compiles only under feature
+  # unification, a private item's broken doc link) is red here. The rows are
+  # derived from the declarations in each member's
+  # `[package.metadata.elidex.feature-profiles]` by `crates/tools/elidex-feature-profiles`
+  # (its header and `docs/architecture/tools.md`); this file lists no row. Three
+  # OS because builds differ per target (`cfg(target_os/windows/unix)` sites
+  # exist in crates/). Why one job and its invariants: the umbrella plan
+  # `docs/plans/2026-11-per-profile-build-matrix-umbrella.md` (U0).
+  #
+  # It succeeds the `check` job's default-features clippy step (#585) and the
+  # `doc` job (`cargo doc --workspace --all-features`), retired in the same PR
+  # (PR-M1). `mise run check-profiles` runs the same entry point on the host OS
+  # only, by hand; it is not part of `mise run ci`.
+  #
+  # Cache: `Swatinem/rust-cache`'s default key already separates this job from
+  # `check` and the legs by OS. A PR that adds a matrix axis within one OS adds a
+  # `key:` too, or the legs of that OS share one cache.
+  #
+  # Timeout: `ceil(4 x max(cold, warm))`, where cold and warm are the slowest
+  # leg's end-to-end minutes on this job's first run (no cache of its own) and
+  # on a later run. A PR that adds rows (members, profiles) or row work
+  # re-derives it from its own runs, up or down (PR-M1 plan §4.11).
+  # PROVISIONAL until PR-M1's own runs set it.
+  feature-profiles:
+    name: Feature profiles
     needs: changes
     if: needs.changes.outputs.rust == 'true' || github.event_name == 'push'
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
 
@@ -151,10 +167,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build documentation
-        run: cargo doc --workspace --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
+      - name: Run every row (members x feature profiles, clippy + rustdoc)
+        run: cargo run --locked -p elidex-feature-profiles
 
   deny:
     name: Licenses & Vulnerabilities
@@ -333,7 +347,7 @@ jobs:
   # legs report as "Check, Test, Lint (<os>)", so a rule listing jobs must list
   # every leg: an added leg is silently not required, and a renamed one leaves
   # its old name pending, which blocks every merge. This name is fixed.
-  # Skipped counts as passed: `check`, `doc` and `deny` are skipped only by the
+  # Skipped counts as passed: `check`, `feature-profiles` and `deny` are skipped only by the
   # path filter (a `changes` failure, which also skips them, fails here on
   # `changes` itself). `if: always()` makes it report after a failure instead
   # of being skipped with its needs. `needs:` lists every other job of this
@@ -344,7 +358,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [changes, check, doc, deny, trip-wires, tools]
+    needs: [changes, check, feature-profiles, deny, trip-wires, tools]
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:

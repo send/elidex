@@ -3,7 +3,7 @@ description: >-
   Install the toolchain rust-toolchain.toml pins (channel and components) into a
   rustup home of its own, so it is the only toolchain the job sees.
 
-# One place for every job that needs Rust (ci.yml check / doc / deny,
+# One place for every job that needs Rust (ci.yml check / feature-profiles / deny,
 # audit.yml).
 #
 # `rustup toolchain install` with no toolchain argument installs the active

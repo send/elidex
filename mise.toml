@@ -13,9 +13,16 @@ run = "cargo check --workspace --all-targets --all-features"
 
 [tasks.check-default]
 description = "Run default-features clippy -D warnings (lib + bin, no dev-only feature)"
-# The one compiling cargo task of `mise run ci` without `--all-features`; same
-# step as the `check` job's default-features step in .github/workflows/ci.yml,
-# whose comment is the canonical rationale.
+# The one compiling cargo task of `mise run ci` without `--all-features`: clippy
+# with `-D warnings` over lib + bin targets (deliberately not `--all-targets`,
+# since tests/benches/examples legitimately enable dev features) with no dev-only
+# feature on. Under resolver 2 that is the union of the workspace members'
+# normal-dependency features, not each member's own minimal configuration.
+# Feature unification under `--all-features` turns dev-only features on, which
+# hides a production site that only compiles with one (and a warning, e.g. an
+# import left unused, that only appears with them off); this task does not. In
+# CI the same property is checked per member, by each member's `default` row of
+# the `feature-profiles` job (`mise run check-profiles` runs those rows here).
 run = "cargo clippy --workspace -- -D warnings"
 
 [tasks.test]
@@ -59,12 +66,12 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 # to be regenerated to re-resolve intra-doc links. For local pre-push
 # iteration we restrict rustdoc to the set of crates with uncommitted
 # changes (vs. HEAD): a single-crate edit drops the cost from ~220s
-# to ~16s. GitHub Actions still runs the full workspace doc on every
-# PR — via raw `cargo doc --workspace --no-deps --all-features` in
-# `.github/workflows/ci.yml` (not via this mise task; CI doesn't use
-# mise) — so the trade-off, missing a cross-crate intra-doc link
-# break locally, is caught upstream. Run `mise run doc-full` locally
-# before push if you want CI parity on the same machine.
+# to ~16s. GitHub Actions documents every member on every PR — per
+# feature-profile row, private items included, in the `feature-profiles`
+# job of `.github/workflows/ci.yml` (not via this mise task) — so the
+# trade-off, missing a cross-crate intra-doc link break locally, is
+# caught upstream. To run those CI rows on this machine before push,
+# run `mise run check-profiles` (host OS only).
 #
 # Logic lives in `scripts/doc-changed.sh` rather than inline so the
 # POSIX-shell pipeline is parsed by an explicit `bash` shebang
@@ -76,7 +83,7 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 run = "bash scripts/doc-changed.sh"
 
 [tasks.doc-full]
-description = "Build documentation for ALL workspace crates (slow; matches GitHub Actions)."
+description = "Build documentation for ALL workspace crates (slow; --all-features)."
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --no-deps --all-features"
 
@@ -126,6 +133,16 @@ description = "Run every layering trip-wire (.claude/tools/*-trip-wire.sh)."
 # ungated `trip-wires` job in `.github/workflows/ci.yml` runs the very same script
 # — one definition instead of two copies asserted to be identical.
 run = "bash scripts/trip-wires.sh"
+
+[tasks.check-profiles]
+description = "Run every feature-profile row (clippy + rustdoc, private items) on this host. Not part of ci."
+# The same entry point as the `feature-profiles` job of .github/workflows/ci.yml,
+# so the two callers cannot diverge; the rows come from the members' declarations
+# (crates/tools/elidex-feature-profiles). This runs the host OS's leg only; the
+# other two legs run in CI only. Not in `[tasks.ci]`: local is the fast net and
+# CI is the gate (every row runs as a gate only in CI). Run it by hand to see
+# the CI rows before push.
+run = "cargo run --locked -q -p elidex-feature-profiles"
 
 [tasks.tools-test]
 description = "Run every tracked suite (test_*.py), offline, on the pinned interpreter (`.tool-versions`; `mise run` installs it if missing)."
