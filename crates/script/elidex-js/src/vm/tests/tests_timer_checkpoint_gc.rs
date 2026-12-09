@@ -52,12 +52,7 @@ fn interval_callback_and_args_survive_per_fire_checkpoint_gc() {
          }, 10, { tag: 'x' });",
     )
     .unwrap();
-    let first = vm
-        .inner
-        .timer_queue
-        .peek()
-        .map(|entry| entry.deadline)
-        .expect("setInterval queued an entry");
+    let first = super::helpers::stamped_deadline(&vm);
     vm.inner.drain_timers(first);
     assert!(
         !vm.inner.force_gc_before_next_alloc,

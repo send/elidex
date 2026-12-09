@@ -7,23 +7,12 @@
 
 use std::time::{Duration, Instant};
 
+use super::helpers::stamped_deadline;
 use super::Vm;
 use crate::vm::value::JsValue;
 
 fn installed_vm() -> Vm {
     Vm::new()
-}
-
-/// The deadline the engine stamped on the earliest queued timer at
-/// registration (`Instant::now() + delay` inside `setTimeout`).  Tests take
-/// their drain instants from this stamp instead of a second clock read after
-/// `eval`, whose gap from the stamp is unbounded on a loaded machine.
-fn stamped_deadline(vm: &Vm) -> Instant {
-    vm.inner
-        .timer_queue
-        .peek()
-        .map(|entry| entry.deadline)
-        .expect("a timer was queued")
 }
 
 /// The last instant strictly before `deadline`: draining at it must not fire
@@ -61,7 +50,6 @@ fn drain_fires_expired_set_timeout() {
     let mut vm = installed_vm();
     vm.eval("globalThis.x = 0; setTimeout(() => { globalThis.x = 42; }, 10);")
         .unwrap();
-    // Base = the engine's stamp `d`; `d - 1ns` is strictly before it.
     let d = stamped_deadline(&vm);
     // Before the deadline — nothing fires.
     vm.inner.drain_timers(just_before(d));
@@ -92,7 +80,7 @@ fn set_timeout_string_delay_is_coerced_via_to_number() {
     let mut vm = installed_vm();
     vm.eval("globalThis.fired = 0; setTimeout(() => { globalThis.fired = 1; }, '10');")
         .unwrap();
-    // Base = the engine's stamp `d` (= registration + 10 ms).
+    // d = registration + 10 ms.
     let d = stamped_deadline(&vm);
     // Just before the deadline: nothing fires.
     vm.inner.drain_timers(just_before(d));
@@ -118,7 +106,7 @@ fn drain_skips_non_expired() {
     let mut vm = installed_vm();
     vm.eval("globalThis.fired = 0; setTimeout(() => { globalThis.fired = 1; }, 1000);")
         .unwrap();
-    // Base = the engine's stamp `d` (1000 ms out); `d - 1ns` is before it.
+    // d = registration + 1000 ms.
     let d = stamped_deadline(&vm);
     vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("fired"), Some(JsValue::Number(0.0)));

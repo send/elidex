@@ -11,6 +11,7 @@ use super::super::value::{JsValue, VmError};
 use super::super::Vm;
 #[cfg(feature = "engine")]
 use elidex_ecs::Entity;
+use std::time::Instant;
 
 /// Drive `vm.tick_network()` until `pending_fetches` is empty, with a
 /// 16-iteration ceiling to guard against unbounded reaction loops.
@@ -270,4 +271,18 @@ pub(crate) fn forged_frame(
         generator: None,
         pending_completion: None,
     }
+}
+
+/// The deadline the engine stamped on the earliest queued timer at
+/// registration (`Instant::now() + delay` inside `setTimeout` /
+/// `setInterval`).  Timer tests take their drain instants from this stamp
+/// instead of a second clock read after `eval`, whose gap from the stamp is
+/// unbounded on a loaded machine.  (`VmInner::next_timer_deadline` is
+/// `engine`-only, and these tests are not.)
+pub(crate) fn stamped_deadline(vm: &Vm) -> Instant {
+    vm.inner
+        .timer_queue
+        .peek()
+        .map(|entry| entry.deadline)
+        .expect("a timer was queued")
 }
