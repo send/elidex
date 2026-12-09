@@ -55,6 +55,7 @@ members = [
     "crates/storage/elidex-storage-core",
     "crates/tools/elidex-crawler",
     "crates/tools/elidex-wpt",
+    "crates/tools/elidex-feature-profiles",
 ]
 
 [workspace.package]

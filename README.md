@@ -57,6 +57,7 @@ crates/
   tools/
     elidex-crawler/         Web compatibility survey tool
     elidex-wpt/             WPT-style CSS conformance test harness
+    elidex-feature-profiles/ Per-feature-profile build rows (clippy + rustdoc)
 docs/
   design/                   Design documents (en/ja)
 ```

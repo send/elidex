@@ -5,7 +5,8 @@
 # workspace `cargo doc` when nothing matches (fresh checkout, README
 # edits, etc.). See `mise.toml [tasks.doc]` for the cost / trade-off
 # rationale and `mise run doc-full` for the always-comprehensive
-# variant that matches GitHub Actions.
+# variant (CI documents per feature-profile row instead: the
+# `feature-profiles` job, `mise run check-profiles` locally).
 #
 # Invoked explicitly via bash (POSIX-shell pipelines + awk / grep)
 # so Windows contributors get a clear "bash: command not found"
