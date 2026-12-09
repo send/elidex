@@ -146,7 +146,7 @@ mod tests {
                 "x",
                 r"C:\\a b\\crates\\x",
                 "{}",
-                r#"{"elidex":{"unrelated":true}}"#
+                r#"{"unrelated-tool":true}"#
             ),
         );
         let members = parse(&json).unwrap();
