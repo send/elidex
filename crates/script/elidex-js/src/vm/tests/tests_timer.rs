@@ -237,16 +237,20 @@ fn set_interval_zero_delay_does_not_infinite_loop() {
     // `drain_timers` call fires a bounded number of times for any finite
     // `now` window.
     let mut vm = installed_vm();
+    let t0 = Instant::now();
     vm.eval(
         "globalThis.count = 0; \
          setInterval(() => { globalThis.count += 1; }, 0);",
     )
     .unwrap();
+    let t1 = Instant::now();
     // Base = the engine's stamp `d` (delay 0 => registration instant), so the
     // window d..d+20 ms is fixed.  With a 4 ms floor the interval fires at
     // d, d+4, ..., d+20 (exactly 6 times, pinning the floor); without the clamp
     // drain_timers never returns (the test would time out).
     let d = stamped_deadline(&vm);
+    // The first deadline is the requested delay (0), not the 4 ms repeat floor.
+    assert_stamp_delay(t0, d, t1, Duration::ZERO);
     vm.inner.drain_timers(d + Duration::from_millis(20));
     let fired = match vm.get_global("count") {
         Some(JsValue::Number(n)) => n,
