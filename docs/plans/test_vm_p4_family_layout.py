@@ -32,9 +32,8 @@ means updating FAMILY here and the `docs/plans/2026-07-vm-p4-*.md` glob in
 CLAUDE.md in the same commit.
 
 It lives beside the family, not beside the checker: it is a consumer of the
-checker's library, not a module of the checker, so it is outside the checker
-self-test's membership rule (`registry_membership_control`), and it runs as
-its own root of `scripts/python-suites.sh`.
+checker's library, not a module of the checker, and it runs as its own root
+of `scripts/python-suites.sh`.
 """
 
 import os

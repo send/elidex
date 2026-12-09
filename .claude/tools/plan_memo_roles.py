@@ -75,9 +75,8 @@ LICENSE_BEFORE = re.compile(
     # those positions -- it admits a digit and a single letter the bare pass
     # declines, and takes the same token otherwise -- so the case is not rare,
     # it is empty.  Measured both ways before deleting, and RE-RUNNABLE rather
-    # than a count that goes stale: drop this clause and run `--self-test`
-    # plus the #506 `--worklist` -- NO control turns red and the census is
-    # byte-identical -- and do the same to the `_TRAILING_NOUN` substitution
+    # than a count that goes stale: drop this clause and run the #506
+    # `--worklist` -- the census is byte-identical -- and do the same to the `_TRAILING_NOUN` substitution
     # at `3a9f61a0`, which was already dead there.  It is deleted rather than
     # ported because a clause nothing can reach reports coverage this rule
     # does not have.
@@ -313,7 +312,6 @@ def classify(m):
 # be authoritative.  Here it is merely ranked LOW and still printed.
 # --------------------------------------------------------------------------
 
-# "R22 gap" and "R22 ws roles" mutant rows find these compile lines by name.
 ROLE_ORDERING = re.compile(phrase(
     r"\b(?:before|after|first|second|prerequisite|gates?|gated|blocked|blocks|"
     r"depends?|dependent|deps|sequenced|order(?:ed|ing)?|precede|follows?|"

@@ -110,16 +110,11 @@ def phrase(pattern):
     the appositive in `plan_memo_tables`, and the licensing, ranking and seed
     vocabularies in `plan_memo_roles`.
 
-    ⚠ THAT IS A CONVENTION, NOT A GUARANTEE.  Each vocabulary above has rows
-    in `plan_memo_selftest_cases_gap._R22_GAP_TABLE` / `_R22_GAP_MIXED` that
-    read its gaps across U+00A0 and refuse them across U+000B, and an "R22
-    gap" mutant re-spelling its gaps as `(?a:\\s)` turns them red.  But the
-    table is a hand enumeration of 13 patterns, and no control enforces rows
-    for a new gap-bearing pattern (§8 (17) of
-    `docs/plans/2026-08-plan-memo-umbrella-checker.md`).  Per-gap reach is
-    measured, not enforced; ORDER_WORDS' `ordered before` / `sequenced after`
-    gaps are behaviour-neutral and have no rows (both: the table comment of
-    `plan_memo_selftest_cases_gap`).  A NEW vocabulary that writes `\\s` or a
+    ⚠ THAT IS A CONVENTION, NOT A GUARANTEE.  Each vocabulary above reads its gaps
+    across U+00A0 and refuses them across U+000B, but nothing enforces that for
+    a new gap-bearing pattern (§8 (17) of
+    `docs/plans/2026-08-plan-memo-umbrella-checker.md`).  ORDER_WORDS'
+    `ordered before` / `sequenced after` gaps are behaviour-neutral.  A NEW vocabulary that writes `\\s` or a
     literal U+0020 instead of calling this function is not seen either.
 
     ⚠ UNTIL PR #510 Codex R22 of 2026-09-27 THERE WERE TWO SPELLINGS.  This
@@ -182,9 +177,7 @@ row's kind, as (name, matcher) -- the ONE enumeration, read by BOTH sides of
 the kind question:
 
   * `Population._kind` takes its matches from here and never from a matcher
-    of its own, so a phrase that decides a kind is necessarily a member (the
-    self-test's `kind_phrase_gate_control` reads `_kind`'s own code object
-    for a second matcher and fails on one);
+    of its own, so a phrase that decides a kind is necessarily a member;
   * `split_units` scans for each member, so the residue gate
     (`Population._kind_residue`) covers every member BY DEFAULT.
 
@@ -576,9 +569,7 @@ def stream(lx, reader=False):
     CAN NO LONGER ARISE: since R24 the file and citation tokens are read off
     the RENDERING, where the tail is already gone, so no `file` span is
     emitted inside one.  The ordering therefore stands with no witness, and
-    the mutant that proved it is retired (that row in
-    `plan_memo_selftest_mutants_inline.py` carries the re-runnable
-    measurement).  It is kept because `disp` is a max over 0 < 1 < 2 and the
+    the mutant that proved it was retired.  It is kept because `disp` is a max over 0 < 1 < 2 and the
     ordering is what makes that max total -- not because a case exercises it.
     If you find a shape where a blank span overlaps a drop span it belongs
     here as a control; the probe is `lx = Lexed(t); lx.resolve({});

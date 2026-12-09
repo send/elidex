@@ -24,7 +24,7 @@ the same file as §6.3.
 import bisect
 import re
 
-from plan_memo_ids import ALNUM, CITE_ID
+from plan_memo_ids import CITE_ID
 
 # --------------------------------------------------------------------------
 # Bare tokens (no CommonMark construct, but a tokenisation fact of these
@@ -97,10 +97,6 @@ FILE_SUFFIX = ".md"
 # start position, so `(a)`xN and `a`xN cost quadratic time (measured 3.95x /
 # 4.00x per doubling; this scan is 2.00x / 1.98x).  One pass, one paren stack.
 _CITE_TOKEN = re.compile(CITE_ID)
-# Read by no code path since R34-1 replaced the "not followed by an ASCII
-# alphanumeric" end test; kept because the R34-1 mutant row in
-# `plan_memo_selftest_mutants_r30.py` re-injects that test and names it.
-_ALNUM_AT = re.compile(ALNUM)
 
 # The characters that BOUND a file-name run and are not whitespace: the inline
 # delimiters the rule above excludes.  Whitespace is asked of the character
