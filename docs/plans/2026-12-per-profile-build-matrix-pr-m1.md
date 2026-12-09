@@ -71,7 +71,7 @@ message の形: `unresolved link to …` 92、`redundant explicit link target` 4
 
 **(B) clippy の列**: 54 の default 行と app / browser で `cargo clippy --message-format=json -p <member> <row flags>` (lib + bin、`-D warnings` なし)。全行 rc 0、warning / error の diagnostic 0。
 
-**(C) I4 / I5**: 56 行それぞれで `cargo tree -p <member> <row flags> -e normal,build -f '{p} {f}' --prefix none` を読み、member ごとの有効な feature を集めた。I4 の未被覆 0 (各 member の `[features]` から `default` と test-only を除いたもの全部が、どれかの行で有効)。test-only (ecs / style / shaping の `fixtures`、net の `test-hooks`) はどの行でも無効。App 行で `elidex-storage-core` と `elidex-script-session` の feature は空。読みで分かった reader の事実は §4.4。PM 1676 で 2 member に `web-storage` 行を足した後は、行は 58 本 + deriver の `default` 行 = 59 本、doc 行は 4 本走り 51 本が de-dup (§4.2、§4.6)。足した 2 行が有効にするのは各 member の `web-storage` だけで、上の読みの結論 (I4 の未被覆 0、test-only の無効) は変わらない。
+**(C) I4 / I5**: 56 行それぞれで `cargo tree -p <member> <row flags> -e normal,build -f '{p} {f}' --prefix none` を読み、member ごとの有効な feature を集めた。I4 の未被覆 0 (各 member の `[features]` から `default` と test-only を除いたもの全部が、どれかの行で有効)。test-only (ecs / style / shaping の `fixtures`、net の `test-hooks`) はどの行でも無効。App 行で `elidex-storage-core` と `elidex-script-session` の feature は空。読みで分かった reader の事実は §4.4。
 
 **(C) は macOS だけの読み**。reader は脚ごとの host の platform で読む (§4.4、`--target` を付けない)。だから Linux か Windows にだけある違反 (`cfg(target_os)` の依存で有効になる feature など) は、この読みでは見えない。land の条件として、C0 は I4 / I5 を **三 OS で** 読む (§5.3)。手段は U0 の pre-matrix three-OS evidence (U0 `:632`、PM 558 (1)) と同じ一時的な三 OS の step。
 
@@ -155,14 +155,6 @@ control: `git grep -n "PR-M1's plan" origin/main -- docs/plans/2026-11-per-profi
 | F22 | local の `mise run` は machine 全体で 1 つ (`/drive` §8、PM 968)、ほかの測定と並べない (PM 1669) | §5.3 |
 | PM 1671 / 1672 | local の `mise run ci` は今の形のまま。全行は CI だけ。退役は CI 側だけ、local の mirror は残す。`check-profiles` は `ci` に入れない。U0 の local の mirror の退役の部分を置き換える | §0.2 (D)、§0.3、§0.4、§1.1、§1.2、§2 (M7、M4×I7、M7×I6)、§4.9、§4.10、§4.12、§5.3、§7、§9 item 8 |
 | (ついで) | §1.1 item 6 の節の参照の誤り (§4.12 → §4.13) を直した | §1.1 |
-
-#### draft 3.1 → 承認後の改訂 1 (PM 1676)
-
-pre-push gate の `/code-review` の IMP: 退役した step が見ていた「`web-storage` が有効で dev-only の feature が無効」の lint が、どの行にも無かった。
-
-| 項目 | 何が変わったか | 節 |
-|---|---|---|
-| PM 1676 | elidex-storage-core と elidex-script-session に `profiles.web-storage.features = ["web-storage"]` を宣言。doc 行は 4 本走り、2 member の doc 行は de-dup。案 (b) (doc 行に clippy の列) は §4.6 を覆すので退けた | §0.2 (C)、§4.2、§4.6、§5.2 |
 
 #### draft 3 → draft 3.1
 
@@ -300,10 +292,8 @@ features = ["engine"]
 | elidex-net | `test-only = ["test-hooks"]` | U0 §4.1 (PM 573) |
 | elidex-style | `test-only = ["fixtures"]` | **base の移動** (§0.3)。有効にするのは `[dev-dependencies]` だけ (`crates/core/elidex-render/Cargo.toml:27`、`crates/layout/elidex-layout/Cargo.toml:26`) |
 | elidex-shaping | `test-only = ["fixtures"]` | **base の移動**。有効にするのは `[dev-dependencies]` だけ (`elidex-render:28`、`elidex-layout-block:20`、`elidex-layout-multicol:20`) |
-| elidex-storage-core | `profiles.web-storage.features = ["web-storage"]` | PM 1676 (下) |
-| elidex-script-session | `profiles.web-storage.features = ["web-storage"]` | PM 1676 (下) |
 
-elidex-storage-core と elidex-script-session の `web-storage` は product (browser 行が有効にする、U0 §4.1)。それでも 2 member は profile として宣言する (PM 1676)。browser 行の `cargo clippy -p elidex-js` は 2 member を compile するが lint の対象は `-p` の member だけなので、宣言しないと「`web-storage` が有効で dev-only の feature が無効」の 2 member を lint する列がどこにも無い (退役した `Clippy (default features, no dev-only feature)` の step はこれを workspace の和で見ていた)。2 member の doc 行はこの行と resolve が等しいので de-dup される (§4.6)。
+elidex-storage-core と elidex-script-session の `web-storage` は product (browser 行が有効にする、U0 §4.1)。宣言は要らない。
 
 ### §4.3 deriver (U0 `:364` を閉じる)
 
@@ -386,7 +376,7 @@ RUSTDOCFLAGS='-D warnings' cargo doc --locked -p <member> --no-deps --document-p
 
 member ごとに 1 本。feature の集合は (a) その member の `[features]` の key のうち、どれかの行の resolve でその member に有効なもの、と (b) 宣言した `test-only`。flag は `--no-default-features --features <集合>`。rustdoc の列だけを走らせる。I4 / I5 はこの行の resolve を数えない (U0 I4、I5)。
 
-base で走る doc 行 (測定、§0.2 (C) の resolve から導いた): elidex-ecs {fixtures}、elidex-net {test-hooks}、**elidex-style {fixtures}**、**elidex-shaping {fixtures}** の 4 本。elidex-storage-core と elidex-script-session の doc 行 {web-storage} は、§4.2 の `web-storage` 行と同じ resolve → de-dup (PM 1676。それまでは 6 本走っていた)。elidex-js の doc 行は 27 feature で browser 行と同じ resolve → de-dup。ほかの 48 member と deriver 自身は feature が無く、`default` 行と同じ → de-dup。
+base で走る doc 行 (測定、§0.2 (C) の resolve から導いた): elidex-ecs {fixtures}、elidex-net {test-hooks}、elidex-storage-core {web-storage}、elidex-script-session {web-storage}、**elidex-style {fixtures}**、**elidex-shaping {fixtures}** の 6 本。elidex-js の doc 行は 27 feature で browser 行と同じ resolve → de-dup。ほかの 48 member と deriver 自身は feature が無く、`default` 行と同じ → de-dup。
 
 ### §4.7 de-dup (U0 I2×I3)
 
@@ -707,7 +697,7 @@ U0 §6 の 4 つに、宣言の誤りの control を 1 つ足す。
 
 1. 1 つの profile だけを壊す (例: engine 専用の import を gate の外に置く) → その行の clippy の列だけ赤。`check` は緑。
 2. private item の doc comment に、ある profile が compile しない item への intra-doc link を足す → その行の rustdoc の列だけ赤。他の行の rustdoc は緑。
-3. test-only の feature で gate した item と、別 member の行だけが有効にする feature (`elidex-storage-core/web-storage`) で gate した item の doc comment に、どの configuration にも無い item への link を足す → test-only の側は その member の doc 行だけ赤、`elidex-storage-core/web-storage` の側は その member の `web-storage` 行の rustdoc が赤 (doc 行はその行に de-dup、PM 1676)。他は緑。
+3. test-only の feature で gate した item と、別 member の行だけが有効にする feature (`elidex-storage-core/web-storage`) で gate した item の doc comment に、どの configuration にも無い item への link を足す → その 2 member の doc 行だけ赤。他は緑。
 4. reader の control (U0 §4.1 の手順 4): `"elidex-storage-core?/web-storage"` を elidex-js の `engine` の最初の値に足す → reader は app 行で `elidex-storage-core` の `web-storage` を有効と報告する。前向きの graph の feature の node を辿る reader は報告しない (U0 PM 575 の区別)。
 5. (NEW) elidex-js の宣言の `features` に存在しない feature の名を書く → その member の行が赤として報告され、他の member の行は走って緑。行は消えない (M2)。
 
