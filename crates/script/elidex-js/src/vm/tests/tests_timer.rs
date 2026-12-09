@@ -26,6 +26,14 @@ fn stamped_deadline(vm: &Vm) -> Instant {
         .expect("a timer was queued")
 }
 
+/// The last instant strictly before `deadline`: draining at it must not fire
+/// the timer stamped with `deadline`.
+fn just_before(deadline: Instant) -> Instant {
+    deadline
+        .checked_sub(Duration::from_nanos(1))
+        .expect("a stamp of now + delay is later than Instant's origin")
+}
+
 // ─── Basic scheduling ────────────────────────────────────────────────────
 
 #[test]
@@ -56,7 +64,7 @@ fn drain_fires_expired_set_timeout() {
     // Base = the engine's stamp `d`; `d - 1ns` is strictly before it.
     let d = stamped_deadline(&vm);
     // Before the deadline — nothing fires.
-    vm.inner.drain_timers(d - Duration::from_nanos(1));
+    vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("x"), Some(JsValue::Number(0.0)));
     // At the deadline (`entry.deadline <= now`) — the 10 ms timer fires.
     vm.inner.drain_timers(d);
@@ -87,7 +95,7 @@ fn set_timeout_string_delay_is_coerced_via_to_number() {
     // Base = the engine's stamp `d` (= registration + 10 ms).
     let d = stamped_deadline(&vm);
     // Just before the deadline: nothing fires.
-    vm.inner.drain_timers(d - Duration::from_nanos(1));
+    vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("fired"), Some(JsValue::Number(0.0)));
     // At the 10 ms deadline: coercion succeeded.
     vm.inner.drain_timers(d);
@@ -112,7 +120,7 @@ fn drain_skips_non_expired() {
         .unwrap();
     // Base = the engine's stamp `d` (1000 ms out); `d - 1ns` is before it.
     let d = stamped_deadline(&vm);
-    vm.inner.drain_timers(d - Duration::from_nanos(1));
+    vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("fired"), Some(JsValue::Number(0.0)));
 }
 
