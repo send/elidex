@@ -315,6 +315,8 @@ jobs:
   # the one leg 346 s end to end; ceil(4 x 5.77 min) = 24, above 22, so the value is raised to 24.
   # PR #918 (tools-test PR-b) runs the members in parallel (jobs 2 here) and measured its run 48129172001:
   # the one leg 206 s end to end; ceil(4 x 3.43 min) = 14, not above 24, so the value stays 24.
+  # Tooling review PR-3 removed the checker's self-test (mac, alone: 61.7 s with mutants -> a 0.2 s smoke),
+  # so the re-derivation trigger tied to the self-test's growth (the 2x entry above) is retired.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --

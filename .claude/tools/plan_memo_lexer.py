@@ -101,7 +101,7 @@ _BACKTICKS = re.compile(r"`+")
 
 def _is_hard_break(s, j):
     """Whether the backslash at `s[j]` opens a §6.7 HARD LINE BREAK: "A
-    backslash at the end of the line is a hard line break" (§2.4, vendored
+    backslash at the end of the line is a hard line break" (§2.4,
     Example 16: `foo\\` + a line ending + `bar` renders `<p>foo<br />\\nbar</p>`).
 
     A DISTINCT construct from the §2.4 escape beside it, and not a widening of
@@ -115,7 +115,7 @@ def _is_hard_break(s, j):
 
     Only the inline pass can ask it, and only inside a block: at the END of a
     block the backslash is literal (`Foo\\` under a setext underline renders
-    `<h2>Foo\\</h2>`, vendored block Example 90), which falls out of `j + 1 <
+    `<h2>Foo\\</h2>`, block Example 90), which falls out of `j + 1 <
     len(s)` -- a paragraph's text is its lines JOINED, with no trailing line
     ending (`plan_memo_memo.Paragraph`), so the last line's trailing backslash
     has no `\\n` after it.
@@ -271,10 +271,10 @@ def _line_endings_to_spaces(s, code, subst):
     derives its EXCLUDED set from exactly those constants, on the reading that a
     character `inline_pass` holds is one it BRANCHES on.  A substitution payload
     is not a branch, so the space silently joined the excluded set, fifteen
-    positions of the §2.5 re-spelling sweep stopped being swept, and the mutant
-    that guards the rendered file/cite reading SURVIVED.  Nothing was red: the
-    control simply asked less.  Keeping the payload out of `inline_pass` keeps
-    that derivation meaning what it says."""    # §6.1 STEP ONE, for the spans §6.4 now reads (PR #510 R42-7): "first, line
+    positions of the §2.5 re-spelling sweep stopped being swept, and a mutant
+    guarding the rendered file/cite reading SURVIVED (self-test removed in
+    tooling review PR-3).  Nothing was red: the control simply asked less.  Keeping the
+    payload out of `inline_pass` keeps that derivation meaning what it says."""    # §6.1 STEP ONE, for the spans §6.4 now reads (PR #510 R42-7): "first, line
     # endings are converted to spaces".  A mask cannot express that -- `\r\n`
     # renders as ONE space, two source characters for one -- so it is a
     # SUBSTITUTION, which is the mechanism this lexer already has for "this span

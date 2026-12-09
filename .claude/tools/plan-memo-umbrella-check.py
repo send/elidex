@@ -591,30 +591,19 @@ def printable(text):
     surrogate rendered as `<U+XXXX>`, so the run's verdict can be read by
     `grep` and written to a strict UTF-8 stream.
 
-    WHY THE PRINTER AND NOT THE ONE CONTROL THAT CARRIES A NUL (PR #510 Axis 5; moved here from the self-test at R42-4).
-    A control name may legitimately BE its fixture -- the R24 NUL control spells
-    a literal U+0000 in a link destination, because that is what it is about --
-    and
-    the trip-wire (retired at 8a81b93d) captured the run through `$(...)`, which
-    bash strips NULs from.  The rc was unaffected, so the wire's verdict was
-    right and only its captured TEXT was silently altered (the `tools` job's
-    wrapper, which decodes with `encoding="utf-8"`, would keep any NUL the
-    child wrote -- `python3 -c 'import subprocess,sys;print(repr(subprocess.run(
-    [sys.executable,"-c","import sys;sys.stdout.write(chr(0))"],
-    stdout=subprocess.PIPE,encoding="utf-8").stdout))'` prints a one-character
-    string holding U+0000 -- and `printable()` leaves none); but a gate whose
-    output cannot be grepped is a
-    gate nobody reads (the memo's §6 note already tells a reader to reach for
-    `grep -a`, which is the workaround naming the defect).  Renaming that one
-    control would be the enumerated exemption this suite keeps being bitten by
-    (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`):
-    the next control whose subject is a control character would arrive with the
-    same problem and no rule.  The rule is about the CHANNEL -- a run line is
-    text a reader greps -- so it lives at the one place every line goes through.
+    WHY THE PRINTER (PR #510 Axis 5).  A fixture name may legitimately BE its
+    fixture (a NUL spelled in a link destination), and a captured run through
+    `$(...)` has its NULs stripped by bash, silently altering the TEXT while the
+    rc stays right.  A gate whose output cannot be grepped is a gate nobody
+    reads (the memo's §6 note already tells a reader to reach for `grep -a`,
+    which is the workaround naming the defect).  The rule is about the CHANNEL --
+    a run line is text a reader greps -- so it lives at the one place every line
+    goes through, not in an exemption for one fixture name
+    (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`).
 
-    HONESTLY, what it does not do: the fixture text itself is unchanged (the
-    controls still build and parse real NULs -- only the REPORT is escaped), and
-    a non-C0 character that a terminal happens to swallow is not its business.
+    HONESTLY, what it does not do: only the REPORT is escaped, never the memo
+    text being read, and a non-C0 character that a terminal happens to swallow
+    is not its business.
 
     ⚠ AND EVERY LONE SURROGATE (U+D800-U+DFFF; Codex on `100462db`).  On POSIX
     a filename byte that is not UTF-8 reaches Python as a surrogate escape, and
@@ -627,51 +616,24 @@ def printable(text):
     return "".join("<U+%04X>" % ord(c) if c < " " or c == "\x7f" or "\ud800" <= c <= "\udfff" else c for c in text)
 
 
-# The options this entry point accepts, spelled ONCE.  ⚠ A CLOSED SET whose
-# COMPLEMENT is rejected, never a list of known-bad spellings: the accepted set
-# is the thing a reader and an `if` can both be held to, and a deny-list leaves
-# the next spelling authoritative
-# (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`).
-# ⚠ THE SET WAS NOT ENOUGH (PR #510 R42-4).  Rejecting an unknown option still
-# accepted a KNOWN one in the wrong mode: a flag of another mode ran the ordinary
-# memo check and returned 0 without doing what it named.  Automation with a misplaced known flag got a
-# SUCCESSFUL result for the wrong operation -- the same failure shape as the
-# discarded option, one level up.  So the contract is per MODE: which flags it
-# accepts, and how many positional arguments.
-MODES = (
-    (None,          frozenset(("--worklist",)),              1),
-)
-OPTIONS = frozenset(f for _sel, flags, _n in MODES for f in flags)
+# The one option this entry point accepts.  ⚠ A CLOSED SET whose COMPLEMENT is
+# rejected, never a list of known-bad spellings (PR #510 R42): an unknown option
+# used to be discarded in silence, so `--worklis` ran the ordinary report at
+# rc 0 -- a gate whose answer is the wrong SHAPE, exiting 0.
+OPTIONS = frozenset(("--worklist",))
 
 
 def main(argv):
     _utf8_streams()
-    # ⚠ AN UNKNOWN OPTION USED TO BE DISCARDED IN SILENCE (PR #510 R42).  The
-    # path list was `[a for a in argv[1:] if not a.startswith("--")]`, so
-    # `--worklis` -- one character off `--worklist` -- ran the ordinary report
-    # at rc 0, and a caller that asked for the worklist got the other format
-    # with no error to say so.  That is this program's own failure mode turned
-    # on its operator: a gate whose answer is the wrong SHAPE, exiting 0.  The
-    # census attestation on this PR is a byte comparison of `--worklist`
-    # output, which is exactly the consumer that would have been fooled.
-    # ⚠ A SEPARATE "unknown option" GUARD STOOD HERE AND IS GONE (PR #510
-    # R42-4).  The per-mode check below refuses anything outside the SELECTED
-    # mode's allowed set, and no mode allows a spelling outside `OPTIONS`, so
-    # the set test was a strictly weaker second spelling of the same question --
-    # the "one issue, one way" the plan's own §0 asks for, and the shape this
-    # checker has reported three times in the memos it reads.
     given = {a for a in argv[1:] if a.startswith("--")}
     paths = [a for a in argv[1:] if not a.startswith("--")]
-    sel, allowed, want = next((m for m in MODES if m[0] is None or m[0] in given), MODES[-1])
-    misplaced = sorted(given - allowed)
-    if misplaced or len(paths) != want:
-        mode = sel or "<memo>"
+    misplaced = sorted(given - OPTIONS)
+    if misplaced or len(paths) != 1:
         if misplaced:
-            print(printable("option(s) %s do not apply in %s mode; it accepts %s"
-                            % (", ".join(misplaced), mode, ", ".join(sorted(allowed)) or "no options")))
+            print(printable("option(s) %s do not apply; it accepts %s"
+                            % (", ".join(misplaced), ", ".join(sorted(OPTIONS)))))
         else:
-            print(printable("%s mode takes %d positional argument(s), got %d"
-                            % (mode, want, len(paths))))
+            print(printable("takes 1 positional argument(s), got %d" % len(paths)))
         # ⚠ THE USAGE TEXT IS THIS PROGRAM'S OWN STATIC TEXT, not a report
         # line: routing it through the escape turned the help into ONE
         # physical line (its line endings became `<U+000A>`), which is what

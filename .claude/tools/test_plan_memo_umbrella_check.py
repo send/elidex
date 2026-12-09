@@ -6,7 +6,8 @@ cut to this.  The fixtures are the base memo of the deleted self-test's case bui
 POSITIVE case "(cell) a `Deps` cell naming a row is still an edge" (`d9z="**7z**"`, the umbrella row).
 AI-guard: from <incidents: #506, #510>; review on 2027-03-09.
 
-THE WRAPPER CONTRACT in scripts/python-suites.sh, as far as it still applies:
+A plain unittest member that runs the checker as a subprocess.  Facts it keeps from the old
+command-shaped contract in scripts/python-suites.sh:
   - names the command's file by path, as ONE string constant (CHECKER);
   - runs it through sys.executable, no -I / -E / -S, in a copy of os.environ that sets only
     the non-regime key PYTHONDONTWRITEBYTECODE;

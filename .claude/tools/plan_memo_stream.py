@@ -389,7 +389,7 @@ def dispose(lx, keep):
     base = list(code_mask(lx, keep))    # already (a, b, kind): "code", or "mark" for a demoted span
     # ⚠ §6.6, INSIDE A RESOLVED IMAGE DESCRIPTION (PR #510, settled against
     # cmark 0.31.2 and commonmark.js 0.31.2 -- the two readings §8 carried as
-    # undecidable on the vendored corpus, which holds 22 Images examples and
+    # undecidable on the spec's examples, which hold 22 Images examples and
     # none with a `<` in a description).  A raw HTML span is NOT markup there:
     # §6.4 reduces the description to the plain string content of its inline
     # children, and an `html_inline` node's plain string content is its OWN
@@ -465,7 +465,7 @@ def _inner(kind, text):
     This function did only the second step, and asked it of the RAW content --
     so a span whose content opens with a line ending had neither step fire, and
     the line ending stood in the reader's text where the spec puts a space.
-    Falsified on every multi-line code span in the vendored corpus, not only
+    Falsified on every multi-line code span in the spec's examples, not only
     where a trim interacts: Example 335 `` ``\nfoo\nbar  \nbaz\n`` `` renders
     `foo bar   baz`, 336 `` ``\nfoo \n`` `` renders `foo `, 337
     `` `foo   bar \nbaz` `` renders `foo   bar  baz`.  The reported shape was
@@ -508,7 +508,7 @@ def _inner(kind, text):
     # not its TRUE half: a mutant that flips a kind to text-rendering (the RG4
     # rows, which re-inject a raw HTML span or a link tail as text) must reach
     # this function and get an answer, or it crashes instead of turning its
-    # control red -- and a crash proves nothing about a clause.  For those
+    # (since removed) control red -- and a crash proves nothing about a clause.  For those
     # kinds the reader text IS the span, which is exactly what the mutant makes
     # observable.  A kind NOBODY declared is the one this refuses.
     if kind in RENDERS_TEXT:
@@ -569,7 +569,7 @@ def stream(lx, reader=False):
     CAN NO LONGER ARISE: since R24 the file and citation tokens are read off
     the RENDERING, where the tail is already gone, so no `file` span is
     emitted inside one.  The ordering therefore stands with no witness, and
-    the mutant that proved it was retired.  It is kept because `disp` is a max over 0 < 1 < 2 and the
+    the mutant that proved it was retired with the self-test (tooling review PR-3).  It is kept because `disp` is a max over 0 < 1 < 2 and the
     ordering is what makes that max total -- not because a case exercises it.
     If you find a shape where a blank span overlaps a drop span it belongs
     here as a control; the probe is `lx = Lexed(t); lx.resolve({});

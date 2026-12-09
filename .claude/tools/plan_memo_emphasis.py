@@ -48,7 +48,7 @@ never a delimiter -- the scan jumps past those) and calls `process` where
 the Appendix does: when a link or an image closes, over the delimiters
 inside it, and once more at the end of the block.
 
-The falsifier is the spec's own example list: `Emphasis and strong emphasis`
+The reference is the spec's own example list: `Emphasis and strong emphasis`
 Examples 350-481: one `<em>` per pair of length 1 and one `<strong>` per pair
 of length 2 in the html the spec prints.
 """

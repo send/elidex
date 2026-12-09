@@ -64,7 +64,7 @@ def sibling_path(directory, dest):
           on all of them.  The stage is KEPT because it is the URL
           standard's own question, asked before the path question and
           answering it for the right reason, not because a case
-          exercises it; the two mutants that used to witness it (the
+          exercises it; the two mutants that used to witness it (self-test removed in tooling review PR-3) (the
           stage dropped, and the scheme read after decoding) were deleted
           as equivalent.  If you find a destination the scheme test refuses
           and stage (c) admits, it needs a test beside this stage;

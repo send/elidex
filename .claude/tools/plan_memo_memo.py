@@ -87,9 +87,10 @@ def _preprocess(text):
     reported the embedded NUL one round later).
 
     ⚠ CITED BY SECTION NUMBER, WITHOUT A MACHINE-READABLE SOURCE.  CommonMark
-    is not in `.claude/tools/webref` and no CommonMark prose is vendored in
-    this tree -- only the two example corpora, and they carry section NAMES,
-    not numbers.  Neither corpus holds an example from the sections quoted
+    is not in `.claude/tools/webref` and no CommonMark prose is kept in
+    this tree -- the two example corpora once vendored here (removed with the
+    self-test in tooling review PR-3) carried section NAMES,
+    not numbers.  Neither corpus held an example from the sections quoted
     below (the block corpus's first section is "Tabs"), so they can neither
     confirm nor contradict any of it, and the SUBSECTION number for the
     insecure-character rule in particular is not determinable here: what is

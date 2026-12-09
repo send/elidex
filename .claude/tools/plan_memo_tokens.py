@@ -131,7 +131,7 @@ _NAME_BOUNDARY = frozenset("[]<>`|")
 # which this PR's OWN corpus measurement names among the characters that
 # actually follow `.md` here (`:` `)` `'` `;` `,` `.`, 41 occurrences over 71
 # memos).  Comment, set and ledger gave three different answers.  ⚠ No GFM
-# artefact is vendored anywhere in this tree and `webref` does not cover GFM,
+# artefact is kept anywhere in this tree and `webref` does not cover GFM,
 # so a GFM citation here could not have been checked by anything either.
 #
 # So it is the MEASURED set plus the two sentence-enders of the same class as

@@ -121,7 +121,7 @@ LICENSE_AFTER = re.compile(phrase(
 # ⚠ AND IT CARRIES NO BOUNDARY OF ITS OWN.  `LICENSE_BEFORE` opens with
 # `BEFORE`, so `grandchild of 9z` is not the licensing phrase -- and that edge
 # is stated THERE, once.  Spelling it here as well would make this index a
-# second, silent statement of it: a mutant that dropped `BEFORE` from the
+# second, silent statement of it: a mutant (self-test removed in tooling review PR-3) that dropped `BEFORE` from the
 # pattern then survived, because the index went on rejecting the site the
 # pattern had stopped rejecting (measured, PR #510 R31-4).  A superset of the
 # starts is all this needs to be -- what it must never do is miss one -- and

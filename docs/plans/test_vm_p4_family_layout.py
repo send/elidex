@@ -34,6 +34,8 @@ CLAUDE.md in the same commit.
 It lives beside the family, not beside the checker: it is a consumer of the
 checker's library, not a module of the checker, and it runs as its own root
 of `scripts/python-suites.sh`.
+
+AI-guard: from <incidents: #506>; review on 2027-03-09.
 """
 
 import os

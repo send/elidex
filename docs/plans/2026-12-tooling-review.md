@@ -27,7 +27,7 @@
 | # | family / 部品 | (1) 何を確かめるか | (2) 事故 | (3) 線引き | (4) 時間 mac / Linux | (5) 行 | (6) 案 | (7) backstop |
 |---|---|---|---|---|---|---|---|---|
 | A1 | plan-memo umbrella checker (`plan-memo-umbrella-check.py`、`plan_memo_*.py`) | umbrella の行が memo 本文の名前と合う (`plan-memo-umbrella-check.py:1-14`) | #506 の規則、#510、#601 | AI | CI では A2 経由だけ | ≈7.7k / – / – | **CI の外に置いたまま残す** (手と skill で使う今の形)。header に事故と見直す日 | plan-review、PM のレビュー |
-| A2 | その self-test と mutant (`plan_memo_selftest_*`、`plan_memo_umbrella_selftest.py`、wrapper) | A1 の control と mutant の証明。全 `docs/plans/*.md` を control として読む | #510、#562 | AI | **85.3 / 89.8 s** | – / ≈17.7k (mutant ≈4.8k) / 6.3k | **縮める**。第 1 段: wrapper を `--self-test` だけにする (`--mutants` を外す。削れる秒は未測定 — PR の前に `--self-test` 単独を 1 回測る)。第 2 段 (user item): mutant の file ≈4.8k 行を消し、control を smoke (checker が動く、既知の赤 1 つ・緑 1 つ) まで縮める | A1 と同じ。memo の表のずれは本体に届かない |
+| A2 | その self-test と mutant (`plan_memo_selftest_*`、`plan_memo_umbrella_selftest.py`、wrapper) | A1 の control と mutant の証明。全 `docs/plans/*.md` を control として読む | #510、#562 | AI | **85.3 / 89.8 s** | – / ≈17.7k (mutant ≈4.8k) / 6.3k | **縮める**。第 1 段: wrapper を `--self-test` だけにする (`--mutants` を外す。削れる秒は未測定 — PR の前に `--self-test` 単独を 1 回測る)。第 2 段 (user item): mutant の file ≈4.8k 行を消し、control を smoke (checker が動く、既知の赤 1 つ・緑 1 つ) まで縮める | A1 と同じ。memo の表のずれは本体に届かない (amended 2026-12-10 by PM 1668 (1): stage 1 and stage 2 were done together; the check became the smoke (2 tests; mac 61.7 s with mutants → 0.2 s).) |
 | A3 | `docs/plans/test_vm_p4_family_layout.py` | VM-P4 family の memo の配置 (9 本、schema の表の場所) | #562 の後の seam split | AI | 1.3 / 1.1 s | – / 小 / – | **残す** (軽い。Q1 の答え次第で CI の外へ)。見直す日を書く | `/elidex-plan-review`、CLAUDE.md の VM-P4 の手順 |
 | B | `plan-sweep.py`、`plan-xcheck.py` | memo の言い直しの sweep、routing の表の突き合わせ | #518、#523 | AI | CI では走らない | 808 / 0 / – | **そのまま** (もう CI の外)。skill が呼んでいなければやめる (S1) | skill のレビュー |
 | C1 | webref CLI (`_webref/*`、`webref`) | 仕様の引用 (§・anchor・IDL・CSS) を引く | #236、#296、PM 896 / #666 | E (引くこと自体は人間にも要る。tier (2)) / agent-brief・agent-policy は AI | CI では C2 だけ | ≈3.1k / – / – | **残す** | CLAUDE.md の Spec citation、レビュー |
@@ -133,7 +133,7 @@ P1 (HM14 の run の絞り込み)・P2 (scratch の template の複製)・P3 (H1
 | `githooks/test_githooks_admission.py` | 381.2 / 98.7 | AI | H12 の行列、HM13〜17、spellings、bash ごと、slow、signal | §2: −355〜365 / −93〜95 |
 | `githooks/test_githooks_install.py` | 218.2 / 20.3 | AI | H12 の shim block、HM18、shell ごと、pathspec・graft | §2: −195〜205 / −15〜16 |
 | `githooks/test_githooks.py` | 127.0 / 13.0 | AI | 規則ごとの端の case、module path の注入 | §2: −87〜97 / −6〜8 |
-| `test_plan_memo_umbrella_check.py` | 85.3 / 89.8 | AI | mutant の証明の全部 (`--mutants`) | wrapper から `--mutants` を外す: 削れる秒は未測定 (大半とみる)。PR-3 |
+| `test_plan_memo_umbrella_check.py` | 85.3 / 89.8 | AI | mutant の証明の全部 (`--mutants`) | wrapper から `--mutants` を外す: 削れる秒は未測定 (大半とみる)。PR-3 (amended 2026-12-10 by PM 1668 (1): stage 1 and stage 2 were done together; the check became the smoke (2 tests; mac 61.7 s with mutants → 0.2 s).) |
 | `scripts/test_python_suites_sched.py` | 44.8 / 41.5 | 道具 (1) (並列が member を落とさない・順)。SM2 は (3) | **SM2 の run**: mutant (`len(live) < 1` = 直列になる) を hang で見て `H_M` = 20 s 待つ。直列になっても member は落ちず、遅くなるだけ | SM2 の hang の run をやめる (SM2 を `SM_MUTANTS` から外す): ≈ −20 / −20。Q15 の「同時に J 本まで」の control は残す。PR-6 |
 | `scripts/test_python_suites_member.py` | 33.7 / 15.4 | 道具 (1) (member ごとの interpreter、loader が死んでもその member だけの失敗、report の順)。Q17・Q23 (cache dir・proxy port の形) は (2) | 未確定 (S3) | 今は変えない |
 | `test_ecs_mission_ratchet_rev.py` | 31.0 / 8.8 | AI (`--rev` は pre-push の呼び方) | scenario × mutant、signal の case | smoke 2 本に: ≈ −28 / −8。PR-5 |
@@ -183,7 +183,7 @@ PR-2 の後の `pre-push` は ≈211 → ≈150 行前後 (推定、S-3 の行�
 | PR-0 | この plan + PR-2a plan の H12 の改訂注記 (この commit) | (3) | – | checker の exit (§7) |
 | **PR-1** | githooks の test を §2 の形に縮める。本体は変えない。P1a plan の mutation の行・§4.6 に改訂注記 (S5) | (2)/(3) (PM 1664) | PM 1664 (決定済み) | local CI、`/code-review` 1 回、mac 3 回の中央値と CI の Linux の秒を PR 本文に |
 | PR-2 | hook 本体の単純化 (§4 で user が選んだ行) | (3) | PR-1、§4 の表の確認 | §2 の test が緑、local CI、`/code-review` 1 回。実際の push を 1 回 (clean) と main への push の拒否を 1 回、手で |
-| PR-3 | A2: wrapper から `--mutants` を外す (第 1 段)。第 2 段 (mutant の file の削除、control の縮小) は user の確認の後に同じ PR か次の PR。CLAUDE.md の「control + mutant を同 commit で」の行は PM の文案 (user item) | (3) (AI への備え) | A の確認 | `--self-test` が緑、秒を測る、`/code-review` 1 回 |
+| PR-3 | A2: wrapper から `--mutants` を外す (第 1 段)。第 2 段 (mutant の file の削除、control の縮小) は user の確認の後に同じ PR か次の PR。CLAUDE.md の「control + mutant を同 commit で」の行は PM の文案 (user item) | (3) (AI への備え) | A の確認 | `--self-test` が緑、秒を測る、`/code-review` 1 回 (amended 2026-12-10 by PM 1668 (1): stage 1 and stage 2 were done together; the check became the smoke (2 tests; mac 61.7 s with mutants → 0.2 s).) |
 | PR-4 | C3: wire 本体 + smoke に縮める | (3) | C3 の確認、S2 | `mise run trip-wires` 相当が緑、既知の違反 1 つで赤になることを手で 1 回 |
 | PR-5 | F2 の `_rev.py`、G・H・I の test を smoke に (小さいので 1 本にまとめてよい) | (3)。H の reader と F1 には触れない | 各 family の確認 | local CI、`/code-review` 1 回 |
 | PR-6 | D2: SM2 の hang の run をやめる | **tier (1) の file に触れる** — SM2 だけを外し、他の pin・mutant・`SM_MUTANTS` の閉じた一覧の検査は変えない。PR-b plan に改訂注記 | D2 の確認 (Q4) | local CI、`/code-review` 1 回、sched の残りの SM が全部 kill されること |
