@@ -12,8 +12,8 @@
 //!
 //! The table holds `profiles` (a table of profile name -> table) and `test-only`
 //! (an array of strings); a profile table holds `features` (an array of strings).
-//! Any other key, a wrong type, a profile named `default` (every member already
-//! has the implicit `default` row), a name that is `default` or not a key of the
+//! Any other key, a wrong type, a profile named `default` or `doc` (every member
+//! already has the implicit `default` row and doc row), a name that is `default` or not a key of the
 //! member's `packages[].features`, or a name repeated within one array is an
 //! error. Errors never drop a row: the caller reports the member's rows red.
 

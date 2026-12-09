@@ -12,6 +12,9 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+/// The one key this tool reads under `package.metadata.elidex`.
+const DECLARATION_KEY: &str = "feature-profiles";
+
 /// One workspace member, as `cargo metadata` describes it.
 #[derive(Debug, Clone)]
 pub struct Member {
@@ -22,8 +25,10 @@ pub struct Member {
     /// Every key of `packages[].features` (implicit features included).
     pub features: BTreeSet<String>,
     /// `metadata.elidex.feature-profiles`: `Ok(None)` when absent, `Err` when
-    /// `metadata.elidex` exists but is not a table (it cannot hold a declaration,
-    /// so the member is red rather than silently undeclared).
+    /// `metadata.elidex` exists but is not a table, or holds any key other than
+    /// `feature-profiles` (this tool is the namespace's only reader, so a key it
+    /// does not know is a misspelt declaration: the member is red rather than
+    /// silently undeclared, PM 1677).
     pub declaration: Result<Option<Value>, String>,
 }
 
@@ -78,7 +83,12 @@ fn member(package: &Value, id: &str) -> Result<Member, String> {
         None | Some(Value::Null) => Ok(None),
         Some(metadata) => match metadata.get("elidex") {
             None => Ok(None),
-            Some(Value::Object(elidex)) => Ok(elidex.get("feature-profiles").cloned()),
+            Some(Value::Object(elidex)) => match elidex.keys().find(|k| *k != DECLARATION_KEY) {
+                Some(other) => Err(format!(
+                    "`package.metadata.elidex` has an unknown key `{other}` (only `{DECLARATION_KEY}`)"
+                )),
+                None => Ok(elidex.get(DECLARATION_KEY).cloned()),
+            },
             Some(_) => Err("`package.metadata.elidex` is not a table".to_owned()),
         },
     };
@@ -110,7 +120,7 @@ mod tests {
                 "b",
                 "/w/b",
                 r#"{"base64":["dep:base64"],"engine":["base64"],"default":[]}"#,
-                r#"{"elidex":{"feature-profiles":{"test-only":[]},"other-tool":1}}"#
+                r#"{"elidex":{"feature-profiles":{"test-only":[]}},"other-tool":1}"#
             ),
         );
         let members = parse(&json).unwrap();
@@ -154,6 +164,39 @@ mod tests {
             package("x", "x", "/w/x", "{}", r#"{"elidex":"profiles"}"#),
         );
         assert!(parse(&json).unwrap()[0].declaration.is_err());
+    }
+
+    #[test]
+    fn unknown_key_under_elidex_is_an_error() {
+        // A misspelt table name (`feature-profile`) must not read as "undeclared".
+        let json = format!(
+            r#"{{"packages":[{}],"workspace_members":["x"]}}"#,
+            package(
+                "x",
+                "x",
+                "/w/x",
+                "{}",
+                r#"{"elidex":{"feature-profile":{"test-only":[]}}}"#
+            ),
+        );
+        let err = parse(&json).unwrap()[0].declaration.clone().unwrap_err();
+        assert!(err.contains("`feature-profile`"), "{err}");
+        // Control: the right key still parses, and other tools' namespaces are untouched.
+        let json = format!(
+            r#"{{"packages":[{}],"workspace_members":["x"]}}"#,
+            package(
+                "x",
+                "x",
+                "/w/x",
+                "{}",
+                r#"{"elidex":{"feature-profiles":{"test-only":[]}},"other-tool":{"k":1}}"#
+            ),
+        );
+        assert!(parse(&json).unwrap()[0]
+            .declaration
+            .as_ref()
+            .unwrap()
+            .is_some());
     }
 
     #[test]

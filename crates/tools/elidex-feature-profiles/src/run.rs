@@ -193,7 +193,7 @@ fn execute(cargo: &mut dyn Cargo, plans: &mut [Plan], report: &mut Report) {
             continue;
         }
         // Whether a row is the doc row comes from where it sits, not from its
-        // label: a declared profile may be named `doc`.
+        // label (decl also rejects a profile named `doc`).
         let rows = plan.rows.iter().map(|p| (p, false));
         for (planned, is_doc) in rows.chain(plan.doc.as_ref().map(|p| (p, true))) {
             let label = planned.row.label.as_str();

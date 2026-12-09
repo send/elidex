@@ -156,6 +156,16 @@ control: `git grep -n "PR-M1's plan" origin/main -- docs/plans/2026-11-per-profi
 | PM 1671 / 1672 | local の `mise run ci` は今の形のまま。全行は CI だけ。退役は CI 側だけ、local の mirror は残す。`check-profiles` は `ci` に入れない。U0 の local の mirror の退役の部分を置き換える | §0.2 (D)、§0.3、§0.4、§1.1、§1.2、§2 (M7、M4×I7、M7×I6)、§4.9、§4.10、§4.12、§5.3、§7、§9 item 8 |
 | (ついで) | §1.1 item 6 の節の参照の誤り (§4.12 → §4.13) を直した | §1.1 |
 
+#### 承認後の改訂 1 (PM 1676 → PM 1677)
+
+pre-push gate の指摘。PM 1676 (2 member に `web-storage` の profile を宣言) は、「browser 行の clippy は elidex-js だけを lint する」という未測定の claim に立っていた。測定 (head `67093ead`、rustc 1.99.1): `web-storage` でだけ出る unused variable を elidex-storage-core / elidex-script-session に足すと、browser 行の `cargo clippy -p elidex-js … -- -D warnings` が rc 101、app 行は rc 0。U0 §7 Q10 の記録の通りで、PM 1677 が PM 1676 を覆して revert した (宣言と §0.2 (C)・§4.2・§4.6・§5.2 の改訂を戻した)。
+
+| 項目 | 何が変わったか | 節 |
+|---|---|---|
+| PM 1677 (2) | `package.metadata.elidex` の下の `feature-profiles` 以外の key を赤に (綴りの誤りで行が黙って消えない) | §4.1 |
+| `/code-review` nit | profile 名 `doc` を予約 | §4.1 |
+| `/elidex-review` MIN | §2 F10 の根拠: clippy が link しないことを Cargo Book に帰さない | §2 |
+
 #### draft 3 → draft 3.1
 
 Step 4.5 の再レビューの指摘と PM 1673 の答え。
@@ -210,7 +220,7 @@ U0 の I1〜I8 と 28 組が正 (U0 §2)。ここでは言い直さない。こ�
 - **M6 — path filter** (U0 §4.1 の entry-point の制約)。deriver は `crates/**` の下、宣言は `Cargo.toml`、job は ci.yml、task は mise.toml。全部 `rust` filter (`ci.yml:34-61`) の中。filter の行は足さない。
 - **M7 — 退役と追加は同じ commit 列の同じ PR** (I6×I8)。`main` のどの commit にも、退役した CI の step / job と行の両方が有る、または両方が無い、ということが無い。退役は CI 側だけ (PM 1672)。local の mirror は退役しないので、この組に入らない。
 
-**deriver 自身の行** (F10): deriver は workspace member なので、自分の `default` 行の clippy の列と rustdoc の列を、自分が走っている間に走らせる。Windows では `cargo run` が子を spawn して待つ (§8 S1) ので、その間 bin の exe は存在し続ける。それでも 2 つの列は bin の exe を書かない。根拠: clippy は check の mode で、code generation の最後の段をしない (Cargo Book §4.2.3 cargo check の #description、出力は metadata で、link した exe ではない)。rustdoc の列は `target/doc` に文書を書くだけ (Cargo Book §4.2.6 cargo doc の #target-selection は bin も文書にすると書くが、文書にすることは exe を作ることではない)。PR-M1 自身の三 OS の run がこれを確かめる (§5.3)。Windows で exe を書こうとすれば、使用中の file の書き込みの失敗として赤になるので、黙っては通らない。
+**deriver 自身の行** (F10): deriver は workspace member なので、自分の `default` 行の clippy の列と rustdoc の列を、自分が走っている間に走らせる。Windows では `cargo run` が子を spawn して待つ (§8 S1) ので、その間 bin の exe は存在し続ける。それでも 2 つの列は bin の exe を書かない。根拠: clippy が check と同じく code generation の最後の段をしないことは Cargo Book に書かれていない (§4.2.5 cargo clippy は外部の道具の文書を指すだけ)。Book が言うのは cargo check について (§4.2.3 の #description、出力は metadata で、link した exe ではない) で、clippy への適用は Book 外の挙動として三 OS の run で確かめる。rustdoc の列は `target/doc` に文書を書くだけ (Cargo Book §4.2.6 cargo doc の #target-selection は bin も文書にすると書くが、文書にすることは exe を作ることではない)。PR-M1 自身の三 OS の run がこれを確かめる (§5.3)。Windows で exe を書こうとすれば、使用中の file の書き込みの失敗として赤になるので、黙っては通らない。
 
 **ECS-native check: N/A — no component / trait / marker / side-store / per-entity state is added.** この PR が足すのは CI の job、manifest の metadata の表、道具の crate (engine の外の bin)、文書だけ。
 
@@ -274,11 +284,11 @@ features = ["engine"]
 
 - `feature-profiles` の表が持てる key は 2 つ: `profiles` (表) と `test-only` (文字列の配列)。ほかの key は赤。
 - `profiles` の各 entry は profile 名 → 表。PR-M1 で持てる key は `features` (文字列の配列) だけ。PR-M2a が `absent` を足す。表にしておくのは、PR-M2a が形を変えずに key を足せるようにするため。
-- profile 名 `default` は赤 (暗黙の `default` 行がある。I1)。
+- profile 名 `default` と `doc` は赤 (暗黙の `default` 行と doc 行がある。I1。`doc` は承認後の改訂 1 で足した)。
 - `features` と `test-only` の各名は、その member の `cargo metadata` の `packages[].features` の key (暗黙の feature を含む) に有ること、`default` でないこと、配列の中で重ならないこと。違えば赤。
 - **`packages[].features` が暗黙の feature を含むことの測定** (F15、`b69c2313`、rustc 1.99.1 / cargo 1.99.1、`cargo metadata --no-deps --format-version 1 --locked`): elidex-js の optional dependency 25 個は、manifest のどこにも `dep:` で書かれていない (`engine` は `"base64"` のように素の名で並べる)。25 個とも `packages[].features` に key として出る (`packages[].features` の key は 28 = 暗黙の 25 + `engine`・`compat-webapi`・`default`。§0.2 の「27 key + `default`」と合う。§10 の `meta.json` で数えた。対照: `git show origin/main:crates/script/elidex-js/Cargo.toml` の中で `optional = true` の行を `/usr/bin/grep -c` で数えると 25。U0 I5×I8 の「`engine` lists all 25 of `elidex-js`'s implicit features」とも合う)。値は cargo が足した `["dep:<名>"]` (例: `"base64": ["dep:base64"]`)。manifest にその key は無い (`crates/script/elidex-js/Cargo.toml` の `base64` は `:98` の依存の行だけ)。**対照**: elidex-script-session の optional dependency `elidex-storage-core` は `web-storage = ["dep:elidex-storage-core", …]` で `dep:` を使う。`packages[].features` に `elidex-storage-core` の key は無い (Cargo Book §3.4 #optional-dependencies の「`dep:` を使えば暗黙の feature は作られない」の通り)。だから deriver はこの集合をそのまま照合に使えて、暗黙の feature を自分で足さない。
 - `features = []` は許す (`--no-default-features` の configuration。default が空でない member なら意味がある)。
-- `package.metadata.elidex` の下の `feature-profiles` 以外の key は deriver の関知外 (別の道具の置き場)。
+- `package.metadata.elidex` の下の `feature-profiles` 以外の key は赤 (PM 1677)。この名前空間を読むのは deriver だけ (`git grep 'metadata\.elidex'` で feature-profiles 以外 0 件) なので、知らない key は綴りを誤った宣言で、member を「宣言なし」として黙って default 行だけにしない (前例 `feedback_gate-criterion-by-behaviour-not-by-name`)。
 - 同じ feature を `features` と `test-only` の両方に書くのは I5 の宣言誤り (U0 I5) だが、分類は PR-M2a のもの。PR-M1 では検査しない (PR-M2a が足す)。
 
 **flat な形を退けた理由**: profile 名と `test-only` が同じ表に並ぶと、`test-only` という名の profile が書けてしまい、key の意味が文脈で決まる。入れ子にすれば key の意味は場所だけで決まる。

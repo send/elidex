@@ -14,7 +14,8 @@ categories = ["web-programming", "parsing"]
 default = []
 # A1 Web-API core/compat gate (independent of `engine`, additive — NOT
 # implied-by `engine`, so a build can select `engine` alone to compile the compat
-# shims out). The profiles built from these features are declared in
+# shims out). A *browser* embedder must enable `engine` + `compat-webapi`
+# together. The profiles CI builds from these features are declared in
 # `[package.metadata.elidex.feature-profiles]` below. When `compat-webapi` is off
 # the VM applies a hard ceiling that excludes every `Legacy` Web/DOM API
 # regardless of the runtime `EngineMode` (see `vm/init.rs`).
