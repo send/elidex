@@ -551,7 +551,7 @@ pub(crate) struct VmInner {
     pub(crate) pending_slot_change_signals: std::collections::VecDeque<elidex_ecs::Entity>,
     /// Coalescing flag for the "notify mutation observers" microtask
     /// (WHATWG DOM §4.3 step 1).  Set to `true` when
-    /// [`VmInner::signal_slot_change`](crate::vm::VmInner::signal_slot_change)
+    /// [`Self::signal_slot_change`]
     /// enqueues the first signal of a tick and resets to `false`
     /// when the microtask dispatches.  Ensures exactly one
     /// `slotchange` checkpoint per microtask burst, ordered at

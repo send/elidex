@@ -62,7 +62,7 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 /// fall-through return goes through
 /// [`crate::vm::frame::FrameKind::Function`]'s `Op::ReturnUndefined`
 /// arm (returns literal Undefined regardless of `is_class_ctor`); the
-/// \[\[Construct\]\]-observable substitution (§10.2.2 step 12-13/15-17)
+/// `[[Construct]]`-observable substitution (§10.2.2 step 12-13/15-17)
 /// happens in `construct_synchronous` / `do_new` after that Undefined
 /// surfaces. `is_strict: true`
 /// reflects ECMA-262 §15.7 ClassBody strict-mode region.

@@ -11,7 +11,7 @@
 //! - [`settle_promise`] — called from `interpreter::call` when a
 //!   `PromiseResolver` object is invoked.
 //! - [`create_promise`] — public helper used by the constructor.
-//! - Registration lives in [`VmInner::register_promise_global`](super::VmInner::register_promise_global).
+//! - Registration lives in [`VmInner::register_promise_global`].
 
 use super::natives_promise_reaction::{run_reaction, then_impl_internal};
 use super::shape;

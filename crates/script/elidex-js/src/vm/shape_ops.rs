@@ -413,7 +413,7 @@ impl VmInner {
     /// whose getter/setter share a single backend fn each, parametrized by
     /// `key_sid` via [`Self::create_native_function_bound`].  Mirrors
     /// [`Self::install_accessor_pair`] (`setter` is `Option` — a `None` setter
-    /// keeps the read-only \[\[Set\]\] semantics, vs. a no-op setter which would
+    /// keeps the read-only `[[Set]]` semantics, vs. a no-op setter which would
     /// suppress the strict-mode assignment TypeError) but threads the bound
     /// key, so an accessor *family* (e.g. event-handler IDL attributes)
     /// installs N real prototype accessors over one backend fn pair.

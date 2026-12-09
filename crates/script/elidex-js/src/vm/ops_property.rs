@@ -294,7 +294,7 @@ impl VmInner {
         }
     }
 
-    /// §10.1.10 \[\[Delete\]\] — delete a named property from an object.
+    /// §10.1.10 `[[Delete]]` — delete a named property from an object.
     /// Returns `Ok(true)` if deleted or absent, `Ok(false)` if the property
     /// exists but is non-configurable.  Spec `[[Delete]]` never throws
     /// TypeError on non-configurable; the strict-mode throw is the `delete`

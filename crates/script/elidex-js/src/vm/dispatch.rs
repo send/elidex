@@ -19,7 +19,7 @@ const NON_CONFIGURABLE_DELETE_MSG: &str = "Cannot delete property: property is n
 
 /// ECMA-262 §13.5.1.2 `UnaryExpression : delete UnaryExpression` step 4.c
 /// `? ToObject(ref.[[Base]])`.  Null/undefined throw TypeError (via ToObject);
-/// other primitives are boxed to their wrapper so their \[\[Delete\]\] applies to
+/// other primitives are boxed to their wrapper so their `[[Delete]]` applies to
 /// the (temporary) wrapper.
 fn resolve_delete_base(vm: &mut VmInner, obj: JsValue) -> Result<super::value::ObjectId, VmError> {
     match obj {
