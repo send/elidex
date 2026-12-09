@@ -23,6 +23,18 @@ fn just_before(deadline: Instant) -> Instant {
         .expect("a stamp of now + delay is later than Instant's origin")
 }
 
+/// The stamp carries the delay the engine applied: with `t0` read before the
+/// registering `eval` and `t1` after it, the engine's own `now` lies in
+/// `[t0, t1]`, so `d = now + delay` lies in `[t0 + delay, t1 + delay]`.  Both
+/// bounds hold however slow the machine is, and a missing or wrong delay
+/// (e.g. a coercion that yields 0) falls outside them.
+fn assert_stamp_delay(t0: Instant, d: Instant, t1: Instant, delay: Duration) {
+    assert!(
+        t0 + delay <= d && d <= t1 + delay,
+        "stamp is not registration + {delay:?}"
+    );
+}
+
 // ─── Basic scheduling ────────────────────────────────────────────────────
 
 #[test]
@@ -48,9 +60,12 @@ fn set_timeout_unique_ids_per_call() {
 #[test]
 fn drain_fires_expired_set_timeout() {
     let mut vm = installed_vm();
+    let t0 = Instant::now();
     vm.eval("globalThis.x = 0; setTimeout(() => { globalThis.x = 42; }, 10);")
         .unwrap();
+    let t1 = Instant::now();
     let d = stamped_deadline(&vm);
+    assert_stamp_delay(t0, d, t1, Duration::from_millis(10));
     // Before the deadline — nothing fires.
     vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("x"), Some(JsValue::Number(0.0)));
@@ -78,10 +93,13 @@ fn set_timeout_string_delay_is_coerced_via_to_number() {
     // accept `setTimeout(fn, '10')` as 10 ms — the delay argument takes
     // the same coercion path as any other numeric-typed API.
     let mut vm = installed_vm();
+    let t0 = Instant::now();
     vm.eval("globalThis.fired = 0; setTimeout(() => { globalThis.fired = 1; }, '10');")
         .unwrap();
+    let t1 = Instant::now();
     // d = registration + 10 ms.
     let d = stamped_deadline(&vm);
+    assert_stamp_delay(t0, d, t1, Duration::from_millis(10));
     // Just before the deadline: nothing fires.
     vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("fired"), Some(JsValue::Number(0.0)));
@@ -104,10 +122,13 @@ fn set_timeout_non_finite_delay_clamps_to_zero() {
 #[test]
 fn drain_skips_non_expired() {
     let mut vm = installed_vm();
+    let t0 = Instant::now();
     vm.eval("globalThis.fired = 0; setTimeout(() => { globalThis.fired = 1; }, 1000);")
         .unwrap();
+    let t1 = Instant::now();
     // d = registration + 1000 ms.
     let d = stamped_deadline(&vm);
+    assert_stamp_delay(t0, d, t1, Duration::from_millis(1000));
     vm.inner.drain_timers(just_before(d));
     assert_eq!(vm.get_global("fired"), Some(JsValue::Number(0.0)));
 }
@@ -187,15 +208,18 @@ fn clear_timeout_unknown_id_does_not_accumulate_in_cancelled_set() {
 #[test]
 fn set_interval_re_arms_after_each_fire() {
     let mut vm = installed_vm();
+    let t0 = Instant::now();
     vm.eval(
         "globalThis.count = 0; \
          setInterval(() => { globalThis.count += 1; }, 10);",
     )
     .unwrap();
+    let t1 = Instant::now();
     // Base = the engine's stamp `d` (first fire).  `drain_timers` re-arms at
     // the fired entry's `deadline + repeat` (not from `now`), so fires land at
     // exactly d, d+10, d+20, ... independent of when drain is called.
     let d = stamped_deadline(&vm);
+    assert_stamp_delay(t0, d, t1, Duration::from_millis(10));
     // d + 25 ms covers d, d+10, d+20 — exactly 3 fires.
     vm.inner.drain_timers(d + Duration::from_millis(25));
     assert_eq!(vm.get_global("count"), Some(JsValue::Number(3.0)));
@@ -220,7 +244,7 @@ fn set_interval_zero_delay_does_not_infinite_loop() {
     .unwrap();
     // Base = the engine's stamp `d` (delay 0 => registration instant), so the
     // window d..d+20 ms is fixed.  With a 4 ms floor the interval fires at
-    // d, d+4, ..., d+20 (6 times, within the <= 10 bound); without the clamp
+    // d, d+4, ..., d+20 (exactly 6 times, pinning the floor); without the clamp
     // drain_timers never returns (the test would time out).
     let d = stamped_deadline(&vm);
     vm.inner.drain_timers(d + Duration::from_millis(20));
@@ -228,10 +252,7 @@ fn set_interval_zero_delay_does_not_infinite_loop() {
         Some(JsValue::Number(n)) => n,
         other => panic!("expected numeric count, got {other:?}"),
     };
-    assert!(
-        fired > 0.0 && fired <= 10.0,
-        "expected bounded fire count, got {fired}"
-    );
+    assert_eq!(fired, 6.0, "expected d, d+4, ..., d+20, got {fired}");
 }
 
 #[test]

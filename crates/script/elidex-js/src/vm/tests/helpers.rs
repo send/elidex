@@ -280,9 +280,13 @@ pub(crate) fn forged_frame(
 /// unbounded on a loaded machine.  (`VmInner::next_timer_deadline` is
 /// `engine`-only, and these tests are not.)
 pub(crate) fn stamped_deadline(vm: &Vm) -> Instant {
+    // Cancelled entries stay in the heap until drained; skip them so the
+    // result is the next timer that will actually fire.
     vm.inner
         .timer_queue
-        .peek()
+        .iter()
+        .filter(|entry| !vm.inner.cancelled_timers.contains(&entry.id))
         .map(|entry| entry.deadline)
-        .expect("a timer was queued")
+        .min()
+        .expect("a live timer was queued")
 }
