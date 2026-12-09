@@ -4,6 +4,8 @@
 
 ## §0 Status
 
+> **Amended 2026-12-10 by tooling review PR-6** (`docs/plans/2026-12-tooling-review.md` row D2 / Q4, user-approved PM 1668 (3)): SM2 (J ignored: one member at a time) is retired with its H_m (20 s) run. Its only kill was a hang, and a serial driver loses no member, only time (tier (3)). `SM_MUTANTS` loses the row, the pin files no longer name it, `H_M` is gone, and SM2 joins the retired numbers. Q15's live-driver pins, SM3 / SM4 / SM5 / SM10 / SM11 / SM35 / SM36 and the closed-list check are unchanged. Every SM2 / H_m mention below describes the state before this amendment.
+
 **Lane**: CI/tools。**Program**: tools-test の member 並列、umbrella
 [umbrella](2026-12-tools-test-parallel-members-umbrella.md) (以下「umbrella」)。**Slice**: PR-b、umbrella §5.1 の 2 行目。
 **前の slice**: [PR-a plan](2026-12-tools-test-parallel-members-pr-a-member-interpreter.md) (member ごとの interpreter、直列)。

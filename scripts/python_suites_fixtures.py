@@ -275,8 +275,6 @@ class Scratch:
 
 # The one hang cap of the live-driver path (plan §6): every wait for an event the driver causes.
 H = 120.0
-# The cap of a mutant run whose expected failure IS a hang (SM2), so each costs H_M, not H.
-H_M = 20.0
 
 # Source for scratch members (pasted in): files written under a temporary name, then `os.replace`d,
 # so a reader never sees a partial file; a wait that runs out fails as `hung: <what> after <cap> s`.
@@ -516,8 +514,6 @@ SM_MUTANTS = {
             "    # Loaded from its PATH",
         ),
     ),
-    # J is ignored: one member at a time
-    "SM2": (("len(live) < jobs", "len(live) < 1"),),
     # no bound: every member at once
     "SM3": (("len(live) < jobs", "len(live) < len(order)"),),
     # blocks are released in the order members finish

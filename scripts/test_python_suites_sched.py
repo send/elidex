@@ -3,15 +3,16 @@ docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md, §6.2
 
 Q15 (members run at once, at most J of them), Q16 (the report does not depend on J or on which
 member finishes first: each member's output is one block, released in (root, member) order),
-Q20 (PYSUITES_JOBS is checked and never reaches a loader) and the source mutants SM2 / SM3 /
+Q20 (PYSUITES_JOBS is checked and never reaches a loader) and the source mutants SM3 /
 SM4 / SM5 / SM10 / SM11 (the table is `python_suites_fixtures.SM_MUTANTS`). A correct driver's run
 here gets no signal (the interruption pins are test_python_suites_interrupt.py).
 
 Time: on the live driver's path only events and order are asserted. Every wait for an event the
 driver causes is capped at H; a cap that runs out is `hung: <wait> after <cap> s`. The two windows
 (Q15 (ii)'s presence window, Q16's wait for `c`'s start mark) end green when they run out: their
-length only sets how strongly SM3 / SM4 are seen. SM2's run, whose expected failure is the hang,
-uses H_M. Every scratch member that records its ids is stopped by its recorded group after its run.
+length only sets how strongly SM3 / SM4 are seen. SM2 (J ignored: one member at a time) was
+retired by tooling review PR-6: its kill could only be a hang, so each run waited out a 20 s cap,
+and a serial driver loses no member, only time. Every scratch member that records its ids is stopped by its recorded group after its run.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from python_suites_fixtures import H, H_M, SCRATCH_HELPERS, DriverCase, fail_lines
+from python_suites_fixtures import H, SCRATCH_HELPERS, DriverCase, fail_lines
 
 # ---------------------------------------------------------------------------
 # Q15 (i): two members overlap. Each waits for the other's mark, so with J = 2 both waits end on
@@ -147,13 +148,13 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         e.update(extra)
         return e
 
-    def q15_overlap_scene(self, cap=H):
+    def q15_overlap_scene(self):
         # (i) J = 2: green, both waits end on the other's write. Control: one at a time, `a` not
         # waiting -- `b` starts after `a` ended and says so.
         s = self.scratch({"q15/test_a.py": Q15_A, "q15/test_b.py": Q15_B})
         for jobs, extra, red in ((2, {}, False), (1, {"PYSUITES_PIN_SOLO": "1"}, True)):
             with self.recorded("python-suites-pin-q15-") as rec:
-                result = rec.run(s, self.env(rec.out, jobs, PYSUITES_PIN_CAP=str(cap), **extra))
+                result = rec.run(s, self.env(rec.out, jobs, PYSUITES_PIN_CAP=str(H), **extra))
                 if red:
                     self.assertIn("a ended before b started", self.assertRed(result, "q15/test_b.py::B.test_b"))
                 else:
@@ -224,12 +225,7 @@ class TestSchedulingPins(DriverCase, unittest.TestCase):
         self.q20_scene()
 
     def test_SM_mutants_are_killed(self):
-        # The live-driver run of each scene is its own pin above. SM2's expected failure is the hang
-        # of a's wait, so its run uses H_M and the kill must name that wait.
-        def q15_overlap_scene_hm():
-            self.q15_overlap_scene(H_M)
-
-        self.assertMutantKilled("SM2", q15_overlap_scene_hm, reason="hung: a waits for b's mark after")
+        # The live-driver run of each scene is its own pin above.
         kills = {
             "SM3": (self.q15_bound_scene,),
             "SM4": (self.q16_scene,),
