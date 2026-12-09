@@ -168,7 +168,41 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run every row (members x feature profiles, clippy + rustdoc)
+        # C0 SCRATCH (PR-M1 plan §5.3): reverted by the next commit.
+        continue-on-error: true
         run: cargo run --locked -p elidex-feature-profiles
+
+      # C0 SCRATCH: artifact reuse (I3xI7) -- after every row, elidex-js's default
+      # row must be all Fresh (0 Checking / Compiling).
+      - name: "C0 scratch: elidex-js default clippy -v after all rows"
+        continue-on-error: true
+        shell: bash
+        run: |
+          cargo clippy --locked -v -p elidex-js -- -D warnings > c0-reuse.log 2>&1 || true
+          echo "C0-REUSE checking=$(grep -cE '^ *(Checking|Compiling) ' c0-reuse.log) fresh=$(grep -cE '^ *Fresh ' c0-reuse.log)"
+
+      # C0 SCRATCH: I4 / I5 reading on this OS (plan §0.2 (C)): one cargo tree per row.
+      - name: "C0 scratch: cargo tree per row (I4 / I5)"
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          meta = json.loads(subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", "--color", "never"], capture_output=True, text=True, check=True).stdout)
+          pk = {p["id"]: p for p in meta["packages"]}
+          rows = []
+          for mid in meta["workspace_members"]:
+              p = pk[mid]
+              rows.append((p["name"], "default", []))
+              prof = ((p.get("metadata") or {}).get("elidex") or {}).get("feature-profiles") or {}
+              for name, t in sorted((prof.get("profiles") or {}).items()):
+                  rows.append((p["name"], name, ["--no-default-features"] + (["--features", ",".join(t["features"])] if t["features"] else [])))
+          for m, label, flags in rows:
+              out = subprocess.run(["cargo", "tree", "--locked", "--color", "never", "-p", m, *flags, "-e", "normal,build", "-f", "{p} {f}", "--prefix", "none"], capture_output=True, text=True)
+              print(f"C0-ROW {m} {label} rc={out.returncode}")
+              for line in out.stdout.splitlines():
+                  print(f"C0-TREE {m} {label} | {line}")
+          PY
 
   deny:
     name: Licenses & Vulnerabilities
