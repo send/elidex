@@ -46,5 +46,12 @@ url = { workspace = true }
 [dev-dependencies]
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
+# The feature profiles this member is built in; `crates/tools/elidex-feature-profiles`
+# derives the CI rows (clippy + rustdoc) from this table. `web-storage` is turned on
+# by elidex-js's `browser` profile, but that row lints only elidex-js, so this
+# member declares it to be linted with the dev-only features off (PM 1676).
+[package.metadata.elidex.feature-profiles.profiles.web-storage]
+features = ["web-storage"]
+
 [lints]
 workspace = true
