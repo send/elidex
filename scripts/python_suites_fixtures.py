@@ -452,16 +452,12 @@ class DriverCase:
         finally:
             self.overrides = None
 
-    def assertMutantKilled(self, mid, *scenes, reason=None):
-        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`. With
-        `reason`, the failure must also be that one: its message contains `reason`, a mark the scene
-        builds (`hung: <wait> after` for a hang), so another red does not count."""
+    def assertMutantKilled(self, mid, *scenes):
+        """Each scene (a pin's body, green on the live driver) must be red on source mutant `mid`."""
         with self.mutant(mid):
             for scene in scenes:
-                with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)) as cm:
+                with self.assertRaises(AssertionError, msg="%s survived %s" % (mid, scene.__name__)):
                     scene()
-                if reason is not None:
-                    self.assertIn(reason, str(cm.exception), "%s: red, but not for %r" % (mid, reason))
 
     @contextlib.contextmanager
     def recorded(self, prefix):

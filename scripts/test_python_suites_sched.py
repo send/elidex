@@ -12,7 +12,8 @@ driver causes is capped at H; a cap that runs out is `hung: <wait> after <cap> s
 (Q15 (ii)'s presence window, Q16's wait for `c`'s start mark) end green when they run out: their
 length only sets how strongly SM3 / SM4 are seen. SM2 (J ignored: one member at a time) was
 retired by tooling review PR-6: its kill could only be a hang, so each run waited out a 20 s cap,
-and a serial driver loses no member, only time. Every scratch member that records its ids is stopped by its recorded group after its run.
+and a serial driver loses no member, only time. Every scratch member that records its ids is
+stopped by its recorded group after its run.
 """
 
 from __future__ import annotations
