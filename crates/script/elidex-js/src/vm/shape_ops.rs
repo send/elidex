@@ -1,6 +1,6 @@
 //! Shape-transition and property-operation helpers for [`VmInner`].
 //!
-//! Split out of [`super`] to keep that file under the
+//! Split out of `vm/mod.rs` to keep that file under the
 //! project's 1000-line convention.  All APIs remain `pub(crate)` —
 //! call sites are unaffected by the move.
 
