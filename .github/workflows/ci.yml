@@ -149,12 +149,14 @@ jobs:
   # leg's end-to-end minutes on this job's first run (no cache of its own) and
   # on a later run. A PR that adds rows (members, profiles) or row work
   # re-derives it from its own runs, up or down (PR-M1 plan §4.11).
-  # PROVISIONAL until PR-M1's own runs set it.
+  # PR-M1 (57 rows): cold = run 48289272687 (ubuntu 6m22s, macos 12m37s,
+  # windows 13m33s); warm = run 48294056848 (ubuntu 3m00s, macos 5m31s, windows
+  # 6m35s); ceil(4 x 13.55) = 55.
   feature-profiles:
     name: Feature profiles
     needs: changes
     if: needs.changes.outputs.rust == 'true' || github.event_name == 'push'
-    timeout-minutes: 60
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
