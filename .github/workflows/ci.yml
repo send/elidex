@@ -18,6 +18,23 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # The path filter. The `rust` and `config` lists, and the reason for each
+  # entry, are in `.github/ci-paths.yml` -- the one definition; ci.yml keeps no
+  # copy. The file's grammar is two forms only (a complete path, or a directory
+  # prefix `<dir>/**`), and `tools` pins it: `scripts/test_ci_paths.py` (grammar,
+  # matcher, a replay of real PRs), `scripts/test_ci_paths_complement.py` (every
+  # tracked path is classified; a gated job reads only paths its key matches)
+  # and the G-pins of `scripts/test_python_suites_ci.py` (this job's shape: the
+  # two steps, `with` = `filters` alone, the `outputs`). Read those before adding
+  # a `with` input, a step, or changing the action's version.
+  #
+  # `dorny/paths-filter` is pinned by commit SHA, the only action here that is:
+  # the evidence that the local matcher agrees with it is a measurement of this
+  # implementation (`DORNY_E4_RUN` in `scripts/test_python_suites_ci.py`). A PR
+  # that changes the SHA, Dependabot's included, redoes that measurement and
+  # replaces the record (the comment on `DORNY_E4_RUN` says how); until it does,
+  # `tools` is red, because G1 compares this SHA with the record's. The other
+  # actions stay on tags (slot `#11-ci-actions-sha-pin`).
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -27,52 +44,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
-          filters: |
-            rust:
-              - 'crates/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              # Either spelling rustup reads for the toolchain pin.
-              - 'rust-toolchain.toml'
-              - 'rust-toolchain'
-              - 'scripts/check-fixture-boundary.sh'
-              # Either spelling rustfmt reads.
-              - '.rustfmt.toml'
-              - 'rustfmt.toml'
-              # The nextest config: the nextest step of `check` runs `--profile ci`,
-              # which this file defines (fail-fast, test threads, the slow-test
-              # liveness bound), so a change to it changes what that step does.
-              - '.config/nextest.toml'
-              # No clippy config is tracked (ADR #36: no MSRV during development);
-              # one added at the root (either spelling clippy reads) changes what
-              # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
-              - 'clippy.toml'
-              - '.clippy.toml'
-              # Likewise no cargo config is tracked; one added at the root (either
-              # spelling cargo reads) can change rustflags and the build — and, through
-              # [patch] / [source] / [registries], the graph `deny` checks (config below).
-              - '.cargo/config.toml'
-              - '.cargo/config'
-              - 'mise.toml'
-              - '.github/workflows/**'
-              - '.github/actions/**'
-            config:
-              # Every path cargo-deny 0.22 searches for its config, in its order (the
-              # version pinned in .github/actions/pinned-cargo-deny, whose bump re-checks this).
-              - 'deny.toml'
-              - '.deny.toml'
-              - '.cargo/deny.toml'
-              - '.config/deny.toml'
-              # A root cargo config changes the graph deny checks (see rust above).
-              - '.cargo/config.toml'
-              - '.cargo/config'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - '.github/workflows/**'
-              - '.github/actions/**'
+          filters: .github/ci-paths.yml
 
   check:
     name: Check, Test, Lint
@@ -317,10 +292,19 @@ jobs:
   # the one leg 206 s end to end; ceil(4 x 3.43 min) = 14, not above 24, so the value stays 24.
   # Tooling review PR-3 removed the checker's self-test (mac, alone: 61.7 s with mutants -> a 0.2 s smoke),
   # so the re-derivation trigger tied to the self-test's growth (the 2x entry above) is retired.
+  # PR-a of the scoped-local-CI program (`.github/ci-paths.yml`) added two members
+  # (`scripts/test_ci_paths.py`, `scripts/test_ci_paths_complement.py`; they wait on nothing and start one
+  # process, `git ls-files`, so the wall-clock-wait paragraph above does not apply) and measured its run
+  # 48501871506 (the E4 probe head; every member ran): the one leg 63 s end to end; ceil(4 x 1.05 min) = 5, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
   # what it checks and what it cannot see are in `ecs_mission_ratchet.py`'s docstring.
+  # `scripts/test_ci_paths_complement.py` classifies every tracked path against
+  # `.github/ci-paths.yml`: a PR that adds a tracked file under `scripts/`, `.config/`,
+  # `.github/` or the repository root that no entry there hits adds that file's row to its table
+  # (`NOT_CARGO_INPUT` / `RUST_ONLY` / `CONFIG_ONLY`) in the same PR, or this job is red at P1,
+  # naming the file and the table.
   #
   # What this buys: a failing suite makes this job RED on the PR, and the PR cannot
   # merge while it is, through `ci-result` (the last job), which the

@@ -1,0 +1,91 @@
+# The path filter of the CI `changes` job: the ONE definition of the `rust` and
+# `config` lists. .github/workflows/ci.yml passes this file's path to
+# dorny/paths-filter (`filters: .github/ci-paths.yml`), whose outputs gate the
+# `check` / `feature-profiles` (rust) and `deny` (config) jobs; no copy of the
+# lists lives anywhere else, and the `tools` job's checks read this same file.
+#
+# THE GRAMMAR IS TWO FORMS, nothing else, and `scripts/ci_paths.py` is its one
+# reader (anything outside it fails the `tools` job, naming the line):
+#   - a complete path:      'Cargo.toml'
+#   - a directory prefix:   'crates/**'
+# Segments are [A-Za-z0-9._-]+ (not `.` or `..`); no other glob syntax, no
+# `crates/**/Cargo.toml`. Every line is a blank, a `#` comment, a key line
+# (`rust:`) or an entry (two spaces, `- '<pattern>'`, single quotes, no trailing
+# comment). The restriction is what lets a plain prefix/equality matcher agree
+# with dorny's.
+#
+# THE PINS (the `tools` job fails when any of them breaks):
+#   scripts/test_ci_paths.py             the grammar, the matcher, a replay of real PRs
+#   scripts/test_ci_paths_complement.py  every tracked path is classified; gated
+#                                        jobs read only paths their key matches
+#   scripts/test_python_suites_ci.py     the `changes` job's shape (G-pins), and the
+#                                        record of dorny's real run (DORNY_E4_RUN)
+#
+# ADDING A TRACKED FILE: a PR that adds a tracked file under scripts/, .config/,
+# .github/ or the repository root that no entry here hits adds that file's row to the
+# table in scripts/test_ci_paths_complement.py (NOT_CARGO_INPUT / RUST_ONLY /
+# CONFIG_ONLY) in the same PR; otherwise the `tools` job is red at P1, naming the file
+# and the table.
+# Likewise an entry added here is reflected in that table in the same PR.
+#
+# Changing this file runs every gated job: it is an entry of both keys below.
+
+rust:
+  - 'crates/**'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+  # Either spelling rustup reads for the toolchain pin.
+  - 'rust-toolchain.toml'
+  - 'rust-toolchain'
+  - 'scripts/check-fixture-boundary.sh'
+  # Either spelling rustfmt reads.
+  - '.rustfmt.toml'
+  - 'rustfmt.toml'
+  # The nextest config: the nextest step of `check` runs `--profile ci`,
+  # which this file defines (fail-fast, test threads, the slow-test
+  # liveness bound), so a change to it changes what that step does.
+  - '.config/nextest.toml'
+  # No clippy config is tracked (ADR #36: no MSRV during development);
+  # one added at the root (either spelling clippy reads) changes what
+  # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
+  - 'clippy.toml'
+  - '.clippy.toml'
+  # Likewise no cargo config is tracked; one added at the root (either
+  # spelling cargo reads) can change rustflags and the build — and, through
+  # [patch] / [source] / [registries], the graph `deny` checks (config below).
+  - '.cargo/config.toml'
+  - '.cargo/config'
+  - 'mise.toml'
+  - '.github/workflows/**'
+  - '.github/actions/**'
+  # This file: a change to the filter runs every gated job.
+  - '.github/ci-paths.yml'
+
+config:
+  # Every path cargo-deny 0.22 searches for its config, in its order (the
+  # version pinned in .github/actions/pinned-cargo-deny, whose bump re-checks this).
+  - 'deny.toml'
+  - '.deny.toml'
+  - '.cargo/deny.toml'
+  - '.config/deny.toml'
+  # A root cargo config changes the graph deny checks (see rust above).
+  - '.cargo/config.toml'
+  - '.cargo/config'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+  # Every workspace member's manifest: its `license` field (and `publish`, and
+  # other fields `Cargo.lock` does not carry) is an input of `deny`, and the
+  # grammar has no `crates/**/Cargo.toml`. The cost is one `deny` job (ubuntu)
+  # per Rust PR.
+  - 'crates/**'
+  # `deny` installs the toolchain through .github/actions/pinned-rust-toolchain,
+  # which reads the toolchain file (either spelling rustup reads, as in rust
+  # above). Only `rust-toolchain.toml` is tracked; `rust-toolchain` is here so
+  # that adding it does not skip `deny`. The cost is one `deny` job per
+  # toolchain-bump PR.
+  - 'rust-toolchain.toml'
+  - 'rust-toolchain'
+  - '.github/workflows/**'
+  - '.github/actions/**'
+  # This file: a change to the filter runs every gated job.
+  - '.github/ci-paths.yml'
