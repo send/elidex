@@ -115,6 +115,13 @@ class Repo:
     def seed(self):
         return self.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "crates/x.rs": "0\n", "doc.md": "0\n", "other.rs": "0\n"})
 
+    def feature(self):
+        """Seed, set `L` to the seed and check out `feat` from it; returns the seed."""
+        F = self.seed()
+        self.set_local(F)
+        self.git("checkout", "-q", "-b", "feat")
+        return F
+
     def decide(self, env=None):
         return ci_scope.decide(self.root, self.env if env is None else env)
 
@@ -242,11 +249,9 @@ def state_c6(r, L):
 
 def state_c8(r, L=None):
     """in-branch-revert: the branch changed p.rs and a later commit reverted it."""
-    F = r.seed()
-    r.git("checkout", "-q", "-b", "feat")
+    r.feature()
     r.commit("D1", {"crates/p.rs": "1\n"})
     r.commit("D2", {"crates/p.rs": "0\n", "doc.md": "1\n"})
-    r.set_local(F)
     return {"crates/p.rs", "doc.md"}
 
 
@@ -285,43 +290,33 @@ class TestS4ChangeSet(Tmp):
     def test_first_table_states(self):
         # untracked (an ignored directory is not listed), tracked changes of each shape.
         r = self.repo("u")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.commit("ign", {".gitignore": "ignored/\n"})
         r.write("ignored/y.rs", "x\n")
         r.write("crates/untracked.rs", "x\n")
         self.assertEqual(r.paths(), {".gitignore", "crates/untracked.rs"})
         # a commit's rename gives both names
         r = self.repo("ren")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.git("mv", "doc.md", "crates/moved.md")
         r.git("commit", "-q", "-m", "mv")
         self.assertEqual(r.paths(), {"doc.md", "crates/moved.md"})
         # a commit's change reverted in the working tree (unstaged): the commit still counts
         r = self.repo("rev")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.commit("c", {"crates/p.rs": "1\n"})
         r.write("crates/p.rs", "0\n")
         self.assertEqual(r.paths(), {"crates/p.rs"})
         # a staged new file removed from the working tree: the index counts
         r = self.repo("idx")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.write("crates/new.rs", "x\n")
         r.git("add", "crates/new.rs")
         os.unlink(os.path.join(r.root, "crates/new.rs"))
         self.assertEqual(r.paths(), {"crates/new.rs"})
         # `git add -N`: the working-tree diff counts
         r = self.repo("intent")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.write("crates/intent.rs", "x\n")
         r.git("add", "-N", "crates/intent.rs")
         self.assertEqual(r.paths(), {"crates/intent.rs"})
@@ -330,9 +325,7 @@ class TestS4ChangeSet(Tmp):
         # `diff.relative=true` with the process in a subdirectory: root-relative paths for all of it.
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.relative", "GIT_CONFIG_VALUE_0": "true"}
         r = self.repo("rel", extra_env=env)
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         r.commit("c", {"crates/p.rs": "1\n", "doc.md": "1\n"})
         r.write("crates/x.rs", "dirty\n")
         r.write("other.rs", "dirty\n")
@@ -346,9 +339,7 @@ class TestS4ChangeSet(Tmp):
 
     def test_unusual_names(self):
         r = self.repo("names")
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        r.feature()
         names = ["crates/a b.rs", "crates/é.rs", "crates/nl\nx.rs"]
         r.commit("n", {n: "x\n" for n in names})
         self.assertEqual(r.paths(), set(names))
@@ -363,9 +354,10 @@ class TestS4ChangeSet(Tmp):
         self.assertEqual(ci_scope.committed_paths(r.root, base, r.env), expected, name + " (set 1)")
         got = r.paths()
         self.assertEqual(got, expected, name)
-        self.assertTrue(got >= r.github(), "%s: %s does not contain the PR's list %s" % (name, got, r.github()))
+        github = r.github()
+        self.assertTrue(got >= github, "%s: %s does not contain the PR's list %s" % (name, got, github))
         if equal:
-            self.assertEqual(got, r.github(), name)
+            self.assertEqual(got, github, name)
 
     def test_second_table_states(self):
         self.check_state(state_c1)
@@ -391,17 +383,18 @@ class TestS4ChangeSet(Tmp):
                 "GIT_CONFIG_KEY_1": "user.signingkey", "GIT_CONFIG_VALUE_1": key,
                 "GIT_CONFIG_KEY_2": "commit.gpgsign", "GIT_CONFIG_VALUE_2": "true"}
         r = self.repo("sig", extra_env=sign)
-        F = r.seed()
-        r.set_local(F)
-        r.git("checkout", "-q", "-b", "feat")
+        F = r.feature()
         r.commit("signed", {"doc.md": "1\n"})
         r.commit("signed too", {"crates/p.rs": "1\n"})
         plain = clean_env(self.tmp)
         self.assertEqual(r.paths(plain), {"doc.md", "crates/p.rs"})
         shown = clean_env(self.tmp, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"})
-        # The measured premise: without the flag the setting puts a verification line in the log.
-        raw = subprocess.run(["git", "-C", r.root, "log", "--format=%H %P", F + "..HEAD"], env=shown, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.assertIn(b"No signature", raw.stdout)
+        # The measured premises: the setting puts a verification line in a `git log` without
+        # `--no-show-signature` (the form the mutant of plan 5.1 brings back), and none in the rev-list set 1 reads.
+        def raw(*args):
+            return subprocess.run(["git", "-C", r.root] + list(args), env=shown, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        self.assertIn(b"No signature", raw("log", "--format=%H %P", F + "..HEAD"))
+        self.assertNotIn(b"No signature", raw("rev-list", "--parents", "--ancestry-path", F + "..HEAD"))
         self.assertEqual(r.paths(shown), {"doc.md", "crates/p.rs"})
         d = r.decide(dict(shown))
         self.assertFalse(d["full"], d)

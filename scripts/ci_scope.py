@@ -120,18 +120,18 @@ def merge_base(root, env):
 
 
 def committed_paths(root, base, env):
-    """The paths of the commits already made: for each commit `C` of `<base>..HEAD` and each parent `P` of
-    it that is `<base>` or a descendant of it, the paths `git diff <P> <C>` lists. `Full` when a git
-    command fails or the log has an unexpected line (row 4)."""
-    commits = _object_lines(git(root, ["log", "--no-show-signature", "--format=%H %P", base + "..HEAD"], env)[1], "git log")
-    within = {w[0] for w in _object_lines(git(root, ["rev-list", "--ancestry-path", base + "..HEAD"], env)[1], "git rev-list")}
+    """The paths of the commits already made: for each commit `C` that `git rev-list --parents
+    --ancestry-path <base>..HEAD` lists and each parent `P` of it that is `<base>` or on that list, the
+    paths `git diff <P> <C>` lists. A commit of `<base>..HEAD` off the list has no parent there (a parent
+    in it would make the commit a descendant of `<base>`), so the one list gives every counted edge. `Full`
+    when a git command fails or the list has an unexpected line (row 4)."""
+    commits = _object_lines(git(root, ["rev-list", "--parents", "--ancestry-path", base + "..HEAD"], env)[1], "git rev-list")
+    within = {w[0] for w in commits}
     within.add(base)
     paths = set()
-    done = set()
     for commit, *parents in commits:
         for parent in parents:
-            if parent in within and (parent, commit) not in done:
-                done.add((parent, commit))
+            if parent in within:
                 paths |= _nul_paths(git(root, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, commit], env)[1])
     return paths
 
@@ -217,10 +217,12 @@ def _b(value):
 
 
 def decision_line(d):
-    o = d["outputs"]
+    # The line names the outputs in the reverse of `GATED`'s order (rust, then config); `GATED` keeps the
+    # child's argv order (`mise run deny ::: ci-rust`).
+    pairs = " ".join("%s=%s" % (k, _b(d["outputs"][k])) for k, _ in reversed(GATED))
     if d["full"]:
-        return "FULL (rust=%s config=%s) -- %s" % (_b(o["rust"]), _b(o["config"]), d["reason"])
-    return "rust=%s config=%s -- %d changed path(s) against merge-base %s (%s)" % (_b(o["rust"]), _b(o["config"]), d["n"], d["base"][:12], BASE_REF)
+        return "FULL (%s) -- %s" % (pairs, d["reason"])
+    return "%s -- %d changed path(s) against merge-base %s (%s)" % (pairs, d["n"], d["base"][:12], BASE_REF)
 
 
 def plan(d):
