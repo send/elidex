@@ -1,6 +1,6 @@
 # rsa 0.9 → 0.10 の移行 (Dependabot alert #26 / RUSTSEC-2023-0071) — per-PR plan memo
 
-Status: **draft 8 + plan delta 1 + delta 2** (delta 2 = focused review round 4 (PM 1614 の (5) の review) の IMP 2 / MIN 5: D7 の e の上限の式の共有 (`exceeds_max_pub_exponent`)、`decode_uint` が上限を測った slice を読むこと、`from_be_slice_vartime` の tripwire (T-trip-decode)、RFC 3447 §3.2 の cite ほか。re-review (round 5) の MIN 4 も反映。tests §8 の delta 2 の行。PM 1696 で受理 (tests §8 の PM 1696 の行)。ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、tests §5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。tests §8 の PM 1607 の行。delta 1 の第 2 round = PM 1609: D7 の精度の正規化と X13 の削除、rand_core 0.10 の直接の依存、D4 の証拠の差し替え。tests §8 の PM 1609 の行。delta 1 の第 3 round = PM 1614: D7 の成分の長さの上限と e の検査の統一、review iii の MIN 2 件 (I1×I8、§3.1)。tests §8 の PM 1614 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
+Status: **draft 8 + plan delta 1 + delta 2 + delta 3** (delta 3 = ratify の後の 3 つ目の delta、PM 1697 / PM 1698: §7 F10 の結果 (偽) と tests §5.2 T-recover (c) の oracle の差し替え、fixture の generator を repo に置く (`src/tests/rsa/gen_fixtures.py`)、T-recover-k0 の専用の fixture、T-trip の `.decrypt(` の範囲、D10 の復元の上限 (d だけの JWK で n > 8192 bit → NotSupported) と M-a〜M-e の結果・D2 の予算の値。tests §8 の delta 3 の行。delta 2 = focused review round 4 (PM 1614 の (5) の review) の IMP 2 / MIN 5: D7 の e の上限の式の共有 (`exceeds_max_pub_exponent`)、`decode_uint` が上限を測った slice を読むこと、`from_be_slice_vartime` の tripwire (T-trip-decode)、RFC 3447 §3.2 の cite ほか。re-review (round 5) の MIN 4 も反映。tests §8 の delta 2 の行。PM 1696 で受理 (tests §8 の PM 1696 の行)。ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、tests §5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。tests §8 の PM 1607 の行。delta 1 の第 2 round = PM 1609: D7 の精度の正規化と X13 の削除、rand_core 0.10 の直接の依存、D4 の証拠の差し替え。tests §8 の PM 1609 の行。delta 1 の第 3 round = PM 1614: D7 の成分の長さの上限と e の検査の統一、review iii の MIN 2 件 (I1×I8、§3.1)。tests §8 の PM 1614 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
 **実装を再開する前 (PM 1614)**: M1 → 案 2 の後 (PM 1613)、実装を再開する前に reviewer 1 体の focused review を回す。見るのは次の 2 点だけ:
 (1) 成分の長さの上限 (D7 の「長さの上限」、tests §5.2 T-normalize (e)–(g)、tests §5.3 X32 / X33)、(2) e の検査の統一 (D7 の「e の検査」、tests §5.2 T-jwk-private-e-cap の pkcs8 の case、tests §5.3 X34)。
 Owner: CI/tools (PM 1577、追加指示 PM 1580)。
@@ -101,7 +101,7 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 - **I2 entropy の所有**: rsa crate と D10 の復元が引く乱数のバイトはすべて VM の `fill_random` seam から来る。rsa crate の
   `getrandom` は経路に存在しない (D3)。OAEP (aws-lc-rs) の乱数の経路はこの PR で変えない。
 - **I3 WebCrypto で観測される受け入れ**: 鍵の大きさ・指数・素数の個数・CRT の有無について、何を受け、何をどの error
-  type で拒否するか (D1 の表)。
+  type で拒否するか (D1 の表)。CRT の有無は大きさの上限にも効く: CRT の無い JWK だけが n ≤ 8192 bit に限られる (D10 の「復元の上限」、delta 3)。
 - **I4 停止**: 鍵生成は draw の予算で必ず停止する (D2。`#11-rsa-keygen-search-budget` を閉じる)。D10 の復元は各因子の試行が高々 T 回 (成功で止まるか、T 回の失敗で葉) で構造的に止まり、同じ adapter の予算 B_rec が backstop。
 - **I5 canonical な鍵の保存**: `KeyMaterial::Rsa` の SPKI / PKCS#8 DER が唯一の保存形であり、backend の間を
   渡す橋でもある (`key.rs:258-275`)。multi-prime は version multi の RSAPrivateKey で保存する。modulusLength は格納幅
@@ -139,7 +139,8 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 - I2×I7: rsa の `getrandom` feature を有効にしない。`cargo tree -e features -i rsa` で確かめる (§6)。
 - I2×I8: seam の失敗は error として返り、panic しない (latch も代替列も無い)。
 - I3×I4: 生成の下限 1024 と上限 8192 の間の入力に対して、予算は M-b の最大の draw 回数より十分大きく取る (D2)。
-  予算が尽きた時の OperationError は step 4 が許す失敗である。
+  予算が尽きた時の OperationError は step 4 が許す失敗である。D10 の復元は止まるが (I4) 費用は n で増えるので、CRT の無い JWK は
+  生成と同じ上限 8192 bit を超えれば NotSupported で、復元に入らない (D10 の「復元の上限」、delta 3)。
 - I3×I5: import した鍵の modulusLength は `n` の実際の bit 長 (`bit_width_vartime`) で求め、格納幅 (`bits_precision`) は使わない。DER の正の INTEGER には先頭に 0x00 が付くため。
 - I3×I6: sha1 / sha2 0.11 の `oid` が、DigestInfo の prefix と PSS / MGF1 の型を、hash.rs と同じ crate で与える。
 - I3×I7: 生成の下限 1024 未満を作らないことは、rsa の `hazmat` feature を無効にしていることに依る (`new_with_exp_unchecked` は `hazmat` の下、R5)。feature の構成は §6 の `cargo tree` で確かめる。
@@ -176,7 +177,7 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 | Web Cryptography API §20.9.4 Import Key | pkcs8 step 3–4 | step 4: `id-RSASSA-PSS` の OID → DataError (0.10 の decode は受けるので、明示的な検査を新設)。step 3: parameters が NULL でない → DataError (D7 の読み) | `decode_rsa_pkcs8` (NEW) | ✓ | yes |
 | Web Cryptography API §20.9.4 Import Key | pkcs8 step 6 | 釣り合わない素数を受ける (wide)、**multi-prime を受ける**、d ≥ n → DataError、n > 16384 → NotSupported、**e > 2^33−1 → NotSupported** (spki / jwk と同じ検査、PM 1614)、n より長い d / 素数 → DataError (decode の長さの上限、PM 1614) | `decode_rsa_pkcs8`、`private_key_from_parts` (NEW)、`rsa.rs:293` `parse_pkcs8` | ✓ | yes |
 | Web Cryptography API §20.9.4 Import Key | jwk step 10 (d あり、CRT あり) | pkcs8 step 6 と同じ枝 + CRT の整合 (変更なし) + **`oth` を受ける** (r / d / t の整合を検査)。n より長い dp / dq / qi / `oth` の d / t → DataError (decode の長さの上限、PM 1614) | `rsa.rs:409-443` | ✓ | yes |
-| Web Cryptography API §20.9.4 Import Key | jwk step 10 (d あり、CRT なし) | **受ける** (D10 の復元。e と素数の個数を問わない)。d の範囲・k の検査・復元の失敗・予算切れ → step 10.3 の DataError、seam の失敗 → seam の error (OperationError)。一部だけの CRT → DataError (JWA §6.3.2、変更なし) | `rsa.rs:425-430, 452` `jwk_primes`、`rsa/recover.rs` `recover_prime_factors` (NEW) | ✓ | yes |
+| Web Cryptography API §20.9.4 Import Key | jwk step 10 (d あり、CRT なし) | **受ける** (D10 の復元。e と素数の個数を問わない)。n > 8192 bit → NotSupported (VM-defined の復元の上限。公開鍵の検査の後、復元の前。CRT 付きと pkcs8 には無い。D10、delta 3)。d の範囲・k の検査・復元の失敗・予算切れ → step 10.3 の DataError、seam の失敗 → seam の error (OperationError)。一部だけの CRT → DataError (JWA §6.3.2、変更なし) | `rsa.rs:425-430, 452` `jwk_primes`、`rsa/recover.rs` `recover_prime_factors` (NEW) | ✓ | yes |
 | Web Cryptography API §20.9.4 Import Key | jwk step 10 (d なし) | spki step 6 と同じ枝 | `rsa.rs:403-406` | ✓ | yes |
 | Web Cryptography API §20.9.4 Import Key | modulusLength | 実際の bit 長であって格納幅ではない | `rsa.rs:844` `modulus_bits` | ✓ | yes |
 | Web Cryptography API §21.4.4 Import Key | spki / pkcs8 / jwk step 9 | §20.9.4 と同じ関数 (jwk の d の分岐は step 9) | `rsa.rs:160` `import` | ✓ | yes |
@@ -209,8 +210,8 @@ shortname の訂正は別の PR」は PM 1586 の訂正で撤回された (前�
   後の bit 長で検査される、D7) が塞がる。spki の経路で crate の既定の上限 8192 を外すので、16384 の上限は引き続き elidex の検査だけが
   守る。multi-prime の素数の個数は n ≤ 16384 bit と素数 ≥ 2 で抑えられ、各素数の検査は crate の `validate` が行う。
 - CRT の欠けた JWK の素数の復元 (D10): 各分割は最初の成功で止まり (期待値 2 試行以下)、葉ごとに T 回の失敗で止まる。
-  費用は期待値で約 u·T + 2(u − 1) 試行 (1 試行は n の精度の modexp 約 2 回分) で、page が n (≤ 16384 bit) と素数の個数を選べる。
-  M-e で計り、上限が要るかはその後で決める (D10 の「費用」、tests §8)。
+  費用は期待値で約 u·T + 2(u − 1) 試行 (1 試行は n の精度の modexp 約 2 回分) で、page が n と素数の個数を選べる。
+  M-e の後に上限を置いた (PM 1698): CRT の無い JWK は n ≤ 8192 bit (2 素数で約 50 s、16384 bit の約 6 分を塞ぐ、D10 の「復元の上限」)。
 - 成分の長さ: page が各成分の長さを決める。**長さの上限はこの PR が decode に置く** (D7 の「長さの上限」、PM 1614。slot
   `#11-rsa-import-component-length-bound` は登録の前に撤回した): n は 16384 bit を超えれば NotSupported、e は 2^33 − 1 を超えれば
   NotSupported、他の成分は n の有効な octet 数を超えれば DataError で、どれも `BoxedUint` にする前に拒否する (crypto-bigint の
@@ -248,7 +249,8 @@ elidex が選んだ制限のことである。
 | pkcs8 の OID と parameters | **Yes** — OID は pkcs8 step 4。parameters NULL は step 2–3 の読み (D7) | rsaEncryption 以外 (`id-RSASSA-PSS` を含む)、parameters が NULL でないものは DataError | 0.10 の decode が PSS の OID を受けるので、明示的な検査を新設して挙動を保つ (D7) |
 | 釣り合わない 2 素数の秘密鍵 | **Yes** (有効な RFC3447 の鍵) — pkcs8 step 6、jwk の d の分岐 | 受ける (wide の方針、D7) | なし (0.9 は受けた) |
 | multi-prime の秘密鍵 (pkcs8 version multi、JWK `oth`) | **Yes** — RFC3447 §3.2 で有効、pkcs8 step 6 / jwk の d の分岐 | **受ける** (R18、D7)。export は `oth` と version multi を出す。RSA-OAEP は **NotSupportedError** (VM-defined、仕様に対する欠陥、D5、PM 1592) | RSASSA / PSS: DataError → 受ける。OAEP: DataError → NotSupportedError |
-| CRT の欠けた JWK の秘密鍵 | **Yes** — JWA §6.3.2 は全部の欠落を許す | **受ける** (D10 の復元、すべての e と素数の個数)。一部だけの CRT は DataError (JWA §6.3.2) | DataError → 受ける |
+| CRT の欠けた JWK の秘密鍵 | **Yes** — JWA §6.3.2 は全部の欠落を許す | **受ける** (D10 の復元、すべての e と素数の個数、n ≤ 8192 bit)。一部だけの CRT は DataError (JWA §6.3.2) | DataError → 受ける |
+| CRT の欠けた JWK の復元の n の上限 8192 | No — 仕様は沈黙。§6.1 が実装の上限を許す (D10) | **VM-defined** NotSupported (値は生成の上限と同じ定数。CRT 付きの JWK と pkcs8 には無い、D10 の「復元の上限」、PM 1698) | DataError → NotSupported (0.9 は CRT の欠けた JWK をすべて DataError にした) |
 | d ≥ n | **Yes** — RFC 3447 §3.2 では d < n | DataError | 0.9 は受けた可能性がある (F4)。仕様の側に寄る変化 |
 | CRT の欠けた JWK の復元中の seam の失敗 | No — Import Key に RNG の失敗の枝は無い (仕様は沈黙) | seam の error (OperationError) をそのまま返す (**VM-defined**、D10) | 新設 (0.9 は復元しなかった) |
 
@@ -289,6 +291,10 @@ elidex が選んだ制限のことである。
   2 の冪に切り上げた値とする (D_max(ml) は M-b のその ml での最大。draw 回数が ml に依らなければ定数 1 つ)。係数 4 は
   VM-defined の余裕で、M-b から推定した再試行の確率で正当な入力が予算を超える確率を PR 本文に書く。値が出るまでは
   PR は draft のまま。
+- **値 (delta 3、測定 M-b、`7ecccfa3`)**: D_max は ml 1024 / 2048 / 4096 / 8192 で 106 / 304 / 52 / 108 (最悪はどの ml でも e = 3·5·…·29)。
+  draw 回数は ml で増えないので定数 1 つ: 4 × 304 = 1216 を 2 の冪に切り上げて **2048** (`RSA_GENERATE_DRAW_BUDGET`、係数 4 は VM-defined)。
+  正当な生成が予算を超える確率の推定は exp(−2048/47.5) ≈ 2·10^−19 (e = 3·5·…·29 の 80 回 (seed 32 × 2 + 8 × 2) を合わせた標本の平均 47.5・
+  最大 304 に幾何分布の裾を当てた外挿で、観測ではない。他の e の平均は 2〜9 で、超える確率はさらに小さい)。PR 本文にこの行を書く。
 - 置き換わる guard (slot の「One issue, one way」の条件): 停止の保証は予算 1 つになる。§20.5 の検査 (仕様) と下限
   1024・e の上限 (D1 の VM-defined) は停止のためでなく残る。0.9 の source に依る「ml ≥ 70 なら確率 1 で停止」の導出と
   `MIN_RSA_GENERATE_MODULUS_BITS` の `const _` の guard、その doc (`rsa.rs:79-93`) は停止の根拠でなくなるので同じ
@@ -406,6 +412,9 @@ elidex が選んだ制限のことである。
     sha2 2。base `a15f483d` の lock では crypto-bigint 1 (0.7.10)、rand_core 3 (0.6.4 / 0.9.5 / 0.10.1)。2026-12-06)。
   - `cargo deny check` はこの証拠にならない: `deny.toml` の `multiple-versions = "warn"` (base `deny.toml:119`、ignore の block を消した
     後は `:60`) により、重複は警告として出るだけで bans の検査は通る。
+- **実装済み (delta 3)**: crypto-bigint と rand_core 0.10 の直接の依存は `45288a13` で入った。(a) / (b) の結果 (`cargo tree -i crypto-bigint` と
+  `cargo tree -i rand_core@0.10 --depth 1` が elidex-api-crypto を直接の dependent に出す、lock の crypto-bigint 1 / rand_core 2 / sha2 2、
+  `cargo deny check` 通過) は driver の測定 (rustc 1.99.1) で、PR 本文に書く。
 
 **D5. aws-lc-rs: OAEP の backend として残す。** **[設計原則: Security by structure。測定 (段 3) が無いので決まる]** (PM 1580 (b))
 
@@ -657,7 +666,7 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
   失敗は seam の error (OperationError) を変えずに返す (下の「error の写し方」)。e の値と素数の個数を問わない。`jwk_primes` は CRT の全部が欠けた時にここを呼び、得た素数を `private_key_from_parts` (D7) に渡す。
   呼ぶのは公開鍵の検査の後。保存形 (I5) は復元した素数を持つ PKCS#8 なので、`reconstruct_private` は復元しない。
 - **入口は 1 つ** (PM 1602 の追加 (b)): page の値が D10 に届く経路は、秘密鍵の JWK の分岐の `jwk_primes` だけである。順序は
-  decode の長さの上限 (`check_modulus_bits` → `check_public_exponent` → d の長さ ≤ L_n、D7、PM 1614) → `public_key_from_parts` → 手順 1 の 1 ≤ d < n の前検査 → 手順 2 以降。他の
+  decode の長さの上限 (`check_modulus_bits` → `check_public_exponent` → d の長さ ≤ L_n、D7、PM 1614) → `public_key_from_parts` → 復元の上限 (n > 8192 bit → NotSupported、下の「復元の上限」、delta 3) → 手順 1 の 1 ≤ d < n の前検査 → 手順 2 以降。他の
   呼び出し元は無い: pkcs8 と CRT 付きの JWK は素数を持っているので復元を呼ばず、`reconstruct_private` は保存形から組むので
   復元しない。検査 (実装の head): `git grep -n -w recover_prime_factors -- crates/api/elidex-api-crypto/src
   ':!crates/api/elidex-api-crypto/src/rsa/recover.rs' ':!crates/api/elidex-api-crypto/src/tests/'` (recover.rs は (NEW)) が
@@ -765,8 +774,33 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
 - 費用: 1 試行は n の精度 W の modexp 約 2 回分 (指数 P bit の g^r と P 回の平方)。因子が小さくなっても精度は W のまま
   (手順 3 の「精度」、残る観測の「出ないもの」) なので、各試行の費用は因子に依らない。各分割は期待値 2 試行以下 (失敗 ≤ 1/2) で、
   葉ごとに T 回なので、期待値で約 u·T + 2(u − 1) 試行 (2 素数で約 130。draft 4 の固定 schedule は 192)。葉の T 回が支配的。
-  page が n と u を選べるので、16384 bit では VM thread を長く占有し得る。**上限 (VM-defined の拒否) が要るかは M-e の後で
-  決め、要るなら PM に上げる** (§6 M-e、tests §8)。
+  page が n と u を選べるので、16384 bit では VM thread を長く占有し得る。上限 (VM-defined の拒否) が要るかは M-e の後で
+  決めることにしていた。M-e の後に PM 1698 で決まった (次の項)。
+- **復元の上限 (PM 1698、delta 3)** **[上限を置いてよいこと: 仕様 (§6.1)。上限が要ること: 設計原則 (Concurrency by ownership、D1 の上限と同じ)。
+  値と error type: VM-defined。値の根拠: 測定 (M-e)]**: CRT の member を 1 つも持たない JWK (d だけ) で、n の bit 長 (`modulus_bits` =
+  `bit_width_vartime`、modulusLength と同じ量、I3×I5) が 8192 を超えれば **NotSupportedError**。CRT 付きの JWK と pkcs8 には上限を置かない
+  (素数を持つので復元しない。16384 bit までは import の上限 (D1) だけ)。
+  - 置き場所: `jwk_primes` の CRT が全部欠けた分岐で、`public_key_from_parts` の後、`recover_prime_factors` を呼ぶ前 (上の「入口は 1 つ」の順序)。
+    d だけの経路に固有の検査のうち最初で、復元の仕事 (B_rec と adapter を作ること、手順 1 の前検査、seam の draw) はどれも走らない。
+    公開鍵の検査より後に置くのは、decode の上限と公開鍵の検査は CRT の有無に依らず秘密鍵の JWK の全部の分岐で同じに走り (同じ公開部分の
+    鍵は CRT の有無に依らず同じ error になる)、上限は d だけの分岐の性質だからである。`public_key_from_parts` は 16384 bit 以下の n を
+    拒否しないので、この順序で上限が DataError に隠れることは無い (D10 の「検査の順序」の問題は起きない)。`recover_prime_factors` が
+    返す error (DataError と seam の error) は変わらない。
+  - 値: 生成の上限と**同じ定数** `MAX_RSA_GENERATE_MODULUS_BITS` (= 8192、`rsa.rs:83`) を使い、新しい定数も literal も置かない
+    **[設計原則: One issue, one way]** — どちらも VM thread で script が大きさを選ぶ素数の探索の費用を抑える上限である。定数の名前は
+    変えない (D9 の allowlist の行と対応する source の行を base と byte 単位で保つ、§10 (vi))。定数の doc に、復元の上限でもあることを
+    1 行足す。同じ値の別の写しは値の test では区別できない (X38 と同じ形) ので、review で見る。
+  - 仕様の根拠 **[spec]**: Import Key の jwk の d の分岐に大きさの枝は無い (仕様は沈黙)。§6.1 Security considerations for implementers
+    (webref body `webcrypto-2 security-implementers`、`# source: rendered ReSpec page as served (2026-10-22)`) は実装の上限を許す:
+    「Implementations should take steps to mitigate these risks, such as limiting the amount of operations an implementation performs
+    concurrently, requiring user consent for operations that may be known to be disruptive for the executing environment, or defining
+    device-specific limits on attributes such as key sizes or iteration counts.」。値 8192 と NotSupportedError は仕様のものではなく
+    **VM-defined** (error type は import の上限 16384 の NotSupported (D1) に揃えた)。
+  - 測定の根拠 **[evidence: M-e]**: 2 素数・e = 65537 の復元の中央値 / 最大は 2048 bit で 0.76 / 0.77 s、4096 bit で 5.8 / 7.4 s、
+    8192 bit で 47.7 / 50.4 s、16384 bit で 374 / 382 s。3・4 素数は 2048 bit で 1.1〜2.0 s、4096 bit で 9〜14.5 s (§6 の結果)。上限は
+    16384 bit の約 6 分 (VM thread の占有) を塞ぎ、8192 bit の約 50 s は生成の 8192 bit の最悪 (M-b、e = 3·5·…·29 で 477 s) の内側に入る。
+  - 0.9 からの変化: base は CRT の欠けた JWK をすべて DataError にした。8192 bit 以下は受けるに、超えるものは NotSupported に変わる (D1 の表)。
+  - test: tests §5.2 T-recover-cap、tests §5.3 X39–X41。
 
 ## §5. Tests
 
@@ -799,7 +833,19 @@ mise run ci                               # push の前
   D7 の記録用で、判定には使わない)。
 - M-e (PM 1594 の条件 (3)): D10 の復元の時間 (release、T = 64) を、2 素数 **2048 / 4096 / 16384 bit** (と 8192 bit、3・4 素数
   2048 / 4096 bit) で計り、中央値と最大を PR 本文に書く。上限 (VM-defined の拒否) が要るかは M-e の後で決め、要るなら PM に
-  上げる (tests §8)。
+  上げる (tests §8)。→ PM 1698 で上限を置いた (D10 の「復元の上限」)。
+
+結果 (delta 3。driver の測定、rustc 1.99.1、head `cad57906` + harness `14a0746c` (`src/tests/rsa/measure.rs` の `#[ignore]` の test)、release・
+test thread 1 本。他の process が同時に走ったので時間は目安。PR 本文にも書く):
+- M-a (ml 1024、seed 7): e = 2^33 − 1 は debug 117.8 ms / release 8.1 ms (2 draw)、e = 3·5·…·29 は debug 922.5 ms / release 61.9 ms (42 draw)。
+- M-b: draw 回数の最大は ml 1024 / 2048 / 4096 / 8192 で 106 / 304 / 52 / 108 (どれも e = 3·5·…·29)。e = 65537 は常に 2、e = 3 は最大 40、
+  e = 2^33 − 1 は最大 8。wall の最大は 8192 bit・e = 3·5·…·29 の 477 s。adapter の draw の数 = seam の呼び出しの数 (確かめた)。予算は D2 の「値」。
+- M-c: RNG を失敗させた生成は RSASSA (1024 / 2048 / 8192)・RSA-PSS (2048)・RSA-OAEP (2048 / 8192) のどれも seam の呼び出し 1 回で、
+  error は seam の error と等しい。
+- M-d (記録用): RSASSA SHA-256 の sign の中央値は 2048 bit で half 1.683 ms / wide 8.780 ms (5.2 倍)、4096 bit で 9.946 ms / 66.201 ms (6.7 倍)。
+- M-e (T = 64、e = 65537、素数は検証済み、鍵は openssl の素数で T-recover の generator とは別): 2 素数の中央値 / 最大は 2048 bit 0.76 / 0.77 s、
+  4096 bit 5.8 / 7.4 s、8192 bit 47.7 / 50.4 s、16384 bit 374 / 382 s (draw 129、B_rec 2097088)。3 素数は 2048 bit 1.14 / 1.60 s、4096 bit
+  9.4 / 10.1 s、4 素数は 2048 bit 1.60 / 2.04 s、4096 bit 12.4 / 14.5 s。
 
 ## §7. 実装の時に確かめる事実 (test を書く前に)
 
@@ -844,6 +890,9 @@ mise run ci                               # push の前
   直接の依存に足す必要があるか。
 - F10. crate の復元 (素数なしの `from_components`) が T-recover (c) の fixture (e = 65537 / 2^33 − 1、釣り合わない素数、
   d = e^−1 mod φ) で p, q を返すこと (test の oracle として使うため)。
+  **結果 (実装の時の測定、delta 3): 偽**。素数なしの `from_components(n, e, d, vec![])` は half 幅の方針を当てるので、T-recover (c) の
+  釣り合わない素数の fixture に `InvalidPrime` を返す。T-recover (c) の oracle は fixture 自身の素数 (crate と独立に作ったもの) に替え、
+  fixture と crate の一致は `fixtures_agree_with_the_rsa_crate` が wide の方針で確かめる (tests §5.2 T-recover (c)、tests §8 の delta 3)。
 - F11. `ops::import_key` (`ops.rs:198`) の呼び出し側を実装の時の head で数え直す (D3 (d) の一覧: VM `subtle_crypto/ops.rs:266` /
   `:762`、crate の `derive_key` `ops.rs:642` (VM `:596`)、test 83 + 7 箇所。D3 (d) の `git grep` の式)。crate の `unwrap_key`
   (`ops/cipher.rs:246`) は import を呼ばないので変えない。
@@ -891,7 +940,7 @@ mise run ci                               # push の前
 
 - (i) `Cargo.toml` で `rsa = "0.10"`。sha1-oid / sha2-oid の alias と rand_core 0.6 が manifest に無い。`crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }` と `rand_core = { version = "0.10", default-features = false }` が直接の依存にあり、`git grep -n -E 'elliptic_curve::(bigint|rand_core)' -- crates/api/elidex-api-crypto/src/rsa.rs crates/api/elidex-api-crypto/src/rsa crates/api/elidex-api-crypto/src/rng.rs` が 0 行 (対照: base では同じ式が `rng.rs:22` に hit する) (D4、PM 1607 / 1609)。`cargo tree` で I2 / I6 を確認し、D4 の「PR が持つ証拠」((a) `cargo tree -i`、(b) Cargo.lock の entry の数と `sha2` の対照) を PR 本文に書く。workspace の `Cargo.toml:138-143` の comment を書き換えている (D4)。
 - (ii) deny.toml に RUSTSEC-2023-0071 が無く、`cargo deny check` が通る。dependabot の 3 つの hold が無い。
-- (iii) D1 の表の各行が test で固定されている (tests §5.1 / tests §5.2)。tests §5.3 の X1–X38 (X13 は欠番、PM 1609。X35–X37 は delta 2、X38 は delta 2 の re-review (round 5)) がすべて最終 head で赤になったことを記録する。
+- (iii) D1 の表の各行が test で固定されている (tests §5.1 / tests §5.2)。tests §5.3 の X1–X41 (X13 は欠番、PM 1609。X35–X37 は delta 2、X38 は delta 2 の re-review (round 5)、X39–X41 は delta 3) がすべて最終 head で赤になったことを記録する。
 - (iv) T-trip が復号と rng の無い署名を禁止し、message が D5 を指す。
 - (v) §4 D9 の grep が 0 行 (対照付き)。この PR で足したり変えたりした WebCrypto の cite は、最終 head で webref の `heading` を引き直す。
 - (vi) allowlist の行 12–15 / 17 / 19 / 23 が削除され、行 11 / 16 / 18 / 20 / 21 / 22 と対応する source の行が base と byte 単位で同じ。ratchet (`tools` job) が通る。

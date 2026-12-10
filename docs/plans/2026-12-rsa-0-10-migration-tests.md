@@ -53,8 +53,17 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 - **T-recover** (`import_shapes.rs`、D10。fixture は固定の素数と d を test file に置く): CRT を全部外した JWK を import し、
   RSASSA で sign / verify、export の jwk の p / q / dp / dq / qi (と `oth`) が fixture と等しい (順序は降順)。vector:
   (a) e = 3 の 2 素数。(b) 3 素数と 4 素数 (`oth` を含めて一致)。(c) e = 65537 と e = 2^33 − 1 の 2048 bit の 2 素数 (釣り合わない素数を含む)
-  — 結果が crate の復元 (`PrivateKey::from_components(n, e, d, vec![])` の `primes()`) と等しい。(d) d の 1 bit を反転した
-  JWK (d < n のまま) → DataError。
+  — ~~結果が crate の復元 (`PrivateKey::from_components(n, e, d, vec![])` の `primes()`) と等しい~~ (delta 3 で撤回: 本体 §7 F10 は偽で、
+  crate の素数なしの復元は half 幅の方針でこの fixture に `InvalidPrime` を返す)。**oracle (delta 3)**: fixture 自身の素数 — crate と独立に
+  `src/tests/rsa/gen_fixtures.py` (stdlib だけの Python、fixture ごとの seed) で作り、`fixtures.rs` に置いたもの。(a)–(c) とも export の
+  p / q / dp / dq / qi (と `oth`) が fixture と等しい (順序は降順) ことを `assert_recovers` で見る。(c) は加えて d が L_n octet ちょうど (decode の
+  上限の端) で modulusLength = 2048。(d) d の 1 bit を反転した JWK (d < n のまま) → DataError。
+  **fixture の自己検査 `fixtures_agree_with_the_rsa_crate`** (`import_shapes.rs`、delta 3): oracle が crate と独立であることの裏側として、
+  fixture が crate にとっても有効な鍵であることを確かめる。`SMALL_512` / `E3_1024` / `UNBALANCED_2048` / `MULTI3_2048` / `MULTI4_2048` /
+  `REC_E65537_2048` / `REC_E2P33M1_2048` / `WIDE_K_2048` / `SHORT_D_1024` の 9 つを、import と同じ wide の方針
+  (`PrivateKey::from_components_with_wide_primes(n, e, d, primes)`) で組んで `expect` し (積 = n、各 p_i − 1 で d が e の逆元)、組んだ鍵の n が
+  fixture の n と等しいことを assert する。`K_POW2_2048` / `K0_2048` は有効な鍵でない (n だけを使う) ので除く。`BIG_12288` (有効な鍵) は
+  この一覧に無く、T-big-verify の import と sign / verify で crate を通る。
 - **T-recover-schedule** (`recover.rs` の unit test。内側の関数 `recover_with_budget` が各分割の試行の回数を返す): (a) 数える seam の下で (u = 2, 3)、
   draw の数 = Σ 各分割の試行の回数 + u·T ≤ B_rec で、各分割では最後の試行だけが成功している (最初の成功で止まる)。(b) 最初の
   draw が g = 1 (必ず失敗) になる seam の下で、根の分割が 2 試行以上かかっても復元が成功する (1 回の失敗で葉にしない)。
@@ -101,16 +110,27 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   5 octet の違いは値の集合を変えないので、同じ値を受ける別の写しはこの test では区別できない。「どちらも同じ述語を通る」ことは
   T-trip-decode の (b) が source で固定する (X38、round 5 の MIN-3))。
 - **T-recover-k0** (`import_shapes.rs`、I8 / F8。page が選ぶ d で k = e·d − 1 が n の精度で 0 に wrap する入力): n は 2048 bit の
-  modulus (W = 2048。T-recover (c) のものを第一候補にする)、e = 65537、d = e⁻¹ mod 2^W の CRT の無い JWK → DataError で、
+  modulus (W = 2048。**専用の fixture `K0_2048`**、delta 3)、e = 65537、d = e⁻¹ mod 2^W の CRT の無い JWK → DataError で、
   panic しない (test が abort しないことが確かめ)。この入力が前検査を通るには **d = e⁻¹ mod 2^W < n** が要る (d は奇数なので
-  k の奇偶の検査は通る)。fixture は n を選んで d を計算し、d < n を確かめてから置く (成り立たなければ別の素数の組で n を作り直す。
-  d は [0, 2^W) でほぼ一様、n ≥ 2^{W−1} なので 1 回あたり約 1/2 以上で成り立つ)。test の中でも d < n と bits(n) = W を assert
+  k の奇偶の検査は通る)。**d は一様ではない (delta 3 の訂正)**: e = 2^16 + 1 の逆元は交代級数 1 − 2^16 + 2^32 − … を mod 2^W で
+  とったもので、W = 2048 では d ≈ 2^W·(1 − 2^−16) と範囲の上端に近い。したがって d < n は n が範囲の上の約 2^−16 にある時だけ
+  成り立ち、T-recover (c) の鍵は使えない。`K0_2048` は 2 つの素数をどちらも 1024 bit の範囲の上の 2^−18 ((1 − 2^−18)·2^1024 以上) から
+  取り、n ≥ (1 − 2^−17)·2^2048 > d にする (generator が d < n、bits(n) = W、n が奇数、素数が相異なることを assert する。d は有効な鍵の
+  d ではない)。test の中でも d < n と bits(n) = W を assert
   してから import する (fixture の取り違えで前検査の DataError に化けて素通りするのを防ぐ)。n = 2^W − 1 でも同じ入力の形になるが、
   小さい素因数が多く葉が増えて test が遅くなるので使わない。
 - **T-recover-wide-k** (`import_shapes.rs`、I8 / F8。e·d が W bit を超える有効な鍵): (a) e = 65537 の 2 素数 (T-recover (c) の鍵)、
   (b) e = 3、d = (1 + 2·φ(n))/3 (k' = 2、φ(n) ≡ 1 mod 3 の素数を選ぶ、d < n) で **bits(n) = W** の 2 素数 (例 1024 bit の素数 2 つで
   積がちょうど 2048 bit のもの。e·d = 1 + 2·φ(n) ≥ 2^W になって W bit を超えるのはこの時で、test は bits(n) = W を assert する)。どちらも CRT の無い JWK
   から正しく復元し、素数が fixture と等しい。
+- **T-recover-cap** (`import_shapes.rs`、D10 の「復元の上限」、PM 1698、delta 3): どれも panic する seam (`panicking_fill`) の下で、復元の
+  仕事が走らないことも見る。(a) 境界の内側: n = 2^8192 − 1 (8192 bit、奇数)、e = 65537、d = 2 の CRT の無い JWK → **DataError** (上限を
+  通り、手順 2 の k = 2e − 1 が奇数の前検査で止まる。NotSupported でないことが「8192 は受ける側」の確かめで、seam は呼ばれない)。
+  (b) 境界の外側: 同じ形で n = 2^8193 − 1 (8193 bit) → **NotSupported**、seam は呼ばれない。16384 bit (2^16384 − 1) も NotSupported
+  (import の上限の内側で、復元の上限だけが拒否する)。n は公開鍵の検査 (n が奇数、e < n) を通れば足り、素数の積である必要は無い
+  (上限は復元の前に効くので)。test は bits(n) を assert してから import する。(c) CRT 付きは上限を受けない: `BIG_12288` の CRT 付きの
+  JWK と pkcs8 は受け (modulusLength = 12288)、同じ鍵の CRT を全部外した JWK は NotSupported。(d) 順序: 8193 bit の偶数の n (公開鍵の
+  検査で拒否される) の CRT の無い JWK → DataError (公開鍵の検査が上限より先)。X39 / X40 / X41 で赤になる。
 - **T-oaep-multi** (`oaep.rs`): T-multi の 3 素数の鍵 (pkcs8 version multi と jwk `oth`) と、T-recover (b) の CRT の欠けた 3 素数の
   JWK を RSA-OAEP で import → NotSupportedError。同じ鍵を RSASSA-PKCS1-v1_5 / RSA-PSS で import → 受ける (control)。
   2 素数の OAEP の鍵は受ける (control)。
@@ -204,6 +224,13 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   `.pkcs1v15_decrypt` (いずれも method 呼び出しの形。elidex の自由関数 `oaep_decrypt(` とは区別する)、および rng の無い署名の
   `.sign(` / `.pss_sign` / `.pkcs1v15_sign` (許すのは `.sign_with_rng(` だけ。D3)。失敗の message は deny.toml ではなく
   D5 / `#11-rsa-oaep-backend-reunify` を指す。
+  **`.decrypt(` / `.decrypt_blinded(` の範囲 (delta 3)**: この 2 つは、同じ file が `PrivateKey` を word として (前後が識別子の文字でない形で)
+  書いている時だけ hit にする (file 単位の条件。`//` の行は飛ばす)。理由: POSITIVE の経路そのものである `rsa/oaep.rs` の aws-lc-rs の
+  `OaepPrivateDecryptingKey::decrypt` も `.decrypt(` の形なので、無条件の marker は POSITIVE と矛盾する。aws-lc-rs の型名
+  (`OaepPrivateDecryptingKey` / `PrivateDecryptingKey`) は word としての `PrivateKey` に当たらないので、`rsa/oaep.rs` は範囲の外になる。
+  他の marker (`Oaep::` / `Oaep<` (前が識別子の文字でない形)、`Pkcs1v15Encrypt`、上の method の形) は無条件のまま。残り: crate の鍵を
+  型の名前を書かずに (helper の戻り値などで) 受け取って `.decrypt(` を呼ぶ file は外れる。X10 (`PrivateKey::decrypt_blinded`) は
+  `PrivateKey` を書くので赤になる。
 - **VM** (`crates/script/elidex-js/src/vm/tests/tests_crypto/rsa.rs`、375 行): `generateKey({modulusLength: 512})` が
   `OperationError` で reject されること (script から観測できる変化。crate より前で検査するので速い)。
 - WPT: repo に WebCryptoAPI の subset は無い (`git grep -l -i WebCryptoAPI` は 0 件。対照として同じ式で
@@ -232,7 +259,7 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X17 | `decode_rsa_pkcs8` の parameters NULL の検査を削除 | T-pkcs8-pss-oid |
 | X18 | 分割が最初の成功の後も試行を続ける (draft 4 の固定 T 回に戻す) | T-recover-schedule (a) |
 | X19 | 復元で最初の分割の後に再帰しない (2 つの因子を葉にする) | T-recover (b) |
-| X20 | 葉の降順の並べ替えを削除 | T-recover (c) (crate の結果との等値) |
+| X20 | 葉の降順の並べ替えを削除 | T-recover (a)–(c) (fixture の素数との降順での等値。delta 3 で crate の結果との等値から替えた) |
 | X21 | `jwk_primes` を素数なしの `from_components` (crate の C.2) に戻す | T-recover (a) / (b) |
 | X22 | 復元の予算切れを OperationError に写す / seam の失敗を DataError に写す | T-recover-errors、T-recover-seam-op (後半) |
 | X23 | 復元の失敗 (葉が 1 つ、`validate` の失敗) を OperationError に写す | T-recover (d) |
@@ -251,6 +278,9 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X36 | `decode_uint` が先頭の 0 を除く前の符号化の slice を `from_be_slice_vartime` に渡す (上限を測る slice と読む slice が別、delta 2) | T-normalize (e) の seam の段の先頭の 0 の case (精度が 2·L_n octet の幅になる) |
 | X37 | `public_pair` で n を `decode_uint` を通さず `from_be_slice_vartime` で直接読む (実装の WIP の `decode_public_uint` の形、delta 2) | T-trip-decode (許していない出現) |
 | X38 | `validate_rsa_generate_capability` が `exceeds_max_pub_exponent` を呼ばず、同じ閾値の写し (有効な octet 数 > `MAX_PUB_EXPONENT` の octet 数なら拒否、以下なら u64 に畳んで `MAX_PUB_EXPONENT` と比べる) を持つ (受ける値は同じで式が 2 つ、round 5 の MIN-3) | T-trip-decode (b) (`exceeds_max_pub_exponent` の外の `MAX_PUB_EXPONENT`)。T-e-cap-shared は緑のまま (値の境界は同じ) |
+| X39 | 復元の上限を削除する (CRT の無い JWK を 16384 bit まで復元に渡す) | T-recover-cap (b) (8193 bit と 16384 bit が NotSupported でなく前検査の DataError)、(c) (CRT を外した `BIG_12288` (d は有効) が前検査を通り、復元の最初の draw で seam が panic する) |
+| X40 | 上限の比較を `>=` にする (8192 bit を拒否する) | T-recover-cap (a) (DataError でなく NotSupported) |
+| X41 | 上限を decode の段に置き、CRT 付きの JWK と pkcs8 にも掛ける | T-recover-cap (c) (`BIG_12288` の CRT 付きの import が NotSupported) |
 
 ## §8. 問いの答え
 
@@ -396,8 +426,36 @@ error class (webcrypto-2 Import Key の spki step 6 / pkcs8 step 6 / jwk step 10
   「d_i = d mod (r_i − 1)」を §3.2 に帰していた (§3.2 は合同式だけを課し d_i を一意に定めない) のを elidex の選択に直した。
   RFC 8017 §3.2 との違いは句読点と引用の key だけ (語の単位の突き合わせ)。F8 の RFC の項は済。
 
+**delta 3 (PM 1697 / PM 1698)** (ratify の後の 3 つ目の delta。delta 1 = PM 1607 / 1609 / 1614、delta 2 = PM 1696 で受理。実装の測定と
+PM の 2 つの決定を plan に戻す。plan だけの変更と、fixture の generator を repo に置く変更):
+
+1. **F10 は偽 (実装の測定)**: crate の素数なしの復元 `from_components(n, e, d, vec![])` は half 幅の方針を当て、T-recover (c) の釣り合わない
+   素数の fixture に `InvalidPrime` を返す。本体 §7 F10 に結果を書き、§5.2 T-recover (c) の oracle を fixture 自身の素数 (crate と独立に
+   generator で作ったもの) に替えた。fixture が crate にとって有効な鍵であることは `fixtures_agree_with_the_rsa_crate` (wide の方針、9 つの
+   fixture。§5.2 T-recover の段落に実際の範囲) が確かめる。§5.3 X20 の「赤になる test」を fixture との等値に直した。
+2. **generator を repo に置く (PM 1697 A)**: `crates/api/elidex-api-crypto/src/tests/rsa/gen_fixtures.py` (1 本の entry。stdlib だけ、
+   fixture ごとの seed、Python 3.8 以上、3.15.2 で確かめた)。`python3 -I crates/api/elidex-api-crypto/src/tests/rsa/gen_fixtures.py` が
+   `fixtures.rs` の最初の `#[rustfmt::skip]` から末尾までを書き直し (上の手書きの部分は保つ)、`--check` は書かずに比べる。この commit の
+   `fixtures.rs` は再生成で byte 単位で同じになる (書き直しの mode と `--check` の両方で確かめた。`fixtures.rs` の変更は header の generator の
+   path だけ)。T-trip-decode (`source_files`) と T-trip (`scan`) は `src/` の `.rs` だけを読み、どちらも `src/tests/` を飛ばすので、`.py` は
+   走査に入らない。置き場所の理由 (driver が確かめた): `crates/**` は `.github/ci-paths.yml` の `rust` の key の entry なので補集合の表の行は
+   要らない。P3 (a) は gate された task が名指す path だけを見る。python-suites の補集合の (a) / (b) は当たらない (unittest の `TestCase` が無く、
+   `"--self-test"` の文字列も無い。名前は `test_*.py` に当たらない)。固定の interpreter (`.tool-versions` の python 3.15.2) で parse できる。
+   先例 `crates/core/elidex-render/tests/fixtures/generate_digits.py`。
+3. **T-recover-k0 の専用の fixture `K0_2048`**: e = 65537 では d = e⁻¹ mod 2^W ≈ 2^W·(1 − 2^−16) なので、d < n は n が範囲の上の約 2^−16 に
+   ある時だけで、T-recover (c) の鍵は使えない。素数を 2 つとも 1024 bit の範囲の上の 2^−18 から取った鍵にした。§5.2 T-recover-k0 の
+   「d はほぼ一様」の誤りも直した。
+4. **T-trip の `.decrypt(` の範囲**: `.decrypt(` / `.decrypt_blinded(` は同じ file が `PrivateKey` を word として書く時だけ hit にする。
+   `rsa/oaep.rs` の aws-lc-rs の `.decrypt(` (POSITIVE の経路) を範囲の外にするため。§5.2 T-trip に規則・理由・残りを書いた。
+5. **D10 の復元の上限 (PM 1698)**: CRT の member の無い JWK で n > 8192 bit → NotSupportedError。CRT 付きの JWK と pkcs8 には上限なし。
+   値は生成の上限と同じ定数 `MAX_RSA_GENERATE_MODULUS_BITS` (One issue, one way)。仕様の根拠は webcrypto-2 §6.1 (`security-implementers`) の
+   実装の上限の許し、値と error type は VM-defined、測定の根拠は M-e。置き場所は `public_key_from_parts` の後・`recover_prime_factors` の前。
+   反映は本体 D10 の「復元の上限」と「入口は 1 つ」の順序、D1 の表 (2 行)、§2 I3 と I3×I4、§3 の jwk step 10 (CRT なし) の行、§3.1、
+   §5.2 T-recover-cap、§5.3 X39–X41、§10 (iii)。あわせて M-a〜M-e の結果を本体 §6 に、D2 の予算の値 (定数 2048、`7ecccfa3`) と超える確率の
+   推定を本体 D2 に、D4 の直接の依存が `45288a13` で入ったことを本体 D4 に書いた。
+
 **未決 (M-e の後)**: D10 の費用の上限。page が n (≤ 16384 bit) と素数の個数を選べるので、復元は VM thread を長く占有し得る。
-上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。
+上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。 → **決まった (PM 1698、上の delta 3 の 5)**: 復元だけの n の上限 8192 bit。
 葉の判定を Miller–Rabin にして葉の試行を半分にする案 (D10 の退けた案) もその時の選択肢。
 
 **PM 1583** (draft 2 の問い):

@@ -3,9 +3,12 @@
 //! cannot build unbalanced primes, and never generates multi-prime keys (the
 //! plan's R5), so each shape needs a key made outside the crate.
 //!
-//! **Generator.**  `python3 -I gen_fixtures.py <name> > <name>.json` for each
-//! name below (a pure-Python script: no third-party package; every fixture
-//! draws from `random.Random(seed)`, so the output is reproducible).  Primes:
+//! **Generator.**  `gen_fixtures.py` next to this file writes every `const`
+//! from the first `#[rustfmt::skip]` line to the end (the part above it is
+//! hand-written and kept): from the repository root, `python3 -I
+//! crates/api/elidex-api-crypto/src/tests/rsa/gen_fixtures.py` (add `--check`
+//! to compare without writing).  It is a stdlib-only script; every fixture
+//! draws from `random.Random(seed)`, so the output is reproducible.  Primes:
 //! a random odd start in the requested range, stepped by 2 with a sieve over
 //! the odd primes below 20000, a base-2 Miller–Rabin filter, then 24 random
 //! Miller–Rabin bases.  Every prime `p` has `gcd(e, p − 1) = 1`.  The primes are
