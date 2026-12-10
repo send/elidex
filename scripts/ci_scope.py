@@ -25,8 +25,10 @@ What it does:
    keys other than `GATED`'s) is red, and so is an `ELIDEX_CI_SCOPE` other than `full`: a person can
    only widen the run (`mise run ci-full` sets `full`), never narrow it.
 3. Runs the selected gated tasks as ONE child, `mise run <task> [::: <task>]`, through
-   `ci_lock.run` (which forwards SIGINT / SIGTERM / SIGHUP to the child and waits), so the child
-   stays inside the lock wrapper's lifetime. It prints one line for every task it skips.
+   `ci_lock.run` (which forwards SIGINT / SIGTERM / SIGHUP to the child and waits). The child starts
+   and ends inside the lock wrapper on green, on red and on SIGTERM to the wrapper; under SIGINT to
+   the whole process group a leaf can outlive the lock, as in the baseline (plan R6). It prints one
+   line for every task it skips.
 
 `os.environ` is read in `main` only; `decide` and the functions below take `env` as an argument, so a
 `tools-test` member that inherits `ELIDEX_CI_SCOPE` from a shell or from `ci-full` is not affected
