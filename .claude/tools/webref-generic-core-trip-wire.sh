@@ -4,309 +4,139 @@
 # 2026-07-citation-hygiene-Ai-spec-label-map.md §2 invariant K2, which that
 # memo's §12(3) names as an exit criterion.
 #
-# WHAT THIS WIRE ENFORCES IS K2, AND K2 IS STRICTER THAN `DESIGN.md`.  Say it
-# that way round, because the reverse — deriving the predicate from
-# `DESIGN.md` — does not work, and a revision of this header tried.
+# This file is the check only.  Its former self-verification (controls,
+# mutation records, a mutant generator, fixtures) was cut by
+# docs/plans/2026-12-tooling-review.md row C3 / PR-4: the wire is an AI-side
+# guard whose failure cannot reach the engine, so it keeps its judgment and a
+# two-case smoke (`.claude/tools/test_webref_generic_core_trip_wire.py`, run by
+# `scripts/python-suites.sh`) that drives `--selftest` over one clean and one
+# violating fixture.
 #
-# `_webref/DESIGN.md` in full, both ends.  It OPENS (`:3-5`):
+# WHAT THIS WIRE ENFORCES IS K2, AND K2 IS STRICTER THAN `DESIGN.md`.
 #
-#     "`webref` is maintained inside elidex for now, but ITS DRIFT-DETECTION
-#      CORE should stay generic enough to move to a standalone repository
-#      later.  ELIDEX SPECIFIC BEHAVIOR BELONGS IN THIN ADAPTER COMMANDS."
+# `_webref/DESIGN.md` OPENS (`:3-5`): "`webref` is maintained inside elidex for
+# now, but ITS DRIFT-DETECTION CORE should stay generic enough to move to a
+# standalone repository later.  ELIDEX SPECIFIC BEHAVIOR BELONGS IN THIN
+# ADAPTER COMMANDS."  and CLOSES: "keep new generic behavior free of
+# elidex-specific file paths and put elidex policy in adapter commands or
+# documentation."  Its §Architecture (`:24-63`) names modules on each side of a
+# two-column boundary (generic core vs elidex adapter, e.g. `commands/
+# agent_brief.py` "scans elidex paths").
 #
-# and CLOSES with:
+# `DESIGN.md`'s "generic core" and K2's are DIFFERENT SETS: the quoted modules
+# versus `_webref/` plus this entry script, which CONTAINS the adapter
+# `DESIGN.md` deliberately put there.  The tension is real, and this wire does
+# not enforce `DESIGN.md`: it enforces K2 as #501's §2 states it — no
+# `.claude/(skills|tools)/<a>/<b>` string anywhere in `_webref/` plus this
+# entry script, adapter commands and the package's own documentation INCLUDED.
+# That WIDENS `DESIGN.md`'s rule deliberately: such a string does not move
+# whoever wrote it, so the core/adapter line does not help anyone deciding
+# whether the package can be lifted out.  The cost: a thin adapter command
+# implementing elidex policy may not SPELL a two-segment host path.  Whether
+# `DESIGN.md` should say so belongs to whichever slice owns `_webref/`.
 #
-#     "keep new generic behavior free of elidex-specific file paths and put
-#      elidex policy in adapter commands or documentation."
+# The "policy" clause is unreached either way: nothing mechanical covers
+# "elidex policy" (a judgement about wording; its instrument is diff review).
+# A green here is not `DESIGN.md` compliance.
 #
-# …and its §Architecture (`:24-63`) is stronger still: it draws a two-column
-# boundary and NAMES the modules — "Generic core: upstream fetch/cache; semantic
-# inventory construction; semantic diff classification; stable JSON output
-# schema" versus "elidex adapter: repository citation scanning; …; impacted
-# `docs/`/`crates/` path heuristics; elidex-specific agent briefs", with
-# `commands/agent_brief.py` listed as the module that "scans elidex paths".
+# ONE CHECK, TWO PREDICATES OF DIFFERENT EPISTEMIC STATUS:
+#   * `$K2RE_PATH`, over a STORED PATH (an entry's name, a symlink target), is
+#     CLOSED AND DECIDABLE: git hands the value over whole, `/` is the only
+#     delimiter, and a quote, space or newline inside a segment is data.
+#   * `$K2RE`, over RUNNING TEXT, is a BOUNDED HEURISTIC.  "Does a path
+#     reference start and end here?" cannot be decided without knowing the
+#     language the bytes are in, so the predicate encodes stated rules, each an
+#     approximation: a prose delimiter before it; no closing punctuation ending
+#     its final segment; a segment FOLLOWED BY `/` runs to that `/` (so a quoted
+#     one-segment reference directly followed by a `/`-bearing token reads as a
+#     hit — the safe direction).  Calling it absolute is what kept earlier
+#     revisions wrong: four review rounds each repaired one boundary example and
+#     opened the next.  A boundary rule needs a test in BOTH directions.
 #
-# ⚠ SO `DESIGN.md`'s "generic core" AND K2's ARE DIFFERENT SETS: the modules
-# quoted above versus `_webref/` plus this entry script, which CONTAINS the adapter
-# `DESIGN.md` deliberately put there.  A review round put that as "the predicate forbids
-# something its own authority permits", a revision of this header answered it
-# by quoting the opening sentence with its subject changed from "its
-# drift-detection core" to "the package" and omitting the next sentence
-# entirely, and that answer is WITHDRAWN.  The tension is real.
+# A NON-ZERO STATUS IS NOT A SPECIFIC NEGATIVE.  A command's failure may be read
+# as a PARTICULAR negative ("there is no HEAD", "this path is untracked") only
+# when a SEPARATE, POSITIVE test establishes that negative; otherwise it is an
+# ERROR.  The wrong reading is always the convenient one — "I could not find
+# out" becomes "there is nothing to find", which is the direction that makes a
+# gate green.  What this file concludes from the statuses it reads:
 #
-# WHAT RESOLVES IT is that this wire does not enforce `DESIGN.md`.  It enforces
-# K2, as #501's §2 states it: no `.claude/(skills|tools)/<a>/<b>` string
-# anywhere in `_webref/` plus this entry script — adapter commands and the
-# package's own documentation INCLUDED.  That is a WIDENING of `DESIGN.md`'s
-# rule, taken deliberately, on this ground: such a string does not move
-# whoever wrote it, so the core/adapter line `DESIGN.md` draws does not help
-# anyone deciding whether the package can be lifted out.  The cost is equally
-# plain — a thin adapter command implementing elidex policy may not SPELL a
-# two-segment host path and must reach the host some other way.  Whether
-# `DESIGN.md` should be amended to say so belongs to whichever slice owns
-# `_webref/`; it is not this wire's to decide.
-#
-# ⚠ AND THE POLICY CLAUSE IS UNREACHED EITHER WAY.  Nothing mechanical covers
-# "elidex policy" — it is a judgement about wording, and its instrument is diff
-# review.  #501 found that half violated in a commit set this wire was green
-# on, five rounds running, so do not read a green here as `DESIGN.md`
-# compliance.
-#
-# ONE CHECK — AND IT HAS TWO PREDICATES WITH DIFFERENT EPISTEMIC STATUS.  This
-# distinction is the conclusion of four review rounds, every one of which found
-# a boundary defect in the SAME half, so it is stated before anything else:
-#
-#   * `$K2RE_PATH`, over a STORED PATH (an entry's own name, a symlink target),
-#     is CLOSED AND DECIDABLE.  git hands the value over whole, `/` is the only
-#     delimiter, and a quote, a space or a newline inside a segment is data.
-#     There is no judgement in it.  It is the absolute.
-#   * `$K2RE`, over RUNNING TEXT, is a BOUNDED HEURISTIC and calling it an
-#     absolute is what kept this file wrong.  "Does a path reference start and
-#     end here?" cannot be decided without knowing the language the bytes are
-#     in — prose, code, Markdown, a URL, a `.pyc` — so the predicate encodes
-#     stated rules, each an approximation: a prose delimiter before it; no
-#     closing punctuation ending its final segment; and a segment FOLLOWED BY
-#     `/` runs to that `/`, so a quoted one-segment reference directly followed
-#     by a `/`-bearing token (`".claude/tools/webref","/tmp"`) reads as a hit —
-#     the safe direction, and pinned by a control.
-#
-# ⚠ THE CLAIM WAS THE DEFECT, NOT THE REGEX.  Four rounds ran as "the predicate
-# is absolute, so this counter-example is a bug to repair", and each repair was
-# aimed at the example: too loose (prose in parentheses reddened the gate), too
-# tight (a comma inside a segment), too tight again (a comma before a slash),
-# then wrong in kind (`@` treated as a boundary because the rule was written as
-# "not these few path characters" instead of "one of these prose delimiters").
-# Naming it a heuristic does not weaken what the wire DOES — it still reds on
-# anything shaped like a host path — it stops the next boundary case being
-# evidence that the file is broken, and makes the real requirement explicit:
-# **a boundary rule needs a control in BOTH directions**, because each of those
-# four was invisible to a control that only tested the other way.
-#
-# A NON-ZERO STATUS IS NOT A SPECIFIC NEGATIVE.  This is the invariant three
-# rounds of external review kept finding violations of, one site at a time, so
-# it is named here once and audited rather than rediscovered:
-#
-#     A command's failure may be read as a PARTICULAR negative ("there is no
-#     HEAD", "this path is untracked") only when a SEPARATE, POSITIVE test
-#     establishes that negative.  Otherwise it is an ERROR.
-#
-# The reason it kept biting is that the wrong reading is always the convenient
-# one — it turns "I could not find out" into "there is nothing to find", which
-# is exactly the direction that makes a gate green.
-#
-# ⚠ THE AUDIT — what this file concludes from the statuses it reads. It is
-# re-derived, not appended to: an earlier version of this table named
-# `rev-list -n1 --all` as the positive test for unbornness, and a later round
-# replaced that mechanism entirely while the table went on describing it, so
-# the audit meant to stop site-by-site recurrence was itself stale one round
-# after it was written.
-#
-#   INFERS A PARTICULAR NEGATIVE, WITH A POSITIVE TEST FOR IT:
-#     * `rev-parse --verify --quiet HEAD` non-zero -> maybe unborn. Established
-#       positively by `symbolic-ref -q HEAD` naming a branch AND `show-ref
-#       --verify` reporting that branch ABSENT (its documented rc 1). Anything
-#       else is an `err`.
-#     * `symbolic-ref -q HEAD` non-zero -> HEAD names no branch. That is not
-#       read as "unborn": it is an `err`, because a malformed ref lands here
-#       (measured: rc 128).
-#     * `show-ref --verify --quiet` rc 1 -> the named ref is absent. ⚠ rc 1 is
-#       show-ref's documented "not found"; a ref file that EXISTS but holds
-#       malformed data also fails, which is why the malformed case is caught one
-#       level up by `symbolic-ref` rather than here.
-#     * `_ancestor_link` rc 1 -> no proper ancestor is a symlink. Pure shell,
-#       no external status; the negative is established by the walk itself.
-#     * `_absent` rc 0 -> the path is absent, established by a walk to the
-#       nearest existing ancestor; rc 1 is "not established", i.e. an `err`.
-#     * `[ -s "$_e" ]` false -> the inventories wrote no stderr. The walk
-#       truncates that file before the first inventory and only their three
-#       redirections append to it, so emptiness is a fact about them and not a
-#       read that failed.
-#   INFERS A PARTICULAR NEGATIVE FROM A DOCUMENTED FAILURE, WITH NO SEPARATE
-#   TEST — so the arm carries whatever else can fail that way:
-#     * `ls-files --error-unmatch --literal-pathspecs` non-zero -> untracked.
-#       `--literal-pathspecs` is what makes the question about THIS path. A
-#       repository this call cannot read at all lands in the same arm; what
-#       keeps that from becoming a green is that the arm emits an `err` either
-#       way.
-#     * `[ -L ]`, `[ -f ]`, `[ -e ]` on the worktree path -> "not that kind of
-#       entry". Their JOINT failure is NOT read as absence (it is EACCES too);
-#       `_absent` above is what answers that.
-#       ⚠ The SCOPE PREFLIGHT near the top of this file runs `[ -e ]` and
-#       `[ -L ]` over `$SCOPE_DIR` and `$SCOPE_FILE`, and infers nothing from
-#       their joint failure either: whichever it was, the run refuses (exit 2)
-#       — which is why its message no longer says "does not exist".
-#   CONCLUDES ONLY FROM A DOCUMENTED CONTRACT (not an inference):
-#     * `grep` in `_content`, `_match_path` and `_classify` — 1 = no line
-#       selected, >= 2 = error, and every arm separates them.
-#     * `cat` of a staged symlink blob — its status travels in the `R%d`
-#       sentinel, because the substitution's own status is the sentinel's.
-#   CONCLUDES NOTHING BUT "ERROR" (no negative is inferred at all):
+#   INFERS A NEGATIVE, WITH A POSITIVE TEST FOR IT:
+#     * `rev-parse --verify --quiet HEAD` non-zero -> maybe unborn; established
+#       by `symbolic-ref -q HEAD` naming a branch AND `show-ref --verify`
+#       reporting that branch absent (rc 1).  Anything else is an `err`.
+#     * `symbolic-ref -q HEAD` non-zero -> NOT read as unborn (a malformed ref
+#       lands here, rc 128): an `err`.
+#     * `_ancestor_link` rc 1 / `_absent` rc 0: pure shell walks that establish
+#       the negative themselves; `_absent` rc 1 is "not established" (an `err`).
+#     * `[ -s "$_e" ]` false -> the inventories wrote no stderr (the walk
+#       truncates that file first and only their redirections append to it).
+#   INFERS A NEGATIVE FROM A DOCUMENTED FAILURE, WITH NO SEPARATE TEST:
+#     * `ls-files --error-unmatch --literal-pathspecs` non-zero -> untracked; a
+#       repository it cannot read lands in the same arm, which emits an `err`
+#       either way.
+#     * `[ -L ]` / `[ -f ]` / `[ -e ]` -> "not that kind of entry".  Their JOINT
+#       failure is not absence (it is EACCES too); `_absent` answers that.  The
+#       scope preflight below likewise refuses (exit 2) on their joint failure.
+#   CONCLUDES ONLY FROM A DOCUMENTED CONTRACT:
+#     * `grep` in `_content`, `_match_path`, `_classify`: 1 = no line selected,
+#       >= 2 = error, and every arm separates them.
+#     * `cat` of a staged symlink blob: its status travels in the `R%d` sentinel.
+#   CONCLUDES NOTHING BUT "ERROR":
 #     * `cat-file blob`, `tr -d '\000' | cmp -s`, `readlink`, `_match_path`'s
-#       `|| return 4` (which `_stored` reads as "the matcher failed", never as
-#       "no match"), the three
-#       `ls-files`/`ls-tree` inventories, `mktemp`, `rev-parse --local-env-vars`,
-#       `_phys` (a `cd` that fails leaves an empty value and the run refuses),
-#       and `: >` on each of the walk's temp files.
-#       ⚠ The `tr | cmp` arm's MESSAGE names a NUL; any other failure of that
-#       pipeline lands there too. The verdict (an `err`) holds either way.
-#   NOT READ AT ALL:
-#     * `$(_scan …)` — a substitution's status is its own; that the walk
-#       finished is asserted from the terminal record in `_verdict`.
-# A new `git` call added below joins this table or it is a defect — and the
-# table is re-derived when a mechanism changes, not amended around it.
+#       `|| return 4`, the three `ls-files`/`ls-tree` inventories, `mktemp`,
+#       `rev-parse --local-env-vars`, `_phys`, and `: >` on the walk's temp files.
+#   NOT READ AT ALL: `$(_scan …)` — a substitution's status is its own; that the
+#     walk finished is asserted from the terminal record in `_verdict`.
+# A new `git` call added below joins this table or it is a defect.
 #
 # THE K2 PREDICATE, verbatim from the memo's §2: no `.claude/(skills|tools)/`
 # plus two further path segments, anywhere in this tree.  NARROW — two fixed
 # roots, a fixed segment count — so it enumerates its own population and is not
-# a seed.  Measured 0 here.
+# a seed.  It replaced an earlier pin on the one host path A-i removed
+# (`.claude/skills/elidex-review/axes.md`): that path IS a
+# `.claude/(skills|tools)/<a>/<b>` string, so the pin was strictly contained in
+# K2 and two checks where one contains the other is a second decision surface.
 #
-# ⚠ It replaces a second check rather than joining one.  This wire began as a
-# PIN on the one host path A-i removed (`.claude/skills/elidex-review/axes.md`,
-# at two sites: `_webref/cli.py` and the `webref` entry script — measured 1 each
-# at base `44cd165d`, 0 at HEAD), because at the time the K2 predicate had no
-# assertion anywhere.  When #501 gate 4 restored that assertion the pin became
-# strictly redundant: measured, the removed path IS a
-# `.claude/(skills|tools)/<a>/<b>` string, so every input that fires the pin
-# fires K2 and no input does the reverse.  Two checks where one contains the
-# other is not belt-and-braces, it is a second decision surface — and it cost a
-# real control: the pin's fixture was caught by the K2 arm, so killing the pin's
-# verdict left the control green (#501 R70).  Collapsed to one.  The historical
-# fact the pin carried is this comment, and the failure message names it.
-#
-#     ⚠ It was asserted once and the assertion was lost to two fixes that each
-#     made sense alone.  `3aaad3cb` (R55) deleted
-#     `TestSliceBoundary.test_no_elidex_file_path_in_this_package` as "a second
-#     copy of a scan this wire already makes over a strictly larger range";
-#     `b0912a6c` (R62) then demoted that scan to report-only, voiding the
-#     deletion's ground, and nobody restored it.  Between those two commits a
-#     file carrying `.claude/skills/elidex-plan-review/preflight.py` passed
-#     this wire GREEN.
-#
-# WHAT THIS WIRE DOES NOT DECIDE. Anything added to this list is added HERE.
-# ⚠ AND THAT RULE WAS BROKEN TWICE BEFORE IT WAS KEPT: two rounds added a
-# declared non-coverage at its own site (`_match_path`'s unpinned guard, the
-# ratchet's `wc -l`) and a third narrowed the leading boundary into a new
-# undecided class, none of which arrived here. Items 6 and 7 below are those.
-# The list is where a reader looks; a ⚠ beside the code is not the list.
-# ⚠ THAT CLAIM WAS FALSE WHEN FIRST WRITTEN, and the correction is the reason
-# to trust it now.  It said "A-i's memo §12(3) delegates here", citing that
-# row's phrase "its header says so" — which is scoped to the OPEN part and
-# whose "four failed attempts" are the deleted seed's four failed WIDENINGS,
-# not these classes.  Meanwhile §12(3) restated two of them itself and §12(4)
-# booked all four as defer slots.  The stacked PR that owns this header swept
-# all three sites, so the delegation the sentence asserted now exists.
-# Items 1-6 are the reach of a predicate, not work someone owes later; item 7
-# is the part that is owed, and it is booked in the plan memo's §8.  What
-# covers the rest is the diff: `git diff origin/main...HEAD -- .claude/` is
-# finite, and it is what a reviewer reads.
-#
-#   1. THE POLICY CLAUSE of `DESIGN.md`'s closing rule (above).  Not a path
-#      question at all; no grep decides it.
+# WHAT THIS WIRE DOES NOT DECIDE (the reach of the predicate, not work owed):
+#   1. THE POLICY CLAUSE of `DESIGN.md`'s closing rule (above).
 #   2. A SEGMENT CONTAINING WHITESPACE in running text
-#      (`.claude/skills/team name/rule.md`).  §2 admits such a path; in
-#      arbitrary text nothing says where it ends without quoting rules.  ⚠ A
-#      STORED path has no such ambiguity and IS covered — see `$K2RE_PATH`.
-#   3. A BARE TOP-LEVEL NAME with no separator (`"docs"`, `"crates"`,
-#      `"CLAUDE.md"` as standalone tokens).
-#   4. INTERPOLATION — `docs/${x}/y.md`, where the path exists only once the
-#      program runs.
-#   5. A `.claude/(skills|tools)/` path with ONE further segment — of which
+#      (`.claude/skills/team name/rule.md`): nothing says where it ends without
+#      quoting rules.  A STORED path has no such ambiguity and IS covered.
+#   3. A BARE TOP-LEVEL NAME with no separator (`"docs"`, `"crates"`).
+#   4. INTERPOLATION — `docs/${x}/y.md`, which exists only once the program runs.
+#   5. A `.claude/(skills|tools)/` path with ONE further segment, of which
 #      `.claude/tools/webref`, this package's own entry script, is the live
-#      case.  It is LIVE, not hypothetical — derive it rather than trusting a
-#      count here, since the count moves with the package:
+#      case (derive the count: `LC_ALL=C grep -rc '\.claude/tools/webref\b'
+#      .claude/tools/_webref .claude/tools/webref | grep -v ':0$'`).  Decidable
+#      and still not decided: §2's predicate takes TWO further segments, and
+#      widening it to one would red the package on every mention of its own
+#      entry point.  The wire never looked; narrowing it is a predicate change.
+#   6. A REFERENCE WHOSE LEADING CHARACTER `$K2RE` TREATS AS PART OF A
+#      COMPONENT (`foo@.claude/skills/team/rule.md`): the exclusion class in
+#      `$K2RE` is the list.  It exists because the leading boundary is an
+#      exclusion, which fails in the safe direction (see `$K2RE`).
+#   7. Unexercised arms of the shell itself (`_match_path`'s `|| return 4`, the
+#      `-a` on `_verdict`'s arms, the `$_last` half of `_verdict`'s terminal
+#      test, the quoting of `_entry`'s `${rel#"$_dir"/}`): each is recorded at
+#      its own site.  This list is hand-kept and is a floor.
 #
-#        LC_ALL=C grep -rc '\.claude/tools/webref\b' \
-#          .claude/tools/_webref .claude/tools/webref | grep -v ':0$'
+# 3 AND 4 ARE NOT CLOSABLE BY ANY WIRE: both are properties of a grep over
+# arbitrary source text.  An earlier revision ran a wide `<any top-level
+# entry>/<something>` SEED, printed and never asserted; it was widened four
+# times, each fix opening the next hole, so it is gone, not demoted.  When a
+# predicate cannot return its population it is a seed, and widening the regex is
+# the wrong repair.
 #
-#      The bulk of it is `cli.py`'s `--help` examples; `DESIGN.md`,
-#      `__init__.py` and `commands/refresh.py` each carry some too.
-#
-#      ⚠ THIS ONE IS DECIDABLE AND IS STILL NOT DECIDED, which is why it is
-#      listed apart from 3 and 4.  §2's predicate takes TWO further segments,
-#      so it cannot see these; widening it to one would red the package on
-#      every mention of its own entry point, and "the tool naming how it is
-#      invoked" is not the class K2 exists for.  What is NOT claimed is that
-#      the wire looked and found nothing: it never looked.  Narrowing this
-#      (e.g. "any one-segment path OTHER than this package's own entry") is a
-#      predicate change and belongs to whoever proposes it, with its own
-#      control.
-#
-#   6. A REFERENCE WHOSE LEADING CHARACTER IS ONE THIS PREDICATE TREATS AS PART
-#      OF A COMPONENT — the exclusion class in `$K2RE` is the list, and it is
-#      not restated here. `foo@.claude
-#      /skills/team/rule.md` is not decided as a hit, on the reading that it
-#      continues the component `foo@.claude`.  ⚠ This class exists BECAUSE the
-#      leading boundary is an exclusion (see `$K2RE`): every character added to
-#      the exclusion set to kill a false positive lands here.  It is the price
-#      of failing safe, and it is listed rather than left implicit.
-#   7. WHAT NO CONTROL PINS, named here so "the list" is the list:
-#      `_match_path`'s `|| return 4` (nothing external is left in `_onerec` for
-#      a shim to break); the `wc -l` in the controls' ratchet (reaching an
-#      empty `.bare` needs every control to have a record); the `-a` on
-#      `_verdict`'s arms (a NUL cannot reach a shell string); the `$_last`
-#      half of `_verdict`'s terminal test, which no INPUT can reach — the
-#      terminal record is printed after the last source, and `_esc` stops an
-#      entry putting one anywhere else, so a stream with exactly one terminal
-#      record has it in last position; `-c
-#      core.untrackedCache=false` in `_git`; the terminal record on `_scan`'s
-#      early return (no control makes `$SCRATCH` unwritable); the QUOTING of
-#      `_entry`'s `${rel#"$_dir"/}` — a path is data there too, and the sibling
-#      sites that strip `$ROOT` from a scope path ARE pinned, each by a fixture
-#      whose own checkout path holds a pattern character, but
-#      `$_dir` is this repository's own relative scope path, which holds no
-#      pattern character, so THE REAL SCAN CANNOT REACH IT and only a fixture
-#      naming a scope subdirectory with a glob character would; the
-#      boundary-mutant generator's own fail-closed arms (an assignment line missing,
-#      duplicated or reading back as something else, a bracket expression, a
-#      quantifier or a grouping its
-#      scanner cannot account for, a mutant killed by the real tree rather than
-#      by a control) — nothing a control does makes this wire's own assignments
-#      unparseable; and the verdict
-#      sites with no control of their own.  Each is recorded at its own site as
-#      well.  Of these, `|| return 4`, the `wc -l` and the verdict sites are
-#      booked as defer slots in the plan memo's §8; the others are accepted
-#      where they stand, with the reason beside them.
-#      ⚠ AND THIS LIST IS HAND-KEPT, which is the one thing about it that is
-#      not like the rest of the instrument: the population of `$K2RE` and
-#      `$K2RE_PATH` rules is now DERIVED (see the mutation file's generator),
-#      and this list is not derived from anything. It is a floor. Two
-#      successive attestations called a hand-enumerated population complete and
-#      each missed members of it, so read this as what is known, not as what
-#      there is.
-#
-# ⚠ 3 AND 4 ARE NOT CLOSABLE BY ANY WIRE, and saying so is the point: both are
-# properties of a grep over arbitrary source text, so "later, with a better
-# predicate" is not a plan, it is the seed this wire already deleted.  An
-# earlier revision ran a wide `<any top-level entry>/<something>` SEED —
-# printed, never asserted.  It was widened four times, each fix opening the
-# next hole (syntactic over-reach; resolving-on-disk under-reach; a
-# string-keyed exemption that over-suppressed; a basename-keyed one that
-# collided), and interpolation was the fifth.  This repo's recorded rule is
-# that when a predicate cannot return its population it is a SEED and widening
-# the regex is the wrong repair.  A seed that reports and asserts nothing is
-# also a print with no consumer, which `CLAUDE.md` calls dead code.  So it is
-# GONE, not demoted.
-#
-# RUNTIME: NOTHING TO INSTALL, and bash 3.2 compatible.  That is a contract,
-# not a coincidence: the property the ungated `trip-wires` job rests on is the
-# ABSENCE OF A SETUP STEP — no language runtime, no package manager, no cache,
-# no network — stated canonically at that job in `.github/workflows/ci.yml` and
-# restated in `CLAUDE.md`.  An earlier revision of THIS wire used `python3` and
-# broke that premise (#501 R69), which is the concrete thing to avoid here.
-# ⚠ STATED AS A PROPERTY, NOT A LIST, because two lists have already been wrong
-# at these same sites: "the wires are grep-only" (this wire calls `git`
-# constantly) and then "the shell, `git` and `grep`" (both left out tools these
-# files call).  The second was written by the edit retiring the first, which is
-# why no third list is offered.
-# ⚠ AND THIS PARAGRAPH IS ABOUT THIS WIRE, NOT THE WIRE SET.  A revision of it
-# ended "anything needing more than the shell, git and grep belongs in a test,
-# not here", which — sitting beside a sentence about the job — reads as a rule
-# for the SET, i.e. as an answer to the open question of whether the required
-# ungated wire set may require an interpreter.  That question is contended
-# (PR #510) and is not settled by a comment in one wire; see the A-i-wire plan
-# memo §6.
+# RUNTIME: NOTHING TO INSTALL, and bash 3.2 compatible.  The ungated
+# `trip-wires` job rests on the ABSENCE OF A SETUP STEP (no language runtime, no
+# package manager, no cache, no network; see that job in `.github/workflows/
+# ci.yml` and `CLAUDE.md`), and an earlier revision of this wire used `python3`
+# and broke that premise (#501 R69).  This paragraph is about this wire, not the
+# wire set: whether the required ungated set may need an interpreter is
+# contended (PR #510; the A-i-wire plan memo §6).
 #
 # Run from anywhere.  Exits non-zero if K2 fails or a file cannot be read.
+# `--selftest <root> [<scope> [<extra>]]` points it at a fixture tree (see below).
 
 set -euo pipefail
 
@@ -322,92 +152,55 @@ export LC_ALL=C
 # so `GREP_OPTIONS=--exclude=*` makes a named file read as "no match" (measured
 # on this grep) and a local run went green over a violation (2026-09-citation-hygiene-Ai-wire-k2-trip-wire-review-rounds.md §11, D1).
 unset GREP_OPTIONS
-# ⚠ THE TWO GIT READING SWITCHES LIVE IN `_git`, NOT HERE, and that is the
-# whole of it — see the `export` inside it. They were stated at BOTH levels
-# until the mutation set (below) measured what each level is worth, and the
-# answer was asymmetric in a way nobody would guess: `GIT_NO_REPLACE_OBJECTS`
-# IS in `git rev-parse --local-env-vars`, so the routing purge in `_git` clears
-# it and only the re-export inside survives; `GIT_NO_LAZY_FETCH` is NOT, so
-# there the outer one was the live copy and the inner was redundant. One value,
-# stated twice, load-bearing at a different level each time — which is why the
-# mutation aimed at the outer `GIT_NO_REPLACE_OBJECTS=1` SURVIVED: the line it
-# changed decided nothing. Every git call that READS THE TREE goes through
-# `_git`, so after the purge is the one place that holds for all of them.
 
-# `$0` as given may have no slash (`bash webref-generic-core-trip-wire.sh` from
-# this directory), and the controls re-invoke it — through PATH, where it is not.
-# Canonicalise once, so "run from anywhere" is true of the self-invocation too
-# (#501 R74: all controls returned 127 and the clean wire exited 1).
+# The two git reading switches (`GIT_NO_LAZY_FETCH`, `GIT_NO_REPLACE_OBJECTS`)
+# live in `_git`, below, and nowhere else.
+
+# Canonicalise `$0` once, so "run from anywhere" is true even when it has no slash.
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 ROOT="$(cd "$(dirname "$SELF")/../.." && pwd)"
 SCOPE_DIR="$ROOT/.claude/tools/_webref"
 SCOPE_FILE="$ROOT/.claude/tools/webref"
-# SELF-TEST MODE.  The controls below re-invoke this script over a fixture tree
-# and assert its EXIT STATUS.  That is the point: a control that only inspects an
-# internal variable proves the classifier, not the thing the verdict does with it
-# — measured at #501 R70, where killing the verdict's error arm left a control
-# passing and the wire green.  The subject has to be the exit code.
-# ⚠ ENTERED BY ARGUMENT, NEVER BY ENVIRONMENT. Self-test mode points `ROOT` at
-# a fixture AND skips every control, so it must be unreachable from an ordinary
-# run. It used to be entered by exporting `WEBREF_WIRE_SELFTEST`, and every
-# companion value meant to prove "the controls started this" was satisfied by a
-# shell that exported both: first a literal token (it is in this file, so
-# copying the lines reproduced it), then the parent's PID (a long-lived shell
-# that exports `$$` IS the parent of everything it later launches, including
-# `scripts/trip-wires.sh` — reproduced by the external reviewer, PR519 R8:
-# every control skipped, a clean fixture scanned, `PASSED`). The environment is
-# inherited by definition, so no value placed in it can tell those apart;
-# arguments are not inherited, and the driver passes none. A leftover export
-# of the old names is now simply not read.
-# ⚠ THE RULE FOR EVERY MODE THIS WIRE CAN BE PUT INTO FROM OUTSIDE: unreachable
-# or loud, never silent. This one is now unreachable; `WEBREF_WIRE_MUTANTS` is
-# loud (it runs before the verdict, not instead of it — see the mutation file).
-_SELFTEST=""
+# SELF-TEST MODE: `--selftest <root> [<scope> [<extra>]]` scans a fixture tree
+# instead of this repository, so the smoke can assert the EXIT STATUS the
+# verdict produces (not an internal variable).  A fixture may name a scope
+# SUBDIRECTORY and an EXTRA ENTRY beside it, both relative to the root, to
+# reproduce the real geometry (the scope directory and the `webref` entry script
+# are siblings).
+# ⚠ ENTERED BY ARGUMENT, NEVER BY ENVIRONMENT.  Self-test mode points `ROOT` at
+# a fixture, so it must be unreachable from an ordinary run, and the environment
+# is inherited by definition (an exported flag, or a parent PID, was satisfied by
+# a shell that exported both: PR519 R8).  The driver passes no arguments.  The
+# rule for every mode this wire can be put into from outside: unreachable or
+# loud, never silent.
 if [ "${1:-}" = "--selftest" ]; then
   if [ ! -d "${2:-}" ]; then
     echo "!! --selftest needs a fixture root that is a directory (got '${2:-}')." >&2
     echo "   This run decided nothing." >&2
     exit 2
   fi
-  _SELFTEST="$2"
-  ROOT="$_SELFTEST"
-  # A fixture may name a scope SUBDIRECTORY and an EXTRA ENTRY beside it, both
-  # relative to the root, so a control can reproduce the real geometry — the
-  # scope directory and the `webref` entry script are SIBLINGS, and an extra
-  # entry inside the scope would be caught by the directory walk anyway, proving
-  # nothing about its own arm.
+  ROOT="$2"
   SCOPE_DIR="$ROOT/${3:-.}"
   SCOPE_FILE="${4:+$ROOT/$4}"
 fi
 # ONE SCRATCH ROOT, AND IT MUST NOT BE INSIDE WHAT WE ARE ABOUT TO SCAN.
-# `mktemp` follows `TMPDIR`, and a workspace-confined sandbox may reasonably put
-# it under the tree — at which point this wire scans the fixture repositories
-# and temp files IT created, and answers about itself: a clean checkout went red
-# on its own control tree, and in self-test mode an empty scope reported the
-# scan's own temp files as entries and exited 0 (#501 R93).
-# Refuse rather than guess: there is no portable directory known to be both
-# writable and outside an arbitrary root, and "decided nothing" is this wire's
-# answer whenever it cannot trust its own reading.
-# ⚠ Physical paths on both sides (`pwd -P`), or a symlinked `TMPDIR` walks
-# straight past a textual prefix test.
-# ⚠ AN ABSOLUTE ANSWER, MADE BEFORE THE TRAP IS INSTALLED. GNU `mktemp -d` returned a
-# RELATIVE path when `TMPDIR` was relative, and the trap's `/*/*` guard (which keeps an
-# empty or root-ish value away from `rm -rf`) then matched nothing, so every
-# run left its scratch — and in a normal run the whole controls fixture tree —
-# behind (PR519, reproduced by the external reviewer with `TMPDIR=tmp`). Since CR#1
-# the template is `<${TMPDIR:-/tmp} resolved physically>/k2scratchXXXXXX`, so the
-# answer is absolute and physical (a relative `TMPDIR` is read against the cwd, on
-# every `mktemp`), which is also what the in-tree check below compares.
+# `mktemp` follows `TMPDIR`; a workspace-confined sandbox may put it under the
+# tree, and then this wire scans its own temp files and answers about itself
+# (#501 R93).  Refuse rather than guess: "decided nothing" is this wire's answer
+# whenever it cannot trust its own reading.  Physical paths on both sides
+# (`pwd -P`), or a symlinked `TMPDIR` walks past a textual prefix test.
+# ⚠ The answer is made absolute BEFORE the trap is installed: GNU `mktemp -d`
+# returned a relative path for a relative `TMPDIR`, the trap's `/*/*` guard then
+# matched nothing and every run left its scratch behind (PR519).  The template
+# is `<${TMPDIR:-/tmp} resolved physically>/k2scratchXXXXXX`.
 _phys() { ( cd "$1" 2>/dev/null && pwd -P ); }
-# THE ONE WAY THIS RUN MAKES A DIRECTORY TO WORK IN (CR#1): `_k2_own_dir <var> <dir> <prefix>`, called
-# here for the scratch root (<dir> = `${TMPDIR:-/tmp}`) and by the three inner sites (controls, harness ×2;
-# the window gets it in its prelude). <dir> is resolved physically, once; `mktemp -d` makes the parent
-# (only `<top>/run` is made by the run's own `mkdir`): its answer must be, as text, `<that dir>/<prefix>` and a name with no `/`, and not a symbolic link
-# (so, <dir> being physical, the answer is too), read before anything is touched. `$<var>` is `<answer>/run`, made by this run's own `mkdir` (no `-p`, so an existing name
-# fails), the only kind of directory any recursive removal reaches. A refusal leaves `$<var>` empty, says
-# why in `_K2_OD_WHY` and removes nothing; `_K2_OD_TOP` is the answer, set only once it passed the text
-# test. Its first `printf -v` is the one writer of an empty `$<var>`. Call it only as an operand of
-# `||`/`if` (not alone in `$( … )`: POSIXLY_CORRECT makes that inherit errexit): errexit is off there.
+# `_k2_own_dir <var> <dir> <prefix>`: <dir> is resolved physically; `mktemp -d`
+# makes the parent, whose answer must be, as text, `<that dir>/<prefix>` plus a
+# name with no `/`, and not a symbolic link.  `$<var>` is `<answer>/run`, made by
+# this run's own `mkdir` (no `-p`, so an existing name fails) — the only kind of
+# directory any recursive removal reaches.  A refusal leaves `$<var>` empty and
+# says why in `_K2_OD_WHY`; `_K2_OD_TOP` is the answer, set once it passed the
+# text test.  Call it only as an operand of `||`/`if` (errexit is off there).
 _k2_own_dir() {
   local _od_d _od_a; printf -v "$1" %s ""; _K2_OD_TOP=""; _K2_OD_WHY=""
   [ -n "$2" ] && _od_d="$(_phys "$2")" && [ -n "$_od_d" ] || { _K2_OD_WHY="could not resolve the directory to make it in ([$2]) to a physical path"; return 1; }
@@ -421,140 +214,44 @@ _k2_own_dir() {
 }
 _k2_own_dir SCRATCH "${TMPDIR:-/tmp}" k2scratch || :
 _K2_SCR_TOP="$_K2_OD_TOP"
-# ⚠ A RUN MAY LEAVE WITH STATUS 0 ONLY THROUGH ITS VERDICT (`#11-k2-wire-exit-trap-masks-set-u-abort`).
-# On `/bin/bash` 3.2 an EXIT trap hides a `set -u` abort: the trap is entered with
-# `$?` = 0 and the shell leaves 0 -- a false green (measured at 3dde656e: rename
-# one label definition, add a seal failure, neutralise the `_lbd_lbl` guard:
-# 3.2 rc 0, 5.3 rc 1; capturing `$?` first does NOT help, it is already 0).
-# So the status is POSITIVE EVIDENCE: `_K2_ORDERLY=1` is set at the one place this
-# wire ends green -- immediately before the PASSED line at the end of this file
+# ⚠ A RUN MAY LEAVE WITH STATUS 0 ONLY THROUGH ITS VERDICT.  On `/bin/bash` 3.2
+# an EXIT trap hides a `set -u` abort: the trap is entered with `$?` = 0 and the
+# shell leaves 0 — a false green (measured at 3dde656e: 3.2 rc 0, 5.3 rc 1).  So
+# the status is POSITIVE EVIDENCE: `_K2_ORDERLY=1` is set at the one place this
+# wire ends green, immediately before the PASSED line at the end of this file
 # (the `--selftest` green end falls through to the same line; every other end is
-# `exit 1`, `exit 2` or a signal's `exit 128+n` (below), and the mutation run does
-# its work BEFORE that line, see its header) -- and a status of 0 without it is turned into 1 here. The body is
-# ONE function, called by this trap and by the mutation run's (which replaces
-# this one for the run). NO RECORD for removing the check itself: bash 5 already
-# exits 1 on such an abort, so a record that removes it could die only on 3.2 and
-# would SURVIVE on 5.3; the evidence is the cell `2026-09-citation-hygiene-k2-fgit-hermetic-residuals.md` names R2-3,
-# 3.2 rc 0 before and rc 1 after (Stage 5 E-1). The assignment of the flag HAS a record.
-# The label comes from the controls file, which is not sourced yet when this
-# trap can first fire, hence the fallback.
-# THE EXIT PATH, the few lines every end runs (CR#11, CR#12). What each keeps:
-# STATUS: HUP, INT and TERM end the run `exit 128+n` (`_k2_sig`); untrapped, they reached the EXIT
-# trap with `$?` 0 and printed a false "ended before its verdict". Nothing here changes the status it
-# was given: each body (and the mutation run's trap string) first ignores the three, so a second
-# signal cannot cut it, then turns errexit off, live in a trap body (a failing `rm` made a PASSED 0 a 1).
-# LINE: fd 9 is the stderr the run was started with, saved before any trap (`|| /dev/null`: a stderr
-# closed at entry would end the run under errexit). A trap runs under the redirections where the
-# signal landed (a launch's `2>/dev/null`, a redirected call), so every exit-path line goes to fd 9.
-# REAP: `_ctl_run`'s child and watchdog are process groups of their own (`set -m`), which a signal to
-# the run's group does not reach, and the standing checks run it in subshells whose traps are reset
-# and whose variables the parent never sees. So the groups are FILES, the reap set `$_K2_REAP_D`
-# (`$_VFY/.reap`, set by the controls file; a nested call's set is a directory inside it): one per
-# live group, named by its leader's pid, holding its record's `$SECONDS`. The exit path stops each
-# group still the run's, before the scratch removal (the set lives in the scratch). Left open: a
-# launch's instant before its record (residual R14); SIGKILL, the signals not trapped, and a TERM
-# ignored at the run's entry, which no trap can undo and its children inherit (residual R15).
+# `exit 1`, `exit 2` or a signal's `exit 128+n`), and a status of 0 without it
+# is turned into 1 here.
+# STATUS: HUP, INT and TERM end the run `exit 128+n` (`_k2_sig`); untrapped they
+# reached the EXIT trap with `$?` 0 and printed a false "ended before its
+# verdict".  LINE: fd 9 is the stderr the run was started with, saved before any
+# trap (`|| /dev/null`: a closed stderr would end the run under errexit); a trap
+# runs under the redirections where the signal landed, so every exit-path line
+# goes to fd 9.  The body ignores the three signals and turns errexit off, so a
+# second signal cannot cut it and a failing `rm` cannot turn a PASSED 0 into a 1.
 exec 9>&2 || exec 9>/dev/null
-_K2_ORDERLY=0; _K2_REAP_D=""
-# LIVENESS, the one probe (Codex R29): `_k2_live <pid|-pgid>` is true while it, or a member, exists and is no zombie.
-# A zombie runs nothing, holds no fd and keeps its id from reuse: a group of zombies (orphans of a PID 1 that reaps
-# none) has ended. `kill -0` failing is gone (macOS: EPERM on one); else the table (`_k2_ptab`, checked at the controls
-# file's start) decides: only awk's `exit 3` (rows, no live match) is gone; any other status, pipefail or not, is alive.
-# A table read is a walk that can miss a member forked during it, so gone takes two reads gone (one decision text, looped).
-_k2_ptab() { ps -A -o pgid= -o pid= -o stat= 2>/dev/null || :; }
-_k2_live() { kill -0 "$1" 2>/dev/null || return 1; local _kl_n; for _kl_n in 1 2; do _k2_ptab | awk -v k="$1" \
-    '(k < 0 ? $1 == -k : $2 == k) && $3 !~ /^Z/ { f = 1 } END { if (NR && !f) exit 3 }' || [ $? -ne 3 ] && return 0; done; return 1; }
-# KILL UNTIL GONE, one text for the stop, its fallback and the call's end: `_k2_kill_gone <grace> <g>[:1]...` reads every
-# group still pending once a tick (0.05 s): gone is done; while `SECONDS` < <grace> it waits, else it KILLs the group, at most
-# 21 times a group (one KILL can miss a member forked as it lands). IDENTITY, a latch per group, set at any read: once its
-# leader is seen not answering (`:1`: seen before the call), an answer after is a reused id, left alone. Its one answer is
-# `_kg_left`, the groups still live at that bound (it returns 0: every caller runs with errexit off or ignored).
-_k2_kill_gone() { local _kg_s="$1" _kg_p _kg_q; local -a _kg_w=() _kg_k=(); _kg_left=""; shift
-  for _kg_p; do [ "$_kg_p" = "${_kg_p%:1}" ] && kill -0 "$_kg_p" 2>/dev/null || _kg_w[${_kg_p%:1}]=1; done; set -- "${@%:1}"; while [ "$#" -gt 0 ]; do _kg_q=""
-    for _kg_p; do _k2_live -"$_kg_p" || continue; if kill -0 "$_kg_p" 2>/dev/null; then [ "${_kg_w[_kg_p]-0}" = 0 ] || continue
-      else _kg_w[_kg_p]=1; fi; if [ "$SECONDS" -ge "$_kg_s" ]; then [ "${_kg_k[_kg_p]-0}" -lt 21 ] || { _kg_left="$_kg_left $_kg_p"; continue; }
-        kill -9 -"$_kg_p" 2>/dev/null; _kg_k[_kg_p]=$((${_kg_k[_kg_p]-0} + 1)); fi; _kg_q="$_kg_q $_kg_p"; done
-    set -- $_kg_q; [ "$#" -eq 0 ] || sleep 0.05 || sleep 1; done; return 0; }
-# STOP, one procedure for the reap and the watchdog: TERM to each group, so a selftest child runs its own exit path
-# (its scratch dir); then all of them, as one set, until gone (`_k2_kill_gone`, each latch live from its first read; `<g>:1`:
-# the reap saw no leader answer), the grace ending when `SECONDS` reaches 2 (1-2 s: whole seconds, counted from this text's own
-# `SECONDS=0`, the one assignment of that clock; a child's own cleanup ends well inside 1 s). Its own process (its text
-# holds the three functions), started without the caller's exported errexit and nounset (`SHELLOPTS`) and `BASH_ENV`; it
-# holds no fd 9 and reports nothing: `_k2_stop` reads after it.
-# bash 3.2 prints a job notice ("Killed: 9") for a stopped job of its own while it waits on that process, hence the
-# group's `2>/dev/null`; the notice for a standing check's subshell the signal killed stays (a true event).
-_K2_STOP="$(declare -f _k2_ptab _k2_live _k2_kill_gone)"'; SECONDS=0
-for p; do kill -TERM -"${p%:1}"; done
-_k2_kill_gone 2 "$@"; exit 0'
-# NAMED: a group not confirmed ended is named on fd 9 (never "process group": the `_og` norec row parses that phrase).
-# `_k2_left` is the last stop's unconfirmed groups, set first in `_k2_stop` (so set under nounset), read by `_k2_reap_add`.
-_k2_name() { echo "!! could not confirm that group $1 ended; it may still be running" >&9; }
-_k2_stop() { local _ks_p; _k2_left=""
-  { env -u SHELLOPTS -u BASH_ENV "$BASH" -c "$_K2_STOP" k2stop "$@" < /dev/null > /dev/null 2>&1 9>&- \
-      || _k2_kill_gone 0 "$@"
-    for _ks_p in "$@"; do wait "${_ks_p%:1}" || :; done; } 2>/dev/null
-  for _ks_p in "${@%:1}"; do _k2_live -"$_ks_p" || continue; _k2_left="$_k2_left $_ks_p"; _k2_name "$_ks_p"; done; return 0; }
-# IDENTITY: `_k2_age <pid> <s>` is true when `ps -o etime=` shows <pid> at least <s> seconds old; a
-# machine whose `ps` cannot read the run's own pid is refused by the controls file (exit 2).
-_k2_age() { ps -o etime= -p "$1" 2>/dev/null | _K2_AGE="$2" awk '{ n = split($1, f, /[-:]/)
-    split("1 60 3600 86400", u, " "); for (i = n; i > 0; i--) s += f[i] * u[n - i + 1]; ok = n >= 2 && n <= 4 && $1 ~ /^[0-9:-]+$/ }
-    END { exit !(ok && s >= ENVIRON["_K2_AGE"]) }'; }
-# An entry is acted on only as a number > 1 (`-0` is the run's own group, `-1` every process) and
-# only while its group is live and is the run's: no leader (no id is reused while its group exists), or
-# a leader (a zombie one too: it holds its id) no younger than the record, less 1 s. One whose identity is unknown is
-# named, never signalled: a leftover, never a wrong kill (the residue, a group that emptied and whose id was reused: BS-12).
-_k2_reap() { local _kr_f _kr_p _kr_t _kr_w; local -a _kr_g=()
-  [ -n "$_K2_REAP_D" ] || return 0
-  for _kr_f in "$_K2_REAP_D"/* "$_K2_REAP_D"/*/*; do _kr_p="${_kr_f##*/}"
-    case "$_kr_p" in ''|*[!0-9]*|0*|1) continue ;; esac
-    _k2_live -"$_kr_p" || continue
-    _kr_w=":1"; if kill -0 "$_kr_p" 2>/dev/null; then _kr_w=""; _kr_t=""; read -r _kr_t 2>/dev/null < "$_kr_f"
-      case "$_kr_t" in ''|*[!0-9]*) _k2_name "$_kr_p"; continue ;; esac
-      _k2_age "$_kr_p" $((SECONDS - _kr_t - 1)) || { _k2_name "$_kr_p"; continue; }; fi
-    _kr_g+=("$_kr_p$_kr_w"); done
-  [ "${#_kr_g[@]}" -eq 0 ] || _k2_stop "${_kr_g[@]}"; }
-# Each group is recorded right after its own launch. A record that cannot be written ends the call:
-# `set +m` back, the cause on fd 9, its groups stopped, the entries of those confirmed gone removed, `exit 2` (at top
-# level the run's 2; in a standing check's subshell that subshell's, and the check reds). The call's end
-# KILLs the watchdog (unwaited until then, so its id is not reused), then KILLs each group until gone,
-# without TERM (the child's leader ended through its own exit path), its leader seen free (waited): a
-# group still there goes to `_ctl_left` and keeps its entry for the run's end; one gone, or whose id now names a reused
-# leader, is dropped, and a drop that fails is named on fd 9 and `exit 2`s after the rest are tried.
-_k2_reap_add() { # $1 = the label, $2 = a group just launched, $3... = the call's groups already recorded
-  local _ka_p; [ -n "$_K2_REAP_D" ] && printf '%s\n' "$SECONDS" 2>/dev/null > "$_K2_REAP_D/$2" && return 0
-  set +m; echo "!! $1: the reap set could not record process group $2, so a signal would leave it running; decided nothing" >&9
-  _k2_stop "${@:2}"; for _ka_p in "${@:3}"; do case "$_k2_left " in *" $_ka_p "*) continue ;; esac
-    command rm -f "$_K2_REAP_D/$_ka_p" 2>/dev/null; done; exit 2; }
-_k2_end() { # $1 = the label, $2 = the child's group (its leader waited), $3 = the watchdog's: each KILLed until empty, then dropped
-  local _ke_p _ke_f=0; kill -9 -"$3" 2>/dev/null || true; wait "$3" 2>/dev/null || true
-  _k2_kill_gone 0 "$2:1" "$3:1"; _ctl_left="$_kg_left"; for _ke_p in "${@:2}"; do case "$_ctl_left " in *" $_ke_p "*) continue ;; esac
-    command rm -f "$_K2_REAP_D/$_ke_p" 2>/dev/null && continue; _ke_f=1
-    echo "!! $1: the reap set could not drop process group $_ke_p, so the run's end could stop another's; decided nothing" >&9; done
-  [ "$_ke_f" -eq 0 ] || exit 2; }
+_K2_ORDERLY=0
 _k2_exit() { # $1 = the status the shell was leaving with
   trap '' HUP INT TERM; set +e
-  _k2_reap
-  # No `|| true` on the `chmod`: errexit is off. A removal that fails says so; the status is the run's.
   case "$SCRATCH" in /*/*) chmod -R u+rwX "$SCRATCH" 2>/dev/null
     rm -rf "$SCRATCH" || echo "!! could not remove the scratch dir $SCRATCH (the exit status is the run's own)" >&9 ;; esac
-  # ACCEPTED DEFECT (CR#1; residuals R24): this `rmdir` takes the scratch root's `mktemp` answer, which passed the
-  # containment test, so a broken `mktemp` naming an existing EMPTY `<physical TMPDIR>/k2scratch…` loses it; never
-  # removing it would leave one empty directory per run. Silent while `run` is still there: the line above said why.
+  # ACCEPTED DEFECT: this `rmdir` takes the scratch root's `mktemp` answer, which
+  # passed the containment test, so a broken `mktemp` naming an existing EMPTY
+  # `<physical TMPDIR>/k2scratch…` loses it; never removing it would leave one
+  # empty directory per run.  Silent while `run` is still there (said above).
   case "${_K2_SCR_TOP:-}" in /*/*) rmdir "$_K2_SCR_TOP" 2>/dev/null || [ ! -d "$_K2_SCR_TOP" ] || [ -e "${SCRATCH:-}" ] \
     || echo "!! left $_K2_SCR_TOP in place: the directory mktemp named holds more than this run made" >&9 ;; esac
   if [ "$1" -eq 0 ] && [ "${_K2_ORDERLY:-0}" -ne 1 ]; then
-    echo "!! CONTROL FAILED (${_ord_lbl:-the run ends only through a verdict}): the run ended before reaching its verdict" >&9
+    echo "!! the run ended before reaching its verdict" >&9
     exit 1
   fi
   exit "$1"
 }
-# One installer, called here and by the `_og` standing check's sig row, which needs the wire's traps.
 _k2_sig() { trap '' HUP INT TERM; set +e; echo "!! the run was stopped by SIG$1, so nothing was decided" >&9; exit "$2"; }
-_k2_traps() { trap '_k2_rc=$?; trap "" HUP INT TERM; _k2_exit "$_k2_rc"' EXIT
+trap '_k2_rc=$?; trap "" HUP INT TERM; _k2_exit "$_k2_rc"' EXIT
 trap '_k2_sig HUP 129' HUP
 trap '_k2_sig INT 130' INT
 trap '_k2_sig TERM 143' TERM
-}; _k2_traps
 if [ -z "$SCRATCH" ]; then
   echo "!! $_K2_OD_WHY, so nothing here was proved" >&2
   exit 2
@@ -570,7 +267,7 @@ fi
 case "$_scratch_p/" in
   "$_root_p"/*)
     echo "!! the scratch directory ($SCRATCH) is INSIDE the tree this wire scans" >&2
-    echo "   ($ROOT). It would read the fixtures and temp files it created itself" >&2
+    echo "   ($ROOT). It would read the temp files it created itself" >&2
     echo "   and report a verdict about its own workings. Set TMPDIR outside the" >&2
     echo "   scanned tree and run again; this run decided nothing." >&2
     exit 2 ;;
@@ -579,7 +276,7 @@ esac
 for p in "$SCOPE_DIR" ${SCOPE_FILE:+"$SCOPE_FILE"}; do
   # `-e` FOLLOWS a symlink, so a dangling link reads as "does not exist" — and a
   # dangling link is still an entry whose stored target this wire must read
-  # (#501 R75, found by the control for the symlinked entry script).
+  # (#501 R75).
   # ⚠ AND THE MESSAGE DOES NOT SAY "does not exist", which it used to: these
   # two tests fail on EACCES as readily as on absence, and the whole point of
   # the invariant above is that a failure is not a particular negative. Nothing
@@ -603,70 +300,48 @@ REL_FILE=""; [ -z "$SCOPE_FILE" ] || REL_FILE="${SCOPE_FILE#"$ROOT"/}"
 # `$K2RE_PATH` below are what this wire asserts.
 #
 # A segment FOLLOWED BY `/` runs to that `/`, stopping only at whitespace: a
-# `]`, a quote or a backtick inside it is part of the path, and while they ended
-# it `.claude/tools/team]inc/rule.md` was missed (2026-09-citation-hygiene-Ai-wire-k2-trip-wire-review-rounds.md §11, D3). Only the
-# segment that ENDS the match stops at the characters that end a path in
-# running text — whitespace, `]`, quotes and a backtick. Past the first segment
-# the pattern is an ALTERNATION of those two readings, so a segment that could
-# be either (`…/a/]x/`) matches: the fail-safe reading.  The segment class was
-# `[A-Za-z0-9_.-]` until #501 R74, which excluded segments §2
-# admits — `.claude/tools/@scope/policy.md` and `.claude/skills/日本語/rule.md`
-# both read GREEN.  ⚠ A segment containing WHITESPACE stays outside it — item 2 of
-# WHAT THIS WIRE DOES NOT DECIDE above, stated there and not restated here.
-# ⚠ TWO REPAIRS THE EXTERNAL REVIEWER FOUND, BOTH FALSE-POSITIVE DIRECTIONS —
-# which in a REQUIRED gate is the direction that gets gates switched off.
+# `]`, a quote or a backtick inside it is part of the path (`.claude/tools/
+# team]inc/rule.md` was once missed: 2026-09-citation-hygiene-Ai-wire-k2-trip-wire-review-rounds.md §11, D3).
+# Only the segment that ENDS the match stops at the characters that end a path
+# in running text — whitespace, `]`, quotes and a backtick.  Past the first
+# segment the pattern is an ALTERNATION of those two readings, so a segment that
+# could be either (`…/a/]x/`) matches: the fail-safe reading.  The segment class
+# admits what §2 admits (`.claude/tools/@scope/policy.md`,
+# `.claude/skills/日本語/rule.md`; #501 R74).  A segment containing WHITESPACE
+# stays outside it (item 2 of WHAT THIS WIRE DOES NOT DECIDE).
+# ⚠ TWO REPAIRS, BOTH FALSE-POSITIVE DIRECTIONS — in a REQUIRED gate the
+# direction that gets gates switched off:
 #   * CLOSING PUNCTUATION MAY NOT END A SEGMENT — but it may sit INSIDE one.
-#     `)]}>,;` became terminators because the harmless prose
-#     `See (.claude/tools/foo/) for details` matched with `)` as the final
-#     segment, rejecting a ONE-segment reference outside K2 entirely. ⚠ The
-#     first repair excluded those characters from the segment ENTIRELY, which
-#     bought the false positive back as a FALSE NEGATIVE: a real path
-#     `.claude/tools/team,inc/rule.md` stopped at the comma and read K2 zero.
-#     ⚠ …and the SECOND repair over-reached in turn, by applying the rule to
-#     BOTH segments: `.claude/tools/team,/rule.md` is a valid path whose first
-#     segment ends in a comma, and it went undetected. The restriction belongs
-#     ONLY on the FINAL segment, because that is the only place the end of the
-#     reference is ambiguous — an intermediate segment is delimited by `/`,
-#     which settles it. So: first segment takes any path characters, the last
-#     may not END in punctuation. Admits `team,inc` and `team,`; still refuses a
-#     bare `)`. The green control pins one direction and a red control the
-#     other; neither alone could have caught either of these.
+#     `)]}>,;` terminate because the prose `See (.claude/tools/foo/) for
+#     details` matched with `)` as the final segment.  Excluding them from the
+#     segment ENTIRELY bought a FALSE NEGATIVE (`.claude/tools/team,inc/rule.md`
+#     stopped at the comma), and applying the rule to BOTH segments over-reached
+#     (`.claude/tools/team,/rule.md` is a valid path).  The restriction belongs
+#     ONLY on the FINAL segment, the only place the end of the reference is
+#     ambiguous; an intermediate one is delimited by `/`.  Admits `team,inc` and
+#     `team,`; still refuses a bare `)`.  Each direction needs its own test.
 #   * A LEADING BOUNDARY is required, so `.claude` must not continue another
-#     path component. Without it `https://example.claude/skills/team/rule.md`
-#     matched on the suffix of another host name.
+#     path component (`https://example.claude/skills/team/rule.md`).
 #
-#     ⚠ THE SHAPE OF THIS CLASS IS A SAFETY DECISION, NOT A TASTE ONE, and
-#     getting that backwards is the worst thing this file has done. Neither form
-#     can enumerate its complement — "which characters end prose" is open either
-#     way — so the question is not which list is complete but WHICH DIRECTION
-#     AN UNKNOWN CHARACTER FAILS IN:
-#
+#     ⚠ THE SHAPE OF THIS CLASS IS A SAFETY DECISION, NOT A TASTE ONE.  Neither
+#     form can enumerate its complement ("which characters end prose" is open),
+#     so the question is WHICH DIRECTION AN UNKNOWN CHARACTER FAILS IN:
 #       an EXCLUSION class ("a boundary is anything that is not a path
-#       character") makes the unknown character a BOUNDARY -> over-matching ->
-#       a FALSE POSITIVE -> the gate reds, somebody looks, somebody fixes it.
-#
-#       a POSITIVE list ("a boundary is one of these") makes the unknown
-#       character NOT a boundary -> under-matching -> a FALSE NEGATIVE -> the
-#       gate is green and nobody ever finds out.
-#
+#       character") makes it a BOUNDARY -> over-matching -> a FALSE POSITIVE ->
+#       the gate reds, somebody looks, somebody fixes it.
+#       a POSITIVE list ("a boundary is one of these") makes it NOT a boundary ->
+#       under-matching -> a FALSE NEGATIVE -> the gate is green and nobody ever
+#       finds out.
 #     In a REQUIRED gate those are not symmetric, so this class is an EXCLUSION.
-#     ⚠ A revision replaced it with a positive list to close ONE contrived false
-#     positive (`foo@.claude/...`), and measured against the revision before it
-#     that traded the safe direction for the unsafe one: `DEFAULT=.claude/...`,
-#     `--paths=.claude/...`, `k:.claude/...`, `` `.claude/...` `` and
-#     `**.claude/...**` all stopped matching, and no control saw it. ⚠ WHICH
-#     SPELLINGS THE SCANNED TREE ACTUALLY USES IS NOT A LIST HERE — an earlier
-#     revision named `--opt=` and a Markdown backtick, and neither is in the
-#     tree. Derive it:
-#
+#     A revision that replaced it with a positive list to close ONE contrived
+#     false positive (`foo@.claude/...`) measurably stopped matching
+#     `DEFAULT=.claude/...`, `--paths=.claude/...`, `k:.claude/...`, a Markdown
+#     backtick and `**.claude/...**`.  The `@` false positive is handled INSIDE
+#     the exclusion set, beside the other characters that continue a component
+#     (`+`, `%`, `-`).  Which spellings the scanned tree uses is derivable, not
+#     listed here:
 #       LC_ALL=C grep -rnoE '.{0,3}\.claude/(skills|tools)/' \
 #         .claude/tools/_webref .claude/tools/webref | sort | uniq -c
-#
-#     The fixtures cover those shapes regardless, because what the tree spells
-#     today is not what a contributor writes tomorrow.
-#     The `@` false positive is handled where it belongs: INSIDE the exclusion
-#     set, beside the other characters that continue a component (`+`, `%`,
-#     `-`).
 # The leading class is consumed by the match, so a record shows one extra
 # character; that is cheaper than a lookbehind ERE does not have.
 K2RE='(^|[^A-Za-z0-9_.~@+%-])\.claude/(skills|tools)/[^/[:space:]]+/([^/[:space:]]+/|[^]/[:space:]"'"'"'`]*[^]/[:space:]"'"'"'`)}>,;])'
@@ -674,38 +349,24 @@ K2RE='(^|[^A-Za-z0-9_.~@+%-])\.claude/(skills|tools)/[^/[:space:]]+/([^/[:space:
 # …and the SAME invariant over a STORED PATH — an entry's own name, or a
 # symlink's target — where the only delimiter is `/`.
 #
-# ⚠ Which means the VALUE must reach `grep` whole.  `printf | grep` makes a
-# newline a record separator, so `.claude/skills/team<LF>name/rule.md` was split
-# into two lines and matched neither (#501 R88, reproduced for a name and for a
-# symlink target).  `_onerec` maps newline to a byte that no predicate mentions,
-# so the segment stays one value and `[^/]+` spans it.
-#
-# In running text a quote or a space ends a path and nothing decides where;
-# that is why $K2RE stops at them, and why a whitespace segment is named in
-# §12(3)'s open half. A stored path has no such ambiguity: git hands it over
-# whole. `.claude/skills/team"name/rule.md` is ONE entry with two segments, and
-# the content predicate's terminators cut it in half — measured, the wire read
-# that entry, reported K2 zero and exited 0 (#501 R87). Using the text
-# predicate on a name was not conservatism, it was the wrong predicate.
-# ⚠ AND THE SAME LEADING-BOUNDARY REPAIR. A stored path has only `/` as a
-# delimiter, so the class is wider — but `.claude` still may not be the SUFFIX
-# of another segment: a fixture named `_webref/fixtures/example.claude/skills/
-# team/rule.md` was reported as naming the top-level host path it does not.
+# ⚠ The VALUE must reach `grep` whole.  `printf | grep` makes a newline a record
+# separator, so `.claude/skills/team<LF>name/rule.md` was split into two lines
+# and matched neither (#501 R88).  `_onerec` maps newline to a byte no predicate
+# mentions, so the segment stays one value and `[^/]+` spans it.
+# In running text a quote or a space ends a path and nothing decides where; a
+# stored path has no such ambiguity, so `.claude/skills/team"name/rule.md` is
+# ONE entry with two segments, and the text predicate's terminators would cut it
+# in half (#501 R87: the wrong predicate, not conservatism).
+# The same leading-boundary repair applies: `.claude` may not be the SUFFIX of
+# another segment (`_webref/fixtures/example.claude/skills/team/rule.md`).
 K2RE_PATH='(^|/)\.claude/(skills|tools)/[^/]+/[^/]+'
 
-# ⚠ Three superseded accounts of the scanner lived here until #501 R81 — one
-# describing `git grep --no-index` and `-a`/`-I`, one the `rc >= 2` arm, one
-# the binary handling.  Each was true when written and wrong within a round or
-# two of the next change, and each produced a finding of its own (R76, R80,
-# R81).  They are deleted rather than corrected: the block below is the one
-# account, the same collapse §12(3) made for the memo.
-# THE WALK IS GIT'S, AND SO ARE THE BYTES.  #501's review
-# found ten ways for a hand-rolled walk to certify K2 over something it had not
-# examined — a file it could not read, one whose content `grep -I` skipped, a
-# subtree `find` could not descend into, a symlink, an entry of some other type,
-# a filename holding a newline, a prune matching by name rather than type, a
-# segment class narrower than the invariant, an entry's own NAME, and an empty
-# file.  One authority answers all of it, and it is git:
+# THE WALK IS GIT'S, AND SO ARE THE BYTES.  #501's review found ten ways for a
+# hand-rolled walk to certify K2 over something it had not examined (an
+# unreadable file, content `grep -I` skipped, a subtree `find` could not enter,
+# a symlink, an entry of another type, a newline in a filename, a segment class
+# narrower than the invariant, an entry's own NAME, an empty file).  One
+# authority answers all of it, and it is git:
 #
 #   * THE POPULATION is what git says this tree holds: tracked — INCLUDING a
 #     file force-added under an ignored path (#501 R77) — plus untracked minus
@@ -730,14 +391,8 @@ K2RE_PATH='(^|/)\.claude/(skills|tools)/[^/]+/[^/]+'
 #     representable rather than merely checked — three rounds each found a
 #     different way for two separately-derived quantities to disagree.
 #
-# ⚠ THE COMMANDS LIVE IN `_scan` AND `_entry`, NOT HERE.  This block used to
-# spell out the `git ls-files` invocation; R92 changed that invocation and this
-# account went on naming the very flags R92 had rejected, pointing the next
-# maintainer back at the machine-dependent behaviour it had just removed (#501
-# R93).  Three earlier rounds (R76, R80, R81) deleted DUPLICATE ACCOUNTS in
-# favour of this one — and a restated COMMAND is that same duplication one level
-# down.  What lives here is the property; how it is obtained lives next to the
-# code that obtains it.
+# The commands live in `_scan` and `_entry`, not here: what lives here is the
+# property, how it is obtained lives next to the code that obtains it.
 #
 # ⚠ THE ONE RULE FOR EVERYTHING GIT CAN HOLD AND THIS READER CANNOT REPRESENT:
 # it is an ERROR and the gate goes red. Not a special reader, not a silently
@@ -745,17 +400,10 @@ K2RE_PATH='(^|/)\.claude/(skills|tools)/[^/]+/[^/]+'
 # rule explicit (#501 R94): `$( )` DROPS NULs, so it arrived as a clean path and
 # read GREEN — the danger being a silent misread, which is why detecting it and
 # erroring is fail-closed rather than hardening.
-# ⚠ THIS IS NOT A BOUND ON THE FILE, and an earlier revision claimed it was
-# ("the threat model is accident, not adversary — and saying so bounds this
-# file"). The file grew afterwards, and the NUL arm that sentence was written to
-# justify IS a mechanism, so the claim was falsified by its own neighbourhood.
-# What is true, and all that was ever needed: a contributor who wants past this
-# gate edits `REQUIRED_WIRES` in `scripts/trip-wires.sh`, which that file's own
-# comment names as the one edit that genuinely disables it — so this wire does
-# not trade reading correctness for adversary-resistance it could not have
-# anyway. Every "unknown fails closed" decision in this file is that same
-# decision.
-#
+# The threat model is accident, not adversary: a contributor who wants past this
+# gate edits `REQUIRED_WIRES` in `scripts/trip-wires.sh`, which that file names
+# as the one edit that genuinely disables it.  Every "unknown fails closed"
+# decision in this file is that same decision.
 # A permission failure is an ERROR, not an absence: `git ls-files` reports it
 # on stderr while exiting 0, so the inventories' stderr is collected and a
 # non-empty one becomes an `err` record. `grep`'s own stderr is discarded; what
@@ -769,11 +417,9 @@ K2RE_PATH='(^|/)\.claude/(skills|tools)/[^/]+/[^/]+'
 # EVERY `git` CALL THAT READS THE TREE GOES THROUGH HERE — the exception is the
 # `rev-parse --local-env-vars` call just below, which has to run before this
 # function can work, since it is what builds the list the function purges —
-# because
-# `-C "$ROOT"` does NOT
-# win over the repository-routing environment: with `GIT_DIR`/`GIT_WORK_TREE`
-# exported — a wrapper, a hook — the inventory described ANOTHER CHECKOUT while
-# the worktree arm read files under `$ROOT`, and a fixture holding a forbidden
+# because `-C "$ROOT"` does NOT win over the repository-routing environment:
+# with `GIT_DIR`/`GIT_WORK_TREE` exported — a wrapper, a hook — the inventory described ANOTHER CHECKOUT while
+# the worktree arm read files under `$ROOT`, and a tree holding a forbidden
 # path reported one clean entry and exited 0 (#501 R95, reproduced).
 # ⚠ The list is git's own (`rev-parse --local-env-vars`), not a hand-written
 # one: enumerating this by hand is how the next variable gets left authoritative.
@@ -824,10 +470,7 @@ _git() { ( for _v in $_GIT_LOCAL_VARS; do
            # names `GIT_NO_REPLACE_OBJECTS`, so the loop clears it.
            # ⚠ AND IT IS PRESENCE-CHECKED, NOT PARSED: git disables replacement
            # if the variable is SET AT ALL, so `GIT_NO_REPLACE_OBJECTS=0` does
-           # NOT turn it back on. Measured while building the mutation set —
-           # the entry that sets it to 0 survives, and the one that REMOVES the
-           # assignment kills. Anyone "switching this off" to debug has to
-           # unset it.
+           # NOT turn it back on; anyone "switching this off" has to unset it.
            export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
            # ⚠ AND NO FILESYSTEM MONITOR OR UNTRACKED CACHE. `GIT_CONFIG*`
            # survives the purge above on purpose, so it can carry
@@ -837,18 +480,12 @@ _git() { ( for _v in $_GIT_LOCAL_VARS; do
            # `-c` wins over `GIT_CONFIG_COUNT` (measured), so the caller's
            # other keys, such as `safe.directory`, still reach git. The
            # untracked cache is caller state of the same kind; it is turned off
-           # here on that ground, and no control pins that half.
+           # here on that ground (unexercised).
            exec git -c core.fsmonitor=false -c core.untrackedCache=false "$@" ); }
 
-# ⚠ PARAMETER EXPANSION, NOT A PIPELINE, and the reason is the always-run job.
-# These two are the hottest things in the file — called per entry per source —
-# and as `printf | sed | tr` / `printf | tr` each call spawned processes.
-# In-shell they cost none, and the output is byte-identical (verified by diff
-# over the whole record stream, and by the `forge` / `nlname` / `quotename`
-# controls, which exist precisely to exercise these characters).  ⚠ A SPEEDUP
-# FIGURE STOOD HERE and is gone with the spawn counts beside it: it named no
-# baseline and carried no command, which is the defect this file spends its
-# `ci.yml` sibling arguing against.  Derive it if you need it.
+# ⚠ PARAMETER EXPANSION, NOT A PIPELINE: these two are the hottest things in the
+# file (called per entry per source) and as `printf | sed | tr` each call spawned
+# processes.  In-shell they cost none and the output is byte-identical.
 # ⚠ THE REPLACEMENT MUST COME FROM A VARIABLE, UNQUOTED, and that is not
 # stylistic. A literal `${v//$'\n'/~}` is TILDE-EXPANDED — it substitutes the
 # home directory — and the obvious repair, quoting it as `"$_T"`, emits LITERAL
@@ -923,14 +560,11 @@ _onerec() { printf '%s' "${1//$'\n'/$_REC_SEP}"; }
 # Measured by the external reviewer: replacing `_onerec` with `return 2` let an
 # entry named `.claude/skills/team/rule.md` report `K2: 0` and exit 0. `|| return 4`
 # is what makes the failure reach `_stored`'s `> 1` arm.
-# ⚠ AND NO CONTROL PINS IT, which is worth saying rather than leaving to be
-# discovered. `_onerec` is parameter expansion now — there is no external
-# command left in it for a PATH shim to break — so the only way to reach this
-# arm is to edit the function, which is a mutation rather than an input. The
-# reviewer's reproduction did exactly that. Deleting `|| return 4` therefore
-# reds nothing today; it is kept for the shape one refactor away (an `_onerec`
-# that shells out again), where it becomes load-bearing silently. Same standing
-# as the `-a` on `_verdict`'s arms below, and recorded in the same words.
+# ⚠ UNEXERCISED: `_onerec` is parameter expansion now, so nothing external is
+# left in it to fail and deleting `|| return 4` changes no result today.  It is
+# kept for the shape one refactor away (an `_onerec` that shells out again),
+# where it becomes load-bearing silently (item 7 of WHAT THIS WIRE DOES NOT
+# DECIDE; same standing as the `-a` on `_verdict`'s arms).
 _match_path() { _mp="$(_onerec "$1")" || return 4; grep -aEo -- "$K2RE_PATH" <<<"$_mp"; }
 
 # …AND THE ONE PLACE ITS ANSWER IS TURNED INTO RECORDS.  Three subjects reach
@@ -1017,11 +651,9 @@ _entry() { # $1 = source (index|head|tree), $2 = its MODE there (empty for tree)
       # predicate (#501 R93). BOTH sources reach here: the mode comes from
       # `ls-files --stage` for one and from `ls-tree` for the other, and the
       # mode is the whole question. ⚠ WHICH IS WHY THE DIAGNOSTICS BELOW NAME
-      # `$_tag` RATHER THAN THE WORD "staged", which they carried while the
-      # index was the only source with a fixture: a reader sent to look at the
-      # index for a target that only the COMMIT holds looks in the wrong place.
-      # Read with a sentinel
-      # because `$( )` strips trailing newlines (#501 R90's lesson, one arm on).
+      # `$_tag` RATHER THAN THE WORD "staged": a reader sent to look at the
+      # index for a target only the COMMIT holds looks in the wrong place.
+      # Read with a sentinel because `$( )` strips trailing newlines (#501 R90's lesson, one arm on).
       # ⚠ A NUL FIRST. `$( )` drops NUL bytes, so a blob holding
       # `.claude/skills/<NUL>/rule.md` reached `_stored` as
       # `.claude/skills//rule.md` and read GREEN (#501 R94, reproduced via
@@ -1135,17 +767,14 @@ _entry() { # $1 = source (index|head|tree), $2 = its MODE there (empty for tree)
 }
 
 _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
-  # ⚠ FIXED NAMES UNDER `$SCRATCH`, NOT `mktemp`. `$SCRATCH` is already this
-  # PROCESS's own directory (`_k2_own_dir`; the run refuses to start if it sits inside
-  # the scanned tree), and `_scan` is called exactly once per process — so five
-  # `mktemp` spawns per invocation bought uniqueness that was already
-  # guaranteed, once per control.
-  # ⚠ The creation is still CHECKED, because "could not write here" must not
-  # become a silent empty list — it becomes the same `err` record as before.
+  # ⚠ FIXED NAMES UNDER `$SCRATCH`, NOT `mktemp`: `$SCRATCH` is already this
+  # PROCESS's own directory (`_k2_own_dir`; the run refuses to start if it sits
+  # inside the scanned tree) and `_scan` is called once per process.  The
+  # creation is still CHECKED, because "could not write here" must not become a
+  # silent empty list — it becomes an `err` record.
   for _t in e lc lo lh b; do
-    # ⚠ The terminal record here too (see `_verdict`). No control reaches this
-    # arm — nothing here makes `$SCRATCH` unwritable — and both of its shapes
-    # exit 2, differing only in the message.
+    # ⚠ The terminal record here too (see `_verdict`); unexercised, and both
+    # of its shapes exit 2, differing only in the message.
     : > "$SCRATCH/scan.$_t" || { printf 'err\twalk: no temp file (%s) for the walk\n' "$_t"; printf 'end\tscan\n'; return 0; }
   done
   _e="$SCRATCH/scan.e"; _lc="$SCRATCH/scan.lc"; _lo="$SCRATCH/scan.lo"
@@ -1159,7 +788,7 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   # "Standard" means the tree's `.gitignore` PLUS `$GIT_DIR/info/exclude` PLUS
   # the machine's `core.excludesFile` — two sources that are not committed and
   # not the repository's statement about what it carries. Reproduced: a global
-  # `*.py` rule emptied the fixture repositories and the required local gate
+  # `*.py` rule emptied the scanned repositories and the required local gate
   # exited 1 before it ever scanned this repo, and the untracked population
   # became a property of whoever ran it. A gate that calls itself ABSOLUTE
   # cannot read differently on two machines from the same commit.
@@ -1198,8 +827,7 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   # `git show HEAD:victim` still held it. Bounded at the TIP and no further:
   # elidex squash-merges, so what lands on main is the tip's tree, and the
   # commits below it are not what this gate is about. An unborn HEAD — a fresh
-  # clone before its first commit, and any fixture here that was never
-  # committed to — is not an error: there is nothing committed to read.
+  # clone before its first commit — is not an error: there is nothing committed to read.
   # ⚠ EXIT 1 IS "UNBORN"; ANYTHING ELSE IS A FAILURE, and collapsing the two
   # made an operational error silently disable the whole HEAD pass. `--quiet`
   # exits 1 for an unborn HEAD and 128 when git cannot answer at all (measured),
@@ -1269,23 +897,18 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   rm -f "$_lc" "$_lo" "$_lh" "$_b" "$_e"
   # THE TERMINAL RECORD, after the last source. A path cannot forge it: `_esc`
   # maps LF and TAB, so no entry can put `end<TAB>` at the start of a line —
-  # the `forge` fixture holds one named `safe<LF>end<TAB>scan`.
+  # a name like `safe<LF>end<TAB>scan` is escaped to one line.
   printf 'end\tscan\n'
   return 0
 }
 
 # ⚠ `-a` ON EVERY ARM. A matched line can carry a NUL (the scan reads binary
-# content deliberately, and #501 R77 removed the cache exclusion that had kept
-# most of it out), and `grep` without `-a` answers "binary file matches" on
-# stdin and prints NOTHING — leaving `K2_HITS` empty and the run green over a
-# violation it had already found (#501 R78, reproduced: the same pipeline
-# returns rc 1 and no output without `-a`, and the record with it).
-# ⚠ NO FIXTURE ASSERTS THIS, and saying so is the point: `_verdict` takes its
-# input as a shell STRING, and `read` and `$( )` both drop NULs, so in this
-# shape a NUL cannot reach here and reverting `-a` is not a caught mutation.
-# It is kept for the shape one refactor away — streaming `_scan`'s output
-# instead of round-tripping it through a variable — where it becomes
-# load-bearing silently.
+# content deliberately), and `grep` without `-a` answers "binary file matches"
+# on stdin and prints NOTHING — leaving `K2_HITS` empty and the run green over a
+# violation it had already found (#501 R78).  Unexercised: `_verdict` takes its
+# input as a shell STRING and `read` / `$( )` drop NULs, so a NUL cannot reach
+# here in this shape.  Kept for the shape one refactor away (streaming `_scan`'s
+# output), where it becomes load-bearing silently.
 # ⚠ AND ITS OWN STATUS.  `grep` exits 1 for "no line selected" and **2 for an
 # error**; `|| true` collapsed both, so an operational failure here reported an
 # empty `K2_HITS` over a violation `_scan` had already found (#501 R88). Each
@@ -1329,43 +952,6 @@ _verdict() { # $1 = _scan output; sets K2_HITS / ERR_HITS / SCANNED
   ERR_HITS="$(_classify error '' '^err	')"
   SCANNED="$(_classify count -c '^ok	')"
 }
-
-# ---- CONTROLS: re-invoke THIS script over fixtures, assert the exit code ----
-# The samples are spelled out a SECOND time on purpose. They are the independent
-# subject each check is tested against, exactly as `layout-box-reader-trip-wire.sh`'s
-# `ban_control` passes a hand-written sample line beside the pattern. If someone
-# edits $K2RE to a different spelling, the two stop agreeing and THAT is
-# the signal — the failure a pattern-derived fixture cannot see.
-# Two fixtures for the content predicate, on purpose: the path A-i actually removed
-# (the case the wire exists for) and a path that never existed here (the general
-# case). If $K2RE is edited to a different shape, both stop agreeing with it.
-CONTROL_REMOVED='.claude/skills/elidex-review/axes.md'
-CONTROL_K2='.claude/skills/new-policy/rule.md'
-# $K2RE names TWO roots. A fixture for only one leaves the other unasserted —
-# measured: narrowing the pattern to `skills` alone survived every control
-# until this fixture existed (#501 R70).
-CONTROL_TOOLS='.claude/tools/some-other-lane/artifact.tsv'
-# A host path wrapped in NULs. `grep -I` calls such a file "no match"; the
-# fixture exists so that answer can never be mistaken for a clean one again.
-CONTROL_BINARY='.claude/skills/new-policy/rule.md'
-CONTROL_CLEAN='a label map and nothing that looks like a host path'
-
-if [ -z "$_SELFTEST" ]; then
-  # THE CONTROLS LIVE BESIDE THIS FILE. Split out when the wire crossed 1000
-  # lines, at the seam that was already there: this file ANSWERS, that one
-  # proves the answers are reachable (CLAUDE.md touch-time split; #501 R96).
-  # ⚠ A MISSING CONTROLS FILE IS NOT A SKIPPED SELF-TEST. Sourcing it is the
-  # only way this wire earns the word PASSED, so its absence ends the run at
-  # "decided nothing" rather than producing a verdict nothing stands behind.
-  _CONTROLS="${SELF%.sh}.controls.sh"
-  if [ ! -r "$_CONTROLS" ]; then
-    echo "!! the controls beside this wire ($_CONTROLS) are missing or unreadable," >&2
-    echo "   so nothing here was shown able to fail. This run decided nothing." >&2
-    exit 2
-  fi
-  # shellcheck source=/dev/null
-  . "$_CONTROLS"
-fi
 
 # ---- THE REAL TREE ----------------------------------------------------------
 # No `|| true` here: it is exactly the token that made the stored-path arms'
