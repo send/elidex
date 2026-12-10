@@ -194,7 +194,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 | M1 | doc-changed.sh back to git status --porcelain | 12 |
 | M2 | change_set drops the commits' set (set 1) | 1 |
 | M3 | CLI turns Full into exit 0 with empty output | 5 |
-| M4 | doc-changed.sh drops the workspace-wide input check | 24 |
+| M4 | doc-changed.sh drops the workspace-wide input check | 25 |
 | M5 | doc-changed.sh treats other statuses as workspace | 3 |
 | M6 | ci_scope.py gets a copy of changed_paths | 1 |
 | M7 | version comparison removed (never a note) | 5 |
@@ -206,7 +206,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 | M13 | python3 presence check removed | 1 |
 | M14 | mise --version timeout handling dropped (TimeoutExpired uncaught) | 1 |
 | M15 | mise --version timeout argument dropped | 1 |
-| M16 | legacy .cargo/config dropped from the go-full list | 1 |
+| M16 | legacy .cargo/config dropped from the go-full list | 2 |
 | SA | S4 6a spy does not intercept (patch on ci_scope) | 1 |
 | SB | S5 6b spy does not intercept (patch on ci_scope) | 1 |
 
