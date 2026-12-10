@@ -132,6 +132,24 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   (上限は復元の前に効くので)。test は bits(n) を assert してから import する。(c) CRT 付きは上限を受けない: `BIG_12288` の CRT 付きの
   JWK と pkcs8 は受け (modulusLength = 12288)、同じ鍵の CRT を全部外した JWK は NotSupported。(d) 順序: 8193 bit の偶数の n (公開鍵の
   検査で拒否される) の CRT の無い JWK → DataError (公開鍵の検査が上限より先)。X39 / X40 / X41 で赤になる。
+- **T-prime-cap** (`import_shapes.rs`、本体 D10 の「素数の個数の上限と bit 長の前検査」、PM 1700、delta 4): fixture `PRIMES_U16` / `PRIMES_U17` (NEW) =
+  相異なる 32 bit の素数 16 / 17 個 (≡ 3 mod 4、gcd(65537, r_i − 1) = 1。`gen_fixtures.py` に固定の seed で足す)。DER と JWK は test の中で fixture の
+  素数から組む (crate は個数を制限しない)。(a) pkcs8 version multi: u = 16 は受ける (RSASSA の import と sign / verify)、u = 17 は **NotSupported**。
+  (b) JWK `oth` 14 個 (u = 16) は受け、15 個 (u = 17) は NotSupported。(c) CRT の無い JWK: u = 16 は復元して素数が fixture と等しい (降順)、
+  u = 17 は NotSupported で、seam は呼ばれている (復元は手順 4 の上限まで走る。前に置いた検査ではないことの確かめ)。(d) 1 つの述語:
+  `src/` (`src/tests/` を除く) で `exceeds_max_prime_count` の呼び出しが pkcs8 の decode・`jwk_primes`・復元の 3 か所、`MAX_RSA_PRIME_COUNT` の
+  出現が定義と述語の中だけ (`//` の行は数えない。T-trip-decode (b) と同じ形)。X42 / X43 で赤になる。
+- **T-prime-bitlen** (`import_shapes.rs` と `components.rs` の unit test、delta 4): 前検査の message (VM-defined、例「RSA private key primes are too long
+  for the modulus」) を assert する — 外すと crate の積の検査が同じ DataError を別の message で返すため (T-floor-gen の X2 と同じ区別)。
+  (a) **crate の fold に届く集合**: pkcs8 の 2 素数で p の bit 長 = bits(n) (L_n octet、奇数。長さの上限は通る)、q = 3 → DataError (前検査の message)。
+  (b) JWK `oth` 1 個で、3 素数どれも bit 長 = bits(n) → DataError (同)。(c) unit `check_prime_bit_lengths_edges`: n = 15 (4 bit) で [3, 5]
+  (Σ = 3 = bits(n) − 1、有効な鍵が届く境界) は通り、[5, 7] (Σ = 4) は拒否、0 の素数は 0 と数える (飽和。拒否は crate に任せる)。
+  (d) control: T-multi / T-unbalanced / T-recover の有効な鍵は緑のまま。X44 / X45 で赤になる。
+- **T-prime-order** (`import_shapes.rs`、delta 4。本体 D10 の「順序」): (a) pkcs8 u = 17 で 1 つの素数が L_n octet を超える → NotSupported (個数が
+  長さの上限より先)。(b) pkcs8 u = 17 で bit 長が前検査に落ちる → NotSupported (個数が前検査より先)。(c) JWK `oth` 15 個で dq が無い →
+  NotSupported (個数が CRT の全部の有無より先)。(d) 経路の差の記録: n が偶数で u = 17 の JWK → DataError (`public_key_from_parts` が個数より先)、
+  同じ値の pkcs8 → NotSupported (公開部分は crate が個数の後に検査する)。(e) 前検査に落ち、かつ 1 つの素数が L_n octet を超える pkcs8 → 長さの
+  上限の message の DataError (長さが前検査より先)。X46 で赤になる。
 - **T-oaep-multi** (`oaep.rs`): T-multi の 3 素数の鍵 (pkcs8 version multi と jwk `oth`) と、T-recover (b) の CRT の欠けた 3 素数の
   JWK を RSA-OAEP で import → NotSupportedError。同じ鍵を RSASSA-PKCS1-v1_5 / RSA-PSS で import → 受ける (control)。
   2 素数の OAEP の鍵は受ける (control)。
@@ -282,6 +300,11 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X39 | 復元の上限を削除する (CRT の無い JWK を 16384 bit まで復元に渡す) | T-recover-cap (b) (8193 bit と 16384 bit が NotSupported でなく前検査の DataError)、(c) (CRT を外した `BIG_12288` (d は有効) が前検査を通り、復元の最初の draw で seam が panic する) |
 | X40 | 上限の比較を `>=` にする (8192 bit を拒否する) | T-recover-cap (a) (DataError でなく NotSupported) |
 | X41 | 上限を decode の段に置き、CRT 付きの JWK と pkcs8 にも掛ける | T-recover-cap (c) (`BIG_12288` の CRT 付きの import が NotSupported) |
+| X42 | 素数の個数の上限を 1 つの入口から削除する (X42a pkcs8、X42b JWK `oth`、X42c 復元。入口ごとに 1 回) | T-prime-cap (a) / (b) / (c) の u = 17 が受けられる (X42c は復元が 17 素数を返す) |
+| X43 | 上限の off-by-one (X43a 比較を `>=` にして u_max を拒否する、X43b u_max + 1 まで受ける) | X43a: T-prime-cap の u = 16 の 3 つが NotSupported。X43b: u = 17 の 3 つが受けられる |
+| X44 | bit 長の前検査を削除する | T-prime-bitlen (a) / (b) (crate の message の DataError)、(c) |
+| X45 | 前検査を crate の構築 (`private_key_from_parts`、積の fold) の後に置く | T-prime-bitlen (a) / (b) (crate の積の検査が先に別の message を返す) |
+| X46 | 個数の上限を成分の長さの上限と前検査の後に置く (pkcs8 と JWK) | T-prime-order (a) / (b) (NotSupported でなく DataError)、(c) は JWK で個数を CRT の有無の後に置いた形で DataError |
 
 ## §8. 問いの答え
 
@@ -455,8 +478,28 @@ PM の 2 つの決定を plan に戻す。plan だけの変更と、fixture の 
    §5.2 T-recover-cap、§5.3 X39–X41、§10 (iii)。あわせて M-a〜M-e の結果を本体 §6 に、D2 の予算の値 (定数 2048、`7ecccfa3`) と超える確率の
    推定を本体 D2 に、D4 の直接の依存が `45288a13` で入ったことを本体 D4 に書いた。
 
+**delta 4 (PM 1700)** (ratify の後の 4 つ目で、**この PR の最後の delta**。plan だけの変更):
+
+1. **契機**: `/code-review` max (`7e5b001f`) が本体 §3.1 の前提「multi-prime の素数の個数は n ≤ 16384 bit と素数 ≥ 2 で抑えられる」の偽を見つけた。
+   rsa 0.10 の `from_components_inner` (rsa-0.10.0 `src/private_key.rs:233-279`、PM が確かめた) は渡された全部の素数を検査の前に
+   `concatenating_mul` で畳み、pkcs8 の otherPrimeInfos は上限の無い `Vec` (pkcs1 0.8)、JWK の `oth` は 4096 個 (`MAX_CRYPTO_SEQUENCE_LEN`) だけで
+   抑えられる。D10 の復元は約 64u + 2(u − 1) 試行で u を page が選ぶので、PM 1698 の上限 (2 素数の M-e で正当化) は仕事を抑えない (8192 bit で
+   u ≈ 20 で約 8 分、u ≈ 700 で約 5 時間。M-e の 1 試行の時間からの外挿で、測っていない)。`crt_values` の u^2 は `afdb6927` で前置積に直した。
+2. **決定 (PM 1700 = 案 A。案 B = 復元だけの上限は退けた)**: 素数の個数の上限 u_max を 1 つ (VM-defined、NotSupportedError) にし、pkcs8 の
+   otherPrimeInfos・JWK `oth`・D10 の復元 (手順 4 の分割で因子の数が u_max を超える時点) のどれでも crate の算術の前に検査する。値は計画値 16
+   (M-e から外挿、復元の最悪が M-b の生成の最悪 477 s 以内)。**M-f で測るまで暫定** (PM 1700 (1)): 最終 head で 8192 bit・u = u_max の d だけの
+   復元と 16384 bit・u = u_max の pkcs8 の import を 1 回ずつ測り、≤ 477 s を確かめて [evidence] にする (本体 §6 M-f、§10 (x))。加えて O(入力) の
+   前検査 Σ(bitlen(r_i) − 1) < bits(n) (でなければ DataError、RFC 3447 §3.2) を積の前に置く。順序と理由は本体 D10 の「順序」。
+3. **PM 1700 (2)**: PM 1698 の根拠 (2 素数の測定) はこの delta で訂正した。8192 bit の n の上限は残り、仕事を抑えるのは素数の個数の上限である
+   (本体 D10 の「復元の上限」の測定の根拠)。
+4. **反映**: 本体の Status、§2 I3 / I4 / I1×I3 / I3×I4、§3 の pkcs8 step 6・jwk step 10 (CRT あり / なし) の行、§3.1、D1 の表 (2 行を新設、
+   CRT の欠けた JWK の行)、D7 の長さの上限の順序の pointer、D10 (入口の順序、手順 4、error の写し方、費用、復元の上限の訂正、新しい項
+   「素数の個数の上限と bit 長の前検査」)、§6 M-f、§10 (iii) / (vii) / (x)。tests §5.2 T-prime-cap / T-prime-bitlen / T-prime-order、§5.3 X42–X46。
+5. **既存の欠陥の記録 (この PR の外、直さない)**: coder が見つけた。`wrapKey('jwk')` は JWK を struct の serializer で直列化するので、member の順序が
+   Web IDL の辞書順ではない (`oth` だけでなく RSA / EC のすべての鍵)。driver が slot として PM に回す。
+
 **未決 (M-e の後)**: D10 の費用の上限。page が n (≤ 16384 bit) と素数の個数を選べるので、復元は VM thread を長く占有し得る。
-上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。 → **決まった (PM 1698、上の delta 3 の 5)**: 復元だけの n の上限 8192 bit。
+上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。 → **決まった (PM 1698、上の delta 3 の 5)**: 復元だけの n の上限 8192 bit。→ **訂正 (PM 1700、上の delta 4)**: 仕事を抑えるのは素数の個数の上限 u_max。
 葉の判定を Miller–Rabin にして葉の試行を半分にする案 (D10 の退けた案) もその時の選択肢。
 
 **PM 1583** (draft 2 の問い):
