@@ -129,6 +129,8 @@ Every line picks (a); none is split.
 
 ### §4.2 The steps
 
+*(amended 2026-12-10 by the tooling review PR-2, PM 1668 (S-1…S-6, `docs/plans/2026-12-tooling-review.md` §4): step 0 (the `bash -p` restart, the marker, the `unset`), the builtin-only read of `<tmp>/admit.err` with its end mark, `command -p rm`, the "hook's text" constraint and the shim's start (`set +x …`, `unset -f …`, the `GIT_*` resets) were removed from `pre-push` and `shim.sh`; the hook reads `admit.err` with `tail` / `sed` / `cat` and removes the temporary directory with `rm -rf`. The admission's decisions (O1–O7) are unchanged. Text below that describes the removed code is the record of #883, not a requirement.)*
+
 0. **Starts itself in a form that takes no inherited shell state** (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488). This step precedes the ref
    rules: it is the hook's first command, and everything else in the file (P1a's ref rules, steps 1–4) is the
    `else` arm of its test. It replaces the entry reset of gate-18fb7dc1 and fa593e0b (one line that put back
