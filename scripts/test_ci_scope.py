@@ -40,8 +40,8 @@ COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_scope_graph.py")
 REAL_PY39_RUN = {
     "sha256": {
         "scripts/ci_paths.py": "e04ed249ba97e0433a08d684c10e2074e376215932ac8767f2070e7e2b5729f6",
-        "scripts/ci_change_set.py": "0" * 64,
-        "scripts/ci_scope.py": "6a32b6435107a0872ef4de1d727af8335a06afb307ef829699a1008afb304120",
+        "scripts/ci_change_set.py": "e9f3c81b87c098001bf3fa85dc7d94f5ef53f4b150052bb3a7820b863d648695",
+        "scripts/ci_scope.py": "6f9ada064effdd769cb796df01df3f6d9ba786cb652c2f7681e922d21830fc0f",
     },
     "date": "2026-12-10",
     "interpreter": "3.9.6 /Applications/Xcode.app/Contents/Developer/usr/bin/python3",
