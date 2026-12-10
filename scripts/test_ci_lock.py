@@ -1,4 +1,4 @@
-"""Controls T1-T7 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
+"""Controls T1-T8 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
 `scripts/ci-lock.sh`; plan docs/plans/2026-12-local-ci-exclusive-lock.md, section 5.1).
 
 Every test runs the real wrapper with `sys.executable` (T7: through the real launcher) on a
@@ -38,15 +38,15 @@ TOUCH_EXIT = "import sys; open(sys.argv[1], 'w').close(); sys.exit(int(sys.argv[
 SELF_KILL = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
 # Writes its pid to argv[1], then blocks until stdin closes.
 PARK = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpid())); sys.stdin.read()"
-# On SIGTERM: writes argv[2], waits for stdin to close, exits 0. Its pid goes to argv[1] once the
-# handler is in place.
-TRAP_TERM = (
+# On the signal named argv[3]: writes argv[2], waits for stdin to close, exits 0. Its pid goes to
+# argv[1] once the handler is in place.
+TRAP = (
     "import os, signal, sys\n"
-    "def on_term(signum, frame):\n"
+    "def on_sig(signum, frame):\n"
     "    open(sys.argv[2], 'w').close()\n"
     "    sys.stdin.read()\n"
     "    sys.exit(0)\n"
-    "signal.signal(signal.SIGTERM, on_term)\n"
+    "signal.signal(getattr(signal, sys.argv[3]), on_sig)\n"
     "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
     "while True:\n"
     "    signal.pause()\n"
@@ -253,11 +253,17 @@ class TestCiLock(LockTest):
         self.assertTrue(self.lock_is_free())  # ... and holds no part of the lock.
 
     def test_T5_signal_to_the_wrapper_is_sent_on_to_the_child(self):
-        pid_file, termed = self.path("child.pid"), self.path("termed")
-        p = self.start(child(TRAP_TERM, pid_file, termed), stdin=subprocess.PIPE)
+        for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+            if hasattr(signal, name):
+                with self.subTest(signal=name):
+                    self.signal_case(getattr(signal, name), name)
+
+    def signal_case(self, signum, name):
+        pid_file, termed = self.path(name + ".pid"), self.path(name + ".termed")
+        p = self.start(child(TRAP, pid_file, termed, name), stdin=subprocess.PIPE)
         self.kill_later(pid_file)
         self.wait_for_file(pid_file, p)
-        p.send_signal(signal.SIGTERM)  # the wrapper's PID only
+        p.send_signal(signum)  # the wrapper's PID only
         self.wait_for_file(termed, p)
         self.assertIsNone(p.poll(), "the wrapper ended before its child")
         self.assertFalse(self.lock_is_free(), "the lock was released before the child ended")
@@ -278,7 +284,7 @@ class TestCiLock(LockTest):
         # (b) No fcntl: runs unlocked, status passed through.
         marker = self.path("b")
         no_fcntl = (
-            "import runpy, sys; sys.modules['fcntl'] = None; sys.argv = sys.argv[1:]; "
+            "import runpy, signal, sys; sys.modules['fcntl'] = None; del signal.SIGHUP; sys.argv = sys.argv[1:]; "
             "runpy.run_path(sys.argv[0], run_name='__main__')"
         )
         argv = [sys.executable, "-c", no_fcntl, WRAPPER, "--lock-file", self.lock] + child(TOUCH_EXIT, marker, "7")
@@ -316,6 +322,21 @@ class TestCiLock(LockTest):
         self.assertEqual(p.returncode, 7, tail)
         with open(out) as f:
             self.assertEqual(json.load(f), args)
+
+    def test_T8_waiting_line_names_the_real_holder(self):
+        # Two wrappers: A holds the lock (its child parked), B waits and names A.
+        pid_file = self.path("a.pid")
+        a = self.start(child(PARK, pid_file), stdin=subprocess.PIPE)
+        self.kill_later(pid_file)
+        self.wait_for_file(pid_file, a)
+        b = self.start(child(TOUCH, self.path("b")))
+        line = self.next_line(b)
+        self.assertIn("pid %d," % a.pid, line)
+        self.assertIn("worktree %s," % os.getcwd(), line)
+        a.stdin.close()
+        self.assertEqual(a.wait(timeout=HANG), 0)
+        tail = self.rest(b)
+        self.assertEqual(b.returncode, 0, tail)
 
 
 if __name__ == "__main__":

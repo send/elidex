@@ -15,6 +15,9 @@
 # caller ran this.
 set -euo pipefail
 
+# An exported CDPATH makes `cd` print the directory and can pick a different one.
+unset CDPATH
+
 src="$0"
 case "$src" in
   /*) ;;

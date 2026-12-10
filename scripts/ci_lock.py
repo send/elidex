@@ -33,7 +33,8 @@ What it does:
    signal to the group reaches it too (twice, then; accepted). A command that cannot be
    started: exit 127.
 7. The child's status is returned: its returncode, or 128+N when it died of signal N
-   (Popen.returncode is -N then -- Python-defined, Python docs "subprocess", POSIX only).
+   (os.waitstatus_to_exitcode is -N then -- Python-defined, Python docs "os", Python 3.9+).
+   The child is reaped with os.waitpid, not Popen.wait (see `forward` in `run`).
    The holder record is removed first (the lock is still ours). LOCK_UN is never called:
    the lock goes with this process.
 
@@ -73,7 +74,11 @@ EXIT_USAGE = 2
 EXIT_REFUSED = 73
 EXIT_CANNOT_RUN = 127
 EXIT_INTERRUPTED = 130
-FORWARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# By name: not every host has every signal (Windows has no SIGHUP), and a module-level
+# reference must not break the import on a host that runs unlocked (step 2).
+FORWARDED = tuple(
+    getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if getattr(signal, name, None) is not None
+)
 USAGE = "usage: ci_lock.py [--lock-file PATH] COMMAND [ARG...]"
 
 
@@ -172,18 +177,29 @@ def acquire(fcntl, lock_path):
 
 def run(argv, env):
     """Steps 6-7: run `argv` as the child, forwarding stop signals to it; return its status."""
-    state = {"child": None, "pending": []}
+    state = {"child": None, "pending": [], "status": None}
 
     def forward(signum, frame):
         child = state["child"]
         if child is None:
             state["pending"].append(signum)
             return
-        if child.returncode is None:
+        # The child is reaped by `os.waitpid` below, never by Popen.wait: a Popen sets
+        # `returncode` only after the reap, so a signal landing between the two would be sent
+        # to a pid that may be reused. Here the handler does a WNOHANG reap itself, so "the
+        # child is alive" is decided by the kernel, not by a flag: it signals only when the
+        # reap reports the child still running, and keeps the status when it was the reaper.
+        try:
+            reaped, status = os.waitpid(child.pid, os.WNOHANG)
+        except ChildProcessError:
+            return  # already reaped by the main flow
+        if reaped == 0:
             try:
                 os.kill(child.pid, signum)
             except ProcessLookupError:
                 pass
+        else:
+            state["status"] = status
 
     for s in FORWARDED:
         signal.signal(s, forward)
@@ -198,7 +214,15 @@ def run(argv, env):
     # A signal that arrived while the child was being started goes to it now.
     for signum in state["pending"]:
         forward(signum, None)
-    rc = child.wait()
+    try:
+        _, status = os.waitpid(child.pid, 0)
+    except ChildProcessError:  # the handler reaped it
+        status = state["status"]
+    if status is None:
+        say("lost the status of %s" % argv[0])
+        return 1
+    rc = os.waitstatus_to_exitcode(status)
+    child.returncode = rc  # Popen's own bookkeeping (no ResourceWarning at exit)
     return rc if rc >= 0 else 128 - rc
 
 
