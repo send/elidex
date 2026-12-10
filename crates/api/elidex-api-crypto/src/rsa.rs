@@ -296,8 +296,9 @@ fn public_imported(pubkey: &PublicKey) -> Result<Imported, AlgorithmError> {
 
 /// The CRT values of a validated private key, computed once per import /
 /// generate and shared by the JWK consistency check and the PKCS#8 encoder.
-/// `None` is impossible for a validated key (a prime not invertible modulo
-/// another), so it is reported as the encoder's own failure.
+/// `None` (a prime with no inverse modulo the primes before it; rsa 0.10 does
+/// not test primality, so primes sharing a factor can validate) is reported as
+/// the encoder's own failure, a DataError.
 fn private_crt(privkey: &PrivateKey) -> Result<CrtValues, AlgorithmError> {
     crt_values(privkey).ok_or_else(|| data("RSA private key cannot be encoded"))
 }

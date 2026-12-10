@@ -68,7 +68,8 @@ const G_EXTRA_BYTES: usize = 8;
 
 /// The recovered primes of `n` (descending, each at the modulus precision of
 /// `n`), drawing randomness from `fill_random` through a budgeted
-/// [`TryClosureRng`].  `n`, `e`, `d` are at the modulus precision.  See the
+/// [`TryClosureRng`].  `n`, `e`, `d` are decoded at their own widths (`d` and `e` no
+/// wider than `n`); the recovery runs at the precision of `n`.  See the
 /// module docs for the method, the errors and the termination bound.
 pub(super) fn recover_prime_factors(
     n: &BoxedUint,

@@ -43,7 +43,7 @@ use rsa::{BoxedUint, PrivateKey, PublicKey};
 
 // crypto-bigint 0.7: a direct dependency (the same crate and version the rsa
 // crate uses; the lock holds one 0.7 line).
-use crypto_bigint::{NonZero, Odd};
+use crypto_bigint::{ConcatenatingMul, NonZero, Odd};
 
 use super::keygen_params::minimal_be;
 use super::MAX_RSA_IMPORT_MODULUS_BITS;
@@ -176,11 +176,13 @@ pub(super) fn decode_public_pair(
 /// SubjectPublicKeyInfo; its rsaEncryption AlgorithmIdentifier's parameters
 /// are NULL per RFC 3447 Appendix A.1, so any other value is a parse error)
 /// and **step 4** (the rsaEncryption OID), then **steps 5–6** (the RFC 3447
-/// §A.1.1 `RSAPublicKey`).  `n` is returned at the modulus precision, `e` at
-/// the same precision when it fits (an `e` longer than `n` is rejected later
-/// by the exponent cap or the `e < n` check, so it keeps its own precision
-/// here).  `Err(())` for any parse / OID / structure failure; the caller maps
-/// it to a DataError on import or an OperationError on reconstruction.
+/// §A.1.1 `RSAPublicKey`).  `n` and `e` are each returned at the width of
+/// their own octets ([`decode_uint`]), so `e` is not widened to the precision
+/// of `n`.  Errors are [`DecodeError`]s: an exponent over the cap is
+/// `ExponentTooLarge` (decided first), one longer than `n` in octets is
+/// `Malformed`, and any parse / OID / structure failure is `Malformed`; the
+/// caller maps `Malformed` to a DataError on import or an OperationError on
+/// reconstruction, the two size variants to NotSupported.
 pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), DecodeError> {
     let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|_| DecodeError::Malformed)?;
     // §20.9.4 spki step 4: the algorithm must be rsaEncryption; steps 2–3: its
@@ -276,8 +278,11 @@ pub(super) fn private_key_from_parts(parts: PrivateParts) -> Result<PrivateKey, 
 }
 
 /// The CRT values of `key` (RFC 3447 §3.2), computed with crypto-bigint's
-/// constant-time operations at the key's prime precision.  `None` only if a
-/// prime is not invertible modulo another (impossible for a validated key).
+/// constant-time operations at the key's prime precision.  `None` if a prime
+/// has no inverse modulo the primes before it (a `t_i` that does not exist).
+/// rsa 0.10 does not test primality, so a key whose "primes" share a factor
+/// (for example `[7, 11, 21]` with `n = 1617`, `e = 7`, `d = 43`) passes its
+/// validation and reaches this point; import then fails with a DataError.
 pub(super) fn crt_values(key: &PrivateKey) -> Option<CrtValues> {
     let d = key.d();
     let primes = key.primes();
@@ -290,14 +295,12 @@ pub(super) fn crt_values(key: &PrivateKey) -> Option<CrtValues> {
     let dq = rem_minus_one(q)?;
     let qi = key.crt_coefficient()?;
     let mut others = Vec::with_capacity(primes.len().saturating_sub(2));
-    for (i, r) in primes.iter().enumerate().skip(2) {
-        let r_nz = r.as_nz_ref();
-        // t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i.
-        let product = primes[..i].iter().fold(
-            BoxedUint::one_with_precision(r.bits_precision()),
-            |acc, r_j| acc.mul_mod(&r_j.as_ref().rem(r_nz), r_nz),
-        );
-        let t = product.invert_odd_mod(r).into_option()?;
+    // The running prefix product R = r_1 ⋯ r_{i−1}, widened by each prime.
+    let mut prefix = p.as_ref().concatenating_mul(q.as_ref());
+    for r in primes.iter().skip(2) {
+        // t_i = (R mod r_i)^−1 mod r_i.
+        let t = prefix.rem(r.as_nz_ref()).invert_odd_mod(r).into_option()?;
+        prefix = prefix.concatenating_mul(r.as_ref());
         others.push(OtherPrime {
             r: r.as_ref().clone(),
             d: rem_minus_one(r)?,
@@ -431,8 +434,8 @@ mod tests {
     }
 
     #[test]
-    fn decode_uint_of_zero_is_a_zero_limb_value_that_stays_inert() {
-        // Zero (and the empty slice) read as a 0-limb `BoxedUint`; the operations
+    fn decode_uint_of_zero_is_a_one_limb_zero_that_stays_inert() {
+        // Zero (and the empty slice) read as a one-limb (64-bit) zero `BoxedUint`; the operations
         // the import paths apply to a decoded value must not panic on it.
         for bytes in [&[][..], &[0][..], &[0, 0, 0][..]] {
             let zero = decode_uint(bytes, 0).expect("zero is within any bound");

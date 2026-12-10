@@ -12,7 +12,7 @@
 //! backend is already in service.  Replacing the backend of the oracle needs
 //! positive evidence for the replacement, which does not exist yet, so the
 //! op-set stays here (`#11-rsa-oaep-backend-reunify` holds the re-evaluation;
-//! the source tripwire `tests::rsa::oaep::rsa_oaep_decryption_runs_on_aws_lc_not_rsa_crate`
+//! the source tripwire `tests::rsa::oaep::rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate`
 //! forbids rsa-crate decryption).  This is the SOLE aws-lc-rs call site,
 //! isolated so a future swap touches only this file.  `encrypt` is a public-key
 //! op; it runs here so `encrypt` ↔ `decrypt` share one OAEP implementation

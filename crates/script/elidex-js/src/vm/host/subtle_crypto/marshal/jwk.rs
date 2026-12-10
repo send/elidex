@@ -267,20 +267,7 @@ pub(in super::super) fn build_jwk_object(
             .iter()
             .map(|s| JsValue::String(ctx.intern(s)))
             .collect::<Vec<_>>();
-        let array_proto = ctx.vm.array_prototype;
-        let arr = ctx.alloc_object(Object {
-            kind: ObjectKind::Array { elements },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: array_proto,
-            extensible: true,
-        });
-        let key = PropertyKey::String(ctx.intern("key_ops"));
-        ctx.vm.define_shaped_property(
-            obj,
-            key,
-            PropertyValue::Data(JsValue::Object(arr)),
-            shape::PropertyAttrs::DATA,
-        );
+        set_jwk_array(ctx, obj, "key_ops", elements);
     }
     if let Some(kty) = &jwk.kty {
         set_string(ctx, "kty", kty);
@@ -293,20 +280,7 @@ pub(in super::super) fn build_jwk_object(
             .iter()
             .map(|info| JsValue::Object(build_oth_object(ctx, info)))
             .collect::<Vec<_>>();
-        let array_proto = ctx.vm.array_prototype;
-        let arr = ctx.alloc_object(Object {
-            kind: ObjectKind::Array { elements },
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: array_proto,
-            extensible: true,
-        });
-        let key = PropertyKey::String(ctx.intern("oth"));
-        ctx.vm.define_shaped_property(
-            obj,
-            key,
-            PropertyValue::Data(JsValue::Object(arr)),
-            shape::PropertyAttrs::DATA,
-        );
+        set_jwk_array(ctx, obj, "oth", elements);
     }
     if let Some(p) = &jwk.p {
         set_string(ctx, "p", p);
@@ -337,6 +311,24 @@ fn set_jwk_string(ctx: &mut NativeContext<'_>, obj: ObjectId, member: &str, valu
         obj,
         key,
         PropertyValue::Data(JsValue::String(val_sid)),
+        shape::PropertyAttrs::DATA,
+    );
+}
+
+/// Define an own array data property on a freshly built export object.
+fn set_jwk_array(ctx: &mut NativeContext<'_>, obj: ObjectId, member: &str, elements: Vec<JsValue>) {
+    let array_proto = ctx.vm.array_prototype;
+    let arr = ctx.alloc_object(Object {
+        kind: ObjectKind::Array { elements },
+        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+        prototype: array_proto,
+        extensible: true,
+    });
+    let key = PropertyKey::String(ctx.intern(member));
+    ctx.vm.define_shaped_property(
+        obj,
+        key,
+        PropertyValue::Data(JsValue::Object(arr)),
         shape::PropertyAttrs::DATA,
     );
 }

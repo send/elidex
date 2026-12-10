@@ -28,8 +28,8 @@ use crate::key::{CryptoKeyData, KeyUsage};
 /// Cap on every WebCrypto `sequence<T>` length — the JWK `key_ops` / `oth`
 /// members here, and the live `importKey` marshaller's `keyUsages` / `key_ops`
 /// / `oth` conversions (which `use` this constant).  Far above any legitimate
-/// list (there are only a handful of `KeyUsage` values; a real RSA key has no
-/// `oth`).  This is the **single source of truth** so the live (JS object →
+/// list (there are only a handful of `KeyUsage` values; a multi-prime RSA key has one
+/// `oth` entry per prime beyond the second).  This is the **single source of truth** so the live (JS object →
 /// `JsonWebKey`) and bytes ([`from_json_bytes`]) halves of the `wrapKey` /
 /// `unwrapKey` mirror reject an oversized sequence identically — a script must
 /// not be able to feed a huge `oth` / `key_ops` array through one half that the
@@ -242,7 +242,8 @@ pub fn from_json_bytes(bytes: &[u8]) -> Result<JsonWebKey, AlgorithmError> {
 /// entry is not a dictionary → `TypeError`.  The `r`/`d`/`t` members are
 /// optional `DOMString`s that always convert (read in WebIDL lexicographic
 /// order d < r < t, matching the live half), and are retained so the
-/// live↔bytes mirror holds (multi-prime import itself is a DataError).
+/// live↔bytes mirror holds (the RSA import reads them as the primes beyond the
+/// second).
 fn read_oth(map: &Map<String, Value>) -> Result<Option<Vec<RsaOtherPrimesInfo>>, AlgorithmError> {
     let Some(oth) = map.get("oth") else {
         return Ok(None);
@@ -254,9 +255,9 @@ fn read_oth(map: &Map<String, Value>) -> Result<Option<Vec<RsaOtherPrimesInfo>>,
     };
     // Mirror the live marshaller's `MAX_CRYPTO_SEQUENCE_LEN` cap before
     // allocating / iterating: a huge `oth` array on the `unwrapKey` bytes path
-    // is otherwise a memory / CPU DoS the live half already rejects (multi-prime
-    // `oth` is a DataError regardless, but the cap fires first, as in the
-    // live half, so the live↔bytes precedence agrees).
+    // is otherwise a memory / CPU DoS the live half already rejects (the cap fires
+    // before any entry is converted, as in the live half, so the live↔bytes
+    // precedence agrees).
     if entries.len() > MAX_CRYPTO_SEQUENCE_LEN {
         return Err(AlgorithmError::Type(
             "JWK 'oth' member exceeds the maximum length".to_string(),
