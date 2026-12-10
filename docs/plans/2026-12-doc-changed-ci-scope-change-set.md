@@ -1,0 +1,150 @@
+# doc の crate の選択を `ci_scope.py` の変更集合に揃える + mise の版の検出 (draft 1、2026-12-10)
+
+## §0 Status
+
+**Lane**: CI/tools。**Slot**: `#11-doc-changed-uses-ci-scope-change-set` (出所は [PR-b plan](2026-12-scoped-local-ci-pr-b-local-scope.md) §8.2 の R11、owner CI/tools、Re-eval-date 2026-12-20、PM 1692)。この PR が着地したら slot は閉じる。2 つ目の軸 (§4.6) は slot `#11-local-ci-unlocked-cargo-sweep-race` の facet で、その slot は開いたまま (PM 1692 の後の補足)。
+
+**Nature**: repo infrastructure。`scripts/` と `scripts/test_*.py` だけ。`crates/**` の diff は 0。**Base**: origin/main 1b263983 (#931 の後)。行番号はこの base で読んだ。
+
+**Status**: draft 1。実装前。**Review**: `/elidex-plan-review` なし、umbrella なし (PM 1692)。push の前に `/pre-push` の全段 (gate の道具を触るので)。
+
+**Lens** (PM 1692 と補足):
+- *One issue, one way*: 「変わった」の定義を 1 か所 (§4.1 の `scripts/ci_change_set.py`) に置き、`ci_scope.py` と `doc-changed.sh` の両方がそれを使う。`git status --porcelain` の 2 つ目の定義を消す。
+- *Security by structure*: R6 の trigger (mise の版が測った版と違う) を人の記憶でなく毎回の run の機構で知らせる (§4.6)。
+- *簡素さ*: 2 つの軸は同じ file (`ci_scope.py`) への変更で、S11 の record の取り直しは両方の後に 1 回。
+- *Edge-dense*: 小さい軸 2 つ (変更集合の共有、版の通知)。交わる invariant は 3 未満なので umbrella も plan-review も要らない。
+
+## §1 Goal
+
+1. `mise run doc` (`scripts/doc-changed.sh`) が crate を選ぶ元を `git status --porcelain` から `ci_scope.py` と同じ変更集合 (merge-base..HEAD の commit・index・作業ツリー・未追跡) に替える。commit 済みの変更だけの clean な tree でも、変わった crate だけを doc する (今は workspace 全体に倒れる、R11)。
+2. `ci_scope.py` が毎回の run で `mise --version` と `mise.toml` の `min_version` を比べ、違えば通知の行を 1 つ出す。
+
+## §2 Invariants
+
+- **I1 一つの定義**: 変更集合と、それを信用しない条件 (FULL の行) は `ci_change_set.py` の 1 つの関数 `change_set(root, env)` だけが定める。`ci_scope.decide` も doc の CLI もそれを呼び、写しを持たない。
+- **I2 doc の fail-safe**: 変更集合が信用できない時と空の時は、doc は workspace 全体を走らせる。狭くなる方向に倒れない。
+- **I3 通知は判定を変えない**: 版の検出は行を 1 つ出すだけで、終了 status も FULL / scoped の判定も変えない。
+
+## §3. Spec coverage map
+
+web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞いで、仕様として引かない。git の行は PR-b plan §3 の行をそのまま使う (同じ command を同じ関数が打つ。移すだけで変えない)。
+
+| Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
+|---|---|---|---|---|---|
+| git §OPTIONS (PR-b plan §3 の git の 6 行、[C9]〜[C11]・[C19]) | 変更集合の 4 つの集合と merge-base (tool-defined + measured、PR-b plan §3.1) | PR-b plan §3 の各行のとおり | `ci_change_set.change_set` (§4.1、`ci_scope.py` から移す) | ✓ (PR-b の S4 が引き続き pin) | yes |
+| mise §CLI (`mise --version`) | 版の文字列を stdout の先頭の語に出す (measured、E-v で記録) | (i) `min_version` と同じ (ii) 違う (iii) mise が無い・非 0 | `ci_scope.mise_version_note` (NEW、§4.6) | ✓ | no |
+| cargo §OPTIONS (cargo-doc(1) の `-p <spec>` と `--no-deps`) | 名指した package だけを doc し、依存の doc も dependents も作らない (tool-defined) | (i) `-p` を 1 つ以上 (ii) `--workspace` | `doc-changed.sh` の最後の `exec` (今の形のまま) | ✓ | no |
+
+**Breadth**: K=3 (git、mise、cargo。どれも preflight に未登録の label)、M=3。
+**Split decision**: 単一 PR。2 つの軸はどちらも `ci_scope.py` を触り、S11 の取り直しを共有する (§0 の lens)。
+
+## §4 Design
+
+### 4.1 変更集合の置き場 (interface、決定 1)
+
+**決定**: 新しい module `scripts/ci_change_set.py` を作り、`ci_scope.py` から `Full`・`git`・`merge_base`・`committed_paths`・`changed_paths` と、設定 (`ELIDEX_CI_SCOPE`) と空と irregular の判定を移す。入口は `change_set(root, env)` 1 つで、paths の set を返すか `Full(reason)` を投げるか、設定の値が `full` 以外の非空なら `InvocationError` を投げる。`ci_scope.decide` は `tree_filters` (行 3、赤) → `change_set` → `main_filters` (行 3a) の順で呼び、行の順と FULL の理由の文言を今と同じに保つ。CLI は `python3 scripts/ci_change_set.py [--root PATH]`。
+
+**`ci_scope.py --changed-paths` にしない理由 (測定)**: P3 (a) (`scripts/test_ci_scope_graph.py` の `p3a_closure`) は gated の task が名指す `.sh` / `.py` の本文を推移的に読む。1b263983 で `doc-changed.sh` に `scripts/ci_scope.py` を名指す 1 行を足して `p3a_problems` を回すと、`ci_scope.py` の docstring が名指す `scripts/python_suites_readers.py`・`scripts/ci_paths.py`・`docs/plans/…` から鎖が広がり、`rust` の list が hit しない path が 50 件を超えて赤になった (scratch の Python の 1 run、cargo なし)。変更集合を、何も名指さない小さい module に分ければ、P3 (a) が読む面は 1 file で済む。
+
+- **`ci_change_set.py` の本文は tracked path を名指さない** (docstring の plan への参照は file 名の stem だけで書く)。名指せば P3 (a) が推移的に読む。P3 (a) 自身が赤で知らせる。
+- **P3 (a) の分類**: `scripts/ci_change_set.py` を `LOCAL_GATED_NOT_INPUT` に足す。理由: どの crate を doc するかを選ぶだけで、cargo の結果の入力ではない (`ci_scope.py` の complement の分類と同じ理由)。`rust` の list には足さない (GitHub の `check` を走らせても何も検査しない)。complement の表 (`scripts/test_ci_paths_complement.py` の `NOT_CARGO_INPUT`) にも同じ理由で 1 行。
+- **CLI の出力**: 変更集合 → stdout に NUL 区切り、exit 0。`Full` → stdout は空、stderr に `ci-change-set: FULL -- <reason>`、exit 3。`InvocationError` と usage の誤り → exit 2 (`ci_scope.EXIT_RED` と同じ値)。`os.environ` は CLI の `main` でだけ読む (PR-b plan §4.6 と同じ)。
+
+### 4.2 fail-safe の対応 (決定 1 の続き)
+
+| 状態 | `ci_scope` (今のまま) | doc (新) |
+|---|---|---|
+| `ELIDEX_CI_SCOPE=full` | FULL | workspace 全体 |
+| それ以外の非空の値 | 赤 | 赤 (exit 2 → `doc-changed.sh` も非 0、cargo を起こさない) |
+| shallow・merge-base が無い / 複数・git の失敗 | FULL | workspace 全体 |
+| 空の変更集合 | FULL | workspace 全体 |
+| irregular な path | FULL | workspace 全体 |
+| 作業ツリーの filter の欠陥 (行 3) / origin/main の filter が読めない (行 3a) | 赤 / FULL | 関係しない (doc は filter を読まない) |
+
+**`ci-full` の経路 (読んで確かめた、1b263983)**: `[tasks.ci-full]` の `env` → `mise run ci-run` → `ci-gated` → `scripts/ci-scope.sh` → `ci_scope.main(os.environ)` が `env = dict(environ)` → `run_decision` → `ci_lock.run(argv, env)` (`subprocess.Popen(argv, env=env)`) → 入れ子の `mise run ci-rust` → `doc` → `doc-changed.sh` → `ci_change_set.py`。mise の `env` の継承は PR-b の E1 (c) が `ci_scope.py` まで測った。doc までの 1 段は E (b) で測る (§5.2)。**振る舞いの変化**: 今の `ci-full` の doc は `git status` で狭まる。新しい形では workspace 全体 (`ci-full` は「全部を走らせる」なので、その意味に揃う)。`mise run doc` を単独で打った時も同じ表に従う。
+
+### 4.3 path → crate (決定 2)
+
+今の対応を保つ: path の先頭が `crates/<group>/<crate>/` で、その dir に `Cargo.toml` があれば、その `name` を `-p` に足す。dir が無い (削除された crate) path は数えない。一つも残らなければ workspace 全体。依存先の crate も dependents も doc しない (`--no-deps` と `-p`、`[tasks.doc]` の comment の trade-off のまま)。
+
+**埋める穴**: 今は crate の変更と root の `Cargo.lock` の変更が並ぶと、その crate だけを doc する。workspace 全体の rustdoc の入力が変更集合にあれば workspace 全体に倒す: `Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`・`rust-toolchain`・`.cargo/config.toml`・`.cargo/config`・`mise.toml` (`[tasks.doc]` の `RUSTDOCFLAGS` を持つ)。どれも `rust` の list に既に在る (1b263983 の `.github/ci-paths.yml`) ので、これらの変更で doc の task 自体が skip されることは無い。list は `doc-changed.sh` の 1 か所に置く (doc に固有の事実で、filter の写しではない)。
+
+### 4.4 `doc-changed.sh` の形
+
+`set -e` の下で `ci_change_set.py` を一時 file に出して status を取り (pipe にすると status が消える)、0 → `tr '\0' '\n'` で行にして §4.3 の対応、3 → stderr の理由を `[doc] FULL (<reason>) -- running full workspace doc` に載せて workspace 全体、それ以外 → その status で終わる。irregular な名前 (行末の文字を含む) は 3 になるので、0 の時の path は改行を含まない。header の comment は R11 の経路 (commit 済みの変更も数える) と §4.2 の表への pointer に直す。
+
+### 4.5 Python 3.9 (決定 3)
+
+`ci_change_set.py` も 3.9 の文法と標準 library だけ (tomllib を使わない)。S11 の `REAL_PY39_RUN` の `sha256` の key を 3 つ (`scripts/ci_paths.py`・`scripts/ci_change_set.py`・`scripts/ci_scope.py`) にし、`real_py39_problems` の key の集合の検査を合わせる。record の取り直しは 2 つの軸の最終の形の後に 1 回 (E-py、§5.2)。argv は `ci_scope.py --print` のまま、加えて `ci_change_set.py` の CLI を 1 回走らせ、両方の日付と interpreter を同じ record に書く。
+
+### 4.6 mise の版の検出 (2 つ目の軸、PM の補足)
+
+- `ci_scope.main` が、判定の行の直後に `mise_version_note(root, env)` を呼ぶ (`--print` の時も)。`decide` には入れない (I3、`decide` は git だけを起こす今の形のまま)。
+- **測った版**: run の `mise.toml` の top-level の `min_version` (唯一の正、2 つ目の定数を置かない)。`scripts/python_suites_readers.py` の `MISE_MIN_VERSION` は pin の値で、その module は `tomllib` (3.11+) を import する pin layer の code なので `ci_scope.py` (3.9) から import しない。最初の `[` の行より前の `min_version = "<x>"` の 1 行を正規表現で読む小さい関数を置く。読めなければ `unknown`。
+- **今の版**: `mise --version` の stdout の先頭の語。mise が起こせない・非 0・出力が空なら `unknown`。
+- **通知**: 2 つが等しくなければ、`ci-scope: note: mise <X> is not the release E1 was measured on (<min_version>); J6 is unmeasured on it -- re-run E1 per PR-b plan §4.4 / R6` を 1 行。等しければ何も出さない。status も判定も変えない。
+- **費用**: run ごとに process が 1 つ増える。見込み 10〜20 ms。E-v で実測して PR body に書く。
+- **記録**: slot `#11-local-ci-unlocked-cargo-sweep-race` の facet (R6 の trigger の機構の側)。slot は開いたまま。
+
+## §5 Tests (決定 4)
+
+### 5.1 control
+
+新しい control は新しい suite `scripts/test_ci_change_set.py` に置く (`scripts/test_ci_scope.py` は 896 行で、足すと 1000 行を越えるため。`Repo` / `clean_env` は `test_ci_scope` から import し、写さない)。版の検出の 2 つは `test_ci_scope.py` に置く。fake の `cargo` / `mise` の名前は連結で作る (P5 は全 `test_*.py` の文字列定数を読む、`test_ci_scope_graph.py` の先例)。
+
+- **S13 doc の CLI**: scratch の repo で (a) commit 済みの crate の変更だけ・clean な tree → exit 0、NUL 区切りにその path (b) `ELIDEX_CI_SCOPE=full` → exit 3、理由 (c) HEAD = origin/main で clean → exit 3 (空) (d) `ELIDEX_CI_SCOPE=x` → exit 2 (e) irregular な名前 → exit 3。
+- **S14 `doc-changed.sh` の端から端**: fake の `cargo` が argv を記録する。(a) commit 済みの crate の変更だけ・clean な tree → `doc --no-deps --all-features -p <name>` (**今の script では `--workspace`。R11 の回帰の control**) (b) `ELIDEX_CI_SCOPE=full` → `--workspace` (c) crate と `Cargo.lock` → `--workspace` (d) docs だけ → `--workspace` (e) CLI の exit 2 → script は非 0、cargo は呼ばれない。
+- **S15 一つの定義**: `ci_scope.changed_paths is ci_change_set.changed_paths` と `ci_scope.Full is ci_change_set.Full`。`ci_scope.py` の AST に `git` の `diff` / `ls-files` / `rev-list` の argv の literal が無い。
+- **S16 版の検出**: (a) fake の `mise` が `min_version` と同じ版 → 通知なし (b) 違う版 → 通知が 1 行、status と判定の行は (a) と同じ。(b) の中で mise が PATH に無い時 → `unknown` の通知。
+- **既存の更新**: S4・S5 の `mock.patch.object(ci_scope, "git", …)` を `ci_change_set` に向け直す。向け直さないと spy が入らず、`test_row_6a_shallow_does_not_call_merge_base` の `assertFalse(any(...))` は calls = [] で空に通る — spy の test には「calls が空でない」の assertion を足す。P3 (a) の live の test に「closure が `scripts/ci_change_set.py` を名指す」の known hit。S11 は §4.5。
+
+**RED にならなければならない mutant** (各 1 回、PR body に記録):
+- M1 `doc-changed.sh` を `git status --porcelain` に戻す → S14 (a)。
+- M2 `change_set` から commit の集合 (集合 1) を外す → S13 (a)、S14 (a)。
+- M3 CLI が `Full` を exit 0 の空出力にする → S13 (b)(c)、S14 (b)。
+- M4 §4.3 の workspace 全体の入力の検査を外す → S14 (c)。
+- M5 `doc-changed.sh` が 0 / 3 以外の status を workspace 全体として扱う → S14 (e)。
+- M6 `ci_scope.py` に変更集合の写しを戻す → S15。
+- M7 版の比較を外す (常に通知なし) → S16 (b)。M8 通知の出力を抑える → S16 (b)。
+- M9 `LOCAL_GATED_NOT_INPUT` から `scripts/ci_change_set.py` を外す → P3 (a) の live の test。
+
+### 5.2 実物の測定 (実装時に 1 回ずつ)
+
+隔離は PR-b plan §5.3 の E3 の作法: この worktree で走らせ、新しい clone を作らない。`RUSTUP_HOME` を scratch に、cargo の前に `RUSTUP_TOOLCHAIN` を unset、`command -v cargo` と `mise which cargo` を記録。run の前後に `~/.rustup/toolchains/stable-*/bin/rustc --version` と `ls ~/.local/share/mise/installs/rust/` を取り、同じことを確かめる (違えば止めて PM へ)。run の前に `df -h` (50G を下回れば走らせずに PM へ)。同時 2 process まで、review の fan-out と並べない。log は `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/ci-tools/doc-scope/` に置く。
+
+- **E (a) 決定 5**: 実装の head から scratch の branch `scratch/doc-scope-e` を切り、leaf の crate 1 つの doc comment を 1 行変える commit を置く (clean な tree)。`mise run doc` → `[doc] documenting changed crates: -p <その crate>`、cargo の `Documenting` の行がその crate だけ。基準として同じ状態で 1b263983 の `doc-changed.sh` を fake の `cargo` (PATH の stub) で走らせ、`--workspace` を選ぶことを記録する (実物の全体の doc は走らせない)。終わったら元の branch に戻り、scratch の branch を消す。
+- **E (b)**: 同じ scratch の状態で `ELIDEX_CI_SCOPE=full` を付けて `bash scripts/doc-changed.sh` を fake の `cargo` で → `--workspace` と FULL の理由の行 (§4.2 の doc までの 1 段は、実装後の pre-push の `mise run ci-full` を打つ場合にその log でも見る)。
+- **E-v**: 実物の `mise --version` で `ci_scope.py --print` を 10 回、検出の有無で wall を比べて差を記録。版が `min_version` と同じなら通知が無いこと。
+- **E-py**: 両方の軸の最終の形で `/usr/bin/python3 scripts/ci_scope.py --print` と `/usr/bin/python3 scripts/ci_change_set.py` を 1 回ずつ、S11 の record を取り直す (§4.5)。record の後に 3 file のどれかを直したら取り直す。
+
+## §6 File list
+
+- `scripts/ci_change_set.py` (NEW、§4.1)
+- `scripts/ci_scope.py` (変更集合を import に替える、§4.6 の検出)
+- `scripts/doc-changed.sh` (§4.3・§4.4)
+- `scripts/test_ci_change_set.py` (NEW、S13〜S15)
+- `scripts/test_ci_scope.py` (S16、patch の向け直し、S11)
+- `scripts/test_ci_scope_graph.py` (`LOCAL_GATED_NOT_INPUT` の 1 行、known hit)
+- `scripts/test_ci_paths_complement.py` (`NOT_CARGO_INPUT` の 2 行: `ci_change_set.py`・`test_ci_change_set.py`)
+- `mise.toml` (`[tasks.doc]` の comment の「uncommitted changes (vs. HEAD)」を変更集合の言い方に。値は変えない)
+
+`.github/ci-paths.yml` は変えない (§4.1)。手順の文 (skill・README・CONTRIBUTING) は `doc` の対象を「uncommitted」と書く site があれば同じ commit で直す — 実装の時に `git grep -n -e 'doc-changed' -e 'mise run doc' -- ':!docs/plans'` で引き直す。
+
+## §7 Exit criterion (決定 6)
+
+1. §5.1 の S13〜S16 と既存の suite が `mise run tools-test` で緑、M1〜M9 がそれぞれ赤 (PR body に mutant ごとの赤の test 名)。
+2. E (a): scratch の commit 1 つの clean な tree で、`mise run doc` がその crate だけを doc した log。基準の `--workspace`。toolchain の前後が同じ。
+3. E (b)・E-v・E-py の記録 (S11 の record が 3 file の live の sha256 と一致)。
+4. `python3 .claude/tools/plan-memo-umbrella-check.py` と preflight がこの memo で exit 0。ratchet の新規 0。
+5. `/pre-push` の全段 (`mise run ci` を含む) が緑。
+6. 着地の報告: slot `#11-doc-changed-uses-ci-scope-change-set` を閉じる。`#11-local-ci-unlocked-cargo-sweep-race` に facet (版の通知) を記録し、開いたまま。
+
+## §8 Residuals
+
+- **R1 P3 (a) は Python の import を辿らない**: `ci_change_set.py` は `ci_paths.irregular` を module 名で import する。P3 (a) は path の文字列だけを見るので、`ci_paths.py` を doc の task の入力として数えない。`ci_scope.py` の今の import と同じ盲点で、この PR は広げない (`ci_paths.py` は doc の結果を変えない)。
+- **R2 dependents を doc しない**: 中ほどの crate の変更で dependents の intra-doc link が壊れても local では見えない。今の trade-off のまま (`[tasks.doc]` の comment)。CI の `feature-profiles` が受ける。
+
+## §9 PM への問い
+
+- Q1 (§4.1): `scripts/ci_change_set.py` を `rust` の list に入れず `LOCAL_GATED_NOT_INPUT` に置く (`doc-changed.sh` は `rust` に在る)。この分け方でよいか。入れると、この file だけの PR でも local の `ci-rust` と GitHub の `check` が走る。
+- Q2 (§4.3): workspace 全体に倒す list に `mise.toml` を含める。CI/tools の PR は `mise.toml` をよく触るので、その PR の local の doc は全体 (~220 s) になる。
