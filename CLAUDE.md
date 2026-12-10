@@ -51,7 +51,7 @@ Experimental browser engine written in Rust.
 ### Workflow
 
 - **コミット前**: `cargo fmt --all`
-- **Push 前**: `mise run ci` (中身は `mise.toml` の `[tasks.ci]`)
+- **Push 前**: `mise run ci` (中身は `mise.toml` の `[tasks.ci]`。cargo 系の task は、`origin/main` との merge-base から作業ツリーまでの変更が `ci.yml` の Detect changes と同じ path filter のどれにも当たらないと判定できた時だけ skip され (判定できない時は走る)、`trip-wires` / `tools-test` は常に走る。全部を走らせるのは `mise run ci-full`)
 - **テストは変更クレートに絞る**: `cargo test -p <crate> --all-features`。`--workspace` / `mise run test` は最終検証時のみ
 - **Git**: main 直接 push 禁止、PR 経由必須。`gh pr merge --auto` 禁止。CI 全 pass を目視確認してから squash merge。`main-protection` ruleset は `ci.yml` の集約 job `CI result` を required status check にしている (何を集約し skip をどう数えるかは同 job のコメントが正)。base への追従は要求しない (strict でない) ので、CI の後に main へ入った変更の扱いは `/pm` §4 の merge ref の鮮度の項
 - **並行セッション / worktree 隔離** (一般則と停止条件は `~/.claude/CLAUDE.md`「並行セッション」。停止条件を見たら worktree 隔離へ): shared main tree では commit しない。新規ブランチ = `git worktree add -b <branch> <dir> origin/main` (clean base 明示で汚染 HEAD を継がない)、既存ブランチ = shared tree から外してから `git worktree add <dir> <branch>` (`-b` は既存名で fail)。commit/push 直前に `git branch --show-current` + `git log --oneline origin/main..HEAD` でスコープを目視し、push は `HEAD:<other>` でなく明示 branch ref (`~/.claude/hooks/git-push-branch-guard.sh` が branch-mismatch push をブロック)。
@@ -62,7 +62,7 @@ Experimental browser engine written in Rust.
 ## Commands
 
 ```sh
-mise run ci          # 全 CI (push 前必須)
+mise run ci          # push 前必須 (cargo 系は ci.yml と同じ filter で絞る。全部は mise run ci-full)
 mise run test        # nextest、doc-tests なし
 mise run lint        # clippy + fmt check
 mise run fmt         # cargo fmt --all
