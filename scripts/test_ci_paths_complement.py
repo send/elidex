@@ -641,6 +641,12 @@ class TestSyntheticRed(unittest.TestCase):
         self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x"], {"rust": ["Cargo.toml"]}, table)), 1)
         self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x"], {"config": ["Cargo.toml"]}, table)), 1)
 
+    def test_P2_missing_gating_key_is_red(self):
+        paths = ["Cargo.toml", "deny.toml"]
+        # a filter without `config` (or `rust`) is a returned problem, not a raise and not empty
+        self.assertEqual(p2_problems(paths, {"rust": ["Cargo.toml"]}, [], []), [_NO_GATING_KEY])
+        self.assertEqual(p2_problems(paths, {"config": ["Cargo.toml"]}, [], []), [_NO_GATING_KEY])
+
     def test_P1c(self):
         ok = '[workspace]\nmembers = ["crates/a", "crates/b/*"]\n'
         self.assertEqual(p1c_members_problems(ok), [])

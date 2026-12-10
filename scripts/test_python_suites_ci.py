@@ -791,6 +791,12 @@ class TestPathFilterPins(unittest.TestCase):
             self.assertOne(text, "job check: `if`")
         self.assertOne(filter_workflow().replace("    needs: changes\n    if: needs.changes.outputs.rust", "    needs: [changes, tools]\n    if: needs.changes.outputs.rust", 1), "`needs`")
 
+    def test_G2_needs_must_be_exactly_changes(self):
+        gated = "    needs: changes\n    if: needs.changes.outputs.rust"
+        # names another job, or has no `needs` at all
+        self.assertOne(filter_workflow().replace(gated, "    needs: tools\n    if: needs.changes.outputs.rust", 1), "`needs`")
+        self.assertOne(filter_workflow().replace(gated, "    if: needs.changes.outputs.rust", 1), "`needs`")
+
     def test_G2_classification(self):
         self.assertOne(filter_workflow(gated=[("check", "rust"), ("feature-profiles", "rust"), ("deny", "config"), ("new-gated", "rust")]), "'new-gated' is not classified")
         self.assertOne(filter_workflow(extra=plain_job("new-job")), "'new-job' is not classified")
