@@ -331,7 +331,9 @@ class TestLiveScope(unittest.TestCase):
         self.assertTrue(required)
         for w in required:
             self.assertEqual(population.get(".claude/tools/" + w), "member of trip-wires", w)
-        self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
+        # A known member, not a count (a floor goes red when a suite is cut to a smoke): this file runs as
+        # a tools-test member, so the pathspec must list it.
+        self.assertEqual(population.get("scripts/test_ci_scope_graph.py"), "member of tools-test")
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [47, 53, 80, 99])  # 80: the go-full list names `.cargo/config`
