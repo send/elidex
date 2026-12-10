@@ -632,16 +632,25 @@ E4_INFO_PROBE = {
     "pattern": "e4-newline-probe/**",
     "file": "e4-newline-probe/a\nb",
 }
-# NOT RECORDED YET: the probe run has not been made, so this record fails G1 (b) on purpose (the sha does
-# not equal ci.yml's, `run_id` is not positive). Replace it with the run's real values.
+# Recorded from the probe commit 61837701 of PR #930 (run 48501871506, job "Detect changes" 148997884048);
+# the probe commit was reverted in the next commit and never lands.
 DORNY_E4_RUN = {
-    "sha": "E4-NOT-RUN",
+    "sha": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
     "tag": "v4.0.3",
-    "run_id": 0,
-    "date": "",
-    "log_sha": "E4-NOT-RUN",
-    "observed": {},
-    "info_newline": None,
+    "run_id": 48501871506,
+    "date": "2026-12-10",
+    "log_sha": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+    "observed": {
+        "probe-plain": True,
+        "probe-dotdir": True,
+        "probe-dotleaf": True,
+        "probe-exact-hit": True,
+        "probe-none": False,
+        "probe-none-dir": False,
+        "probe-boundary": False,
+        "probe-exact-prefix": False,
+    },
+    "info_newline": False,
 }
 
 LIVE_FILTER = ".github/ci-paths.yml"
