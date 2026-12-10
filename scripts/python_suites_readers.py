@@ -563,8 +563,9 @@ def _str_list(value):
     return isinstance(value, list) and all(isinstance(d, str) for d in value)
 
 
-def _task_table(tasks, name, allowed, problems):
-    """`tasks[name]` when it is a table within `allowed` keys, else None (each defect appended)."""
+def _task_table(tasks, name, allowed, problems, run=None):
+    """`tasks[name]` when it is a table, else None; each defect is appended: a key outside `allowed`, and
+    (when `run` is given) a `run` that is not exactly `run`."""
     t = tasks.get(name)
     label = "[tasks.%s]" % name
     if not isinstance(t, dict):
@@ -572,6 +573,8 @@ def _task_table(tasks, name, allowed, problems):
         return None
     for k in sorted(set(t) - allowed):
         problems.append("%s has key %r outside %s" % (label, k, sorted(allowed)))
+    if run is not None and t.get("run") != run:
+        problems.append("%s.run is not the string %r" % (label, run))
     return t
 
 
@@ -606,35 +609,25 @@ def mise_problems(text):
     tasks = doc.get("tasks")
     if not isinstance(tasks, dict):
         return problems + ["[tasks] is not a table"]
-    ci = _task_table(tasks, "ci", CI_TASK_KEYS, problems)
-    if ci is not None and ci.get("run") != CI_RUN:
-        problems.append("[tasks.ci].run is not the string %r" % CI_RUN)
-    full = _task_table(tasks, "ci-full", CI_FULL_TASK_KEYS, problems)
-    if full is not None:
-        if full.get("run") != CI_RUN:
-            problems.append("[tasks.ci-full].run is not the string %r" % CI_RUN)
-        if full.get("env") != CI_FULL_ENV:
-            problems.append("[tasks.ci-full].env is not exactly %r" % CI_FULL_ENV)
+    _task_table(tasks, "ci", CI_TASK_KEYS, problems, run=CI_RUN)
+    full = _task_table(tasks, "ci-full", CI_FULL_TASK_KEYS, problems, run=CI_RUN)
+    if full is not None and full.get("env") != CI_FULL_ENV:
+        problems.append("[tasks.ci-full].env is not exactly %r" % CI_FULL_ENV)
     name = "[tasks.%s]" % CI_RUN_TASK
     cr = _task_table(tasks, CI_RUN_TASK, CI_RUN_TASK_KEYS, problems)
     if cr is not None:
         deps = cr.get("depends")
         if not (_str_list(deps) and all(r in deps for r in CI_RUN_REQUIRED)):
             problems.append("%s.depends is not a list of strings containing %s" % (name, ", ".join('"%s"' % r for r in CI_RUN_REQUIRED)))
-    gated = _task_table(tasks, "ci-gated", CI_GATED_TASK_KEYS, problems)
-    if gated is not None and gated.get("run") != CI_GATED_RUN:
-        problems.append("[tasks.ci-gated].run is not the string %r" % CI_GATED_RUN)
-    rust = _task_table(tasks, "ci-rust", CI_RUST_TASK_KEYS, problems)
+    _task_table(tasks, "ci-gated", CI_GATED_TASK_KEYS, problems, run=CI_GATED_RUN)
+    rust = _task_table(tasks, "ci-rust", CI_RUST_TASK_KEYS, problems, run=CI_RUST_RUN)
     if rust is not None:
-        if rust.get("run") != CI_RUST_RUN:
-            problems.append("[tasks.ci-rust].run is not the string %r" % CI_RUST_RUN)
         if rust.get("wait_for") != CI_RUST_WAIT_FOR:
             problems.append("[tasks.ci-rust].wait_for is not exactly %r" % CI_RUST_WAIT_FOR)
-        if not (_str_list(rust.get("depends")) and rust.get("depends")):
+        deps = rust.get("depends")
+        if not (_str_list(deps) and deps):
             problems.append("[tasks.ci-rust].depends is not a non-empty list of strings")
-    tt = _task_table(tasks, "tools-test", TOOLS_TEST_TASK_KEYS, problems)
-    if tt is not None and tt.get("run") != TOOLS_TEST_RUN:
-        problems.append("[tasks.tools-test].run is not the string %r" % TOOLS_TEST_RUN)
+    _task_table(tasks, "tools-test", TOOLS_TEST_TASK_KEYS, problems, run=TOOLS_TEST_RUN)
     return problems
 
 

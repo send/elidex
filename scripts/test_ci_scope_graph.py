@@ -12,13 +12,11 @@ from __future__ import annotations
 import ast
 import functools
 import re
-import subprocess
 import tomllib
 import unittest
 
 from test_ci_paths_complement import (
     REPO,
-    ListingError,
     _hit,
     _no_reason,
     _read_live,
@@ -238,6 +236,12 @@ def p5_problems(mise_text, tracked, read, ls, members=UNGATED_MEMBERS):
     """P5: every file an ungated local task runs names neither cargo nor `target/`. A `.py` file is read by
     its string constants, anything else by its non-comment lines."""
     population, out = p5_population(mise_text, tracked, ls, members)
+    return out + p5_file_problems(population, read)
+
+
+def p5_file_problems(population, read):
+    """The P5 problems of the files of a population (see `p5_problems`)."""
+    out = []
     for path, why in sorted(population.items()):
         try:
             hits = p5_python_hits(read(path)) if path.endswith(".py") else p5_shell_hits(read(path))
@@ -247,13 +251,6 @@ def p5_problems(mise_text, tracked, read, ls, members=UNGATED_MEMBERS):
         for n, line in hits:
             out.append("%s:%d (%s) uses cargo or target/: %r" % (path, n, why, line))
     return out
-
-
-def ls_pathspec(pathspec):
-    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", pathspec], capture_output=True, check=False)
-    if r.returncode != 0:
-        raise ListingError("git ls-files %r exited %d" % (pathspec, r.returncode))
-    return [p.decode("utf-8", "surrogateescape") for p in r.stdout.split(b"\0") if p]
 
 
 # ----------------------------------------------------------------------------------------------
@@ -295,9 +292,9 @@ class TestLiveScope(unittest.TestCase):
 
     def test_P5_ungated_tasks_use_neither_cargo_nor_target(self):
         mise = _read_live("mise.toml")
-        self.assertEqual(p5_problems(mise, self.paths, self.read, ls_pathspec), [])
-        population, problems = p5_population(mise, self.paths, ls_pathspec)
+        population, problems = p5_population(mise, self.paths, tracked_paths)
         self.assertEqual(problems, [])
+        self.assertEqual(p5_file_problems(population, self.read), [])
         # Known hits: the entries are derived from `mise.toml`, and the members are listed.
         self.assertEqual(population["scripts/trip-wires.sh"], "entry of trip-wires")
         self.assertEqual(population["scripts/python-suites.sh"], "entry of tools-test")
@@ -309,7 +306,6 @@ class TestLiveScope(unittest.TestCase):
         # The tools-test pathspec is the driver's own.
         self.assertIn(DRIVER_PATHSPEC_LINE, self.read(DRIVER).split("\n"))
         self.assertEqual(DRIVER_PATHSPEC_LINE, 'MEMBER_PATHSPEC = "%s"' % UNGATED_MEMBERS["tools-test"])
-
 
 
 # ----------------------------------------------------------------------------------------------
@@ -510,7 +506,6 @@ class TestP5(unittest.TestCase):
         got = self.p5(self.mise(trip='file = "scripts/trip-wires.sh"'))
         self.assertEqual(len(got), 1, got)
         self.assertIn("`file`", got[0])
-
 
 
 if __name__ == "__main__":

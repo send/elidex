@@ -120,8 +120,8 @@ def parse_ls_files(returncode, stdout):
     return paths
 
 
-def tracked_paths():
-    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, check=False)
+def tracked_paths(*pathspec):
+    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", *pathspec], capture_output=True, check=False)
     return parse_ls_files(r.returncode, r.stdout)
 
 
@@ -388,7 +388,6 @@ def p3_problems(text, filters, tracked, read, closures=None):
             if not _hit(filters[key], p):
                 out.append("job %s (key %s) reads %r (named in %s), which the %s list does not hit" % (job, key, p, src, key))
     return out
-
 
 
 # ----------------------------------------------------------------------------------------------
@@ -815,7 +814,6 @@ class TestSyntheticRed(unittest.TestCase):
     def test_rust_literals_lines(self):
         lits = rust_literals('let a = "x";\n// "no"\nlet b = br#"y"z"#;\nlet c = b"w";\n')
         self.assertEqual([(l, n) for l, n, _ in lits], [("x", 1), ('y"z', 3), ("w", 4)])
-
 
 
 if __name__ == "__main__":
