@@ -122,12 +122,16 @@ class Repo:
     def seed(self):
         return self.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "crates/x.rs": "0\n", "doc.md": "0\n", "other.rs": "0\n"})
 
-    def feature(self):
-        """Seed, set `L` to the seed and check out `feat` from it; returns the seed."""
-        F = self.seed()
+    def seed_feat(self, files=None):
+        """Commit `F` (`seed()`'s files when `files` is None), set `L` to it and check out `feat` from it;
+        returns it."""
+        F = self.seed() if files is None else self.commit("F", files)
         self.set_local(F)
         self.git("checkout", "-q", "-b", "feat")
         return F
+
+    def feature(self):
+        return self.seed_feat()
 
     def decide(self, env=None):
         return ci_scope.decide(self.root, self.env if env is None else env)
@@ -138,6 +142,23 @@ class Repo:
     def github(self):
         """The PR's file list: the three-dot diff against the GitHub main (`main`)."""
         return {p for p in self.out("diff", "--name-only", "main...HEAD").split("\n") if p}
+
+
+def fake_tool(bindir, name, log=None, status=0, version=None, version_status=0):
+    """A fake executable `name` in `bindir`: with `version` it answers `--version` with that line (exit
+    `version_status`, not logged), else it appends its argv to `log` (when given) and exits `status`."""
+    os.makedirs(bindir, exist_ok=True)
+    lines = ["#!/bin/sh"]
+    if version is not None:
+        lines.append('case "$1" in --version) echo "%s"; exit %d;; esac' % (version, version_status))
+    if log is not None:
+        lines.append('echo "$@" >> "%s"' % log)
+    lines.append("exit %d" % status)
+    path = os.path.join(bindir, name)
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o755)
+    return path
 
 
 class Tmp(unittest.TestCase):
@@ -432,9 +453,7 @@ class TestS5Decide(Tmp):
 
     def ready(self, name="r", filter_text=FILTER, **kw):
         r = self.repo(name, **kw)
-        r.commit("F", {FILTER_PATH: filter_text, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n", "mise.toml": "0\n"})
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
+        r.seed_feat({FILTER_PATH: filter_text, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n", "mise.toml": "0\n"})
         return r
 
     def reason(self, r, env=None):
@@ -756,11 +775,8 @@ class TestS7Launcher(Tmp):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir, exist_ok=True)
         log = os.path.join(self.tmp, "mise-argv")
-        path = os.path.join(bindir, "mise")
-        with open(path, "w") as f:
-            # `--version` is the notice's probe (S16), not a task: it is answered and not logged.
-            f.write('#!/bin/sh\ncase "$1" in --version) echo "2026.12.5 macos-arm64 (2026-12-01)"; exit 0;; esac\necho "$@" >> "%s"\nexit %d\n' % (log, status))
-        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        # `--version` is the notice's probe (S16), not a task: it is answered and not logged.
+        fake_tool(bindir, "mise", log=log, status=status, version="2026.12.5 macos-arm64 (2026-12-01)")
         link = os.path.join(bindir, "python3")
         if not os.path.exists(link):
             os.symlink(sys.executable, link)
@@ -773,9 +789,7 @@ class TestS7Launcher(Tmp):
 
     def ready(self, name, change):
         r = self.repo(name)
-        r.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n"})
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
+        r.seed_feat({FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n"})
         r.commit("c", change)
         return r
 
@@ -842,10 +856,7 @@ class TestS9Isolation(Tmp):
                     ci_scope.run_decision(clean, dict(r.env), runner)
                 self.assertEqual(runner.calls, [], value)  # S6 (docs only: nothing started)
                 bindir = os.path.join(self.tmp, "bin-" + value)
-                os.makedirs(bindir)
-                with open(os.path.join(bindir, "mise"), "w") as f:
-                    f.write("#!/bin/sh\nexit 0\n")
-                os.chmod(os.path.join(bindir, "mise"), 0o755)
+                fake_tool(bindir, "mise")
                 os.symlink(sys.executable, os.path.join(bindir, "python3"))
                 env = dict(r.env, PATH=bindir + os.pathsep + r.env["PATH"])
                 p = subprocess.run(["bash", os.path.join(REPO, "scripts", "ci-scope.sh"), "--root", r.root], env=env,

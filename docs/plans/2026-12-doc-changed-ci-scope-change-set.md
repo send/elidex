@@ -14,8 +14,24 @@
 - S7 の fake `mise` は `--version` を答えて log に書かない (版の検出が毎回それを起こすので。実物の形 `<version> <os-arch> (<date>)` の出力)。
 - `doc-changed.sh` は repo の root を自分の path から引く (`scripts/ci-scope.sh` と同じ作法) ので、S14 は script と 2 つの module を scratch の repo にコピーして走らせる。scratch の seed に `.gitignore` (`__pycache__/`) を置く (CLI の bytecode が変更集合に入るため)。
 - `[tasks.ci-gated]` の comment も変更集合の置き場を指すよう直した (§6 の `[tasks.doc]` に加えて)。
-- `scripts/test_ci_scope_graph.py` の P5 の既知の hit (`doc-changed.sh` の cargo の行) は `[57, 67, 69, 84, 88]` に変わった。
+- `scripts/test_ci_scope_graph.py` の P5 の既知の hit (`doc-changed.sh` の cargo の行) は `[37, 57, 76]` に変わった (pre-push /simplify の後)。
 - `.github/workflows/ci.yml` の `tools-test` の timeout の導出 comment は触っていない (member が 3 つ増えた。実測は着地の run で取る、driver)。
+
+**pre-push /simplify** (decisions fixed before the edit; applied in the commits after d95d00bc):
+
+| # | Item | Disposition |
+|---|------|-------------|
+| 1 | `doc-changed.sh`: one command substitution for the change set + status; no temp files, trap, or reason re-parse; `[doc]` line on the full path is `[doc] running full workspace doc`; S14 and this memo updated | adopted |
+| 2 | `doc-changed.sh`: no `case "$src"` absolutization; `root="$(cd -P "$(dirname "$0")/.." && pwd)"`; `--root` dropped (the CLI's default is the same directory) | adopted |
+| 3 | `doc-changed.sh`: `full()` for the three full-workspace sites; P5's known-hit lines updated | adopted |
+| 4 | `ci_scope.py`: `announce(d, note)` for `--print` and `run_decision` | adopted |
+| 5 | `MISE_HIDE_UPDATE_WARNING` on the `mise --version` probe | skipped: E-v measured a 12 ms median over 10 runs, nothing to gain |
+| 6 | `test_ci_change_set.py`: `Tmp` subclasses `test_ci_scope.Tmp` and reuses `repo()` | adopted |
+| 7 | `Repo.seed_feat(files)` for the repeated seed / `set_local` / `checkout -b feat` block | adopted |
+| 8 | `fake_tool(bindir, name, log, status, version)` for the three fake tools (plus a `version_status` argument for the failing-mise control) | adopted |
+| 9 | S16 failing-mise control built with `version_status` instead of write-then-overwrite | adopted |
+| 10 | `test_ci_change_set.py` docstring: S16 lives in `test_ci_scope_mise_note.py` | adopted |
+| 11 | the duplicated `== 2` / `== EXIT_RED` check | skipped: it pins the plan's "same value" contract |
 
 **Lens** (PM 1692 と補足):
 - *One issue, one way*: 「変わった」の定義を 1 か所 (§4.1 の `scripts/ci_change_set.py`) に置き、`ci_scope.py` と `doc-changed.sh` の両方がそれを使う。`git status --porcelain` の 2 つ目の定義を消す。
@@ -80,7 +96,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 
 ### 4.4 `doc-changed.sh` の形
 
-`set -e` の下で `ci_change_set.py` を一時 file に出して status を取り (pipe にすると status が消える)、0 → `tr '\0' '\n'` で行にして §4.3 の対応、3 → stderr の理由を `[doc] FULL (<reason>) -- running full workspace doc` に載せて workspace 全体、それ以外 → その status で終わる。irregular な名前 (行末の文字を含む) は 3 になるので、0 の時の path は改行を含まない。header の comment は R11 の経路 (commit 済みの変更も数える) と §4.2 の表への pointer に直す。
+`set -e` の下で `CHANGED="$(python3 ci_change_set.py | tr '\0' '\n'; exit "${PIPESTATUS[0]}")" || status=$?` の 1 つの command substitution で変更集合と status を取る (pipe の status は subshell が `PIPESTATUS[0]` で出し直す。CLI の stderr の 1 行 `ci-change-set: FULL -- <reason>` はそのまま terminal に出る)。0 → 行にして §4.3 の対応、3 → `[doc] running full workspace doc` (理由は直上の CLI の stderr の行) で workspace 全体、それ以外 → その status で終わる。workspace 全体の 3 箇所は 1 つの `full()` に寄せる。irregular な名前 (行末の文字を含む) は 3 になるので、0 の時の path は改行を含まない。header の comment は R11 の経路 (commit 済みの変更も数える) と §4.2 の表への pointer に直す。
 
 ### 4.5 Python 3.9 (決定 3)
 

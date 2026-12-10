@@ -1,6 +1,7 @@
 """Controls S13-S15 for `scripts/ci_change_set.py` and `scripts/doc-changed.sh` (plan of record:
-docs/plans/2026-12-doc-changed-ci-scope-change-set.md, 5.1). S4/S5 (the change set's rows) and S16
-(the mise version note) are in `scripts/test_ci_scope.py`, whose `Repo` is used here.
+docs/plans/2026-12-doc-changed-ci-scope-change-set.md, 5.1). S4/S5 (the change set's rows) are in
+`scripts/test_ci_scope.py`, whose `Repo` is used here; S16 (the mise version note) is in
+`scripts/test_ci_scope_mise_note.py`.
 
 Every process a control starts is `git`, the CLI, or `scripts/doc-changed.sh` run on a scratch copy of
 itself, with a fake `cargo` on PATH that records its argv (no real cargo, no `mise`). The name of the fake
@@ -36,19 +37,13 @@ def live(rel):
         return f.read()
 
 
-class Tmp(unittest.TestCase):
-    def setUp(self):
-        self._td = tempfile.TemporaryDirectory()
-        self.addCleanup(self._td.cleanup)
-        self.tmp = os.path.realpath(self._td.name)
-        self.n = 0
-
+class Tmp(base.Tmp):
     def repo(self):
         """A scratch repository whose seed commit holds the filter, one crate and the live copies of the
         script and its two modules; `origin/main` is the seed, the checkout is on `feat`."""
-        self.n += 1
-        r = base.Repo(self.tmp, "r%d" % self.n)
-        r.commit("F", {
+        self.n = getattr(self, "n", 0) + 1
+        r = super().repo("r%d" % self.n)
+        r.seed_feat({
             base.FILTER_PATH: base.FILTER,
             CRATE + "/Cargo.toml": CRATE_MANIFEST,
             CRATE + "/src/lib.rs": "0\n",
@@ -60,8 +55,6 @@ class Tmp(unittest.TestCase):
             "scripts/ci_change_set.py": live("scripts/ci_change_set.py"),
             "scripts/ci_paths.py": live("scripts/ci_paths.py"),
         })
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
         return r
 
 
@@ -135,9 +128,7 @@ class TestS14DocChanged(Tmp):
         bindir = os.path.join(self.tmp, "bin%d" % self.n)
         os.makedirs(bindir, exist_ok=True)
         log = os.path.join(self.tmp, "argv%d" % self.n)
-        with open(os.path.join(bindir, CG), "w") as f:
-            f.write('#!/bin/sh\necho "$@" >> "%s"\nexit 0\n' % log)
-        os.chmod(os.path.join(bindir, CG), 0o755)
+        base.fake_tool(bindir, CG, log=log)
         link = os.path.join(bindir, "python3")
         if not os.path.exists(link):
             os.symlink(sys.executable, link)
@@ -170,13 +161,14 @@ class TestS14DocChanged(Tmp):
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         status, out, err, calls = self.run_doc(r, ELIDEX_CI_SCOPE="full")
         self.assertEqual((status, calls), (0, [WORKSPACE]), err)
-        self.assertIn("[doc] FULL (ELIDEX_CI_SCOPE=full) -- running full workspace doc", out)
+        self.assertIn("[doc] running full workspace doc", out)
+        self.assertIn("ci-change-set: FULL -- ELIDEX_CI_SCOPE=full", err)  # the reason is the CLI's own line
 
     def test_an_empty_set_documents_the_workspace(self):
         r = self.repo()
         status, out, err, calls = self.run_doc(r)
         self.assertEqual((status, calls), (0, [WORKSPACE]), err)
-        self.assertIn("the change set is empty", out)
+        self.assertIn("the change set is empty", err)
 
     def test_a_workspace_wide_input_next_to_a_crate_documents_the_workspace(self):
         for name in GO_FULL:
@@ -210,10 +202,8 @@ class TestS14DocChanged(Tmp):
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         bindir = os.path.join(self.tmp, "nopy")
         os.makedirs(bindir)
-        with open(os.path.join(bindir, CG), "w") as f:
-            f.write("#!/bin/sh\necho ran >> %s\n" % os.path.join(self.tmp, "ran"))
-        os.chmod(os.path.join(bindir, CG), 0o755)
-        for tool in ("bash", "mktemp", "tr", "sed", "head", "cat", "rm", "dirname", "basename", "grep", "sort", "awk", "printf"):
+        base.fake_tool(bindir, CG, log=os.path.join(self.tmp, "ran"))
+        for tool in ("bash", "tr", "dirname", "grep", "sort", "awk", "printf"):
             found = shutil.which(tool, path="/usr/bin:/bin")
             if found and not os.path.exists(os.path.join(bindir, tool)):
                 os.symlink(found, os.path.join(bindir, tool))

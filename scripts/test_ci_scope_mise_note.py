@@ -13,7 +13,7 @@ import shutil
 import unittest
 
 import ci_scope
-from test_ci_scope import FILTER_PATH, FILTER, REPO, Runner, Tmp
+from test_ci_scope import FILTER_PATH, FILTER, REPO, Runner, Tmp, fake_tool
 
 MEASURED = "2026.12.5"
 MISE_TOML = 'min_version = "%s"\n\n[tasks.x]\nrun = "y"\nmin_version = "9.9.9"\n' % MEASURED
@@ -25,22 +25,18 @@ class TestS16MiseVersionNote(Tmp):
 
     def ready(self, name="n"):
         r = self.repo(name)
-        r.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "mise.toml": MISE_TOML})
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
+        r.seed_feat({FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "mise.toml": MISE_TOML})
         r.commit("c", {"doc.md": "1\n"})
         return r
 
-    def bindir(self, name, version_output):
-        """A PATH directory with `git` and, when `version_output` is not None, a fake `mise`."""
+    def bindir(self, name, version_output, version_status=0):
+        """A PATH directory with `git` and, when `version_output` is not None, a fake `mise` (it answers
+        `--version` with that line and exits `version_status`; any other call exits 9)."""
         d = os.path.join(self.tmp, "bin-" + name)
         os.makedirs(d)
         os.symlink(shutil.which("git", path=os.environ.get("PATH")), os.path.join(d, "git"))
         if version_output is not None:
-            path = os.path.join(d, "mise")
-            with open(path, "w") as f:
-                f.write('#!/bin/sh\ncase "$1" in --version) echo "%s"; exit 0;; esac\nexit 9\n' % version_output)
-            os.chmod(path, 0o755)
+            fake_tool(d, "mise", status=9, version=version_output, version_status=version_status)
         return d
 
     def run_main(self, r, bindir, extra=()):
@@ -79,11 +75,8 @@ class TestS16MiseVersionNote(Tmp):
 
     def test_an_empty_or_failing_mise_is_unknown(self):
         r = self.ready()
-        for name, out in (("empty", ""), ("fail", None)):
-            d = self.bindir(name, "x" if out is None else out)
-            if out is None:
-                with open(os.path.join(d, "mise"), "w") as f:
-                    f.write("#!/bin/sh\necho %s\nexit 1\n" % MEASURED)
+        for name, out, status in (("empty", "", 0), ("fail", MEASURED, 1)):
+            d = self.bindir(name, out, status)
             lines = self.run_main(r, d)[1]
             self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, (name, lines))
 

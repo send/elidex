@@ -183,12 +183,16 @@ def mise_version_note(root, env):
     )
 
 
-def run_decision(d, env, runner=ci_lock.run, note=None):
-    """Print the decision (and the note, if any), then start the selected tasks as one child; return the
-    exit status."""
+def announce(d, note):
+    """Print the decision line and the note, if any."""
     say(decision_line(d))
     if note:
         say(note)
+
+
+def run_decision(d, env, runner=ci_lock.run, note=None):
+    """Announce the decision, then start the selected tasks as one child; return the exit status."""
+    announce(d, note)
     skips, tasks = plan(d)
     for s in skips:
         say(s)
@@ -225,9 +229,7 @@ def main(args, environ, runner=ci_lock.run):
         return EXIT_RED
     note = mise_version_note(root, env)
     if only_print:
-        say(decision_line(d))
-        if note:
-            say(note)
+        announce(d, note)
         return 0
     return run_decision(d, env, runner, note)
 

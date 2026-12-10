@@ -24,40 +24,30 @@
 #
 # Invoked explicitly via bash so Windows contributors get a clear
 # "bash: command not found" message instead of a confusing
-# partial-execute failure. `set -e` catches command failures; the
-# change set goes through a file, not a pipe, so its exit status is not
-# lost.
+# partial-execute failure. `set -e` catches command failures.
 
 set -e
 
 # An exported CDPATH makes `cd` print the directory and can pick a different one.
 unset CDPATH
-src="$0"
-case "$src" in
-  /*) ;;
-  *) src="$(cd -P "$(dirname "$src")" && pwd)/$(basename "$src")" ;;
-esac
-root="$(cd -P "$(dirname "$src")/.." && pwd)"
+root="$(cd -P "$(dirname "$0")/.." && pwd)"
 
-tmp="$(mktemp)"
-trap 'rm -f "$tmp" "$tmp.err"' EXIT
+full() {
+  echo "[doc] ${1:+$1 -- }running full workspace doc"
+  exec cargo doc --workspace --no-deps --all-features
+}
 
+# The subshell re-exits with the CLI's own status (`tr` would hide it);
+# its stderr line (`ci-change-set: FULL -- <reason>`) reaches the terminal
+# as is. Status 0 output has no newline (`ci_paths.irregular` sends line
+# terminators to Full), so NUL -> LF loses nothing.
 status=0
-python3 "$root/scripts/ci_change_set.py" --root "$root" >"$tmp" 2>"$tmp.err" || status=$?
-CHANGED="$(tr '\0' '\n' <"$tmp")"
-ERR="$(cat "$tmp.err")"
-# `exec` below skips the EXIT trap, so the files go now.
-rm -f "$tmp" "$tmp.err"
+CHANGED="$(python3 "$root/scripts/ci_change_set.py" | tr '\0' '\n'; exit "${PIPESTATUS[0]}")" || status=$?
 
 case "$status" in
   0) ;;
-  3)
-    reason="$(printf '%s\n' "$ERR" | sed -n 's/^ci-change-set: FULL -- //p' | head -n 1)"
-    echo "[doc] FULL ($reason) -- running full workspace doc"
-    exec cargo doc --workspace --no-deps --all-features
-    ;;
+  3) full ;;
   *)
-    printf '%s\n' "$ERR" >&2
     echo "[doc] ci_change_set.py exited $status -- no doc run" >&2
     exit "$status"
     ;;
@@ -65,8 +55,7 @@ esac
 
 # Inputs of every crate's rustdoc: a change to one is a change to all of them.
 if printf '%s\n' "$CHANGED" | grep -qxE 'Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/config(\.toml)?|mise\.toml'; then
-  echo "[doc] a workspace-wide rustdoc input changed -- running full workspace doc"
-  exec cargo doc --workspace --no-deps --all-features
+  full "a workspace-wide rustdoc input changed"
 fi
 
 CHANGED_CRATES=$(printf '%s\n' "$CHANGED" | grep -oE '^crates/[^/]+/[^/]+' | sort -u || true)
@@ -80,8 +69,7 @@ for crate_dir in $CHANGED_CRATES; do
 done
 
 if [ -z "$PKGS" ]; then
-  echo "[doc] no workspace members in changed paths -- running full workspace doc"
-  exec cargo doc --workspace --no-deps --all-features
+  full "no workspace members in changed paths"
 fi
 
 echo "[doc] documenting changed crates:$PKGS"
