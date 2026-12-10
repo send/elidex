@@ -31,16 +31,16 @@ use crate::hash::HashAlgorithm;
 use crate::jwk::{self, JsonWebKey};
 use crate::key::{normalize_usages, CryptoKeyData, KeyMaterial, KeyType, KeyUsage};
 use crate::ops::{format_data_mismatch, ExportedKey, KeyData, KeyFormat};
-use crate::rng::{RngFailure, TryClosureRng};
+use crate::rng::{RngFailure, TryClosureRng, DRAW_BUDGET_EXHAUSTED};
 
 mod components;
 use components::{
     b64, component_octets, crt_values, decode_public_pair, decode_rsa_pkcs8, decode_rsa_spki,
-    decode_uint, encode_rsa_pkcs8, private_key_from_parts, public_key_from_parts, DecodeError,
-    PrivateParts,
+    decode_uint, encode_rsa_pkcs8, private_key_from_parts, public_key_from_parts, CrtValues,
+    DecodeError, PrivateParts,
 };
 
-mod recover;
+pub(crate) mod recover;
 
 mod keygen_params;
 pub(crate) use keygen_params::{
@@ -184,7 +184,7 @@ pub(crate) fn import(
             // §20.9.4 pkcs8: a private-only format.
             validate_import_usages(variant, KeyType::Private, &usages)?;
             let privkey = parse_pkcs8(&der)?;
-            private_imported(&privkey)?
+            private_imported(&privkey, &private_crt(&privkey)?)?
         }
         (KeyFormat::Jwk, KeyData::Jwk(jwk)) => {
             import_jwk(variant, hash, extractable, &usages, &jwk, fill_random)?
@@ -291,12 +291,20 @@ fn public_imported(pubkey: &PublicKey) -> Result<Imported, AlgorithmError> {
     })
 }
 
+/// The CRT values of a validated private key, computed once per import /
+/// generate and shared by the JWK consistency check and the PKCS#8 encoder.
+/// `None` is impossible for a validated key (a prime not invertible modulo
+/// another), so it is reported as the encoder's own failure.
+fn private_crt(privkey: &PrivateKey) -> Result<CrtValues, AlgorithmError> {
+    crt_values(privkey).ok_or_else(|| data("RSA private key cannot be encoded"))
+}
+
 /// Build the [`Imported`] facts for a private key: the canonical PKCS#8
 /// ([`encode_rsa_pkcs8`], version multi for more than two primes) + derived
 /// SPKI DER.
-fn private_imported(privkey: &PrivateKey) -> Result<Imported, AlgorithmError> {
+fn private_imported(privkey: &PrivateKey, crt: &CrtValues) -> Result<Imported, AlgorithmError> {
     let private_pkcs8_der =
-        encode_rsa_pkcs8(privkey).map_err(|()| data("RSA private key cannot be encoded"))?;
+        encode_rsa_pkcs8(privkey, crt).map_err(|()| data("RSA private key cannot be encoded"))?;
     let public_spki_der = encode_spki(privkey.as_public_key())?;
     Ok(Imported {
         key_type: KeyType::Private,
@@ -400,8 +408,9 @@ fn import_jwk(
             // import + silently re-export with repaired values.  RFC 7518 §6.3.2
             // defines those members as part of the private key, so reject
             // inconsistent material as a DataError rather than repairing it.
-            validate_jwk_crt(jwk, &privkey, max_octets)?;
-            private_imported(&privkey)
+            let crt = private_crt(&privkey)?;
+            validate_jwk_crt(jwk, &crt, max_octets)?;
+            private_imported(&privkey, &crt)
         }
         KeyType::Secret => unreachable!("RSA keys are never secret"),
     }
@@ -472,13 +481,12 @@ fn jwk_primes(
 #[allow(clippy::similar_names)]
 fn validate_jwk_crt(
     jwk: &JsonWebKey,
-    privkey: &PrivateKey,
+    crt: &CrtValues,
     max_octets: usize,
 ) -> Result<(), AlgorithmError> {
     if jwk.dp.is_none() {
         return Ok(());
     }
-    let crt = crt_values(privkey).ok_or_else(key_inaccessible)?;
     let same = |member: Option<&str>, name: &str, expected: &BoxedUint| {
         let supplied = decode_component(member, name, max_octets)?;
         if supplied == *expected {
@@ -616,7 +624,7 @@ where
     };
     // The canonical DER + the actual modulus length / exponent for the key's
     // `[[algorithm]]` (the rsa crate generates a two-prime key).
-    let imported = private_imported(&privkey)?;
+    let imported = private_imported(&privkey, &private_crt(&privkey)?)?;
     let KeyMaterial::Rsa {
         public_spki_der,
         private_pkcs8_der,
@@ -850,9 +858,7 @@ fn rsa_error(err: &rsa::Error, rng: &mut TryClosureRng<'_>, other: &str) -> Algo
     }
     match rng.take_error() {
         Some(RngFailure::Seam(seam_error)) => seam_error,
-        Some(RngFailure::DrawBudgetExhausted) => {
-            operation("RSA key generation exceeded its random-draw budget")
-        }
+        Some(RngFailure::DrawBudgetExhausted) => operation(DRAW_BUDGET_EXHAUSTED),
         None => operation("the RSA random-number generator failed"),
     }
 }

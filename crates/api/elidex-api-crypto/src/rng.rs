@@ -26,6 +26,10 @@
 
 use crate::error::AlgorithmError;
 
+/// The one message of the exhausted-budget event (the adapter's own error and
+/// the [`RngFailure::DrawBudgetExhausted`] mapping of the callers).
+pub(crate) const DRAW_BUDGET_EXHAUSTED: &str = "the random-draw budget is exhausted";
+
 /// Why a [`TryClosureRng`] draw failed (the first failure, read back with
 /// [`TryClosureRng::take_error`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +89,7 @@ impl<'a> TryClosureRng<'a> {
         self.draws = self.draws.saturating_add(1);
         if self.budget.is_some_and(|budget| self.draws > budget) {
             self.failure.get_or_insert(RngFailure::DrawBudgetExhausted);
-            return Err(AlgorithmError::Operation(
-                "the random-draw budget is exhausted".to_string(),
-            ));
+            return Err(AlgorithmError::Operation(DRAW_BUDGET_EXHAUSTED.to_string()));
         }
         (self.fill)(dst).inspect_err(|e| {
             self.failure
@@ -104,15 +106,11 @@ impl rand_core::TryRng for TryClosureRng<'_> {
     type Error = AlgorithmError;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut buf = [0u8; 4];
-        self.draw(&mut buf)?;
-        Ok(u32::from_le_bytes(buf))
+        rand_core::utils::next_word_via_fill(self)
     }
 
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut buf = [0u8; 8];
-        self.draw(&mut buf)?;
-        Ok(u64::from_le_bytes(buf))
+        rand_core::utils::next_word_via_fill(self)
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {

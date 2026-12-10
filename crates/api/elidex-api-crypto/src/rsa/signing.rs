@@ -22,7 +22,34 @@ use crate::hash::HashAlgorithm;
 use crate::key::CryptoKeyData;
 use crate::rng::TryClosureRng;
 
+use super::components::component_octets;
 use super::{operation, reconstruct_private, reconstruct_public, require_public, rsa_error};
+
+/// Run `$body` with the type alias `$d` bound to the digest type of `$hash` —
+/// the one hash dispatch of RSA-PSS sign and verify (the same shape as the
+/// `with_curve!` macro of `ec.rs`).
+macro_rules! with_pss_digest {
+    ($hash:expr, $d:ident => $body:expr) => {
+        match $hash {
+            HashAlgorithm::Sha1 => {
+                type $d = Sha1;
+                $body
+            }
+            HashAlgorithm::Sha256 => {
+                type $d = Sha256;
+                $body
+            }
+            HashAlgorithm::Sha384 => {
+                type $d = Sha384;
+                $body
+            }
+            HashAlgorithm::Sha512 => {
+                type $d = Sha512;
+                $body
+            }
+        }
+    };
+}
 
 /// RSA `sign` (WebCrypto §20.9.1 RSASSA-PKCS1-v1_5 / §21.4.1 RSA-PSS): digest
 /// `message` with the key's `hash` (carried on `[[algorithm]]`, §20.7), then
@@ -75,16 +102,12 @@ where
             // 2, so any saltLength past the modulus byte size is certainly invalid
             // — reject those up front here; the rsa crate still rejects the narrow,
             // alloc-bounded window just below the ceiling as an OperationError.
-            let modulus_bytes = privkey.n().bit_width_vartime().div_ceil(8) as usize;
+            let modulus_bytes = component_octets(privkey.n().as_ref());
             if salt_len > modulus_bytes {
                 return Err(operation("RSA-PSS saltLength exceeds the modulus size"));
             }
-            let signed = match hash {
-                HashAlgorithm::Sha1 => sign_pss::<Sha1>(&privkey, &mut rng, salt_len, &digest),
-                HashAlgorithm::Sha256 => sign_pss::<Sha256>(&privkey, &mut rng, salt_len, &digest),
-                HashAlgorithm::Sha384 => sign_pss::<Sha384>(&privkey, &mut rng, salt_len, &digest),
-                HashAlgorithm::Sha512 => sign_pss::<Sha512>(&privkey, &mut rng, salt_len, &digest),
-            };
+            let signed =
+                with_pss_digest!(hash, D => sign_pss::<D>(&privkey, &mut rng, salt_len, &digest));
             signed.map_err(|err| rsa_error(&err, &mut rng, "RSA-PSS signing failed"))
         }
         // RSA-OAEP (WebCrypto §22) is an encrypt-only family: it never reaches
@@ -121,18 +144,7 @@ pub(crate) fn verify(
             .is_ok(),
         RsaVariant::RsaPss => {
             let salt_len = pss_salt_len(salt_length)?;
-            match hash {
-                HashAlgorithm::Sha1 => verify_pss::<Sha1>(&pubkey, salt_len, &digest, signature),
-                HashAlgorithm::Sha256 => {
-                    verify_pss::<Sha256>(&pubkey, salt_len, &digest, signature)
-                }
-                HashAlgorithm::Sha384 => {
-                    verify_pss::<Sha384>(&pubkey, salt_len, &digest, signature)
-                }
-                HashAlgorithm::Sha512 => {
-                    verify_pss::<Sha512>(&pubkey, salt_len, &digest, signature)
-                }
-            }
+            with_pss_digest!(hash, D => verify_pss::<D>(&pubkey, salt_len, &digest, signature))
         }
         // RSA-OAEP (§22) is encrypt-only; it never reaches `verify` (guarded as
         // in `sign`).  Return an error rather than `unreachable!`.

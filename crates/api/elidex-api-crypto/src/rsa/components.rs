@@ -315,11 +315,10 @@ pub(super) fn crt_values(key: &PrivateKey) -> Option<CrtValues> {
 /// and export all produce the stored DER through here.
 // RFC 3447 §A.1.2 names (n, e, d, p, q, dP, dQ, qInv) — kept as the spec's single letters.
 #[allow(clippy::many_single_char_names)]
-pub(super) fn encode_rsa_pkcs8(key: &PrivateKey) -> Result<Vec<u8>, ()> {
+pub(super) fn encode_rsa_pkcs8(key: &PrivateKey, crt: &CrtValues) -> Result<Vec<u8>, ()> {
     fn uint(b: &[u8]) -> Result<UintRef<'_>, ()> {
         UintRef::new(b).map_err(|_| ())
     }
-    let crt = crt_values(key).ok_or(())?;
     let primes = key.primes();
     let bytes = |v: &BoxedUint| v.to_be_bytes();
     let (n, e, d) = (bytes(key.n().as_ref()), bytes(key.e()), bytes(key.d()));

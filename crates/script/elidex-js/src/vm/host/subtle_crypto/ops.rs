@@ -34,6 +34,12 @@ use super::marshal::{
 };
 use super::run_op;
 
+/// The VM entropy seam of the WebCrypto operations: fill `buf` from the OS
+/// CSPRNG, a failure being an OperationError.
+fn os_fill_random(buf: &mut [u8]) -> Result<(), AlgorithmError> {
+    getrandom::fill(buf).map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
+}
+
 /// Marshal an already-[`convert_algorithm_identifier`]-converted
 /// `AlgorithmIdentifier` and normalize it for `op` in one step (WebCrypto
 /// §18.4.4) — the marshal+normalize unit every operation native shares.
@@ -197,11 +203,8 @@ pub(super) fn native_subtle_crypto_generate_key(
         // fill ordering (§14.3.6 + the per-algorithm steps); the VM only
         // supplies entropy via the closure, so an invalid usage / zero length
         // rejects before any buffer is sized.
-        let generated = crypto::ops::generate_key(normalized, extractable, usages, |buf| {
-            getrandom::fill(buf)
-                .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
-        })
-        .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
+        let generated = crypto::ops::generate_key(normalized, extractable, usages, os_fill_random)
+            .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         match generated {
             // Symmetric (HMAC / AES): one `CryptoKey` wrapper (as before).
             crypto::GeneratedKey::Single(key_data) => {
@@ -265,12 +268,15 @@ pub(super) fn native_subtle_crypto_import_key(
 
         // The VM supplies entropy (as for generateKey): only an RSA private-key
         // JWK without its CRT members draws from it (prime-factor recovery).
-        let key =
-            crypto::ops::import_key(format, normalized, extractable, usages, key_data, |buf| {
-                getrandom::fill(buf)
-                    .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
-            })
-            .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
+        let key = crypto::ops::import_key(
+            format,
+            normalized,
+            extractable,
+            usages,
+            key_data,
+            os_fill_random,
+        )
+        .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         let id = ctx.vm.alloc_crypto_key(key);
         Ok(JsValue::Object(id))
     })
@@ -351,10 +357,7 @@ pub(super) fn native_subtle_crypto_sign(
             // HMAC / ECDSA draw nothing (ECDSA uses an RFC 6979 deterministic
             // nonce), but BOTH RSA families consume it — RSASSA-PKCS1-v1_5 blinds
             // the private-key exponentiation, RSA-PSS blinds + draws the salt.
-            crypto::ops::sign(normalized, key_data, &data, |buf| {
-                getrandom::fill(buf)
-                    .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
-            })
+            crypto::ops::sign(normalized, key_data, &data, os_fill_random)
         }
         .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         let buf = create_array_buffer_from_bytes(ctx.vm, signature);
@@ -606,10 +609,7 @@ pub(super) fn native_subtle_crypto_derive_key(
                 length_alg,
                 extractable,
                 usages,
-                |buf| {
-                    getrandom::fill(buf)
-                        .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
-                },
+                os_fill_random,
             )
         }
         .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
@@ -769,12 +769,15 @@ pub(super) fn native_subtle_crypto_unwrap_key(
         };
         // step 16: importKey(normalizedKeyAlgorithm, format, key, extractable,
         // usages) — also raises the step-17 empty-secret-usages SyntaxError.
-        let key =
-            crypto::ops::import_key(format, import_alg, extractable, usages, key_data, |buf| {
-                getrandom::fill(buf)
-                    .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
-            })
-            .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
+        let key = crypto::ops::import_key(
+            format,
+            import_alg,
+            extractable,
+            usages,
+            key_data,
+            os_fill_random,
+        )
+        .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         let id = ctx.vm.alloc_crypto_key(key);
         Ok(JsValue::Object(id))
     })
