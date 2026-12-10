@@ -760,6 +760,8 @@ class TestPathFilterPins(unittest.TestCase):
         self.assertOne(filter_workflow(CHANGES_OK.replace("filters: .github/ci-paths.yml", "filters: .github/other.yml")), "filters")
         inline = CHANGES_OK.replace("filters: .github/ci-paths.yml\n", "filters: |\n            rust:\n              - 'crates/**'\n")
         self.assertOne(filter_workflow(inline), "filters")
+        quoted = CHANGES_OK.replace("filters: .github/ci-paths.yml", "filters: '.github/ci-paths.yml'")
+        self.assertOne(filter_workflow(quoted), "filters")  # only the plain scalar is a path to dorny
         self.assertOne(filter_workflow(CHANGES_OK.replace("id: filter", "id: other")), "`id`")
 
     def test_G1d_outputs(self):

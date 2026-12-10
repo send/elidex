@@ -138,7 +138,7 @@ def outputs(filters, paths):
     return {k: any(matches(p, f) for p in pats for f in paths) for k, pats in filters.items()}
 
 
-_LINE_TERMINATORS = ("\n", "\r", " ", " ")
+_LINE_TERMINATORS = ("\n", "\r", "\u2028", "\u2029")
 
 
 def irregular(path):
