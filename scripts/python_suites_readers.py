@@ -1,6 +1,7 @@
 """Readers for `.github/workflows/ci.yml` and `mise.toml` (slice A-iii; python-pin PR-1).
 
-Used only by `test_python_suites_ci.py`. `ci.yml` is read as text (no stdlib YAML parser exists
+Used only by `test_python_suites_ci.py` (which also pins the `changes` job and the path-filter file,
+`gate_problems`, and the record of the real dorny run, `e4_problems`). `ci.yml` is read as text (no stdlib YAML parser exists
 on any version): the YAML reader models a stated subset and raises `ReaderError` naming the line
 on anything else inside the regions it reads; its grammar is stated on the reader. `mise.toml` is
 read with `tomllib`, which every interpreter the driver admits has. Not a set member, no tests,
@@ -9,6 +10,7 @@ no entry point.
 
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 
@@ -603,3 +605,148 @@ def mise_problems(text):
         if tt.get("run") != TOOLS_TEST_RUN:
             problems.append("[tasks.tools-test].run is not the string %r" % TOOLS_TEST_RUN)
     return problems
+
+
+# ---------------------------------------------------------------------------------------------
+# The path filter: the `changes` job, the gated jobs, `.github/ci-paths.yml` (plan of record:
+# docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.5).
+
+# The jobs a `changes` output gates (job -> output) and the jobs that run unconditionally. Every job of
+# ci.yml is `changes`, `ci-result`, one of these, or red: a new job is classified before it can merge.
+GATES = {"check": "rust", "feature-profiles": "rust", "deny": "config"}
+UNGATED = ("trip-wires", "tools")
+FILTER_FILE = ".github/ci-paths.yml"
+CHANGES_JOB = "changes"
+DORNY_USES = re.compile(r"dorny/paths-filter@([0-9a-f]{40})")
+E4_RECORD_KEYS = {"sha", "tag", "run_id", "date", "log_sha", "observed", "info_newline"}
+
+
+def _gate_if(output):
+    return "needs.changes.outputs.%s == 'true' || github.event_name == 'push'" % output
+
+
+def _plain(v):
+    return isinstance(v, YScalar) and v.style in ("plain", "quoted")
+
+
+def dorny_sha(text):
+    """The commit SHA of the `changes` job's `dorny/paths-filter` step, or None when it is not
+    exactly `dorny/paths-filter@<40 lowercase hex>`."""
+    try:
+        job = Workflow(text).job(CHANGES_JOB)
+    except ReaderError:
+        return None
+    steps = job.get("steps") if isinstance(job, YMap) else None
+    if not isinstance(steps, YSeq):
+        return None
+    for st in steps:
+        if isinstance(st, YMap) and str(st.get("uses", "")).startswith("dorny/paths-filter@"):
+            m = DORNY_USES.fullmatch(str(st["uses"]))
+            return m.group(1) if m else None
+    return None
+
+
+def _changes_problems(job):
+    out = []
+    steps = job.get("steps")
+    if not isinstance(steps, YSeq) or len(steps) != 2 or not all(isinstance(s, YMap) for s in steps):
+        return ["changes: `steps` is not exactly two steps (checkout, dorny/paths-filter)"]
+    first, second = steps
+    if set(first) != {"uses"} or not str(first["uses"]).startswith("actions/checkout@"):
+        out.append("changes: step 1 is not exactly `uses: actions/checkout@...`")
+    if set(second) != {"uses", "id", "with"}:
+        out.append("changes: step 2 keys are not exactly uses, id, with")
+        return out
+    if DORNY_USES.fullmatch(str(second["uses"])) is None:
+        out.append("changes: step 2 `uses` is not `dorny/paths-filter@<40 lowercase hex commit SHA>`: %r" % str(second["uses"]))
+    if str(second["id"]) != "filter":
+        out.append("changes: step 2 `id` is not `filter`")
+    with_ = second["with"]
+    if not isinstance(with_, YMap) or set(with_) != {"filters"}:
+        out.append("changes: `with` keys are not exactly `filters`")
+    elif not (isinstance(with_["filters"], YScalar) and with_["filters"].style == "plain" and str(with_["filters"]) == FILTER_FILE):
+        out.append("changes: `filters` is not the plain scalar %s (an inline list is red)" % FILTER_FILE)
+    return out
+
+
+def gate_problems(text, filter_text):
+    """G1 (shape: steps, SHA form, `with`, `outputs`), G2 (every job classified; each gated job's
+    `needs` and `if` exact; ungated jobs have neither) and G3 (the filter file's keys equal the gate
+    outputs), over ci.yml's text and the filter file's text. The SHA's agreement with the record of
+    the real run is `e4_problems`."""
+    try:
+        wf = Workflow(text)
+    except ReaderError as e:
+        return ["ci.yml: %s" % e]
+    out = []
+    try:
+        names = list(wf.jobs)
+        known = {CHANGES_JOB, "ci-result"} | set(GATES) | set(UNGATED)
+        for n in names:
+            if n not in known:
+                out.append("job %r is not classified (GATES / UNGATED / changes / ci-result)" % n)
+        for n in sorted(known - set(names)):
+            out.append("job %r is absent" % n)
+        for n, output in GATES.items():
+            job = wf.job(n)
+            if not isinstance(job, YMap):
+                continue
+            if not (_plain(job.get("needs")) and str(job["needs"]) == CHANGES_JOB):
+                out.append("job %s: `needs` is not exactly `changes`" % n)
+            if not (_plain(job.get("if")) and str(job["if"]) == _gate_if(output)):
+                out.append("job %s: `if` is not exactly %r" % (n, _gate_if(output)))
+        for n in UNGATED:
+            job = wf.job(n)
+            if isinstance(job, YMap):
+                for k in ("needs", "if"):
+                    if k in job:
+                        out.append("job %s is ungated but has `%s`" % (n, k))
+        ch = wf.job(CHANGES_JOB)
+        if isinstance(ch, YMap):
+            out += _changes_problems(ch)
+            outs = ch.get("outputs")
+            want = {o: "${{ steps.filter.outputs.%s }}" % o for o in set(GATES.values())}
+            if not isinstance(outs, YMap) or {k: str(v) for k, v in outs.items()} != want:
+                out.append("changes: `outputs` is not exactly %s" % want)
+    except ReaderError as e:
+        out.append("ci.yml: %s" % e)
+    try:
+        node = _YamlSubset(list(enumerate(filter_text.splitlines(), 1))).parse()
+    except ReaderError as e:
+        return out + ["%s: %s" % (FILTER_FILE, e)]
+    keys = set(node) if isinstance(node, YMap) else set()
+    if keys != set(GATES.values()):
+        out.append("%s keys %s differ from the gate outputs %s" % (FILTER_FILE, sorted(keys), sorted(set(GATES.values()))))
+    return out
+
+
+def e4_problems(text, record, expected):
+    """G1 (b): the `changes` job's dorny SHA equals the SHA of the recorded real run, and the record
+    has the whole shape (`log_sha` = `sha`, `observed` = `expected`, a positive `run_id`, an ISO date)."""
+    sha = dorny_sha(text)
+    out = []
+    if sha is None:
+        out.append("ci.yml has no `dorny/paths-filter@<40 hex>` step in `changes`")
+    if not isinstance(record, dict) or set(record) != E4_RECORD_KEYS:
+        keys = sorted(record) if isinstance(record, dict) else type(record).__name__
+        return out + ["DORNY_E4_RUN keys %s are not exactly %s" % (keys, sorted(E4_RECORD_KEYS))]
+    if record["sha"] != sha:
+        out.append("DORNY_E4_RUN sha %r is not the SHA in ci.yml (%r): run E4 again and record it" % (record["sha"], sha))
+    if record["log_sha"] != record["sha"]:
+        out.append("DORNY_E4_RUN log_sha %r is not its sha %r" % (record["log_sha"], record["sha"]))
+    run_id = record["run_id"]
+    if not (isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0):
+        out.append("DORNY_E4_RUN run_id %r is not a positive int" % (run_id,))
+    date = record["date"]
+    try:
+        datetime.date.fromisoformat(date)
+    except (TypeError, ValueError):
+        out.append("DORNY_E4_RUN date %r is not an ISO 8601 date" % (date,))
+    if not (isinstance(record["tag"], str) and record["tag"]):
+        out.append("DORNY_E4_RUN tag is empty")
+    if record["info_newline"] not in (True, False, None):
+        out.append("DORNY_E4_RUN info_newline is not True, False or None")
+    obs = record["observed"]
+    if not (isinstance(obs, dict) and all(isinstance(v, bool) for v in obs.values())) or obs != expected:
+        out.append("DORNY_E4_RUN observed %r differs from E4_EXPECTED %r" % (record["observed"], expected))
+    return out
