@@ -185,8 +185,11 @@ def p1_problems(paths, filters, not_cargo):
         if not reason.strip():
             out.append("NOT_CARGO_INPUT entry %r has no reason" % entry)
     patterns = [e for e, _ in not_cargo]
+    if "rust" not in filters or "config" not in filters:
+        return out + ["the filter lacks the `rust` or `config` key"]
+    gating = filters["rust"] + filters["config"]  # only these two keys gate jobs; any other key is not a classification
     for p in paths:
-        in_filter = any(_classes(filters, p).values())
+        in_filter = _hit(gating, p)
         in_table = _hit(patterns, p)
         if not in_filter and not in_table:
             out.append("path %r is unclassified: add it to NOT_CARGO_INPUT in %s (or to %s if cargo can depend on it)" % (p, "scripts/test_ci_paths_complement.py", FILTER_FILE))
@@ -624,6 +627,15 @@ class TestSyntheticRed(unittest.TestCase):
         self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x", "a.md"], self.FILTERS, table + [("Cargo.toml", "x")])), 1)  # twice
         self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x"], self.FILTERS, table)), 1)  # a.md entry is dead
         self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x", "a.md"], self.FILTERS, [("docs/**", "doc"), ("a.md", " ")])), 1)  # no reason
+
+    def test_P1_only_the_gating_keys_classify(self):
+        table = [("docs/**", "doc")]
+        filters = dict(self.FILTERS, x=["extra/**"])
+        # a key that gates no job does not classify `extra/f`
+        self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x", "extra/f"], filters, table)), 1)
+        # a filter without `config` (or `rust`) is red, not silently green
+        self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x"], {"rust": ["Cargo.toml"]}, table)), 1)
+        self.assertEqual(len(p1_problems(["Cargo.toml", "docs/x"], {"config": ["Cargo.toml"]}, table)), 1)
 
     def test_P1c(self):
         ok = '[workspace]\nmembers = ["crates/a", "crates/b/*"]\n'
