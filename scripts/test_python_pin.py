@@ -1,14 +1,13 @@
-"""Set member: the pin's reader, admission and refusal (scripts/python_pin.py), N2-N23 and NM mutants.
+"""Set member: the pin's reader, admission and refusal (scripts/python_pin.py), N2-N23.
 
 Plan of record: docs/plans/2026-10-python-pin-pr1-pin-and-gate.md (sections 4.2, 4.8);
-docs/plans/2026-10-python-pin-pr1-tests.md (sections 6.3, 6.5).
+docs/plans/2026-10-python-pin-pr1-tests.md (section 6.3). The NM source mutants are not kept (tooling review PR-5,
+docs/plans/2026-12-tooling-review.md row H); every accept / reject control stays.
 
 Not a pin file: it imports `python_pin` (pure functions) and loads `scripts/python_pin_testing.py`
 by path; every test that reaches the refusal does so in a child process started with the
 helper's isolated environment (a fake `mise`, or none), never with the user's. Controls are plain
-methods `control_<id>` called by `test_<id>`, so the mutant tests can run them again under a
-mutant (`self.source()` / `self.mod()` return the live module or the mutant). The helper is
-reached only as attributes of its loaded module object (what NM-I7 patches).
+methods `control_<id>` called by `test_<id>`. The helper is reached only as attributes of its loaded module object.
 """
 
 import ast
@@ -174,8 +173,6 @@ class Result:
 
 class PinCase(unittest.TestCase):
     def setUp(self):
-        self._src = None
-        self._mods = 0
         self._gone = set()
         # N19 (c): a sentinel `mise` / `python3` is first on the test's PATH for the whole case.
         self.sentinel = self.tmp()
@@ -192,21 +189,6 @@ class PinCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, True)
         return d
 
-    # -- the module under test: live, or a mutant -------------------------------------------
-
-    def source(self):
-        return LIVE_SOURCE if self._src is None else self._src
-
-    def mod(self):
-        if self._src is None:
-            return live
-        d = self.tmp()
-        self._mods += 1
-        path = os.path.join(d, "python_pin.py")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(self._src)
-        return _load(path, "python_pin_mutant_%d" % self._mods)
-
     # -- the child ---------------------------------------------------------------------------
 
     def run_pin(self, version="3.9.6", answers=None, fake=True, pin_line="python 3.15.2\n", cwd=None,
@@ -214,7 +196,7 @@ class PinCase(unittest.TestCase):
         """pin_line None = no pin file."""
         tmp = self.tmp()
         root = os.path.join(tmp, "repo")
-        module = H.pin_tree(root, self.source(), pin_line)
+        module = H.pin_tree(root, LIVE_SOURCE, pin_line)
         bindir = os.path.join(tmp, "bin")
         if fake:
             H.write_fake_mise(bindir, answers if answers is not None else {"*": fail()})
@@ -258,7 +240,7 @@ class PinCase(unittest.TestCase):
     # ===== N2 parser ======================================================================
 
     def control_N2(self):
-        m = self.mod()
+        m = live
         for text in ("python 3.15.2", "python 3.15.2\n", "python 0.0.0\n", "python 10.20.30"):
             nums = tuple(int(x) for x in text.split()[1].split("."))
             self.assertEqual(m.parse_pin(text), nums, text)
@@ -299,7 +281,7 @@ class PinCase(unittest.TestCase):
     # ===== N3 admission ===================================================================
 
     def control_N3(self):
-        m = self.mod()
+        m = live
         pin = (3, 15, 2)
         self.assertTrue(m.admitted((3, 15, 2, "final", 0), pin))
         for v in ((3, 15, 1, "final", 0), (3, 15, 3, "final", 0), (3, 14, 10, "final", 0), (3, 16, 0, "final", 0),
@@ -481,7 +463,7 @@ class PinCase(unittest.TestCase):
         self.assertIn(PREFIX + "[truncated: 6000 more characters]", r.lines)
         # E15: (a) hangs with a grandchild holding the pipes. In process, so that the 1 s timeout is
         # started (by `communicate`) only once hang.pids holds the fake and its sleep.
-        m = self.mod()
+        m = live
         tmp = self.tmp()
         bindir = os.path.join(tmp, "bin")
         H.write_fake_mise(bindir, {"*": {"hang": True}})
@@ -523,7 +505,7 @@ class PinCase(unittest.TestCase):
         self.assertNotIn("Traceback", r.err)
 
     def control_N15_sigint(self):
-        m = self.mod()
+        m = live
         tmp = self.tmp()
         bindir = os.path.join(tmp, "bin")
         H.write_fake_mise(bindir, {"*": {"hang": True}})
@@ -559,19 +541,19 @@ class PinCase(unittest.TestCase):
 
     def control_N16(self):
         try:
-            ast.parse(self.source(), feature_version=(3, 9))
+            ast.parse(LIVE_SOURCE, feature_version=(3, 9))
         except SyntaxError as e:
             raise AssertionError("python_pin.py does not parse with 3.9 grammar: %s" % e)
 
     def control_N17(self):
         self.assertTrue(REAL_OLD_RUN.get("mise"), "REAL_OLD_RUN records no mise (a version, or 'none reachable')")
-        digest = hashlib.sha256(self.source().encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(LIVE_SOURCE.encode("utf-8")).hexdigest()
         self.assertEqual(digest, REAL_OLD_RUN["sha256"],
                          "python_pin.py changed since its last run on %s (%s, %s): record a new run"
                          % (REAL_OLD_RUN["interpreter"], REAL_OLD_RUN["date"], digest))
 
     def control_N18(self):
-        tree = ast.parse(self.source())
+        tree = ast.parse(LIVE_SOURCE)
         top = []
         for node in tree.body:
             if isinstance(node, ast.Import):
@@ -620,21 +602,6 @@ class PinCase(unittest.TestCase):
     def entries_into(self, tmp, base=None):
         prefix = tmp + os.sep
         return [p for p in state_entries(base) if (p + os.sep).startswith(prefix)]
-
-    def test_NM_I7(self):
-        # The helper dropped: the outer environment passes through (and the call is counted).
-        self.assertTrue(hasattr(H, "isolated_mise_env"))
-        self.control_N19()
-        count = []
-
-        def passthrough(tmp_root, fake_mise=None, extra_env=None):
-            count.append(1)
-            return dict(os.environ, **(extra_env or {}))
-
-        with mock.patch.object(H, "isolated_mise_env", passthrough):
-            with self.assertRaises(AssertionError):
-                self.control_N19()
-        self.assertTrue(count, "the patched helper was never called: the mutant proves nothing")
 
     def control_N20(self):
         r = self.run_pin(answers=self.a_fixture(ok("[]")))
@@ -712,10 +679,10 @@ class PinCase(unittest.TestCase):
         # as a script (the __main__ path), with read_pin made to raise.
         tmp = self.tmp()
         root = os.path.join(tmp, "repo")
-        raising = self.source().replace(
+        raising = LIVE_SOURCE.replace(
             "    path = os.path.join(root, PIN_FILE)\n",
             "    path = os.path.join(root, PIN_FILE)\n    raise RuntimeError('boom')\n", 1)
-        self.assertNotEqual(raising, self.source())
+        self.assertNotEqual(raising, LIVE_SOURCE)
         module = H.pin_tree(root, raising, "python 3.15.2\n")
         env = H.isolated_mise_env(os.path.join(tmp, "iso"), fake_mise=None)
         rc, _, err = run_child([sys.executable, "-I", "-S", module], env, root)
@@ -725,35 +692,14 @@ class PinCase(unittest.TestCase):
         self.assertIn("RuntimeError: boom", err)
         self.assertEqual(err.count(PREFIX + "exit "), 1)
 
-    # ===== mutants (tests memo section 6.5) ==============================================
-
-    def test_mutants_are_killed(self):  # sorts after every test_N*: the unmutated passes are recorded by then
-        self.assertEqual(sorted(m[0] for m in MUTANTS), sorted(MUTANT_IDS))
-        for control in sorted(set(m[3] for m in MUTANTS)):
-            if control not in PinCase.passed:  # not recorded by its own test_<id> in this process
-                getattr(self, "control_" + control)()  # each killing control passes unmutated
-        for mid, find, replace, control in MUTANTS:
-            self.assertEqual(LIVE_SOURCE.count(find), 1, "stale row %s: its find text must occur exactly once" % mid)
-            self._src = LIVE_SOURCE.replace(find, replace)
-            killed = False
-            try:
-                getattr(self, "control_" + control)()
-            except AssertionError:
-                killed = True
-            finally:
-                self._src = None
-            self.assertTrue(killed, "mutant %s survived %s" % (mid, control))
-
 
 def _control_test(cid):
     def test(self):
         getattr(self, "control_" + cid)()
-        PinCase.passed.add(cid)  # the unmutated pass the mutants test relies on
 
     return test
 
 
-PinCase.passed = set()
 for _cid in ("N2", "N3", "N9", "N10", "N11", "N12", "N13", "N14", "N15", "N15_sigint", "N16", "N17", "N18",
              "N19", "N20", "N23"):
     setattr(PinCase, "test_" + _cid, _control_test(_cid))
@@ -762,50 +708,6 @@ for _cid in ("N2", "N3", "N9", "N10", "N11", "N12", "N13", "N14", "N15", "N15_si
 def warning(name, value):
     return (PREFIX + "warning: %s=%s is set: it may override the tracked install setting for any install "
             "made in this environment" % (name, value))
-
-
-_ADMIT = 'return (v[0], v[1], v[2]) == pin and v[3] == "final"'
-_ROW_MAIN = 'if __name__ == "__main__":'
-_BODY = 'body = text[:-1] if text.endswith("\\n") else text\n    head, sep, version = body.partition(" ")'
-
-
-def _row(src):
-    return src + "\n" + _ROW_MAIN
-
-
-# (ID, find, replace, killing control): the find text occurs exactly once in the live module.
-MUTANTS = (
-    ("NM1", _ADMIT, 'return (v[0], v[1]) == pin[:2] and v[3] == "final"', "N3"),
-    ("NM2", _ADMIT, "return (v[0], v[1], v[2]) == pin", "N3"),
-    ("NM3", 'head, sep, version = body.partition(" ")',
-     'head, version = (body.split(None, 1) + ["", ""])[:2]; sep = " "', "N2"),
-    ("NM4", _BODY, 'body = text.split("\\n")[0]\n    head, sep, version = body.partition(" ")', "N2"),
-    ("NM5", "pin = read_pin(root)", "pin = read_pin(os.getcwd())", "N9"),
-    ("NM6", '    b = question("b", ["mise", "which", "python3"])',
-     '    b = question("b", ["mise", "which", "python3"])\n    question("e", ["mise", "env", "--json"])', "N11"),
-    ("NM7", "out, err = proc.communicate(timeout=timeout)", "out, err = proc.communicate()", "N15"),
-    ("NM8", "STDERR_CAP = 4000", "STDERR_CAP = 10 ** 9", "N15"),
-    ("NM9",
-     'return (name.startswith("MISE_PYTHON_") and name != "MISE_PYTHON_VERSION") or name == "MISE_GITHUB_ATTESTATIONS"',
-     'return name.startswith("MISE_PYTHON_")', "N13"),
-    ("NM10", "import os\nimport sys\n\nPIN_FILE", "import json\nimport os\nimport sys\n\nPIN_FILE", "N18"),
-    ("NM11a", _ROW_MAIN, _row("match PIN_FILE:\n    case 1:\n        pass"), "N16"),
-    ("NM11b", _ROW_MAIN, _row("try:\n    pass\nexcept* ValueError:\n    pass"), "N16"),
-    ("NM11c", _ROW_MAIN, _row("type X = int"), "N16"),
-    ("NM11d", _ROW_MAIN, _row("def _f[T](x: T) -> T:\n    return x"), "N16"),
-    ("NM11e", _ROW_MAIN, _row("try:\n    pass\nexcept ValueError, TypeError:\n    pass"), "N16"),
-    ("NM11f", _ROW_MAIN, _row("x = t'{PIN_FILE}'"), "N16"),
-    ("NM12", 'GENERIC_BLOCK % {"pin": pin_s, "root": root}',
-     'GENERIC_BLOCK % {"pin": pin_s + " (running %d.%d.%d)" % (v[0], v[1], v[2]), "root": root}', "N10"),
-    ("NM13", "if admitted(sys.version_info, pin):",
-     "if (ask_mise(os.getcwd(), ORACLE_TIMEOUT_S), admitted(sys.version_info, pin))[1]:", "N3"),
-    ("NM14", "os.killpg(proc.pid, 9)", "proc.kill()", "N15"),
-    ("NM15", "return _exit(1)", "return 1", "N23"),
-    ("NM16", "return _exit(2)", "return 2", "N23"),
-    ("NM17", "sys.exit(_guarded_main())", "sys.exit(main())", "N23"),
-)
-MUTANT_IDS = ["NM%s" % x for x in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11a", "11b", "11c", "11d",
-                                    "11e", "11f", "12", "13", "14", "15", "16", "17")]
 
 
 if __name__ == "__main__":

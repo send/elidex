@@ -2,7 +2,7 @@
 §4.6 and the P1a rows of §6 for the rules still tested here, II1-II6, II8, II9 (the exit mapping), VI1, VI3, VI5 and D10; the kept shape is docs/plans/2026-12-tooling-review.md §2.1: per
 rule one case that stops what must be stopped and one that passes what must pass, on the environment's one bash).
 II9's admission and path launch are in test_githooks_admission.py. The shim, installer and isolation rows are in
-test_githooks_install.py, the ratchet's `--rev` rows in test_ecs_mission_ratchet_rev.py; the shared fixtures and the
+test_githooks_install.py, the ratchet's `--rev` smoke in test_ecs_mission_ratchet_rev.py; the shared fixtures and the
 case model are in githooks_testlib.py.
 
 Tier (PM 1662/1664): (2)/(3) — githooks are an early net; main-protection and CI are the final stop.
