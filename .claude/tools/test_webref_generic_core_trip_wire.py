@@ -29,10 +29,9 @@ RED = "see .claude/tools/some-lane/artifact.tsv\n"
 
 
 def _env():
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 

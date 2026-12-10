@@ -115,10 +115,9 @@
 #      COMPONENT (`foo@.claude/skills/team/rule.md`): the exclusion class in
 #      `$K2RE` is the list.  It exists because the leading boundary is an
 #      exclusion, which fails in the safe direction (see `$K2RE`).
-#   7. Unexercised arms of the shell itself (`_match_path`'s `|| return 4`, the
-#      `-a` on `_verdict`'s arms, the `$_last` half of `_verdict`'s terminal
-#      test, the quoting of `_entry`'s `${rel#"$_dir"/}`): each is recorded at
-#      its own site.  This list is hand-kept and is a floor.
+#
+# The smoke exercises one green and one red path; the other arms of the shell
+# are not exercised by a test.
 #
 # 3 AND 4 ARE NOT CLOSABLE BY ANY WIRE: both are properties of a grep over
 # arbitrary source text.  An earlier revision ran a wide `<any top-level
@@ -136,7 +135,7 @@
 # contended (PR #510; the A-i-wire plan memo §6).
 #
 # Run from anywhere.  Exits non-zero if K2 fails or a file cannot be read.
-# `--selftest <root> [<scope> [<extra>]]` points it at a fixture tree (see below).
+# `--selftest <root> [<scope>]` points it at a fixture tree (see below).
 
 set -euo pipefail
 
@@ -157,16 +156,13 @@ unset GREP_OPTIONS
 # live in `_git`, below, and nowhere else.
 
 # Canonicalise `$0` once, so "run from anywhere" is true even when it has no slash.
-SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-ROOT="$(cd "$(dirname "$SELF")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SCOPE_DIR="$ROOT/.claude/tools/_webref"
 SCOPE_FILE="$ROOT/.claude/tools/webref"
-# SELF-TEST MODE: `--selftest <root> [<scope> [<extra>]]` scans a fixture tree
+# SELF-TEST MODE: `--selftest <root> [<scope>]` scans a fixture tree
 # instead of this repository, so the smoke can assert the EXIT STATUS the
 # verdict produces (not an internal variable).  A fixture may name a scope
-# SUBDIRECTORY and an EXTRA ENTRY beside it, both relative to the root, to
-# reproduce the real geometry (the scope directory and the `webref` entry script
-# are siblings).
+# SUBDIRECTORY relative to the root; it has no entry script beside it.
 # ⚠ ENTERED BY ARGUMENT, NEVER BY ENVIRONMENT.  Self-test mode points `ROOT` at
 # a fixture, so it must be unreachable from an ordinary run, and the environment
 # is inherited by definition (an exported flag, or a parent PID, was satisfied by
@@ -181,7 +177,7 @@ if [ "${1:-}" = "--selftest" ]; then
   fi
   ROOT="$2"
   SCOPE_DIR="$ROOT/${3:-.}"
-  SCOPE_FILE="${4:+$ROOT/$4}"
+  SCOPE_FILE=""
 fi
 # ONE SCRATCH ROOT, AND IT MUST NOT BE INSIDE WHAT WE ARE ABOUT TO SCAN.
 # `mktemp` follows `TMPDIR`; a workspace-confined sandbox may put it under the
@@ -194,26 +190,27 @@ fi
 # matched nothing and every run left its scratch behind (PR519).  The template
 # is `<${TMPDIR:-/tmp} resolved physically>/k2scratchXXXXXX`.
 _phys() { ( cd "$1" 2>/dev/null && pwd -P ); }
-# `_k2_own_dir <var> <dir> <prefix>`: <dir> is resolved physically; `mktemp -d`
-# makes the parent, whose answer must be, as text, `<that dir>/<prefix>` plus a
-# name with no `/`, and not a symbolic link.  `$<var>` is `<answer>/run`, made by
-# this run's own `mkdir` (no `-p`, so an existing name fails) — the only kind of
-# directory any recursive removal reaches.  A refusal leaves `$<var>` empty and
-# says why in `_K2_OD_WHY`; `_K2_OD_TOP` is the answer, set once it passed the
-# text test.  Call it only as an operand of `||`/`if` (errexit is off there).
-_k2_own_dir() {
-  local _od_d _od_a; printf -v "$1" %s ""; _K2_OD_TOP=""; _K2_OD_WHY=""
-  [ -n "$2" ] && _od_d="$(_phys "$2")" && [ -n "$_od_d" ] || { _K2_OD_WHY="could not resolve the directory to make it in ([$2]) to a physical path"; return 1; }
-  _od_a="$(mktemp -d "$_od_d/${3}XXXXXX")" || { _K2_OD_WHY="no directory from mktemp (TMPDIR/disk?)"; return 1; }
-  [ -n "$_od_a" ] || { _K2_OD_WHY="mktemp exited 0 but printed no path"; return 1; }
-  case "${_od_a#"$_od_d/$3"}" in "$_od_a"|""|*/*) _K2_OD_WHY="mktemp answered [$_od_a], not a new name inside $_od_d"; return 1 ;; esac
-  [ ! -L "$_od_a" ] || { _K2_OD_WHY="mktemp answered [$_od_a], a symbolic link, not a new directory"; return 1; }
-  _K2_OD_TOP="$_od_a"
-  mkdir "$_K2_OD_TOP/run" 2>/dev/null || { _K2_OD_WHY="could not make this run's own directory inside $_K2_OD_TOP"; return 1; }
-  printf -v "$1" %s "$_K2_OD_TOP/run"
+# The scratch directory: the physical form of `${TMPDIR:-/tmp}` is the parent;
+# `mktemp -d` makes `<parent>/k2scratchXXXXXX`, whose answer must be, as text,
+# that prefix plus a name with no `/`, and not a symbolic link.  `$SCRATCH` is
+# `<answer>/run`, made by this run's own `mkdir` (no `-p`, so an existing name
+# fails) — the only kind of directory any recursive removal reaches.  A refusal
+# leaves `$SCRATCH` empty and says why in `_K2_SCR_WHY`; `_K2_SCR_TOP` is the
+# answer, set once it passed the text test.  Run as an operand of `if`
+# (errexit is off there).
+SCRATCH=""; _K2_SCR_TOP=""; _K2_SCR_WHY=""
+_k2_scratch() {
+  local _sd _sa
+  _sd="$(_phys "${TMPDIR:-/tmp}")" && [ -n "$_sd" ] || { _K2_SCR_WHY="could not resolve the directory to make it in ([${TMPDIR:-/tmp}]) to a physical path"; return 1; }
+  _sa="$(mktemp -d "$_sd/k2scratchXXXXXX")" || { _K2_SCR_WHY="no directory from mktemp (TMPDIR/disk?)"; return 1; }
+  [ -n "$_sa" ] || { _K2_SCR_WHY="mktemp exited 0 but printed no path"; return 1; }
+  case "${_sa#"$_sd/k2scratch"}" in "$_sa"|""|*/*) _K2_SCR_WHY="mktemp answered [$_sa], not a new name inside $_sd"; return 1 ;; esac
+  [ ! -L "$_sa" ] || { _K2_SCR_WHY="mktemp answered [$_sa], a symbolic link, not a new directory"; return 1; }
+  _K2_SCR_TOP="$_sa"
+  mkdir "$_K2_SCR_TOP/run" 2>/dev/null || { _K2_SCR_WHY="could not make this run's own directory inside $_K2_SCR_TOP"; return 1; }
+  SCRATCH="$_K2_SCR_TOP/run"
 }
-_k2_own_dir SCRATCH "${TMPDIR:-/tmp}" k2scratch || :
-_K2_SCR_TOP="$_K2_OD_TOP"
+_k2_scratch || :
 # ⚠ A RUN MAY LEAVE WITH STATUS 0 ONLY THROUGH ITS VERDICT.  On `/bin/bash` 3.2
 # an EXIT trap hides a `set -u` abort: the trap is entered with `$?` = 0 and the
 # shell leaves 0 — a false green (measured at 3dde656e: 3.2 rc 0, 5.3 rc 1).  So
@@ -253,7 +250,7 @@ trap '_k2_sig HUP 129' HUP
 trap '_k2_sig INT 130' INT
 trap '_k2_sig TERM 143' TERM
 if [ -z "$SCRATCH" ]; then
-  echo "!! $_K2_OD_WHY, so nothing here was proved" >&2
+  echo "!! $_K2_SCR_WHY, so nothing here was proved" >&2
   exit 2
 fi
 _scratch_p="$SCRATCH"
@@ -560,11 +557,6 @@ _onerec() { printf '%s' "${1//$'\n'/$_REC_SEP}"; }
 # Measured by the external reviewer: replacing `_onerec` with `return 2` let an
 # entry named `.claude/skills/team/rule.md` report `K2: 0` and exit 0. `|| return 4`
 # is what makes the failure reach `_stored`'s `> 1` arm.
-# ⚠ UNEXERCISED: `_onerec` is parameter expansion now, so nothing external is
-# left in it to fail and deleting `|| return 4` changes no result today.  It is
-# kept for the shape one refactor away (an `_onerec` that shells out again),
-# where it becomes load-bearing silently (item 7 of WHAT THIS WIRE DOES NOT
-# DECIDE; same standing as the `-a` on `_verdict`'s arms).
 _match_path() { _mp="$(_onerec "$1")" || return 4; grep -aEo -- "$K2RE_PATH" <<<"$_mp"; }
 
 # …AND THE ONE PLACE ITS ANSWER IS TURNED INTO RECORDS.  Three subjects reach
@@ -768,13 +760,12 @@ _entry() { # $1 = source (index|head|tree), $2 = its MODE there (empty for tree)
 
 _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   # ⚠ FIXED NAMES UNDER `$SCRATCH`, NOT `mktemp`: `$SCRATCH` is already this
-  # PROCESS's own directory (`_k2_own_dir`; the run refuses to start if it sits
+  # PROCESS's own directory (`_k2_scratch`; the run refuses to start if it sits
   # inside the scanned tree) and `_scan` is called once per process.  The
   # creation is still CHECKED, because "could not write here" must not become a
   # silent empty list — it becomes an `err` record.
   for _t in e lc lo lh b; do
-    # ⚠ The terminal record here too (see `_verdict`); unexercised, and both
-    # of its shapes exit 2, differing only in the message.
+    # ⚠ The terminal record here too (see `_verdict`).
     : > "$SCRATCH/scan.$_t" || { printf 'err\twalk: no temp file (%s) for the walk\n' "$_t"; printf 'end\tscan\n'; return 0; }
   done
   _e="$SCRATCH/scan.e"; _lc="$SCRATCH/scan.lc"; _lo="$SCRATCH/scan.lo"
@@ -880,8 +871,6 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   [ -s "$_e" ] && printf 'err\tthe walk reported errors, so part of the scope went unread: %s\n' \
     "$(tr '\n' ';' < "$_e" | cut -c1-200)"
   : > "$_e"
-  # `--stage` records are `<mode> <sha> <stage><TAB><path>`; the path may hold a
-  # tab of its own, so strip up to the FIRST one only.
   # THREE PASSES, ONE SOURCE EACH — so "counted" and "scanned" stay the same
   # quantity per source, and a path living in all three is read three times
   # rather than once with two of its versions assumed.
@@ -905,10 +894,7 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
 # ⚠ `-a` ON EVERY ARM. A matched line can carry a NUL (the scan reads binary
 # content deliberately), and `grep` without `-a` answers "binary file matches"
 # on stdin and prints NOTHING — leaving `K2_HITS` empty and the run green over a
-# violation it had already found (#501 R78).  Unexercised: `_verdict` takes its
-# input as a shell STRING and `read` / `$( )` drop NULs, so a NUL cannot reach
-# here in this shape.  Kept for the shape one refactor away (streaming `_scan`'s
-# output), where it becomes load-bearing silently.
+# violation it had already found (#501 R78).
 # ⚠ AND ITS OWN STATUS.  `grep` exits 1 for "no line selected" and **2 for an
 # error**; `|| true` collapsed both, so an operational failure here reported an
 # empty `K2_HITS` over a violation `_scan` had already found (#501 R88). Each
@@ -936,9 +922,7 @@ _verdict() { # $1 = _scan output; sets K2_HITS / ERR_HITS / SCANNED
   # lost, and a subshell killed mid-walk (reproduced with `POSIXLY_CORRECT=1`
   # and a failing `cat`) handed over only what it had emitted before dying —
   # which read as a verdict (2026-09-citation-hygiene-Ai-wire-k2-trip-wire-review-rounds.md §11, D4). Exactly one terminal record,
-  # in last position, or this run decided nothing. ⚠ The POSITION half is not
-  # reachable by any input — see item 7 of WHAT THIS WIRE DOES NOT DECIDE — and
-  # is kept for a `_scan` that emits after its terminal record.
+  # in last position, or this run decided nothing.
   # Asked BEFORE anything is
   # counted, so a walk killed before its first record says "did not complete"
   # rather than "read 0".

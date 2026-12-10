@@ -43,8 +43,8 @@ LOCAL_GATED_NOT_INPUT = (
 )
 
 # P5: the members each ungated task runs, by git pathspec (`mise.toml` task -> pathspec). `trip-wires`:
-# `.claude/tools/*-trip-wire.sh` is the glob `scripts/trip-wires.sh` runs; the wider glob adds the sourced
-# helpers. `tools-test`: `scripts/python_suites_driver.py`'s MEMBER_PATHSPEC.
+# `.claude/tools/*-trip-wire.sh` is the glob `scripts/trip-wires.sh` runs; the wider glob is wide so a future
+# sourced helper is still in the population. `tools-test`: `scripts/python_suites_driver.py`'s MEMBER_PATHSPEC.
 UNGATED_MEMBERS = {
     "trip-wires": ":(glob)**/*trip-wire*.sh",
     "tools-test": ":(glob)**/test_*.py",
@@ -325,7 +325,9 @@ class TestLiveScope(unittest.TestCase):
         self.assertEqual(population["scripts/python-suites.sh"], "entry of tools-test")
         # Every wire the driver requires is a member (not a count: the tooling review's C3 cut the K2
         # wire's eight harness files, and a floor sized to them went red on the cut).
-        required = self.read("scripts/trip-wires.sh").split('REQUIRED_WIRES="', 1)[1].split('"', 1)[0].split()
+        m = re.search(r'^REQUIRED_WIRES="([^"]*)"', self.read("scripts/trip-wires.sh"), re.M)
+        self.assertIsNotNone(m, "scripts/trip-wires.sh has no REQUIRED_WIRES block")
+        required = m.group(1).split()
         self.assertTrue(required)
         for w in required:
             self.assertEqual(population.get(".claude/tools/" + w), "member of trip-wires", w)
