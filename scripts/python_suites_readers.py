@@ -539,70 +539,96 @@ TOOLS_TEST_RUN = "bash " + DRIVER_REL
 CI_RUN_TASK = "ci-run"
 CI_RUN = "bash scripts/ci-lock.sh mise run " + CI_RUN_TASK
 CI_TASK_KEYS = {"description", "run"}
-CI_RUN_TASK_KEYS = {"description", "depends", "depends_post", "hide"}
+# `ci-full` is `ci` with the scope decision fixed: the same `run`, plus the one env entry.
+CI_FULL_TASK_KEYS = {"description", "env", "run"}
+CI_FULL_ENV = {"ELIDEX_CI_SCOPE": "full"}
+# The members of the graph task: the two ungated tasks and the gated half's entry. No `depends_post`: the
+# sweep is the `run` of `ci-rust` (inside the lock, after the cargo tasks), not a task after the graph.
+CI_RUN_TASK_KEYS = {"description", "depends", "hide"}
+CI_RUN_REQUIRED = ("tools-test", "trip-wires", "ci-gated")
+CI_GATED_TASK_KEYS = {"description", "hide", "run"}
+CI_GATED_RUN = "bash scripts/ci-scope.sh"
+CI_RUST_TASK_KEYS = {"description", "hide", "depends", "wait_for", "run"}
+CI_RUST_RUN = "bash scripts/ci-sweep.sh"
+CI_RUST_WAIT_FOR = ["deny"]
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
+# The mise release the graph's nested `mise run`, `depends`, `wait_for` and the SIGTERM sent on a
+# failure were measured on (plan docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 4.4, E1). A PR
+# that raises it measures those again on the new release (E1 (d), (e), (e2), (e3), (f)) and says so in its
+# body.
+MISE_MIN_VERSION = "2026.12.5"
 
 
 def _str_list(value):
-    """True when `value` is a list of strings (the shape of a mise `depends` / `depends_post`)."""
+    """True when `value` is a list of strings (the shape of a mise `depends` / `wait_for`)."""
     return isinstance(value, list) and all(isinstance(d, str) for d in value)
 
 
-def mise_problems(text):
-    """Q4 / N7 over parsed `mise.toml`: the path `[tasks.ci]` -> `[tasks.ci-run]` ->
-    `[tasks.tools-test]`.
+def _task_table(tasks, name, allowed, problems, run=None):
+    """`tasks[name]` when it is a table, else None; each defect is appended: a key outside `allowed`, and
+    (when `run` is given) a `run` that is not exactly `run`."""
+    t = tasks.get(name)
+    label = "[tasks.%s]" % name
+    if not isinstance(t, dict):
+        problems.append("%s is not a table" % label)
+        return None
+    for k in sorted(set(t) - allowed):
+        problems.append("%s has key %r outside %s" % (label, k, sorted(allowed)))
+    if run is not None and t.get("run") != run:
+        problems.append("%s.run is not the string %r" % (label, run))
+    return t
 
-    `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `run` is exactly
-    CI_RUN (the lock wrapper running `mise run ci-run`: a `ci` that keeps `depends`, names
-    another task, skips the wrapper or passes `--lock-file` is red); `tasks[CI_RUN_TASK]` a
-    table with keys within CI_RUN_TASK_KEYS whose `depends` is a list of strings containing
-    "tools-test" and whose `depends_post`, when present, is a list of strings (contents
-    unconstrained; why it is admitted is the `[tasks.ci-run]` comment in `mise.toml`) -- the
-    task CI_RUN names and the table checked come from the one constant; `tasks.tools-test` a
-    table with keys within TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`,
-    `dir` and any future key are red, naming it -- mise would skip a task on unchanged
-    `sources`) whose `run` is exactly TOOLS_TEST_RUN. The remaining step of the path -- the
-    launcher and wrapper running their command and returning its status -- is not visible in
-    TOML; `scripts/test_ci_lock.py` (T2, T7) holds it. A TOML syntax error is one problem
-    naming tomllib's message. The install settings are not this reader's (the T5 member
+
+def mise_problems(text):
+    """Q4 / N7 / N9 over parsed `mise.toml`: the path `[tasks.ci]` -> `[tasks.ci-run]` ->
+    `[tasks.tools-test]`, and the tasks the scoped local CI adds around it.
+
+    `min_version` is the string MISE_MIN_VERSION. `tasks` is a table; `tasks.ci` a table with keys
+    within CI_TASK_KEYS whose `run` is exactly CI_RUN (the lock wrapper running `mise run ci-run`: a
+    `ci` that keeps `depends`, names another task, skips the wrapper or passes `--lock-file` is red);
+    `tasks.ci-full` a table with keys within CI_FULL_TASK_KEYS, the same `run`, and `env` exactly
+    CI_FULL_ENV (a second graph, or any other value, is red); `tasks[CI_RUN_TASK]` a table with keys
+    within CI_RUN_TASK_KEYS (so no `depends_post`) whose `depends` is a list of strings containing
+    CI_RUN_REQUIRED -- the task CI_RUN names and the table checked come from the one constant;
+    `tasks.ci-gated` a table with keys within CI_GATED_TASK_KEYS whose `run` is exactly CI_GATED_RUN;
+    `tasks.ci-rust` a table with keys within CI_RUST_TASK_KEYS, `run` exactly CI_RUST_RUN, `wait_for`
+    exactly CI_RUST_WAIT_FOR and `depends` a non-empty list of strings (its members are not pinned: a
+    member removed only makes the local net coarser); `tasks.tools-test` a table with keys within
+    TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`, `dir` and any future key are red,
+    naming it -- mise would skip a task on unchanged `sources`) whose `run` is exactly TOOLS_TEST_RUN.
+    The remaining step of the path -- the launcher and wrapper running their command and returning its
+    status -- is not visible in TOML; `scripts/test_ci_lock.py` (T2, T7) holds it. A TOML syntax error
+    is one problem naming tomllib's message. The install settings are not this reader's (the T5 member
     asserts them, W2)."""
     try:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         return ["mise.toml does not parse: %s" % e]
+    problems = []
+    if doc.get("min_version") != MISE_MIN_VERSION:
+        problems.append("mise.toml `min_version` is not the string %r (a table form or another value is red)" % MISE_MIN_VERSION)
     tasks = doc.get("tasks")
     if not isinstance(tasks, dict):
-        return ["[tasks] is not a table"]
-    problems = []
-    ci = tasks.get("ci")
-    if not isinstance(ci, dict):
-        problems.append("[tasks.ci] is not a table")
-    else:
-        for k in sorted(set(ci) - CI_TASK_KEYS):
-            problems.append("[tasks.ci] has key %r outside %s" % (k, sorted(CI_TASK_KEYS)))
-        if ci.get("run") != CI_RUN:
-            problems.append("[tasks.ci].run is not the string %r" % CI_RUN)
+        return problems + ["[tasks] is not a table"]
+    _task_table(tasks, "ci", CI_TASK_KEYS, problems, run=CI_RUN)
+    full = _task_table(tasks, "ci-full", CI_FULL_TASK_KEYS, problems, run=CI_RUN)
+    if full is not None and full.get("env") != CI_FULL_ENV:
+        problems.append("[tasks.ci-full].env is not exactly %r" % CI_FULL_ENV)
     name = "[tasks.%s]" % CI_RUN_TASK
-    cr = tasks.get(CI_RUN_TASK)
-    if not isinstance(cr, dict):
-        problems.append("%s is not a table" % name)
-    else:
-        for k in sorted(set(cr) - CI_RUN_TASK_KEYS):
-            problems.append("%s has key %r outside %s" % (name, k, sorted(CI_RUN_TASK_KEYS)))
+    cr = _task_table(tasks, CI_RUN_TASK, CI_RUN_TASK_KEYS, problems)
+    if cr is not None:
         deps = cr.get("depends")
-        if not (_str_list(deps) and "tools-test" in deps):
-            problems.append('%s.depends is not a list of strings containing "tools-test"' % name)
-        post = cr.get("depends_post")
-        if post is not None and not _str_list(post):
-            problems.append("%s.depends_post is not a list of strings" % name)
-    tt = tasks.get("tools-test")
-    if not isinstance(tt, dict):
-        problems.append("[tasks.tools-test] is not a table")
-    else:
-        for k in sorted(set(tt) - TOOLS_TEST_TASK_KEYS):
-            problems.append("[tasks.tools-test] has key %r outside %s" % (k, sorted(TOOLS_TEST_TASK_KEYS)))
-        if tt.get("run") != TOOLS_TEST_RUN:
-            problems.append("[tasks.tools-test].run is not the string %r" % TOOLS_TEST_RUN)
+        if not (_str_list(deps) and all(r in deps for r in CI_RUN_REQUIRED)):
+            problems.append("%s.depends is not a list of strings containing %s" % (name, ", ".join('"%s"' % r for r in CI_RUN_REQUIRED)))
+    _task_table(tasks, "ci-gated", CI_GATED_TASK_KEYS, problems, run=CI_GATED_RUN)
+    rust = _task_table(tasks, "ci-rust", CI_RUST_TASK_KEYS, problems, run=CI_RUST_RUN)
+    if rust is not None:
+        if rust.get("wait_for") != CI_RUST_WAIT_FOR:
+            problems.append("[tasks.ci-rust].wait_for is not exactly %r" % CI_RUST_WAIT_FOR)
+        deps = rust.get("depends")
+        if not (_str_list(deps) and deps):
+            problems.append("[tasks.ci-rust].depends is not a non-empty list of strings")
+    _task_table(tasks, "tools-test", TOOLS_TEST_TASK_KEYS, problems, run=TOOLS_TEST_RUN)
     return problems
 
 

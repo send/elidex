@@ -2,7 +2,9 @@
 # `config` lists. .github/workflows/ci.yml passes this file's path to
 # dorny/paths-filter (`filters: .github/ci-paths.yml`), whose outputs gate the
 # `check` / `feature-profiles` (rust) and `deny` (config) jobs; no copy of the
-# lists lives anywhere else, and the `tools` job's checks read this same file.
+# lists lives anywhere else, and the `tools` job's checks read this same file. The local
+# `mise run ci` reads it too (`scripts/ci_scope.py`, through the same reader): it runs its cargo
+# tasks (`rust`) and `deny` (`config`) only when the change hits the matching list.
 #
 # THE GRAMMAR IS TWO FORMS, nothing else, and `scripts/ci_paths.py` is its one
 # reader (anything outside it fails the `tools` job, naming the line):
@@ -18,6 +20,10 @@
 #   scripts/test_ci_paths.py             the grammar, the matcher, a replay of real PRs
 #   scripts/test_ci_paths_complement.py  every tracked path is classified; gated
 #                                        jobs read only paths their key matches
+#   scripts/test_ci_scope_graph.py       P3 (a): the local gated tasks (`deny`,
+#                                        `ci-rust` in mise.toml) read only paths
+#                                        their key matches, mise.toml included, or
+#                                        a path allowed there with its reason
 #   scripts/test_python_suites_ci.py     the `changes` job's shape (G-pins), and the
 #                                        record of dorny's real run (DORNY_E4_RUN)
 #
@@ -38,6 +44,10 @@ rust:
   - 'rust-toolchain.toml'
   - 'rust-toolchain'
   - 'scripts/check-fixture-boundary.sh'
+  # The entry of the local `doc` task (`mise.toml`), which the local CI runs only when this
+  # list hits (the header). No GitHub job reads it, so a change to this script runs `check` and
+  # `feature-profiles` without checking more there.
+  - 'scripts/doc-changed.sh'
   # Either spelling rustfmt reads.
   - '.rustfmt.toml'
   - 'rustfmt.toml'
@@ -73,6 +83,9 @@ config:
   - '.cargo/config'
   - 'Cargo.toml'
   - 'Cargo.lock'
+  # The local `deny` task is defined in `mise.toml`, so an edit to it can change what the local `deny`
+  # runs; GitHub's `deny` then also runs on it, which is cheap.
+  - 'mise.toml'
   # Every workspace member's manifest: its `license` field (and `publish`, and
   # other fields `Cargo.lock` does not carry) is an input of `deny`, and the
   # grammar has no `crates/**/Cargo.toml`. The cost is one `deny` job (ubuntu)

@@ -1,5 +1,7 @@
 """Complement checks P0-P4, P0b and P1c for `.github/ci-paths.yml` (plan of record:
-docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.4 and 5.1).
+docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.4 and 5.1). P3 (a) and P5
+(docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 4.7) live in `scripts/test_ci_scope_graph.py`,
+which imports the helpers it shares with this file.
 
 The population is `git ls-files -z`: every tracked path. Each path is either hit by the filter
 (`rust` / `config`) or listed in `NOT_CARGO_INPUT` with a reason, exactly one of the two; a new
@@ -12,7 +14,8 @@ depend on it, otherwise add it to `.github/ci-paths.yml` (and, if only one of th
 to `RUST_ONLY` / `CONFIG_ONLY`). `.claude/**`, `docs/**` and `crates/**` need no row.
 
 Every check is a pure function over its inputs, so the red cases below run on synthetic inputs and
-the live tree is read by one test per check. The one process started is `git ls-files`. Pin layer:
+the live tree is read by one test per check. The one process started is `git ls-files`
+(P5, in `test_ci_scope_graph.py`, starts it once per member pathspec). Pin layer:
 this file is outside it (it imports `ci_paths`, which is not a pin-layer helper) and does not read
 `GATES`; it derives the gated jobs from ci.yml's `if:` lines (P3) and reads the E4 constants of
 `scripts/test_python_suites_ci.py` as a literal with `ast` (P0b).
@@ -45,11 +48,12 @@ NOT_CARGO_INPUT = (
     (".claude/**", "skills and tools; read by the ungated `trip-wires` / `tools` jobs. No cargo entry point under it (P1c)"),
     ("docs/**", "documents, plan memos, the `docs/plans/` suites (`tools`). No cargo entry point under it (P1c)"),
     ("scripts/ci-lock.sh", "launcher of the local CI lock; no cargo result depends on it"),
+    ("scripts/ci-scope.sh", "launcher of the local CI scope decision; no cargo result depends on it"),
     ("scripts/ci-sweep.sh", "local sweep; not read by a gated GitHub job"),
     ("scripts/ci_lock.py", "the local CI lock"),
+    ("scripts/ci_scope.py", "the local CI scope decision; it decides which cargo tasks run, it is not an input of one (its controls run in the ungated `tools-test`)"),
     ("scripts/ci_paths.py", "reader and matcher of the filter file (read by `tools`)"),
     ("scripts/ci_paths_replay.json", "fixture of test_ci_paths.py (S3)"),
-    ("scripts/doc-changed.sh", "read by the local `doc` task only; no gated GitHub job reads it (PR-b moves it to `rust` when it scopes the local run)"),
     ("scripts/python-suites.sh", "entry point of the `tools` job and `tools-test`"),
     ("scripts/python_pin.py", "Python pin reader (`tools`)"),
     ("scripts/python_pin_testing.py", "helper of the Python pin suite (`tools`)"),
@@ -60,6 +64,8 @@ NOT_CARGO_INPUT = (
     ("scripts/test_ci_lock.py", "suite for the local CI lock (`tools`)"),
     ("scripts/test_ci_paths.py", "suite: filter grammar, matcher, replay (`tools`)"),
     ("scripts/test_ci_paths_complement.py", "this suite (`tools`)"),
+    ("scripts/test_ci_scope.py", "suite for the local CI scope decision (`tools`)"),
+    ("scripts/test_ci_scope_graph.py", "suite for the local mise graph and scope checks, P3 (a) and P5 (`tools`)"),
     ("scripts/test_python_pin.py", "suite (`tools`)"),
     ("scripts/test_python_suites_ci.py", "suite (`tools`)"),
     ("scripts/test_python_suites_driver.py", "suite (`tools`)"),
@@ -86,8 +92,8 @@ NOT_CARGO_INPUT = (
 RUST_ONLY = (
     (".rustfmt.toml", "rustfmt's config; neither the dependency graph nor a license"),
     (".config/nextest.toml", "nextest's profile; read by the `check` job's nextest step only"),
-    ("mise.toml", "task definitions; `deny` runs no mise task"),
     ("scripts/check-fixture-boundary.sh", "run by the `check` job; `deny`'s closure never names it (P3)"),
+    ("scripts/doc-changed.sh", "the entry of the local `doc` task (a gated task, P3 (a)); `deny` runs no mise task and reads neither the script nor what it builds"),
 )
 CONFIG_ONLY = (
     ("deny.toml", "cargo-deny's config; `check` and `feature-profiles` do not read it"),
@@ -113,8 +119,8 @@ def parse_ls_files(returncode, stdout):
     return paths
 
 
-def tracked_paths():
-    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, check=False)
+def tracked_paths(*pathspec):
+    r = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", *pathspec], capture_output=True, check=False)
     return parse_ls_files(r.returncode, r.stdout)
 
 

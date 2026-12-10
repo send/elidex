@@ -173,7 +173,7 @@ merge の後、PM に 1 通で送る:
   `feedback_mise-probes-isolate-state-dir.md` (PM 151 / 230) / `feedback_cap-delegate-experiment-parallelism.md` /
   `feedback_kill-by-pid-not-pattern.md` / `feedback_disk-budget-for-measurement-clones.md`。
 - **disk の下限**: PM が新しい測定 batch を止めたら (`/pm` §2 行 3) 新しい batch を始めない。
-- **local の full CI は machine 全体で同時に 1 本**: `mise run ci` 自身が排他 lock を取る (lock file の path は `scripts/ci_lock.py` の `LOCK_PATH`)。前に確認の command を打たない。空いていなければ holder の pid・worktree・開始時刻を 1 行出して待つ。他の session の run を kill しない。30 分待っても空かなければ、その行を添えて PM に伝える。`mise run ci-run` (lock 無しの graph) を直接打たない。lock の外にあるもの: 単独の task (`mise run lint` 等) と bare の `cargo`。ほかの run と重ねたくない測定は `bash scripts/ci-lock.sh <command…>` で同じ lock の下で走らせる。
+- **local の CI (`mise run ci` / `mise run ci-full`) は machine 全体で同時に 1 本**: `mise run ci` 自身が排他 lock を取る (lock file の path は `scripts/ci_lock.py` の `LOCK_PATH`)。前に確認の command を打たない。空いていなければ holder の pid・worktree・開始時刻を 1 行出して待つ。他の session の run を kill しない。30 分待っても空かなければ、その行を添えて PM に伝える。`mise run ci-run` / `ci-gated` / `ci-rust` (lock 無しの graph) を直接打たない。lock の外にあるもの: 単独の task (`mise run lint` 等) と bare の `cargo`。ほかの run と重ねたくない測定は `bash scripts/ci-lock.sh <command…>` で同じ lock の下で走らせる。`mise run ci` は cargo 系の task を ci.yml と同じ path filter (`.github/ci-paths.yml`) で絞り、何を走らせ何を skip したかを `ci-scope:` の行に出す。全部を走らせる `mise run ci-full` も同じ lock を取る。
 
 ## 9. Handoff (lane SSoT の冒頭 block)
 

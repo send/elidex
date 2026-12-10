@@ -1,3 +1,10 @@
+# The oldest mise the `ci` graph below was measured on: it leans on a nested `mise run`, `depends`,
+# `wait_for` and the SIGTERM mise sends when a task fails (`[tasks.ci-rust]`). A string is a hard floor
+# (an older mise stops with an error); a newer mise is not stopped, so a changed behaviour is only found
+# by measuring again. `mise_problems` pins this value; a PR that raises it measures the nested chain, the
+# sweep order and the sibling-red case again on that release and says so in its body.
+min_version = "2026.12.5"
+
 # Install settings for the interpreter pinned in `.tool-versions`: an attested prebuilt
 # install or nothing (no source build, no unverified archive). This table sits before every
 # task so no later header can capture the lines. mise reads neither this table nor
@@ -88,6 +95,11 @@ description = "Build documentation for ALL workspace crates (slow; --all-feature
 env = { RUSTDOCFLAGS = "-D warnings" }
 run = "cargo doc --workspace --no-deps --all-features"
 
+[tasks.fixture-boundary]
+description = "Check that elidex-ecs's `fixtures` feature is enabled from dev-dependencies only"
+# The `check` job's Fixture boundary step in `.github/workflows/ci.yml` runs the same script.
+run = "bash scripts/check-fixture-boundary.sh"
+
 [tasks.deny]
 description = "Check licenses and vulnerabilities"
 run = "cargo deny check"
@@ -140,7 +152,7 @@ description = "Run every feature-profile row (clippy + rustdoc, private items) o
 # The same entry point as the `feature-profiles` job of .github/workflows/ci.yml,
 # so the two callers cannot diverge; the rows come from the members' declarations
 # (crates/tools/elidex-feature-profiles). This runs the host OS's leg only; the
-# other two legs run in CI only. Not in `[tasks.ci-run]`: local is the fast net and
+# other two legs run in CI only. Not in the ci graph: local is the fast net and
 # CI is the gate (every row runs as a gate only in CI). Run it by hand to see
 # the CI rows before push.
 run = "cargo run --locked -q -p elidex-feature-profiles"
@@ -160,33 +172,88 @@ description = "Install the githook shims into this repository's hooks directory 
 run = 'b=$(git show refs/remotes/origin/main:.claude/tools/githooks/install.sh) && bash -c "$b" install.sh'
 
 [tasks.ci]
-description = "Run all CI checks locally, one run per machine at a time"
+description = "Run the CI checks locally (the cargo tasks only when the change hits .github/ci-paths.yml; ci-full runs all), one run per machine at a time"
 # A wrapper: `scripts/ci-lock.sh` takes the machine-wide exclusive lock (`LOCK_PATH` in
 # `scripts/ci_lock.py`), waits its turn while printing the holder, and holds the lock until
-# `mise run ci-run` ends, returning its status. The graph is `[tasks.ci-run]`. ci-sweep is
-# covered only when mise runs it before the inner `mise run ci-run` ends (it did on a green
-# run; on a red run it may not run at all -- the `[tasks.ci-run]` comment). This `run` string,
-# and the path `ci` -> `ci-run` -> `tools-test`, are pinned by `mise_problems` in
-# `scripts/python_suites_readers.py`.
+# `mise run ci-run` ends, returning its status. The graph is `[tasks.ci-run]`. The sweep is the `run`
+# of `[tasks.ci-rust]`, which `ci-gated` starts as a nested `mise run` inside that process, so it is
+# always inside the lock. This `run` string, and the path `ci` -> `ci-run` -> `tools-test`, are
+# pinned by `mise_problems` in `scripts/python_suites_readers.py`.
+run = "bash scripts/ci-lock.sh mise run ci-run"
+
+[tasks.ci-full]
+description = "Run every CI check locally whatever changed, one run per machine at a time"
+# `ci` with the scope decision fixed to full: the same graph under the same lock, no second graph.
+# `env` reaches the `mise run ci-run` this `run` starts, so `scripts/ci_scope.py` sees it; the only
+# value it accepts is `full` (a person can widen a run, never narrow it). `tools-test` and its members
+# do not read it (`scripts/test_ci_scope.py`, S9).
+env = { ELIDEX_CI_SCOPE = "full" }
 run = "bash scripts/ci-lock.sh mise run ci-run"
 
 [tasks.ci-run]
 description = "The local CI graph, unlocked. Run `mise run ci` instead."
 hide = true
-# No `check`: `lint-clippy` runs clippy with the same `--workspace --all-targets --all-features`,
-# and clippy includes check. `[tasks.check]` stays for running it on its own.
-depends = ["check-default", "lint", "test-all", "doc", "deny", "trip-wires", "tools-test"]
-# ci-sweep evicts artifacts from the target dir, so it runs after every check, never beside one.
-# As a sibling in `depends` it ran concurrently and could delete files a running cargo
-# task was writing. `depends_post` starts it once `ci-run` finishes, inside the lock held by
-# `ci`. When a check failed, mise 2026.12.3 did not start it (observed 2026-12-06: a red
-# tools-test run logged no ci-sweep line); mise's depends_post-on-failure rule has changed
-# between releases and mise.toml pins no version.
-# Trade-off: a run of red rounds is not swept until the next green run; if target/ grows
-# meanwhile, run `bash scripts/ci-lock.sh mise run ci-sweep` between rounds, under the lock.
-# Not covered: in a sibling worktree sharing the target dir, cargo run outside `mise run ci`
-# can overlap this sweep (#11-local-ci-unlocked-cargo-sweep-race).
-depends_post = ["ci-sweep"]
+# `trip-wires` and `tools-test` are the ungated jobs of ci.yml: they run on every run, and no script
+# stands between this `depends` and either of them. `ci-gated` is the half ci.yml gates by path
+# filter (`.github/ci-paths.yml`); it starts `deny` and `ci-rust` as one nested `mise run` when the
+# change hits their filter. No `check`: `lint-clippy` runs clippy with the same
+# `--workspace --all-targets --all-features`, and clippy includes check; `[tasks.check]` stays for
+# running it on its own.
+depends = ["ci-gated", "trip-wires", "tools-test"]
+
+[tasks.ci-gated]
+description = "The path-gated half of the local CI graph (scripts/ci_scope.py decides). Run `mise run ci` instead."
+hide = true
+# Reads `.github/ci-paths.yml` with the reader and matcher ci.yml's `changes` job is pinned to
+# (`scripts/ci_paths.py`), in the working tree's version and in `refs/remotes/origin/main`'s, and
+# starts `deny` (the `config` output) and/or `ci-rust` (the `rust` output) as ONE nested `mise run`.
+# It prints one line per task it skips. The change set is a superset of the PR's file list for the
+# same HEAD, whatever the age of the local `origin/main` (the commits of <merge-base>..HEAD edge by
+# edge, the index, the working tree, untracked files; the argument assumes that no merge commit reached
+# main after the last fetch and that main is not rewritten). Anything that cannot be decided runs
+# everything and says why on a `FULL` line: a shallow clone, no or several merge bases, a git command
+# failing, an irregular file name, an empty change set, an unreadable `origin/main` filter. A defect of
+# the tree itself (the working tree's filter file) is red, and so is any `ELIDEX_CI_SCOPE` but `full`.
+# The only override is `mise run ci-full`. Plan:
+# docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md.
+# The nested `mise run deny ::: ci-rust` has its own job pool: the outer graph's pool (`trip-wires`,
+# `tools-test`, this task) and the nested one are counted separately, so together they can run more
+# than `jobs` tasks at once. Measured on mise 2026.12.5 (isolated MISE_* state, sleep tasks): a `--jobs N`
+# flag of the outer `mise run` is NOT passed to the nested one (`--jobs 1` outer, nested tasks still
+# ran side by side), while a `MISE_JOBS` environment variable IS inherited (`MISE_JOBS=1` serialised
+# the nested tasks too). Nothing here sets either, so both pools use the default.
+run = "bash scripts/ci-scope.sh"
+
+[tasks.ci-rust]
+description = "The cargo half of the local CI graph, then the target/ sweep. Run `mise run ci` instead."
+hide = true
+# What each member is on GitHub (the `rust` output gates both jobs there):
+#   lint (lint-fmt + lint-clippy), test-all    `check`: fmt, clippy all-targets, nextest, doc-tests
+#   fixture-boundary                           `check`: the Fixture boundary step
+#   check-default, doc                         local only (the default-features clippy, and rustdoc
+#                                              of the changed crates)
+#   (none)                                     `feature-profiles`: `mise run check-profiles` by hand
+# `deny` (the `config` output) is started beside this task by `ci-gated`. The members are not pinned
+# (a member removed only makes the local net coarser; GitHub's gate does not move).
+#
+# The sweep is this task's `run`: it starts after every `depends` member has passed, and, when `deny`
+# is in the same run, after `deny` (`wait_for`; a failed `deny` stops the run, so no sweep starts). It
+# evicts artifacts from the target dir, so it never runs beside a cargo check. It can run beside the
+# ungated `trip-wires` / `tools-test` of the outer graph; that is safe only while those use neither
+# cargo nor `target/`, which `scripts/test_ci_scope_graph.py` (P5) pins for them and for what
+# is added to them. A red round is not swept (`depends` failed, so `run` never starts); if target/
+# grows meanwhile, run `bash scripts/ci-lock.sh mise run ci-sweep` between rounds, under the lock.
+# A run whose change does not hit `rust` does not sweep: cargo wrote nothing.
+# Not covered: in a sibling worktree sharing the target dir, cargo run outside `mise run ci` can
+# overlap this sweep, and so can `mise run ci-rust`, `ci-gated` or `ci-run` typed directly, which
+# take no lock (#11-local-ci-unlocked-cargo-sweep-race).
+# The chain leans on a nested `mise run`, `depends`, `wait_for` and the SIGTERM mise sends when a
+# sibling task fails. They were measured on the release `min_version` names; a newer release is not
+# stopped, so when behaviour changes, measure that chain again. The nested run has its own job pool
+# (measured in the `[tasks.ci-gated]` comment): outer and nested pools together can exceed `jobs`.
+depends = ["check-default", "lint", "test-all", "doc", "fixture-boundary"]
+wait_for = ["deny"]
+run = "bash scripts/ci-sweep.sh"
 
 [tasks.bench]
 description = "Run all benchmarks"

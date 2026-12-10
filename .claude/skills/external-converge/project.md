@@ -10,7 +10,7 @@ Loaded by `~/.claude/skills/external-converge/SKILL.md` (the full multi-round co
 
 `cargo fmt --all && mise run ci`
 
-Per CLAUDE.md "Push 前: mise run ci". cargo task は (default features の `check-default` を除き) `--all-features` で gate されているので feature-gated code (`#![cfg(feature = "engine")]` 等) も含めて回る (`mise.toml` の各 task 参照)。
+Per CLAUDE.md "Push 前: mise run ci". cargo task は (default features の `check-default` を除き) `--all-features` で gate されているので feature-gated code (`#![cfg(feature = "engine")]` 等) も含めて回る (`mise.toml` の各 task 参照)。cargo task が走るのは変更が `.github/ci-paths.yml` の filter に当たる時 (`ci-scope:` の行で分かる。review の修正が `crates/` に入っていれば走る)。
 
 ## layering
 

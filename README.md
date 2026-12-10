@@ -83,7 +83,8 @@ mise run lint      # clippy + fmt check
 mise run fmt       # format code
 mise run deny      # license/vulnerability check
 mise run tools-test # every tracked Python suite (test_*.py), offline (scripts/python-suites.sh)
-mise run ci        # run all CI checks locally, one run per machine at a time (check-default + lint + test-all + doc + deny + trip-wires + tools-test)
+mise run ci        # local CI, one run per machine at a time: trip-wires + tools-test always; the cargo tasks (check-default + lint + test-all + doc + fixture-boundary) when the change hits the path filter ci.yml uses (.github/ci-paths.yml), and deny only when it hits a path in that file's `config` list
+mise run ci-full   # the same, running every task whatever changed
 ```
 
 ### Running the Crawler
