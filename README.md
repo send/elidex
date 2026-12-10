@@ -83,7 +83,7 @@ mise run lint      # clippy + fmt check
 mise run fmt       # format code
 mise run deny      # license/vulnerability check
 mise run tools-test # every tracked Python suite (test_*.py), offline (scripts/python-suites.sh)
-mise run ci        # run all CI checks locally (check + check-default + lint + test-all + doc + deny + trip-wires + tools-test)
+mise run ci        # run all CI checks locally, one run per machine at a time (check-default + lint + test-all + doc + deny + trip-wires + tools-test)
 ```
 
 ### Running the Crawler
