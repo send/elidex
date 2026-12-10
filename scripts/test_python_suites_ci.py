@@ -15,6 +15,7 @@ import unittest
 
 from python_suites_fixtures import REPO
 from python_suites_readers import (
+    FILTER_FILE,
     GATES,
     UNGATED,
     ReaderError,
@@ -653,7 +654,7 @@ DORNY_E4_RUN = {
     "info_newline": False,
 }
 
-LIVE_FILTER = ".github/ci-paths.yml"
+LIVE_FILTER = FILTER_FILE
 GOOD_SHA = "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d"
 GOOD_FILTER = "# c\nrust:\n  - 'crates/**'\n  - 'Cargo.toml'\nconfig:\n  - 'deny.toml'\n  - 'crates/**'\n"
 GOOD_RECORD = {

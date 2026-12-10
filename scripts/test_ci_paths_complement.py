@@ -21,6 +21,7 @@ this file is outside it (it imports `ci_paths`, which is not a pin-layer helper)
 from __future__ import annotations
 
 import ast
+import functools
 import posixpath
 import re
 import subprocess
@@ -174,20 +175,28 @@ def p0b_problems(paths, pin_text):
 # P1, P1c, P2.
 
 
-def _classes(filters, path):
-    return {k: _hit(pats, path) for k, pats in filters.items()}
+_NO_GATING_KEY = "the filter lacks the `rust` or `config` key"
+
+
+def _gating(filters):
+    """The two keys that gate jobs, or None when either is missing."""
+    if "rust" not in filters or "config" not in filters:
+        return None
+    return filters["rust"], filters["config"]
+
+
+def _no_reason(table, name):
+    return ["%s entry %r has no reason" % (name, entry) for entry, reason in table if not reason.strip()]
 
 
 def p1_problems(paths, filters, not_cargo):
     """P1: every path is hit by the filter or by `NOT_CARGO_INPUT`, exactly one of the two."""
-    out = []
-    for entry, reason in not_cargo:
-        if not reason.strip():
-            out.append("NOT_CARGO_INPUT entry %r has no reason" % entry)
+    out = _no_reason(not_cargo, "NOT_CARGO_INPUT")
     patterns = [e for e, _ in not_cargo]
-    if "rust" not in filters or "config" not in filters:
-        return out + ["the filter lacks the `rust` or `config` key"]
-    gating = filters["rust"] + filters["config"]  # only these two keys gate jobs; any other key is not a classification
+    keys = _gating(filters)
+    if keys is None:
+        return out + [_NO_GATING_KEY]
+    gating = keys[0] + keys[1]  # only these two keys gate jobs; any other key is not a classification
     for p in paths:
         in_filter = _hit(gating, p)
         in_table = _hit(patterns, p)
@@ -228,27 +237,23 @@ def p1c_prefix_problems(paths, not_cargo):
 
 def p2_problems(paths, filters, rust_only, config_only):
     """P2: each path the filter hits in one key only is in that key's table, and no other path is."""
-    if "rust" not in filters or "config" not in filters:
-        return ["the filter lacks the `rust` or `config` key"]
-    out = []
-    for table, name in ((rust_only, "RUST_ONLY"), (config_only, "CONFIG_ONLY")):
-        for entry, reason in table:
-            if not reason.strip():
-                out.append("%s entry %r has no reason" % (name, entry))
+    keys = _gating(filters)
+    if keys is None:
+        return [_NO_GATING_KEY]
+    rust_pats, config_pats = keys
+    out = _no_reason(rust_only, "RUST_ONLY") + _no_reason(config_only, "CONFIG_ONLY")
     r_pats = [e for e, _ in rust_only]
     c_pats = [e for e, _ in config_only]
+    cell = {p: (_hit(rust_pats, p), _hit(config_pats, p)) for p in paths}
     for p in paths:
-        c = _classes(filters, p)
-        cell = (c["rust"], c["config"])
-        want_r, want_c = cell == (True, False), cell == (False, True)
+        want_r, want_c = cell[p] == (True, False), cell[p] == (False, True)
         if want_r != _hit(r_pats, p):
             out.append("path %r: %s RUST_ONLY" % (p, "missing from" if want_r else "wrongly in"))
         if want_c != _hit(c_pats, p):
             out.append("path %r: %s CONFIG_ONLY" % (p, "missing from" if want_c else "wrongly in"))
-    for pats, name, idx in ((r_pats, "RUST_ONLY", 0), (c_pats, "CONFIG_ONLY", 1)):
+    for pats, name, want in ((r_pats, "RUST_ONLY", (True, False)), (c_pats, "CONFIG_ONLY", (False, True))):
         for entry in pats:
-            ok = any(matches(entry, p) and _classes(filters, p).get(("rust", "config")[idx]) and not _classes(filters, p).get(("config", "rust")[idx]) for p in paths)
-            if not ok:
+            if not any(matches(entry, p) and cell[p] == want for p in paths):
                 out.append("%s entry %r is stale: no tracked path in that cell matches it" % (name, entry))
     return out
 
@@ -356,14 +361,15 @@ def job_closure(job, text, tracked, read):
     return names, problems
 
 
-def p3_problems(text, filters, tracked, read):
-    """P3: for each gated job, every tracked path its closure names is hit by its key's entries."""
+def p3_problems(text, filters, tracked, read, closures=None):
+    """P3: for each gated job, every tracked path its closure names is hit by its key's entries.
+    `closures` ({job: job_closure result}) lets a caller that already measured them reuse the result."""
     out = []
     for job, key in sorted(gated_jobs(text).items()):
         if key not in filters:
             out.append("job %s is gated on `%s`, which the filter does not define" % (job, key))
             continue
-        names, problems = job_closure(job, text, tracked, read)
+        names, problems = closures[job] if closures and job in closures else job_closure(job, text, tracked, read)
         out += problems
         for p, src in sorted(names.items()):
             if not _hit(filters[key], p):
@@ -496,13 +502,17 @@ def p4_measure(paths, read):
     return rows
 
 
-def p4_problems(paths, read, allow=P4_ALLOW):
+def p4_problems_from(rows, allow=P4_ALLOW):
     allowed = {(a, b) for a, b, _ in allow}
     return [
         "%s:%d climbs %d level(s) with %r (%s base, depth %d): out of crates/" % (p, line, k, lit, kind, d)
-        for p, line, kind, lit, k, d in p4_measure(paths, read)
+        for p, line, kind, lit, k, d in rows
         if k > d and (p, lit) not in allowed
     ]
+
+
+def p4_problems(paths, read, allow=P4_ALLOW):
+    return p4_problems_from(p4_measure(paths, read), allow)
 
 
 def _read_live(path):
@@ -520,6 +530,9 @@ class TestLiveTree(unittest.TestCase):
     def setUpClass(cls):
         cls.paths = tracked_paths()
         cls.filters = live_filters()
+        cls.ci = _read_live(CI_YML)
+        cls.read = staticmethod(functools.lru_cache(maxsize=None)(_read_live))  # shared by P3 and P4
+        cls.closures = {job: job_closure(job, cls.ci, cls.paths, cls.read) for job in gated_jobs(cls.ci)}
 
     def test_P0_no_irregular_tracked_path(self):
         self.assertEqual(p0_problems(self.paths), [])
@@ -547,11 +560,9 @@ class TestLiveTree(unittest.TestCase):
         self.assertEqual(p2_problems(self.paths, self.filters, RUST_ONLY, CONFIG_ONLY), [])
 
     def test_P3_gated_jobs_read_only_paths_their_key_hits(self):
-        ci = _read_live(CI_YML)
-        self.assertEqual(p3_problems(ci, self.filters, self.paths, _read_live), [])
-        jobs = gated_jobs(ci)
-        self.assertEqual(sorted(jobs.values()), ["config", "rust", "rust"])
-        names, problems = job_closure("deny", ci, self.paths, _read_live)
+        self.assertEqual(p3_problems(self.ci, self.filters, self.paths, self.read, self.closures), [])
+        self.assertEqual(sorted(gated_jobs(self.ci).values()), ["config", "rust", "rust"])
+        names, problems = self.closures["deny"]
         self.assertEqual(problems, [])
         # Known hit: `deny` reads the toolchain file through the toolchain action.
         self.assertIn("rust-toolchain.toml", names)
@@ -561,22 +572,15 @@ class TestLiveTree(unittest.TestCase):
         # The filter as it was before the toolchain files joined `config`: `deny` x rust-toolchain.toml is red.
         old = dict(self.filters)
         old["config"] = [e for e in self.filters["config"] if not e.startswith("rust-toolchain")]
-        got = p3_problems(_read_live(CI_YML), old, self.paths, _read_live)
+        got = p3_problems(self.ci, old, self.paths, self.read, self.closures)
         self.assertEqual(len(got), 1, got)
         self.assertIn("job deny", got[0])
         self.assertIn("rust-toolchain.toml", got[0])
         self.assertIn(".github/actions/pinned-rust-toolchain/action.yml", got[0])
 
     def test_P4_crates_does_not_read_outside_crates(self):
-        read_cache = {}
-
-        def read(p):
-            if p not in read_cache:
-                read_cache[p] = _read_live(p)
-            return read_cache[p]
-
-        rows = p4_measure(self.paths, read)
-        self.assertEqual(p4_problems(self.paths, read), [])
+        rows = p4_measure(self.paths, self.read)
+        self.assertEqual(p4_problems_from(rows), [])
         # Known hits: literals that climb exist, from a file base (include!) and a manifest base.
         self.assertGreater(len(rows), 20)
         self.assertTrue(any(r[0] == "crates/core/elidex-render/src/builder/tests/basic.rs" and r[2] == "file" and r[4] == 3 and r[5] == 5 for r in rows), rows[:3])

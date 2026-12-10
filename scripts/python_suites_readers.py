@@ -426,8 +426,7 @@ def driver_step_index(job):
             isinstance(st, YMap)
             and "run" in st
             and not set(st) - DRIVER_STEP_KEYS
-            and isinstance(st["run"], YScalar)
-            and st["run"].style in ("plain", "quoted")
+            and _plain(st["run"])
             and driver_is_command(st["run"])
         ):
             return i
@@ -499,7 +498,7 @@ def setup_problems(job, di):
         problems.append("the actions/setup-python `with` is not exactly the one key %s" % PIN_FILE_INPUT)
     else:
         val = with_[PIN_FILE_INPUT]
-        if not (isinstance(val, YScalar) and val.style in ("plain", "quoted") and str(val) == PIN_FILE):
+        if not (_plain(val) and str(val) == PIN_FILE):
             problems.append("%s is not exactly the scalar %s" % (PIN_FILE_INPUT, PIN_FILE))
     return problems
 
@@ -629,6 +628,13 @@ def _plain(v):
     return isinstance(v, YScalar) and v.style in ("plain", "quoted")
 
 
+DORNY_PREFIX = "dorny/paths-filter@"
+
+
+def _dorny_match(step):
+    return DORNY_USES.fullmatch(str(step["uses"]))
+
+
 def dorny_sha(text):
     """The commit SHA of the `changes` job's `dorny/paths-filter` step, or None when it is not
     exactly `dorny/paths-filter@<40 lowercase hex>`."""
@@ -640,8 +646,8 @@ def dorny_sha(text):
     if not isinstance(steps, YSeq):
         return None
     for st in steps:
-        if isinstance(st, YMap) and str(st.get("uses", "")).startswith("dorny/paths-filter@"):
-            m = DORNY_USES.fullmatch(str(st["uses"]))
+        if isinstance(st, YMap) and str(st.get("uses", "")).startswith(DORNY_PREFIX):
+            m = _dorny_match(st)
             return m.group(1) if m else None
     return None
 
@@ -657,7 +663,7 @@ def _changes_problems(job):
     if set(second) != {"uses", "id", "with"}:
         out.append("changes: step 2 keys are not exactly uses, id, with")
         return out
-    if DORNY_USES.fullmatch(str(second["uses"])) is None:
+    if _dorny_match(second) is None:
         out.append("changes: step 2 `uses` is not `dorny/paths-filter@<40 lowercase hex commit SHA>`: %r" % str(second["uses"]))
     if str(second["id"]) != "filter":
         out.append("changes: step 2 `id` is not `filter`")
