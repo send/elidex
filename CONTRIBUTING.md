@@ -13,17 +13,14 @@ Thanks for your interest in contributing!
    pins (`cargo install cargo-deny@<that version> --locked`; CI's two deny checks install it), and Python at the version
    `.tool-versions` pins (`mise install` installs it; `mise run tools-test` runs the Python suites with it and
    refuses any other version; the pin moves only under the bump rule in `docs/plans/2026-10-python-pin-umbrella.md` §4.1).
-3. Run `mise run ci` to verify everything works locally.
+3. Run `mise run ci` to verify everything works locally (it skips the Rust checks when nothing you changed is under `.github/ci-paths.yml`; `mise run ci-full` runs every check).
 
 ## Development Workflow
 
 1. Create a feature branch from `main`.
 2. Make your changes with clear, focused commits.
 3. Add tests for new functionality.
-4. Ensure `mise run ci` passes (formatting, clippy, tests, docs, license checks, the
-   layering trip-wires and the Python suites — the last two also run as their own ungated
-   CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite
-   reds the PR).
+4. Ensure `mise run ci` passes. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests, docs and license checks when your change touches a path in `.github/ci-paths.yml` — the same filter CI uses. `mise run ci-full` runs everything.
 5. Open a pull request against `main`.
 
 ## Code Style
