@@ -23,10 +23,13 @@ jobs:
   # copy. The file's grammar is two forms only (a complete path, or a directory
   # prefix `<dir>/**`), and `tools` pins it: `scripts/test_ci_paths.py` (grammar,
   # matcher, a replay of real PRs), `scripts/test_ci_paths_complement.py` (every
-  # tracked path is classified; a gated job reads only paths its key matches)
-  # and the G-pins of `scripts/test_python_suites_ci.py` (this job's shape: the
-  # two steps, `with` = `filters` alone, the `outputs`). Read those before adding
-  # a `with` input, a step, or changing the action's version.
+  # tracked path is classified; a gated job reads only paths its key matches),
+  # `scripts/test_ci_scope_graph.py` (P3 (a): a local gated task of `mise.toml`
+  # reads only paths its key matches, `mise.toml` included, or a path allowed
+  # there with its reason) and the G-pins of `scripts/test_python_suites_ci.py`
+  # (this job's shape: the two steps, `with` = `filters` alone, the `outputs`).
+  # Read those before adding a `with` input, a step, or changing the action's
+  # version.
   #
   # The local `mise run ci` reads the same file with the same reader (`scripts/ci_scope.py`, started
   # by the `ci-gated` task of `mise.toml`) and runs its cargo tasks and `deny` under the same two

@@ -20,6 +20,10 @@
 #   scripts/test_ci_paths.py             the grammar, the matcher, a replay of real PRs
 #   scripts/test_ci_paths_complement.py  every tracked path is classified; gated
 #                                        jobs read only paths their key matches
+#   scripts/test_ci_scope_graph.py       P3 (a): the local gated tasks (`deny`,
+#                                        `ci-rust` in mise.toml) read only paths
+#                                        their key matches, mise.toml included, or
+#                                        a path allowed there with its reason
 #   scripts/test_python_suites_ci.py     the `changes` job's shape (G-pins), and the
 #                                        record of dorny's real run (DORNY_E4_RUN)
 #
