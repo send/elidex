@@ -20,18 +20,21 @@ What it does:
    no second path, so there is one queue).
 5. LOCK_EX | LOCK_NB first; when that fails, one `waiting` line naming the holder from the
    holder record, then a blocking LOCK_EX. No handler of our own is installed while waiting:
-   SIGINT arrives as KeyboardInterrupt (Python's default SIGINT handler -- Python-defined,
-   Python docs "signal", General rules), caught here: one line, exit 130. SIGTERM / SIGHUP
-   take their default action and end the process (OS-defined, macOS man signal(3)). Either
-   way nothing is held and no child exists. Once acquired: the file's mtime is refreshed
-   (best-effort), the holder record {pid, cwd, started} is replaced, and a wait is reported.
-   THE RECORD IS FOR DISPLAY ONLY: nothing here decides anything from it, and a stale one is
-   overwritten by the next holder.
+   unless SIGINT was inherited as ignored, it arrives as KeyboardInterrupt (Python's default
+   SIGINT handler, installed only when the parent did not ignore it -- Python-defined, Python
+   docs "signal", General rules), caught here: one line, exit 130. Unless inherited as ignored
+   (an ignored disposition survives exec, e.g. under nohup), SIGTERM / SIGHUP take their
+   default action and end the process (OS-defined, macOS man signal(3)); an ignored one leaves
+   the wait running. In every case nothing is held and no child exists. Once acquired: the
+   file's mtime is refreshed (best-effort), the holder record {pid, cwd, started} is
+   replaced, and a wait is reported. THE RECORD IS FOR DISPLAY ONLY: nothing here decides
+   anything from it, and a stale one is overwritten by the next holder.
 6. The command runs as this process's child. SIGINT / SIGTERM / SIGHUP received meanwhile are
    sent on to the child's PID and this process keeps waiting, so a TERM to this PID alone
-   does not orphan the child outside the lock. The child stays in this process group, so a
-   signal to the group reaches it too (twice, then; accepted). A command that cannot be
-   started: exit 127.
+   does not orphan the child outside the lock. The child stays in this process group (Popen's
+   default start_new_session=False -- Python-defined, Python docs "subprocess"), so a signal
+   to the group reaches it too (group delivery -- OS-defined, macOS man kill(2)) -- twice,
+   then; accepted. A command that cannot be started: exit 127.
 7. The child's status is returned: its returncode, or 128+N when it died of signal N
    (os.waitstatus_to_exitcode is -N then -- Python-defined, Python docs "os", Python 3.9+).
    The child is reaped with os.waitpid, not Popen.wait (see `forward` in `run`).
@@ -74,8 +77,9 @@ EXIT_USAGE = 2
 EXIT_REFUSED = 73
 EXIT_CANNOT_RUN = 127
 EXIT_INTERRUPTED = 130
-# By name: not every host has every signal (Windows has no SIGHUP), and a module-level
-# reference must not break the import on a host that runs unlocked (step 2).
+# By name: not every host has every signal (Windows has no SIGHUP -- Python docs "signal",
+# Availability), and a module-level reference must not break the import on a host that runs
+# unlocked (step 2).
 FORWARDED = tuple(
     getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if getattr(signal, name, None) is not None
 )
@@ -164,8 +168,9 @@ def acquire(fcntl, lock_path):
         return EXIT_REFUSED
     # `fd` stays open (and the lock held) until this process ends.
     try:
-        # Keep a held file from looking stale to a periodic /tmp cleaner (an unlinked lock file
-        # would let the next run lock a second inode).
+        # A precaution: keep a held file from looking stale to a periodic /tmp cleaner, should
+        # one run (its conditions are unverified; plan section 4.2 step 5). An unlinked lock
+        # file would let the next run lock a second inode.
         os.utime(lock_path)
     except OSError:
         pass
@@ -185,10 +190,11 @@ def run(argv, env):
             state["pending"].append(signum)
             return
         # The child is reaped by `os.waitpid` below, never by Popen.wait: a Popen sets
-        # `returncode` only after the reap, so a signal landing between the two would be sent
-        # to a pid that may be reused. Here the handler does a WNOHANG reap itself, so "the
-        # child is alive" is decided by the kernel, not by a flag: it signals only when the
-        # reap reports the child still running, and keeps the status when it was the reaper.
+        # `returncode` only after the reap (CPython implementation, not documented API), so a
+        # signal landing between the two would be sent to a pid that may be reused. Here the
+        # handler does a WNOHANG reap itself, so "the child is alive" is decided by the kernel,
+        # not by a flag: it signals only when the reap reports the child still running, and
+        # keeps the status when it was the reaper.
         try:
             reaped, status = os.waitpid(child.pid, os.WNOHANG)
         except ChildProcessError:
@@ -211,6 +217,12 @@ def run(argv, env):
             return 128 + state["pending"][0]
         return EXIT_CANNOT_RUN
     state["child"] = child
+    # Accepted residuals (code review). (a) A second forwarded signal whose handler runs inside
+    # the first, between its WNOHANG returning 0 and its os.kill, can send to a child the
+    # inner handler just reaped: the inner handler keeps the status, ProcessLookupError is
+    # caught, and pid reuse inside that window is the only exposure. (b) Started with SIGCHLD
+    # ignored, the kernel auto-reaps the child, both waits get ECHILD, and this reports "lost
+    # the status" and returns 1: red, never green.
     # A signal that arrived while the child was being started goes to it now.
     for signum in state["pending"]:
         forward(signum, None)
@@ -222,7 +234,9 @@ def run(argv, env):
         say("lost the status of %s" % argv[0])
         return 1
     rc = os.waitstatus_to_exitcode(status)
-    child.returncode = rc  # Popen's own bookkeeping (no ResourceWarning at exit)
+    # Popen's own bookkeeping: CPython's Popen.__del__ warns (ResourceWarning) about a child
+    # whose returncode is still None (CPython implementation, not documented API).
+    child.returncode = rc
     return rc if rc >= 0 else 128 - rc
 
 

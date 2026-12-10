@@ -2,12 +2,13 @@
 `scripts/ci-lock.sh`; plan docs/plans/2026-12-local-ci-exclusive-lock.md, section 5.1).
 
 Every test runs the real wrapper with `sys.executable` (T7: through the real launcher) on a
-`--lock-file` inside the test's own temporary directory, never the machine-wide LOCK_PATH. A
-test starts at most two processes at once: the wrapper and its one child. When a test needs a
-holder, the test process itself holds the lock on a descriptor. Progress is driven by the
-wrapper's stderr lines, by pipes and by marker files; HANG only bounds a wait that should end
-on its own. One wait is a deliberate negative observation (T1: the wrapper is still blocked
-after WAITING_PROBE); a correct wrapper passes it whatever the duration, and it is what tells a
+`--lock-file` inside the test's own temporary directory, never the machine-wide LOCK_PATH. T8
+starts three short-lived processes at once (wrapper A, A's child, wrapper B); every other test
+starts at most two: the wrapper and its one child. When a test needs a holder, the test
+process itself holds the lock on a descriptor. Progress is driven by the wrapper's stderr
+lines, by pipes and by marker files; HANG only bounds a wait that should end on its own. One
+wait is a deliberate negative observation (T1: the wrapper is still blocked after
+WAITING_PROBE); a correct wrapper passes it whatever the duration, and it is what tells a
 wrapper that waits from one that goes on without the lock. Children are stopped in
 `addCleanup` (the member contract of scripts/python-suites.sh, INTERRUPTION). This file
 imports nothing from the pin-layer helpers.
