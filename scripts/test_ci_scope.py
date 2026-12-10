@@ -6,9 +6,12 @@ Every process a control starts is `git` or the launcher, in a scratch repository
 each child is built here and carries no `ELIDEX_CI_SCOPE` (plan 4.6); S9 pins that by polluting this
 process's own environment. No control waits on a clock (no `timeout=`, `sleep` or readiness loop).
 
-`REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` on a Python 3.9
-interpreter, which this suite (on the pin) cannot run itself; the sha256 of that run's two files must
-equal the live files', else the record is stale: run both again on 3.9 and replace it.
+`REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` and of
+`scripts/ci_change_set.py` on a Python 3.9 interpreter, which this suite (on the pin) cannot run itself;
+the sha256 of the three files those runs read must equal the live files', else the record is stale: run
+both again on 3.9 and replace it. S13-S15 (the change set's CLI and `doc-changed.sh`) are in
+`scripts/test_ci_change_set.py`; S16 (the mise version note) is in `scripts/test_ci_scope_mise_note.py`
+(this file is near the 1000-line limit).
 """
 
 import ast
@@ -24,6 +27,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import ci_change_set
 import ci_scope
 from ci_paths import read_filters_file
 
@@ -31,15 +35,18 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_FILTER = os.path.join(REPO, ".github", "ci-paths.yml")
 COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_scope_graph.py")
 
-# S11: the last run of `scripts/ci_scope.py --print` on Python 3.9 (plan 5.3, E-py).
+# S11: the last run of `scripts/ci_scope.py --print` and of `scripts/ci_change_set.py` on Python 3.9
+# (the doc-scope plan 4.5, E-py; PR-b plan 5.3 for the first).
 REAL_PY39_RUN = {
     "sha256": {
         "scripts/ci_paths.py": "e04ed249ba97e0433a08d684c10e2074e376215932ac8767f2070e7e2b5729f6",
+        "scripts/ci_change_set.py": "0" * 64,
         "scripts/ci_scope.py": "6a32b6435107a0872ef4de1d727af8335a06afb307ef829699a1008afb304120",
     },
     "date": "2026-12-10",
     "interpreter": "3.9.6 /Applications/Xcode.app/Contents/Developer/usr/bin/python3",
     "argv": ["/usr/bin/python3", "scripts/ci_scope.py", "--print"],
+    "argv_change_set": ["/usr/bin/python3", "scripts/ci_change_set.py"],
 }
 
 FILTER = """\
@@ -126,7 +133,7 @@ class Repo:
         return ci_scope.decide(self.root, self.env if env is None else env)
 
     def paths(self, env=None):
-        return ci_scope.changed_paths(self.root, self.env if env is None else env)[0]
+        return ci_change_set.changed_paths(self.root, self.env if env is None else env)[0]
 
     def github(self):
         """The PR's file list: the three-dot diff against the GitHub main (`main`)."""
@@ -332,7 +339,7 @@ class TestS4ChangeSet(Tmp):
         here = os.getcwd()
         os.chdir(os.path.join(r.root, "crates"))
         try:
-            got = ci_scope.changed_paths(r.root, r.env)[0]
+            got = ci_change_set.changed_paths(r.root, r.env)[0]
         finally:
             os.chdir(here)
         self.assertEqual(got, {"crates/p.rs", "doc.md", "crates/x.rs", "other.rs"})
@@ -350,8 +357,8 @@ class TestS4ChangeSet(Tmp):
         expected = build(r) if L is None else build(r, L)
         # Set 1 alone (the commits' edges), then the whole change set: the working tree is clean, so the other
         # three sets only add the net diff against the base, which set 1 already holds.
-        base = ci_scope.merge_base(r.root, r.env)
-        self.assertEqual(ci_scope.committed_paths(r.root, base, r.env), expected, name + " (set 1)")
+        base = ci_change_set.merge_base(r.root, r.env)
+        self.assertEqual(ci_change_set.committed_paths(r.root, base, r.env), expected, name + " (set 1)")
         got = r.paths()
         self.assertEqual(got, expected, name)
         github = r.github()
@@ -402,10 +409,10 @@ class TestS4ChangeSet(Tmp):
 
     def test_object_line_shape(self):
         good = ("a" * 40) + " " + ("b" * 40) + "\n" + ("c" * 64) + "\n"
-        self.assertEqual(ci_scope._object_lines(good.encode(), "x"), [["a" * 40, "b" * 40], ["c" * 64]])
+        self.assertEqual(ci_change_set._object_lines(good.encode(), "x"), [["a" * 40, "b" * 40], ["c" * 64]])
         for bad in ("No signature\n" + good, good + "error: x\n", "\n", "A" * 40 + "\n", "a" * 39 + "\n"):
-            with self.assertRaises(ci_scope.Full, msg=bad):
-                ci_scope._object_lines(bad.encode(), "x")
+            with self.assertRaises(ci_change_set.Full, msg=bad):
+                ci_change_set._object_lines(bad.encode(), "x")
 
 
 # ---- S5 fail-safe -----------------------------------------------------------------------------------
@@ -537,16 +544,16 @@ class TestS5Decide(Tmp):
             stderr = b"\n  \n  fatal: " + b"x" * 400 + b"\nsecond line\n"
 
         with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
-            with self.assertRaises(ci_scope.Full) as cm:
-                ci_scope.git("/r", ["diff", "a...b"], {})
+            with self.assertRaises(ci_change_set.Full) as cm:
+                ci_change_set.git("/r", ["diff", "a...b"], {})
         msg = str(cm.exception)
         self.assertTrue(msg.startswith("`git diff a...b` exited 128: fatal: xxx"), msg)
         self.assertNotIn("second line", msg)
         self.assertLessEqual(len(msg.split("exited 128: ", 1)[1]), 200)
         R.stderr = b""
         with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
-            with self.assertRaises(ci_scope.Full) as cm:
-                ci_scope.git("/r", ["diff"], {})
+            with self.assertRaises(ci_change_set.Full) as cm:
+                ci_change_set.git("/r", ["diff"], {})
         self.assertEqual(str(cm.exception), "`git diff` exited 128")
 
     def test_rows_5_6_7(self):
@@ -573,30 +580,34 @@ class TestS5Decide(Tmp):
         # The premise (measured): in a depth-2 clone merge-base answers with exit 0.
         self.assertEqual(r.git("merge-base", "HEAD", "refs/remotes/origin/main", check=False).returncode, 0)
         calls = []
-        real = ci_scope.git
+        real = ci_change_set.git
 
         def spy(root, args, env, ok=(0,)):
             calls.append(list(args))
             return real(root, args, env, ok)
 
-        with mock.patch.object(ci_scope, "git", spy):
+        with mock.patch.object(ci_change_set, "git", spy):
             reason = self.reason(r)
         self.assertIn("shallow repository", reason)
+        self.assertTrue(calls, "the spy was not called: the patch does not intercept the change set's git")
+        self.assertIn(["rev-parse", "--is-shallow-repository"], calls)
         self.assertFalse(any(c and c[0] == "merge-base" for c in calls), calls)
 
     def test_row_6b_two_merge_bases_do_not_build_set_1(self):
         r = self.repo("criss")
         state_c7(r)
         calls = []
-        real = ci_scope.git
+        real = ci_change_set.git
 
         def spy(root, args, env, ok=(0,)):
             calls.append(list(args))
             return real(root, args, env, ok)
 
-        with mock.patch.object(ci_scope, "git", spy):
+        with mock.patch.object(ci_change_set, "git", spy):
             reason = self.reason(r)
         self.assertIn("2 merge bases", reason)
+        self.assertTrue(calls, "the spy was not called: the patch does not intercept the change set's git")
+        self.assertTrue(any(c and c[0] == "merge-base" for c in calls), calls)
         self.assertFalse(any(c and c[0] in ("log", "rev-list") for c in calls), calls)
 
     def test_row_8_irregular_path_names_it(self):
@@ -623,7 +634,7 @@ class TestS5Decide(Tmp):
     def test_an_exception_is_not_swallowed(self):
         r = self.ready()
         r.commit("c", {"doc.md": "1\n"})
-        with mock.patch.object(ci_scope, "changed_paths", side_effect=RuntimeError("boom")):
+        with mock.patch.object(ci_change_set, "changed_paths", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 ci_scope.main(["--root", r.root], r.env, Runner())
 
@@ -747,7 +758,8 @@ class TestS7Launcher(Tmp):
         log = os.path.join(self.tmp, "mise-argv")
         path = os.path.join(bindir, "mise")
         with open(path, "w") as f:
-            f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (log, status))
+            # `--version` is the notice's probe (S16), not a task: it is answered and not logged.
+            f.write('#!/bin/sh\ncase "$1" in --version) echo "2026.12.5 macos-arm64 (2026-12-01)"; exit 0;; esac\necho "$@" >> "%s"\nexit %d\n' % (log, status))
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
         link = os.path.join(bindir, "python3")
         if not os.path.exists(link):
@@ -845,9 +857,9 @@ class TestS9Isolation(Tmp):
 def real_py39_problems(record, read, digest_of):
     """Why `record` is not a usable record of a 3.9 run against the live files, or []."""
     problems = []
-    if set(record) != {"sha256", "date", "interpreter", "argv"}:
+    if set(record) != {"sha256", "date", "interpreter", "argv", "argv_change_set"}:
         return ["REAL_PY39_RUN keys are %s" % sorted(record)]
-    if sorted(record["sha256"]) != ["scripts/ci_paths.py", "scripts/ci_scope.py"]:
+    if sorted(record["sha256"]) != ["scripts/ci_change_set.py", "scripts/ci_paths.py", "scripts/ci_scope.py"]:
         return ["REAL_PY39_RUN sha256 keys are %s" % sorted(record["sha256"])]
     if not str(record["interpreter"]).startswith("3.9."):
         problems.append("REAL_PY39_RUN interpreter %r is not a 3.9 interpreter" % record["interpreter"])
@@ -876,7 +888,7 @@ class TestS11Py39Record(unittest.TestCase):
 
     def test_known_hits(self):
         # The live record's digest with one digit changed is red, naming that file.
-        for path in ("scripts/ci_paths.py", "scripts/ci_scope.py"):
+        for path in ("scripts/ci_paths.py", "scripts/ci_change_set.py", "scripts/ci_scope.py"):
             rec = dict(REAL_PY39_RUN, sha256=dict(REAL_PY39_RUN["sha256"]))
             d = rec["sha256"][path]
             rec["sha256"][path] = ("1" if d[0] != "1" else "2") + d[1:]

@@ -37,6 +37,7 @@ MISE_FILE = "mise.toml"
 
 # P3 (a): a path a gated local task names that its key does not hit. (path, reason)
 LOCAL_GATED_NOT_INPUT = (
+    ("scripts/ci_change_set.py", "the change set `scripts/doc-changed.sh` reads to choose which crates to document; it selects, it is not an input of any cargo result. A filter entry would run GitHub's `check` for a change that checks nothing there (the same reason as `scripts/ci_scope.py`'s, which is in the complement's allow list)"),
     ("scripts/ci-sweep.sh", "the sweep after `ci-rust`'s cargo tasks; it prunes `target/` and cannot change a cargo result. A filter entry would run GitHub's `check` for a change that checks nothing there (plan R7)"),
 )
 
@@ -290,7 +291,7 @@ class TestLiveScope(unittest.TestCase):
         self.assertIsNone(runs["lint"])
         self.assertIn("lint-clippy", runs)
         names = p3a_closure(runs, self.paths, self.read)
-        for p in ("scripts/doc-changed.sh", "scripts/check-fixture-boundary.sh", "scripts/ci-sweep.sh", "Cargo.toml"):
+        for p in ("scripts/doc-changed.sh", "scripts/ci_change_set.py", "scripts/check-fixture-boundary.sh", "scripts/ci-sweep.sh", "Cargo.toml"):
             self.assertIn(p, names)
         self.assertEqual(task_closure(tasks, ["deny"])[1], [])
         # The `config` list without `mise.toml` (the local `deny` is defined there) is red.
@@ -304,8 +305,13 @@ class TestLiveScope(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertIn("scripts/doc-changed.sh", got[0])
         got = p3a_problems(mise, self.filters, self.paths, self.read, allow=())
-        self.assertEqual(len(got), 1, got)
+        self.assertEqual(len(got), 2, got)
         self.assertIn("scripts/ci-sweep.sh", got[0])
+        self.assertIn("scripts/ci_change_set.py", got[1])
+        # The same without the change set's entry: the module `scripts/doc-changed.sh` names is red.
+        got = p3a_problems(mise, self.filters, self.paths, self.read, allow=tuple(e for e in LOCAL_GATED_NOT_INPUT if e[0] != "scripts/ci_change_set.py"))
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("scripts/ci_change_set.py", got[0])
 
     def test_P5_ungated_tasks_use_neither_cargo_nor_target(self):
         mise = _read_live("mise.toml")
@@ -319,7 +325,7 @@ class TestLiveScope(unittest.TestCase):
         self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
-        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [30, 43, 47])
+        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [57, 67, 69, 84, 88])
         # The tools-test pathspec is the driver's own.
         self.assertIn(DRIVER_PATHSPEC_LINE, self.read(DRIVER).split("\n"))
         self.assertEqual(DRIVER_PATHSPEC_LINE, 'MEMBER_PATHSPEC = "%s"' % UNGATED_MEMBERS["tools-test"])
