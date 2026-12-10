@@ -234,7 +234,8 @@ _k2_exit() { # $1 = the status the shell was leaving with
   trap '' HUP INT TERM; set +e
   case "$SCRATCH" in /*/*) chmod -R u+rwX "$SCRATCH" 2>/dev/null
     rm -rf "$SCRATCH" || echo "!! could not remove the scratch dir $SCRATCH (the exit status is the run's own)" >&9 ;; esac
-  # ACCEPTED DEFECT: this `rmdir` takes the scratch root's `mktemp` answer, which
+  # ACCEPTED DEFECT (CR#1; residual R24 in
+  # docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic-residuals.md): this `rmdir` takes the scratch root's `mktemp` answer, which
   # passed the containment test, so a broken `mktemp` naming an existing EMPTY
   # `<physical TMPDIR>/k2scratch…` loses it; never removing it would leave one
   # empty directory per run.  Silent while `run` is still there (said above).
@@ -627,11 +628,10 @@ _entry() { # $1 = source (index|head|tree), $2 = its MODE there (empty for tree)
   # direct violation there is, and content search cannot see it. Matched
   # relative to the SCOPE: relative to the repo every file here would match,
   # since the generic core itself lives under `.claude/tools/`.
-  # ⚠ QUOTED, for the reason `${SCOPE_DIR#"$ROOT"/}` is — and UNPINNED, for a
-  # reason that one is not: `$_dir` is this repository's own relative scope
-  # path, which holds no pattern character, so the real scan can never reach
-  # the unquoted behaviour. Like the other untested arms (the smoke note in the
-  # header), nothing exercises it.
+  # ⚠ QUOTED, for the reason `${SCOPE_DIR#"$ROOT"/}` is. Neither strip is
+  # tested (the smoke note in the header); this one cannot matter on the real
+  # scan either: `$_dir` is this repository's own relative scope path, which
+  # holds no pattern character.
   _stored "${rel#"$_dir"/}" "$rel" "entry NAME" "(the entry NAME is itself)"
   # (A) A STORED OBJECT — the index's, or HEAD's.
   if [ "$_src" != tree ]; then

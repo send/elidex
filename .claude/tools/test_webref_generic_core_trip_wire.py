@@ -1,11 +1,11 @@
 """Smoke for webref-generic-core-trip-wire.sh: the wire runs, one known red, one known green.
 
-docs/plans/2026-12-tooling-review.md row C3 and §5 PR-4: the wire is an AI-side guard whose
-failures cannot reach the engine (tier (3)), so its old self-verification (controls, mutation
-records, a mutant generator, fixtures) was cut to this.  The fixtures are the old controls'
+docs/plans/2026-12-tooling-review.md row C3, Q7 and §5 PR-4: the wire stays in CI (a check a
+human-written change needs too; tier (3) by the tooling-layer rule), while its old
+self-verification (controls, mutation records, a mutant generator, fixtures) was AI-grade
+assurance and was cut to this.  The fixtures are the old controls'
 green case (clean content under the scope) and their `CONTROL_TOOLS` red case (a
 `.claude/tools/<lane>/<file>` host path in a file under the scope).
-AI-guard: from <incidents: #501, #519>; review on 2027-03-09.
 
 A plain unittest member that runs the wire as a subprocess in `--selftest` mode over a git
 repository built in a tempdir.  Facts it keeps from the command-shaped contract in
