@@ -2,7 +2,9 @@
 # `config` lists. .github/workflows/ci.yml passes this file's path to
 # dorny/paths-filter (`filters: .github/ci-paths.yml`), whose outputs gate the
 # `check` / `feature-profiles` (rust) and `deny` (config) jobs; no copy of the
-# lists lives anywhere else, and the `tools` job's checks read this same file.
+# lists lives anywhere else, and the `tools` job's checks read this same file. The local
+# `mise run ci` reads it too (`scripts/ci_scope.py`, through the same reader): it runs its cargo
+# tasks (`rust`) and `deny` (`config`) only when the change hits the matching list.
 #
 # THE GRAMMAR IS TWO FORMS, nothing else, and `scripts/ci_paths.py` is its one
 # reader (anything outside it fails the `tools` job, naming the line):
@@ -38,6 +40,10 @@ rust:
   - 'rust-toolchain.toml'
   - 'rust-toolchain'
   - 'scripts/check-fixture-boundary.sh'
+  # The entry of the local `doc` task (`mise.toml`), which the local CI runs only when this
+  # list hits (the header). No GitHub job reads it, so a change to this script runs `check` and
+  # `feature-profiles` without checking more there.
+  - 'scripts/doc-changed.sh'
   # Either spelling rustfmt reads.
   - '.rustfmt.toml'
   - 'rustfmt.toml'

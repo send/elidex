@@ -28,6 +28,10 @@ jobs:
   # two steps, `with` = `filters` alone, the `outputs`). Read those before adding
   # a `with` input, a step, or changing the action's version.
   #
+  # The local `mise run ci` reads the same file with the same reader (`scripts/ci_scope.py`, started
+  # by the `ci-gated` task of `mise.toml`) and runs its cargo tasks and `deny` under the same two
+  # outputs; the entries here therefore also decide what a local run skips.
+  #
   # `dorny/paths-filter` is pinned by commit SHA, the only action here that is:
   # the evidence that the local matcher agrees with it is a measurement of this
   # implementation (`DORNY_E4_RUN` in `scripts/test_python_suites_ci.py`). A PR
