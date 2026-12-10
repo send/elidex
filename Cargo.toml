@@ -149,11 +149,6 @@ getrandom = "0.4"
 # `sign_prehash` / `verify_prehash` so our `sha2 0.11` digest stays decoupled
 # from ecdsa's digest generation.  `pkcs8` enables both PKCS#8 (private) and
 # SPKI (public) DER; `arithmetic` is required for ECDH scalar multiplication.
-# RUSTSEC-2026-0662 (deterministic P-521 signing of a prehash of 66 bytes or more
-# can reuse a nonce) is fixed in ecdsa >= 0.17.1 / p521 >= 0.14.1. Both are
-# guaranteed by Cargo.lock and checked by `cargo deny`, like crypto-bigint
-# above. Our `ec::sign` passes `sign_prehash` the WebCrypto digest itself, at
-# most 64 bytes (SHA-512), so it never took the affected path.
 elliptic-curve = { version = "0.14", features = ["arithmetic", "sec1", "ecdh", "pkcs8"] }
 ecdsa = "0.17"
 p256 = { version = "0.14", features = ["ecdsa", "ecdh", "pkcs8", "arithmetic"] }
