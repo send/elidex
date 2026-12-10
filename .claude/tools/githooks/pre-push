@@ -94,7 +94,11 @@ not_admitted() {
   else
     remedy="This repository is bare: there is no worktree to install the pin for. Push from a worktree whose python3 is the pin's version."
   fi
-  [ -z "$ran" ] || cat "$tmp/admit.err" >&2 || copy_failed "cannot read $tmp/admit.err"
+  if [ -n "$ran" ]; then
+    # A failed read rejects (O7); a failed write to stderr does not change the outcome.
+    err=$(cat "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"
+    [ -z "$err" ] || printf '%s\n' "$err" >&2 || :
+  fi
   echo "elidex pre-push [ratchet]: warning: $1; the ECS-mission ratchet did not run (the CI tools job still runs it). $remedy" >&2
   exit 0
 }
@@ -126,7 +130,7 @@ ran=1
 exec 3>&-
 # The reader's last line classifies, the one before it is O5's cause (empty if there is none).
 last=$(tail -n 1 "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"
-prev=$(sed '$d' "$tmp/admit.err" | tail -n 1) || copy_failed "cannot read $tmp/admit.err"
+prev=$(sed -n -e '$!h' -e '${x;p;}' "$tmp/admit.err") || copy_failed "cannot read $tmp/admit.err"
 case $arc:$last in
   "0:python-pin: admitted "*) ;;
   0:*) outside ;;
