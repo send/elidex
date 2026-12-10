@@ -44,7 +44,7 @@
 | macOS man §NOTES (flock(2)) | `fork` / `dup` の fd は同じ 1 つの lock を指し、子が明示的に unlock すると親が lock を失う | (i) fd を継承した子 (ii) 継承しない子 | fd を継承させないことで (i) を作らない (I1) | ✓ + measured: 子に lock の inode を指す fd が 0 本 (§3.1) | no |
 | macOS man §NOTES (flock(2)) | lock を待つ process は signal で起こされ得る (OS) | 待機中の signal | 下の 3 行が signal ごとの帰結 | ✓ | no |
 | Python docs §SIGNAL (General rules、https://docs.python.org/3/library/signal.html) | Python は親が SIGINT の扱いを変えていなければ、SIGINT を `KeyboardInterrupt` にする handler を既定で置く (Python-defined) | 待機中の SIGINT | wrapper は blocking の `flock` を `KeyboardInterrupt` で抜け、1 行出して exit 130 (traceback を出さない)。子は未起動、lock は未取得 | ✓ | no |
-| Python docs §EXCEPTIONS (InterruptedError、PEP 475、https://docs.python.org/3/library/exceptions.html#InterruptedError) | handler が例外を投げずに返ると、signal で中断された system call を Python が再試行する (3.5 以降、Python-defined) | 待機中に handler が返る signal | 待つ間 wrapper は自前の handler を置かないので、この脚は Python の既定の handler の分だけ (SIGINT は上の行) | ✓ | no |
+| Python docs §EXCEPTIONS (InterruptedError、PEP 475、https://docs.python.org/3/library/exceptions.html#InterruptedError) | handler が例外を投げずに返ると、signal で中断された system call を Python が再試行する (3.5 以降、Python-defined) | 待機中と子を待つ間に handler が返る signal | §4.2 step 6/7: 子を `Popen.wait()` で待つ間に置く転送の handler (INT/TERM/HUP) は転送して返るので、`waitpid` はこの再試行に頼る (T5)。lock を待つ間は自前の handler を置かない (SIGINT は上の行) | ✓ | no |
 | macOS man §DESCRIPTION (signal(3)) | SIGTERM / SIGHUP の既定の動作は terminate process (OS-defined) | 待機中の SIGTERM / SIGHUP | handler が無いので wrapper はその場で終わる。何も持っておらず、子も居ない | ✓ | no |
 | Python docs §OS (Inheritance of File Descriptors、PEP 446) | Python 3.4 以降、Python が作る fd は既定で継承されない (Python-defined。https://docs.python.org/3/library/os.html#fd-inheritance) | `os.set_inheritable` を使わない | wrapper の lock の fd | ✓ + measured: `os.get_inheritable` が False (3.15.2 と 3.9.6、§3.1) | no |
 | Python docs §SUBPROCESS (Popen、close_fds / pass_fds) | `close_fds` は既定で真 (0–2 以外を閉じる)、`pass_fds` に挙げた fd だけ残る (Python-defined。https://docs.python.org/3/library/subprocess.html#subprocess.Popen) | `pass_fds` / `close_fds=False` / `start_new_session` を使わない | wrapper の子の起動 | ✓ + measured: 既定の `Popen` の子に lock の inode を指す fd が 0 本 (§3.1) | no |
@@ -202,6 +202,7 @@ repo の `CLAUDE.md` は変えない: `Push 前` の行は「中身は `mise.tom
    - (a) **`~/.codex/bin/ci-step` の変更** (global、owner CI/tools、user の承認が要る — PM が聞いている。PM 1682 Q1): 許可表 (:10) を `ci` + `[tasks.ci-run]` の task + `ci-sweep` にし (`check` を外す)、`ci-sweep` は `bash scripts/ci-lock.sh mise run ci-sweep` で lock の下で走らせ、「`[tasks.ci]` set」の comment を直す。Stage 2 は task ごとのまま。手順: backup を取る → diff を user に見せる → 適用する。
    - (b) **測定**: Claude 側が `bash scripts/ci-lock.sh <長い command>` で lock を持つ間に、Codex の文脈で lock 付きの入口 (`ci-step ci-sweep <log>`) を走らせる。(M-C1) Codex の log に `ci-lock: waiting` の行が出ること — この行は `LOCK_NB` が失敗した時だけ出るので、両側が同じ inode に届いた証拠になる (表示専用の holder の記録は判定に使わない)。`ci-lock: cannot open` が出れば否。(M-C2) その 1 回の command 呼び出しが待ち + run の間生き残ること。
    - どちらかが否なら Codex の Stage 2 は再開せず、PM が決める。
+   - user が (a) を承認しない時: `codex.md:32` の Stage 2 の文 (§4.6) は存在しない許可表を書いていることになるので、CI/tools が `ci-step` の今の許可表に合わせて直す PR を出す (owner CI/tools、Codex lane の再開の前)。
 7. 互換の shim (古い確認と lock の併用) は置かない。
 
 ## §8 Residuals と slot
