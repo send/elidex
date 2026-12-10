@@ -166,6 +166,13 @@ p521 = { version = "0.14", features = ["ecdsa", "ecdh", "pkcs8", "arithmetic"] }
 # the sha1 / sha2 `oid` feature above supplies the `AssociatedOid` markers for
 # the PKCS#1 v1.5 DigestInfo prefix and the PSS / MGF1 hash.
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
+# Direct dependencies of elidex-api-crypto on the big-integer and RNG generations the
+# EC stack and `rsa` already share (one crypto-bigint 0.7 line, one rand_core 0.10 line in
+# Cargo.lock), so the crate names them itself instead of reaching through
+# `elliptic_curve::bigint` / `elliptic_curve::rand_core`.  The 0.7.11 floor keeps
+# RUSTSEC-2026-0387 (fixed in >= 0.7.6) out of reach of a manifest-only resolve.
+crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }
+rand_core = { version = "0.10", default-features = false }
 # aws-lc-rs (AWS-LC, a BoringSSL fork) — the workspace's **single crypto C library**, shared by
 # the rustls TLS stack (the `CryptoProvider` for elidex-net + reqwest + tungstenite; replaces the
 # former `ring` provider) AND WebCrypto §22 RSA-OAEP encrypt / decrypt / wrapKey / unwrapKey (PR-5b).

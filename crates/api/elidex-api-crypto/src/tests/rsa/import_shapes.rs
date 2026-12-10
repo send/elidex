@@ -559,7 +559,7 @@ fn normalize_short_d_keys_import_with_a_narrower_precision() {
     // recovery's `resize` must handle.
     let fx = &SHORT_D_1024;
     let (n_octets, d_octets) = (fx.n_bytes().len(), fx.d_bytes().len());
-    let limbs = |octets: usize| (octets * 8).div_ceil(elliptic_curve::bigint::Limb::BITS as usize);
+    let limbs = |octets: usize| (octets * 8).div_ceil(crypto_bigint::Limb::BITS as usize);
     assert!(
         limbs(d_octets) < limbs(n_octets),
         "d reads at fewer limbs than n ({d_octets} vs {n_octets} octets)"

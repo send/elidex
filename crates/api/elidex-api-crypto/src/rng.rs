@@ -24,8 +24,6 @@
 //! EC and RSA signing use the unbudgeted [`TryClosureRng::new`]: their draw
 //! counts are fixed by the algorithm.
 
-use elliptic_curve::rand_core as rand_core10;
-
 use crate::error::AlgorithmError;
 
 /// Why a [`TryClosureRng`] draw failed (the first failure, read back with
@@ -102,7 +100,7 @@ impl<'a> TryClosureRng<'a> {
 /// `CryptoRng` are blanket-implemented by `rand_core` solely for
 /// `Error = Infallible`, so they do **not** follow here: consumers must use
 /// the `try_*` entry points (e.g. `try_generate_from_rng`, `sign_with_rng`).
-impl rand_core10::TryRng for TryClosureRng<'_> {
+impl rand_core::TryRng for TryClosureRng<'_> {
     type Error = AlgorithmError;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
@@ -122,4 +120,4 @@ impl rand_core10::TryRng for TryClosureRng<'_> {
     }
 }
 
-impl rand_core10::TryCryptoRng for TryClosureRng<'_> {}
+impl rand_core::TryCryptoRng for TryClosureRng<'_> {}

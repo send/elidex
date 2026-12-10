@@ -41,9 +41,9 @@ use rsa::pkcs8::{PrivateKeyInfoRef, SubjectPublicKeyInfoRef};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::{BoxedUint, PrivateKey, PublicKey};
 
-// crypto-bigint 0.7 through the elliptic-curve re-export (the same crate and
-// version the rsa crate uses; the lock holds one 0.7 line).
-use elliptic_curve::bigint::{NonZero, Odd};
+// crypto-bigint 0.7: a direct dependency (the same crate and version the rsa
+// crate uses; the lock holds one 0.7 line).
+use crypto_bigint::{NonZero, Odd};
 
 use super::keygen_params::minimal_be;
 use super::MAX_RSA_IMPORT_MODULUS_BITS;
@@ -407,7 +407,7 @@ mod tests {
 
     /// The width a value of `octets` octets is read at (a limb multiple).
     fn width(octets: usize) -> u32 {
-        let limb = elliptic_curve::bigint::Limb::BITS;
+        let limb = crypto_bigint::Limb::BITS;
         (u32::try_from(octets).expect("a small test length") * 8).div_ceil(limb) * limb
     }
 

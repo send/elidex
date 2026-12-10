@@ -44,9 +44,9 @@
 //! modulus / exponent caps and `public_key_from_parts` (so `e` is odd,
 //! `3 ≤ e ≤ 2^33 − 1` and `e < n`).
 
-use elliptic_curve::bigint::modular::{BoxedMontyForm, BoxedMontyParams};
-use elliptic_curve::bigint::{BoxedUint, CtEq, CtLt, CtSelect, Gcd, Integer, NonZero, Odd, Resize};
-use elliptic_curve::rand_core::TryRng;
+use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
+use crypto_bigint::{BoxedUint, CtEq, CtLt, CtSelect, Gcd, Integer, NonZero, Odd, Resize};
+use rand_core::TryRng;
 
 use crate::error::AlgorithmError;
 use crate::rng::{RngFailure, TryClosureRng};
