@@ -35,8 +35,9 @@ use crate::rng::{RngFailure, TryClosureRng};
 
 mod components;
 use components::{
-    b64, crt_values, decode_rsa_pkcs8, decode_rsa_spki, decode_uint, encode_rsa_pkcs8,
-    private_key_from_parts, public_key_from_parts, public_pair, Pkcs8Error, PrivateParts,
+    b64, component_octets, crt_values, decode_public_pair, decode_rsa_pkcs8, decode_rsa_spki,
+    decode_uint, encode_rsa_pkcs8, private_key_from_parts, public_key_from_parts, DecodeError,
+    PrivateParts,
 };
 
 mod recover;
@@ -53,7 +54,7 @@ mod signing;
 pub(crate) use signing::{sign, verify};
 
 /// Upper bound on an **imported** RSA modulus (bits) — the ceiling
-/// [`check_modulus_bits`] applies to every imported key (jwk / spki / pkcs8).
+/// `components::decode_modulus` applies to every imported key (jwk / spki / pkcs8).
 /// (The §20.8.4 below is the old number of §20.9.4; it is fixed when
 /// `#11-ecs-mission-ratchet-rekey` lands.)
 ///
@@ -90,6 +91,8 @@ pub(crate) const MAX_RSA_GENERATE_MODULUS_BITS: u32 = 8192;
 /// (doing so would need the crate's `hazmat` feature, `new_with_exp_unchecked`).
 /// Termination of the prime search does not rest on this floor: it rests on the
 /// draw budget of [`generate_with_draw_budget`].
+// `MIN_SIZE` is 1024 (the assertions below bound it far under `u32::MAX`).
+#[allow(clippy::cast_possible_truncation)]
 pub(crate) const MIN_RSA_GENERATE_MODULUS_BITS: u32 = PublicKey::MIN_SIZE as u32;
 
 /// Lower bound on an **RSA-OAEP** modulus (bits).  Unlike the signing variants
@@ -252,10 +255,8 @@ struct Imported {
 /// modulus, `e >= n`, …) via [`public_key_from_parts`] → DataError.  A non-RSA /
 /// malformed SPKI is a DataError.
 fn parse_spki(der: &[u8]) -> Result<PublicKey, AlgorithmError> {
-    let (n, e) =
-        decode_rsa_spki(der).map_err(|()| data("invalid SubjectPublicKeyInfo RSA public key"))?;
-    check_modulus_bits(n.bit_width_vartime())?;
-    check_public_exponent(&e)?;
+    let (n, e) = decode_rsa_spki(der)
+        .map_err(|err| decode_error(err, "invalid SubjectPublicKeyInfo RSA public key"))?;
     public_key_from_parts(n, e).map_err(|()| data("invalid SubjectPublicKeyInfo RSA public key"))
 }
 
@@ -266,10 +267,8 @@ fn parse_spki(der: &[u8]) -> Result<PublicKey, AlgorithmError> {
 /// component is decoded; [`private_key_from_parts`] validates the key (step 6,
 /// DataError).
 fn parse_pkcs8(der: &[u8]) -> Result<PrivateKey, AlgorithmError> {
-    let parts = decode_rsa_pkcs8(der).map_err(|e| match e {
-        Pkcs8Error::Malformed => data("invalid PKCS#8 RSA private key"),
-        Pkcs8Error::ModulusTooLarge => modulus_too_large(),
-    })?;
+    let parts =
+        decode_rsa_pkcs8(der).map_err(|err| decode_error(err, "invalid PKCS#8 RSA private key"))?;
     private_key_from_parts(parts).map_err(|_| data("invalid PKCS#8 RSA private key"))
 }
 
@@ -365,20 +364,17 @@ fn import_jwk(
         }
     }
     // n / e are required for both public and private keys (RFC 7518 §6.3.1).
-    // Both are public, decoded at the modulus precision (`n`'s bit length
-    // rounded up to limbs, the one precision every component is normalized to).
-    let (n, e) = public_pair(
+    // Both are public.  The decode bounds the modulus (NotSupported over the
+    // import ceiling) and the exponent (NotSupported over the cap) on their
+    // octets BEFORE any `BoxedUint` exists: an oversized attacker-controlled
+    // `n` must be rejected before the rsa crate validates / constructs the key
+    // on the VM thread (a DoS), and a public exponent over the rsa crate's cap
+    // is an unsupported capability, not malformed material.
+    let (n, e) = decode_public_pair(
         &decode_member(jwk.n.as_deref(), "n")?,
         &decode_member(jwk.e.as_deref(), "e")?,
-    );
-    let precision = n.bits_precision();
-    // Bound the modulus + exponent BEFORE constructing the key, as NotSupported
-    // capability boundaries (not the rsa crate's generic DataError): an oversized
-    // attacker-controlled `n` must be rejected before the rsa crate validates /
-    // constructs the key on the VM thread (a DoS), and a public exponent over the
-    // rsa crate's cap is an unsupported capability, not malformed material.
-    check_modulus_bits(n.bit_width_vartime())?;
-    check_public_exponent(&e)?;
+    )
+    .map_err(|err| decode_error(err, "JWK RSA public key (n, e) is invalid"))?;
     // The public-key checks (n odd and non-zero, e odd, 2 <= e, e < n) run on
     // both branches, after the caps (so an over-cap `e` is NotSupported, not the
     // crate's PublicExponentTooLarge DataError) and, on the private branch,
@@ -388,8 +384,11 @@ fn import_jwk(
     match key_type {
         KeyType::Public => public_imported(&pubkey),
         KeyType::Private => {
-            let d = decode_component(jwk.d.as_deref(), "d", precision)?;
-            let primes = jwk_primes(jwk, &n, &e, &d, precision, fill_random)?;
+            // Every component other than n / e is bounded by the octet length
+            // of n (D7), then kept at its own width.
+            let max_octets = component_octets(&n);
+            let d = decode_component(jwk.d.as_deref(), "d", max_octets)?;
+            let primes = jwk_primes(jwk, &n, &e, &d, max_octets, fill_random)?;
             let privkey = private_key_from_parts(PrivateParts { n, e, d, primes })
                 .map_err(|_| data("JWK RSA private key is invalid or inconsistent"))?;
             // The crate recomputes the CRT values from the primes and d, so a
@@ -397,15 +396,14 @@ fn import_jwk(
             // import + silently re-export with repaired values.  RFC 7518 §6.3.2
             // defines those members as part of the private key, so reject
             // inconsistent material as a DataError rather than repairing it.
-            validate_jwk_crt(jwk, &privkey, precision)?;
+            validate_jwk_crt(jwk, &privkey, max_octets)?;
             private_imported(&privkey)
         }
         KeyType::Secret => unreachable!("RSA keys are never secret"),
     }
 }
 
-/// The JWK private-key primes (RFC 7518 §6.3.2), every one at the modulus
-/// `precision`.  RFC 7518 §6.3.2: if any of the CRT members (`p` / `q` / `dp`
+/// The JWK private-key primes (RFC 7518 §6.3.2), each bounded by `max_octets`.  RFC 7518 §6.3.2: if any of the CRT members (`p` / `q` / `dp`
 /// / `dq` / `qi`) is present, all must be, and `oth` (§6.3.2.7, the primes
 /// beyond the second) is present only with them and only when more than two
 /// primes are used — so an empty `oth` or one without the CRT members is a
@@ -418,7 +416,7 @@ fn jwk_primes(
     n: &BoxedUint,
     e: &BoxedUint,
     d: &BoxedUint,
-    precision: u32,
+    max_octets: usize,
     fill_random: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
 ) -> Result<Vec<BoxedUint>, AlgorithmError> {
     let members = [&jwk.p, &jwk.q, &jwk.dp, &jwk.dq, &jwk.qi];
@@ -431,8 +429,8 @@ fn jwk_primes(
         ));
     }
     let mut primes = vec![
-        decode_component(jwk.p.as_deref(), "p", precision)?,
-        decode_component(jwk.q.as_deref(), "q", precision)?,
+        decode_component(jwk.p.as_deref(), "p", max_octets)?,
+        decode_component(jwk.q.as_deref(), "q", max_octets)?,
     ];
     if let Some(oth) = &jwk.oth {
         if oth.is_empty() {
@@ -441,7 +439,7 @@ fn jwk_primes(
             ));
         }
         for info in oth {
-            primes.push(decode_component(info.r.as_deref(), "oth.r", precision)?);
+            primes.push(decode_component(info.r.as_deref(), "oth.r", max_octets)?);
         }
     }
     Ok(primes)
@@ -451,21 +449,21 @@ fn jwk_primes(
 /// the key (RFC 7518 §6.3.2.4–.7): `dp` / `dq` / `qi`, and each `oth` entry's
 /// `d` / `t` — present but inconsistent → DataError (the key material is
 /// malformed; do not silently repair it).  A CRT-less JWK (primes recovered)
-/// has nothing to compare.  Compared as numbers at the modulus precision.
+/// has nothing to compare.  Compared as numbers (crypto-bigint comparison is precision-independent).
 // `dp` / `dq` are the canonical RFC 7518 CRT-exponent member names — renaming
 // them to satisfy `similar_names` would obscure the spec mapping.
 #[allow(clippy::similar_names)]
 fn validate_jwk_crt(
     jwk: &JsonWebKey,
     privkey: &PrivateKey,
-    precision: u32,
+    max_octets: usize,
 ) -> Result<(), AlgorithmError> {
     if jwk.dp.is_none() {
         return Ok(());
     }
     let crt = crt_values(privkey).ok_or_else(key_inaccessible)?;
     let same = |member: Option<&str>, name: &str, expected: &BoxedUint| {
-        let supplied = decode_component(member, name, precision)?;
+        let supplied = decode_component(member, name, max_octets)?;
         if supplied == *expected {
             Ok(())
         } else {
@@ -806,7 +804,7 @@ fn export_jwk(
 /// is the §20.9.5 step-2 "key material cannot be accessed" OperationError, not
 /// a DataError.
 fn reconstruct_public(key: &CryptoKeyData) -> Result<PublicKey, AlgorithmError> {
-    let (n, e) = decode_rsa_spki(rsa_public_der(key)).map_err(|()| key_inaccessible())?;
+    let (n, e) = decode_rsa_spki(rsa_public_der(key)).map_err(|_| key_inaccessible())?;
     public_key_from_parts(n, e).map_err(|()| key_inaccessible())
 }
 
@@ -922,44 +920,23 @@ fn minimal_bytes(value: &BoxedUint) -> Vec<u8> {
     value.to_be_bytes_trimmed_vartime().into_vec()
 }
 
-/// Reject an imported RSA modulus wider than [`MAX_RSA_IMPORT_MODULUS_BITS`]
-/// (16384, the BoringSSL / NSS import cap).  WebCrypto §20.9.4 sets no import
-/// maximum, but every import path validates / constructs the key from a
-/// script-controlled `n` on the VM thread, so an unbounded modulus is an
-/// engine-hang / OOM DoS via untrusted script.  Reached by all three import
-/// formats — the jwk path checks the decoded `n`, the spki / pkcs8 paths the
-/// parsed key — so the ceiling is uniform.  A capability boundary, not malformed
-/// material → NotSupported.  (The *generate* ceiling is the tighter
-/// [`MAX_RSA_GENERATE_MODULUS_BITS`] = 8192, applied in [`generate`].)
-fn check_modulus_bits(bits: u32) -> Result<(), AlgorithmError> {
-    if bits > MAX_RSA_IMPORT_MODULUS_BITS {
-        return Err(modulus_too_large());
-    }
-    Ok(())
-}
-
-/// The NotSupported of the import ceiling ([`check_modulus_bits`]).
+/// The NotSupported of the import ceiling ([`MAX_RSA_IMPORT_MODULUS_BITS`], decided
+/// on the octets by `components::decode_modulus`).
 fn modulus_too_large() -> AlgorithmError {
     AlgorithmError::NotSupported("RSA modulus length exceeds the supported maximum".to_string())
 }
 
-/// Reject a public exponent above the rsa crate's `PublicKey::MAX_PUB_EXPONENT`
-/// (2^33 − 1) as a NotSupported capability boundary, rather than letting
-/// `PublicKey::new_with_size_limits` surface it as a generic `DataError`.  WebCrypto / JWA
-/// accept any valid `Base64urlUInt` `e`, but the rsa crate caps it (every real
-/// key uses e=65537 ≪ 2^33), so an over-cap `e` is an unsupported capability,
-/// not malformed material.  Checked on the JWK + spki paths (where `e` is decoded
-/// before construction → NotSupported); the pkcs8 DER path decodes `e` only inside
-/// `from_pkcs8_der`, so an over-cap exponent there surfaces as the rsa crate's
-/// `DataError` instead — a rare divergence (every real key uses e=65537).
-/// (Codex R16.)
-fn check_public_exponent(e: &BoxedUint) -> Result<(), AlgorithmError> {
-    if *e > BoxedUint::from(PublicKey::MAX_PUB_EXPONENT) {
-        return Err(AlgorithmError::NotSupported(
+/// The error of a failed component decode: the import ceiling and the exponent
+/// cap are NotSupported capability boundaries, anything else is `malformed`
+/// (DataError).
+fn decode_error(err: DecodeError, malformed: &str) -> AlgorithmError {
+    match err {
+        DecodeError::Malformed => data(malformed),
+        DecodeError::ModulusTooLarge => modulus_too_large(),
+        DecodeError::ExponentTooLarge => AlgorithmError::NotSupported(
             "RSA public exponent exceeds the supported maximum".to_string(),
-        ));
+        ),
     }
-    Ok(())
 }
 
 /// Decode a required RFC 7518 §2 `Base64urlUInt` JWK member into its
@@ -977,16 +954,16 @@ fn decode_member(value: Option<&str>, member: &str) -> Result<Vec<u8>, Algorithm
     Ok(bytes)
 }
 
-/// [`decode_member`] at the modulus `precision` (the precision normalization,
-/// [`components`]): a value that does not fit is a DataError.
+/// [`decode_member`] bounded by `max_octets` (the octet length of `n`, D7): a
+/// longer value is a DataError.
 fn decode_component(
     value: Option<&str>,
     member: &str,
-    precision: u32,
+    max_octets: usize,
 ) -> Result<BoxedUint, AlgorithmError> {
-    decode_uint(&decode_member(value, member)?, precision).map_err(|()| {
+    decode_uint(&decode_member(value, member)?, max_octets).map_err(|()| {
         data_owned(format!(
-            "JWK '{member}' member does not fit the RSA modulus size"
+            "JWK '{member}' member is longer than the RSA modulus"
         ))
     })
 }

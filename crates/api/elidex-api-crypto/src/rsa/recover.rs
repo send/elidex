@@ -51,7 +51,7 @@ use elliptic_curve::rand_core::TryRng;
 use crate::error::AlgorithmError;
 use crate::rng::{RngFailure, TryClosureRng};
 
-use super::components::{decode_uint, modulus_precision};
+use super::components::decode_uint;
 
 /// `T`: consecutive failed trials after which a factor is taken as prime
 /// (VM-defined; the misjudgement probability per factor is ≤ 2^−64).
@@ -104,6 +104,9 @@ fn not_a_valid_key() -> AlgorithmError {
 
 /// The recovery with an explicit draw budget (the budget tests call this; the
 /// production entry is [`recover_prime_factors`]).
+// n / e / d / g / k / r / t / m / x / y are the RFC 3447 / Miller–Rabin names of the
+// method (module docs), kept as the spec's single letters.
+#[allow(clippy::many_single_char_names)]
 fn recover_with_budget(
     n: &BoxedUint,
     e: &BoxedUint,
@@ -139,7 +142,6 @@ fn recover_with_budget(
 
     let n_bytes = n.bit_width_vartime().div_ceil(8) as usize;
     let g_len = n_bytes + G_EXTRA_BYTES;
-    let g_precision = modulus_precision(u32::try_from(g_len * 8).map_err(|_| not_a_valid_key())?);
     let mut g_buf = vec![0u8; g_len];
 
     let mut rng = TryClosureRng::with_draw_budget(fill_random, budget);
@@ -163,9 +165,12 @@ fn recover_with_budget(
                     Some(RngFailure::DrawBudgetExhausted) | None => not_a_valid_key(),
                 });
             }
-            let g = decode_uint(&g_buf, g_precision)
+            // g is drawn at its own width; the remainder is brought to W for
+            // `BoxedMontyForm::new` (R22: its precision check is debug-only).
+            let g = decode_uint(&g_buf, g_len)
                 .map_err(|()| not_a_valid_key())?
-                .rem(m_nz);
+                .rem(m_nz)
+                .resize(w);
             debug_assert_eq!(g.bits_precision(), w);
             let mut y = BoxedMontyForm::new(g, &params).pow_bounded_exp(&r, p_bits);
             // x = the last value of y, g^(2r), …, g^(2^P r) that is ≠ 1.
@@ -228,18 +233,61 @@ mod tests {
     //! budgeted inner function is private to this module).
 
     use super::*;
-    use crate::tests::rsa::fixtures::{Fixture, RECOVER_2P_E3, RECOVER_3P};
 
-    fn uint(hex: &str, w: u32) -> BoxedUint {
-        let bytes = crate::tests::rsa::fixtures::hex(hex);
-        decode_uint(&bytes, w).expect("fixture fits")
+    /// A small key: `(n, e, d)` as big-endian hex, with `u` primes.
+    struct Fixture {
+        n: &'static str,
+        e: &'static str,
+        d: &'static str,
+        u: usize,
+    }
+
+    /// Two 256-bit primes with `e = 3` (generated with a seeded Miller–Rabin
+    /// search; `p − 1`, `q − 1` coprime to 3; `d = e⁻¹ mod lcm(p − 1, q − 1)`).
+    const RECOVER_2P_E3: Fixture = Fixture {
+        n: "5fc094a97efbbc0ec9c15893c9aa7e73f6ab9002a2fd5ff1a113bec721bd50a9d322356036110d6cb520163213e633003e8701707e43fa3aa1ce4e5157cf5909",
+        e: "03",
+        d: "0ff56e1c3fd49f57cc4ae418a19c6a68a91c9800707f8ffd9ad89fcbdaf4e2c6c44fa7a91c3e066aeb2bfe2ca5c9be2ac51f29b94225edf8cb5c4daf20a3e059",
+        u: 2,
+    };
+
+    /// Three 192-bit primes with `e = 65537` (same generation).
+    const RECOVER_3P: Fixture = Fixture {
+        n: "3e4f8c9e028f5a533b741cc73e84aa17fc42c89e05dc26be8bd13fa6fdc66a26527ea388b30e90746b79ba6232ca6757cff3827aa5199ef44690d63f73a38200e9fb47d5c1eef233",
+        e: "010001",
+        d: "05f953fab9359bbc139ce5fe6f3ec25d02d5374d39341a6db86cd2a9fe1cffe7e28d6a6bce425753a794ab11b42ae357ff6bb2641f922cb869b7c228da63a5a02976236b36453f41",
+        u: 3,
+    };
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex digit"))
+            .collect()
+    }
+
+    /// Through `decode_uint`, the decode path's one constructor.
+    fn uint(hex_str: &str) -> BoxedUint {
+        decode_uint(&hex(hex_str), usize::MAX).expect("fixture decodes")
     }
 
     fn parts(f: &Fixture) -> (BoxedUint, BoxedUint, BoxedUint) {
-        let n_bits = BoxedUint::from_be_slice_vartime(&crate::tests::rsa::fixtures::hex(f.n))
-            .bit_width_vartime();
-        let w = modulus_precision(n_bits);
-        (uint(f.n, w), uint(f.e, w), uint(f.d, w))
+        (uint(f.n), uint(f.e), uint(f.d))
+    }
+
+    /// A deterministic fill (splitmix64 keyed by `seed`).
+    fn seeded_fill(seed: u64) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> {
+        let mut state = seed;
+        move |buf| {
+            for byte in buf.iter_mut() {
+                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                *byte = (z ^ (z >> 31)).to_le_bytes()[3];
+            }
+            Ok(())
+        }
     }
 
     /// A seeded seam that counts its calls.
@@ -247,7 +295,7 @@ mod tests {
         seed: u64,
         calls: &std::cell::Cell<u64>,
     ) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + '_ {
-        let mut fill = crate::tests::rsa::seeded_fill(seed);
+        let mut fill = seeded_fill(seed);
         move |buf| {
             calls.set(calls.get() + 1);
             fill(buf)
@@ -257,7 +305,8 @@ mod tests {
     #[test]
     fn schedule_stops_each_split_at_its_first_success() {
         // T-recover-schedule (a), u = 2 and u = 3.
-        for (f, u) in [(&RECOVER_2P_E3, 2usize), (&RECOVER_3P, 3)] {
+        for f in [&RECOVER_2P_E3, &RECOVER_3P] {
+            let u = f.u;
             let (n, e, d) = parts(f);
             let calls = std::cell::Cell::new(0);
             let mut fill = counting_seed(7, &calls);
@@ -284,7 +333,7 @@ mod tests {
         // succeeds.
         let (n, e, d) = parts(&RECOVER_2P_E3);
         let mut first = true;
-        let mut seeded = crate::tests::rsa::seeded_fill(11);
+        let mut seeded = seeded_fill(11);
         let mut fill = |buf: &mut [u8]| {
             if first {
                 first = false;

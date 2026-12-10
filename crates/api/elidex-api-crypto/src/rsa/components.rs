@@ -2,15 +2,20 @@
 //! construction, shared by import, export, generate and the op-time
 //! reconstruction in [`super`].
 //!
-//! **Precision normalization.**  crypto-bigint's `BoxedUint` carries a
-//! precision (a limb count), and several of its operations `assert` that two
-//! operands have the same one (e.g. `ct_select` / `ct_swap`, `ct.rs`).  A page
-//! chooses the encoded length of every component, so each component is decoded
-//! by [`decode_uint`] at **one** precision — the modulus precision, the bit
-//! length of `n` rounded up to whole limbs ([`modulus_precision`]) — before it
-//! reaches the rsa crate or [`super::recover`].  The width depends only on the
-//! public modulus length.  A component whose value does not fit that precision
-//! is malformed (DataError) and never reaches the crate.
+//! **Decode.**  crypto-bigint's `BoxedUint` carries a precision (a limb
+//! count), and a page chooses the encoded length of every component.  Every
+//! component is read by [`decode_uint`] (the one `BoxedUint` big-endian
+//! constructor on the decode path): it strips the leading zero octets, bounds
+//! the length of the **stripped** slice (so a value padded with zeros cannot
+//! reach the constructor's `len * 8` precision computation, which overflows
+//! for a huge slice), and reads that same slice at its own octet width.  The
+//! bounds are: `n` at [`MAX_RSA_IMPORT_MODULUS_BITS`] (NotSupported, decided
+//! on the octets before any `BoxedUint` exists), `e` at the exponent cap
+//! ([`exceeds_max_pub_exponent`], NotSupported), every other component at the
+//! octet length of `n` (a longer value cannot be a component of a valid key,
+//! RFC 3447 §3.2: DataError).  A value inside the bound keeps its own width:
+//! the rsa crate aligns `d` and the primes, and the CRT-less recovery
+//! ([`super::recover`]) and the numeric comparisons are precision-independent.
 //!
 //! **Construction.**  Every private key is built by [`private_key_from_parts`]
 //! (`PrivateKey::from_components_with_wide_primes`): two-prime keys with
@@ -38,16 +43,13 @@ use rsa::{BoxedUint, PrivateKey, PublicKey};
 
 // crypto-bigint 0.7 through the elliptic-curve re-export (the same crate and
 // version the rsa crate uses; the lock holds one 0.7 line).
-use elliptic_curve::bigint::{Limb, NonZero, Odd, Resize};
+use elliptic_curve::bigint::{NonZero, Odd};
 
+use super::keygen_params::minimal_be;
 use super::MAX_RSA_IMPORT_MODULUS_BITS;
 
-/// Bits per crypto-bigint limb on this target.
-const LIMB_BITS: u32 = Limb::BITS;
-
-/// The decoded components of an RSA private key, every one at the modulus
-/// precision ([`modulus_precision`]).  `primes` is `[p, q, r_3, …, r_u]` in
-/// the encoded order.
+/// The decoded components of an RSA private key, each at its own octet width
+/// ([`decode_uint`]).  `primes` is `[p, q, r_3, …, r_u]` in the encoded order.
 pub(super) struct PrivateParts {
     pub(super) n: BoxedUint,
     pub(super) e: BoxedUint,
@@ -72,28 +74,100 @@ pub(super) struct OtherPrime {
     pub(super) t: BoxedUint,
 }
 
-/// The modulus precision: the bit length of `n` rounded up to whole limbs
-/// (at least one limb, so `n = 0` still has a precision).  Every component of
-/// a key is decoded at this one precision.
-pub(super) fn modulus_precision(n_bits: u32) -> u32 {
-    n_bits.max(1).div_ceil(LIMB_BITS) * LIMB_BITS
+/// Why a component decode rejected its input.
+#[derive(Clone, Copy)]
+pub(super) enum DecodeError {
+    /// Malformed DER, wrong OID / parameters, or a component longer than the
+    /// bound of its place → DataError on import, OperationError when the
+    /// stored form is rebuilt.
+    Malformed,
+    /// The modulus exceeds [`MAX_RSA_IMPORT_MODULUS_BITS`] → NotSupported
+    /// (checked on the octets before any other component is decoded).
+    ModulusTooLarge,
+    /// The public exponent exceeds the exponent cap
+    /// ([`exceeds_max_pub_exponent`]) → NotSupported.
+    ExponentTooLarge,
 }
 
-/// Decode big-endian `bytes` at `precision` (limb-aligned, see
-/// [`modulus_precision`]).  `Err(())` if the value does not fit: with a
-/// limb-aligned precision crypto-bigint's `from_be_slice` rejects exactly the
-/// inputs longer than the precision (it would silently mask the high bits of a
-/// non-aligned one, so only aligned precisions are passed).
-pub(super) fn decode_uint(bytes: &[u8], precision: u32) -> Result<BoxedUint, ()> {
-    debug_assert_eq!(precision % LIMB_BITS, 0);
-    BoxedUint::from_be_slice(bytes, precision).map_err(|_| ())
+/// Whether the big-endian public exponent `e` exceeds the rsa crate's
+/// `PublicKey::MAX_PUB_EXPONENT` (2^33 − 1).  The one home of the cap: import
+/// ([`check_public_exponent`], NotSupported) and Generate Key step 4
+/// (`validate_rsa_generate_capability`, OperationError) both call it and map
+/// the result to their own error.  Decided on the octets: leading zeros are
+/// stripped, a value with more octets than the cap needs is above it without
+/// being read, and the rest is folded into a `u64` (no `BoxedUint`).
+pub(super) fn exceeds_max_pub_exponent(e: &[u8]) -> bool {
+    let e = minimal_be(e);
+    let max_octets = PublicKey::MAX_PUB_EXPONENT.bit_width().div_ceil(8) as usize;
+    e.len() > max_octets
+        || e.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b)) > PublicKey::MAX_PUB_EXPONENT
 }
 
-/// Decode a **public** big-endian integer (`n`, `e`) at the precision its own
-/// length implies — the value is public, so the length-dependent precision
-/// leaks nothing.  Callers re-decode it at the modulus precision.
-pub(super) fn decode_public_uint(bytes: &[u8]) -> BoxedUint {
-    BoxedUint::from_be_slice_vartime(bytes)
+/// Reject a public exponent above the rsa crate's cap (2^33 − 1,
+/// [`exceeds_max_pub_exponent`]) as a NotSupported capability boundary, rather
+/// than letting `PublicKey::new_with_size_limits` surface it as a generic
+/// DataError.  WebCrypto / JWA accept any valid `Base64urlUInt` `e`, but the
+/// rsa crate caps it (every real key uses e=65537 ≪ 2^33), so an over-cap `e`
+/// is an unsupported capability, not malformed material.  All three import
+/// formats (spki, pkcs8, jwk) run it on the exponent octets before the value is
+/// read, so they agree: an over-cap exponent is NotSupported in each (the
+/// pkcs8 path used to leave it to the crate's DataError).
+pub(super) fn check_public_exponent(e: &[u8]) -> Result<(), DecodeError> {
+    if exceeds_max_pub_exponent(e) {
+        return Err(DecodeError::ExponentTooLarge);
+    }
+    Ok(())
+}
+
+/// Decode big-endian `bytes` into a `BoxedUint` of at most `max_octets`
+/// effective octets.  The leading zeros are stripped first and the length is
+/// measured on — and the constructor reads — that same stripped slice
+/// (`from_be_slice_vartime` derives its precision from the slice length, with
+/// an unchecked `len * 8` in release builds, so the bound must hold on the
+/// slice it reads).  The result has the width of its octets; no precision is
+/// imposed.  `Err(())` if the value is longer than `max_octets`.
+pub(super) fn decode_uint(bytes: &[u8], max_octets: usize) -> Result<BoxedUint, ()> {
+    let minimal = minimal_be(bytes);
+    if minimal.len() > max_octets {
+        return Err(());
+    }
+    Ok(BoxedUint::from_be_slice_vartime(minimal))
+}
+
+/// The bit length of a minimal (no leading zero) big-endian integer.
+fn minimal_bit_len(minimal: &[u8]) -> u64 {
+    match minimal.first() {
+        None => 0,
+        Some(&top) => 8 * (minimal.len() as u64 - 1) + u64::from(top.bit_width()),
+    }
+}
+
+/// Decode the modulus `n`: over [`MAX_RSA_IMPORT_MODULUS_BITS`] bits on its
+/// octets → [`DecodeError::ModulusTooLarge`], before any `BoxedUint` exists.
+pub(super) fn decode_modulus(bytes: &[u8]) -> Result<BoxedUint, DecodeError> {
+    if minimal_bit_len(minimal_be(bytes)) > u64::from(MAX_RSA_IMPORT_MODULUS_BITS) {
+        return Err(DecodeError::ModulusTooLarge);
+    }
+    decode_uint(bytes, MAX_RSA_IMPORT_MODULUS_BITS.div_ceil(8) as usize)
+        .map_err(|()| DecodeError::Malformed)
+}
+
+/// The octet bound of every component other than `n` and `e`: the effective
+/// octet length of `n` (a longer value is not a component of a valid key).
+pub(super) fn component_octets(n: &BoxedUint) -> usize {
+    n.bit_width_vartime().div_ceil(8) as usize
+}
+
+/// `(n, e)` from their big-endian bytes, in the decode order of D7: the modulus
+/// bound first, then the exponent cap, then `e` against the octet length of `n`.
+pub(super) fn decode_public_pair(
+    n_bytes: &[u8],
+    e_bytes: &[u8],
+) -> Result<(BoxedUint, BoxedUint), DecodeError> {
+    let n = decode_modulus(n_bytes)?;
+    check_public_exponent(e_bytes)?;
+    let e = decode_uint(e_bytes, component_octets(&n)).map_err(|()| DecodeError::Malformed)?;
+    Ok((n, e))
 }
 
 /// Decode an RSA SubjectPublicKeyInfo DER into its `(n, e)` components without
@@ -107,48 +181,32 @@ pub(super) fn decode_public_uint(bytes: &[u8]) -> BoxedUint {
 /// by the exponent cap or the `e < n` check, so it keeps its own precision
 /// here).  `Err(())` for any parse / OID / structure failure; the caller maps
 /// it to a DataError on import or an OperationError on reconstruction.
-pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), ()> {
-    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|_| ())?;
+pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), DecodeError> {
+    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|_| DecodeError::Malformed)?;
     // §20.9.4 spki step 4: the algorithm must be rsaEncryption; steps 2–3: its
     // parameters are NULL (mirrors the rsa crate's `verify_algorithm_id`).
     spki.algorithm
         .assert_algorithm_oid(pkcs1::ALGORITHM_OID)
-        .map_err(|_| ())?;
-    if spki.algorithm.parameters_any().map_err(|_| ())? != Null.into() {
-        return Err(());
+        .map_err(|_| DecodeError::Malformed)?;
+    if spki
+        .algorithm
+        .parameters_any()
+        .map_err(|_| DecodeError::Malformed)?
+        != Null.into()
+    {
+        return Err(DecodeError::Malformed);
     }
     // §20.9.4 spki steps 5–6: parse the RFC 3447 §A.1.1 RSAPublicKey.
-    let pk_bytes = spki.subject_public_key.as_bytes().ok_or(())?;
-    let pkcs1_key = pkcs1::RsaPublicKeyRef::try_from(pk_bytes).map_err(|_| ())?;
-    Ok(public_pair(
+    let pk_bytes = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or(DecodeError::Malformed)?;
+    let pkcs1_key =
+        pkcs1::RsaPublicKeyRef::try_from(pk_bytes).map_err(|_| DecodeError::Malformed)?;
+    decode_public_pair(
         pkcs1_key.modulus.as_bytes(),
         pkcs1_key.public_exponent.as_bytes(),
-    ))
-}
-
-/// `(n, e)` from their big-endian bytes, `n` at the modulus precision and `e`
-/// at that precision when it fits.
-pub(super) fn public_pair(n_bytes: &[u8], e_bytes: &[u8]) -> (BoxedUint, BoxedUint) {
-    let n = decode_public_uint(n_bytes);
-    let precision = modulus_precision(n.bit_width_vartime());
-    let n = n.resize(precision);
-    let e = decode_public_uint(e_bytes);
-    let e = if e.bit_width_vartime() <= precision {
-        e.resize(precision)
-    } else {
-        e
-    };
-    (n, e)
-}
-
-/// Why [`decode_rsa_pkcs8`] rejected its input.
-pub(super) enum Pkcs8Error {
-    /// Malformed DER, wrong OID / parameters, or a component that does not fit
-    /// the modulus precision → DataError on import.
-    Malformed,
-    /// The modulus exceeds [`MAX_RSA_IMPORT_MODULUS_BITS`] → NotSupported
-    /// (checked before any other component is decoded).
-    ModulusTooLarge,
+    )
 }
 
 /// Decode a PKCS#8 PrivateKeyInfo holding an RSA private key (two-prime or
@@ -162,40 +220,36 @@ pub(super) enum Pkcs8Error {
 /// components are decoded.  The CRT fields of the DER (exponent1/2,
 /// coefficient, the other primes' exponent / coefficient) are not read: the
 /// key is rebuilt from n / e / d / primes and its CRT values recomputed.
-pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, Pkcs8Error> {
-    let info = PrivateKeyInfoRef::from_der(der).map_err(|_| Pkcs8Error::Malformed)?;
+pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> {
+    let info = PrivateKeyInfoRef::from_der(der).map_err(|_| DecodeError::Malformed)?;
     if info.algorithm.oid != pkcs1::ALGORITHM_OID {
-        return Err(Pkcs8Error::Malformed);
+        return Err(DecodeError::Malformed);
     }
     if info
         .algorithm
         .parameters_any()
-        .map_err(|_| Pkcs8Error::Malformed)?
+        .map_err(|_| DecodeError::Malformed)?
         != Null.into()
     {
-        return Err(Pkcs8Error::Malformed);
+        return Err(DecodeError::Malformed);
     }
     let key =
-        pkcs1::RsaPrivateKeyRef::try_from(info.private_key).map_err(|_| Pkcs8Error::Malformed)?;
-    let n_bits = decode_public_uint(key.modulus.as_bytes()).bit_width_vartime();
-    if n_bits > MAX_RSA_IMPORT_MODULUS_BITS {
-        return Err(Pkcs8Error::ModulusTooLarge);
-    }
-    let precision = modulus_precision(n_bits);
-    let uint = |u: &UintRef<'_>| decode_uint(u.as_bytes(), precision);
+        pkcs1::RsaPrivateKeyRef::try_from(info.private_key).map_err(|_| DecodeError::Malformed)?;
+    // n bound, then the exponent cap, then the other components against the
+    // octet length of n (D7's decode order).
+    let (n, e) = decode_public_pair(key.modulus.as_bytes(), key.public_exponent.as_bytes())?;
+    let max_octets = component_octets(&n);
+    let uint = |u: &UintRef<'_>| decode_uint(u.as_bytes(), max_octets);
+    let d = uint(&key.private_exponent).map_err(|()| DecodeError::Malformed)?;
     let mut primes = vec![uint(&key.prime1), uint(&key.prime2)];
     if let Some(others) = &key.other_prime_infos {
         primes.extend(others.iter().map(|info| uint(&info.prime)));
     }
-    Ok(PrivateParts {
-        n: uint(&key.modulus).map_err(|()| Pkcs8Error::Malformed)?,
-        e: uint(&key.public_exponent).map_err(|()| Pkcs8Error::Malformed)?,
-        d: uint(&key.private_exponent).map_err(|()| Pkcs8Error::Malformed)?,
-        primes: primes
-            .into_iter()
-            .collect::<Result<_, ()>>()
-            .map_err(|()| Pkcs8Error::Malformed)?,
-    })
+    let primes = primes
+        .into_iter()
+        .collect::<Result<Vec<_>, ()>>()
+        .map_err(|()| DecodeError::Malformed)?;
+    Ok(PrivateParts { n, e, d, primes })
 }
 
 /// The public key `(n, e)` at the elidex import range:
@@ -259,7 +313,12 @@ pub(super) fn crt_values(key: &PrivateKey) -> Option<CrtValues> {
 /// OtherPrimeInfo per additional prime otherwise.  Every INTEGER is the
 /// minimal encoding (`UintRef::new` strips leading zeros).  Import, generate
 /// and export all produce the stored DER through here.
+// RFC 3447 §A.1.2 names (n, e, d, p, q, dP, dQ, qInv) — kept as the spec's single letters.
+#[allow(clippy::many_single_char_names)]
 pub(super) fn encode_rsa_pkcs8(key: &PrivateKey) -> Result<Vec<u8>, ()> {
+    fn uint(b: &[u8]) -> Result<UintRef<'_>, ()> {
+        UintRef::new(b).map_err(|_| ())
+    }
     let crt = crt_values(key).ok_or(())?;
     let primes = key.primes();
     let bytes = |v: &BoxedUint| v.to_be_bytes();
@@ -271,9 +330,6 @@ pub(super) fn encode_rsa_pkcs8(key: &PrivateKey) -> Result<Vec<u8>, ()> {
         .iter()
         .map(|o| [bytes(&o.r), bytes(&o.d), bytes(&o.t)])
         .collect();
-    fn uint(b: &[u8]) -> Result<UintRef<'_>, ()> {
-        UintRef::new(b).map_err(|_| ())
-    }
     let other_prime_infos = if others.is_empty() {
         None
     } else {

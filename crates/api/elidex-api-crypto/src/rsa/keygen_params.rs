@@ -8,8 +8,7 @@
 
 use crate::error::AlgorithmError;
 
-use rsa::PublicKey;
-
+use super::components::exceeds_max_pub_exponent;
 use super::{operation, MIN_RSA_GENERATE_MODULUS_BITS};
 
 /// Strip leading zero bytes.  §16 accepts any number of leading zero bits and
@@ -33,11 +32,8 @@ pub(crate) fn validate_rsa_generate_capability(
             "RSA modulusLength is below the supported minimum for key generation",
         ));
     }
-    let e = minimal_be(public_exponent);
-    // MAX_PUB_EXPONENT < 2^64, so an exponent longer than 8 bytes is above it.
-    let too_big = e.len() > 8
-        || e.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b)) > PublicKey::MAX_PUB_EXPONENT;
-    if too_big {
+    // The exponent cap is one predicate shared with import (D7).
+    if exceeds_max_pub_exponent(public_exponent) {
         return Err(operation(
             "RSA publicExponent exceeds the supported maximum for key generation",
         ));
