@@ -8,6 +8,15 @@
 
 **Status**: draft 1。実装前。**Review**: `/elidex-plan-review` なし、umbrella なし (PM 1692)。push の前に `/pre-push` の全段 (gate の道具を触るので)。
 
+**実装で memo を変えた点 (implementation、PM 1693 の裁定の上)**:
+- `change_set(root, env)` は paths だけでなく `(paths, base)` を返す (§4.1)。`ci_scope.decide` が decision の `base` と `n` に使うので、git を 2 度起こさないため。CLI は paths だけを出す。
+- S16 (§5.1) は `scripts/test_ci_scope_mise_note.py` に置いた (`scripts/test_ci_scope.py` が 1000 行に近く、S16 の 110 行を足すと越えるため)。complement の `NOT_CARGO_INPUT` の行は 2 つでなく 3 つ (`ci_change_set.py`・`test_ci_change_set.py`・`test_ci_scope_mise_note.py`、§6)。
+- S7 の fake `mise` は `--version` を答えて log に書かない (版の検出が毎回それを起こすので。実物の形 `<version> <os-arch> (<date>)` の出力)。
+- `doc-changed.sh` は repo の root を自分の path から引く (`scripts/ci-scope.sh` と同じ作法) ので、S14 は script と 2 つの module を scratch の repo にコピーして走らせる。scratch の seed に `.gitignore` (`__pycache__/`) を置く (CLI の bytecode が変更集合に入るため)。
+- `[tasks.ci-gated]` の comment も変更集合の置き場を指すよう直した (§6 の `[tasks.doc]` に加えて)。
+- `scripts/test_ci_scope_graph.py` の P5 の既知の hit (`doc-changed.sh` の cargo の行) は `[57, 67, 69, 84, 88]` に変わった。
+- `.github/workflows/ci.yml` の `tools-test` の timeout の導出 comment は触っていない (member が 3 つ増えた。実測は着地の run で取る、driver)。
+
 **Lens** (PM 1692 と補足):
 - *One issue, one way*: 「変わった」の定義を 1 か所 (§4.1 の `scripts/ci_change_set.py`) に置き、`ci_scope.py` と `doc-changed.sh` の両方がそれを使う。`git status --porcelain` の 2 つ目の定義を消す。
 - *Security by structure*: R6 の trigger (mise の版が測った版と違う) を人の記憶でなく毎回の run の機構で知らせる (§4.6)。
@@ -123,9 +132,10 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 - `scripts/ci_scope.py` (変更集合を import に替える、§4.6 の検出)
 - `scripts/doc-changed.sh` (§4.3・§4.4)
 - `scripts/test_ci_change_set.py` (NEW、S13〜S15)
-- `scripts/test_ci_scope.py` (S16、patch の向け直し、S11)
+- `scripts/test_ci_scope.py` (patch の向け直しと spy の assertion、S7 の fake、S11)
 - `scripts/test_ci_scope_graph.py` (`LOCAL_GATED_NOT_INPUT` の 1 行、known hit)
-- `scripts/test_ci_paths_complement.py` (`NOT_CARGO_INPUT` の 2 行: `ci_change_set.py`・`test_ci_change_set.py`)
+- `scripts/test_ci_scope_mise_note.py` (NEW、S16。実装で分けた)
+- `scripts/test_ci_paths_complement.py` (`NOT_CARGO_INPUT` の 3 行: `ci_change_set.py`・`test_ci_change_set.py`・`test_ci_scope_mise_note.py`)
 - `mise.toml` (`[tasks.doc]` の comment の「uncommitted changes (vs. HEAD)」を変更集合の言い方に。値は変えない)
 
 `.github/ci-paths.yml` は変えない (§4.1)。手順の文 (skill・README・CONTRIBUTING) は `doc` の対象を「uncommitted」と書く site があれば同じ commit で直す — 実装の時に `git grep -n -e 'doc-changed' -e 'mise run doc' -- ':!docs/plans'` で引き直す。
