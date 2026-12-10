@@ -313,6 +313,9 @@ jobs:
   # (`scripts/test_ci_change_set.py`; `scripts/test_ci_scope_mise_note.py`, which waits on a clock: its
   # `mise --version` timeout case, recorded beside nextest in that PR's body) and measured its run
   # 48563015166: the one leg 75 s end to end; ceil(4 x 1.25 min) = 5, not above 24, so the value stays 24.
+  # Tooling review PR-4 (the K2 wire cut to its check) added one member
+  # (`.claude/tools/test_webref_generic_core_trip_wire.py`; it builds two scratch git repos and waits on nothing)
+  # and measured its run 48604151050: the one leg 64 s end to end; ceil(4 x 1.07 min) = 5, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
