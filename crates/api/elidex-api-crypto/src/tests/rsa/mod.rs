@@ -135,6 +135,7 @@ fn import_public_jwk_err(jwk: JsonWebKey) -> AlgorithmError {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("invalid JWK is rejected")
 }
@@ -147,6 +148,7 @@ fn import_private_jwk_err(jwk: JsonWebKey) -> AlgorithmError {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("invalid JWK is rejected")
 }

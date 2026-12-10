@@ -22,6 +22,7 @@ fn private_pkcs8_round_trip() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("PKCS#8 re-import");
     assert_eq!(reimported.key_type, KeyType::Private);
@@ -43,6 +44,7 @@ fn public_spki_round_trip() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("SPKI re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -75,6 +77,7 @@ fn jwk_private_round_trip_includes_crt_members() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("JWK re-import");
     assert_eq!(reimported.material, private.material);
@@ -100,6 +103,7 @@ fn jwk_public_round_trip() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("public JWK re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -114,6 +118,7 @@ fn raw_format_is_not_supported() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(vec![0u8; 16]),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("RSA has no raw import format");
     assert!(
@@ -144,6 +149,7 @@ fn jwk_multiprime_oth_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("multi-prime RSA is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -170,6 +176,7 @@ fn jwk_public_with_oth_member_is_ignored() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("a public JWK with a stray `oth` imports (oth ignored)");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -195,6 +202,7 @@ fn jwk_oversized_modulus_is_rejected() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(public)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("oversized public modulus is NotSupported");
     assert!(
@@ -216,6 +224,7 @@ fn jwk_oversized_modulus_is_rejected() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(private)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("oversized private modulus is NotSupported");
     assert!(
@@ -247,6 +256,7 @@ fn modulus_above_4096_imports_and_round_trips() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("a 6144-bit public modulus imports (over the rsa crate's 4096 cap)");
     assert_eq!(imported.key_type, KeyType::Public);
@@ -264,6 +274,7 @@ fn modulus_above_4096_imports_and_round_trips() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(spki),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("a 6144-bit SPKI re-imports");
     assert_eq!(reimported.material, imported.material);
@@ -288,6 +299,7 @@ fn jwk_public_exponent_over_cap_is_not_supported() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("a public exponent over the cap is NotSupported");
     assert!(
@@ -326,6 +338,7 @@ fn garbage_spki_der_is_data_error() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(vec![0xDE, 0xAD, 0xBE, 0xEF]),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("garbage SPKI is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -339,6 +352,7 @@ fn garbage_pkcs8_der_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0x30, 0x03, 0x02, 0x01, 0x00]),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("garbage PKCS#8 is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -422,6 +436,7 @@ fn jwk_inconsistent_crt_member_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("an inconsistent CRT member is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -445,6 +460,7 @@ fn jwk_empty_oth_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("a present empty oth is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -485,6 +501,7 @@ fn jwk_d_only_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("a CRT-less (d-only) private JWK is a DataError");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");

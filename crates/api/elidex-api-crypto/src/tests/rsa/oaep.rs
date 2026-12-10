@@ -30,6 +30,7 @@ fn aes_gcm_key(raw: &[u8]) -> CryptoKeyData {
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         KeyData::Raw(raw.to_vec()),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("AES-GCM raw import")
 }
@@ -102,6 +103,7 @@ fn oaep_private_pkcs8_round_trip() {
         true,
         vec![KeyUsage::Decrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("PKCS#8 re-import");
     assert_eq!(reimported.key_type, KeyType::Private);
@@ -123,6 +125,7 @@ fn oaep_public_spki_round_trip() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("SPKI re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -147,6 +150,7 @@ fn oaep_jwk_private_round_trip_uses_rsa_oaep_alg() {
         true,
         vec![KeyUsage::Decrypt, KeyUsage::UnwrapKey],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("JWK re-import");
     assert_eq!(reimported.material, private.material);
@@ -173,6 +177,7 @@ fn oaep_jwk_public_round_trip_sha1_bare_alg() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("public JWK re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -195,6 +200,7 @@ fn import_oaep_public_with_decrypt_usage_is_syntax_error() {
         true,
         vec![KeyUsage::Decrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("decrypt is not a valid public-key usage");
     assert!(matches!(err, AlgorithmError::Syntax(_)), "got {err:?}");
@@ -224,6 +230,7 @@ fn import_oaep_modulus_outside_2048_8192_is_not_supported() {
             true,
             vec![KeyUsage::Encrypt],
             KeyData::Jwk(Box::new(jwk)),
+            crate::tests::rsa::panicking_fill,
         )
     };
     // 8192 bits (1024 bytes) — at the upper bound → imports.
@@ -302,6 +309,7 @@ fn oaep_jwk_use_enc_accepted_sig_rejected() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(enc)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("use=enc is accepted for RSA-OAEP");
     assert_eq!(imported.key_type, KeyType::Public);
@@ -314,6 +322,7 @@ fn oaep_jwk_use_enc_accepted_sig_rejected() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(sig)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("use=sig is rejected for RSA-OAEP");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -337,6 +346,7 @@ fn rsassa_jwk_use_enc_rejected() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("use=enc is rejected for RSASSA-PKCS1-v1_5");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -623,6 +633,7 @@ fn oaep_import_below_minimum_modulus_is_not_supported() {
         true,
         vec![KeyUsage::Decrypt],
         KeyData::Raw(pkcs8),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("a sub-2048 RSA-OAEP private import is rejected");
     assert!(
@@ -637,6 +648,7 @@ fn oaep_import_below_minimum_modulus_is_not_supported() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Raw(spki),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("a sub-2048 RSA-OAEP public import is rejected");
     assert!(
