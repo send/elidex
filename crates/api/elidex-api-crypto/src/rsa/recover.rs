@@ -302,6 +302,73 @@ mod tests {
         }
     }
 
+    /// M-e (plan §6, PM 1594 condition (3)): the time of `recover_with_budget`
+    /// (the production budget, release) for keys given as JSON in the file named
+    /// by `ELIDEX_RSA_MEASURE_KEYS`: `{name: {n, e, d, primes}}`, every value a
+    /// big-endian hex string (`primes` sorted descending).  `ELIDEX_RSA_MEASURE_ONLY`
+    /// (comma-separated names) selects keys, `ELIDEX_RSA_MEASURE_RUNS` the
+    /// number of runs per key (seed `5000 + i`).  Asserts the primes come back.
+    #[test]
+    #[ignore = "measurement (plan §6 M-e); needs ELIDEX_RSA_MEASURE_KEYS"]
+    fn measure_recovery_time() {
+        let path = std::env::var("ELIDEX_RSA_MEASURE_KEYS").expect("ELIDEX_RSA_MEASURE_KEYS");
+        let only = std::env::var("ELIDEX_RSA_MEASURE_ONLY").ok();
+        let runs: u64 = std::env::var("ELIDEX_RSA_MEASURE_RUNS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(8);
+        let keys: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("keys file"))
+                .expect("keys JSON");
+        for (name, key) in keys.as_object().expect("object") {
+            if only
+                .as_deref()
+                .is_some_and(|only| !only.split(',').any(|o| o == name))
+            {
+                continue;
+            }
+            let field = |k: &str| uint(key[k].as_str().expect("hex field"));
+            let (n, e, d) = (field("n"), field("e"), field("d"));
+            let expected: Vec<BoxedUint> = key["primes"]
+                .as_array()
+                .expect("primes")
+                .iter()
+                .map(|p| uint(p.as_str().expect("hex")))
+                .collect();
+            let budget = recovery_draw_budget(n.bit_width_vartime());
+            let mut millis = Vec::new();
+            for i in 0..runs {
+                let calls = std::cell::Cell::new(0);
+                let mut fill = counting_seed(5000 + i, &calls);
+                let start = std::time::Instant::now();
+                let recovery =
+                    recover_with_budget(&n, &e, &d, &mut fill, budget).expect("recovers");
+                let ms = start.elapsed().as_secs_f64() * 1e3;
+                assert_eq!(recovery.primes.len(), expected.len());
+                assert!(recovery.primes.iter().zip(&expected).all(|(a, b)| a == b));
+                println!(
+                    "M-e-run name={name} run={i} ms={ms:.1} draws={} budget={budget} split_trials={:?}",
+                    calls.get(),
+                    recovery.split_trials
+                );
+                millis.push(ms);
+            }
+            millis.sort_by(f64::total_cmp);
+            let mid = millis.len() / 2;
+            let median = if millis.len() % 2 == 1 {
+                millis[mid]
+            } else {
+                f64::midpoint(millis[mid - 1], millis[mid])
+            };
+            println!(
+                "M-e name={name} n_bits={} primes={} runs={runs} ms_median={median:.1} ms_max={:.1}",
+                n.bit_width_vartime(),
+                expected.len(),
+                millis[millis.len() - 1]
+            );
+        }
+    }
+
     #[test]
     fn schedule_stops_each_split_at_its_first_success() {
         // T-recover-schedule (a), u = 2 and u = 3.
