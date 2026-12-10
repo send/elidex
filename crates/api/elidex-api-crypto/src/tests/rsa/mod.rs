@@ -14,7 +14,10 @@
 //! are reused by the submodules:
 //!
 //! - `keygen` — generateKey shape / usage-split / WebIDL member order /
-//!   modulus ceiling / entropy + DoS bounds, and the Marvin tripwire.
+//!   modulus ceiling / entropy + DoS bounds.
+//! - `fixtures` — fixed keys (and a small DER writer) for `import_shapes`.
+//! - `import_shapes` — the key shapes rsa 0.10 cannot generate (512 bit,
+//!   unbalanced, multi-prime), the CRT-less JWK recovery, and the decode bounds.
 //! - `roundtrip` — import / export round-trips (spki / pkcs8 / jwk) and the
 //!   §20.9.4 / §21.4.4 invalid-shape (DataError / SyntaxError / NotSupported)
 //!   matrix.
@@ -30,6 +33,8 @@ use crate::key::KeyUsage;
 use crate::ops::{generate_key, import_key, ExportedKey, GeneratedKey, KeyData, KeyFormat};
 use crate::{normalize, CryptoKeyData, JsonWebKey, NormalizedAlgorithm, Operation, RawAlgorithm};
 
+mod fixtures;
+mod import_shapes;
 mod keygen;
 mod oaep;
 mod roundtrip;
@@ -67,11 +72,10 @@ fn keygen_alg_exp(
     normalize(Operation::GenerateKey, raw).expect("RSA keygen algorithm normalizes")
 }
 
-/// A `fill_random` that panics: a test that hands it to `generate_key` with
-/// parameters §20.5 rejects fails at once if the validation regresses (the rsa
-/// crate's prime search calls the RNG), instead of hanging.  It panics rather
-/// than returning `Err` because `ClosureRng` latches an error and continues on
-/// its fallback stream, so an `Err` seam would let the prime search loop on.
+/// A `fill_random` that panics: any draw is a test failure.  A test that hands
+/// it to `generate_key` / `import_key` with input that must be rejected (or that
+/// needs no randomness) fails at once if a check regresses and the rsa crate or
+/// the recovery reaches the RNG, instead of hanging or silently drawing.
 fn panicking_fill(_: &mut [u8]) -> Result<(), AlgorithmError> {
     panic!("rsa crate reached");
 }

@@ -128,40 +128,12 @@ fn raw_format_is_not_supported() {
 }
 
 #[test]
-fn jwk_multiprime_oth_is_data_error() {
-    // A *private* RSA JWK with a non-empty `oth` (multi-prime) is rejected
-    // before the key is reconstructed: no browser supports multi-prime RSA and
-    // the DER storage cannot encode >2 primes, so the key shape is a DataError
-    // (§20.9.4 jwk step 10 / §6.3.2 — matching the `pkcs8` multi-prime path).
-    // The reject is scoped to the private branch (see the public-import test
-    // below).
-    let jwk = JsonWebKey {
-        kty: Some("RSA".to_string()),
-        d: Some("aaaa".to_string()),
-        n: Some("aaaa".to_string()),
-        e: Some("AQAB".to_string()),
-        oth: Some(vec![crate::RsaOtherPrimesInfo::default()]),
-        ..Default::default()
-    };
-    let err = import_key(
-        KeyFormat::Jwk,
-        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Sign],
-        KeyData::Jwk(Box::new(jwk)),
-        crate::tests::rsa::panicking_fill,
-    )
-    .expect_err("multi-prime RSA is a DataError");
-    assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
-}
-
-#[test]
 fn jwk_public_with_oth_member_is_ignored() {
     // A *public* RSA JWK (no `d`) carrying a stray `oth` member must import
     // successfully: WebCrypto interprets a public JWK per RFC 7518 §6.3.1
     // (n / e only — §20.9.4 / §21.4.4 "Otherwise" step), which never references
-    // `oth`, so it is ignored exactly as p / q already are.  The multi-prime
-    // rejection is private-branch-only (Codex R11).
+    // `oth`, so it is ignored exactly as p / q already are.  `oth` is read only
+    // on the private branch (Codex R11).
     let (public, _private) = generate_pair(
         RsaVariant::RsassaPkcs1V15,
         HashAlgorithm::Sha256,
@@ -234,19 +206,18 @@ fn jwk_oversized_modulus_is_rejected() {
 }
 
 #[test]
-fn modulus_above_4096_imports_and_round_trips() {
-    // A public RSA key with a 6144-bit modulus — over the rsa crate's 4096
-    // `MAX_SIZE` cap, under the 16384 import ceiling — imports via the custom
-    // `decode_rsa_spki` + `new_with_max_size` seam, which `from_public_key_der`
-    // (capped at the rsa crate's 4096 `MAX_SIZE`) would have rejected.  Uses a
-    // fabricated odd
-    // modulus: public-key import validates structure (odd n, e<n, e odd), not
-    // primality, so the test is fast (no 6144-bit keygen).
-    let n_bytes = vec![0xFFu8; 768]; // 768 * 8 = 6144 bits, odd (LSB 0xFF).
-    let n6144 = URL_SAFE_NO_PAD.encode(&n_bytes);
+fn modulus_above_the_crate_default_limit_imports_and_round_trips() {
+    // A public RSA key with a 12288-bit modulus — over the rsa crate's default
+    // `MAX_SIZE` (8192), under the 16384 import ceiling — imports via the custom
+    // `decode_rsa_spki` + `new_with_size_limits` seam, which `from_public_key_der`
+    // (capped at the crate's default range) would have rejected.  Uses a
+    // fabricated odd modulus: public-key import validates structure (odd n, e<n,
+    // e odd), not primality, so the test is fast (no 12288-bit keygen).
+    let n_bytes = vec![0xFFu8; 1536]; // 1536 * 8 = 12288 bits, odd (LSB 0xFF).
+    let n12288 = URL_SAFE_NO_PAD.encode(&n_bytes);
     let jwk = JsonWebKey {
         kty: Some("RSA".to_string()),
-        n: Some(n6144.clone()),
+        n: Some(n12288.clone()),
         e: Some("AQAB".to_string()),
         ..Default::default()
     };
@@ -258,16 +229,16 @@ fn modulus_above_4096_imports_and_round_trips() {
         KeyData::Jwk(Box::new(jwk)),
         crate::tests::rsa::panicking_fill,
     )
-    .expect("a 6144-bit public modulus imports (over the rsa crate's 4096 cap)");
+    .expect("a 12288-bit public modulus imports (over the rsa crate's default cap)");
     assert_eq!(imported.key_type, KeyType::Public);
 
     // JWK re-export exercises `reconstruct_public` (decode the stored SPKI past
-    // the 4096 cap) — the modulus round-trips byte-identical.
-    let jwk_out = expect_jwk(export_key(KeyFormat::Jwk, &imported).expect("6144-bit JWK export"));
-    assert_eq!(jwk_out.n.as_deref(), Some(n6144.as_str()));
+    // the crate's default cap) — the modulus round-trips byte-identical.
+    let jwk_out = expect_jwk(export_key(KeyFormat::Jwk, &imported).expect("12288-bit JWK export"));
+    assert_eq!(jwk_out.n.as_deref(), Some(n12288.as_str()));
 
-    // SPKI export + re-import exercises `parse_spki` on a >4096 SubjectPublicKeyInfo.
-    let spki = expect_raw(export_key(KeyFormat::Spki, &imported).expect("6144-bit SPKI export"));
+    // SPKI export + re-import exercises `parse_spki` on a >8192 SubjectPublicKeyInfo.
+    let spki = expect_raw(export_key(KeyFormat::Spki, &imported).expect("12288-bit SPKI export"));
     let reimported = import_key(
         KeyFormat::Spki,
         import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
@@ -276,7 +247,7 @@ fn modulus_above_4096_imports_and_round_trips() {
         KeyData::Raw(spki),
         crate::tests::rsa::panicking_fill,
     )
-    .expect("a 6144-bit SPKI re-imports");
+    .expect("a 12288-bit SPKI re-imports");
     assert_eq!(reimported.material, imported.material);
 }
 
@@ -444,8 +415,9 @@ fn jwk_inconsistent_crt_member_is_data_error() {
 
 #[test]
 fn jwk_empty_oth_is_data_error() {
-    // A *present* `oth` (even empty `[]`) is an unsupported multi-prime shape
-    // (RFC 7518 §6.3.2.7: `oth` MUST be absent for a two-prime key) → DataError.
+    // A *present* `oth` (even empty `[]`) is a DataError: RFC 7518 §6.3.2.7 lists
+    // `oth` only for a key with more than two primes (and only with the CRT
+    // members), so an empty list is malformed (§20.9.4 jwk step 10.1).
     let jwk = JsonWebKey {
         kty: Some("RSA".to_string()),
         d: Some("aaaa".to_string()),
@@ -478,31 +450,126 @@ fn jwk_non_minimal_base64urluint_is_data_error() {
 }
 
 #[test]
-fn jwk_d_only_is_data_error() {
-    // A CRT-less (d-only) private JWK is a DataError: every browser requires the
-    // full p / q / dp / dq / qi set and none recover the primes from (n, e, d),
-    // so elidex matches that UA behavior (§20.9.4 jwk step 10 / §6.3.2).  Built
-    // by exporting a real key and stripping its CRT members, so n / e / d are a
-    // consistent key (the reject is the missing CRT set, not bad material).
+fn jwk_d_only_recovers_the_primes() {
+    // A CRT-less (d-only) private JWK is accepted (RFC 7518 §6.3.2 lets a
+    // producer omit every CRT member; §20.9.4 jwk step 10 continues with a key
+    // that is valid under RFC 3447): the primes are recovered from (n, e, d)
+    // (D10).  Built by exporting a real key and stripping its CRT members, so
+    // n / e / d are a consistent key; the recovered key equals the original.
     let (_public, private) = generate_pair(
         RsaVariant::RsassaPkcs1V15,
         HashAlgorithm::Sha256,
         vec![KeyUsage::Sign, KeyUsage::Verify],
     );
-    let mut jwk = expect_jwk(export_key(KeyFormat::Jwk, &private).expect("jwk export"));
+    let full = expect_jwk(export_key(KeyFormat::Jwk, &private).expect("jwk export"));
+    let mut jwk = full.clone();
     jwk.p = None;
     jwk.q = None;
     jwk.dp = None;
     jwk.dq = None;
     jwk.qi = None;
-    let err = import_key(
+    let recovered = import_key(
         KeyFormat::Jwk,
         import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        seeded_fill(0xD0),
+    )
+    .expect("a CRT-less private JWK imports");
+    assert_eq!(recovered.material, private.material);
+    let again = expect_jwk(export_key(KeyFormat::Jwk, &recovered).expect("jwk export"));
+    assert_eq!(again, full);
+}
+
+#[test]
+fn jwk_d_not_below_n_is_data_error() {
+    // T-d-ge-n (R8): rsa 0.10 checks d < n, which rsa 0.9 did not.  d = n with a
+    // full CRT set is a DataError.
+    let (_public, private) = generate_pair(
+        RsaVariant::RsassaPkcs1V15,
+        HashAlgorithm::Sha256,
+        vec![KeyUsage::Sign],
+    );
+    let mut jwk = expect_jwk(export_key(KeyFormat::Jwk, &private).expect("jwk export"));
+    jwk.d = jwk.n.clone();
+    let err = import_private_jwk_err(jwk);
+    assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
+}
+
+#[test]
+fn der_modulus_with_a_leading_zero_octet_has_the_exact_modulus_length() {
+    // T-modlen-precision (I3 x I5): a 2048-bit modulus whose top bit is set is
+    // DER-encoded with a leading 0x00 octet (257 octets); modulusLength is
+    // still 2048.
+    let (public, _private) = generate_pair(
+        RsaVariant::RsassaPkcs1V15,
+        HashAlgorithm::Sha256,
+        vec![KeyUsage::Sign, KeyUsage::Verify],
+    );
+    let spki = expect_raw(export_key(KeyFormat::Spki, &public).expect("spki export"));
+    // The SPKI carries the 0x00-padded INTEGER header `02 82 01 01 00`.
+    assert!(
+        spki.windows(5).any(|w| w == [0x02, 0x82, 0x01, 0x01, 0x00]),
+        "the DER modulus has a leading zero octet"
+    );
+    let imported = import_key(
+        KeyFormat::Spki,
+        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
+        true,
+        vec![KeyUsage::Verify],
+        KeyData::Raw(spki),
         crate::tests::rsa::panicking_fill,
     )
-    .expect_err("a CRT-less (d-only) private JWK is a DataError");
-    assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
+    .expect("spki import");
+    let crate::key::KeyAlgorithm::Rsa { modulus_length, .. } = imported.algorithm else {
+        panic!("RSA key");
+    };
+    assert_eq!(modulus_length, 2048);
+}
+
+#[test]
+fn jwk_private_exponent_over_cap_is_not_supported_before_any_other_check() {
+    // T-jwk-private-e-cap: e = 2^33 + 1 (odd, below a 2048-bit n) on a private
+    // key is NotSupported — with and without the CRT members — and in a pkcs8
+    // RSAPrivateKey; the cap check comes before the public-key checks and the
+    // recovery, and no draw happens (a panic seam).  Control: e = 2^33 - 1.
+    use super::fixtures::{b64u, REC_E2P33M1_2048, REC_E65537_2048};
+    let over = [2u8, 0, 0, 0, 1];
+    let fx = &REC_E65537_2048;
+    let mut with_crt = fx.jwk_private();
+    with_crt.e = Some(b64u(&over));
+    let mut without_crt = fx.jwk_private_without_crt();
+    without_crt.e = Some(b64u(&over));
+    for (row, jwk) in [("with CRT", with_crt), ("without CRT", without_crt)] {
+        let err = import_private_jwk_err(jwk);
+        assert!(
+            matches!(err, AlgorithmError::NotSupported(_)),
+            "{row}: {err:?}"
+        );
+    }
+    let pkcs8 = fx.pkcs8_with(&fx.n_bytes(), &over, &fx.d_bytes());
+    let err = import_key(
+        KeyFormat::Pkcs8,
+        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
+        true,
+        vec![KeyUsage::Sign],
+        KeyData::Raw(pkcs8),
+        crate::tests::rsa::panicking_fill,
+    )
+    .expect_err("pkcs8 with e over the cap");
+    assert!(
+        matches!(err, AlgorithmError::NotSupported(_)),
+        "pkcs8: {err:?}"
+    );
+    // Control: the cap itself (2^33 - 1) passes the check and imports.
+    import_key(
+        KeyFormat::Pkcs8,
+        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
+        true,
+        vec![KeyUsage::Sign],
+        KeyData::Raw(REC_E2P33M1_2048.pkcs8()),
+        crate::tests::rsa::panicking_fill,
+    )
+    .expect("e = 2^33 - 1 imports");
 }

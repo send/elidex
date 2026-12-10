@@ -1,7 +1,6 @@
 //! RSA generateKey: key shape + usage-split, WebIDL member-order, the modulus
-//! ceiling, and entropy / DoS bounds.  (The Marvin (RUSTSEC-2023-0071)
-//! constant-time-decryption tripwire lives in `oaep`, next to the aws-lc-rs
-//! OAEP backend it guards.)
+//! ceiling, and entropy / DoS bounds.  (The constant-time-decryption tripwire
+//! lives in `oaep`, next to the aws-lc-rs OAEP backend it guards.)
 
 use super::*;
 use crate::key::{KeyAlgorithm, KeyType};
@@ -108,18 +107,17 @@ fn generate_modulus_above_8192_is_operation_error() {
     assert!(matches!(err, AlgorithmError::Operation(_)), "got {err:?}");
 }
 
-/// Floor tripwire: a real keygen at `MIN_RSA_GENERATE_MODULUS_BITS` with the
-/// worst-case accepted exponents.  If an rsa version change breaks the floor
-/// derivation this hangs and nextest's terminate-after kills it; see
-/// `#11-rsa-keygen-search-budget`.
+/// Floor keygen: a real keygen at `MIN_RSA_GENERATE_MODULUS_BITS` (1024) with the
+/// worst-case accepted exponents.  Termination does not rest on the floor: the
+/// draw budget of `generate_with_draw_budget` bounds the prime search.
 #[test]
-fn floor_keygen_terminates_else_see_slot_11_rsa_keygen_search_budget() {
+fn floor_keygen_succeeds() {
     for exponent in [
         vec![0x01, 0xFF, 0xFF, 0xFF, 0xFF], // 2^33 - 1
         vec![0xC0, 0xCF, 0xD7, 0x97],       // 3*5*7*11*13*17*19*23*29
     ] {
         let mut raw = RawAlgorithm::from_name(RsaVariant::RsassaPkcs1V15.canonical_name());
-        raw.modulus_length = Some(70);
+        raw.modulus_length = Some(1024);
         raw.public_exponent = Some(exponent.clone());
         raw.hash = Some(Box::new(RawAlgorithm::from_name(
             HashAlgorithm::Sha256.canonical_name(),
@@ -137,20 +135,120 @@ fn floor_keygen_terminates_else_see_slot_11_rsa_keygen_search_budget() {
 
 #[test]
 fn generate_surfaces_entropy_failure_without_hanging() {
-    // When the VM `fill_random` seam errors, generateKey must TERMINATE with
-    // the OperationError — not spin RSA prime-search forever (the ClosureRng
-    // fallback must vary so `new_with_exp` converges, then `into_result` errors
-    // and the key is discarded).  A 512-bit modulus keeps the discarded keygen
-    // fast.  (Pre-fix: a constant fallback fill hangs this test.)
-    let always_fail = |_: &mut [u8]| Err(AlgorithmError::Operation("entropy unavailable".into()));
+    // When the VM `fill_random` seam errors, generateKey must TERMINATE with the
+    // seam's own error: the adapter returns it to the prime search, which ends
+    // with `rsa::Error::Rng`, and `rsa_error` reads the original back.  1024
+    // bits is the floor — at 512 the request is rejected before the RNG is
+    // reached and this test would be vacuous.
+    let seam_error = AlgorithmError::Operation("entropy unavailable".into());
+    let returned = seam_error.clone();
+    let always_fail = move |_: &mut [u8]| Err(returned.clone());
     let err = generate_key(
-        keygen_alg(RsaVariant::RsassaPkcs1V15, 512, HashAlgorithm::Sha256),
+        keygen_alg(RsaVariant::RsassaPkcs1V15, 1024, HashAlgorithm::Sha256),
         true,
         vec![KeyUsage::Sign, KeyUsage::Verify],
         always_fail,
     )
     .expect_err("an entropy-seam failure must surface as an error");
-    assert!(matches!(err, AlgorithmError::Operation(_)), "got {err:?}");
+    assert_eq!(err, seam_error);
+}
+
+#[test]
+fn generate_floor_is_1023_rejected_1024_accepted() {
+    // T-floor-gen: ml 1023 is an OperationError before the RNG (the panic seam
+    // proves it), ml 1024 generates, for every variant (the OAEP 1024 is
+    // rejected by the OAEP range, not by the floor).
+    for (variant, usages) in [
+        (RsaVariant::RsassaPkcs1V15, sv()),
+        (RsaVariant::RsaPss, sv()),
+        (RsaVariant::RsaOaep, ed()),
+    ] {
+        let err = keygen_rejected(variant, 1023, &[1, 0, 1], usages.clone());
+        assert!(
+            matches!(err, AlgorithmError::Operation(_)),
+            "{variant:?}: {err:?}"
+        );
+        let at_floor = generate_key(
+            keygen_alg(variant, 1024, HashAlgorithm::Sha256),
+            true,
+            usages,
+            seeded_fill(3),
+        );
+        if variant == RsaVariant::RsaOaep {
+            let err = at_floor.expect_err("OAEP below 2048 is out of range");
+            assert!(
+                matches!(&err, AlgorithmError::Operation(m) if m.contains("RSA-OAEP modulusLength")),
+                "{err:?}"
+            );
+        } else {
+            assert!(at_floor.is_ok(), "{variant:?}: {:?}", at_floor.err());
+        }
+    }
+}
+
+#[test]
+fn generate_with_draw_budget_one_is_exhausted_after_one_draw() {
+    // T-budget-exhausted: budget 1 → the budget's OperationError, the seam is
+    // called exactly once (the second draw fails without reaching it).
+    let calls = std::cell::Cell::new(0u32);
+    let mut fill = seeded_fill(5);
+    let counting = |buf: &mut [u8]| {
+        calls.set(calls.get() + 1);
+        fill(buf)
+    };
+    let err = crate::rsa::generate_with_draw_budget(
+        RsaVariant::RsassaPkcs1V15,
+        1024,
+        &[1, 0, 1],
+        HashAlgorithm::Sha256,
+        true,
+        &sv(),
+        counting,
+        1,
+    )
+    .expect_err("budget 1 cannot generate a 1024-bit key");
+    assert!(
+        matches!(&err, AlgorithmError::Operation(m) if m.contains("budget")),
+        "{err:?}"
+    );
+    assert_eq!(
+        calls.get(),
+        1,
+        "the seam is called for the one budgeted draw only"
+    );
+}
+
+#[test]
+fn generate_within_the_production_budget() {
+    // T-budget-normal: ml 1024 / 2048 × e ∈ {3, 65537} × 8 seeds all succeed
+    // under the production budget (the release measurement M-b sets the values;
+    // this guards a regression that makes a normal request exhaust them).
+    for ml in [1024u32, 2048] {
+        for e in [&[3u8][..], &[1, 0, 1][..]] {
+            for seed in 0..8u64 {
+                let result = generate_key(
+                    keygen_alg_exp(RsaVariant::RsassaPkcs1V15, ml, e, HashAlgorithm::Sha256),
+                    true,
+                    sv(),
+                    seeded_fill(seed),
+                );
+                assert!(
+                    result.is_ok(),
+                    "ml {ml} e {e:?} seed {seed}: {:?}",
+                    result.err()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn generate_e_cap_boundary_is_shared_with_import() {
+    // T-e-cap-shared (a): 2^33 - 1 passes the capability check, 2^33 is an
+    // OperationError (the generate half; import is in `import_shapes`).
+    assert_eq!(capability(1024, &[1, 0xFF, 0xFF, 0xFF, 0xFF]), Ok(()));
+    let err = capability(1024, &[2, 0, 0, 0, 0]).expect_err("2^33 is over the cap");
+    assert!(matches!(err, AlgorithmError::Operation(_)), "{err:?}");
 }
 
 #[test]
@@ -292,19 +390,19 @@ const E_CAP_PLUS_2: &[u8] = &[2, 0, 0, 0, 1];
 #[test]
 fn keygen_capability_boundary_table() {
     let rows: &[(&str, u32, &[u8], Option<&str>)] = &[
-        ("C1 floor 69", 69, &[1, 0, 1], Some("modulusLength")),
-        ("C2 floor 70", 70, &[1, 0, 1], None),
-        ("C3 cap 2^33-1", 70, E_CAP, None),
-        ("C4 cap 2^33+1", 70, E_CAP_PLUS_2, Some("publicExponent")),
+        ("C1 floor 1023", 1023, &[1, 0, 1], Some("modulusLength")),
+        ("C2 floor 1024", 1024, &[1, 0, 1], None),
+        ("C3 cap 2^33-1", 1024, E_CAP, None),
+        ("C4 cap 2^33+1", 1024, E_CAP_PLUS_2, Some("publicExponent")),
         (
             "C5 cap, leading zeros stripped",
-            70,
+            1024,
             &[0, 0, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF],
             None,
         ),
         (
             "C6 cap, 9 bytes",
-            70,
+            1024,
             &[1, 0, 0, 0, 0, 0, 0, 0, 1],
             Some("publicExponent"),
         ),
@@ -314,7 +412,7 @@ fn keygen_capability_boundary_table() {
     // The C3 / C4 / C2 inputs are all accepted by §20.5, so only the capability
     // bounds (not §20.5) decide them.
     for e in [E_CAP, E_CAP_PLUS_2, &[1, 0, 1][..]] {
-        assert_eq!(validate(70, e), Ok(()), "{e:?}");
+        assert_eq!(validate(1024, e), Ok(()), "{e:?}");
     }
 }
 
@@ -435,9 +533,9 @@ fn rejection_rows() -> Vec<GenRow> {
             Src::Capability,
         ),
         (
-            "G11 floor 69",
+            "G11 floor 1023",
             RsaPss,
-            69,
+            1023,
             &[1, 0, 1],
             sv(),
             Src::Capability,

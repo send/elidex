@@ -522,7 +522,7 @@ where
 }
 
 /// The draw budget of RSA key generation for `modulus_length` (VM-defined,
-/// `#11-rsa-keygen-search-budget`): `B(ml) = 4 × D_max(ml)` rounded up to a
+/// the keygen search budget): `B(ml) = 4 × D_max(ml)` rounded up to a
 /// power of two, where `D_max(ml)` is the largest draw count measured for that
 /// length (M-b: release build, e ∈ {3, 65537, 2^33 − 1, 3·5·7·…·29}).  The
 /// rsa 0.10 prime search draws one random start per sieve; a request that
