@@ -599,15 +599,20 @@ class TestCiResultPins(unittest.TestCase):
 #      `.ci-paths-probe/name.txt`, `scripts/.ci-paths-probe/.dot`, and the one named by
 #      `E4_INFO_PROBE["file"]` (a name containing a line feed under `e4-newline-probe/`; if a local
 #      hook or tool refuses that name, leave it out and record `info_newline` as None).
-# Read each probe's output from the run's log, then remove that commit and write the record: the run
+# Read each probe's output from the run's log, then revert that commit (a new commit; the branch is
+# already pushed) and write the record: the run
 # id, the date, the SHA in the log line "Download action repository 'dorny/paths-filter@<sha>'", the
-# eight observed values and the information row. The probe commit never lands (the probe's names
+# eight observed values and the information row. If `observed` differs from `E4_EXPECTED`, the new
+# dorny disagrees with the local matcher: reject the bump, or change `scripts/ci_paths.py` and its
+# S-records to the new behaviour -- never edit `E4_EXPECTED` to match. The probe commit never lands (the probe's names
 # are not tracked on main, which `scripts/test_ci_paths_complement.py` P0b pins).
 #
 # `E4_EXPECTED` does not depend on the PR's change set, because dorny on `pull_request` matches the PR's
 # changed-file list from the API, not the tracked tree: the premise is that the redo PR's own change set
 # touches no path a true probe matches, apart from the probe commit's own additions. P0b guarantees it
-# by induction (no matching path can be tracked on main, so none can later be modified or deleted). A
+# for paths tracked on the PR's base, by induction (no matching path can be tracked on main, so none
+# can later be modified or deleted); the redo PR's own other commits must add no matching path either
+# (a Dependabot PR changes only ci.yml). A
 # false probe names a path that the commit does not add; one the PR touched would show up as a mismatch
 # at the redo; the boundary probes are checked against a near name the commit does add. Only literals here
 # (P0b reads this file with `ast`, it does not import it).

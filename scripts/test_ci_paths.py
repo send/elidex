@@ -142,7 +142,7 @@ class TestS2Matcher(unittest.TestCase):
         table = (
             ("crates/**", "crates/a/b", True),
             ("crates/**", "crates/.x/.y", True),
-            ("crates/**", "crates", True),  # `<dir>` itself: dorny is true too
+            ("crates/**", "crates", True),  # `<dir>` itself: picomatch 2.3.1 on its own is true too (plan [C6])
             ("crates/**", "crates-x/a", False),
             ("crates/**", "cratesx", False),
             ("crates/**", "crate", False),

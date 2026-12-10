@@ -1,13 +1,14 @@
 """Reader and matcher for `.github/ci-paths.yml`, the one definition of the CI path filter.
 
 The CI `changes` job hands that file to dorny/paths-filter; this module reads the same file with a
-grammar so small that dorny's matcher and `matches` below cannot disagree (plan of record:
+grammar so small that dorny's matcher and `matches` below agree on every name `irregular` does not
+report (plan of record:
 docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.2 and 4.3). Not a set
 member, no tests, no entry point; its controls are `scripts/test_ci_paths.py` and
 `scripts/test_ci_paths_complement.py`.
 
-Python 3.9 or later, standard library only, no process started: `scripts/ci_scope.py` (PR-b) imports
-it and runs under the same interpreter conditions as `scripts/ci_lock.py`. `scripts/test_ci_paths.py`
+Python 3.9 or later, standard library only, no process started: `scripts/ci_scope.py` (planned in PR-b) is to import
+it and run under the same interpreter conditions as `scripts/ci_lock.py`. `scripts/test_ci_paths.py`
 (S10) parses this file with the 3.9 grammar.
 
 The grammar (everything `read_filters` accepts; anything else is a `FilterError` naming the line):
@@ -146,7 +147,8 @@ def irregular(path):
     """Whether `path` is a name on which `matches` is not known to agree with dorny.
 
     A JS line terminator, or a segment that is `.`, `..` or empty. For the first two, `<dir>/**`
-    is false in dorny and true here; an empty segment agrees but git cannot make one, so it is
+    is false in picomatch 2.3.1 measured on its own (plan [C6]; inside dorny only the line feed was
+    measured, `DORNY_E4_RUN["info_newline"]`) and true here; an empty segment agrees but git cannot make one, so it is
     named as a fail-safe (plan 4.3)."""
     if any(t in path for t in _LINE_TERMINATORS):
         return True
