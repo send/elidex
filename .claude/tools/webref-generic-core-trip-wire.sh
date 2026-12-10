@@ -96,8 +96,10 @@
 # roots, a fixed segment count — so it enumerates its own population and is not
 # a seed.  It replaced an earlier pin on the one host path A-i removed
 # (`.claude/skills/elidex-review/axes.md`): that path IS a
-# `.claude/(skills|tools)/<a>/<b>` string, so the pin was strictly contained in
-# K2 and two checks where one contains the other is a second decision surface.
+# `.claude/(skills|tools)/<a>/<b>` string, so the pin was contained in K2
+# (the one exception is the leading character: `$K2RE_PATH` takes `foo@` as a
+# boundary where `$K2RE` does not — item 6 below) and two checks where one
+# contains the other is a second decision surface.
 #
 # WHAT THIS WIRE DOES NOT DECIDE (the reach of the predicate, not work owed):
 #   1. THE POLICY CLAUSE of `DESIGN.md`'s closing rule (above).
@@ -203,7 +205,7 @@ _phys() { ( cd "$1" 2>/dev/null && pwd -P ); }
 SCRATCH=""; _K2_SCR_TOP=""; _K2_SCR_WHY=""
 _k2_scratch() {
   local _sd _sa
-  _sd="$(_phys "${TMPDIR:-/tmp}")" && [ -n "$_sd" ] || { _K2_SCR_WHY="could not resolve the directory to make it in ([${TMPDIR:-/tmp}]) to a physical path"; return 1; }
+  _sd="$(_phys "${TMPDIR:-/tmp}")" || { _K2_SCR_WHY="could not resolve the directory to make it in ([${TMPDIR:-/tmp}]) to a physical path"; return 1; }
   _sa="$(mktemp -d "$_sd/k2scratchXXXXXX")" || { _K2_SCR_WHY="no directory from mktemp (TMPDIR/disk?)"; return 1; }
   [ -n "$_sa" ] || { _K2_SCR_WHY="mktemp exited 0 but printed no path"; return 1; }
   case "${_sa#"$_sd/k2scratch"}" in "$_sa"|""|*/*) _K2_SCR_WHY="mktemp answered [$_sa], not a new name inside $_sd"; return 1 ;; esac
@@ -259,7 +261,7 @@ fi
 _scratch_p="$SCRATCH"
 # A root that will not resolve is left empty here (not a failure): the test below refuses on it.
 _root_p="$(_phys "$ROOT")" || _root_p=""
-if [ -z "$_scratch_p" ] || [ -z "$_root_p" ]; then
+if [ -z "$_root_p" ]; then
   echo "!! could not resolve the scratch dir or the root to a physical path," >&2
   echo "   so this run could not prove it was not scanning its own workings." >&2
   exit 2
@@ -377,13 +379,8 @@ K2RE_PATH='(^|/)\.claude/(skills|tools)/[^/]+/[^/]+'
 #     `$GIT_DIR/info/exclude` and the machine's `core.excludesFile` are
 #     uncommitted, and a gate that calls itself absolute cannot read differently
 #     on two machines from one commit (#501 R92).
-#   * THE CONTENT is what git holds for each entry.  A tracked entry is read
-#     from its INDEX BLOB — the bytes a commit would carry — AND from the
-#     worktree, because the two differ in both directions and an unstaged
-#     violation is one `git add` from being carried too.  An untracked entry has
-#     no blob, so only the worktree.  Anything present that is neither a regular
-#     file nor a symlink is an ERROR, never an open(): a tracked path replaced
-#     by a fifo IS listed, and opening it blocked forever (#501 R92).
+#   * THE CONTENT is read from every place an entry's bytes can live — the index
+#     blob, the HEAD blob and the worktree — as `_entry` below accounts.
 #   * A STORED PATH — an entry's own name, and a symlink's target from either
 #     source — goes through the stored-path predicate, never the running-text
 #     one.  `/` is its only delimiter; a quote, a space or a newline inside a
@@ -486,7 +483,9 @@ _git() { ( for _v in $_GIT_LOCAL_VARS; do
 
 # ⚠ PARAMETER EXPANSION, NOT A PIPELINE: these two are the hottest things in the
 # file (called per entry per source) and as `printf | sed | tr` each call spawned
-# processes.  In-shell they cost none and the output is byte-identical.
+# processes.  As functions they spawn no external process and the output is
+# byte-identical; a call site that captures one with `$( )` still forks a
+# subshell, so the saving is the exec, not the fork.
 # ⚠ THE REPLACEMENT MUST COME FROM A VARIABLE, UNQUOTED, and that is not
 # stylistic. A literal `${v//$'\n'/~}` is TILDE-EXPANDED — it substitutes the
 # home directory — and the obvious repair, quoting it as `"$_T"`, emits LITERAL
@@ -616,8 +615,9 @@ _content() {
 #     configured to ignore (see the inventory below).
 # So: a tracked entry is read from its INDEX BLOB — the bytes a commit would
 # carry — AND from the worktree, because the two differ and an unstaged
-# violation is one `git add` from being carried too. An untracked entry has no
-# blob, so only the worktree. Anything present that is neither a regular file
+# violation is one `git add` from being carried too; an entry only HEAD lists
+# is read from its HEAD blob; an untracked entry has no blob, so only the
+# worktree. Anything present that is neither a regular file
 # nor a symlink is an ERROR, never an open().
 # ⚠ `:0:$rel`, not `:$rel`: a tracked file named `0:x.py` makes the short form
 # name stage 0 of `x.py` instead — measured, it returned the OTHER file's
@@ -895,10 +895,12 @@ _scan() { # $1 = scope dir, $2 = extra file, both RELATIVE to $ROOT
   return 0
 }
 
-# ⚠ `-a` ON EVERY ARM. A matched line can carry a NUL (the scan reads binary
-# content deliberately), and `grep` without `-a` answers "binary file matches"
-# on stdin and prints NOTHING — leaving `K2_HITS` empty and the run green over a
-# violation it had already found (#501 R78).
+# `-a` ON EVERY ARM is a guard, and here an inert one. `grep` without `-a` answers
+# "binary file matches" and prints NOTHING on a NUL, which would leave `K2_HITS`
+# empty over a violation already found (#501 R78); but `_VERDICT_IN` reaches grep
+# through `$( )` and `printf`, and `$( )` drops NULs, so no NUL arrives and `-a`
+# changes no answer under `LC_ALL=C`. It stays so that an arm added later cannot
+# lose hits to the binary-file answer.
 # ⚠ AND ITS OWN STATUS.  `grep` exits 1 for "no line selected" and **2 for an
 # error**; `|| true` collapsed both, so an operational failure here reported an
 # empty `K2_HITS` over a violation `_scan` had already found (#501 R88). Each

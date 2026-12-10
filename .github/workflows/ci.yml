@@ -195,8 +195,9 @@ jobs:
   # `timeout-minutes` below is the one number with a consequence; it is
   # measured from a run of this job on the runner (the job's comment says how),
   # not tracked here. The time that is spent goes
-  # to the wires' own fixture self-tests rather than to the tree they scan, so
-  # it tracks the number of controls, not the size of the repo.
+  # mostly to the webref-generic-core wire's walk of every entry the tree
+  # holds (several git calls per entry), so it tracks the size of the repo; the
+  # other wires are cheap by comparison.
   # Gating them would mean listing BOTH
   # `.claude/tools/**` (the wires and `layout-box-reader-allowlist.tsv`) and
   # `scripts/**` (this job's entry point) in a filter — i.e. the tamper path of an
