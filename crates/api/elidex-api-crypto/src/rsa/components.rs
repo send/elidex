@@ -375,3 +375,91 @@ pub(super) fn b64(value: &BoxedUint) -> String {
         URL_SAFE_NO_PAD.encode(trimmed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The decode seam in isolation: the exponent predicate (T-e-cap-shared) and
+    //! the length bound of [`decode_uint`] (T-normalize (e)).  The boundary
+    //! values are literals, never derived from `MAX_PUB_EXPONENT`.
+
+    use super::*;
+
+    #[test]
+    fn exponent_cap_predicate_boundaries() {
+        // 2^33 - 1 (5 octets) is within the cap, with or without leading zeros.
+        assert!(!exceeds_max_pub_exponent(&[1, 0xFF, 0xFF, 0xFF, 0xFF]));
+        assert!(!exceeds_max_pub_exponent(&[
+            0, 0, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF
+        ]));
+        // 2^33 (5 octets) and 2^40 + 1 (6 octets) are over it.
+        assert!(exceeds_max_pub_exponent(&[2, 0, 0, 0, 0]));
+        assert!(exceeds_max_pub_exponent(&[1, 0, 0, 0, 0, 1]));
+        // Zero and the empty value are within it (rejected elsewhere as e < 3).
+        assert!(!exceeds_max_pub_exponent(&[]));
+        assert!(!exceeds_max_pub_exponent(&[0, 0]));
+        // `check_public_exponent` maps the predicate to NotSupported's variant.
+        assert!(matches!(
+            check_public_exponent(&[2, 0, 0, 0, 0]),
+            Err(DecodeError::ExponentTooLarge)
+        ));
+        assert!(check_public_exponent(&[1, 0, 1]).is_ok());
+    }
+
+    /// The width a value of `octets` octets is read at (a limb multiple).
+    fn width(octets: usize) -> u32 {
+        let limb = elliptic_curve::bigint::Limb::BITS;
+        (u32::try_from(octets).expect("a small test length") * 8).div_ceil(limb) * limb
+    }
+
+    #[test]
+    fn decode_uint_length_bound_edges() {
+        let l_n = 32usize;
+        let mut at_bound = vec![0xABu8; l_n];
+        at_bound[0] = 0x81;
+        // L_n octets pass; L_n + 1 octets (non-zero first octet) do not.
+        let value = decode_uint(&at_bound, l_n).expect("L_n octets pass");
+        assert_eq!(value.bits_precision(), width(l_n));
+        let mut over = vec![0xABu8; l_n + 1];
+        over[0] = 0x01;
+        assert!(decode_uint(&over, l_n).is_err(), "L_n + 1 octets");
+        // Leading zeros are stripped before the bound is measured, and the value
+        // is read from the stripped slice: its precision is that of L_n octets,
+        // not of the 2 * L_n octets of the encoding.
+        let padded = [vec![0u8; l_n], at_bound.clone()].concat();
+        let value = decode_uint(&padded, l_n).expect("zero padding is not counted");
+        assert_eq!(value.bits_precision(), width(l_n));
+        assert_eq!(value, decode_uint(&at_bound, l_n).expect("same value"));
+    }
+
+    #[test]
+    fn decode_uint_of_zero_is_a_zero_limb_value_that_stays_inert() {
+        // Zero (and the empty slice) read as a 0-limb `BoxedUint`; the operations
+        // the import paths apply to a decoded value must not panic on it.
+        for bytes in [&[][..], &[0][..], &[0, 0, 0][..]] {
+            let zero = decode_uint(bytes, 0).expect("zero is within any bound");
+            assert!(bool::from(zero.is_zero()));
+            assert_eq!(component_octets(&zero), 0);
+            assert_eq!(b64(&zero), "AA");
+            assert!(decode_uint(&[1], component_octets(&zero)).is_err());
+        }
+        assert!(matches!(
+            decode_modulus(&[0]).map(|n| component_octets(&n)),
+            Ok(0)
+        ));
+    }
+
+    #[test]
+    fn decode_modulus_bound_is_on_the_octets() {
+        assert!(decode_modulus(&vec![0xFFu8; 2048]).is_ok());
+        let mut over = vec![0u8; 2049];
+        over[0] = 1;
+        assert!(matches!(
+            decode_modulus(&over),
+            Err(DecodeError::ModulusTooLarge)
+        ));
+        // 2049 octets of which the first is zero are 2048 effective octets.
+        let mut padded = vec![0xFFu8; 2049];
+        padded[0] = 0;
+        assert!(decode_modulus(&padded).is_ok());
+    }
+}
