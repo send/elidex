@@ -535,7 +535,10 @@ def tools_problems(text):
 
 
 TOOLS_TEST_RUN = "bash " + DRIVER_REL
-CI_TASK_KEYS = {"description", "depends", "depends_post"}
+CI_RUN_TASK = "ci-run"
+CI_RUN = "bash scripts/ci-lock.sh mise run " + CI_RUN_TASK
+CI_TASK_KEYS = {"description", "run"}
+CI_RUN_TASK_KEYS = {"description", "depends", "depends_post", "hide"}
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
 
 
@@ -545,16 +548,23 @@ def _str_list(value):
 
 
 def mise_problems(text):
-    """Q4 / N7 over parsed `mise.toml`: `[tasks.ci]` and `[tasks.tools-test]`.
+    """Q4 / N7 over parsed `mise.toml`: the path `[tasks.ci]` -> `[tasks.ci-run]` ->
+    `[tasks.tools-test]`.
 
-    `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `depends` is a list
-    of strings containing "tools-test" and whose `depends_post`, when present, is a list of strings
-    (contents unconstrained; why it is admitted is the `[tasks.ci]` comment in `mise.toml`);
-    `tasks.tools-test` a table with keys within TOOLS_TEST_TASK_KEYS (an allowlist: `sources`,
-    `outputs`, `env`, `dir` and any future key are red, naming it -- mise would skip a task on
-    unchanged `sources`) whose `run` is exactly
-    TOOLS_TEST_RUN. A TOML syntax error is one problem naming tomllib's message. The install
-    settings are not this reader's (the T5 member asserts them, W2)."""
+    `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `run` is exactly
+    CI_RUN (the lock wrapper running `mise run ci-run`: a `ci` that keeps `depends`, names
+    another task, skips the wrapper or passes `--lock-file` is red); `tasks[CI_RUN_TASK]` a
+    table with keys within CI_RUN_TASK_KEYS whose `depends` is a list of strings containing
+    "tools-test" and whose `depends_post`, when present, is a list of strings (contents
+    unconstrained; why it is admitted is the `[tasks.ci-run]` comment in `mise.toml`) -- the
+    task CI_RUN names and the table checked come from the one constant; `tasks.tools-test` a
+    table with keys within TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`,
+    `dir` and any future key are red, naming it -- mise would skip a task on unchanged
+    `sources`) whose `run` is exactly TOOLS_TEST_RUN. The remaining step of the path -- the
+    launcher and wrapper running their command and returning its status -- is not visible in
+    TOML; `scripts/test_ci_lock.py` (T2, T7) holds it. A TOML syntax error is one problem
+    naming tomllib's message. The install settings are not this reader's (the T5 member
+    asserts them, W2)."""
     try:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -569,12 +579,21 @@ def mise_problems(text):
     else:
         for k in sorted(set(ci) - CI_TASK_KEYS):
             problems.append("[tasks.ci] has key %r outside %s" % (k, sorted(CI_TASK_KEYS)))
-        deps = ci.get("depends")
+        if ci.get("run") != CI_RUN:
+            problems.append("[tasks.ci].run is not the string %r" % CI_RUN)
+    name = "[tasks.%s]" % CI_RUN_TASK
+    cr = tasks.get(CI_RUN_TASK)
+    if not isinstance(cr, dict):
+        problems.append("%s is not a table" % name)
+    else:
+        for k in sorted(set(cr) - CI_RUN_TASK_KEYS):
+            problems.append("%s has key %r outside %s" % (name, k, sorted(CI_RUN_TASK_KEYS)))
+        deps = cr.get("depends")
         if not (_str_list(deps) and "tools-test" in deps):
-            problems.append('[tasks.ci].depends is not a list of strings containing "tools-test"')
-        post = ci.get("depends_post")
+            problems.append('%s.depends is not a list of strings containing "tools-test"' % name)
+        post = cr.get("depends_post")
         if post is not None and not _str_list(post):
-            problems.append("[tasks.ci].depends_post is not a list of strings")
+            problems.append("%s.depends_post is not a list of strings" % name)
     tt = tasks.get("tools-test")
     if not isinstance(tt, dict):
         problems.append("[tasks.tools-test] is not a table")

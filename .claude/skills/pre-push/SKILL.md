@@ -26,9 +26,9 @@ cargo fmt --all
 
 ### Stage 2 — Verify
 ```sh
-mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after them (`depends_post`; no-op without cargo-sweep) — CLAUDE.md "Push 前"
+mise run ci   # check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after them (`depends_post`; no-op without cargo-sweep) — CLAUDE.md "Push 前"
 ```
-Machine-wide, only one local `mise run` at a time: see `/drive` §8 (interim rule, PM 968).
+`mise run ci` takes a machine-wide exclusive lock itself and waits its turn, printing the holder (`/drive` §8). Do not run `mise run ci-run`, the unlocked graph, directly.
 
 All jobs must be green. (`test-all` includes doc-tests; cargo tasks are `--all-features`-gated except `check-default` (the default-features check), so feature-gated code is covered.)
 

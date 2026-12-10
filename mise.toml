@@ -140,7 +140,7 @@ description = "Run every feature-profile row (clippy + rustdoc, private items) o
 # The same entry point as the `feature-profiles` job of .github/workflows/ci.yml,
 # so the two callers cannot diverge; the rows come from the members' declarations
 # (crates/tools/elidex-feature-profiles). This runs the host OS's leg only; the
-# other two legs run in CI only. Not in `[tasks.ci]`: local is the fast net and
+# other two legs run in CI only. Not in `[tasks.ci-run]`: local is the fast net and
 # CI is the gate (every row runs as a gate only in CI). Run it by hand to see
 # the CI rows before push.
 run = "cargo run --locked -q -p elidex-feature-profiles"
@@ -160,17 +160,32 @@ description = "Install the githook shims into this repository's hooks directory 
 run = 'b=$(git show refs/remotes/origin/main:.claude/tools/githooks/install.sh) && bash -c "$b" install.sh'
 
 [tasks.ci]
-description = "Run all CI checks locally"
-depends = ["check", "check-default", "lint", "test-all", "doc", "deny", "trip-wires", "tools-test"]
+description = "Run all CI checks locally, one run per machine at a time"
+# A wrapper: `scripts/ci-lock.sh` takes the machine-wide exclusive lock (`LOCK_PATH` in
+# `scripts/ci_lock.py`), waits its turn while printing the holder, and holds the lock until
+# `mise run ci-run` ends, returning its status. The graph is `[tasks.ci-run]`. ci-sweep is
+# covered only when mise runs it before the inner `mise run ci-run` ends (it did on a green
+# run; on a red run it may not run at all -- the `[tasks.ci-run]` comment). This `run` string,
+# and the path `ci` -> `ci-run` -> `tools-test`, are pinned by `mise_problems` in
+# `scripts/python_suites_readers.py`.
+run = "bash scripts/ci-lock.sh mise run ci-run"
+
+[tasks.ci-run]
+description = "The local CI graph, unlocked. Run `mise run ci` instead."
+hide = true
+# No `check`: `lint-clippy` runs clippy with the same `--workspace --all-targets --all-features`,
+# and clippy includes check. `[tasks.check]` stays for running it on its own.
+depends = ["check-default", "lint", "test-all", "doc", "deny", "trip-wires", "tools-test"]
 # ci-sweep evicts artifacts from the target dir, so it runs after every check, never beside one.
 # As a sibling in `depends` it ran concurrently and could delete files a running cargo
-# task was writing. `depends_post` starts it once `ci` finishes. When a check failed, mise
-# 2026.12.3 did not start it (observed 2026-12-06: a red tools-test run logged no ci-sweep line);
-# mise's depends_post-on-failure rule has changed between releases and mise.toml pins no version.
-# Trade-off: a run of red rounds is not swept until the next green run; run `mise run ci-sweep`
-# on its own between rounds if target/ grows meanwhile. Not covered here: a lane whose worktrees
-# share one target dir (Codex lanes) can sweep artifacts of a cargo run outside `mise run` in a
-# sibling worktree; that, and growth during red rounds, belong to #11-local-ci-exclusive-lock.
+# task was writing. `depends_post` starts it once `ci-run` finishes, inside the lock held by
+# `ci`. When a check failed, mise 2026.12.3 did not start it (observed 2026-12-06: a red
+# tools-test run logged no ci-sweep line); mise's depends_post-on-failure rule has changed
+# between releases and mise.toml pins no version.
+# Trade-off: a run of red rounds is not swept until the next green run; if target/ grows
+# meanwhile, run `bash scripts/ci-lock.sh mise run ci-sweep` between rounds, under the lock.
+# Not covered: in a sibling worktree sharing the target dir, cargo run outside `mise run ci`
+# can overlap this sweep (#11-local-ci-unlocked-cargo-sweep-race).
 depends_post = ["ci-sweep"]
 
 [tasks.bench]

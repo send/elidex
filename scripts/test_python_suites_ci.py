@@ -67,9 +67,17 @@ def tools_with(extra_job_lines="", step=None):
     return TOOLS_HEAD + extra_job_lines + steps
 
 
-def mise_fixture(ci='depends = ["check", "tools-test"]', tt='run = "bash scripts/python-suites.sh"', extra=""):
+def mise_fixture(
+    ci='depends = ["check", "tools-test"]',
+    tt='run = "bash scripts/python-suites.sh"',
+    extra="",
+    wrap='run = "bash scripts/ci-lock.sh mise run ci-run"',
+):
+    """`wrap` is the body of `[tasks.ci]` (the lock wrapper), `ci` that of `[tasks.ci-run]`."""
     return (
         '[tasks.check]\nrun = "cargo check"\n\n[tasks.ci]\ndescription = "all"\n'
+        + wrap
+        + '\n\n[tasks.ci-run]\ndescription = "graph"\n'
         + ci
         + "\n\n[tasks.tools-test]\ndescription = \"suites\"\n"
         + tt
@@ -378,32 +386,69 @@ class TestReaderPins(unittest.TestCase):
         for ci in ('depends = ["check"]', "depends = { a = 1 }", 'depends = "tools-test"', 'depends = [1, "tools-test"]'):
             self.assertEqual(
                 mise_problems(mise_fixture(ci=ci)),
-                ['[tasks.ci].depends is not a list of strings containing "tools-test"'],
+                ['[tasks.ci-run].depends is not a list of strings containing "tools-test"'],
                 ci,
             )
+        # (f) a key outside the allowlist of the graph task.
         self.assertEqual(
             mise_problems(mise_fixture(ci='depends = ["tools-test"]\nsome_future_key = 1')),
-            ["[tasks.ci] has key 'some_future_key' outside ['depends', 'depends_post', 'description']"],
+            ["[tasks.ci-run] has key 'some_future_key' outside ['depends', 'depends_post', 'description', 'hide']"],
         )
-        # tools-test in depends_post instead of depends is still red: a post task does not run on a red run.
+        # (e) tools-test in depends_post instead of depends is still red: a post task does not run on a red run.
         self.assertEqual(
             mise_problems(mise_fixture(ci='depends = ["check"]\ndepends_post = ["tools-test"]')),
-            ['[tasks.ci].depends is not a list of strings containing "tools-test"'],
+            ['[tasks.ci-run].depends is not a list of strings containing "tools-test"'],
         )
-        for ci in ('depends = ["tools-test"]\ndepends_post = ["ci-sweep"]', 'depends = ["tools-test"]'):
+        # Green: with and without `hide`, with and without `depends_post`.
+        for ci in (
+            'depends = ["tools-test"]\ndepends_post = ["ci-sweep"]',
+            'depends = ["tools-test"]',
+            'hide = true\ndepends = ["tools-test"]\ndepends_post = ["ci-sweep"]',
+            'hide = true\ndepends = ["tools-test"]',
+        ):
             self.assertEqual(mise_problems(mise_fixture(ci=ci)), [], ci)
         for post in ('"ci-sweep"', "{ a = 1 }", "[1]"):
             self.assertEqual(
                 mise_problems(mise_fixture(ci='depends = ["tools-test"]\ndepends_post = ' + post)),
-                ["[tasks.ci].depends_post is not a list of strings"],
+                ["[tasks.ci-run].depends_post is not a list of strings"],
                 post,
             )
+        # The wrapper: `[tasks.ci]` runs exactly the lock launcher on `mise run ci-run`, nothing else.
+        want_ci_run = ["[tasks.ci].run is not the string 'bash scripts/ci-lock.sh mise run ci-run'"]
+        for wrap in (
+            'run = "bash scripts/ci-lock.sh mise run lint"',  # (b) names another task
+            'run = "mise run ci-run"',  # (b) skips the wrapper
+            'run = "bash scripts/ci-lock.sh --lock-file /tmp/x mise run ci-run"',  # (b) another lock path
+            'run = ["bash scripts/ci-lock.sh mise run ci-run"]',  # (b) an array
+            "",
+        ):
+            self.assertEqual(mise_problems(mise_fixture(wrap=wrap)), want_ci_run, wrap)
+        # (a) the old shape: `ci` is the graph itself, with no `run` (it would run outside the lock).
+        old = 'depends = ["check", "tools-test"]\ndepends_post = ["ci-sweep"]'
+        self.assertEqual(
+            mise_problems(mise_fixture(wrap=old)),
+            [
+                "[tasks.ci] has key 'depends' outside ['description', 'run']",
+                "[tasks.ci] has key 'depends_post' outside ['description', 'run']",
+            ]
+            + want_ci_run,
+        )
+        # (d) both a `run` and `depends` on `ci`.
+        both = 'run = "bash scripts/ci-lock.sh mise run ci-run"\ndepends = ["tools-test"]'
+        self.assertEqual(
+            mise_problems(mise_fixture(wrap=both)),
+            ["[tasks.ci] has key 'depends' outside ['description', 'run']"],
+        )
+        # (c) no `[tasks.ci-run]`.
+        no_graph = '[tasks.ci]\nrun = "bash scripts/ci-lock.sh mise run ci-run"\n\n[tasks.tools-test]\nrun = "bash scripts/python-suites.sh"\n'
+        self.assertEqual(mise_problems(no_graph), ["[tasks.ci-run] is not a table"])
         want_run = ["[tasks.tools-test].run is not the string 'bash scripts/python-suites.sh'"]
         for tt in ('run = "true"', 'run = ["bash scripts/python-suites.sh"]', 'run = "bash scripts/python-suites.sh --x"', ""):
             self.assertEqual(mise_problems(mise_fixture(tt=tt)), want_run, tt)
-        array = '[tasks.ci]\ndepends = ["tools-test"]\n\n[[tasks.tools-test]]\nrun = "bash scripts/python-suites.sh"\n'
+        head = '[tasks.ci]\nrun = "bash scripts/ci-lock.sh mise run ci-run"\n\n[tasks.ci-run]\ndepends = ["tools-test"]\n'
+        array = head + '\n[[tasks.tools-test]]\nrun = "bash scripts/python-suites.sh"\n'
         self.assertEqual(mise_problems(array), ["[tasks.tools-test] is not a table"])
-        self.assertEqual(mise_problems("[tasks.ci]\ndepends = [\"tools-test\"]\n"), ["[tasks.tools-test] is not a table"])
+        self.assertEqual(mise_problems(head), ["[tasks.tools-test] is not a table"])
         self.assertEqual(mise_problems("[settings]\nx = 1\n"), ["[tasks] is not a table"])
         # A syntax error is one problem, naming tomllib's own message.
         broken = mise_fixture(tt="run =")
@@ -423,11 +468,22 @@ class TestReaderPins(unittest.TestCase):
         for header in ("[tasks.tools-test.env]", '[tasks."tools-test".env]', "[tasks.'tools-test'.env]"):
             self.assertEqual(mise_problems(mise_fixture(extra="\n%s\nX = \"1\"\n" % header)), [env], header)
         # So is the dotted-key spelling, an inline table, and an escaped key spelling `tasks`.
-        base = 'ci.depends = ["tools-test"]\n%s.tools-test.run = "bash scripts/python-suites.sh"\n'
+        base = (
+            'T.ci.run = "bash scripts/ci-lock.sh mise run ci-run"\n'
+            'T.ci-run.depends = ["tools-test"]\n'
+            'T.tools-test.run = "bash scripts/python-suites.sh"\n'
+            'T."tools-test".env.X = "1"\n'
+        )
         for tasks in ("tasks", '"tasks"', "'tasks'", '"task\\u0073"'):
-            text = (base % tasks).replace("ci.depends", tasks + ".ci.depends", 1) + '%s."tools-test".env.X = "1"\n' % tasks
+            text = base.replace("T.", tasks + ".")
             self.assertEqual(mise_problems(text), [env], text)
-        inline = 'tasks = { ci = { depends = ["tools-test"] }, tools-test = { run = "bash scripts/python-suites.sh", env = { X = "1" } } }\n'
+        # A quoted graph-task name is the same key.
+        quoted = mise_fixture().replace("[tasks.ci-run]", '[tasks."ci-run"]')
+        self.assertEqual(mise_problems(quoted), [])
+        inline = (
+            'tasks = { ci = { run = "bash scripts/ci-lock.sh mise run ci-run" }, ci-run = { depends = ["tools-test"] }, '
+            'tools-test = { run = "bash scripts/python-suites.sh", env = { X = "1" } } }\n'
+        )
         self.assertEqual(mise_problems(inline), [env])
         # A quoted part is one key, dots included: this is not a subtable of tools-test.
         self.assertEqual(mise_problems(mise_fixture(extra='\n[tasks."tools-test.env"]\nX = "1"\n')), [])
