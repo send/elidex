@@ -221,8 +221,9 @@ fn generate_with_draw_budget_one_is_exhausted_after_one_draw() {
 #[test]
 fn generate_within_the_production_budget() {
     // T-budget-normal: ml 1024 / 2048 × e ∈ {3, 65537} × 8 seeds all succeed
-    // under the production budget (the release measurement M-b sets the values;
-    // this guards a regression that makes a normal request exhaust them).
+    // under the production budget (`RSA_GENERATE_DRAW_BUDGET`, set from the
+    // release measurement M-b; this guards a regression that makes a normal
+    // request exhaust it).
     for ml in [1024u32, 2048] {
         for e in [&[3u8][..], &[1, 0, 1][..]] {
             for seed in 0..8u64 {

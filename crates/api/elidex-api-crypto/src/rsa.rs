@@ -517,24 +517,27 @@ where
         extractable,
         usages,
         fill_random,
-        rsa_generate_draw_budget(modulus_length),
+        RSA_GENERATE_DRAW_BUDGET,
     )
 }
 
-/// The draw budget of RSA key generation for `modulus_length` (VM-defined,
-/// the keygen search budget): `B(ml) = 4 × D_max(ml)` rounded up to a
-/// power of two, where `D_max(ml)` is the largest draw count measured for that
-/// length (M-b: release build, e ∈ {3, 65537, 2^33 − 1, 3·5·7·…·29}).  The
+/// The draw budget of RSA key generation (VM-defined, the keygen search
+/// budget): `B = 4 × D_max` rounded up to a power of two, where `D_max` is the
+/// largest draw count measured over the supported lengths and exponents.  The
 /// rsa 0.10 prime search draws one random start per sieve; a request that
 /// exhausts the budget fails with Generate Key step 4's OperationError.
-fn rsa_generate_draw_budget(modulus_length: u32) -> u64 {
-    // Placeholder until M-b sets the measured values.
-    let _ = modulus_length;
-    1 << 16
-}
+///
+/// Measured (M-b: release build, 1024 / 2048 / 4096 / 8192 bits, e in
+/// {3, 65537, 2^33 - 1, 3·5·7·…·29}, at head cad57906 / 14a0746c, rustc
+/// 1.99.1): per-length maxima 106 / 304 / 52 / 108.  They are non-monotone in
+/// the modulus length (the count has a geometric tail independent of it), so
+/// one constant serves every length: 4 × 304 = 1216, rounded up to 2048.  The
+/// coefficient 4 is VM-defined.  Pooled over the worst exponent the mean is
+/// about 47.5 draws, so P(draws > 2048) is about e^(-2048/47.5) = 2e-19.
+const RSA_GENERATE_DRAW_BUDGET: u64 = 2048;
 
 /// [`generate`] with an explicit draw budget (the budget tests call this; the
-/// production entry passes [`rsa_generate_draw_budget`]).  Each draw of the
+/// production entry passes [`RSA_GENERATE_DRAW_BUDGET`]).  Each draw of the
 /// adapter counts as one; a draw past `draw_budget` fails without calling the
 /// seam, which ends the crate's prime search with `rsa::Error::Rng`.
 #[allow(clippy::too_many_arguments)] // `generate`'s arguments + the budget
