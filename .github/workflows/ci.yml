@@ -228,10 +228,10 @@ jobs:
     # adds fixture self-tests re-measures this job that way, in the same PR.
     # Leaving the budget while the job grows is how an always-run gate starts
     # failing for time instead of for what it asserts.
-    # NO FIGURE IS KEPT HERE: the measurement and its history have one home,
-    # the open implementation record of
+    # NO FIGURE IS KEPT HERE: the measurement history up to the C3 cut has one
+    # home, the implementation record of
     # docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic.md (its §13 names
-    # the file).
+    # the file); a later re-measurement goes in its own PR's body.
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:

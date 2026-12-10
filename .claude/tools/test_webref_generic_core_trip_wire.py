@@ -10,7 +10,7 @@ green case (clean content under the scope) and their `CONTROL_TOOLS` red case (a
 A plain unittest member that runs the wire as a subprocess in `--selftest` mode over a git
 repository built in a tempdir.  Facts it keeps from the command-shaped contract in
 scripts/python-suites.sh:
-  - names the command's file by path, as ONE string constant (WIRE);
+  - names the command's file in ONE string constant (WIRE, a name beside this file);
   - runs it through bash, the way scripts/trip-wires.sh does (`bash "$w"`);
   - decodes the output as UTF-8 explicitly (`encoding="utf-8"`);
   - stays offline (git runs locally, with the user's and the system's git config ignored).
