@@ -144,7 +144,8 @@ run = "bash scripts/ci-sweep.sh"
 description = "Run every layering trip-wire (.claude/tools/*-trip-wire.sh)."
 # A single task collapses the decision surface so no wire can be skipped on a
 # busy PR. The wires cover disjoint layering / discipline surfaces (wasm-runtime
-# tiers, VM-side wasm, native-ctor guards, the LayoutBox reader audit); each
+# tiers, VM-side wasm, native-ctor guards, the LayoutBox reader audit, the
+# webref generic core's K2 path predicate); each
 # script's own header documents its surface, so no list is duplicated here. The
 # driver owns the one registry (`REQUIRED_WIRES`) and reds if it and the live
 # tree disagree in either direction.

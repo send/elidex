@@ -195,8 +195,9 @@ jobs:
   # `timeout-minutes` below is the one number with a consequence; it is
   # measured from a run of this job on the runner (the job's comment says how),
   # not tracked here. The time that is spent goes
-  # to the wires' own fixture self-tests rather than to the tree they scan, so
-  # it tracks the number of controls, not the size of the repo.
+  # mostly to the webref-generic-core wire's walk of every entry the tree
+  # holds (several git calls per entry), so it tracks the size of the repo; the
+  # other wires are cheap by comparison.
   # Gating them would mean listing BOTH
   # `.claude/tools/**` (the wires and `layout-box-reader-allowlist.tsv`) and
   # `scripts/**` (this job's entry point) in a filter — i.e. the tamper path of an
@@ -212,8 +213,10 @@ jobs:
   # are required is the ruleset's setting, not this file's; this only traces the path.
   trip-wires:
     name: Layering trip-wires
-    # The K2 wire's fixture self-tests are the first thing in this job whose
-    # cost is a large multiple of the scan it guards.
+    # The K2 wire once carried fixture self-tests whose cost was a large
+    # multiple of the scan it guards; the tooling review's row C3
+    # (docs/plans/2026-12-tooling-review.md) cut it to its check, and its smoke
+    # now runs in the `tools` job (.claude/tools/test_webref_generic_core_trip_wire.py).
     # ⚠ NO FIGURES HERE, for the reason the block above gives — and an earlier
     # revision of THIS comment broke that rule twenty lines below it, quoting a
     # before/after and a runner ratio whose baseline machine was named nowhere.
@@ -226,10 +229,10 @@ jobs:
     # adds fixture self-tests re-measures this job that way, in the same PR.
     # Leaving the budget while the job grows is how an always-run gate starts
     # failing for time instead of for what it asserts.
-    # NO FIGURE IS KEPT HERE: the measurement and its history have one home,
-    # the open implementation record of
+    # NO FIGURE IS KEPT HERE: the measurement history up to the C3 cut has one
+    # home, the implementation record of
     # docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic.md (its §13 names
-    # the file).
+    # the file); a later re-measurement goes in its own PR's body.
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
@@ -310,6 +313,9 @@ jobs:
   # (`scripts/test_ci_change_set.py`; `scripts/test_ci_scope_mise_note.py`, which waits on a clock: its
   # `mise --version` timeout case, recorded beside nextest in that PR's body) and measured its run
   # 48563015166: the one leg 75 s end to end; ceil(4 x 1.25 min) = 5, not above 24, so the value stays 24.
+  # Tooling review PR-4 (the K2 wire cut to its check) added one member
+  # (`.claude/tools/test_webref_generic_core_trip_wire.py`; it builds two scratch git repos and waits on nothing)
+  # and measured its run 48604151050: the one leg 64 s end to end; ceil(4 x 1.07 min) = 5, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --

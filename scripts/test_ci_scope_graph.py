@@ -43,8 +43,8 @@ LOCAL_GATED_NOT_INPUT = (
 )
 
 # P5: the members each ungated task runs, by git pathspec (`mise.toml` task -> pathspec). `trip-wires`:
-# `.claude/tools/*-trip-wire.sh` is the glob `scripts/trip-wires.sh` runs; the wider glob adds the sourced
-# helpers. `tools-test`: `scripts/python_suites_driver.py`'s MEMBER_PATHSPEC.
+# `.claude/tools/*-trip-wire.sh` is the glob `scripts/trip-wires.sh` runs; the wider glob is wide so a future
+# sourced helper is still in the population. `tools-test`: `scripts/python_suites_driver.py`'s MEMBER_PATHSPEC.
 UNGATED_MEMBERS = {
     "trip-wires": ":(glob)**/*trip-wire*.sh",
     "tools-test": ":(glob)**/test_*.py",
@@ -323,8 +323,17 @@ class TestLiveScope(unittest.TestCase):
         # Known hits: the entries are derived from `mise.toml`, and the members are listed.
         self.assertEqual(population["scripts/trip-wires.sh"], "entry of trip-wires")
         self.assertEqual(population["scripts/python-suites.sh"], "entry of tools-test")
-        self.assertGreater(sum(1 for w in population.values() if w == "member of trip-wires"), 5)
-        self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
+        # Every wire the driver requires is a member (not a count: the tooling review's C3 cut the K2
+        # wire's eight harness files, and a floor sized to them went red on the cut).
+        m = re.search(r'^REQUIRED_WIRES="([^"]*)"', self.read("scripts/trip-wires.sh"), re.M)
+        self.assertIsNotNone(m, "scripts/trip-wires.sh has no REQUIRED_WIRES block")
+        required = m.group(1).split()
+        self.assertTrue(required)
+        for w in required:
+            self.assertEqual(population.get(".claude/tools/" + w), "member of trip-wires", w)
+        # A known member, not a count (a floor goes red when a suite is cut to a smoke): this file runs as
+        # a tools-test member, so the pathspec must list it.
+        self.assertEqual(population.get("scripts/test_ci_scope_graph.py"), "member of tools-test")
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [47, 53, 80, 99])  # 80: the go-full list names `.cargo/config`
