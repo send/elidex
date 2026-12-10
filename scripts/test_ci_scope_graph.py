@@ -176,12 +176,14 @@ _CARGO_VAR = re.compile(r"\$\{?CARGO(?![A-Za-z0-9_])")  # `$CARGO`, `${CARGO}`
 _CARGO_TARGET_DIR = re.compile(r"CARGO_TARGET_DIR")
 _TARGET_DIR = re.compile(r"(?<![A-Za-z0-9_.-])target/")
 _MISE_RUN = re.compile(r"(?<![A-Za-z0-9_-])mise\s+run(?![A-Za-z0-9_-])")
-_SHELL_PATTERNS = (_CARGO_WORD, _CARGO_SUB, _CARGO_VAR, _CARGO_TARGET_DIR, _TARGET_DIR, _MISE_RUN)
+# `target` as a path segment directly after a shell variable root (`"$root/target"`, `${ROOT}/target`), not after any word.
+_VAR_TARGET = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/" + TG + r"(?![A-Za-z0-9_.-])")
+_SHELL_PATTERNS = (_CARGO_WORD, _CARGO_SUB, _CARGO_VAR, _CARGO_TARGET_DIR, _TARGET_DIR, _VAR_TARGET, _MISE_RUN)
 
 
 def p5_shell_hits(text):
     """[(line number, line)] of a shell text's non-comment lines that name `cargo` (as a word, a `cargo-<sub>`
-    word, `$CARGO` or `CARGO_TARGET_DIR`), a `target/`, or `mise run`."""
+    word, `$CARGO` or `CARGO_TARGET_DIR`), a `target/`, a `<$var>/target` segment, or `mise run`."""
     return [
         (n, l.strip())
         for n, l in enumerate(text.split("\n"), 1)
@@ -480,10 +482,12 @@ class TestP5(unittest.TestCase):
 
     def test_shell_patterns_positive_and_negative(self):
         for hit in ("cargo-sweep --recursive", "x && cargo-sweep", 'echo "$CARGO" build', "${CARGO} test", "export CARGO_TARGET_DIR=/x",
-                    "mise run ci-rust", "  mise   run deny", "x && mise run y"):
+                    "mise run ci-rust", "  mise   run deny", "x && mise run y",
+                    'cd "$root/' + TG + '"', "ls ${ROOT}/" + TG, "x=$a/" + TG + " y"):
             self.assertEqual(len(p5_shell_hits(hit)), 1, hit)
         for miss in ("echo nlcargo-sweep", "echo $CARGO_HOME", "echo $CARGOS", "echo mised run", "echo premise run", "mise tasks", "# mise run x",
-                     "echo mise-run", "echo mise runner"):
+                     "echo mise-run", "echo mise runner",
+                     "ln -s 'harmless/" + TG + "' entry", "ls $root/" + TG + ".txt", "ls $root/" + TG + "s", "ls $root/" + TG + "-x", "ls foo/" + TG):
             self.assertEqual(p5_shell_hits(miss), [], miss)
 
     def test_reds_in_members(self):
