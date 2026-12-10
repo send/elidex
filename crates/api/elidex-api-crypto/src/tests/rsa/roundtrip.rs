@@ -428,16 +428,11 @@ fn jwk_inconsistent_crt_member_is_data_error() {
 #[test]
 fn jwk_empty_oth_is_data_error() {
     // A *present* `oth` (even empty `[]`) is a DataError: RFC 7518 §6.3.2.7 lists
-    // `oth` only for a key with more than two primes (and only with the CRT
-    // members), so an empty list is malformed (§20.9.4 jwk step 10.1).
-    let jwk = JsonWebKey {
-        kty: Some("RSA".to_string()),
-        d: Some("aaaa".to_string()),
-        n: Some("aaaa".to_string()),
-        e: Some("AQAB".to_string()),
-        oth: Some(vec![]),
-        ..Default::default()
-    };
+    // `oth` only for a key with more than two primes, so an empty list is
+    // malformed (§20.9.4 jwk step 10.1).  Built from a valid two-prime private
+    // JWK so that the empty `oth` is the only defect.
+    let mut jwk = super::fixtures::SMALL_512.jwk_private();
+    jwk.oth = Some(vec![]);
     let err = import_key(
         KeyFormat::Jwk,
         import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
@@ -447,7 +442,10 @@ fn jwk_empty_oth_is_data_error() {
         crate::tests::rsa::panicking_fill,
     )
     .expect_err("a present empty oth is a DataError");
-    assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
+    assert!(
+        matches!(&err, AlgorithmError::Data(m) if m.contains("must list at least one additional prime")),
+        "got {err:?}"
+    );
 }
 
 #[test]

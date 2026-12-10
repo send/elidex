@@ -191,7 +191,10 @@ fn shared_pair_der() -> &'static (Vec<u8>, Vec<u8>) {
 
 /// A `(public, private)` RSA key pair at 2048 bits over a fixed seed, with the
 /// usage split of `generateKey(usages)` (each half keeps the usages valid for
-/// it).
+/// it).  The key material is the shared RSASSA-PKCS1-v1_5 key imported for
+/// `variant`: use it when a test needs key material only, and
+/// [`generate_fresh_pair`] when the test pins what `generateKey` produces for
+/// the family.
 // The by-value `usages` mirrors `generate_key`'s signature, which every call site was written against.
 #[allow(clippy::needless_pass_by_value)]
 fn generate_pair(
@@ -228,6 +231,29 @@ fn generate_pair(
         import(KeyFormat::Spki, KeyType::Public, spki),
         import(KeyFormat::Pkcs8, KeyType::Private, pkcs8),
     )
+}
+
+/// A `(public, private)` pair made by `generate_key` itself for `variant` at
+/// `modulus_length` bits (a fresh prime search over `seed`), for the tests that
+/// pin the generate shape of one family; every other test takes the shared key
+/// of [`generate_pair`].
+fn generate_fresh_pair(
+    variant: RsaVariant,
+    modulus_length: u32,
+    hash: HashAlgorithm,
+    usages: Vec<KeyUsage>,
+    seed: u64,
+) -> (CryptoKeyData, CryptoKeyData) {
+    let GeneratedKey::Pair { public, private } = generate_key(
+        keygen_alg(variant, modulus_length, hash),
+        true,
+        usages,
+        seeded_fill(seed),
+    )
+    .expect("RSA generateKey") else {
+        panic!("RSA generateKey yields a key pair");
+    };
+    (public, private)
 }
 
 fn expect_jwk(exported: ExportedKey) -> JsonWebKey {

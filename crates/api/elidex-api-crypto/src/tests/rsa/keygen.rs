@@ -40,6 +40,38 @@ fn generate_key_shape_and_usage_split() {
 }
 
 #[test]
+fn generate_pss_key_shape_and_usage_split() {
+    // RSA-PSS (§21.4.3) takes the sign-family usage split of §20.9.3; 1024 bits
+    // is the smallest key `generateKey` makes.
+    let (public, private) = generate_fresh_pair(
+        RsaVariant::RsaPss,
+        1024,
+        HashAlgorithm::Sha384,
+        vec![KeyUsage::Sign, KeyUsage::Verify],
+        0x5B,
+    );
+    assert_eq!(public.key_type, KeyType::Public);
+    assert!(public.extractable);
+    assert_eq!(public.usages, vec![KeyUsage::Verify]);
+    assert_eq!(private.key_type, KeyType::Private);
+    assert_eq!(private.usages, vec![KeyUsage::Sign]);
+    let KeyAlgorithm::Rsa {
+        variant,
+        modulus_length,
+        public_exponent,
+        hash,
+    } = &private.algorithm
+    else {
+        panic!("RSA-PSS key has an Rsa algorithm");
+    };
+    assert_eq!(*variant, RsaVariant::RsaPss);
+    assert_eq!(*modulus_length, 1024);
+    assert_eq!(public_exponent, &vec![0x01, 0x00, 0x01]);
+    assert_eq!(*hash, HashAlgorithm::Sha384);
+    assert_eq!(public.algorithm, private.algorithm);
+}
+
+#[test]
 fn generate_empty_private_usages_is_syntax_error() {
     // `verify` only → the private half has empty usages → SyntaxError.
     let err = generate_key(

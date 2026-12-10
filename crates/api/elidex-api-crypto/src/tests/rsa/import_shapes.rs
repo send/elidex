@@ -616,7 +616,7 @@ fn normalize_exponent_length_is_rejected_without_reading_the_value() {
 
 #[test]
 fn zero_components_are_data_errors_on_every_import_path() {
-    // A zero value decodes to a 0-limb `BoxedUint`: no import path may panic on
+    // A zero value decodes to a one-limb zero `BoxedUint`: no import path may panic on
     // it, whichever member it is.
     let fx = &MULTI3_2048;
     let zero = b64u(&[0]);
@@ -860,4 +860,30 @@ fn scan_helpers_find_known_hits() {
         ),
         1
     );
+}
+
+#[test]
+fn primes_that_validate_but_share_a_factor_fail_at_the_crt_step() {
+    // rsa 0.10 does not test primality: the "primes" [21, 11, 7] with n = 1617,
+    // e = 7, d = 43 satisfy its checks (product = n, `d·e ≡ 1 (mod p_i − 1)`), but
+    // 21 and 7 share the factor 7, so `t_3 = (21·11)^−1 mod 7` does not exist and
+    // `crt_values` returns `None`.  Import reports the key as unencodable
+    // (DataError); the order of the primes does not matter.
+    use super::fixtures::{der_null, pkcs8_wrap, rsa_private_key_der, OID_RSA_ENCRYPTION};
+    for primes in [[21u8, 11, 7], [11, 7, 21], [7, 11, 21]] {
+        let inner = rsa_private_key_der(
+            &[0x06, 0x51],
+            &[7],
+            &[43],
+            [&[primes[0]], &[primes[1]]],
+            [&[1], &[1], &[1]],
+            &[[vec![primes[2]], vec![1], vec![1]]],
+        );
+        let der = pkcs8_wrap(OID_RSA_ENCRYPTION, Some(der_null()), &inner);
+        let err = import_pkcs8(der).expect_err("a key whose CRT values do not exist");
+        assert!(
+            matches!(&err, AlgorithmError::Data(m) if m == "RSA private key cannot be encoded"),
+            "{primes:?}: {err:?}"
+        );
+    }
 }

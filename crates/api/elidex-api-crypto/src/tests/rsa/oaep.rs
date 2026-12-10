@@ -37,8 +37,9 @@ fn aes_gcm_key(raw: &[u8]) -> CryptoKeyData {
 
 #[test]
 fn generate_oaep_key_shape_and_usage_split() {
-    let (public, private) = generate_pair(
+    let (public, private) = generate_fresh_pair(
         RsaVariant::RsaOaep,
+        2048,
         HashAlgorithm::Sha256,
         vec![
             KeyUsage::Encrypt,
@@ -46,6 +47,7 @@ fn generate_oaep_key_shape_and_usage_split() {
             KeyUsage::WrapKey,
             KeyUsage::UnwrapKey,
         ],
+        0x5A,
     );
     // §22.4.3 usage split (distinct from the RSASSA / RSA-PSS sign families):
     // the public key takes {encrypt, wrapKey}, the private key {decrypt,
@@ -712,15 +714,45 @@ fn oaep_import_of_a_multi_prime_key_is_not_supported_and_signing_keys_are_accept
     .expect("a two-prime RSA-OAEP key imports");
 }
 
+/// The decryption-call forms that count as an rsa-crate private-key decryption
+/// when the file also names the crate's `PrivateKey`: the label reported, the
+/// marker, and whether it must start at an identifier boundary (`DecryptingKey`
+/// must not match inside aws-lc's `OaepPrivateDecryptingKey`; the trait path
+/// `Decryptor::decrypt` is matched as a suffix so `RandomizedDecryptor::decrypt`
+/// is caught too).
+const DECRYPT_FORMS: [(&str, &str, bool); 5] = [
+    (".decrypt( on the crate's PrivateKey", ".decrypt(", false),
+    (
+        ".decrypt( on the crate's PrivateKey",
+        ".decrypt_blinded(",
+        false,
+    ),
+    (
+        "DecryptingKey on the crate's PrivateKey",
+        "DecryptingKey",
+        true,
+    ),
+    (
+        "decrypt_with_rng( on the crate's PrivateKey",
+        "decrypt_with_rng(",
+        true,
+    ),
+    (
+        "Decryptor::decrypt on the crate's PrivateKey",
+        "Decryptor::decrypt",
+        false,
+    ),
+];
+
 /// The markers of an rsa-crate private-key decryption or an unblinded rsa-crate
 /// signature in `text` (comment lines skipped): OAEP / PKCS#1 v1.5 encryption
 /// padding types, the method forms of the crate's decrypt and rng-less sign
-/// calls, and `.decrypt(` / `.decrypt_blinded(` in a file that names the crate's
+/// calls, and the [`DECRYPT_FORMS`] in a file that names the crate's
 /// `PrivateKey`.
 fn rsa_crate_decrypt_or_unblinded_sign_markers(text: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
     let mut names_private_key = false;
-    let mut calls_decrypt = false;
+    let mut decrypt_labels: Vec<&'static str> = Vec::new();
     for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
         for marker in ["Oaep::", "Oaep<"] {
             if line
@@ -742,8 +774,18 @@ fn rsa_crate_decrypt_or_unblinded_sign_markers(text: &str) -> Vec<&'static str> 
                 found.push(marker);
             }
         }
-        if line.contains(".decrypt(") || line.contains(".decrypt_blinded(") {
-            calls_decrypt = true;
+        for (label, marker, bounded) in DECRYPT_FORMS {
+            let hit = line.match_indices(marker).any(|(i, m)| {
+                // A bounded marker starts at an identifier boundary and, if it
+                // ends in an identifier character, ends at one.
+                !bounded
+                    || (word_before(line, i)
+                        && (!m.ends_with(is_ident_char)
+                            || !line[i + m.len()..].starts_with(is_ident_char)))
+            });
+            if hit && !decrypt_labels.contains(&label) {
+                decrypt_labels.push(label);
+            }
         }
         if line.match_indices("PrivateKey").any(|(i, m)| {
             word_before(line, i)
@@ -752,10 +794,31 @@ fn rsa_crate_decrypt_or_unblinded_sign_markers(text: &str) -> Vec<&'static str> 
             names_private_key = true;
         }
     }
-    if calls_decrypt && names_private_key {
-        found.push(".decrypt( on the crate's PrivateKey");
+    if names_private_key {
+        found.extend(decrypt_labels);
     }
     found
+}
+
+/// The non-comment lines of the top-level `fn name` of `text`, from its
+/// signature to the closing `}` at column 0; `None` if there is no such fn.
+fn top_level_fn_body<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let signature = format!("fn {name}(");
+    let mut lines = text
+        .lines()
+        .skip_while(|l| l.trim_start().starts_with("//") || !l.contains(&signature));
+    let mut body = vec![lines.next()?];
+    for line in lines {
+        body.push(line);
+        if line == "}" {
+            return Some(
+                body.into_iter()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect(),
+            );
+        }
+    }
+    None
 }
 
 #[test]
@@ -792,19 +855,38 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
             "control: `{sample}` is detected as {marker}"
         );
     }
-    assert!(
-        rsa_crate_decrypt_or_unblinded_sign_markers(
-            "use rsa::PrivateKey;\nlet pt = key.decrypt_blinded(&mut rng, p, &ct);"
-        )
-        .iter()
-        .any(|m| m.starts_with(".decrypt(")),
-        "control: a decrypt on the crate's PrivateKey"
-    );
+    for (sample, label) in [
+        (
+            "use rsa::PrivateKey;\nlet pt = key.decrypt_blinded(&mut rng, p, &ct);",
+            ".decrypt( on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet k = oaep::DecryptingKey::new(key);",
+            "DecryptingKey on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet pt = k.decrypt_with_rng(&mut rng, &ct);",
+            "decrypt_with_rng( on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet pt = RandomizedDecryptor::decrypt(&k, &ct);",
+            "Decryptor::decrypt on the crate's PrivateKey",
+        ),
+    ] {
+        assert!(
+            rsa_crate_decrypt_or_unblinded_sign_markers(sample).contains(&label),
+            "control: `{sample}` is detected as {label}"
+        );
+    }
     for allowed in [
         "key.sign_with_rng(&mut rng, scheme, &d)",
         "oaep_decrypt(variant, key, &ct)",
         "// Oaep::new is the rsa crate's padding",
         "let k = OaepPrivateDecryptingKey::new(x); k.decrypt(a, b, c)",
+        // aws-lc's key type contains `DecryptingKey` but is not the crate's.
+        "use rsa::PrivateKey;\nuse aws_lc_rs::rsa::OaepPrivateDecryptingKey;",
+        // A decrypt form in a file that does not name the crate's PrivateKey.
+        "let pt = k.decrypt_with_rng(&mut rng, &ct);",
     ] {
         assert!(
             rsa_crate_decrypt_or_unblinded_sign_markers(allowed).is_empty(),
@@ -814,12 +896,23 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
 
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
 
-    // (positive) the OAEP decrypt path runs on aws-lc-rs.
+    // (positive) the OAEP decrypt path runs on aws-lc-rs: `oaep_decrypt` builds
+    // the aws-lc-rs key (comment lines do not count).
     let oaep = std::fs::read_to_string(src.join("rsa").join("oaep.rs")).expect("read rsa/oaep.rs");
+    let sample = "// OaepPrivateDecryptingKey::new\nfn oaep_decrypt(a: A) {\n    // OaepPrivateDecryptingKey::new\n}\nfn other() {\n    OaepPrivateDecryptingKey::new(k)\n}\n";
+    let body = top_level_fn_body(sample, "oaep_decrypt").expect("control: the fn is found");
     assert!(
-        oaep.contains("aws_lc_rs") && oaep.contains("OaepPrivateDecryptingKey"),
-        "rsa/oaep.rs must perform RSA-OAEP decryption via the constant-time \
-         aws-lc-rs OaepPrivateDecryptingKey (plan D5, the Marvin mitigation)"
+        !body
+            .iter()
+            .any(|l| l.contains("OaepPrivateDecryptingKey::new")),
+        "control: a comment and another fn do not satisfy the positive check"
+    );
+    let body = top_level_fn_body(&oaep, "oaep_decrypt").expect("rsa/oaep.rs declares oaep_decrypt");
+    assert!(
+        body.iter()
+            .any(|l| l.contains("OaepPrivateDecryptingKey::new")),
+        "`oaep_decrypt` in rsa/oaep.rs must perform RSA-OAEP decryption via the \
+         constant-time aws-lc-rs OaepPrivateDecryptingKey (plan D5, the Marvin mitigation)"
     );
 
     // (negative) no rsa-crate private-key decryption or rng-less signature in src.
