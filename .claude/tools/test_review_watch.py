@@ -83,6 +83,7 @@ class Smoke(unittest.TestCase):
     def test_bot_review_after_the_trigger_wakes(self):
         code, line, _ = run([state(reviews=[review(5)])])
         self.assertEqual(code, rw.EXIT_WAKE, line)
+        self.assertIn("items=1 inline=0 review=1 comment=0", line)
 
     def test_items_only_before_the_trigger_do_not_wake(self):
         s = state(reviews=[review(-20)], inline=[[inline(-20)]], comments=noise() + [comment(-19)])

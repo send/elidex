@@ -1,5 +1,7 @@
 # Plan — P1a: agent-neutral git hooks (and what P1a and P1b share)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): `test_ecs_mission_ratchet_rev.py` is a two-case `--rev` smoke (one red, one green); the `INTERFACE` pin (`test_rev_interface_pinned`) and the scenario rows are gone. Text below that describes them is history.
+
 ## §0 Status
 
 **Pair (PM 908)**: the P1 plan is two memos, one per PR. This one is **P1a**, and it is also the one home of

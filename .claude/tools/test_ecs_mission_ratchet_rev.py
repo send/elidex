@@ -36,7 +36,6 @@ def _read(rel):
 READER_TEXT, PIN_TEXT = _read("scripts/python_pin.py"), _read(".tool-versions")
 
 
-
 def launch(sb, text, rev):
     """The one launch helper (PR-2a plan §4.5): writes a fresh tree under the sandbox root -- outside the repository and
     outside any TMPDIR a case watches -- holding `text` at the ratchet's tracked path and the live reader and pin file at
