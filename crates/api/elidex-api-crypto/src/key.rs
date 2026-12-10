@@ -259,10 +259,11 @@ pub enum KeyMaterial {
     /// `public_spki_der` is the SubjectPublicKeyInfo (always present —
     /// derived from the private key at import / generate), and
     /// `private_pkcs8_der` is the PKCS#8 PrivateKeyInfo (`Some` iff a
-    /// private key).  RSA has no flat semantic byte form (its key is 8+
-    /// BigUints) — so, exactly as `Ec` stores the canonical SEC1 bytes and
+    /// private key; an RSAPrivateKey of version multi for a key with more
+    /// than two primes).  RSA has no flat semantic byte form (its key is 8+
+    /// integers) — so, exactly as `Ec` stores the canonical SEC1 bytes and
     /// reconstructs the typed curve key at op time, the typed
-    /// `rsa::RsaPublicKey` / `RsaPrivateKey` is reconstructed in the `rsa`
+    /// `rsa::PublicKey` / `PrivateKey` is reconstructed in the `rsa`
     /// backend from this DER (the asymmetric analogue of `Raw(bytes)` →
     /// cipher).
     Rsa {

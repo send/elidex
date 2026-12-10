@@ -7,27 +7,23 @@
 //!
 //! Mirrors `ec`: the engine-independent [`crate::key::KeyMaterial::Rsa`]
 //! stores the canonical SubjectPublicKeyInfo + PKCS#8 DER, and the typed
-//! `rsa::RsaPublicKey` / `RsaPrivateKey` is reconstructed here at op time (the
+//! `rsa::PublicKey` / `PrivateKey` is reconstructed here at op time (the
 //! asymmetric analogue of `Raw(bytes)` → cipher).  RSA has no flat semantic
-//! byte form (its key is 8+ BigUints), so its canonical multi-component
+//! byte form (its key is 8+ integers), so its canonical multi-component
 //! encoding *is* the DER — the faithful RSA analogue of EC's SEC1-bytes
 //! storage.  Import re-encodes to canonical DER (so a single storage form
-//! backs every format), which also gates multi-prime keys: the rsa crate's
-//! `to_pkcs8_der` rejects >2 primes, so a multi-prime `pkcs8` / JWK `oth`
-//! import is a DataError — no browser supports multi-prime RSA (Chrome/Firefox
-//! read only two primes; Safari rejects it explicitly), so the key shape is
-//! rejected as malformed-for-this-implementation per WebCrypto §20.9.4 jwk
-//! step 10 (not a valid two-prime key per §6.3.2 / RFC3447).
+//! backs every format).  Multi-prime keys (RFC 3447 §3.2, `u ≥ 2` primes) are
+//! valid RSA keys, so a multi-prime `pkcs8` (RSAPrivateKey version multi) or
+//! JWK `oth` import is accepted (WebCrypto §20.9.4 pkcs8 step 6 / jwk step 10)
+//! and stored as a version-multi RSAPrivateKey ([`components`]); a CRT-less
+//! private JWK is accepted too (RFC 7518 §6.3.2), its primes recovered from
+//! `(n, e, d)` by [`recover`].
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use rsa::pkcs1;
-use rsa::pkcs8::der::asn1::Null;
-use rsa::pkcs8::der::Decode;
 use rsa::pkcs8::spki::EncodePublicKey;
-use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, SubjectPublicKeyInfoRef};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-use rsa::{BigUint, RsaPrivateKey, RsaPublicKey};
+use rsa::{BoxedUint, PrivateKey, PublicKey};
 
 use crate::algorithm::RsaVariant;
 use crate::error::AlgorithmError;
@@ -35,7 +31,15 @@ use crate::hash::HashAlgorithm;
 use crate::jwk::{self, JsonWebKey};
 use crate::key::{normalize_usages, CryptoKeyData, KeyMaterial, KeyType, KeyUsage};
 use crate::ops::{format_data_mismatch, ExportedKey, KeyData, KeyFormat};
-use crate::rng::ClosureRng;
+use crate::rng::{RngFailure, TryClosureRng};
+
+mod components;
+use components::{
+    b64, crt_values, decode_rsa_pkcs8, decode_rsa_spki, decode_uint, encode_rsa_pkcs8,
+    private_key_from_parts, public_key_from_parts, public_pair, Pkcs8Error, PrivateParts,
+};
+
+mod recover;
 
 mod keygen_params;
 pub(crate) use keygen_params::{
@@ -58,10 +62,11 @@ pub(crate) use signing::{sign, verify};
 /// `RSA_MAX_MODULUS_BITS` (Firefox).  WebCrypto §20.8.4 sets **no** import
 /// maximum, so a modulus above this ceiling is an **elidex capability bound
 /// (no spec §-anchor — the value is the UA convention)**, not malformed
-/// material → NotSupported.  Public keys are reconstructed with
-/// [`RsaPublicKey::new_with_max_size`] (the rsa crate's `from_public_key_der`
-/// would otherwise cap at its own `MAX_SIZE` = 4096) via the custom
-/// [`decode_rsa_spki`] seam, so any size up to this ceiling imports.
+/// material → NotSupported.  Public keys are built by
+/// [`components::public_key_from_parts`] with an explicit size range (the rsa
+/// crate's `from_public_key_der` would otherwise apply its default range,
+/// `PublicKey::MIN_SIZE..=PublicKey::MAX_SIZE` = 1024..=8192) via the custom
+/// [`components::decode_rsa_spki`] seam, so any size up to this ceiling imports.
 pub(crate) const MAX_RSA_IMPORT_MODULUS_BITS: u32 = 16384;
 
 /// Upper bound on a **generated** RSA modulus (bits) — the ceiling [`generate`]
@@ -76,21 +81,16 @@ pub(crate) const MAX_RSA_IMPORT_MODULUS_BITS: u32 = 16384;
 /// (the §20.9.3 step-4 generation-failure surface).
 pub(crate) const MAX_RSA_GENERATE_MODULUS_BITS: u32 = 8192;
 
-/// Smallest `modulusLength` [`generate`] attempts: a *sufficient* bound.  At or
-/// above it the rsa crate's prime search terminates with probability 1 for every
-/// accepted exponent (odd, 3 <= e <= `RsaPublicKey::MAX_PUB_EXPONENT` = 2^33 - 1):
-/// - a b-bit prime p with p - 1 = 2q (q prime, q > 2^33) has gcd(e, p - 1) = 1,
-///   because q exceeds every prime factor of e <= 2^33 - 1 and e is odd;
-/// - such primes exist among the candidates when b >= 35;
-/// - each prime is modulusLength / 2 bits, so modulusLength >= 2 * 35 = 70.
-///
-/// Below it the search may not terminate (measured: modulusLength 12 with
-/// e = 39 never returns), which is why a floor is needed; this does not claim
-/// every smaller input hangs.
-///
-/// The derivation depends on rsa 0.9's prime search; any rsa version change
-/// triggers `#11-rsa-keygen-search-budget`.
-pub(crate) const MIN_RSA_GENERATE_MODULUS_BITS: u32 = 70;
+/// Smallest `modulusLength` [`generate`] attempts: the rsa crate's own key-size
+/// floor, `PublicKey::MIN_SIZE` (1024).  WebCrypto §20.5 bounds `modulusLength`
+/// below only by 4, but Generate Key step 4 lets the generation fail ("If
+/// generation of the key pair fails, then throw an OperationError"), so a
+/// smaller request is that OperationError — a VM-defined limit, checked before
+/// the crate is reached.  The engine generates no key below the crate's floor
+/// (doing so would need the crate's `hazmat` feature, `new_with_exp_unchecked`).
+/// Termination of the prime search does not rest on this floor: it rests on the
+/// draw budget of [`generate_with_draw_budget`].
+pub(crate) const MIN_RSA_GENERATE_MODULUS_BITS: u32 = PublicKey::MIN_SIZE as u32;
 
 /// Lower bound on an **RSA-OAEP** modulus (bits).  Unlike the signing variants
 /// (RSASSA-PKCS1-v1_5 / RSA-PSS, which run on the pure-Rust `rsa` crate at any
@@ -118,18 +118,19 @@ pub(crate) const MIN_RSA_OAEP_MODULUS_BITS: u32 = 2048;
 pub(crate) const MAX_RSA_OAEP_MODULUS_BITS: u32 = 8192;
 
 // Compile-time invariants on the modulus ceilings: the import ceiling must
-// EXCEED the rsa crate's own `MAX_SIZE` (4096) for the `new_with_max_size` lift to
-// matter; generate is no looser than import (you can import a key larger than you
-// can generate); and the RSA-OAEP range is non-empty.  (The OAEP upper bound and
+// EXCEED the rsa crate's own default `MAX_SIZE` (8192) for the explicit
+// `new_with_size_limits` range to matter; generate is no looser than import (you
+// can import a key larger than you can generate); and the RSA-OAEP range is
+// non-empty.  (The OAEP upper bound and
 // the generate ceiling happen to coincide at 8192 today but are INDEPENDENT — the
 // OAEP bound tracks the aws-lc-rs backend, the generate bound tracks the keygen
 // DoS budget — so they are deliberately not asserted equal; raising one must not
 // silently constrain the other.)
-const _: () = assert!(MAX_RSA_IMPORT_MODULUS_BITS as usize > RsaPublicKey::MAX_SIZE);
+const _: () = assert!(MAX_RSA_IMPORT_MODULUS_BITS as usize > PublicKey::MAX_SIZE);
 const _: () = assert!(MAX_RSA_GENERATE_MODULUS_BITS <= MAX_RSA_IMPORT_MODULUS_BITS);
 const _: () = assert!(MIN_RSA_OAEP_MODULUS_BITS < MAX_RSA_OAEP_MODULUS_BITS);
-// The generate floor sits below both the generate ceiling and the OAEP minimum,
-// so it never narrows an otherwise-valid range.
+// The generate floor sits below the generate ceiling and the OAEP minimum, so it
+// never narrows an otherwise-valid range.
 const _: () = assert!(MIN_RSA_GENERATE_MODULUS_BITS < MAX_RSA_GENERATE_MODULUS_BITS);
 const _: () = assert!(MIN_RSA_GENERATE_MODULUS_BITS <= MIN_RSA_OAEP_MODULUS_BITS);
 
@@ -142,21 +143,16 @@ fn rsa_oaep_modulus_out_of_range(variant: RsaVariant, bits: u32) -> bool {
         && !(MIN_RSA_OAEP_MODULUS_BITS..=MAX_RSA_OAEP_MODULUS_BITS).contains(&bits)
 }
 
-/// Liveness probe drawn from the entropy seam **before** an RSA private-key
-/// *signing* exponentiation (see [`sign`]).  A CSPRNG seam is live or down for
-/// the whole call, so one byte suffices to detect a down seam and fail before
-/// any private-key work runs.  `pub(crate)` so the blinding test can subtract
-/// it from the seam-draw count.
-pub(crate) const ENTROPY_PROBE_LEN: usize = 1;
-
 // ---------------------------------------------------------------------------
 // importKey (WebCrypto §20.9.4 / §21.4.4)
 // ---------------------------------------------------------------------------
 
-/// `importKey` for an RSA signing algorithm (WebCrypto §20.9.4
-/// RSASSA-PKCS1-v1_5 / §21.4.4 RSA-PSS).  `hash` is the `RsaHashedImportParams`
+/// `importKey` for an RSA algorithm (WebCrypto §20.9.4 RSASSA-PKCS1-v1_5 /
+/// §21.4.4 RSA-PSS / §22.4.4 RSA-OAEP).  `hash` is the `RsaHashedImportParams`
 /// hash (§20.8) carried on the produced key's `[[algorithm]]`.  `raw` is not a
 /// registered RSA import format (§20.9.4 lists only spki / pkcs8 / jwk).
+/// `fill_random` is the VM entropy seam; only a CRT-less private JWK draws
+/// from it (the prime-factor recovery, [`recover`]).
 pub(crate) fn import(
     variant: RsaVariant,
     hash: HashAlgorithm,
@@ -164,6 +160,7 @@ pub(crate) fn import(
     extractable: bool,
     usages: Vec<KeyUsage>,
     key_data: KeyData,
+    fill_random: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
 ) -> Result<CryptoKeyData, AlgorithmError> {
     // Each branch runs the §-step order: the usage SyntaxError check (which
     // depends on the key type the format implies) precedes the key-material
@@ -183,7 +180,7 @@ pub(crate) fn import(
             private_imported(&privkey)?
         }
         (KeyFormat::Jwk, KeyData::Jwk(jwk)) => {
-            import_jwk(variant, hash, extractable, &usages, &jwk)?
+            import_jwk(variant, hash, extractable, &usages, &jwk, fill_random)?
         }
         (KeyFormat::Raw, _) => {
             return Err(AlgorithmError::NotSupported(
@@ -203,6 +200,19 @@ pub(crate) fn import(
     if rsa_oaep_modulus_out_of_range(variant, imported.modulus_length) {
         return Err(AlgorithmError::NotSupported(
             "RSA-OAEP modulus length is outside the supported range (2048-8192 bits)".to_string(),
+        ));
+    }
+    // VM-defined limit, a defect against RFC 3447 §3.2 and WebCrypto §22.4.4
+    // pkcs8 steps 6–7 / jwk steps 10.3–10.4: an RSA-OAEP private key with more
+    // than two primes is valid and the spec continues to create the CryptoKey,
+    // but the RSA-OAEP decryption backend (aws-lc-rs, [`oaep`]) reads only
+    // two-prime keys (it rejects any other RSAPrivateKey version), so such a key
+    // could never decrypt.  Rejected here, after the key is known to be valid,
+    // as NotSupported; the signing families accept multi-prime keys.  Lifted by
+    // `#11-rsa-oaep-backend-reunify`.
+    if variant == RsaVariant::RsaOaep && imported.prime_count > 2 {
+        return Err(AlgorithmError::NotSupported(
+            "RSA-OAEP private keys with more than two primes are not supported".to_string(),
         ));
     }
     // §14.3.9 importKey generic step: a private key with empty usages is a
@@ -229,122 +239,87 @@ struct Imported {
     material: KeyMaterial,
     modulus_length: u32,
     public_exponent: Vec<u8>,
+    /// The number of primes of a private key (0 for a public key).
+    prime_count: usize,
 }
 
-/// Decode an RSA SubjectPublicKeyInfo DER into its `(n, e)` components **without**
-/// the rsa crate's 4096-bit `MAX_SIZE` cap (which `from_public_key_der` applies
-/// inside its `try_from`): the rsa crate offers no max-size SPKI decode, so this
-/// reconstructs the crate's own SPKI validation — WebCrypto §20.9.4 spki **step
-/// 4** (the rsaEncryption OID + NULL parameters → reject on mismatch) and **step
-/// 5-6** (the RFC 3447 §A.1.1 `RSAPublicKey` structure) — and returns `(n, e)`
-/// for [`RsaPublicKey::new_with_max_size`] at the elidex import ceiling.
-/// `Err(())` for any parse / OID / structure failure; the caller maps it to a
-/// DataError on import or an OperationError on reconstruction.
-fn decode_rsa_spki(der: &[u8]) -> Result<(BigUint, BigUint), ()> {
-    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|_| ())?;
-    // §20.9.4 spki step 4: the algorithm must be rsaEncryption with NULL params
-    // (mirrors the rsa crate's `verify_algorithm_id`).
-    spki.algorithm
-        .assert_algorithm_oid(pkcs1::ALGORITHM_OID)
-        .map_err(|_| ())?;
-    if spki.algorithm.parameters_any().map_err(|_| ())? != Null.into() {
-        return Err(());
-    }
-    // §20.9.4 spki step 5-6: parse the RFC 3447 §A.1.1 RSAPublicKey.
-    let pk_bytes = spki.subject_public_key.as_bytes().ok_or(())?;
-    let pkcs1_key = pkcs1::RsaPublicKey::try_from(pk_bytes).map_err(|_| ())?;
-    let n = BigUint::from_bytes_be(pkcs1_key.modulus.as_bytes());
-    let e = BigUint::from_bytes_be(pkcs1_key.public_exponent.as_bytes());
-    Ok((n, e))
-}
-
-/// `RsaPublicKey::new_with_max_size` at the elidex import ceiling
-/// ([`MAX_RSA_IMPORT_MODULUS_BITS`]; the rsa crate's `new` caps at 4096) — the
-/// single home of the ceiling for the public-key construction sites (spki + jwk
-/// import, and [`reconstruct_public`]).  Returns the bare error so each caller
-/// maps it to its own variant (import → DataError, reconstruct → OperationError);
-/// the only failure is structural (even modulus, `e >= n`, …), as the modulus /
-/// exponent capability bounds are applied by the caller.
-fn bounded_public_key(n: BigUint, e: BigUint) -> Result<RsaPublicKey, ()> {
-    RsaPublicKey::new_with_max_size(n, e, MAX_RSA_IMPORT_MODULUS_BITS as usize).map_err(|_| ())
-}
-
-/// Parse a SubjectPublicKeyInfo (WebCrypto §20.9.4 spki step 4-6) into a public
-/// key, bounded by [`MAX_RSA_IMPORT_MODULUS_BITS`] (16384) rather than the rsa
-/// crate's `from_public_key_der` 4096 cap.  Decodes `n` / `e` via the custom
-/// [`decode_rsa_spki`] seam, then applies the same bounds as the jwk path — a
-/// modulus over the ceiling → NotSupported (capability), an exponent over the
-/// rsa cap → NotSupported, and the structural validity (even modulus, `e >= n`,
-/// …) via [`bounded_public_key`] → DataError.  A non-RSA / malformed SPKI is a
-/// DataError.
-fn parse_spki(der: &[u8]) -> Result<RsaPublicKey, AlgorithmError> {
+/// Parse a SubjectPublicKeyInfo (WebCrypto §20.9.4 spki steps 2–6) into a
+/// public key, bounded by [`MAX_RSA_IMPORT_MODULUS_BITS`] (16384) with no lower
+/// bound, instead of the rsa crate's default `1024..=8192`.  Decodes `n` / `e`
+/// via the custom [`decode_rsa_spki`] seam, then applies the same bounds as the
+/// jwk path — a modulus over the ceiling → NotSupported (capability), an
+/// exponent over the rsa cap → NotSupported, and the structural validity (even
+/// modulus, `e >= n`, …) via [`public_key_from_parts`] → DataError.  A non-RSA /
+/// malformed SPKI is a DataError.
+fn parse_spki(der: &[u8]) -> Result<PublicKey, AlgorithmError> {
     let (n, e) =
         decode_rsa_spki(der).map_err(|()| data("invalid SubjectPublicKeyInfo RSA public key"))?;
-    check_modulus_bits(n.bits())?;
+    check_modulus_bits(n.bit_width_vartime())?;
     check_public_exponent(&e)?;
-    bounded_public_key(n, e).map_err(|()| data("invalid SubjectPublicKeyInfo RSA public key"))
+    public_key_from_parts(n, e).map_err(|()| data("invalid SubjectPublicKeyInfo RSA public key"))
 }
 
-/// Parse a PKCS#8 PrivateKeyInfo (WebCrypto §20.9.4 pkcs8): `from_pkcs8_der`
-/// validates the rsaEncryption OID + the RSA structure.  `from_pkcs8_der` applies
-/// no modulus cap, so the explicit `check_modulus_bits` is *reached* and required
-/// — it enforces the [`MAX_RSA_IMPORT_MODULUS_BITS`] (16384) import ceiling on the
-/// private key's modulus, keeping pkcs8 in lockstep with the jwk / spki paths.
-fn parse_pkcs8(der: &[u8]) -> Result<RsaPrivateKey, AlgorithmError> {
-    let key =
-        RsaPrivateKey::from_pkcs8_der(der).map_err(|_| data("invalid PKCS#8 RSA private key"))?;
-    check_modulus_bits(key.n().bits())?;
-    Ok(key)
+/// Parse a PKCS#8 PrivateKeyInfo (WebCrypto §20.9.4 pkcs8 steps 2–6): the
+/// [`decode_rsa_pkcs8`] seam checks the rsaEncryption OID + NULL parameters,
+/// decodes the (two- or multi-prime) RSAPrivateKey and applies the
+/// [`MAX_RSA_IMPORT_MODULUS_BITS`] ceiling (NotSupported) before any other
+/// component is decoded; [`private_key_from_parts`] validates the key (step 6,
+/// DataError).
+fn parse_pkcs8(der: &[u8]) -> Result<PrivateKey, AlgorithmError> {
+    let parts = decode_rsa_pkcs8(der).map_err(|e| match e {
+        Pkcs8Error::Malformed => data("invalid PKCS#8 RSA private key"),
+        Pkcs8Error::ModulusTooLarge => modulus_too_large(),
+    })?;
+    private_key_from_parts(parts).map_err(|_| data("invalid PKCS#8 RSA private key"))
 }
 
 /// Build the [`Imported`] facts for a public key: the canonical SPKI DER +
 /// the modulus length / public exponent for the `[[algorithm]]`.
-fn public_imported(pubkey: &RsaPublicKey) -> Result<Imported, AlgorithmError> {
+fn public_imported(pubkey: &PublicKey) -> Result<Imported, AlgorithmError> {
     Ok(Imported {
         key_type: KeyType::Public,
         material: KeyMaterial::Rsa {
             public_spki_der: encode_spki(pubkey)?,
             private_pkcs8_der: None,
         },
-        modulus_length: modulus_bits(pubkey)?,
-        public_exponent: pubkey.e().to_bytes_be(),
+        modulus_length: modulus_bits(pubkey.n()),
+        public_exponent: minimal_bytes(pubkey.e()),
+        prime_count: 0,
     })
 }
 
-/// Build the [`Imported`] facts for a private key: the canonical PKCS#8 +
-/// derived SPKI DER.  Every caller supplies a two-prime key — `from_pkcs8_der`
-/// rejects multi-prime, `generate` produces two primes, and the jwk path passes
-/// exactly `[p, q]` (the `oth` multi-prime shape is rejected upstream) — so the
-/// `to_pkcs8_der` encode (which cannot represent >2 primes) never fails on count.
-fn private_imported(privkey: &RsaPrivateKey) -> Result<Imported, AlgorithmError> {
-    let private_pkcs8_der = privkey
-        .to_pkcs8_der()
-        .map_err(|_| data("RSA private key cannot be encoded"))?
-        .as_bytes()
-        .to_vec();
-    let public_spki_der = encode_spki(&RsaPublicKey::from(privkey))?;
+/// Build the [`Imported`] facts for a private key: the canonical PKCS#8
+/// ([`encode_rsa_pkcs8`], version multi for more than two primes) + derived
+/// SPKI DER.
+fn private_imported(privkey: &PrivateKey) -> Result<Imported, AlgorithmError> {
+    let private_pkcs8_der =
+        encode_rsa_pkcs8(privkey).map_err(|()| data("RSA private key cannot be encoded"))?;
+    let public_spki_der = encode_spki(privkey.as_public_key())?;
     Ok(Imported {
         key_type: KeyType::Private,
         material: KeyMaterial::Rsa {
             public_spki_der,
             private_pkcs8_der: Some(private_pkcs8_der),
         },
-        modulus_length: modulus_bits(privkey)?,
-        public_exponent: privkey.e().to_bytes_be(),
+        modulus_length: modulus_bits(privkey.n()),
+        public_exponent: minimal_bytes(privkey.e()),
+        prime_count: privkey.primes().len(),
     })
 }
 
 /// Import an RSA `jwk` (WebCrypto §20.9.4 / §21.4.4 / §22.4.4 jwk branch +
 /// RFC 7518 §6.3): validate the JWK shape (kty / use / key_ops / ext / alg),
-/// determine the key type from the `d` member, then reconstruct the typed key
-/// from n / e (public) or n / e / d / p / q / dp / dq / qi (private — the full
-/// CRT set is required, like every browser).  Multi-prime (`oth`) is a DataError.
+/// determine the key type from the `d` member, then build the typed key from
+/// n / e (public) or n / e / d and the primes (private: `p` / `q` plus each
+/// `oth` prime, or — when every CRT member is absent — the primes recovered
+/// from `(n, e, d)`).
 fn import_jwk(
     variant: RsaVariant,
     hash: HashAlgorithm,
     extractable: bool,
     usages: &[KeyUsage],
     jwk: &JsonWebKey,
+    fill_random: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
 ) -> Result<Imported, AlgorithmError> {
     // step 2/3: the `d` member determines the key type; the usage SyntaxError
     // check runs before the DataError shape checks.
@@ -390,103 +365,122 @@ fn import_jwk(
         }
     }
     // n / e are required for both public and private keys (RFC 7518 §6.3.1).
-    let n = decode_biguint(jwk.n.as_deref(), "n")?;
-    let e = decode_biguint(jwk.e.as_deref(), "e")?;
+    // Both are public, decoded at the modulus precision (`n`'s bit length
+    // rounded up to limbs, the one precision every component is normalized to).
+    let (n, e) = public_pair(
+        &decode_member(jwk.n.as_deref(), "n")?,
+        &decode_member(jwk.e.as_deref(), "e")?,
+    );
+    let precision = n.bits_precision();
     // Bound the modulus + exponent BEFORE constructing the key, as NotSupported
     // capability boundaries (not the rsa crate's generic DataError): an oversized
     // attacker-controlled `n` must be rejected before the rsa crate validates /
     // constructs the key on the VM thread (a DoS), and a public exponent over the
     // rsa crate's cap is an unsupported capability, not malformed material.
-    check_modulus_bits(n.bits())?;
+    check_modulus_bits(n.bit_width_vartime())?;
     check_public_exponent(&e)?;
+    // The public-key checks (n odd and non-zero, e odd, 2 <= e, e < n) run on
+    // both branches, after the caps (so an over-cap `e` is NotSupported, not the
+    // crate's PublicExponentTooLarge DataError) and, on the private branch,
+    // before the prime-factor recovery (which relies on e >= 3 and e < n).
+    let pubkey = public_key_from_parts(n.clone(), e.clone())
+        .map_err(|()| data("JWK RSA public key (n, e) is invalid"))?;
     match key_type {
-        KeyType::Public => {
-            let pubkey = bounded_public_key(n, e)
-                .map_err(|()| data("JWK RSA public key (n, e) is invalid"))?;
-            public_imported(&pubkey)
-        }
+        KeyType::Public => public_imported(&pubkey),
         KeyType::Private => {
-            // Multi-prime (`oth` present) private keys are a DataError — no
-            // browser supports multi-prime RSA and the rsa crate's DER encoder
-            // rejects >2 primes; RFC 7518 §6.3.2.7 says `oth` MUST be absent for a
-            // two-prime key, so even an empty `oth: []` is an unsupported
-            // multi-prime shape (§20.9.4 jwk step 10 / §6.3.2 → DataError).
-            // This is checked ONLY on the private branch: WebCrypto interprets a
-            // *public* JWK per RFC 7518 §6.3.1 (n / e only — §20.9.4 / §21.4.4
-            // "Otherwise" step), which never references `oth`, so a public import
-            // ignores it exactly as it already ignores p / q / d.
-            if jwk.oth.is_some() {
-                return Err(data(
-                    "multi-prime RSA keys (more than two primes) are not supported",
-                ));
-            }
-            // d + the full CRT parameter set (p / q / dp / dq / qi) are required
-            // for a private key.  RFC 7518 §6.3.2 makes the CRT members optional
-            // in the JWK *format*, but every browser requires them (Chrome/Firefox
-            // demand p / q / dp / dq / qi; Safari rejects "private keys without
-            // additional data") and none recover the primes from (n, e, d).
-            // elidex matches that UA behavior: a CRT-less (d-only) or partial-CRT
-            // private JWK is a DataError (§20.9.4 jwk step 10 / §6.3.2 — the gate
-            // lives in [`jwk_primes`]).  Accepting a key no browser does would be
-            // an interop footgun (and would need a hand-rolled small-exponent
-            // factorization the rsa crate's recovery cannot do anyway).
-            let d = decode_biguint(jwk.d.as_deref(), "d")?;
-            let primes = jwk_primes(jwk)?;
-            let privkey = RsaPrivateKey::from_components(n, e, d, primes)
+            let d = decode_component(jwk.d.as_deref(), "d", precision)?;
+            let primes = jwk_primes(jwk, &n, &e, &d, precision, fill_random)?;
+            let privkey = private_key_from_parts(PrivateParts { n, e, d, primes })
                 .map_err(|_| data("JWK RSA private key is invalid or inconsistent"))?;
-            // `from_components` recomputes the CRT values from p / q / d, so a
-            // JWK carrying *corrupted* dp / dq / qi would otherwise import +
-            // silently re-export with repaired values.  RFC 7518 §6.3.2 defines
-            // those members as part of the private key, so reject inconsistent
-            // material as a DataError rather than repairing it.
-            validate_jwk_crt(jwk, &privkey)?;
+            // The crate recomputes the CRT values from the primes and d, so a
+            // JWK carrying *corrupted* dp / dq / qi / `oth` d / t would otherwise
+            // import + silently re-export with repaired values.  RFC 7518 §6.3.2
+            // defines those members as part of the private key, so reject
+            // inconsistent material as a DataError rather than repairing it.
+            validate_jwk_crt(jwk, &privkey, precision)?;
             private_imported(&privkey)
         }
         KeyType::Secret => unreachable!("RSA keys are never secret"),
     }
 }
 
-/// The JWK private-key primes `[p, q]` for `RsaPrivateKey::from_components`
-/// (RFC 7518 §6.3.2).  All five CRT members `p` / `q` / `dp` / `dq` / `qi` are
-/// **required** for a private key: RFC 7518 §6.3.2 makes them optional in the
-/// JWK *format*, but every browser requires the full set and none recover the
-/// primes from (n, e, d), so elidex matches that UA behavior — a missing or
-/// partial set is a DataError (§20.9.4 jwk step 10 / §6.3.2).  `from_components`
-/// recomputes dp / dq / qi from p / q / d; the supplied dp / dq / qi are then
-/// checked for consistency by [`validate_jwk_crt`].
-fn jwk_primes(jwk: &JsonWebKey) -> Result<Vec<BigUint>, AlgorithmError> {
+/// The JWK private-key primes (RFC 7518 §6.3.2), every one at the modulus
+/// `precision`.  RFC 7518 §6.3.2: if any of the CRT members (`p` / `q` / `dp`
+/// / `dq` / `qi`) is present, all must be, and `oth` (§6.3.2.7, the primes
+/// beyond the second) is present only with them and only when more than two
+/// primes are used — so an empty `oth` or one without the CRT members is a
+/// DataError (§20.9.4 jwk step 10.1).  With all CRT members present the primes
+/// are `[p, q, r_3, …]`; with none present they are recovered from
+/// `(n, e, d)` ([`recover::recover_prime_factors`], which draws from
+/// `fill_random`).
+fn jwk_primes(
+    jwk: &JsonWebKey,
+    n: &BoxedUint,
+    e: &BoxedUint,
+    d: &BoxedUint,
+    precision: u32,
+    fill_random: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+) -> Result<Vec<BoxedUint>, AlgorithmError> {
     let members = [&jwk.p, &jwk.q, &jwk.dp, &jwk.dq, &jwk.qi];
+    if members.iter().all(|m| m.is_none()) && jwk.oth.is_none() {
+        return recover::recover_prime_factors(n, e, d, fill_random);
+    }
     if !members.iter().all(|m| m.is_some()) {
         return Err(data(
-            "JWK RSA private key must include all of p / q / dp / dq / qi",
+            "JWK RSA private key must include all of p / q / dp / dq / qi, or none of them",
         ));
     }
-    let p = decode_biguint(jwk.p.as_deref(), "p")?;
-    let q = decode_biguint(jwk.q.as_deref(), "q")?;
-    Ok(vec![p, q])
+    let mut primes = vec![
+        decode_component(jwk.p.as_deref(), "p", precision)?,
+        decode_component(jwk.q.as_deref(), "q", precision)?,
+    ];
+    if let Some(oth) = &jwk.oth {
+        if oth.is_empty() {
+            return Err(data(
+                "JWK 'oth' member must list at least one additional prime",
+            ));
+        }
+        for info in oth {
+            primes.push(decode_component(info.r.as_deref(), "oth.r", precision)?);
+        }
+    }
+    Ok(primes)
 }
 
-/// Validate the JWK's supplied CRT members (`dp` / `dq` / `qi`) against the
-/// values recomputed from p / q / d (RFC 7518 §6.3.2.4-.6): present but
-/// inconsistent → DataError (the key material is malformed — do not silently
-/// repair it).  The CRT members are **required** (`jwk_primes`), so dp / dq / qi
-/// are always present here.
-// `dp` / `dq` (and `expected_dp` / `expected_dq`) are the canonical RFC 7518
-// CRT-exponent member names — renaming them to satisfy `similar_names` would
-// obscure the spec mapping.
+/// Validate the JWK's supplied CRT members against the values recomputed from
+/// the key (RFC 7518 §6.3.2.4–.7): `dp` / `dq` / `qi`, and each `oth` entry's
+/// `d` / `t` — present but inconsistent → DataError (the key material is
+/// malformed; do not silently repair it).  A CRT-less JWK (primes recovered)
+/// has nothing to compare.  Compared as numbers at the modulus precision.
+// `dp` / `dq` are the canonical RFC 7518 CRT-exponent member names — renaming
+// them to satisfy `similar_names` would obscure the spec mapping.
 #[allow(clippy::similar_names)]
-fn validate_jwk_crt(jwk: &JsonWebKey, privkey: &RsaPrivateKey) -> Result<(), AlgorithmError> {
-    let expected_dp = privkey.dp().ok_or_else(key_inaccessible)?;
-    let expected_dq = privkey.dq().ok_or_else(key_inaccessible)?;
-    let expected_qi = privkey.crt_coefficient().ok_or_else(key_inaccessible)?;
-    if &decode_biguint(jwk.dp.as_deref(), "dp")? != expected_dp {
-        return Err(data("JWK 'dp' is inconsistent with the RSA private key"));
+fn validate_jwk_crt(
+    jwk: &JsonWebKey,
+    privkey: &PrivateKey,
+    precision: u32,
+) -> Result<(), AlgorithmError> {
+    if jwk.dp.is_none() {
+        return Ok(());
     }
-    if &decode_biguint(jwk.dq.as_deref(), "dq")? != expected_dq {
-        return Err(data("JWK 'dq' is inconsistent with the RSA private key"));
-    }
-    if decode_biguint(jwk.qi.as_deref(), "qi")? != expected_qi {
-        return Err(data("JWK 'qi' is inconsistent with the RSA private key"));
+    let crt = crt_values(privkey).ok_or_else(key_inaccessible)?;
+    let same = |member: Option<&str>, name: &str, expected: &BoxedUint| {
+        let supplied = decode_component(member, name, precision)?;
+        if supplied == *expected {
+            Ok(())
+        } else {
+            Err(data_owned(format!(
+                "JWK '{name}' is inconsistent with the RSA private key"
+            )))
+        }
+    };
+    same(jwk.dp.as_deref(), "dp", &crt.dp)?;
+    same(jwk.dq.as_deref(), "dq", &crt.dq)?;
+    same(jwk.qi.as_deref(), "qi", &crt.qi)?;
+    let oth = jwk.oth.as_deref().unwrap_or_default();
+    for (info, other) in oth.iter().zip(&crt.others) {
+        same(info.d.as_deref(), "oth.d", &other.d)?;
+        same(info.t.as_deref(), "oth.t", &other.t)?;
     }
     Ok(())
 }
@@ -499,8 +493,8 @@ fn validate_jwk_crt(jwk: &JsonWebKey, privkey: &RsaPrivateKey) -> Result<(), Alg
 /// §21.4.3 RSA-PSS / §22.4.3 RSA-OAEP — `variant` selects the family, all three
 /// share this `RsaHashedKeyGenParams` keygen) — returns the `(publicKey,
 /// privateKey)` pair (the §17 `CryptoKeyPair`).  `fill_random` is the VM entropy seam,
-/// fed through [`ClosureRng`] into `RsaPrivateKey::new_with_exp`'s vetted prime
-/// generation.  `public_exponent` is the `RsaKeyGenParams.publicExponent`
+/// fed through a draw-budgeted [`TryClosureRng`] into `PrivateKey::new_with_exp`'s
+/// vetted prime generation.  `public_exponent` is the `RsaKeyGenParams.publicExponent`
 /// big-endian `BigInteger`.  Generate Key step 2 runs §20.5
 /// ([`validate_rsa_keygen_params`]) before any key generation; the rsa crate is
 /// reached only with parameters §20.5 and the capability bounds accept, and its
@@ -512,7 +506,49 @@ pub(crate) fn generate<F>(
     hash: HashAlgorithm,
     extractable: bool,
     usages: &[KeyUsage],
+    fill_random: F,
+) -> Result<(CryptoKeyData, CryptoKeyData), AlgorithmError>
+where
+    F: FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+{
+    generate_with_draw_budget(
+        variant,
+        modulus_length,
+        public_exponent,
+        hash,
+        extractable,
+        usages,
+        fill_random,
+        rsa_generate_draw_budget(modulus_length),
+    )
+}
+
+/// The draw budget of RSA key generation for `modulus_length` (VM-defined,
+/// `#11-rsa-keygen-search-budget`): `B(ml) = 4 × D_max(ml)` rounded up to a
+/// power of two, where `D_max(ml)` is the largest draw count measured for that
+/// length (M-b: release build, e ∈ {3, 65537, 2^33 − 1, 3·5·7·…·29}).  The
+/// rsa 0.10 prime search draws one random start per sieve; a request that
+/// exhausts the budget fails with Generate Key step 4's OperationError.
+fn rsa_generate_draw_budget(modulus_length: u32) -> u64 {
+    // Placeholder until M-b sets the measured values.
+    let _ = modulus_length;
+    1 << 16
+}
+
+/// [`generate`] with an explicit draw budget (the budget tests call this; the
+/// production entry passes [`rsa_generate_draw_budget`]).  Each draw of the
+/// adapter counts as one; a draw past `draw_budget` fails without calling the
+/// seam, which ends the crate's prime search with `rsa::Error::Rng`.
+#[allow(clippy::too_many_arguments)] // `generate`'s arguments + the budget
+pub(crate) fn generate_with_draw_budget<F>(
+    variant: RsaVariant,
+    modulus_length: u32,
+    public_exponent: &[u8],
+    hash: HashAlgorithm,
+    extractable: bool,
+    usages: &[KeyUsage],
     mut fill_random: F,
+    draw_budget: u64,
 ) -> Result<(CryptoKeyData, CryptoKeyData), AlgorithmError>
 where
     F: FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
@@ -552,18 +588,16 @@ where
     }
     // §20.9.3 step 3 generates the key pair; step 4 turns a failure into an
     // OperationError (the elidex capability bounds above surface there too).
-    let exp = BigUint::from_bytes_be(public_exponent);
+    // A seam failure is the seam's own error, an exhausted draw budget the
+    // budget's OperationError (`rsa_error`).
+    let exp = BoxedUint::from_be_slice_vartime(e_min);
     let privkey = {
-        let mut rng = ClosureRng::new(&mut fill_random);
-        let result = RsaPrivateKey::new_with_exp(&mut rng, modulus_length as usize, &exp);
-        // Surface any `fill_random` error before the (otherwise opaque)
-        // generation error.
-        rng.into_result()?;
-        result.map_err(|_| AlgorithmError::Operation("RSA key generation failed".to_string()))?
+        let mut rng = TryClosureRng::with_draw_budget(&mut fill_random, draw_budget);
+        PrivateKey::new_with_exp(&mut rng, modulus_length as usize, exp)
+            .map_err(|err| rsa_error(&err, &mut rng, "RSA key generation failed"))?
     };
     // The canonical DER + the actual modulus length / exponent for the key's
-    // `[[algorithm]]` (the rsa crate guarantees a 2-prime key, so this never
-    // hits the multi-prime branch).
+    // `[[algorithm]]` (the rsa crate generates a two-prime key).
     let imported = private_imported(&privkey)?;
     let KeyMaterial::Rsa {
         public_spki_der,
@@ -702,8 +736,11 @@ pub(crate) fn export(
 }
 
 /// Build the RSA `jwk` (WebCrypto §20.9.5 / §21.4.5 jwk): `kty`="RSA", `n` /
-/// `e` (public), plus `d` / `p` / `q` / `dp` / `dq` / `qi` (private), `alg`
-/// (RS256 / PS384 / …), `key_ops`, `ext`.
+/// `e` (step 5), plus `d` / `p` / `q` / `dp` / `dq` / `qi` (step 6.1, private;
+/// for a key whose primes were recovered from a CRT-less JWK, the recovered
+/// primes) and, for a key with more than two primes, `oth` (step 6.2, RFC 7518
+/// §6.3.2.7: `r` / `d` / `t` per additional prime), `alg` (RS256 / PS384 / …),
+/// `key_ops`, `ext`.
 fn export_jwk(
     variant: RsaVariant,
     hash: HashAlgorithm,
@@ -717,7 +754,7 @@ fn export_jwk(
             let pubkey = reconstruct_public(key)?;
             Ok(JsonWebKey {
                 kty: Some("RSA".to_string()),
-                n: Some(b64(pubkey.n())),
+                n: Some(b64(pubkey.n().as_ref())),
                 e: Some(b64(pubkey.e())),
                 alg,
                 key_ops,
@@ -728,21 +765,28 @@ fn export_jwk(
         KeyType::Private => {
             let privkey = reconstruct_private(key)?;
             let primes = privkey.primes();
-            let p = primes.first().ok_or_else(key_inaccessible)?;
-            let q = primes.get(1).ok_or_else(key_inaccessible)?;
-            let dp = privkey.dp().ok_or_else(key_inaccessible)?;
-            let dq = privkey.dq().ok_or_else(key_inaccessible)?;
-            let qi = privkey.crt_coefficient().ok_or_else(key_inaccessible)?;
+            let crt = crt_values(&privkey).ok_or_else(key_inaccessible)?;
+            let oth = (!crt.others.is_empty()).then(|| {
+                crt.others
+                    .iter()
+                    .map(|o| jwk::RsaOtherPrimesInfo {
+                        r: Some(b64(&o.r)),
+                        d: Some(b64(&o.d)),
+                        t: Some(b64(&o.t)),
+                    })
+                    .collect()
+            });
             Ok(JsonWebKey {
                 kty: Some("RSA".to_string()),
-                n: Some(b64(privkey.n())),
+                n: Some(b64(privkey.n().as_ref())),
                 e: Some(b64(privkey.e())),
                 d: Some(b64(privkey.d())),
-                p: Some(b64(p)),
-                q: Some(b64(q)),
-                dp: Some(b64(dp)),
-                dq: Some(b64(dq)),
-                qi: Some(b64(&qi)),
+                p: Some(b64(primes[0].as_ref())),
+                q: Some(b64(primes[1].as_ref())),
+                dp: Some(b64(&crt.dp)),
+                dq: Some(b64(&crt.dq)),
+                qi: Some(b64(&crt.qi)),
+                oth,
                 alg,
                 key_ops,
                 ext,
@@ -757,19 +801,42 @@ fn export_jwk(
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Reconstruct the typed `RsaPublicKey` from a key's stored canonical SPKI DER
+/// Reconstruct the typed `PublicKey` from a key's stored canonical SPKI DER
 /// (export / verify).  The DER was produced by this crate, so a parse failure
 /// is the §20.9.5 step-2 "key material cannot be accessed" OperationError, not
 /// a DataError.
-fn reconstruct_public(key: &CryptoKeyData) -> Result<RsaPublicKey, AlgorithmError> {
+fn reconstruct_public(key: &CryptoKeyData) -> Result<PublicKey, AlgorithmError> {
     let (n, e) = decode_rsa_spki(rsa_public_der(key)).map_err(|()| key_inaccessible())?;
-    bounded_public_key(n, e).map_err(|()| key_inaccessible())
+    public_key_from_parts(n, e).map_err(|()| key_inaccessible())
 }
 
-/// Reconstruct the typed `RsaPrivateKey` from a key's stored canonical PKCS#8
-/// DER (export / sign).  Requires `[[type]]` = private (InvalidAccessError).
-fn reconstruct_private(key: &CryptoKeyData) -> Result<RsaPrivateKey, AlgorithmError> {
-    RsaPrivateKey::from_pkcs8_der(rsa_private_der(key)?).map_err(|_| key_inaccessible())
+/// Reconstruct the typed `PrivateKey` from a key's stored canonical PKCS#8
+/// DER (export / sign), through the same decode seam and construction as the
+/// pkcs8 import (so a multi-prime or unbalanced key rebuilds as it was
+/// imported; the primes are stored, so nothing is recovered here).  Requires
+/// `[[type]]` = private (InvalidAccessError).
+fn reconstruct_private(key: &CryptoKeyData) -> Result<PrivateKey, AlgorithmError> {
+    let parts = decode_rsa_pkcs8(rsa_private_der(key)?).map_err(|_| key_inaccessible())?;
+    private_key_from_parts(parts).map_err(|_| key_inaccessible())
+}
+
+/// The single mapping of an rsa crate error from an operation that drew from
+/// the entropy seam through `rng` (key generation, signing): `Error::Rng` is
+/// the adapter's first failure — the seam's own error, or the draw budget's
+/// OperationError — and any other error is `other` as an OperationError.  An
+/// `Error::Rng` with no recorded failure is an internal inconsistency
+/// (OperationError).
+fn rsa_error(err: &rsa::Error, rng: &mut TryClosureRng<'_>, other: &str) -> AlgorithmError {
+    if !matches!(err, rsa::Error::Rng) {
+        return operation(other);
+    }
+    match rng.take_error() {
+        Some(RngFailure::Seam(seam_error)) => seam_error,
+        Some(RngFailure::DrawBudgetExhausted) => {
+            operation("RSA key generation exceeded its random-draw budget")
+        }
+        None => operation("the RSA random-number generator failed"),
+    }
 }
 
 /// Validate the import usages for `(variant, key_type)` (WebCrypto §20.9.3 /
@@ -832,7 +899,7 @@ fn rsa_private_der(key: &CryptoKeyData) -> Result<&[u8], AlgorithmError> {
 }
 
 /// The canonical SubjectPublicKeyInfo DER of a public key.
-fn encode_spki(pubkey: &RsaPublicKey) -> Result<Vec<u8>, AlgorithmError> {
+fn encode_spki(pubkey: &PublicKey) -> Result<Vec<u8>, AlgorithmError> {
     Ok(pubkey
         .to_public_key_der()
         .map_err(|_| data("RSA public key cannot be encoded"))?
@@ -840,9 +907,19 @@ fn encode_spki(pubkey: &RsaPublicKey) -> Result<Vec<u8>, AlgorithmError> {
         .to_vec())
 }
 
-/// The modulus bit length (`RsaHashedKeyAlgorithm.modulusLength`, §20.7).
-fn modulus_bits<K: PublicKeyParts>(key: &K) -> Result<u32, AlgorithmError> {
-    u32::try_from(key.n().bits()).map_err(|_| data("RSA modulus length is too large"))
+/// The modulus bit length (`RsaHashedKeyAlgorithm.modulusLength`, §20.7): the
+/// actual bit length of `n` (WebCrypto §20.9.4 "the length, in bits, of the
+/// RSA public modulus"), not its storage precision (a DER INTEGER for a
+/// full-length modulus carries a leading `0x00`, and precisions are whole
+/// limbs).
+fn modulus_bits(n: &BoxedUint) -> u32 {
+    n.bit_width_vartime()
+}
+
+/// The minimal big-endian octets of a public value (the stored
+/// `publicExponent` of an imported key).
+fn minimal_bytes(value: &BoxedUint) -> Vec<u8> {
+    value.to_be_bytes_trimmed_vartime().into_vec()
 }
 
 /// Reject an imported RSA modulus wider than [`MAX_RSA_IMPORT_MODULUS_BITS`]
@@ -854,18 +931,21 @@ fn modulus_bits<K: PublicKeyParts>(key: &K) -> Result<u32, AlgorithmError> {
 /// parsed key — so the ceiling is uniform.  A capability boundary, not malformed
 /// material → NotSupported.  (The *generate* ceiling is the tighter
 /// [`MAX_RSA_GENERATE_MODULUS_BITS`] = 8192, applied in [`generate`].)
-fn check_modulus_bits(bits: usize) -> Result<(), AlgorithmError> {
-    if bits > MAX_RSA_IMPORT_MODULUS_BITS as usize {
-        return Err(AlgorithmError::NotSupported(
-            "RSA modulus length exceeds the supported maximum".to_string(),
-        ));
+fn check_modulus_bits(bits: u32) -> Result<(), AlgorithmError> {
+    if bits > MAX_RSA_IMPORT_MODULUS_BITS {
+        return Err(modulus_too_large());
     }
     Ok(())
 }
 
-/// Reject a public exponent above the rsa crate's `RsaPublicKey::MAX_PUB_EXPONENT`
+/// The NotSupported of the import ceiling ([`check_modulus_bits`]).
+fn modulus_too_large() -> AlgorithmError {
+    AlgorithmError::NotSupported("RSA modulus length exceeds the supported maximum".to_string())
+}
+
+/// Reject a public exponent above the rsa crate's `PublicKey::MAX_PUB_EXPONENT`
 /// (2^33 − 1) as a NotSupported capability boundary, rather than letting
-/// `RsaPublicKey::new` surface it as a generic `DataError`.  WebCrypto / JWA
+/// `PublicKey::new_with_size_limits` surface it as a generic `DataError`.  WebCrypto / JWA
 /// accept any valid `Base64urlUInt` `e`, but the rsa crate caps it (every real
 /// key uses e=65537 ≪ 2^33), so an over-cap `e` is an unsupported capability,
 /// not malformed material.  Checked on the JWK + spki paths (where `e` is decoded
@@ -873,8 +953,8 @@ fn check_modulus_bits(bits: usize) -> Result<(), AlgorithmError> {
 /// `from_pkcs8_der`, so an over-cap exponent there surfaces as the rsa crate's
 /// `DataError` instead — a rare divergence (every real key uses e=65537).
 /// (Codex R16.)
-fn check_public_exponent(e: &BigUint) -> Result<(), AlgorithmError> {
-    if *e > BigUint::from(RsaPublicKey::MAX_PUB_EXPONENT) {
+fn check_public_exponent(e: &BoxedUint) -> Result<(), AlgorithmError> {
+    if *e > BoxedUint::from(PublicKey::MAX_PUB_EXPONENT) {
         return Err(AlgorithmError::NotSupported(
             "RSA public exponent exceeds the supported maximum".to_string(),
         ));
@@ -882,11 +962,11 @@ fn check_public_exponent(e: &BigUint) -> Result<(), AlgorithmError> {
     Ok(())
 }
 
-/// Decode a required RFC 7518 §2 `Base64urlUInt` JWK member into a `BigUint`.
-/// The encoding is the **minimal-length** big-endian octets (zero is `"AA"` =
-/// `[0x00]`), so an empty value or a non-minimal leading-zero octet is a
-/// malformed member → DataError (do not silently canonicalize it).
-fn decode_biguint(value: Option<&str>, member: &str) -> Result<BigUint, AlgorithmError> {
+/// Decode a required RFC 7518 §2 `Base64urlUInt` JWK member into its
+/// big-endian octets.  The encoding is the **minimal-length** big-endian octets
+/// (zero is `"AA"` = `[0x00]`), so an empty value or a non-minimal leading-zero
+/// octet is a malformed member → DataError (do not silently canonicalize it).
+fn decode_member(value: Option<&str>, member: &str) -> Result<Vec<u8>, AlgorithmError> {
     let value = value.ok_or_else(|| data_owned(format!("JWK '{member}' member is missing")))?;
     let bytes = decode_b64(value)?;
     if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == 0) {
@@ -894,13 +974,21 @@ fn decode_biguint(value: Option<&str>, member: &str) -> Result<BigUint, Algorith
             "JWK '{member}' member is not a minimal Base64urlUInt"
         )));
     }
-    Ok(BigUint::from_bytes_be(&bytes))
+    Ok(bytes)
 }
 
-/// base64url (no padding) of a `BigUint`'s minimal big-endian octets (the
-/// RFC 7518 §2 `Base64urlUInt` encoding).
-fn b64(value: &BigUint) -> String {
-    URL_SAFE_NO_PAD.encode(value.to_bytes_be())
+/// [`decode_member`] at the modulus `precision` (the precision normalization,
+/// [`components`]): a value that does not fit is a DataError.
+fn decode_component(
+    value: Option<&str>,
+    member: &str,
+    precision: u32,
+) -> Result<BoxedUint, AlgorithmError> {
+    decode_uint(&decode_member(value, member)?, precision).map_err(|()| {
+        data_owned(format!(
+            "JWK '{member}' member does not fit the RSA modulus size"
+        ))
+    })
 }
 
 fn decode_b64(s: &str) -> Result<Vec<u8>, AlgorithmError> {

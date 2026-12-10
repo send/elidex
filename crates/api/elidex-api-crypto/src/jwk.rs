@@ -77,10 +77,10 @@ pub struct JsonWebKey {
     // RSA members (WebCrypto §15 + RFC 7518 / JWA §6.3): `n` / `e` are the
     // base64url modulus / public exponent; `p` / `q` are the first / second
     // prime; `dp` / `dq` are the CRT exponents; `qi` is the CRT coefficient;
-    // `oth` is the multi-prime `otherPrimeInfos` (>2 primes — rejected at
-    // import as a DataError, see `rsa::import`, but retained for the
-    // live↔bytes mirror).  Read / written in both mirror halves for the
-    // RSASSA-PKCS1-v1_5 / RSA-PSS `jwk` round-trip (PR-5a).
+    // `oth` is the multi-prime `otherPrimeInfos` (the primes beyond the
+    // second; used by the private-key import and emitted by the multi-prime
+    // export, see `rsa::import` / `rsa::export`).  Read / written in both
+    // mirror halves for the RSA `jwk` round-trip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub n: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,9 +102,9 @@ pub struct JsonWebKey {
 /// A JWK `RsaOtherPrimesInfo` entry (RFC 7518 §6.3.2.7) — the prime `r`, its
 /// CRT exponent `d`, and its CRT coefficient `t`, for a multi-prime (>2)
 /// RSA key.  Retained in both mirror halves (`marshal_jwk` live +
-/// [`from_json_bytes`]) so the live↔bytes equivalence holds; multi-prime
-/// import itself is a DataError (`rsa::import` — no browser supports multi-prime
-/// RSA and the rsa crate's DER encoder rejects >2 primes).
+/// [`from_json_bytes`]) so the live↔bytes equivalence holds; a private-key
+/// import uses it for the primes beyond the second (`rsa::import`, RFC 3447
+/// §3.2 multi-prime keys), and a multi-prime private-key export emits it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RsaOtherPrimesInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,9 +171,9 @@ const AES_KW_BLOCK: usize = 8;
 /// a wrapped `{ "ext": null }` / `{ "key_ops": null }` is rejected here exactly
 /// as the normal JWK import path rejects it (rather than silently accepted).
 /// The EC members (crv / x / y / d) are retained for the ECDSA / ECDH `jwk`
-/// round-trip (PR-4); the RSA members (n / e / …) of a non-`oct`/-EC key
-/// remain ignored until the RSA vertical (PR-5, `#11-crypto-subtle-full`);
-/// malformed JSON or a non-object document is a `DataError`.
+/// round-trip, and the RSA members (n / e / d / p / q / dp / dq / qi / `oth`)
+/// for the RSA `jwk` import; malformed JSON or a non-object document is a
+/// `DataError`.
 pub fn from_json_bytes(bytes: &[u8]) -> Result<JsonWebKey, AlgorithmError> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| data("unwrapped key data is not valid JSON"))?;

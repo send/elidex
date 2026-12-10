@@ -263,7 +263,13 @@ pub(super) fn native_subtle_crypto_import_key(
 
         let normalized = marshal_normalize(ctx, algorithm, "importKey", Operation::ImportKey)?;
 
-        let key = crypto::ops::import_key(format, normalized, extractable, usages, key_data)
+        // The VM supplies entropy (as for generateKey): only an RSA private-key
+        // JWK without its CRT members draws from it (prime-factor recovery).
+        let key =
+            crypto::ops::import_key(format, normalized, extractable, usages, key_data, |buf| {
+                getrandom::fill(buf)
+                    .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
+            })
             .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         let id = ctx.vm.alloc_crypto_key(key);
         Ok(JsValue::Object(id))
@@ -600,6 +606,10 @@ pub(super) fn native_subtle_crypto_derive_key(
                 length_alg,
                 extractable,
                 usages,
+                |buf| {
+                    getrandom::fill(buf)
+                        .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
+                },
             )
         }
         .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
@@ -759,7 +769,11 @@ pub(super) fn native_subtle_crypto_unwrap_key(
         };
         // step 16: importKey(normalizedKeyAlgorithm, format, key, extractable,
         // usages) — also raises the step-17 empty-secret-usages SyntaxError.
-        let key = crypto::ops::import_key(format, import_alg, extractable, usages, key_data)
+        let key =
+            crypto::ops::import_key(format, import_alg, extractable, usages, key_data, |buf| {
+                getrandom::fill(buf)
+                    .map_err(|e| AlgorithmError::Operation(format!("OS CSPRNG failure ({e})")))
+            })
             .map_err(|e| algorithm_error_to_vm(ctx.vm, &e))?;
         let id = ctx.vm.alloc_crypto_key(key);
         Ok(JsValue::Object(id))
