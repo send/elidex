@@ -51,7 +51,9 @@
 #     one-segment reference directly followed by a `/`-bearing token reads as a
 #     hit — the safe direction).  Calling it absolute is what kept earlier
 #     revisions wrong: four review rounds each repaired one boundary example and
-#     opened the next.  A boundary rule needs a test in BOTH directions.
+#     opened the next.  A boundary rule needs a test in BOTH directions; the
+#     smoke tests one red and one green case only (tooling review C3), so the
+#     other direction of each boundary rests on this rationale, not on a test.
 #
 # A NON-ZERO STATUS IS NOT A SPECIFIC NEGATIVE.  A command's failure may be read
 # as a PARTICULAR negative ("there is no HEAD", "this path is untracked") only
@@ -316,7 +318,8 @@ REL_FILE=""; [ -z "$SCOPE_FILE" ] || REL_FILE="${SCOPE_FILE#"$ROOT"/}"
 #     (`.claude/tools/team,/rule.md` is a valid path).  The restriction belongs
 #     ONLY on the FINAL segment, the only place the end of the reference is
 #     ambiguous; an intermediate one is delimited by `/`.  Admits `team,inc` and
-#     `team,`; still refuses a bare `)`.  Each direction needs its own test.
+#     `team,`; still refuses a bare `)`.  Neither direction is tested here (the
+#     smoke note in the header).
 #   * A LEADING BOUNDARY is required, so `.claude` must not continue another
 #     path component (`https://example.claude/skills/team/rule.md`).
 #
@@ -627,7 +630,8 @@ _entry() { # $1 = source (index|head|tree), $2 = its MODE there (empty for tree)
   # ⚠ QUOTED, for the reason `${SCOPE_DIR#"$ROOT"/}` is — and UNPINNED, for a
   # reason that one is not: `$_dir` is this repository's own relative scope
   # path, which holds no pattern character, so the real scan can never reach
-  # the unquoted behaviour. Item 7 of WHAT THIS WIRE DOES NOT DECIDE carries it.
+  # the unquoted behaviour. Like the other untested arms (the smoke note in the
+  # header), nothing exercises it.
   _stored "${rel#"$_dir"/}" "$rel" "entry NAME" "(the entry NAME is itself)"
   # (A) A STORED OBJECT — the index's, or HEAD's.
   if [ "$_src" != tree ]; then
