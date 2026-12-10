@@ -212,8 +212,10 @@ jobs:
   # are required is the ruleset's setting, not this file's; this only traces the path.
   trip-wires:
     name: Layering trip-wires
-    # The K2 wire's fixture self-tests are the first thing in this job whose
-    # cost is a large multiple of the scan it guards.
+    # The K2 wire once carried fixture self-tests whose cost was a large
+    # multiple of the scan it guards; the tooling review's row C3
+    # (docs/plans/2026-12-tooling-review.md) cut it to its check, and its smoke
+    # now runs in the `tools` job (.claude/tools/test_webref_generic_core_trip_wire.py).
     # ⚠ NO FIGURES HERE, for the reason the block above gives — and an earlier
     # revision of THIS comment broke that rule twenty lines below it, quoting a
     # before/after and a runner ratio whose baseline machine was named nowhere.
