@@ -529,6 +529,55 @@ fn der_modulus_with_a_leading_zero_octet_has_the_exact_modulus_length() {
 }
 
 #[test]
+fn modulus_length_is_the_exact_bit_length_for_widths_off_the_limb_grid() {
+    // T-modlen-precision (limb-unaligned): `modulusLength` is the bit length of
+    // n, not the storage precision, which is a whole number of 64-bit limbs.
+    // The 2048-bit test above cannot tell them apart; these moduli can (an odd
+    // n is enough for a public import, it need not be a product of primes).
+    // 1032 bits has its top bit set, so its DER INTEGER carries a leading 0x00.
+    use super::fixtures::{b64u, spki_der};
+    let rows: [(u32, Vec<u8>); 3] = [
+        (1025, [vec![0x01], vec![0xFF; 128]].concat()),
+        (1032, vec![0xFF; 129]),
+        (2047, [vec![0x7F], vec![0xFF; 255]].concat()),
+    ];
+    let e = [0x01, 0x00, 0x01];
+    for (bits, n) in rows {
+        let spki = spki_der(&n, &e);
+        if bits == 1032 {
+            assert!(
+                spki.windows(4).any(|w| w == [0x02, 0x81, 0x82, 0x00]),
+                "the DER modulus has a leading zero octet"
+            );
+        }
+        let jwk = JsonWebKey {
+            kty: Some("RSA".to_string()),
+            n: Some(b64u(&n)),
+            e: Some(b64u(&e)),
+            ..Default::default()
+        };
+        for (path, format, data) in [
+            ("spki", KeyFormat::Spki, KeyData::Raw(spki)),
+            ("jwk", KeyFormat::Jwk, KeyData::Jwk(Box::new(jwk))),
+        ] {
+            let imported = import_key(
+                format,
+                import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
+                true,
+                vec![KeyUsage::Verify],
+                data,
+                crate::tests::rsa::panicking_fill,
+            )
+            .unwrap_or_else(|err| panic!("{bits}-bit {path} import: {err:?}"));
+            let crate::key::KeyAlgorithm::Rsa { modulus_length, .. } = imported.algorithm else {
+                panic!("RSA key");
+            };
+            assert_eq!(modulus_length, bits, "{path}");
+        }
+    }
+}
+
+#[test]
 fn jwk_private_exponent_over_cap_is_not_supported_before_any_other_check() {
     // T-jwk-private-e-cap: e = 2^33 + 1 (odd, below a 2048-bit n) on a private
     // key is NotSupported — with and without the CRT members — and in a pkcs8

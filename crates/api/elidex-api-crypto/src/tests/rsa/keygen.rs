@@ -164,8 +164,16 @@ fn generate_floor_is_1023_rejected_1024_accepted() {
         (RsaVariant::RsaOaep, ed()),
     ] {
         let err = keygen_rejected(variant, 1023, &[1, 0, 1], usages.clone());
+        // The elidex capability check rejects, not the rsa crate's own
+        // `ModulusTooSmall` (a different message): without this the test stays
+        // green when the floor is lowered or the check removed (X1 / X2).
+        assert_eq!(
+            Err(err.clone()),
+            capability(1023, &[1, 0, 1]),
+            "{variant:?}: {err:?}"
+        );
         assert!(
-            matches!(err, AlgorithmError::Operation(_)),
+            matches!(&err, AlgorithmError::Operation(m) if m.contains("below the supported minimum")),
             "{variant:?}: {err:?}"
         );
         let at_floor = generate_key(

@@ -246,7 +246,7 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X3 | `public_key_from_parts` の範囲を `PublicKey::new` に戻す | T-import-small (spki / jwk) |
 | X4 | `decode_rsa_pkcs8` の OID 検査を削除 | T-pkcs8-pss-oid |
 | X5 | `private_key_from_parts` を `from_components` (half) に替える | T-unbalanced |
-| X6 | `modulus_bits` に `bits_precision` を使う | T-modlen-precision |
+| X6 | `modulus_bits` に `bits_precision` を使う | `modulus_length_is_the_exact_bit_length_for_widths_off_the_limb_grid` (spki / jwk の public import、1025・1032・2047 bit。1032 は DER の先頭に 0x00 が付く)。2048 bit の T-modlen-precision は limb 幅に揃うので X6 を赤にしない (mutation run で生き残った) |
 | X7 | `rsa_error` で `take_error` を使わずに `Error::Rng` を generic な OperationError にする | entropy failure test、T-rng-fail-sign (error の等値) |
 | X8 | PSS の scheme の `blinded` を false にする | `rsapss_sign_blinds_the_private_key_exponentiation` |
 | X9 | `sign_with_rng` を `sign` に替える | T-trip |
@@ -263,7 +263,7 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X20 | 葉の降順の並べ替えを削除 | T-recover (a)–(c) (fixture の素数との降順での等値。delta 3 で crate の結果との等値から替えた) |
 | X21 | `jwk_primes` を素数なしの `from_components` (crate の C.2) に戻す | T-recover (a) / (b) |
 | X22 | 復元の予算切れを OperationError に写す / seam の失敗を DataError に写す | T-recover-errors、T-recover-seam-op (後半) |
-| X23 | 復元の失敗 (葉が 1 つ、`validate` の失敗) を OperationError に写す | T-recover (d) |
+| X23 | 復元の失敗 (葉が 1 つ、`validate` の失敗) を OperationError に写す | 葉が 1 つの半分 (X23a) は T-recover (d)。`validate` の失敗の半分 (X23b) は `normalize_d_equal_to_n_is_data_error_on_every_path` / `zero_components_are_data_errors_on_every_import_path` / `jwk_d_not_below_n_is_data_error` (T-recover (d) では赤にならない) |
 | X24 | OAEP の素数の個数の検査を削除 (multi-prime を受けて保存する) / 検査を RSASSA・PSS にも掛ける | T-oaep-multi |
 | X25 | k = e·d − 1 を n の精度で wrap させて求め、k の検査もしない (draft 4 の形) | T-recover-k0 (`shr(W)` の panic) |
 | X26 | X25 に「`shr` の前で k = 0 だけを DataError にする」を足す (panic は塞ぐが wrap は残す) | T-recover-wide-k |
@@ -272,12 +272,12 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X29 | 前検査から d < n の比較だけを削除する (k の奇偶の検査は残す) | T-recover-errors (奇数の d = n で seam が呼ばれる) |
 | X30 | 秘密鍵の JWK の分岐から `public_key_from_parts` の呼び出しを削除する (base の形) | T-recover-pubcheck (a) (k = 0 で `shr(P)` の panic)、(b) (seam が呼ばれる) |
 | X31 | `public_key_from_parts` を `check_public_exponent` より前に呼ぶ (順序を逆にする) | T-jwk-private-e-cap (NotSupported ではなく DataError) |
-| X32 | decode の長さの上限 (n 以外の成分の有効な octet 数 ≤ L_n) を削除する | T-normalize (e) の seam の段 (L_n + 1 octet の d / qi が `Ok` になる) |
+| X32 | decode の長さの上限 (n 以外の成分の有効な octet 数 ≤ L_n) を削除する | `decode_uint_length_bound_edges` の unit test (`components.rs`、T-normalize (e) の seam の段にあたる。import の段の test は赤にならない) |
 | X33 | n の上限 (octet 列の bit 長 > 16384 → NotSupported) を削除する (decode の後の `check_modulus_bits` も無い、上限は 1 か所) | T-normalize (f) (2049 octet の n が DataError になる) |
 | X34 | pkcs8 の decode で e の検査 (`check_public_exponent`) を飛ばす (base の形) | T-jwk-private-e-cap の pkcs8 の case (NotSupported ではなく DataError) |
 | X35 | generate の e の検査を `exceeds_max_pub_exponent` から外し、有効な octet 数 > 5 だけで判定する (generate だけが別の式を持つ形、delta 2) | T-e-cap-shared (a) (2^33 が generate で通る) |
 | X36 | `decode_uint` が先頭の 0 を除く前の符号化の slice を `from_be_slice_vartime` に渡す (上限を測る slice と読む slice が別、delta 2) | T-normalize (e) の seam の段の先頭の 0 の case (精度が 2·L_n octet の幅になる) |
-| X37 | `public_pair` で n を `decode_uint` を通さず `from_be_slice_vartime` で直接読む (実装の WIP の `decode_public_uint` の形、delta 2) | T-trip-decode (許していない出現) |
+| X37 | `decode_public_pair` で n を `decode_uint` を通さず `from_be_slice_vartime` で直接読む (実装の WIP の `decode_public_uint` の形、delta 2) | T-trip-decode (許していない出現) |
 | X38 | `validate_rsa_generate_capability` が `exceeds_max_pub_exponent` を呼ばず、同じ閾値の写し (有効な octet 数 > `MAX_PUB_EXPONENT` の octet 数なら拒否、以下なら u64 に畳んで `MAX_PUB_EXPONENT` と比べる) を持つ (受ける値は同じで式が 2 つ、round 5 の MIN-3) | T-trip-decode (b) (`exceeds_max_pub_exponent` の外の `MAX_PUB_EXPONENT`)。T-e-cap-shared は緑のまま (値の境界は同じ) |
 | X39 | 復元の上限を削除する (CRT の無い JWK を 16384 bit まで復元に渡す) | T-recover-cap (b) (8193 bit と 16384 bit が NotSupported でなく前検査の DataError)、(c) (CRT を外した `BIG_12288` (d は有効) が前検査を通り、復元の最初の draw で seam が panic する) |
 | X40 | 上限の比較を `>=` にする (8192 bit を拒否する) | T-recover-cap (a) (DataError でなく NotSupported) |
