@@ -18,9 +18,16 @@
 # (`ci_change_set.py` exits 3), `ELIDEX_CI_SCOPE=full` (`mise run
 # ci-full`), no changed path is under a workspace member, or a changed
 # path is an input of every crate's rustdoc (root manifest, lockfile,
-# toolchain pin, cargo config, `mise.toml` -- it sets RUSTDOCFLAGS).
-# A bad `ELIDEX_CI_SCOPE` value (exit 2) fails this script before cargo
-# starts.
+# toolchain pin, and every mise config file mise reads in a project --
+# `mise.toml` sets RUSTDOCFLAGS; the list below was measured on mise
+# 2026.12.5). A bad `ELIDEX_CI_SCOPE` value (exit 2) fails this script
+# before cargo starts. Needs `python3` (the change set is `ci_change_set.py`);
+# without it the script stops, it does not fall back to a full doc.
+#
+# Out of reach: a local, git-ignored cargo config (`.cargo/config.toml` is in
+# the tracked `.gitignore`). The change set is git's -- commits, index, working
+# tree and untracked-but-not-ignored files -- so an ignored file is never in
+# it, and an edit to one cannot widen the doc, like any other ignored file.
 #
 # Invoked explicitly via bash so Windows contributors get a clear
 # "bash: command not found" message instead of a confusing
@@ -31,6 +38,11 @@ set -e
 # An exported CDPATH makes `cd` print the directory and can pick a different one.
 unset CDPATH
 root="$(cd -P "$(dirname "$0")/.." && pwd)"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "[doc] python3 not found -- the change set (scripts/ci_change_set.py) needs it; install python3 or run 'mise run doc-full'" >&2
+  exit 1
+fi
 
 full() {
   echo "[doc] ${1:+$1 -- }running full workspace doc"
@@ -54,7 +66,12 @@ case "$status" in
 esac
 
 # Inputs of every crate's rustdoc: a change to one is a change to all of them.
-if printf '%s\n' "$CHANGED" | grep -qxE 'Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/config(\.toml)?|mise\.toml'; then
+# The mise part is the set of project config files `mise config ls` listed under
+# mise 2026.12.5 (a scratch dir, isolated state): mise(.local).toml and the
+# dot-prefixed forms, .config/mise(.local).toml, .config/mise/{config,mise}(.local).toml,
+# {mise,.mise}/config(.local).toml, conf.d/*.toml of the three dirs, and .tool-versions.
+MISE_CONFIGS='\.?mise(\.local)?\.toml|\.tool-versions|\.config/mise(\.local)?\.toml|\.config/mise/(config|mise)(\.local)?\.toml|\.?mise/config(\.local)?\.toml|(\.config/mise|\.?mise)/conf\.d/[^/]+\.toml'
+if printf '%s\n' "$CHANGED" | grep -qxE "Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|$MISE_CONFIGS"; then
   full "a workspace-wide rustdoc input changed"
 fi
 

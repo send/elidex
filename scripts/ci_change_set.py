@@ -1,7 +1,7 @@
 """The local change set: which paths differ from what `origin/main` already has. One definition, used
 by the scope decision of `mise run ci` (the module `ci_scope`; plan of record: the PR-b plan, sections
-4.2-4.4) and by the crate choice of `mise run doc` (the doc-changed launcher; plan of record: the plan
-for the doc crate choice and the mise version notice, section 4.1).
+4.2-4.4) and by the crate choice of `mise run doc` (the doc-changed launcher; plan of record: the
+doc-scope plan, section 4.1).
 
 CLI: `python3 ci_change_set.py [--root PATH]` prints the change set, NUL-separated, and exits 0. Exit 3:
 the set cannot be trusted or is empty (`Full`); stdout is empty and stderr has one line,
@@ -17,7 +17,7 @@ merge commit and (P2) main is not rewritten. It returns `(paths, base)`. It rais
 that stops the argument (a shallow clone, no `<base>` or more than one, a git command failing, an
 irregular name, an empty set) and when `ELIDEX_CI_SCOPE` is `full`; and `InvocationError` for any other
 non-empty `ELIDEX_CI_SCOPE`: a person can only widen the run (`mise run ci-full` sets `full`), never
-narrow it. `os.environ` is read in `main` only (plan 4.6).
+narrow it. `os.environ` is read in `main` only (PR-b plan §4.6).
 
 This file names no tracked path in its text: the P3 (a) check of the test suite reads the text of every
 script a gated task names, transitively, so a path named here would have to be classified.

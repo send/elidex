@@ -27,14 +27,38 @@ CLI = os.path.join(REPO, "scripts", "ci_change_set.py")
 CRATE = "crates/grp/leaf"
 CRATE_NAME = "leaf-crate"
 CRATE_MANIFEST = '[package]\nname = "%s"\nversion = "0.0.0"\n' % CRATE_NAME
-# The workspace-wide rustdoc inputs of `scripts/doc-changed.sh` (plan 4.3).
-GO_FULL = ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain", ".cargo/config.toml", ".cargo/config", "mise.toml")
+# The workspace-wide rustdoc inputs of `scripts/doc-changed.sh` (the doc-scope plan 4.3): the toolchain
+# files and the project config files `mise config ls` listed under mise 2026.12.5 (measured in a scratch
+# directory with isolated mise state; `.config/mise/conf.d/*.toml` and the `.local` forms included).
+GO_FULL = (
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain",
+    "mise.toml", "mise.local.toml", ".mise.toml", ".mise.local.toml", ".tool-versions",
+    ".config/mise.toml", ".config/mise.local.toml",
+    ".config/mise/config.toml", ".config/mise/config.local.toml", ".config/mise/mise.toml",
+    ".config/mise/mise.local.toml", ".config/mise/conf.d/x.toml",
+    "mise/config.toml", "mise/config.local.toml", "mise/conf.d/x.toml",
+    ".mise/config.toml", ".mise/config.local.toml", ".mise/conf.d/x.toml",
+)
+# Names mise 2026.12.5 did NOT read as a project config: a crate edit next to one stays a crate-only doc.
+NOT_MISE_CONFIG = ("mise.toml.bak", "mise/mise.toml", ".mise/mise.toml", "mise.dev.toml", ".config/mise/conf.d/a/b.toml")
+# The lines of the tracked `.gitignore` that matter to the scratch repository's change set.
+GITIGNORE_LINES = (".cargo/config.toml", "__pycache__/")
 WORKSPACE = "doc --workspace --no-deps --all-features"
 
 
 def live(rel):
     with open(os.path.join(REPO, rel), encoding="utf-8", newline="") as f:
         return f.read()
+
+
+def real_gitignore():
+    """The scratch repository's `.gitignore`: the lines of the tracked one that matter here, copied (the
+    CLI's own bytecode must not be part of the set; a local cargo config is ignored)."""
+    lines = live(".gitignore").split("\n")
+    missing = [x for x in GITIGNORE_LINES if x not in lines]
+    if missing:
+        raise AssertionError("the tracked .gitignore lost %s" % missing)
+    return "".join(x + "\n" for x in GITIGNORE_LINES)
 
 
 class Tmp(base.Tmp):
@@ -50,7 +74,7 @@ class Tmp(base.Tmp):
             "crates/grp/other/Cargo.toml": CRATE_MANIFEST.replace(CRATE_NAME, "other-crate"),
             "crates/grp/other/src/lib.rs": "0\n",
             "doc.md": "0\n",
-            ".gitignore": "__pycache__/\n",  # the CLI's own bytecode must not be part of the set
+            ".gitignore": real_gitignore(),
             "scripts/doc-changed.sh": live("scripts/doc-changed.sh"),
             "scripts/ci_change_set.py": live("scripts/ci_change_set.py"),
             "scripts/ci_paths.py": live("scripts/ci_paths.py"),
@@ -196,8 +220,33 @@ class TestS14DocChanged(Tmp):
         self.assertEqual(calls, [])
         self.assertIn("ELIDEX_CI_SCOPE", err)
 
-    def test_a_status_other_than_0_and_3_stops_the_script(self):
-        # A launcher that cannot run the CLI (no interpreter named `python3` on PATH): 127, no cargo.
+    def test_an_untracked_mise_config_documents_the_workspace(self):
+        # Untracked and not ignored counts: a local `mise.local.toml` can carry RUSTDOCFLAGS.
+        for name in ("mise.local.toml", ".config/mise/conf.d/x.toml"):
+            with self.subTest(name):
+                r = self.repo()
+                r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
+                r.write(name, "[env]\n")
+                status, out, err, calls = self.run_doc(r)
+                self.assertEqual((status, calls), (0, [WORKSPACE]), (name, err))
+
+    def test_a_name_mise_does_not_read_does_not_widen_the_doc(self):
+        for name in NOT_MISE_CONFIG:
+            with self.subTest(name):
+                r = self.repo()
+                r.commit("c", {CRATE + "/src/lib.rs": "1\n", name: "1\n"})
+                self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME], name)
+
+    def test_an_ignored_local_cargo_config_is_out_of_reach(self):
+        # The tracked `.gitignore` ignores it, so the change set never lists it (documented in the script).
+        r = self.repo()
+        r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
+        r.write(".cargo/config.toml", "[build]\n")
+        self.assertEqual(r.out("status", "--porcelain", "--", ".cargo"), "")
+        self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME])
+
+    def test_no_python3_stops_the_script_before_cargo_and_says_so(self):
+        # A PATH without any `python3`: a clear message, non-zero, no cargo (never a silent full doc).
         r = self.repo()
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         bindir = os.path.join(self.tmp, "nopy")
@@ -210,7 +259,22 @@ class TestS14DocChanged(Tmp):
         p = subprocess.run([os.path.join(bindir, "bash"), os.path.join(r.root, "scripts", "doc-changed.sh")],
                            env=dict(r.env, PATH=bindir), cwd=r.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertNotEqual(p.returncode, 0)
+        self.assertIn("[doc] python3 not found", p.stderr.decode())
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "ran")))
+
+    def test_a_status_other_than_0_and_3_stops_the_script(self):
+        # The CLI itself failing with an unexpected status (here: an interpreter that exits 7): that status,
+        # no cargo.
+        r = self.repo()
+        r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
+        bindir = os.path.join(self.tmp, "badpy")
+        base.fake_tool(bindir, CG, log=os.path.join(self.tmp, "ran7"))
+        base.fake_tool(bindir, "python3", status=7)
+        env = dict(r.env, PATH=bindir + os.pathsep + r.env["PATH"])
+        p = subprocess.run(["bash", os.path.join(r.root, "scripts", "doc-changed.sh")], env=env, cwd=r.root,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(p.returncode, 7, p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "ran7")))
 
 
 # ---- S15 one definition ------------------------------------------------------------------------------

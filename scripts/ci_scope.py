@@ -12,7 +12,7 @@ What it does:
 
 1. Reads the same filter file as the CI `changes` job (`.github/ci-paths.yml`) with the same reader
    and matcher (`scripts/ci_paths.py`), in two versions -- the working tree's and the one in
-   `refs/remotes/origin/main` -- and ORs their outputs per key (plan 4.2).
+   `refs/remotes/origin/main` -- and ORs their outputs per key (PR-b plan §4.2).
 2. Builds the local change set with `ci_change_set.change_set` (the one definition, shared with
    `mise run doc`: the union of the commits' diffs against the merge-base with `refs/remotes/origin/main`,
    the index, the working tree and the untracked files; its docstring gives the superset argument and
@@ -24,16 +24,17 @@ What it does:
 3. Runs the selected gated tasks as ONE child, `mise run <task> [::: <task>]`, through
    `ci_lock.run` (which forwards SIGINT / SIGTERM / SIGHUP to the child and waits). The child starts
    and ends inside the lock wrapper on green, on red and on SIGTERM to the wrapper; under SIGINT to
-   the whole process group a leaf can outlive the lock, as in the baseline (plan R6). It prints one
+   the whole process group a leaf can outlive the lock, as in the baseline (PR-b plan R6). It prints one
    line for every task it skips.
 
 After the decision line it prints one note line when `mise --version` is not the release named by
-`min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; plan 4.6). The
-note changes neither the exit status nor the decision.
+`min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; the doc-scope plan
+§4.6). The note changes neither the exit status nor the decision. A `mise --version` that does not answer
+within `MISE_VERSION_TIMEOUT` seconds counts as unknown.
 
 `os.environ` is read in `main` only; `decide` and the functions below take `env` as an argument, so a
 `tools-test` member that inherits `ELIDEX_CI_SCOPE` from a shell or from `ci-full` is not affected
-(plan 4.6).
+(PR-b plan §4.6).
 
 Python 3.9 compatible, standard library only (the interpreter pin is checked by tools-test, not here).
 """
@@ -51,6 +52,8 @@ FILTER_FILE = ".github/ci-paths.yml"
 # (filter output, the task it gates). The order is the order of the child's argv. The names are
 # pinned against the live filter file's keys and `scripts/test_ci_scope_graph.py` (S8b).
 GATED = (("config", "deny"), ("rust", "ci-rust"))
+# Seconds `mise --version` may take before the note treats the version as unknown (a test lowers it).
+MISE_VERSION_TIMEOUT = 5
 
 
 class TreeError(Exception):
@@ -163,10 +166,12 @@ def measured_mise_version(root):
 
 
 def running_mise_version(env):
-    """The first word of `mise --version`, or None when mise cannot be started, fails or prints nothing."""
+    """The first word of `mise --version`, or None when mise cannot be started, does not answer within
+    `MISE_VERSION_TIMEOUT`, fails or prints nothing."""
     try:
-        r = subprocess.run(["mise", "--version"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-    except OSError:
+        r = subprocess.run(["mise", "--version"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=MISE_VERSION_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     words = r.stdout.decode("utf-8", "replace").split()
     return words[0] if r.returncode == 0 and words else None

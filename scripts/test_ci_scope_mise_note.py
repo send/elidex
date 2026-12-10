@@ -3,14 +3,16 @@ docs/plans/2026-12-doc-changed-ci-scope-change-set.md, 4.6 and 5.1). `mise --ver
 top-level `min_version` of `mise.toml`; a differing release is one note line after the decision line, and
 the exit status and the decision are what they are without it. A fake `mise` and `git` on a PATH of its own,
 scratch repositories from `scripts/test_ci_scope.py`. A separate file because `test_ci_scope.py` is near
-1000 lines. No control waits on a clock.
+1000 lines. Only the timeout control waits on a clock (a lowered `MISE_VERSION_TIMEOUT`).
 """
 
 import contextlib
 import io
 import os
 import shutil
+import sys
 import unittest
+from unittest import mock
 
 import ci_scope
 from test_ci_scope import FILTER_PATH, FILTER, REPO, Runner, Tmp, fake_tool
@@ -79,6 +81,20 @@ class TestS16MiseVersionNote(Tmp):
             d = self.bindir(name, out, status)
             lines = self.run_main(r, d)[1]
             self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, (name, lines))
+
+    def test_a_mise_that_does_not_answer_in_time_is_unknown(self):
+        r = self.ready()
+        d = self.bindir("slow", None)
+        path = os.path.join(d, "mise")
+        with open(path, "w") as f:
+            # It answers with the measured release, but late: only the timeout can make the note say unknown.
+            f.write("#!%s\nimport time\ntime.sleep(3)\nprint(%r)\n" % (sys.executable, MEASURED))
+        os.chmod(path, 0o755)
+        with mock.patch.object(ci_scope, "MISE_VERSION_TIMEOUT", 0.3):
+            status, lines, _ = self.run_main(r, d)
+        self.assertEqual(status, 0)
+        self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, lines)
+        self.assertTrue(lines[0].startswith("ci-scope: rust=false config=false"), lines)
 
     def test_measured_release_reader(self):
         r = self.repo("m")
