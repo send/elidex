@@ -11,7 +11,8 @@
 //! draws from `random.Random(seed)`, so the output is reproducible.  Primes:
 //! a random odd start in the requested range, stepped by 2 with a sieve over
 //! the odd primes below 20000, a base-2 Miller–Rabin filter, then 24 random
-//! Miller–Rabin bases.  Every prime `p` has `gcd(e, p − 1) = 1`.  The primes are
+//! Miller–Rabin bases.  Every prime `p` has `gcd(e, p − 1) = 1` except in `K_POW2_2048` and
+//! `K0_2048` (only their `n` is used; they are not valid keys).  The primes are
 //! stored in descending order (the order the crate stores and exports them);
 //! `d = e^−1 mod lcm(p_i − 1)` unless the row says otherwise; `dp = d mod
 //! (p − 1)`, `dq = d mod (q − 1)`, `qi = q^−1 mod p`, and for each prime beyond

@@ -80,6 +80,9 @@ pub(crate) const MAX_RSA_IMPORT_MODULUS_BITS: u32 = 16384;
 /// `modulusLength` would hang / OOM the engine via untrusted script.  WebCrypto
 /// §20.9.3 sets no maximum → an over-cap `modulusLength` is an OperationError
 /// (the §20.9.3 step-4 generation-failure surface).
+///
+/// Also the ceiling on prime-factor recovery for a d-only private JWK
+/// ([`jwk_primes`]): the same VM-thread prime-search cost, so the same bound.
 pub(crate) const MAX_RSA_GENERATE_MODULUS_BITS: u32 = 8192;
 
 /// Smallest `modulusLength` [`generate`] attempts: the rsa crate's own key-size
@@ -421,6 +424,19 @@ fn jwk_primes(
 ) -> Result<Vec<BoxedUint>, AlgorithmError> {
     let members = [&jwk.p, &jwk.q, &jwk.dp, &jwk.dq, &jwk.qi];
     if members.iter().all(|m| m.is_none()) && jwk.oth.is_none() {
+        // Recovery ceiling (VM-defined, D10).  WebCrypto §20.9.4 jwk step 10 has
+        // no size branch; §6.1 ("Security considerations for implementers",
+        // `security-implementers`) lets an implementation define limits on key
+        // sizes, and the value (the generate ceiling) and the NotSupportedError
+        // class are this engine's choice, not the spec's.  Recovery is a prime
+        // search on the VM thread whose cost the script sets through `n`, so it
+        // is refused before any recovery work.  CRT-carrying JWKs and pkcs8
+        // hold their primes and are not capped here.
+        if modulus_bits(n) > MAX_RSA_GENERATE_MODULUS_BITS {
+            return Err(AlgorithmError::NotSupported(
+                "RSA private key without CRT members exceeds the supported modulus size for prime-factor recovery".to_string(),
+            ));
+        }
         return recover::recover_prime_factors(n, e, d, fill_random);
     }
     if !members.iter().all(|m| m.is_some()) {

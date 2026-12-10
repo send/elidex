@@ -8,9 +8,9 @@
 //! built by the independent writer there, never by the code under test.
 
 use super::fixtures::{
-    b64h, b64u, hex, minimal, pkcs8_wrap, rsa_private_key_der, spki_der, Fx, E3_1024, K0_2048,
-    K_POW2_2048, MULTI3_2048, MULTI4_2048, OID_RSASSA_PSS, OID_RSA_ENCRYPTION, REC_E2P33M1_2048,
-    REC_E65537_2048, SHORT_D_1024, SMALL_512, UNBALANCED_2048, WIDE_K_2048,
+    b64h, b64u, hex, minimal, pkcs8_wrap, rsa_private_key_der, spki_der, Fx, BIG_12288, E3_1024,
+    K0_2048, K_POW2_2048, MULTI3_2048, MULTI4_2048, OID_RSASSA_PSS, OID_RSA_ENCRYPTION,
+    REC_E2P33M1_2048, REC_E65537_2048, SHORT_D_1024, SMALL_512, UNBALANCED_2048, WIDE_K_2048,
 };
 use super::*;
 use crate::key::KeyAlgorithm;
@@ -207,6 +207,7 @@ fn fixtures_agree_with_the_rsa_crate() {
         &REC_E2P33M1_2048,
         &WIDE_K_2048,
         &SHORT_D_1024,
+        &BIG_12288,
     ] {
         let uint = |h: &str| rsa::BoxedUint::from_be_slice_vartime(&hex(h));
         let primes = fx.primes.iter().map(|p| uint(p)).collect::<Vec<_>>();
@@ -456,6 +457,50 @@ fn recover_public_checks_run_before_the_recovery() {
         ..Default::default()
     };
     let err = import_jwk(jwk).expect_err("e >= n");
+    assert!(is_data(&err), "{err:?}");
+}
+
+#[test]
+fn recover_cap_applies_to_crt_less_jwks_only() {
+    // T-recover-cap (D10 "recovery ceiling"): the seam panics, so no recovery
+    // work runs for any row.
+    // `2^bits - 1` (odd) or `2^bits - 2` (even), big-endian, with `bits` bits.
+    let all_ones = |bits: usize, last_bit_clear: bool| {
+        let mut v = vec![0xffu8; bits.div_ceil(8)];
+        v[0] = 0xffu8 >> (v.len() * 8 - bits);
+        if last_bit_clear {
+            *v.last_mut().expect("octets") &= 0xfe;
+        }
+        assert_eq!(bit_len(&v) as usize, bits);
+        v
+    };
+    let jwk_of = |n: &[u8]| JsonWebKey {
+        kty: Some("RSA".to_string()),
+        n: Some(b64u(n)),
+        e: Some(b64u(&[1, 0, 1])),
+        d: Some(b64u(&[2])),
+        ..Default::default()
+    };
+    // (a) inside: 8192 bits passes the cap, then the k-is-odd front check.
+    let err = import_jwk(jwk_of(&all_ones(8192, false))).expect_err("8192 bits");
+    assert!(is_data(&err), "8192 bits: {err:?}");
+    // (b) outside: 8193 and 16384 bits (inside the import ceiling).
+    for bits in [8193, 16384] {
+        let err = import_jwk(jwk_of(&all_ones(bits, false))).expect_err("over the cap");
+        assert!(is_not_supported(&err), "{bits} bits: {err:?}");
+    }
+    // (c) CRT-carrying JWK and pkcs8 are not capped; the same key without CRT is.
+    let fx = &BIG_12288;
+    for (row, key) in [
+        ("crt jwk", import_jwk(fx.jwk_private())),
+        ("pkcs8", import_pkcs8(fx.pkcs8())),
+    ] {
+        assert_eq!(modulus_length(&key.expect(row)), 12288, "{row}");
+    }
+    let err = import_jwk(fx.jwk_private_without_crt()).expect_err("crt-less 12288");
+    assert!(is_not_supported(&err), "{err:?}");
+    // (d) order: the public-key check (even n) comes before the cap.
+    let err = import_jwk(jwk_of(&all_ones(8193, true))).expect_err("even n");
     assert!(is_data(&err), "{err:?}");
 }
 
