@@ -306,6 +306,10 @@ jobs:
   # PR-b of the same program (local `mise run ci` scoped by the change set) added two members
   # (`scripts/test_ci_scope.py`, `scripts/test_ci_scope_graph.py`; they start scratch git repos and wait on nothing)
   # and measured its run 48529650470: the one leg 70 s end to end; ceil(4 x 1.17 min) = 5, not above 24, so the value stays 24.
+  # The doc-scope PR (slot `#11-doc-changed-uses-ci-scope-change-set`) added two members
+  # (`scripts/test_ci_change_set.py`; `scripts/test_ci_scope_mise_note.py`, which waits on a clock: its
+  # `mise --version` timeout case, recorded beside nextest in that PR's body) and measured its run
+  # 48563015166: the one leg 75 s end to end; ceil(4 x 1.25 min) = 5, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
