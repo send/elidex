@@ -3,12 +3,16 @@ docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 5.1).
 
 Every process a control starts is `git` or the launcher, in a scratch repository under a temp dir
 (global and system git configuration off), or a fake `mise` that records its argv. The environment of
-each child is built here and carries no `ELIDEX_CI_SCOPE` (plan 4.6); S9 pins that by polluting this
-process's own environment. No control waits on a clock (no `timeout=`, `sleep` or readiness loop).
+each child is built here and carries no `ELIDEX_CI_SCOPE` (PR-b plan 4.6); S9 pins that by polluting this
+process's own environment. No control waits on a clock (no `timeout=`, `sleep` or readiness loop; the code under test's
+`mise --version` timeout, `MISE_VERSION_TIMEOUT`, aside).
 
-`REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` on a Python 3.9
-interpreter, which this suite (on the pin) cannot run itself; the sha256 of that run's two files must
-equal the live files', else the record is stale: run both again on 3.9 and replace it.
+`REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` and of
+`scripts/ci_change_set.py` on a Python 3.9 interpreter, which this suite (on the pin) cannot run itself;
+the sha256 of the three files those runs read must equal the live files', else the record is stale: run
+both again on 3.9 and replace it. S13-S15 (the change set's CLI and `doc-changed.sh`) are in
+`scripts/test_ci_change_set.py`; S16 (the mise version note) is in `scripts/test_ci_scope_mise_note.py`
+(this file is near the 1000-line limit).
 """
 
 import ast
@@ -24,6 +28,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import ci_change_set
 import ci_scope
 from ci_paths import read_filters_file
 
@@ -31,15 +36,18 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_FILTER = os.path.join(REPO, ".github", "ci-paths.yml")
 COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_scope_graph.py")
 
-# S11: the last run of `scripts/ci_scope.py --print` on Python 3.9 (plan 5.3, E-py).
+# S11: the last run of `scripts/ci_scope.py --print` and of `scripts/ci_change_set.py` on Python 3.9
+# (the doc-scope plan 4.5, E-py; PR-b plan 5.3 for the first).
 REAL_PY39_RUN = {
     "sha256": {
         "scripts/ci_paths.py": "e04ed249ba97e0433a08d684c10e2074e376215932ac8767f2070e7e2b5729f6",
-        "scripts/ci_scope.py": "6a32b6435107a0872ef4de1d727af8335a06afb307ef829699a1008afb304120",
+        "scripts/ci_change_set.py": "6c613daaea88c364395d70026fd4bffebdeb706b35f9b4cd5d9c01b63fb08761",
+        "scripts/ci_scope.py": "2bcaa584d434715dc93003ef6fa6f33cd1d59f8e702f18abb5522b39440e526e",
     },
     "date": "2026-12-10",
     "interpreter": "3.9.6 /Applications/Xcode.app/Contents/Developer/usr/bin/python3",
     "argv": ["/usr/bin/python3", "scripts/ci_scope.py", "--print"],
+    "argv_change_set": ["/usr/bin/python3", "scripts/ci_change_set.py"],
 }
 
 FILTER = """\
@@ -115,22 +123,43 @@ class Repo:
     def seed(self):
         return self.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "crates/x.rs": "0\n", "doc.md": "0\n", "other.rs": "0\n"})
 
-    def feature(self):
-        """Seed, set `L` to the seed and check out `feat` from it; returns the seed."""
-        F = self.seed()
+    def seed_feat(self, files=None):
+        """Commit `F` (`seed()`'s files when `files` is None), set `L` to it and check out `feat` from it;
+        returns it."""
+        F = self.seed() if files is None else self.commit("F", files)
         self.set_local(F)
         self.git("checkout", "-q", "-b", "feat")
         return F
+
+    def feature(self):
+        return self.seed_feat()
 
     def decide(self, env=None):
         return ci_scope.decide(self.root, self.env if env is None else env)
 
     def paths(self, env=None):
-        return ci_scope.changed_paths(self.root, self.env if env is None else env)[0]
+        return ci_change_set.changed_paths(self.root, self.env if env is None else env)[0]
 
     def github(self):
         """The PR's file list: the three-dot diff against the GitHub main (`main`)."""
         return {p for p in self.out("diff", "--name-only", "main...HEAD").split("\n") if p}
+
+
+def fake_tool(bindir, name, log=None, status=0, version=None, version_status=0):
+    """A fake executable `name` in `bindir`: with `version` it answers `--version` with that line (exit
+    `version_status`, not logged), else it appends its argv to `log` (when given) and exits `status`."""
+    os.makedirs(bindir, exist_ok=True)
+    lines = ["#!/bin/sh"]
+    if version is not None:
+        lines.append('case "$1" in --version) echo "%s"; exit %d;; esac' % (version, version_status))
+    if log is not None:
+        lines.append('echo "$@" >> "%s"' % log)
+    lines.append("exit %d" % status)
+    path = os.path.join(bindir, name)
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o755)
+    return path
 
 
 class Tmp(unittest.TestCase):
@@ -143,7 +172,7 @@ class Tmp(unittest.TestCase):
         return Repo(self.tmp, name, **kw)
 
 
-# ---- the 8 + 9 + 1 states of plan 3.1 -------------------------------------------------------------
+# ---- the 8 + 9 + 1 states of PR-b plan 3.1 -------------------------------------------------------------
 
 
 def state_c1(r, L=None):
@@ -332,7 +361,7 @@ class TestS4ChangeSet(Tmp):
         here = os.getcwd()
         os.chdir(os.path.join(r.root, "crates"))
         try:
-            got = ci_scope.changed_paths(r.root, r.env)[0]
+            got = ci_change_set.changed_paths(r.root, r.env)[0]
         finally:
             os.chdir(here)
         self.assertEqual(got, {"crates/p.rs", "doc.md", "crates/x.rs", "other.rs"})
@@ -350,8 +379,8 @@ class TestS4ChangeSet(Tmp):
         expected = build(r) if L is None else build(r, L)
         # Set 1 alone (the commits' edges), then the whole change set: the working tree is clean, so the other
         # three sets only add the net diff against the base, which set 1 already holds.
-        base = ci_scope.merge_base(r.root, r.env)
-        self.assertEqual(ci_scope.committed_paths(r.root, base, r.env), expected, name + " (set 1)")
+        base = ci_change_set.merge_base(r.root, r.env)
+        self.assertEqual(ci_change_set.committed_paths(r.root, base, r.env), expected, name + " (set 1)")
         got = r.paths()
         self.assertEqual(got, expected, name)
         github = r.github()
@@ -376,7 +405,7 @@ class TestS4ChangeSet(Tmp):
 
     def test_signed_commit_with_log_show_signature(self):
         if shutil.which("ssh-keygen") is None:
-            self.fail("ssh-keygen is missing: a skipped control is red (plan 5.1, S4)")
+            self.fail("ssh-keygen is missing: a skipped control is red (PR-b plan 5.1, S4)")
         key = os.path.join(self.tmp, "key")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         sign = {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "gpg.format", "GIT_CONFIG_VALUE_0": "ssh",
@@ -390,7 +419,7 @@ class TestS4ChangeSet(Tmp):
         self.assertEqual(r.paths(plain), {"doc.md", "crates/p.rs"})
         shown = clean_env(self.tmp, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"})
         # The measured premises: the setting puts a verification line in a `git log` without
-        # `--no-show-signature` (the form the mutant of plan 5.1 brings back), and none in the rev-list set 1 reads.
+        # `--no-show-signature` (the form the mutant of PR-b plan 5.1 brings back), and none in the rev-list set 1 reads.
         def raw(*args):
             return subprocess.run(["git", "-C", r.root] + list(args), env=shown, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         self.assertIn(b"No signature", raw("log", "--format=%H %P", F + "..HEAD"))
@@ -402,10 +431,10 @@ class TestS4ChangeSet(Tmp):
 
     def test_object_line_shape(self):
         good = ("a" * 40) + " " + ("b" * 40) + "\n" + ("c" * 64) + "\n"
-        self.assertEqual(ci_scope._object_lines(good.encode(), "x"), [["a" * 40, "b" * 40], ["c" * 64]])
+        self.assertEqual(ci_change_set._object_lines(good.encode(), "x"), [["a" * 40, "b" * 40], ["c" * 64]])
         for bad in ("No signature\n" + good, good + "error: x\n", "\n", "A" * 40 + "\n", "a" * 39 + "\n"):
-            with self.assertRaises(ci_scope.Full, msg=bad):
-                ci_scope._object_lines(bad.encode(), "x")
+            with self.assertRaises(ci_change_set.Full, msg=bad):
+                ci_change_set._object_lines(bad.encode(), "x")
 
 
 # ---- S5 fail-safe -----------------------------------------------------------------------------------
@@ -421,13 +450,11 @@ class Runner:
 
 
 class TestS5Decide(Tmp):
-    """S5: every row of the table in plan 4.3 (tier 1)."""
+    """S5: every row of the table in PR-b plan 4.3 (tier 1)."""
 
     def ready(self, name="r", filter_text=FILTER, **kw):
         r = self.repo(name, **kw)
-        r.commit("F", {FILTER_PATH: filter_text, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n", "mise.toml": "0\n"})
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
+        r.seed_feat({FILTER_PATH: filter_text, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n", "mise.toml": "0\n"})
         return r
 
     def reason(self, r, env=None):
@@ -537,16 +564,16 @@ class TestS5Decide(Tmp):
             stderr = b"\n  \n  fatal: " + b"x" * 400 + b"\nsecond line\n"
 
         with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
-            with self.assertRaises(ci_scope.Full) as cm:
-                ci_scope.git("/r", ["diff", "a...b"], {})
+            with self.assertRaises(ci_change_set.Full) as cm:
+                ci_change_set.git("/r", ["diff", "a...b"], {})
         msg = str(cm.exception)
         self.assertTrue(msg.startswith("`git diff a...b` exited 128: fatal: xxx"), msg)
         self.assertNotIn("second line", msg)
         self.assertLessEqual(len(msg.split("exited 128: ", 1)[1]), 200)
         R.stderr = b""
         with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
-            with self.assertRaises(ci_scope.Full) as cm:
-                ci_scope.git("/r", ["diff"], {})
+            with self.assertRaises(ci_change_set.Full) as cm:
+                ci_change_set.git("/r", ["diff"], {})
         self.assertEqual(str(cm.exception), "`git diff` exited 128")
 
     def test_rows_5_6_7(self):
@@ -573,30 +600,34 @@ class TestS5Decide(Tmp):
         # The premise (measured): in a depth-2 clone merge-base answers with exit 0.
         self.assertEqual(r.git("merge-base", "HEAD", "refs/remotes/origin/main", check=False).returncode, 0)
         calls = []
-        real = ci_scope.git
+        real = ci_change_set.git
 
         def spy(root, args, env, ok=(0,)):
             calls.append(list(args))
             return real(root, args, env, ok)
 
-        with mock.patch.object(ci_scope, "git", spy):
+        with mock.patch.object(ci_change_set, "git", spy):
             reason = self.reason(r)
         self.assertIn("shallow repository", reason)
+        self.assertTrue(calls, "the spy was not called: the patch does not intercept the change set's git")
+        self.assertIn(["rev-parse", "--is-shallow-repository"], calls)
         self.assertFalse(any(c and c[0] == "merge-base" for c in calls), calls)
 
     def test_row_6b_two_merge_bases_do_not_build_set_1(self):
         r = self.repo("criss")
         state_c7(r)
         calls = []
-        real = ci_scope.git
+        real = ci_change_set.git
 
         def spy(root, args, env, ok=(0,)):
             calls.append(list(args))
             return real(root, args, env, ok)
 
-        with mock.patch.object(ci_scope, "git", spy):
+        with mock.patch.object(ci_change_set, "git", spy):
             reason = self.reason(r)
         self.assertIn("2 merge bases", reason)
+        self.assertTrue(calls, "the spy was not called: the patch does not intercept the change set's git")
+        self.assertTrue(any(c and c[0] == "merge-base" for c in calls), calls)
         self.assertFalse(any(c and c[0] in ("log", "rev-list") for c in calls), calls)
 
     def test_row_8_irregular_path_names_it(self):
@@ -623,7 +654,7 @@ class TestS5Decide(Tmp):
     def test_an_exception_is_not_swallowed(self):
         r = self.ready()
         r.commit("c", {"doc.md": "1\n"})
-        with mock.patch.object(ci_scope, "changed_paths", side_effect=RuntimeError("boom")):
+        with mock.patch.object(ci_change_set, "changed_paths", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 ci_scope.main(["--root", r.root], r.env, Runner())
 
@@ -745,10 +776,8 @@ class TestS7Launcher(Tmp):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir, exist_ok=True)
         log = os.path.join(self.tmp, "mise-argv")
-        path = os.path.join(bindir, "mise")
-        with open(path, "w") as f:
-            f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (log, status))
-        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        # `--version` is the notice's probe (S16), not a task: it is answered and not logged.
+        fake_tool(bindir, "mise", log=log, status=status, version="2026.12.5 macos-arm64 (2026-12-01)")
         link = os.path.join(bindir, "python3")
         if not os.path.exists(link):
             os.symlink(sys.executable, link)
@@ -761,9 +790,7 @@ class TestS7Launcher(Tmp):
 
     def ready(self, name, change):
         r = self.repo(name)
-        r.commit("F", {FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n"})
-        r.set_local(r.out("rev-parse", "HEAD"))
-        r.git("checkout", "-q", "-b", "feat")
+        r.seed_feat({FILTER_PATH: FILTER, "crates/p.rs": "0\n", "doc.md": "0\n", "deny.toml": "0\n"})
         r.commit("c", change)
         return r
 
@@ -813,7 +840,7 @@ class TestS8bKeysAndTasks(unittest.TestCase):
 
 
 class TestS9Isolation(Tmp):
-    """S9: the process's own environment does not reach decide, the launcher or git (plan 4.6)."""
+    """S9: the process's own environment does not reach decide, the launcher or git (PR-b plan 4.6)."""
 
     def test_polluted_process_environment_changes_nothing(self):
         r = Repo(self.tmp, "iso")
@@ -830,10 +857,7 @@ class TestS9Isolation(Tmp):
                     ci_scope.run_decision(clean, dict(r.env), runner)
                 self.assertEqual(runner.calls, [], value)  # S6 (docs only: nothing started)
                 bindir = os.path.join(self.tmp, "bin-" + value)
-                os.makedirs(bindir)
-                with open(os.path.join(bindir, "mise"), "w") as f:
-                    f.write("#!/bin/sh\nexit 0\n")
-                os.chmod(os.path.join(bindir, "mise"), 0o755)
+                fake_tool(bindir, "mise")
                 os.symlink(sys.executable, os.path.join(bindir, "python3"))
                 env = dict(r.env, PATH=bindir + os.pathsep + r.env["PATH"])
                 p = subprocess.run(["bash", os.path.join(REPO, "scripts", "ci-scope.sh"), "--root", r.root], env=env,
@@ -845,9 +869,9 @@ class TestS9Isolation(Tmp):
 def real_py39_problems(record, read, digest_of):
     """Why `record` is not a usable record of a 3.9 run against the live files, or []."""
     problems = []
-    if set(record) != {"sha256", "date", "interpreter", "argv"}:
+    if set(record) != {"sha256", "date", "interpreter", "argv", "argv_change_set"}:
         return ["REAL_PY39_RUN keys are %s" % sorted(record)]
-    if sorted(record["sha256"]) != ["scripts/ci_paths.py", "scripts/ci_scope.py"]:
+    if sorted(record["sha256"]) != ["scripts/ci_change_set.py", "scripts/ci_paths.py", "scripts/ci_scope.py"]:
         return ["REAL_PY39_RUN sha256 keys are %s" % sorted(record["sha256"])]
     if not str(record["interpreter"]).startswith("3.9."):
         problems.append("REAL_PY39_RUN interpreter %r is not a 3.9 interpreter" % record["interpreter"])
@@ -876,7 +900,7 @@ class TestS11Py39Record(unittest.TestCase):
 
     def test_known_hits(self):
         # The live record's digest with one digit changed is red, naming that file.
-        for path in ("scripts/ci_paths.py", "scripts/ci_scope.py"):
+        for path in ("scripts/ci_paths.py", "scripts/ci_change_set.py", "scripts/ci_scope.py"):
             rec = dict(REAL_PY39_RUN, sha256=dict(REAL_PY39_RUN["sha256"]))
             d = rec["sha256"][path]
             rec["sha256"][path] = ("1" if d[0] != "1" else "2") + d[1:]

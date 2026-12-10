@@ -12,27 +12,29 @@ What it does:
 
 1. Reads the same filter file as the CI `changes` job (`.github/ci-paths.yml`) with the same reader
    and matcher (`scripts/ci_paths.py`), in two versions -- the working tree's and the one in
-   `refs/remotes/origin/main` -- and ORs their outputs per key (plan 4.2).
-2. Builds the local change set: the union of (1) the per-commit diffs of `<base>..HEAD`, each parent
-   edge counted only when the parent is `<base>` or a descendant of it, (2) the index, (3) the working
-   tree against `<base>`, (4) untracked files that are not ignored. `<base>` is the merge-base of HEAD
-   and `refs/remotes/origin/main`. It is a superset of the PR's file list for the same HEAD whatever the
-   age of the local `origin/main`, provided (P1) the commits that reached main after the last fetch
-   include no merge commit and (P2) main is not rewritten (plan 4.2). Anything that stops the argument
-   (a shallow clone, no `<base>` or more than one, a git command failing, an irregular name, an empty
-   set, an unreadable `origin/main` version of the filter) runs everything (FULL, one line says why).
-   A defect of the tree itself (the working tree's filter file missing, outside its grammar, or with
-   keys other than `GATED`'s) is red, and so is an `ELIDEX_CI_SCOPE` other than `full`: a person can
-   only widen the run (`mise run ci-full` sets `full`), never narrow it.
+   `refs/remotes/origin/main` -- and ORs their outputs per key (PR-b plan §4.2).
+2. Builds the local change set with `ci_change_set.change_set` (the one definition, shared with
+   `mise run doc`: the union of the commits' diffs against the merge-base with `refs/remotes/origin/main`,
+   the index, the working tree and the untracked files; its docstring gives the superset argument and
+   the cases that stop it). Anything that stops the argument, or an unreadable `origin/main` version of
+   the filter, runs everything (FULL, one line says why). A defect of the tree itself (the working
+   tree's filter file missing, outside its grammar, or with keys other than `GATED`'s) is red, and so is
+   an `ELIDEX_CI_SCOPE` other than `full`: a person can only widen the run (`mise run ci-full` sets
+   `full`), never narrow it.
 3. Runs the selected gated tasks as ONE child, `mise run <task> [::: <task>]`, through
    `ci_lock.run` (which forwards SIGINT / SIGTERM / SIGHUP to the child and waits). The child starts
    and ends inside the lock wrapper on green, on red and on SIGTERM to the wrapper; under SIGINT to
-   the whole process group a leaf can outlive the lock, as in the baseline (plan R6). It prints one
+   the whole process group a leaf can outlive the lock, as in the baseline (PR-b plan R6). It prints one
    line for every task it skips.
+
+After the decision line it prints one note line when `mise --version` is not the release named by
+`min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; the doc-scope plan,
+`2026-12-doc-changed-ci-scope-change-set`, §4.6). The note changes neither the exit status nor the decision. A `mise --version` that does not answer
+within `MISE_VERSION_TIMEOUT` seconds counts as unknown.
 
 `os.environ` is read in `main` only; `decide` and the functions below take `env` as an argument, so a
 `tools-test` member that inherits `ELIDEX_CI_SCOPE` from a shell or from `ci-full` is not affected
-(plan 4.6).
+(PR-b plan §4.6).
 
 Python 3.9 compatible, standard library only (the interpreter pin is checked by tools-test, not here).
 """
@@ -43,110 +45,23 @@ import subprocess
 import sys
 
 import ci_lock
-from ci_paths import FilterError, irregular, outputs, read_filters, read_filters_file
+from ci_change_set import BASE_REF, EXIT_RED, Full, InvocationError, change_set, git
+from ci_paths import FilterError, outputs, read_filters, read_filters_file
 
-SCOPE_ENV = "ELIDEX_CI_SCOPE"
 FILTER_FILE = ".github/ci-paths.yml"
-BASE_REF = "refs/remotes/origin/main"
 # (filter output, the task it gates). The order is the order of the child's argv. The names are
 # pinned against the live filter file's keys and `scripts/test_ci_scope_graph.py` (S8b).
 GATED = (("config", "deny"), ("rust", "ci-rust"))
-EXIT_RED = 2
-_OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# Seconds `mise --version` may take before the note treats the version as unknown (a test lowers it).
+MISE_VERSION_TIMEOUT = 5
 
 
 class TreeError(Exception):
     """A defect of the tree or of the invocation: red, nothing is started."""
 
 
-class Full(Exception):
-    """The change set cannot be trusted: run everything. `str(self)` is the reason."""
-
-
 def say(msg):
     print("ci-scope: " + msg, file=sys.stderr, flush=True)
-
-
-def git(root, args, env, ok=(0,)):
-    """`git -C root <args>`; returns (returncode, stdout bytes). A git that cannot start, or a status
-    outside `ok`, is `Full` (row 4)."""
-    argv = ["git", "-C", str(root)] + list(args)
-    try:
-        r = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-    except OSError as e:
-        raise Full("git cannot be started (%s: %s)" % (type(e).__name__, e))
-    if r.returncode not in ok:
-        detail = next((ln.strip() for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()), "")
-        raise Full("`git %s` exited %d%s" % (" ".join(args), r.returncode, ": " + detail[:200] if detail else ""))
-    return r.returncode, r.stdout
-
-
-def _lines(out):
-    return out.decode("utf-8", "surrogateescape").splitlines()
-
-
-def _nul_paths(out):
-    return {os.fsdecode(p) for p in out.split(b"\0") if p}
-
-
-def _object_lines(out, what):
-    """The lines of `out`, each a list of object names; any other word is `Full` (row 4)."""
-    rows = []
-    for line in _lines(out):
-        words = line.split()
-        if not words or not all(_OBJECT_NAME.fullmatch(w) for w in words):
-            raise Full("unexpected line in the output of %s: %r" % (what, line))
-        rows.append(words)
-    return rows
-
-
-def merge_base(root, env):
-    """The one merge-base of HEAD and `BASE_REF`, or `Full` (rows 4, 5, 6, 6a, 6b)."""
-    _, out = git(root, ["rev-parse", "--is-shallow-repository"], env)
-    shallow = out.decode("utf-8", "replace").strip()
-    if shallow == "true":
-        raise Full("shallow repository (the merge-base would not be trusted)")
-    if shallow != "false":
-        raise Full("`git rev-parse --is-shallow-repository` printed %r" % shallow)
-    rc, _ = git(root, ["rev-parse", "--verify", "--quiet", BASE_REF], env, ok=(0, 1))
-    if rc != 0:
-        raise Full("%s does not exist" % BASE_REF)
-    rc, out = git(root, ["merge-base", "--all", "HEAD", BASE_REF], env, ok=(0, 1))
-    bases = [w for w in out.decode("utf-8", "replace").split() if w]
-    if rc != 0 or not bases:
-        raise Full("HEAD and %s share no ancestor" % BASE_REF)
-    if len(bases) > 1:
-        raise Full("%d merge bases of HEAD and %s (the superset argument needs one)" % (len(bases), BASE_REF))
-    if not _OBJECT_NAME.fullmatch(bases[0]):
-        raise Full("`git merge-base` printed %r" % bases[0])
-    return bases[0]
-
-
-def committed_paths(root, base, env):
-    """The paths of the commits already made: for each commit `C` that `git rev-list --parents
-    --ancestry-path <base>..HEAD` lists and each parent `P` of it that is `<base>` or on that list, the
-    paths `git diff <P> <C>` lists. A commit of `<base>..HEAD` off the list has no parent there (a parent
-    in it would make the commit a descendant of `<base>`), so the one list gives every counted edge. `Full`
-    when a git command fails or the list has an unexpected line (row 4)."""
-    commits = _object_lines(git(root, ["rev-list", "--parents", "--ancestry-path", base + "..HEAD"], env)[1], "git rev-list")
-    within = {w[0] for w in commits}
-    within.add(base)
-    paths = set()
-    for commit, *parents in commits:
-        for parent in parents:
-            if parent in within:
-                paths |= _nul_paths(git(root, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", parent, commit], env)[1])
-    return paths
-
-
-def changed_paths(root, env):
-    """(the change set, the merge base). `Full` when it cannot be built; see the module docstring."""
-    base = merge_base(root, env)
-    paths = committed_paths(root, base, env)
-    paths |= _nul_paths(git(root, ["diff", "--cached", "--name-only", "--no-renames", "--no-relative", "-z", base], env)[1])
-    paths |= _nul_paths(git(root, ["diff", "--name-only", "--no-renames", "--no-relative", "-z", base], env)[1])
-    paths |= _nul_paths(git(root, ["ls-files", "--others", "--exclude-standard", "-z"], env)[1])
-    return paths, base
 
 
 def _key_problem(filters):
@@ -190,22 +105,14 @@ def decide(root, env):
 
     Returns {"full": bool, "outputs": {key: bool}, "reason": str, "n": int, "base": str}. Raises
     `TreeError` for the red rows."""
-    setting = env.get(SCOPE_ENV, "")
-    # The working-tree filter is read before the `full` short-circuit: a defective filter file is red under
+    # The working-tree filter is read before the change set: a defective filter file is red under
     # `ci-full` too.
     tree = tree_filters(root)
-    if setting == "full":
-        return _full("%s=full" % SCOPE_ENV)
-    if setting:
-        raise TreeError("%s=%r: the only accepted value is 'full' (a person can widen the run, never narrow it)" % (SCOPE_ENV, setting))
     try:
-        paths, base = changed_paths(root, env)
-        if not paths:
-            raise Full("the change set is empty")
-        for p in sorted(paths):
-            if irregular(p):
-                raise Full("irregular path %r (the matcher is not known to agree with the CI filter on it)" % p)
+        paths, base = change_set(root, env)
         main = main_filters(root, env)
+    except InvocationError as e:
+        raise TreeError(str(e))
     except Full as e:
         return _full(str(e))
     by_version = [outputs(f, paths) for f in (tree, main)]
@@ -243,9 +150,54 @@ def plan(d):
     return skips, tasks
 
 
-def run_decision(d, env, runner=ci_lock.run):
-    """Print the decision, then start the selected tasks as one child; return the exit status."""
+_MIN_VERSION = re.compile(r'^min_version[ \t]*=[ \t]*"([^"\n]+)"[ \t]*(?:#.*)?$', re.MULTILINE)
+
+
+def measured_mise_version(root):
+    """The top-level `min_version` of `mise.toml` (the release the graph was measured on), or None."""
+    try:
+        with open(os.path.join(str(root), "mise.toml"), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+    head = re.split(r"^\[", text, maxsplit=1, flags=re.MULTILINE)[0]
+    m = _MIN_VERSION.search(head)
+    return m.group(1) if m else None
+
+
+def running_mise_version(env):
+    """The first word of `mise --version`, or None when mise cannot be started, does not answer within
+    `MISE_VERSION_TIMEOUT`, fails or prints nothing."""
+    try:
+        r = subprocess.run(["mise", "--version"], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=MISE_VERSION_TIMEOUT, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    words = r.stdout.decode("utf-8", "replace").split()
+    return words[0] if r.returncode == 0 and words else None
+
+
+def mise_version_note(root, env):
+    """One line when the running mise is not the measured release (or either cannot be read), else None."""
+    measured, running = measured_mise_version(root), running_mise_version(env)
+    if measured is not None and running == measured:
+        return None
+    return (
+        "note: mise %s is not the release E1 was measured on (%s); J6 is unmeasured on it -- re-run E1 per PR-b plan §4.4 / R6"
+        % (running or "unknown", measured or "unknown")
+    )
+
+
+def announce(d, note):
+    """Print the decision line and the note, if any."""
     say(decision_line(d))
+    if note:
+        say(note)
+
+
+def run_decision(d, env, runner=ci_lock.run, note=None):
+    """Announce the decision, then start the selected tasks as one child; return the exit status."""
+    announce(d, note)
     skips, tasks = plan(d)
     for s in skips:
         say(s)
@@ -280,10 +232,11 @@ def main(args, environ, runner=ci_lock.run):
     except TreeError as e:
         say("ERROR: %s" % e)
         return EXIT_RED
+    note = mise_version_note(root, env)
     if only_print:
-        say(decision_line(d))
+        announce(d, note)
         return 0
-    return run_decision(d, env, runner)
+    return run_decision(d, env, runner, note)
 
 
 if __name__ == "__main__":

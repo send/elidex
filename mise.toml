@@ -72,9 +72,13 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 # magnitude — touching a single mid-graph crate (elidex-script-session)
 # triggers a 200-220s rebuild because every downstream crate's doc has
 # to be regenerated to re-resolve intra-doc links. For local pre-push
-# iteration we restrict rustdoc to the set of crates with uncommitted
-# changes (vs. HEAD): a single-crate edit drops the cost from ~220s
-# to ~16s. GitHub Actions documents every member on every PR — per
+# iteration we restrict rustdoc to the set of crates in the local change
+# set (the one `mise run ci` scopes by: commits since the merge-base with
+# origin/main, the index, the working tree, untracked files; see
+# `scripts/ci_change_set.py`). The whole workspace is documented when
+# that set is empty or untrusted, `ELIDEX_CI_SCOPE=full` (`ci-full`), or
+# a workspace-wide input changed (this file included: `RUSTDOCFLAGS`
+# below): a single-crate edit drops the cost from ~220s to ~16s. GitHub Actions documents every member on every PR — per
 # feature-profile row, private items included, in the `feature-profiles`
 # job of `.github/workflows/ci.yml` (not via this mise task) — so the
 # trade-off, missing a cross-crate intra-doc link break locally, is
@@ -87,7 +91,11 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 # contributors get a clear "bash: command not found" message if bash
 # is missing instead of a confusing partial-execute failure. Install
 # Git Bash / MSYS2 on Windows, or run the equivalent
-# `cargo doc -p <changed-crate>` manually.
+# `cargo doc -p <changed-crate>` manually. The script also needs the
+# interpreter that runs `scripts/ci_change_set.py` (the change set) on PATH
+# (the tracked-tool-config guard keeps its name out of this file); without
+# it the script stops with a `[doc] ... not found` message and does not
+# fall back to a full doc (use `mise run doc-full`).
 run = "bash scripts/doc-changed.sh"
 
 [tasks.doc-full]
@@ -207,7 +215,8 @@ hide = true
 # Reads `.github/ci-paths.yml` with the reader and matcher ci.yml's `changes` job is pinned to
 # (`scripts/ci_paths.py`), in the working tree's version and in `refs/remotes/origin/main`'s, and
 # starts `deny` (the `config` output) and/or `ci-rust` (the `rust` output) as ONE nested `mise run`.
-# It prints one line per task it skips. The change set is a superset of the PR's file list for the
+# It prints one line per task it skips. The change set (`scripts/ci_change_set.py`, the one definition,
+# which `mise run doc` shares) is a superset of the PR's file list for the
 # same HEAD, whatever the age of the local `origin/main` (the commits of <merge-base>..HEAD edge by
 # edge, the index, the working tree, untracked files; the argument assumes that no merge commit reached
 # main after the last fetch and that main is not rewritten). Anything that cannot be decided runs
