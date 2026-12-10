@@ -225,7 +225,7 @@ def main(argv):
     if argv[1:] and not check:
         raise SystemExit("usage: gen_fixtures.py [--check]")
     target = Path(__file__).resolve().parent / "fixtures.rs"
-    text = target.read_text()
+    text = target.read_text(encoding="utf-8", newline="")
     marker = "\n#[rustfmt::skip]\n"
     cut = text.index(marker) + 1
     body = "\n".join(render(const, build(name)) for const, name, _ in FIXTURES)
@@ -235,7 +235,7 @@ def main(argv):
             sys.stderr.write("%s differs from the generator's output\n" % target)
             return 1
         return 0
-    target.write_text(new)
+    target.write_text(new, encoding="utf-8", newline="")
     return 0
 
 

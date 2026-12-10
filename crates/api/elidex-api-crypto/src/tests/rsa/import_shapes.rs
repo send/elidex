@@ -195,8 +195,9 @@ fn fixtures_agree_with_the_rsa_crate() {
     // The fixtures come from an independent generator.  The crate, built with the
     // wide-prime policy (the one import uses), must accept every valid one: the
     // product of the primes is n and `d` inverts `e` modulo every `p_i - 1`.
+    // The check is the `.expect` below: the crate's `validate()` tests those two
+    // facts; primality comes only from the generator's Miller-Rabin.
     // (`K_POW2_2048` and `K0_2048` are not valid keys; only their `n` is used.)
-    use rsa::traits::PublicKeyParts;
     for fx in [
         &SMALL_512,
         &E3_1024,
@@ -211,18 +212,13 @@ fn fixtures_agree_with_the_rsa_crate() {
     ] {
         let uint = |h: &str| rsa::BoxedUint::from_be_slice_vartime(&hex(h));
         let primes = fx.primes.iter().map(|p| uint(p)).collect::<Vec<_>>();
-        let key = rsa::PrivateKey::from_components_with_wide_primes(
+        rsa::PrivateKey::from_components_with_wide_primes(
             uint(fx.n),
             uint(fx.e),
             uint(fx.d),
             primes,
         )
         .expect("the crate accepts the fixture");
-        assert_eq!(
-            key.n().as_ref().to_be_bytes_trimmed_vartime().as_ref(),
-            fx.n_bytes().as_slice(),
-            "n"
-        );
     }
 }
 

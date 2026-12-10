@@ -60,10 +60,11 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   上限の端) で modulusLength = 2048。(d) d の 1 bit を反転した JWK (d < n のまま) → DataError。
   **fixture の自己検査 `fixtures_agree_with_the_rsa_crate`** (`import_shapes.rs`、delta 3): oracle が crate と独立であることの裏側として、
   fixture が crate にとっても有効な鍵であることを確かめる。`SMALL_512` / `E3_1024` / `UNBALANCED_2048` / `MULTI3_2048` / `MULTI4_2048` /
-  `REC_E65537_2048` / `REC_E2P33M1_2048` / `WIDE_K_2048` / `SHORT_D_1024` の 9 つを、import と同じ wide の方針
-  (`PrivateKey::from_components_with_wide_primes(n, e, d, primes)`) で組んで `expect` し (積 = n、各 p_i − 1 で d が e の逆元)、組んだ鍵の n が
-  fixture の n と等しいことを assert する。`K_POW2_2048` / `K0_2048` は有効な鍵でない (n だけを使う) ので除く。`BIG_12288` (有効な鍵) は
-  この一覧に無く、T-big-verify の import と sign / verify で crate を通る。
+  `REC_E65537_2048` / `REC_E2P33M1_2048` / `WIDE_K_2048` / `SHORT_D_1024` / `BIG_12288` の 10 個を、import と同じ wide の方針
+  (`PrivateKey::from_components_with_wide_primes(n, e, d, primes)`) で組んで `expect` する。検査は `expect` 自体で、crate の `validate()` が
+  積 = n と、d が各 p_i − 1 を法として e の逆元であることを確かめる (素数性は generator の Miller–Rabin だけが保つ)。n の一致は組み方から
+  自明なので assert しない。`K_POW2_2048` / `K0_2048` は有効な鍵でない (n だけを使う) ので除く。`BIG_12288` は T-big-verify の import と
+  sign / verify でも crate を通り、この test でも `from_components_with_wide_primes` で組まれる。
 - **T-recover-schedule** (`recover.rs` の unit test。内側の関数 `recover_with_budget` が各分割の試行の回数を返す): (a) 数える seam の下で (u = 2, 3)、
   draw の数 = Σ 各分割の試行の回数 + u·T ≤ B_rec で、各分割では最後の試行だけが成功している (最初の成功で止まる)。(b) 最初の
   draw が g = 1 (必ず失敗) になる seam の下で、根の分割が 2 試行以上かかっても復元が成功する (1 回の失敗で葉にしない)。
