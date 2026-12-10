@@ -401,15 +401,11 @@ fn sign_returns_the_seams_error_at_every_draw() {
             .expect("import");
             // The number of draws of a successful signature.
             let total = std::cell::Cell::new(0u64);
-            let mut fill = seeded_fill(0xC4);
             sign(
                 sign_alg(variant, salt),
                 &private,
                 b"m",
-                |buf: &mut [u8]| {
-                    total.set(total.get() + 1);
-                    fill(buf)
-                },
+                counting_seeded(0xC4, &total),
             )
             .expect("counting sign");
             assert!(total.get() >= 1);
@@ -417,20 +413,11 @@ fn sign_returns_the_seams_error_at_every_draw() {
             fail_points.dedup();
             for fail_at in fail_points {
                 let calls = std::cell::Cell::new(0u64);
-                let mut fill = seeded_fill(0xC4);
-                let seam = &seam_error;
                 let err = sign(
                     sign_alg(variant, salt),
                     &private,
                     b"m",
-                    |buf: &mut [u8]| {
-                        calls.set(calls.get() + 1);
-                        if calls.get() == fail_at {
-                            Err(seam.clone())
-                        } else {
-                            fill(buf)
-                        }
-                    },
+                    failing_at(0xC4, fail_at, &seam_error, &calls),
                 )
                 .expect_err("a failing seam yields no signature");
                 assert_eq!(

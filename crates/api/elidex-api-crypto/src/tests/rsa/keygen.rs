@@ -116,13 +116,12 @@ fn floor_keygen_succeeds() {
         vec![0x01, 0xFF, 0xFF, 0xFF, 0xFF], // 2^33 - 1
         vec![0xC0, 0xCF, 0xD7, 0x97],       // 3*5*7*11*13*17*19*23*29
     ] {
-        let mut raw = RawAlgorithm::from_name(RsaVariant::RsassaPkcs1V15.canonical_name());
-        raw.modulus_length = Some(1024);
-        raw.public_exponent = Some(exponent.clone());
-        raw.hash = Some(Box::new(RawAlgorithm::from_name(
-            HashAlgorithm::Sha256.canonical_name(),
-        )));
-        let alg = normalize(Operation::GenerateKey, raw).expect("normalizes");
+        let alg = keygen_alg_exp(
+            RsaVariant::RsassaPkcs1V15,
+            1024,
+            &exponent,
+            HashAlgorithm::Sha256,
+        );
         let result = generate_key(
             alg,
             true,
@@ -198,12 +197,8 @@ fn generate_floor_is_1023_rejected_1024_accepted() {
 fn generate_with_draw_budget_one_is_exhausted_after_one_draw() {
     // T-budget-exhausted: budget 1 → the budget's OperationError, the seam is
     // called exactly once (the second draw fails without reaching it).
-    let calls = std::cell::Cell::new(0u32);
-    let mut fill = seeded_fill(5);
-    let counting = |buf: &mut [u8]| {
-        calls.set(calls.get() + 1);
-        fill(buf)
-    };
+    let calls = std::cell::Cell::new(0u64);
+    let counting = counting_seeded(5, &calls);
     let err = crate::rsa::generate_with_draw_budget(
         RsaVariant::RsassaPkcs1V15,
         1024,

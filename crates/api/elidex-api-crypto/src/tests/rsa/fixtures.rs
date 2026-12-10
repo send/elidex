@@ -36,6 +36,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 
+use super::hex;
 use crate::{JsonWebKey, RsaOtherPrimesInfo};
 
 /// One fixed key: every value is big-endian hex without a `0x` prefix, minimal
@@ -51,14 +52,6 @@ pub(super) struct Fx {
     pub(super) qi: &'static str,
     /// `(r, d, t)` for each prime beyond the second.
     pub(super) oth: &'static [(&'static str, &'static str, &'static str)],
-}
-
-/// Hex → big-endian bytes (the digit count is even by construction).
-pub(super) fn hex(s: &str) -> Vec<u8> {
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex digit"))
-        .collect()
 }
 
 /// A minimal big-endian copy (leading zero octets dropped; zero is empty).

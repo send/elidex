@@ -1,5 +1,5 @@
 //! Measurement harness for the rsa 0.10 migration plan §6 (M-a, M-b, M-c, M-d;
-//! M-e lives in `rsa/recover.rs`, next to the private recovery function).
+//! M-e is `measure_recovery_time`, the last test here).
 //!
 //! Every test here is `#[ignore]`: it measures, it asserts only what a
 //! measurement needs to stay meaningful.  Run in release:
@@ -23,6 +23,7 @@ use sha2::Sha256;
 use super::*;
 use crate::ops::{export_key, sign};
 use crate::rng::TryClosureRng;
+use crate::rsa::recover::{recover_with_budget, recovery_draw_budget};
 
 /// `e = 3`, `65537`, `2^33 − 1` and `3·5·7·…·29` (the plan's M-b set).
 const EXPONENTS: [(&str, &[u8]); 4] = [
@@ -40,35 +41,14 @@ fn ed() -> Vec<KeyUsage> {
     vec![KeyUsage::Encrypt, KeyUsage::Decrypt]
 }
 
-fn median_f64(values: &mut [f64]) -> f64 {
-    values.sort_by(f64::total_cmp);
-    let mid = values.len() / 2;
-    if values.len() % 2 == 1 {
-        values[mid]
-    } else {
-        f64::midpoint(values[mid - 1], values[mid])
-    }
-}
-
-fn median_u64(values: &mut [u64]) -> u64 {
-    values.sort_unstable();
-    let mid = values.len() / 2;
-    if values.len() % 2 == 1 {
-        values[mid]
-    } else {
-        u64::midpoint(values[mid - 1], values[mid])
-    }
-}
-
 /// A seeded seam that counts its calls and the bytes it fills.
-fn counting_seeded<'a>(
+fn counting_bytes_seeded<'a>(
     seed: u64,
     calls: &'a Cell<u64>,
     bytes: &'a Cell<u64>,
 ) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + 'a {
-    let mut fill = seeded_fill(seed);
+    let mut fill = counting_seeded(seed, calls);
     move |buf| {
-        calls.set(calls.get() + 1);
         bytes.set(bytes.get() + buf.len() as u64);
         fill(buf)
     }
@@ -86,7 +66,7 @@ fn generate_once(ml: u32, e: &[u8], seed: u64) -> (u64, u64, f64) {
         HashAlgorithm::Sha256,
         true,
         &[KeyUsage::Sign, KeyUsage::Verify],
-        counting_seeded(seed, &calls, &bytes),
+        counting_bytes_seeded(seed, &calls, &bytes),
         u64::MAX,
     );
     let ms = start.elapsed().as_secs_f64() * 1e3;
@@ -112,8 +92,8 @@ fn measure_draws(ml: u32, e_name: &str, e: &[u8], seeds: u64) {
     let max_bytes = *bytes.iter().max().expect("seeds > 0");
     let max_ms = millis.iter().copied().fold(0.0, f64::max);
     println!(
-        "M-b ml={ml} e={e_name} seeds={seeds} draws_max={max_draws} draws_median={} bytes_max={max_bytes} ms_max={max_ms:.1} ms_median={:.1}",
-        median_u64(&mut draws),
+        "M-b ml={ml} e={e_name} seeds={seeds} draws_max={max_draws} draws_median={:.1} bytes_max={max_bytes} ms_max={max_ms:.1} ms_median={:.1}",
+        median_f64(&mut draws.iter().map(|&d| f64::from(u32::try_from(d).expect("draws fit u32"))).collect::<Vec<_>>()),
         median_f64(&mut millis),
     );
 }
@@ -176,7 +156,7 @@ fn measure_draws_ml8192_e_primorial() {
 fn measure_draw_count_equals_seam_calls() {
     let calls = Cell::new(0);
     let bytes = Cell::new(0);
-    let mut fill = counting_seeded(1000, &calls, &bytes);
+    let mut fill = counting_bytes_seeded(1000, &calls, &bytes);
     let mut rng = TryClosureRng::with_draw_budget(&mut fill, u64::MAX);
     let key = PrivateKey::new_with_exp(&mut rng, 1024, BoxedUint::from(65537u64)).expect("keygen");
     drop(key);
@@ -185,13 +165,13 @@ fn measure_draw_count_equals_seam_calls() {
     let n = calls.get();
     let again = Cell::new(0);
     let again_bytes = Cell::new(0);
-    let mut fill = counting_seeded(1000, &again, &again_bytes);
+    let mut fill = counting_bytes_seeded(1000, &again, &again_bytes);
     let mut rng = TryClosureRng::with_draw_budget(&mut fill, n);
     PrivateKey::new_with_exp(&mut rng, 1024, BoxedUint::from(65537u64))
         .expect("budget == draws succeeds");
     let again = Cell::new(0);
     let again_bytes = Cell::new(0);
-    let mut fill = counting_seeded(1000, &again, &again_bytes);
+    let mut fill = counting_bytes_seeded(1000, &again, &again_bytes);
     let mut rng = TryClosureRng::with_draw_budget(&mut fill, n - 1);
     assert!(PrivateKey::new_with_exp(&mut rng, 1024, BoxedUint::from(65537u64)).is_err());
     println!(
@@ -221,7 +201,7 @@ fn measure_floor_keygen_time() {
             alg,
             true,
             vec![KeyUsage::Sign, KeyUsage::Verify],
-            counting_seeded(7, &calls, &bytes),
+            counting_bytes_seeded(7, &calls, &bytes),
         );
         let ms = start.elapsed().as_secs_f64() * 1e3;
         assert!(result.is_ok(), "e = {e:02x?}: {:?}", result.err());
@@ -348,6 +328,71 @@ fn measure_sign_latency_half_vs_wide() {
             "M-d ml={ml} signs={SIGNS} half_median_ms={half_ms:.3} wide_median_ms={wide_ms:.3} ratio_wide_over_half={:.3} ops_sign_median_ms={:.3}",
             wide_ms / half_ms,
             median_f64(&mut production),
+        );
+    }
+}
+
+/// A big-endian hex string as a `BoxedUint`.
+fn uint(hex_str: &str) -> BoxedUint {
+    BoxedUint::from_be_slice_vartime(&hex(hex_str))
+}
+
+/// M-e (plan §6, PM 1594 condition (3)): the time of `recover_with_budget`
+/// (the production budget, release) for keys given as JSON in the file named
+/// by `ELIDEX_RSA_MEASURE_KEYS`: `{name: {n, e, d, primes}}`, every value a
+/// big-endian hex string (`primes` sorted descending).  `ELIDEX_RSA_MEASURE_ONLY`
+/// (comma-separated names) selects keys, `ELIDEX_RSA_MEASURE_RUNS` the
+/// number of runs per key (seed `5000 + i`).  Asserts the primes come back.
+#[test]
+#[ignore = "measurement (plan §6 M-e); needs ELIDEX_RSA_MEASURE_KEYS"]
+fn measure_recovery_time() {
+    let path = std::env::var("ELIDEX_RSA_MEASURE_KEYS").expect("ELIDEX_RSA_MEASURE_KEYS");
+    let only = std::env::var("ELIDEX_RSA_MEASURE_ONLY").ok();
+    let runs: u64 = std::env::var("ELIDEX_RSA_MEASURE_RUNS")
+        .ok()
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(8);
+    let keys: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("keys file"))
+            .expect("keys JSON");
+    for (name, key) in keys.as_object().expect("object") {
+        if only
+            .as_deref()
+            .is_some_and(|only| !only.split(',').any(|o| o == name))
+        {
+            continue;
+        }
+        let field = |k: &str| uint(key[k].as_str().expect("hex field"));
+        let (n, e, d) = (field("n"), field("e"), field("d"));
+        let expected: Vec<BoxedUint> = key["primes"]
+            .as_array()
+            .expect("primes")
+            .iter()
+            .map(|p| uint(p.as_str().expect("hex")))
+            .collect();
+        let budget = recovery_draw_budget(n.bit_width_vartime());
+        let mut millis = Vec::new();
+        for i in 0..runs {
+            let calls = Cell::new(0);
+            let mut fill = counting_seeded(5000 + i, &calls);
+            let start = std::time::Instant::now();
+            let recovery = recover_with_budget(&n, &e, &d, &mut fill, budget).expect("recovers");
+            let ms = start.elapsed().as_secs_f64() * 1e3;
+            assert_eq!(recovery.primes.len(), expected.len());
+            assert!(recovery.primes.iter().zip(&expected).all(|(a, b)| a == b));
+            println!(
+                "M-e-run name={name} run={i} ms={ms:.1} draws={} budget={budget} split_trials={:?}",
+                calls.get(),
+                recovery.split_trials
+            );
+            millis.push(ms);
+        }
+        let median = median_f64(&mut millis);
+        println!(
+            "M-e name={name} n_bits={} primes={} runs={runs} ms_median={median:.1} ms_max={:.1}",
+            n.bit_width_vartime(),
+            expected.len(),
+            millis[millis.len() - 1]
         );
     }
 }

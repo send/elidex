@@ -627,30 +627,16 @@ fn oaep_import_below_minimum_modulus_is_not_supported() {
     };
 
     let pkcs8 = expect_raw(export_key(KeyFormat::Pkcs8, &private_1024).expect("PKCS#8 export"));
-    let err = import_key(
-        KeyFormat::Pkcs8,
-        import_alg(RsaVariant::RsaOaep, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Decrypt],
-        KeyData::Raw(pkcs8),
-        crate::tests::rsa::panicking_fill,
-    )
-    .expect_err("a sub-2048 RSA-OAEP private import is rejected");
+    let err = import_der(RsaVariant::RsaOaep, KeyFormat::Pkcs8, pkcs8)
+        .expect_err("a sub-2048 RSA-OAEP private import is rejected");
     assert!(
         matches!(err, AlgorithmError::NotSupported(_)),
         "pkcs8 {err:?}"
     );
 
     let spki = expect_raw(export_key(KeyFormat::Spki, &public_1024).expect("SPKI export"));
-    let err = import_key(
-        KeyFormat::Spki,
-        import_alg(RsaVariant::RsaOaep, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Encrypt],
-        KeyData::Raw(spki),
-        crate::tests::rsa::panicking_fill,
-    )
-    .expect_err("a sub-2048 RSA-OAEP public import is rejected");
+    let err = import_der(RsaVariant::RsaOaep, KeyFormat::Spki, spki)
+        .expect_err("a sub-2048 RSA-OAEP public import is rejected");
     assert!(
         matches!(err, AlgorithmError::NotSupported(_)),
         "spki {err:?}"
@@ -732,12 +718,6 @@ fn oaep_import_of_a_multi_prime_key_is_not_supported_and_signing_keys_are_accept
 /// calls, and `.decrypt(` / `.decrypt_blinded(` in a file that names the crate's
 /// `PrivateKey`.
 fn rsa_crate_decrypt_or_unblinded_sign_markers(text: &str) -> Vec<&'static str> {
-    fn word_before(line: &str, at: usize) -> bool {
-        line[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-    }
     let mut found = Vec::new();
     let mut names_private_key = false;
     let mut calls_decrypt = false;
@@ -795,28 +775,6 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
     // The markers are rsa-crate-specific: aws-lc-rs decrypts on
     // `OaepPrivateDecryptingKey::decrypt`, a key that is not the crate's
     // `PrivateKey`, so the backend never false-matches.
-    fn scan(dir: &std::path::Path, src: &std::path::Path) {
-        for entry in std::fs::read_dir(dir).expect("read src dir") {
-            let path = entry.expect("dir entry").path();
-            if path.is_dir() {
-                if path != src.join("tests") {
-                    scan(&path, src);
-                }
-            } else if path.extension() == Some(std::ffi::OsStr::new("rs")) {
-                let body = std::fs::read_to_string(&path).expect("read .rs source");
-                let found = rsa_crate_decrypt_or_unblinded_sign_markers(&body);
-                assert!(
-                    found.is_empty(),
-                    "{found:?} in {}: rsa-crate decryption or an rng-less signature — \
-                     RSA-OAEP decryption must stay on the constant-time aws-lc-rs backend \
-                     (plan D5, `#11-rsa-oaep-backend-reunify`) and signing must blind \
-                     (`sign_with_rng`, plan D3)",
-                    path.display(),
-                );
-            }
-        }
-    }
-
     // Control: every marker class is detected in a synthetic line, and the
     // allowed forms are not.
     for (sample, marker) in [
@@ -865,5 +823,14 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
     );
 
     // (negative) no rsa-crate private-key decryption or rng-less signature in src.
-    scan(&src, &src);
+    for (path, body) in source_files() {
+        let found = rsa_crate_decrypt_or_unblinded_sign_markers(&body);
+        assert!(
+            found.is_empty(),
+            "{found:?} in {path}: rsa-crate decryption or an rng-less signature — \
+             RSA-OAEP decryption must stay on the constant-time aws-lc-rs backend \
+             (plan D5, `#11-rsa-oaep-backend-reunify`) and signing must blind \
+             (`sign_with_rng`, plan D3)",
+        );
+    }
 }

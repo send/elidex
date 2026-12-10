@@ -8,50 +8,15 @@
 //! built by the independent writer there, never by the code under test.
 
 use super::fixtures::{
-    b64h, b64u, hex, minimal, pkcs8_wrap, rsa_private_key_der, spki_der, Fx, BIG_12288, E3_1024,
+    b64h, b64u, minimal, pkcs8_wrap, rsa_private_key_der, spki_der, Fx, BIG_12288, E3_1024,
     K0_2048, K_POW2_2048, MULTI3_2048, MULTI4_2048, OID_RSASSA_PSS, OID_RSA_ENCRYPTION,
     REC_E2P33M1_2048, REC_E65537_2048, SHORT_D_1024, SMALL_512, UNBALANCED_2048, WIDE_K_2048,
 };
 use super::*;
-use crate::key::KeyAlgorithm;
 use crate::ops::{export_key, sign, verify};
-
-type Import = Result<CryptoKeyData, AlgorithmError>;
 
 /// Sets one JWK member to a value.
 type SetMember = fn(&mut JsonWebKey, String);
-
-fn private_usage(variant: RsaVariant) -> KeyUsage {
-    if variant == RsaVariant::RsaOaep {
-        KeyUsage::Decrypt
-    } else {
-        KeyUsage::Sign
-    }
-}
-
-fn public_usage(variant: RsaVariant) -> KeyUsage {
-    if variant == RsaVariant::RsaOaep {
-        KeyUsage::Encrypt
-    } else {
-        KeyUsage::Verify
-    }
-}
-
-fn import_der(variant: RsaVariant, format: KeyFormat, der: Vec<u8>) -> Import {
-    let usage = if format == KeyFormat::Pkcs8 {
-        private_usage(variant)
-    } else {
-        public_usage(variant)
-    };
-    import_key(
-        format,
-        import_alg(variant, HashAlgorithm::Sha256),
-        true,
-        vec![usage],
-        KeyData::Raw(der),
-        panicking_fill,
-    )
-}
 
 fn import_pkcs8(der: Vec<u8>) -> Import {
     import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Pkcs8, der)
@@ -59,38 +24,6 @@ fn import_pkcs8(der: Vec<u8>) -> Import {
 
 fn import_spki(der: Vec<u8>) -> Import {
     import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Spki, der)
-}
-
-fn import_jwk_with(
-    variant: RsaVariant,
-    jwk: JsonWebKey,
-    fill: impl FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
-) -> Import {
-    let usage = if jwk.d.is_some() {
-        private_usage(variant)
-    } else {
-        public_usage(variant)
-    };
-    import_key(
-        KeyFormat::Jwk,
-        import_alg(variant, HashAlgorithm::Sha256),
-        true,
-        vec![usage],
-        KeyData::Jwk(Box::new(jwk)),
-        fill,
-    )
-}
-
-/// A JWK import that never draws (a draw panics).
-fn import_jwk(jwk: JsonWebKey) -> Import {
-    import_jwk_with(RsaVariant::RsassaPkcs1V15, jwk, panicking_fill)
-}
-
-fn modulus_length(key: &CryptoKeyData) -> u32 {
-    match &key.algorithm {
-        KeyAlgorithm::Rsa { modulus_length, .. } => *modulus_length,
-        other => panic!("not an RSA key: {other:?}"),
-    }
 }
 
 fn export_pkcs8(key: &CryptoKeyData) -> Vec<u8> {
@@ -166,24 +99,6 @@ fn assert_jwk_is(jwk: &JsonWebKey, fx: &Fx) {
         .map(|&(r, d, t)| (b64h(r), b64h(d), b64h(t)))
         .collect();
     assert_eq!(oth_triples(jwk), want, "oth");
-}
-
-/// A seam that returns `error` on its `fail_at`-th call (1-based) and fills from
-/// a seeded stream before; `calls` counts every call.
-fn failing_at<'a>(
-    fail_at: u64,
-    error: &'a AlgorithmError,
-    calls: &'a std::cell::Cell<u64>,
-) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + 'a {
-    let mut fill = seeded_fill(0x77);
-    move |buf| {
-        calls.set(calls.get() + 1);
-        if calls.get() == fail_at {
-            Err(error.clone())
-        } else {
-            fill(buf)
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -419,7 +334,7 @@ fn recover_seam_failure_is_the_seams_own_error() {
     let seam_error = AlgorithmError::Operation("OS CSPRNG failure (test)".into());
     for fail_at in [1u64, 2, 7] {
         let calls = std::cell::Cell::new(0);
-        let fill = failing_at(fail_at, &seam_error, &calls);
+        let fill = failing_at(0x77, fail_at, &seam_error, &calls);
         let err = import_jwk_with(
             RsaVariant::RsassaPkcs1V15,
             E3_1024.jwk_private_without_crt(),
@@ -808,40 +723,12 @@ fn exponent_cap_boundary_is_the_same_on_every_import_path() {
 // T-trip-decode
 // ---------------------------------------------------------------------------
 
-/// Every `.rs` file under `dir` except `src/tests/`, as (path relative to `src`,
-/// text).
-fn source_files(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
-    for entry in std::fs::read_dir(dir).expect("read src dir") {
-        let path = entry.expect("dir entry").path();
-        if path.is_dir() {
-            if path == root.join("tests") {
-                continue;
-            }
-            source_files(&path, root, out);
-        } else if path.extension() == Some(std::ffi::OsStr::new("rs")) {
-            let rel = path
-                .strip_prefix(root)
-                .expect("under src")
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.push((rel, std::fs::read_to_string(&path).expect("read source")));
-        }
-    }
-}
-
-fn is_ident_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// The name after the first `fn ` token of `line`, if it declares a function.
 fn declared_fn(line: &str) -> Option<String> {
     let mut rest = line;
     let mut offset = 0;
     while let Some(i) = rest.find("fn ") {
-        let before_ok = line[..offset + i]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !is_ident_char(c));
+        let before_ok = word_before(line, offset + i);
         let name: String = rest[i + 3..]
             .chars()
             .take_while(|&c| is_ident_char(c))
@@ -858,12 +745,7 @@ fn declared_fn(line: &str) -> Option<String> {
 /// Occurrences of `needle` followed by the rest of the identifier (`\w*`).
 fn identifiers_starting_with(line: &str, needle: &str) -> Vec<String> {
     line.match_indices(needle)
-        .filter(|(i, _)| {
-            line[..*i]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !is_ident_char(c))
-        })
+        .filter(|&(i, _)| word_before(line, i))
         .map(|(i, _)| {
             line[i..]
                 .chars()
@@ -887,9 +769,7 @@ fn decode_constructors_and_the_exponent_cap_have_one_home_each() {
     // comes from the slice length is called in exactly two functions, each once;
     // the exponent cap's constant appears only inside `exceeds_max_pub_exponent`.
     // A hit elsewhere bypasses the stripped-slice bound (D7 "長さの上限").
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    source_files(&root, &root, &mut files);
+    let files = source_files();
     assert!(files.len() > 10, "the scan reads the source tree");
 
     // (a) constructors: (file, fn, identifier).

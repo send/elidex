@@ -25,12 +25,14 @@
 //! - `sign_verify` — RSASSA / RSA-PSS sign / verify, blinding, salt-length and
 //!   cross-hash boundaries.
 
+use std::cell::Cell;
+
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 
 use crate::algorithm::RsaVariant;
 use crate::error::AlgorithmError;
 use crate::hash::HashAlgorithm;
-use crate::key::KeyUsage;
+use crate::key::{KeyAlgorithm, KeyMaterial, KeyType, KeyUsage};
 use crate::ops::{generate_key, import_key, ExportedKey, GeneratedKey, KeyData, KeyFormat};
 use crate::{normalize, CryptoKeyData, JsonWebKey, NormalizedAlgorithm, Operation, RawAlgorithm};
 
@@ -42,9 +44,20 @@ mod oaep;
 mod roundtrip;
 mod sign_verify;
 
+/// The outcome of an import.
+type Import = Result<CryptoKeyData, AlgorithmError>;
+
+/// Hex → big-endian bytes (the digit count is even by construction).
+pub(crate) fn hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex digit"))
+        .collect()
+}
+
 /// A deterministic `fill_random` closure (a seeded ChaCha20 CSPRNG) for
 /// reproducible RSA key generation — valid randomness without OS entropy.
-fn seeded_fill(seed: u64) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> {
+pub(crate) fn seeded_fill(seed: u64) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> {
     let mut rng = rand_chacha::ChaCha20Rng::seed_from_u64(seed);
     move |buf| {
         rng.fill_bytes(buf);
@@ -74,6 +87,50 @@ fn keygen_alg_exp(
     normalize(Operation::GenerateKey, raw).expect("RSA keygen algorithm normalizes")
 }
 
+/// A [`seeded_fill`] that counts its calls (each call is one draw of the
+/// adapter, so `calls` is the draw count).
+pub(crate) fn counting_seeded(
+    seed: u64,
+    calls: &Cell<u64>,
+) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + '_ {
+    let mut fill = seeded_fill(seed);
+    move |buf| {
+        calls.set(calls.get() + 1);
+        fill(buf)
+    }
+}
+
+/// A seeded seam that returns `error` on its `fail_at`-th call (1-based) and
+/// fills from [`seeded_fill`]`(seed)` before; `calls` counts every call.
+fn failing_at<'a>(
+    seed: u64,
+    fail_at: u64,
+    error: &'a AlgorithmError,
+    calls: &'a Cell<u64>,
+) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + 'a {
+    let mut fill = seeded_fill(seed);
+    move |buf| {
+        calls.set(calls.get() + 1);
+        if calls.get() == fail_at {
+            Err(error.clone())
+        } else {
+            fill(buf)
+        }
+    }
+}
+
+/// The median of `values` (sorted in place; the mean of the two middle values
+/// for an even count).
+fn median_f64(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        f64::midpoint(values[mid - 1], values[mid])
+    }
+}
+
 /// A `fill_random` that panics: any draw is a test failure.  A test that hands
 /// it to `generate_key` / `import_key` with input that must be rejected (or that
 /// needs no randomness) fails at once if a check regresses and the rsa crate or
@@ -100,23 +157,77 @@ fn verify_alg(variant: RsaVariant, salt_length: Option<u32>) -> NormalizedAlgori
     normalize(Operation::Verify, raw).expect("RSA verify algorithm normalizes")
 }
 
-/// Generate a `(public, private)` RSA key pair at 2048 bits over a fixed seed.
+/// The canonical `(SPKI, PKCS#8)` DER of the 2048-bit key every
+/// [`generate_pair`] caller shares: the prime search is a deterministic function
+/// of the seed, so it runs once (RSASSA-PKCS1-v1_5 / SHA-256, seed `0x5A`) and
+/// each variant imports the same key material.
+fn shared_pair_der() -> &'static (Vec<u8>, Vec<u8>) {
+    static DER: std::sync::OnceLock<(Vec<u8>, Vec<u8>)> = std::sync::OnceLock::new();
+    DER.get_or_init(|| {
+        let GeneratedKey::Pair { public, private } = generate_key(
+            keygen_alg(RsaVariant::RsassaPkcs1V15, 2048, HashAlgorithm::Sha256),
+            true,
+            vec![KeyUsage::Sign, KeyUsage::Verify],
+            seeded_fill(0x5A),
+        )
+        .unwrap() else {
+            panic!("RSA generateKey yields a key pair");
+        };
+        let (
+            KeyMaterial::Rsa {
+                public_spki_der, ..
+            },
+            KeyMaterial::Rsa {
+                private_pkcs8_der: Some(private_pkcs8_der),
+                ..
+            },
+        ) = (public.material, private.material)
+        else {
+            panic!("RSA key material");
+        };
+        (public_spki_der, private_pkcs8_der)
+    })
+}
+
+/// A `(public, private)` RSA key pair at 2048 bits over a fixed seed, with the
+/// usage split of `generateKey(usages)` (each half keeps the usages valid for
+/// it).
+// The by-value `usages` mirrors `generate_key`'s signature, which every call site was written against.
+#[allow(clippy::needless_pass_by_value)]
 fn generate_pair(
     variant: RsaVariant,
     hash: HashAlgorithm,
     usages: Vec<KeyUsage>,
 ) -> (CryptoKeyData, CryptoKeyData) {
-    match generate_key(
-        keygen_alg(variant, 2048, hash),
-        true,
-        usages,
-        seeded_fill(0x5A),
+    let (spki, pkcs8) = shared_pair_der();
+    let half = |key_type| {
+        usages
+            .iter()
+            .copied()
+            .filter(|u| {
+                if variant == RsaVariant::RsaOaep {
+                    u.is_rsa_oaep_usage(key_type)
+                } else {
+                    u.is_rsa_sign_usage(key_type)
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let import = |format, key_type, der: &[u8]| {
+        import_key(
+            format,
+            import_alg(variant, hash),
+            true,
+            half(key_type),
+            KeyData::Raw(der.to_vec()),
+            panicking_fill,
+        )
+        .expect("the shared key imports")
+    };
+    (
+        import(KeyFormat::Spki, KeyType::Public, spki),
+        import(KeyFormat::Pkcs8, KeyType::Private, pkcs8),
     )
-    .unwrap()
-    {
-        GeneratedKey::Pair { public, private } => (public, private),
-        GeneratedKey::Single(_) => panic!("RSA generateKey yields a key pair"),
-    }
 }
 
 fn expect_jwk(exported: ExportedKey) -> JsonWebKey {
@@ -133,30 +244,109 @@ fn expect_raw(exported: ExportedKey) -> Vec<u8> {
     }
 }
 
-/// Import a public JWK (usages = `verify`) and return the error.
-fn import_public_jwk_err(jwk: JsonWebKey) -> AlgorithmError {
-    import_key(
-        KeyFormat::Jwk,
-        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Verify],
-        KeyData::Jwk(Box::new(jwk)),
-        crate::tests::rsa::panicking_fill,
-    )
-    .expect_err("invalid JWK is rejected")
+fn private_usage(variant: RsaVariant) -> KeyUsage {
+    if variant == RsaVariant::RsaOaep {
+        KeyUsage::Decrypt
+    } else {
+        KeyUsage::Sign
+    }
 }
 
-/// Import a private JWK (usages = `sign`) and return the error.
-fn import_private_jwk_err(jwk: JsonWebKey) -> AlgorithmError {
+fn public_usage(variant: RsaVariant) -> KeyUsage {
+    if variant == RsaVariant::RsaOaep {
+        KeyUsage::Encrypt
+    } else {
+        KeyUsage::Verify
+    }
+}
+
+/// Import DER bytes (pkcs8 = private usage, otherwise public) over SHA-256.
+fn import_der(variant: RsaVariant, format: KeyFormat, der: Vec<u8>) -> Import {
+    let usage = if format == KeyFormat::Pkcs8 {
+        private_usage(variant)
+    } else {
+        public_usage(variant)
+    };
+    import_key(
+        format,
+        import_alg(variant, HashAlgorithm::Sha256),
+        true,
+        vec![usage],
+        KeyData::Raw(der),
+        panicking_fill,
+    )
+}
+
+/// Import a JWK (a private usage iff it has `d`) over SHA-256, drawing from `fill`.
+fn import_jwk_with(
+    variant: RsaVariant,
+    jwk: JsonWebKey,
+    fill: impl FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+) -> Import {
+    let usage = if jwk.d.is_some() {
+        private_usage(variant)
+    } else {
+        public_usage(variant)
+    };
     import_key(
         KeyFormat::Jwk,
-        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
+        import_alg(variant, HashAlgorithm::Sha256),
         true,
-        vec![KeyUsage::Sign],
+        vec![usage],
         KeyData::Jwk(Box::new(jwk)),
-        crate::tests::rsa::panicking_fill,
+        fill,
     )
-    .expect_err("invalid JWK is rejected")
+}
+
+/// An RSASSA-PKCS1-v1_5 JWK import that never draws (a draw panics).
+fn import_jwk(jwk: JsonWebKey) -> Import {
+    import_jwk_with(RsaVariant::RsassaPkcs1V15, jwk, panicking_fill)
+}
+
+fn modulus_length(key: &CryptoKeyData) -> u32 {
+    match &key.algorithm {
+        KeyAlgorithm::Rsa { modulus_length, .. } => *modulus_length,
+        other => panic!("not an RSA key: {other:?}"),
+    }
+}
+
+/// Every `.rs` file under `src/` except `src/tests/`, as (path relative to
+/// `src`, text) — the corpus of the source-scan tripwires.
+fn source_files() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("read src dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                if path != root.join("tests") {
+                    walk(&path, root, out);
+                }
+            } else if path.extension() == Some(std::ffi::OsStr::new("rs")) {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("under src")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, std::fs::read_to_string(&path).expect("read source")));
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&root, &root, &mut files);
+    files
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Whether `line[at..]` starts on a word boundary (the char before is not an
+/// identifier char).
+fn word_before(line: &str, at: usize) -> bool {
+    line[..at]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !is_ident_char(c))
 }
 
 fn rsa_jwk(members: &[(&str, &str)]) -> JsonWebKey {

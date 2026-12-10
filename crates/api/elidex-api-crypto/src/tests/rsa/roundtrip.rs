@@ -338,7 +338,10 @@ fn jwk_wrong_kty_is_data_error() {
         ..Default::default()
     };
     assert!(
-        matches!(import_public_jwk_err(jwk), AlgorithmError::Data(_)),
+        matches!(
+            import_jwk(jwk).expect_err("invalid JWK is rejected"),
+            AlgorithmError::Data(_)
+        ),
         "wrong kty must be a DataError"
     );
 }
@@ -347,12 +350,12 @@ fn jwk_wrong_kty_is_data_error() {
 fn jwk_public_missing_n_or_e_is_data_error() {
     // n missing.
     assert!(matches!(
-        import_public_jwk_err(rsa_jwk(&[("e", "AQAB")])),
+        import_jwk(rsa_jwk(&[("e", "AQAB")])).expect_err("invalid JWK is rejected"),
         AlgorithmError::Data(_)
     ));
     // e missing.
     assert!(matches!(
-        import_public_jwk_err(rsa_jwk(&[("n", "AQID")])),
+        import_jwk(rsa_jwk(&[("n", "AQID")])).expect_err("invalid JWK is rejected"),
         AlgorithmError::Data(_)
     ));
 }
@@ -362,7 +365,10 @@ fn jwk_private_partial_crt_members_is_data_error() {
     // `p` present without q / dp / dq / qi → all-or-nothing violation.
     let jwk = rsa_jwk(&[("n", "AQID"), ("e", "AQAB"), ("d", "AQID"), ("p", "AQ")]);
     assert!(
-        matches!(import_private_jwk_err(jwk), AlgorithmError::Data(_)),
+        matches!(
+            import_jwk(jwk).expect_err("invalid JWK is rejected"),
+            AlgorithmError::Data(_)
+        ),
         "a partial CRT member set must be a DataError"
     );
 }
@@ -372,7 +378,10 @@ fn jwk_private_inconsistent_d_is_data_error() {
     // n / e / d that do not form a valid RSA key → from_components rejects it.
     let jwk = rsa_jwk(&[("n", "AQID"), ("e", "AQAB"), ("d", "AQID")]);
     assert!(
-        matches!(import_private_jwk_err(jwk), AlgorithmError::Data(_)),
+        matches!(
+            import_jwk(jwk).expect_err("invalid JWK is rejected"),
+            AlgorithmError::Data(_)
+        ),
         "an inconsistent private key must be a DataError"
     );
 }
@@ -382,7 +391,10 @@ fn jwk_member_not_base64url_is_data_error() {
     // A `+` / `/` (standard base64, not URL-safe) in `n` → decode failure.
     let jwk = rsa_jwk(&[("n", "a+/b"), ("e", "AQAB")]);
     assert!(
-        matches!(import_public_jwk_err(jwk), AlgorithmError::Data(_)),
+        matches!(
+            import_jwk(jwk).expect_err("invalid JWK is rejected"),
+            AlgorithmError::Data(_)
+        ),
         "non-base64url members are a DataError"
     );
 }
@@ -444,7 +456,10 @@ fn jwk_non_minimal_base64urluint_is_data_error() {
     // leading-zero `n` ("AAEAAQ" = [0,1,0,1]) is malformed → DataError.
     let jwk = rsa_jwk(&[("n", "AAEAAQ"), ("e", "AQAB")]);
     assert!(
-        matches!(import_public_jwk_err(jwk), AlgorithmError::Data(_)),
+        matches!(
+            import_jwk(jwk).expect_err("invalid JWK is rejected"),
+            AlgorithmError::Data(_)
+        ),
         "a non-minimal Base64urlUInt must be a DataError"
     );
 }
@@ -468,15 +483,8 @@ fn jwk_d_only_recovers_the_primes() {
     jwk.dp = None;
     jwk.dq = None;
     jwk.qi = None;
-    let recovered = import_key(
-        KeyFormat::Jwk,
-        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Sign],
-        KeyData::Jwk(Box::new(jwk)),
-        seeded_fill(0xD0),
-    )
-    .expect("a CRT-less private JWK imports");
+    let recovered = import_jwk_with(RsaVariant::RsassaPkcs1V15, jwk, seeded_fill(0xD0))
+        .expect("a CRT-less private JWK imports");
     assert_eq!(recovered.material, private.material);
     let again = expect_jwk(export_key(KeyFormat::Jwk, &recovered).expect("jwk export"));
     assert_eq!(again, full);
@@ -493,7 +501,7 @@ fn jwk_d_not_below_n_is_data_error() {
     );
     let mut jwk = expect_jwk(export_key(KeyFormat::Jwk, &private).expect("jwk export"));
     jwk.d = jwk.n.clone();
-    let err = import_private_jwk_err(jwk);
+    let err = import_jwk(jwk).expect_err("invalid JWK is rejected");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
 }
 
@@ -513,19 +521,9 @@ fn der_modulus_with_a_leading_zero_octet_has_the_exact_modulus_length() {
         spki.windows(5).any(|w| w == [0x02, 0x82, 0x01, 0x01, 0x00]),
         "the DER modulus has a leading zero octet"
     );
-    let imported = import_key(
-        KeyFormat::Spki,
-        import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Verify],
-        KeyData::Raw(spki),
-        crate::tests::rsa::panicking_fill,
-    )
-    .expect("spki import");
-    let crate::key::KeyAlgorithm::Rsa { modulus_length, .. } = imported.algorithm else {
-        panic!("RSA key");
-    };
-    assert_eq!(modulus_length, 2048);
+    let imported =
+        import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Spki, spki).expect("spki import");
+    assert_eq!(modulus_length(&imported), 2048);
 }
 
 #[test]
@@ -556,23 +554,16 @@ fn modulus_length_is_the_exact_bit_length_for_widths_off_the_limb_grid() {
             e: Some(b64u(&e)),
             ..Default::default()
         };
-        for (path, format, data) in [
-            ("spki", KeyFormat::Spki, KeyData::Raw(spki)),
-            ("jwk", KeyFormat::Jwk, KeyData::Jwk(Box::new(jwk))),
+        for (path, imported) in [
+            (
+                "spki",
+                import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Spki, spki),
+            ),
+            ("jwk", import_jwk(jwk)),
         ] {
-            let imported = import_key(
-                format,
-                import_alg(RsaVariant::RsassaPkcs1V15, HashAlgorithm::Sha256),
-                true,
-                vec![KeyUsage::Verify],
-                data,
-                crate::tests::rsa::panicking_fill,
-            )
-            .unwrap_or_else(|err| panic!("{bits}-bit {path} import: {err:?}"));
-            let crate::key::KeyAlgorithm::Rsa { modulus_length, .. } = imported.algorithm else {
-                panic!("RSA key");
-            };
-            assert_eq!(modulus_length, bits, "{path}");
+            let imported =
+                imported.unwrap_or_else(|err| panic!("{bits}-bit {path} import: {err:?}"));
+            assert_eq!(modulus_length(&imported), bits, "{path}");
         }
     }
 }
@@ -591,7 +582,7 @@ fn jwk_private_exponent_over_cap_is_not_supported_before_any_other_check() {
     let mut without_crt = fx.jwk_private_without_crt();
     without_crt.e = Some(b64u(&over));
     for (row, jwk) in [("with CRT", with_crt), ("without CRT", without_crt)] {
-        let err = import_private_jwk_err(jwk);
+        let err = import_jwk(jwk).expect_err("invalid JWK is rejected");
         assert!(
             matches!(err, AlgorithmError::NotSupported(_)),
             "{row}: {err:?}"

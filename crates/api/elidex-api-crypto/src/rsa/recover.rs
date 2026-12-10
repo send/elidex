@@ -51,7 +51,7 @@ use rand_core::TryRng;
 use crate::error::AlgorithmError;
 use crate::rng::{RngFailure, TryClosureRng};
 
-use super::components::decode_uint;
+use super::components::{component_octets, decode_uint};
 
 /// `T`: consecutive failed trials after which a factor is taken as prime
 /// (VM-defined; the misjudgement probability per factor is ≤ 2^−64).
@@ -81,16 +81,16 @@ pub(super) fn recover_prime_factors(
 }
 
 /// `B_rec = T·(2·bits(n) − 1)`.
-fn recovery_draw_budget(n_bits: u32) -> u64 {
+pub(crate) fn recovery_draw_budget(n_bits: u32) -> u64 {
     u64::from(LEAF_TRIALS) * (2 * u64::from(n_bits.max(1)) - 1)
 }
 
 /// A finished recovery: the primes and, for the schedule tests, the number of
 /// trials each successful split took (in the order the splits happened).
-struct Recovery {
-    primes: Vec<BoxedUint>,
+pub(crate) struct Recovery {
+    pub(crate) primes: Vec<BoxedUint>,
     #[cfg_attr(not(test), allow(dead_code))]
-    split_trials: Vec<u32>,
+    pub(crate) split_trials: Vec<u32>,
 }
 
 /// The DataError of jwk step 10.3 for every recovery failure that is a
@@ -107,7 +107,7 @@ fn not_a_valid_key() -> AlgorithmError {
 // n / e / d / g / k / r / t / m / x / y are the RFC 3447 / Miller–Rabin names of the
 // method (module docs), kept as the spec's single letters.
 #[allow(clippy::many_single_char_names)]
-fn recover_with_budget(
+pub(crate) fn recover_with_budget(
     n: &BoxedUint,
     e: &BoxedUint,
     d: &BoxedUint,
@@ -140,7 +140,7 @@ fn recover_with_budget(
     let t = k.trailing_zeros();
     let r = k.shr(t);
 
-    let n_bytes = n.bit_width_vartime().div_ceil(8) as usize;
+    let n_bytes = component_octets(n);
     let g_len = n_bytes + G_EXTRA_BYTES;
     let mut g_buf = vec![0u8; g_len];
 
@@ -233,6 +233,7 @@ mod tests {
     //! budgeted inner function is private to this module).
 
     use super::*;
+    use crate::tests::rsa::{counting_seeded, hex, seeded_fill};
 
     /// A small key: `(n, e, d)` as big-endian hex, with `u` primes.
     struct Fixture {
@@ -259,13 +260,6 @@ mod tests {
         u: 3,
     };
 
-    fn hex(s: &str) -> Vec<u8> {
-        (0..s.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex digit"))
-            .collect()
-    }
-
     /// Through `decode_uint`, the decode path's one constructor.
     fn uint(hex_str: &str) -> BoxedUint {
         decode_uint(&hex(hex_str), usize::MAX).expect("fixture decodes")
@@ -275,100 +269,6 @@ mod tests {
         (uint(f.n), uint(f.e), uint(f.d))
     }
 
-    /// A deterministic fill (splitmix64 keyed by `seed`).
-    fn seeded_fill(seed: u64) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> {
-        let mut state = seed;
-        move |buf| {
-            for byte in buf.iter_mut() {
-                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = state;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                *byte = (z ^ (z >> 31)).to_le_bytes()[3];
-            }
-            Ok(())
-        }
-    }
-
-    /// A seeded seam that counts its calls.
-    fn counting_seed(
-        seed: u64,
-        calls: &std::cell::Cell<u64>,
-    ) -> impl FnMut(&mut [u8]) -> Result<(), AlgorithmError> + '_ {
-        let mut fill = seeded_fill(seed);
-        move |buf| {
-            calls.set(calls.get() + 1);
-            fill(buf)
-        }
-    }
-
-    /// M-e (plan §6, PM 1594 condition (3)): the time of `recover_with_budget`
-    /// (the production budget, release) for keys given as JSON in the file named
-    /// by `ELIDEX_RSA_MEASURE_KEYS`: `{name: {n, e, d, primes}}`, every value a
-    /// big-endian hex string (`primes` sorted descending).  `ELIDEX_RSA_MEASURE_ONLY`
-    /// (comma-separated names) selects keys, `ELIDEX_RSA_MEASURE_RUNS` the
-    /// number of runs per key (seed `5000 + i`).  Asserts the primes come back.
-    #[test]
-    #[ignore = "measurement (plan §6 M-e); needs ELIDEX_RSA_MEASURE_KEYS"]
-    fn measure_recovery_time() {
-        let path = std::env::var("ELIDEX_RSA_MEASURE_KEYS").expect("ELIDEX_RSA_MEASURE_KEYS");
-        let only = std::env::var("ELIDEX_RSA_MEASURE_ONLY").ok();
-        let runs: u64 = std::env::var("ELIDEX_RSA_MEASURE_RUNS")
-            .ok()
-            .and_then(|r| r.parse().ok())
-            .unwrap_or(8);
-        let keys: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).expect("keys file"))
-                .expect("keys JSON");
-        for (name, key) in keys.as_object().expect("object") {
-            if only
-                .as_deref()
-                .is_some_and(|only| !only.split(',').any(|o| o == name))
-            {
-                continue;
-            }
-            let field = |k: &str| uint(key[k].as_str().expect("hex field"));
-            let (n, e, d) = (field("n"), field("e"), field("d"));
-            let expected: Vec<BoxedUint> = key["primes"]
-                .as_array()
-                .expect("primes")
-                .iter()
-                .map(|p| uint(p.as_str().expect("hex")))
-                .collect();
-            let budget = recovery_draw_budget(n.bit_width_vartime());
-            let mut millis = Vec::new();
-            for i in 0..runs {
-                let calls = std::cell::Cell::new(0);
-                let mut fill = counting_seed(5000 + i, &calls);
-                let start = std::time::Instant::now();
-                let recovery =
-                    recover_with_budget(&n, &e, &d, &mut fill, budget).expect("recovers");
-                let ms = start.elapsed().as_secs_f64() * 1e3;
-                assert_eq!(recovery.primes.len(), expected.len());
-                assert!(recovery.primes.iter().zip(&expected).all(|(a, b)| a == b));
-                println!(
-                    "M-e-run name={name} run={i} ms={ms:.1} draws={} budget={budget} split_trials={:?}",
-                    calls.get(),
-                    recovery.split_trials
-                );
-                millis.push(ms);
-            }
-            millis.sort_by(f64::total_cmp);
-            let mid = millis.len() / 2;
-            let median = if millis.len() % 2 == 1 {
-                millis[mid]
-            } else {
-                f64::midpoint(millis[mid - 1], millis[mid])
-            };
-            println!(
-                "M-e name={name} n_bits={} primes={} runs={runs} ms_median={median:.1} ms_max={:.1}",
-                n.bit_width_vartime(),
-                expected.len(),
-                millis[millis.len() - 1]
-            );
-        }
-    }
-
     #[test]
     fn schedule_stops_each_split_at_its_first_success() {
         // T-recover-schedule (a), u = 2 and u = 3.
@@ -376,7 +276,7 @@ mod tests {
             let u = f.u;
             let (n, e, d) = parts(f);
             let calls = std::cell::Cell::new(0);
-            let mut fill = counting_seed(7, &calls);
+            let mut fill = counting_seeded(7, &calls);
             let recovery = recover_with_budget(&n, &e, &d, &mut fill, u64::MAX).expect("recovers");
             assert_eq!(recovery.primes.len(), u);
             assert_eq!(recovery.split_trials.len(), u - 1, "u - 1 splits");
@@ -425,7 +325,7 @@ mod tests {
         // OperationError, not a panic).
         let (n, e, d) = parts(&RECOVER_2P_E3);
         let calls = std::cell::Cell::new(0);
-        let mut fill = counting_seed(3, &calls);
+        let mut fill = counting_seeded(3, &calls);
         let err = recover_with_budget(&n, &e, &d, &mut fill, 1)
             .err()
             .expect("budget 1 cannot finish");
