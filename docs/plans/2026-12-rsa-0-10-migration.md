@@ -764,7 +764,7 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
 - RNG と予算 (条件 (2)): `recover_prime_factors` の中で `TryClosureRng::with_draw_budget(fill_random, B_rec)` を作る (D2 と同じ adapter)。1 試行 1 draw。各因子の試行は高々 T 回 (成功で止まるか、T 回の失敗で葉)。因子の数の上限 (手順 4) の下で
   節の数は入力に依らず ≤ 2u_max − 1 (u ≤ u_max の有効な鍵は 2u − 1 個。それ以外は u_max 回目の成功で止まり、それまでの葉は ≤ u_max − 1) なので、
   draw の数は構造的に ≤ T·(2u_max − 1)。**B_rec = T·(2u_max − 1) = 960** (定数 `RECOVERY_DRAW_BUDGET` (NEW)。delta 4 の focused review round 2 で
-  n の式 T·(2·bits(n) − 1) から改めた: 節の数を縛るのは u_max で、n ではない)。有効な鍵が B_rec を超える確率は 0。有効な鍵が DataError になる確率は葉の誤判定の ≤ (u − 1)·2^−64。B_rec の超過は実装の誤りでしか起きない backstop で、超えたら DataError (下。上限の検査が loop の後に置かれる誤りでも draw は 960 で止まり、error type で見える、tests X47)。
+  n の式 T·(2·bits(n) − 1) から改めた: 節の数を縛るのは u_max で、n ではない)。有効な鍵が B_rec を超える確率は 0。有効な鍵が DataError になる確率は葉の誤判定の ≤ (u − 1)·2^−64。`recovery_draw_budget(n_bits)` は削除し、定数に置き換える (`recover.rs` の `recover_prime_factors` の budget 2 か所と test の assert、`tests/rsa/measure.rs` の M-e の budget、`recover.rs` の module doc)。B_rec の超過は実装の誤りでしか起きない backstop で、超えたら DataError (下。上限の検査が loop の後に置かれる誤りでも draw は 960 で止まり、error type で見える、tests X47)。
 - error の写し方 (条件 (2)):
   - 因子の数が u_max を超えた (手順 4) → **NotSupportedError** (VM-defined、delta 4。DataError ではない: 鍵の無効ではなく capability の境界)。
   - 前検査の失敗 (d の範囲、k が奇数、`checked_mul` の none)、復元の失敗 (葉が 1 つ、`validate` の失敗)、予算切れ → **DataError**。

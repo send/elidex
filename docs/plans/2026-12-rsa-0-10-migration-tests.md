@@ -133,13 +133,14 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   JWK と pkcs8 は受け (modulusLength = 12288)、同じ鍵の CRT を全部外した JWK は NotSupported。(d) 順序: 8193 bit の偶数の n (公開鍵の
   検査で拒否される) の CRT の無い JWK → DataError (公開鍵の検査が上限より先)。X39 / X40 / X41 で赤になる。
 - **T-prime-cap** (`import_shapes.rs`、本体 D10 の「素数の個数の上限と bit 長の前検査」、PM 1700、delta 4): fixture `PRIMES_U8` / `PRIMES_U9` / `PRIMES_U32` (NEW) =
-  相異なる 32 bit の素数 8 / 9 / 32 個 (≡ 3 mod 4、gcd(65537, r_i − 1) = 1。`gen_fixtures.py` に固定の seed で足す)。DER と JWK は test の中で fixture の
+  相異なる **64 bit** の素数 8 / 9 / 32 個 (≡ 3 mod 4、gcd(65537, r_i − 1) = 1。`gen_fixtures.py` に固定の seed で足す)。n は 512 / 576 / 2048 bit で、
+  u = 8 の鍵は SHA-256 で署名できる (rsa 0.10 `pkcs1v15.rs:71` は k ≥ t_len + 11 = 62 octet を要り、512 bit = 64 octet は足りる。32 bit の素数では n ≤ 256 bit で足りない)。DER と JWK は test の中で fixture の
   素数から組む (crate は個数を制限しない)。(a) pkcs8 version multi: u = 8 は受ける (RSASSA の import と sign / verify)、u = 9 は **NotSupported** (`DecodeError::TooManyPrimes` の message)。
   (b) JWK `oth` 6 個 (u = 8) は受け、7 個 (u = 9) は NotSupported。(c) CRT の無い JWK: u = 8 は復元して素数が fixture と等しい (降順)、
   u = 9 は NotSupported で、seam は呼ばれている (復元は手順 4 の上限まで走る。前に置いた検査ではないことの確かめ)。(d) 1 つの述語:
   `src/` (`src/tests/` を除く) で `exceeds_max_prime_count` の呼び出しが pkcs8 の decode・`jwk_primes`・復元の 3 か所、`MAX_RSA_PRIME_COUNT` の
   出現が定義と述語の中だけ (`//` の行は数えない。T-trip-decode (b) と同じ形)。(e) **仕事の上限** (focused review round 2 の IMP-2):
-  `PRIMES_U32` (u = 32 ≫ u_max、n は 1024 bit で復元の上限の内側) の CRT の無い JWK を数える seam の下で import → NotSupported で、seam の呼び出しは
+  `PRIMES_U32` (u = 32 ≫ u_max、n は 2048 bit で復元の上限 8192 の内側) の CRT の無い JWK を数える seam の下で import → NotSupported で、seam の呼び出しは
   ≤ T·(2u_max − 1) = 960。上限が loop の後なら葉だけで 32·64 = 2048 draw が要り、B_rec (960) が先に切れて DataError になる。X42 / X43 / X47 で赤になる。
 - **T-prime-bitlen** (`import_shapes.rs` と `components.rs` の unit test、delta 4): 前検査の message (VM-defined、例「RSA private key primes are too long
   for the modulus」) を assert する — 外すと crate の積の検査が同じ DataError を別の message で返すため (T-floor-gen の X2 と同じ区別)。
