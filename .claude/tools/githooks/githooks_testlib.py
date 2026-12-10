@@ -71,7 +71,7 @@ with open(os.path.join(here, "githooks_python3.log"), "a") as f:
 os.execv(cfg["helper"], [cfg["helper"]] + argv)
 '''
 # The external commands the pre-push hook runs, beside its text (H3's sandbox bin with no python3 links exactly these).
-HOOK_EXTERNALS = ("git", "sh", "bash", "mktemp", "mkdir", "rm")
+HOOK_EXTERNALS = ("git", "sh", "bash", "mktemp", "mkdir", "rm", "cat", "tail", "sed")
 REJECT_ALL = 'echo "elidex pre-push [test]: this copy rejects everything" >&2\nexit 1\n'
 GOOD, BAD = "fn main() {}\n", "fn main(){}\n"
 

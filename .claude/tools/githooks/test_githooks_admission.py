@@ -34,7 +34,6 @@ H = lib.H
 PIN_FILE = lib.PIN_FILE
 
 W_TAIL = "the ECS-mission ratchet did not run (the CI tools job still runs it)."
-END_MARK = "elidex pre-push: end of "  # the hook's end mark of <tmp>/admit.err (§4.3), up to its <tmp>
 O2_CAUSE = "warning: python3 here is not the pin's version (the reader's lines above; the pin files they name are the hook's temporary copy of "
 WORKTREE_REMEDY = "To run it at push: `mise install` in "
 EXIT1 = "python-pin: exit 1"
@@ -104,7 +103,6 @@ class PrePushAdmission(Base):
                               ("%s: the reader's exit line is not before W" % spec, 0 <= err.find(EXIT1) < w),
                               ("%s: the reader's refusal detail is not before its exit line" % spec, 0 <= detail < err.find(EXIT1)),
                               ("%s: no worktree remedy" % spec, WORKTREE_REMEDY + sc.wt + "," in err),
-                              ("%s: the end mark shown" % spec, END_MARK not in err),
                               ("%s: the ratchet ran" % spec, not sc.calls()), ("%s: TMPDIR not empty" % spec, not sc.tmp_left()))
             return rc, err, out + isolation()
         return case

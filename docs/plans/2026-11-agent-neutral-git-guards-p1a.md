@@ -528,6 +528,8 @@ bytes from `origin/main`, not from the working tree.
 
 ### §4.2 pre-push [P1a]
 
+*(amended 2026-12-10 by the tooling review PR-2, PM 1668 (S-1…S-6, `docs/plans/2026-12-tooling-review.md` §4): the environment-scrubbing code of the hook and the shim (step 0's restart under `bash -p`, the shim's option / function / `GIT_*` resets, the builtin-only read of `admit.err`) was removed; the rules of this section and the admission's decisions are unchanged.)*
+
 As §2 II1–II9, in that order per line; all reasons are collected and printed to stderr with the rule's name and the
 remedy (FF: "merge, do not rebase or force"; branch: "push from the worktree that has the branch checked out";
 main: "open a PR"). Current branch: `git symbolic-ref -q HEAD`, the full ref compared as is with the remote ref
