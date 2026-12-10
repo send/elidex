@@ -24,8 +24,8 @@ use super::super::super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMes
 ///   lexicographic identifier order**, firing each getter and propagating
 ///   its throws — even members the importing algorithm ignores.  The `oct`
 ///   (`kty` / `use` / `key_ops` / `alg` / `ext` / `k`) and EC (`crv` / `x` /
-///   `y` / `d`) members are retained; the RSA fields are still read (for the
-///   getter side-effects) but discarded until PR-5.
+///   `y` / `d`) members are retained; the RSA members (`n` / `e` / `d` / `p` / `q` /
+///   `dp` / `dq` / `qi` / `oth`) are retained too.
 ///
 /// This is the **live (JS-object) half** of a spec-forced mirror: `wrapKey` /
 /// `unwrapKey` re-implement the identical `JsonWebKey` dictionary conversion
@@ -163,8 +163,8 @@ fn read_jwk_key_ops(
 /// `RsaOtherPrimesInfo` dictionary: `undefined` / `null` → an empty dict,
 /// an object → its (optional) `d` / `r` / `t` `DOMString` members read in
 /// lexicographic order (firing each getter), any other value → `TypeError`
-/// (e.g. `oth: [123]`).  The converted entries are retained (PR-5a) so the
-/// live↔bytes mirror holds; multi-prime import itself is a DataError.
+/// (e.g. `oth: [123]`).  The converted entries are retained so the
+/// live↔bytes mirror holds (multi-prime keys import and export `oth`).
 fn read_jwk_oth(
     ctx: &mut NativeContext<'_>,
     obj: ObjectId,
@@ -224,20 +224,14 @@ pub(in super::super) fn build_jwk_object(
         extensible: true,
     });
     let set_string = |ctx: &mut NativeContext<'_>, member: &str, value: &str| {
-        let key = PropertyKey::String(ctx.intern(member));
-        let val_sid = ctx.intern(value);
-        ctx.vm.define_shaped_property(
-            obj,
-            key,
-            PropertyValue::Data(JsValue::String(val_sid)),
-            shape::PropertyAttrs::DATA,
-        );
+        set_jwk_string(ctx, obj, member, value);
     };
     // Web IDL "convert a dictionary to an ECMAScript value" creates own
     // properties in **lexicographic member order** — across the `oct` + EC +
-    // RSA subsets: alg, crv, d, dp, dq, e, ext, k, key_ops, kty, n, p, q, qi,
-    // use, x, y — so `Object.keys(exportedJwk)` matches the spec / other
-    // engines.  (`oth` is never emitted: multi-prime export does not occur.)
+    // RSA subsets: alg, crv, d, dp, dq, e, ext, k, key_ops, kty, n, oth, p, q,
+    // qi, use, x, y — so `Object.keys(exportedJwk)` matches the spec.  `oth`
+    // (the RSA primes beyond the second, WebCrypto §20.9.5 jwk step 6.2) is an
+    // array of plain `RsaOtherPrimesInfo` objects with own `d`, `r`, `t`.
     if let Some(alg) = &jwk.alg {
         set_string(ctx, "alg", alg);
     }
@@ -294,6 +288,26 @@ pub(in super::super) fn build_jwk_object(
     if let Some(n) = &jwk.n {
         set_string(ctx, "n", n);
     }
+    if let Some(oth) = &jwk.oth {
+        let elements = oth
+            .iter()
+            .map(|info| JsValue::Object(build_oth_object(ctx, info)))
+            .collect::<Vec<_>>();
+        let array_proto = ctx.vm.array_prototype;
+        let arr = ctx.alloc_object(Object {
+            kind: ObjectKind::Array { elements },
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: array_proto,
+            extensible: true,
+        });
+        let key = PropertyKey::String(ctx.intern("oth"));
+        ctx.vm.define_shaped_property(
+            obj,
+            key,
+            PropertyValue::Data(JsValue::Object(arr)),
+            shape::PropertyAttrs::DATA,
+        );
+    }
     if let Some(p) = &jwk.p {
         set_string(ctx, "p", p);
     }
@@ -311,6 +325,36 @@ pub(in super::super) fn build_jwk_object(
     }
     if let Some(y) = &jwk.y {
         set_string(ctx, "y", y);
+    }
+    obj
+}
+
+/// Define an own string data property on a freshly built export object.
+fn set_jwk_string(ctx: &mut NativeContext<'_>, obj: ObjectId, member: &str, value: &str) {
+    let key = PropertyKey::String(ctx.intern(member));
+    let val_sid = ctx.intern(value);
+    ctx.vm.define_shaped_property(
+        obj,
+        key,
+        PropertyValue::Data(JsValue::String(val_sid)),
+        shape::PropertyAttrs::DATA,
+    );
+}
+
+/// Build one `RsaOtherPrimesInfo` export object: own `d`, `r`, `t` in Web IDL
+/// lexicographic member order (each present member only).
+fn build_oth_object(ctx: &mut NativeContext<'_>, info: &RsaOtherPrimesInfo) -> ObjectId {
+    let object_proto = ctx.vm.object_prototype;
+    let obj = ctx.alloc_object(Object {
+        kind: ObjectKind::Ordinary,
+        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+        prototype: object_proto,
+        extensible: true,
+    });
+    for (member, value) in [("d", &info.d), ("r", &info.r), ("t", &info.t)] {
+        if let Some(value) = value {
+            set_jwk_string(ctx, obj, member, value);
+        }
     }
     obj
 }
