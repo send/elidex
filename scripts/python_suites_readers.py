@@ -554,7 +554,8 @@ CI_RUST_WAIT_FOR = ["deny"]
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
 # The mise release the graph's nested `mise run`, `depends`, `wait_for` and the SIGTERM sent on a
 # failure were measured on (plan docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 4.4, E1). A PR
-# that raises it measures those again on the new release (E1 (d), (e), (e2), (f)) and says so in its body.
+# that raises it measures those again on the new release (E1 (d), (e), (e2), (e3), (f)) and says so in its
+# body.
 MISE_MIN_VERSION = "2026.12.5"
 
 
