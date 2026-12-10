@@ -91,10 +91,11 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 # contributors get a clear "bash: command not found" message if bash
 # is missing instead of a confusing partial-execute failure. Install
 # Git Bash / MSYS2 on Windows, or run the equivalent
-# `cargo doc -p <changed-crate>` manually. The script also needs `python3`
-# (the change set comes from `scripts/ci_change_set.py`); without it the
-# script stops with a `[doc] python3 not found` message and does not fall
-# back to a full doc (use `mise run doc-full`).
+# `cargo doc -p <changed-crate>` manually. The script also needs the
+# interpreter that runs `scripts/ci_change_set.py` (the change set) on PATH
+# (the tracked-tool-config guard keeps its name out of this file); without
+# it the script stops with a `[doc] ... not found` message and does not
+# fall back to a full doc (use `mise run doc-full`).
 run = "bash scripts/doc-changed.sh"
 
 [tasks.doc-full]

@@ -46,7 +46,7 @@
 | 4 | Ambiguous "plan 4.6" citations | adopted: every plan citation in the two docstrings names its plan (PR-b plan §4.2 / §4.4 / §4.6 / R6, the doc-scope plan §4.1 / §4.6) |
 | 5 | The `tools-test` timeout re-derivation is deferred to the landing run | adopted: it happens in this PR after push from its own `tools` run, as a comment-only commit (§0 and §7) |
 | 6 | §0 Status is still "draft 1, before implementation" | adopted: this block |
-| 7 | `doc-changed.sh` needs `python3` | adopted: `command -v python3` first, `[doc] python3 not found ...` and exit 1 (never a full doc); `[tasks.doc]` comment in `mise.toml` names the requirement; S14 control with a PATH lacking `python3`; mutant M13 |
+| 7 | `doc-changed.sh` needs `python3` | adopted: `command -v python3` first, `[doc] python3 not found ...` and exit 1 (never a full doc); `[tasks.doc]` comment in `mise.toml` names the requirement (as "the interpreter that runs `scripts/ci_change_set.py`": the tracked-tool-config guard `scripts/test_tracked_tool_config.py` (T5 clause 4) forbids the word for the language in `mise.toml`); S14 control with a PATH lacking `python3`; mutant M13 |
 | 8 | No /code-review table in the memo | adopted: this table |
 
 **Lens** (PM 1692 と補足):
