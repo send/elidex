@@ -323,7 +323,12 @@ class TestLiveScope(unittest.TestCase):
         # Known hits: the entries are derived from `mise.toml`, and the members are listed.
         self.assertEqual(population["scripts/trip-wires.sh"], "entry of trip-wires")
         self.assertEqual(population["scripts/python-suites.sh"], "entry of tools-test")
-        self.assertGreater(sum(1 for w in population.values() if w == "member of trip-wires"), 5)
+        # Every wire the driver requires is a member (not a count: the tooling review's C3 cut the K2
+        # wire's eight harness files, and a floor sized to them went red on the cut).
+        required = self.read("scripts/trip-wires.sh").split('REQUIRED_WIRES="', 1)[1].split('"', 1)[0].split()
+        self.assertTrue(required)
+        for w in required:
+            self.assertEqual(population.get(".claude/tools/" + w), "member of trip-wires", w)
         self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
