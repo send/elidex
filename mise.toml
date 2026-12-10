@@ -216,6 +216,12 @@ hide = true
 # the tree itself (the working tree's filter file) is red, and so is any `ELIDEX_CI_SCOPE` but `full`.
 # The only override is `mise run ci-full`. Plan:
 # docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md.
+# The nested `mise run deny ::: ci-rust` has its own job pool: the outer graph's pool (`trip-wires`,
+# `tools-test`, this task) and the nested one are counted separately, so together they can run more
+# than `jobs` tasks at once. Measured on mise 2026.12.5 (isolated MISE_* state, sleep tasks): a `--jobs N`
+# flag of the outer `mise run` is NOT passed to the nested one (`--jobs 1` outer, nested tasks still
+# ran side by side), while a `MISE_JOBS` environment variable IS inherited (`MISE_JOBS=1` serialised
+# the nested tasks too). Nothing here sets either, so both pools use the default.
 run = "bash scripts/ci-scope.sh"
 
 [tasks.ci-rust]
@@ -243,7 +249,8 @@ hide = true
 # take no lock (#11-local-ci-unlocked-cargo-sweep-race).
 # The chain leans on a nested `mise run`, `depends`, `wait_for` and the SIGTERM mise sends when a
 # sibling task fails. They were measured on the release `min_version` names; a newer release is not
-# stopped, so when behaviour changes, measure that chain again.
+# stopped, so when behaviour changes, measure that chain again. The nested run has its own job pool
+# (measured in the `[tasks.ci-gated]` comment): outer and nested pools together can exceed `jobs`.
 depends = ["check-default", "lint", "test-all", "doc", "fixture-boundary"]
 wait_for = ["deny"]
 run = "bash scripts/ci-sweep.sh"

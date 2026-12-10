@@ -79,6 +79,9 @@ config:
   - '.cargo/config'
   - 'Cargo.toml'
   - 'Cargo.lock'
+  # The local `deny` task is defined in `mise.toml`, so an edit to it can change what the local `deny`
+  # runs; GitHub's `deny` then also runs on it, which is cheap.
+  - 'mise.toml'
   # Every workspace member's manifest: its `license` field (and `publish`, and
   # other fields `Cargo.lock` does not carry) is an input of `deny`, and the
   # grammar has no `crates/**/Cargo.toml`. The cost is one `deny` job (ubuntu)

@@ -20,7 +20,7 @@ Thanks for your interest in contributing!
 1. Create a feature branch from `main`.
 2. Make your changes with clear, focused commits.
 3. Add tests for new functionality.
-4. Ensure `mise run ci` passes. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests, docs and license checks when your change touches a path in `.github/ci-paths.yml` — the same filter CI uses. `mise run ci-full` runs everything.
+4. Ensure `mise run ci` passes. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests and docs when your change touches a path in `.github/ci-paths.yml`, and the license check (`deny`) only when it touches a path in that file's `config` list — the same filter CI uses. `mise run ci-full` runs everything.
 5. Open a pull request against `main`.
 
 ## Code Style

@@ -188,7 +188,7 @@ PR-a と PR-b は、承認済みの umbrella の下で plan-review を通った 
 PM 1686 の分け方 (PR-a = filter file・`config` += `crates/**`・complement・M4 の replay と mutant・dorny の probe・J1 / J3 と J2 の matcher の半分。PR-b = `ci_scope.py` / `ci-scope.sh`・mise の graph・`ci-full`・sweep・`fixture-boundary`・文書と `CLAUDE.md`・J2 の local の側・J4〜J6・J7) を、中身が求める 4 点で調整した。境界は動かしていない。
 
 1. **reader と matcher は PR-a の module (`scripts/ci_paths.py`) に置く。** draft 1 は `scripts/ci_scope.py` の中に置いていた。complement check と replay は PR-a で matcher を使うので、process を起こさない純粋な半分を別の module にし、PR-b の `ci_scope.py` がそれを import する。matcher の定義は 1 つのまま。
-2. **`rust` への `scripts/doc-changed.sh` の追加は PR-b。** この script を読むのは local の `doc` task だけで、GitHub の gate された job は読まない。filter に入れる理由 (local の gate された task が名指す path は filter に当たる = complement の P3 (a)) が PR-b で生まれるので、entry も検査も PR-b に置く。PR-b は filter file を触るので、その PR の CI は全 job を走らせる (file 自身が両方の key に入っている)。
+2. **`rust` への `scripts/doc-changed.sh` の追加は PR-b。** この script を読むのは local の `doc` task だけで、GitHub の gate された job は読まない。filter に入れる理由 (local の gate された task が名指す path は filter に当たる = complement の P3 (a)) が PR-b で生まれるので、entry も検査も PR-b に置く。PR-b は filter file を触るので、その PR の CI は全 job を走らせる (file 自身が両方の key に入っている)。 同じ PR-b が `config` に `mise.toml` も足す (local の `deny` task は `mise.toml` で定義されるので、その編集が local の `deny` を skip させない。GitHub の `deny` も `mise.toml` の編集で走る。PR-b plan §4.7、pre-push の `/code-review` の A)。
 3. **key の結び (draft 1 の S8) を 2 つに割る。** 「filter file 自身が全 key に当たる」と「live の key の集合 == ci.yml の gate の output の集合」は PR-a (S8a、G3)。「live の key の集合 == local の `GATED` の output の集合」は PR-b (S8b)。
 4. **J7 は両方の PR に掛かる。** 各 PR が自分の変更の文を同じ commit で書く。ci.yml の `tools` job の Timeout の再導出も各 PR (どちらも member を足す)。
 

@@ -33,6 +33,7 @@ from test_ci_paths_complement import (
 # (`GATED`) holds the same task names; `scripts/test_ci_scope.py` (S8b) ties the two together. This
 # module does not import `ci_scope`: it starts processes, which a check of the live tree does not need.
 GATED_TASKS = {"ci-rust": "rust", "deny": "config"}
+MISE_FILE = "mise.toml"
 
 # P3 (a): a path a gated local task names that its key does not hit. (path, reason)
 LOCAL_GATED_NOT_INPUT = (
@@ -146,6 +147,9 @@ def p3a_problems(mise_text, filters, tracked, read, gated=GATED_TASKS, allow=LOC
         if key not in filters:
             out.append("task %s is gated on `%s`, which the filter does not define" % (task, key))
             continue
+        # `mise.toml` defines the task, so every gated task reads it: its key must hit it.
+        if not _hit(filters[key], MISE_FILE):
+            out.append("task %s (key %s) is defined in %s, which the %s list does not hit" % (task, key, MISE_FILE, key))
         runs, problems = task_closure(tasks, [task])
         out += problems
         for p, src in sorted(p3a_closure(runs, tracked, read).items()):
@@ -167,15 +171,21 @@ def p3a_problems(mise_text, filters, tracked, read, gated=GATED_TASKS, allow=LOC
 CG = "car" + "go"
 TG = "tar" + "get"
 _CARGO_WORD = re.compile(r"(?<![A-Za-z0-9_-])cargo(?![A-Za-z0-9_-])")
+_CARGO_SUB = re.compile(r"(?<![A-Za-z0-9_-])cargo-[A-Za-z0-9]")  # a `cargo-<sub>` binary word, e.g. cargo-sweep
+_CARGO_VAR = re.compile(r"\$\{?CARGO(?![A-Za-z0-9_])")  # `$CARGO`, `${CARGO}`
+_CARGO_TARGET_DIR = re.compile(r"CARGO_TARGET_DIR")
 _TARGET_DIR = re.compile(r"(?<![A-Za-z0-9_.-])target/")
+_MISE_RUN = re.compile(r"(?<![A-Za-z0-9_-])mise\s+run(?![A-Za-z0-9_-])")
+_SHELL_PATTERNS = (_CARGO_WORD, _CARGO_SUB, _CARGO_VAR, _CARGO_TARGET_DIR, _TARGET_DIR, _MISE_RUN)
 
 
 def p5_shell_hits(text):
-    """[(line number, line)] of a shell text's non-comment lines that name `cargo` as a word or a `target/`."""
+    """[(line number, line)] of a shell text's non-comment lines that name `cargo` (as a word, a `cargo-<sub>`
+    word, `$CARGO` or `CARGO_TARGET_DIR`), a `target/`, or `mise run`."""
     return [
         (n, l.strip())
         for n, l in enumerate(text.split("\n"), 1)
-        if not l.lstrip().startswith("#") and (_CARGO_WORD.search(l) or _TARGET_DIR.search(l))
+        if not l.lstrip().startswith("#") and any(pat.search(l) for pat in _SHELL_PATTERNS)
     ]
 
 
@@ -281,6 +291,11 @@ class TestLiveScope(unittest.TestCase):
         for p in ("scripts/doc-changed.sh", "scripts/check-fixture-boundary.sh", "scripts/ci-sweep.sh", "Cargo.toml"):
             self.assertIn(p, names)
         self.assertEqual(task_closure(tasks, ["deny"])[1], [])
+        # The `config` list without `mise.toml` (the local `deny` is defined there) is red.
+        old = dict(self.filters, config=[e for e in self.filters["config"] if e != "mise.toml"])
+        got = p3a_problems(mise, old, self.paths, self.read)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("task deny (key config) is defined in mise.toml", got[0])
         # The filter without `scripts/doc-changed.sh` (as before PR-b) or the allow list without the sweep is red.
         old = dict(self.filters, rust=[e for e in self.filters["rust"] if e != "scripts/doc-changed.sh"])
         got = p3a_problems(mise, old, self.paths, self.read)
@@ -301,7 +316,7 @@ class TestLiveScope(unittest.TestCase):
         self.assertGreater(sum(1 for w in population.values() if w == "member of trip-wires"), 5)
         self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
-        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 19, 23, 24])
+        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [30, 43, 47])
         # The tools-test pathspec is the driver's own.
         self.assertIn(DRIVER_PATHSPEC_LINE, self.read(DRIVER).split("\n"))
@@ -354,7 +369,7 @@ class TestSharedMiseReader(unittest.TestCase):
 
 class TestP3a(unittest.TestCase):
     TRACKED = ["Cargo.toml", "deny.toml", "mise.toml", "scripts/a.sh", "scripts/b.sh", "scripts/c.sh", "scripts/sweep.sh", "x/y.py"]
-    FILTERS = {"rust": ["Cargo.toml", "scripts/a.sh", "mise.toml"], "config": ["Cargo.toml", "deny.toml"]}
+    FILTERS = {"rust": ["Cargo.toml", "scripts/a.sh", "mise.toml"], "config": ["Cargo.toml", "deny.toml", "mise.toml"]}
     ALLOW = (("scripts/sweep.sh", "a sweep"),)
 
     def mise(self, **extra):
@@ -390,6 +405,15 @@ class TestP3a(unittest.TestCase):
         self.assertEqual(len(got), 2, got)
         # the gated key decides: deny reading a rust-only script is red, ci-rust reading it is not
         self.assertEqual(len(self.p3a(self.mise(deny='run = "bash scripts/a.sh"'))), 1)
+
+    def test_mise_toml_is_read_by_every_gated_task(self):
+        # `mise.toml` defines the task: each gated task's key must hit it.
+        for key in ("rust", "config"):
+            filters = dict(self.FILTERS, **{key: [e for e in self.FILTERS[key] if e != "mise.toml"]})
+            got = self.p3a(filters=filters)
+            self.assertEqual(len(got), 1, (key, got))
+            self.assertIn("mise.toml", got[0])
+            self.assertIn("(key %s)" % key, got[0])
 
     def test_allow_list_discipline(self):
         got = self.p3a(allow=())
@@ -449,14 +473,22 @@ class TestP5(unittest.TestCase):
     def test_green_and_near_misses(self):
         self.assertEqual(self.p5(), [])
         files = {
-            ".claude/tools/x-trip-wire.sh": "# cargo build\necho nltarget/ cargo-deny\nls scratch/target.txt\n",
+            ".claude/tools/x-trip-wire.sh": "# cargo build\necho nltarget/ nlcargo-deny\nls scratch/target.txt\n",
             "scripts/test_x.py": 'FIXTURE = "run: cargo check\\n"\nTEXT = "the target of the move"\n',
         }
         self.assertEqual(self.p5(files=files), [])
 
+    def test_shell_patterns_positive_and_negative(self):
+        for hit in ("cargo-sweep --recursive", "x && cargo-sweep", 'echo "$CARGO" build', "${CARGO} test", "export CARGO_TARGET_DIR=/x",
+                    "mise run ci-rust", "  mise   run deny", "x && mise run y"):
+            self.assertEqual(len(p5_shell_hits(hit)), 1, hit)
+        for miss in ("echo nlcargo-sweep", "echo $CARGO_HOME", "echo $CARGOS", "echo mised run", "echo premise run", "mise tasks", "# mise run x",
+                     "echo mise-run", "echo mise runner"):
+            self.assertEqual(p5_shell_hits(miss), [], miss)
+
     def test_reds_in_members(self):
         cases = {
-            ".claude/tools/x-trip-wire.sh": [CG + " metadata --format-version 1\n", "ls target/debug\n", "  cargo\n"],
+            ".claude/tools/x-trip-wire.sh": [CG + " metadata --format-version 1\n", "ls target/debug\n", "  cargo\n", CG + "-sweep\n", 'x="$CARGO"\n', "CARGO_" + TG.upper() + "_DIR=y\n", "mi" + "se run ci\n"],
             "scripts/test_x.py": ['import subprocess\nsubprocess.run(["cargo", "metadata"])\n', 'import subprocess\nsubprocess.run("cargo test", shell=True)\n',
                                   'P = "target/debug/x"\n', 'P = "a/' + TG + '/x"\n', 'P = "a/target"\n'],
             "scripts/trip-wires.sh": ["exec cargo test\n"],

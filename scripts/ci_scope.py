@@ -74,7 +74,8 @@ def git(root, args, env, ok=(0,)):
     except OSError as e:
         raise Full("git cannot be started (%s: %s)" % (type(e).__name__, e))
     if r.returncode not in ok:
-        raise Full("`git %s` exited %d" % (" ".join(args), r.returncode))
+        detail = next((ln.strip() for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()), "")
+        raise Full("`git %s` exited %d%s" % (" ".join(args), r.returncode, ": " + detail[:200] if detail else ""))
     return r.returncode, r.stdout
 
 
@@ -188,11 +189,13 @@ def decide(root, env):
     Returns {"full": bool, "outputs": {key: bool}, "reason": str, "n": int, "base": str}. Raises
     `TreeError` for the red rows."""
     setting = env.get(SCOPE_ENV, "")
+    # The working-tree filter is read before the `full` short-circuit: a defective filter file is red under
+    # `ci-full` too.
+    tree = tree_filters(root)
     if setting == "full":
         return _full("%s=full" % SCOPE_ENV)
     if setting:
         raise TreeError("%s=%r: the only accepted value is 'full' (a person can widen the run, never narrow it)" % (SCOPE_ENV, setting))
-    tree = tree_filters(root)
     try:
         paths, base = changed_paths(root, env)
         if not paths:

@@ -436,10 +436,25 @@ class TestS5Decide(Tmp):
         self.assertEqual(d["outputs"], {"config": True, "rust": True})
         return d["reason"]
 
-    def test_row_1_full_needs_no_git_and_no_filter(self):
-        d = ci_scope.decide(os.path.join(self.tmp, "no-such-dir"), {"ELIDEX_CI_SCOPE": "full"})
+    def test_row_1_full_needs_no_git(self):
+        plain = os.path.join(self.tmp, "plain-full")
+        os.makedirs(os.path.join(plain, ".github"))
+        with open(os.path.join(plain, FILTER_PATH), "w") as f:
+            f.write(FILTER)
+        d = ci_scope.decide(plain, {"ELIDEX_CI_SCOPE": "full"})
         self.assertTrue(d["full"])
         self.assertIn("ELIDEX_CI_SCOPE=full", d["reason"])
+
+    def test_row_1_full_still_reads_the_working_tree_filter(self):
+        # A defective filter file is red under `ci-full` too (the short-circuit comes after the read).
+        for name, text in (("missing", None), ("grammar", "rust:\n  - 'a/*'\nconfig:\n  - 'b'\n"), ("one-key", "rust:\n  - 'crates/**'\n")):
+            root = os.path.join(self.tmp, "full-" + name)
+            os.makedirs(os.path.join(root, ".github"))
+            if text is not None:
+                with open(os.path.join(root, FILTER_PATH), "w") as f:
+                    f.write(text)
+            with self.assertRaises(ci_scope.TreeError, msg=name):
+                ci_scope.decide(root, {"ELIDEX_CI_SCOPE": "full"})
 
     def test_row_2_other_value_is_red(self):
         r = self.ready()
@@ -513,6 +528,26 @@ class TestS5Decide(Tmp):
         d = ci_scope.decide(plain, r.env)
         self.assertTrue(d["full"])
         self.assertIn("git", d["reason"])
+        self.assertIn("exited 128: fatal:", d["reason"])  # git's own first stderr line rides in the message
+
+    def test_row_4_git_stderr_first_nonempty_line_trimmed(self):
+        class R:
+            returncode = 128
+            stdout = b""
+            stderr = b"\n  \n  fatal: " + b"x" * 400 + b"\nsecond line\n"
+
+        with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
+            with self.assertRaises(ci_scope.Full) as cm:
+                ci_scope.git("/r", ["diff", "a...b"], {})
+        msg = str(cm.exception)
+        self.assertTrue(msg.startswith("`git diff a...b` exited 128: fatal: xxx"), msg)
+        self.assertNotIn("second line", msg)
+        self.assertLessEqual(len(msg.split("exited 128: ", 1)[1]), 200)
+        R.stderr = b""
+        with mock.patch.object(ci_scope.subprocess, "run", return_value=R()):
+            with self.assertRaises(ci_scope.Full) as cm:
+                ci_scope.git("/r", ["diff"], {})
+        self.assertEqual(str(cm.exception), "`git diff` exited 128")
 
     def test_rows_5_6_7(self):
         r = self.repo("noref")

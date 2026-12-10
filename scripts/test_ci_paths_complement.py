@@ -92,7 +92,6 @@ NOT_CARGO_INPUT = (
 RUST_ONLY = (
     (".rustfmt.toml", "rustfmt's config; neither the dependency graph nor a license"),
     (".config/nextest.toml", "nextest's profile; read by the `check` job's nextest step only"),
-    ("mise.toml", "task definitions; `deny` runs no mise task"),
     ("scripts/check-fixture-boundary.sh", "run by the `check` job; `deny`'s closure never names it (P3)"),
     ("scripts/doc-changed.sh", "the entry of the local `doc` task (a gated task, P3 (a)); `deny` runs no mise task and reads neither the script nor what it builds"),
 )
