@@ -302,9 +302,9 @@ jobs:
   # what it checks and what it cannot see are in `ecs_mission_ratchet.py`'s docstring.
   # `scripts/test_ci_paths_complement.py` classifies every tracked path against
   # `.github/ci-paths.yml`: a PR that adds a tracked file under `scripts/`, `.config/`,
-  # `.github/` or the repository root adds that file's row to its table
+  # `.github/` or the repository root that no entry there hits adds that file's row to its table
   # (`NOT_CARGO_INPUT` / `RUST_ONLY` / `CONFIG_ONLY`) in the same PR, or this job is red at P1,
-  # naming the table.
+  # naming the file and the table.
   #
   # What this buys: a failing suite makes this job RED on the PR, and the PR cannot
   # merge while it is, through `ci-result` (the last job), which the

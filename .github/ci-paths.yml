@@ -22,9 +22,10 @@
 #                                        record of dorny's real run (DORNY_E4_RUN)
 #
 # ADDING A TRACKED FILE: a PR that adds a tracked file under scripts/, .config/,
-# .github/ or the repository root adds that file's row to the table in
-# scripts/test_ci_paths_complement.py (NOT_CARGO_INPUT / RUST_ONLY / CONFIG_ONLY)
-# in the same PR; otherwise the `tools` job is red at P1, naming the table.
+# .github/ or the repository root that no entry here hits adds that file's row to the
+# table in scripts/test_ci_paths_complement.py (NOT_CARGO_INPUT / RUST_ONLY /
+# CONFIG_ONLY) in the same PR; otherwise the `tools` job is red at P1, naming the file
+# and the table.
 # Likewise an entry added here is reflected in that table in the same PR.
 #
 # Changing this file runs every gated job: it is an entry of both keys below.

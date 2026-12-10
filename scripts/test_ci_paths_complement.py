@@ -146,7 +146,10 @@ def p0b_problems(paths, pin_text):
     """P0b: no tracked path is hit by a pattern E4 expects to be true.
 
     E4 (`scripts/test_python_suites_ci.py`) measures dorny's true answers on paths its probe commit
-    adds; a name already tracked on main would make a probe true without that commit. The constants
+    adds. dorny on `pull_request` matches the PR's changed-file list from the API, not the tracked
+    tree, so the premise is that the redo PR's own change set touches no path a true probe matches,
+    apart from the probe commit's own additions. By induction no matching path can be tracked on main,
+    so none can later be modified or deleted. The constants
     are read as literals with `ast` (never imported); one that is absent, not a literal, or
     inconsistent is red, not 'no probe'."""
     try:
@@ -265,7 +268,7 @@ _JOB_HEAD = re.compile(r"^  ([A-Za-z0-9_-]+):[ ]*$")
 _GATE_IF = re.compile(r"^    if:.*needs\.changes\.outputs\.([a-z][a-z0-9-]*) == 'true'")
 _NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-")
 _DOLLAR_TAIL = re.compile(r"(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^{}]*\}|\$\([^()]*\))\Z")
-_USES_LOCAL = re.compile(r"uses:\s*\./(\S+)")
+_USES_LOCAL = re.compile(r"""uses:\s*['"]?\./([^'"\s]+)""")
 
 
 def split_workflow(text):
@@ -342,6 +345,9 @@ def job_closure(job, text, tracked, read):
     seen, names, problems = set(), {}, []
     while queue:
         src, t = queue.pop()
+        for ln in t.split("\n"):
+            if "uses:" in ln and "./" in ln and not _USES_LOCAL.search(ln):
+                problems.append("job %s: a `uses:` line names `./` but is not read as a local action (%s): %r" % (job, src, ln.strip()))
         for m in _USES_LOCAL.finditer(t):
             d = m.group(1).rstrip("/")
             found = [d + "/" + n for n in ("action.yml", "action.yaml") if d + "/" + n in tracked_set]
@@ -616,7 +622,7 @@ class TestSyntheticRed(unittest.TestCase):
         self.assertEqual(p0b_problems(["ci-paths-prob/x", "a"], pin), [])  # the false probe's near name is fine
         self.assertEqual(len(p0b_problems(["ci-paths-probe/plain.txt"], pin)), 1)
         self.assertEqual(len(p0b_problems(["e4-newline-probe/x"], pin)), 1)
-        # false-probe patterns are not P0b's: P1 owns them.
+        # false-probe patterns are not P0b's: a false probe the PR touched would show up as a mismatch at the redo.
         self.assertEqual(p0b_problems(["ci-paths-prob/x"], pin), [])
         # unreadable constants are red, not "no probe"
         self.assertEqual(len(p0b_problems([], pin.replace("E4_EXPECTED", "OTHER"))), 1)
@@ -721,6 +727,14 @@ class TestSyntheticRed(unittest.TestCase):
         got = self.p3("      - uses: ./y\n", paths=self.P3_PATHS)
         self.assertEqual(len(got), 1, got)
         self.assertIn("no tracked action.yml", got[0])
+        # quoted local actions are read (a missing action file is red), and an unread `./` line is red
+        for q in ("'", '"'):
+            got = self.p3("      - uses: %s./y%s\n" % (q, q), paths=self.P3_PATHS)
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("no tracked action.yml", got[0])
+        got = self.p3("      - uses: ./\n", paths=self.P3_PATHS)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("not read as a local action", got[0])
 
     def test_P3_name_boundaries(self):
         for step in (

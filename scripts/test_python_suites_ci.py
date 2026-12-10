@@ -604,9 +604,12 @@ class TestCiResultPins(unittest.TestCase):
 # eight observed values and the information row. The probe commit never lands (the probe's names
 # are not tracked on main, which `scripts/test_ci_paths_complement.py` P0b pins).
 #
-# `E4_EXPECTED` does not depend on the PR's change set: a true probe names only a path the probe commit
-# itself adds, a false probe names only a path that is not tracked on main and that the commit does not
-# add; the boundary probes are checked against a near name the commit does add. Only literals here
+# `E4_EXPECTED` does not depend on the PR's change set, because dorny on `pull_request` matches the PR's
+# changed-file list from the API, not the tracked tree: the premise is that the redo PR's own change set
+# touches no path a true probe matches, apart from the probe commit's own additions. P0b guarantees it
+# by induction (no matching path can be tracked on main, so none can later be modified or deleted). A
+# false probe names a path that the commit does not add; one the PR touched would show up as a mismatch
+# at the redo; the boundary probes are checked against a near name the commit does add. Only literals here
 # (P0b reads this file with `ast`, it does not import it).
 E4_EXPECTED = {
     "probe-plain": True,
@@ -714,7 +717,7 @@ class TestPathFilterPins(unittest.TestCase):
         self.assertEqual(gate_problems(ci, flt), [])
 
     def test_G1b_live_record_matches_ci_yml(self):
-        # Red until E4 is run and `DORNY_E4_RUN` is replaced with the run's values.
+        # The live comparison of ci.yml's dorny SHA with the record of the real run (`DORNY_E4_RUN`).
         ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertEqual(e4_problems(ci, DORNY_E4_RUN, E4_EXPECTED), [])
 
@@ -771,8 +774,13 @@ class TestPathFilterPins(unittest.TestCase):
         inline = CHANGES_OK.replace("filters: .github/ci-paths.yml\n", "filters: |\n            rust:\n              - 'crates/**'\n")
         self.assertOne(filter_workflow(inline), "filters")
         quoted = CHANGES_OK.replace("filters: .github/ci-paths.yml", "filters: '.github/ci-paths.yml'")
-        self.assertOne(filter_workflow(quoted), "filters")  # only the plain scalar is a path to dorny
+        self.assertOne(filter_workflow(quoted), "filters")  # a stricter choice of the pin (the single plain form), not something dorny requires
         self.assertOne(filter_workflow(CHANGES_OK.replace("id: filter", "id: other")), "`id`")
+
+    def test_G1_changes_job_level_keys(self):
+        for extra in ("    if: false\n", "    continue-on-error: true\n", "    needs: check\n"):
+            self.assertOne(filter_workflow(CHANGES_OK.replace("    runs-on:", extra + "    runs-on:")), "job-level key")
+        self.assertEqual(self.problems(filter_workflow(CHANGES_OK.replace("    runs-on:", "    name: Detect changes\n    runs-on:"))), [])
 
     def test_G1d_outputs(self):
         self.assertOne(filter_workflow(CHANGES_OK.replace("      config: ${{ steps.filter.outputs.config }}\n", "")), "outputs")

@@ -616,6 +616,9 @@ GATES = {"check": "rust", "feature-profiles": "rust", "deny": "config"}
 UNGATED = ("trip-wires", "tools")
 FILTER_FILE = ".github/ci-paths.yml"
 CHANGES_JOB = "changes"
+# The job-level keys of `changes`: a job-level `if:` or `continue-on-error` would skip every gated job
+# while `ci-result` stays green, so no other key is accepted.
+CHANGES_JOB_KEYS = {"name", "runs-on", "outputs", "steps"}
 DORNY_USES = re.compile(r"dorny/paths-filter@([0-9a-f]{40})")
 E4_RECORD_KEYS = {"sha", "tag", "run_id", "date", "log_sha", "observed", "info_newline"}
 
@@ -654,9 +657,11 @@ def dorny_sha(text):
 
 def _changes_problems(job):
     out = []
+    for k in sorted(set(job) - CHANGES_JOB_KEYS):
+        out.append("changes: job-level key %r is outside %s" % (k, sorted(CHANGES_JOB_KEYS)))
     steps = job.get("steps")
     if not isinstance(steps, YSeq) or len(steps) != 2 or not all(isinstance(s, YMap) for s in steps):
-        return ["changes: `steps` is not exactly two steps (checkout, dorny/paths-filter)"]
+        return out + ["changes: `steps` is not exactly two steps (checkout, dorny/paths-filter)"]
     first, second = steps
     if set(first) != {"uses"} or not str(first["uses"]).startswith("actions/checkout@"):
         out.append("changes: step 1 is not exactly `uses: actions/checkout@...`")

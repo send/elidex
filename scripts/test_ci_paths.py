@@ -111,6 +111,12 @@ class TestS1Grammar(unittest.TestCase):
                 read_filters(text)
             self.assertEqual(f.exception.lineno, t.exception.lineno, text)
 
+    def test_file_entrance_keeps_the_offending_line(self):
+        name = self.write(b"k:\n  - 'a'\n  - bad entry here\n")
+        with self.assertRaises(FilterError) as cm:
+            read_filters_file(name)
+        self.assertIn("bad entry here", str(cm.exception))
+
     def test_unreadable_files_name_the_path(self):
         # not UTF-8, on a comment line (a replacement-decode would make the file readable)
         name = self.write(b"# \xff\nk:\n  - 'a'\n")

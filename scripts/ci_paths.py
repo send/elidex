@@ -38,6 +38,7 @@ class FilterError(Exception):
     def __init__(self, lineno, why, text="", path=None):
         where = "" if path is None else "%s: " % path
         super().__init__("%sline %d: %s: %r" % (where, lineno, why, text) if lineno else "%s%s" % (where, why))
+        self.text = text
         self.lineno = lineno
         self.why = why
         self.path = path
@@ -118,7 +119,7 @@ def read_filters_file(path):
     try:
         return read_filters(text)
     except FilterError as e:
-        raise FilterError(e.lineno, e.why, "", path=str(path)) from None
+        raise FilterError(e.lineno, e.why, e.text, path=str(path)) from None
 
 
 def matches(pattern, path):
