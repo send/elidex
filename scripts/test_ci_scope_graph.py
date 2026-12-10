@@ -327,7 +327,7 @@ class TestLiveScope(unittest.TestCase):
         self.assertGreater(sum(1 for w in population.values() if w == "member of tools-test"), 15)
         # The predicate is not blind: it names the cargo lines of the two gated scripts.
         self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/ci-sweep.sh"))], [17, 18, 19, 23, 24])
-        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [43, 49, 93])
+        self.assertEqual([n for n, _ in p5_shell_hits(self.read("scripts/doc-changed.sh"))], [47, 53, 80, 99])  # 80: the go-full list names `.cargo/config`
         # The tools-test pathspec is the driver's own.
         self.assertIn(DRIVER_PATHSPEC_LINE, self.read(DRIVER).split("\n"))
         self.assertEqual(DRIVER_PATHSPEC_LINE, 'MEMBER_PATHSPEC = "%s"' % UNGATED_MEMBERS["tools-test"])

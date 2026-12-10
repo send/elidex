@@ -18,16 +18,20 @@
 # (`ci_change_set.py` exits 3), `ELIDEX_CI_SCOPE=full` (`mise run
 # ci-full`), no changed path is under a workspace member, or a changed
 # path is an input of every crate's rustdoc (root manifest, lockfile,
-# toolchain pin, and every mise config file mise reads in a project --
-# `mise.toml` sets RUSTDOCFLAGS; the list below was measured on mise
-# 2026.12.5). A bad `ELIDEX_CI_SCOPE` value (exit 2) fails this script
+# toolchain pin, the legacy `.cargo/config`, and every mise config file mise
+# reads in a project -- `mise.toml` sets RUSTDOCFLAGS; the mise list below is
+# the default-env set measured on mise 2026.12.5, without `mise.<env>.toml`
+# (read only when `MISE_ENV` is set); re-measure it whenever `min_version`
+# is raised -- the same trigger as R6, so the per-run version note in
+# `ci_scope.py` is the reminder). A bad `ELIDEX_CI_SCOPE` value (exit 2) fails this script
 # before cargo starts. Needs `python3` (the change set is `ci_change_set.py`);
 # without it the script stops, it does not fall back to a full doc.
 #
-# Out of reach: a local, git-ignored cargo config (`.cargo/config.toml` is in
-# the tracked `.gitignore`). The change set is git's -- commits, index, working
-# tree and untracked-but-not-ignored files -- so an ignored file is never in
-# it, and an edit to one cannot widen the doc, like any other ignored file.
+# Out of reach: `.cargo/config.toml` is in the tracked `.gitignore`, so the
+# change set (git's: commits, index, working tree, untracked-but-not-ignored
+# files) never lists it, and an edit to it cannot widen the doc, like any
+# other ignored file. The legacy extension-less `.cargo/config` is not
+# ignored (cargo still reads it), so it is on the go-full list below.
 #
 # Invoked explicitly via bash so Windows contributors get a clear
 # "bash: command not found" message instead of a confusing
@@ -66,12 +70,14 @@ case "$status" in
 esac
 
 # Inputs of every crate's rustdoc: a change to one is a change to all of them.
-# The mise part is the set of project config files `mise config ls` listed under
-# mise 2026.12.5 (a scratch dir, isolated state): mise(.local).toml and the
+# The mise part is the default-env set of project config files `mise config ls`
+# listed under mise 2026.12.5 (a scratch dir, isolated state; `mise.<env>.toml`
+# is read only when `MISE_ENV` is set, so it is not in the set; re-measure on a
+# `min_version` bump, see the header): mise(.local).toml and the
 # dot-prefixed forms, .config/mise(.local).toml, .config/mise/{config,mise}(.local).toml,
 # {mise,.mise}/config(.local).toml, conf.d/*.toml of the three dirs, and .tool-versions.
 MISE_CONFIGS='\.?mise(\.local)?\.toml|\.tool-versions|\.config/mise(\.local)?\.toml|\.config/mise/(config|mise)(\.local)?\.toml|\.?mise/config(\.local)?\.toml|(\.config/mise|\.?mise)/conf\.d/[^/]+\.toml'
-if printf '%s\n' "$CHANGED" | grep -qxE "Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|$MISE_CONFIGS"; then
+if printf '%s\n' "$CHANGED" | grep -qxE "Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/config|$MISE_CONFIGS"; then
   full "a workspace-wide rustdoc input changed"
 fi
 

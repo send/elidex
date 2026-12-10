@@ -3,8 +3,9 @@ docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 5.1).
 
 Every process a control starts is `git` or the launcher, in a scratch repository under a temp dir
 (global and system git configuration off), or a fake `mise` that records its argv. The environment of
-each child is built here and carries no `ELIDEX_CI_SCOPE` (plan 4.6); S9 pins that by polluting this
-process's own environment. No control waits on a clock (no `timeout=`, `sleep` or readiness loop).
+each child is built here and carries no `ELIDEX_CI_SCOPE` (PR-b plan 4.6); S9 pins that by polluting this
+process's own environment. No control waits on a clock (no `timeout=`, `sleep` or readiness loop; the code under test's
+`mise --version` timeout, `MISE_VERSION_TIMEOUT`, aside).
 
 `REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` and of
 `scripts/ci_change_set.py` on a Python 3.9 interpreter, which this suite (on the pin) cannot run itself;
@@ -171,7 +172,7 @@ class Tmp(unittest.TestCase):
         return Repo(self.tmp, name, **kw)
 
 
-# ---- the 8 + 9 + 1 states of plan 3.1 -------------------------------------------------------------
+# ---- the 8 + 9 + 1 states of PR-b plan 3.1 -------------------------------------------------------------
 
 
 def state_c1(r, L=None):
@@ -404,7 +405,7 @@ class TestS4ChangeSet(Tmp):
 
     def test_signed_commit_with_log_show_signature(self):
         if shutil.which("ssh-keygen") is None:
-            self.fail("ssh-keygen is missing: a skipped control is red (plan 5.1, S4)")
+            self.fail("ssh-keygen is missing: a skipped control is red (PR-b plan 5.1, S4)")
         key = os.path.join(self.tmp, "key")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         sign = {"GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "gpg.format", "GIT_CONFIG_VALUE_0": "ssh",
@@ -418,7 +419,7 @@ class TestS4ChangeSet(Tmp):
         self.assertEqual(r.paths(plain), {"doc.md", "crates/p.rs"})
         shown = clean_env(self.tmp, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"})
         # The measured premises: the setting puts a verification line in a `git log` without
-        # `--no-show-signature` (the form the mutant of plan 5.1 brings back), and none in the rev-list set 1 reads.
+        # `--no-show-signature` (the form the mutant of PR-b plan 5.1 brings back), and none in the rev-list set 1 reads.
         def raw(*args):
             return subprocess.run(["git", "-C", r.root] + list(args), env=shown, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         self.assertIn(b"No signature", raw("log", "--format=%H %P", F + "..HEAD"))
@@ -449,7 +450,7 @@ class Runner:
 
 
 class TestS5Decide(Tmp):
-    """S5: every row of the table in plan 4.3 (tier 1)."""
+    """S5: every row of the table in PR-b plan 4.3 (tier 1)."""
 
     def ready(self, name="r", filter_text=FILTER, **kw):
         r = self.repo(name, **kw)
@@ -839,7 +840,7 @@ class TestS8bKeysAndTasks(unittest.TestCase):
 
 
 class TestS9Isolation(Tmp):
-    """S9: the process's own environment does not reach decide, the launcher or git (plan 4.6)."""
+    """S9: the process's own environment does not reach decide, the launcher or git (PR-b plan 4.6)."""
 
     def test_polluted_process_environment_changes_nothing(self):
         r = Repo(self.tmp, "iso")

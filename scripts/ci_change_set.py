@@ -1,7 +1,8 @@
 """The local change set: which paths differ from what `origin/main` already has. One definition, used
-by the scope decision of `mise run ci` (the module `ci_scope`; plan of record: the PR-b plan, sections
-4.2-4.4) and by the crate choice of `mise run doc` (the doc-changed launcher; plan of record: the
-doc-scope plan, section 4.1).
+by the scope decision of `mise run ci` (the module `ci_scope`; plan of record: the PR-b plan,
+`2026-12-scoped-local-ci-pr-b-local-scope`, sections 4.2-4.4) and by the crate choice of `mise run doc`
+(the doc-changed launcher; plan of record: the doc-scope plan, `2026-12-doc-changed-ci-scope-change-set`,
+section 4.1).
 
 CLI: `python3 ci_change_set.py [--root PATH]` prints the change set, NUL-separated, and exits 0. Exit 3:
 the set cannot be trusted or is empty (`Full`); stdout is empty and stderr has one line,

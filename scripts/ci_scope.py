@@ -28,8 +28,8 @@ What it does:
    line for every task it skips.
 
 After the decision line it prints one note line when `mise --version` is not the release named by
-`min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; the doc-scope plan
-§4.6). The note changes neither the exit status nor the decision. A `mise --version` that does not answer
+`min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; the doc-scope plan,
+`2026-12-doc-changed-ci-scope-change-set`, §4.6). The note changes neither the exit status nor the decision. A `mise --version` that does not answer
 within `MISE_VERSION_TIMEOUT` seconds counts as unknown.
 
 `os.environ` is read in `main` only; `decide` and the functions below take `env` as an argument, so a

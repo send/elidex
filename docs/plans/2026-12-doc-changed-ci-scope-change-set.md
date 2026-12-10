@@ -1,4 +1,4 @@
-# doc の crate の選択を `ci_scope.py` の変更集合に揃える + mise の版の検出 (draft 1、2026-12-10)
+# doc の crate の選択を `ci_scope.py` の変更集合に揃える + mise の版の検出 (draft 2、2026-12-10)
 
 ## §0 Status
 
@@ -17,7 +17,7 @@
 - S7 の fake `mise` は `--version` を答えて log に書かない (版の検出が毎回それを起こすので。実物の形 `<version> <os-arch> (<date>)` の出力)。
 - `doc-changed.sh` は repo の root を自分の path から引く (`scripts/ci-scope.sh` と同じ作法) ので、S14 は script と 2 つの module を scratch の repo にコピーして走らせる。scratch の seed に `.gitignore` (`__pycache__/`) を置く (CLI の bytecode が変更集合に入るため)。
 - `[tasks.ci-gated]` の comment も変更集合の置き場を指すよう直した (§6 の `[tasks.doc]` に加えて)。
-- `scripts/test_ci_scope_graph.py` の P5 の既知の hit (`doc-changed.sh` の cargo の行) は `[37, 57, 76]` に変わった (pre-push /simplify の後)。
+- `scripts/test_ci_scope_graph.py` の P5 の既知の hit (`doc-changed.sh` の cargo の行) の pin は `scripts/test_ci_scope_graph.py` の `p5_shell_hits` の assertion が正 (行番号は memo に写さない。写すと古くなる)。
 - `.github/workflows/ci.yml` の `tools-test` の timeout の導出 comment は実装の commit では触っていない (member が 3 つ増えた)。再導出は着地の run まで延ばさない: この PR の push の後、この PR 自身の GitHub の `tools` run から取り、comment だけの commit として足す (PR-a / PR-b と同じ順序。PM の push の go がこれを含む)。
 
 **pre-push /simplify** (decisions fixed before the edit; applied in the commits after d95d00bc):
@@ -40,7 +40,7 @@
 
 | # | Finding | Disposition |
 |---|---------|-------------|
-| 1 | `.cargo/config(.toml)` in the go-full list can never match: the tracked `.gitignore` ignores it, so the change set never lists it | adopted: both entries dropped; the script header and §4.3 say a local git-ignored cargo config is out of reach; the S14 scratch repo carries the real `.gitignore` lines (`.cargo/config.toml`, `__pycache__/`, copied from the tracked file; a lost line is an error); the test that committed `.cargo/config.toml` is replaced by an ignored-file control |
+| 1 | `.cargo/config(.toml)` in the go-full list can never match: the tracked `.gitignore` ignores it, so the change set never lists it | adopted, then corrected by the pre-push /elidex-review (A3-1): `.cargo/config.toml` is ignored and therefore out of reach, so that entry is dropped; the legacy `.cargo/config` is not ignored and widens, so it is back on the list; the script header and §4.3 say so; the S14 scratch repo carries the real `.gitignore` lines (`.cargo/config.toml`, `__pycache__/`, copied from the tracked file; a lost line is an error); the test that committed `.cargo/config.toml` is replaced by an ignored-file control |
 | 2 | The go-full list covers `mise.toml` only, not every mise config file | adopted: set measured with mise 2026.12.5 (§4.3); S14 cases for untracked `mise.local.toml` and `.config/mise/conf.d/x.toml`, a negative list, mutants M10 / M11; `.github/ci-paths.yml` unchanged (the list only widens a doc `ci-rust` already runs); `.tool-versions` goes to `LOCAL_GATED_NOT_INPUT` in P3 (a) because the `rust` list does not hit it |
 | 3 | `mise --version` has no timeout | adopted: `MISE_VERSION_TIMEOUT = 5` (module constant), `TimeoutExpired` and `OSError` are unknown; S16 control with a slow fake `mise`; mutants M14 / M15 |
 | 4 | Ambiguous "plan 4.6" citations | adopted: every plan citation in the two docstrings names its plan (PR-b plan §4.2 / §4.4 / §4.6 / R6, the doc-scope plan §4.1 / §4.6) |
@@ -48,6 +48,25 @@
 | 6 | §0 Status is still "draft 1, before implementation" | adopted: this block |
 | 7 | `doc-changed.sh` needs `python3` | adopted: `command -v python3` first, `[doc] python3 not found ...` and exit 1 (never a full doc); `[tasks.doc]` comment in `mise.toml` names the requirement (as "the interpreter that runs `scripts/ci_change_set.py`": the tracked-tool-config guard `scripts/test_tracked_tool_config.py` (T5 clause 4) forbids the word for the language in `mise.toml`); S14 control with a PATH lacking `python3`; mutant M13 |
 | 8 | No /code-review table in the memo | adopted: this table |
+
+- **wall-clock の記録** (A5-IMP): 上の `/elidex-review` の表のとおり、push 前の最終 head で §7 の項目 3 の記録を PR body に取る。
+
+**pre-push /elidex-review** (decisions fixed before the edit; applied in the commits after `882c7666`):
+
+| Axis | Findings | Item | Disposition |
+|------|----------|------|-------------|
+| 1 | 0 | | |
+| 2 | 0 | | |
+| 3 | MIN 2 + FP 3 | A3-1 (MIN): extension-less `.cargo/config` is not ignored and reaches the change set | adopted: entry back on the go-full list, header / §4.3 / code-review row 1 reworded, S14 case, mutant M16 |
+| 3 | | A3-2 (MIN): the mise list is the default-env set at 2026.12.5, without `mise.<env>.toml`; nothing says what re-checks it | adopted: comment + §4.3 / §4.6 say it; re-measured on a `min_version` bump (R6's trigger, the per-run note is the reminder) |
+| 3 | | 3 FP | no change |
+| 4 | MIN 2 | A4-1 (MIN): bare "plan N" in `scripts/test_ci_scope.py` | adopted: every hit prefixed "PR-b plan" |
+| 4 | | A4-2 (MIN): nicknames not resolvable to a file stem | adopted: the stems are named once in the `ci_change_set.py` and `ci_scope.py` docstrings (P3 (a) accepts them: a stem without a directory or `.md` is not a tracked path) |
+| 5 | IMP 1 + MIN 4 | A5-IMP: the wall-clock record the `ci.yml` Timeout comment (part 2) requires | adopted: committed in §7 item 3, recorded in the PR body from the final pre-push head; sizing statement added |
+| 5 | | MIN: title line said draft 1 | adopted: draft 2 |
+| 5 | | MIN: §0 quoted stale P5 hit line numbers | adopted: numbers dropped, points to the pin in `scripts/test_ci_scope_graph.py` |
+| 5 | | MIN: §5.1 put the version-note tests in `test_ci_scope.py` | adopted: `scripts/test_ci_scope_mise_note.py` |
+| 5 | | MIN: "No control waits on a clock" in `scripts/test_ci_scope.py` | adopted: aside for `MISE_VERSION_TIMEOUT` |
 
 **Lens** (PM 1692 と補足):
 - *One issue, one way*: 「変わった」の定義を 1 か所 (§4.1 の `scripts/ci_change_set.py`) に置き、`ci_scope.py` と `doc-changed.sh` の両方がそれを使う。`git status --porcelain` の 2 つ目の定義を消す。
@@ -110,9 +129,9 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 
 **埋める穴**: 今は crate の変更と root の `Cargo.lock` の変更が並ぶと、その crate だけを doc する。workspace 全体の rustdoc の入力が変更集合にあれば workspace 全体に倒す: `Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`・`rust-toolchain`・mise が project で読む config file の全部 (`mise.toml` が `[tasks.doc]` の `RUSTDOCFLAGS` を持つ)。`rust` の list の側は `ci-paths.yml` を変えない: この list は、`ci-rust` が既に走る時に doc を広げるだけである。list は `doc-changed.sh` の 1 か所に置く (doc に固有の事実で、filter の写しではない)。
 
-**mise の config file の集合 (測定、mise 2026.12.5)**: 隔離した state (`MISE_DATA_DIR` / `MISE_CACHE_DIR` / `MISE_STATE_DIR` / `MISE_CONFIG_DIR` を scratch に、`MISE_GLOBAL_CONFIG_FILE` を空の file に、信頼は `MISE_TRUSTED_CONFIG_PATHS` で scratch だけ。`mise trust` は走らせない) の scratch dir に候補を 1 つずつ置き、`mise config ls --json` が列挙するかを見た。読まれた: `mise.toml`・`mise.local.toml`・`.mise.toml`・`.mise.local.toml`・`.config/mise.toml`・`.config/mise.local.toml`・`.config/mise/config.toml`・`.config/mise/config.local.toml`・`.config/mise/mise.toml`・`.config/mise/mise.local.toml`・`mise/config.toml`・`mise/config.local.toml`・`.mise/config.toml`・`.mise/config.local.toml`・`.config/mise/conf.d/*.toml`・`mise/conf.d/*.toml`・`.mise/conf.d/*.toml`・`.tool-versions`。読まれない: `mise/mise.toml`・`.mise/mise.toml` (と `.local`)・`mise.dev.toml` と `mise.development.toml` (`MISE_ENV` の時だけ読む形で、既定では無い)・`mise.toml.bak`・`conf.d` の下の更に下の dir・`.toml` でない file。測定の前後で `~/.local/state/mise/{trusted,tracked}-configs` の一覧は同じ (差分 0)。`doc-changed.sh` の正規表現はこの集合で、comment に測った版を書く。
+**mise の config file の集合 (測定、mise 2026.12.5)**: 隔離した state (`MISE_DATA_DIR` / `MISE_CACHE_DIR` / `MISE_STATE_DIR` / `MISE_CONFIG_DIR` を scratch に、`MISE_GLOBAL_CONFIG_FILE` を空の file に、信頼は `MISE_TRUSTED_CONFIG_PATHS` で scratch だけ。`mise trust` は走らせない) の scratch dir に候補を 1 つずつ置き、`mise config ls --json` が列挙するかを見た。読まれた: `mise.toml`・`mise.local.toml`・`.mise.toml`・`.mise.local.toml`・`.config/mise.toml`・`.config/mise.local.toml`・`.config/mise/config.toml`・`.config/mise/config.local.toml`・`.config/mise/mise.toml`・`.config/mise/mise.local.toml`・`mise/config.toml`・`mise/config.local.toml`・`.mise/config.toml`・`.mise/config.local.toml`・`.config/mise/conf.d/*.toml`・`mise/conf.d/*.toml`・`.mise/conf.d/*.toml`・`.tool-versions`。読まれない: `mise/mise.toml`・`.mise/mise.toml` (と `.local`)・`mise.dev.toml` と `mise.development.toml` (`MISE_ENV` の時だけ読む形で、既定では無い)・`mise.toml.bak`・`conf.d` の下の更に下の dir・`.toml` でない file。測定の前後で `~/.local/state/mise/{trusted,tracked}-configs` の一覧は同じ (差分 0)。`doc-changed.sh` の正規表現はこの集合で、comment に測った版を書く。測った集合は mise 2026.12.5 の既定 env の集合で、`MISE_ENV` を設定した時だけ読まれる `mise.<env>.toml` を含まない。list の再測定は `min_version` を上げる時にする (R6 と同じ trigger なので、`ci_scope.py` の run ごとの版の通知が reminder になる。comment と §4.6 に書く)。
 
-**`.cargo/config(.toml)` は list に無い**: tracked の `.gitignore` が `.cargo/config.toml` を無視するので、変更集合 (commit・index・作業ツリー・未追跡で無視されないもの) には決して載らない。local の git-ignored な cargo config は、どの ignored file とも同じに、この script の手の届かない所である (script の header の comment に書く)。list に置いても match しない死んだ entry になる。
+**`.cargo/config.toml` は無視されて手の届かない所、`.cargo/config` は無視されず list に置く**: tracked の `.gitignore` (:25) が無視するのは `.cargo/config.toml` だけなので、変更集合 (commit・index・作業ツリー・未追跡で無視されないもの) に決して載らない。local のその cargo config は、どの ignored file とも同じに、この script の手の届かない所である (script の header の comment に書く)。拡張子の無い deprecated な `.cargo/config` は無視されず、cargo はまだ読むので変更集合に載る。だから go-full の list に `.cargo/config` (拡張子なしの exact) を置く (S14 に未追跡の `.cargo/config` + crate の編集 → workspace の case、mutant M16)。
 
 ### 4.4 `doc-changed.sh` の形
 
@@ -129,16 +148,17 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 - **今の版**: `mise --version` の stdout の先頭の語。mise が起こせない・非 0・出力が空なら `unknown`。
 - **通知**: 2 つが等しくなければ、`ci-scope: note: mise <X> is not the release E1 was measured on (<min_version>); J6 is unmeasured on it -- re-run E1 per PR-b plan §4.4 / R6` を 1 行。等しければ何も出さない。status も判定も変えない。
 - **費用**: run ごとに process が 1 つ増える。見込み 10〜20 ms。E-v で実測して PR body に書く。
+- **list の再測定の trigger**: §4.3 の mise の config file の list (既定 env の集合、mise 2026.12.5) は、`min_version` を上げる時に測り直す。trigger は R6 と同じなので、この通知が list の reminder も兼ねる。
 - **記録**: slot `#11-local-ci-unlocked-cargo-sweep-race` の facet (R6 の trigger の機構の側)。slot は開いたまま。
 
 ## §5 Tests (決定 4)
 
 ### 5.1 control
 
-新しい control は新しい suite `scripts/test_ci_change_set.py` に置く (`scripts/test_ci_scope.py` は 896 行で、足すと 1000 行を越えるため。`Repo` / `clean_env` は `test_ci_scope` から import し、写さない)。版の検出の 2 つは `test_ci_scope.py` に置く。fake の `cargo` / `mise` の名前は連結で作る (P5 は全 `test_*.py` の文字列定数を読む、`test_ci_scope_graph.py` の先例)。
+新しい control は新しい suite `scripts/test_ci_change_set.py` に置く (`scripts/test_ci_scope.py` は 896 行で、足すと 1000 行を越えるため。`Repo` / `clean_env` は `test_ci_scope` から import し、写さない)。版の検出の 2 つは `scripts/test_ci_scope_mise_note.py` に置く。fake の `cargo` / `mise` の名前は連結で作る (P5 は全 `test_*.py` の文字列定数を読む、`test_ci_scope_graph.py` の先例)。
 
 - **S13 doc の CLI**: scratch の repo で (a) commit 済みの crate の変更だけ・clean な tree → exit 0、NUL 区切りにその path (b) `ELIDEX_CI_SCOPE=full` → exit 3、理由 (c) HEAD = origin/main で clean → exit 3 (空) (d) `ELIDEX_CI_SCOPE=x` → exit 2 (e) irregular な名前 → exit 3。
-- **S14 `doc-changed.sh` の端から端**: fake の `cargo` が argv を記録する。(a) commit 済みの crate の変更だけ・clean な tree → `doc --no-deps --all-features -p <name>` (**今の script では `--workspace`。R11 の回帰の control**) (b) `ELIDEX_CI_SCOPE=full` → `--workspace` (c) crate と `Cargo.lock` → `--workspace` (d) docs だけ → `--workspace` (e) CLI の exit 2 → script は非 0、cargo は呼ばれない (f) 未追跡の `mise.local.toml` と `.config/mise/conf.d/x.toml` → `--workspace`、mise が読まない名前 (負の list) → crate だけ (g) ignored な `.cargo/config.toml` は手の届かない所 → crate だけ。scratch の repo の `.gitignore` は tracked の `.gitignore` の該当の行 (`.cargo/config.toml`・`__pycache__/`) の写し (h) PATH に `python3` が無い → `[doc] python3 not found`、非 0、cargo は呼ばれない (i) CLI が 0 / 3 以外 (7) で終わる → その status、cargo は呼ばれない。
+- **S14 `doc-changed.sh` の端から端**: fake の `cargo` が argv を記録する。(a) commit 済みの crate の変更だけ・clean な tree → `doc --no-deps --all-features -p <name>` (**今の script では `--workspace`。R11 の回帰の control**) (b) `ELIDEX_CI_SCOPE=full` → `--workspace` (c) crate と `Cargo.lock` → `--workspace` (d) docs だけ → `--workspace` (e) CLI の exit 2 → script は非 0、cargo は呼ばれない (f) 未追跡の `mise.local.toml` と `.config/mise/conf.d/x.toml` → `--workspace`、mise が読まない名前 (負の list) → crate だけ (g) ignored な `.cargo/config.toml` は手の届かない所 → crate だけ。未追跡の `.cargo/config` (拡張子なし) + crate の編集 → `--workspace`。scratch の repo の `.gitignore` は tracked の `.gitignore` の該当の行 (`.cargo/config.toml`・`__pycache__/`) の写し (h) PATH に `python3` が無い → `[doc] python3 not found`、非 0、cargo は呼ばれない (i) CLI が 0 / 3 以外 (7) で終わる → その status、cargo は呼ばれない。
 - **S15 一つの定義**: `ci_scope.changed_paths is ci_change_set.changed_paths` と `ci_scope.Full is ci_change_set.Full`。`ci_scope.py` の AST に `git` の `diff` / `ls-files` / `rev-list` の argv の literal が無い。
 - **S16 版の検出**: (a) fake の `mise` が `min_version` と同じ版 → 通知なし (b) 違う版 → 通知が 1 行、status と判定の行は (a) と同じ。(b) の中で mise が PATH に無い時 → `unknown` の通知。(c) `--version` が `MISE_VERSION_TIMEOUT` (module 定数、test が 0.3 s に下げる) を越えて答える fake → `unknown` の通知、status は 0 (5 s の timeout、`TimeoutExpired` と `OSError` は unknown)。
 - **既存の更新**: S4・S5 の `mock.patch.object(ci_scope, "git", …)` を `ci_change_set` に向け直す。向け直さないと spy が入らず、`test_row_6a_shallow_does_not_call_merge_base` の `assertFalse(any(...))` は calls = [] で空に通る — spy の test には「calls が空でない」の assertion を足す。P3 (a) の live の test に「closure が `scripts/ci_change_set.py` を名指す」の known hit。S11 は §4.5。
@@ -152,7 +172,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 - M6 `ci_scope.py` に変更集合の写しを戻す → S15。
 - M7 版の比較を外す (常に通知なし) → S16 (b)。M8 通知の出力を抑える → S16 (b)。
 - M9 `LOCAL_GATED_NOT_INPUT` から `scripts/ci_change_set.py` を外す → P3 (a) の live の test。
-- M10 go-full の list から mise の `.local` の形を外す → S14 (f)。M11 `conf.d` の glob を外す → S14 (f)。M12 scratch の `.gitignore` から `.cargo` の行を外す (fixture の形) → S14 (g)。M13 `python3` の存在の検査を外す → S14 (h)。
+- M10 go-full の list から mise の `.local` の形を外す → S14 (f)。M11 `conf.d` の glob を外す → S14 (f)。M12 scratch の `.gitignore` から `.cargo` の行を外す (fixture の形) → S14 (g)。M13 `python3` の存在の検査を外す → S14 (h)。M16 go-full の list から `.cargo/config` を外す → S14 (未追跡の `.cargo/config`)。
 - M14 `mise --version` の `TimeoutExpired` の扱いを外す → S16 (遅い mise)。M15 `timeout=` の引数を外す → S16 (遅い mise。fake は測った版を遅れて答えるので、timeout だけが `unknown` にできる)。
 - S11 は `ci_scope.py` / `ci_change_set.py` のどの mutant でも赤になる (sha256 の record) ので、mutant の kill は S11 以外の test で数える (§5.2 の表)。
 
@@ -167,7 +187,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
   - 最初の run (`e-doc-d95d00bc.log`): この PR が `mise.toml` を変えるので変更集合に `mise.toml` が入り、doc は workspace 全体 (88 s、`Finished` まで) になった。Q2 の決定どおりで正しい。
   - 隔離した run (`e-doc2-d95d00bc.log`): origin/main + 新しい script 2 つ + `elidex-crawler` の commit 1 つ (scratch の branch、後で消した)。`mise run doc` → `[doc] documenting changed crates: -p elidex-crawler`、cargo の `Documenting` はその crate だけ、8 s。基準 (1b263983 の旧 script + fake の `cargo`) は `--workspace`。**E (b)**: `ELIDEX_CI_SCOPE=full` → `--workspace` (FULL の行)。toolchain の前後は同じ (`rustc 1.100.1`、mise の rust の一覧も同じ)、`df` は 61G。
   - **E-v** (`e-v-d95d00bc.log`): `mise --version` の中央値 12 ms (10 回、最大 14 ms)、`ci_scope.py --print` の中央値 200 ms (最大 254 ms)、2026.12.5 で通知 0 行。5 s の timeout は通常の 12 ms の 400 倍で、止まった mise だけを unknown にする。
-- **mutant の結果 (`/code-review` の指摘を当てた content head。S11 以外の test の kill 数。S11 の再記録の後の最終 head でも同じ数を取り直す)**: 17 件すべて赤。
+- **mutant の結果 (`/code-review` の指摘を当てた content head。S11 以外の test の kill 数。S11 の再記録の後の最終 head でも同じ数を取り直す)**: 18 件すべて赤。
 
 | mutant | 内容 | S11 以外で赤の test 数 |
 |---|---|---|
@@ -186,6 +206,7 @@ web の spec は無い (PR-b plan §3 と同じ)。下は tool の振る舞い�
 | M13 | python3 presence check removed | 1 |
 | M14 | mise --version timeout handling dropped (TimeoutExpired uncaught) | 1 |
 | M15 | mise --version timeout argument dropped | 1 |
+| M16 | legacy .cargo/config dropped from the go-full list | 1 |
 | SA | S4 6a spy does not intercept (patch on ci_scope) | 1 |
 | SB | S5 6b spy does not intercept (patch on ci_scope) | 1 |
 
@@ -209,9 +230,9 @@ SA / SB は S4 / S5 の spy を `ci_scope` に向け直した対照で、`calls`
 
 ## §7 Exit criterion (決定 6)
 
-1. §5.1 の S13〜S16 と既存の suite が `mise run tools-test` で緑、M1〜M15 がそれぞれ S11 以外の test で赤 (PR body に mutant ごとの赤の test 名)。
+1. §5.1 の S13〜S16 と既存の suite が `mise run tools-test` で緑、M1〜M16 がそれぞれ S11 以外の test で赤 (PR body に mutant ごとの赤の test 名)。
 2. E (a): scratch の commit 1 つの clean な tree で、`mise run doc` がその crate だけを doc した log。基準の `--workspace`。toolchain の前後が同じ。
-3. E (b)・E-v・E-py の記録 (S11 の record が 3 file の live の sha256 と一致)。`tools-test` の Timeout の再導出は、この PR の push の後に、この PR 自身の GitHub の `tools` run から取って comment だけの commit に入れる (着地の run まで延ばさない、PR-a / PR-b と同じ順序)。
+3. E (b)・E-v・E-py の記録 (S11 の record が 3 file の live の sha256 と一致)。`tools-test` の Timeout の再導出は、この PR の push の後に、この PR 自身の GitHub の `tools` run から取って comment だけの commit に入れる (着地の run まで延ばさない、PR-a / PR-b と同じ順序)。加えて、`ci.yml` の Timeout comment の part 2 (PR-b plan の同じ規則) が要る wall-clock の記録を PR body に書く: recorded in the PR body from the final pre-push head: one `bash scripts/python-suites.sh` run started while `cargo nextest` (`mise run test`) runs, plus the `test_ci_scope_mise_note` member's time line from it (`scripts/test_ci_scope_mise_note.py` が wall-clock の wait を持つ `tools-test` の member を足すため)。file でなく PR body に置くのは、記録で head を動かさないため。J 個の member + nextest の sizing: 0.3 s / 3 s の case は load に依らない。5 s の既定の case は fake の mise が 5 s よりずっと早く答えると仮定する (その仮定をここに置く)。
 4. `python3 .claude/tools/plan-memo-umbrella-check.py` と preflight がこの memo で exit 0。ratchet の新規 0。
 5. `/pre-push` の全段 (`mise run ci` を含む) が緑。
 6. 着地の報告: slot `#11-doc-changed-uses-ci-scope-change-set` を閉じる。`#11-local-ci-unlocked-cargo-sweep-race` に facet (版の通知) を記録し、開いたまま。

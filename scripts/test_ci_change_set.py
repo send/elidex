@@ -245,6 +245,14 @@ class TestS14DocChanged(Tmp):
         self.assertEqual(r.out("status", "--porcelain", "--", ".cargo"), "")
         self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME])
 
+    def test_an_untracked_legacy_cargo_config_documents_the_workspace(self):
+        # `.cargo/config` (no extension) is not ignored and cargo still reads it, so it reaches the set.
+        r = self.repo()
+        r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
+        r.write(".cargo/config", "[build]\n")
+        self.assertIn("?? .cargo/config", r.out("status", "--porcelain", "-uall", "--", ".cargo"))
+        self.assertEqual(self.run_doc(r)[3], [WORKSPACE])
+
     def test_no_python3_stops_the_script_before_cargo_and_says_so(self):
         # A PATH without any `python3`: a clear message, non-zero, no cargo (never a silent full doc).
         r = self.repo()
