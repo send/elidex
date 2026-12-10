@@ -49,6 +49,18 @@ jobs:
         with:
           filters: .github/ci-paths.yml
 
+      - name: E4 probe output
+        run: |
+          echo "probe-plain=${{ steps.filter.outputs.probe-plain }}"
+          echo "probe-dotdir=${{ steps.filter.outputs.probe-dotdir }}"
+          echo "probe-dotleaf=${{ steps.filter.outputs.probe-dotleaf }}"
+          echo "probe-exact-hit=${{ steps.filter.outputs.probe-exact-hit }}"
+          echo "probe-none=${{ steps.filter.outputs.probe-none }}"
+          echo "probe-none-dir=${{ steps.filter.outputs.probe-none-dir }}"
+          echo "probe-boundary=${{ steps.filter.outputs.probe-boundary }}"
+          echo "probe-exact-prefix=${{ steps.filter.outputs.probe-exact-prefix }}"
+          echo "probe-info-newline=${{ steps.filter.outputs.probe-info-newline }}"
+
   check:
     name: Check, Test, Lint
     needs: changes

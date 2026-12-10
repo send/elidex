@@ -88,3 +88,23 @@ config:
   - '.github/actions/**'
   # This file: a change to the filter runs every gated job.
   - '.github/ci-paths.yml'
+
+# E4 probe keys (probe commit, never merged)
+probe-plain:
+  - 'ci-paths-probe/**'
+probe-dotdir:
+  - '.ci-paths-probe/**'
+probe-dotleaf:
+  - 'scripts/.ci-paths-probe/**'
+probe-exact-hit:
+  - '.ci-paths-probe/name.txt'
+probe-none:
+  - 'zz-no-such-path'
+probe-none-dir:
+  - 'zz-no-such-path/**'
+probe-boundary:
+  - 'ci-paths-prob/**'
+probe-exact-prefix:
+  - '.ci-paths-probe/name.tx'
+probe-info-newline:
+  - 'e4-newline-probe/**'
