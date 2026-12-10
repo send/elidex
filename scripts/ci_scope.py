@@ -47,7 +47,7 @@ SCOPE_ENV = "ELIDEX_CI_SCOPE"
 FILTER_FILE = ".github/ci-paths.yml"
 BASE_REF = "refs/remotes/origin/main"
 # (filter output, the task it gates). The order is the order of the child's argv. The names are
-# pinned against the live filter file's keys and `scripts/test_ci_paths_complement.py` (S8b).
+# pinned against the live filter file's keys and `scripts/test_ci_scope_graph.py` (S8b).
 GATED = (("config", "deny"), ("rust", "ci-rust"))
 EXIT_RED = 2
 _OBJECT_NAME = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")

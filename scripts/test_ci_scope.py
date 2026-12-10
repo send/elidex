@@ -29,13 +29,13 @@ from ci_paths import read_filters_file
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_FILTER = os.path.join(REPO, ".github", "ci-paths.yml")
-COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_paths_complement.py")
+COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_scope_graph.py")
 
 # S11: the last run of `scripts/ci_scope.py --print` on Python 3.9 (plan 5.3, E-py).
 REAL_PY39_RUN = {
     "sha256": {
         "scripts/ci_paths.py": "e04ed249ba97e0433a08d684c10e2074e376215932ac8767f2070e7e2b5729f6",
-        "scripts/ci_scope.py": "6189cc851d342e92ef1043122a1740e1b55c96e8191b205270fa6b6f743c683b",
+        "scripts/ci_scope.py": "40964c2bed6e92872b42f1e44b3005c43bcedf2d3171454a820b6117eaf6266a",
     },
     "date": "2026-12-10",
     "interpreter": "3.9.6 /Applications/Xcode.app/Contents/Developer/usr/bin/python3",
@@ -773,7 +773,7 @@ class TestS8bKeysAndTasks(unittest.TestCase):
     def test_live_filter_keys_are_the_gated_outputs(self):
         self.assertEqual(set(read_filters_file(LIVE_FILTER)), {k for k, _ in ci_scope.GATED})
 
-    def test_gated_tasks_are_the_complement_suites_constant(self):
+    def test_gated_tasks_are_the_scope_graph_suites_constant(self):
         with open(COMPLEMENT, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         found = None

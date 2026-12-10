@@ -234,7 +234,7 @@ hide = true
 # is in the same run, after `deny` (`wait_for`; a failed `deny` stops the run, so no sweep starts). It
 # evicts artifacts from the target dir, so it never runs beside a cargo check. It can run beside the
 # ungated `trip-wires` / `tools-test` of the outer graph; that is safe only while those use neither
-# cargo nor `target/`, which `scripts/test_ci_paths_complement.py` (P5) pins for them and for what
+# cargo nor `target/`, which `scripts/test_ci_scope_graph.py` (P5) pins for them and for what
 # is added to them. A red round is not swept (`depends` failed, so `run` never starts); if target/
 # grows meanwhile, run `bash scripts/ci-lock.sh mise run ci-sweep` between rounds, under the lock.
 # A run whose change does not hit `rust` does not sweep: cargo wrote nothing.
