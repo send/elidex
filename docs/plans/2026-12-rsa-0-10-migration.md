@@ -1,6 +1,6 @@
 # rsa 0.9 → 0.10 の移行 (Dependabot alert #26 / RUSTSEC-2023-0071) — per-PR plan memo
 
-Status: **draft 8 + plan delta 1** (ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、§5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。§8 の PM 1607 の行。delta 1 の第 2 round = PM 1609: D7 の精度の正規化と X13 の削除、rand_core 0.10 の直接の依存、D4 の証拠の差し替え。§8 の PM 1609 の行。delta 1 の第 3 round = PM 1614: D7 の成分の長さの上限と e の検査の統一、review iii の MIN 2 件 (I1×I8、§3.1)。§8 の PM 1614 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
+Status: **draft 8 + plan delta 1 + delta 2** (delta 2 = focused review round 4 (PM 1614 の (5) の review) の IMP 2 / MIN 5: D7 の e の上限の式の共有 (`exceeds_max_pub_exponent`)、`decode_uint` が上限を測った slice を読むこと、`from_be_slice_vartime` の tripwire (T-trip-decode)、RFC 3447 §3.2 の cite ほか。§8 の delta 2 の行。PM 番号は未定。ratify の後の delta 1 = PM 1607 の 4 項目: D4 の crypto-bigint の直接の依存と pem の事実、§5.2 T-normalize (c) の差し替え、D10 の `recover_prime_factors` の signature。§8 の PM 1607 の行。delta 1 の第 2 round = PM 1609: D7 の精度の正規化と X13 の削除、rand_core 0.10 の直接の依存、D4 の証拠の差し替え。§8 の PM 1609 の行。delta 1 の第 3 round = PM 1614: D7 の成分の長さの上限と e の検査の統一、review iii の MIN 2 件 (I1×I8、§3.1)。§8 の PM 1614 の行。draft 8 = draft 7 の re-review の MIN 4 件。draft 7 = Step 4.5 の re-review (PM 1602) の IMP-1 / MIN-1 / MIN-2 と PM の追加 (a) / (b) を反映。draft 6 = Step 4.5 の re-review の MIN 7 件と PM 1601 を反映。draft 5 = PM 1594 の反映: D10 = (b) 教科書の形。plan-review r2 `fd63a120` の G1–G4 と MIN を反映。実装前。blocker なし)。
 **実装を再開する前 (PM 1614)**: M1 → 案 2 の後 (PM 1613)、実装を再開する前に reviewer 1 体の focused review を回す。見るのは次の 2 点だけ:
 (1) 成分の長さの上限 (D7 の「長さの上限」、§5.2 T-normalize (e)–(g)、§5.3 X32 / X33)、(2) e の検査の統一 (D7 の「e の検査」、§5.2 T-jwk-private-e-cap の pkcs8 の case、§5.3 X34)。
 Owner: CI/tools (PM 1577、追加指示 PM 1580)。
@@ -125,7 +125,7 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
   tripwire でそれらの呼び出しを禁止する (§5.3 T-trip)。
 - I1×I7: ignore を外した後の CT の根拠は deny.toml ではなく D5 と tripwire に移る。
 - I1×I8: 秘密の成分の格納幅は公開の n の長さだけで決まる — rsa が d と素数を n の幅に揃え (rsa-0.10.0 `src/private_key.rs:247-251, 293-299`)、
-  D10 は d を P に揃えて他の値を n の精度 W で持つ (D10)。decode は各成分を符号化の長さのまま読む (D7)。観測されるのは各成分の
+  D10 は d を P に揃えて他の値を n の精度 W で持つ (D10)。decode は各成分を有効な octet 数 (先頭の 0 を除いた長さ) のまま読む (D7、delta 2)。観測されるのは各成分の
   符号化の長さで、それは base でも既に parse の時間に出ている (base64 / JSON / der の parse と base の `decode_biguint` は各成分の長さに
   比例した。unwrapKey で d / p / q の間の長さの配分が秘密でも同じ)。したがって新しい観測ではない (review iii の MIN-1)。長さの上限 (D7) の
   判定に使うのも各成分の octet 数と公開の n の octet 数だけである。秘密値の大きさで分岐しない。
@@ -163,7 +163,7 @@ spki step 4 も同じ。webref body `#rsassa-pkcs1-operations-import-key`、2026
 | Web Cryptography API §20.9.3 Generate Key | step 3 | 1024 ≤ ml ≤ 8192、e ≤ 2^33−1 → `PrivateKey::new_with_exp` + 予算付きの `TryClosureRng` | `rsa.rs:508` `generate` | ✓ | yes |
 | Web Cryptography API §20.9.3 Generate Key | step 4 | (i) ml < 1024 の下限 (VM-defined) | `rsa/keygen_params.rs:26` `validate_rsa_generate_capability` | ✓ | yes |
 | Web Cryptography API §20.9.3 Generate Key | step 4 | (ii) ml > 8192 の上限 (VM-defined、変更なし) | `rsa.rs:539` | ✓ | yes |
-| Web Cryptography API §20.9.3 Generate Key | step 4 | (iii) e > 2^33−1 の上限 (VM-defined、変更なし) | `rsa/keygen_params.rs:37` | ✓ | yes |
+| Web Cryptography API §20.9.3 Generate Key | step 4 | (iii) e > 2^33−1 の上限 (VM-defined。値は変わらない。式は import と共有の `exceeds_max_pub_exponent` (NEW) に寄せ、ここでは OperationError に写す、D7 の「e の検査」、delta 2) | `rsa/keygen_params.rs:37` `validate_rsa_generate_capability`、`rsa/components.rs` `exceeds_max_pub_exponent` (NEW) | ✓ | yes |
 | Web Cryptography API §20.9.3 Generate Key | step 4 | (iv) RNG の失敗 → seam の error | `rsa.rs:556-563` | ✓ | no |
 | Web Cryptography API §20.9.3 Generate Key | step 4 | (v) draw の予算が尽きた → OperationError (VM-defined) | `rng.rs` `TryClosureRng` (budget、NEW) | ✓ | yes |
 | Web Cryptography API §21.4.3 Generate Key | step 3–4 | §20.9.3 と同じ関数 | `rsa.rs:508` | ✓ | yes |
@@ -201,7 +201,9 @@ shortname の訂正は別の PR」は PM 1586 の訂正で撤回された (前�
 - script が制御するもの: `modulusLength` / `publicExponent` (generate)、DER と JWK のバイト列 (import。各成分の長さを含む)、
   sign の message と `saltLength`、verify の signature。
 - import の DoS: 攻撃者が選んだ大きな `n` は、bit 長の検査 (`check_modulus_bits`、16384) を crate の構築より先に
-  行う (変更なし)。spki の経路で crate の既定の上限 8192 を外すので、16384 の上限は引き続き elidex の検査だけが
+  行う。この PR は検査を decode の段に移し、`BoxedUint` がまだ無い octet 列 (先頭の 0 を除いた slice) の bit 長で行う (D7 の「長さの
+  上限」の 1、PM 1614 / delta 2)。これで実装の WIP の欠陥 (n を `BoxedUint` に読んでから検査するので、512 MiB 以上の n は切り詰められた
+  後の bit 長で検査される、D7) が塞がる。spki の経路で crate の既定の上限 8192 を外すので、16384 の上限は引き続き elidex の検査だけが
   守る。multi-prime の素数の個数は n ≤ 16384 bit と素数 ≥ 2 で抑えられ、各素数の検査は crate の `validate` が行う。
 - CRT の欠けた JWK の素数の復元 (D10): 各分割は最初の成功で止まり (期待値 2 試行以下)、葉ごとに T 回の失敗で止まる。
   費用は期待値で約 u·T + 2(u − 1) 試行 (1 試行は n の精度の modexp 約 2 回分) で、page が n (≤ 16384 bit) と素数の個数を選べる。
@@ -234,7 +236,7 @@ elidex が選んだ制限のことである。
 |---|---|---|---|
 | generate の modulusLength の下限 | **No** — §20.5 step 3 の下限は 4 だけ | **VM-defined** の下限 1024。ml < 1024 は step 4 の OperationError (crate より前に検査) | 70 → 1024 (70 ≤ ml < 1024 が成功から OperationError に変わる) |
 | generate の上限 8192 | No — §20.9.3 に上限は無い | **VM-defined**。変更なし | なし |
-| generate の e の上限 2^33−1 | No — §20.5 は e < 2^ml − 1 だけ | **VM-defined**。変更なし (R3 の定数は同じ) | なし |
+| generate の e の上限 2^33−1 | No — §20.5 は e < 2^ml − 1 だけ | **VM-defined**。値は変わらない (R3 の定数は同じ)。判定の式は import の e の検査と同じ `exceeds_max_pub_exponent` (NEW) 1 つで、generate はそれを step 4 の OperationError に写す (D7 の「e の検査」、delta 2) | なし |
 | generate の draw の予算 | No — step 4 が失敗を許す | **VM-defined**。尽きたら step 4 の OperationError (D2) | 新設 (0.9 では止まらなかった) |
 | import の modulus の下限 | No — spki / pkcs8 step 6、jwk の d の分岐は「RFC3447 で有効か」だけ | **下限なし** (spec)。spki / jwk の公開鍵は `new_with_size_limits(n, e, 1..=16384)` で crate の既定の下限 1024 を外す。秘密鍵には crate の下限が元から無い (R6) | なし (0.9 と同じく受ける) |
 | import の上限 16384 | No | **VM-defined** NotSupported。変更なし | なし (crate の既定の上限が 4096 → 8192 に変わるが、elidex は明示の範囲で構築する) |
@@ -456,7 +458,7 @@ elidex が選んだ制限のことである。
   `to_pkcs1_der` は multi-prime を拒否する、R19)。d_i = d mod (r_i − 1)、t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i
   (RFC3447 §3.2)。import の時に保存形を作る経路と export の経路はこの 1 本を通る (I5)。JWK の `oth` も同じ値を出す。
 - **長さの上限 (PM 1614、I8)** **[仕様は沈黙 → 設計原則 (Security by structure、One issue, one way、Ideal over pragmatic)。n より長い成分が
-  鍵の範囲の外だという読み: RFC 8017 §3.2]**: `from_be_slice_vartime` は精度を `bitlen::from_bytes(len)` = `mul(len, 8)` で求める
+  鍵の範囲の外だという読み: RFC 3447 §3.2 (同等の後継 RFC 8017 §3.2、delta 2)]**: `from_be_slice_vartime` は精度を `bitlen::from_bytes(len)` = `mul(len, 8)` で求める
   (crypto-bigint-0.7.11 `src/uint/boxed/encoding.rs:52-53`、`src/bitlen.rs:70-76`)。`mul` は debug では `checked_mul(…).expect("u32 overflow")`
   (`:72`) で 2^29 octet を超えると panic し、release では素の `*` で wrap する (elidex の `[profile.release]` は overflow-checks を設定しない)。
   wrap した精度では `from_be_slice_truncated` が下位の octet だけを残す。例: pkcs8 の privateExponent を 2^29 + 256 octet (0x01、0 の列、
@@ -465,8 +467,12 @@ elidex が選んだ制限のことである。
   (wrap した後の n の bit 長を検査するため)。der の Length の上限は u32::MAX (der-0.8.2 `src/length.rs:69`)、ArrayBuffer の上限は usize なので、
   page から届く (memory が許せば)。review iii の IMP-1。
   - **置き場所は 1 つ: decode** (`rsa/components.rs`)。各成分の octet 列を `BoxedUint` にする**前に**、有効な octet 数 (先頭の 0 の octet を
-    除いた数。JWK は `decode_member` が、DER は der が最小の符号化を強制するので普通は符号化の長さと等しい) で次の順に検査する。spki /
-    pkcs8 / JWK (公開鍵・秘密鍵) のすべてと、D10 に渡る d がこの 1 本を通る:
+    除いた数) で次の順に検査する。spki / pkcs8 / JWK (公開鍵・秘密鍵) のすべてと、D10 に渡る d がこの 1 本を通る。
+    **上限を測る slice と読む slice は同じものにする (delta 2、round 4 の IMP-2)**: `decode_uint` はまず先頭の 0 を除き (既存の
+    `minimal_be`、base `rsa/keygen_params.rs:17`)、その除いた slice で長さを測り、同じ slice を `from_be_slice_vartime` に渡す。符号化の
+    slice をそのまま読む形にすると、上限 (有効な octet 数) と `bitlen::mul(len, 8)` が見る長さ (符号化の octet 数) が別の量になり、先頭の
+    0 で膨らませた成分が上限を通ったまま溢れに届く。JWK の `decode_member` と DER の der が最小の符号化を強制することは第 2 の線であって、
+    この保証の根拠にしない (decoder の規則は版や経路で変わり得る、Security by structure):
     1. n: 有効な octet 列から求めた bit 長 (L_n を有効な octet 数として 8·(L_n − 1) + 先頭の octet の bit 長) が
        `MAX_RSA_IMPORT_MODULUS_BITS` (16384) を超えれば **NotSupported**。error class は base が上限を超えた modulus に今返すものと同じ:
        base `rsa.rs:857-864` `check_modulus_bits` の `AlgorithmError::NotSupported("RSA modulus length exceeds the supported maximum")`
@@ -482,37 +488,54 @@ elidex が選んだ制限のことである。
     (a) **Security by structure** — page の内容で abort しないこと・page が渡したのと別の値を黙って受けないこと (I8) を、上流の型の溢れの
     条件 (版で変わり得る) に依らず decode の入口で構造的に保証する。(b) **One issue, one way** — 長さの検査を decode 1 か所に置き、成分ごと・
     経路ごとに散らさない。n の上限の検査も同じ場所に寄せる。(c) **Ideal over pragmatic** — 2^29 octet を「現実には来ない」として放置せず、
-    範囲の外の値を値の検査より前に拒否する。n より長い成分が鍵の範囲の外だという読みは RFC 8017 §3.2 による:「The RSA private exponent d
+    範囲の外の値を値の検査より前に拒否する。n より長い成分が鍵の範囲の外だという読みは RFC 3447 §3.2 (RSA private key) による — WebCrypto の
+    Import Key が規範として引くのは [RFC3447] である (spki step 6・pkcs8 step 6・jwk step 10.3 の「valid … according to [RFC3447]」、webref body
+    webcrypto-2 `#rsassa-pkcs1-operations-import-key` で 2026-12-11 に確かめた)。次の引用は同等の後継 RFC 8017 §3.2 の本文
+    (rfc-editor.org の rfc8017.txt を 2026-12-06 に読んだ):「The RSA private exponent d
     is a positive integer less than n」、「the two factors p and q are the first two prime factors of the RSA modulus n」、「the CRT exponents dP
     and dQ are positive integers less than p and q, respectively」、「the CRT coefficient qInv is a positive integer less than p」、「The factors
-    r_i are the additional prime factors of the RSA modulus n.」、「Each CRT coefficient t_i (i = 3, ..., u) is a positive integer less than r_i」
-    (rfc-editor.org の rfc8017.txt を 2026-12-06 に読んだ。§1 の通り RFC は webref の対象外)。素数は n の約数なので ≤ n、他の値は n 以下の値
+    r_i are the additional prime factors of the RSA modulus n.」、「Each CRT coefficient t_i (i = 3, ..., u) is a positive integer less than r_i」。
+    RFC 3447 §3.2 の本文がこれと同じ文言であることは **確かめていない** — RFC は webref の対象外 (`webref specs rfc3447` は 0 件、
+    2026-12-11) で、この改訂では WebFetch を使わないので RFC 3447 の本文を読んでいない。実装の前に rfc3447.txt の §3.2 を読んで
+    この段落を確かめる (F8 の一覧に入れる)。素数は n の約数なので ≤ n、他の値は n 以下の値
     より小さい。有効な octet 数が L_n を超える値は ≥ 256^{L_n} > n なので、どれも有効な鍵の成分になれない。`oth` の d (d_i) だけは §3.2 が
     上限を書かず「e * d_i == 1 (mod (r_i - 1))」だけを課すが、elidex は d_i を組み立てた鍵の d mod (r_i − 1) (< r_i ≤ n) と数値で比べる
     (`validate_jwk_crt`) ので、L_n を超える d_i はもともと受けられない値で、上限は受け入れを変えない (pkcs8 の CRT の field は decode しない、
     実装の WIP `rsa/components.rs:162-164`)。
   - ちょうど上限の成分 (L_n octet) は長さの上限では拒否しない — 値の検査に進む (d < n なら受け、d ≥ n は crate の R8 で DataError。CRT の
     値は `validate_jwk_crt` の整合)。L_n ≤ 2048 なので、上限を通った成分の `mul(len, 8)` は ≤ 16384 で溢れない。
-  - これは**長さの上限であって精度の正規化ではない**: 上限を通った成分は符号化の長さのまま `from_be_slice_vartime` で読み (下の「精度」)、
+  - これは**長さの上限であって精度の正規化ではない**: 上限を通った成分は有効な octet 数のまま (上限を測った slice のまま) `from_be_slice_vartime` で読み (下の「精度」)、
     n の精度に揃えない。X13 は欠番のまま。
   - 実装の WIP の既存の欠陥も同じ検査で塞ぐ: `public_pair` / `decode_rsa_pkcs8` の n は `decode_public_uint` で読んでから
     `check_modulus_bits` を呼ぶ (WIP `rsa.rs:258, 378`) ので、512 MiB 以上の n が切り詰められてから上限を検査される (base の num-bigint
     には無かった欠陥。review iii)。
   - 退けた案: 全成分に共通の固定の上限 (例 2048 octet) — n の上限と別の定数が増え、n より長い成分を値の検査まで通す。上限は n から決まる
-    ので、n の octet 数に結び付けるほうが範囲 (RFC 8017 §3.2) に沿う。
+    ので、n の octet 数に結び付けるほうが範囲 (RFC 3447 §3.2) に沿う。
 - **e の検査を 1 つにする (PM 1614)** **[設計原則: One issue, one way。error class は D1 の「import の e」の行と上限の bullet の段のまま
   (VM-defined NotSupported)]**: base と実装の WIP では、spki と JWK は decode した e に `check_public_exponent` (base `rsa.rs:876-883`) を
   掛けて 2^33 − 1 を超える e を NotSupported にするが、pkcs8 は掛けない (base `parse_pkcs8` `:293-298`、WIP `rsa.rs:269-275`) ので、crate の
   `PublicExponentTooLarge` (rsa-0.10.0 `src/public_key.rs:246-247`) が DataError になる (base の doc `rsa.rs:871-874` が「a rare divergence」と
   書いていた不一致。review iii の範囲外の注記)。pkcs8 も同じ検査を通す: e の検査は上の decode の順序の 2 番目 (n の上限の後、他の成分の
-  長さの前) に置き、3 つの format がここを通る。e の有効な octet 数が 5 (2^33 − 1 は 33 bit) を超えれば値を読まずに NotSupported、5 以下
-  なら読んでから 2^33 − 1 と比べる — e の長さの上限はこの cap そのものなので、e に別の長さの検査は置かない。`check_public_exponent` は
-  octet 列を受ける形にする。error class は spki / JWK の側 (NotSupported) に揃える: その段は D1 の上限の bullet (上限が要ることは段 2
+  長さの前) に置き、3 つの format がここを通る。
+  - **式は 1 つ: `exceeds_max_pub_exponent(e: &[u8]) -> bool` (NEW、`rsa/components.rs`、delta 2、round 4 の IMP-1)**。先頭の 0 を除いた
+    slice (`minimal_be`) の長さが `MAX_PUB_EXPONENT` の octet 数 (2^33 − 1 は 33 bit なので 5。定数から `div_ceil(8)` で導き、5 を書き写さない)
+    を超えれば値を読まずに true、以下なら u64 に畳んで `MAX_PUB_EXPONENT` と比べる。`BoxedUint` は作らない。e の長さの上限はこの cap
+    そのものなので、e に別の長さの検査は置かない。呼び出し側は 2 つで、どちらもこの述語を呼び、error class だけを持つ:
+    1. import: `check_public_exponent` (octet 列を受ける形にする) が true を **NotSupportedError** に写す (VM-defined の capability の境界。
+       下の段)。spki / pkcs8 / JWK (公開鍵・秘密鍵) が decode の中でここを通る。
+    2. generate: `validate_rsa_generate_capability` (base `rsa/keygen_params.rs:26-46`) が true を **OperationError** に写す (Generate Key
+       step 4、§20.9.3。D1 の「generate の e の上限」の行)。base はここに別の写し (`e.len() > 8 || fold(u64) > MAX_PUB_EXPONENT`、
+       `:37-39`) を持ち、閾値の octet 数 (8) が import の側 (5) と違っていた。受け入れる値の集合は同じだが、式が 2 つあると片方だけを
+       変える変更が通る (One issue, one way)。この写しを削除して述語の呼び出しにする。
+    受け入れる値 (≤ 2^33 − 1) は base と同じで、どの経路の観測も変わらない。両方の呼び出しが同じ述語を通ることは §5.2 T-e-cap-shared
+    が固定する。
+  - error class は spki / JWK の側 (NotSupported) に揃える: その段は D1 の上限の bullet (上限が要ることは段 2
   (Concurrency by ownership の DoS)、値は crate の `MAX_PUB_EXPONENT` で段 3) で、base の doc の言う「an over-cap e is an unsupported
   capability, not malformed material」(`rsa.rs:869-871`)。pkcs8 だけを DataError にする理由は仕様にも原則にも無い (仕様は e の上限を書かず、
   base の不一致は `from_pkcs8_der` が e を中で読んでいたことの帰結)。D10 の「検査の順序」(e の上限 → `public_key_from_parts`) はこの順序の
   一部である。
-- **精度 (PM 1609、I8)**: `decode_uint` (NEW) は、上の長さの上限を通った各成分 (n、e、d、素数、dp / dq / qi、`oth` の r / d / t) を **符号化の長さのまま**
+- **精度 (PM 1609、I8)**: `decode_uint` (NEW) は、上の長さの上限を通った各成分 (n、e、d、素数、dp / dq / qi、`oth` の r / d / t) を **有効な octet 数のまま**
+  (上限を測った、先頭の 0 を除いた slice をそのまま、delta 2)
   `BoxedUint` にする (`from_be_slice_vartime`、精度は octet 数 × 8 を limb に切り上げた幅、crypto-bigint-0.7.11
   `src/uint/boxed/encoding.rs:52-54`)。n の精度に揃える段 (draft 8 + delta 1 の「精度の正規化」) は置かない。理由
   **[設計原則: 設計優先 (dead code は接続するか削除)、One issue, one way (精度の正規化を 2 か所に置かない)]**: 精度を揃えるのは rsa の
@@ -542,14 +565,18 @@ elidex が選んだ制限のことである。
     (`src/uint/boxed/cmp.rs:25-29`、`src/uint/ref_type/ct.rs:16-31`)。(c) `crt_values` / `encode_rsa_pkcs8` / export が触るのは crate が揃えた後の
     値。(d) crate の中: `check_public` の `e >= n` と e の範囲の比較 (`src/public_key.rs:242-248, 258`) は `PartialOrd` (精度に依らない、
     `cmp.rs:37-41`。crate 自身が e を `BoxedUint::from(u64)` と比べている)、公開鍵の操作は指数の bit 数に `e.bit_width()` を渡す
-    (`src/algorithms/rsa.rs:36`) ので e の精度は効かない。(e) n: JWK は最小の Base64urlUInt だけを通し (`decode_member`)、DER は der が
-    非 canonical な INTEGER を拒否する (§5.2 T-normalize の PM 1609 の段落) ので、n の符号化の長さの精度は n の bit 長を limb に切り上げた
-    幅と常に等しい。
+    (`src/algorithms/rsa.rs:36`) ので e の精度は効かない。(e) n: `decode_uint` が先頭の 0 を除いた slice を読む (delta 2) ので、n の精度は
+    n の bit 長を limb に切り上げた幅と常に等しい。JWK が最小の Base64urlUInt だけを通し (`decode_member`)、DER で der が非 canonical な
+    INTEGER を拒否する (§5.2 T-normalize の PM 1609 の段落) ことは第 2 の線である。
   - n より長い成分は decode の長さの上限が拒否し、上限の内側で値が範囲の外の成分は crate が拒否する (§3.1)。n = 0 と偶数の n は `Odd::new` の失敗で DataError (crate の `InvalidModulus`)。
   - 実装 (WIP) で消すもの: `components.rs` の module doc の「Precision normalization」、`modulus_precision`、`public_pair` の n / e の
     `resize`、`decode_component` / `decode_rsa_pkcs8` の精度の引数、`recover.rs` の `g_precision` と doc の「`n`, `e`, `d` are at the modulus
     precision」。長さの上限 (PM 1614) で置き換えるもの: decode の後の `check_modulus_bits` / `check_public_exponent` の呼び出し (WIP `rsa.rs:258-259, 378-379`)
-    と、上限の前に n / e を読む `decode_public_uint` の使い方 (`public_pair`、`decode_rsa_pkcs8`)。
+    と、上限の前に n / e を読む `decode_public_uint` の使い方 (`public_pair`、`decode_rsa_pkcs8`)。delta 2 で書き換えるもの: WIP `rsa.rs:944-953`
+    の `check_public_exponent` の doc comment (「Checked on the JWK + spki paths」と、pkcs8 は crate の DataError になる「a rare divergence」
+    (`:952`) の文。pkcs8 も同じ検査を通るので偽になる。octet 列を受けて `exceeds_max_pub_exponent` を NotSupported に写す、と書き直す
+    — round 4 の MIN-3)、`validate_rsa_generate_capability` の e の式 (WIP `rsa/keygen_params.rs:38-40`、`exceeds_max_pub_exponent` の
+    呼び出しにする、上の「e の検査」)。
 - 秘密鍵は `private_key_from_parts` (NEW) で組み立てる。中身は `PrivateKey::from_components_with_wide_primes` 1 本で、
   pkcs8 の import、jwk の import、`reconstruct_private` (export / sign) のすべてがここを通る。素数が 3 個以上なら crate が
   modulus 幅にし、CRT を使わない blinded な経路で sign する (R18。RSA-OAEP では素数 3 個以上を NotSupportedError にする、D5)。CRT の欠けた
@@ -567,7 +594,7 @@ elidex が選んだ制限のことである。
 
 - `rsa.rs` は 929 行ある。新しい seam をここに足すと 1000 行を超えるので、decode・encode・構築の seam を新しい submodule
   `rsa/components.rs` (NEW) にまとめる。中身は `decode_rsa_spki` (移動)、`decode_rsa_pkcs8` / `encode_rsa_pkcs8` (NEW)、
-  `public_key_from_parts`、`private_key_from_parts`、`decode_uint` (NEW、`decode_biguint` を置き換える。読む前に長さの上限 (n の上限 → e の上限 → 他の成分の長さ) を検査し、符号化の長さのまま読み、精度は揃えない、D7、PM 1614)、`b64`、
+  `public_key_from_parts`、`private_key_from_parts`、`decode_uint` (NEW、`decode_biguint` を置き換える。読む前に長さの上限 (n の上限 → e の上限 → 他の成分の長さ) を検査し、上限を測った slice (先頭の 0 を除いたもの) をそのまま読み、精度は揃えない、D7、PM 1614 / delta 2)、`exceeds_max_pub_exponent` (NEW、e の上限の述語。import と generate が共有する、D7、delta 2)、`b64`、
   `oth` の組み立て。DER / JWK と鍵の構築という 1 つのまとまりで、既存の `rsa/oaep.rs` / `rsa/signing.rs` /
   `rsa/keygen_params.rs` と同じ形になる。`rsa.rs` は約 850 行、`components.rs` は約 400 行の見込み。D10 の復元は
   別のまとまり (n, e, d からの因数分解) なので `rsa/recover.rs` (NEW、約 200 行) に置く。
@@ -653,7 +680,7 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
   相異なる 2 素数 p, q があれば失敗の確率 ≤ max_j P(v_q = j) ≤ 1/2。有効な鍵では λ(m) | λ(n) | k なので同じ k が各因子に効く。
 - 手順 (PM 1594 = 教科書の形。各分割は最初の成功で止まる):
   1. 前検査: 1 ≤ d < n でなければ DataError (seam を呼ばない)。比較は CT で行い、結果は拒否の枝としてだけ開く。d は decode の長さの上限で
-     L_n octet 以下に限られ (D7、PM 1614)、符号化の長さの精度のまま来る (D7) が、`ct_lt` は精度に依らない (crypto-bigint-0.7.11 `src/uint/ref_type/cmp.rs:122-140`) ので比較はそのままでよく、
+     L_n octet 以下に限られ (D7、PM 1614)、有効な octet 数の精度のまま来る (D7) が、`ct_lt` は精度に依らない (crypto-bigint-0.7.11 `src/uint/ref_type/cmp.rs:122-140`) ので比較はそのままでよく、
      精度は手順 2 で P に揃える (PM 1609)。
   2. k = e·d − 1 を **精度 P = W + 64** で求める (W = n の精度。e ≤ 2^33 − 1 は `check_public_exponent` が保証するので e·d < 2^{W+33} で
      wrap しない)。d を P に `resize` してから `checked_mul(e)` (none は DataError。`expect` は使わない、I8)、`wrapping_sub(1)`。
@@ -812,6 +839,15 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   **pkcs8 の case (PM 1614、D7 の「e の検査」)**: 同じ e (2^33 + 1) を持つ pkcs8 の RSAPrivateKey (他の field は 2048 bit の鍵のもの) →
   **NotSupported** (base は crate の `PublicExponentTooLarge` の DataError だった)。control: e = 2^33 − 1 の pkcs8 の鍵 (T-recover (c) の鍵) は
   上限の検査を通って成功する。X34 で赤になる。
+- **T-e-cap-shared** (`import_shapes.rs` と `keygen.rs`、delta 2 / round 4 の IMP-1。D7 の「e の検査」の述語 `exceeds_max_pub_exponent` を
+  2 つの呼び出し側で同じ境界に固定する): 境界の 2 値 e = 2^33 − 1 (5 octet、受ける) と e = 2^33 (5 octet、拒否) を、(a) generate
+  (`publicExponent` を 2^33 − 1 にした generate は上限の検査を通る — 鍵の生成そのものは走らせず、`validate_rsa_generate_capability` を直接
+  呼んで `Ok`。2^33 は **OperationError**)、(b) spki、(c) pkcs8、(d) 公開鍵の JWK、(e) 秘密鍵の JWK (CRT 付き) の各 import (2^33 − 1 は
+  上限の検査を通る。2^33 は **NotSupported**) で見る。import の側は e が偶数でも上限の検査が先なので、2^33 の case は e の検査の error で
+  判定でき、2^33 − 1 の case は 2048 bit の n と組んで成功まで見る (T-recover (c) の鍵の e と同じ値)。加えて述語の unit test
+  (`rsa/components.rs`) で、先頭に 0 を 4 octet 付けた 2^33 − 1 (9 octet) が false、2^33 が true、6 octet の 2^40 + 1 が true であることを見る
+  (base の generate の写しの閾値 8 octet と import の 5 octet の違いは値の集合を変えないので、この test は値の境界と「どちらも同じ述語を
+  通る」ことを X35 で固定する)。
 - **T-recover-k0** (`import_shapes.rs`、I8 / F8。page が選ぶ d で k = e·d − 1 が n の精度で 0 に wrap する入力): n は 2048 bit の
   modulus (W = 2048。T-recover (c) のものを第一候補にする)、e = 65537、d = e⁻¹ mod 2^W の CRT の無い JWK → DataError で、
   panic しない (test が abort しないことが確かめ)。この入力が前検査を通るには **d = e⁻¹ mod 2^W < n** が要る (d は奇数なので
@@ -847,6 +883,9 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   seam の段が確かめる。import の段だけでは X32 を赤にできない (上限が無くても、1 octet 長い d は crate の `try_resize`、qi は整合の検査で
   同じ DataError になる) ので、seam の段が X32 を赤にする役を持つ。2^29 octet を超える入力 (512 MiB 以上の fixture) は test にしない —
   上限が crypto-bigint の `bitlen.rs` の `mul` より前に効くことは (e) の境界と F8 の (i') で確かめる。
+  **上限を測る slice と読む slice (delta 2 / round 4 の IMP-2)**: seam の段に、先頭の 0 を L_n octet 付けた L_n octet の d (符号化は 2·L_n
+  octet、有効な octet 数は L_n) を足す → 上限を通り、返った `BoxedUint` の精度が L_n octet × 8 を limb に切り上げた幅 (先頭の 0 を除いた
+  slice の幅) に等しい。X36 (符号化の slice をそのまま読む) の下では精度が 2·L_n octet の幅になって赤になる。
   (f) **n の上限の境界** (PM 1614): n = 2^16384 − 1 (2048 octet の 0xFF、奇数)、e = 65537 の spki と公開鍵の JWK → 成功し、
   modulusLength = 16384。n = 2^16384 + 1 (2049 octet、16385 bit、奇数) の spki と公開鍵の JWK → **NotSupported**。2049 octet の n を持つ
   pkcs8 の RSAPrivateKey (他の field は小さい値) → **NotSupported** (n の上限は他のどの検査よりも先)。X33 の下では spki / JWK は crate の
@@ -877,6 +916,13 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   返る error が seam の返した error と **等しい** (N = 1 と、blinding の途中の draw。multi-prime の鍵でも 1 回)。
 - **T-xv** (`sign_verify.rs`): rsa crate の PSS (SHA-256、salt 32) と PKCS#1 v1.5 の signature を aws-lc-rs の
   verify で確かめる (別の実装による interop)。
+- **T-trip-decode** (`import_shapes.rs`。source を走査する、T-trip と同じ形。delta 2 / round 4 の MIN-1): `src/` の非 test の source
+  (`src/tests/` を除く) を走査し、`from_be_slice_vartime` の出現が許した 2 か所だけであることを確かめる: `rsa/components.rs` の
+  `decode_uint` の本体 (長さの上限の後) と、`rsa.rs` の generate の e (`validate_rsa_generate_capability` の e の上限の後、≤ 5 octet)。
+  それ以外の出現 (例: `public_pair` が n を直接読む形、実装の WIP の `decode_public_uint`) があれば赤で、失敗の message は D7 の「長さの
+  上限」を指す。**対照**: 同じ走査が許した 2 か所を実際に見つけること (hit の数 = 2 を assert する。0 件で緑にならない)。実装の WIP の
+  `rsa/recover.rs:239` の unit test の fixture は `#[cfg(test)]` の中でも走査に掛かるので、`decode_uint` を通す形に書き換えて許可の一覧を
+  2 か所のままにする。X37 で赤になる。F8 の `git grep` の確かめをこの test が毎回固定する。
 - **T-trip** (`oaep.rs`。source を走査する): POSITIVE は、`oaep_decrypt` が aws-lc-rs の
   `OaepPrivateDecryptingKey` を通ること。NEGATIVE は、`src/` の中に次の marker が無いこと: `Oaep::` / `Oaep<` /
   `Pkcs1v15Encrypt` / `.decrypt(` と `.decrypt_blinded(` の rsa の `PrivateKey` への呼び出し / `.oaep_decrypt` /
@@ -926,6 +972,9 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X32 | decode の長さの上限 (n 以外の成分の有効な octet 数 ≤ L_n) を削除する | T-normalize (e) の seam の段 (L_n + 1 octet の d / qi が `Ok` になる) |
 | X33 | n の上限 (octet 列の bit 長 > 16384 → NotSupported) を削除する (decode の後の `check_modulus_bits` も無い、上限は 1 か所) | T-normalize (f) (2049 octet の n が DataError になる) |
 | X34 | pkcs8 の decode で e の検査 (`check_public_exponent`) を飛ばす (base の形) | T-jwk-private-e-cap の pkcs8 の case (NotSupported ではなく DataError) |
+| X35 | generate の e の検査を `exceeds_max_pub_exponent` から外し、有効な octet 数 > 5 だけで判定する (generate だけが別の式を持つ形、delta 2) | T-e-cap-shared (a) (2^33 が generate で通る) |
+| X36 | `decode_uint` が先頭の 0 を除く前の符号化の slice を `from_be_slice_vartime` に渡す (上限を測る slice と読む slice が別、delta 2) | T-normalize (e) の seam の段の先頭の 0 の case (精度が 2·L_n octet の幅になる) |
+| X37 | `public_pair` で n を `decode_uint` を通さず `from_be_slice_vartime` で直接読む (実装の WIP の `decode_public_uint` の形、delta 2) | T-trip-decode (許していない出現) |
 
 ## §6. 検証 (CI slot で行う。この memo の作者は cargo も mise も走らせていない)
 
@@ -987,7 +1036,9 @@ mise run ci                               # push の前
   `git grep -n -w from_be_slice_vartime -- crates/api/elidex-api-crypto/src ':!crates/api/elidex-api-crypto/src/tests/'` の各 hit について確かめる
   (実装の WIP では `rsa/components.rs:96` の `decode_public_uint` (上限より前に呼ばれている、D7 で直す)、`rsa.rs:591` の generate の e
   (`validate_rsa_generate_capability` の e の上限の後なので ≤ 5 octet)、`rsa/recover.rs:239` (unit test の fixture)。0 件が判定を決める検索ではない
-  ので対照は要らないが、hit の数を最終 head で数え直す)。T-normalize の各 case はこの一覧から選ぶ。
+  ので対照は要らないが、hit の数を最終 head で数え直す)。この確かめは最終 head の 1 回ではなく、T-trip-decode (§5.2、delta 2) が test として
+  毎回固定する。T-normalize の各 case はこの一覧から選ぶ。RFC 3447 §3.2 の本文 (D7 の「長さの上限」の根拠の引用は RFC 8017 §3.2 のもので、
+  RFC 3447 の本文と同じ文言であることは未確認、delta 2) もここで読んで確かめる。
 - F9. rsa の re-export `rsa::pkcs1` が `other_prime_infos` を持つ型を出すこと (`alloc` が有効、R19) と、workspace が pkcs1 を
   直接の依存に足す必要があるか。
 - F10. crate の復元 (素数なしの `from_components`) が T-recover (c) の fixture (e = 65537 / 2^33 − 1、釣り合わない素数、
@@ -1065,7 +1116,8 @@ mise run ci                               # push の前
   `assert` / `debug_assert` に当たる、または誤った結果になる呼び出しは無い。したがって正規化と X13 を plan から削除した (設計優先、
   One issue, one way)。精度を揃えるのは rsa (`private_key.rs:247-251, 293-299`) と D10 (`recover.rs:129`) の責務。SHORT_D_1024 と T-normalize
   (c) は I8 の「panic しない」の確かめとして残し、(c) の精度の条件は `Limb::BITS` から求める形にした (ii-MIN-1)。n の精度を超える成分は
-  crate が拒否し、その費用は base と同じ (§3.1)。反映は I8、I1×I8、I3×I8、I5×I8、§3.1、D7、D8、D10 手順 1、§5.2 T-normalize、§5.3 X13
+  crate が拒否し、その費用は base と同じ (§3.1) (この文は PM 1614 で置き換え: n より長い成分は `BoxedUint` にする前に decode の
+  長さの上限が拒否する、D7 の「長さの上限」。delta 2 の注記)。反映は I8、I1×I8、I3×I8、I5×I8、§3.1、D7、D8、D10 手順 1、§5.2 T-normalize、§5.3 X13
   (欠番)、F1、F8、§10 (iii)。
 - B (i-IMP-2): rand_core 0.10 も直接の依存にする (PM 1607 (1) と同じ規則。D4 の例外にする案は退けた):
   `rand_core = { version = "0.10", default-features = false }`。`rng.rs` (base `:22`) と `rsa/recover.rs` の `elliptic_curve::rand_core` は同じ
@@ -1098,6 +1150,28 @@ mise run ci                               # push の前
   経路では届かない (積の検査が先に失敗する) と書いた。
 - (5) 実装を再開する前 (M1 → 案 2 の後、PM 1613) に、reviewer 1 体の focused review で (1) と (3) だけを見る (冒頭の Status の次の行)。
 
+**delta 2 (review round 4)** (PM 1614 の (5) の focused review への答え。CRIT 0 / IMP 2 / MIN 5。**PM 番号は未定** — driver が PM に
+諮る。review は crypto-bigint 0.7.11 の wrap (`bitlen.rs:70-76`、`boxed/encoding.rs:52-54`、`[profile.release]` に overflow-checks が無い) と
+error class (webcrypto-2 Import Key の spki step 6 / pkcs8 step 6 / jwk step 10.3 → DataError、Generate Key step 4 → OperationError) を確かめた。
+修正の方針は review の後に driver が受けたもの。PM の ratify はまだ):
+
+- IMP-1: generate の e の上限は `validate_rsa_generate_capability` に別の写し (閾値 8 octet) を持ち、import の `check_public_exponent`
+  (閾値 5 octet) と式が 2 つあった。byte 列の述語 `exceeds_max_pub_exponent` (NEW) 1 つに寄せ、import は NotSupportedError、generate は
+  Generate Key step 4 の OperationError に写す。反映は D7 の「e の検査」、§3 の表 (iii)、D1 の「generate の e の上限」の行 (「変更なし」を
+  値は変わらない・式を共有、に直した)、D7 の WIP で書き換えるもの、D8、§5.2 T-e-cap-shared、§5.3 X35、§9 の
+  `#11-rsa-keygen-search-budget` の Sites。
+- IMP-2: `decode_uint` は先頭の 0 を除いた slice で上限を測り、同じ slice を `from_be_slice_vartime` に渡す。JWK / DER の decoder の最小の
+  符号化の強制は第 2 の線であって保証ではない (「普通は」を削除)。反映は D7 の「長さの上限」の置き場所、「精度」(本文と (e))、
+  I1×I8、D8、D10 手順 1、§5.2 T-normalize (e) の先頭の 0 の case、§5.3 X36。
+- MIN-1: `from_be_slice_vartime` の出現を `decode_uint` と generate の e (上限の後) の 2 か所に限る source tripwire T-trip-decode (対照:
+  許した 2 か所を見つけること) を足した。§5.2、§5.3 X37、F8。
+- MIN-2: §3.1 の「変更なし」を外し、n の bit 長の検査が `BoxedUint` の無い decode の段に移って WIP の切り詰めの欠陥を塞ぐことを書いた。
+- MIN-3: WIP `rsa.rs:944-953` の `check_public_exponent` の doc comment (pkcs8 の「a rare divergence」) を D7 の書き換える一覧に足した。
+- MIN-4: 上の PM 1609 の A の「n の精度を超える成分は crate が拒否し」に「PM 1614 で置き換え」の注記を足した (履歴は書き換えない)。
+- MIN-5: 長さの上限の根拠の cite を、WebCrypto が規範として引く RFC 3447 §3.2 にし、RFC 8017 §3.2 を同等の後継として併記した
+  (D7 の「長さの上限」の見出しと根拠、退けた案)。WebCrypto が [RFC3447] を引くことは webref で確かめた。RFC 3447 §3.2 の本文は
+  webref の対象外で読んでいない (未確認、F8 で読む)。PM 1614 の行の「RFC 8017 §3.2」は履歴なのでそのまま。
+
 **未決 (M-e の後)**: D10 の費用の上限。page が n (≤ 16384 bit) と素数の個数を選べるので、復元は VM thread を長く占有し得る。
 上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。
 葉の判定を Miller–Rabin にして葉の試行を半分にする案 (D10 の退けた案) もその時の選択肢。
@@ -1119,7 +1193,8 @@ mise run ci                               # push の前
   - Defect: 「(解消) 鍵生成の停止は `TryClosureRng` の draw の予算で構造的に保証される。予算が尽きた生成は Generate Key
     step 4 の OperationError」。
   - Sites: `rng.rs` `TryClosureRng::with_draw_budget`、`rsa.rs` `generate` / `generate_with_draw_budget` / `rsa_error`、
-    `rsa/keygen_params.rs` `validate_rsa_generate_capability` (下限 1024 = `PublicKey::MIN_SIZE`、e の上限)。
+    `rsa/keygen_params.rs` `validate_rsa_generate_capability` (下限 1024 = `PublicKey::MIN_SIZE`、e の上限)、`rsa/components.rs`
+    `exceeds_max_pub_exponent` (e の上限の述語。generate と import が共有し、generate は OperationError に写す、D7 の「e の検査」、delta 2)。
     `MIN_RSA_GENERATE_MODULUS_BITS` の導出の doc と `const _` の guard は削除した。
   - Trigger: 発火した (この PR = rsa の版の変更)。印 (a) (`rng.rs` の「When `rsa` 0.10 is stable」の pointer) は `ClosureRng` と
     一緒に消え、印 (b) (lane SSoT の Dependabot triage の手順) は CI/tools の driver が lane SSoT から外す。
@@ -1146,7 +1221,7 @@ mise run ci                               # push の前
 
 - (i) `Cargo.toml` で `rsa = "0.10"`。sha1-oid / sha2-oid の alias と rand_core 0.6 が manifest に無い。`crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }` と `rand_core = { version = "0.10", default-features = false }` が直接の依存にあり、`git grep -n -E 'elliptic_curve::(bigint|rand_core)' -- crates/api/elidex-api-crypto/src/rsa.rs crates/api/elidex-api-crypto/src/rsa crates/api/elidex-api-crypto/src/rng.rs` が 0 行 (対照: base では同じ式が `rng.rs:22` に hit する) (D4、PM 1607 / 1609)。`cargo tree` で I2 / I6 を確認し、D4 の「PR が持つ証拠」((a) `cargo tree -i`、(b) Cargo.lock の entry の数と `sha2` の対照) を PR 本文に書く。workspace の `Cargo.toml:138-143` の comment を書き換えている (D4)。
 - (ii) deny.toml に RUSTSEC-2023-0071 が無く、`cargo deny check` が通る。dependabot の 3 つの hold が無い。
-- (iii) D1 の表の各行が test で固定されている (§5.1 / §5.2)。§5.3 の X1–X34 (X13 は欠番、PM 1609) がすべて最終 head で赤になったことを記録する。
+- (iii) D1 の表の各行が test で固定されている (§5.1 / §5.2)。§5.3 の X1–X37 (X13 は欠番、PM 1609。X35–X37 は delta 2) がすべて最終 head で赤になったことを記録する。
 - (iv) T-trip が復号と rng の無い署名を禁止し、message が D5 を指す。
 - (v) §4 D9 の grep が 0 行 (対照付き)。この PR で足したり変えたりした WebCrypto の cite は、最終 head で webref の `heading` を引き直す。
 - (vi) allowlist の行 12–15 / 17 / 19 / 23 が削除され、行 11 / 16 / 18 / 20 / 21 / 22 と対応する source の行が base と byte 単位で同じ。ratchet (`tools` job) が通る。
