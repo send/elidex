@@ -234,7 +234,7 @@ pub enum GpuToRenderer {
 | --- | --- | --- |
 | Browser | tokioマルチスレッド | 汎用I/O多重化。UIイベント、IPCディスパッチ、永続化I/O。標準的なasyncサーバーワークロード。 |
 | Network | tokioマルチスレッド | I/O集約的。数千の同時接続、HTTP/2多重化、DNSクエリ。tokioはまさにこの用途向け。 |
-| Renderer | elidexイベントループ（カスタム）+ tokio current_threadをI/Oバックエンドとして | フレームタイミング、rAFスケジューリング、フラッシュポイントの制御が必要。JSイベントループ（第13章）が主要シーケンサー。tokioのreactorが制御を奪わずI/O readiness通知を提供。 |
+| Renderer | elidexイベントループ（カスタム）+ tokio current_threadをI/Oバックエンドとして | フレームタイミング、rAFスケジューリング、microtask checkpointの制御が必要。JSイベントループ（第13章）が主要シーケンサー。tokioのreactorが制御を奪わずI/O readiness通知を提供。 |
 | GPU | 軽量イベントループ | vsync駆動。ディスプレイリスト受信、合成、表示。最小限の非同期I/O。 |
 | Utility | tokio current_thread | 短命で集中的なタスク。作業受信と結果返却のシンプルなasync。 |
 
@@ -246,9 +246,9 @@ Rendererのメインスレッドは最も複雑で、JS実行、非同期I/O、I
 // Rendererメインスレッド — elidexがループを所有
 fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
     let mut script_engine = ScriptEngine::new();
-    let mut session = ScriptSession::new();
+    let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let mut task_queue = TaskQueue::new();
+    let mut task_queues = TaskQueues::new();
 
     loop {
         // ── Phase 1: 外部イベント収集（ノンブロッキング）──────────
@@ -260,31 +260,27 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 
         // Browser/Network/GPUからのIPCメッセージをドレイン
         while let Some(msg) = ipc.try_recv() {
-            task_queue.enqueue_from_ipc(msg);
+            task_queues.enqueue_from_ipc(msg);
         }
 
         // ── Phase 2: JSイベントループ（第13章セマンティクス）──────
-        // 最古のマクロタスクを実行
-        if let Some(task) = task_queue.pop() {
-            script_engine.eval(task, &mut session);
+        // 選択したキューから実行可能な task を取り出す
+        if let Some(task) = task_queues.next_runnable() {
+            script_engine.eval(task, &mut session, &mut dom);
         }
 
-        // マイクロタスクをドレイン
-        script_engine.drain_microtasks(&mut session);
-
-        // ScriptSession → ECSフラッシュ
-        let records = session.flush(&mut dom);
-        deliver_mutation_observers(records, &mut script_engine, &mut session);
+        // Promise reaction と操作時に予約した observer 通知をキュー順に実行
         script_engine.drain_microtasks(&mut session);
 
         // ── Phase 3: レンダリング（vsync機会がある場合）──────────
         if vsync_ready() {
             // requestAnimationFrameコールバック
             for cb in animation_frame_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
-            script_engine.drain_microtasks(&mut session);
-            session.flush(&mut dom);
 
             // Style → Layout → Paint → コンポジタスレッドに送信（第6章）
             run_style_system(&dom);
@@ -296,7 +292,10 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
         // ── Phase 4: アイドルワーク────────────────────────────
         if has_idle_time() {
             for cb in idle_callbacks.drain(..) {
-                script_engine.eval(cb, &mut session);
+                script_engine.invoke_callback(cb, &mut session, &mut dom);
+                if script_engine.execution_stack_is_empty() {
+                    script_engine.drain_microtasks(&mut session);
+                }
             }
         }
 
@@ -308,7 +307,7 @@ fn renderer_main(ipc: RendererIpc, tokio_rt: tokio::runtime::Runtime) {
 }
 ```
 
-重要なポイント：elidexのループ構造がHTML Living Standardのイベントループ仕様（第13章）と正確に一致し、I/OとIPCがイベントソースとして統合されている。tokioはループを「実行」しない——`wait_for_event_or_vsync()`が委譲するポーリングインフラを提供するのみ。
+この疑似コードは第13章の task・microtask checkpoint・描画の順と、I/O・IPC を収集する位置を示す。レンダラーが各 phase を駆動し、待機中の I/O ポーリングを tokio に委ねる。 各コールバックの終了時に実行コンテキストスタックが空になれば、次のコールバックの前に microtask checkpoint を実行する。[HTML のスクリプト実行後の後処理](https://html.spec.whatwg.org/multipage/webappapis.html#clean-up-after-running-script)
 
 ### 5.4.3 非同期ランタイムトレイト抽象化
 

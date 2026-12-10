@@ -65,7 +65,7 @@ impl VmInner {
         Ok(())
     }
 
-    /// Inner loop for [`op_array_spread`] — extracted so iteration errors can
+    /// Inner loop for [`Self::op_array_spread`] — extracted so iteration errors can
     /// be caught and `IteratorClose` called before propagating.
     fn spread_iter_loop(&mut self, iterator: JsValue, arr_val: JsValue) -> Result<(), VmError> {
         while let Some(value) = self.iter_next(iterator)? {

@@ -1,5 +1,7 @@
 # PR-1 tests and controls — edge matrix, pins and mutants (python-pin program, 2026-11-05)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): the NM mutants (`test_mutants_are_killed`, NM-I7, `PinCase.passed`) are gone from `scripts/test_python_pin.py`; every accept / reject control stays. Text below that describes them is history.
+
 This is PR-1's test and control specification, split out of its plan,
 `docs/plans/2026-10-python-pin-pr1-pin-and-gate.md` ("the plan"), under CLAUDE.md's 1000-line touch-time rule. The
 seam is design versus verification: the plan states what PR-1 builds and edits (§0–§4, §7–§11); this memo holds

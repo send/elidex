@@ -55,6 +55,7 @@ members = [
     "crates/storage/elidex-storage-core",
     "crates/tools/elidex-crawler",
     "crates/tools/elidex-wpt",
+    "crates/tools/elidex-feature-profiles",
 ]
 
 [workspace.package]
@@ -86,6 +87,8 @@ encoding_rs = "0.8"
 clap = { version = "4", features = ["derive"] }
 csv = "1"
 hecs = "0.11"
+num-bigint = "0.4"
+num-traits = "0.2"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 # `rustls` (not `rustls-no-provider`): selects reqwest's bundled aws-lc-rs CryptoProvider so the

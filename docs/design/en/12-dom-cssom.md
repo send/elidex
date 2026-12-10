@@ -1,11 +1,11 @@
 
 # 12. DOM API & CSSOM
 
-The Object Model APIs (DOM and CSSOM) are the primary interfaces through which scripts interact with page content and styles. Both are built on the ScriptSession (Chapter 13), which handles identity mapping, mutation buffering, and GC coordination. The OM plugins focus purely on domain logic.
+DOM and CSSOM expose page content and styles to scripts. Their handlers implement domain operations. ScriptSession defines how language bindings enter those operations and return their effects to the calling agent (Chapter 13).
 
 ## 12.1 DOM API Architecture
 
-The DOM API is the bridge between script engines and the ECS-based DOM store. All DOM operations go through the ScriptSession, which handles identity mapping and mutation buffering. DomApiHandler plugins focus purely on domain logic.
+JS and Wasm bindings marshal receivers and arguments. Both use the same DOM operation to read current ECS state or synchronously apply a change.
 
 ### 12.1.1 DomApiHandler Plugin Trait
 
@@ -18,11 +18,11 @@ pub trait DomApiHandler: Send + Sync {
     fn spec_level(&self) -> DomSpecLevel;
     fn invoke(
         &self,
-        this: EntityId,
+        this: Entity,
         args: &[JsValue],
-        session: &mut dyn ScriptSession,
-        dom: &EcsDom,   // read-only; writes go through session.record_mutation()
-    ) -> Result<JsValue>;
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError>;
 }
 
 pub enum DomSpecLevel {
@@ -42,12 +42,12 @@ This means every DOM method is individually toggleable. elidex-app can exclude l
 | getElementById | ✓ | — | Direct ECS lookup by ID component. Fast path. |
 | addEventListener / removeEventListener | ✓ | — | ECS EventTarget component. Standard event flow. |
 | createElement / createTextNode | ✓ | — | Creates new ECS entity with appropriate components. |
-| appendChild / insertBefore / removeChild | ✓ | — | Records Mutation::AppendChild etc. in session. Triggers re-layout on flush. |
-| getAttribute / setAttribute | ✓ | — | Records Mutation::SetAttribute in session. |
-| MutationObserver | ✓ | — | Session flush generates MutationRecords from buffered mutations. First-class. |
+| appendChild / insertBefore / removeChild | ✓ | — | Update the tree synchronously and queue applicable child-list records in operation order. |
+| getAttribute / setAttribute | ✓ | — | Read the current attribute or apply its value synchronously. |
+| MutationObserver | ✓ | — | Queue records at mutation time. Deliver callbacks at a microtask checkpoint. |
 | classList / dataset | ✓ | — | Convenience APIs backed by ECS Attributes component. |
 | innerHTML / outerHTML | ✓ | — | Serialization and fragment parsing. Widely used by frameworks. |
-| getElementsByClassName (live HTMLCollection) | ✗ | ✓ | Live collections registered in session via register_live_query(). Re-evaluated on each flush. |
+| getElementsByClassName (live HTMLCollection) | ✗ | ✓ | Compare the root version on access and refresh stale results. |
 | document.write / document.writeln | ✗ | ✓ | Interrupts parser stream. Extremely disruptive to pipeline. Compat shim serializes to innerHTML. |
 | document.all | ✗ | ✓ | Famous quirk: typeof document.all === "undefined" yet it exists. Compat only. |
 | element.attachEvent / detachEvent | ✗ | ✓ | IE legacy. Shimmed to addEventListener. |
@@ -56,27 +56,7 @@ This means every DOM method is individually toggleable. elidex-app can exclude l
 
 ### 12.1.3 ECS Integration Patterns
 
-With the ScriptSession, DOM API handlers read ECS state directly but write through the session's mutation buffer:
-
-```rust
-// querySelector → ECS query over TagType + Attributes (read-only, no session needed)
-fn query_selector(root: EntityId, selector: &str, dom: &EcsDom) -> Option<EntityId> {
-    let parsed = css_selector::parse(selector)?;
-    dom.query::<(TreeRelation, TagType, Attributes)>()
-        .descendants_of(root)
-        .find(|(_, tag, attrs)| parsed.matches(tag, attrs))
-}
-
-// setAttribute → writes go through session mutation buffer
-fn set_attribute(entity: EntityId, name: &str, value: &str, session: &mut dyn ScriptSession) {
-    session.record_mutation(Mutation::SetAttribute(entity, name.into(), value.into()));
-}
-
-// element.style → Identity Map ensures same wrapper returned each time
-fn get_style(entity: EntityId, session: &mut dyn ScriptSession) -> JsObjectRef {
-    session.get_or_create_wrapper(entity, ComponentKind::InlineStyle)
-}
-```
+A selector reads the current tree. An attribute write updates the entity before returning, so a subsequent selector can match the new value. The operation hands its mutation records to the agent, which schedules observer delivery as described in §13.3.
 
 ### 12.1.4 Shadow DOM and Web Components
 
@@ -101,7 +81,7 @@ Shadow DOM support is important for elidex-app as well, since it provides compon
 
 ## 12.2 CSSOM (CSS Object Model)
 
-CSSOM provides script access to CSS rules and stylesheets. It shares the same structural challenge as DOM API—OOP wrappers over ECS data—and is built on the same ScriptSession infrastructure. Identity mapping, mutation buffering, and GC coordination are inherited from the session, so CSSOM plugins focus purely on CSS domain logic.
+CSSOM handlers use the same operation and lifetime contract as DOM handlers. A write changes the stylesheet or inline declaration synchronously and updates the version or invalidation state consumed by style resolution.
 
 ### 12.2.1 CssomApiHandler Plugin Trait
 
@@ -112,11 +92,11 @@ pub trait CssomApiHandler: Send + Sync {
     fn spec_level(&self) -> CssomSpecLevel;
     fn invoke(
         &self,
-        this: EntityId,
+        this: Entity,
         args: &[JsValue],
-        session: &mut dyn ScriptSession,
-        dom: &EcsDom,
-    ) -> Result<JsValue>;
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError>;
 }
 
 pub enum CssomSpecLevel {
@@ -129,14 +109,14 @@ pub enum CssomSpecLevel {
 
 | API | Core | Notes |
 | --- | --- | --- |
-| element.style | ✓ | CSSStyleDeclaration for inline styles. Session Identity Map ensures `el.style === el.style`. Writes record Mutation::SetInlineStyle in session buffer. |
-| window.getComputedStyle() | ✓ | Read-only CSSStyleDeclaration. Reads from ECS ComputedStyle component. Live: automatically reflects style recalculations after session flush. |
-| document.styleSheets | ✓ | StyleSheetList. Each CSSStyleSheet is an ECS entity. Session Identity Map provides stable wrappers. |
-| CSSStyleSheet.insertRule() / deleteRule() | ✓ | Records Mutation::InsertCssRule / DeleteCssRule in session buffer. Style recalculation triggered on flush. |
+| element.style | ✓ | Inline CSSStyleDeclaration. Wrapper interning preserves SameObject. Setters update the declaration synchronously. |
+| window.getComputedStyle() | ✓ | Read-only live view of computed style. Reads reflect the current style after required recalculation. |
+| document.styleSheets | ✓ | StyleSheetList exposing stable wrappers for stylesheet owners. |
+| CSSStyleSheet.insertRule() / deleteRule() | ✓ | Update the rule list immediately and invalidate affected style inputs. |
 | CSS.supports() | ✓ | Query against PluginRegistry. Returns true if a CssPropertyHandler exists for the given property/value. |
 | CSSStyleSheet() constructor | ✓ | Constructable Stylesheets. Creates new ECS entity. Foundation for Shadow DOM styling. |
 | element.computedStyleMap() (CSS Typed OM) | ✓ | CSSNumericValue-based typed access. No string parsing overhead. P2 priority. |
-| element.style.cssText | ✓ | Bulk write. Records multiple Mutation::SetInlineStyle entries in session buffer. |
+| element.style.cssText | ✓ | Replace the inline declaration block as one CSSOM operation. |
 | getComputedStyle().getPropertyValue() | ✓ | Per-property read. Dispatches to CssPropertyHandler plugin via PluginRegistry. |
 
 CSSOM is currently all core with no compat APIs. Unlike DOM, which accumulated decades of legacy APIs (document.all, attachEvent, live collections), CSSOM is relatively young and clean. However, the CssomSpecLevel enum includes the architectural provision for Legacy/Deprecated tiers when they become necessary—for example, if IE-era APIs like `element.currentStyle` or `element.runtimeStyle` are needed for compat.
@@ -162,4 +142,4 @@ pub enum StyleSheetOwner {
 }
 ```
 
-When script modifies a stylesheet via CSSOM (e.g., `sheet.insertRule()`), the mutation flows through the session buffer. On flush, the StyleSystem is notified that affected stylesheets changed, triggering targeted style recalculation only for elements that match the modified rules.
+After a successful rule insertion, a script can read the new rule from the list in the same call stack. The style system consumes the updated stylesheet when resolving affected styles.

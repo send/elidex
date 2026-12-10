@@ -12,123 +12,37 @@ The scripting layers are the most complex part of a browser engine and the area 
 
 Standard web APIs present an object-oriented view to scripts (Node → Element → HTMLElement inheritance, CSSStyleDeclaration, CSSStyleSheet hierarchy), while elidex's internals are data-oriented (ECS entity IDs + typed component arrays). This impedance mismatch appears in every Object Model API: DOM, CSSOM, and future OMs (Selection, Range, Performance, etc.).
 
-Rather than solving this mismatch ad hoc in each OM layer, elidex introduces a unified ScriptSession that mediates all script ↔ ECS interactions, analogous to an ORM's Unit of Work / Session pattern (e.g., SQLAlchemy Session, JPA EntityManager).
+ScriptSession gives DOM, CSSOM and future object models a single boundary between language bindings and engine-independent operations. A script that sets an attribute and immediately reads it sees the new value. An interested observer can retrieve its record with `takeRecords()` before the callback runs.
 
 ## 13.1 Architecture
 
-```
-Script Engine (JS / Wasm)
-       │
-       ▼
-  ScriptSession  ← Identity Map + Mutation Buffer + GC + Live Queries
-       │
-       ├── DomApiHandler plugins   (DOM operations, Chapter 12)
-       ├── CssomApiHandler plugins (CSSOM operations, Chapter 12)
-       ├── Future OM plugins       (Selection, Range, Performance, ...)
-       │
-       ▼
-   ECS (Entity + Components)
+```text
+JS binding   ─┐
+              ├── ScriptSession ── shared DOM / CSSOM operation ── ECS
+Wasm import  ─┘                          │
+calling agent ◀── ordered effects of the applied operation ──────┘
 ```
 
-The session provides five services that all OM layers share:
+| Responsibility | Contract |
+| --- | --- |
+| Writes and their effects | Apply each operation synchronously. Update the affected versions and hand records and lifetime changes to the calling agent in operation order. Script can read its writes immediately. Rendering reads ECS state in its own phase. |
+| Entity references | The session maps an entity and component kind to an opaque handle for handler arguments and results. A Wasm import translates its ABI handle at this boundary. |
+| JS wrapper identity | Repeated access to a SameObject attribute such as `element.style` returns the same JS object in its realm. The VM interns the wrapper by owner, kind and subkey. Moving this state to ECS components depends on the agent-scoped World and must preserve realm identity. |
+| Live views | On access, compare the backing version with the version used to build the view. Rebuild on a mismatch. Every mutation that can change membership or ordering must advance a version the view checks. Snapshot results keep the membership captured at query time. |
+| Lifetime | The VM traces and sweeps JS wrappers according to reachability and their registration policy. The session owns the entity handles and parsed stylesheet cache. Releasing an entity retires its session entries. These lifetimes can end at different times. |
 
-| Service | Problem Solved | Mechanism |
-| --- | --- | --- |
-| Identity Map | `el.style === el.style` must be true. Same (entity, component) must return the same JS wrapper object. | HashMap<(EntityId, ComponentKind), JsObjectRef>. Checked before creating new wrappers. |
-| Mutation Buffer | Script mutations must not interleave with rendering. DOM and CSSOM changes within a single script task must be atomically visible. | Vec<Mutation> collects all changes during script execution. Flushed to ECS between script steps. |
-| Flush | Batched application of buffered mutations to ECS components. Generates MutationObserver records. | `session.flush(dom)` applies all buffered mutations, diffs component state, emits MutationRecords. |
-| Live Query Management | `getElementsByClassName` and similar live collections must reflect DOM changes automatically. | Registered live queries are re-evaluated after each flush. Snapshot queries (querySelectorAll) are not tracked. |
-| GC Coordination | When JS garbage-collects a wrapper object, the Identity Map entry must be cleaned up. | Weak references or invoke-on-drop cleanup. Session.release(ref) removes the entry. |
+## 13.2 Operation contract
 
-## 13.2 ScriptSession Trait
+A binding converts the receiver and arguments to engine-independent values. For example, the DOM handler for `appendChild` resolves the handles, runs the tree operation, and records its effects in order. Moving a child can produce a removal record for its old parent followed by an insertion record for its new parent. The JS bridge takes the records for the applied operation and queues them for interested observers before returning to script.
 
-```rust
-pub trait ScriptSession {
-    /// Identity Map: same (entity, component) always returns the same JS wrapper
-    fn get_or_create_wrapper(
-        &mut self,
-        entity: EntityId,
-        component: ComponentKind,
-    ) -> JsObjectRef;
+`SessionCore::get_or_create_wrapper` returns a `JsObjectRef` that identifies an entity in a handler call. The JS binding resolves a returned handle to an entity and obtains the wrapper for its realm. VM unbind retires keys according to their registration policy, and GC handles wrapper reachability. On the session side, `release(entity)` retires that entity’s handles and stylesheet cache together. The missing production release path is tracked by `#11-session-identity-map-entry-never-released`.
 
-    /// Buffer a mutation (DOM or CSSOM) for later flush
-    fn record_mutation(&mut self, mutation: Mutation);
+JS and Wasm must use the same operation and complete the handoff to the calling agent. Passing a session parameter or reaching a dispatch function establishes only the entry path. The existing implementation uses `SessionCore`, including `push_notify_record` and `take_notify_records` for records from completed operations. The ordered handoff on Wasm calls is tracked by `#11-wasm-dom-op-mutation-records-not-delivered`. X32 (`#11-ecs-component-write-capability`) covers writes that bypass the shared operation. Removal of the residual deferred-write buffer belongs to `#11-session-mutation-buffer-no-producer`.
 
-    /// Flush: apply all buffered mutations to ECS, return MutationRecords
-    fn flush(&mut self, dom: &mut EcsDom) -> Vec<MutationRecord>;
+## 13.3 Event loop integration
 
-    /// Register a live query (e.g., getElementsByClassName result)
-    fn register_live_query(&mut self, query: LiveQuery) -> LiveQueryHandle;
+1. The renderer collects work from task sources. The event loop selects a runnable task according to its scheduling policy and runs it on the ECS owner's thread. DOM and CSSOM operations apply during script execution, including calls from microtasks.
+2. If no observer is interested in the mutation, record queuing returns without scheduling a notification. Otherwise it enqueues a record for each interested observer. If the agent already has a notification microtask queued, later records join the pending delivery. Otherwise the agent queues the notification at that point. At a microtask checkpoint the VM processes the oldest queued microtask until the queue is empty, including work added during the checkpoint. With no notification already pending, a promise reaction queued before an observed mutation runs before its notification. A reaction queued after it runs afterwards. [DOM: queue a mutation record](https://dom.spec.whatwg.org/#queue-a-mutation-record) · [DOM: queue a mutation observer microtask](https://dom.spec.whatwg.org/#queue-a-mutation-observer-compound-microtask) · [HTML: perform a microtask checkpoint](https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint)
+3. At a rendering opportunity the design schedules animation-frame callbacks before style, layout and paint. Their writes also apply synchronously. The renderer checks document versions and explicit inputs such as animation, scrolling and canvas changes to decide what to redraw. The compositor receives the resulting display list. When time remains, idle callbacks may run. The frame and idle callback phases describe the design target tracked by `M4-13:#raf-tick`.
 
-    /// GC notification: remove wrapper from Identity Map
-    fn release(&mut self, js_ref: JsObjectRef);
-}
-
-pub enum Mutation {
-    // DOM mutations
-    SetAttribute(EntityId, String, String),
-    AppendChild(EntityId, EntityId),
-    RemoveChild(EntityId, EntityId),
-    SetInnerHtml(EntityId, String),
-    // CSSOM mutations
-    SetInlineStyle(EntityId, String, String),    // entity, property, value
-    InsertCssRule(EntityId, usize, String),       // stylesheet entity, index, rule text
-    DeleteCssRule(EntityId, usize),               // stylesheet entity, index
-    // Future OM mutations
-    // SetSelection(...), etc.
-}
-```
-
-## 13.3 Event Loop Integration
-
-The event loop is the central sequencer that interleaves script execution with session flushes and rendering. The ScriptSession makes flush points explicit:
-
-```rust
-loop {
-    // 1. Execute oldest macrotask from any task source:
-    //    - Event handlers (click, input, keyboard)
-    //    - setTimeout / setInterval callbacks
-    //    - MessagePort / postMessage
-    //    - Fetch response handlers
-    let task = task_queue.pop();
-    script_engine.eval(task);
-
-    // 2. Drain all microtasks (Promise.then, MutationObserver callbacks,
-    //    queueMicrotask)
-    while let Some(microtask) = microtask_queue.pop() {
-        script_engine.eval(microtask);
-    }
-
-    // 3. Flush session: apply all buffered DOM/CSSOM mutations to ECS
-    let mutation_records = session.flush(&mut dom);
-    // Deliver MutationObserver callbacks (may trigger more microtasks)
-    deliver_mutation_observers(mutation_records);
-    drain_microtasks();
-
-    // 4. If a rendering opportunity: run requestAnimationFrame callbacks
-    if vsync_ready() {
-        for cb in animation_frame_callbacks.drain(..) {
-            script_engine.eval(cb);
-        }
-        drain_microtasks();
-        session.flush(&mut dom);  // flush rAF mutations
-    }
-
-    // 5. Render if needed
-    if dom.has_pending_style_invalidations() {
-        run_style_system();
-        run_layout_system();
-        let display_list = run_paint_system();
-        compositor_channel.send(CompositorMsg::SubmitDisplayList(display_list));
-    }
-
-    // 6. If idle time remains: run requestIdleCallback callbacks
-    if has_idle_time() {
-        for cb in idle_callbacks.drain(..) {
-            script_engine.eval(cb);
-        }
-    }
-}
-```
-
-This loop shows the JS event loop semantics (steps 1–6). The full integrated Renderer event loop — including external event collection (IPC, I/O) and wait phases — is defined in Ch. 5, Section 5.4.2. This ordering is specified by the HTML Living Standard and must be implemented precisely. Mutations accumulate in the session buffer during script execution and are applied atomically to the ECS at well-defined points (steps 3 and 4), ensuring the rendering pipeline always sees a consistent state and mutation observers receive consistent, ordered records regardless of whether the mutation originated from DOM API or CSSOM.
+Phase ownership gives the renderer a consistent view after script and its checkpoint. Chapter 5 §5.4.2 places these phases within the renderer loop, including IPC, I/O and waiting for the next event.

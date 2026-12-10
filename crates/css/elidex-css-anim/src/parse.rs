@@ -35,6 +35,15 @@ fn parse_comma_list<T>(
 /// Returns negative values (valid for delays). Use `parse_duration_time()`
 /// for duration properties that reject negative values.
 pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseError> {
+    parse_seconds(input, false).map(crate::time::delay)
+}
+
+fn parse_seconds(
+    input: &mut cssparser::Parser<'_, '_>,
+    for_duration: bool,
+) -> Result<f32, ParseError> {
+    input.skip_whitespace();
+    let start = input.position();
     let token = input
         .next()
         .map_err(|_| parse_err("time", "unexpected EOF"))?;
@@ -43,11 +52,23 @@ pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseErr
             value, ref unit, ..
         } => {
             let lower = unit.to_ascii_lowercase();
-            match lower.as_str() {
-                "s" => Ok(value),
-                "ms" => Ok(value / 1000.0),
-                _ => Err(parse_err("time", &format!("unknown unit: {lower}"))),
+            let seconds = match lower.as_str() {
+                "s" => value,
+                "ms" => value / 1000.0,
+                _ => return Err(parse_err("time", &format!("unknown unit: {lower}"))),
+            };
+            if for_duration && seconds == 0.0 {
+                // The tokenizer stores binary32. Preserve a nonzero significand
+                // that underflowed, so a positive duration cannot become zero.
+                let text = input.slice_from(start);
+                let significant = text
+                    .bytes()
+                    .take_while(|b| matches!(b, b'0'..=b'9' | b'.' | b'+' | b'-'));
+                if significant.into_iter().any(|b| matches!(b, b'1'..=b'9')) {
+                    return Ok(crate::time::MIN_DURATION.copysign(value));
+                }
             }
+            Ok(seconds)
         }
         // Browsers accept unitless 0 for backwards compatibility with
         // CSS Transitions / Animations, even though CSS Values Level 3 §5.1
@@ -63,11 +84,11 @@ pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseErr
 /// values (CSS Transitions §2.1, CSS Animations §3.2). Delays may be
 /// negative and should use [`parse_time`] directly.
 pub fn parse_duration_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseError> {
-    let t = parse_time(input)?;
+    let t = parse_seconds(input, true)?;
     if t < 0.0 {
         return Err(parse_err("duration", "negative duration"));
     }
-    Ok(t)
+    Ok(crate::time::duration(t))
 }
 
 /// Parse a `<timing-function>` value.
@@ -670,14 +691,14 @@ impl TimeAndTiming {
             self.timing_function = tf;
             return Ok(true);
         }
-        if let Ok(t) = input.try_parse(parse_time) {
+        if let Ok(t) = input.try_parse(|i| parse_seconds(i, !self.found_duration)) {
             if self.found_duration {
-                self.delay = t;
+                self.delay = crate::time::delay(t);
             } else {
                 if reject_negative_duration && t < 0.0 {
                     return Err(parse_err("duration", "negative duration is invalid"));
                 }
-                self.duration = t;
+                self.duration = crate::time::duration(t);
                 self.found_duration = true;
             }
             return Ok(true);

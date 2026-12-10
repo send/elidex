@@ -17,7 +17,7 @@ use elidex_plugin::{CssColor, CssValue, TransformFunction};
 /// The `property` parameter enables property-specific interpolation rules
 /// (e.g. `visibility` uses special interpolation per CSS Transitions Level 1).
 #[must_use]
-pub fn interpolate(from: &CssValue, to: &CssValue, t: f32, property: &str) -> Option<CssValue> {
+pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
     // CSS Transitions Level 1: visibility has special interpolation.
     // Any value between `visible` and another value produces `visible`;
     // it only flips to the non-visible value at the endpoint.
@@ -35,7 +35,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f32, property: &str) -> Op
     match (from, to) {
         // Number ↔ Number
         (CssValue::Number(a), CssValue::Number(b)) => {
-            let n = lerp(*a, *b, t);
+            let n = lerp64(f64::from(*a), f64::from(*b), t);
             // CSS Values 4 §5.2.1: ties round toward positive infinity.
             let n = if matches!(property, "order" | "z-index") {
                 let floor = n.floor();
@@ -47,7 +47,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f32, property: &str) -> Op
             } else {
                 n
             };
-            Some(CssValue::Number(n))
+            Some(CssValue::Number(output_number(n, *a)))
         }
 
         // Length ↔ Length (same unit)
@@ -89,7 +89,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f32, property: &str) -> Op
 }
 
 /// Discrete interpolation: returns `from` before 50%, `to` at/after 50%.
-fn discrete(from: &CssValue, to: &CssValue, t: f32) -> CssValue {
+fn discrete(from: &CssValue, to: &CssValue, t: f64) -> CssValue {
     if t < 0.5 {
         from.clone()
     } else {
@@ -101,12 +101,21 @@ fn discrete(from: &CssValue, to: &CssValue, t: f32) -> CssValue {
 ///
 /// Returns `a` if the result is not finite (NaN or infinity), which can
 /// happen when inputs are NaN or extreme values near `f32::MAX` overflow.
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    let result = a + (b - a) * t;
+fn lerp(a: f32, b: f32, t: f64) -> f32 {
+    output_number(lerp64(f64::from(a), f64::from(b), t), a)
+}
+
+fn lerp64(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn output_number(value: f64, fallback: f32) -> f32 {
+    let result = value as f32;
     if result.is_finite() {
         result
     } else {
-        a
+        fallback
     }
 }
 
@@ -116,21 +125,21 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 /// to avoid darkening artifacts at semi-transparent midpoints.
 #[must_use]
 #[allow(clippy::many_single_char_names)]
-pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f32) -> CssColor {
-    let from_alpha = f32::from(from.a) / 255.0;
-    let to_alpha = f32::from(to.a) / 255.0;
+pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
+    let from_alpha = f64::from(from.a) / 255.0;
+    let to_alpha = f64::from(to.a) / 255.0;
     // Premultiply
-    let from_r = f32::from(from.r) * from_alpha;
-    let from_g = f32::from(from.g) * from_alpha;
-    let from_b = f32::from(from.b) * from_alpha;
-    let to_r = f32::from(to.r) * to_alpha;
-    let to_g = f32::from(to.g) * to_alpha;
-    let to_b = f32::from(to.b) * to_alpha;
+    let from_r = f64::from(from.r) * from_alpha;
+    let from_g = f64::from(from.g) * from_alpha;
+    let from_b = f64::from(from.b) * from_alpha;
+    let to_r = f64::from(to.r) * to_alpha;
+    let to_g = f64::from(to.g) * to_alpha;
+    let to_b = f64::from(to.b) * to_alpha;
     // Interpolate in premultiplied space
-    let alpha = lerp(from_alpha, to_alpha, t);
-    let red = lerp(from_r, to_r, t);
-    let green = lerp(from_g, to_g, t);
-    let blue = lerp(from_b, to_b, t);
+    let alpha = lerp64(from_alpha, to_alpha, t);
+    let red = lerp64(from_r, to_r, t);
+    let green = lerp64(from_g, to_g, t);
+    let blue = lerp64(from_b, to_b, t);
     // Un-premultiply
     if alpha < 1e-3 {
         CssColor::new(0, 0, 0, 0)
@@ -257,7 +266,7 @@ pub fn is_animatable(property: &str) -> bool {
 fn interpolate_transform_lists(
     from: &[TransformFunction],
     to: &[TransformFunction],
-    t: f32,
+    t: f64,
 ) -> Option<CssValue> {
     // Try per-function interpolation if lists match
     if from.len() == to.len() && functions_match(from, to) {
@@ -273,7 +282,7 @@ fn interpolate_transform_lists(
     let to_affine = functions_to_affine(to);
     let from_d = decompose_2d(from_affine)?;
     let to_d = decompose_2d(to_affine)?;
-    let mid = interpolate_decomposed(&from_d, &to_d, f64::from(t));
+    let mid = interpolate_decomposed(&from_d, &to_d, t);
     let m = recompose_2d(&mid);
     Some(CssValue::TransformList(vec![TransformFunction::Matrix(m)]))
 }
@@ -305,7 +314,7 @@ fn functions_to_affine(funcs: &[TransformFunction]) -> [f64; 6] {
 }
 
 /// Interpolate a single pair of matching transform functions.
-fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f32) -> TransformFunction {
+fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) -> TransformFunction {
     match (a, b) {
         (TransformFunction::Translate(ax, ay), TransformFunction::Translate(bx, by)) => {
             TransformFunction::Translate(lerp_css_value(ax, bx, t), lerp_css_value(ay, by, t))
@@ -344,7 +353,7 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f32) ->
             TransformFunction::Rotate3d(bx, by, bz, bd),
         ) => {
             // CSS Transforms L2: rotate3d interpolation lerps axis and angle
-            let lf = |a: f64, b: f64| a + (b - a) * f64::from(t);
+            let lf = |a: f64, b: f64| a + (b - a) * t;
             TransformFunction::Rotate3d(lf(*ax, *bx), lf(*ay, *by), lf(*az, *bz), lerp(*ad, *bd, t))
         }
         (TransformFunction::Scale(asx, asy), TransformFunction::Scale(bsx, bsy)) => {
@@ -378,14 +387,14 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f32) ->
         (TransformFunction::Matrix(am), TransformFunction::Matrix(bm)) => {
             let mut m = [0.0; 6];
             for i in 0..6 {
-                m[i] = am[i] + (bm[i] - am[i]) * f64::from(t);
+                m[i] = am[i] + (bm[i] - am[i]) * t;
             }
             TransformFunction::Matrix(m)
         }
         (TransformFunction::Matrix3d(am), TransformFunction::Matrix3d(bm)) => {
             let mut m = [0.0; 16];
             for i in 0..16 {
-                m[i] = am[i] + (bm[i] - am[i]) * f64::from(t);
+                m[i] = am[i] + (bm[i] - am[i]) * t;
             }
             TransformFunction::Matrix3d(m)
         }
@@ -404,7 +413,7 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f32) ->
 /// says this should produce `calc(lerp(length) + lerp(percentage))` intermediate
 /// values, but `CssValue` does not support `calc()` expressions. This causes a
 /// visual discontinuity at the midpoint.
-fn lerp_css_value(a: &CssValue, b: &CssValue, t: f32) -> CssValue {
+fn lerp_css_value(a: &CssValue, b: &CssValue, t: f64) -> CssValue {
     match (a, b) {
         (CssValue::Length(av, au), CssValue::Length(bv, bu)) if au == bu => {
             CssValue::Length(lerp(*av, *bv, t), *au)
@@ -444,6 +453,25 @@ mod tests {
             interpolate(&from, &to, 0.5, ""),
             Some(CssValue::Number(0.5))
         );
+    }
+
+    #[test]
+    fn interpolation_preserves_progress_until_property_output() {
+        let before_half = 0.5 - 2.0_f64.powi(-28);
+        for (property, start, end, expected) in [
+            ("opacity", 1.0, -1.0, 2.0_f32.powi(-27)),
+            ("order", 0.0, 1.0, 0.0),
+        ] {
+            assert_eq!(
+                interpolate(
+                    &CssValue::Number(start),
+                    &CssValue::Number(end),
+                    before_half,
+                    property
+                ),
+                Some(CssValue::Number(expected)),
+            );
+        }
     }
 
     #[test]

@@ -45,6 +45,7 @@ pub(in crate::content) fn click_event_types(button: u8) -> &'static [&'static st
 pub(super) fn iframe_thread_main(
     mut pipeline: crate::PipelineResult,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+    mut ancestor_rendering_eligible: bool,
 ) {
     use std::time::{Duration, Instant};
 
@@ -64,6 +65,9 @@ pub(super) fn iframe_thread_main(
         match channel.recv_timeout(timeout) {
             Ok(msg) => match msg {
                 BrowserToIframe::Shutdown => break,
+                BrowserToIframe::AncestorRenderingEligible(eligible) => {
+                    ancestor_rendering_eligible = eligible;
+                }
                 BrowserToIframe::MouseClick(click) => {
                     dispatch_click_in_pipeline(&mut pipeline, &click);
                 }
@@ -104,6 +108,9 @@ pub(super) fn iframe_thread_main(
         let dt = now.duration_since(last_frame);
         if dt >= frame_interval {
             last_frame = now;
+            if ancestor_rendering_eligible {
+                pipeline.advance_animation_frame(now);
+            }
             crate::re_render(&mut pipeline);
             let _ = channel.send(IframeToBrowser::DisplayListReady(
                 pipeline.display_list.clone(),
@@ -246,7 +253,8 @@ fn handle_navigate(
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
     match crate::build_pipeline_from_url(url, viewport, Some(inputs)) {
-        Ok(new_pipeline) => {
+        Ok(mut new_pipeline) => {
+            new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
             let _ = channel.send(IframeToBrowser::DisplayListReady(
                 pipeline.display_list.clone(),

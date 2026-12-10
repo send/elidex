@@ -27,16 +27,7 @@ impl HeadersInit {
         let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
         let method = ctx.get_property_value(id, key)?;
         let entries = if matches!(method, JsValue::Null | JsValue::Undefined) {
-            // #11-headersinit-webidl-record-sequence-conversion: this snapshot omits
-            // Symbol keys and does not recheck each descriptor after earlier getters.
-            let keys = super::super::super::coerce_format::collect_own_keys_es_order(ctx.vm, id)?;
-            let mut entries = Vec::with_capacity(keys.len());
-            for key in keys {
-                let name = to_byte_string(ctx, JsValue::String(key))?;
-                let value = ctx.get_property_value(id, PropertyKey::String(key))?;
-                entries.push(vec![name, to_byte_string(ctx, value)?]);
-            }
-            entries
+            super::record::convert_record(ctx, id)?
         } else {
             let iter = ctx.vm.call_value(method, input, &[])?;
             if !matches!(iter, JsValue::Object(_)) {

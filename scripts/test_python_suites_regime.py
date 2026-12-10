@@ -13,8 +13,10 @@ import os
 import re
 import socket
 import sys
+import textwrap
 import threading
 import unittest
+from unittest import mock
 
 from python_suites_fixtures import (
     DRIVER,
@@ -22,7 +24,9 @@ from python_suites_fixtures import (
     PIN_FILES,
     REGIME_KEYS,
     REPO,
+    SM_MUTANTS,
     UNGUARDED_LAUNCHES,
+    G7_VERDICT_PREFIXES,
     DriverCase,
     PASSING,
     _launch,
@@ -309,7 +313,6 @@ class Raw(unittest.TestCase):
 """
 
 # The driver's per-member verdict lines; the nested member compares the same prefixes.
-G7_VERDICT_PREFIXES = ("python-suites: test ", "python-suites: FAIL ", "python-suites: ok ", "python-suites: RED")
 
 G7_NESTED_MEMBER = """
 import json
@@ -467,15 +470,15 @@ class A(unittest.TestCase):
 
 G11_CHECKER = G11_PREAMBLE + """
 class B(unittest.TestCase):
-    def test_no_proxy_restored(self):
+    def test_no_proxy_not_leaked(self):
 %s
-    def test_https_proxy_restored(self):
+    def test_https_proxy_not_leaked(self):
 %s
     def test_child_still_guarded(self):
 %s""" % (G11_ARM_NO_PROXY, G11_ARM_PROXY, G11_ARM_GUARD)
 
 # Detector control: a member that mutates the keys and then runs one arm's check in-process,
-# with no loader restore between them, must see the leak (red) -- one test per arm, each
+# in one process, must see the leak (red) -- one test per arm, each
 # red on its own.
 G11_LEAK_MEMBER = G11_PREAMBLE + """
 class Leak(unittest.TestCase):
@@ -521,6 +524,9 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
         return self.assertRed(s.run(extra_env), *names)
 
     def test_G1_in_process_connection_is_red(self):
+        self.g1_scene()
+
+    def g1_scene(self):
         lst = Listener(self)
         self.plant(
             {"g1/test_g1.py": G1_MEMBER},
@@ -598,10 +604,13 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
         self.assertEqual(moved, set(REGIME_KEYS))
         self.assertEqual((env["UNRELATED"], "GIT_DIR" in env), ("u", False))
         text = DRIVER.read_text(encoding="utf-8")
-        half = text[text.index("Environment half") : text.index("Before each member")]
+        half = text[text.index("Environment half") : text.index("Each loader starts")]
         listed = {n for m in re.findall(r"^#   (\S+)", half, re.M) for n in m.split("/")}
         self.assertEqual(listed, set(REGIME_KEYS) | {"GIT_*"})
         self.assertEqual(set(G6_INHERITED) | {"PYTHONPATH"}, set(REGIME_KEYS))
+        self.g6_launch()
+
+    def g6_launch(self):
         s = self.scratch({"g6/test_g6.py": G6_MEMBER})
         self.assertBaselineGreen(s, "g6/test_g6.py", G6_INHERITED)
         out = self.assertRed(
@@ -724,11 +733,13 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
         s = self.scratch({"g10/test_g10.py": G10_MEMBER})
         self.assertGreen(s.run())
 
-    def test_G11_regime_keys_restored_before_each_member(self):
+    def test_G11_member_process_changes_to_regime_keys_do_not_reach_the_next_member(self):
+        self.g11_keys_scene()
+
+    def g11_keys_scene(self):
         s = self.scratch({"e/test_a_mutator.py": G11_MUTATOR, "e/test_b_checker.py": G11_CHECKER})
         self.assertGreen(s.run())
-        # Control: the same mutations and each arm's check inside one member (nothing restores
-        # between them) are red, arm by arm, so the checker above is able to see each leak.
+        # Control: the same mutations and each arm's check inside one member (one process) are red, arm by arm, so the checker above is able to see each leak.
         leak = self.scratch({"e2/test_leak.py": G11_LEAK_MEMBER})
         self.assertRed(
             leak.run(),
@@ -737,10 +748,13 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
             "FAILED e2/test_leak.py::Leak.test_guard_leaks",
         )
 
-    def test_G11_socket_guard_restored_before_each_member(self):
+    def test_G11_member_process_undoing_the_guard_does_not_reach_the_next_member(self):
+        self.g11_guard_scene()
+
+    def g11_guard_scene(self):
         # Member A puts the original connect back; member B, later in the same
         # root, connects to a loopback listener. Green without the regime;
-        # red with it only if the loader re-installed the guard for B.
+        # red with it only if B runs in its own (guarded) interpreter.
         lst = Listener(self)
         self.plant(
             {"g11g/test_a_undo.py": G11_GUARD_UNDO, "g11g/test_b_connect.py": G11_GUARD_CONNECT},
@@ -839,7 +853,9 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
         self.assertIn("loader exited 98", out)
         self.assertIn("the offline guard is not installed exactly once", out)
         self.assertNotIn("test ok", out)
-        # A member that bumps it is seen by the next member's count test, not re-stamped to 1.
+        self.g14_scene()
+
+    def g14_scene(self):
         bumper = """
             import socket
             import unittest
@@ -849,5 +865,25 @@ class TestOfflineRegimePins(DriverCase, unittest.TestCase):
                 def test_bumps(self):
                     socket._python_suites_guard_installs += 1
         """
+        # (a) A member that bumps it does not reach the next member (its own process): green.
         s = self.scratch({"c/test_a_bump.py": bumper, "c/test_b_count.py": G7_COUNT_MEMBER})
-        self.assertRed(s.run(), "c/test_b_count.py::G7.test_count_in_loader")
+        self.assertGreen(s.run())
+        # (b) Inside one member the loader does not put it back: the count test after the bump is red.
+        s = self.scratch({"c2/test_bump_then_count.py": textwrap.dedent(bumper).lstrip("\n") + G7_COUNT_MEMBER})
+        self.assertRed(s.run(), "c2/test_bump_then_count.py::G7.test_count_in_loader")
+
+    def test_SM1_SM8_mutants_are_killed(self):
+        # Source mutants (python_suites_fixtures.SM_MUTANTS): each scene below is red on the mutated
+        # driver (the scenes themselves are the G1 / G6 / G11 / G14 pins, green on the live driver).
+        # SM1: one interpreter per root again. SM8: the loader gets the driver's environment.
+        kills = (
+            ("SM1", (self.g11_keys_scene, self.g11_guard_scene, self.g14_scene)),
+            ("SM8", (self.g1_scene, self.g6_launch)),
+        )
+        self.assertTrue(all(m in SM_MUTANTS for m, _ in kills), [m for m, _ in kills])
+        # The pins themselves run under the regime; a mutant that hands the loader the driver's
+        # own environment is only observable when that environment is not already the regime.
+        bare = {k: v for k, v in os.environ.items() if k not in REGIME_KEYS}
+        for mid, scenes in kills:
+            with self.subTest(mid=mid), mock.patch.dict(os.environ, bare, clear=True):
+                self.assertMutantKilled(mid, *scenes)

@@ -1,0 +1,17 @@
+[package]
+name = "elidex-feature-profiles"
+description = "Derives the per-feature-profile build rows from the workspace's declarations and runs clippy + rustdoc on each"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+keywords = ["browser-engine", "ci", "features"]
+categories = ["development-tools"]
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

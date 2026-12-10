@@ -40,6 +40,7 @@ use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
 };
+use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 
 /// ECS marker linking a main-side `Worker` `HostObject` entity to its
@@ -190,28 +191,26 @@ impl VmInner {
                 // survives only as long as live JS still references it). The
                 // brand check reads `WorkerRef` off the still-live entity, so
                 // `postMessage` after close stays a silent no-op (not a throw).
-                if let Some(hd) = self.host_data.as_deref_mut() {
-                    hd.remove_wrapper(entity);
-                }
+                self.release_worker_root(entity);
             }
         }
     }
 
-    /// Terminate every registered dedicated worker and uncache its `Worker`
-    /// wrapper (the document-teardown half of WHATWG HTML §10.2.4 "terminate a
-    /// worker", driven from [`Vm::teardown_document`](crate::vm::Vm::teardown_document)). Uncaching
-    /// runs **while still bound** — mirroring the in-session `terminate()` /
-    /// close-drain cleanup — because the post-unbind drain early-returns on the
-    /// now-empty registry and would otherwise leave the wrappers GC-rooted.
-    pub(in crate::vm) fn teardown_workers(&mut self) {
-        // Only live workers (still in the map) hold a cached wrapper —
-        // terminated ones were uncached at `terminate()` / close-drain time.
-        let live: Vec<Entity> = self.worker_entities.values().copied().collect();
-        if let Some(hd) = self.host_data.as_deref_mut() {
-            for entity in live {
-                hd.remove_wrapper(entity);
-            }
+    /// Preserve receiver identity after event delivery ends. The wrapper store
+    /// sweeps `ClosedWorker` entries when the JS wrapper becomes unreachable.
+    fn release_worker_root(&mut self, entity: Entity) {
+        if let Some(id) = self
+            .host_data
+            .as_deref_mut()
+            .and_then(|hd| hd.remove_wrapper(entity))
+        {
+            self.set_wrapper(WrapperKey::entity(entity, WrapperKind::ClosedWorker), id);
         }
+    }
+
+    /// Terminate the document's dedicated workers. Document teardown releases
+    /// their primary wrapper registrations together with the document's other wrappers.
+    pub(in crate::vm) fn teardown_workers(&mut self) {
         self.worker_entities.clear();
         self.worker_registry.terminate_all();
     }
@@ -522,8 +521,6 @@ fn native_worker_terminate(
     // (mirrors the close-drain path) so it does not leak for the VM's lifetime.
     // The entity + `WorkerRef` stay, so `postMessage` after `terminate` remains
     // a silent no-op rather than an "Illegal invocation" throw.
-    if let Some(hd) = ctx.vm.host_data.as_deref_mut() {
-        hd.remove_wrapper(entity);
-    }
+    ctx.vm.release_worker_root(entity);
     Ok(JsValue::Undefined)
 }

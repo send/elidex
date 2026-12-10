@@ -26,6 +26,7 @@ pub mod interpolate;
 pub mod parse;
 pub mod resolve;
 pub mod style;
+mod time;
 pub mod timeline;
 pub mod timing;
 
@@ -163,6 +164,7 @@ impl CssPropertyHandler for AnimHandler {
 ///
 /// Also used as the parameter type for [`instance::AnimationInstance::new`]
 /// to avoid a 9-parameter constructor.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SingleAnimationSpec {
     pub name: String,
     pub duration: f32,
@@ -303,6 +305,12 @@ fn parse_single_animation(input: &mut cssparser::Parser<'_, '_>) -> SingleAnimat
         play_state,
     }
 }
+
+const _: () = {
+    fn component<T: hecs::Component>() {}
+    let _ = component::<engine::ActiveAnimations>;
+    let _ = component::<timeline::DocumentTimeline>;
+};
 
 #[cfg(test)]
 mod tests {

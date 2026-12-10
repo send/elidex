@@ -178,7 +178,13 @@ fn load_iframe_from_url(
                 // serialized absolute URL (stripped source URL or origin-as-URL),
                 // so this parse never fails in practice.
                 .and_then(|s| url::Url::parse(&s).ok());
-                return make_out_of_process_entry(loaded, state, ctx.device_facts);
+                return make_out_of_process_entry(
+                    loaded,
+                    state,
+                    ctx.device_facts,
+                    ctx.transition_generation.clone(),
+                    ctx.visible,
+                );
             }
 
             // Use credentialless handle if applicable, otherwise parent's.
@@ -317,6 +323,8 @@ pub(in crate::content) fn make_out_of_process_entry(
     loaded: elidex_navigation::LoadedDocument,
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
+    transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    visible: bool,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
@@ -329,7 +337,7 @@ pub(in crate::content) fn make_out_of_process_entry(
         // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
         // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
         // (was the boa 800x600 bridge default pre-C1); a placeholder pending the real box.
-        let oop_pipeline = crate::build_pipeline_from_loaded(
+        let mut oop_pipeline = crate::build_pipeline_from_loaded(
             loaded,
             network_handle,
             font_db,
@@ -359,7 +367,8 @@ pub(in crate::content) fn make_out_of_process_entry(
             None,
         );
 
-        iframe_thread_main(oop_pipeline, &iframe_chan);
+        oop_pipeline.transition_generation = transition_generation;
+        iframe_thread_main(oop_pipeline, &iframe_chan, visible);
     });
 
     IframeEntry {

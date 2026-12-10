@@ -233,6 +233,8 @@ pub(crate) mod media_query;
 pub(super) mod offscreen_canvas;
 #[cfg(feature = "engine")]
 pub(super) mod shadow_root_proto;
+#[cfg(feature = "engine")]
+mod slottable;
 
 #[cfg(feature = "engine")]
 pub(crate) mod crypto_key;
