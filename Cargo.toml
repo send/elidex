@@ -138,12 +138,6 @@ cbc = "0.2"
 ghash = "0.6"
 subtle = "2"
 getrandom = "0.4"
-# RUSTSEC-2026-0387 (crypto-bigint timing variability) is fixed only in
-# crypto-bigint >= 0.7.6, which is reachable only through the 0.14 EC line
-# (elliptic-curve 0.14 requires crypto-bigint ^0.7); the 0.13 line pins 0.5.
-# crypto-bigint >= 0.7.6 is guaranteed by Cargo.lock and checked by `cargo deny`
-# like every other advisory (see the policy block at the top); elliptic-curve
-# 0.14 / primefield require only ^0.7.5.
 # Elliptic-curve stack for WebCrypto ECDSA / ECDH (PR-4).  The stable 0.14 EC
 # line (crypto-bigint 0.7 generation); ECDSA is driven via
 # `sign_prehash` / `verify_prehash` so our `sha2 0.11` digest stays decoupled
@@ -159,8 +153,10 @@ p521 = { version = "0.14", features = ["ecdsa", "ecdh", "pkcs8", "arithmetic"] }
 # rand_core 0.10 generation, the same as hash.rs and the EC stack).  `std` +
 # `encoding` (pkcs1 0.8 with `alloc`, for the multi-prime RSAPrivateKey) +
 # `pkcs1v15` (the RSASSA-PKCS1-v1_5 signature scheme).  No `getrandom` (every
-# random byte comes from the VM `fill_random` seam through `rng::TryClosureRng`; without it the rng-less `sign` / `decrypt`
-# would not blind, so the source tripwire in `tests/rsa/oaep.rs` forbids them),
+# random byte comes from the VM `fill_random` seam through `rng::TryClosureRng`).  The
+# source tripwire in `tests/rsa/oaep.rs` is a textual scan of `src/` for the rsa crate's
+# decrypt call forms, its OAEP / PKCS#1 v1.5 padding types and its rng-less sign calls;
+# it names those forms and is not a type-level prohibition,
 # no `hazmat` (no keygen below `PublicKey::MIN_SIZE`).  Signing uses the prehash
 # `sign_with_rng` / `PublicKey::verify`, so the message digest stays on hash.rs;
 # the sha1 / sha2 `oid` feature above supplies the `AssociatedOid` markers for
@@ -169,8 +165,9 @@ rsa = { version = "0.10", default-features = false, features = ["std", "encoding
 # Direct dependencies of elidex-api-crypto on the big-integer and RNG generations the
 # EC stack and `rsa` already share (one crypto-bigint 0.7 line, one rand_core 0.10 line in
 # Cargo.lock), so the crate names them itself instead of reaching through
-# `elliptic_curve::bigint` / `elliptic_curve::rand_core`.  The 0.7.11 floor keeps
-# RUSTSEC-2026-0387 (fixed in >= 0.7.6) out of reach of a manifest-only resolve.
+# `elliptic_curve::bigint` / `elliptic_curve::rand_core`.  The 0.7.11 floor includes the
+# fix for RUSTSEC-2026-0387 (crypto-bigint timing variability, fixed in >= 0.7.6), and the
+# direct dependency, `rsa` and the EC stack resolve to this one version.
 crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }
 rand_core = { version = "0.10", default-features = false }
 # aws-lc-rs (AWS-LC, a BoringSSL fork) — the workspace's **single crypto C library**, shared by
