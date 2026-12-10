@@ -295,7 +295,7 @@ jobs:
   # PR-a of the scoped-local-CI program (`.github/ci-paths.yml`) added two members
   # (`scripts/test_ci_paths.py`, `scripts/test_ci_paths_complement.py`; they wait on nothing and start one
   # process, `git ls-files`, so the wall-clock-wait paragraph above does not apply) and measured its run
-  # <RUN-PENDING: filled from the PR's own run after push>: ceil(4 x <PENDING> min) = <PENDING>, not above 24, so the value stays 24.
+  # 48501871506 (the E4 probe head; every member ran): the one leg 63 s end to end; ceil(4 x 1.05 min) = 5, not above 24, so the value stays 24.
   #
   # Members are found, not listed; e.g. `.claude/tools/test_ecs_mission_ratchet.py`
   # (the whole-tree half of CLAUDE.md's supreme directive) is one like any other --
