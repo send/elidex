@@ -8,13 +8,13 @@
 //! classic worker script"), then [`run_worker_with_source`] builds a fresh
 //! worker-mode [`Vm`] bound to an empty [`EcsDom`], evaluates the script, and
 //! drives the worker's own event loop: inbound `postMessage` → MessageEvent
-//! dispatch, microtask + timer + network drain each tick, outgoing-message +
-//! close/shutdown handling. ([`run_worker_with_source`] is also the unit-test
-//! seam, exercised directly with already-fetched source.)
+//! dispatch, task + microtask + timer + network drain each tick,
+//! outgoing-message + close/shutdown handling. ([`run_worker_with_source`] is
+//! also the unit-test seam, exercised directly with already-fetched source.)
 //!
-//! The loop deliberately reuses `drain_microtasks` / `drain_timers` /
-//! `tick_network` (all window/document-independent) and **not** the Window
-//! `pending_tasks` queue.
+//! The per-tick step is `VmInner::pump_once` (shared with the service-worker
+//! pumps): it drains the `pending_tasks` queue too, so IndexedDB / FileReader /
+//! Cache API completions queued in the worker realm settle without a timer.
 //!
 //! The `network_handle` is supplied by the caller (the main-side `Worker`
 //! constructor, `host/worker.rs`): it mints a sibling on the **main** thread via
@@ -26,7 +26,7 @@
 #![cfg(feature = "engine")]
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::RecvTimeoutError;
 use elidex_api_workers::{ParentToWorker, WorkerToParent};
@@ -36,7 +36,7 @@ use elidex_plugin::LocalChannel;
 use elidex_script_session::SessionCore;
 
 use super::host_data::HostData;
-use super::Vm;
+use super::{Vm, VmInner};
 
 /// 16 ms frame interval for the recv-timeout / timer-drain cadence (matches the
 /// content thread).
@@ -223,15 +223,41 @@ pub(crate) fn run_worker_with_source(
             Err(RecvTimeoutError::Timeout) => {}
         }
 
-        vm.inner.drain_microtasks();
-        vm.inner.drain_timers(Instant::now());
-        vm.tick_network();
+        vm.inner.pump_once();
         drain_outgoing(&mut vm, channel);
 
         if vm.inner.worker_close_requested {
             let _ = channel.send(WorkerToParent::Closed);
             break;
         }
+    }
+}
+
+impl VmInner {
+    /// One event-loop iteration of a non-window realm: drain queued tasks
+    /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
+    /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
+    /// The shared per-iteration step of the dedicated-worker loop (this file)
+    /// and both service-worker pumps (`sw_thread.rs`), so no loop re-spells the
+    /// sequence (HTML §8.1.7.3: run a task, then a microtask checkpoint —
+    /// `drain_tasks` runs one after each task; the following `drain_microtasks`
+    /// is the checkpoint when no task ran).
+    ///
+    /// Once the worker's closing flag is set, timers and the network tick are
+    /// skipped: a timer firing and a fetch / WebSocket / EventSource delivery
+    /// are tasks the closed event loop discards (HTML §10.2.2
+    /// `dom-workerglobalscope-closing`: "timers stop firing, notifications for
+    /// all pending background operations are dropped"). Tasks queued after the
+    /// flag never enter the queue (`queue_task`). The service-worker realm never
+    /// sets the flag.
+    pub(crate) fn pump_once(&mut self) {
+        self.drain_tasks();
+        self.drain_microtasks();
+        if self.worker_close_requested {
+            return;
+        }
+        self.drain_timers(std::time::Instant::now());
+        self.tick_network();
     }
 }
 

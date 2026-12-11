@@ -251,7 +251,7 @@ pub(crate) fn run_service_worker(
         }
         // Post-tick drains (queued cache deliveries + microtask-driven late
         // `postMessage` / timers).
-        pump_once(&mut vm.inner);
+        vm.inner.pump_once();
         drain_sw_outgoing(&mut vm, channel);
     }
 }
@@ -390,11 +390,10 @@ fn run_fetch(
 
     // A FetchEvent's `waitUntil(f)` (FetchEvent : ExtendableEvent) is best-
     // effort in PR-2: any synchronous-ish `f` reactions already ran during the
-    // response pump above (`pump_once` drains microtasks), but extending the
-    // SW's lifetime to hold it alive *past* the response is deferred — the
-    // entry is torn down here.  Impl-discovered gap (the plan covered only
-    // `ExtendableEvent.waitUntil` for install/activate); a landing-time defer
-    // candidate (4-question audit → `#11-sw-fetchevent-waituntil` if eligible).
+    // response pump above (`VmInner::pump_once` drains microtasks), but
+    // extending the SW's lifetime to hold it alive *past* the response is
+    // deferred — the entry is torn down here (slot `#11-sw-fetchevent-waituntil`;
+    // the plan covered only `ExtendableEvent.waitUntil` for install/activate).
     scope.fetch_event_states.remove(&event_id);
     scope.extendable_event_states.remove(&event_id);
     drop(scope);
@@ -411,7 +410,7 @@ fn run_fetch(
 /// An empty list (no `waitUntil`) settles immediately → `true`.
 fn pump_lifetime(vm: &mut VmInner, promises: &[ObjectId], deadline: Option<Instant>) -> bool {
     loop {
-        pump_once(vm);
+        vm.pump_once();
         let mut all_settled = true;
         for &p in promises {
             match promise_status(vm, p) {
@@ -439,7 +438,7 @@ fn pump_response(
     deadline: Option<Instant>,
 ) -> Option<JsValue> {
     loop {
-        pump_once(vm);
+        vm.pump_once();
         match promise_status(vm, promise) {
             PromiseStatus::Fulfilled => return Some(promise_result(vm, promise)),
             PromiseStatus::Rejected => return None,
@@ -457,17 +456,6 @@ fn pump_response(
 /// with fixed instants rather than a wall clock.
 pub(super) fn deadline_passed(deadline: Option<Instant>, now: Instant) -> bool {
     deadline.is_some_and(|d| now >= d)
-}
-
-/// One VM advance: drain queued tasks (Cache API `CacheDeliver` settlements,
-/// so `caches.*` promises resolve in the SW realm — C12) + microtask
-/// checkpoint + timer drain + network tick.  The shared per-iteration step of
-/// both pumps + the loop body.
-fn pump_once(vm: &mut VmInner) {
-    vm.drain_tasks();
-    vm.drain_microtasks();
-    vm.drain_timers(Instant::now());
-    vm.tick_network();
 }
 
 /// `[[PromiseState]]` of `promise`; a non-promise reads as `Rejected` (a
