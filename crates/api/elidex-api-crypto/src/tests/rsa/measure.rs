@@ -435,7 +435,7 @@ fn measure_prime_cap_time() {
     let key = imported.expect("8192-bit u = 8 JWK imports");
     assert_eq!(modulus_length(&key), 8192);
     let draws = calls.get();
-    let t_trial = wall / draws as f64;
+    let t_trial = wall / f64::from(u32::try_from(draws).expect("draws fit u32"));
     println!(
         "M-f-1 n_bits=8192 u=8 wall_s={wall:.3} draws={draws} t_trial_s={t_trial:.6} ceiling_960_s={:.1} limit_s=477",
         960.0 * t_trial
