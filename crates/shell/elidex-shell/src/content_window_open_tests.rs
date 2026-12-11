@@ -165,29 +165,84 @@ fn named_miss_with_aux_nav_grant_promotes_to_open_new_tab() {
 }
 
 #[test]
-fn retired_named_lazy_frame_routes_open_through_the_miss_path() {
-    for reconnect in [false, true] {
-        let (mut state, browser) = build_test_content_state_with_url(
-            "<iframe name='child' loading='lazy' src='/pending'></iframe>",
-            super::test_support::base(),
-        );
-        let frame = state.pipeline.dom.query_by_tag("iframe")[0];
-        let parent = state.pipeline.dom.get_parent(frame).unwrap();
-        assert!(state.pipeline.dom.remove_child(parent, frame));
-        if reconnect {
-            assert!(state.pipeline.dom.append_child(parent, frame));
-        }
-        let target = url::Url::parse("https://example.com/").unwrap();
-        route_window_opens(
-            &mut state,
-            named(vec![NamedFrameNavigation {
-                name: "child".into(),
-                url: Some(target.to_string()),
-                aux_nav_allowed: true,
-            }]),
-        );
-        assert_eq!(drain_open_new_tabs(&browser), vec![target]);
+fn detached_named_frame_allows_auxiliary_navigation() {
+    check_named_frame_connection(false, false);
+}
+
+#[test]
+fn reattached_named_frame_after_registry_cleanup_receives_navigation() {
+    check_named_frame_connection(true, true);
+}
+
+#[test]
+fn same_turn_detach_and_reattach_routes_to_new_named_frame() {
+    check_named_frame_connection(true, false);
+}
+
+fn check_named_frame_connection(reconnect: bool, cleanup: bool) {
+    let base = super::test_support::base();
+    let target = base.join("destination").unwrap();
+    let (mut state, browser) = build_test_content_state_with_url(
+        "<iframe name='child' loading='lazy' src='/pending'></iframe>",
+        base,
+    );
+    super::test_support::serve_page(&mut state, &target, "<div id='destination'></div>");
+    let frame = state.pipeline.dom.query_by_tag("iframe")[0];
+    let original = super::test_support::in_process_entry(&state)
+        .pipeline
+        .generation;
+    let parent = state.pipeline.dom.get_parent(frame).unwrap();
+    assert!(state.pipeline.dom.remove_child(parent, frame));
+    if cleanup {
+        assert!(super::iframe::rescan_iframes_by_diff(&mut state));
     }
+    if reconnect {
+        // The chosen URL also supersedes the container's authored srcdoc.
+        state
+            .pipeline
+            .dom
+            .set_attribute(frame, "srcdoc", "<p>pending</p>");
+        assert!(state.pipeline.dom.append_child(parent, frame));
+    }
+    let result = state
+        .pipeline
+        .eval_script(&format!("window.open('{target}', 'child')"));
+    assert!(result.error.is_none());
+    let intents = state.pipeline.runtime.take_pending_window_opens();
+    let outcome = route_window_opens(&mut state, intents);
+    assert_eq!(outcome.navigated_iframe, reconnect);
+    let tabs = drain_open_new_tabs(&browser);
+    if !reconnect {
+        assert_eq!(tabs, vec![target]);
+        assert!(state
+            .pipeline
+            .network_handle
+            .drain_recorded_requests()
+            .is_empty());
+        return;
+    }
+    assert!(tabs.is_empty());
+    let child = &super::test_support::in_process_entry(&state).pipeline;
+    assert_ne!(child.generation, original);
+    assert_eq!(child.url.as_ref(), Some(&target));
+    assert!(child
+        .dom
+        .find_by_id(child.document, "destination")
+        .is_some());
+    assert!(state
+        .iframes
+        .get(frame)
+        .unwrap()
+        .is_current(&state.pipeline.dom, frame));
+    assert!(!super::iframe::rescan_iframes_by_diff(&mut state));
+    assert_eq!(
+        state
+            .pipeline
+            .network_handle
+            .drain_recorded_requests()
+            .len(),
+        1
+    );
 }
 
 /// Named-target HIT stays ungated even with `aux_nav_allowed: false`: the found

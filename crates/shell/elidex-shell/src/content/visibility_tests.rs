@@ -4,6 +4,7 @@ use super::iframe;
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
     base, build_test_content_state_with_url, iframe_entity, in_process_entry, probe_attr,
+    serve_page,
 };
 use super::{ContentState, FRAME_INTERVAL};
 use crate::ipc::BrowserToContent;
@@ -572,22 +573,6 @@ fn reconnecting_a_lazy_cross_origin_iframe_retires_its_thread_and_installs_a_fre
     assert_ne!(blank.generation, first);
     assert!(!blank.is_visible());
     assert!(state.iframes.lazy_pending_iter().any(|e| *e == frame));
-}
-
-fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
-    let response = elidex_net::Response {
-        status: 200,
-        headers: vec![("content-type".into(), "text/html".into())],
-        body: html.into(),
-        url: url.clone(),
-        version: elidex_net::HttpVersion::H1,
-        url_list: vec![url.clone()],
-        is_redirect_tainted: false,
-        credentialed_network: false,
-    };
-    state.pipeline.network_handle = std::rc::Rc::new(
-        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]),
-    );
 }
 
 #[test]

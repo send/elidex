@@ -51,10 +51,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
         if state.iframes.get(entity).map(|entry| entry.incarnation) != Some(incarnation) {
             continue;
         }
-        state.iframes.remove_lazy_pending(entity);
-        if let Some(entry) = state.iframes.remove(entity) {
-            unload_iframe_entry(state, entity, entry);
-        }
+        retire_iframe_connection(state, entity);
         changed = true;
     }
     // 3. For each current iframe: ADD (new) or CHANGE (src/srcdoc differs).
@@ -71,7 +68,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
         };
         match state.iframes.get(entity) {
             None => {
-                try_load_iframe_entity(state, entity, false);
+                try_load_iframe_entity(state, entity, FrameLoad::Attributes);
                 changed = true;
             }
             Some(entry) => {
@@ -83,7 +80,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
                     if current_data.loading == elidex_ecs::LoadingAttribute::Lazy {
                         continue;
                     }
-                    try_load_iframe_entity(state, entity, true);
+                    try_load_iframe_entity(state, entity, FrameLoad::Resume);
                     changed = true;
                     continue;
                 }
@@ -96,14 +93,21 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
                     // `IframeData` is already re-derived from the new src/srcdoc
                     // by the `set_attribute` / flush reconcile seam, so `try_load`
                     // reads it fresh (srcdoc-over-src precedence in `load_iframe`).
-                    // force=false: a lazy iframe re-defers rather than force-loads.
-                    try_load_iframe_entity(state, entity, false);
+                    // Attribute processing honors lazy loading.
+                    try_load_iframe_entity(state, entity, FrameLoad::Attributes);
                     changed = true;
                 }
             }
         }
     }
     changed
+}
+
+fn retire_iframe_connection(state: &mut crate::content::ContentState, entity: Entity) {
+    state.iframes.remove_lazy_pending(entity);
+    if let Some(entry) = state.iframes.remove(entity) {
+        unload_iframe_entry(state, entity, entry);
+    }
 }
 
 /// Unload a single iframe entry: dispatch lifecycle events, clean up ECS state,
@@ -158,16 +162,23 @@ pub(super) fn unload_iframe_handle(handle: IframeHandle) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FrameLoad<'a> {
+    Attributes,
+    Resume,
+    Navigate(&'a url::Url),
+}
+
 /// Try to load an iframe for `entity` if it has `IframeData`.
 ///
 /// Respects `loading="lazy"`: lazy iframes are deferred and loaded when
 /// `check_lazy_iframes` detects proximity to the viewport.
 ///
-/// When `force` is `true`, the lazy check is bypassed (explicit navigation).
-pub(in crate::content) fn try_load_iframe_entity(
+/// A pending resumption or explicit navigation proceeds immediately.
+fn try_load_iframe_entity(
     state: &mut crate::content::ContentState,
     entity: Entity,
-    force: bool,
+    request: FrameLoad<'_>,
 ) {
     let Some(incarnation) = state.pipeline.dom.iframe_incarnation(entity) else {
         return;
@@ -181,12 +192,25 @@ pub(in crate::content) fn try_load_iframe_entity(
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
 
-    let source = IframeSource::from_attributes(&data, state.pipeline.url.as_ref());
+    // A target can be selected before the turn's reconciliation pass.
+    if state
+        .iframes
+        .get(entity)
+        .is_some_and(|entry| entry.incarnation != Some(incarnation))
+    {
+        retire_iframe_connection(state, entity);
+    }
+    let source = match request {
+        FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
+        FrameLoad::Attributes | FrameLoad::Resume => {
+            IframeSource::from_attributes(&data, state.pipeline.url.as_ref())
+        }
+    };
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
         let ctx = build_load_context(state, entity, &parent_origin);
-        if matches!(source, IframeSource::Blank(_)) {
+        if matches!(request, FrameLoad::Attributes) && matches!(source, IframeSource::Blank(_)) {
             let initial = load_iframe(source, &data, &ctx);
             register_iframe_entry(state, entity, &data, initial, true);
             return;
@@ -198,7 +222,9 @@ pub(in crate::content) fn try_load_iframe_entity(
         );
         register_iframe_entry(state, entity, &data, initial, false);
     }
-    if !force && data.loading == elidex_ecs::LoadingAttribute::Lazy {
+    if matches!(request, FrameLoad::Attributes)
+        && data.loading == elidex_ecs::LoadingAttribute::Lazy
+    {
         state.iframes.add_lazy_pending(entity, incarnation);
         return;
     }
@@ -214,7 +240,7 @@ pub(in crate::content) fn try_load_iframe_entity(
 /// Walk the DOM tree and load any `<iframe>` elements found during initial parse.
 pub(in crate::content) fn scan_initial_iframes(state: &mut crate::content::ContentState) {
     for entity in connected_iframes(&state.pipeline) {
-        try_load_iframe_entity(state, entity, false);
+        try_load_iframe_entity(state, entity, FrameLoad::Attributes);
     }
 }
 
@@ -269,7 +295,7 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
     let mut loaded = false;
     for (entity, incarnation) in to_load {
         if state.pipeline.dom.iframe_incarnation(entity) == Some(incarnation) {
-            try_load_iframe_entity(state, entity, true);
+            try_load_iframe_entity(state, entity, FrameLoad::Resume);
             loaded = true;
         }
     }
@@ -284,21 +310,16 @@ pub(in crate::content) fn find_iframe_by_name(
     state: &crate::content::ContentState,
     name: &str,
 ) -> Option<Entity> {
-    for (&entity, entry) in state.iframes.iter() {
-        if !entry.is_current(&state.pipeline.dom, entity) {
-            continue;
-        }
-        let matches = state
-            .pipeline
-            .dom
-            .world()
-            .get::<&elidex_ecs::IframeData>(entity)
-            .is_ok_and(|d| d.name.as_deref() == Some(name));
-        if matches {
-            return Some(entity);
-        }
-    }
-    None
+    connected_iframes(&state.pipeline)
+        .into_iter()
+        .find(|&entity| {
+            state
+                .pipeline
+                .dom
+                .world()
+                .get::<&elidex_ecs::IframeData>(entity)
+                .is_ok_and(|data| data.name.as_deref() == Some(name))
+        })
 }
 
 /// Navigate an iframe to a new URL.
@@ -331,7 +352,7 @@ pub(in crate::content) fn navigate_iframe(
         .pipeline
         .dom
         .reconcile_attribute_derived_components(iframe_entity, "src");
-    try_load_iframe_entity(state, iframe_entity, /* force */ true);
+    try_load_iframe_entity(state, iframe_entity, FrameLoad::Navigate(url));
 }
 
 // ---------------------------------------------------------------------------

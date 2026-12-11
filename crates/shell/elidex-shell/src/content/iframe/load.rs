@@ -37,6 +37,10 @@ impl<'a> IframeSource<'a> {
             .filter(|s| !s.is_empty())
             .and_then(|s| base.join(s).ok())
             .unwrap_or(blank);
+        Self::from_url(url)
+    }
+
+    pub(super) fn from_url(url: url::Url) -> Self {
         if url.scheme() == "about" && url.host().is_none() && url.path() == "blank" {
             Self::Blank(url)
         } else {
