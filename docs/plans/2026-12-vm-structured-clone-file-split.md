@@ -1,285 +1,368 @@
 # VM P4 Slice F — the `vm/host/structured_clone.rs` touch-time split (per-PR plan)
 
-**Rev 1** (2026-12-12). Base `26af482b` (origin/main). Slot `#11-vm-structured-clone-file-split`; row **F**
-of `docs/plans/2026-07-vm-p4-slice-plan.md` §5 (`git grep -n '^| \*\*F\*\* |' -- docs/plans/2026-07-vm-p4-slice-plan.md`
-→ `:962`). Kind: terminal **prerequisite** row (§5's prerequisite rule: one PR, acceptance bounded to what the
-move buys at its own landing). Status: plan, pre-implementation, for `/elidex-plan-review` (mandatory, row F).
-Code is not written; the layout below was dry-run in a scratch worktree at `26af482b` and is not committed.
+**Rev 2** (2026-12-12). Base `87e08848` (origin/main; merged into this branch at `6deb8935`); every `file:line` is
+at that revision unless it names another. The file is unchanged since Rev 1's base `26af482b`
+(`git diff --stat 26af482b 87e08848 -- <file>` → empty). Slot `#11-vm-structured-clone-file-split`; row **F** of
+`docs/plans/2026-07-vm-p4-slice-plan.md` §5 (`git grep -n '^| \*\*F\*\* |' -- <that file>` → `:962`). A terminal
+**prerequisite** row: a pure move has nothing to decompose. Plan, pre-implementation, for the mandatory
+`/elidex-plan-review` (round 2).
 
-**Family placement.** This memo is **outside** the VM-P4 family: the family is the nine memos pinned in
-`FAMILY` of `docs/plans/test_vm_p4_family_layout.py`, matched by the `docs/plans/2026-07-vm-p4-*.md` glob in
-CLAUDE.md, and this file matches neither. It links nothing; every family memo is named by a backticked path
-(no edge), so the family population and `plan-memo-umbrella-check.py` are unchanged (no family file edited).
+**Supersedes** Rev 1 (option C, a `structured_clone/{mod,kinds,binding}.rs` directory module, `56066874`) and this
+lane's earlier, never-landed plan `e7cd2811:docs/plans/2026-11-vm-p4-slice-f-structured-clone-split.md` (remote
+branch `origin/vm-p4-slice-f-plan`, to be retired: L-6). Rev 2 **adopts e7cd2811's layout** (driver decision, §1)
+and ports its gates, re-measured at `87e08848`.
 
-Settled inputs (cited, not re-decided): **PM 1415 / PM 1742** — F is the one split of this file; CI/tools'
-prereq A (`e2bc7008`, never landed) is withdrawn and is one candidate input for F's seam. **PM (12-12)** —
-WebCrypto PR-0b later touches `clone_crypto_key` and must land in one post-split file (§5). The NativeError
-program's E1-pre **is** F (`docs/plans/2026-11-vm-native-error-program.md` §1.2); E1 cites by function,
-"(after Slice F)".
+**Family placement.** Outside the VM-P4 family (`FAMILY` in `docs/plans/test_vm_p4_family_layout.py`; the
+`2026-07-vm-p4-*.md` glob does not match); it links nothing. F's PR edits no family file (§6.2).
 
-Throughout, `F=crates/script/elidex-js/src/vm/host/structured_clone.rs` and `H=vm/host/structured_clone`
-(the post-split directory; the three files under it are (NEW)).
+Paths are relative to `crates/script/elidex-js/src/` unless they start with `crates/` or `docs/`.
+`A` = `vm/host/structured_clone.rs`, `B` = `vm/host/structured_clone_binding.rs` (NEW).
 
-## §1. Scope and the seam decision
+## Rev 2 changes (plan-review round 1, all five axes)
 
-**Scope.** Behaviour-preserving move of one file into a directory module. No logic, comment or test edit;
-no file outside `$F` changes (the one external consumer path is kept by a re-export, §4).
-
-**Measurements at `26af482b`** (`wc -l $F` → **1043**; row F's figures are from `658cc302` at **1077**):
-`grep -n '^// [A-Z]' $F` → the file's own banners: `:57` Public entry point, `:81` Recursive worker,
-`:198` Classification, `:457` Per-kind clone helpers, `:872` Error helper, `:883` Global registration (each
-banner is a 3-line block starting one line earlier). In-file test module: none
-(`git grep -c 'cfg(test)' -- $F` → no output, exit 1; control `git grep -l 'cfg(test)' -- crates/script/elidex-js/src/vm/host`
-lists `cors.rs`).
-
-| Candidate seam | Cut at `26af482b` | Resulting sizes |
+| ID | Disposition | Where |
 |---|---|---|
-| **R** — row F: clone algorithm vs `// Global registration` + WebIDL binding | `:882` (row's `:916` at `658cc302`) | algorithm `:1`-`:881` = **881**; binding `:882`-`:1043` = **162** |
-| **A** — prereq A (`e2bc7008`, parent `5c63b69f` where `$F` was 1032): per-kind helpers out | `:456`-`:869` | measured at `e2bc7008`: `mod.rs` 617 / `kinds.rs` 442; at `26af482b` the moved block is 414 lines, leaving ~630 incl. binding |
-| **C** — both seams: directory module of three | `:456`-`:869` and `:882`-`:1043` | dry-run (§2): `mod.rs` **467**, `kinds.rs` **433**, `binding.rs` **166** |
+| driver decision | layout = e7cd2811: the algorithm keeps `A`, the binding moves to `B`, the one caller is re-pointed, no re-export | §1 |
+| R1-A1-IMP | fixed: no landing file is named for new `[Serializable]` kinds; that is the layering derivation's | §1 lens, §7 |
+| R1-A1-MIN, R1-A5-IMP2 | fixed: the layering-seam trigger fired at this review; the derivation is separate; orderings stated | §2.3, Q2–Q3 |
+| R1-A3-IMP, R1-A3-MIN | fixed: each deferral measured; receivers proposed (two new slots) | §7, Q4–Q5 |
+| R1-A3-MIN2 | fixed: Rev 1's cohesion argument removed. Its "File/FileList Unclonable on spec grounds" is contradicted by the File API IDL; recorded as a defect | §1, §7 S2 |
+| R1-A4-MIN1 | fixed: Web IDL §3.2.21 steps 1–4 (conversion) and §3.2.21.1 (step 4's iteration), two rows | §3 |
+| R1-A4-MIN2 | fixed: rows for Web Cryptography API §13.5 and ECMA-262 §7.4.9 / §7.4.10 / §7.4.11 | §3 |
+| R1-A5-IMP1 | measured: A1–A6 all applied at `ff3ec52b` (#661); no residual | §6.2 |
+| R1-A5-IMP3 | fixed: Pc's live-path cells and slot-ledger `:326` / `:329` listed as re-point candidates | §6.1 L-2 |
+| R1-A5-IMP4 | fixed: supersession recorded; branch retirement listed | header, L-6 |
+| R1-A5-MIN | fixed: landing list (Listed, not made) | §6.1 |
+| Rev 1 §6 candidates | rechecked: all three dropped (each names `A` and an item that stays in it) | §6.3 |
 
-Prereq A also measured three defects against row F's acceptance (`git show e2bc7008:$H/kinds.rs`): a new
-4-line `//!` header in `kinds.rs` (a content line, not a move); the two `PropertyStorage::shaped(...)` lines
-re-pathed by depth and reflowed 1 → 3 lines; and the bare `` [`alloc_memoized_wrapper`] `` doc link kept in
-`kinds.rs`, which the dry-run shows fails rustdoc (§3.1 (d)).
+## §1. Scope and the seam
 
-**Decision: C.** Lens, one line per CLAUDE.md principle (rank: design principle; no spec step is touched):
-- 至上命題 / ECS-native first / Side-store→component: neutral — no component, side-store or query changes.
-- Core/compat, Plugin-first, ScriptSession boundary, Concurrency, Security: neutral — no runtime path changes.
-- Ideal over pragmatic: **C** — R alone leaves an 881-line algorithm half one feature away from a second split.
-- 設計優先 / One issue, one way: **C** — PM 1742 makes F *the* split; R or A alone each leaves the other banner
-  seam for a later touch-time split of the same unit, a second decision surface.
-- 1000-line touch-time split (cohesion, not count): **C** — both cuts are real cohesion seams the file already
-  marks: binding (HTML §2.7.11 API + WebIDL transfer-list conversion, shared with `postMessage`) vs algorithm;
-  and, inside the algorithm, the dispatch (memo, recursion, `classify`) vs the flat per-kind family, where every
-  new `[Serializable]` kind lands (`#11-wasm-module-serializable`, deferred Date/Map/Set/File/ImageData in the
-  module doc). A alone is rejected: it leaves the binding fused with the algorithm, the separation row F exists for.
-- TODO 先送り禁止 / Phase design: **C** — no second split deferred.
-- 後方互換性は維持しない: neutral — the re-export in §4 is the module's single path, not a legacy shim.
-- Layering mandate: not F's (§7); C neither moves the algorithm nor endorses `vm/host/` as its home.
+**Scope.** Behaviour-preserving move of the `// Global registration` banner and the WebIDL binding layer from `A`
+into the new sibling `B`, plus the wiring edits of §1.1. No logic, comment or test edit.
 
-Every line selects C or is neutral, so this is decided, not asked. **Reading of row F's acceptance**: the
-"two halves" are the binding half (`binding.rs`) and the algorithm half (`mod.rs` + `kinds.rs`); each compiles
-as a separate module. That the algorithm half is itself two modules is the PM's to record against row F (Q1, §8).
+**At `87e08848`** (`wc -l A` → **1043**; banners by `git grep -n '^// [A-Z]' -- A`):
 
-## §2. Module layout (dry-run at `26af482b`)
+| Lines | Banner | Items |
+|---|---|---|
+| `:1`-`:54` | module doc; `#![cfg(feature = "engine")]` `:43`; `use` block (`value` import `:49`-`:52`) | — |
+| `:57` / `:81` / `:198` | entry point / recursive worker / classification | `clone_value` `:71` (`pub(crate)`), `clone_recursive` `:84`, `alloc_memoized_wrapper` `:185`, `classify` `:226` |
+| `:457` | per-kind clone helpers | `clone_ordinary` `:463` … `clone_crypto_key` `:775` … `clone_data_view` |
+| `:872` | error helper | `data_clone_error` `:875`-`:880`; `:881` blank |
+| `:883` | Global registration | `impl VmInner` `:886` → `register_structured_clone_global` `:891` (`pub(in crate::vm)`); `native_structured_clone` `:910` (`pub(super)`); `validate_transfer` `:931`; `ensure_empty_transfer_list` `:964`-`:1043` (`pub(super)`) |
 
-`git mv $F $H/mod.rs`, then move the two blocks out verbatim. Sizes from `wc -l` on the dry-run.
+Premises, re-run at `87e08848`: `:55`-`:880` names no binding item; the binding half's one algorithm item is
+`clone_value` (`:928`); `NativeContext` is used only by the binding half; the one consumer of a binding item by
+module path is `vm/host/pending_tasks.rs:661`; `vm/globals.rs:920` calls `register_structured_clone_global` as an
+inherent method (path-independent). Consumers by `git grep -n -w <name> -- crates` (control: the same form returns
+`vm/globals.rs:920`); `native_structured_clone` → hits in `A` only.
 
-| File | Holds (base lines) | Items | Lines |
-|---|---|---|---|
-| `$H/mod.rs` (NEW, by rename) | `:1`-`:455` + `:871`-`:880` | module doc, `#![cfg(feature = "engine")]`, `clone_value`, `clone_recursive`, `alloc_memoized_wrapper`, `CloneKind`, `classify`, `data_clone_error`; `mod binding; mod kinds;` | 467 |
-| `$H/kinds.rs` (NEW) | `:456`-`:869` | `clone_ordinary`, `clone_array`, `clone_regexp`, `clone_error`, `is_error_like_proto`, `alloc_wrapper`, `clone_array_buffer`, `clone_blob`, `clone_crypto_key`, `clone_typed_array`, `clone_data_view` | 433 (414 moved + 11 header + 8 reflow) |
-| `$H/binding.rs` (NEW) | `:882`-`:1043` | `impl VmInner { register_structured_clone_global }`, `native_structured_clone`, `validate_transfer`, `ensure_empty_transfer_list` | 166 (162 moved + 4 header) |
+**Decision (driver; settled).** Lens, one line per principle (rank: design principle; no spec step is touched):
+- 後方互換性は維持しない (no shim): **e7cd** — Rev 1's `pub(super) use binding::ensure_empty_transfer_list;` kept
+  a second path to one item; e7cd edits the one caller.
+- Layering not prejudged (`#11-vm-structured-clone-layering-seam`): **e7cd** — whatever home the derivation finds,
+  its child moves one file, `A`. Rev 1's per-kind file also pre-announced a home for new kinds (R1-A1-IMP).
+- 1000-line touch-time split: **both** — `A` is 879 lines after F; the rule fires again on a later touch of a
+  >1000 file, as that touch's prereq, which is not a deferral by F.
+- Consumer stability: **e7cd** — `clone_value`'s callers (`pending_tasks.rs:53`, `indexeddb/value.rs:382`),
+  `structured_serialize.rs:6`'s intra-doc link `` [`super::structured_clone`] `` and NativeError E1's five
+  functions (`clone_recursive`, `classify`, `clone_ordinary`, `clone_error`, `is_error_like_proto`) keep their file.
+- WebCrypto PR-0b fit: **both** — `clone_crypto_key` stays whole in `A` (§5).
+- Neutral: 至上命題 / ECS-native / Side-store→component, Core/compat, Plugin-first, ScriptSession boundary,
+  Concurrency, Security — no runtime path, component or side-store changes.
 
-The two separator blanks `:870` and `:881` are dropped (the moved blocks start with their own banners).
-`data_clone_error` stays in `mod.rs` because both `clone_recursive` and `kinds.rs` call it; `binding.rs`
-does not. The `#![cfg(feature = "engine")]` inner attribute stays on `mod.rs` only — it gates the children.
-Tests do not move: they live in `vm/tests/tests_structured_clone.rs` (595 lines) and 11 other files under
-`vm/tests/` that call `structuredClone` from JS (`git grep -l 'structuredClone' -- crates/script/elidex-js/src/vm/tests | wc -l`
-→ 12); no test names a Rust path into the module (`grep -n 'structured_clone::\|host::structured_clone' …/tests_structured_clone.rs` →
-`:2` and `:190`, both prose).
+Row F's "the two halves compile as separate modules" is met literally (`structured_clone`,
+`structured_clone_binding`). A directory module is rejected (e7cd2811 §1.2): it renames `A` and loses the
+consumer stability above. `_binding` over `_global`: the file also holds the `StructuredSerializeOptions` read and
+the `sequence<object>` conversion `postMessage` shares; the suffix-sibling shape follows `abort_statics.rs`.
 
-Exact header text (every line here is in §3.1's class (a)):
+### §1.1 Edits outside the move (complete)
 
-```rust
-// mod.rs — replaces base :46 and :48-:54 (HashMap and `use super::super::VmInner;` lines are kept)
-use super::super::value::{JsValue, ObjectId, ObjectKind, VmError};
+| File | Edit | Lines |
+|---|---|---|
+| `A` | `NativeContext` leaves the `value` import; rustfmt joins `:50`-`:51` into one line | −2 / +1 |
+| `A` | `:881`-`:1043` removed (moved) | −163 |
+| `B` (NEW) | 7 `//!` lines, blank, `#![cfg(feature = "engine")]`, blank, 3 `use`, blank; then base `:882`-`:1043` | +176 |
+| `vm/host/mod.rs` | `#[cfg(feature = "engine")]` + `pub(super) mod structured_clone_binding;` after `:334` | +2 |
+| `vm/host/pending_tasks.rs:661` | `super::structured_clone::ensure_empty_transfer_list(` → `super::structured_clone_binding::ensure_empty_transfer_list(` | −1 / +1 |
 
-mod binding;
-mod kinds;
-pub(super) use binding::ensure_empty_transfer_list;
-use kinds::{
-    alloc_wrapper, clone_array, clone_array_buffer, clone_blob, clone_crypto_key, clone_data_view,
-    clone_error, clone_ordinary, clone_regexp, clone_typed_array, is_error_like_proto,
-};
-// kinds.rs — prepended (11 lines incl. trailing blank)
-use std::collections::HashMap;
-use std::sync::Arc;
+No re-export and **no visibility change**: `clone_value` is `pub(crate)`, `ensure_empty_transfer_list`'s
+`pub(super)` reaches `vm::host` where its consumer is, and `native_structured_clone` / `validate_transfer` are used
+only inside `B`. `B`'s header has no `§` and none of G-4's pattern words.
 
-use super::super::super::shape::{self, PropertyAttrs};
-use super::super::super::value::{
-    JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, VmError,
-};
-use super::super::super::VmInner;
-use super::super::blob::BlobData;
-use super::{clone_recursive, data_clone_error};
-// binding.rs — prepended (4 lines incl. trailing blank)
-use super::super::super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
-use super::super::super::VmInner;
-use super::clone_value;
-```
+**Line map**: `A:1`-`:49` same; `A:50`-`:51` → `A:50`; `A:52`-`:880` → `A:51`-`:879` (−1); `A:881`-`:1043` →
+`B:14`-`:176` (−867; `B:14` is the header's trailing blank standing in for `:881`). In `B`:
+`register_structured_clone_global` `:24`, `native_structured_clone` `:43`, `validate_transfer` `:64`,
+`ensure_empty_transfer_list` `:97`, the dense-Array read (base `:975`) `:108`, the `iter_close` (base `:1030`) `:163`.
 
-## §3. Acceptance
+### §1.2 Recipe (from the repository root at the base, then `cargo fmt --all -- --check`)
 
-Row F's, restated for this layout: (1) behaviour-preserving; (2) the existing suite passes unchanged
-(`cargo test -p elidex-js --all-features`, then `mise run ci`); (3) the halves compile as separate modules;
-(4) the diff is hunk- and line-conserving; (5) declared green guard — zero content delta on the
-§2.7.5-vs-§2.7.7 classification comments (Pc's retag owns them). Plus, from the dry-run: (6)
-`cargo clippy -p elidex-js --all-features --all-targets -- -D warnings` and
-`RUSTDOCFLAGS='-D warnings' cargo doc -p elidex-js --no-deps --document-private-items --all-features` pass
-(the CI feature-profile job runs the latter form, `.github/workflows/ci.yml` comment above that job).
+```bash
+set -euo pipefail
+H=crates/script/elidex-js/src/vm/host; A=$H/structured_clone.rs; B=$H/structured_clone_binding.rs
+test "$(wc -l < "$A")" -eq 1043 && test "$(sed -n 883p "$A")" = "// Global registration"
+{ cat <<'HDR'
+//! `structuredClone` global installation and its WebIDL binding layer
+//! (the argument checks, the `options` dictionary read, and the
+//! transfer-list conversion that `window.postMessage` shares).
+//!
+//! The clone algorithm itself is [`super::structured_clone`]; this module
+//! only receives `structuredClone`'s arguments and hands `value` to
+//! [`super::structured_clone::clone_value`].
 
-### §3.1 Allowed non-move lines (exhaustive)
+#![cfg(feature = "engine")]
 
-Every other line of `mod.rs` + `kinds.rs` + `binding.rs` is byte-identical to a base line. Counts are
-multiset differences, base minus post ("gone") and post minus base ("came"):
+use super::super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
+use super::super::VmInner;
+use super::structured_clone::clone_value;
 
-- **(a) imports** — `use` / `pub(super) use` / `mod` lines, their continuation lines and `};`, and the header
-  blanks, exactly §2's block. gone **5**, came **20**.
-- **(b) visibility** — the signature line of 13 named functions: the 11 `kinds.rs` functions `fn` →
-  `pub(super) fn` (base `:463 :510 :572 :630 :689 :696 :712 :744 :775 :801 :840`); `ensure_empty_transfer_list`
-  `pub(super)` → `pub(in crate::vm::host)` (`:964`); `native_structured_clone` `pub(super)` → private (`:910`).
-  gone **13**, came **13**. Plus rustfmt's **reflow** of two of them, `alloc_wrapper` (`:696`) and `clone_blob`
-  (`:744`), whose one-line signatures pass 100 columns with the prefix and become 5 lines each with the
-  parameter list unchanged: came **8**.
-- **(c) paths** — 8 body lines in `kinds.rs`, one module level deeper: 6 where a relative path gains one
-  `super::` (`:579` `dispatch_helpers`, `:720 :733 :734` `array_buffer`, `:753` `blob`, `:822`
-  `typed_array_methods`), and 2 (`:830`, `:863`) where `super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE)`
-  becomes `PropertyStorage::shaped(shape::ROOT_SHAPE)` — the names `kinds.rs` imports, the form its 6 other
-  `shaped(` lines already use; depth+1 would pass 100 columns and reflow. gone **8**, came **8**.
-- **(d) one rustdoc path** — `:709` `` [`alloc_memoized_wrapper`] `` → `` [`super::alloc_memoized_wrapper`] `` (NEW).
-  Measured: without it the rustdoc command in (6) fails, "unresolved link to `alloc_memoized_wrapper`"
-  (control run on the dry-run; with the edit, exit 0). gone **1**, came **1**.
-
-Totals: gone 27, came 50; 1043 − 27 + 50 = 1066 = 467 + 433 + 166. No line containing `§2.7` is in any class.
-
-**Moved-out = moved-in.** Base `:456`-`:869` (414) and `:882`-`:1043` (162) = **576** lines out; the bodies
-of `kinds.rs` and `binding.rs` hold **576** line images (a reflowed signature is one image), of which 554 are
-byte-identical and 22 are in (b)-(d). **Hunks**: `git diff -M40% -U0 <base> <head>` → **7** (`mod.rs` 5:
-`-46`, `-48,5`, `-54`, `-456,415`, `-881,163`; one per new file). Rename detection needs `-M40%`: `mod.rs`
-keeps 49 % of the base (default `-M` = 50 % reports delete + add). The PR body records the hunk count and the
-output below.
-
-### §3.2 The check (run on the PR head, from the repo root)
-
-```sh
-python3 - 26af482b <<'PY'
-import collections, re, subprocess, sys
-base, P = sys.argv[1], "crates/script/elidex-js/src/vm/host/structured_clone"
-old = subprocess.run(["git", "show", f"{base}:{P}.rs"], capture_output=True, text=True, check=True).stdout.splitlines()
-new = [l for f in ("mod.rs", "kinds.rs", "binding.rs") for l in open(f"{P}/{f}").read().splitlines()]
-co, cn = collections.Counter(old), collections.Counter(new)
-SIG = r"^(pub(\(in [\w:]+\)|\(super\)) )?fn (clone_\w+|alloc_wrapper|is_error_like_proto|ensure_empty_transfer_list|native_structured_clone)\("
-CLASSES = [("doc", r"^/// \[`(super::)?alloc_memoized_wrapper`\]"), ("vis", SIG),
-           ("reflow", r"^    (vm|src|kind|proto|memo): .+,$|^\) -> ObjectId \{$"),
-           ("path", r"^(?!use ).*(super::|PropertyStorage::shaped\()"),
-           ("use", r"^((pub\(super\) )?use |mod \w+;$|\};$|$|    \w+(, \w+)*,?$)")]
-def tally(c):
-    t = collections.Counter()
-    for line in c.elements():
-        k = next((k for k, rx in CLASSES if re.search(rx, line)), "UNCLASSIFIED")
-        t[k] += 1
-        if k == "UNCLASSIFIED": print("  unclassified:", repr(line))
-    return dict(t)
-g, c = tally(co - cn), tally(cn - co)
-print("old", len(old), "new", len(new), "gone", g, "came", c)
-ok = g == {"use": 5, "vis": 13, "path": 8, "doc": 1} and c == {"use": 20, "vis": 13, "reflow": 8, "path": 8, "doc": 1}
-guard = collections.Counter(l for l in old if "§2.7" in l) == collections.Counter(l for l in new if "§2.7" in l)
-print("classes", "PASS" if ok else "FAIL", "| §2.7 guard", "PASS" if guard else "FAIL")
-sys.exit(0 if ok and guard else 1)
+HDR
+sed -n '882,1043p' "$A"; } > "$B"
+python3 - "$A" "$H/mod.rs" "$H/pending_tasks.rs" <<'PY'
+import sys
+a, mod, pt = sys.argv[1:4]
+lines = open(a, encoding="utf-8").read().split("\n")[:880]
+assert lines[49:51] == ["    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,",
+                        "    PropertyValue, VmError,"], lines[49:51]
+lines[49:51] = ["    JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, VmError,"]
+open(a, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+m = '#[cfg(feature = "engine")]\npub(super) mod structured_clone;\n'
+for p, old, new in [(mod, m, m + '#[cfg(feature = "engine")]\npub(super) mod structured_clone_binding;\n'),
+                    (pt, "    super::structured_clone::ensure_empty_transfer_list(\n",
+                     "    super::structured_clone_binding::ensure_empty_transfer_list(\n")]:
+    s = open(p, encoding="utf-8").read(); assert s.count(old) == 1, p
+    open(p, "w", encoding="utf-8").write(s.replace(old, new))
 PY
-git diff -M40% -U0 26af482b HEAD -- crates/script/elidex-js/src/vm/host | grep -c '^@@'   # expect 7
 ```
 
-Dry-run result: `classes PASS | §2.7 guard PASS` (15 `§2.7` lines on each side), exit 0. Control: changing
-one moved comment (`Deep-copy a Blob.` → `!`) prints two `unclassified` lines and exits 1. The class regexes
-are a backstop, not a proof — a line edited *within* a class keeps the counts — so the reviewer also reads
-the 27/50 lines (`git diff -M40% -U0`), which is short enough to read whole.
+The dry-run (§2.2) ran the same edits with one python block per file; this is that recipe condensed.
 
-### §3.3 Spec coverage map
+## §2. Acceptance
 
-No spec step is touched; every row is moved verbatim (`webref heading html 2.7`, `webref heading webidl 3.2.21`).
+`$b` = the base, or the PR's merge-base if main has moved `A` (`git log --oneline 87e08848..origin/main -- <A>`;
+if so, re-derive §1.1's lines first). `$h` = the PR head.
+
+### §2.1 Gates
+
+**G-1 line conservation with an exact residue** (row F: hunk- and line-conserving, hunk count in the PR body):
+
+```bash
+set -euo pipefail; b=$1; h=$2; t=$(mktemp -d)
+git diff --no-color --no-renames -U0 "$b" "$h" -- crates/ > "$t/d"
+grep -E '^-' "$t/d" | grep -vE '^--- (a/|/dev/null)' | cut -c2- | LC_ALL=C sort > "$t/rm"
+grep -E '^\+' "$t/d" | grep -vE '^\+\+\+ (b/|/dev/null)' | cut -c2- | LC_ALL=C sort > "$t/add"
+echo "removed=$(wc -l < "$t/rm") added=$(wc -l < "$t/add") hunks=$(grep -c '^@@' "$t/d")"
+echo "moved=$(LC_ALL=C comm -12 "$t/rm" "$t/add" | wc -l)"
+echo "--- removed, not re-added:"; LC_ALL=C comm -23 "$t/rm" "$t/add"
+echo "--- added, not moved:"; LC_ALL=C comm -13 "$t/rm" "$t/add"; rm -rf "$t"
+```
+
+Expected (the dry-run's output): `removed=166 added=180 hunks=5`, `moved=163`. Removed-not-re-added = 3 (the two
+old `value`-import lines, the old call-path line). Added-not-moved = 17 (the joined import, the new call path,
+`mod.rs`'s 2 lines, `B`'s 14-line header less the blank pairing with base `:881`). Hunks: `mod.rs` 1,
+`pending_tasks.rs` 1, `A` 2 (`@@ -50,2 +50 @@`, `@@ -881,163 +879,0 @@`), `B` 1. Any other line is an edit made
+while moving.
+
+**G-2 the binding block is the base block** (pins the seam):
+`diff <(git show $b:$A | sed -n 881,1043p) <(git show $h:$B | sed -n 14,176p)` → no output.
+
+**G-3 the algorithm half is the base half less the import join**:
+`diff <(git show $b:$A | sed -n '1,49p;52,880p') <(git show $h:$A | sed -n '1,49p;51,879p')` → no output;
+`wc -l` → 879 (`A`), 176 (`B`).
+
+**G-4 declared green guard** (row F: zero content delta on the §2.7.5-vs-§2.7.7 classification comments), with
+`P='§2\.[79]|Serializ|Deserializ'`:
+`diff <(git show $b:$A | grep -E "$P" | LC_ALL=C sort) <(git show $h:$A $h:$B | grep -E "$P" | LC_ALL=C sort)` →
+no output (39 lines at the base; the 15 `§2.7` / `§2.9` tags split 14 in `A`, 1 in `B` — base `:899`).
+
+**G-5 behaviour**: `cargo clippy -p elidex-js --all-features --all-targets -- -D warnings`;
+`RUSTDOCFLAGS='-D warnings' cargo doc -p elidex-js --no-deps --all-features`, with and without
+`--document-private-items`; `cargo test -p elidex-js --all-features`; then `mise run ci`.
+
+**Why the anchored gates** (e7cd2811 §2.2, its P-2): a multiset check cannot see where the seam is — e7cd2811's
+mutant M2 (the `// Error helper` banner and `data_clone_error` moved into `B` too) conserved every line with equal
+counts and the same residue; only G-2/G-3 and moved = 163 reject it. Controls re-run here: G-2 against a block
+starting at base `:872` (M2's seam) → exit 1; G-2 with one word inserted into a moved comment (M1) → exit 1.
+
+### §2.2 Dry-run (scratch worktree at `87e08848`, committed there only as `b87fabe6`, not pushed, removed after)
+
+`rustc 1.99.1 (58cf8f9c3 2026-10-13)` (`RUSTUP_TOOLCHAIN` unset; version printed in the same command):
+`cargo fmt --all -- --check` → exit 0 (the recipe output is rustfmt-stable); G-1 → the expected output above;
+G-2 / G-3 / G-4 → exit 0; clippy (G-5's form) → exit 0; rustdoc `-D warnings` → exit 0 with and without
+`--document-private-items` (`B`'s header links resolve); `cargo test -p elidex-js --all-features --lib --
+structured_clone post_message` → 111 passed, 0 failed, 6804 filtered out (**filtered**, not the full suite, which is G-5's at implementation).
+No test file is touched and `A` has no in-file test module (`git grep -c 'cfg(test)' -- <A>` → exit 1; control
+`git grep -l 'cfg(test)' -- crates/script/elidex-js/src/vm/host` lists `cors.rs`), so the test list is unchanged.
+If `respond_with_survives_gc_in_listener` times out, re-run it alone first (e7cd2811 §4.1: a load-dependent
+wall-clock timeout, not a move effect).
+
+### §2.3 `#11-vm-structured-clone-layering-seam`: this review fires the trigger; the derivation is separate
+
+The slot's Trigger (`docs/plans/2026-07-vm-p4-slot-ledger.md:332`) is "Slice **F**'s mandatory
+`/elidex-plan-review` — the first forum with both halves in front of it", and "the occasion fires its
+*derivation*, never a PR that would carry the work"; the PM ledger pointer row
+(`/Users/kazuaki/.claude/projects/-Users-kazuaki-repos-send-sh-elidex/memory/project_open-defer-slots.md:1362`)
+agrees.
+
+- **Disposition**: fired at this plan-review (round 1, 2026-12-12); recorded at the review's close (L-5). F's
+  landing does not wait on the derivation.
+- **The derivation is its own umbrella artifact.** Its outputs can include re-homing `A`, a warrant at the root
+  `CLAUDE.md` § *Layering mandate*, and a rule over the 128-file class the slot measures — layering changes, and
+  edge-dense work (≥3 axes, no canonical algorithm) needing its own umbrella and `/elidex-plan-review`. Proposal
+  (Q2): owner VM P4; its own memo, opened after F lands and before the slot's proposed re-eval 2027-01-30.
+- **Orderings this review sets: none.** No child exists, so none is ordered before NativeError E1
+  (`docs/plans/2026-11-vm-native-error-program.md` §1.2 `:180`-`:206`, PM 374) or WebCrypto PR-0b. The review hands
+  the derivation the two halves as separate files, the algorithm at its old path.
+- **Open (Q3)**: `:1362` reads "E1 waits on that ordering". Do E1 and PR-0b wait for the derivation's ordering
+  output or only for F's landing? Evidence: E1 "adds no algorithm under `vm/host/`"
+  (`docs/plans/2026-11-vm-native-error-e1-errordata.md:174`); PR-0b changes a lifetime inside `clone_crypto_key`
+  (§5). A later re-home carries both results with the half without re-deciding them.
+
+## §3. Spec coverage map
+
+No spec step changes branch; each touch is on one side of the seam, and the one crossing is HTML §2.7.11's call
+`clone_value(ctx.vm, value)`. Numbers from `webref heading html 2.7`, `dfn html StructuredSerializeOptions`
+(§9.4.4), `dfn html "window post message steps"` (§9.3.3), `heading webidl 3.2.21` / `3.2.21.1`,
+`body webidl js-sequence` (steps 1–4), `heading webcrypto 13.5`, `aoid ecma262 IteratorStep` / `IteratorStepValue`
+/ `IteratorClose`; re-verified by `webref coverage-map`.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §2.7.4 StructuredSerializeInternal | all cited steps | per-kind arms | `classify`, `clone_recursive` (mod.rs); per-kind helpers (kinds.rs) — moved, unedited | ✓ (move only) | yes (clone input) |
-| WHATWG HTML §2.7.5 StructuredSerialize | fused entry | — | `clone_value` (mod.rs) — unedited | ✓ | yes |
-| WHATWG HTML §2.7.7 StructuredDeserialize | fused output side | per-kind arms | kinds.rs — moved, unedited | ✓ | yes |
-| WHATWG HTML §2.7.11 Structured cloning API | binding | missing arg / `transfer` | `native_structured_clone`, `validate_transfer` (binding.rs) — moved | ✓ | yes |
-| Web IDL §3.2.21.1 Creating a sequence from an iterable | transfer-list conversion | dense Array / iterable | `ensure_empty_transfer_list` (binding.rs) — moved; also reached from `postMessage` | ✓ | yes |
+| WHATWG HTML §2.7.11 Structured cloning API | method steps 1–3 | missing `value`; `options` | `native_structured_clone` → `B` (moved) | ✓ (move only) | yes |
+| WHATWG HTML §9.4.4 Message ports | `StructuredSerializeOptions` conversion | undefined/null; Object → `Get("transfer")`; other → TypeError | `validate_transfer` → `B` (moved) | ✓ | yes |
+| WHATWG HTML §2.7.8 StructuredSerializeWithTransfer ( value, transferList ) | 2 | engine restriction: non-empty list → DataCloneError | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| Web IDL §3.2.21 Sequences — sequence<T> | 1–4 | non-Object → TypeError; `@@iterator` undefined → TypeError; step 4 → §3.2.21.1 | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| Web IDL §3.2.21.1 Creating a sequence from an iterable | step 4's iteration | first `next()`; the `iter_close` on the non-empty branch is Pc's removal site (base `:1030` → `B:163`) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| ECMA-262 §7.4.9 IteratorStep ( iteratorRecord ) | abrupt `next()` | propagated without a close (comment cite) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| ECMA-262 §7.4.10 IteratorStepValue ( iteratorRecord ) | as §7.4.9 | same | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| ECMA-262 §7.4.11 IteratorClose ( iteratorRecord, completion ) | `.return()` throw precedence | close before DataCloneError | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| WHATWG HTML §9.3.3 Posting messages | transfer argument | same conversion via the shared helper | `vm/host/pending_tasks.rs:661` (call path only) | ✓ | yes |
+| WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | cited steps | per-kind arms | `clone_recursive`, `classify`, per-kind helpers — stay in `A` (−1) | ✓ | yes |
+| WHATWG HTML §2.7.5 StructuredSerialize ( value ) | fused entry | — | `clone_value` — stays in `A` | ✓ | yes |
+| WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | fused output side | per-kind arms | per-kind helpers — stay in `A` | ✓ | yes |
+| Web Cryptography API §13.5 Serialization and deserialization steps | serialize + deserialize | missing side-store entry → DataCloneError | `clone_crypto_key` — stays in `A` (§5) | ✓ | yes |
 
-**Breadth**: K=2 (html, webidl), M=5 → single PR. User-input exposure: unchanged (no line of logic edited).
+**Breadth**: K=4 (html, webidl, ecma262, webcrypto), M=13; the tool says SPLIT-RECOMMENDED (K≥4). It does not
+apply: no step is touched (every row is a moved or unmoved site, byte-identical by G-2/G-3), and a one-file move
+cannot be split further. User-input exposure: unchanged.
 
-## §4. Visibility and external consumers
+## §4. Sizes and the 1000-line verdict
 
-Consumers by `git grep -n -w <name> -- crates`, base `26af482b`, excluding `$F` (control: the same form
-returns `vm/globals.rs:920` for `register_structured_clone_global`). Rule: no wider than the consumers need.
-
-| Item (post-split home) | Base | After | Consumers outside its file |
-|---|---|---|---|
-| `clone_value` (`mod.rs`) | `pub(crate)` | unchanged | `vm/host/pending_tasks.rs:53` (`use`), `:581`; `vm/host/indexeddb/value.rs:382`; `binding.rs` (base `:928`) |
-| `ensure_empty_transfer_list` (`binding.rs`) | `pub(super)` | `pub(in crate::vm::host)` + `pub(super) use binding::ensure_empty_transfer_list;` in `mod.rs` | `vm/host/pending_tasks.rs:661` via `super::structured_clone::ensure_empty_transfer_list` — path unchanged |
-| `native_structured_clone` (`binding.rs`) | `pub(super)` | private | none (0 hits); its one use is `register_structured_clone_global` in the same file |
-| `register_structured_clone_global` (`binding.rs`, inherent `impl VmInner`) | `pub(in crate::vm)` | unchanged | `vm/globals.rs:920` |
-| `validate_transfer` (`binding.rs`) | private | unchanged | none — `vm/host/pending_tasks.rs:506`/`:660` is that file's own private `validate_transfer`, not this one |
-| the 11 per-kind helpers (`kinds.rs`) | private | `pub(super)` | `mod.rs` only (`clone_recursive`, `alloc_memoized_wrapper`); the only outside hit, `alloc_wrapper` at `vm/tests/tests_structured_clone.rs:189`, is a comment |
-| `clone_recursive`, `data_clone_error`, `alloc_memoized_wrapper`, `CloneKind`, `classify` (`mod.rs`) | private | unchanged | none outside; `kinds.rs` reaches the first two by `use super::{…}` — a child module sees its parent's private items |
-
-Why the re-export and not a re-pointed caller: `pending_tasks.rs` keeps the module's one path and the child
-module stays private (re-pointing would need `pub(super) mod binding`, exposing the layout). Why
-`pub(in crate::vm::host)` and not `pub(super)`: measured on the dry-run, `pub(super)` on the item fails E0364
-("is private, and cannot be re-exported") and E0603 at `pending_tasks.rs:661`. `clone_value`'s
-`pub(crate)` is wider than its consumers (all under `vm::host`) but is a base line F does not move; narrowing
-it is not a move.
+After F: `A` 879, `B` 176, `vm/host/mod.rs` 379 (377 + 2), `vm/host/pending_tasks.rs` 727 — all < 1000. Where an
+~879-line WHATWG algorithm belongs is layering, not size (§2.3).
 
 ## §5. Fit for WebCrypto PR-0b
 
-PR-0b (X35 in `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/architect/dependency-order.md`, v36 edge
-**F → PR-0b**; PR-0 split into 0a / 0b per PM 1718; umbrella `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`
-on main names PR-0 only) moves the `CryptoKey` state from unbind-clear to the document lifetime. Its touch here
-is `clone_crypto_key`: the docstring's unbind clause (base `:772`-`:774`, "lost its side-store entry (e.g.
-retained across `Vm::unbind`) is a `DataCloneError`") and possibly the read at `:783`
-(`vm.crypto_key_states.get(&src).cloned()`; the umbrella's `:238` cites it as `:772` at its base `61a8f960`).
-Both are inside `clone_crypto_key`, base `:758`-`:789`, which moves whole to **`kinds.rs`** (dry-run `:322`-`:353`).
-The `CryptoKey` arms of `classify` and `clone_recursive` (`mod.rs`) only dispatch and need no edit for a lifetime
-change, so PR-0b edits one post-split file and crosses no seam. `kinds.rs` is the right home on cohesion, not
-convenience: the helper is the CryptoKey kind's serialize + deserialize steps, the per-kind family. Under seam R
-it would sit in the 881-line algorithm file — also one file, but the one C exists to keep from growing.
+PR-0b (X35 in `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/architect/dependency-order.md`, whose v36 adds
+the edge **F → PR-0b**; umbrella `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`) moves `CryptoKey` state
+from unbind-clear to the document lifetime. Its touch here is inside `clone_crypto_key` (base `:758`-`:789`, after F
+`A:757`-`:788`): the docstring's unbind clause (base `:772`-`:774`) and possibly the read
+`vm.crypto_key_states.get(&src).cloned()` (base `:783`, after F `A:782`). F does not move that function, so PR-0b
+edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_recursive` only dispatch.
 
-## §6. Doc cites of `structured_clone.rs` — landing list (Listed, not made)
+## §6. Landing obligations and doc cites
 
-`git grep -n 'structured_clone\.rs' -- docs .claude` → **90** occurrences in **25** files (`.claude` 0). F's PR
-is code-only plus this memo: it edits no other doc, because no cite becomes *false* at F's landing in a way its
-own owner has not already provided for. Reason classes: **(P)** pinned to a sha or "at HEAD `<sha>`" — a true
-historical locator; **(D)** the doc already says its PR re-derives after F; **(R)** record of landed work, or a
-bare line number already drifted at `26af482b` independent of F; **(N)** names F / an ordering, no location.
+### §6.1 Landing list — **Listed, not made** (the PM applies; F's PR carries code + this memo only)
 
-| File (lines) | Class |
-|---|---|
-| `2026-07-vm-p4-slice-plan.md` (`:938` Pc ×11, `:962` row F ×3, `:983`), `2026-07-vm-p4-slot-ledger.md` (`:310 :326 :329 :332`), `2026-07-vm-p4-slice-1a-1b-call-spread-detail.md` (`:105 :117 :120 :160`), `2026-07-vm-p4-touch-time-split-record.md` (`:98 :101`), `2026-07-vm-p4-slice-0a-landing-record.md` (`:66 :78`), `2026-07-vm-p4-design-invariants.md` (`:143`) | P / N (family; PM-owned) |
-| `2026-11-vm-native-error-e1-errordata.md` (10), `2026-11-vm-native-error-program.md` (`:53 :85`) | D (E1 §1.8 / `:790`-`:805` cite by function and search `crates/` on E1's base) / P (`f9cf8c40`) |
-| `2026-11-vm-stack-safety-guard-pr1.md` (15), `2026-11-vm-stack-safety-guard.md` (`:264 :285`), `-p0.md` (`:559`), `-p0a2b.md` (`:163`) | D (PR-1 §5.5 `:547`-`:549`: "makes its W-6 probe and `clone_regexp` change in the post-split files and re-derives the `:88` / `:585` anchors") / P (`47b6c934`, `ce603c74`) |
-| `2026-11-vm-native-construct-r-js.md` (`:2` ×2, `:775`) | N / P (`:775` is "1032 at `29f47113`", R-JS-1's touch, landed #952) |
-| `2026-06-s5-2-…` (5), `2026-06-web-api-compat-a2-…` (1), `2026-07-s5-5-…` (2), `2026-07-s5-5c-…` (4), `2026-07-s5-6-…` (1), `2026-07-vm-date-builtin.md` (2), `2026-07-vm-wrapper-coercion-override.md` (1), `2026-11-abort-signal-any-flattening.md` (1), `2026-11-html-fragment-serializer-*.md` (2, P `c0578223`), `2026-11-vm-native-construct-contract.md` (1) | R (wrapper-coercion: P `bfc6e068`) |
+- **L-1. Row F** (slice plan `:962`), old → new: "`register_structured_clone_global` `:922`" → "`:925` at
+  `658cc302`" (`:922` is a docstring line: `git show 658cc302:<A> | sed -n 922p`; e7cd2811 P-1); "so a reflow, a
+  comment rewrite or a seam drawn elsewhere fails it" → "so a reflow or a comment rewrite fails it, and the anchored
+  block identities and the exact moved count reject a seam drawn elsewhere (Slice F plan G-2/G-3)"; "`wc -l` →
+  **1077** at `658cc302` and unchanged today" → "… at `658cc302`, **1043** at `87e08848`; after F 879 / 176"; and
+  the post-split paths `vm/host/structured_clone.rs` (algorithm) / `vm/host/structured_clone_binding.rs`
+  (binding), citing this memo by backticked path.
+- **L-2. Re-point candidates — live paths F would make vacuous** (owner: PM; family files):
+  - Row **Pc** (`:938`) `Primary module(s)`: "`vm/host/structured_clone.rs`" → "`vm/host/structured_clone.rs`,
+    `vm/host/structured_clone_binding.rs`" (Pc retags comments in both and removes the `iter_close` in `B`).
+  - Row Pc's removal list: after "or `vm/host/structured_clone.rs:1064`, each of which `git grep -n 'iter_close'
+    658cc302 -- <that file>` returns today" append "(after Slice F the site is `vm/host/structured_clone_binding.rs`
+    `ensure_empty_transfer_list`, and the green check greps that file)". Without it Pc's zero-hit check on
+    `structured_clone.rs` passes vacuously after F.
+  - Slot ledger `:326` (`#11-webidl-sequence-dense-array-fast-path`) "Sites at HEAD: … `vm/host/structured_clone.rs:1009`"
+    → "… `vm/host/structured_clone_binding.rs` (`ensure_empty_transfer_list`'s dense-Array read)"; its
+    `658cc302` red-probe list is pinned and stays.
+  - Slot ledger `:329` (`#11-vm-webidl-sequence-early-exit-drain`), both "`vm/host/structured_clone.rs:1064`" →
+    "`vm/host/structured_clone_binding.rs` (`ensure_empty_transfer_list`'s `iter_close`)" (unpinned; already
+    drifted to `:1030` independent of F).
+- **L-3. Ledgers at landing.** Close `#11-vm-structured-clone-file-split` (PM ledger pointer row `:1361` and the repo
+  slot ledger's entry); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
+  satisfied on F's side (E1's other condition is Q3).
+- **L-4. E1.** No E1 memo edit: E1 cites by function "(after Slice F)"; its five functions and `clone_value` stay
+  in `A` byte-identical (G-3).
+- **L-5. Layering trigger** (at this review's close): slot ledger `:332` Trigger cell and PM ledger `:1362` marked
+  *fired at Slice F's plan-review (2026-12-12)*; the derivation opened per Q2.
+- **L-6. Retire `origin/vm-p4-slice-f-plan`** (`e7cd2811`, never landed). Owner: driver, after the PM's ack.
+- **L-7.** Each commit that edits a family memo (L-1, L-2, L-5's `:332`) runs
+  `python3 .claude/tools/plan-memo-umbrella-check.py docs/plans/2026-07-vm-p4-es-language-completeness.md` (exit 0)
+  and cites this memo by backticked path, never by a relative link.
 
-Re-point candidates for the PM — unpinned, in a live plan, naming the file as where a symbol is *now*:
+### §6.2 R-JS's repo-ledger landing edits A1–A6 (PM request): all applied, no residual
 
-1. `docs/plans/2026-12-webcrypto-in-parallel-umbrella.md:238` (CI/tools): `` `crates/script/elidex-js/src/vm/host/structured_clone.rs:772` の `.cloned()` ``
-   → `` `vm/host/structured_clone/kinds.rs` の `clone_crypto_key` の `.cloned()` ``.
-2. `docs/plans/2026-11-vm-native-construct-r-js.md:908` (VM P4; the `#11-wasm-module-serializable` slot text, and
-   its copy in the PM ledger if it carries the path): `` (`vm/host/structured_clone.rs` `classify`, ``
-   → `` (`vm/host/structured_clone/mod.rs` `classify`, ``.
-3. `docs/plans/2026-07-vm-p4-design-invariants.md:157` (family, PM): `` **`vm/host/structured_clone.rs`** ``
-   → `` **`vm/host/structured_clone/`** `` — path only; its `:63-64` docstring cite is already drifted at
-   `26af482b` and is Pc's retag population, not F's.
+The items (old → new text) are §A of `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/pending-at-landing/r-js-plan.md`,
+which the R-JS memo's §9 "Listed, not made" names (`docs/plans/2026-11-vm-native-construct-r-js.md:891`-`:897`).
+Each was checked on `docs/plans/2026-07-vm-p4-slot-ledger.md` with `/usr/bin/grep -c -F`: at `87e08848` new text
+→ 1 and old text → 0; across `ff3ec52b^` → `ff3ec52b` the new text goes 0 → 1 (#661, PM 907).
 
-## §7. Out of scope
+| Item | Row (line at `87e08848`) | Evidence (new-text fragment) | Result |
+|---|---|---|---|
+| A1.1–A1.8 | `#11-vm-derived-constructor-this-binding` `:293` | e.g. "The status on the function's this-environment record is"; "[C11] steps 2-6.a, 6.c and 9-17"; "`construct_synchronous`'s callers one construct entry" (all 8: new 1, old 0) | applied at `ff3ec52b` |
+| A2 | `#11-vm-declarative-environment-and-capture-representation` `:312` | "this representation's first record kind" | applied |
+| A3 | `#11-vm-arrow-lexical-new-target` `:286` | "this-environment record N adds" | applied |
+| A4 | `#11-vm-arrow-lexical-super` `:287` | "this-environment record S adds its fields to" | applied |
+| A5 | `#11-vm-construct-isconstructor-check` `:333` | "R-JS-3 deletes it, its callers call" | applied |
+| A6 | `#11-step9-class-extras` `:321` | "R-JS-3 places the two", after "are stated above this table." | applied |
 
-- **Layering** — whether the algorithm belongs under `vm/host/` is `#11-vm-structured-clone-layering-seam`
-  (`docs/plans/2026-07-vm-p4-slot-ledger.md` `:332`, an umbrella whose derivation this plan-review triggers);
-  F may not re-decide it. C makes no claim that `vm/host/` is the home.
-- **Pc's retag** of the §2.7.x classification comments — row **Pc** (`:938`); F's guard holds them fixed.
-- **`#11-wasm-module-serializable`** (WebAssembly `Module` `[Serializable]`) — its own slot; lands in `kinds.rs`
-  plus a `classify` arm after F.
-- Narrowing `clone_value`'s `pub(crate)`; the stale prose in the module doc; any comment edit.
+F's PR therefore carries no ledger delta and edits no family file. Not owed now: that list's §C (R-JS-2's G4-2;
+R-JS-3's retirement and C2 re-points), which lands with those children.
 
-## §8. Facts to measure at implementation, and open questions
+### §6.3 Census of `structured_clone.rs` cites, and Rev 1's candidates
 
-1. Re-run §3.2 against the PR head (base unchanged at `26af482b` unless main moves `$F`: `git log --oneline 26af482b..origin/main -- $F`; if it moves, re-measure §1/§3.1 line numbers and counts on the new base and record them in the PR).
-2. `cargo fmt --all` then `rustfmt --check` leaves exactly the two reflows of §3.1 (b) (dry-run: rustfmt 1.99.1 toolchain, `rustc 1.99.1`).
-3. `cargo test -p elidex-js --all-features` and `mise run ci` green. The dry-run ran clippy (all targets) and rustdoc (6) green, and `cargo test -p elidex-js --all-features --lib -- structured_clone post_message` → 111 passed, 0 failed (filtered, not the full suite).
-4. The default-feature profile (`engine` off) still compiles: the children are gated through `mod.rs`'s inner `cfg`.
-5. **Q1 (PM)**: record against row F that its "two halves" are realised as binding (`binding.rs`) vs algorithm
-   (`mod.rs` + `kinds.rs`), i.e. F draws the row's seam and the per-kind banner seam (§1). F edits no family file.
-6. **Q2 (PM)**: apply or decline §6's three re-point candidates (owners named there).
+`git grep -c 'structured_clone\.rs' -- docs .claude ':!<this memo>'` → 72 lines in 25 files (`.claude` 0). `A`
+keeps its path, so a cite turns false only where it places a **binding** item or line in `A` without a pin.
+`git grep -n -E 'structured_clone\.rs[`]*:(8[89][0-9]|9[0-9]{2}|1[0-9]{3})' -- docs` plus a search for the four
+binding names beside the path find L-2's sites unpinned; the rest are pinned (`2026-07-vm-p4-slice-1a-1b-call-spread-detail.md`
+`:105` `:117` `:120` `:160` at `658cc302`; stack-safety `-p0.md:559`, `-p0a2b.md:163` at their bases) or say their
+PR re-derives after F (`2026-11-vm-stack-safety-guard-pr1.md` §5.5). Rev 1's three candidates are dropped: the
+WebCrypto umbrella `:238` (`structured_clone.rs:772`'s `.cloned()`, true at its stated base
+`61a8f960`: `git show 61a8f960:<A> | sed -n 772p`), R-JS `:908` (`classify`) and design-invariants `:157` (the
+file as the §2.7.5 / §2.7.7 algorithm) all name `A` and an item that stays in it.
+
+## §7. Out of scope, and receivers for what the moved code defers
+
+F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLAUDE.md TODO 先送り禁止):
+
+- **Where new `[Serializable]` kinds land** (`#11-wasm-module-serializable`, R-JS `:906`-`:909`, names no file):
+  the layering derivation's (R1-A1-IMP). F names no landing file.
+- **Pc's retag** of the §2.7.x / §2.9 comments: row Pc (`:938`); G-4 holds them fixed.
+- **S1 (proposed new slot, Q4)** `#11-vm-structured-clone-retained-claims` — **Defect** (comments that misstate
+  the tree). Owner VM P4; Re-eval-date 2027-01-31; Trigger: F's landing (item a is created by F). Measured items:
+  (a) `A:1`-`:3` describe `structuredClone(value, options?)`, which after F lives in `B`;
+  (b) the module doc's "Deferred types" (`:32`-`:41`): "Date … VM not yet implemented" and "TypedArray / DataView
+  — PR5-typed-array" are false (`classify` `:233`, `:367`-`:368`); Map / Set are unimplemented
+  (`git grep -n '"Map"\|"Set"' -- crates/script/elidex-js/src` → 0; control `"Promise"` → `vm/globals_async.rs:41`),
+  receiver `#11-vm-map-set-collections` (PM ledger `:328`);
+  (c) retired-numbering pointers with no slot — "§Deferred #10–#15", "PR5d", "Phase 3" (`:9`, `:34`-`:41`, base
+  `:903` `:922` `:956` `:1027`) and "defer to a future PR if cross-Worker File transfer surfaces" (`:390`-`:391`),
+  each re-pointed to a live slot (Map / Set above; File / FileList S2; OffscreenCanvas
+  `#11-offscreen-canvas-worker-transfer`, PM ledger `:1188`) or to a slot S1 registers;
+  (d) two visibilities wider than their consumers: `clone_value` `pub(crate)`, all of whose consumers are under
+  `vm::host` (`pending_tasks.rs:53` / `:581`, `indexeddb/value.rs:382`, `B`), so `pub(super)` suffices; and
+  `native_structured_clone` `pub(super)`, used only in its own file (`git grep -n -w` above). Not a defect against
+  the spec; held in S1 so that the narrowing has an owner. Rides with Pc (same file, same comments) or alone: Q4.
+- **S2 (proposed new slot, Q5)** `#11-file-filelist-serializable` — **Defect** (against the spec): File API §4
+  `File` and `FileList` are `[Serializable]` (`webref idl FileAPI File` / `FileList` →
+  `[Exposed=(Window,Worker), Serializable]`), but `classify` maps `ObjectKind::File` / `FileList` to `Unclonable`
+  (`:392`-`:393`) under a comment (`:387`-`:391`) saying they "do not implement structured clone per spec", so
+  `structuredClone(file)` throws `DataCloneError`. Owner VM P4 (as `#11-wasm-module-serializable`); Re-eval-date
+  2027-01-31; landing file per the layering derivation. Ledger audit: `/usr/bin/grep -n -i 'filelist\|serializ'`
+  on the PM ledger finds no such slot (controls: `#11-file-api` closed `:963`; `#11-filelist-indexed-exotic` `:835`).
+
+## §8. Open questions (PM)
+
+- **Q1.** Ack L-6 (retire `origin/vm-p4-slice-f-plan`) and the supersession of Rev 1 / e7cd2811.
+- **Q2.** Owner and timing of the layering-seam derivation (proposal §2.3: VM P4, its own memo after F lands,
+  before 2027-01-30).
+- **Q3.** Do E1 and PR-0b wait for the derivation's ordering output, or only for F's landing (§2.3)?
+- **Q4.** Register S1 (§7)? With Pc or as its own PR?
+- **Q5.** Register S2 (§7), owner VM P4?
+- **Q6.** Apply L-1 / L-2 (family files) at F's landing or in a follow-up docs PR? Until applied, Pc's
+  `structured_clone.rs` removal check is vacuous after F.
