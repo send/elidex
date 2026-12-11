@@ -87,6 +87,43 @@ pub(super) enum DecodeError {
     /// The public exponent exceeds the exponent cap
     /// ([`exceeds_max_pub_exponent`]) → NotSupported.
     ExponentTooLarge,
+    /// The key has more than [`MAX_RSA_PRIME_COUNT`] primes
+    /// ([`exceeds_max_prime_count`]) → NotSupported.  A separate variant
+    /// because `Malformed` maps to the same message as a crate failure.
+    TooManyPrimes,
+    /// The primes cannot multiply to `n` ([`check_prime_bit_lengths`]) →
+    /// DataError (RFC 3447 §3.2), with its own message.
+    PrimesTooLong,
+}
+
+/// The most primes `u` an RSA private key may have on import (pkcs8
+/// otherPrimeInfos, JWK `oth`) and that the CRT-less recovery may split `n`
+/// into.  VM-defined: WebCrypto §6.1 (webcrypto-2 `security-implementers`)
+/// lets an implementation limit what a page can make it compute, but the
+/// value and the NotSupported class are this engine's.  The recovery's work
+/// is structurally bounded by `T·(2·MAX_RSA_PRIME_COUNT − 1)` draws.
+pub(super) const MAX_RSA_PRIME_COUNT: usize = 8;
+
+/// Whether a key with `count` primes exceeds [`MAX_RSA_PRIME_COUNT`].  The one
+/// home of the cap, called by the pkcs8 decode, the JWK primes and the
+/// recovery; each maps the result to NotSupported.
+pub(super) fn exceeds_max_prime_count(count: usize) -> bool {
+    count > MAX_RSA_PRIME_COUNT
+}
+
+/// The O(input) necessary condition of RFC 3447 §3.2 ("the RSA modulus n is
+/// ... the product of u distinct odd primes r_i"): `r_i ≥ 2^(bitlen(r_i) − 1)`,
+/// so the product is at least `2^Σ(bitlen(r_i) − 1)`, which exceeds `n` once
+/// that sum reaches `bits(n)`.  `false` for such a set, before any product is
+/// formed (a valid key always passes).  A zero prime counts as 0 bits (the
+/// crate rejects it).  The components are already bounded by the octet length
+/// of `n`, so the sum cannot overflow.
+pub(super) fn check_prime_bit_lengths(n: &BoxedUint, primes: &[BoxedUint]) -> bool {
+    let sum: u64 = primes
+        .iter()
+        .map(|r| u64::from(r.bit_width_vartime().saturating_sub(1)))
+        .fold(0u64, u64::saturating_add);
+    sum < u64::from(n.bit_width_vartime())
 }
 
 /// Whether the big-endian public exponent `e` exceeds the rsa crate's
@@ -240,6 +277,15 @@ pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> 
     // n bound, then the exponent cap, then the other components against the
     // octet length of n (D7's decode order).
     let (n, e) = decode_public_pair(key.modulus.as_bytes(), key.public_exponent.as_bytes())?;
+    // The prime count (2 + otherPrimeInfos) is O(1), so it precedes the
+    // component lengths and the bit-length pre-check (capability before validity).
+    let others = key
+        .other_prime_infos
+        .as_ref()
+        .map_or(0, |o| o.iter().count());
+    if exceeds_max_prime_count(2 + others) {
+        return Err(DecodeError::TooManyPrimes);
+    }
     let max_octets = component_octets(&n);
     let uint = |u: &UintRef<'_>| decode_uint(u.as_bytes(), max_octets);
     let d = uint(&key.private_exponent).map_err(|()| DecodeError::Malformed)?;
@@ -251,6 +297,9 @@ pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> 
         .into_iter()
         .collect::<Result<Vec<_>, ()>>()
         .map_err(|()| DecodeError::Malformed)?;
+    if !check_prime_bit_lengths(&n, &primes) {
+        return Err(DecodeError::PrimesTooLong);
+    }
     Ok(PrivateParts { n, e, d, primes })
 }
 
@@ -405,6 +454,26 @@ mod tests {
             Err(DecodeError::ExponentTooLarge)
         ));
         assert!(check_public_exponent(&[1, 0, 1]).is_ok());
+    }
+
+    #[test]
+    fn check_prime_bit_lengths_edges() {
+        // T-prime-bitlen (c): n = 15 (4 bits).  [3, 5] has Σ = 1 + 2 = 3 = bits(n) − 1
+        // (the boundary a valid key reaches) and passes; [5, 7] has Σ = 4 = bits(n)
+        // and is rejected (the product 35 exceeds n); a zero prime counts 0 bits.
+        let n = BoxedUint::from(15u64);
+        let primes = |v: &[u64]| v.iter().map(|&x| BoxedUint::from(x)).collect::<Vec<_>>();
+        assert!(check_prime_bit_lengths(&n, &primes(&[3, 5])));
+        assert!(!check_prime_bit_lengths(&n, &primes(&[5, 7])));
+        assert!(check_prime_bit_lengths(&n, &primes(&[0, 5])));
+        assert!(check_prime_bit_lengths(&n, &primes(&[0, 0])));
+    }
+
+    #[test]
+    fn prime_count_cap_boundary() {
+        // The cap is 8 primes; the literal is not derived from the constant.
+        assert!(!exceeds_max_prime_count(8));
+        assert!(exceeds_max_prime_count(9));
     }
 
     /// The width a value of `octets` octets is read at (a limb multiple).

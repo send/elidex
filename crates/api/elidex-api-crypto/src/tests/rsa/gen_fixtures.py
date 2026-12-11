@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generator of the fixed RSA keys in `fixtures.rs` (next to this file).
 
-What it generates: the twelve `pub(super) const <NAME>: Fx` items at the end of
+What it generates: the fifteen `pub(super) const <NAME>: Fx` items at the end of
 `fixtures.rs` (everything from the first `#[rustfmt::skip]` line to the end of
 the file).  The hand-written part above that line (the module doc, `Fx`, the
 DER / JWK helpers) is kept byte for byte.  The keys are made outside the rsa
@@ -48,6 +48,9 @@ FIXTURES = [
     ("K0_2048", "k0", 8091),
     ("SHORT_D_1024", "short_d", 9091),
     ("BIG_12288", "big12288", 12288),
+    ("PRIMES_U8", "primes_u8", 8008),
+    ("PRIMES_U9", "primes_u9", 9009),
+    ("PRIMES_U32", "primes_u32", 32032),
 ]
 SEEDS = {name: seed for _, name, seed in FIXTURES}
 
@@ -186,6 +189,17 @@ def build(name):
         ps = [gen_prime(rng, 6144, 0.95, ok) for _ in range(2)]
         assert math.prod(ps).bit_length() == 12288
         return key(ps, e)
+    if name.startswith("primes_u"):
+        # The prime-count cap fixtures: u distinct 64-bit primes, each = 3 (mod 4)
+        # and prime to e, so n is about 64u bits (u = 8 is 505..512 bits, enough
+        # to sign with SHA-256).
+        e = 65537
+        u = int(name[len("primes_u"):])
+        ok = lambda p: p % 4 == 3 and math.gcd(e, p - 1) == 1
+        ps = set()
+        while len(ps) < u:
+            ps.add(gen_prime(rng, 64, 0.95, ok))
+        return key(list(ps), e)
     raise SystemExit("unknown fixture " + name)
 
 def hexify(v):

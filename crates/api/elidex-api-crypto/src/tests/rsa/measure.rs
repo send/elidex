@@ -23,7 +23,7 @@ use sha2::Sha256;
 use super::*;
 use crate::ops::{export_key, sign};
 use crate::rng::TryClosureRng;
-use crate::rsa::recover::{recover_with_budget, recovery_draw_budget};
+use crate::rsa::recover::{recover_with_budget, RECOVERY_DRAW_BUDGET};
 
 /// `e = 3`, `65537`, `2^33 − 1` and `3·5·7·…·29` (the plan's M-b set).
 const EXPONENTS: [(&str, &[u8]); 4] = [
@@ -370,7 +370,7 @@ fn measure_recovery_time() {
             .iter()
             .map(|p| uint(p.as_str().expect("hex")))
             .collect();
-        let budget = recovery_draw_budget(n.bit_width_vartime());
+        let budget = RECOVERY_DRAW_BUDGET;
         let mut millis = Vec::new();
         for i in 0..runs {
             let calls = Cell::new(0);

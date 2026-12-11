@@ -137,6 +137,11 @@ fn jwk_primes(
         }
         return recover::recover_prime_factors(n, e, d, fill_random);
     }
+    // The prime count (2 + `oth`, O(1)) comes before everything else about the
+    // primes, `oth` without p / q included (D10: capability before validity).
+    if exceeds_max_prime_count(2 + jwk.oth.as_ref().map_or(0, Vec::len)) {
+        return Err(decode_error(DecodeError::TooManyPrimes, ""));
+    }
     if !members.iter().all(|m| m.is_some()) {
         return Err(data(
             "JWK RSA private key must include all of p / q / dp / dq / qi, or none of them",
@@ -155,6 +160,9 @@ fn jwk_primes(
         for info in oth {
             primes.push(decode_component(info.r.as_deref(), "oth.r", max_octets)?);
         }
+    }
+    if !check_prime_bit_lengths(n, &primes) {
+        return Err(decode_error(DecodeError::PrimesTooLong, ""));
     }
     Ok(primes)
 }

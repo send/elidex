@@ -35,9 +35,9 @@ use crate::rng::{RngFailure, TryClosureRng, DRAW_BUDGET_EXHAUSTED};
 
 mod components;
 use components::{
-    b64, component_octets, crt_values, decode_public_pair, decode_rsa_pkcs8, decode_rsa_spki,
-    decode_uint, encode_rsa_pkcs8, private_key_from_parts, public_key_from_parts, CrtValues,
-    DecodeError, PrivateParts,
+    b64, check_prime_bit_lengths, component_octets, crt_values, decode_public_pair,
+    decode_rsa_pkcs8, decode_rsa_spki, decode_uint, encode_rsa_pkcs8, exceeds_max_prime_count,
+    private_key_from_parts, public_key_from_parts, CrtValues, DecodeError, PrivateParts,
 };
 
 pub(crate) mod recover;
@@ -714,6 +714,10 @@ fn decode_error(err: DecodeError, malformed: &str) -> AlgorithmError {
         DecodeError::ExponentTooLarge => AlgorithmError::NotSupported(
             "RSA public exponent exceeds the supported maximum".to_string(),
         ),
+        DecodeError::TooManyPrimes => AlgorithmError::NotSupported(
+            "RSA private key has more primes than supported".to_string(),
+        ),
+        DecodeError::PrimesTooLong => data("RSA private key primes are too long for the modulus"),
     }
 }
 

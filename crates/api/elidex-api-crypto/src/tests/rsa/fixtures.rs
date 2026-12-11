@@ -32,6 +32,7 @@
 //! | `K0_2048` | `k0` / 8091 | two 1024-bit primes ≥ (1 − 2^−18)·2^1024, e = 65537, `d = e^−1 mod 2^2048` (< n; not a valid key's `d`) |
 //! | `SHORT_D_1024` | `short_d` / 9091 | `p = 2ga + 1`, `q = 2gb + 1` with a common 100-bit prime `g`: λ(n) < 2^960, so `d` is 116 octets for a 128-octet `n` |
 //! | `BIG_12288` | `big12288` / 12288 | two 6144-bit primes, e = 65537 |
+//! | `PRIMES_U8` / `PRIMES_U9` / `PRIMES_U32` | `primes_u8` / 8008, `primes_u9` / 9009, `primes_u32` / 32032 | 8 / 9 / 32 distinct 64-bit primes ≡ 3 (mod 4), prime to e = 65537 (n of about 512 / 576 / 2048 bits; the prime-count cap, D10) |
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -897,4 +898,65 @@ pub(super) const BIG_12288: Fx = Fx {
         "5ec79a86ab32c681db504c527dab417e6ee38c70c93386bc69efa9e7583374fee6ef9f78d49a49a4b8152a562dbd3d7c",
     ),
     oth: &[],
+};
+
+#[rustfmt::skip]
+pub(super) const PRIMES_U8: Fx = Fx {
+    n: concat!(
+        "ced86e0a646550439ab36f740721c04c64b82e9eeebd51f5b2421269ed960a040b1a3fdfebca4483391f8b711b662332",
+        "31fcac13dc2c61012350b2fded45a45d",
+    ),
+    e: "010001",
+    d: concat!(
+        "d8eea9a03b86c523f7dc99694a7adb9514e7b9c1a9f754f32e41b5c1d3c9c521207c5d55c34951a4d4e22b4bcbbd501c",
+        "3b83c645cd1d90c1f40eacd0e9",
+    ),
+    primes: &["fe69d66235b6c397", "fe1236ba7ea3010f", "fbb7827b559d0d8b", "faa5cc05fbc78363", "fa01f1bdc7346d23", "f588ab7eb99f5967", "f40a5b4aef9fb937", "f3f71b2a8a6849f7"],
+    dp: "a2316d387d50000f",
+    dq: "dc3032c80b89ff17",
+    qi: "3e7cb2627beecd29",
+    oth: &[("fbb7827b559d0d8b", "d1bb8fbed010f20d", "c9f0e58fd76d7f44"), ("faa5cc05fbc78363", "bd64e49aacdae043", "0ef044b74272b72f"), ("fa01f1bdc7346d23", "cd16bf3ad1a9be45", "e81f98b4e43e4ce4"), ("f588ab7eb99f5967", "8d3398b45b1979b7", "cec49473de55eaff"), ("f40a5b4aef9fb937", "4caea86b0e8aa0d7", "4e2fb7499d8e6009"), ("f3f71b2a8a6849f7", "1106e8107a047955", "b325dcd9b8c7bd10")],
+};
+
+#[rustfmt::skip]
+pub(super) const PRIMES_U9: Fx = Fx {
+    n: concat!(
+        "cb1c8b82d84659fa35671abcee7d03ff9ae8bfbf8ee4d1c38e67cfa39aba4eb80b04c6ed5a0509f9d4c21ad8091b76a0",
+        "463b929d983754136226edb45b205f15a62307246b5ad99b",
+    ),
+    e: "010001",
+    d: concat!(
+        "4cea63aac65192aaa72d11ddf4ade8a502e2fbfd3a3300c4b84e2c562b5f2823bd9213ef188d724c49e9fa46d35f9b56",
+        "c1aec4529d60edbf0bef8f4c2d70eccd51727e891f",
+    ),
+    primes: &["fdcad7f26a5e5217", "fd57563faf4b242b", "fd5127ddac491637", "fcd9dbeb15c4ded3", "fac7bbb62efbb403", "f674e7761e35399b", "f5af8bfed58a03f7", "f507ba784a4afc33", "f4842295285274bf"],
+    dp: "bcec8d08862a248d",
+    dq: "b59764bb416b1b01",
+    qi: "5e4714cb6c8f05bd",
+    oth: &[("fd5127ddac491637", "c641aa0dd8352b69", "57ffa6323e9354a6"), ("fcd9dbeb15c4ded3", "22085cbe5e96b9fb", "5e5128dd6369eee1"), ("fac7bbb62efbb403", "ce27b18d13d480e7", "0531e4063f89a9ea"), ("f674e7761e35399b", "7066569daf1f351b", "218c7549c7837878"), ("f5af8bfed58a03f7", "bb1d44b903f74647", "2e340b305c1ee842"), ("f507ba784a4afc33", "ba69c5c86c24fe17", "1d2f43ff94e67724"), ("f4842295285274bf", "321970cc86fa7e19", "019fcaa18c16a561")],
+};
+
+#[rustfmt::skip]
+pub(super) const PRIMES_U32: Fx = Fx {
+    n: concat!(
+        "745b0f10e1d4c0a44bd48e6808dc99d1f1065f8c118506e5537e6ba28a7d781d620639747cc012352d99e3cdd36576e8",
+        "c5d0da3ad7d043e794f18e90d1eed0f78325457b9a8e4f974552c237196ab35edee2a78460854b58ac728aeb61148b22",
+        "e3462df28d759f7f32fae110546b6626a0148abc961f5aaffbe5847c87850b3989d869e1a350c29d2743cfcbfc525a4c",
+        "749f5811b61ec382d39f4e9b836d84389424c80a7ef340a2a453a01de922ff737204d395ae4cb32cbb79c1defe3a1409",
+        "3090d67455257587bbb89cc55c5538f4aac4d2306f6bf4278cef7a83bfd24463e05f8ab74e92b181b1384a4e94256798",
+        "a9013dde58c0ef3d124b49a3d318c255",
+    ),
+    e: "010001",
+    d: concat!(
+        "0124a68dd810c44d0005ec415301345661f35d925b85e4f796a7dfb59c019467da6fd319b31cb59062df134957ac8011",
+        "fe12da8d0099a4d3d0910b5e5780997416d6fb76ad3ded5e7603979917510917e1f0c6d3ae205e6bfc4490b7f66cec7c",
+        "45af081b512a5bb52f5ad7e4601e3e3a2ceb02679251ec4a35ef775cfa2ee416c2e4f844524b827b41054dbf600da768",
+        "0a32f47d683d414950527095a4a63f5c459d6cd1301fa85cf8b8945d021859ab4cad9123bf2b46119021d51d7fbaf2e4",
+        "deea64e26981c2e49246fe1236b7ee5f7c02204e73406f6fff8be38f572e0844f7766cfa717979c25c54f75e445fc7",
+    ),
+    primes: &["ffeb42c282199c4b", "ffe75da2ff906dcf", "ffe05d59877810fb", "ff896e116cc8e9db", "fd7535e42750248f", "fd3a36a443f7368b", "fd152abf022001fb", "fcd18bac7e2c4bd3", "fc86354f07b6fad3", "fc349c7da5d12cc3", "fc2c7627e4d13687", "fc27917934d2d3cf", "fc028d4c9773ff0f", "fba075df74ce0243", "fab48a3bb43464ff", "f9f8ced5021e0217", "f9864e61e5288147", "f98582b3a416362b", "f93a71644dc0a3c7", "f8f107da2fd32c3f", "f84befe7f388d8fb", "f7a9d05ded85e683", "f750ba8774c5d9c3", "f74d90b720e50ef3", "f649f2c4ab0ec293", "f6164977ce88149b", "f5123553043bd5e3", "f473833626f45d9f", "f3bb447dba822483", "f3b35ff5bec341bf", "f3a542f62fbafd53", "f395746277fa629f"],
+    dp: "17d7f97e59d4bd05",
+    dq: "d100106cb0972fe7",
+    qi: "2a482278f49426a5",
+    oth: &[("ffe05d59877810fb", "ab9c1cbf98fdcbd5", "77be69b526a09c86"), ("ff896e116cc8e9db", "0e2461f60eea339f", "7f379ee7ce2f1a2f"), ("fd7535e42750248f", "dc6340db047c216d", "687ef9ac94f617ae"), ("fd3a36a443f7368b", "a223e316dcf9eeaf", "027fcf6dc38438f1"), ("fd152abf022001fb", "a4eda766c4e6c103", "897e489f3e1a77b5"), ("fcd18bac7e2c4bd3", "56c81709bec5b5c1", "85a732897ee1cece"), ("fc86354f07b6fad3", "60db553d1fd76633", "294883979003fbdf"), ("fc349c7da5d12cc3", "fa3f29d7f2a42f09", "668d233b952ff674"), ("fc2c7627e4d13687", "ce782ce9ef0c6923", "5b99a7a174c2eb78"), ("fc27917934d2d3cf", "a95a29ea2e002b21", "874c47c674361769"), ("fc028d4c9773ff0f", "76deb949b472d98f", "8f5ff7d0f178da0d"), ("fba075df74ce0243", "09d33f27058991bf", "74c342ef1305b99c"), ("fab48a3bb43464ff", "e2f0226141125c89", "498ba8b74a540bde"), ("f9f8ced5021e0217", "943a53fbbfaba7b5", "4cf602fff3acca"), ("f9864e61e5288147", "19c1c863889126cf", "78ae416768f61cb1"), ("f98582b3a416362b", "5a86eec98011b2eb", "1bfbffb399a449f5"), ("f93a71644dc0a3c7", "18af3429e6158d63", "db4ad927f749f547"), ("f8f107da2fd32c3f", "dbc3ed2ab10dbc01", "063feedbda89e1b2"), ("f84befe7f388d8fb", "f5d390f94fb73c43", "91050e06c92a05e6"), ("f7a9d05ded85e683", "bc0fa9d6b937754b", "8913e18f070643c8"), ("f750ba8774c5d9c3", "5fdae94101108233", "af39023067d3bd70"), ("f74d90b720e50ef3", "f665b8e74d060c13", "4ee2f4ceba8e9b14"), ("f649f2c4ab0ec293", "cf07664d2fc59e85", "e6ac3b455eb8d534"), ("f6164977ce88149b", "bd323155cd11ce55", "371ae04db58d9e17"), ("f5123553043bd5e3", "9998dee8f8075487", "b5e9da153335f3f6"), ("f473833626f45d9f", "c301b745a6d3c02f", "99c3d658cbc552e3"), ("f3bb447dba822483", "aae154b7c19794f9", "df19886e78c21792"), ("f3b35ff5bec341bf", "99c69444b32cee6d", "a2e1b77220bfdc20"), ("f3a542f62fbafd53", "3fddb316cb5e2da7", "295c62e9744f145d"), ("f395746277fa629f", "c7b439d65d6d701b", "d621925abc0c9653")],
 };

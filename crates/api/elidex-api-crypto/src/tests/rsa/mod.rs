@@ -19,6 +19,7 @@
 //! - `fixtures` — fixed keys (and a small DER writer) for `import_shapes`.
 //! - `import_shapes` — the key shapes rsa 0.10 cannot generate (512 bit,
 //!   unbalanced, multi-prime), the CRT-less JWK recovery, and the decode bounds.
+//! - `prime_cap` — the prime-count cap and the bit-length pre-check (D10, delta 4).
 //! - `roundtrip` — import / export round-trips (spki / pkcs8 / jwk) and the
 //!   §20.9.4 / §21.4.4 invalid-shape (DataError / SyntaxError / NotSupported)
 //!   matrix.
@@ -41,6 +42,7 @@ mod import_shapes;
 mod keygen;
 mod measure;
 mod oaep;
+mod prime_cap;
 mod roundtrip;
 mod sign_verify;
 

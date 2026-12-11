@@ -31,8 +31,11 @@
 //! **Termination.**  Each factor gets at most [`LEAF_TRIALS`] trials (it
 //! splits on a success or becomes a leaf after `T` failures), and a tree with
 //! `u` leaves has `2u − 1` nodes, so the draws are structurally bounded by
-//! `T·(2u − 1)`.  The adapter's draw budget `B_rec = T·(2·bits(n) − 1)`
-//! (`u < bits(n)`) is a backstop that only an implementation error can reach.
+//! `T·(2u − 1)`, and the count of factors is capped (a split that would take it
+//! past [`MAX_RSA_PRIME_COUNT`] is NotSupported, checked right after the split
+//! succeeds), so the draws are ≤ `T·(2·MAX_RSA_PRIME_COUNT − 1)` whatever the
+//! input.  The adapter's draw budget [`RECOVERY_DRAW_BUDGET`] is that same value,
+//! a backstop that only an implementation error can reach.
 //!
 //! **Errors** (WebCrypto jwk step 10.3 / RSA-PSS 9.3: a key that is not a
 //! valid RFC 3447 private key is a DataError): an out-of-range `d`, an odd
@@ -51,7 +54,10 @@ use rand_core::TryRng;
 use crate::error::AlgorithmError;
 use crate::rng::{RngFailure, TryClosureRng};
 
-use super::components::{component_octets, decode_uint};
+use super::components::{
+    component_octets, decode_uint, exceeds_max_prime_count, MAX_RSA_PRIME_COUNT,
+};
+use super::{decode_error, DecodeError};
 
 /// `T`: consecutive failed trials after which a factor is taken as prime
 /// (VM-defined; the misjudgement probability per factor is ≤ 2^−64).
@@ -77,14 +83,14 @@ pub(super) fn recover_prime_factors(
     d: &BoxedUint,
     fill_random: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
 ) -> Result<Vec<BoxedUint>, AlgorithmError> {
-    let budget = recovery_draw_budget(n.bit_width_vartime());
-    recover_with_budget(n, e, d, fill_random, budget).map(|recovery| recovery.primes)
+    recover_with_budget(n, e, d, fill_random, RECOVERY_DRAW_BUDGET).map(|recovery| recovery.primes)
 }
 
-/// `B_rec = T·(2·bits(n) − 1)`.
-pub(crate) fn recovery_draw_budget(n_bits: u32) -> u64 {
-    u64::from(LEAF_TRIALS) * (2 * u64::from(n_bits.max(1)) - 1)
-}
+/// `B_rec = T·(2·u_max − 1)` = 960: the structural bound of the draws (at most
+/// `2·u_max − 1` tree nodes, `T` trials each), so only an implementation error
+/// reaches it.
+pub(crate) const RECOVERY_DRAW_BUDGET: u64 =
+    LEAF_TRIALS as u64 * (2 * MAX_RSA_PRIME_COUNT as u64 - 1);
 
 /// A finished recovery: the primes and, for the schedule tests, the number of
 /// trials each successful split took (in the order the splits happened).
@@ -192,6 +198,12 @@ pub(crate) fn recover_with_budget(
         match split {
             Some((divisor, trials)) => {
                 split_trials.push(trials);
+                // The factor count after this split (leaves + pending + the two
+                // halves) is capped before any further arithmetic: a key with
+                // more than u_max primes stops after u_max − 1 successes.
+                if exceeds_max_prime_count(leaves.len() + pending.len() + 2) {
+                    return Err(decode_error(DecodeError::TooManyPrimes, ""));
+                }
                 let divisor_nz = NonZero::new(divisor.clone())
                     .into_option()
                     .ok_or_else(not_a_valid_key)?;
@@ -284,7 +296,7 @@ mod tests {
             let splits: u64 = recovery.split_trials.iter().map(|&t| u64::from(t)).sum();
             let expected = splits + u as u64 * u64::from(LEAF_TRIALS);
             assert_eq!(calls.get(), expected, "draws = Σ split trials + u·T");
-            assert!(calls.get() <= recovery_draw_budget(n.bit_width_vartime()));
+            assert!(calls.get() <= RECOVERY_DRAW_BUDGET);
             // Each split stopped at its first success: a split's count is ≤ T
             // (a T-th failure would have made it a leaf).
             assert!(recovery

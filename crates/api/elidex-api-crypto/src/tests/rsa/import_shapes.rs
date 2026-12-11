@@ -18,7 +18,7 @@ use crate::ops::{export_key, sign, verify};
 /// Sets one JWK member to a value.
 type SetMember = fn(&mut JsonWebKey, String);
 
-fn import_pkcs8(der: Vec<u8>) -> Import {
+pub(super) fn import_pkcs8(der: Vec<u8>) -> Import {
     import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Pkcs8, der)
 }
 
@@ -34,17 +34,17 @@ fn export_jwk(key: &CryptoKeyData) -> JsonWebKey {
     expect_jwk(export_key(KeyFormat::Jwk, key).expect("jwk export"))
 }
 
-fn is_data(err: &AlgorithmError) -> bool {
+pub(super) fn is_data(err: &AlgorithmError) -> bool {
     matches!(err, AlgorithmError::Data(_))
 }
 
-fn is_not_supported(err: &AlgorithmError) -> bool {
+pub(super) fn is_not_supported(err: &AlgorithmError) -> bool {
     matches!(err, AlgorithmError::NotSupported(_))
 }
 
 /// Sign with `private` (imported for `variant`) and verify under the public key
 /// of `fx` (imported from its SPKI), for the sign family `variant`.
-fn assert_sign_verify(private: &CryptoKeyData, fx: &Fx, variant: RsaVariant) {
+pub(super) fn assert_sign_verify(private: &CryptoKeyData, fx: &Fx, variant: RsaVariant) {
     let salt = (variant == RsaVariant::RsaPss).then_some(20);
     let public = import_der(variant, KeyFormat::Spki, fx.spki()).expect("public import");
     let msg = b"import shapes";
@@ -61,7 +61,7 @@ fn assert_sign_verify(private: &CryptoKeyData, fx: &Fx, variant: RsaVariant) {
 
 /// [`assert_sign_verify`] for both sign families, importing the private key
 /// from its pkcs8 for each.
-fn assert_both_families_sign(fx: &Fx) {
+pub(super) fn assert_both_families_sign(fx: &Fx) {
     for variant in [RsaVariant::RsassaPkcs1V15, RsaVariant::RsaPss] {
         let private = import_der(variant, KeyFormat::Pkcs8, fx.pkcs8()).expect("private import");
         assert_sign_verify(&private, fx, variant);
@@ -84,7 +84,7 @@ fn oth_triples(jwk: &JsonWebKey) -> Vec<(String, String, String)> {
 }
 
 /// An exported private JWK carries exactly the members of `fx`.
-fn assert_jwk_is(jwk: &JsonWebKey, fx: &Fx) {
+pub(super) fn assert_jwk_is(jwk: &JsonWebKey, fx: &Fx) {
     assert_eq!(jwk.n, Some(b64h(fx.n)));
     assert_eq!(jwk.e, Some(b64h(fx.e)));
     assert_eq!(jwk.d, Some(b64h(fx.d)));
@@ -247,7 +247,7 @@ fn multi_prime_jwk_with_a_changed_oth_d_is_data_error() {
 
 /// Import the CRT-less JWK of `fx` over a seeded seam and check the recovered
 /// key: it signs, and exports exactly the members of `fx`.
-fn assert_recovers(fx: &Fx, seed: u64) -> CryptoKeyData {
+pub(super) fn assert_recovers(fx: &Fx, seed: u64) -> CryptoKeyData {
     let key = import_jwk_with(
         RsaVariant::RsassaPkcs1V15,
         fx.jwk_private_without_crt(),
@@ -724,7 +724,7 @@ fn exponent_cap_boundary_is_the_same_on_every_import_path() {
 // ---------------------------------------------------------------------------
 
 /// The name after the first `fn ` token of `line`, if it declares a function.
-fn declared_fn(line: &str) -> Option<String> {
+pub(super) fn declared_fn(line: &str) -> Option<String> {
     let mut rest = line;
     let mut offset = 0;
     while let Some(i) = rest.find("fn ") {
@@ -756,7 +756,7 @@ fn identifiers_starting_with(line: &str, needle: &str) -> Vec<String> {
 }
 
 /// Occurrences of the whole word `word`.
-fn word_count(line: &str, word: &str) -> usize {
+pub(super) fn word_count(line: &str, word: &str) -> usize {
     identifiers_starting_with(line, word)
         .iter()
         .filter(|id| id.as_str() == word)
