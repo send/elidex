@@ -205,12 +205,7 @@ fn text_insert_data_at_length_is_append() {
 }
 
 #[test]
-fn text_substring_data_split_surrogate_pair_is_lossy_not_panic() {
-    // UTF-16 offsets can land between a surrogate pair (🎉 = two
-    // UTF-16 units).  Spec-valid; Rust `String` storage cannot
-    // represent lone surrogates, so they degrade to U+FFFD (the
-    // Unicode replacement character).  Critically: this must NOT
-    // panic — there is no `debug_assert!` on the path.
+fn text_substring_data_preserves_high_surrogate() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
@@ -218,12 +213,10 @@ fn text_substring_data_split_surrogate_pair_is_lossy_not_panic() {
     }
     vm.eval("globalThis.t = document.createTextNode('\\uD83C\\uDF89');")
         .unwrap();
-    // substringData(0, 1) splits through the surrogate pair.
-    let out = eval_str(&mut vm, "t.substringData(0, 1);");
-    // Result is a single replacement character (U+FFFD), length 1
-    // in UTF-16 and encoded as 3 bytes in UTF-8 ("\u{FFFD}").
-    assert_eq!(out.chars().count(), 1);
-    assert_eq!(out.chars().next().unwrap(), '\u{FFFD}');
+    assert_eq!(
+        eval_num(&mut vm, "t.substringData(0, 1).charCodeAt(0)"),
+        55356.0
+    );
     vm.unbind();
 }
 
@@ -419,7 +412,7 @@ fn text_split_text_at_length_returns_empty() {
 }
 
 #[test]
-fn text_split_text_at_surrogate_pair_is_lossy_not_panic() {
+fn text_split_text_preserves_both_surrogates() {
     // Splitting a Text node at a UTF-16 offset that bisects a
     // surrogate pair is spec-valid and must not panic in debug.
     let (mut vm, mut session, mut dom, doc) = setup();
@@ -434,9 +427,8 @@ fn text_split_text_at_surrogate_pair_is_lossy_not_panic() {
          globalThis.r = t.splitText(1);",
     )
     .unwrap();
-    // Both halves are one U+FFFD each after lossy decode.
-    assert_eq!(eval_str(&mut vm, "t.data;").chars().count(), 1);
-    assert_eq!(eval_str(&mut vm, "r.data;").chars().count(), 1);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(0)"), 55356.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(0)"), 57225.0);
     vm.unbind();
 }
 

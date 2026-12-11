@@ -1,6 +1,6 @@
 //! Additional `Document` property handlers.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, PseudoElementMarker, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
@@ -252,16 +252,7 @@ impl DomApiHandler for GetBody {
 /// DOM `#concept-child-text-content`: concatenate the data of Text children in tree order.
 #[must_use]
 pub fn child_text_content(entity: Entity, dom: &EcsDom) -> elidex_plugin::DomString {
-    let mut result = elidex_plugin::DomString::default();
-    for child in dom.child_list_uncapped(entity) {
-        if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
-            continue;
-        }
-        if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-            result.push(&tc.0);
-        }
-    }
-    result
+    dom.child_text_content(entity)
 }
 
 /// `document.title` getter — finds `<title>` in `<head>`, strips and collapses whitespace.

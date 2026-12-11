@@ -7,6 +7,21 @@ use super::{EcsDom, MutationEvent};
 use crate::components::{CommentData, TextContent};
 
 impl EcsDom {
+    /// DOM child text content: join authored Text children in tree order.
+    #[must_use]
+    pub fn child_text_content(&self, parent: Entity) -> DomString {
+        let mut text = DomString::default();
+        for child in self.child_list_uncapped(parent) {
+            if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
+                continue;
+            }
+            if let Ok(data) = self.world.get::<&TextContent>(child) {
+                text.push(&data.0);
+            }
+        }
+        text
+    }
+
     /// Replace an entire Text payload and notify live ranges of its new length.
     pub fn set_text_data(&mut self, entity: Entity, text: impl Into<DomString>) -> Option<usize> {
         let text = text.into();

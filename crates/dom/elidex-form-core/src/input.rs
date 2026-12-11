@@ -61,18 +61,9 @@ pub fn form_control_key_input_action(
                         // Replace selection with typed character.
                         let ch = k.chars().next().unwrap();
                         if !ch.is_control() {
-                            let (start, end) = state.safe_selection_range();
-                            state.edit_value(start..end, &elidex_plugin::DomString::default());
-                            state.cursor_pos = start;
-                            state.edit_value(
-                                state.cursor_pos..state.cursor_pos,
-                                &ch.to_string().into(),
-                            );
-                            state.cursor_pos += ch.len_utf8();
+                            state.replace_selection(k);
                             state.selection_start = 0;
                             state.selection_end = 0;
-                            state.dirty_value = true;
-                            state.update_char_count();
                             return KeyAction::Consumed;
                         }
                     }

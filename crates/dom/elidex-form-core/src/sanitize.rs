@@ -31,18 +31,8 @@ fn strip_newlines(s: &str) -> String {
 /// with U+000A LF (order-significant).  This derives a `<textarea>`'s
 /// **API value** from its raw value (HTML §4.10.11): the API value is what
 /// the `value` / `textLength` IDL attributes and `maxlength` / `minlength`
-/// observe.  Storing the normalized value at every value-establishment site
-/// keeps those observers (and the shared selection conversion) spec-correct
-/// uniformly — see [`FormControlState::settle_value`].  Also applied by
-/// [`FormControlState::replace_selection`] for the `setRangeText` value
-/// mutation (which bypasses `settle_value`).
-///
-/// Scope: value-*establishment* (IDL `value` setter / parser child-text /
-/// reset) plus `setRangeText`.  The remaining *interactive* edit paths —
-/// paste ([`crate::clipboard_paste`]) and IME ([`FormControlState::insert_at_cursor`])
-/// — are NOT covered here: they fold newlines together with maxlength
-/// counted on the API value and the `InputEvent` data, a coupled
-/// engine+shell follow-up (`#11-textarea-edit-path-newline-normalization`).
+/// observe. FormControlState retains the raw value and applies this projection
+/// when computing scalar API text or the displayed length of an edit.
 pub(crate) fn normalize_newlines(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }

@@ -64,10 +64,7 @@ pub fn delete_selection(state: &mut FormControlState) -> String {
 
 /// Replace the current selection with the given text.
 pub fn replace_selection(state: &mut FormControlState, text: &str) {
-    delete_selection(state);
-    state.edit_value(state.cursor_pos..state.cursor_pos, &text.into());
-    state.cursor_pos += text.len();
-    state.update_char_count();
+    state.replace_selection(text);
 }
 
 #[cfg(test)]
@@ -79,6 +76,29 @@ mod tests {
             value: value.into(),
             char_count: value.chars().count(),
             ..FormControlState::default()
+        }
+    }
+
+    #[test]
+    fn typing_and_paste_replace_between_surrogates() {
+        for paste in [false, true] {
+            let mut state = FormControlState {
+                kind: crate::FormControlKind::TextArea,
+                ..FormControlState::default()
+            };
+            state.set_dom_value(elidex_plugin::DomString::from_units(vec![
+                0xd800, 65, 0xdc00,
+            ]));
+            state.set_selection(3, 4);
+            if paste {
+                crate::clipboard_paste(&mut state, "B");
+            } else {
+                assert!(crate::form_control_key_input(&mut state, "B", "KeyB"));
+            }
+            assert_eq!(
+                state.value.units().collect::<Vec<_>>(),
+                [0xd800, 66, 0xdc00]
+            );
         }
     }
 

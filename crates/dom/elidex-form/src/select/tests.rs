@@ -20,6 +20,35 @@ fn make_select_dom() -> (EcsDom, Entity) {
 }
 
 #[test]
+fn option_generated_text_and_display_label_are_separate_from_value() {
+    let (mut dom, select) = make_select_dom();
+    let doc = dom.create_document_root();
+    assert!(dom.append_child(doc, select));
+    let option = dom.first_child_with_tag(select, "option").unwrap();
+    dom.remove_attribute(option, "value");
+    dom.set_attribute(option, "label", "Display");
+    assert_eq!(option_text(&dom, option), "Red");
+    let css = elidex_css::parse_stylesheet(
+        "option::before { content: 'generated' }",
+        elidex_css::Origin::Author,
+    );
+    elidex_style::resolve_styles(&mut dom, &[&css], elidex_plugin::Size::new(800.0, 600.0));
+    assert!(dom.children_iter(option).any(|c| dom
+        .world()
+        .get::<&elidex_ecs::PseudoElementMarker>(c)
+        .is_ok()));
+    assert_eq!(option_text(&dom, option), "Red");
+    assert_eq!(option_value_string(&dom, option), "Red");
+    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
+    init_select_options(&dom, select, &mut state);
+    assert_eq!(state.options[0].text, "Display");
+    assert_eq!(state.value, "Red");
+    dom.set_attribute(option, "label", "");
+    init_select_options(&dom, select, &mut state);
+    assert_eq!(state.options[0].text, "Red");
+}
+
+#[test]
 fn init_select_collects_options() {
     let (dom, sel) = make_select_dom();
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();

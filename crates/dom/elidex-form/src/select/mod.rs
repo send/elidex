@@ -86,8 +86,8 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 /// Compute a single `<option>`'s value (HTML §4.10.10).
 ///
 /// Returns the `value` content attribute when present; otherwise
-/// falls back to the descendant text content (concatenation of all
-/// text-node descendants).
+/// uses HTML-aware option text, excluding script and image subtrees and
+/// stripping and collapsing ASCII whitespace.
 #[must_use]
 pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
@@ -322,7 +322,11 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
     let disabled = attrs.as_ref().is_some_and(|a| a.contains("disabled"));
     let selected = attrs.as_ref().is_some_and(|a| a.contains("selected"));
     SelectOption {
-        text: text.to_scalar().into_owned(),
+        text: attrs
+            .as_ref()
+            .and_then(|a| a.get("label"))
+            .filter(|label| !label.is_empty())
+            .map_or_else(|| text.to_scalar().into_owned(), str::to_owned),
         value,
         disabled,
         group,
@@ -332,7 +336,7 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
 
 /// Get the text content of an `<option>` element.
 ///
-/// Per WHATWG §4.10.5 "option text": strip/collapse whitespace — leading/trailing
+/// Per HTML §4.10.10, #get-html-aware-text-content: strip/collapse whitespace — leading/trailing
 /// whitespace is removed, and internal runs of whitespace are collapsed to a single space.
 #[must_use]
 pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
@@ -340,6 +344,13 @@ pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
     let mut pending = dom.child_list_uncapped(entity);
     pending.reverse();
     while let Some(node) = pending.pop() {
+        if dom
+            .world()
+            .get::<&elidex_ecs::PseudoElementMarker>(node)
+            .is_ok()
+        {
+            continue;
+        }
         if let Ok(text) = dom.world().get::<&elidex_ecs::TextContent>(node) {
             units.extend(text.0.units());
             continue;

@@ -50,36 +50,6 @@ pub(crate) fn index_size_error(message: &str) -> DomApiError {
     }
 }
 
-/// Return the number of UTF-16 code units in a Rust string.
-///
-/// WHATWG DOM uses UTF-16 code unit counts for `CharacterData.length` and all
-/// offset/count parameters (§4.10 Interface CharacterData). Surrogate pairs
-/// (characters outside BMP) count as 2 code units.
-pub fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-/// Convert a UTF-16 code unit offset to a byte offset in a Rust (UTF-8)
-/// string. Returns `None` if `utf16_offset` exceeds the string's UTF-16
-/// length or lands in the middle of a surrogate pair.
-///
-/// Range and CharacterData use code-unit offsets directly on DOMString
-/// payloads, including offsets between the halves of a surrogate pair.
-pub fn utf16_to_byte_offset(s: &str, utf16_offset: usize) -> Option<usize> {
-    let mut utf16_pos = 0;
-    for (byte_pos, ch) in s.char_indices() {
-        if utf16_pos == utf16_offset {
-            return Some(byte_pos);
-        }
-        utf16_pos += ch.len_utf16();
-    }
-    if utf16_pos == utf16_offset {
-        Some(s.len())
-    } else {
-        None
-    }
-}
-
 // ===========================================================================
 // CharacterData handlers
 // ===========================================================================
