@@ -11,7 +11,7 @@ pub fn clipboard_copy(state: &FormControlState) -> String {
     if state.kind == crate::FormControlKind::Password {
         return String::new();
     }
-    selection::selected_text(state).to_string()
+    selection::selected_text(state)
 }
 
 /// Cut selected text (removes from value, returns the text).

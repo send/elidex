@@ -280,13 +280,13 @@ impl DomApiHandler for GetTitle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let Some(html) = find_child_element(dom, this, "html") else {
-            return Ok(JsValue::String(Default::default()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
         let Some(head) = find_child_element(dom, html, "head") else {
-            return Ok(JsValue::String(Default::default()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
         let Some(title_elem) = find_child_element(dom, head, "title") else {
-            return Ok(JsValue::String(Default::default()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
 
         let raw = child_text_content(title_elem, dom);

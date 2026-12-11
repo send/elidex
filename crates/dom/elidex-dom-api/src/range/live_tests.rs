@@ -100,7 +100,7 @@ fn bridge_after_replace_data_with_overflow_count_uses_clamped_span() {
     // "" + "" = "h" (length 1). Boundary at 5 was past the
     // splice end; spec rule shifts it by `0 - 4 = -4` → 1.
     assert_eq!(
-        dom.replace_text_data(t, 1, 99, &Default::default()),
+        dom.replace_text_data(t, 1, 99, &elidex_plugin::DomString::default()),
         Some(1)
     );
 

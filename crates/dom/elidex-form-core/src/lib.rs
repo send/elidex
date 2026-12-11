@@ -450,7 +450,7 @@ impl Default for FormControlState {
     fn default() -> Self {
         Self {
             kind: FormControlKind::TextInput,
-            value: Default::default(),
+            value: elidex_plugin::DomString::default(),
             checked: false,
             disabled: false,
             placeholder: String::new(),
@@ -459,7 +459,7 @@ impl Default for FormControlState {
             rows: 0,
             cols: 0,
             name: String::new(),
-            default_value: Default::default(),
+            default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
             required: false,
@@ -726,7 +726,7 @@ impl FormControlState {
     /// `value`, so "empty the list" maps to an empty `value`.
     pub fn reset_value(&mut self) {
         if self.kind == FormControlKind::File {
-            self.value = Default::default();
+            self.value = elidex_plugin::DomString::default();
         } else {
             self.value.clone_from(&self.default_value);
         }
@@ -773,7 +773,7 @@ impl FormControlState {
     /// filename mode): set the live value to the empty string.  **No
     /// sanitize here** — step 6 settles under the new kind.
     pub fn clear_value_for_type_change(&mut self) {
-        self.value = Default::default();
+        self.value = elidex_plugin::DomString::default();
         self.update_char_count();
     }
 
@@ -784,7 +784,7 @@ impl FormControlState {
     /// attribute present at creation); clear it so `file.value = ""` does not
     /// leave that value observable to form submission (§4.10.22.4).
     pub fn clear_file_value(&mut self) {
-        self.value = Default::default();
+        self.value = elidex_plugin::DomString::default();
         self.update_char_count();
     }
 
@@ -802,7 +802,7 @@ impl FormControlState {
         let pos = self.safe_cursor_pos();
         if pos > 0 {
             let prev = util::prev_char_boundary(&self.value(), pos);
-            self.edit_value(prev..pos, &Default::default());
+            self.edit_value(prev..pos, &elidex_plugin::DomString::default());
             self.cursor_pos = prev;
             self.dirty_value = true;
             self.update_char_count();
@@ -817,7 +817,7 @@ impl FormControlState {
         let pos = self.safe_cursor_pos();
         if pos < self.value().len() {
             let next = util::next_char_boundary(&self.value(), pos);
-            self.edit_value(pos..next, &Default::default());
+            self.edit_value(pos..next, &elidex_plugin::DomString::default());
             self.dirty_value = true;
             self.update_char_count();
             true

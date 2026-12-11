@@ -595,7 +595,7 @@ fn number_bad_input() {
     assert!(!v.bad_input);
 
     // Empty is not bad_input (checked by required).
-    state.value = Default::default();
+    state.value = elidex_plugin::DomString::default();
     let v = validate_control(&state);
     assert!(!v.bad_input);
 }

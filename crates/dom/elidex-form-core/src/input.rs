@@ -49,7 +49,7 @@ pub fn form_control_key_input_action(
                     "Backspace" | "Delete" => {
                         // Delete selection.
                         let (start, end) = state.safe_selection_range();
-                        state.edit_value(start..end, &Default::default());
+                        state.edit_value(start..end, &elidex_plugin::DomString::default());
                         state.cursor_pos = start;
                         state.selection_start = 0;
                         state.selection_end = 0;
@@ -62,7 +62,7 @@ pub fn form_control_key_input_action(
                         let ch = k.chars().next().unwrap();
                         if !ch.is_control() {
                             let (start, end) = state.safe_selection_range();
-                            state.edit_value(start..end, &Default::default());
+                            state.edit_value(start..end, &elidex_plugin::DomString::default());
                             state.cursor_pos = start;
                             state.edit_value(
                                 state.cursor_pos..state.cursor_pos,
@@ -670,7 +670,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Backspace" => {
             if state.cursor_pos > 0 {
                 let prev = prev_char_boundary(&state.value(), state.cursor_pos);
-                state.edit_value(prev..state.cursor_pos, &Default::default());
+                state.edit_value(prev..state.cursor_pos, &elidex_plugin::DomString::default());
                 state.cursor_pos = prev;
                 state.update_char_count();
                 KeyAction::Consumed
@@ -681,7 +681,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
         "Delete" => {
             if state.cursor_pos < state.value().len() {
                 let next = next_char_boundary(&state.value(), state.cursor_pos);
-                state.edit_value(state.cursor_pos..next, &Default::default());
+                state.edit_value(state.cursor_pos..next, &elidex_plugin::DomString::default());
                 state.update_char_count();
                 KeyAction::Consumed
             } else {

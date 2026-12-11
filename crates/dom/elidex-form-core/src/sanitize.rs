@@ -272,18 +272,6 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         FormControlKind::DatetimeLocal => {
             Some(datetime::normalize_local_date_time(&state.value()).unwrap_or_default())
         }
-        // §4.10.11 `<textarea>`: the stored value is the element's API
-        // value = its raw value with newlines normalized (CRLF→LF, lone
-        // CR→LF).  Normalizing at every value-*establishment* site (the IDL
-        // `value` setter, parser child-text init, form reset — all via
-        // `settle_value`) makes `value` / `textLength` / `maxlength` and the
-        // shared selection conversion observe the API value for values set
-        // that way.  `setRangeText` is additionally folded in
-        // `replace_selection`.  The *interactive* edit paths (paste / IME) do
-        // NOT pass through here and still leave raw CRs in the value — folding
-        // them, with the coupled maxlength / `InputEvent` handling, is the
-        // follow-up `#11-textarea-edit-path-newline-normalization`.
-        FormControlKind::TextArea => None,
         // §4.10.5.1.14 Color: parse as a CSS color → opaque black on failure →
         // force opaque → `#rrggbb` lowercase (default Limited-sRGB-opaque path;
         // alpha/colorspace deferred to `#11-color-well-alpha-colorspace`).
@@ -291,7 +279,9 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         // No value sanitization algorithm: hidden, checkbox, radio, file,
         // submit/reset/image/button, and the remaining non-input kinds
         // (select / output / meter / progress).
-        FormControlKind::Hidden
+        // Textarea keeps its raw value; its API getter normalizes newlines.
+        FormControlKind::TextArea
+        | FormControlKind::Hidden
         | FormControlKind::Checkbox
         | FormControlKind::Radio
         | FormControlKind::File

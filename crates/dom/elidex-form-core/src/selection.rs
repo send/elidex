@@ -54,7 +54,7 @@ pub fn selected_text(state: &FormControlState) -> String {
 pub fn delete_selection(state: &mut FormControlState) -> String {
     let (start, end) = state.safe_selection_range();
     let deleted = state.value()[start..end].to_owned();
-    state.edit_value(start..end, &Default::default());
+    state.edit_value(start..end, &elidex_plugin::DomString::default());
     state.cursor_pos = start;
     state.selection_start = start;
     state.selection_end = start;
