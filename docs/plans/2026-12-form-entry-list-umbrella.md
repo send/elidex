@@ -1,11 +1,14 @@
 # Form の entry list の構築と form 送信経路の一本化 — program umbrella
 
-Status: **umbrella、draft 2 (R1.2)** (実装前。R0 `76c5f73b` に plan-review の Step 3.5 の決定 H1-H27、architect の
+Status: **umbrella、draft 2 (R1.3)** (実装前。R0 `76c5f73b` に plan-review の Step 3.5 の決定 H1-H27、architect の
 構造 review r1 (R-1、R-2、OQ-1 / OQ-3 の答え)、PM 1746 (OQ-2 / 4 / 5 の答え) を入れた。R1.1 は PM 1751 の
 2 つの決定: locked for reset を slice `fe2r` として入れる、OQ-6 を閉じる。R1.2 は R1.1 (`68f7ea04`) の full
 re-review の Step 3.5 の決定 J1-J27 と、PM 1754 (slot の文案の扱い: 登録する ID が決まった、§7.1)、PM 1755 (memo は
-分けずに進める。§5.3 の cell は per-PR plan を書く時にその plan へ出る) を入れた。改訂の履歴は §10)。
-Owner: L3 DOM/form。Base: origin/main `c6050081` (code の参照はすべてこの commit の file + symbol + 行)。
+分けずに進める。§5.3 の cell は per-PR plan を書く時にその plan へ出る) を入れた。R1.3 は R1.2 (`acb900aa`) の
+Step 4.5 (Axes 2 / 3 / 5) の決定 L1-L14 と、base の移動 (`c6050081` → `87e08848`、merge は `aaa0379d`) を入れた。
+改訂の履歴は §10)。
+Owner: L3 DOM/form。Base: origin/main `87e08848` (code の参照はすべてこの commit の file + symbol + 行。R1.3 で
+`c6050081` から移し、間の 7 commit が触った code の cite を引き直した: §8 M35)。
 書いた日: 2026-12-12。
 出発点は L3 の brief (PM 1715 の 3 slot を読んだ結果、edge-dense と判定) と PM 1739 の決定。
 本 memo は PR の切り方・依存・受け入れ条件・設計の骨格を決める。各 PR の plan は別 file に書き、それぞれ
@@ -35,8 +38,9 @@ algorithm*、XHR §4 *Interface FormData* の constructor (§9 の citation tabl
 | D10 | 再入の flag が 2 つとも無い | §4.10.22.3 step 2、step 5.1-5.2、§4.10.22.4 step 1-2、8 | 該当 state なし | `#11-form-requestsubmit-reentrancy-guard` |
 | D11 | `form.submit()` が何もしない | HTML §4.10.3 *The form element* の `submit()` (`#dom-form-submit`: submitted from submit() = true で §4.10.22.3 を呼ぶ) | `html_form_proto.rs:462` `native_form_submit` | `#11-form-navigation` の一部 |
 | D12 | 送信経路が 2 本あり、validation・submit event の submitter・formdata・sandbox・navigation がそれぞれ片方にしか無い | §4.10.22.3 は 1 つの algorithm | §1.4 の表 | 一部は各 slot、残りは台帳に無い |
-| D13 | button の type の Auto 状態を常に submit button と分類する | HTML §4.10.6 *The button element* | `elidex-form-core` `lib.rs:250` `from_tag_and_type_attr`、`html_button_proto.rs:281` | `#11-button-type-auto-state` (PM 1725) |
+| D13 | button の type の Auto 状態を常に submit button と分類する | HTML §4.10.6 *The button element* | `elidex-form-core` `lib.rs:251` `from_tag_and_type_attr`、`html_button_proto.rs:281` | `#11-button-type-auto-state` (PM 1725) |
 | D14 | `form.reset()` に「locked for reset」の flag が無い (`reset` の listener からの `form.reset()` が無限に再帰する)。reset の経路が 2 本 (VM と shell) あり、どちらも「form を reset する」algorithm を自分で組み立てる | HTML §4.10.3 の `reset()` の method steps 1-4、HTML §4.10.23 *Resetting a form* の reset step 1-2 | `html_form_proto.rs:583` `native_form_reset`、`form_input.rs:293` `handle_form_reset` (§8 M26) | 台帳に無い (R1.1: PM 1751 で本 umbrella の範囲。slot は作らない) |
+| D15 | (R1.3) textarea の entry が API value を送り、`wrap` が Hard の時の textarea wrapping transformation を当てない | §4.10.22.4 step 5.10 の「value of the field element」。textarea の value は HTML §4.10.11 *The textarea element* が「API value に textarea wrapping transformation を当てたもの」と定める | `submit.rs` の `collect_control_entry` の既定の腕 (`:426` が `fcs.api_value()` を読む)。transformation の実装は無い (§8 M37) | 台帳に無い。R1.3 で base を移して step 5.10 の読みを引き直した時に見つけた。`fe1` の範囲に入れた (§4 の最後の lens。範囲の追加なので PM に知らせる、§7.3) |
 
 D6 の「2 回入る」「別の form の control も入る」は code を読んだ結果で、実行して確かめていない (cargo は走らせて
 いない)。`fe1` の最初の red cell がこれを確かめる (§5.3)。
@@ -84,10 +88,10 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   なので、今は常に step 5.8.1 の枝に入る。step 5.8.2 はその slot が同じ 1 か所に足す。
   `File` の `bytes` は共有の `Arc<[u8]>` にする (VM の Blob の格納 `BlobData.bytes` と同じ型、`vm/host/blob.rs`):
   VM の entry を engine-independent な値にする変換は storage を共有し、bytes を複写しない (§3.1)。
-  `EntryValue::String` (NEW) が持つ型は、その head での `FormControlState.value` / `FormDataEntry.value` と同じ
-  DOMString の型 1 つである (base では `String`。未 merge の `origin/dom-text-characterdata` はこの 2 つを
-  `elidex_plugin::DomString` (planned) に替える。この型は base の crates には無く、その branch に在る)。entry list のための 2 本目の文字列型は作らない。どちらが先に着地しても
-  後の側が合わせる (§2 の外との交点)。 **[仕様: step 5.8]** **[原則: Ideal over pragmatic / One issue, one way]**
+  `EntryValue::String` (NEW) が持つ型は `elidex_plugin::DomString` である: base の `FormControlState.value` と
+  `FormDataEntry.value` が持つ DOMString の型 1 つ (#948 `87e08848` で着地した。R1.2 までは未 merge の branch の
+  予定として書いていた、§8 M39)。entry list のための 2 本目の文字列型は作らない (§2 の外との交点)。
+  **[仕様: step 5.8]** **[原則: Ideal over pragmatic / One issue, one way]**
   **[契約: `dependency-order.md` §4「CharacterData の格納と境界の演算」— DOMString の型は 1 つ、持ち主は
   `#11-dom-text-code-unit-fidelity`]**
 - **決定 Q1-e**: step 3 の「form owner が form である submittable element を tree order で」は、elidex-form の
@@ -109,17 +113,26 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   `#11-form-navigation` に残す (§7.2 H3)。 **[仕様: step 5.9 は「encoding の名前」]** **[原則: 設計優先]**
 - **決定 Q1-g**: step 5.1 の「disabled」は、form derived-state reconciliation の umbrella
   (`docs/plans/2026-07-form-derived-state-reconciliation.md` §3.1) が正準形と決めた pull の述語
-  `is_effectively_disabled(entity, dom)` (NEW: 本 umbrella の `fe1` か reconciliation の Slice 1 の、先に着地した方が
-  `elidex-form-core` に作る。base の crates には無い、§8 M15) で読む。定義は「自分の `disabled` 属性が在る、
-  または disabled な fieldset の子孫 (最初の legend の中を除く)」で、`Attributes` と tree だけを読み、
-  **`fcs.disabled` を読まない**。
+  `is_effectively_disabled(entity, dom)` (planned: その umbrella の Slice 1 が `elidex-form-core` に作る。base の
+  crates には無い、§8 M15) で読む。定義は「自分の `disabled` 属性が在る、または disabled な fieldset の子孫 (最初の
+  legend の中を除く)」で、`Attributes` と tree だけを読み、**`fcs.disabled` を読まない**。
+  **順序の辺を置く** (R1.3、L1。R1.2 までは「先に着地した方が述語を作る」と書いていた): その umbrella の
+  **Slice 1 が `fe1` より先に着地する**。Slice 1 は、述語の定義、`elidex-css` の `selector/matching.rs` の
+  `:disabled` / `:enabled` を述語に替えること、step 5.1 の読み手 (base の `collect_control_entry`) を述語に替える
+  ことを 1 つの PR で行う (その umbrella の §6 の Slice 1 の行。自分の `/elidex-plan-review` を通る)。理由はその
+  umbrella の §4.1 の spec-critical な束ね: step 5.1 の読み手は `:disabled` の切り替えと同じ PR で替え、「`:disabled` に
+  match する (greyed) のに送信される」release を作らない。`fe1` が先に述語を作って step 5.1 だけを pull にすると、
+  `:disabled` は `ElementState::DISABLED` (init の時の写し) を読んだままで、その束ねを本 umbrella が割ることになる。
+  `fe1` の用意ができた時に Slice 1 が未着地なら、同じ持ち主 (L3) が Slice 1 を先に、その umbrella の PR として着地
+  させる。step 5.1 の読み手の切り替えは Slice 1 のもので、`fe1` はその上に建つ: `collect_control_entry` を
+  `collect_entry_list` に置き換える時に、同じ述語の読みを保つ。本 umbrella は述語を作らない。
   R0 の `fcs.disabled || is_fieldset_disabled(entity, dom)` は誤りだった: fieldset からの push
   (`fieldset.rs` の `disable_descendants`、`init.rs` の `create_form_control_state`) が `fcs.disabled = true` を
-  書き、false に戻すのは自分の属性を見る reconciler の `"disabled"` の腕 (`reconciler.rs:240`) だけなので、
+  書き、false に戻すのは自分の属性を見る reconciler の `"disabled"` の腕 (`reconciler.rs:269`) だけなので、
   fieldset の disabled を外した後と、control を fieldset の外へ動かした後に `fcs.disabled` が true のまま残る
   (§8 M16)。保存した派生値を読まず、読む時に導く (PRED と同じ考え方)。
   本 umbrella が述語に乗せる読み手は、送信の algorithm が disabled を読む所の全部である (R1.2、J2):
-  - step 5.1 (`collect_entry_list`、`fe1`)。
+  - step 5.1 (`collect_entry_list`、`fe1`。述語への切り替えそのものは Slice 1、上)。
   - constraint validation の候補の判定 (`fe3`)。仕様は disabled な要素を constraint validation から外す (HTML
     §4.10.19.5: disabled なら barred from constraint validation。statically validate の step 3.1 が候補でない field を
     飛ばす)。base の判定 `is_constraint_validation_candidate` (`elidex-form-core` `validation/mod.rs`) は保存した
@@ -129,18 +142,29 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
     送信される。`fe3` は、この関数の中の disabled の読みを `is_effectively_disabled` の 1 つに替える。form の validation
     (step 5.4、form の `checkValidity` / `reportValidity`) と要素単位の読み手 (`validity`、`willValidate`、
     `validationMessage`、`checkValidity` / `reportValidity`) はすべてこの 1 つの関数を通るので、候補の判定の disabled の
-    読みは 1 回で揃う。これは reconciliation の umbrella の §4.1 の `validation/mod.rs` の行が Slice 2 に割り当てていた
-    collapse そのもので、先に着地した方が行う (§2 の外との交点、§7.4 の `fe3`)。
+    読みは 1 回で揃う。これは reconciliation の umbrella の §4.1 の `validation/mod.rs` の行が Slice 2 に割り当てている
+    collapse そのものである。**`fe3` がその読み手の切り替えを行う** (R1.3、L1。R1.2 の「先に着地した方が行う」を
+    直した)。束ねの条件は「`:disabled` が既に述語を読んでいる」ことで、Slice 1 → `fe1` → `fe2` → `fe3` の順が
+    それを満たす: `:disabled` に match しないのに候補でない、という向きの release を `fe3` は作らない。Slice 2 が
+    `fe3` より先に着地していれば、関数は既に述語を読んでいて `fe3` は何も足さない。`fe3` が先なら Slice 2 に残るのは
+    `radio.rs` と `init.rs` (§2 の外との交点、§7.4 の `fe3`)。
+    **Slice 1 と `fe3` の間に残る窓** (R1.3 で書いた): Slice 1 が step 5.1 を述語に替えた後、候補の判定が手書きの
+    OR の間は、init の後で fieldset の disabled を外した control が「entry は入る / 候補でないので validation を
+    通る」になる (base では「entry が入らない / 候補でない」)。script の `requestSubmit()` で `required` の空の
+    control が送信される窓で、閉じるのは `fe3` (か Slice 2)。窓を無くすには候補の判定の collapse を Slice 1 に束ねる
+    必要がある。それは reconciliation の umbrella の slice の切り方の変更なので、Slice 1 の plan が決める (§7.4 の
+    「reconciliation の Slice 1」の項)。どちらに決まっても本 umbrella の辺と `fe3` の cell は変わらない。
   - activation behavior の step 1 と default button (`fe5`)。
 
-  述語は `fe1` の時点で必ず在る (上の「先に着地した方が作る」) ので、`fe3` / `fe5` は条件なしにそれを読み、
+  述語は `fe1` の時点で必ず在る (Slice 1 が先に着地する) ので、`fe3` / `fe5` は条件なしにそれを読み、
   `fcs.disabled` を新しく読まない。push の削除、`ElementState::DISABLED` の writer、`fcs.disabled` の他の読み手
   (`radio.rs`、`init.rs`、shell) は reconciliation の umbrella の持ち分のまま動かさない (同 §4.1 の audit と §6 の
   Slice 1 / 2 / 5、shell の読み手は `#11-shell-effective-disabled-predicate-adoption`)。2 つ目の述語も 2 つ目の
   片づけの計画も作らない。
   **[仕様: HTML §4.10.19.5 の disabled の定義と barred、§4.10.21.2 statically validate step 3.1]**
   **[原則: ECS-native first (derived は query で導く) / One issue, one way (1 つの送信で disabled の読みは 1 つ。
-  既存の umbrella の正準形に乗る)]** **[測定: M15、M16]**
+  既存の umbrella の正準形に乗る。述語を作る PR も 1 つ: Slice 1)]** **[契約: reconciliation の umbrella §4.1 の
+  spec-critical な束ね。順序の辺は Slice 1 → `fe1`]** **[測定: M15、M16、M40]**
 - **決定 Q1-h**: step 5.6 (select) は single / multiple を分けず、同じ 1 つの枝で「selectedness が true で
   disabled でない option ごとに 1 entry」。今の single は `fcs.value` を送るので、option の無い select が空の
   entry を作る (code を読んだ結果)。「disabled でない option」は HTML §4.10.10 *The option element* の option の
@@ -270,7 +294,7 @@ base での 2 本の差 (brief §1 (c) を code で確かめ直した。sandbox 
 
 | | shell `handle_form_submit` (`form_input.rs:129`) | VM `native_form_request_submit` (`html_form_proto.rs:498`) |
 |---|---|---|
-| 入口 | submit button の click (`event_handlers.rs:150`)、Enter (`:573`) | script |
+| 入口 | submit button の click (`event_handlers.rs:150`)、Enter (`:575`) | script |
 | form の決め方 | `find_form_ancestor` (祖先だけ。`form` 属性を見ない) | receiver |
 | submitter の検査 | なし (Enter では text control を submitter として渡す) | `is_submit_button` / `is_form_owner` |
 | cannot navigate (§4.10.22.3 step 1、5.9、9) | なし | なし |
@@ -401,7 +425,8 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
   ある: N5 は driver の読みを F10r に替え、この method を trait から削る。N5 は着地の時期が決まっていない
   (IBP-sandbox の残りの node は driver 不在) ので、口を消す義務は slot で持つ (R1.2、J5): 文案は
   `handoff/l3/form-entry-list-slot-texts.md` の項 7 (ID の案 `#11-form-submit-sandbox-flags-sink-read`)。登録は
-  `fe4a` の着地の時で、N5 が先に着地していれば口を作らないので登録しない (§7.2 H16、§7.4 の `fe4a`)。method の
+  `fe4a` の着地の時で、N5 が先に着地していれば口を作らないので登録しない。Re-eval の日付は登録の時に PM が、登録の
+  日から数えて決める (R1.3、L4。§7.2 H16、§7.4 の `fe4a`)。method の
   doc comment には、消す持ち主が N5 であることと slot ID を書く。入口が flag を引数で渡す形 (`SubmitOptions` に入れる) は採らない — 入口ごとの渡し忘れが
   構造として残る。shell の `:132` の読みは `fe5` で消える。 **[仕様: step 3-4]**
   **[原則: Security by structure — 入口ごとの読み忘れを構造で無くす]** **[契約: architect r1 OQ-3]**
@@ -459,24 +484,31 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 - **決定 Q4-h (「文書が fully active か」の述語は engine-independent に 1 つ)**: Step 3.5 の H2。`cannot_navigate`
   (NEW、elidex-form) と `form_button_activation` の step 2 が読む。base の唯一の述語は VM host の
   `window_has_fully_active_document` (`window.rs`、`pub(super)`、本体は常に `true`: 単一文書の model。
-  comment が引く `#11-browsing-context-state-ecs-components` は B1 に fold 済み、§7.2 H17) で、elidex-form からは呼べない。
+  comment が引く `#11-browsing-context-state-ecs-components` は B1 の plan が req 5 で引き受けた slot、§7.2 H17) で、elidex-form からは呼べない。
   決定: 述語の定義を engine-independent な crate の `is_fully_active(dom, document)` (NEW) に移し、VM host の
   `window_has_fully_active_document` はそれを呼ぶだけにする。述語は 2 つに割らない (`window.rs` の doc の
   「single predicate」を保つ)。sink の method にはしない: 文書が fully active かは document の entity の事実で、
   engine に束縛された状態ではない (architect r1 の注 2: 新しく置くなら document の entity の事実で、HostData の
-  flag にしない)。置く crate と、本体が読む事実は `fe4a` の plan が決める — X36 の slice 1 (#954、base より後に
-  着地) が文書の状態を document の entity の component に置き始めたので、その着地の形を確かめて同じ場所を名指す
-  (§6 F5)。
+  flag にしない)。置く crate と本体が読む事実の第一候補は、X36 の slice 1 (#954 `08c066d8`、base に在る) が置いた
+  ものである (R1.3、L3): `elidex-ecs` の `dom/iframe_connection.rs` の marker component `NavigableDocument` が、
+  「この文書は navigable の文書である」を document の entity の上に engine-independent に持つ。型は非公開で、
+  書くのは `EcsDom` の method `activate_iframe_containers` の 1 つ (shell が pipeline を作る時に `pipeline.rs` から呼ぶ)。
+  DOMParser の文書、template の inert な文書、fragment の parse の throwaway の文書、clone された Document は
+  `EcsDom::create_document_node` / clone の道で作られ、marker を持たない (§8 M36)。`fe4a` の plan が確かめるのは、
+  この marker を `is_fully_active` が読む事実にできるか (公開の読みの口を 1 つ足す) である。書き手の一覧と、
+  できない時の枝は §6 F5。
   本体が答える範囲 (R1.2、J11。R1.1 の「本体が `true` のままなのは base と同じ」は 2 つの場合を分けていなかった):
-  - **browsing context の無い文書** (DOMParser / `createHTMLDocument` が作る文書、template の inert な文書) は
-    navigable の active document でないので fully active でない (HTML §7.3.3)。その中の form は自分の文書に connected
+  - **browsing context の無い文書** (DOMParser が作る文書、template の inert な文書。`createHTMLDocument` は base に
+    実装が無い: §8 M36) は navigable の active document でないので fully active でない (HTML §7.3.3)。その中の form は自分の文書に connected
     で、単一文書の model でも script から届く見込みである。本体が `true` だと、`fe4b` の後、その form の
     `requestSubmit()` が bound な文書の navigation を予約する — base の VM の経路は navigate しないので、本 umbrella が
     新しく作る誤りになる。したがって `fe4a` の `is_fully_active` は、この場合に false を返す形で着地させる
     (cell `fe4a-cannot-navigate-no-browsing-context`)。事実の読み方は `fe4a` の plan が確かめる (§6 F5)。
   - **navigable の active document だが fully active でない文書** (container が fully active でない child
     navigable、bfcache) は、文書ごとに pipeline が 1 つの今の model では表せない。この枝を本体が答えないまま着地する
-    場合の受け手は B1 の plan の §5 req 5 (§7.2 H17)。`fe4a` は `is_fully_active` の docstring にこの受け手を書く。
+    場合の受け手は `#11-browsing-context-state-ecs-components` (中身は B1 の plan の §5 req 1 と req 5、§7.2 H17)。
+    `fe4a` は `is_fully_active` の docstring にこの slot ID を書く (base の `window_has_fully_active_document` の
+    doc comment が引いている ID と同じ。R1.3、L3)。
 
   **[仕様: HTML §4.6.5 の cannot navigate、§7.3.3 fully active]**
   **[原則: Layering mandate / ECS-native first (文書の事実は entity の上)]**
@@ -509,8 +541,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
   起きない button になる。これは仕様どおりである (Auto 状態で form owner がある button は activation behavior の
   step 3.3 で return し、command の step に進まない。form owner が無い場合だけ step 4-5 に進む)。base の「送信する」は
   仕様に対する欠陥 (D13) で、互換のために残さない。form owner の無い button の command の機能 (step 4-5) の
-  受け手は `#11-invoker-commands` (PM 1754 で登録が決まった。文案は `handoff/l3/form-entry-list-slot-texts.md` の
-  項 4)。
+  受け手は `#11-invoker-commands` (PM 1754 で登録済み。台帳の同じ ID の行)。
 
 ### §1.6 隣の slot: member か接点か
 
@@ -522,21 +553,21 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 | `#11-button-type-auto-state` | **member** (`fe0` で閉じる) | §1.5 |
 | `#11-form-requestsubmit-reentrancy-guard` | **member** (`fe2` で constructing の marker と、構築の再入が null を返すこと。`fe4a` で requestSubmit の step 2 と firing の marker。`fe4a` で閉じる) | 2 つの flag は Q2 の決定そのもの。別にすると同じ component を 2 つの plan が定義する |
 | `#11-form-validation-snapshot-before-invalid-events` | **member** (`fe3` で閉じる)。PM 1739 の列挙に無い slot だったが、PM 1746 が member を認めた (§7.3 OQ-2) | Q4-f: driver が validation を呼ぶには algorithm が elidex-form に要る。移す時に仕様どおりに書けば閉じる |
-| `#11-implicit-submission-default-button-and-field-count` (Owner: Layout → **L3**、PM 1746。Layout への連絡は PM) | **member** (`fe5` で閉じる)。PM 1746 が認めた (§7.3 OQ-2) | slot の trigger (「`handle_form_submit` か form-submission algorithm に触る PR」) は **`fe1` で発火する** (`fe1` が `handle_form_submit` の entry list の作り方を替える。R1.2、J23: R1.1 は `fe5` と書いていた)。閉じるのは `fe5`: Enter が driver に渡す submitter を決めないと `fe5` は書けない (今は text control を submitter として渡しており、SubmitEvent.submitter に出てしまう) |
+| `#11-implicit-submission-default-button-and-field-count` (Owner: Layout → **L3**、PM 1746。Layout への連絡は PM。Re-eval は台帳の見出しで 2027-01-15) | **member** (`fe5` で閉じる)。PM 1746 が認めた (§7.3 OQ-2) | slot の trigger (「`handle_form_submit` か form-submission algorithm に触る PR」) は **`fe0` で発火する** (R1.3、L10: `fe0` は `build_form_submission` の中の submit button の判定 (`submit.rs:160`) を `is_submit_button` に替える。これは form-submission algorithm に触る PR である。R1.2 は `fe1`、R1.1 は `fe5` と書いていた)。閉じるのは `fe5`: Enter が driver に渡す submitter を決めないと `fe5` は書けない (今は text control を submitter として渡しており、SubmitEvent.submitter に出てしまう) |
 | `#11-form-navigation` | **一部 member、残りは接点** | member: `requestSubmit` / `submit()` が tail に届くこと (Q4-c)、step 1 / 5.9 / 9 の cannot navigate、`submit()` 経由の §4.10.22.3 step 4 (IBP-sandbox memo が A96 としてこの slot に付けた義務)。script の入口の分は `fe4a` (cannot navigate、step 4) と `fe4b` (tail に届くこと) で入る。shell の click の経路で cannot navigate が効くのは `fe5` (その経路が driver を通る時) で、A96 の義務が全部の入口で解けるのも `fe5` (R1.2、J20)。PM 1746 が slot を狭める案を認めた (§7.3 OQ-4)。接点 (slot に残る): multipart / text/plain の encoder、step 6 の encoding の選択、target / noopener / navigable の選択 (step 18-23)、scheme の表 (step 26 の http(s) 以外)、historyHandling、planned navigation の task の厳密な扱い。slot の本文の書き換えは §7.4 |
-| `#11-form-owner-ecs-component` | **接点**。step 3 の tree order は**この slot の facet** | 下の「step 3 の結論」。slot の trigger (「form-owner の関連づけに触る次の PR、または L3 の form の program の次の slice」) は `fe1` で発火する: 記録と Re-eval の再設定は `fe1` の landing (§7.4。R1.2、J23) |
+| `#11-form-owner-ecs-component` | **接点**。step 3 の tree order は**この slot の facet** | 下の「step 3 の結論」。slot の trigger (「form-owner の関連づけに触る次の PR、または L3 の form の program の次の slice」) は、本 umbrella の最初の slice である `fe0` で発火する (R1.3、L10。R1.2 は `fe1` と書いていた。reconciliation の Slice 1 が `fe0` より先に着地すれば、それも L3 の form の program の slice なので、そちらの着地で発火する): 記録は最初に着地した方の landing、Re-eval の再設定は umbrella の承認の時 (§7.4) |
 | `#11-input-image-state` | **接点** | step 5.2 (image button の座標の entry) と step 11.4 は、Image Button の kind (`#11-input-type-keyword-state-mapping`: 今は `image` が TextInput に落ちる) と selected coordinate (描画と pointer の位置) が前提。entry list の軸ではなく input の状態の program。`fe1` は step 5.2 の位置に slot ID 付きの comment を置き、分岐は足さない。今の誤り (`type=image` が text として entry を作る) はその 2 slot が受ける |
 | `#11-input-file-shell-staging` | **接点** | 選ばれた file の list が無い。`fe1` の `EntryValue::File` が step 5.8.2 の受け口になる (Q1-d) |
 | `#11-element-internals` | **接点** | step 5.3 (form-associated custom element) は `ElementInternals` が無いので到達しない (§8 M7)。`collect_entry_list` の step 5.3 の位置に slot ID を書く |
 | `#11-select-value-split-sot` | **接点** | step 5.6 の selectedness の出所 (Q1-h) |
-| `#11-validation-ui` | **接点** | interactive validation の step 3 (利用者への報告)。`fe3` は「未処理の invalid control の list」を戻り値で渡すところまで。`validationMessage` の文言の stub も同じ slot の facet (Q4-f)。ID は roadmap の行 (`m4-12-platform-gap-roadmap.md` の Form validation popup UI の行) に在り、台帳の本文は PM 1754 で登録が決まった (文案の file の項 5) |
-| `#11-textarea-defaultvalue-textcontent-reconciliation` | **接点** | textarea の値が子の text の変更に追従しない (reconciler が childList / characterData を購読しない)。step 5.10 は `fcs.value` を読むので、script が子の text を書き換えた dirty でない textarea は古い値を送る。`fe1` は読む場所 (step 5.10) を 1 か所にするだけで、値の追従は slot のまま。`fe1` の cell は textarea の値を script で子の text から変えない |
-| `#11-fieldset-disabled-dynamic-insert`、`#11-shell-effective-disabled-predicate-adoption` (form derived-state reconciliation の umbrella) | **接点** | Q1-g。送信の algorithm が disabled を読む所 (step 5.1 = `fe1`、validation の候補の判定 = `fe3`、activation と default button = `fe5`) を pull の述語にする。push の削除と他の読み手はその umbrella |
+| `#11-validation-ui` | **接点** | interactive validation の step 3 (利用者への報告)。`fe3` は「未処理の invalid control の list」を戻り値で渡すところまで。`validationMessage` の文言の stub も同じ slot の facet (Q4-f)。ID は roadmap の行 (`m4-12-platform-gap-roadmap.md` の Form validation popup UI の行) に在り、台帳の本文は PM 1754 で登録済み (§8 M38) |
+| `#11-textarea-defaultvalue-textcontent-reconciliation` | **接点でなくなった** (R1.3、L8) | R1.2 までの前提 (textarea の値が子の text の変更に追従しない) は、#948 `87e08848` で無くなった: reconciler は Insert / Remove / TextChange / ReplaceData で `sync_child_text` (`reconciler.rs:67`) を呼び、dirty でない textarea の値と default value を子の text に合わせる (HTML §4.10.11 の children changed steps。§8 M39)。`fe1` の cell の制約 (textarea の子の text を script で変えない) は外し、追従を読む cell `fe1-textarea-child-text` を足した。台帳の行は open のまま (Re-eval 2026-12-16、Owner L3 + DOM-Codex、PM 1370) で、#948 の着地は反映されていない: 行の扱いは PM (§7.4 の承認の時の項) |
+| `#11-fieldset-disabled-dynamic-insert`、`#11-shell-effective-disabled-predicate-adoption` (form derived-state reconciliation の umbrella) | **接点 + 順序の辺** (R1.3、L1) | Q1-g。送信の algorithm が disabled を読む所 (step 5.1 = `fe1`、validation の候補の判定 = `fe3`、activation と default button = `fe5`) を pull の述語にする。述語を作るのと step 5.1 の読み手の切り替えはその umbrella の Slice 1 で、`fe1` より先に着地する。push の削除と他の読み手もその umbrella |
 | `#11-vm-call-depth-guard` (`docs/plans/2026-11-vm-stack-safety-guard.md`) | **接点** | listener からの再入が release build で abort に届く (§3.1)。flag が閉じる再入と、guard が受ける再入の区別は §3.1 |
 | `#11-vm-host-synthetic-dom-event-dispatch` (A2c) | **接点** | VM の中で UA の event を作って dispatch する道 (§2 の外との交点)、`click()` の method (Q4-g) |
-| `#11-dom-text-code-unit-fidelity` (DOM-Codex) | **接点** | `EntryValue::String` の型 (Q1-d、§2 の外との交点) |
+| `#11-dom-text-code-unit-fidelity` (DOM-Codex) | **接点** | `EntryValue::String` の型 (Q1-d、§2 の外との交点)。slot の PR 1 は #948 で着地済みで、型は base に在る。台帳の行は open のまま (text-characterdata の umbrella の残りの PR、Re-eval 2026-12-31) |
 | `#11-form-state-script-write-no-redraw`、受け手の `#11-ecs-component-write-capability` (L3、PM 1403 / 1407) | **接点** (R1.2、J21) | 前者は `form.reset()` の VM の経路を、版を上げずに `FormControlState` を書く site に挙げる。`fe2r` / `fe5` は reset の入口を動かすが、書き手は elidex-form の `reset_form` のまま (PM 1407 の「`FormControlState` の書き込みは form の crate の操作」と同じ向き) で、版の合図は足さない。site の一覧の直しは §7.4、可視性は Q2-b、§2 の外との交点 |
-| `#11-invoker-commands` (PM 1754 で登録が決まった) | **接点** | `command` / `commandfor` の機能 (§1.5、§7.2 H11) |
+| `#11-invoker-commands` (PM 1754 で登録済み) | **接点** | `command` / `commandfor` の機能 (§1.5、§7.2 H11) |
 | `#11-input-files-idl-applicability` | **触れない** | files の IDL getter の適用条件。entry list は読まない (brief §4 の確認どおり) |
 
 **step 3 の tree order と `#11-form-owner-ecs-component` の関係 (PM 1739 の問い) — 結論: facet である。**
@@ -594,7 +625,8 @@ R1.1 で reset (`fe2r`) を入れたが軸は増やさない (15 組の表の後
 - **PATH** — 入口 (requestSubmit / submit() / ctor / shell の click / Enter / script 由来の click) と、driver・sink・
   tail の層。
 - **PRED** — 読む時に導く 2 つの関係: submit button の述語 (§1.5) と form owner の列挙 (Q1-e)。disabled の述語
-  (Q1-g) は reconciliation の umbrella の持ち物で、本 umbrella は読み手として乗るだけなので軸に数えない。
+  (Q1-g) は reconciliation の umbrella の持ち物で、本 umbrella は読み手として乗るだけなので軸に数えない (R1.3: 述語を
+  作るのもその umbrella の Slice 1 で、`fe1` より先に着地する)。
 - **NAV** — navigation の予約 (Q4-c): form ごとの `PlannedNavigation`、文書ごとの task、engine → shell の口の順序、
   寿命。
 
@@ -616,14 +648,14 @@ R1.1 で reset (`fe2r`) を入れたが軸は増やさない (15 組の表の後
 | CONTENT × FLAG | 再入した構築は step 1 で DOM を読む前に null を返す。途中まで作った list は存在しない。flag は form ごとなので、別の form の構築は妨げない | `fe2`: `fe2-ctor-reentrant-invalidstate`、`fe2-ctor-other-form-ok` |
 | CONTENT × EVENT | list は step 5 で作り終える。listener の DOM の変更は入らず、`event.formData` への変更だけが §4.10.22.4 step 9 の clone で入る。`EntryValue` ↔ VM の値の変換は往復で値を保ち、File は object を保つ | `fe2`: `fe2-listener-dom-mutation-not-reflected`、`fe2-ctor-listener-append-reflected`、`fe2-ctor-file-identity` |
 | CONTENT × PATH | 5 つの入口はすべて同じ構築を通り、submitter の渡し方だけが違う (ctor: 検査した引数 / requestSubmit: 検査した引数、無ければ form 自身 = submitter なし / submit(): form 自身 / click: その button / Enter: default button への click、または form 自身)。`encoding` は tail の serializer が使うものと同じ値 (今は UTF-8)。File の entry を name-value の組にする変換 (§4.10.22.6) は tail が持つ | `fe1`: `fe1-requestsubmit-submitter-entry`、`fe1-ctor-submitter-entry`、`fe1-shell-click-submitter-entry` (shell の旧経路が `fe1` の時点で同じ純関数を通る)。`fe4b`: `fe4b-navigate-intent-entries`。`fe5`: `fe5-click-submitter-entry` |
-| CONTENT × PRED | step 5.1 の「button だが submitter でない」は「button か」(submit / reset / button / Auto のどの状態でも) を問い、submit button の述語を使わない。submitter として渡せるかは述語が決める。step 3 と reset と validation と default button は同じ `form_owned_controls` を読む | `fe1`: `fe1-other-button-omitted`、`fe1-tree-order-external`、`fe1-reset-external-control`。`fe3`: `fe3-validate-external-control` |
+| CONTENT × PRED | step 5.1 の「button だが submitter でない」は「button か」(submit / reset / button / Auto のどの状態でも) を問い、submit button の述語を使わない。submitter として渡せるかは述語が決める。step 3 と reset と validation と default button は同じ `form_owned_controls` を読む。step 5.10 の textarea の値は、reconciler が子の text に合わせた値に wrapping transformation を当てたもの (D15) | `fe1`: `fe1-other-button-omitted`、`fe1-tree-order-external`、`fe1-reset-external-control`、`fe1-textarea-child-text`、`fe1-textarea-wrap-hard`。`fe3`: `fe3-validate-external-control` |
 | FLAG × EVENT | flag は script が走る前に立ち、走り終えた後に下りる。sink が error を返す出口でも下りる。listener からの再入: ctor は InvalidStateError、requestSubmit は黙って戻る (constructing なら step 2、firing なら step 5.1)、submit() は constructing の時だけ戻り firing では戻らない (step 5 全体を飛ばすため) | `fe2`: `fe2-flag-cleared-after-listener-throw`、elidex-form の unit `fe2-unit-flag-cleared-on-sink-error`、`fe2-requestsubmit-in-formdata-terminates` (`fe2` から `fe4a` の前までは、内側の構築が null を返して止まる。step 2 どおり黙って戻るのは `fe4a`、§5.1)。`fe4a`: `fe4a-requestsubmit-reentrant-in-formdata`、`fe4a-reentrant-in-submit-listener`、`fe4a-reentrant-in-invalid-listener`、`fe4a-submit-method-in-submit-listener`、`fe4a-flag-cleared-on-validation-failure`、`fe4a-flag-cleared-on-cancel` |
 | FLAG × PATH | flag は ECS の entity 上にあるので、script の入口と shell の入口が同じ state を見る。VM の表に置くと shell 側の code や unbind の後の読み手から見えない。marker は clone されず、despawn で消える | `fe2`: `fe2-clone-not-flagged`。`fe4a`: elidex-form の unit `fe4a-unit-submit-while-constructing` (driver の step 2 は入口に依らない: test sink の `fire_formdata` の中から同じ form に `submit_form` を呼ぶ)。shell の入口が marker の立っている間に走る道は、本 umbrella の後も無い見込みである (R1.2、J6): marker は立てた関数が戻る前に必ず下り (FLAG の invariant)、shell の入口は turn の境界でだけ走り、script 由来の click は activation に届かない (Q4-g)。だから shell の入口の integration の cell は置かず、「shell の入口は必ず driver を通る」を構造の `fe5-single-shell-activation-site` で守る。listener の実行中に shell の入口へ届く道 (入れ子の event loop) が在るかは `fe5` の plan が確かめ、在れば cell `fe5-click-while-constructing` をその plan が足す (§6 F13)。P1 が activation の機構を入れた後は `click()` で届くようになり、その cell は P1 の側。`fe2` から `fe5` の前まで、shell の旧経路は marker を読まない (base と同じ。§5.1 の経路の表) |
 | FLAG × PRED | 交点なし。flag は form の事実で、2 つの述語はどちらも flag を読まない。form が別の文書に adopt されても marker は entity と一緒に動く | — |
 | EVENT × PATH | script が stack にある入口 (API) と無い入口 (shell) で microtask checkpoint の位置が違う: shell の入口では listener の callback ごとに checkpoint が走り (HTML §8.1.4.4 の *clean up after running script*)、API の入口では外側の script が終わるまで走らない。shell の入口は 1 つの bracket の中で 3 種の event を発火する。listener の例外は report されて algorithm を止めない | `fe4a`: `fe4a-microtask-order-api`。`fe5`: `fe5-microtask-order-shell`。前提の事実 (§6 F4) が否定だった時の受け手は §6 の F4 の行 |
 | EVENT × PRED | `submit` の listener が submitter を変える (name を消す、disabled にする、type を変える、form の外へ動かす) と、その後の step は変えた後の状態を読む: §4.10.22.4 (constructing the entry list) の step 5 (5.1 の entry の有無) と、§4.10.22.3 (form submission algorithm) の step 10-19 (`formmethod` 等の gate) は live に述語を読む | `fe4a`: `fe4a-submitter-disabled-in-submit-listener`。`fe4b`: `fe4b-submitter-retyped-in-submit-listener` |
 | PATH × PRED | shell の activation は「kind が SubmitButton で、祖先に form がある」ではなく「submit button の述語が真で、form owner がある」で決まる (HTML §4.10.6 の activation behavior step 3)。default button は `form_owned_controls` の中で tree order の最初の submit button | `fe0`: `fe0-click-commandfor-button-no-submit`。`fe5`: `fe5-click-external-button`、`fe5-enter-default-button`、elidex-form の unit `fe5-unit-button-activation`、`fe5-unit-implicit-submission`、構造の `fe5-single-shell-activation-site` |
-| NAV × CONTENT | 予約が運ぶ entry list は step 7-9 で確定したもの (listener の `event.formData` への変更を含む)。task が走るまでの間の DOM の変更は入らない。File の entry は `into_submission_entries` で engine-independent な値になってから component に入る (component は VM の `ObjectId` を持たない) | `fe4b`: `fe4b-navigate-intent-entries`、`fe4b-dom-change-after-submit-not-in-intent` |
+| NAV × CONTENT | 予約が運ぶ entry list は step 7-9 で確定したもの (listener の `event.formData` への変更を含む)。task が走るまでの間の DOM の変更は入らない。File の entry は `into_submission_entries` で engine-independent な値になってから component に入る (component は VM の `ObjectId` を持たない)。その変換は Blob の bytes を複写せず、同じ `Arc` を共有する | `fe4b`: `fe4b-navigate-intent-entries`、`fe4b-dom-change-after-submit-not-in-intent`、構造の `fe4b-file-entry-shares-blob-bytes` (R1.3、L6) |
 | NAV × FLAG | 交点なし。2 つの flag は plan to navigate の前に下りている (constructing は §4.10.22.4 step 8、firing は §4.10.22.3 step 5.7)。task は flag を読まない | — |
 | NAV × EVENT | task は、積んだ script と、その microtask が終わった後に走る。`submit` / `formdata` の listener が form を外すと予約は作られない (§4.10.22.3 step 5.9 / 9)。予約の後、task の前に form が文書から外れても task は navigate する (cannot navigate の検査は §4.10.22.3 step 9 が最後で、plan to navigate の task の本体 (step 4.1-4.2) は再検査しない) | `fe4b`: `fe4b-intent-after-script-and-microtasks`、`fe4b-detach-after-plan-still-navigates`。`fe4a`: `fe4a-cannot-navigate-detach-in-submit`、`fe4a-cannot-navigate-detach-in-formdata` |
 | NAV × PATH | どの入口 (requestSubmit / submit() / shell の入口) も同じ予約を通る。同じ form の 2 回目の送信は前の予約を置き換え、別の form の予約は残る。engine → shell の口は 1 つで、`location.assign` との前後は呼び出しの順に依らず form の navigation が後に始まる。shell の入口 (`fe5`) は bracket の終わりで task を drain してから戻るので、intent は同じ turn の drain に載る。`fe4b` と `fe5` の間、shell の旧経路は予約を通らず同期に navigate する (§5.1) | `fe4b`: `fe4b-same-form-twice-last-only`、`fe4b-two-forms-both-planned`、`fe4b-submit-then-location-assign`、`fe4b-location-assign-then-submit`、elidex-form の unit `fe4b-unit-planned-navigation-replace`。`fe5`: `fe5-click-intent-same-turn` |
@@ -643,7 +675,8 @@ R1.1 で reset (`fe2r`) を入れたが軸は増やさない (15 組の表の後
 | RESET × PRED | reset する form は `form_button_activation` が form owner から決める (祖先の form を別に探さない)。reset される control は `form_owned_controls` | `fe1`: `fe1-reset-external-control`。`fe5`: `fe5-click-external-reset-button`、elidex-form の unit `fe5-unit-button-activation` |
 | RESET × NAV | 交点なし。仕様の reset は planned navigation に触れない: reset は予約を読まず、外さない。予約が運ぶ entry list は確定済みなので、予約の後の reset は送信内容を変えない (`fe4b-dom-change-after-submit-not-in-intent` と同じ機構) | — |
 
-umbrella の外との交点 (どれも順序の辺は置かない。先に着地した方が作り、後の方が合わせる):
+umbrella の外との交点。順序の辺は 1 つだけ置く (R1.3、L1): reconciliation の umbrella の Slice 1 → `fe1`。ほかの行は
+辺を置かない (先に着地した方が作り、後の方が合わせる):
 
 | 相手 | 交点 | 扱い |
 |---|---|---|
@@ -652,10 +685,10 @@ umbrella の外との交点 (どれも順序の辺は置かない。先に着地
 | tree-model program の slice `tf` (同 umbrella §2 UP-T × FORM、§5 の `tf` の行) | form association の climb を tree の climb にする (上向き): `find_form_ancestor`、`find_dialog_ancestor`、fieldset の disabled (`is_fieldset_disabled`)、option / optgroup (`is_option_disabled`)、select の祖先 | 本 umbrella はこれらの climb の中身に触れない: 前向きの読みは `resolve_form_owner` 経由だけ (Q1-e の契約 (ii)) で、`find_form_ancestor` の呼び出しを増やさないので、`tf` の書き換えの対象は増えない。step 11 の dialog (`fe4a`) は既存の `find_dialog_ancestor` を呼ぶ。本 umbrella の cell は、shadow tree をまたぐ上向きの climb に依らない形で書く (control を shadow tree の中に置くのは上の `fe1-shadow-tree-control-excluded` だけで、これは下向きの walk が決める) ので、`tf` の前後で期待値は同じ。form-owner slot の trigger の記録は `tf` の plan が行う (tree-model umbrella §7.1 の `#11-form-owner-ecs-component` の行)。本 umbrella は `fe1` の landing で slot の本文を直すだけ (§7.4) |
 | `#11-form-owner-ecs-component` | 前向きの解決 | §1.6、Q1-e の契約 3 つ |
 | canonical-focus の A2c (`#11-vm-host-synthetic-dom-event-dispatch`、`dependency-order.md` X23 の左端) | A2c は VM の `focus()` が `focusing_steps` を走らせるために、「engine に依らない steps + VM の中の dispatch」と「shell の入口から engine の steps を呼ぶ道」を要る。`fe2` はその最初の実装 (VM が実装した sink を通して UA の event object を作り dispatch する)、`fe5` は「shell の入口 → `HostDriver` の入口 + bracket → VM の sink」を作る | architect r1 R-2。VM の中で UA の event を作って dispatch する道と、shell の入口から engine の steps を呼ぶ道は、`fe2` / `fe5` が作るものを A2c が使う (A2c が先に着地した場合は逆)。sink の trait は steps ごとに別でよい (`FormEventSink` と `FocusEventSink`)。揃えるのは VM の中の dispatch の道と shell からの入口の形で、focus 専用・form 専用の 2 つ目の形を作らない |
-| `#11-dom-text-code-unit-fidelity` の PR 1 (DOM-Codex、未 merge の `origin/dom-text-characterdata`) | その PR は `FormDataEntry.value` と `FormControlState.value` を `elidex_plugin::DomString` に替える (`submit.rs`、`elidex-form-core` `lib.rs`、`form_data.rs` の `populate_form_data_from_form`)。`fe1` は同じ struct と同じ関数を書き換える | `EntryValue::String` はその head の DOMString の型を持つ (Q1-d)。その PR が先なら `fe1` は `EntryValue::String(elidex_plugin::DomString)` で書き、`fcs.api_value()` を読む。`fe1` が先ならその PR が `EntryValue::String` の中身を替える (`FormDataEntry.value` を替えるのと同じ変更)。VM の entry 型との変換 (`into_submission_entries`、`fire_formdata` の入口) の lossy な変換点は、その slot が名前を付けた変換だけを使い、新しい変換を作らない。その branch (R1.2 で見た head は `e6f41f07`) は型のほかに 2 つを変える (J25): reconciler が子の挿入・削除・text の変更で `sync_child_text` (その branch に在り、base には無い) を呼び、textarea の値と default value を子の text に追従させる (§7.2 H14 の前提が、その着地で変わる: `fe1` の cell が textarea の子の text を script で変えないという制約は、その後は要らなくなる)。option の値は `option_value_string` の 1 つから作り、option の表示の label を子の text / `label` 属性の変更で更新する。step 5.6 / 5.10 が読む場所 (`fcs.options[]`、`fcs.value`) は変わらないので、`fe1` の読み手の形は同じ |
-| form derived-state reconciliation (`docs/plans/2026-07-form-derived-state-reconciliation.md`、L3) | disabled の pull の述語 `is_effectively_disabled` と、push / `fcs.disabled` の片づけ | Q1-g。述語は先に着地した方が同じ signature・同じ crate (`elidex-form-core`) に作る。step 5.1 の読み手はその umbrella の audit (§4.1 の `collect_control_entry` の行) が Slice 1 に割り当てていたもの: `fe1` が先ならその行は `fe1` で済み、Slice 1 が先なら `fe1` は新しい `collect_entry_list` でも同じ述語を読む。constraint validation の候補の判定 (`is_constraint_validation_candidate` の手書きの OR) は、同じ audit の `validation/mod.rs` の行が Slice 2 に割り当てていた collapse で、`fe3` が先ならその行は `fe3` で済み、Slice 2 が先なら `fe3` は何も足さない (R1.2、J2) |
+| `#11-dom-text-code-unit-fidelity` の PR 1 (DOM-Codex。**#948 `87e08848` で着地済み**、R1.3 の L8。R1.2 までは未 merge の branch として書いていた) | その PR は `FormDataEntry.value` (`submit.rs:254`) と `FormControlState.value` (`elidex-form-core` `lib.rs:376`) を `elidex_plugin::DomString` に替えた。`fe1` は同じ struct と同じ関数を書き換える | `EntryValue::String(elidex_plugin::DomString)` で書く (Q1-d)。step 5.10 の読みの出発点は base と同じ `fcs.api_value()` (`elidex-form-core` `text_value.rs`。textarea はそこに wrapping transformation を当てる、D15)。lossy な変換は base に在る名前の付いた 1 つ `DomString::to_scalar` だけを使い、新しい変換を作らない: base の `populate_form_data_from_form` は VM の文字列に intern する所でそれを呼んでいる。`fe1` がこの関数を書き換える時に、code unit を保つ道 (textarea の `value` getter が使う `intern_utf16`) に替えられるかは `fe1` の plan が確かめる (§6 F16)。その PR は型のほかに 2 つを変えた (R1.2 の J25 を着地の事実に直した): reconciler が子の挿入・削除・text の変更で `sync_child_text` を呼び、textarea の値と default value を子の text に追従させる (§7.2 H14 の前提は無くなった)。option の値は `option_value_string` の 1 つから作り、option の表示の label を子の text / `label` 属性の変更で更新する (`refresh_ancestor_labels`)。step 5.6 / 5.10 が読む場所 (`fcs.options[]`、`fcs.value`) は変わっていないので、`fe1` の読み手の形は R1.2 と同じ |
+| form derived-state reconciliation (`docs/plans/2026-07-form-derived-state-reconciliation.md`、L3。Slice 0a / 0b は着地済み、Slice 1 は未着地: §8 M40) | disabled の pull の述語 `is_effectively_disabled` (planned) と、push / `fcs.disabled` の片づけ | Q1-g。**順序の辺: Slice 1 → `fe1`** (R1.3、L1)。述語を作るのも、step 5.1 の読み手 (その umbrella の §4.1 の `collect_control_entry` の行) を `:disabled` と同じ PR で述語に替えるのも Slice 1 で、`fe1` は新しい `collect_entry_list` で同じ述語の読みを保つ。`:disabled` と送信が同じ答えになることは `fe1-disabled-pseudo-entry-agree` が、`:disabled` と候補の判定が同じ答えになることは `fe3-fieldset-undisabled-candidate` が守る。constraint validation の候補の判定 (`is_constraint_validation_candidate` の手書きの OR) は、同じ audit の `validation/mod.rs` の行が Slice 2 に割り当てている collapse で、`fe3` が行う (束ねの条件は Slice 1 が着地済みであること。Slice 2 が先なら `fe3` は何も足さない)。Slice 1 と `fe3` の間の窓は Q1-g。その umbrella の本文の直し (§8 の test plan の行が step 5.1 を Slice 2 と書いている) は §7.4 |
 | `#11-ecs-component-write-capability` の program (L3。PM 1407 の裁定: 書き込みは component を定義する crate の意味のある操作を通し、最終形は可視性) と `#11-form-state-script-write-no-redraw` | 本 umbrella が足す 4 つの component (marker 3 つと `PlannedNavigation`) の single writer。`fe2r` / `fe5` が動かす reset の入口 (後者の slot が site に挙げる `form.reset()` の VM の経路) | R1.2、J21。4 つの型は elidex-form の外に公開しない (Q2-b): 裁定の最終形を最初から満たし、trip-wire の allowlist に行を足さない。検査は slice ごとの構造の cell (`fe2-marker-not-public`、`fe2r-single-marker-writer`、`fe4a-marker-not-public`、`fe4b-plan-not-public`) で、compile-fail で証明する形はその program が決めたものに後から合わせる (受け手は同 slot)。`FormControlState` の書き込みは本 umbrella では増えない: reset の書き手は `reset_form` (elidex-form) のままで、`fe2r` の後は VM host が、`fe5` の後は shell が、それを直接呼ばなくなる。版の合図 (`rev_version`) を足すのはその program で、本 umbrella は site の一覧を直す landing item を出す (§7.4 の `fe2r` / `fe5`) |
-| X35 の PR-2 / X36 の slice 2 (`dependency-order.md`、`docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`、`docs/plans/2026-12-nested-document-visibility-changes.md`) | 文書ごとの task の持ち方 (`pending_tasks` の variant、破棄で document の task を捨てる) | Q4-c の 4。`fe4b` は variant を 1 つ足すだけで、queue も破棄の処理も足さない |
+| X35 の PR-2 / X36 の slice 2 (`dependency-order.md`、`docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`、`docs/plans/2026-12-nested-document-visibility-changes.md`) | 文書ごとの task の持ち方 (`pending_tasks` の variant、破棄で document の task を捨てる) | Q4-c の 4。`fe4b` は variant を 1 つ足すだけで、queue も破棄の処理も足さない。X36 の slice 1 は #954 で着地済み: 文書の entity の component (`DocumentVisibility`、`NavigableDocument`) は `fe4a` の `is_fully_active` の置き場の第一候補 (Q4-h、§6 F5) |
 | VM stack safety guard (`#11-vm-call-depth-guard`、`docs/plans/2026-11-vm-stack-safety-guard.md`) | listener から同じ algorithm に再入する経路の深さ | §3.1。flag が閉じない再入は guard が受ける。sink 経由の新しい native → JS の入口が guard の check 点 CP-1 (`VmInner::with_call_mode`) を通ることは `fe2` / `fe2r` / `fe3` / `fe4a` の plan の確認事項 (§6 F9) |
 
 ## §3. Spec coverage map
@@ -669,7 +702,7 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 |---|---|---|---|---|---|
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 1-2, 8 | constructing の flag: 立っている → null / 立てる / 下ろす | `construct_entry_list` (NEW)、marker (`fe2`) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 3 | form owner が form の submittable を tree order で | `form_owned_controls` (NEW) (`fe1`) | ✓ | yes |
-| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.1 | datalist 祖先 / disabled (自分の属性・fieldset、付ける向きと外す向き) / button で submitter でない / 未 check の checkbox・radio | `collect_entry_list` (NEW)、`is_effectively_disabled` (NEW、Q1-g) (`fe1`) | ✓ | yes |
+| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.1 | datalist 祖先 / disabled (自分の属性・fieldset、付ける向きと外す向き) / button で submitter でない / 未 check の checkbox・radio | `collect_entry_list` (NEW)、`is_effectively_disabled` (planned: reconciliation の Slice 1、Q1-g) (`fe1`) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.2 | Image Button | 分岐を足さない (`#11-input-image-state`) | ✗ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.3 | form-associated custom element | 到達しない (`#11-element-internals`) | ✗ | no |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.4-5.5 | name が無い・空 → continue | `collect_entry_list` (`fe1`) | ✓ | yes |
@@ -677,7 +710,8 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.7 | checkbox / radio: value 属性、無ければ "on" | `collect_entry_list` (既存の挙動を保つ) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.8 | file: 5.8.1 空の File / 5.8.2 選ばれた file | 5.8.1 は `EntryValue::File` (NEW) (`fe1`)、5.8.2 は `#11-input-file-shell-staging` | ✗ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.9 | hidden で name が `_charset_` (ASCII case-insensitive) | `collect_entry_list` (`fe1`) | ✓ | yes |
-| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.10 | それ以外: field の value | `collect_entry_list` (`fe1`) | ✓ | yes |
+| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.10 | それ以外: field の value (textarea は下の §4.10.11 の行) | `collect_entry_list` (`fe1`) | ✓ | yes |
+| WHATWG HTML §4.10.11 The textarea element | value、textarea wrapping transformation step 1 | `wrap` が Hard: 各行が cols 文字以下になるよう LF を入れる / それ以外: API value のまま | step 5.10 が読む textarea の value の関数 (名前と置き場は `fe1` の plan。`elidex-form-core` の `api_value` の隣) (`fe1`、D15) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.11 | dirname あり・空でない・auto-directionality form-associated element | `collect_entry_list` + `directionality` (NEW) (`fe6`) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 6-7, 9 | FormData を作る / `formdata` を発火 / clone を返す | `FormEventSink::fire_formdata` (NEW) (`fe2`) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | create an entry | 文字列 / File / File でない Blob / filename あり | 既存の `form_data.rs` の `build_entry` (触らない) | ✓ | yes |
@@ -713,7 +747,7 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 | WHATWG HTML §4.10.23 Resetting a form | reset step 2 | form owner が form の resettable | `reset_form` の列挙 (`fe1`) | ✓ | yes |
 | WHATWG HTML §4.10.23 Resetting a form | reset step 1 | `reset` (bubbles、cancelable) を発火: cancel された → 何もしない / されない → step 2 | `run_form_reset` (NEW)、sink の `fire_reset` (NEW) (`fe2r`)。shell の reset button の入口は `HostDriver::reset_form` (NEW) (`fe5`) | ✓ | yes |
 | WHATWG HTML §4.10.3 The form element | reset() step 1-4 | locked for reset: 立っている → return / 立てる / form を reset / 下ろす | `form_reset_method` (NEW)、marker `LockedForReset` (NEW)。`native_form_reset` はその呼び出しだけ (`fe2r`) | ✓ | yes |
-| WHATWG HTML §4.10.19.5 Enabling and disabling form controls: the disabled attribute | disabled の定義 | 自分の属性 / disabled な fieldset の子孫 (最初の legend の中を除く) | `is_effectively_disabled` (NEW) を step 5.1 (`fe1`)、constraint validation の候補の判定 (`fe3`。同じ節の「disabled なら barred from constraint validation」)、activation の step 1 と default button (`fe5`) が読む。他の読み手は reconciliation の umbrella | ✓ | yes |
+| WHATWG HTML §4.10.19.5 Enabling and disabling form controls: the disabled attribute | disabled の定義 | 自分の属性 / disabled な fieldset の子孫 (最初の legend の中を除く) | `is_effectively_disabled` (planned: reconciliation の Slice 1 が作る) を step 5.1 (`fe1`)、constraint validation の候補の判定 (`fe3`。同じ節の「disabled なら barred from constraint validation」)、activation の step 1 と default button (`fe5`) が読む。他の読み手は reconciliation の umbrella | ✓ | yes |
 | WHATWG HTML §3.2.6.4 The dir attribute | directionality、auto directionality step 1 | LTR / RTL / Auto / Undefined (bdi、Telephone、親) | `directionality` (NEW) (`fe6`) | ✓ | yes |
 | WHATWG HTML §4.10.19.2 Submitting element directionality: the dirname attribute | dirname | 属性あり・空でない | `collect_entry_list` (`fe6`) | ✓ | yes |
 | WHATWG HTML §4.10.18.3 Association of controls and forms | form owner | 前向きの解決は触らない。列挙だけ | `form_owned_controls` が `resolve_form_owner` を読む (`fe1`) | ✗ | yes |
@@ -722,7 +756,7 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 | WHATWG HTML §4.10.22.11 The FormDataEvent interface | formData | 1 構築に 1 object | `dispatch_formdata_event` (既存) を sink から呼ぶ (`fe2`) | ✓ | yes |
 | WHATWG DOM §2.10 Firing events | fire an event | bubbles / cancelable の初期化 | 既存の dispatch (触らない) | ✓ | no |
 
-**Breadth**: K=4 specs (HTML、XHR、Web IDL、DOM)、M=54 entries (verified 2026-12-12 の R1.1、`python3 .claude/skills/elidex-plan-review/preflight.py` の出力)
+**Breadth**: K=4 specs (HTML、XHR、Web IDL、DOM)、M=55 entries (verified 2026-12-12 の R1.3、`python3 .claude/skills/elidex-plan-review/preflight.py` の出力。R1.1 の 54 に §4.10.11 の行を足した)
 **Split decision**: M≥30 → 分割 default。9 slice に分割済み (§5)。
 
 ### §3.1 User-input touch audit
@@ -739,7 +773,8 @@ page の script と利用者の操作が直接届く site:
   (Q1-d。R1.2、J9: R1.1 は「bytes を読むのは multipart が入る時」とだけ書き、予約が持つことに触れていなかった)。
   したがって送信が新しく確保する量は entry の数に比例する分だけで、bytes の量は script が既に Blob として持って
   いる量を超えない。予約は form ごとに高々 1 つで、置き換えられた予約と走り終えた task は共有を手放す。上限の
-  受け手を新しく作る量は無い。bytes を読む (multipart) のは `#11-form-navigation`。
+  受け手を新しく作る量は無い。bytes を読む (multipart) のは `#11-form-navigation`。「複写しない」は slot を作らない
+  理由の前提なので、構造の cell `fe4b-file-entry-shares-blob-bytes` で守る (R1.3、L6)。
 - listener からの再入 (同じ form の ctor / requestSubmit / submit() / reset()): `fe2` / `fe4a` / `fe2r` の flag が
   止める。今は
   `submit` / `invalid` / `formdata` の listener から requestSubmit を呼ぶと無限に再帰する
@@ -909,15 +944,51 @@ shell に返す) / 案 (i-併) = `fe4` と `fe5` を 1 つの PR にする / 案
 
 **H11 (大きい slice を割るか)**: 判定の基準は plan-review SKILL の「承認済 umbrella 配下で plan-review を通った
 narrowly-scoped な per-PR slice は terminal」。交点 (pair) の数そのものは基準にしない: slice が**新しい機構を
-入れる軸**が 3 つ以上なら narrowly-scoped と言えないので割り、2 つ以下なら terminal とする。表は R1.2 で R1.1 の範囲 (9 slice) に引き直した (J10)。
+入れる軸**が 3 つ以上なら narrowly-scoped と言えないので割り、2 つ以下なら terminal とする。
 
-| slice | 新しい機構を入れる軸 | 判定 |
-|---|---|---|
-| `fe2` | FLAG (constructing の marker)、EVENT (sink と `fire_formdata`)。CONTENT は `fe1` が確定したものを読むだけ、PATH は変えない | 割らない。terminal |
-| `fe4` (R0) | PATH (driver と script の入口)、FLAG (firing の marker)、EVENT (`fire_submit`、`close_dialog`)、NAV (予約の component、task の variant、口の型、shell の drain) | **割る**: `fe4a` (PATH + FLAG + EVENT: driver の step 1-11) と `fe4b` (NAV: plan to navigate と tail)。R-1 で NAV が umbrella の決定になり、独立の機構と cell の組を持つようになった |
-| `fe5` | PATH の shell 側 (入口、`HostDriver::submit_form`)、判断の関数 (Q4-g)。EVENT × PATH の microtask の cell は検証で、機構は足さない。R1.1 で足した分 (R1.2 で数え直した、J10): reset の入口 (`HostDriver::reset_form`) は、送信と同じ shell の 1 か所と同じ bracket の形に載る PATH の中の入口で、新しい軸ではない。§6 F10 が否定だった時に足す bracket の終わりの drain は NAV × PATH の交点に触れるが、`deliver_history_step_events` と同じ既存の形の呼び出しで、NAV の機構 (予約、task、口) は `fe4b` のまま変えない。数えて PATH の 1 つ | 割らない。terminal。click と Enter を別の PR にすると、その間 Enter だけが旧経路に残る。§6 F6 が否定で fixture を作る場合、それは `fe5` の中ではなく単独の prereq の PR (同 F6) |
-| `fe2r` (R1.1) | reset の marker (`LockedForReset`) と sink の `fire_reset`。どちらも `fe2` が入れた FLAG と EVENT の形の写しで、6 つの軸に新しい機構を足さない (§2 の reset との交点) | 割らない。terminal |
-| `fe3` (R1.2 で行を足した) | EVENT (sink の `fire_invalid`) と、validation の algorithm の移設 (軸の外)。候補の判定の disabled の読み (J2) は既に在る述語を読むだけで、PRED の機構は足さない | 割らない。terminal |
+**数え方の規則** (R1.3、L2。R1.2 までは規則を書かず、`fe2r` の行にだけ「`fe2` の形の写し」を当てていた)。全 slice に
+同じく当てる:
+
+1. 数えるのは、その slice が **program の中で初めて入れる機構の形**である。機構の形とは、持ち方と書き手の決め方の
+   こと (例: 「form の entity 上の marker、型は非公開、書き手の関数は 1 つ、全出口で下ろす、clone しない」で 1 つの形)。
+2. 前の slice が入れた形の **instance** (同じ形の 2 つ目以降) は数えない。当たるのは: 2 つ目以降の marker
+   (`FiringSubmissionEvents`、`LockedForReset`)、`fe2` が入れた「object を作って script を走らせる効果」の sink の
+   method の 2 つ目以降 (`fire_reset`、`fire_invalid`、`fire_submit`、`close_dialog`、`queue_planned_navigation`)、
+   `collect_entry_list` の中の枝の追加 (step 5.10 の textarea、step 5.11)。
+3. 既に在る機構を**読むだけ**の変更と、既存の入口が呼ぶ関数を付け替えるだけの変更は数えない (marker の読み、述語の
+   読み、引数の検査)。reconciliation の umbrella が作る `is_effectively_disabled` を読むのもこれに当たる。
+4. 同じ軸の上で初めての形を 2 つ入れても、軸としては 1 と数える (基準が「軸の数」だから)。
+5. 6 つの軸のどれにも載らない新しい機構 (新しい述語、algorithm の移設・新設) は、**軸の外の 1 つ**として同じ重さで
+   数える。軸に載らないことを、数えない理由にしない。
+6. 検証だけの cell (機構を足さない) は数えない。§6 の事実が否定だった時にだけ足す機構は「条件つき」として列に書き、
+   数に入れない (入った時は、その slice の plan が数え直す)。
+
+| slice | 初めて入れる形 (軸) | 数えないもの (instance / 読むだけ / 条件つき) | 数 | 判定 |
+|---|---|---|---|---|
+| `fe0` | PRED: 「保存せず、定義 1 つから読む時に導く述語」(`is_submit_button`) | 意味の読み手の付け替え、button の `type` getter | 1 | 割らない。terminal |
+| `fe1` | CONTENT: 正準の純関数 `collect_entry_list` と `EntryValue`。PRED: tree order の列挙 `form_owned_controls` (`fe0` の述語と別の形: 逆向きの関係を walk で導く) | 4 つの呼び出しの付け替えと ctor の引数の検査 (PATH の既存の入口で、入口も層も増えない)、`is_effectively_disabled` の読み、`form_owner` の初期化の直し、textarea の value (CONTENT の枝) | 2 | 割らない。terminal |
+| `fe2` | FLAG: marker の形 (`ConstructingEntryList`)。EVENT: sink の形 (`FormEventSink` と VM の実装、effect の method `fire_formdata`) | CONTENT は `fe1` が確定したものを読むだけ、PATH は変えない | 2 | 割らない。terminal |
+| `fe2r` (R1.1) | なし | `LockedForReset` (marker の instance)、`fire_reset` (effect の method の instance)。`form_reset_method` / `run_form_reset` は「順序を持つ engine-independent な関数 + sink」で、`fe2` の `construct_entry_list` と同じ形 (§2 の reset との交点) | 0 | 割らない。terminal |
+| `fe3` | 軸の外: validation の algorithm の移設 (form の 2 関数と要素の 2 関数を elidex-form へ。集めてから発火する順) | `fire_invalid` (effect の method の instance。R1.2 の表は EVENT と数えていた: 規則 2 で直した)、候補の判定の述語の読み (J2) | 1 | 割らない。terminal |
+| `fe4a` | PATH: driver `submit_form` と `SubmitOptions`、script の入口の付け替え、sink の「状態を読む」種類の method (`active_sandboxing_flags`。同じ軸なので規則 4。N5 が先なら無い)。軸の外: engine-independent な述語 `is_fully_active` と `cannot_navigate` | `FiringSubmissionEvents` (marker の instance)、`fire_submit` / `close_dialog` (effect の method の instance)、step 2 の marker の読み (J1)。step 10-11 は既存の `build_form_submission` の前半と `close_the_dialog` を呼ぶだけ | 2 | 割らない。terminal (表の後の段落) |
+| `fe4b` | NAV: 予約の component (`PlannedNavigation`。値と token を持ち、書き手の操作が 2 つ: marker と別の形)、task の variant、口の型の拡張、shell の drain | `queue_planned_navigation` (effect の method の instance)。tail は既存の shell の実装 | 1 | 割らない。terminal |
+| `fe5` | PATH: shell の入口の形 (`HostDriver::submit_form` / `HostDriver::reset_form` と bracket、click と Enter が通る shell の 1 か所)。軸の外: activation と implicit submission の判断の関数 (Q4-g。§4.10.22.2 は新設) | reset の入口 (送信と同じ shell の 1 か所と同じ bracket の instance)、EVENT × PATH の microtask の cell (検証)。条件つき: §6 F10 が否定だった時の bracket の終わりの drain (`deliver_history_step_events` と同じ既存の形で、NAV の機構は `fe4b` のまま) | 2 | 割らない。terminal。click と Enter を別の PR にすると、その間 Enter だけが旧経路に残る。§6 F6 が否定で fixture を作る場合、それは `fe5` の中ではなく単独の prereq の PR (同 F6) |
+| `fe6` | 軸の外: 要素の directionality の定義 (`directionality`、elidex-dom-api) | step 5.11 (`collect_entry_list` の枝の instance) | 1 | 割らない。terminal |
+| (参考) R0 の `fe4` | PATH (driver)、NAV (予約、task、口)、軸の外 (`is_fully_active`。R1 の H2 で入った) | marker と effect の method の instance | 3 | **割った** (R1): `fe4a` と `fe4b`。R-1 で NAV が umbrella の決定になり、独立の機構と cell の組を持つようになった |
+
+`fe4a` は 2 で、割らない (R1.3、L2)。R1 の表は `fe4a` を「PATH + FLAG + EVENT」と書いていたが、FLAG
+(`FiringSubmissionEvents`) と EVENT (`fire_submit`、`close_dialog`) は `fe2` が入れた形の instance で、`fe2r` に当てて
+いた数え方と同じ規則 2 に当たる。R1.2 で `fe4a` に足した 2 つのうち、J1 (requestSubmit の step 2) は既に在る marker の
+読みなので数えず、J11 (`is_fully_active` が browsing context の無い文書に false を返す) は軸の外の 1 つとして数えた。
+R1.3 では、#954 が「navigable の文書」の事実を document の entity に置いたので (Q4-h)、`fe4a` が足すのは読みの口と
+述語で、文書の状態の component そのものではない。
+
+読み方で数が変わる所を書いておく。規則 5 を置かない (軸の外を数えない) 読み方では `fe4a` は 1 になる。sink の「状態を
+読む」種類の method を PATH と別の 1 つに数える読み方では 3 になる。後者を採らない理由: その method は driver と
+engine の間の層 (PATH の定義は「driver・sink・tail の層」) の一部で、Q4-b が driver と同じ決定として定義している。
+N5 が先に着地すれば存在しない一時の口でもある。この数え方は次の Step 4.5 で見てもらう (§7.3)。`fe4a` の cell は
+20 個で slice の中で最も多いが、基準は交点の数ではない: cell の大半は、instance である 2 つの marker の立て下ろしと、
+driver の step の順の検証である。
 
 | 原則 | 選ぶ / 棄却 |
 |---|---|
@@ -949,7 +1020,53 @@ component、Edge-dense work は列挙だけ」と割れた問いにしていた�
 (a) を選ぶ行は無い。**(b)** (Q2-e から Q2-i)。R1 が (a) で書いたのは slice の追加を PM の決定に残したためで、lens が
 割れていたのではない。
 
-**割れた問い**: 無い。PM に残す問いも無い (R1 の OQ-6 = 既存の slot の本文への facet の追記は PM 1751 で決着、§7.3)。
+**disabled の述語を誰が作るか (R1.3、L1)**: 案 (a) = `fe1` か reconciliation の Slice 1 の、先に着地した方が作る
+(R1.2 の書き方) / 案 (b) = Slice 1 が作り、`fe1` より先に着地させる (順序の辺)。
+
+| 段 / 原則 | 選ぶ / 棄却 |
+|---|---|
+| 仕様 (HTML §4.10.19.5 の disabled は 1 つの概念で、`:disabled` も entry list の除外も barred もそれを引く) | (b)。(a) で `fe1` が先だと、step 5.1 だけが pull になり `:disabled` は init の時の写しを読む release ができる |
+| 契約 (reconciliation の umbrella §4.1 の spec-critical な束ね) | (b)。束ねを決めたのはその umbrella で、(a) は別の umbrella の slice がそれを割る |
+| One issue, one way | (b)。述語を作る PR が 1 つに決まる。(a) は「どちらが作ったか」を後続の全 slice が確かめることになる |
+| Edge-dense work | (b) は辺を 1 つ足す。Slice 1 は自分の plan-review を持つ keystone で、`fe1` に束ねない |
+| Ideal over pragmatic | (b)。`fe1` の着地が Slice 1 を待つことは、設計の選択の制約にしない |
+
+全行が (b) (Q1-g)。
+
+**新しい 4 つの component の single writer をどう守るか (R1.2 の J21。lens の行は R1.3 で書いた、L12)**: Step 3.5 の決定は
+「grep の構造 cell を第 1 段に置く」だった。R1.2 はそれより強い形を選んだので、根拠を書く。案 (a) = 型は公開のまま、
+書き手が 1 つであることを slice ごとの grep の構造 cell で守る (Step 3.5 の決定のまま) / 案 (b) = 型を elidex-form の
+外に公開せず (`pub(crate)`)、cell は「公開されていないこと」を見る。
+
+| 原則 | 選ぶ / 棄却 |
+|---|---|
+| Concurrency by ownership and phases | (b)。single writer を型の可視性で閉じる。(a) は crate の外の code が `insert_one` / `remove_one` / `world()` の borrow で書ける状態を残し、「書いていない」ことを検査で見る |
+| Security by structure, not review convention (構造で守る、という考え方) | (b)。(a) の grep は review の規約を機械にしたもので、破れたことが分かるのは cell が走った時 |
+| One issue, one way | (b)。`#11-ecs-component-write-capability` の裁定 (PM 1407) の最終形が可視性である。(a) は trip-wire の allowlist に行を足し、後でその program が可視性に直す 2 段になる |
+| Layering mandate | (b) で困る読み手は無い: VM host は戻り値 (`None`) だけを見て、shell は marker を読まない (Q2-b)。crate の外に読み手が要る場合が出たら、型ではなく elidex-form の関数を公開する |
+| 設計優先 | 中立。型の数は同じ |
+
+(a) を選ぶ行は無い。**(b)** (Q2-b)。Step 3.5 の決定 (grep の構造 cell) は (b) の検査として残る (`fe2-marker-not-public`
+ほか)。
+
+**textarea の wrapping transformation (D15) の扱い (R1.3。指示された L1-L14 の外で、base を移して step 5.10 の読みを
+引き直した時に見つけた)**: 案 (a) = `fe1` の範囲に入れる / 案 (b) = slot の文案を出して hand-off。
+
+| 段 / 原則 | 選ぶ / 棄却 |
+|---|---|
+| 仕様 (step 5.10 は「value of the field element」。textarea の value は wrapping transformation を当てたもの) | 欠陥であることは仕様で決まる。範囲は原則の段 |
+| TODO 先送り禁止 | (a)。実装できない理由が無い: 入力は API value と `cols` (どちらも `FormControlState` に在る) と `wrap` 属性 |
+| One issue, one way | (a)。`fe1` は step 5.10 の読みを `collect_entry_list` の 1 か所にする。(b) だと、その 1 か所に「textarea は API value」という既知の誤りを書いて残す |
+| Edge-dense work | (a) で軸は増えない: CONTENT の枝の 1 つ (H11 の規則 2) |
+| Supported-surface testing | (a)。cell は `fe1-textarea-wrap-hard` (value が変わり、API value は変わらない) |
+| Ideal over pragmatic | (a) |
+
+(b) を選ぶ行は無い。**(a)** (D15)。PM 1739 が範囲に入れた台帳に無い欠陥 (D4 / D5 / D7) と同じ種類 (§4.10.22.4 の step の
+中身の欠け) だが、PM 1739 が見た一覧には無かったので、範囲の追加として PM に知らせる (§7.3)。LF を入れる位置は
+仕様が implementation-defined とするので、決めるのは `fe1` の plan (§6 F15)。
+
+**割れた問い**: 無い。PM に残すのは、範囲の追加 (D15) を知らせることと、登録・記録の依頼だけである (§7.3。R1 の OQ-6 =
+既存の slot の本文への facet の追記は PM 1751 で決着)。
 
 ## §5. The program
 
@@ -961,16 +1078,18 @@ R1 で変えたのは 1 か所: R0 の `fe4` を `fe4a` と `fe4b` に割った 
 | slice | 範囲 | 閉じる slot / 欠陥 | 依存 | DOM-Codex に渡せるか |
 |---|---|---|---|---|
 | `fe0` (PR-0) | submit button の述語 (§1.5)。`is_submit_button` を唯一の定義にし、意味の読み手を収束。button の `type` getter | `#11-button-type-auto-state` (D13) | なし | **可** (per-PR plan が variant の形と読み手の一覧を確定した後) |
-| `fe1` (PR-1) | entry list の中身: `form_owned_controls`、`collect_entry_list`、`EntryValue`、step 5.1 (datalist・disabled は `is_effectively_disabled`)、5.6 (option の disabled は `is_option_disabled`)、5.8.1、5.9、submitter の位置。4 つの呼び出しの置き換え (shell の `handle_form_submit` は `collect_entry_list` を呼ぶ)。ctor の引数の検査。`reset_form` の列挙。`form_owner` の初期化を listed な kind の 1 か所に (select / textarea / output) | `#11-form-entry-hidden-charset` (D1)、`#11-form-requestsubmit-submitter-entry` (D3)、D5、D6、D8、D9 | `fe0` | **可** (brief の見込みどおり。Q3 に触れない) |
+| `fe1` (PR-1) | entry list の中身: `form_owned_controls`、`collect_entry_list`、`EntryValue`、step 5.1 (datalist・disabled は `is_effectively_disabled`)、5.6 (option の disabled は `is_option_disabled`)、5.8.1、5.9、5.10 の textarea の value (D15、R1.3)、submitter の位置。4 つの呼び出しの置き換え (shell の `handle_form_submit` は `collect_entry_list` を呼ぶ)。ctor の引数の検査。`reset_form` の列挙。`form_owner` の初期化を listed な kind の 1 か所に (select / textarea / output) | `#11-form-entry-hidden-charset` (D1)、`#11-form-requestsubmit-submitter-entry` (D3)、D5、D6、D8、D9、D15 | `fe0`、reconciliation の umbrella の Slice 1 (Q1-g。R1.3、L1) | **可** (brief の見込みどおり。Q3 に触れない) |
 | `fe2` (PR-2) | `FormEventSink` と `construct_entry_list`、marker `ConstructingEntryList`、ctor の formdata と InvalidStateError、requestSubmit の構築を同じ関数へ (戻り値が `None` なら `formdata` を発火せずに戻る。requestSubmit の step 2 は `fe4a`: R1.2、J1) | `#11-formdata-constructor-formdata-event` (D2)、D10 のうち constructing の marker と構築の再入 | `fe1` | **不可** (L3。GC の rooting、再入、identity) |
 | `fe2r` (R1.1) | `reset()` の locked for reset (Q2-e から Q2-i): marker `LockedForReset`、`form_reset_method` (`reset()` の step 1-4)、`run_form_reset` (§4.10.23 の reset step 1-2)、sink の `fire_reset` (NEW)。`native_form_reset` を `form_reset_method` の呼び出しだけにする。shell の `handle_form_reset` には触れない (`fe5`) | D14 のうち flag (script の経路の再帰)。slot は無い (PM 1751) | `fe2` (sink。`reset_form` の列挙を入れる `fe1` は `fe2` 経由) | **可** (`fe2` の着地の後。marker・全出口で下ろす・sink の method の形は `fe2` の写しで、per-PR plan が `fire_reset` の signature を確定した後) |
-| `fe3` | validation を elidex-form へ: `statically_validate_constraints` / `interactively_validate_constraints`、要素単位の `check_validity` / `report_validity`、sink の `fire_invalid` (NEW)。form と要素の `checkValidity` / `reportValidity`、requestSubmit が同じ関数を呼ぶ。`run_form_check_validity` と host の要素単位の発火の組み立てを削除。候補の判定 (`is_constraint_validation_candidate`) の disabled の読みを `is_effectively_disabled` に (Q1-g。R1.2、J2) | `#11-form-validation-snapshot-before-invalid-events` | `fe2` (sink) | **可** (per-PR plan が sink の method と戻り値の型を確定した後。移設と順序の変更で、判断は plan に書ききれる) |
+| `fe3` | validation を elidex-form へ: `statically_validate_constraints` / `interactively_validate_constraints`、要素単位の `check_validity` / `report_validity`、sink の `fire_invalid` (NEW)。form と要素の `checkValidity` / `reportValidity`、requestSubmit が同じ関数を呼ぶ。`run_form_check_validity` と host の要素単位の発火の組み立てを削除。候補の判定 (`is_constraint_validation_candidate`) の disabled の読みを `is_effectively_disabled` に (Q1-g。R1.2、J2。reconciliation の Slice 2 が先に着地していれば済み) | `#11-form-validation-snapshot-before-invalid-events` | `fe2` (sink) | **可** (per-PR plan が sink の method と戻り値の型を確定した後。移設と順序の変更で、判断は plan に書ききれる) |
 | `fe4a` | driver `submit_form` の step 1-11: step 2 (constructing の marker の読み。requestSubmit の分を含む)、marker `FiringSubmissionEvents`、`cannot_navigate` と `is_fully_active` (Q4-h)、step 4 (Q4-e)、`requestSubmit` と `submit()` を driver へ、sink の `fire_submit` / `close_dialog` (NEW)。step 12 以降は base の VM と同じく何もしない | `#11-form-requestsubmit-reentrancy-guard` (D10)、D11 のうち「`submit()` が algorithm を走らせる」、`#11-form-navigation` の member のうち cannot navigate と step 4 | `fe2`、`fe3` | **不可** (L3) |
 | `fe4b` | plan to navigate (Q4-c): component `PlannedNavigation`、`take_planned_navigation`、sink の `queue_planned_navigation`、`PendingTask::FormNavigation`、`NavigationRequest` の型の拡張、shell の drain が tail (`navigate_submission`) を走らせる | D11 の残り (`submit()` / `requestSubmit` が navigation に届く)、`#11-form-navigation` の member のうち「tail に届く」 | `fe4a` | **不可** (L3。engine と shell の間の契約) |
 | `fe5` | shell の入口を driver へ: `HostDriver::submit_form`、`form_button_activation` / `default_button` / `blocks_implicit_submission` / `implicit_submission` (Q4-g)、click と Enter が通る shell の 1 か所。`handle_form_submit` の中の algorithm と `DispatchEvent::new("submit")` を削除。`collect_entry_list` を crate 内に閉じる。R1.1: reset button の入口を `HostDriver::reset_form` (NEW) → `run_form_reset` に寄せ、`handle_form_reset` の中の `DispatchEvent::new("reset", …)` と `reset_form` の直接の呼び出しを削除 (Q2 の末尾) | D7、D12、D14 の残り (reset の経路の 2 本立て)、`#11-implicit-submission-default-button-and-field-count`、`#11-form-navigation` の member のうち shell の経路の cannot navigate と step 4 (A96 の義務の残り。IBP-sandbox の C34 / C35 の期待値はここで変わる) | `fe4b`、`fe0`、`fe2r` | **不可** (L3。shell と engine の境界、bracket) |
 | `fe6` | dirname: `directionality` (elidex-dom-api) と step 5.11 | D4 | `fe1` | **可** (per-PR plan が directionality の signature を確定した後。置き場と「定義は 1 つ」は §7.3 Q-g で決めた) |
 
-順序: `fe0` → `fe1` → `fe2` → `fe2r` → `fe3` → `fe4a` → `fe4b` → `fe5`。`fe2r` は `fe2` の後、`fe4a` の前に着地
+順序: `fe0` → `fe1` → `fe2` → `fe2r` → `fe3` → `fe4a` → `fe4b` → `fe5`。umbrella の外からの辺が 1 つ在る (R1.3、L1):
+**reconciliation の umbrella の Slice 1 → `fe1`** (Q1-g)。`fe0` はこの辺に掛からないので、Slice 1 と並行に進められる。
+`fe1` の用意ができた時に Slice 1 が未着地なら、L3 が Slice 1 を先に着地させる。`fe2r` は `fe2` の後、`fe4a` の前に着地
 させる (`fe5` が依存し、`fe4a` から `fe5` の間には他の form の PR を挟まないため)。`fe3` との前後はどちらでもよい
 (重なるのは sink の trait と VM の実装の file)。既定は `fe2` の直後で、release の abort を早く閉じる。`fe6` は `fe1` の後ならいつでもよい (他と file が
 重なるのは `collect_entry_list` の 1 か所)。
@@ -1011,19 +1130,26 @@ step 2 の判定の関数を先に作る案は採らない: `fe4a` の driver �
 - **`fe4a`、`fe4b`、`fe5` は続けて着地させる。** この間、shell の旧経路 (`handle_form_submit` の自前の
   algorithm) と driver が並ぶ。base の 2 本立てと同じ形で悪化はしないが、One issue, one way の中間状態
   なので、間に他の form の PR を挟まない。`fe4b` と `fe5` の plan は `fe4a` の plan-review と同じ pass で出す。
-  **§6 の F4 と F6 の答えは、`fe4a` を merge する前に出す** (R1.2、J4。`fe5` の plan が測る): どちらかが否定で `fe5`
-  が止まる (F4: microtask checkpoint の修正を待つ / F6: fixture の prereq の PR が要る) なら、`fe4a` と `fe4b` も
-  merge せず、3 つで待つ。driver だけが在って shell の旧経路が残る状態を、期限の無いまま main に置かない。待つ間の
-  受け手 (F4 なら直す側の slot、F6 なら prereq の PR) と再評価の日付は、その時点で PM に出す。
+  **§6 の F4 の答えは、`fe4a` を merge する前に出す** (R1.2、J4。R1.3 の L5 で測り方と F6 の扱いを直した)。測るのは
+  `fe4a` の plan で、`fe5` に依らない probe を使う: shell の入口は `fe5` まで driver を通らないので、`fe5` の cell を
+  red で走らせても `fe4a` の merge の前には証拠が出ない (§6 F4)。F4 が否定で `fe5` が止まる (microtask checkpoint の
+  修正を待つ) なら、`fe4a` と `fe4b` も merge せず、3 つで待つ。driver だけが在って shell の旧経路が残る状態を、期限の
+  無いまま main に置かない。待つ間の受け手 (直す側の slot) と再評価の日付は、その時点で PM に出す。
+  F6 はこの「3 つで待つ」規則から外した: F6 の答えは `fe1` の plan で出る (`fe1-shell-click-submitter-entry` が既に
+  前提にしている)。否定なら fixture の PR は他の slice に依らない単独の PR なので、`fe4a` の merge の前に着地させれば
+  足り、3 つを止める理由にならない (§6 F6)。
 - **sandbox の step 4 は navigation より先に着地する。** `fe4a` が step 4 を入れ、`fe4b` が navigation を入れる
   (R0 の「同じ commit」の制約は slice の順になった)。`fe4b` を `fe4a` より先に着地させない。
-- **1000 行の file** (§8 M11): `elidex-form-core` `lib.rs` は 978 行 (未 merge の `origin/dom-text-characterdata` では
-  987 行)、shell の `event_handlers.rs` は 953 行、VM の `event_target_dispatch.rs` は 873 行。`lib.rs` に触れるのは
-  `fe0` (kind の分類) と **`fe1`** (`from_element` の `form_owner` の初期化、`is_effectively_disabled` を先に作る
-  場合はその定義) の両方で、`fe5` は `event_handlers.rs` に触れる。この 3 つの plan は、行を足す前に CLAUDE.md
-  「1000-line debt」の判断 (cohesion seam があれば単独の prereq split) を書く。`vm/mod.rs` は 2758 行で既に
-  1000 行を超えている: 本 umbrella は触らない設計にする (`form_data_states` (`vm/mod.rs:2142`) の型は変えない)。
-  触れる必要が出た slice は、その plan で同じ判断を書く。
+- **1000 行の file** (R1.3 で `87e08848` で測り直した、§8 M35): `elidex-form-core` `lib.rs` は 987 行 (#948 で 978 から
+  増えた)、shell の `event_handlers.rs` は 953 行、VM の `event_target_dispatch.rs` は 873 行。`lib.rs` に触れるのは
+  `fe0` (kind の分類) と **`fe1`** (`from_element` の `form_owner` の初期化) の両方で、`fe5` は `event_handlers.rs` に
+  触れる。この 3 つの plan は、行を足す前に CLAUDE.md「1000-line debt」の判断 (cohesion seam があれば単独の prereq
+  split) を書く。`lib.rs` は残り 13 行で、reconciliation の Slice 1 が述語をそこに置くなら先に超える: その判断は
+  Slice 1 の plan のもの。既に 1000 行を超えている file が 2 つ在る。`vm/mod.rs` は 2758 行: 本 umbrella は触らない
+  設計にする (`form_data_states` (`vm/mod.rs:2142`) の型は変えない)。`elidex-ecs` の `dom/mod.rs` は 1001 行 (#954 で
+  超えた): `fe4a` が `is_fully_active` の読みの口をこの file に足すなら、同じ判断を `fe4a` の plan が書く (marker を
+  定義する `dom/iframe_connection.rs` は 137 行で、口をそちらに置けば触れない)。shell の `pipeline.rs` は 969 行で、
+  `fe5` が触れる場合は同じ。触れる必要が出た slice は、その plan で判断を書く。
 - 新しい code は elidex-form の中で module を分ける (`submit.rs` は 543 行。entry list・validation・driver を
   足すと 1000 行を超える)。module の切り方は `fe1` の plan が決める。
 
@@ -1031,9 +1157,9 @@ step 2 の判定の関数を先に作る案は採らない: `fe4a` の driver �
 
 | 層 | 置くもの |
 |---|---|
-| elidex-form-core | `FormControlKind` の分類 (`fe0`)、`form_owner` の初期化 (`fe1`)、`is_effectively_disabled` (Q1-g、先に着地した方) |
+| elidex-form-core | `FormControlKind` の分類 (`fe0`)、`form_owner` の初期化と textarea の value (`fe1`)。`is_effectively_disabled` は reconciliation の Slice 1 がここに作り、本 umbrella は読むだけ (Q1-g) |
 | elidex-dom-api | `directionality` (`fe6`)。既存の `close_the_dialog`、`is_option_disabled` |
-| engine-independent な crate (名指しは `fe4a` の plan、Q4-h) | `is_fully_active` |
+| engine-independent な crate (名指しは `fe4a` の plan、Q4-h。第一候補は #954 が文書の component を置いた `elidex-ecs` の `dom/`、§6 F5) | `is_fully_active` |
 | elidex-form | `is_submit_button`、`form_owned_controls`、`collect_entry_list`、`EntryValue`、`construct_entry_list`、`FormEventSink`、送信の marker 2 つ、`LockedForReset` と `form_reset_method` / `run_form_reset` (`fe2r`)、validation の 4 関数 (form 2 つ、要素 2 つ)、`submit_form`、`cannot_navigate`、step 10-13 の解決、`PlannedNavigation` と `take_planned_navigation`、`form_button_activation`、`default_button`、`blocks_implicit_submission`、`implicit_submission` |
 | elidex-script-session | `HostDriver::submit_form`、`HostDriver::reset_form` (`fe5`)、`NavigationRequest` の型の拡張 (口は既存の `take_pending_navigation` のまま) |
 | VM host | sink の実装 (FormData と event の object を作る、dispatch、読み戻し、task を積む、`active_sandboxing_flags` の一時の読み — 消す義務は §7.2 H16)、`PendingTask::FormNavigation` の本体 (予約を外して intent を置く)、method の引数の検査、marshalling |
@@ -1045,8 +1171,7 @@ step 2 の判定の関数を先に作る案は採らない: `fe4a` の driver �
 挙動から取っていない。cell の置き場所は per-PR plan が決める (elidex-form の unit / VM の test / shell の test)。
 ここに無い既存の test は緑のまま保つ。cell は、前提の事実 (§6) が否定だった時も drop せず、`#[ignore]` もしない:
 その時の受け手は §6 の各行に書いてある。
-PM 1755: memo は分けずに進める。各 slice の cell の表は、その slice の per-PR plan を書く時に plan へ移り (fixture と
-期待値の正はその plan になる)、本 memo には cell の名前と §2 の交点との対応が残る。
+PM 1755: memo は分けずに進める。§5.3 の cell は、per-PR plan を書く時にその plan へ出る。
 
 **`fe0`** (HTML §4.10.6 の submit button の定義、type getter)
 
@@ -1083,6 +1208,7 @@ PM 1755: memo は分けずに進める。各 slice の cell の表は、その s
 | `fe1-control-moved-out-of-disabled-fieldset` | disabled な fieldset の中で init された control を、fieldset の外 (同じ form の中) へ動かす | 入る |
 | `fe1-control-moved-into-disabled-fieldset` | fieldset の外で init された control を、disabled な fieldset の中へ動かす | 入らない |
 | `fe1-own-disabled-attr-dynamic` | control 自身に disabled を付け、その後外す | 付けた後は入らず、外した後は入る |
+| `fe1-disabled-pseudo-entry-agree` | (1) init の時に disabled な fieldset の直下の control。その後 fieldset の disabled を外す。(2) init の後で fieldset に disabled を付ける。それぞれで `control.matches(":disabled")` と `new FormData(form)` の entry を読む | (1) `:disabled` に match せず、entry が入る。(2) `:disabled` に match し、entry が入らない。`:disabled` と送信の答えが割れない (reconciliation の umbrella §4.1 の束ね。HTML §4.10.19.5 の disabled は 1 つの概念)。R1.3、L1 |
 | `fe1-select-no-options` | option の無い `<select name=s>` | entry なし (step 5.6) |
 | `fe1-select-disabled-option` | selected で disabled な option | entry なし |
 | `fe1-select-optgroup-disabled` | `<optgroup disabled>` の中の selected な option (自分に disabled は無い) | entry なし (§4.10.10 の option の disabled は祖先の optgroup を見る) |
@@ -1099,7 +1225,15 @@ PM 1755: memo は分けずに進める。各 slice の cell の表は、その s
 | `fe1-reset-external-output` | `form.reset()`。form の外に `<output form=f>` (値を script で変えてある)、form の中に `<output form=g>` | 前者は default value に戻る。後者は戻らない (`form_owner` の初期化が output に届く、§1.6) |
 | `fe1-form-owner-init-all-listed` | unit: `FormControlState::from_element` に `form=f` 付きの input / button / select / textarea / output を渡す | どれも `form_owner` が `Some("f")` |
 | `fe1-shadow-tree-control-excluded` | form の子孫の host の shadow tree の中に `<input name=a value=1>` | form の entry list に a が無い (§2 の外との交点 `tc`) |
+| `fe1-textarea-child-text` | `<textarea name=t>a</textarea>`。(1) script が `t.textContent = "b"` (dirty でない)。(2) `t.value = "x"` (dirty) の後で `t.textContent = "c"` | (1) entry は (t,b)。(2) entry は (t,x) (HTML §4.10.11 の children changed steps: dirty value flag が false の時だけ raw value を child text content にする)。R1.3、L8: R1.2 までの「子の text を script で変えない」制約を外した |
+| `fe1-textarea-wrap-hard` | `<textarea name=t cols=5 wrap=hard>` に `t.value = "aaaaaaaaaaaa"` (12 文字、改行なし)。対照: 同じ値で `wrap=soft` / `wrap` 属性なし | hard: entry の値は LF を含み、LF で区切った各行が 5 文字以下で、LF を取り除くと元の 12 文字に戻る。`t.value` (API value) は LF を含まないまま。soft / 属性なし: entry の値は元の 12 文字 (HTML §4.10.11 の textarea wrapping transformation の step 1。LF を入れる位置は implementation-defined なので、期待値は位置ではなく性質で書く)。D15、R1.3 |
 | `fe1-shell-click-submitter-entry` | shell の旧経路 (`handle_form_submit`): 名前付きの submit button の前後に control | navigation に渡る entries で、button の entry が tree order の位置にある。shell の handler を駆動する fixture が無い場合 (§6 F6) は、`build_form_submission` に `collect_entry_list` の結果を渡す elidex-form の unit と、「`handle_form_submit` が `collect_entry_list` を呼ぶ」構造の検査の組で守る |
+
+`fe1` の cell のうち disabled を読む 6 つ (`fe1-fieldset-disabled-dynamic` から `fe1-disabled-pseudo-entry-agree`) と
+`fe1-textarea-child-text` は、`fe1` の時点で既に緑の見込みである (R1.3): 前者は reconciliation の Slice 1 が step 5.1 を
+述語に替えた後で、後者は #948 の後だから。これらは「先に red」の cell ではなく、`collect_control_entry` を
+`collect_entry_list` に置き換えても保つことの pin として `fe1` が持つ。Slice 1 の test と fixture が重なる cell は、
+`fe1` の plan が Slice 1 の test への参照に替えてよい (期待値は同じ)。
 
 **`fe2`** (§4.10.22.4 step 1-2、6-9、XHR §4 ctor step 1.2-1.4)
 
@@ -1147,7 +1281,7 @@ PM 1755: memo は分けずに進める。各 slice の cell の表は、その s
 | `fe3-unit-unhandled-list` | unit: 2 つのうち 1 つの `invalid` を cancel する test sink | negative の結果の list は cancel しなかった 1 つだけ (step 6.2) |
 | `fe3-element-checkvalidity` | invalid な control に `control.checkValidity()`。listener が `preventDefault` する | `invalid` が 1 回 (`bubbles` false、`cancelable` true)。戻り値は false (cancel は結果を変えない、§4.10.21.3 check validity steps 1.1-1.2) |
 | `fe3-element-not-candidate` | disabled な control (constraint validation の候補でない) に `checkValidity()` | true。`invalid` は発火しない |
-| `fe3-fieldset-undisabled-candidate` | init の時に disabled な fieldset の直下の `<input required>` (空)。その後 fieldset の disabled を外し、`form.requestSubmit()` / `input.checkValidity()` / `input.willValidate` を読む。逆向き: init の後で fieldset に disabled を付ける | 外した後: `invalid` が 1 回で、`submit` も `formdata` も発火しない (送信されない) / false / true (保存した `fcs.disabled` を読まない、Q1-g)。付けた後: 候補でなくなり `invalid` は発火せず、`checkValidity()` は true。R1.2、J2 |
+| `fe3-fieldset-undisabled-candidate` | init の時に disabled な fieldset の直下の `<input required>` (空)。その後 fieldset の disabled を外し、`form.requestSubmit()` / `input.checkValidity()` / `input.willValidate` を読む。逆向き: init の後で fieldset に disabled を付ける | 外した後: `invalid` が 1 回で、`submit` も `formdata` も発火しない (送信されない) / false / true (保存した `fcs.disabled` を読まない、Q1-g)。同じ時点で `input.matches(":disabled")` は false: `:disabled` と候補の判定が同じ答え (R1.3、L1)。付けた後: `:disabled` に match し、候補でなくなり `invalid` は発火せず、`checkValidity()` は true。R1.2、J2 |
 | `fe3-no-host-invalid-assembly` | — (構造) | `crates/script/elidex-js/src/vm/host` の中で `invalid` の event を発火するのは sink の `fire_invalid` の実装の 1 か所だけ (per-PR plan が grep の式と対照を書く) |
 
 **`fe4a`** (HTML §4.10.22.3 step 1-11、§4.10.3)
@@ -1195,6 +1329,7 @@ PM 1755: memo は分けずに進める。各 slice の cell の表は、その s
 | `fe4b-submitter-retyped-in-submit-listener` | `submit` の listener が `formaction` 付きの submitter を `type=button` にする | intent の action は form の action (step 12 の「submitter の action」は submit button の時だけ `formaction` を読む) |
 | `fe4b-unit-planned-navigation-replace` | elidex-form の unit: 同じ form に plan を 2 回。1 回目の token で `take_planned_navigation` | `None` (置き換えられた予約の task は何もしない)。2 回目の token では resource が返り、component が外れる。もう一度呼ぶと `None` |
 | `fe4b-teardown-drops-plan` | requestSubmit の後、task が走る前に、production の破棄の道で文書を破棄する (X35 の PR-2 の前は shell が pipeline を置き換える) | 破棄の後の drain に、破棄した文書の form の intent が出ない (R1.2、J3: 理由は「予約が消えている」ではない — `teardown_document` は entity を despawn しない。古い VM の queue が回らず、口は pipeline と一緒に捨てられる)。PR-2 が先に着地している場合は、VM の test で「破棄の後に queue を回しても intent が出ない」も足す (PR-2 が後なら、PR-2 の破棄の cell がこの variant を含む) |
+| `fe4b-file-entry-shares-blob-bytes` | — (構造 / unit)。`formdata` の listener が Blob を `append` した送信 | 予約の resource の中の `EntryValue::File` の `bytes` が、元の Blob の `BlobData.bytes` と同じ allocation を指す (`Arc::ptr_eq`)。`into_submission_entries` の変換の道に bytes の複写が無い (Q1-d、§3.1 の「slot を作らない」の前提)。`into_submission_entries` を `fe4b` より前の slice が実装することになった場合は、その slice の plan がこの cell を持つ。R1.3、L6 |
 | `fe4b-plan-not-public` | — (構造) | `PlannedNavigation` の型が elidex-form の外に公開されていない。書くのは driver の plan の段と `take_planned_navigation` だけ。`fe2-marker-not-public` と同じ式と対照 (Q2-b) |
 | `fe4b-single-navigation-mouth` | — (構造) | engine から navigation の intent を取り出す trait の method は `take_pending_navigation` だけで、form の送信用の drain の method が `ScriptEngine` / `HostDriver` に無い。`PendingTask` の form 用の variant は 1 つ |
 
@@ -1252,40 +1387,43 @@ per-PR plan を書く前に scout に回す問い。umbrella の決定はこれ�
 
 | # | 問い | 要る slice | 否定だった時 |
 |---|---|---|---|
-| F1 | `SubmitButton` の production の出現 23 件 (§8 M6) のうち、意味として「submit button か」を問うのはどれか (候補: `submit.rs:160`、`:282`、`event_handlers.rs:150`、`validation/mod.rs:177`) | `fe0` | — (分類の問い) |
+| F1 | `SubmitButton` の production の出現 23 件 (§8 M6) のうち、意味として「submit button か」を問うのはどれか (候補: `submit.rs:160`、`:282`、`event_handlers.rs:150`、`validation/mod.rs:177`)。R1.3 (L10): `submit.rs:160` は `build_form_submission` の中に在る。`fe0` がこれを `is_submit_button` に替えると form-submission algorithm に触る PR になり、2 つの slot の trigger が `fe0` で発火する (§1.6、§7.4 の `fe0`) | `fe0` | — (分類の問い。`submit.rs:160` を意味の読み手に数えない結果になった場合だけ、trigger の発火は `fe1` に移る) |
 | F2 | shadow tree に入らず、深さの cap の無い tree order の walker は `elidex-ecs` `dom/tree/walkers.rs` のどれか。tree-model program の `tc` の着地の状態で名前が変わっていないか | `fe1` | 無ければ `fe1` が `form_owned_controls` の中に shadow root を踏まない walk を書く (cap なし)。`tc` が後からその読みを自分の accessor に替える (§2 の外との交点) |
 | F3 | VM に File object を bytes なしで作る host の関数があるか (`fe1-file-empty` の値を作る)。`form_data.rs` の `build_entry` が File を File のまま保つこと | `fe1`、`fe2` | 無ければ `fe1` が host に足す (File の生成は engine-bound な marshalling) |
-| F4 | `dispatch_script_event` は、script が stack に無い呼び出しで listener ごとに microtask checkpoint を走らせるか。`deliver_history_step_events` は発火の後に自分で `drain_microtasks` を呼んでいる (`history_events.rs`) | `fe4a`、`fe5` | 受け手は 2 段ある (R1.2、J4)。確かめる側は `#11-cs-routing-unverified-vm-p4` の「synchronous dispatch の間の listener ごとの microtask checkpoint」の項 (Owner VM P4。存在を確かめるための slot で、直す slot ではない)。直す側は、その確認で作られる `#11-microtask-checkpoint-stack-empty` (台帳の同じ行の Action: owner の probe で confirmed なら新 slot。まだ台帳に無い)。VM P4 の lane は停止中なので、probe を待たない: `fe5` の plan が 2 つの cell を red で書いて走らせた結果を証拠として PM に渡し、直す側の slot の登録と持ち主を求める。`fe4a-microtask-order-api` / `fe5-microtask-order-shell` は red のまま残し、その修正が着地するまで `fe4a` / `fe4b` / `fe5` を merge しない (§5.1 の制約。辺が要ることを PM 経由で architect に上げる)。form 専用の checkpoint の呼び出しを sink に足して cell を通すことはしない |
-| F5 | X36 の slice 1 (#954) は文書の状態を document の entity のどの component に、どの crate で置いたか。`is_fully_active` (Q4-h) を同じ場所に置けるか。iframe の detach 後の文書をどう表すか。R1.2 (J11): browsing context の無い文書 (DOMParser / `createHTMLDocument` / template の inert な文書) の中の form に script から `requestSubmit()` が届くか (code を読んだ見込みで、未実行)。「navigable の active document か」を engine-independent に読む事実は何か — base で読むのは VM host の `document_has_browsing_context` (HostData の bound な文書との比較) だけで、その格納は B1 まで VM ごと | `fe4a` | 置き場所が決まらない時も述語は engine-independent に 1 つ (Q4-h は変えない)。`fe4a` の plan が crate と事実の読み方を名指して architect に確かめる (文書の entity の事実を B1 の前に置く形になるなら、B1 の plan の §5 req 5 との関係も)。`fe4a-cannot-navigate-no-browsing-context` は drop しない: 届かないことが分かった場合だけ、その証拠を plan に書いて cell を外す |
-| F6 | shell の content thread の event handler を test から駆動する fixture はあるか。`event_handlers_tests.rs` は 93 行で、submit に触れる test は shell に無い (§8 M12) | `fe1` (`fe1-shell-click-submitter-entry`)、`fe5` | 無ければ fixture を作る: `fe5` の plan が、fixture を単独の prereq の PR にするかを決める。`fe5-*` の shell の cell を unit に置き換えて済ませない |
-| F7 | `elidex-dom-compat` `presentational.rs:402` の `dir` の読みは何をしているか (CSS の `direction` への hint か)。`directionality` を入れた時に読み手を揃える必要があるか | `fe6` | — (読み手の一覧の問い。定義が 1 つであることは §7.3 Q-g で決めた) |
-| F8 | `HostDriver` と `ScriptEngine` のどちらに `submit_form` (と R1.1 の `reset_form`。2 つは同じ側) を置くか (`deliver_history_step_events` は `HostDriver` 側)。shell は `ElidexJsEngine` を具体型で持つ (`pipeline.rs:121`) | `fe5` | — (置き場所の問い) |
+| F4 | `dispatch_script_event` は、script が stack に無い呼び出しで listener ごとに microtask checkpoint を走らせるか。`deliver_history_step_events` は発火の後に自分で `drain_microtasks` を呼んでいる (`history_events.rs`)。**測り方** (R1.3、L5): `fe4a` の plan が、`fe5` に依らない probe を書いて走らせる。VM の test から、script が stack に無い状態で `dispatch_script_event` (またはそれを同じ条件で通る既存の engine の入口) を直接呼び、2 つの listener のうち 1 つ目が microtask を queue して、2 つ目の listener との前後を記録する。shell の入口は `fe5` まで driver を通らないので、`fe5` の cell を red で走らせる測り方では `fe4a` の merge の前に答えが出ない | `fe4a` (probe)、`fe5` | 受け手は 2 段ある (R1.2、J4)。確かめる側は `#11-cs-routing-unverified-vm-p4` の「synchronous dispatch の間の listener ごとの microtask checkpoint」の項 (Owner VM P4。存在を確かめるための slot で、直す slot ではない)。直す側は、その確認で作られる `#11-microtask-checkpoint-stack-empty` (台帳の同じ行の Action: owner の probe で confirmed なら新 slot。まだ台帳に無い)。VM P4 の lane は停止中なので、その lane の probe を待たない: `fe4a` の plan の probe の結果を証拠として PM に渡し、直す側の slot の登録と持ち主を求める。`fe4a-microtask-order-api` / `fe5-microtask-order-shell` は red のまま残し、その修正が着地するまで `fe4a` / `fe4b` / `fe5` を merge しない (§5.1 の制約。辺が要ることを PM 経由で architect に上げる)。form 専用の checkpoint の呼び出しを sink に足して cell を通すことはしない |
+| F5 | (R1.3、L3: #954 を読んで書き直した) **#954 (X36 の slice 1、`08c066d8`) で決まったこと**: 文書の状態は `elidex-ecs` の `dom/` に、document の entity 上の component として置く。型は非公開で、読み書きは `EcsDom` の method だけ: `DocumentVisibility` (`dom/mod.rs`。全ての Document node が持つ。`document_is_visible` / `set_document_visibility`) と marker `NavigableDocument` (`dom/iframe_connection.rs`。書き手は `activate_iframe_containers` の 1 つ)。VM host は `SessionCore` の `document_is_visible` 経由で読む。iframe の文書は自分の pipeline (自分の `EcsDom`) を持つ。**決まっていないこと**: `NavigableDocument` を外から読む口は無い (読むのは同 file の中の iframe の接続の判定だけ)。外す書き手も無い。VM host の `document_has_browsing_context` は HostData の bound な文書との比較のままで、同じ事実の読みが 2 つ在る。`window_has_fully_active_document` の本体は `true` のまま (§8 M36)。**「navigable の文書である」事実の書き手の一覧**: (1) pipeline を作る時 — shell の `pipeline.rs` が `activate_iframe_containers` を呼び、その pipeline の document root に marker を付ける (top-level も iframe も同じ道)。(2) browsing context の無い文書 — DOMParser (`elidex_form::parse_into_inert_document`)、template の inert な文書 (`dom/template_owner.rs`)、fragment の parse の throwaway の文書 (`dom/tree/teardown.rs`) は `create_document_node` で作られ、clone された Document は clone の道で作られる: どれも marker を持たない。`createHTMLDocument` は base に実装が無い。(3) 文書の破棄 (navigation、iframe の teardown、shutdown) — shell が `teardown_document` を呼んで pipeline を置き換えるか捨てる。marker は外されず、World ごと消える。**`fe4a` の plan が確かめる問い**: (a) `is_fully_active(dom, document)` を「document が `NavigableDocument` を持つ」の読みとして `elidex-ecs` に置けるか (読みの口を 1 つ足す。marker の意味を「iframe の container を有効にした文書」から「navigable の文書」へ広げてよいかを architect に確かめる)。(b) `document_has_browsing_context` を同じ marker の読みに寄せるか (寄せなければ同じ事実の読みが 2 つ残る。寄せる範囲が B1 の plan の §5 req 5 に掛かるなら、その関係も)。(c) (3) の破棄の後に、古い World の script か task が走る道が無いこと (F11 の (c) と同じ問い)。(d) browsing context の無い文書の中の form に script から `requestSubmit()` が届くこと (code を読んだ見込みで、未実行) | `fe4a` | (a) が否 (marker を fully active の事実に使えない) の場合: 述語は engine-independent に 1 つのまま (Q4-h は変えない)。sink の method にも HostData の flag にもしない。`fe4a` の plan が document の entity の事実の置き方を architect に上げ、決まるまで `fe4a` を merge しない (`fe4b` の後に、browsing context の無い文書の form が bound な文書の navigation を予約する誤りを作らないため)。B1 の前に文書の component をもう 1 つ足す形になるなら、B1 の plan の §5 req 5 との関係を同じ時に確かめる。(d) が否 (届かない) と分かった場合だけ、その証拠を plan に書いて `fe4a-cannot-navigate-no-browsing-context` を外す。それ以外で cell を drop しない |
+| F6 | shell の content thread の event handler を test から駆動する fixture はあるか。`event_handlers_tests.rs` は 93 行で、submit に触れる test は shell に無い (§8 M12) | `fe1` (`fe1-shell-click-submitter-entry`。答えは `fe1` の plan で出す: R1.3、L5)、`fe5` | 無ければ fixture を作る。fixture は単独の prereq の PR で、他の slice に依らない: `fe1` の plan がその PR を起こし、遅くとも `fe4a` の merge の前に着地させる (§5.1 の制約。「3 つで待つ」規則には入れない)。fixture が着地するまで `fe1-shell-click-submitter-entry` は同 cell の欄の代わりの組で守り、着地したら shell の cell に替える。`fe5-*` の shell の cell を unit に置き換えて済ませない |
+| F7 | `elidex-dom-compat` `presentational.rs:401` (`push_dir_attr`) の `dir` の読みは何をしているか (CSS の `direction` への hint か)。`directionality` を入れた時に読み手を揃える必要があるか | `fe6` | — (読み手の一覧の問い。定義が 1 つであることは §7.3 Q-g で決めた) |
+| F8 | `HostDriver` と `ScriptEngine` のどちらに `submit_form` (と R1.1 の `reset_form`。2 つは同じ側) を置くか (`deliver_history_step_events` は `HostDriver` 側)。shell は `ElidexJsEngine` を具体型で持つ (`pipeline.rs:122`) | `fe5` | — (置き場所の問い) |
 | F9 | sink の `fire_invalid` / `fire_submit` / `fire_formdata` / `fire_reset` が listener を呼ぶ経路は、stack safety guard の check 点 CP-1 (`VmInner::with_call_mode`、`docs/plans/2026-11-vm-stack-safety-guard-p0a1.md` の CP-1 の行) を通るか | `fe2`、`fe2r`、`fe3`、`fe4a` | 通らない経路を作らない: 既存の `dispatch_script_event` の呼び出しの道を使う。その道自体が CP-1 を通っていなければ、`#11-vm-call-depth-guard` の持ち主 (VM P4) に報告する |
 | F10 | shell の入口の bracket (`HostDriver::submit_form`) は、戻る前に task を drain するか (`eval` でない turn は `settle_tasks_and_reactions` を通る、`engine.rs`)。drain しないと予約の task が次の turn まで残る | `fe5` | drain を bracket の終わりに置く (`deliver_history_step_events` と同じ)。`fe5-click-intent-same-turn` が守る |
 | F11 | `PendingTask::FormNavigation` が持つ form の entity と token (と、(c) 文書の破棄の後に同じ VM の queue が回る経路が無いこと: X35 の PR-2 の前は shell が pipeline を置き換える。R1.2、J3): (a) token の出所が `Vm::unbind` / rebind で巻き戻らないこと (別の World の同じ index の entity の予約と取り違えない)。(b) 予約のある、文書から外れた form の entity が、task が走る前に回収されないこと (`fe4b-detach-after-plan-still-navigates`) | `fe4b` | (a) token を VM の寿命で単調にする。(b) task が entity を生かす道が無ければ、予約の resource を task の側に持たせ component は token だけにする (Q4-c の 3 の「値は resource と token」を plan が狭める。観測できる性質は変わらない)。(c) (R1.2、J3) 破棄した文書の VM の queue が後で回る経路 (pipeline を戻す、bfcache) が見つかった場合は、PR-2 を待たず PM 経由で architect に上げる: 仕様は runnable でない task を保留するので、「走らない」と「戻った時に走る」の区別が要る |
 | F12 | (R1.1) `reset_form` を「caller が event を発火する」先例として引く comment が 3 つ在る (`elidex-dom-api` `dialog.rs` の module doc、VM の `html_dialog_proto.rs`、shell `form_input.rs` の dialog の腕)。`fe2r` の後は `reset` の発火が elidex-form の `run_form_reset` (sink 経由) に入るので、先例の名指しが古くなる。また `reset_form` の crate の外の呼び出しは、`fe5` の後 production では 0 件になるが、`elidex-render` の test (`builder/tests/input_button.rs`) が直接呼んでいる | `fe2r` (comment)、`fe5` (`reset_form` の公開範囲) | comment は `fe2r` が直す。`reset_form` を `pub` から外せるかは `fe5` の plan が test の呼び出しを見て決める: 外せない時も、production の直接の呼び出しが無いことは `fe5-no-legacy-reset-path` が守る |
 | F13 | (R1.2、J6) `formdata` / `submit` / `invalid` / `reset` の listener の実行中に、shell の click / Enter の入口が走る道は在るか (入れ子の event loop: 同期の dialog、同期の XHR が shell の event を汲む等) | `fe5` | 在れば、`fe5` の plan が cell `fe5-click-while-constructing` (`formdata` の listener の間の shell の click 由来の送信は、driver の step 2 で何も発火せずに戻る) と firing の同じ cell を足す。driver の側の性質は `fe4a-unit-submit-while-constructing` が入口に依らず守っているので、足すのは shell の経路の検証だけ |
 | F14 | (R1.2、J15。確信の低い指摘なので umbrella では決めない) submitter の検査 (submit button か → TypeError、form owner が form か → NotFoundError) は ctor (`fe1`) と requestSubmit の host の 2 か所に同じ式で在る。elidex-form の関数 1 つ (結果を enum で返し、host が例外に対応づける) にするか。`resolve_form_owner` は `pub(crate)` で、host から読めるのは `is_form_owner` | `fe1` | — (形の問い。2 か所のままにする場合も、前向きの読みは `is_form_owner` → `resolve_form_owner` の 1 つを通る: Q1-e の契約 (ii)) |
+| F15 | (R1.3、D15) textarea wrapping transformation が LF を入れる位置。仕様は implementation-defined とし、条件は「各行が character width (`cols`) 文字以下」だけである。数える単位 (code unit / code point / grapheme)、語の境界で折るか、`wrap` の状態 (Soft / Hard) を `FormControlState` に持つか読む時に属性から導くか | `fe1` | — (形の問い。umbrella が固定するのは 3 つ: transformation を当てるのは step 5.10 の読みだけで API value は変えない、定義は `elidex-form-core` に 1 つ、`fe1-textarea-wrap-hard` の性質) |
+| F16 | (R1.3、L8) base の `populate_form_data_from_form` は、entry の値を VM の文字列にする所で `DomString::to_scalar` (lossy) を呼ぶ。VM の文字列は code unit を保てる (`intern_utf16`。textarea の `value` getter が使っている)。`fe1` がこの関数を書き換える時に、値を code unit のまま渡せるか。name (`FormDataEntry.name` は `String`) は属性の値で、別の問い | `fe1` (`fe2` の `fire_formdata` の入口と `into_submission_entries` も同じ道) | 保てない理由が見つかった場合は、lossy な点を `to_scalar` の 1 か所のままにし、`#11-dom-text-code-unit-fidelity` の持ち主 (DOM-Codex) に知らせる。新しい変換は作らない |
 
 ## §7. Slots, hand-offs and open questions
 
 ### §7.1 Slot の一覧
 
-member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状態 (§8 M13):
+member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状態 (R1.3 の時点は §8 M38。R1.1 の時点は M13、R1.2 は M34):
 
 | slot | 状態 |
 |---|---|
 | `#11-form-entry-hidden-charset`、`#11-formdata-constructor-formdata-event`、`#11-form-requestsubmit-submitter-entry` | PM 1715 で登録済み。台帳に行が在る (R1.2 で確かめた: `/usr/bin/grep -c` が ID ごとに 1。R1.1 までは未反映で、§8 M13 はその時点の測定)。code の comment にも ID が書かれている |
 | `#11-button-type-auto-state` | PM 1725 で登録済み。同上 |
 | `#11-input-files-idl-applicability` | PM 1727 で登録済み。同上。本 umbrella は触れない (§1.6) |
-| `#11-validation-ui` | roadmap (`m4-12-platform-gap-roadmap.md`) の Form validation popup UI の行に ID が在る。台帳の本文は **PM 1754 で登録が決まった** (文案の file の項 5。反映は PM) |
-| `#11-focus-change-user-validity` | 台帳は ID だけの行。範囲を広げ Owner を L3 にする本文は **PM 1754 で登録が決まった** (項 2、§7.2 H5) |
-| `#11-invoker-commands` | **PM 1754 で登録が決まった** (項 4。R1.1 までは ID の無い「invoker commands」と書いていた) |
+| `#11-validation-ui` | roadmap (`m4-12-platform-gap-roadmap.md`) の Form validation popup UI の行に ID が在る。台帳の本文は **PM 1754 で登録済み** (R1.3、L9: 台帳に同じ ID の行が在る、§8 M38。文案は file の項 5) |
+| `#11-focus-change-user-validity` | ID だけの行に加えて、範囲を広げ Owner を L3 にした本文が **PM 1754 で登録済み** (同上。文案は項 2、§7.2 H5) |
+| `#11-invoker-commands` | **PM 1754 で登録済み** (同上。文案は項 4。R1.1 までは ID の無い「invoker commands」と書いていた) |
 | `#11-form-navigation` の step 6 の文 | 項 3。PM 1754: `fe4b` の着地の時に足す (§7.4 の `fe4b`) |
-| `active_sandboxing_flags` の一時の口を消す義務 (R1.2、J5) | 台帳に行が無い。文案は項 7 (ID の案 `#11-form-submit-sandbox-flags-sink-read`)。登録は `fe4a` の着地の時で、N5 が先に着地していれば登録しない (§7.2 H16) |
+| `active_sandboxing_flags` の一時の口を消す義務 (R1.2、J5) | 台帳に行が無い。文案は項 7 (ID の案 `#11-form-submit-sandbox-flags-sink-read`)。登録は `fe4a` の着地の時で、N5 が先に着地していれば登録しない。Re-eval は登録の時に PM が決める (§7.2 H16) |
+| `#11-browsing-context-state-ecs-components` (R1.3、L3) | 台帳に pointer の行が在る (deferred program。B1 の plan の §5 req 5 が引き受けた)。`is_fully_active` の残りの枝の受け手 (§7.2 H17)。`fe4a` の着地の時の APPEND の文案は項 9 |
 | VM の `well_known.rs` の古い label (R1.2、J8) | 台帳に行が無い。文案は項 8 (ID の案 `#11-well-known-formdata-label-stale-xhr-cite`、Owner の案は CS)。登録を PM に求める (§7.2 H10) |
 | locked for reset | **slot は作らない (R1.1、PM 1751)。** 本 umbrella に入れた: slice `fe2r`、shell の経路は `fe5` (D14、Q2-e から Q2-i)。R1 が出した登録の文案は取り下げ、文案の file の項 1 をその旨に書き換えた |
-| `#11-element-lifecycle-hooks` (P1) | 登録済み (2026-10-24、#541)。activation behaviour の受け手 (Q4-g)。submit / reset の button の facet の追記は **PM 1751 で今 APPEND と決まり、PM 1754 で PM が登録する項に入った** (§7.3 OQ-6。文案は下の file の項 6) |
+| `#11-element-lifecycle-hooks` (P1) | 登録済み (2026-10-24、#541)。activation behaviour の受け手 (Q4-g)。submit / reset の button の facet の追記は **PM 1751 で今 APPEND と決まり、PM 1754 で台帳に APPEND 済み** (R1.3、L9: `#11-element-lifecycle-hooks` への APPEND の段落が台帳に在る、§8 M38。§7.3 OQ-6。文案は下の file の項 6) |
 
 文案はすべて `/Users/kazuaki/repos/send.sh/elidex-pm-trial/handoff/l3/form-entry-list-slot-texts.md` に在る。登録は PM
 (前提を確かめてから)。§7.4 の landing item は、どの slot も「登録済みの行を閉じる / 直す」形で書く。
@@ -1298,19 +1436,19 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 | H2 | step 5.8.2 (選ばれた file) | `#11-input-file-shell-staging` |
 | H3 | step 6 (encoding の選択、`accept-charset`)、multipart / text/plain、target / noopener / navigable の選択と別の navigable 宛ての口の枠、scheme の表、historyHandling、plan to navigate の step 1-2 (referrerPolicy)、action の解析と serialize の時点 | `#11-form-navigation` (本文の書き換えは §7.4。PM 1746 が狭める案と step 6 の追記を認めた) |
 | H4 | step 5.3 (form-associated custom element) | `#11-element-internals` |
-| H5 | §4.10.22.3 step 5.3 (user validity を true に)。user validity の state が無い (§8 M8)。**理由**: user validity は form control ごとの状態 (HTML §4.10.18.1) で、writer が複数ある (送信の step 5.3、利用者が変更を commit した時、focus の変化、reset algorithm)。`:user-invalid` / `:user-valid` の読み手と一緒に 1 つの状態として入れる必要があり、driver の 1 行だけ先に書くと writer の 1 つだけが在る状態になる。**trigger**: `:user-invalid` / `:user-valid` の実装、または form control の状態の component を足す次の PR。**再評価日**: 2027-01-15 | `#11-focus-change-user-validity` (PM 1746: 範囲を「user validity の state と、その writer の全部」に広げ、Owner を L3 にする。PM 1754 で本文の登録が決まった。文案は上の file の項 2)。`fe4a` は step 5.3 の位置に slot ID 付きの comment を置き、分岐は足さない |
+| H5 | §4.10.22.3 step 5.3 (user validity を true に)。user validity の state が無い (§8 M8)。**理由**: user validity は form control ごとの状態 (HTML §4.10.18.1) で、writer が複数ある (送信の step 5.3、利用者が変更を commit した時、focus の変化、reset algorithm)。`:user-invalid` / `:user-valid` の読み手と一緒に 1 つの状態として入れる必要があり、driver の 1 行だけ先に書くと writer の 1 つだけが在る状態になる。**trigger**: `:user-invalid` / `:user-valid` の実装、または form control の状態の component を足す次の PR。**再評価日**: 2027-01-15 | `#11-focus-change-user-validity` (PM 1746: 範囲を「user validity の state と、その writer の全部」に広げ、Owner を L3 にする。PM 1754 で本文が登録済み。文案は上の file の項 2)。`fe4a` は step 5.3 の位置に slot ID 付きの comment を置き、分岐は足さない |
 | H6 | select の selectedness の出所。selectedness だけでなく **option の list そのもの**も init の時の写しである (R1.2、J16): `fcs.options[]` を作る `init_select_options` を production で呼ぶのは init の 1 か所で、init の後に挿入・削除した option は list に反映されない。step 5.6 はその list を読むので、同じ欠けを持つ | `#11-select-value-split-sot` (§7.4 の `fe1` の APPEND に list の件を入れる) |
 | H7 | **取り下げ (R1.1、PM 1751)。** `form.reset()` の「locked for reset」は hand-off にせず、本 umbrella に入れた: slice `fe2r` (Q2-e から Q2-i、§5.1)、shell の reset の経路は `fe5`。R1 の理由 (「6 つの軸のどれにも当たらない」) は軸の数え方としては今も成り立つ (§2: reset は軸にせず、交点を 6 行置いた) が、先送りの理由にはならない — script から届く release の abort で、直す形が Q2 と同じであり、新しい設計の決定が無い (TODO 先送り禁止、One issue, one way)。番号は他の節からの参照のために残す | — (slot は作らない) |
 | H8 | form owner の前向きの解決の欠陥 (§1.6 の表の 4 つの場合)、`form.elements` (`CollectionFilter::FormControls`) の列挙 | `#11-form-owner-ecs-component` |
-| H9 | interactive validation の step 3、report validity steps の 1.2 (利用者への報告) | `#11-validation-ui` (roadmap の行。台帳の本文は PM 1754 で登録が決まった、文案は上の file の項 5)。同じ slot の facet (R1.2、J13): `validationMessage` の getter が返す固定の文字列の stub (`validity_state.rs` の `native_get_validation_message`。slot ID が無かった)。`fe3` がその位置に slot ID を書き、landing で facet を追記する (§7.4) |
+| H9 | interactive validation の step 3、report validity steps の 1.2 (利用者への報告) | `#11-validation-ui` (roadmap の行。台帳の本文は PM 1754 で登録済み、文案は上の file の項 5)。同じ slot の facet (R1.2、J13): `validationMessage` の getter が返す固定の文字列の stub (`validity_state.rs` の `native_get_validation_message`。slot ID が無かった)。`fe3` がその位置に slot ID を書き、landing で facet を追記する (§7.4) |
 | H10 | VM の `well_known.rs` の古い「XHR §4.3」の label (正しくは XHR §4 Interface FormData。macro が捨てる節の label で、観測できる挙動ではない)。**理由**: Rust の文字列 token で、CS lane の comment だけの sweep の diff に入らなかった。本 umbrella の slice はその file に触れない。**trigger**: `well_known.rs` の URLSearchParams / FormData の group に触る次の PR、または CS の次の cite の sweep。**再評価日**: 2027-01-15 | CS lane。R1.1 までは受け手が「slot 提案の末尾に記載済み」だけで ID が無かった (R1.2、J8): 文案を上の file の項 8 に出した (ID の案 `#11-well-known-formdata-label-stale-xhr-cite`)。登録は PM |
-| H11 | `command` / `commandfor` の機能 (HTML §4.10.6 の activation behavior step 4-5、§6.5.2)。`fe0` の後、form owner のある type なしの `commandfor` 付き button は送信をやめる (仕様どおり、§1.5) | `#11-invoker-commands` (PM 1754 で登録が決まった。文案は上の file の項 4) |
+| H11 | `command` / `commandfor` の機能 (HTML §4.10.6 の activation behavior step 4-5、§6.5.2)。`fe0` の後、form owner のある type なしの `commandfor` 付き button は送信をやめる (仕様どおり、§1.5) | `#11-invoker-commands` (PM 1754 で登録済み。文案は上の file の項 4) |
 | H12 | script 由来の click が送信に届かない (activation behavior が dispatch の段に無い、Q4-g) | activation の機構は `#11-element-lifecycle-hooks` (P1、L3)。`click()` の method は `#11-vm-host-synthetic-dom-event-dispatch`。P1 の本文への facet の追記は §7.3 OQ-6 |
 | H13 | fieldset の push の削除、`fcs.disabled` の他の読み手 (`radio.rs`、`init.rs`、shell)、`ElementState::DISABLED` の writer。`is_constraint_validation_candidate` の手書きの OR は hand-off から外した: `fe3` が述語に替える (R1.2、J2、Q1-g) | form derived-state reconciliation の umbrella の Slice 1 / 2 / 5、`#11-shell-effective-disabled-predicate-adoption`、`#11-fieldset-disabled-dynamic-insert` (Q1-g) |
-| H14 | textarea の値が子の text の変更に追従しない | `#11-textarea-defaultvalue-textcontent-reconciliation` (§1.6)。未 merge の `origin/dom-text-characterdata` は reconciler に `sync_child_text` を足してこの追従を入れる (§2 の外との交点)。その branch が先に着地すれば、この行の前提 (追従しない) は無くなり、`fe1` の cell の制約 (textarea の子の text を script で変えない) も要らなくなる (R1.2、J25) |
+| H14 | **前提が無くなった (R1.3、L8)。** R1.2 までの内容は「textarea の値が子の text の変更に追従しない」。#948 `87e08848` が reconciler に `sync_child_text` を足し、dirty でない textarea の値と default value は子の text に追従する (§1.6、§2 の外との交点、§8 M39)。`fe1` の cell の制約は外し、`fe1-textarea-child-text` を足した。番号は他の節からの参照のために残す | — (hand-off するものは無い)。`#11-textarea-defaultvalue-textcontent-reconciliation` は台帳で open のままなので、行の扱いを PM に知らせる (§7.4 の承認の時の項) |
 | H15 | 仕様に止める flag が無い再入 (`invalid` の listener の中の `checkValidity()` など) の深さ | `#11-vm-call-depth-guard` (§3.1) |
-| H16 | (R1.2、J5) sink の `active_sandboxing_flags` の一時の口 (Q4-e)。`fe4a` が IBP-sandbox の N5 より先に着地した場合だけ在る。**理由**: 文書の flag の accessor (F10r) を作るのは N5 で、`fe4a` が 2 つ目を作らないため。**trigger**: N5 の着地 (driver の読みを F10r に替え、method を trait から削る)。**再評価日**: 2027-01-15 (N5 の着地の見込みが無いままなら、口を残す期限を PM が決め直す) | 文案は上の file の項 7 (ID の案 `#11-form-submit-sandbox-flags-sink-read`)。登録は `fe4a` の着地の時 (§7.4)。N5 が先なら口を作らず、slot も要らない |
-| H17 | (R1.2、J11) `is_fully_active` が答えない枝: navigable の active document だが fully active でない文書 (container が fully active でない child navigable、bfcache)。文書ごとに pipeline が 1 つの model では表せない。browsing context の無い文書の枝は hand-off しない (`fe4a` が答える、Q4-h) | B1 の plan の §5 req 5 (`docs/plans/2026-06-agent-scoped-ecsdom-world.md`。`#11-browsing-context-state-ecs-components` は fold 済みで memory が STALE なので、slot ではなく plan の節を名指す) |
+| H16 | (R1.2、J5) sink の `active_sandboxing_flags` の一時の口 (Q4-e)。`fe4a` が IBP-sandbox の N5 より先に着地した場合だけ在る。**理由**: 文書の flag の accessor (F10r) を作るのは N5 で、`fe4a` が 2 つ目を作らないため。**trigger**: N5 の着地 (driver の読みを F10r に替え、method を trait から削る)。**再評価日**: 登録の時に PM が、登録の日から数えて決める (R1.3、L4。R1.2 は 2027-01-15 と固定していた: 登録は `fe4a` の着地の時なので、固定の日付は登録の前に切れ得る。目安は登録から 30 日)。その日に N5 の着地の見込みが無ければ、口を残す期限を PM が決め直す | 文案は上の file の項 7 (ID の案 `#11-form-submit-sandbox-flags-sink-read`)。登録は `fe4a` の着地の時 (§7.4)。N5 が先なら口を作らず、slot も要らない |
+| H17 | (R1.2、J11。R1.3 の L3 で受け手の ID・trigger・日付を足した) `is_fully_active` が答えない枝: navigable の active document だが fully active でない文書 (container が fully active でない child navigable、bfcache)。文書ごとに pipeline が 1 つの model では表せない。browsing context の無い文書の枝は hand-off しない (`fe4a` が答える、Q4-h)。**理由**: 表すには、1 つの World が fully active でない文書を持ち続ける model (B1) が要る。**trigger**: B1 の実装の plan-memo の着手 (per-context の状態の分類)。または、1 つの World に fully active でない文書が残るようになる変更 (bfcache、同じ agent の iframe を 1 つの World に置く変更)。**再評価日**: 2027-01-15 | `#11-browsing-context-state-ecs-components` (台帳に pointer の行が在る。base の `window_has_fully_active_document` の doc comment も同じ ID を引いている)。中身の受け手は B1 の plan (`docs/plans/2026-06-agent-scoped-ecsdom-world.md`) の §5 の 2 つ: **req 1** の Dynamic membership (navigation で離れた文書は cached-or-despawned。bfcache は fully active でないまま保つ) と **req 5** (per-context の状態を、その事実の entity の component に。この slot を全部引き受けると書いている)。`fe4a` は `is_fully_active` の docstring にこの slot ID を書き、着地の時に slot へ APPEND する (文案は上の file の項 9、§7.4 の `fe4a`)。R1.2 は「memory が STALE なので plan の節を名指す」としていたが、docstring に書ける ID が無くなるので、ID と節の両方を書く形に直した |
 
 ### §7.3 Open questions
 
@@ -1351,10 +1489,18 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 
 **PM 向け — 新しい問い**
 
-- 判断を求める問いは無い (R1.2)。R1 の OQ-6 と「locked for reset を入れるか」は PM 1751 で、文案の扱いは PM 1754 で、
-  memo を分けるかは PM 1755 で決着した (上)。R1.2 で PM に出すのは登録と記録の依頼だけである: 文案の file の項 7
-  (H16) と項 8 (H10) の新しい文案、直した項 3 と項 6、`#11-form-requestsubmit-reentrancy-guard` の Re-eval の
-  再設定 (§7.4 の先頭)。
+- 判断を求める問いは無い (R1.3)。R1 の OQ-6 と「locked for reset を入れるか」は PM 1751 で、文案の扱いは PM 1754 で、
+  memo を分けるかは PM 1755 で決着した (上)。R1.3 で PM に出すのは次の 4 つ:
+  1. **範囲の追加を知らせる**: D15 (textarea の wrapping transformation) を `fe1` に入れた (§4 の最後の lens。全行が
+     「入れる」)。PM 1739 が見た一覧に無かった欠陥なので、PM 1739 の承認の範囲には入っていない。slot にする方を PM が
+     選ぶ場合は、文案を file に足して `fe1` から外す。
+  2. **登録の依頼**: 文案の file の項 8 (H10)。項 7 (H16) は **`fe4a` の着地の時に登録し、IBP-sandbox の N5 が先に着地
+     していれば登録しない** (R1.3、L4: R1.2 はこの条件を §7.3 に書いていなかった)。Re-eval は登録の時に決める。項 9
+     (H17 の APPEND) も `fe4a` の着地の時。
+  3. **記録の依頼**: §7.4 の「umbrella の承認の時」の項 (member の slot の Re-eval の再設定、textarea の slot の状態)。
+  4. **台帳の側の食い違い** (memo は直さない。pmo への連絡は PM): `#11-implicit-submission-default-button-and-field-count`
+     の行は、見出しが Owner L3 / Re-eval 2027-01-15 (PM 1746) で、行の末尾に古い「Owner: Layout。Re-eval-date:
+     2026-12-31」が残っている (R1.2 はこの slot の Re-eval を 2026-12-31 と引いていた: 見出しの 2027-01-15 が正)。
 
 **architect の再提出で見てもらう点** (PM の判断は要らない)
 
@@ -1363,9 +1509,23 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 - R1.1 で slice `fe2r` を足したこと (PM 1751。slice は 8 から 9、辺は `fe2` → `fe2r` → `fe5`)。§2 は軸を増やさず、
   reset との交点を 6 行置いた。
 - Q1-b の不変条件の文言を変えたこと (§4 の H10)。slice の順は変えていない。
-- disabled の述語を reconciliation の umbrella の `is_effectively_disabled` に乗せたこと (Q1-g)。同じ L3 の
-  in-flight の program との間に辺は置いていない。R1.2 (J2): 乗せる読み手に constraint validation の候補の判定
-  (`fe3`) を足した — reconciliation の Slice 2 に割り当てられていた collapse を、先に着地した方が行う。
+- disabled の述語を reconciliation の umbrella の `is_effectively_disabled` に乗せたこと (Q1-g)。R1.3 (L1) で、同じ
+  L3 の in-flight の program との間に**辺を 1 つ置いた**: reconciliation の Slice 1 → `fe1` (R1.2 までは辺を置かず、
+  先に着地した方が述語を作るとしていた)。`dependency-order.md` への反映は architect。R1.2 (J2): 乗せる読み手に
+  constraint validation の候補の判定 (`fe3`) を足した — reconciliation の Slice 2 に割り当てられている collapse を
+  `fe3` が行う (Slice 2 が先なら済み)。Slice 1 と `fe3` の間の窓 (Q1-g) を、collapse を Slice 1 に束ねて無くすかは
+  Slice 1 の plan の問い。
+- R1.3 で変わった、r1 の答えに触れる点: (1) 上の辺。(2) Q4-h と §6 F5: #954 の marker `NavigableDocument` を
+  `is_fully_active` が読む事実の第一候補にした (注 2 の「document の entity の事実」に当たる。marker の意味を広げて
+  よいかは `fe4a` の plan が確かめる)。(3) §4 の H11 の数え方の規則と、`fe4a` の数 (2、割らない)。
+
+**次の Step 4.5 (Axes 2 / 3 / 5) で見てもらう点** (R1.3)
+
+- §4 の H11: 数え方の規則 6 つと全 slice の表。特に `fe4a` の数 (2) と、同じ段落に書いた別の読み方 (1 と 3)。
+- Q1-g と §5.1: 辺 Slice 1 → `fe1`、`fe3` が候補の判定を替える時の束ねの条件、Slice 1 と `fe3` の間の窓。
+- Q4-h と §6 F5: #954 が決めたことと決めていないこと、事実の書き手の一覧、(a) が否の時の枝。§7.2 H17 の受け手。
+- D15 (textarea の wrapping transformation) を `fe1` に入れたこと (§0.1、§4 の最後の lens、§6 F15)。指示の外で足した。
+- base の移動で変えた cite と主張 (§8 M35-M40)。
 - R1.2 で変わった、r1 の答えに触れる点 (architect の再提出は `68f7ea04` で行うと決まっている。R1.2 の差分の扱いは PM):
   (1) Q4-e の (iv): N5 が pin した C34 / C35 の期待値が変わる slice は `fe5` (R1 は `fe4a`)。契約 (持ち主は本
   umbrella の側、順序の辺は置かない) は変えていない (J20)。
@@ -1391,11 +1551,43 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 どの項も、台帳に登録済みの行を閉じる / 直す形で書く (§7.1)。着地の時点で行がまだ無ければ、PM に登録の反映を
 先に求める。
 
-- **umbrella の承認の時** (R1.2、J12): `#11-form-requestsubmit-reentrancy-guard` の Re-eval-date (台帳では
-  2026-12-31) を、`fe4a` の着地の見込みに合わせて設定し直す (案: 2027-01-15)。今のままだと、slot が閉じる `fe4a` の
-  前に期限が切れる。
-- `fe0`: `#11-button-type-auto-state` を閉じる。`#11-invoker-commands` (PM 1754 で登録が決まった) に「`fe0` の後、
+- **umbrella の承認の時** (R1.2 の J12 を、R1.3 の L7 で member の slot の全部に広げた): 台帳の Re-eval-date を、閉じる
+  slice の着地の見込みと突き合わせて設定し直す。今のままだと、閉じる slice の前に期限が切れる行が 3 つ在る。
+
+  | slot | 台帳の Re-eval (§8 M38) | 閉じる / 引き継ぐ slice | 案 |
+  |---|---|---|---|
+  | `#11-form-requestsubmit-reentrancy-guard` | 2026-12-31 | `fe4a` で閉じる | 2027-01-15 |
+  | `#11-form-validation-snapshot-before-invalid-events` | 2026-12-31 | `fe3` で閉じる | 2027-01-15 |
+  | `#11-form-owner-ecs-component` | 2026-12-31 | 本 umbrella では閉じない (`fe1` で本文を直す) | 2027-01-15 |
+  | `#11-implicit-submission-default-button-and-field-count` | 見出しは 2027-01-15 (PM 1746)。行の末尾に古い 2026-12-31 が残る | `fe5` で閉じる | 変えない (2027-01-15)。末尾の古い記載の整理は pmo (§7.3) |
+  | `#11-form-entry-hidden-charset`、`#11-formdata-constructor-formdata-event`、`#11-form-requestsubmit-submitter-entry`、`#11-button-type-auto-state` | 2027-01-15 | `fe0` から `fe2` で閉じる | 変えない |
+
+  案の日付に、閉じる slice がまだ着地していなければ、PM がその時点で再評価する (R1.2 は「`fe5` の着地の見込み」のように
+  日付でない案を書いていた)。
+  同じ時に PM に知らせる (台帳の側の状態。memo は直さない): `#11-textarea-defaultvalue-textcontent-reconciliation` は
+  台帳で open (Re-eval 2026-12-16、Owner L3 + DOM-Codex) のままだが、#948 `87e08848` が reconciler に子の text の追従を
+  入れた (§1.6、§8 M39)。行を閉じるか、残り (VM の test `textarea_default_value_via_retained_mirror_0b` が名前と comment で
+  この slot を引いたまま) を書いて残すかは PM。
+- **reconciliation の Slice 1** (R1.3、L1。本 umbrella の slice ではないが `fe1` の前に着地する。持ち主は同じ L3): Slice 1 の
+  plan を書く時に、その umbrella (`docs/plans/2026-07-form-derived-state-reconciliation.md`) の本文を直す。
+  (1) §8 の test plan の「Slice 2: `submit.rs` entry list excludes a fieldset-disabled control」の行を Slice 1 に直す
+  (同じ memo の §4.1 の `collect_control_entry` の行と §6 の Slice 1 の行は Slice 1 と書いていて、食い違っている)。
+  (2) constraint validation の候補の判定の collapse (§4.1 の `validation/mod.rs` の行。今は Slice 2) を Slice 1 に束ねるかを
+  決める。束ねなければ、Slice 1 の着地から `fe3` (か Slice 2) まで、fieldset の disabled を外した `required` の空の
+  control が `requestSubmit()` で送信される窓が開く (Q1-g)。
+  (3) 本 umbrella との辺 (Slice 1 → `fe1`) と、`fe1` が `collect_control_entry` を `collect_entry_list` に置き換える
+  ことを §6 に書く。
+  Slice 1 の着地が `fe0` より先なら、`#11-form-owner-ecs-component` の trigger (「L3 の form の program の次の slice」) は
+  そこで発火する: 記録は Slice 1 の landing (下の `fe0` の項と同じ内容)。
+- `fe0`: `#11-button-type-auto-state` を閉じる。`#11-invoker-commands` (PM 1754 で登録済み) に「`fe0` の後、
   form owner のある Auto の button は送信しない」を追記。
+  **trigger の記録** (R1.2 の J23 を、R1.3 の L10 で `fe1` から移した): `#11-implicit-submission-default-button-and-field-count`
+  と `#11-form-owner-ecs-component` は、どちらも trigger が `fe0` で発火する (前者: form-submission algorithm に触る PR —
+  `fe0` は `build_form_submission` の中の submit button の判定を替える。後者: L3 の form の program の次の slice。
+  reconciliation の Slice 1 が先に着地していれば、後者はそちらで発火済み)。`fe0` の landing で、発火したことと、閉じる /
+  引き継ぐ slice (前者は `fe5` で閉じる、Owner は Layout → L3 (PM 1746)。後者は本 umbrella では閉じず、`fe1` で本文を
+  直す) を記録する。Re-eval は上の承認の時の項で設定する。§6 F1 の分類が `submit.rs:160` を意味の読み手に数えなかった
+  場合だけ、前者の記録は `fe1` に移る。
 - `fe1`: `#11-form-entry-hidden-charset`、`#11-form-requestsubmit-submitter-entry` を閉じる。
   `#11-form-owner-ecs-component` の本文: 読み手 (3) (`submit.rs:334-338` の逆引き query) を「`fe1` で削除。
   逆向きの列挙は `form_owned_controls` の 1 つ」に替え、読み手の一覧に `form_owned_controls` を足し、Q1-e の契約
@@ -1407,13 +1599,11 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   **APPEND** `#11-select-value-split-sot`: 「step 5.6 は single / multiple を分けず `fcs.options[].selected` を読む
   1 か所になった。出所を替える時はここ。list そのもの (option の挿入・削除) も init の時の写しで、同じ 1 か所が
   読む」(§7.2 H6)。
-  **trigger の記録** (R1.2、J23): `#11-implicit-submission-default-button-and-field-count` と
-  `#11-form-owner-ecs-component` は、どちらも trigger が `fe1` で発火する (前者: `handle_form_submit` に触る PR。
-  後者: L3 の form の program の次の slice)。`fe1` の landing で、発火したこと、閉じる / 引き継ぐ slice (前者は
-  `fe5` で閉じる、Owner は Layout → L3 (PM 1746)。後者は本 umbrella では閉じず、上の本文の直しだけ)、Re-eval-date の
-  再設定 (どちらも台帳では 2026-12-31。案: 前者は `fe5` の着地の見込み、後者は 2027-01-15) を記録する。
-  form derived-state reconciliation の umbrella (§4.1 の `collect_control_entry` の行): `fe1` が先に着地した場合は
-  「step 5.1 の読み手は `fe1` で `is_effectively_disabled` に移った。述語は `fe1` が作った」を追記。
+  form derived-state reconciliation の umbrella (§4.1 の `collect_control_entry` の行): 「`fe1` で `collect_control_entry` は
+  `collect_entry_list` に置き換わった。step 5.1 の述語の読みは同じ」を追記 (R1.3、L1: 述語を作るのと読み手の切り替えは
+  Slice 1 で済んでいる。trigger の記録は `fe0` に移した: L10)。
+  D15 (textarea の wrapping transformation) は `fe1` で閉じる。台帳に行は無い (§7.3 の 1 で PM が slot を選んだ場合は、
+  その行の扱いに従う)。
 - `fe2`: `#11-formdata-constructor-formdata-event` を閉じる。`#11-form-requestsubmit-reentrancy-guard` に
   「constructing の marker と、構築の再入が null を返すこと (ctor は InvalidStateError、requestSubmit は `formdata` を
   発火せずに戻る) は `fe2` で済。requestSubmit が step 2 どおり何も発火せずに戻るのと firing の marker は `fe4a`」を
@@ -1438,6 +1628,9 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   3 行ずれている。pointer の補正も同じ landing で求める)。
   N5 が未着地なら、sink の一時の口の slot (文案の file の項 7、ID の案
   `#11-form-submit-sandbox-flags-sink-read`) の登録を求める (R1.2、J5、§7.2 H16)。N5 が先に着地していれば求めない。
+  Re-eval は登録の日から数えて PM が決める (R1.3、L4)。
+  **APPEND** `#11-browsing-context-state-ecs-components` (文案の file の項 9。R1.3、L3): `is_fully_active` が答えない枝と、
+  読んでいる事実 (§7.2 H17)。
 - `fe4b`: (PM 1754: 文案の file の項 3 はこの着地の時に足す。項 3 の文は `fe4b` の時点の事実で書いてある)
   `#11-form-navigation` の本文を「requestSubmit / submit() は tail に届く (shell の click の経路は `fe5` まで base の
   同期の経路)。残り: step 6 の encoding の選択
@@ -1470,7 +1663,8 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 
 すべて `.claude/tools/webref` で引いた (2026-12-12)。Web IDL §3.6 / §3.2.20 の 2 行と、「plan to navigate」以降の
 行は R1 で足した。R1.2 で引いたもの: runnable、DOM §2.9 の祖先の step、disabled と barred、fully active の本文、
-destroy a document の step 5 (引き直し)、plan to navigate の task の step (引き直し)。
+destroy a document の step 5 (引き直し)、plan to navigate の task の step (引き直し)。R1.3 で引いたもの: textarea の
+value と wrapping transformation と children changed steps、`:disabled` と actually disabled。
 
 | 引用 | webref の呼び出し | 結果 |
 |---|---|---|
@@ -1484,6 +1678,8 @@ destroy a document の step 5 (引き直し)、plan to navigate の task の ste
 | HTML §4.10.23 Resetting a form | `body html concept-form-reset` | reset は step 1-2。step 1: `reset` を bubbles・cancelable で発火。step 2: 結果が true なら form owner が form である resettable element それぞれの reset algorithm (R1.1 で step 1 を足した) |
 | HTML §4.10.19.5 Enabling and disabling form controls: the disabled attribute | `body html concept-fe-disabled`、`body html attr-fe-disabled` | 2 条件。同じ節の「Constraint validation: If an element is disabled, it is barred from constraint validation」(R1.2)。barred の dfn は §4.10.21.1 Definitions (`dfn html barred` → `#barred-from-constraint-validation`)。候補でない field を飛ばすのは §4.10.21.2 の statically validate の step 3.1 |
 | HTML §4.10.19.2 Submitting element directionality: the dirname attribute | `dfn html dirname`、`body html attr-fe-dirname` | — |
+| HTML §4.10.11 The textarea element | `heading html 4.10.11`、`dfn html "textarea wrapping transformation"`、`dfn html "character width"`、`body html the-textarea-element` | 「The element's value is defined to be the element's API value with the textarea wrapping transformation applied」。transformation の step 1: wrap 属性が Hard 状態なら、各行が character width (`cols`、anchor `#attr-textarea-cols-value`) 文字以下になるよう implementation-defined な algorithm で LF を入れる。children changed steps: dirty value flag が false なら raw value を child text content にする。§4.10.22.4 の step 5.10 は「the value of the field element」を使う (R1.3) |
+| HTML §4.16.3 Pseudo-classes の `:disabled`、§4.15 Disabled elements | `heading html 4.16.3`、`body html selector-disabled`、`dfn html "actually disabled"`、`body html concept-element-disabled` | 「The :disabled pseudo-class must match any element that is actually disabled」。actually disabled は「disabled な button / input / select / textarea」ほかで、form control の disabled は §4.10.19.5 の定義を引く (R1.3: `fe1-disabled-pseudo-entry-agree` の根拠) |
 | HTML §3.2.6.4 The dir attribute | `body html the-directionality`、`body html auto-directionality-form-associated-elements` | LTR / RTL / Auto / Undefined。auto-directionality form-associated element は input の 10 状態と textarea |
 | HTML §4.6.5 Following hyperlinks | `body html cannot-navigate` | 2 条件 (文書が fully active でない / a でなく connected でない) |
 | HTML §4.10.22.5 Selecting a form submission encoding | `body html picking-an-encoding-for-the-form` | step 1-3 |
