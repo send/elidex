@@ -289,9 +289,23 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | Finding | What | Where |
 |---|---|---|
 | N8-1 | the paged exit closes the exposure of the *published* products only (the screen pass and the box relation's view); readers of the overwritten components themselves (script geometry getters until X01, `getComputedStyle`, `re_render`'s transition baseline, `elidex-shell/src/lib.rs:638-639`, `animation.rs:17-30`, `:36-54` at `78c34407`) are the overwrite's consequence and belong to `#11-paged-layout-overwrites-shared-components`; none happens in production today (`build_paged_pipeline` is `#[allow(dead_code)]`, callers in `#[cfg(test)]` only) | §4 entry paragraph; §6 C-window paged-exit sub-case; §7 paged slot row; header |
-| N8-1 (c) | routing question with the architect: whether the transition baseline belongs to the exit duty (ruling item 3) or to the overwrite slot (item 4); the memo routes it to the slot until then | §4 entry paragraph; §7 paged slot row |
+| N8-1 (c) | answered (architect, ruling file `rulings/2026-12-12-paged-entry-not-publishing.md`, its last item; the ruling's content and version unchanged) — applied in the commit after `5788c06d`: the baseline belongs to item 4, the overwrite slot; item 3 closes the exposure of reads through the publishing entry; the slot covers every path where the next screen pass reads an overwritten component as input (the transition baseline first; state that persists across passes); trigger before the paged entry gets a production caller | §4 entry paragraph; §7 paged slot row; header |
 | N8-2 | today's invalidation covers geometry writes only; when `paged.rs:136-152` returns early, print `ComputedStyle` (`page.rs:223`) is written while the screen pass stays published; the early-return fixture is a requirement on BX-2's per-PR plan | §4 entry paragraph; §6 C-window paged-exit sub-case |
 | N8-3 | the N7-4 (wording) row marked superseded at `2ed8ac37` by PM 1749 | this record, the `d92e9568` block |
+
+**PM 1750 successor predicate ruling (rev 2.4.10, commit after `5788c06d`).** `rulings/2026-12-12-box-generation-predicate-participation-and-own-box.md` r1 (PM 1750; `dependency-order.md` v40) succeeds `rulings/2026-12-12-box-generation-predicate-cause-homes.md` r1 (PM 1749) for the predicate; PM 1749's paged ruling (`rulings/2026-12-12-paged-entry-not-publishing.md` r1) is not superseded. The PM 1749 paragraph above, for its predicate half (parts M, S, C, R; forms G_el, G_pair, G_text; S(Text) empty today), is superseded by this block.
+
+| Item | What | Where |
+|---|---|---|
+| items 1–2 | per subject (element, pair, Text) P (participates) and B (own box = P ∧ `display` is not `contents`; B(T) = P(T)); `display: contents` once, in B; P from M, S, Cp and the parent's D; D(X) = rendering root or P(X) ∧ ¬Cc(X), D(rendering root) = true | §5 "Routed" (c); §5.1 replaced-origin slot row (2″); §4 pseudo-box item, crate paragraph; header |
+| item 3 | replacedness is IBP's one content-source decision read two ways, Cc (content source is not the flat-tree children) and Cp (the pair is suppressed); `button`: Cc false, Cp true if F4 answers it replaced; `input`: Cc true; requirement on IBP's plan (two readings) | §4 replacedness row; §5 "Routed" (c) and its receiver column; §5.1 replaced-origin slot row (1), (3′); §3 Pseudo 4 §4.1 row; §7 replaced-origin row |
+| item 4 | S(Text)'s specified cause (white-space-only sequence in a flex / grid container) stays at text-sequence assembly; a Text with B true is a candidate member; home when moved: S(Text) | §4 member paragraph; §5 "Routed" (c) |
+| item 5 | top layer outside the parts, receiver `#11-dialog-top-layer`; `content-visibility`, fixup-discarded boxes, collapse are other stages | §5 "Routed" (c); §5.1 replaced-origin slot row (2″) |
+| item 6 | M false for a non-element directly under the Document | §5 "Routed" (c) |
+| item 7 | a new cause goes where its meaning fits (M, S, Cc / Cp); one that fits none returns to the architect | §5 "Routed" (c); §5.1 replaced-origin slot row (7) |
+| item 8 | callers: P — content keep / clear, style pass continue / disappear, `counter()` reads; B — box construction's own box, the PM 1561 slot's key, counter set / reset / increment; D — descent to children | §5 "Routed" (c) (authoritative list); §4 Generated text row, I-writer × I-source, outcome contract, LC-1 reader item; §5 BX-2 row; §5.1 PM 1561 slot row, LC-1 row (requirement on LC-1c2's memo); §3 Lists 3 §4.5 row; §6 C-idem and C-counter-nobox (pair with own `display: contents`), C-a11y-labelledby-hidden; §7 proposals 8, 9 |
+| differences | the four answers that differ from PM 1749 (pair with `display: contents`; pair when F4 answers `button` replaced; script-added children of `input`; counters of a `contents` element) | §5 "Routed" (c) |
+| v40 | the `dependency-order.md` predicate row | §7 proposal note |
 
 ### §8.1 Settled (record only)
 
