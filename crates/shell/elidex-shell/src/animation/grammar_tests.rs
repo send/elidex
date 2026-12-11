@@ -171,16 +171,28 @@ fn css_wide_flex_endpoints_resolve_before_interpolation() {
 }
 
 #[test]
-fn integer_transport_keyframes() {
-    for (frames, time) in [
-        (
-            "from {order:16777216;z-index:16777216} to {order:16777218;z-index:16777218}",
-            0.5,
-        ),
-        ("to {order:16777219;z-index:16777219}", 0.0),
-    ] {
-        let style = sample_on(frames, time, "order:16777217;z-index:16777217");
-        assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+fn integer_transport_explicit_keyframe_midpoint() {
+    let style = sample_on(
+        "from {order:16777216;z-index:16777216} to {order:16777218;z-index:16777218}",
+        0.5,
+        "order:0;z-index:0",
+    );
+    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+}
+
+#[test]
+fn integer_transport_implicit_keyframe_endpoint() {
+    for (time, expected) in [(0.375, 16_777_218), (0.0, 16_777_217)] {
+        let style = sample_on(
+            "to {order:16777219;z-index:16777219}",
+            time,
+            "order:16777217;z-index:16777217",
+        );
+        assert_eq!(
+            (style.order, style.z_index),
+            (expected, Some(expected)),
+            "at {time}"
+        );
     }
 }
 
