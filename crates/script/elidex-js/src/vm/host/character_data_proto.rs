@@ -24,14 +24,8 @@
 //! - Methods:   `appendData`, `insertData`, `deleteData`,
 //!   `replaceData`, `substringData`.
 //!
-//! Each native is a thin binding that runs WebIDL coercion + a
-//! `NodeKind ∈ {Text, Comment}` brand check at the boundary, then
-//! dispatches through [`super::dom_bridge::invoke_dom_api`] to the
-//! engine-independent handler in `elidex-dom-api`. The UTF-16 splice
-//! algorithm (and its surrogate-pair lossy decode contract — see
-//! `splice_utf16` in `crates/core/elidex-ecs/src/dom/text_util.rs`,
-//! reached via `EcsDom::replace_text_data` / `replace_comment_data`)
-//! lives below the handler per the CLAUDE.md Layering mandate.
+//! Web IDL receiver and argument checks precede dispatch to the registered
+//! DOM handler. CharacterData storage and UTF-16 operations live in the DOM layer.
 
 #![cfg(feature = "engine")]
 
@@ -40,7 +34,7 @@ use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::{NativeFn, VmInner};
-use super::event_target::entity_from_this;
+use super::event_target::{require_receiver, this_is_node_wrapper};
 
 use elidex_ecs::{Entity, NodeKind};
 
@@ -108,33 +102,36 @@ impl VmInner {
 // VM-boundary helpers
 // ---------------------------------------------------------------------------
 
-/// TypeError for CharacterData methods invoked on a non-Text /
-/// non-Comment receiver.  Matches the WebIDL behaviour (the method
-/// is exposed on `CharacterData.prototype`, so a `Function.call`-style
-/// reroute to another receiver is the only way to trip this).
-fn wrong_receiver_error(method: &str) -> VmError {
-    VmError::type_error(format!(
-        "Failed to execute '{method}' on 'CharacterData': \
-         this is not a Text or Comment node."
-    ))
+/// Check the primary wrapper before DOM access. Retained primary wrappers
+/// preserve the VM's per-member fallback while the document is unbound.
+fn character_data_receiver(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    method: &str,
+) -> Result<Option<Entity>, VmError> {
+    if !this_is_node_wrapper(ctx.vm, this) {
+        return Err(VmError::type_error(
+            "CharacterData requires a node receiver",
+        ));
+    }
+    require_receiver(ctx, this, "CharacterData", method, |kind| {
+        matches!(
+            kind,
+            NodeKind::Text
+                | NodeKind::CdataSection
+                | NodeKind::Comment
+                | NodeKind::ProcessingInstruction
+        )
+    })
 }
 
-/// Brand check: the receiver entity must be a Text or Comment node.
-///
-/// Performed at the VM boundary so a wrong-receiver call (e.g.
-/// `text.appendData.call(elementWrapper, …)`) raises **TypeError**
-/// — the WebIDL-mandated shape — before the handler dispatches and
-/// the algorithm-side `InvalidStateError` would bubble up as a
-/// DOMException instead.  Matches on `node_kind`.
-fn ensure_character_data(
-    ctx: &mut NativeContext<'_>,
-    entity: Entity,
-    method: &str,
-) -> Result<(), VmError> {
-    match ctx.host().dom().node_kind(entity) {
-        Some(NodeKind::Text | NodeKind::Comment) => Ok(()),
-        _ => Err(wrong_receiver_error(method)),
+fn require_arguments(args: &[JsValue], count: usize, method: &str) -> Result<(), VmError> {
+    if args.len() < count {
+        return Err(VmError::type_error(format!(
+            "{method} requires {count} arguments"
+        )));
     }
+    Ok(())
 }
 
 /// Coerce the arg at `idx` via WebIDL `unsigned long` (ToUint32,
@@ -177,10 +174,9 @@ fn native_char_data_get_data(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "data")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    ensure_character_data(ctx, entity, "data")?;
     super::dom_bridge::invoke_dom_api(ctx, "data.get", entity, &[])
 }
 
@@ -189,10 +185,9 @@ fn native_char_data_set_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "data")? else {
         return Ok(JsValue::Undefined);
     };
-    ensure_character_data(ctx, entity, "data")?;
     // DOM §4.10 annotates data with Web IDL LegacyNullToEmptyString.
     let coerced = if matches!(args.first(), Some(JsValue::Null)) {
         JsValue::String(ctx.vm.well_known.empty)
@@ -207,10 +202,9 @@ fn native_char_data_get_length(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "length")? else {
         return Ok(JsValue::Number(0.0));
     };
-    ensure_character_data(ctx, entity, "length")?;
     super::dom_bridge::invoke_dom_api(ctx, "length.get", entity, &[])
 }
 
@@ -223,10 +217,10 @@ fn native_char_data_append_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "appendData")? else {
         return Ok(JsValue::Undefined);
     };
-    ensure_character_data(ctx, entity, "appendData")?;
+    require_arguments(args, 1, "appendData")?;
     let data_arg = coerce_string_arg(ctx, args, 0)?;
     super::dom_bridge::invoke_dom_api(ctx, "appendData", entity, &[data_arg])
 }
@@ -236,10 +230,10 @@ fn native_char_data_insert_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "insertData")? else {
         return Ok(JsValue::Undefined);
     };
-    ensure_character_data(ctx, entity, "insertData")?;
+    require_arguments(args, 2, "insertData")?;
     let offset_arg = coerce_offset_arg(ctx, args, 0)?;
     let data_arg = coerce_string_arg(ctx, args, 1)?;
     super::dom_bridge::invoke_dom_api(ctx, "insertData", entity, &[offset_arg, data_arg])
@@ -250,10 +244,10 @@ fn native_char_data_delete_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "deleteData")? else {
         return Ok(JsValue::Undefined);
     };
-    ensure_character_data(ctx, entity, "deleteData")?;
+    require_arguments(args, 2, "deleteData")?;
     let offset_arg = coerce_offset_arg(ctx, args, 0)?;
     let count_arg = coerce_offset_arg(ctx, args, 1)?;
     super::dom_bridge::invoke_dom_api(ctx, "deleteData", entity, &[offset_arg, count_arg])
@@ -264,10 +258,10 @@ fn native_char_data_replace_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "replaceData")? else {
         return Ok(JsValue::Undefined);
     };
-    ensure_character_data(ctx, entity, "replaceData")?;
+    require_arguments(args, 3, "replaceData")?;
     let offset_arg = coerce_offset_arg(ctx, args, 0)?;
     let count_arg = coerce_offset_arg(ctx, args, 1)?;
     let data_arg = coerce_string_arg(ctx, args, 2)?;
@@ -284,10 +278,10 @@ fn native_char_data_substring_data(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = entity_from_this(ctx, this) else {
+    let Some(entity) = character_data_receiver(ctx, this, "substringData")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    ensure_character_data(ctx, entity, "substringData")?;
+    require_arguments(args, 2, "substringData")?;
     let offset_arg = coerce_offset_arg(ctx, args, 0)?;
     let count_arg = coerce_offset_arg(ctx, args, 1)?;
     super::dom_bridge::invoke_dom_api(ctx, "substringData", entity, &[offset_arg, count_arg])

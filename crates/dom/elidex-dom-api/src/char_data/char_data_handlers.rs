@@ -1,6 +1,6 @@
 //! `CharacterData` interface method handlers.
 
-use elidex_ecs::{CommentData, EcsDom, Entity, TextContent};
+use elidex_ecs::{CommentData, EcsDom, Entity, NodeKind, TextContent};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
     apply_replace_data, ComponentKind, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
@@ -53,6 +53,54 @@ pub(crate) fn index_size_error(message: &str) -> DomApiError {
 // ===========================================================================
 // CharacterData handlers
 // ===========================================================================
+
+/// DOM §4.11: concatenate contiguous Text nodes in tree order.
+pub struct GetWholeText;
+
+impl DomApiHandler for GetWholeText {
+    fn method_name(&self) -> &str {
+        "wholeText.get"
+    }
+
+    fn invoke(
+        &self,
+        this: Entity,
+        _args: &[JsValue],
+        _session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        let is_text = |node: &Entity| {
+            matches!(
+                dom.node_kind(*node),
+                Some(NodeKind::Text | NodeKind::CdataSection)
+            )
+        };
+        if !is_text(&this) {
+            return Err(DomApiError {
+                kind: DomApiErrorKind::TypeError,
+                message: "wholeText requires a Text receiver".into(),
+            });
+        }
+        let mut first = this;
+        while let Some(previous) = dom.prev_exposed_sibling(first).filter(is_text) {
+            first = previous;
+        }
+        let mut units = Vec::new();
+        let mut node = Some(first);
+        while let Some(current) = node {
+            let data = dom
+                .world()
+                .get::<&TextContent>(current)
+                .map_err(|_| DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "Text node lacks TextContent".into(),
+                })?;
+            units.extend(data.0.units());
+            node = dom.next_exposed_sibling(current).filter(is_text);
+        }
+        Ok(JsValue::String(elidex_plugin::DomString::from_units(units)))
+    }
+}
 
 /// `characterData.data` getter.
 pub struct GetData;

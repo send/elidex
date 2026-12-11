@@ -52,15 +52,25 @@ impl VmInner {
             extensible: true,
         });
         self.cdata_section_prototype = Some(cdata_proto);
-        let tag = self.strings.intern("CDATASection");
-        self.define_shaped_property(
-            cdata_proto,
-            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
-            PropertyValue::Data(JsValue::String(tag)),
-            shape::PropertyAttrs {
-                configurable: true,
-                ..shape::PropertyAttrs::BUILTIN
-            },
+        for (prototype, name) in [(proto_id, "Text"), (cdata_proto, "CDATASection")] {
+            let tag = self.strings.intern(name);
+            self.define_shaped_property(
+                prototype,
+                PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+                PropertyValue::Data(JsValue::String(tag)),
+                shape::PropertyAttrs {
+                    configurable: true,
+                    ..shape::PropertyAttrs::BUILTIN
+                },
+            );
+        }
+        let whole_text = self.strings.intern("wholeText");
+        self.install_accessor_pair(
+            proto_id,
+            whole_text,
+            native_whole_text,
+            None,
+            shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
         let assigned_slot = self.strings.intern("assignedSlot");
         self.install_accessor_pair(
@@ -84,6 +94,29 @@ impl VmInner {
 // Natives
 // ---------------------------------------------------------------------------
 
+fn text_receiver(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+) -> Result<elidex_ecs::Entity, VmError> {
+    entity_from_this(ctx, this)
+        .filter(|&node| {
+            matches!(
+                ctx.host().dom().node_kind(node),
+                Some(NodeKind::Text | NodeKind::CdataSection)
+            )
+        })
+        .ok_or_else(|| VmError::type_error("Text member requires a Text receiver"))
+}
+
+fn native_whole_text(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let entity = text_receiver(ctx, this)?;
+    super::dom_bridge::invoke_dom_api(ctx, "wholeText.get", entity, &[])
+}
+
 /// DOM §4.11 splitText. Web IDL receiver, arity and offset conversion precede
 /// the registered handler, which reads the current DOM and queues split records.
 fn native_text_split_text(
@@ -91,14 +124,7 @@ fn native_text_split_text(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let entity = entity_from_this(ctx, this)
-        .filter(|&node| {
-            matches!(
-                ctx.host().dom().node_kind(node),
-                Some(NodeKind::Text | NodeKind::CdataSection)
-            )
-        })
-        .ok_or_else(|| VmError::type_error("splitText requires a Text receiver"))?;
+    let entity = text_receiver(ctx, this)?;
     let arg = args
         .first()
         .ok_or_else(|| VmError::type_error("splitText requires an offset"))?;

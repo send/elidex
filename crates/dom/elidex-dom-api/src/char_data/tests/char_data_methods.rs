@@ -3,6 +3,44 @@ use elidex_ecs::{Attributes, TextContent};
 use elidex_script_session::{ComponentKind, DomApiErrorKind};
 
 #[test]
+fn whole_text_accumulates_exact_units_across_text_subtypes() {
+    use elidex_plugin::DomString;
+    let mut dom = EcsDom::new();
+    let mut session = SessionCore::new();
+    let parent = dom.create_document_fragment_ownerless_fixture();
+    let head = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xd800]));
+    let tail = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xdc00]));
+    dom.world_mut()
+        .insert_one(tail, NodeKind::CdataSection)
+        .unwrap();
+    assert!(dom.append_child(parent, head));
+    assert!(dom.append_child(parent, tail));
+    assert_eq!(
+        GetWholeText
+            .invoke(tail, &[], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String(DomString::from_units(vec![0xd800, 0xdc00]))
+    );
+    let barrier = dom.create_comment_ownerless_fixture("");
+    assert!(dom.append_child(parent, barrier));
+    let isolated = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xd800]));
+    assert!(dom.append_child(parent, isolated));
+    let mut expected = vec![0xd800];
+    let mut last = isolated;
+    for _ in 0..128 {
+        last = dom.create_text_ownerless_fixture("x");
+        assert!(dom.append_child(parent, last));
+        expected.push(u16::from(b'x'));
+    }
+    assert_eq!(
+        GetWholeText
+            .invoke(last, &[], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String(DomString::from_units(expected))
+    );
+}
+
+#[test]
 fn get_data_text() {
     let (mut dom, text, mut session) = setup_text();
     let result = GetData.invoke(text, &[], &mut session, &mut dom).unwrap();
