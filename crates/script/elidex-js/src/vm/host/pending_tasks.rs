@@ -167,6 +167,20 @@ impl VmInner {
         self.pending_tasks.push_back(task);
     }
 
+    /// One event-loop iteration of a non-window realm: drain queued tasks
+    /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
+    /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
+    /// The shared per-iteration step of the dedicated-worker loop
+    /// (`worker_thread.rs`) and both service-worker pumps (`sw_thread.rs`), so
+    /// no loop re-spells the sequence (HTML §8.1.7.3: run a task, then a
+    /// microtask checkpoint).
+    pub(crate) fn pump_once(&mut self) {
+        self.drain_tasks();
+        self.drain_microtasks();
+        self.drain_timers(std::time::Instant::now());
+        self.tick_network();
+    }
+
     /// Drain every queued task in FIFO order, running a microtask
     /// checkpoint after each one (WHATWG HTML §8.1.7.3).
     ///

@@ -8,13 +8,13 @@
 //! classic worker script"), then [`run_worker_with_source`] builds a fresh
 //! worker-mode [`Vm`] bound to an empty [`EcsDom`], evaluates the script, and
 //! drives the worker's own event loop: inbound `postMessage` → MessageEvent
-//! dispatch, microtask + timer + network drain each tick, outgoing-message +
+//! dispatch, task + microtask + timer + network drain each tick, outgoing-message +
 //! close/shutdown handling. ([`run_worker_with_source`] is also the unit-test
 //! seam, exercised directly with already-fetched source.)
 //!
-//! The loop deliberately reuses `drain_microtasks` / `drain_timers` /
-//! `tick_network` (all window/document-independent) and **not** the Window
-//! `pending_tasks` queue.
+//! The per-tick step is `VmInner::pump_once` (shared with the service-worker
+//! pumps): it drains the `pending_tasks` queue too, so IndexedDB / FileReader /
+//! Cache API completions queued in the worker realm settle without a timer.
 //!
 //! The `network_handle` is supplied by the caller (the main-side `Worker`
 //! constructor, `host/worker.rs`): it mints a sibling on the **main** thread via
@@ -26,7 +26,7 @@
 #![cfg(feature = "engine")]
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::RecvTimeoutError;
 use elidex_api_workers::{ParentToWorker, WorkerToParent};
@@ -223,9 +223,7 @@ pub(crate) fn run_worker_with_source(
             Err(RecvTimeoutError::Timeout) => {}
         }
 
-        vm.inner.drain_microtasks();
-        vm.inner.drain_timers(Instant::now());
-        vm.tick_network();
+        vm.inner.pump_once();
         drain_outgoing(&mut vm, channel);
 
         if vm.inner.worker_close_requested {

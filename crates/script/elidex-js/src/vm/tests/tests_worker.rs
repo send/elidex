@@ -437,6 +437,54 @@ fn worker_thread_round_trip_echo() {
     }
 }
 
+/// `pending_tasks` completions (FileReader load here) must settle in the real
+/// dedicated-worker loop with no timer armed: the loop owns the task-queue
+/// drain (HTML event loop processing model), not only `eval`'s trailing drain.
+/// Bounded wait so a regression fails instead of hanging.
+#[test]
+fn worker_thread_drains_pending_tasks_without_timer() {
+    let url = Url::parse(WORKER_URL).unwrap();
+    let handle = spawn_worker(String::new(), move |ch| {
+        run_worker_with_source(
+            "self.onmessage = () => {
+                 const fr = new FileReader();
+                 fr.onload = () => postMessage(fr.result);
+                 fr.readAsText(new Blob(['x']));
+             };",
+            &url,
+            String::new(),
+            true,
+            CredentialsMode::SameOrigin,
+            None,
+            elidex_plugin::EngineMode::BrowserCompat,
+            &ch,
+        );
+    });
+
+    handle.post_message("\"go\"".to_string());
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match handle.try_recv() {
+            Ok(WorkerToParent::PostMessage { data }) => {
+                assert_eq!(data, "\"x\"");
+                break;
+            }
+            Ok(other) => panic!("unexpected message {other:?}"),
+            Err(crossbeam_channel::TryRecvError::Empty) => {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "FileReader load never settled in the worker loop"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                panic!("worker channel closed before reply")
+            }
+        }
+    }
+}
+
 #[test]
 fn worker_thread_inbound_message_origin_is_empty() {
     // Parent→worker direction of the S5-4e contract: the worker-side
