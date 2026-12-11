@@ -348,37 +348,19 @@ fn parse_font_weight(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, 
 
 fn parse_font_family(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
     const MAX_FONT_FAMILIES: usize = 256;
+    const MAX_FAMILY_WORDS: usize = 32;
     let mut families = Vec::new();
     loop {
         if families.len() >= MAX_FONT_FAMILIES {
             break;
         }
-        // Try quoted string.
-        if let Ok(s) = input.try_parse(|i| i.expect_string().map(std::string::ToString::to_string))
-        {
-            families.push(CssValue::String(s));
-        } else {
-            // Unquoted: collect consecutive idents as a single family name.
-            // Limit word count to prevent unbounded accumulation.
-            const MAX_FAMILY_WORDS: usize = 32;
-            let mut name_parts = Vec::new();
-            while let Ok(ident) =
-                input.try_parse(|i| i.expect_ident().map(std::string::ToString::to_string))
-            {
-                name_parts.push(ident);
-                if name_parts.len() >= MAX_FAMILY_WORDS {
-                    break;
-                }
+        let Some(family) = elidex_css::read_font_family_item(input, MAX_FAMILY_WORDS) else {
+            if families.is_empty() {
+                return Err(ParseError::simple("expected font family name"));
             }
-            if name_parts.is_empty() {
-                if families.is_empty() {
-                    return Err(ParseError::simple("expected font family name"));
-                }
-                break;
-            }
-            let name = name_parts.join(" ");
-            families.push(CssValue::Keyword(name));
-        }
+            break;
+        };
+        families.push(family);
         // Expect comma or end.
         if input.try_parse(cssparser::Parser::expect_comma).is_err() {
             break;

@@ -4,7 +4,9 @@
 //! and typed CSS value representations.
 
 mod comma_list;
-pub use comma_list::map_comma_list;
+pub use comma_list::{map_comma_list, visit_comma_list};
+mod font_family;
+pub use font_family::read_font_family_item;
 mod declaration;
 pub mod escape;
 pub mod media;
