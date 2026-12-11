@@ -1,21 +1,26 @@
-# Propagate visibility changes to active documents
+# Slice 2 — document-targeted visibility tasks
 
-Slice 2 of the [visibility umbrella](2026-12-nested-document-visibility-umbrella.md), after initial visibility lands. At baseline `content/message_dispatch.rs` writes and dispatches on the top pipeline inline. It forwards only ancestor rendering eligibility to OOP handles. The iframe thread checks that flag before animation work. [HTML §6.2](https://html.spec.whatwg.org/multipage/interaction.html#update-the-visibility-state)
+Prerequisites are [slice 1](2026-12-nested-document-visibility-initial.md) and WebCrypto #937 PR-2. See the [umbrella](2026-12-nested-document-visibility-umbrella.md) for rendering readers, excluded hooks and ledger ownership.
 
-## Implementation
+## §2. Selection and delivery
 
-1. On a system change, snapshot identities of active documents in the traversable's supported inclusive descendant navigables before running listeners. Include the top document. Use the shell's live hierarchy and each document's lifetime identity. A frame handle reused after navigation cannot identify the original target.
-2. Enqueue one user interaction task on each selected document's global. Route OOP delivery through its owner, with document identity and the captured state. At execution, use existing document-lifetime/teardown machinery to discard obsolete work. Deliver successive hide/show transitions in order on the same global. Do not coalesce opposite values or require synchronous cross-thread acknowledgement. Use one per-document update operation for both owners: equal state returns; otherwise set the runtime state and dispatch a bubbling, non-cancelable event on that Document. A child's event does not bubble into the embedding document.
-3. Retain the existing prompt rendering-eligibility update and redraw behavior in the browser message path. Visibility task execution must proceed on hidden globals without rendering. Verify the scheduler/drain in `content/event_loop.rs`, in-process iframe handling and `content/iframe/thread.rs` against #937 PR-2/PR-5 before editing. Route through the shared document task mechanism; a polling loop or second completion queue is outside the design.
+On a changed system input, update opportunity immediately. Before listeners, select the active top and each attached direct child whose content navigable exists. Check live DOM attachment as well as the registry, which may still contain removed frames. Capture the active environment/client ID and owner channel at that instant. A fragment move preserves document identity; new navigation activates a new ID. Activation and snapshot share slice 1's serialization. The specification leaves cross-document execution order open.
 
-## Gate matrix
+Replace slice 1's inline change writes and top inline dispatch with a visibility variant (document ID, captured value) on PR-2's existing pending_tasks. Preserve source FIFO per global. The OOP envelope includes the captured ID: after Navigate on the same channel or a replacement activation, reject an envelope for the former ID **before** enqueue. Check the still-active attachment/ID again when dequeuing; detach revokes the old registration, owner teardown discards queued work, and a delayed old envelope cannot attach to a reused host element. Serialize invalidation with admission on the owner, including OOP teardown acknowledgement before treating destruction as complete. Check for removal from the live DOM before running in-process work even if registry scanning is deferred. An event delivered before destruction is valid.
 
-| Stimulus | Script-visible oracle |
-| --- | --- |
-| Hide, duplicate hide, show across top, same-origin and OOP children | Per live document: hidden/true, then visible/false in the listeners, exactly two bubbling, non-cancelable events with the document as target. |
-| Two transitions before tasks drain | Both events reach each surviving original document in order. |
-| Parent or sibling listener removes/navigates a target or inserts a child | Obsolete work never fires on a replacement. New children get initial state from slice 1 and no retroactive event. Surviving siblings receive their own tasks. |
-| Nested and mixed supported placements | Each reachable active descendant receives one update per transition, independent of owner thread. |
-| Hidden child with pending animation, then show | Visibility task runs while hidden; hidden frame samples stay suppressed. Existing deferred animation control passes on show. |
+Use the shared document operation to compare delivered state, return on equality, write the component and project registered client state. Fire one bubbling, non-cancelable event at that Document through the existing session dispatch (shell lib.rs:303–311); listeners read the new value through the same component. No cross-document bubbling or sibling order assertion. The DOM-Codex duplicate-top slot and L1 share this operation and top duplicate-input control; confirm disposition with its owner before implementation. Wake through PR-2 even with no timers or frames. No changes to fetch polling or rAF callback collection.
 
-Drive top-level input through `pump_turn` and inspect child logs through the normal VM/IPC paths. Use an explicit delivery barrier for the OOP fixture. Assert listener reads, identity and multiplicity without prescribing sibling order. Run targeted shell tests, existing animation eligibility controls and Stage 2 under PM scheduling.
+## §3. Spec coverage map
+
+| Spec section | Step | Branch | Touch | Full enum | User-input flow |
+| --- | --- | --- | --- | --- | --- |
+| WHATWG HTML §6.2 | system change 1, 2.1–2.2; update 1–7 | select active document; equality or change | message_dispatch, iframe IPC, document queue | top and direct active children | tab hide/show |
+| WHATWG HTML §7.3.1 | descendant navigables 2, 3.1–2; inclusive 1–3 | skip null content navigable | attached iframe registry plus live DOM | in-process, OOP, lazy/uncreated | attach/remove |
+| WHATWG HTML §7.5.10 | destroy a document 5 | discard pending tasks | PR-2 teardown and IPC target validation | replacement, destruction | navigate/remove |
+| WHATWG HTML §8.1.7 | update the rendering 3, 11, 14 | skip ineligible opportunity or hidden document | frame deadline and participant snapshot | top and both child placements | hide/show during animation |
+
+## §4. Acceptance
+
+Use production pump turns, same-origin script logs and OOP activation/delivery barriers. Check top and direct children for hide, duplicate hide and show: two events with the correct target, flags and getters. Hold both transitions before draining and verify per-document order. Construct a child with parent delivery held; compare initial reads and event sequences on either side of activation. Hold delivery until detach or replacement is complete, then release both an in-flight OOP envelope and an already-queued task; neither reaches the successor. Release an analogous task after a same-document fragment traversal and expect delivery. New children get no historical event. Leave grandchild/mixed-depth revalidation to the named nested-loading receiver.
+
+Hold top and child tasks after hide acceptance, inject a frame, and assert zero new frame samples in both placements. With no timer or frame deadline, wake and deliver the hidden-global tasks. After show, keep child delivered-hidden while top is visible; only the child's first eligible frame after its update may deliver its pending event, exactly once across two ticks. Repeat the slice 1 hidden-born case. Replace a child after the ADR 30 participant snapshot and prove its successor first participates at the following opportunity. Use public rAF as an additional control when VM P4 lands. Run the target regressions and Stage 2 with a PM Cargo allocation.

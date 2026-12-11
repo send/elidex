@@ -1,24 +1,52 @@
 # Nested document visibility propagation
 
-PM 1625(c), L1, `#11-nested-document-visibility-propagation`. Baseline `72694a72`. The ADR 30 migration suppresses animation sampling in an ineligible embedded document. The earlier gate observed a separate bug: after hiding the tab, an in-process child still read `visible` and received zero events; a newly constructed OOP child's first script also read `visible`.
+L1 owns PM 1625(c), `#11-nested-document-visibility-propagation`. At base `72694a72`, child getters can report visible while the tab is hidden and children miss visibility events. Deliver the supported HTML §6.2 getters and event through two separately reviewed PRs.
 
-## Contract and split
+## §1. State, identity and readers
 
-HTML §6.2 takes the inclusive descendant navigables of the active document when system visibility changes and queues one user interaction task per active document on its relevant global. The specification leaves cross-document order open. Each update checks for equality, writes the document state, and eventually fires a bubbling event. Initialization has its own algorithm without that event. The slot covers the existing hidden/visibilityState getters and event surface. Performance timeline entries and other specifications' visibility hooks are outside PM 1625(c). [HTML §6.2](https://html.spec.whatwg.org/multipage/interaction.html#page-visibility)
+Apply [CLAUDE.md, Side-store→component](../../CLAUDE.md) as revised at `6c095221`. Delivered visibility belongs to one Document, is Send + Sync, and contains no VM identity handle. Store it on the document entity; neither side-store exception applies. Keeping HostData.tab_hidden would associate state with a VM and make render selection depend on the script engine. Remove the VM scalar and setter, using the same document component behind both engine-independent ScriptSession getters and shell rendering reads. Initialize even a document without a navigable to hidden. Binding a wrapper/realm reads the bound document and never reinitializes it. The latest system input belongs to the traversable owner (ContentState), spans multiple document entities and survives replacement. Transport its value to the owning thread. SW coordinator ClientState.visibility, where maintained for a registered client, projects that client's delivered document value. It is never the initialization source. Update design chapter 9 §9.8.1 in both languages with these owners in slice 1.
 
-Four invariants intersect: first-script initialization, active-document identity across replacement, task delivery across VM/thread ownership, and eligibility for rendering during hide/show. Under the CLAUDE.md Edge-dense rule this is a two-implementation-PR program. Each linked plan needs independent approval before its implementation, then its own regression and implementation gate.
-
-| Slice | Ownership and landing condition |
+| Baseline shell reader | Source after migration |
 | --- | --- |
-| [1. Initial state](2026-12-nested-document-visibility-initial.md) | Supply the traversable's latest system state to each new document before evaluating scripts. Land independently with construction/navigation tests. |
-| [2. Changes](2026-12-nested-document-visibility-changes.md) | Build on slice 1. Deliver document-targeted tasks for subsequent changes across the supported in-process and OOP paths. Close the slot after the combined matrix passes. |
+| animation/frame.rs:241, :258 | Document component for frame demand and advancement respectively; callers first check system opportunity. |
+| content/iframe/render.rs:67 | Traversable opportunity for the child deadline scan, then each candidate's document component. |
+| content/iframe/render.rs:95 | Traversable opportunity gates the whole opportunity; top's delivered state gates top participation separately. |
+| content/iframe/render.rs:106 | Each live child's own delivered state in the frozen selection. |
+| content/iframe/lifecycle.rs:390 | Traversable system input for construction. |
+| content/navigation.rs:293 | Replace late copying with activation-time system input. |
 
-## Parallel work
+At event_loop.rs:54 and :266 apply the system gate to top and child frame deadlines and selection. At iframe/thread.rs:111 require both current opportunity and the OOP document's delivered state. Hide acceptance revokes opportunities before JS tasks. Across threads serialize opportunity acceptance/frame admission against the traversable's latest input (shared synchronized eligibility or owner-issued frame grant validated at admission); delayed FIFO updates alone cannot suppress a racing tick. An already admitted frame keeps its snapshot. On show, a document still delivered-hidden must wait for its own update.
 
-WebCrypto umbrella #937 PR-2 owns event-loop wake, document task delivery/drain and teardown, including in-process child queues; PR-5 owns removing fetch polling. Use their shared queue/wake contracts wherever available. Reconcile the actual heads with their owners before slice 2 changes a drain. If the required per-document machinery is absent, land PR-2 first. Hidden documents must be able to receive visibility tasks independently of frame ticks and completion polling. Changing the poll interval would couple PR-5 to this feature. [WebCrypto umbrella §5](2026-12-webcrypto-in-parallel-umbrella.md)
+Extend the existing per-environment client ID (content/mod.rs client_id, navigation.rs resulting_client_id) to every active pipeline, including nested and initial blank. Allocate once per new document at its activation owner, reuse a reserved resulting client ID when present, and publish it with the active handle. Fragment navigation preserves it. Owner checks use this same ID; ECS entities are local to their world. A frame handle or a VM address cannot identify a replacement document.
 
-VM P4 owns rAF delivery (M4-13:#raf-tick) at the rendering opportunity. ADR 30 snapshots animation-frame participants in `content/event_loop.rs` and `content/iframe/render.rs`. Keep that snapshot for frame work only. Visibility changes use their own HTML selection instant. Test a hidden child's visibility event while sampling is suppressed, then show it and check deferred animation delivery. Recheck the same control after either overlapping change lands.
+## §2. Four intersecting axes and delivery order
 
-## Joint acceptance
+| Intersection | Owner and acceptance |
+| --- | --- |
+| Initialization × lifetime | Slice 1: hidden reload preserves origin and observes hidden before first eval. |
+| Initialization × delivery | Slices 1/2: activation before/after hide and creation during pending parent task. |
+| Initialization × rendering | Both landing heads: hidden-born child resumes a pending animation once on show. |
+| Lifetime × delivery | Slice 2: release old IPC/task after replacement and detach; fragment navigation survives. |
+| Lifetime × rendering | Slice 2: replace child after selecting frame participants; replacement misses that frame. |
+| Delivery × rendering | Slice 2: frame between input and task, and task with no frame or timer. |
 
-Cross visible/hidden × creation/change × in-process/OOP. Include navigation while hidden, rapid hide/show, duplicate inputs, sibling removal/replacement from a listener, and a CSS-hidden iframe in a visible tab. Check each document's event log and getters; compare ordering only within a document. Exercise descendant depth through the supported shell construction paths and document any embedding limit at review. Use production shell turns and channel barriers for OOP acknowledgements, with no sleeps. Record base-red and fixed-green results at each slice. Cargo validation awaits the PM slot.
+[Slice 1](2026-12-nested-document-visibility-initial.md) ships correct initialization **and live state maintenance** before [slice 2](2026-12-nested-document-visibility-changes.md) changes delivery to per-document tasks. X35 / WebCrypto #937 PR-2 must land before slice 2: it supplies loop wake, in-process drain independent of timers, and document-scoped task discard at teardown. Add one visibility variant to existing pending_tasks. PR-5 changes fetch polling; no dependency, poll change, or extra queue. Coordinate overlaps at event_loop.rs and iframe/render.rs and thread.rs. VM P4 M4-13:#raf-tick owns callbacks at rendering step 14 and shares frame selection; CSS animation events provide today's control, repeat with public rAF when P4 lands.
+
+## §3. Spec coverage map
+
+| Spec section | Step | Branch | Touch | Full enum | User-input flow |
+| --- | --- | --- | --- | --- | --- |
+| WHATWG HTML §7.3.1 | create a new child navigable 3, 8; initialize the navigable 4–6 | initial blank and parent association | iframe/load, document activation | blank, fallback, srcdoc, URL | iframe insertion |
+| WHATWG HTML §7.4.6.1 | apply the history step, afterPotentialUnloads 2–5; activate history entry 3, 5–6 | replacement becomes active; same-document retains identity | navigation, iframe lifecycle/thread | top, in-process, OOP | reload, navigation |
+| WHATWG HTML §7.4.6.2 / §7.5.2 | update document for history step application 9.4; navigate HTML parser step 3 | scripts permitted after activation | pipeline pre-eval | top and child parser | first script |
+| WHATWG HTML §6.2 | set initial visibility 1–2; getters | hidden until initialized; entry receiver below | ECS document and ScriptSession | visible, hidden | hidden / visibilityState |
+| WHATWG HTML §6.2 | system change 1, 2.1–2.2; update 1–7 | select active document; equality or change | message_dispatch, iframe IPC, document queue | top and direct active children | tab hide/show |
+| WHATWG HTML §7.3.1 | descendant navigables 2, 3.1–2; inclusive 1–3 | skip null content navigable | attached iframe registry plus live DOM | in-process, OOP, lazy/uncreated | attach/remove |
+| WHATWG HTML §7.5.10 | destroy a document 5 | discard pending tasks | PR-2 teardown and IPC target validation | replacement, destruction | navigate/remove |
+| WHATWG HTML §8.1.7 | update the rendering 3, 11, 14 | skip ineligible opportunity or hidden document | frame deadline and participant snapshot | top and both child placements | hide/show during animation |
+
+## §4. Scope and receiving work
+
+Production covers the top and direct in-process/OOP children; an uncreated lazy iframe has no content navigable. Child owners do not yet scan their own child registry. `#11-nested-iframe-loading` (2026-09-ibp-sandbox.md:703) owns grandchild construction and must rerun the mixed-depth matrix when available. DOM-Codex owns `#11-visibilitychange-fires-without-state-change`; coordinate before slice 2 and consume a landed guard or agree a single shared implementation/test with that owner. L1 reports evidence to PM for both ledger entries; DOM-Codex confirms its own closure.
+
+**Receiving memo for visibility integrations.** L1 tracks initial step 2 and update step 3 for the Performance Timeline VisibilityStateEntry producer (timestamp zero at initialization, relevant-global clock on change). Update steps 4, 5 and 6 belong respectively to the screen-orientation change algorithm, view-transition page visibility algorithm and each enabled specification's page-visibility hook. Their implementing lanes must attach those calls at the common post-write/pre-event seam and test order when enabling those surfaces. This paragraph is the receiving memo for those four integration points; PM 1625(c) closes on getters and event only.
