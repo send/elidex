@@ -391,7 +391,7 @@ pub trait HostDriver {
     /// both become user-visible browser actions and the page's issue order
     /// must be preserved (two separate queues would let a later `_blank`
     /// surface before an earlier named MISS). The shell drains this each pump
-    /// (see [`WindowOpenIntent`](crate::WindowOpenIntent) for how each variant
+    /// (see [`WindowOpenIntent`] for how each variant
     /// routes); the enqueue is popup-gated (a sandbox-blocked popup never
     /// enters the queue). boa's private bridge channels coexist with this
     /// drain only until the S5-6 flip deletes the crate.

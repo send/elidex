@@ -373,3 +373,17 @@ fn rsa_generate_key_params_violation_is_operation_error_from_webcrypto_20_5() {
                  e => { globalThis.r = e.name + '|' + e.message.includes('WebCrypto §20.5'); });";
     assert_eq!(eval_global_string(src, "r"), "OperationError|true");
 }
+
+#[test]
+fn rsa_generate_key_below_the_1024_floor_is_operation_error() {
+    // rsa 0.10 generates no key below 1024 bits (R5), so a 512-bit request is
+    // Generate Key step 4's OperationError.  The capability check rejects it
+    // before any prime search, so the test is fast; the message tells it apart
+    // from a §20.5 violation (which says "WebCrypto §20.5").
+    let src = "globalThis.r = 'pending'; \
+         crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5', modulusLength:512, \
+           publicExponent:new Uint8Array([1,0,1]), hash:'SHA-256'}, false, ['sign','verify']) \
+           .then(() => { globalThis.r = 'resolved'; }, \
+                 e => { globalThis.r = e.name + '|' + e.message.includes('WebCrypto §20.5'); });";
+    assert_eq!(eval_global_string(src, "r"), "OperationError|false");
+}

@@ -16,9 +16,10 @@ description: >-
 # check (which includes the advisories); audit.yml runs only on its schedule
 # or by manual dispatch, so it first runs the new version after the merge.
 #
-# A bump also re-checks ci.yml's `config` path filter, which lists the paths
-# this version searches for its config: if the new version searches others,
-# add them there, or a PR touching only such a file skips `deny`.
+# A bump also re-checks the `config` list in .github/ci-paths.yml (the one
+# definition of the path filter), which lists the paths this version searches
+# for its config: if the new version searches others, add them there, or a PR
+# touching only such a file skips `deny`.
 #
 # 0.22.2 is the version the deny job installed and passed with on main's run of
 # 2026-12-03 (run 47180213726); this PR's own run re-checks it.

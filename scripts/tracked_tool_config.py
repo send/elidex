@@ -29,38 +29,6 @@ ADMITTED_LINES = (
     "python.compile = false",
     "python.github_attestations = true",
 )
-# Every top-level name of this module except `problems` and clause 1's names (`root_pin_problems`, `_REMEDY_PIN`); C0 holds it.
-CLAUSES_2_TO_5 = (
-    "ROOT_PIN",
-    "ROOT_CONFIG",
-    "ADMITTED_LINES",
-    "CLAUSES_2_TO_5",
-    "_WORD",
-    "_BEFORE_FORBIDDEN",
-    "_AFTER_FORBIDDEN",
-    "_PYTHON",
-    "_CUT",
-    "_REMEDY_RC",
-    "_REMEDY_VERSION_FILE",
-    "_REMEDY_OCCURRENCE",
-    "_REMEDY_MISSING",
-    "_REMEDY_UNREADABLE",
-    "Unclassifiable",
-    "fold",
-    "_basename",
-    "is_member",
-    "_show",
-    "finding",
-    "red_outright",
-    "admitted_line",
-    "_bounded",
-    "admits_occurrence",
-    "content_findings",
-    "_unreadable",
-    "member_problems",
-    "_errno_kind",
-    "worktree_reader",
-)
 
 _WORD = string.ascii_letters + string.digits + "_"
 _BEFORE_FORBIDDEN = frozenset(_WORD + ".-/@:+~")

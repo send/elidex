@@ -1,5 +1,7 @@
 # Plan — P1a: agent-neutral git hooks (and what P1a and P1b share)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): `test_ecs_mission_ratchet_rev.py` is a two-case `--rev` smoke (one red, one green); the `INTERFACE` pin (`test_rev_interface_pinned`) and the scenario rows are gone. Text below that describes them is history.
+
 ## §0 Status
 
 **Pair (PM 908)**: the P1 plan is two memos, one per PR. This one is **P1a**, and it is also the one home of
@@ -526,6 +528,8 @@ bytes from `origin/main`, not from the working tree.
 
 ### §4.2 pre-push [P1a]
 
+*(amended 2026-12-10 by the tooling review PR-2, PM 1668 (S-1…S-6, `docs/plans/2026-12-tooling-review.md` §4): the environment-scrubbing code of the hook and the shim (step 0's restart under `bash -p`, the shim's option / function / `GIT_*` resets, the builtin-only read of `admit.err`) was removed; the rules of this section and the admission's decisions are unchanged.)*
+
 As §2 II1–II9, in that order per line; all reasons are collected and printed to stderr with the rule's name and the
 remedy (FF: "merge, do not rebase or force"; branch: "push from the worktree that has the branch checked out";
 main: "open a PR"). Current branch: `git symbolic-ref -q HEAD`, the full ref compared as is with the remote ref
@@ -598,6 +602,7 @@ one statement of the rule (II9, I5 and §6 refer here). The running copy (under 
   repository an `origin/main` holding the in-tree scripts and install the shim with `install.sh`. The stub `rustfmt` (T3) and a stub ratchet (exit code chosen per test, records
   that it ran and its `--rev` argument) are reached through `PATH` and the scratch `origin/main`; the scratch `origin/main` also carries a pin file and the live reader (`pin_tree`), and the pin helper's fake `python3`
   (`write_fake_python3`) covers each admission outcome (the PR-2a plan §6) (amended 2026-12-05 by #883, python-pin PR-2a).
+  *(amended 2026-12-09 by the tooling review PR-1, PM 1664 / 1667: the githooks tests keep one stop + one pass per rule on one bash; the mutant rows and the per-bash / inherited-state matrices are retired as requirements and remain the #810 record.)*
 - `test_ecs_mission_ratchet_rev.py` [P1a]: the `--rev` cases of §6, on `isolated_git.Sandbox`, each run as a child process in the hook's call shape (the path launch `python3 -I <tree>/.claude/tools/ecs_mission_ratchet.py --rev <sha>` of the PR-2a plan §4.5) (amended 2026-12-05 by #883, python-pin PR-2a).
 - `test_merge_pr.py` [P1b]: P1b memo §4.6.
 - `isolated_git.py` [P1a, imported by P1b]: T4; loaded by path (`importlib.util.spec_from_file_location`, as
@@ -605,6 +610,7 @@ one statement of the rule (II9, I5 and §6 refer here). The running copy (under 
 - Mutants: each mutant is a one-line text replacement in a temp copy of the script. The harness asserts the
   replaced text occurs exactly once before applying it (so a later edit of the script cannot turn a mutant into a
   no-op), runs the case named in §6 (or P1b memo §6) against the mutated copy, and asserts the case's verdict flips.
+  *(amended 2026-12-09 by the tooling review PR-1, PM 1664 / 1667: the githooks tests keep one stop + one pass per rule on one bash; the mutant rows and the per-bash / inherited-state matrices are retired as requirements and remain the #810 record.)*
 - Each PR re-derives the `tools` job's `timeout-minutes` from its own run, per the rule in that job's comment.
 
 ### §4.7 mise task [P1a]
@@ -670,6 +676,8 @@ The P1b rows (D13–D19, D22–D25, D30–D32, D34–D37, D42–D45): P1b memo �
 
 Each row: a control that must pass, a bad input that must be rejected, and the one-line mutant the bad (or control)
 case must kill.
+
+*(amended 2026-12-09 by the tooling review PR-1, PM 1664 / 1667: the githooks tests keep one stop + one pass per rule on one bash; the mutant rows and the per-bash / inherited-state matrices are retired as requirements and remain the #810 record.)*
 
 | slice | decision | control (passes) | bad input (rejected) | mutant the test kills |
 |---|---|---|---|---|

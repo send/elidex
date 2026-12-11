@@ -15,9 +15,14 @@ import unittest
 
 from python_suites_fixtures import REPO
 from python_suites_readers import (
+    FILTER_FILE,
+    GATES,
+    UNGATED,
     ReaderError,
     Workflow,
     driver_step_index,
+    e4_problems,
+    gate_problems,
     job_key_problems,
     mise_problems,
     setup_problems,
@@ -67,10 +72,31 @@ def tools_with(extra_job_lines="", step=None):
     return TOOLS_HEAD + extra_job_lines + steps
 
 
-def mise_fixture(ci='depends = ["check", "tools-test"]', tt='run = "bash scripts/python-suites.sh"', extra=""):
+def mise_fixture(
+    ci='depends = ["ci-gated", "trip-wires", "tools-test"]',
+    tt='run = "bash scripts/python-suites.sh"',
+    extra="",
+    wrap='run = "bash scripts/ci-lock.sh mise run ci-run"',
+    full='env = { ELIDEX_CI_SCOPE = "full" }\nrun = "bash scripts/ci-lock.sh mise run ci-run"',
+    gated='run = "bash scripts/ci-scope.sh"',
+    rust='depends = ["check"]\nwait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh"',
+    minv='min_version = "2026.12.5"\n',
+):
+    """`wrap` is the body of `[tasks.ci]` (the lock wrapper), `ci` that of `[tasks.ci-run]`, `full` /
+    `gated` / `rust` those of `[tasks.ci-full]` / `[tasks.ci-gated]` / `[tasks.ci-rust]`, `minv` the
+    top-level `min_version` line."""
     return (
-        '[tasks.check]\nrun = "cargo check"\n\n[tasks.ci]\ndescription = "all"\n'
+        minv
+        + '[tasks.check]\nrun = "cargo check"\n\n[tasks.ci]\ndescription = "all"\n'
+        + wrap
+        + '\n\n[tasks.ci-full]\ndescription = "full"\n'
+        + full
+        + '\n\n[tasks.ci-run]\ndescription = "graph"\n'
         + ci
+        + '\n\n[tasks.ci-gated]\ndescription = "gated"\n'
+        + gated
+        + '\n\n[tasks.ci-rust]\ndescription = "rust"\n'
+        + rust
         + "\n\n[tasks.tools-test]\ndescription = \"suites\"\n"
         + tt
         + "\n"
@@ -375,41 +401,141 @@ class TestReaderPins(unittest.TestCase):
         ):
             tt = 'run = "bash scripts/python-suites.sh"\n' + line
             self.assertEqual(mise_problems(mise_fixture(tt=tt)), [outside % key], line)
-        for ci in ('depends = ["check"]', "depends = { a = 1 }", 'depends = "tools-test"', 'depends = [1, "tools-test"]'):
-            self.assertEqual(
-                mise_problems(mise_fixture(ci=ci)),
-                ['[tasks.ci].depends is not a list of strings containing "tools-test"'],
-                ci,
-            )
+        want_deps = '[tasks.ci-run].depends is not a list of strings containing "tools-test", "trip-wires", "ci-gated"'
+        for ci in (
+            'depends = ["check"]',
+            "depends = { a = 1 }",
+            'depends = "tools-test"',
+            'depends = [1, "tools-test"]',
+            'depends = ["trip-wires", "tools-test"]',  # the gated half's entry is required too
+            'depends = ["ci-gated", "tools-test"]',  # and trip-wires
+            'depends = ["ci-gated", "trip-wires"]',  # and tools-test
+        ):
+            self.assertEqual(mise_problems(mise_fixture(ci=ci)), [want_deps], ci)
+        # (f) a key outside the allowlist of the graph task.
         self.assertEqual(
-            mise_problems(mise_fixture(ci='depends = ["tools-test"]\nsome_future_key = 1')),
-            ["[tasks.ci] has key 'some_future_key' outside ['depends', 'depends_post', 'description']"],
+            mise_problems(mise_fixture(ci='depends = ["ci-gated", "trip-wires", "tools-test"]\nsome_future_key = 1')),
+            ["[tasks.ci-run] has key 'some_future_key' outside ['depends', 'description', 'hide']"],
         )
-        # tools-test in depends_post instead of depends is still red: a post task does not run on a red run.
+        # (e) tools-test in depends_post instead of depends is red twice: the key is outside the allowlist (the
+        # sweep is no longer a task after the graph), and `depends` lacks it.
         self.assertEqual(
             mise_problems(mise_fixture(ci='depends = ["check"]\ndepends_post = ["tools-test"]')),
-            ['[tasks.ci].depends is not a list of strings containing "tools-test"'],
+            ["[tasks.ci-run] has key 'depends_post' outside ['depends', 'description', 'hide']", want_deps],
         )
-        for ci in ('depends = ["tools-test"]\ndepends_post = ["ci-sweep"]', 'depends = ["tools-test"]'):
+        # Green: with and without `hide`; red: a `depends_post` (an unconditional sweep would come back).
+        for ci in ('depends = ["ci-gated", "trip-wires", "tools-test"]', 'hide = true\ndepends = ["ci-gated", "trip-wires", "tools-test", "extra"]'):
             self.assertEqual(mise_problems(mise_fixture(ci=ci)), [], ci)
-        for post in ('"ci-sweep"', "{ a = 1 }", "[1]"):
+        for post in ('["ci-sweep"]', '"ci-sweep"', "[]"):
             self.assertEqual(
-                mise_problems(mise_fixture(ci='depends = ["tools-test"]\ndepends_post = ' + post)),
-                ["[tasks.ci].depends_post is not a list of strings"],
+                mise_problems(mise_fixture(ci='depends = ["ci-gated", "trip-wires", "tools-test"]\ndepends_post = ' + post)),
+                ["[tasks.ci-run] has key 'depends_post' outside ['depends', 'description', 'hide']"],
                 post,
             )
+        # The wrapper: `[tasks.ci]` runs exactly the lock launcher on `mise run ci-run`, nothing else.
+        want_ci_run = ["[tasks.ci].run is not the string 'bash scripts/ci-lock.sh mise run ci-run'"]
+        for wrap in (
+            'run = "bash scripts/ci-lock.sh mise run lint"',  # (b) names another task
+            'run = "mise run ci-run"',  # (b) skips the wrapper
+            'run = "bash scripts/ci-lock.sh --lock-file /tmp/x mise run ci-run"',  # (b) another lock path
+            'run = ["bash scripts/ci-lock.sh mise run ci-run"]',  # (b) an array
+            "",
+        ):
+            self.assertEqual(mise_problems(mise_fixture(wrap=wrap)), want_ci_run, wrap)
+        # (a) the old shape: `ci` is the graph itself, with no `run` (it would run outside the lock).
+        old = 'depends = ["check", "tools-test"]\ndepends_post = ["ci-sweep"]'
+        self.assertEqual(
+            mise_problems(mise_fixture(wrap=old)),
+            [
+                "[tasks.ci] has key 'depends' outside ['description', 'run']",
+                "[tasks.ci] has key 'depends_post' outside ['description', 'run']",
+            ]
+            + want_ci_run,
+        )
+        # (d) both a `run` and `depends` on `ci`.
+        both = 'run = "bash scripts/ci-lock.sh mise run ci-run"\ndepends = ["tools-test"]'
+        self.assertEqual(
+            mise_problems(mise_fixture(wrap=both)),
+            ["[tasks.ci] has key 'depends' outside ['description', 'run']"],
+        )
+        # (c) no `[tasks.ci-run]`.
+        no_graph = mise_fixture().replace("[tasks.ci-run]", "[tasks.not-the-graph]")
+        self.assertIn("[tasks.ci-run] is not a table", mise_problems(no_graph))
         want_run = ["[tasks.tools-test].run is not the string 'bash scripts/python-suites.sh'"]
         for tt in ('run = "true"', 'run = ["bash scripts/python-suites.sh"]', 'run = "bash scripts/python-suites.sh --x"', ""):
             self.assertEqual(mise_problems(mise_fixture(tt=tt)), want_run, tt)
-        array = '[tasks.ci]\ndepends = ["tools-test"]\n\n[[tasks.tools-test]]\nrun = "bash scripts/python-suites.sh"\n'
+        array = mise_fixture().replace("[tasks.tools-test]", "[[tasks.tools-test]]")
         self.assertEqual(mise_problems(array), ["[tasks.tools-test] is not a table"])
-        self.assertEqual(mise_problems("[tasks.ci]\ndepends = [\"tools-test\"]\n"), ["[tasks.tools-test] is not a table"])
-        self.assertEqual(mise_problems("[settings]\nx = 1\n"), ["[tasks] is not a table"])
+        gone = mise_fixture().replace("[tasks.tools-test]", "[tasks.other]")
+        self.assertEqual(mise_problems(gone), ["[tasks.tools-test] is not a table"])
+        self.assertEqual(mise_problems("min_version = \"2026.12.5\"\n[settings]\nx = 1\n"), ["[tasks] is not a table"])
         # A syntax error is one problem, naming tomllib's own message.
         broken = mise_fixture(tt="run =")
         with self.assertRaises(tomllib.TOMLDecodeError) as cm:
             tomllib.loads(broken)
         self.assertEqual(mise_problems(broken), ["mise.toml does not parse: %s" % cm.exception])
+
+    def test_N7_ci_full_is_ci_with_one_env_entry(self):
+        want_run = "[tasks.ci-full].run is not the string 'bash scripts/ci-lock.sh mise run ci-run'"
+        want_env = "[tasks.ci-full].env is not exactly {'ELIDEX_CI_SCOPE': 'full'}"
+        ok_run = 'run = "bash scripts/ci-lock.sh mise run ci-run"'
+        for full, want in (
+            (ok_run, [want_env]),  # no env: it would run scoped
+            ('env = { ELIDEX_CI_SCOPE = "none" }\n' + ok_run, [want_env]),
+            ('env = { ELIDEX_CI_SCOPE = "full", X = "1" }\n' + ok_run, [want_env]),
+            ('env = { ELIDEX_CI_SCOPE = true }\n' + ok_run, [want_env]),
+            ('env = { ELIDEX_CI_SCOPE = "full" }\nrun = "bash scripts/ci-lock.sh mise run ci-run-full"', [want_run]),  # a second graph
+            ('env = { ELIDEX_CI_SCOPE = "full" }\nrun = "mise run ci-run"', [want_run]),
+            ('env = { ELIDEX_CI_SCOPE = "full" }\n' + ok_run + '\ndepends = ["lint"]', ["[tasks.ci-full] has key 'depends' outside ['description', 'env', 'run']"]),
+            ('env = { ELIDEX_CI_SCOPE = "full" }', [want_run]),
+        ):
+            self.assertEqual(mise_problems(mise_fixture(full=full)), want, full)
+        self.assertEqual(mise_problems(mise_fixture().replace("[tasks.ci-full]", "[tasks.not-full]")), ["[tasks.ci-full] is not a table"])
+
+    def test_N7_ci_gated_runs_the_launcher_alone(self):
+        want = ["[tasks.ci-gated].run is not the string 'bash scripts/ci-scope.sh'"]
+        for gated in (
+            'run = "bash scripts/ci-scope.sh --print"',  # an argument (the entry takes none)
+            'run = "bash scripts/ci_scope.py"',
+            'run = "mise run ci-rust"',  # skips the decision
+            'run = ["bash scripts/ci-scope.sh"]',
+            "",
+        ):
+            self.assertEqual(mise_problems(mise_fixture(gated=gated)), want, gated)
+        self.assertEqual(
+            mise_problems(mise_fixture(gated='run = "bash scripts/ci-scope.sh"\ndepends = ["lint"]')),
+            ["[tasks.ci-gated] has key 'depends' outside ['description', 'hide', 'run']"],
+        )
+        self.assertEqual(mise_problems(mise_fixture(gated='hide = true\nrun = "bash scripts/ci-scope.sh"')), [])
+        self.assertEqual(mise_problems(mise_fixture().replace("[tasks.ci-gated]", "[tasks.not-gated]")), ["[tasks.ci-gated] is not a table"])
+
+    def test_N7_ci_rust_sweeps_after_its_checks_and_deny(self):
+        good = 'depends = ["check"]\nwait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh"'
+        self.assertEqual(mise_problems(mise_fixture(rust=good)), [])
+        self.assertEqual(mise_problems(mise_fixture(rust="hide = true\n" + good)), [])
+        want_run = "[tasks.ci-rust].run is not the string 'bash scripts/ci-sweep.sh'"
+        want_wait = "[tasks.ci-rust].wait_for is not exactly ['deny']"
+        want_deps = "[tasks.ci-rust].depends is not a non-empty list of strings"
+        for rust, want in (
+            ('depends = ["check"]\nwait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh --x"', [want_run]),
+            ('depends = ["check"]\nwait_for = ["deny"]\nrun = "mise run ci-sweep"', [want_run]),
+            ('depends = ["check"]\nrun = "bash scripts/ci-sweep.sh"', [want_wait]),
+            ('depends = ["check"]\nwait_for = ["lint"]\nrun = "bash scripts/ci-sweep.sh"', [want_wait]),
+            ('depends = ["check"]\nwait_for = ["deny", "lint"]\nrun = "bash scripts/ci-sweep.sh"', [want_wait]),
+            ('wait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh"', [want_deps]),
+            ('depends = []\nwait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh"', [want_deps]),
+            ('depends = [1]\nwait_for = ["deny"]\nrun = "bash scripts/ci-sweep.sh"', [want_deps]),
+            (good + '\ndepends_post = ["x"]', ["[tasks.ci-rust] has key 'depends_post' outside ['depends', 'description', 'hide', 'run', 'wait_for']"]),
+        ):
+            self.assertEqual(mise_problems(mise_fixture(rust=rust)), want, rust)
+        self.assertEqual(mise_problems(mise_fixture().replace("[tasks.ci-rust]", "[tasks.not-rust]")), ["[tasks.ci-rust] is not a table"])
+
+    def test_N9_min_version_is_the_measured_release(self):
+        want = ["mise.toml `min_version` is not the string '2026.12.5' (a table form or another value is red)"]
+        for minv in ("", 'min_version = "2026.12.4"\n', 'min_version = "2026.12.6"\n', 'min_version = { hard = "2026.12.5" }\n', "min_version = 1\n"):
+            self.assertEqual(mise_problems(mise_fixture(minv=minv)), want, minv)
+        self.assertEqual(mise_problems(mise_fixture(minv='min_version = "2026.12.5"\n')), [])
+        self.assertEqual(mise_problems((REPO / "mise.toml").read_text(encoding="utf-8")), [])
 
     def test_N8_the_reader_is_the_parser(self):
         live = (REPO / "mise.toml").read_text(encoding="utf-8")
@@ -423,11 +549,34 @@ class TestReaderPins(unittest.TestCase):
         for header in ("[tasks.tools-test.env]", '[tasks."tools-test".env]', "[tasks.'tools-test'.env]"):
             self.assertEqual(mise_problems(mise_fixture(extra="\n%s\nX = \"1\"\n" % header)), [env], header)
         # So is the dotted-key spelling, an inline table, and an escaped key spelling `tasks`.
-        base = 'ci.depends = ["tools-test"]\n%s.tools-test.run = "bash scripts/python-suites.sh"\n'
+        base = (
+            'min_version = "2026.12.5"\n'
+            'T.ci.run = "bash scripts/ci-lock.sh mise run ci-run"\n'
+            'T.ci-full.run = "bash scripts/ci-lock.sh mise run ci-run"\n'
+            'T.ci-full.env.ELIDEX_CI_SCOPE = "full"\n'
+            'T.ci-run.depends = ["ci-gated", "trip-wires", "tools-test"]\n'
+            'T.ci-gated.run = "bash scripts/ci-scope.sh"\n'
+            'T.ci-rust.run = "bash scripts/ci-sweep.sh"\n'
+            'T.ci-rust.wait_for = ["deny"]\n'
+            'T.ci-rust.depends = ["check"]\n'
+            'T.tools-test.run = "bash scripts/python-suites.sh"\n'
+            'T."tools-test".env.X = "1"\n'
+        )
         for tasks in ("tasks", '"tasks"', "'tasks'", '"task\\u0073"'):
-            text = (base % tasks).replace("ci.depends", tasks + ".ci.depends", 1) + '%s."tools-test".env.X = "1"\n' % tasks
+            text = base.replace("T.", tasks + ".")
             self.assertEqual(mise_problems(text), [env], text)
-        inline = 'tasks = { ci = { depends = ["tools-test"] }, tools-test = { run = "bash scripts/python-suites.sh", env = { X = "1" } } }\n'
+        # A quoted graph-task name is the same key.
+        quoted = mise_fixture().replace("[tasks.ci-run]", '[tasks."ci-run"]')
+        self.assertEqual(mise_problems(quoted), [])
+        inline = (
+            'min_version = "2026.12.5"\n'
+            'tasks = { ci = { run = "bash scripts/ci-lock.sh mise run ci-run" }, '
+            'ci-full = { run = "bash scripts/ci-lock.sh mise run ci-run", env = { ELIDEX_CI_SCOPE = "full" } }, '
+            'ci-run = { depends = ["ci-gated", "trip-wires", "tools-test"] }, '
+            'ci-gated = { run = "bash scripts/ci-scope.sh" }, '
+            'ci-rust = { run = "bash scripts/ci-sweep.sh", wait_for = ["deny"], depends = ["check"] }, '
+            'tools-test = { run = "bash scripts/python-suites.sh", env = { X = "1" } } }\n'
+        )
         self.assertEqual(mise_problems(inline), [env])
         # A quoted part is one key, dots included: this is not a subtable of tools-test.
         self.assertEqual(mise_problems(mise_fixture(extra='\n[tasks."tools-test.env"]\nX = "1"\n')), [])
@@ -519,6 +668,251 @@ class TestCiResultPins(unittest.TestCase):
 
     def test_C5_absent_aggregate(self):
         self.assertEqual(ci_result_problems(agg_workflow(agg_job("a"))), ["no 'ci-result' job"])
+
+
+# The path filter (`.github/ci-paths.yml`): the `changes` job's shape (G1), the classification of every
+# job (G2), the filter file's keys (G3), and the record of dorny's real run (E4). Plan of record:
+# docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.5 and 5.3.
+#
+# E4 -- what a `DORNY_E4_RUN` measures and how to redo it. `changes` pins dorny/paths-filter by commit
+# SHA because the local matcher (`scripts/ci_paths.py`) was checked against that implementation, once,
+# by a probe run: a PR that changes the SHA (Dependabot's included) redoes the probe and replaces the
+# record below, and until it does G1 (b) is red. To redo it, on that PR's branch add one commit and
+# push it:
+#   1. `.github/ci-paths.yml`: one key per `E4_PROBES` entry (the key is the probe's name, the entry its
+#      pattern) plus `E4_INFO_PROBE` (its `name` and `pattern`);
+#   2. `.github/workflows/ci.yml`, `changes` job, after the dorny step: one `run: echo` step printing
+#      `${{ steps.filter.outputs.<name> }}` for each of those keys;
+#   3. four files, so the true probes have something to hit: `ci-paths-probe/plain.txt`,
+#      `.ci-paths-probe/name.txt`, `scripts/.ci-paths-probe/.dot`, and the one named by
+#      `E4_INFO_PROBE["file"]` (a name containing a line feed under `e4-newline-probe/`; if a local
+#      hook or tool refuses that name, leave it out and record `info_newline` as None).
+# Read each probe's output from the run's log, then revert that commit (a new commit; the branch is
+# already pushed) and write the record: the run
+# id, the date, the SHA in the log line "Download action repository 'dorny/paths-filter@<sha>'", the
+# eight observed values and the information row. If `observed` differs from `E4_EXPECTED`, the new
+# dorny disagrees with the local matcher: reject the bump, or change `scripts/ci_paths.py` and its
+# S-records to the new behaviour -- never edit `E4_EXPECTED` to match. The probe commit never lands (the probe's names
+# are not tracked on main, which `scripts/test_ci_paths_complement.py` P0b pins).
+#
+# `E4_EXPECTED` does not depend on the PR's change set, because dorny on `pull_request` matches the PR's
+# changed-file list from the API, not the tracked tree: the premise is that the redo PR's own change set
+# touches no path a true probe matches, apart from the probe commit's own additions. P0b guarantees it
+# for paths tracked on the PR's base, by induction (no matching path can be tracked on main, so none
+# can later be modified or deleted); the redo PR's own other commits must add no matching path either
+# (a Dependabot PR changes only ci.yml). A
+# false probe names a path that the commit does not add; one the PR touched would show up as a mismatch
+# at the redo; the boundary probes are checked against a near name the commit does add. Only literals here
+# (P0b reads this file with `ast`, it does not import it).
+E4_EXPECTED = {
+    "probe-plain": True,
+    "probe-dotdir": True,
+    "probe-dotleaf": True,
+    "probe-exact-hit": True,
+    "probe-none": False,
+    "probe-none-dir": False,
+    "probe-boundary": False,
+    "probe-exact-prefix": False,
+}
+E4_PROBES = {
+    "probe-plain": "ci-paths-probe/**",
+    "probe-dotdir": ".ci-paths-probe/**",
+    "probe-dotleaf": "scripts/.ci-paths-probe/**",
+    "probe-exact-hit": ".ci-paths-probe/name.txt",
+    "probe-none": "zz-no-such-path",
+    "probe-none-dir": "zz-no-such-path/**",
+    "probe-boundary": "ci-paths-prob/**",
+    "probe-exact-prefix": ".ci-paths-probe/name.tx",
+}
+E4_INFO_PROBE = {
+    "name": "probe-info-newline",
+    "pattern": "e4-newline-probe/**",
+    "file": "e4-newline-probe/a\nb",
+}
+# Recorded from the probe commit 61837701 of PR #930 (run 48501871506, job "Detect changes" 148997884048);
+# the probe commit was reverted in the next commit and never lands.
+DORNY_E4_RUN = {
+    "sha": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+    "tag": "v4.0.3",
+    "run_id": 48501871506,
+    "date": "2026-12-10",
+    "log_sha": "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d",
+    "observed": {
+        "probe-plain": True,
+        "probe-dotdir": True,
+        "probe-dotleaf": True,
+        "probe-exact-hit": True,
+        "probe-none": False,
+        "probe-none-dir": False,
+        "probe-boundary": False,
+        "probe-exact-prefix": False,
+    },
+    "info_newline": False,
+}
+
+LIVE_FILTER = FILTER_FILE
+GOOD_SHA = "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d"
+GOOD_FILTER = "# c\nrust:\n  - 'crates/**'\n  - 'Cargo.toml'\nconfig:\n  - 'deny.toml'\n  - 'crates/**'\n"
+GOOD_RECORD = {
+    "sha": GOOD_SHA,
+    "tag": "v4.0.3",
+    "run_id": 1234,
+    "date": "2026-12-10",
+    "log_sha": GOOD_SHA,
+    "observed": dict(E4_EXPECTED),
+    "info_newline": False,
+}
+
+
+def gate_job(name, output):
+    return (
+        "  %s:\n    needs: changes\n    if: needs.changes.outputs.%s == 'true' || github.event_name == 'push'\n"
+        "    runs-on: ubuntu-latest\n    steps:\n      - run: x\n" % (name, output)
+    )
+
+
+def plain_job(name):
+    return "  %s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: x\n" % name
+
+
+CHANGES_OK = (
+    "  changes:\n    runs-on: ubuntu-latest\n    outputs:\n"
+    "      rust: ${{ steps.filter.outputs.rust }}\n      config: ${{ steps.filter.outputs.config }}\n"
+    "    steps:\n      - uses: actions/checkout@v6\n\n"
+    "      - uses: dorny/paths-filter@" + GOOD_SHA + " # v4.0.3\n        id: filter\n        with:\n"
+    "          filters: .github/ci-paths.yml\n"
+)
+
+
+def filter_workflow(changes=CHANGES_OK, gated=None, ungated=("trip-wires", "tools"), extra=""):
+    gated = gated if gated is not None else [("check", "rust"), ("feature-profiles", "rust"), ("deny", "config")]
+    jobs = changes + "".join(gate_job(n, o) for n, o in gated) + "".join(plain_job(n) for n in ungated) + plain_job("ci-result") + extra
+    return "name: CI\n\n" + ON_OK + "\njobs:\n" + jobs
+
+
+class TestPathFilterPins(unittest.TestCase):
+    def problems(self, text, filter_text=GOOD_FILTER):
+        return gate_problems(text, filter_text)
+
+    def assertOne(self, text, needle, filter_text=GOOD_FILTER):
+        got = self.problems(text, filter_text)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(needle, got[0])
+
+    def test_green_fixture_and_the_classification_constants(self):
+        self.assertEqual(self.problems(filter_workflow()), [])
+        self.assertEqual(GATES, {"check": "rust", "feature-profiles": "rust", "deny": "config"})
+        self.assertEqual(UNGATED, ("trip-wires", "tools"))
+
+    def test_G1_G2_G3_live(self):
+        ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        flt = (REPO / LIVE_FILTER).read_text(encoding="utf-8")
+        self.assertEqual(gate_problems(ci, flt), [])
+
+    def test_G1b_live_record_matches_ci_yml(self):
+        # The live comparison of ci.yml's dorny SHA with the record of the real run (`DORNY_E4_RUN`).
+        ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(e4_problems(ci, DORNY_E4_RUN, E4_EXPECTED), [])
+
+    def test_E4_constants_are_consistent(self):
+        self.assertEqual(set(E4_PROBES), set(E4_EXPECTED))
+        self.assertEqual(len(E4_EXPECTED), 8)
+        self.assertEqual(sorted(set(E4_EXPECTED.values())), [False, True])
+        self.assertTrue(E4_INFO_PROBE["file"].startswith(E4_INFO_PROBE["pattern"][:-2]))
+
+    # ---- G1 ----
+
+    def test_G1a_step_list(self):
+        three = CHANGES_OK + "      - run: echo probe\n"
+        self.assertOne(filter_workflow(three), "not exactly two steps")
+        no_checkout = CHANGES_OK.replace("actions/checkout@v6", "actions/cache@v4")
+        self.assertOne(filter_workflow(no_checkout), "step 1")
+        coe = CHANGES_OK + "        continue-on-error: true\n"
+        self.assertOne(filter_workflow(coe), "step 2 keys")
+        with_on_checkout = CHANGES_OK.replace("      - uses: actions/checkout@v6\n", "      - uses: actions/checkout@v6\n        with:\n          fetch-depth: 0\n")
+        self.assertOne(filter_workflow(with_on_checkout), "step 1")
+        after = CHANGES_OK.replace("      - uses: actions/checkout@v6\n\n", "").replace("    steps:\n", "    steps:\n      - id: filter\n        uses: dorny/paths-filter@" + GOOD_SHA + "\n        with:\n          filters: .github/ci-paths.yml\n      - uses: actions/checkout@v6\n")
+        self.assertTrue(self.problems(filter_workflow(after)))
+        zero = CHANGES_OK.split("    steps:\n")[0] + "    steps:\n      - uses: actions/checkout@v6\n"
+        self.assertOne(filter_workflow(zero), "not exactly two steps")
+
+    def test_G1b_uses_form_and_record(self):
+        for bad in ("dorny/paths-filter@v4", "dorny/paths-filter@" + GOOD_SHA[:7], "dorny/paths-filter@" + GOOD_SHA.upper(),
+                    "dorny/paths-filter@" + GOOD_SHA + "0", "other/paths-filter@" + GOOD_SHA):
+            self.assertOne(filter_workflow(CHANGES_OK.replace("dorny/paths-filter@" + GOOD_SHA, bad)), "step 2", )
+        ci = filter_workflow()
+        self.assertEqual(e4_problems(ci, GOOD_RECORD, E4_EXPECTED), [])
+        # known hit: a one-digit change of the SHA (a Dependabot bump) with the record untouched
+        bumped = filter_workflow(CHANGES_OK.replace(GOOD_SHA, GOOD_SHA[:-1] + "1"))
+        self.assertEqual(self.problems(bumped), [])  # the shape is fine ...
+        got = e4_problems(bumped, GOOD_RECORD, E4_EXPECTED)  # ... the record is what goes red
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("run E4 again", got[0])
+        # the record's own shape
+        for key, value in (("log_sha", "0" * 40), ("run_id", 0), ("run_id", True), ("run_id", "1"), ("date", "10/12/2026"), ("date", ""),
+                           ("tag", ""), ("info_newline", "yes"), ("observed", {**E4_EXPECTED, "probe-none": True}),
+                           ("observed", {k: v for k, v in E4_EXPECTED.items() if k != "probe-plain"}),
+                           ("observed", {**{k: int(v) for k, v in E4_EXPECTED.items()}})):
+            rec = dict(GOOD_RECORD, **{key: value})
+            self.assertTrue(e4_problems(ci, rec, E4_EXPECTED), (key, value))
+        for rec in ({k: v for k, v in GOOD_RECORD.items() if k != "tag"}, dict(GOOD_RECORD, extra=1), None):
+            self.assertTrue(e4_problems(ci, rec, E4_EXPECTED))
+        for ok in (True, False, None):
+            self.assertEqual(e4_problems(ci, dict(GOOD_RECORD, info_newline=ok), E4_EXPECTED), [])
+
+    def test_G1c_with(self):
+        for extra in ("          predicate-quantifier: every\n", "          token: ''\n", "          base: main\n", "          ref: main\n"):
+            self.assertOne(filter_workflow(CHANGES_OK + extra), "`with` keys")
+        self.assertOne(filter_workflow(CHANGES_OK.replace("filters: .github/ci-paths.yml", "filters: .github/other.yml")), "filters")
+        inline = CHANGES_OK.replace("filters: .github/ci-paths.yml\n", "filters: |\n            rust:\n              - 'crates/**'\n")
+        self.assertOne(filter_workflow(inline), "filters")
+        quoted = CHANGES_OK.replace("filters: .github/ci-paths.yml", "filters: '.github/ci-paths.yml'")
+        self.assertOne(filter_workflow(quoted), "filters")  # a stricter choice of the pin (the single plain form), not something dorny requires
+        self.assertOne(filter_workflow(CHANGES_OK.replace("id: filter", "id: other")), "`id`")
+
+    def test_G1_changes_job_level_keys(self):
+        for extra in ("    if: false\n", "    continue-on-error: true\n", "    needs: check\n"):
+            self.assertOne(filter_workflow(CHANGES_OK.replace("    runs-on:", extra + "    runs-on:")), "job-level key")
+        self.assertEqual(self.problems(filter_workflow(CHANGES_OK.replace("    runs-on:", "    name: Detect changes\n    runs-on:"))), [])
+
+    def test_G1d_outputs(self):
+        self.assertOne(filter_workflow(CHANGES_OK.replace("      config: ${{ steps.filter.outputs.config }}\n", "")), "outputs")
+        self.assertOne(filter_workflow(CHANGES_OK.replace("      config:", "      other: ${{ steps.filter.outputs.other }}\n      config:")), "outputs")
+        self.assertOne(filter_workflow(CHANGES_OK.replace("outputs.config }}", "outputs.rust }}")), "outputs")
+
+    # ---- G2 ----
+
+    def test_G2_gate_expressions(self):
+        base = "needs.changes.outputs.rust == 'true' || github.event_name == 'push'"
+        for bad in ("needs.changes.outputs.rust != 'true' || github.event_name == 'push'",
+                    "needs.changes.outputs.rust == 'true' && github.event_name == 'push'",
+                    "needs.changes.outputs.rust == 'true'",
+                    "needs.changes.outputs.config == 'true' || github.event_name == 'push'"):
+            text = filter_workflow().replace(base, bad, 1)
+            self.assertOne(text, "job check: `if`")
+        self.assertOne(filter_workflow().replace("    needs: changes\n    if: needs.changes.outputs.rust", "    needs: [changes, tools]\n    if: needs.changes.outputs.rust", 1), "`needs`")
+
+    def test_G2_needs_must_be_exactly_changes(self):
+        gated = "    needs: changes\n    if: needs.changes.outputs.rust"
+        # names another job, or has no `needs` at all
+        self.assertOne(filter_workflow().replace(gated, "    needs: tools\n    if: needs.changes.outputs.rust", 1), "`needs`")
+        self.assertOne(filter_workflow().replace(gated, "    if: needs.changes.outputs.rust", 1), "`needs`")
+
+    def test_G2_classification(self):
+        self.assertOne(filter_workflow(gated=[("check", "rust"), ("feature-profiles", "rust"), ("deny", "config"), ("new-gated", "rust")]), "'new-gated' is not classified")
+        self.assertOne(filter_workflow(extra=plain_job("new-job")), "'new-job' is not classified")
+        self.assertOne(filter_workflow(gated=[("check", "rust"), ("deny", "config")]), "'feature-profiles' is absent")
+        ungated_if = filter_workflow().replace("  tools:\n    runs-on", "  tools:\n    if: always()\n    runs-on")
+        self.assertOne(ungated_if, "ungated but has `if`")
+        ungated_needs = filter_workflow().replace("  trip-wires:\n    runs-on", "  trip-wires:\n    needs: changes\n    runs-on")
+        self.assertOne(ungated_needs, "ungated but has `needs`")
+
+    # ---- G3 ----
+
+    def test_G3_filter_keys(self):
+        self.assertOne(filter_workflow(), "differ", "rust:\n  - 'a'\n")
+        self.assertOne(filter_workflow(), "differ", GOOD_FILTER + "extra:\n  - 'a'\n")
+        self.assertOne(filter_workflow(), LIVE_FILTER, "rust:\n  - 'a'\nconfig: ['b']\nx: &y 1\n")
 
 
 if __name__ == "__main__":

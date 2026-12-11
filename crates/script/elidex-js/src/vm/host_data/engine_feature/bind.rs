@@ -235,7 +235,7 @@ impl HostData {
     ///
     /// Only safe to call while bound (asserted).  The returned
     /// reference aliases whatever exclusive borrow the caller
-    /// of [`bind`] promised to keep quiescent — see `bind`'s
+    /// of [`Self::bind`] promised to keep quiescent — see `bind`'s
     /// safety contract.  Callers must not hold this `&EcsDom`
     /// alongside any `&mut EcsDom` produced by [`Self::dom`].
     #[allow(unsafe_code)]

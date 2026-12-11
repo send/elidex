@@ -60,10 +60,8 @@ class Population:
         # each link the same K accumulated N*K pending paths to drain N+K
         # memos.  And the queue is a `deque`, drained from its FRONT in O(1):
         # `list.pop(0)` shifts every remaining element, which is quadratic in
-        # the queue's length and invisible to every work witness this suite
-        # has (the shift is a C memmove and runs no Python line -- see
-        # `plan_memo_selftest_properties.front_drain_sweep_control`, which is
-        # why that half is a SOURCE claim rather than a measurement).
+        # the queue's length and invisible to a line-count witness
+        # (the shift is a C memmove and runs no Python line).
         #
         # The schedule-time `seen` is also what TERMINATES the walk: there is
         # no second guard at the pop, so a cycle is not an error because a
