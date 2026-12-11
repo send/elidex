@@ -16,7 +16,8 @@
 //! stored in descending order (the order the crate stores and exports them);
 //! `d = e^−1 mod lcm(p_i − 1)` unless the row says otherwise; `dp = d mod
 //! (p − 1)`, `dq = d mod (q − 1)`, `qi = q^−1 mod p`, and for each prime beyond
-//! the second `(r, d mod (r − 1), (p·q·…)^−1 mod r)` (RFC 3447 §3.2).
+//! the second `(r, d mod (r − 1), (p·q·…)^−1 mod r)` (the RFC 3447 §A.1.2 field
+//! definitions; their validity is §3.2).
 //!
 //! | const | name / seed | shape |
 //! |---|---|---|

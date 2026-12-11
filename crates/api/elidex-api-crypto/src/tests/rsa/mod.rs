@@ -174,7 +174,7 @@ fn shared_pair_der() -> &'static (Vec<u8>, Vec<u8>) {
             vec![KeyUsage::Sign, KeyUsage::Verify],
             seeded_fill(0x5A),
         )
-        .unwrap() else {
+        .expect("the shared 2048-bit test key generates") else {
             panic!("RSA generateKey yields a key pair");
         };
         let (

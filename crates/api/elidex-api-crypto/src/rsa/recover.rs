@@ -37,11 +37,14 @@
 //! input.  The adapter's draw budget [`RECOVERY_DRAW_BUDGET`] is that same value,
 //! a backstop that only an implementation error can reach.
 //!
-//! **Errors** (WebCrypto jwk step 10.3 / RSA-PSS 9.3: a key that is not a
-//! valid RFC 3447 private key is a DataError): an out-of-range `d`, an odd
-//! `k`, a single leaf, and the exhausted budget are DataError; a failure of the
-//! VM `fill_random` seam is returned as the seam's own error (Import Key has no
-//! branch for an RNG failure; the seam error is not a property of the key).
+//! **Errors.**  A key that is not a valid RFC 3447 private key is a DataError
+//! (WebCrypto jwk step 10.3 / RSA-PSS 9.3): an out-of-range `d`, an odd `k` and
+//! a single leaf.  Two mappings are VM-defined, not the step's: the exhausted
+//! draw budget is also a DataError (a backstop only an implementation error
+//! reaches; it is not a property of the key, so jwk step 10.3 does not
+//! describe it), and a failure of the VM `fill_random` seam is returned as the
+//! seam's own error, an OperationError (Import Key has no branch for an RNG
+//! failure; the seam error is not a property of the key).
 //!
 //! The single caller is the CRT-less branch of `super::jwk_primes`, after the
 //! modulus / exponent caps and `public_key_from_parts` (so `e` is odd,
@@ -111,8 +114,9 @@ fn not_a_valid_key() -> AlgorithmError {
 
 /// The recovery with an explicit draw budget (the budget tests call this; the
 /// production entry is [`recover_prime_factors`]).
-// n / e / d / g / k / r / t / m / x / y are the RFC 3447 / Miller–Rabin names of the
-// method (module docs), kept as the spec's single letters.
+// g / k / r / t / x / y are the factoring method's own names (the module docs'
+// NIST SP 800-56B Rev. 2 Appendix C.1 method; its text was not checked against
+// this code), and n / e / d are RFC 3447's; all kept as single letters.
 #[allow(clippy::many_single_char_names)]
 pub(crate) fn recover_with_budget(
     n: &BoxedUint,
@@ -124,13 +128,13 @@ pub(crate) fn recover_with_budget(
     let w = n.bits_precision();
     let one_w = BoxedUint::one_with_precision(w);
 
-    // Step 1: 1 ≤ d < n, compared in constant time; only the rejection is
+    // VM-defined step 1 (plan D10): 1 ≤ d < n, compared in constant time; only the rejection is
     // opened.
     if (d.is_zero() | !d.ct_lt(n)).to_bool() {
         return Err(not_a_valid_key());
     }
 
-    // Step 2: k = e·d − 1 at P = W + 64 (no wrap, see `K_EXTRA_BITS`).  With
+    // VM-defined step 2 (plan D10): k = e·d − 1 at P = W + 64 (no wrap, see `K_EXTRA_BITS`).  With
     // e ≥ 3 and d ≥ 1, k ≥ 2; an odd k (or a zero one) cannot come from a
     // valid key (the even λ(n) divides k).  t < P because k ≠ 0, so `shr`
     // stays in range.
