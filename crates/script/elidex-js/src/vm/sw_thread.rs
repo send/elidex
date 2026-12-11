@@ -392,9 +392,8 @@ fn run_fetch(
     // effort in PR-2: any synchronous-ish `f` reactions already ran during the
     // response pump above (`VmInner::pump_once` drains microtasks), but
     // extending the SW's lifetime to hold it alive *past* the response is
-    // deferred — the entry is torn down here.  Impl-discovered gap (the plan covered only
-    // `ExtendableEvent.waitUntil` for install/activate); a landing-time defer
-    // candidate (4-question audit → `#11-sw-fetchevent-waituntil` if eligible).
+    // deferred — the entry is torn down here (slot `#11-sw-fetchevent-waituntil`;
+    // the plan covered only `ExtendableEvent.waitUntil` for install/activate).
     scope.fetch_event_states.remove(&event_id);
     scope.extendable_event_states.remove(&event_id);
     drop(scope);
