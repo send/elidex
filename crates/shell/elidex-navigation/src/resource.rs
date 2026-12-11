@@ -27,7 +27,7 @@ pub enum ScriptSource {
     /// Inline `<script>` element with text content.
     Inline {
         /// The script source code.
-        source: String,
+        source: elidex_plugin::DomString,
         /// The entity of the `<script>` element.
         entity: Entity,
     },
@@ -156,7 +156,7 @@ fn collect_scripts(dom: &EcsDom, entity: Entity, sources: &mut Vec<ScriptSource>
                 }
             } else {
                 // Collect inline text content.
-                let source = dom.child_text_content(entity).to_scalar().into_owned();
+                let source = dom.child_text_content(entity);
                 if !source.is_empty() {
                     sources.push(ScriptSource::Inline { source, entity });
                 }
@@ -350,7 +350,7 @@ mod tests {
         let sources = extract_script_sources(&dom, doc);
         assert_eq!(sources.len(), 1);
         match &sources[0] {
-            ScriptSource::Inline { source, .. } => assert_eq!(source, "alert(1)"),
+            ScriptSource::Inline { source, .. } => assert_eq!(*source, "alert(1)"),
             ScriptSource::External { .. } => panic!("expected inline"),
         }
     }
@@ -394,7 +394,7 @@ mod tests {
         let sources = extract_script_sources(&dom, doc);
         assert_eq!(sources.len(), 2);
         assert!(
-            matches!(&sources[0], ScriptSource::Inline { source, .. } if source == "var a = 1;")
+            matches!(&sources[0], ScriptSource::Inline { source, .. } if *source == "var a = 1;")
         );
         assert!(matches!(&sources[1], ScriptSource::External { src, .. } if src == "b.js"));
     }

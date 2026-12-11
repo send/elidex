@@ -13,7 +13,7 @@ use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
 use elidex_layout::layout_tree;
-use elidex_navigation::extract_inline_scripts;
+use elidex_navigation::{extract_inline_scripts, ResolvedScript};
 use elidex_render::build_display_list;
 use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_text::FontDatabase;
@@ -190,7 +190,7 @@ pub(super) fn run_scripts_and_finalize(
     dom: &mut EcsDom,
     document: Entity,
     stylesheets: &[Stylesheet],
-    script_sources: &[&str],
+    scripts: &[ResolvedScript],
     network_handle: Option<Rc<elidex_net::broker::NetworkHandle>>,
     cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
@@ -353,8 +353,8 @@ pub(super) fn run_scripts_and_finalize(
         // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
         unsafe {
             runtime.with_bound(&mut ctx, |engine, ctx| {
-                for source in script_sources {
-                    engine.eval(source, ctx);
+                for script in scripts {
+                    engine.eval(&script.source_for_vm(), ctx);
                 }
                 engine.drain_timers(ctx);
             });
@@ -585,13 +585,12 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let font_db = Arc::new(FontDatabase::new());
 
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
     let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
+        &scripts,
         None, // No NetworkHandle in standalone mode.
         None, // No CookieJar.
         None, // No WebStorageManager (hermetic test build → in-memory fallback).
@@ -672,13 +671,12 @@ pub(crate) fn build_pipeline_interactive_with_network(
     )];
     let font_db = Arc::new(FontDatabase::new());
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
     let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
+        &scripts,
         Some(Rc::clone(&network_handle)),
         Some(Arc::clone(&cookie_jar)),
         Some(web_storage),
@@ -762,7 +760,6 @@ pub(crate) fn build_pipeline_interactive_shared(
     )];
 
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the
@@ -774,7 +771,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
+        &scripts,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
@@ -861,8 +858,6 @@ pub fn build_pipeline_from_loaded(
 
     elidex_form::init_form_controls(&mut dom);
 
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
-
     let registry = Arc::new(create_css_property_registry());
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
@@ -875,7 +870,7 @@ pub fn build_pipeline_from_loaded(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
+        &scripts,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,

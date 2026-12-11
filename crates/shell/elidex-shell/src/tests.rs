@@ -60,6 +60,16 @@ fn build_pipeline_interactive_with_script() {
 }
 
 #[test]
+fn inline_script_executes_well_formed_unicode_source() {
+    let result = build_pipeline_interactive(
+        "<div id='target'></div><script>document.getElementById('target').textContent = '雪😀';</script>",
+        "",
+    );
+    let target = find_by_id(&result, "div", "target").expect("target element");
+    assert_eq!(result.dom.child_text_content(target), "雪😀");
+}
+
+#[test]
 fn build_pipeline_interactive_compatible_with_build_pipeline() {
     // Both functions should produce similar display lists for the same input.
     let html = "<div style=\"background-color: red\">Hello</div>";
