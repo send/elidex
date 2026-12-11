@@ -89,6 +89,25 @@ fn backwards_fill_uses_the_starting_keyframe_until_active_start() {
     }
 }
 
+// The binary64 references below are exactly representable as binary32.
+fn opacity_matches(actual: f32, reference: f32) -> bool {
+    (reference.next_down()..=reference.next_up()).contains(&actual)
+}
+
+#[test]
+fn sampled_opacity_allows_one_final_ulp() {
+    for reference in [0.125_f32, 0.5] {
+        assert!(opacity_matches(reference, reference));
+        assert!(opacity_matches(reference.next_up(), reference));
+        assert!(opacity_matches(reference.next_down(), reference));
+        assert!(!opacity_matches(reference.next_up().next_up(), reference));
+        assert!(!opacity_matches(
+            reference.next_down().next_down(),
+            reference
+        ));
+    }
+}
+
 #[test]
 fn element_steps_apply_at_active_start_after_backwards_fill() {
     let mut p = build_pipeline_interactive("<div></div>",
@@ -98,9 +117,10 @@ fn element_steps_apply_at_active_start_after_backwards_fill() {
     for (millis, opacity) in [(500, 0.0), (1000, 0.5), (1250, 0.5)] {
         p.advance_animation_frame(origin + Duration::from_millis(millis));
         apply_active_animations(&mut p);
-        assert_eq!(
-            p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
-            opacity
+        let actual = p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+        assert!(
+            opacity_matches(actual, opacity),
+            "{actual} at {millis}ms, expected {opacity}"
         );
     }
 }
@@ -120,9 +140,10 @@ fn element_transition_samples_all_four_cubic_arguments() {
     p.advance_animation_frame(origin + Duration::from_millis(500));
     apply_active_animations(&mut p);
     let target = p.dom.query_by_tag("div")[0];
-    assert_eq!(
-        p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
-        0.125
+    let actual = p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+    assert!(
+        opacity_matches(actual, 0.125),
+        "midpoint opacity {actual}, expected 0.125"
     );
 }
 

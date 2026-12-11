@@ -28,27 +28,26 @@ fn element_timing_lists_substitute_and_recover_at_the_declaration_boundary() {
         [CUBIC, TimingFunction::Linear]
     );
     for property in ["animation-timing-function", "transition-timing-function"] {
+        let timing_list = |style: AnimStyle| {
+            if property == "animation-timing-function" {
+                style.animation_timing_function
+            } else {
+                style.transition_timing_function
+            }
+        };
+        let initial = timing_list(resolve(&format!("{property}:ease")));
+        assert_eq!(initial, [TimingFunction::EASE]);
         for (value, expected) in [
-            ("linear,unknown,step-end", TimingFunction::Linear),
-            ("var(--invalid)", TimingFunction::EASE),
+            (
+                "linear,unknown,step-end",
+                vec![TimingFunction::Steps(1, StepPosition::JumpStart)],
+            ),
+            ("var(--invalid)", initial),
         ] {
             let style = resolve(&format!(
-                "--invalid:linear,unknown,step-end; {property}:linear; {property}:{value}"
+                "--invalid:linear,unknown,step-end; {property}:step-start; {property}:{value}"
             ));
-            let actual = if property == "animation-timing-function" {
-                style
-                    .animation_timing_function
-                    .first()
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                style
-                    .transition_timing_function
-                    .first()
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            assert_eq!(actual, expected, "{property}: {value}");
+            assert_eq!(timing_list(style), expected, "{property}: {value}");
         }
     }
 }
@@ -92,8 +91,12 @@ fn element_easing_selection_uses_the_base_property_length() {
 }
 
 #[test]
-fn mixed_function_arguments_survive_shorthand_expansion() {
-    let style = resolve("animation:1s steps(2,start) a, 2s cubic-bezier(.25,0,.75,0) b, 3s linear c; transition:opacity 1s steps(2,start), width 2s cubic-bezier(.25,0,.75,0), height 3s linear");
+fn mixed_function_arguments_survive_longhand_and_shorthand_resolution() {
+    for declarations in [
+        "animation:1s steps(2,start) a, 2s cubic-bezier(.25,0,.75,0) b, 3s linear c; transition:opacity 1s steps(2,start), width 2s cubic-bezier(.25,0,.75,0), height 3s linear",
+        "animation-name:a,b,c;transition-property:opacity,width,height;animation-timing-function:steps(2,jump-start),cubic-bezier(.25,0,.75,0),linear;transition-timing-function:steps(2,jump-start),cubic-bezier(.25,0,.75,0),linear",
+    ] {
+    let style = resolve(declarations);
     assert_eq!(style.animation_name, ["a", "b", "c"]);
     assert_eq!(
         style.transition_property,
@@ -107,6 +110,7 @@ fn mixed_function_arguments_survive_shorthand_expansion() {
         style.transition_timing_function,
         style.animation_timing_function
     );
+    }
 }
 
 #[test]

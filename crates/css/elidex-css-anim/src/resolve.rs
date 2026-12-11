@@ -58,7 +58,7 @@ pub fn resolve_timing_function_list(value: &CssValue) -> Vec<TimingFunction> {
     };
     // Each entry could be a keyword or a function — re-parse
     elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
-        let mut pi = cssparser::ParserInput::new(part);
+        let mut pi = cssparser::ParserInput::new(part.trim());
         let mut parser = cssparser::Parser::new(&mut pi);
         crate::parse::parse_timing_function(&mut parser).unwrap_or_default()
     })
@@ -260,6 +260,12 @@ mod tests {
         use crate::timing::StepPosition::{JumpEnd, JumpStart};
         use TimingFunction::{Linear, Steps};
         for (css, expected) in [
+            (
+                "\u{000b}linear junk,step-end",
+                vec![Linear, Steps(1, JumpEnd)],
+            ),
+            ("\u{00a0}linear,step-end", vec![Linear, Steps(1, JumpEnd)]),
+            (" linear,step-end", vec![Linear, Steps(1, JumpEnd)]),
             (
                 "linear junk, steps(2,start)",
                 vec![Linear, Steps(2, JumpStart)],
