@@ -250,7 +250,7 @@ mod engine_feature {
         /// cross-DOM aliasing does not apply.  A retained `mo`
         /// reference can re-`observe` after a rebind (same or
         /// different DOM) and have its callback fire.  The binding **row** no
-        /// longer leaks (S5-3c): `gc/collect.rs` sweep-prunes each row whose
+        /// longer leaks (S5-3c): `gc/prune.rs` sweep-prunes each row whose
         /// `instance` mark bit is clear, so a `disconnect()`ed / never-observed
         /// unreferenced observer's row is reclaimed at the next GC (the prior
         /// grow-monotonically-until-unbind leak is fixed for the collected case).
@@ -259,7 +259,7 @@ mod engine_feature {
         /// `Symbol.iterator` filter handling, etc.), **not** the binding leak.
         ///
         /// **The engine-independent registry row is retired alongside the binding
-        /// row.** The `gc/collect.rs` sweep captures each pruned observer id and
+        /// row.** The `gc/prune.rs` sweep captures each pruned observer id and
         /// calls `retire_collected` on its registry — dropping the
         /// `MutationObserverRegistry::records` empty-`Vec` row + `pending` slot,
         /// the `ResizeObserverRegistry` `registered` id, and the

@@ -31,7 +31,7 @@
 //! - Constructor opens a broker connection eagerly and stores the
 //!   allocated `conn_id` in the side-table.
 //! - GC sweep emits a `WebSocketClose` per swept-instance `conn_id`
-//!   (see `vm/gc/collect.rs` sweep tail) so the broker I/O thread
+//!   (see `vm/gc/prune.rs` sweep tail) so the broker I/O thread
 //!   terminates rather than leaking.
 //! - `Vm::unbind` drains every `(conn_id, _)` from the WS+SSE
 //!   side-tables (CRIT-A: snapshot BEFORE clearing), sends the

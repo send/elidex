@@ -441,7 +441,7 @@ fn native_form_get_elements(
     let entity = require_form_receiver(ctx, this, "elements")?;
     // `[SameObject]` per WebIDL — successive `form.elements` reads
     // return the same wrapper id (HTML §4.10.3.1).  The cache is
-    // entity-keyed and pruned weak-through-owner in `gc/collect.rs`.
+    // entity-keyed and pruned weak-through-owner in `gc/prune.rs`.
     let id = super::dom_collection::cached_form_collection(
         ctx.vm,
         entity,

@@ -331,7 +331,7 @@ pub(super) fn empty_labels_collection(vm: &mut VmInner) -> ObjectId {
 ///    `CollectionFilter::Options` to the OptionsCollection
 ///    prototype, so the cache's bound and unbound paths agree.
 ///
-/// The sweep tail in `gc/collect.rs` prunes cache entries whose
+/// The sweep tail in `gc/prune.rs` prunes cache entries whose
 /// `ObjectId` was collected, so callers do not manage cache eviction.
 pub(super) fn cached_form_collection(
     vm: &mut VmInner,

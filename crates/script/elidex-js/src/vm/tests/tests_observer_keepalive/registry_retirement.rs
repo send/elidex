@@ -13,7 +13,7 @@ use super::{binding_counts, body_of, build_doc, registry_counts};
 // (f) REGISTRY-SIDE retirement — the sweep `retire_collected`s the registry row
 //     too, so no engine-indep residual survives a collection (the second half
 //     of the leak S5-3c fixes). These FAIL if the `retire_collected` wiring is
-//     removed from `gc/collect.rs` — the binding row would still prune, but the
+//     removed from `gc/prune.rs` — the binding row would still prune, but the
 //     registry `records`/`registered`/`observers` row would linger at 1.
 // ===========================================================================
 

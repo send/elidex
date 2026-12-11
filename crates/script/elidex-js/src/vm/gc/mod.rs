@@ -24,6 +24,8 @@
 //!   `EventTarget` whose spec keepalive rule holds (engine-only).
 //! - [`mod@trace`] — work-list closure walker (`trace_work_list`).
 //! - [`mod@sweep`] — post-mark slot reclamation + IC invalidation.
+//! - `prune` — post-sweep side-store prune (phase 4, `VmInner::prune_side_stores`;
+//!   engine-only).
 //! - [`mod@collect`] — `VmInner::collect_garbage` orchestrator.
 //!
 //! Bit-vector helpers, the single-object mark primitives and the

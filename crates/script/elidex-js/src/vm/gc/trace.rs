@@ -126,7 +126,7 @@ pub(super) fn trace_work_list(
     // AbortSignal / IndexedDB.  The `websocket_states` /
     // `event_source_states` side-stores carry no `ObjectId` fields now,
     // so they are no longer threaded into the mark phase — only the
-    // sweep phase in `collect.rs` still prunes their dead entries.)
+    // sweep phase in `gc/prune.rs` still prunes their dead entries.)
     // D-16 `#11-wasm-vm` — WebAssembly side-store fan-out.  Instance arms
     // mark `module_id` (always set) + `exports_id` if `Some` so the
     // parent Module + cached exports namespace survive while the

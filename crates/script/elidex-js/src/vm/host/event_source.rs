@@ -35,7 +35,7 @@
 //!
 //! - Constructor opens a broker SSE connection eagerly.
 //! - GC sweep emits `EventSourceClose` per swept-instance `conn_id`
-//!   (see `vm/gc/collect.rs` sweep tail).
+//!   (see `vm/gc/prune.rs` sweep tail).
 //! - `Vm::unbind` snapshots and closes every active conn (shared
 //!   CRIT-A teardown with WebSocket).
 //!
