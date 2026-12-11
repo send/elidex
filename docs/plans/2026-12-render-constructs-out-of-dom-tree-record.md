@@ -293,7 +293,7 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | N8-2 | today's invalidation covers geometry writes only; when `paged.rs:136-152` returns early, print `ComputedStyle` (`page.rs:223`) is written while the screen pass stays published; the early-return fixture is a requirement on BX-2's per-PR plan | §4 entry paragraph; §6 C-window paged-exit sub-case |
 | N8-3 | the N7-4 (wording) row marked superseded at `2ed8ac37` by PM 1749 | this record, the `d92e9568` block |
 
-**PM 1750 successor predicate ruling (rev 2.4.10, commit after `5788c06d`).** `rulings/2026-12-12-box-generation-predicate-participation-and-own-box.md` r1 (PM 1750; `dependency-order.md` v40) succeeds `rulings/2026-12-12-box-generation-predicate-cause-homes.md` r1 (PM 1749) for the predicate; PM 1749's paged ruling (`rulings/2026-12-12-paged-entry-not-publishing.md` r1) is not superseded. The PM 1749 paragraph above, for its predicate half (parts M, S, C, R; forms G_el, G_pair, G_text; S(Text) empty today), is superseded by this block.
+**PM 1750 successor predicate ruling (rev 2.4.10, commit after `5788c06d`).** `rulings/2026-12-12-box-generation-predicate-participation-and-own-box.md` r1 (PM 1750; `dependency-order.md` v40) succeeds `rulings/2026-12-12-box-generation-predicate-cause-homes.md` r1 (PM 1749) for the predicate; PM 1749's paged ruling (`rulings/2026-12-12-paged-entry-not-publishing.md` r1) is not superseded. The PM 1749 paragraph above, for its predicate half (parts M, S, C, R; forms G_el, G_pair, G_text; S(Text) empty today), is superseded by this block. This block is in turn superseded by the PM 1753 block below where PM 1753 changes it: the formula is no longer ruling text (it is memo text owned by Layout, first version = this block's items with the second opinion's findings applied), and item 8's two mappings "style pass continue / disappear → P" and "the PM 1561 slot's key → B" are withdrawn; the item 8 row's other mappings and the other rows stand as the formula's first version.
 
 | Item | What | Where |
 |---|---|---|
@@ -306,6 +306,32 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | item 8 | callers: P — content keep / clear, style pass continue / disappear, `counter()` reads; B — box construction's own box, the PM 1561 slot's key, counter set / reset / increment; D — descent to children | §5 "Routed" (c) (authoritative list); §4 Generated text row, I-writer × I-source, outcome contract, LC-1 reader item; §5 BX-2 row; §5.1 PM 1561 slot row, LC-1 row (requirement on LC-1c2's memo); §3 Lists 3 §4.5 row; §6 C-idem and C-counter-nobox (pair with own `display: contents`), C-a11y-labelledby-hidden; §7 proposals 8, 9 |
 | differences | the four answers that differ from PM 1749 (pair with `display: contents`; pair when F4 answers `button` replaced; script-added children of `input`; counters of a `contents` element) | §5 "Routed" (c) |
 | v40 | the `dependency-order.md` predicate row | §7 proposal note |
+
+**PM 1753 (rev 2.4.10, commit after `fbefa0ce`).** `rulings/2026-12-12-box-generation-predicate-invariants-and-memo-ownership.md` r1 (PM 1753; `dependency-order.md` v41, rows :48 and :121) replaces the PM 1750 ruling as a whole: the ruling fixes six invariants, and the formula is memo text owned by Layout. Code facts read at `78c34407`.
+
+| Item | What | Where |
+|---|---|---|
+| A (six invariants), B (memo ownership) | the six invariants stated; the formula lives in §5 "Routed" (c) until the memo of the PR that first creates the module exists, then there; first version = PM 1750's formula with findings 2, 3, 5, 6, 8, 9 applied; later gaps are memo deltas, back to a ruling only when an invariant changes, an IBP / slice 5 / LC-1 contract moves, or the top layer is implemented; the "memo text, not ruling text" and "successor of PM 1750" framings removed | §5 "Routed" (c) heading, top layer, new cause, creator and accessor paragraphs; §5.1 replaced-origin slot row (2″), (7); header |
+| C (two withdrawn mappings) | whether a pass derived a box = the set of members the completed pass constructed (counterexample: a `display: table-column`'s child, B true, discarded by fixup); the PM 1561 slot's key no longer B(E), so the slot's PR is no creator by its key (three creators remain); a style target's continue / disappear = comparison with the previous publication, P one input, P false does not remove the target identity (receiver: the animation umbrella's slice 5, L1, PM 1503 / PM 1508) | §5 "Routed" (c) callers list and "Not predicate questions"; §5.1 PM 1561 slot row; §5 BX-2 row; §4 outcome contract; §7 proposal 9 |
+| finding 4 | the four (Cc, Cp) combinations, `img` with alt text = (true, false) (HTML §15.4.2); formula unchanged | §5 "Routed" (c) replaced paragraph |
+| finding 5 | a pair's box construction asks B and P; where B is false the content is generated Text members that map back to (origin element, kind) by the provenance reverse lookup | §4 Generated text row, pseudo-box item, generation-rule paragraph; §5 "Routed" (c); §5 BX-3 row |
+| finding 6 | B(T) is eligibility to enter assembly; an empty Text generates no text sequence (CSS Display 3 §1) | §5 "Routed" (c) Text paragraph |
+| finding 8 | direction of D: a pair's P reads P(origin) and Cp(origin); no pair call nested inside D(origin); a pair has no M of its own | §5 "Routed" (c); §4 pseudo-box item |
+| finding 9 | divergence (i) holds: `content: normal` stays `Normal` (`elidex-style/src/resolve/box_model/mod.rs:408`, `:416`, `:421`; compensated at `pseudo.rs:59-63`); divergence (ii) holds: `generated_content.rs:115-120` returns before the pseudo-content resolution `:124-127`, and the spawner is guarded only by the origin's `display: none` (`walk.rs:185-186`), so a pair with its own `display: contents` loses its text today; SVG / MathML normalization not read | §5 "Routed" (c) divergences paragraph |
+| findings 7, 10 (requirements on other memos) | LC-1c2: a counter read can have side effects (Lists 3 §4.7), a `contents` element's `counter-reset` creates no scope, replaced elements' descendants are undefined (§4.5) with elidex's choice by B (N4-2's sentence rewritten); IBP: the four content-source cases and a per-element table | §5 "Routed" (c) and its receiver column; §5.1 LC-1 row; §4 replacedness row; §7 proposal 8 third line |
+| v41 | the `dependency-order.md` predicate row | §7 proposal note |
+
+**Step 4.5 on `fbefa0ce` (rev 2.4.10, driver).** N9 (`handoff/layout/render-constructs-step45-fbefa0ce.md`), CRIT 0 / IMP 2 / MIN 4. Applied as the driver decided them, in the same commit as the PM 1753 block; sections are the memo's.
+
+| Finding | What | Where |
+|---|---|---|
+| N9-1 | a `display: contents` origin's pair is asked as any other pair; its B follows its own `display` (CSS Display 3 §2.5, `valdef-display-contents`) | §5 "Routed" (c); §4 Generated text row |
+| N9-2 | a pair with its own `display: contents` (P true, B false): its content is generated Text members, box parent = nearest ancestor box, mapped back to (origin element, kind) by the provenance reverse lookup; the shape is a requirement on BX-3's per-PR plan | §4 Generated text row, pseudo-box item; §5 BX-3 row; §5 "Routed" (c); §6 C-idem, C-counter-nobox |
+| N9-3 | the rendering root is "used by D", not R | §5 "Routed" (c) |
+| N9-4 | `getComputedStyle` reads the overwritten style only until X01 (the geometry getters' clause); after X01 ruling item 3 closes it; the slot keeps next-pass inputs | §4 paged entry paragraph; §7 paged slot row |
+| N9-5 | P wording: "stops participating", "participates (P) in this pass", "participated (P) in the previous publication" | §4 `display: none` item, outcome contract |
+| N9-6 | the prerequisite's creator line asks B, which reads P and so Cp, consistent with (c)'s call-site list | §5.1 replaced-origin slot row; §5 "Routed" (c) creator paragraph |
+| C-a11y-gen (driver) | the cell moves to a non-replaced `span role="button"` (expected name "xyz" after BX-3); a `button` sub-case whose expectation follows IBP's Cp answer ("xyz" or "y"), owned by IBP | §6 C-a11y-gen |
 
 ### §8.1 Settled (record only)
 
