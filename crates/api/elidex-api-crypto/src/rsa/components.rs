@@ -279,10 +279,7 @@ pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> 
     let (n, e) = decode_public_pair(key.modulus.as_bytes(), key.public_exponent.as_bytes())?;
     // The prime count (2 + otherPrimeInfos) is O(1), so it precedes the
     // component lengths and the bit-length pre-check (capability before validity).
-    let others = key
-        .other_prime_infos
-        .as_ref()
-        .map_or(0, |o| o.iter().count());
+    let others = key.other_prime_infos.as_ref().map_or(0, Vec::len);
     if exceeds_max_prime_count(2 + others) {
         return Err(DecodeError::TooManyPrimes);
     }
