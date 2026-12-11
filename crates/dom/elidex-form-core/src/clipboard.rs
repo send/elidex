@@ -47,7 +47,7 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     // Ensure cursor_pos is valid before insertion.
     state.cursor_pos = state.safe_cursor_pos();
 
-    // Compute available chars: maxlength or safety limit.
+    // Only the scalars outside the selection count against the budget for new text.
     let selection_chars = if selection::has_selection(state) {
         let (s, e) = state.safe_selection_range();
         state.value[s..e].chars().count()
