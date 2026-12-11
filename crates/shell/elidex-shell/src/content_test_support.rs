@@ -163,6 +163,7 @@ pub(super) fn build_test_content_state_with_url(
         Some(test_web_storage()),
         viewport,
         crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
         // Top-level document: no frame security (origin derives from `url`).
         None,
     );
@@ -201,6 +202,23 @@ fn finalize_test_content_state(
     super::iframe::scan_initial_iframes(&mut state);
     state.re_render();
     state
+}
+
+/// Serve one HTML response and record requests issued by this content state.
+pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
+    let response = elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: html.into(),
+        url: url.clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: vec![url.clone()],
+        is_redirect_tainted: false,
+        credentialed_network: false,
+    };
+    state.pipeline.network_handle = std::rc::Rc::new(
+        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]),
+    );
 }
 
 /// The top-level document URL the content test modules build against.
@@ -341,6 +359,9 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
     let IframeHandle::OutOfProcess(mut oop) = entry.handle else {
         panic!("expected an out-of-process iframe entry");
     };
+    oop.channel
+        .send(BrowserToIframe::Activate { visible: true })
+        .unwrap();
     let mut posts = Vec::new();
     let mut frames = 0_usize;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -349,7 +370,15 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
             .channel
             .recv_timeout(std::time::Duration::from_millis(100))
         {
-            Ok(IframeToBrowser::DisplayListReady(_)) => frames += 1,
+            Ok(IframeToBrowser::RequestFrame(generation)) => {
+                oop.channel
+                    .send(BrowserToIframe::FrameAdmission {
+                        generation,
+                        admitted: true,
+                    })
+                    .unwrap();
+            }
+            Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
             Ok(IframeToBrowser::PostMessage { data, origin, .. }) => posts.push((data, origin)),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,

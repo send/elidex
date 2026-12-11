@@ -20,6 +20,7 @@ mod attribute_reconcile;
 mod classify;
 pub(crate) mod equality;
 mod geometry;
+mod iframe_connection;
 mod mutation_event;
 mod node_document;
 pub mod shadow;
@@ -465,13 +466,7 @@ impl EcsDom {
         attrs: Attributes,
         owner: NewNodeOwner,
     ) -> Entity {
-        let entity = self.spawn_node(
-            NodeKind::Element,
-            (TagType(tag.into()), attrs, TreeRelation::default()),
-            owner,
-        );
-        self.enroll_slot_route(entity);
-        entity
+        self.create_element_ns(tag, Namespace::Html, attrs, owner)
     }
 
     /// Create a foreign-namespace element node (SVG / MathML).
@@ -491,7 +486,19 @@ impl EcsDom {
         attrs: Attributes,
         owner: NewNodeOwner,
     ) -> Entity {
-        let entity = self.create_element_with_owner(tag, attrs, owner);
+        let tag = tag.into();
+        let iframe = namespace == Namespace::Html && tag == "iframe";
+        let entity = self.spawn_node(
+            NodeKind::Element,
+            (TagType(tag), attrs, TreeRelation::default()),
+            owner,
+        );
+        if iframe {
+            let _ = self
+                .world
+                .insert_one(entity, iframe_connection::IframeConnection::default());
+        }
+        self.enroll_slot_route(entity);
         if namespace != Namespace::Html {
             let _ = self.world.insert_one(entity, namespace);
         }
@@ -532,8 +539,25 @@ impl EcsDom {
         self.spawn_with_link_revision((
             TreeRelation::default(),
             NodeKind::Document,
+            DocumentVisibility::default(),
             DocumentBaseUrl(crate::about_blank_url()),
         ))
+    }
+
+    /// Read the Document's delivered visibility (HTML §6.2).
+    #[must_use]
+    pub fn document_is_visible(&self, document: Entity) -> bool {
+        self.world
+            .get::<&DocumentVisibility>(document)
+            .is_ok_and(|state| state.0)
+    }
+
+    /// Set initial or updated visibility, returning whether the value changed.
+    pub fn set_document_visibility(&mut self, document: Entity, visible: bool) -> bool {
+        let Ok(mut state) = self.world.get::<&mut DocumentVisibility>(document) else {
+            return false;
+        };
+        std::mem::replace(&mut state.0, visible) != visible
     }
 
     /// Returns the document root entity created by [`create_document_root()`](Self::create_document_root).
@@ -967,3 +991,7 @@ impl Default for EcsDom {
 #[cfg(test)]
 #[allow(unused_must_use)]
 mod tests;
+
+/// Delivered visibility of a Document. HTML §6.2 initializes it to hidden.
+#[derive(Default)]
+struct DocumentVisibility(bool);

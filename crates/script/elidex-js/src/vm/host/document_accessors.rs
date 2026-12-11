@@ -57,18 +57,10 @@ pub(super) fn document_has_browsing_context(ctx: &NativeContext<'_>, doc: Entity
         == Some(doc)
 }
 
-/// Whether `doc`'s visibility state is "hidden" (WHATWG HTML §6.2): a Document
-/// without a browsing context keeps its initial "hidden" (*set the initial
-/// visibility state* runs only for a navigable's document); the bound one
-/// follows the tab (`HostData::is_tab_hidden`).
-fn document_is_hidden(ctx: &NativeContext<'_>, doc: Entity) -> bool {
-    if !document_has_browsing_context(ctx, doc) {
-        return true;
-    }
-    ctx.vm
-        .host_data
-        .as_deref()
-        .is_some_and(super::super::host_data::HostData::is_tab_hidden)
+/// Read delivered visibility for the receiver Document (HTML §6.2).
+fn document_is_hidden(ctx: &mut NativeContext<'_>, doc: Entity) -> bool {
+    !ctx.host()
+        .with_session_and_dom(|session, dom| session.document_is_visible(dom, doc))
 }
 
 /// Locate the `<html>` root child of `doc_entity`.  Returns `None`
@@ -496,8 +488,7 @@ pub(super) fn native_document_get_active_element(
 ///
 /// The has-focus steps are based on the top-level browsing context having
 /// **system focus**, not merely an element-level focused area. So:
-/// - A **hidden** top-level browsing context (background / minimized tab, driven
-///   by `HostData::set_visibility`) has no system focus → `hasFocus()` is
+/// - A hidden document has no system focus, so `hasFocus()` is
 ///   `false` even while an element retains the focused area. `activeElement`
 ///   still reports that retained element (focus is preserved across tab
 ///   switches), which is why ONLY this read is visibility-gated, not
@@ -529,13 +520,9 @@ pub(super) fn native_document_has_focus(
 
 /// `document.hidden` (WHATWG HTML §6.2 `#dom-document-hidden`).
 ///
-/// For the bound document: `true` when its top-level browsing context is
-/// hidden (background tab / minimized / occluded), driven by the embedding
-/// shell via `HostData::set_visibility`.  A Document without a browsing
-/// context (a DOMParser / `cloneNode` document) answers its initial state,
-/// `true`.  A retained wrapper called while the VM is unbound keeps the
-/// default `false` (visible).  A receiver that is not a Document throws
-/// `TypeError`.
+/// Returns the delivered visibility of the receiver Document. Documents begin
+/// hidden. The shell sets their initial state on activation and updates it on
+/// visibility delivery. An unbound host object keeps the visible fallback.
 pub(super) fn native_document_get_hidden(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
