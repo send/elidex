@@ -171,6 +171,59 @@ fn css_wide_flex_endpoints_resolve_before_interpolation() {
 }
 
 #[test]
+fn integer_transport_explicit_keyframe_midpoint() {
+    let style = sample_on(
+        "from {order:16777216;z-index:16777216} to {order:16777218;z-index:16777218}",
+        0.5,
+        "order:0;z-index:0",
+    );
+    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+}
+
+#[test]
+fn integer_transport_implicit_keyframe_endpoint() {
+    for (time, expected) in [(0.375, 16_777_218), (0.0, 16_777_217)] {
+        let style = sample_on(
+            "to {order:16777219;z-index:16777219}",
+            time,
+            "order:16777217;z-index:16777217",
+        );
+        assert_eq!(
+            (style.order, style.z_index),
+            (expected, Some(expected)),
+            "at {time}"
+        );
+    }
+}
+
+#[test]
+fn integer_transport_auto_keyframe_switch() {
+    for (from, to, first, last) in [
+        ("auto", "16777217", None, Some(16_777_217)),
+        ("16777217", "auto", Some(16_777_217), None),
+    ] {
+        let frames = format!("from {{z-index:{from}}} to {{z-index:{to}}}");
+        for (time, expected) in [(0.5_f64.next_down(), first), (0.5, last)] {
+            assert_eq!(sample(&frames, time).z_index, expected);
+        }
+    }
+}
+
+#[test]
+fn integer_transport_inherited_and_substituted_declarations() {
+    let p = build_pipeline_interactive(
+        "<main><div></div></main>",
+        "main {order:-16777217;--z:16777217} div {order:inherit;z-index:var(--z)}",
+    );
+    let target = p.dom.query_by_tag("div")[0];
+    let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+    assert_eq!(
+        (style.order, style.z_index),
+        (-16_777_217, Some(16_777_217))
+    );
+}
+
+#[test]
 fn integer_keyframe_samples_round_ties_toward_positive_infinity() {
     for (from, to, t, expected) in [(1, 2, 0.75, 2), (-2, -1, 0.5, -1), (1, 2, 0.25, 1)] {
         let style = sample(
@@ -281,7 +334,7 @@ fn stylesheet_versions_replace_only_changed_keyframe_indices() {
     assert_ne!(change, std::ptr::from_ref(changed));
     assert_eq!(
         changed.keyframes.last().unwrap().declarations[0].value,
-        elidex_plugin::CssValue::Number(2.)
+        elidex_plugin::CssValue::Integer(2)
     );
     assert!(result.dom.remove_child(doc, style));
     re_render(&mut result);

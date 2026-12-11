@@ -126,6 +126,75 @@ fn element_steps_apply_at_active_start_after_backwards_fill() {
 }
 
 #[test]
+fn integer_transport_adjacent_transitions() {
+    let mut p = build_pipeline_interactive("<div></div>", "div {order:16777216;z-index:16777216;transition:all 1s linear} .to {order:16777217;z-index:16777217}");
+    let origin = clock(&mut p);
+    let x = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(x, "class", "to");
+    re_render(&mut p);
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&ActiveAnimations>(x)
+            .unwrap()
+            .active_transitions()
+            .len(),
+        2
+    );
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    apply_active_animations(&mut p);
+    let style = p.dom.world().get::<&ComputedStyle>(x).unwrap();
+    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+}
+
+#[test]
+fn integer_transport_auto_transition_eligibility() {
+    use elidex_css_anim::engine::TransitionEventKind::Cancel;
+    for (before, after, expected) in [("auto", "7", Some(7)), ("7", "auto", None)] {
+        let mut p = build_pipeline_interactive(
+            "<div></div>",
+            &format!(
+                "div {{z-index:{before};transition:z-index 1s linear}} .to {{z-index:{after}}}"
+            ),
+        );
+        let origin = clock(&mut p);
+        let x = p.dom.query_by_tag("div")[0];
+        p.dom.set_attribute(x, "class", "to");
+        re_render(&mut p);
+        assert_eq!(
+            p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
+            expected
+        );
+        assert!(p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(x)
+            .map_or(true, |a| a.active_transitions().is_empty()));
+        p.advance_animation_frame(origin + Duration::from_millis(1));
+        assert!(frames(&p).is_empty());
+    }
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "div {z-index:0;transition:z-index 1s linear} .run {z-index:8} .stop {z-index:auto}",
+    );
+    let origin = clock(&mut p);
+    let x = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(x, "class", "run");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(250));
+    p.dom.set_attribute(x, "class", "stop");
+    re_render(&mut p);
+    assert_eq!(
+        p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
+        None
+    );
+    p.advance_animation_frame(origin + Duration::from_millis(251));
+    assert!(
+        matches!(frames(&p).as_slice(), [(_, AnimationEvent::Transition(e))] if e.kind == Cancel)
+    );
+}
+
+#[test]
 fn element_transition_samples_all_four_cubic_arguments() {
     let mut p = build_pipeline_interactive(
         "<div id='t'></div>",

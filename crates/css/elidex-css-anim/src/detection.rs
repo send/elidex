@@ -25,6 +25,15 @@ pub struct DetectedTransition {
     pub timing_function: TimingFunction,
 }
 
+/// CSS Transitions 1 §3: normal transitions require a transitionable pair.
+pub(crate) fn transitionable_pair(property: &str, before: &CssValue, after: &CssValue) -> bool {
+    property != "z-index"
+        || matches!(
+            (before, after),
+            (CssValue::Integer(_), CssValue::Integer(_))
+        )
+}
+
 /// Detect transitions that should be triggered when computed values change.
 ///
 /// Compares old and new values for properties listed in `transition-property`.
@@ -52,7 +61,7 @@ pub fn detect_transitions(
         if old_value == new_value {
             continue;
         }
-        if !is_animatable(property) {
+        if !is_animatable(property) || !transitionable_pair(property, old_value, new_value) {
             continue;
         }
         // Find the index for this property in the transition lists (also checks membership)
