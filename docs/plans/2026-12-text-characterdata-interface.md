@@ -8,6 +8,12 @@ Share the receiver classification for CharacterData members, including CDATASect
 
 ## §2. Coupled invariants
 
+### Implementation boundaries on the #962 tree
+
+1. In `vm/host/text_proto.rs`, reuse the Text and CDATASection prototype objects created by `register_text_prototype`. The wrapper factory in `vm/host/elements.rs` already selects them. Attach the interface objects to those same prototypes, including the existing CharacterData parent chain. Use the VM's illegal-constructor mechanism for CDATASection. Test two independently installed Window realms for distinct interface objects and the correct owner document. A throwing string conversion must propagate the original exception before creating a Text node.
+2. Replace the Text-or-Comment guard and the repeated missing-entity branches in `vm/host/character_data_proto.rs` with one receiver check before argument conversion. Exercise data (get/set), length, substringData, appendData, insertData, deleteData and replaceData. Verify a borrowed operation rejects an ordinary object and an Element with TypeError before invoking a side-effecting argument. For ProcessingInstruction distinguish wrapper dispatch (`host_data/engine_feature/entity_kind.rs`) from payload availability: exercise the kind with an ECS-backed fixture and record which public creation paths exist. The query's Text-only check includes CDATASection and stops at Comment or ProcessingInstruction.
+3. Implement wholeText alongside the engine-independent CharacterData operations and expose it through a read-only accessor on the existing Text prototype. Use ordinary sibling links and one exact-unit accumulator for the run. Read the result without mutating the tree or enqueueing records. Check a long run of short siblings and an observer with an empty queue after the read. Reuse the splitText receiver classification from #962 and keep its conversion, exceptions and record delivery covered by the existing VM tests.
+
 - Interface identity × branding. A CDATA wrapper inherits Text and CharacterData while retaining its own direct prototype and tag.
 - Branding × traversal. Only a valid Text receiver enters the query; comments terminate a run even though they implement CharacterData.
 - Interface identity × units. new Text preserves isolated units, and wholeText can rejoin two halves held by distinct Text subtypes.
