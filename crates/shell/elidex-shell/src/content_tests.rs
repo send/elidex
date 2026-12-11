@@ -91,7 +91,12 @@ fn content_module_is_winit_free() {
         }
     }
 
-    let content_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/content");
+    // Resolved at run time, not with `env!`: a shared target dir reuses another worktree's test binary, whose baked-in path would scan that tree.
+    let content_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time"),
+    )
+    .join("src/content");
     let mut offenders = Vec::new();
     walk(&content_dir, &mut offenders);
     assert!(
