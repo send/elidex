@@ -298,7 +298,7 @@ enum Pkcs8Error {
     NoCrt,
     /// The named CRT field of the DER disagrees with the one computed from the
     /// key ([`crt_mismatch`]).
-    Inconsistent(&'static str),
+    Inconsistent(String),
 }
 
 /// The one decode of a PKCS#8 RSA private key into a typed key, for the

@@ -79,17 +79,6 @@ pub(super) struct OtherPrime {
     pub(super) t: BoxedUint,
 }
 
-/// The member names [`crt_mismatch`] returns for the additional primes' `d_i`
-/// and `t_i`, one per entry up to the prime cap minus two (VM-defined text:
-/// neither WebCrypto nor the RFCs name them; a larger index, were the cap
-/// raised, falls back to a name without the index).
-const OTH_D_NAMES: [&str; 6] = [
-    "oth[0].d", "oth[1].d", "oth[2].d", "oth[3].d", "oth[4].d", "oth[5].d",
-];
-const OTH_T_NAMES: [&str; 6] = [
-    "oth[0].t", "oth[1].t", "oth[2].t", "oth[3].t", "oth[4].t", "oth[5].t",
-];
-
 /// The one predicate for the CRT values a key's encoding supplies (a pkcs8
 /// RSAPrivateKey's exponent1 / exponent2 / coefficient and OtherPrimeInfos, a
 /// JWK's `dp` / `dq` / `qi` / `oth`) against the values computed from the key
@@ -109,27 +98,27 @@ const OTH_T_NAMES: [&str; 6] = [
 /// against the §A.1.2 value although §3.2 does not bound it) is VM-defined,
 /// shared by pkcs8 and JWK (one issue, one way).  The returned names are
 /// VM-defined message text.
-pub(super) fn crt_mismatch(supplied: &CrtValues, computed: &CrtValues) -> Option<&'static str> {
+pub(super) fn crt_mismatch(supplied: &CrtValues, computed: &CrtValues) -> Option<String> {
     if supplied.dp != computed.dp {
-        return Some("dp");
+        return Some("dp".to_owned());
     }
     if supplied.dq != computed.dq {
-        return Some("dq");
+        return Some("dq".to_owned());
     }
     if supplied.qi != computed.qi {
-        return Some("qi");
+        return Some("qi".to_owned());
     }
     for (i, (s, c)) in supplied.others.iter().zip(&computed.others).enumerate() {
         if s.d != c.d {
-            return Some(OTH_D_NAMES.get(i).copied().unwrap_or("oth.d"));
+            return Some(format!("oth[{i}].d"));
         }
         if s.t != c.t {
-            return Some(OTH_T_NAMES.get(i).copied().unwrap_or("oth.t"));
+            return Some(format!("oth[{i}].t"));
         }
     }
     // A supplied list of a different length cannot occur (both are built from
     // the same primes), but is a mismatch if it ever does.
-    (supplied.others.len() != computed.others.len()).then_some("oth")
+    (supplied.others.len() != computed.others.len()).then(|| "oth".to_owned())
 }
 
 /// Why a component decode rejected its input.
@@ -619,5 +608,45 @@ mod tests {
         let mut padded = vec![0xFFu8; 2049];
         padded[0] = 0;
         assert!(decode_modulus(&padded).is_ok());
+    }
+
+    fn synthetic_crt(primes: usize, bump: Option<(usize, bool)>) -> CrtValues {
+        let others = (0..primes.saturating_sub(2))
+            .map(|i| {
+                let value = |hit: bool| BoxedUint::from(if hit { 2u64 } else { 1u64 });
+                OtherPrime {
+                    r: BoxedUint::from(3u64),
+                    d: value(bump == Some((i, true))),
+                    t: value(bump == Some((i, false))),
+                }
+            })
+            .collect();
+        CrtValues {
+            dp: BoxedUint::from(1u64),
+            dq: BoxedUint::from(1u64),
+            qi: BoxedUint::from(1u64),
+            others,
+        }
+    }
+
+    #[test]
+    fn crt_mismatch_names_every_index_without_a_table() {
+        // 11 primes = 9 additional: past any fixed-length name table.
+        let computed = synthetic_crt(11, None);
+        assert_eq!(crt_mismatch(&computed, &computed), None);
+        for i in 0..9 {
+            assert_eq!(
+                crt_mismatch(&synthetic_crt(11, Some((i, true))), &computed),
+                Some(format!("oth[{i}].d"))
+            );
+            assert_eq!(
+                crt_mismatch(&synthetic_crt(11, Some((i, false))), &computed),
+                Some(format!("oth[{i}].t"))
+            );
+        }
+        assert_eq!(
+            crt_mismatch(&synthetic_crt(11, Some((6, true))), &computed).as_deref(),
+            Some("oth[6].d")
+        );
     }
 }
