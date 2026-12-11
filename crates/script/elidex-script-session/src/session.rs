@@ -66,6 +66,12 @@ pub struct SessionCore {
 }
 
 impl SessionCore {
+    /// Read delivered visibility for the receiver Document (HTML §6.2).
+    #[must_use]
+    pub fn document_is_visible(&self, dom: &EcsDom, document: Entity) -> bool {
+        dom.document_is_visible(document)
+    }
+
     /// Publish an HTMLSlotElement.assign call synchronously after WebIDL coercion.
     pub fn assign_slot(
         &mut self,

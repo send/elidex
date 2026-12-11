@@ -284,7 +284,7 @@ fn item_wrapper_for(vm: &mut VmInner, parent_dt_id: ObjectId, index: u32) -> Obj
 ///
 /// Post-seam this is a whole-`wrapper_store` `retain` rather than a
 /// scan of a dedicated DataTransferItem map — the same bulk-op idiom
-/// the GC sweep (`gc/collect.rs`) and `Vm::unbind` retains use. The
+/// the GC sweep (`gc/prune.rs`) and `Vm::unbind` retains use. The
 /// scan is bounded by total interned wrappers, but DataTransfer item
 /// lists are tiny and these index-shifting mutations (`remove` /
 /// `clearData`) are rare cold-path drag-and-drop operations, so the

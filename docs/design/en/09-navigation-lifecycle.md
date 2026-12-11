@@ -528,6 +528,8 @@ Complete event sequence for a standard cross-document navigation:
 | `visible` | Tab is foreground, window not minimized |
 | `hidden` | Tab is background or window minimized |
 
+The traversable owner keeps the latest system visibility. Each Document initially stores hidden in ECS. Activation copies the current input to that Document before its first script. Both JavaScript getters and the renderer read the Document's delivered state. A live update reaches the top document and direct child owners. At this stage only the top document fires `visibilitychange`, once per transition.
+
 Visibility changes affect: timer throttling (background tabs), rAF suspension, media autoplay policy, FramePolicy (Ch. 15: background tabs may drop to OnDemand).
 
 ### 9.8.2 Page Lifecycle States (Extended)

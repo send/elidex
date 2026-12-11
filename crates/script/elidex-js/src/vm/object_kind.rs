@@ -912,7 +912,7 @@ pub enum ObjectKind {
     /// kept iff the observer has ≥1 active observation OR (MutationObserver only)
     /// ≥1 pending undelivered record, NOT for-life; a never-observed /
     /// disconnected unreferenced observer is collectible and its binding-map row
-    /// is sweep-pruned by the `instance` mark bit (`gc/collect.rs`).  `Vm::unbind`
+    /// is sweep-pruned by the `instance` mark bit (`gc/prune.rs`).  `Vm::unbind`
     /// drains each registry's per-observer target lists (so a rebind
     /// to a different `EcsDom` cannot match a stale `Entity`) but
     /// intentionally retains the binding maps (keyed by per-registry
@@ -1091,7 +1091,7 @@ pub enum ObjectKind {
     /// (R4-R7) used unconditional rooting and Copilot flagged the
     /// leak cycle where a filter closure capturing the wrapper
     /// would survive forever.  Wrapper unreachability now drops
-    /// the filter naturally; sweep tail in `vm/gc/collect.rs`
+    /// the filter naturally; sweep tail in `vm/gc/prune.rs`
     /// prunes the state-table entry alongside.
     #[cfg(feature = "engine")]
     TreeWalker { walker_id: u64 },

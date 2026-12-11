@@ -14,6 +14,8 @@ mod link_nav;
 mod message_dispatch;
 mod navigation;
 pub(crate) mod scroll;
+#[cfg(test)]
+mod visibility_tests;
 
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -39,6 +41,10 @@ const CARET_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 /// `hover_chain` and `active_chain` are bounded by [`elidex_ecs::MAX_ANCESTOR_DEPTH`]
 /// (the depth limit enforced by [`collect_hover_chain`](crate::app::hover::collect_hover_chain)).
 struct ContentState {
+    /// Latest visibility input accepted by the traversable owner (HTML §6.2).
+    system_visible: bool,
+    #[cfg(test)]
+    on_top_publication: Option<fn(&crate::PipelineResult)>,
     pipeline: PipelineResult,
     /// This content thread's clone of the process-wide `localStorage` backend
     /// (WHATWG HTML §12.2.3). Threaded from the browser process at spawn so every
@@ -252,6 +258,9 @@ impl ContentState {
             caret_last_toggle: Instant::now(),
             focusable_cache: None,
             viewport_scroll: elidex_ecs::ScrollState::default(),
+            system_visible: pipeline.is_visible(),
+            #[cfg(test)]
+            on_top_publication: None,
             pipeline,
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),

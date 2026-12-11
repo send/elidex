@@ -3,7 +3,6 @@ use super::{
     anim_event_to_payload, eligible_for_effects, sync_css_animations, ActiveAnimations,
     AnimationEvent, DispatchEvent, Entity, PipelineResult, RestartCssEffects,
 };
-use elidex_script_session::HostDriver;
 
 #[derive(Default)]
 pub(crate) struct PendingAnimationEvents {
@@ -238,7 +237,7 @@ impl PipelineResult {
 
     pub(crate) fn needs_animation_frame(&self) -> bool {
         // HTML update the rendering, step 3 excludes hidden documents before step 11.
-        if !self.runtime.is_visible() {
+        if !self.is_visible() {
             return false;
         }
         self.dom
@@ -255,7 +254,7 @@ impl PipelineResult {
 
     pub(crate) fn advance_animation_frame(&mut self, now: std::time::Instant) -> bool {
         // HTML update the rendering, step 3 excludes hidden documents before step 11.
-        if !self.runtime.is_visible() {
+        if !self.is_visible() {
             return false;
         }
         let time = self

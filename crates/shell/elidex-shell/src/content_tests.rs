@@ -672,19 +672,15 @@ fn lazy_iframe_srcdoc_change_while_offscreen_re_defers() {
         crate::DEFAULT_VIEWPORT_HEIGHT
     );
 
-    // Connect → the scan defers the lazy iframe to the pending queue
-    // (`force=false` + `LoadingAttribute::Lazy`). A deferral loads nothing and
-    // paints nothing, so the scan reports no display-rebuild need (`!changed`) —
-    // it is the lazy-pending queue membership, not the return bool, that records
-    // the defer.
+    // Connection installs the blank even though the authored navigation is offscreen.
     let changed = iframe::rescan_iframes_by_diff(&mut state);
     assert!(
-        !changed,
-        "deferring a lazy iframe schedules no load / display rebuild"
+        changed,
+        "connecting a lazy iframe installs its initial blank document"
     );
     assert!(
-        state.iframes.get(f).is_none(),
-        "a lazy iframe must not load eagerly on connection"
+        state.iframes.get(f).is_some(),
+        "the initial blank remains registered: a lazy iframe must not load eagerly on connection"
     );
     assert!(
         is_lazy_pending(&state, f),
@@ -731,8 +727,8 @@ fn lazy_iframe_srcdoc_change_while_offscreen_re_defers() {
         "the srcdoc attribute change must re-derive IframeData to v2 (read by the later lazy load)"
     );
     assert!(
-        state.iframes.get(f).is_none(),
-        "a lazy iframe must not force-load on a srcdoc change while offscreen"
+        state.iframes.get(f).is_some(),
+        "the initial blank remains registered: a lazy iframe must not force-load on a srcdoc change while offscreen"
     );
     assert!(
         is_lazy_pending(&state, f),
