@@ -1,6 +1,6 @@
 # VM P4 Slice F — the `vm/host/structured_clone.rs` touch-time split (per-PR plan)
 
-**Rev 2** (2026-12-12). Base `87e08848` (origin/main; merged into this branch at `6deb8935`); every `file:line` is
+**Rev 2.1** (2026-12-12; Rev 2 + the PM's answers to Q1–Q6, PM 1765). Base `87e08848` (origin/main; merged into this branch at `6deb8935`); every `file:line` is
 at that revision unless it names another. The file is unchanged since Rev 1's base `26af482b`
 (`git diff --stat 26af482b 87e08848 -- <file>` → empty). Slot `#11-vm-structured-clone-file-split`; row **F** of
 `docs/plans/2026-07-vm-p4-slice-plan.md` §5 (`git grep -n '^| \*\*F\*\* |' -- <that file>` → `:962`). A terminal
@@ -9,11 +9,11 @@ at that revision unless it names another. The file is unchanged since Rev 1's ba
 
 **Supersedes** Rev 1 (option C, a `structured_clone/{mod,kinds,binding}.rs` directory module, `56066874`) and this
 lane's earlier, never-landed plan `e7cd2811:docs/plans/2026-11-vm-p4-slice-f-structured-clone-split.md` (remote
-branch `origin/vm-p4-slice-f-plan`, to be retired: L-6). Rev 2 **adopts e7cd2811's layout** (driver decision, §1)
+branch `origin/vm-p4-slice-f-plan`; its deletion is a user item the PM raises, L-6). Rev 2 **adopts e7cd2811's layout** (driver decision, §1)
 and ports its gates, re-measured at `87e08848`.
 
 **Family placement.** Outside the VM-P4 family (`FAMILY` in `docs/plans/test_vm_p4_family_layout.py`; the
-`2026-07-vm-p4-*.md` glob does not match); it links nothing. F's PR edits no family file (§6.2).
+`2026-07-vm-p4-*.md` glob does not match); it links nothing. F's PR **does** edit family files: L-1, L-2 and L-5's `:332` cell (PM 1765 Q6; §6.1), each commit under L-7's checker. R-JS's A1–A6 owe nothing (§6.2).
 
 Paths are relative to `crates/script/elidex-js/src/` unless they start with `crates/` or `docs/`.
 `A` = `vm/host/structured_clone.rs`, `B` = `vm/host/structured_clone_binding.rs` (NEW).
@@ -207,15 +207,15 @@ agrees.
   landing does not wait on the derivation.
 - **The derivation is its own umbrella artifact.** Its outputs can include re-homing `A`, a warrant at the root
   `CLAUDE.md` § *Layering mandate*, and a rule over the 128-file class the slot measures — layering changes, and
-  edge-dense work (≥3 axes, no canonical algorithm) needing its own umbrella and `/elidex-plan-review`. Proposal
-  (Q2): owner VM P4; its own memo, opened after F lands and before the slot's proposed re-eval 2027-01-30.
+  edge-dense work (≥3 axes, no canonical algorithm) needing its own umbrella and `/elidex-plan-review`. **PM 1765
+  Q2**: owner VM P4; its own umbrella memo, after F lands and by 2027-01-30; being a boundary decision, it also takes
+  the architect's structure review.
 - **Orderings this review sets: none.** No child exists, so none is ordered before NativeError E1
   (`docs/plans/2026-11-vm-native-error-program.md` §1.2 `:180`-`:206`, PM 374) or WebCrypto PR-0b. The review hands
   the derivation the two halves as separate files, the algorithm at its old path.
-- **Open (Q3)**: `:1362` reads "E1 waits on that ordering". Do E1 and PR-0b wait for the derivation's ordering
-  output or only for F's landing? Evidence: E1 "adds no algorithm under `vm/host/`"
-  (`docs/plans/2026-11-vm-native-error-e1-errordata.md:174`); PR-0b changes a lifetime inside `clone_crypto_key`
-  (§5). A later re-home carries both results with the half without re-deciding them.
+- **PM 1765 Q3**: **E1 waits for the derivation's ordering output** (PM 374): the derivation may move the
+  clone-algorithm half that E1 edits; E1's "adds no algorithm under `vm/host/`" (`docs/plans/2026-11-vm-native-error-e1-errordata.md:174`)
+  does not answer that reason. **PR-0b waits only for F's landing** (PM 374's edge names E1 only).
 
 ## §3. Spec coverage map
 
@@ -261,7 +261,7 @@ edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_re
 
 ## §6. Landing obligations and doc cites
 
-### §6.1 Landing list — **Listed, not made** (the PM applies; F's PR carries code + this memo only)
+### §6.1 Landing obligations — L-1, L-2 and L-5's `:332` cell are **made in F's PR** (repo family files, PM 1765 Q6); the rest is **Listed, not made** (the PM applies)
 
 - **L-1. Row F** (slice plan `:962`), old → new: "`register_structured_clone_global` `:922`" → "`:925` at
   `658cc302`" (`:922` is a docstring line: `git show 658cc302:<A> | sed -n 922p`; e7cd2811 P-1); "so a reflow, a
@@ -285,12 +285,14 @@ edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_re
     drifted to `:1030` independent of F).
 - **L-3. Ledgers at landing.** Close `#11-vm-structured-clone-file-split` (PM ledger pointer row `:1361` and the repo
   slot ledger's entry); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
-  satisfied on F's side (E1's other condition is Q3).
+  satisfied on F's side (E1 also waits for the derivation's ordering, §2.3).
 - **L-4. E1.** No E1 memo edit: E1 cites by function "(after Slice F)"; its five functions and `clone_value` stay
   in `A` byte-identical (G-3).
 - **L-5. Layering trigger** (at this review's close): slot ledger `:332` Trigger cell and PM ledger `:1362` marked
-  *fired at Slice F's plan-review (2026-12-12)*; the derivation opened per Q2.
-- **L-6. Retire `origin/vm-p4-slice-f-plan`** (`e7cd2811`, never landed). Owner: driver, after the PM's ack.
+  *fired at Slice F's plan-review (2026-12-12)*; the derivation opened per Q2. The `:332` cell is a repo family
+  file, so F's PR makes it (the PM cannot apply repo files); the PM ledger `:1362` is the PM's.
+- **L-6. Retire `origin/vm-p4-slice-f-plan`** (`e7cd2811`, never landed). A user item (PM 1765 Q1): the PM raises
+  it; the branch is not deleted until the user answers.
 - **L-7.** Each commit that edits a family memo (L-1, L-2, L-5's `:332`) runs
   `python3 .claude/tools/plan-memo-umbrella-check.py docs/plans/2026-07-vm-p4-es-language-completeness.md` (exit 0)
   and cites this memo by backticked path, never by a relative link.
@@ -311,7 +313,7 @@ Each was checked on `docs/plans/2026-07-vm-p4-slot-ledger.md` with `/usr/bin/gre
 | A5 | `#11-vm-construct-isconstructor-check` `:333` | "R-JS-3 deletes it, its callers call" | applied |
 | A6 | `#11-step9-class-extras` `:321` | "R-JS-3 places the two", after "are stated above this table." | applied |
 
-F's PR therefore carries no ledger delta and edits no family file. Not owed now: that list's §C (R-JS-2's G4-2;
+F's PR therefore carries no R-JS ledger delta (its family-file edits are §6.1's L-1 / L-2 / L-5, not R-JS's). Not owed now: that list's §C (R-JS-2's G4-2;
 R-JS-3's retirement and C2 re-points), which lands with those children.
 
 ### §6.3 Census of `structured_clone.rs` cites, and Rev 1's candidates
@@ -333,7 +335,7 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
 - **Where new `[Serializable]` kinds land** (`#11-wasm-module-serializable`, R-JS `:906`-`:909`, names no file):
   the layering derivation's (R1-A1-IMP). F names no landing file.
 - **Pc's retag** of the §2.7.x / §2.9 comments: row Pc (`:938`); G-4 holds them fixed.
-- **S1 (proposed new slot, Q4)** `#11-vm-structured-clone-retained-claims` — **Defect** (comments that misstate
+- **S1 (registered, PM 1765 Q4)** `#11-vm-structured-clone-retained-claims` — **Defect** (comments that misstate
   the tree). Owner VM P4; Re-eval-date 2027-01-31; Trigger: F's landing (item a is created by F). Measured items:
   (a) `A:1`-`:3` describe `structuredClone(value, options?)`, which after F lives in `B`;
   (b) the module doc's "Deferred types" (`:32`-`:41`): "Date … VM not yet implemented" and "TypedArray / DataView
@@ -347,8 +349,9 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   (d) two visibilities wider than their consumers: `clone_value` `pub(crate)`, all of whose consumers are under
   `vm::host` (`pending_tasks.rs:53` / `:581`, `indexeddb/value.rs:382`, `B`), so `pub(super)` suffices; and
   `native_structured_clone` `pub(super)`, used only in its own file (`git grep -n -w` above). Not a defect against
-  the spec; held in S1 so that the narrowing has an owner. Rides with Pc (same file, same comments) or alone: Q4.
-- **S2 (proposed new slot, Q5)** `#11-file-filelist-serializable` — **Defect** (against the spec): File API §4
+  the spec; held in S1 so that the narrowing has an owner. Fixed by its own small PR right after F (PM 1765 Q4); not
+  bundled with Pc, and F stays a pure move.
+- **S2 (registered, PM 1765 Q5)** `#11-file-filelist-serializable` — **Defect** (against the spec): File API §4
   `File` and `FileList` are `[Serializable]` (`webref idl FileAPI File` / `FileList` →
   `[Exposed=(Window,Worker), Serializable]`), but `classify` maps `ObjectKind::File` / `FileList` to `Unclonable`
   (`:392`-`:393`) under a comment (`:387`-`:391`) saying they "do not implement structured clone per spec", so
@@ -356,13 +359,11 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   2027-01-31; landing file per the layering derivation. Ledger audit: `/usr/bin/grep -n -i 'filelist\|serializ'`
   on the PM ledger finds no such slot (controls: `#11-file-api` closed `:963`; `#11-filelist-indexed-exotic` `:835`).
 
-## §8. Open questions (PM)
+## §8. PM answers (PM 1765, 2026-12-12)
 
-- **Q1.** Ack L-6 (retire `origin/vm-p4-slice-f-plan`) and the supersession of Rev 1 / e7cd2811.
-- **Q2.** Owner and timing of the layering-seam derivation (proposal §2.3: VM P4, its own memo after F lands,
-  before 2027-01-30).
-- **Q3.** Do E1 and PR-0b wait for the derivation's ordering output, or only for F's landing (§2.3)?
-- **Q4.** Register S1 (§7)? With Pc or as its own PR?
-- **Q5.** Register S2 (§7), owner VM P4?
-- **Q6.** Apply L-1 / L-2 (family files) at F's landing or in a follow-up docs PR? Until applied, Pc's
-  `structured_clone.rs` removal check is vacuous after F.
+- **Q1.** Supersession of Rev 1 / e7cd2811 accepted; deleting `origin/vm-p4-slice-f-plan` is a user item (L-6).
+- **Q2.** Derivation: VM P4, its own umbrella memo after F lands, by 2027-01-30, plus the architect's structure review (§2.3).
+- **Q3.** E1 waits for the derivation's ordering; PR-0b waits only for F's landing (§2.3).
+- **Q4.** S1 registered; its own small PR right after F, not with Pc (§7).
+- **Q5.** S2 registered (§7).
+- **Q6.** L-1 / L-2 go in F's PR, with the umbrella checker run (exit 0) (§6.1, L-7).
