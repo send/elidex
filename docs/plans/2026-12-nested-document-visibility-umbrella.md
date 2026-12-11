@@ -19,6 +19,10 @@ At event_loop.rs:54 and :266 apply the system gate to top and child frame deadli
 
 Address a live Document by (owning navigable incarnation, live document generation). Use the navigation controller’s document_sequence for entries sharing a live Document; mint a fresh live generation whenever a pipeline actually creates a new Document, including initial blank replacement or reconstruction from a historical entry. Never resurrect the retired generation merely because a history entry was reused. For child owners without a controller, allocate the same kind of monotonic generation at activation; a new owner endpoint has a fresh incarnation. Preserve the generation while the same Document survives. HTML §7.5.1 permits same-origin initial blank replacement to reuse the Window and settings object. Keep environment/client ID allocation with that environment. This program requires no nested SW registration; escalate to PM before implementation if registration becomes necessary.
 
+The parent document owns each iframe container's current navigable incarnation. Ordinary DOM removal synchronously revokes it, including when the iframe is in a removed subtree. Post-connection creates a fresh incarnation even for the same element and unchanged attributes. A state-preserving move keeps it. Slice 1 establishes these transitions; slice 2 uses them for admission. The shell registry is a projection of these transitions and may temporarily lag them. [HTML iframe lifecycle](https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element)
+
+Acceptance criteria below specify observable failures. The implementation supplies red/green evidence identifying production paths and isolated owner controls; the implementation gate verifies which distinction each test actually exercises.
+
 ## §2. Four intersecting axes and delivery order
 
 | Intersection | Owner and acceptance |
