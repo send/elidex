@@ -396,3 +396,78 @@ fn measure_recovery_time() {
         );
     }
 }
+
+/// M-f (plan §6, PM 1700 condition (1) and (2)), keys from `gen_fixtures.py
+/// --mf OUT.json` in the file named by `ELIDEX_RSA_MEASURE_MF`.
+///
+/// (1) The 8192-bit CRT-less JWK with u = u_max = 8 primes of 1024 bits is
+/// imported once through `import_key` under a counting seam: wall time, draws
+/// (= trials), `t_trial = wall / draws` and the ceiling `960 · t_trial` (the
+/// plan wants it ≤ 477 s).  (2) The 16384-bit pkcs8 (version multi, u = 8 primes
+/// of 2048 bits) is imported once: a sanity check of the time only.
+#[test]
+#[ignore = "measurement (plan §6 M-f); needs ELIDEX_RSA_MEASURE_MF"]
+fn measure_prime_cap_time() {
+    use super::fixtures::{der_null, pkcs8_wrap, rsa_private_key_der, OID_RSA_ENCRYPTION};
+    let path = std::env::var("ELIDEX_RSA_MEASURE_MF").expect("ELIDEX_RSA_MEASURE_MF");
+    let keys: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("keys file"))
+            .expect("keys JSON");
+    let bytes = |v: &serde_json::Value| hex(v.as_str().expect("hex field"));
+
+    let jwk_key = &keys["jwk8192"];
+    let jwk = JsonWebKey {
+        kty: Some("RSA".to_string()),
+        n: Some(URL_SAFE_NO_PAD.encode(bytes(&jwk_key["n"]))),
+        e: Some(URL_SAFE_NO_PAD.encode(bytes(&jwk_key["e"]))),
+        d: Some(URL_SAFE_NO_PAD.encode(bytes(&jwk_key["d"]))),
+        ..Default::default()
+    };
+    assert_eq!(bytes(&jwk_key["n"]).len() * 8, 8192);
+    let calls = Cell::new(0);
+    let start = Instant::now();
+    let imported = import_jwk_with(
+        RsaVariant::RsassaPkcs1V15,
+        jwk,
+        counting_seeded(7000, &calls),
+    );
+    let wall = start.elapsed().as_secs_f64();
+    let key = imported.expect("8192-bit u = 8 JWK imports");
+    assert_eq!(modulus_length(&key), 8192);
+    let draws = calls.get();
+    let t_trial = wall / draws as f64;
+    println!(
+        "M-f-1 n_bits=8192 u=8 wall_s={wall:.3} draws={draws} t_trial_s={t_trial:.6} ceiling_960_s={:.1} limit_s=477",
+        960.0 * t_trial
+    );
+
+    let p8 = &keys["pkcs8_16384"];
+    let primes: Vec<Vec<u8>> = p8["primes"]
+        .as_array()
+        .expect("primes")
+        .iter()
+        .map(bytes)
+        .collect();
+    let oth: Vec<[Vec<u8>; 3]> = p8["oth"]
+        .as_array()
+        .expect("oth")
+        .iter()
+        .map(|o| [bytes(&o[0]), bytes(&o[1]), bytes(&o[2])])
+        .collect();
+    assert_eq!(primes.len(), 8);
+    let inner = rsa_private_key_der(
+        &bytes(&p8["n"]),
+        &bytes(&p8["e"]),
+        &bytes(&p8["d"]),
+        [&primes[0], &primes[1]],
+        [&bytes(&p8["dp"]), &bytes(&p8["dq"]), &bytes(&p8["qi"])],
+        &oth,
+    );
+    let der = pkcs8_wrap(OID_RSA_ENCRYPTION, Some(der_null()), &inner);
+    let start = Instant::now();
+    let imported = import_der(RsaVariant::RsassaPkcs1V15, KeyFormat::Pkcs8, der);
+    let wall = start.elapsed().as_secs_f64();
+    let key = imported.expect("16384-bit u = 8 pkcs8 imports");
+    assert_eq!(modulus_length(&key), 16384);
+    println!("M-f-2 n_bits=16384 u=8 pkcs8 wall_s={wall:.3}");
+}

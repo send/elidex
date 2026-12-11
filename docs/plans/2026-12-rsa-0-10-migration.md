@@ -255,7 +255,7 @@ elidex が選んだ制限のことである。
 | multi-prime の秘密鍵 (pkcs8 version multi、JWK `oth`) | **Yes** — RFC3447 §3.2 で有効、pkcs8 step 6 / jwk の d の分岐 | **受ける** (R18、D7)。export は `oth` と version multi を出す。RSA-OAEP は **NotSupportedError** (VM-defined、仕様に対する欠陥、D5、PM 1592) | RSASSA / PSS: DataError → 受ける。OAEP: DataError → NotSupportedError |
 | CRT の欠けた JWK の秘密鍵 | **Yes** — JWA §6.3.2 は全部の欠落を許す | **受ける** (D10 の復元、すべての e、素数 ≤ u_max、n ≤ 8192 bit)。一部だけの CRT は DataError (JWA §6.3.2) | DataError → 受ける |
 | CRT の欠けた JWK の復元の n の上限 8192 | No — 仕様は沈黙。§6.1 が実装の上限を許す (D10) | **VM-defined** NotSupported (値は生成の上限と同じ定数。CRT 付きの JWK と pkcs8 には無い、D10 の「復元の上限」、PM 1698) | DataError → NotSupported (0.9 は CRT の欠けた JWK をすべて DataError にした) |
-| import の素数の個数の上限 u_max (pkcs8・JWK `oth`・復元) | No — RFC3447 §3.2 は u ≥ 2 だけで上限は無い。§6.1 が実装の上限を許す | **VM-defined** NotSupported。計画値 8 (復元の試行の構造的な上限 T·(2u_max − 1) = 960 ≈ 375 s、M-f で測るまで暫定)。crate の算術の前 (D10 の「素数の個数の上限と bit 長の前検査」、PM 1700) | 新設 (0.9 は multi-prime を DataError にした) |
+| import の素数の個数の上限 u_max (pkcs8・JWK `oth`・復元) | No — RFC3447 §3.2 は u ≥ 2 だけで上限は無い。§6.1 が実装の上限を許す | **VM-defined** NotSupported。計画値 8 (復元の試行の構造的な上限 T·(2u_max − 1) = 960 ≈ 291 s、M-f で測った [evidence])。crate の算術の前 (D10 の「素数の個数の上限と bit 長の前検査」、PM 1700) | 新設 (0.9 は multi-prime を DataError にした) |
 | 素数の bit 長の和 Σ(bitlen(r_i) − 1) ≥ bits(n) | **Yes** — RFC3447 §3.2 (n は u 個の素数の積) で無効、pkcs8 step 6 / jwk step 10.3 | DataError。crate の積の前に置くこと (置き場所と順序) は **VM-defined** (同上) | 新設 (値の検査で拒否されたので class は DataError のまま) |
 | d ≥ n | **Yes** — RFC 3447 §3.2 では d < n | DataError | 0.9 は受けた可能性がある (F4)。仕様の側に寄る変化 |
 | CRT の欠けた JWK の復元中の seam の失敗 | No — Import Key に RNG の失敗の枝は無い (仕様は沈黙) | seam の error (OperationError) をそのまま返す (**VM-defined**、D10) | 新設 (0.9 は復元しなかった) |
@@ -839,11 +839,11 @@ CT の理由を D5 の文言にする)、crate の `Cargo.toml:15-19`、`lib.rs:
     だけ、積は最後。(iii) 前検査は長さの上限の後なので各 bit 長 ≤ 8·L_n で和が溢れない。JWK で公開部分の検査が個数より前なのは「復元の上限」
     と同じ理由 (同じ公開部分は CRT の有無に依らず同じ error)。pkcs8 の公開部分は crate が検査するので個数より後になる (経路の差は D7 の decode の形による)。
   - 根拠 **[spec]**: §6.1 (`security-implementers`) が実装の上限を許す (引用は上の「復元の上限」の仕様の根拠、2026-12-11 に引き直した)。値 8 と NotSupportedError は仕様のものではなく **VM-defined**。
-  - 値 **[evidence: M-e からの外挿。暫定]**: 計画値 **u_max = 8**。復元の試行は (c) により入力に依らず ≤ T·(2u_max − 1) = 64·15 = 960。1 試行の費用は
+  - 値 **[evidence: M-f の測定 (head `2c08e716` + harness)。M-e からの外挿は 375 s だった]**: 計画値 **u_max = 8**。復元の試行は (c) により入力に依らず ≤ T·(2u_max − 1) = 64·15 = 960。1 試行の費用は
     n の精度だけで決まり入力 (u・素数・d) に依らない (`recover.rs` の `pow_bounded_exp` と P 回の平方) ので、上限 = 960 × 1 試行の時間。M-e の 8192 bit・2 素数の最大 50.4 s を期待試行数 130 で割ると 1 試行 ≈ 0.39 s で、960 試行 ≈ 375 s ≤ M-b の生成の最悪 477 s (確率の議論なしに構造で、余裕 ≈ 100 s)。
     delta 4 の計画値 16 は有効な鍵の期待値 (64·16 + 2·15 試行 ≈ 410 s) だけを見ていた: d だけの入力は 1 ≤ d < n・k が偶数・n ≤ 8192 を通せば分割に入り (`validate` は後)、page は各分割の成功の確率を低くできるので、上限は T·(2·16 − 1) = 1984 試行 ≈ 770 s だった (focused review round 2 の IMP-1)。
     8 で失うものは無い: 使われている multi-prime の鍵は素数 4 個以下である (値の理由で、仕様の主張ではない)。pkcs8 と JWK `oth` も同じ u_max (One issue, one way)。
-    **測るまで暫定**: §6 M-f (1) で 1 試行の時間を測り、上限 ≤ 477 s なら [evidence] として記録する。超えたら値を下げて PM に上げる。test: tests §5.2 T-prime-cap / T-prime-bitlen / T-prime-order、tests §5.3 X42–X48。
+    **M-f (1) で測った [evidence]**: 8192 bit・u = 8 の d だけの JWK の import 1 回は wall 159.36 s・draw 526 (= 試行) で、t_trial = 0.3030 s、上限 960·t_trial = 290.8 s ≤ 477 s (余裕 186 s)。u_max = 8 を確定する (暫定の印は外した)。外挿 (0.39 s / 試行) は実測より約 30% 高かった。test: tests §5.2 T-prime-cap / T-prime-bitlen / T-prime-order、tests §5.3 X42–X48。
 
 ## §5. Tests
 
@@ -890,6 +890,7 @@ test thread 1 本。他の process が同時に走ったので時間は目安。
   e = 2^33 − 1 は最大 8。wall の最大は 8192 bit・e = 3·5·…·29 の 477 s。adapter の draw の数 = seam の呼び出しの数 (確かめた)。予算は D2 の「値」。
 - M-c: RNG を失敗させた生成は RSASSA (1024 / 2048 / 8192)・RSA-PSS (2048)・RSA-OAEP (2048 / 8192) のどれも seam の呼び出し 1 回で、
   error は seam の error と等しい。
+- M-f (rustc 1.99.1、head `2c08e716` + harness の `measure_prime_cap_time`、release・test thread 1 本、load average 12.8 → 10.7 で他の process が走っていた (目安)): (1) 8192 bit・u = 8・d だけの JWK の import は wall 159.36 s、draw 526、t_trial 0.3030 s、上限 960·t_trial = 290.8 s ≤ 477 s。(2) 16384 bit・u = 8 の pkcs8 は 0.076 s。入力は `gen_fixtures.py --mf` (seed 8192 / 16384)。
 - M-d (記録用): RSASSA SHA-256 の sign の中央値は 2048 bit で half 1.683 ms / wide 8.780 ms (5.2 倍)、4096 bit で 9.946 ms / 66.201 ms (6.7 倍)。
 - M-e (T = 64、e = 65537、素数は検証済み、鍵は openssl の素数で T-recover の generator とは別): 2 素数の中央値 / 最大は 2048 bit 0.76 / 0.77 s、
   4096 bit 5.8 / 7.4 s、8192 bit 47.7 / 50.4 s、16384 bit 374 / 382 s (draw 129、B_rec 2097088)。3 素数は 2048 bit 1.14 / 1.60 s、4096 bit

@@ -492,7 +492,7 @@ PM の 2 つの決定を plan に戻す。plan だけの変更と、fixture の 
    u ≈ 20 で約 8 分、u ≈ 700 で約 5 時間。M-e の 1 試行の時間からの外挿で、測っていない)。`crt_values` の u^2 は `afdb6927` で前置積に直した。
 2. **決定 (PM 1700 = 案 A。案 B = 復元だけの上限は退けた)**: 素数の個数の上限 u_max を 1 つ (VM-defined、NotSupportedError) にし、pkcs8 の
    otherPrimeInfos・JWK `oth`・D10 の復元 (手順 4 の分割で因子の数が u_max を超える時点) のどれでも crate の算術の前に検査する。値は計画値 16
-   (M-e から外挿、復元の最悪が M-b の生成の最悪 477 s 以内。→ 8 に改めた、下の 6)。**M-f で測るまで暫定** (PM 1700 (1)): 最終 head で 8192 bit・u = u_max の d だけの
+   (M-e から外挿、復元の最悪が M-b の生成の最悪 477 s 以内。→ 8 に改めた、下の 6)。**M-f で測った: 確定** (PM 1700 (1)。8192 bit・u = 8 の d だけの JWK は wall 159.36 s・draw 526・t_trial 0.3030 s・上限 960·t_trial = 290.8 s ≤ 477 s、16384 bit・u = 8 の pkcs8 は 0.076 s。head `2c08e716` + harness、rustc 1.99.1、他の load あり (目安)): 最終 head で 8192 bit・u = u_max の d だけの
    復元と 16384 bit・u = u_max の pkcs8 の import を 1 回ずつ測り、≤ 477 s を確かめて [evidence] にする (本体 §6 M-f、§10 (x))。加えて O(入力) の
    前検査 Σ(bitlen(r_i) − 1) < bits(n) (でなければ DataError、RFC 3447 §3.2) を積の前に置く。順序と理由は本体 D10 の「順序」。
 3. **PM 1700 (2)**: PM 1698 の根拠 (2 素数の測定) はこの delta で訂正した。8192 bit の n の上限は残り、仕事を抑えるのは素数の個数の上限である

@@ -17,6 +17,12 @@ Check without writing (exit 1 and a message on stderr if the file differs):
 
     python3 -I crates/api/elidex-api-crypto/src/tests/rsa/gen_fixtures.py --check
 
+Measurement inputs (not fixtures; nothing is written to `fixtures.rs`):
+
+    python3 -I crates/api/elidex-api-crypto/src/tests/rsa/gen_fixtures.py --mf OUT.json
+
+writes the two M-f keys (plan section 6) for `measure_prime_cap_time`.
+
 Seeds: every fixture draws from its own `random.Random(seed)` (the `FIXTURES`
 table below: const name, short name, seed), so the output is deterministic.
 Primes: a random odd start in the requested range, stepped by 2 with a sieve
@@ -234,10 +240,43 @@ def render(const, k):
     return "".join(out)
 
 
+def build_mf():
+    """The M-f inputs (plan section 6, PM 1700 (1)), written by `--mf OUT.json`.
+
+    `jwk8192`: eight distinct 1024-bit primes, each = 3 (mod 4) and prime to e,
+    n exactly 8192 bits, d = e^-1 mod lambda(n); only n, e, d are used (CRT-less
+    JWK).  `pkcs8_16384`: eight 2048-bit primes, n exactly 16384 bits, the full
+    key (CRT members and `oth`).  Seeds 8192 / 16384.
+    """
+    e = 65537
+    ok = lambda p: p % 4 == 3 and math.gcd(e, p - 1) == 1
+    out = {}
+    for name, bits, seed in (("jwk8192", 1024, 8192), ("pkcs8_16384", 2048, 16384)):
+        rng = random.Random(seed)
+        ps = set()
+        while len(ps) < 8:
+            ps.add(gen_prime(rng, bits, 0.95, ok))
+        k = key(list(ps), e)
+        assert len(k["primes"]) == 8 and k["n"].bit_length() == 8 * bits
+        assert all(p.bit_length() == bits for p in k["primes"])
+        assert all(k["d"] * e % (p - 1) == 1 for p in k["primes"])
+        out[name] = {
+            "n": hexify(k["n"]), "e": hexify(e), "d": hexify(k["d"]),
+            "primes": [hexify(p) for p in k["primes"]],
+            "dp": hexify(k["dp"]), "dq": hexify(k["dq"]), "qi": hexify(k["qi"]),
+            "oth": [[hexify(o["r"]), hexify(o["d"]), hexify(o["t"])] for o in k["oth"]],
+        }
+    return out
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--mf":
+        import json
+        Path(argv[2]).write_text(json.dumps(build_mf()), encoding="utf-8")
+        return 0
     check = argv[1:] == ["--check"]
     if argv[1:] and not check:
-        raise SystemExit("usage: gen_fixtures.py [--check]")
+        raise SystemExit("usage: gen_fixtures.py [--check | --mf OUT.json]")
     target = Path(__file__).resolve().parent / "fixtures.rs"
     text = target.read_text(encoding="utf-8", newline="")
     marker = "\n#[rustfmt::skip]\n"
