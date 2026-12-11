@@ -48,7 +48,7 @@ fn e1_set_name_attribute_reflects_to_fcs() {
 
 #[test]
 fn e2_set_type_attribute_full_rederives_kind() {
-    // <button type="submit"> (default kind = SubmitButton).
+    // With no type, command, commandfor or select parent, this Auto button submits.
     let (mut dom, e) = setup("button", &[]);
     with_fcs(&dom, e, |s| {
         assert_eq!(s.kind, FormControlKind::SubmitButton);
