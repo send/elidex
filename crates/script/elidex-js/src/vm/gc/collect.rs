@@ -1,10 +1,12 @@
 //! `VmInner::collect_garbage` orchestrator — composes the mark /
 //! trace / sweep phases into a single GC cycle.
 //!
-//! Split from [`super`] to keep each phase's file under the
-//! 1000-line convention.  The 224-line `proto_roots: [...]` literal
-//! stays inline rather than pulled into a helper because every
-//! entry reads a `VmInner` field directly and the cfg-gated
+//! The phase algorithms live in the sibling files (`roots.rs`,
+//! `trace.rs`, `sweep.rs`, `keepalive.rs`, `prune.rs`); this file
+//! keeps only the wiring.  It stays over 1000 lines because of the
+//! flat `proto_roots: [...]` literal, which is most of the file.  The
+//! literal stays inline rather than pulled into a helper because
+//! every entry reads a `VmInner` field directly and the cfg-gated
 //! `None` placeholders are easier to scan top-to-bottom in one
 //! place than across a `fn collect_proto_roots(&self)` indirection.
 
