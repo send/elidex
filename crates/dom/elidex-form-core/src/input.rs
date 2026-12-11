@@ -714,7 +714,9 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if state.kind == FormControlKind::Number && !is_valid_number_char(ch) {
                         return KeyAction::None;
                     }
-                    // Apply the input maxlength editing guard (HTML §4.10.5.3.1, §4.10.19.3).
+                    // HTML §4.10.5.1.12 excludes maxlength for Number. This guard
+                    // still rejects the first digit with maxlength=0 on an empty
+                    // Number input (#11-input-number-maxlength-applicability).
                     if would_exceed_maxlength(state) {
                         return KeyAction::None;
                     }

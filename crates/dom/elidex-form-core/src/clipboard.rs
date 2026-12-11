@@ -35,6 +35,9 @@ const MAX_PASTE_CHARS: usize = 1_000_000;
 ///
 /// Truncates by Unicode scalar count. An astral character uses two UTF-16
 /// code units under HTML §4.10.19.3 (`#11-form-length-utf16-units`).
+/// For textarea, HTML counts CRLF as one newline. This path truncates the
+/// raw paste first, so CRLF consumes two places and can displace a following
+/// character (`#11-textarea-edit-path-newline-normalization`).
 /// When no `maxlength` is set, applies a safety limit of 1M characters.
 pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {

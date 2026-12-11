@@ -243,8 +243,8 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
 
 fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
     // HTML §4.10.5.3.6 checks nonempty values against the compiled pattern.
-    // When multiple applies, each value must match. This path tests the whole
-    // string once (#11-input-pattern-multiple-values).
+    // When multiple is specified and applies, each value must match. This path
+    // tests the whole string once (#11-input-pattern-multiple-values).
     if state.value.is_empty() {
         return;
     }
