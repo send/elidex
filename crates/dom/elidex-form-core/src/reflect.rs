@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-/// Maximum pattern length to prevent `ReDoS` via excessively long regex patterns.
+/// Engine-defined pattern source limit in UTF-8 bytes.
 pub const MAX_PATTERN_LENGTH: usize = 1024;
 
-/// Compile a `pattern` attribute value into an anchored regex.
-///
-/// Returns `None` if the pattern exceeds [`MAX_PATTERN_LENGTH`] or is not valid regex.
-/// Per HTML spec §4.10.5.3.8, invalid patterns are silently ignored.
+/// Compile the anchored pattern using Rust regex. HTML §4.10.5.3.6 calls for
+/// ECMAScript `v` compilation first on the original pattern, then on the anchored
+/// pattern. This implementation skips the standalone check and can discard valid
+/// patterns due to syntax or resource limits (`#11-input-pattern-regexp-v`).
 pub(crate) fn compile_pattern_regex(p: &str) -> Option<Arc<regex::Regex>> {
     if p.len() > MAX_PATTERN_LENGTH {
         return None;
@@ -16,8 +16,7 @@ pub(crate) fn compile_pattern_regex(p: &str) -> Option<Arc<regex::Regex>> {
     let anchored = format!("^(?:{p})$");
     regex::RegexBuilder::new(&anchored)
         .size_limit(1 << 20)
-        // JS pattern attribute uses the `u` flag (WHATWG HTML §4.10.5.3.8).
-        // Rust regex defaults match this: \d/\w are ASCII-only, `.` matches Unicode scalars.
+        // Rust regex uses Unicode digit classes for `\d`; ECMAScript `\d` matches ASCII digits.
         .build()
         .ok()
         .map(Arc::new)
