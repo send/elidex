@@ -212,7 +212,7 @@ fn e5_oop_iframe_initial_html_handler_runs() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        true,
+        crate::DocumentActivation::new(true),
     );
     let posts: Vec<String> = run_oop_and_collect_posts(entry)
         .into_iter()

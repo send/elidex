@@ -244,6 +244,7 @@ fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
         assert!(!pipeline.has_running_animations());
         assert!(pipeline.needs_animation_frame());
         let receiver = pipeline.dom.create_document_node();
+        pipeline.dom.set_document_visibility(receiver, true);
         pipeline
             .dom
             .world_mut()
@@ -584,6 +585,7 @@ fn document_drains_keep_each_producers_full_batch_and_instance_ids() {
     let origin = clock(&mut pipeline);
     let first = pipeline.document;
     let second = pipeline.dom.create_document_node();
+    pipeline.dom.set_document_visibility(second, true);
     let targets = pipeline.dom.query_by_tag("div");
     assert!(pipeline.dom.append_child(second, targets[1]));
     let mut timeline = DocumentTimeline::new(origin);
@@ -739,6 +741,7 @@ fn adopted_transition_restarts_from_connected_before_and_after_styles_in_its_new
         pipeline.advance_animation_frame(origin + Duration::from_millis(500));
         // Make the destination the root selected by the production style resolver.
         let second = pipeline.dom.create_document_root();
+        pipeline.dom.set_document_visibility(second, true);
         pipeline
             .dom
             .world_mut()
@@ -829,6 +832,7 @@ fn detached_animation_cancels_before_rule_free_adoption_and_starts_fresh_in_dest
         .get::<&ActiveAnimations>(target)
         .is_err());
     let destination = pipeline.dom.create_document_root();
+    pipeline.dom.set_document_visibility(destination, true);
     pipeline
         .dom
         .world_mut()

@@ -16,14 +16,14 @@ pub(crate) mod animation;
 mod app;
 pub(crate) mod chrome;
 mod content;
+mod document_activation;
+pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
+use document_activation::{DocumentActivation, DocumentGeneration};
 mod gpu;
 pub mod ipc;
 pub(crate) mod key_map;
 mod pipeline;
-pub use pipeline::{
-    build_pipeline_from_loaded, build_pipeline_from_url, build_pipeline_interactive,
-    PreEvalFrameInputs, PreEvalFrameState,
-};
+pub use pipeline::{build_pipeline_interactive, PreEvalFrameInputs, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
 // `crate::build_pipeline_*` call site stays identical.
@@ -199,6 +199,8 @@ pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
 ///
 /// Contains all state needed to handle user events and re-render.
 pub struct PipelineResult {
+    pending_initial_scripts: Option<Vec<elidex_navigation::ResolvedScript>>,
+    generation: DocumentGeneration,
     /// The initial display list.
     pub display_list: DisplayList,
     /// The ECS DOM.
@@ -273,6 +275,10 @@ pub struct PipelineResult {
 }
 
 impl PipelineResult {
+    pub(crate) fn is_visible(&self) -> bool {
+        self.dom.document_is_visible(self.document)
+    }
+
     fn hit_test(
         &mut self,
         query: &elidex_layout::HitTestQuery,

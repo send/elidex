@@ -691,6 +691,7 @@ fn pipeline_construction_installs_web_storage_manager() {
         Some(std::sync::Arc::clone(&manager)),
         elidex_plugin::Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
         crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
         None, // top-level: origin derives from `url`
     );
     drop(installed);

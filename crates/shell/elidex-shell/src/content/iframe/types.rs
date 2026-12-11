@@ -18,10 +18,21 @@ use crate::PipelineResult;
 #[derive(Debug)]
 #[allow(dead_code)] // Variants constructed by parent thread for IPC dispatch.
 pub enum BrowserToIframe {
-    /// Internal rendering eligibility inherited from the embedding document.
-    AncestorRenderingEligible(bool),
+    /// Published endpoint may now run parser scripts with the captured system input.
+    Activate { visible: bool },
+    VisibilityChanged {
+        generation: crate::DocumentGeneration,
+        visible: bool,
+    },
+    FrameAdmission {
+        generation: crate::DocumentGeneration,
+        admitted: bool,
+    },
     /// Navigate the iframe to a new URL.
-    Navigate(url::Url),
+    Navigate {
+        url: url::Url,
+        activation: crate::DocumentActivation,
+    },
     /// Mouse click at iframe-local coordinates.
     MouseClick(crate::ipc::MouseClickEvent),
     /// Key event (keydown or keyup).
@@ -58,8 +69,13 @@ pub enum BrowserToIframe {
 /// Messages sent from a cross-origin iframe thread to the parent content thread.
 #[derive(Debug)]
 pub enum IframeToBrowser {
+    /// Request permission to sample this live document at the next opportunity.
+    RequestFrame(crate::DocumentGeneration),
     /// A new display list is ready for compositing into the parent.
-    DisplayListReady(DisplayList),
+    DisplayListReady {
+        display_list: DisplayList,
+        needs_animation_frame: bool,
+    },
     /// Cross-document postMessage from iframe to parent (WHATWG HTML §9.3.3).
     PostMessage {
         /// JSON-serialized message data.
@@ -95,6 +111,8 @@ pub struct InProcessIframe {
 
 /// Cross-origin iframe: runs in a separate thread, communicates via IPC.
 pub struct OutOfProcessIframe {
+    pub(crate) generation: crate::DocumentGeneration,
+    pub(crate) needs_animation_frame: bool,
     /// IPC channel to the iframe thread.
     pub channel: LocalChannel<BrowserToIframe, IframeToBrowser>,
     /// Latest display list received from the iframe thread.
@@ -119,6 +137,8 @@ pub enum IframeHandle {
 
 /// An iframe entry stored in the `IframeRegistry`.
 pub struct IframeEntry {
+    /// Connection for which the parent registered this child navigable.
+    pub(in crate::content) incarnation: Option<u64>,
     /// Handle to the iframe's pipeline (in-process or out-of-process).
     pub handle: IframeHandle,
     /// The `src` of the `IframeData` this entry was loaded from — the baseline the
@@ -133,13 +153,23 @@ pub struct IframeEntry {
     pub loaded_srcdoc: Option<String>,
 }
 
+impl IframeEntry {
+    pub(in crate::content) fn is_current(
+        &self,
+        dom: &elidex_ecs::EcsDom,
+        entity: elidex_ecs::Entity,
+    ) -> bool {
+        self.incarnation.is_some() && self.incarnation == dom.iframe_incarnation(entity)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // IframeLoadContext
 // ---------------------------------------------------------------------------
 
 /// Context from the parent document needed to load an iframe.
 pub struct IframeLoadContext<'a> {
-    pub(super) visible: bool,
+    pub(super) activation: crate::DocumentActivation,
     pub(super) transition_generation: &'a std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,

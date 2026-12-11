@@ -401,7 +401,7 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        true,
+        crate::DocumentActivation::new(true),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert!(
@@ -437,7 +437,7 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        true,
+        crate::DocumentActivation::new(true),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -475,7 +475,7 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        true,
+        crate::DocumentActivation::new(true),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -521,7 +521,7 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
         },
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
-        true,
+        crate::DocumentActivation::new(true),
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -601,7 +601,7 @@ fn navigate_inputs_credentialless_stays_opaque() {
 }
 
 #[test]
-fn hidden_parent_skips_child_sample_without_changing_child_visibility() {
+fn hidden_parent_updates_child_visibility_and_suppresses_animation() {
     let (mut state, _browser) = build_test_content_state_with_url(
         r#"<iframe srcdoc='<style>@keyframes fade { to {opacity:0} } #x {animation:fade 4s infinite}</style><div id="x"></div><script>document.getElementById("x").addEventListener("animationstart", () => document.getElementById("x").setAttribute("started", document.visibilityState));document.addEventListener("visibilitychange", () => document.getElementById("x").setAttribute("visibility-event","seen"));</script>'></iframe>"#,
         url::Url::parse("https://parent.example/").unwrap(),
@@ -613,7 +613,7 @@ fn hidden_parent_skips_child_sample_without_changing_child_visibility() {
         );
         super::iframe::advance_document_animation_frames(&mut state, std::time::Instant::now());
         let child = &in_process_entry(&state).pipeline;
-        assert!(child.runtime.is_visible());
+        assert_eq!(child.is_visible(), visible);
         assert_eq!(probe_attr(child, "x", "visibility-event"), None);
         assert_eq!(
             probe_attr(child, "x", "started").as_deref(),

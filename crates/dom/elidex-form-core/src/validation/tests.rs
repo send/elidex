@@ -645,8 +645,8 @@ fn email_whatwg_invalid_no_domain() {
 
 #[test]
 fn pattern_unicode_false_digit_shorthand() {
-    // Rust regex default for `\d` is ASCII `[0-9]` (matches the JS `u` flag
-    // semantics that HTML §4.10.5.3.8 prescribes for the `pattern` attribute).
+    // HTML §4.10.5.3.6: these ASCII examples check a matching and a nonmatching
+    // value. They do not exercise the Rust/ECMAScript difference for Unicode digits.
     let mut attrs = Attributes::default();
     attrs.set("pattern", r"\d{3}");
     attrs.set("value", "123");

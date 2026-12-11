@@ -251,8 +251,14 @@ impl EcsDom {
         // source without one is not cloned; no kind is inferred from
         // payload components).
         builder.add(TreeRelation::default());
+        if kind == NodeKind::Document {
+            builder.add(super::DocumentVisibility::default());
+        }
         builder.add(kind);
         if let Some(tag) = tag {
+            if namespace.unwrap_or(Namespace::Html) == Namespace::Html && tag.0 == "iframe" {
+                builder.add(super::iframe_connection::IframeConnection::default());
+            }
             builder.add(tag);
         }
         if let Some(text) = text {
