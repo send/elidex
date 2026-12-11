@@ -182,7 +182,8 @@ fn minlength_violation() {
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    state.dirty_value = true; // minlength only applies to user-edited values
+    // Exercise the dirty-value check with a nonempty value shorter than the minimum.
+    state.dirty_value = true;
     let v = validate_control(&state);
     assert!(v.too_short);
 }
@@ -280,7 +281,8 @@ fn pattern_regex_anchored() {
 
 #[test]
 fn pattern_invalid_regex_ignored() {
-    // HTML spec: invalid pattern is ignored (no mismatch).
+    // HTML §4.10.5.3.6: step 4 leaves an invalid pattern uncompiled.
+    // A pattern mismatch requires a compiled pattern.
     let mut attrs = Attributes::default();
     attrs.set("pattern", "[invalid(");
     attrs.set("value", "anything");
@@ -309,16 +311,15 @@ fn type_mismatch_makes_invalid() {
 
 #[test]
 fn minlength_requires_dirty_value() {
-    // minlength should only trigger when the user has edited the value.
+    // HTML §4.10.19.4 requires both a dirty value and a last change by a user edit.
+    // This test varies only the dirty flag (#11-form-length-user-edit).
     let mut attrs = Attributes::default();
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    // Not dirty — minlength should not fire.
     let v = validate_control(&state);
     assert!(!v.too_short);
 
-    // Mark as dirty — now minlength should fire.
     let mut dirty_state = state;
     dirty_state.dirty_value = true;
     let v = validate_control(&dirty_state);
