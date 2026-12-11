@@ -774,7 +774,7 @@ fn is_cell_empty(dom: &EcsDom, entity: Entity) -> bool {
     children.iter().all(|&child| {
         dom.world()
             .get::<&elidex_ecs::TextContent>(child)
-            .is_ok_and(|text| text.0.trim().is_empty())
+            .is_ok_and(|text| text.0.to_scalar().trim().is_empty())
     })
 }
 

@@ -330,7 +330,7 @@ impl PipelineResult {
     /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
     #[allow(unsafe_code)]
     pub(crate) fn run_initial_scripts(&mut self) {
-        let Some(script_sources) = self.pending_initial_scripts.take() else {
+        let Some(scripts) = self.pending_initial_scripts.take() else {
             return;
         };
         let document = self.document;
@@ -350,8 +350,8 @@ impl PipelineResult {
             // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
             unsafe {
                 runtime.with_bound(&mut ctx, |engine, ctx| {
-                    for source in script_sources {
-                        engine.eval(&source, ctx);
+                    for script in scripts {
+                        engine.eval(&script.source_for_vm(), ctx);
                     }
                     engine.drain_timers(ctx);
                 });
@@ -611,7 +611,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
-        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
+        pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: elidex_render::DisplayList::default(),
         dom,
@@ -696,7 +696,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
-        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
+        pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: elidex_render::DisplayList::default(),
         dom,
@@ -794,7 +794,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
-        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
+        pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: elidex_render::DisplayList::default(),
         dom,
@@ -894,7 +894,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
-        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
+        pending_initial_scripts: Some(scripts),
         generation: activation.generation,
         display_list: elidex_render::DisplayList::default(),
         dom,

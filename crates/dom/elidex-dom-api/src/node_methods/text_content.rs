@@ -6,14 +6,14 @@ use elidex_script_session::{
     apply_replace_all_checked, apply_replace_data, DomApiError, DomApiHandler, SessionCore,
 };
 
-use crate::char_data::{get_char_data, utf16_len};
+use crate::char_data::get_char_data;
 
 // ---------------------------------------------------------------------------
 // Helper
 // ---------------------------------------------------------------------------
 
 /// Collect concatenated text content from an entity and its descendants.
-fn descendant_text_content(entity: Entity, dom: &EcsDom) -> String {
+fn descendant_text_content(entity: Entity, dom: &EcsDom) -> elidex_plugin::DomString {
     crate::element::collect_text_content(entity, dom)
 }
 
@@ -81,7 +81,7 @@ impl DomApiHandler for SetTextContentNodeKind {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let text = crate::util::require_string_arg(args, 0)?;
+        let text = crate::util::require_dom_string_arg(args, 0)?;
 
         match dom.node_kind(this) {
             Some(NodeKind::Document | NodeKind::DocumentType) => Ok(JsValue::Undefined),
@@ -99,7 +99,7 @@ impl DomApiHandler for SetTextContentNodeKind {
                 // the prior browser-aligned behaviour.
                 let old_data = get_char_data(this, dom).unwrap_or_default();
                 if let Some(record) =
-                    apply_replace_data(dom, this, 0, utf16_len(&old_data), &text, old_data)
+                    apply_replace_data(dom, this, 0, old_data.len(), &text, old_data)
                 {
                     session.push_notify_record(record);
                 }
@@ -163,7 +163,7 @@ impl DomApiHandler for SetNodeValue {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let value = crate::util::require_string_arg(args, 0)?;
+        let value = crate::util::require_dom_string_arg(args, 0)?;
 
         // WHATWG DOM §4.4 `Node.nodeValue` setter, CharacterData case:
         // "Replace data with node, offset 0, count node's length, and the given
@@ -176,8 +176,7 @@ impl DomApiHandler for SetNodeValue {
             Some(NodeKind::Text | NodeKind::CdataSection | NodeKind::Comment)
         ) {
             let old_data = get_char_data(this, dom).unwrap_or_default();
-            if let Some(record) =
-                apply_replace_data(dom, this, 0, utf16_len(&old_data), &value, old_data)
+            if let Some(record) = apply_replace_data(dom, this, 0, old_data.len(), &value, old_data)
             {
                 session.push_notify_record(record);
             }

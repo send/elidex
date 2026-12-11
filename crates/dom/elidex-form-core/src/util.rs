@@ -74,9 +74,56 @@ pub fn utf16_to_byte_offset(s: &str, utf16_pos: usize) -> usize {
     s.len()
 }
 
+/// Map an edit in the textarea API value's projected UTF-8 bytes to raw units.
+/// CRLF contributes one API byte and two raw units. An isolated surrogate
+/// contributes three projected bytes and one raw unit.
+/// PM 1635 leaves “text control の selection の offset が surrogate のペアの内側を指す時”
+/// with `#11-textarea-edit-path-newline-normalization`.
+pub(crate) fn textarea_raw_range(
+    raw: &elidex_plugin::DomString,
+    selection: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
+    let mut input = raw.units().peekable();
+    let mut bytes = 0;
+    let mut units = 0;
+    let mut start = None;
+    while let Some(unit) = input.next() {
+        let (width, count) = match unit {
+            13 if input.next_if_eq(&10).is_some() => (1, 2),
+            0xd800..=0xdbff if input.next_if(|u| (0xdc00..=0xdfff).contains(u)).is_some() => (4, 2),
+            0..=0x7f => (1, 1),
+            0x80..=0x7ff => (2, 1),
+            _ => (3, 1),
+        };
+        if selection.start < bytes + width {
+            start.get_or_insert(units);
+        }
+        if selection.end < bytes + width {
+            break;
+        }
+        bytes += width;
+        units += count;
+    }
+    start.unwrap_or(units)..units
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textarea_edit_preserves_units_outside_normalized_range() {
+        let mut raw = elidex_plugin::DomString::from_units(vec![13, 10, 0xd800, 65, 13, 10]);
+        let span = textarea_raw_range(&raw, 4..5);
+        assert_eq!(span, 3..4);
+        raw.replace(span.start, span.len(), &"B".into()).unwrap();
+        assert_eq!(
+            raw.units().collect::<Vec<_>>(),
+            [13, 10, 0xd800, 66, 13, 10]
+        );
+        assert_eq!(textarea_raw_range(&raw, 0..1), 0..2);
+        assert_eq!(textarea_raw_range(&raw, 1..4), 2..3);
+    }
 
     #[test]
     fn utf16_ascii() {

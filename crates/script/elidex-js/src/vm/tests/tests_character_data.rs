@@ -40,10 +40,7 @@ fn text_data_get_and_set() {
 }
 
 #[test]
-fn text_data_set_null_coerces_to_string_null() {
-    // WebIDL `CharacterData.data` is a non-nullable DOMString, so
-    // `null` goes through ToString → the literal "null" (not empty).
-    // This contrasts with Node.nodeValue / textContent setters.
+fn text_data_set_null_yields_empty_string() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
@@ -54,7 +51,7 @@ fn text_data_set_null_coerces_to_string_null() {
          t.data = null;",
     )
     .unwrap();
-    assert_eq!(eval_str(&mut vm, "t.data;"), "null");
+    assert_eq!(eval_str(&mut vm, "t.data;"), "");
     vm.unbind();
 }
 
@@ -208,12 +205,7 @@ fn text_insert_data_at_length_is_append() {
 }
 
 #[test]
-fn text_substring_data_split_surrogate_pair_is_lossy_not_panic() {
-    // UTF-16 offsets can land between a surrogate pair (🎉 = two
-    // UTF-16 units).  Spec-valid; Rust `String` storage cannot
-    // represent lone surrogates, so they degrade to U+FFFD (the
-    // Unicode replacement character).  Critically: this must NOT
-    // panic — there is no `debug_assert!` on the path.
+fn text_substring_data_preserves_high_surrogate() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
@@ -221,12 +213,10 @@ fn text_substring_data_split_surrogate_pair_is_lossy_not_panic() {
     }
     vm.eval("globalThis.t = document.createTextNode('\\uD83C\\uDF89');")
         .unwrap();
-    // substringData(0, 1) splits through the surrogate pair.
-    let out = eval_str(&mut vm, "t.substringData(0, 1);");
-    // Result is a single replacement character (U+FFFD), length 1
-    // in UTF-16 and encoded as 3 bytes in UTF-8 ("\u{FFFD}").
-    assert_eq!(out.chars().count(), 1);
-    assert_eq!(out.chars().next().unwrap(), '\u{FFFD}');
+    assert_eq!(
+        eval_num(&mut vm, "t.substringData(0, 1).charCodeAt(0)"),
+        55356.0
+    );
     vm.unbind();
 }
 
@@ -422,7 +412,7 @@ fn text_split_text_at_length_returns_empty() {
 }
 
 #[test]
-fn text_split_text_at_surrogate_pair_is_lossy_not_panic() {
+fn text_split_text_preserves_both_surrogates() {
     // Splitting a Text node at a UTF-16 offset that bisects a
     // surrogate pair is spec-valid and must not panic in debug.
     let (mut vm, mut session, mut dom, doc) = setup();
@@ -437,9 +427,8 @@ fn text_split_text_at_surrogate_pair_is_lossy_not_panic() {
          globalThis.r = t.splitText(1);",
     )
     .unwrap();
-    // Both halves are one U+FFFD each after lossy decode.
-    assert_eq!(eval_str(&mut vm, "t.data;").chars().count(), 1);
-    assert_eq!(eval_str(&mut vm, "r.data;").chars().count(), 1);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(0)"), 55356.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(0)"), 57225.0);
     vm.unbind();
 }
 
@@ -506,5 +495,51 @@ fn comment_inherits_character_data_members() {
         panic!()
     };
     assert!(b);
+    vm.unbind();
+}
+
+#[test]
+fn character_data_keeps_units_through_clone_splice_and_observation() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let result = vm.eval(r"
+        globalThis.t = document.createTextNode('');
+        globalThis.saved = null;
+        globalThis.callback = new MutationObserver(function(rs) { if (saved === null) globalThis.saved = rs; });
+        callback.observe(t, {characterData: true, characterDataOldValue: true});
+        globalThis.hidden = null;
+        const maskedCallback = new MutationObserver(function(rs) { if (hidden === null) globalThis.hidden = rs; });
+        maskedCallback.observe(t, {characterData: true});
+        const observed = new MutationObserver(() => {});
+        const masked = new MutationObserver(() => {});
+        observed.observe(t, {characterDataOldValue: true});
+        masked.observe(t, {characterData: true});
+        t.data = '\uD800A\uDC00';
+        const copy = t.cloneNode().data;
+        t.deleteData(1, 1);
+        const pair = t.data;
+        t.insertData(1, 'B');
+        const r = observed.takeRecords(), m = masked.takeRecords();
+        copy.charCodeAt(0) === 0xD800 && copy.charCodeAt(1) === 65 && copy.charCodeAt(2) === 0xDC00 &&
+        copy === '\uD800A\uDC00' && pair === '\uD800\uDC00' &&
+        t.data === '\uD800B\uDC00' && t.substringData(0,1) === '\uD800' &&
+        r.length === 3 && r[0].oldValue === '' && r[1].oldValue === copy &&
+        r[2].oldValue === pair && m.length === 3 &&
+        m[0].oldValue === null && m[1].oldValue === null && m[2].oldValue === null
+    ").unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
+    vm.eval("t.data = 'later';").unwrap();
+    let result = vm
+        .eval(
+            r"saved.length === 3 && saved[0].oldValue === '' &&
+        saved[1].oldValue === '\uD800A\uDC00' && saved[2].oldValue === '\uD800\uDC00' &&
+        hidden.length === 3 && hidden[0].oldValue === null && hidden[1].oldValue === null &&
+        hidden[2].oldValue === null",
+        )
+        .unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)));
     vm.unbind();
 }

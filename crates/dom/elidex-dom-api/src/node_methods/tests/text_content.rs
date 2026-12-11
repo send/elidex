@@ -38,7 +38,7 @@ fn textcontent_empty_string_clears_children() {
     SetTextContentNodeKind
         .invoke(
             div,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )
@@ -58,7 +58,7 @@ fn textcontent_empty_string_on_empty_element_is_noop() {
     SetTextContentNodeKind
         .invoke(
             div,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )

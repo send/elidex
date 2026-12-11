@@ -110,7 +110,7 @@ impl Normalize {
                 }
 
                 if let Some(prev) = prev_text {
-                    let prev_text_val = dom
+                    let mut prev_text_val = dom
                         .world()
                         .get::<&TextContent>(prev)
                         .map(|t| t.0.clone())
@@ -126,7 +126,7 @@ impl Normalize {
                     // runs before the subsequent `after_remove`
                     // collapse would redirect them to `(entity,
                     // child_idx)`.
-                    let prev_old_len = prev_text_val.encode_utf16().count();
+                    let prev_old_len = prev_text_val.len();
                     // DOM §4.4 normalize() steps 6.3–6.4 move the parent-side
                     // boundary at `child`'s index to migrate to
                     // `(prev, prev_old_len)`. Capture the index BEFORE
@@ -136,8 +136,8 @@ impl Normalize {
                     // migration, then `remove_child`'s `after_remove`
                     // handles the `off > idx → -=1` case.
                     let child_idx = dom.index_in_parent(child);
-                    let merged = prev_text_val + &text;
-                    let _ = dom.set_text_data(prev, &merged);
+                    prev_text_val.push(&text);
+                    let _ = dom.set_text_data(prev, prev_text_val);
                     dom.fire_normalize_merge(child, prev, prev_old_len, Some(entity), child_idx);
                     let ok = dom.remove_child(entity, child);
                     debug_assert!(ok, "remove_child: child from get_first_child walk");

@@ -121,7 +121,11 @@ impl VmInner {
                         if let Some(reaction) = elidex_custom_elements::classify_attribute_change(
                             record.target,
                             name,
-                            record.old_value.as_deref(),
+                            record
+                                .old_value
+                                .as_ref()
+                                .map(elidex_plugin::DomString::to_scalar)
+                                .as_deref(),
                             new_value.as_deref(),
                             dom,
                             &registry,

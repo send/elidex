@@ -40,7 +40,16 @@ impl FormControlReconciler {
     /// `elidex_js::vm::consumer_dispatcher::ConsumerDispatcher`.
     pub fn handle(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
         match *event {
-            MutationEvent::Insert { node, .. } => handle_insert(node, dom),
+            MutationEvent::Insert { node, parent, .. } => {
+                handle_insert(node, dom);
+                sync_child_text(dom, parent);
+            }
+            MutationEvent::Remove { parent, .. } => sync_child_text(dom, parent),
+            MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
+                if let Some(parent) = dom.get_parent(node) {
+                    sync_child_text(dom, parent);
+                }
+            }
             MutationEvent::AttributeChange {
                 node,
                 name,
@@ -51,6 +60,21 @@ impl FormControlReconciler {
                 crate::clone::apply_clone_form_state(dom, root, scope);
             }
             _ => {}
+        }
+    }
+}
+
+fn sync_child_text(dom: &EcsDom, parent: Entity) {
+    crate::select::refresh_ancestor_labels(dom, Some(parent));
+    let Ok(mut state) = dom.world().get::<&mut FormControlState>(parent) else {
+        return;
+    };
+    if state.kind == FormControlKind::TextArea {
+        let text = elidex_dom_api::char_data::child_text_content(parent, dom);
+        if state.dirty_value {
+            state.default_value = text;
+        } else {
+            state.set_dom_value_initial(text);
         }
     }
 }
@@ -115,6 +139,10 @@ fn recorrect_range(fcs: &mut FormControlState) {
 /// [`FormControlState`] fields based on attribute name.  `new_value`
 /// `None` = removed (reset to default); `Some(v)` = set to `v`.
 fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, dom: &mut EcsDom) {
+    if matches!(name, "label" | "alt") {
+        crate::select::refresh_label_for_attribute(dom, node, name);
+        return;
+    }
     // HTML §4.10.5 input type changes update the existing control state in place.
     // The same branch reclassifies button types under §4.10.6.
     if name == "type" {
@@ -161,6 +189,9 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
     // is elidex's own (it skips re-compiling an unchanged regex); the spec
     // (§4.10.5.3.6) does not specify it.
     if name == "value" {
+        if fcs.kind == FormControlKind::TextArea {
+            return;
+        }
         let raw = new_value.unwrap_or("");
         // For `<input>`, `defaultValue` reflects the `value` content
         // attribute (HTML §4.10.5.4 — the IDL attribute "must reflect
@@ -184,8 +215,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
                     | FormControlKind::Progress
             )
         {
-            fcs.default_value.clear();
-            fcs.default_value.push_str(raw);
+            fcs.default_value = raw.into();
         }
         if fcs.dirty_value {
             // Dirty: the live value is suppressed (dirty-value-flag), but
@@ -207,8 +237,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             // selection direction otherwise preserved — which is exactly
             // `settle_value`.  Inside `!dirty_value`: a `value`-attribute
             // change never re-sanitizes a dirty live value (R2).
-            fcs.value.clear();
-            fcs.value.push_str(raw);
+            fcs.value = raw.into();
             fcs.settle_value();
         }
         return;

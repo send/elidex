@@ -648,7 +648,7 @@ fn native_selection_to_string(
     let s = read_selection(ctx, "toString", |sel, reg, dom, _doc| {
         sel.to_string(reg, dom)
     })?;
-    let sid = ctx.vm.strings.intern(&s);
+    let sid = ctx.intern_utf16(&s.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 

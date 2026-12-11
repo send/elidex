@@ -7,14 +7,17 @@ use elidex_script_session::{
 };
 
 use crate::char_data::split_text::{split_text_at_offset, SplitTextError};
-use crate::util::require_string_arg;
+use crate::util::require_dom_string_arg;
 
 // ===========================================================================
 // CharacterData helpers
 // ===========================================================================
 
 /// Read the character data (text or comment) of an entity.
-pub(crate) fn get_char_data(entity: Entity, dom: &EcsDom) -> Result<String, DomApiError> {
+pub(crate) fn get_char_data(
+    entity: Entity,
+    dom: &EcsDom,
+) -> Result<elidex_plugin::DomString, DomApiError> {
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
         return Ok(tc.0.clone());
     }
@@ -44,40 +47,6 @@ pub(crate) fn index_size_error(message: &str) -> DomApiError {
     DomApiError {
         kind: DomApiErrorKind::IndexSizeError,
         message: format!("IndexSizeError: {message}"),
-    }
-}
-
-/// Return the number of UTF-16 code units in a Rust string.
-///
-/// WHATWG DOM uses UTF-16 code unit counts for `CharacterData.length` and all
-/// offset/count parameters (§4.10 Interface CharacterData). Surrogate pairs
-/// (characters outside BMP) count as 2 code units.
-pub fn utf16_len(s: &str) -> usize {
-    s.encode_utf16().count()
-}
-
-/// Convert a UTF-16 code unit offset to a byte offset in a Rust (UTF-8)
-/// string. Returns `None` if `utf16_offset` exceeds the string's UTF-16
-/// length or lands in the middle of a surrogate pair.
-///
-/// Currently used by [`Range`](crate::Range) for boundary-point math
-/// where a `None` result is tolerated via `.unwrap_or(s.len())`. The
-/// CharacterData splice methods route through `apply_replace_data`
-/// (→ `EcsDom::replace_text_data` / `replace_comment_data`) instead,
-/// because they must accept mid-surrogate offsets per the WHATWG DOM
-/// "replace data" algorithm (§4.10), which operates on UTF-16 code units.
-pub fn utf16_to_byte_offset(s: &str, utf16_offset: usize) -> Option<usize> {
-    let mut utf16_pos = 0;
-    for (byte_pos, ch) in s.char_indices() {
-        if utf16_pos == utf16_offset {
-            return Some(byte_pos);
-        }
-        utf16_pos += ch.len_utf16();
-    }
-    if utf16_pos == utf16_offset {
-        Some(s.len())
-    } else {
-        None
     }
 }
 
@@ -120,11 +89,10 @@ impl DomApiHandler for SetData {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let new = require_string_arg(args, 0)?;
+        let new = require_dom_string_arg(args, 0)?;
         // setData(new) == replaceData(0, length, new) (WHATWG DOM §4.10).
         let old_data = get_char_data(this, dom)?;
-        if let Some(record) = apply_replace_data(dom, this, 0, utf16_len(&old_data), &new, old_data)
-        {
+        if let Some(record) = apply_replace_data(dom, this, 0, old_data.len(), &new, old_data) {
             session.push_notify_record(record);
         }
         Ok(JsValue::Undefined)
@@ -153,7 +121,7 @@ impl DomApiHandler for GetLength {
         // WHATWG DOM §4.10: CharacterData.length returns the number of
         // UTF-16 code units, not Unicode code points.
         #[allow(clippy::cast_precision_loss)] // DOM IDL uses f64 for all numeric values
-        Ok(JsValue::Number(data.encode_utf16().count() as f64))
+        Ok(JsValue::Number(data.len() as f64))
     }
 }
 
@@ -175,17 +143,15 @@ impl DomApiHandler for SubstringData {
         let offset = require_usize_arg(args, 0)?;
         let count = require_usize_arg(args, 1)?;
         let data = get_char_data(this, dom)?;
-        let len = utf16_len(&data);
+        let len = data.len();
         if offset > len {
             return Err(index_size_error("offset exceeds data length"));
         }
         let end = offset.saturating_add(count).min(len);
-        // UTF-16 slicing through a surrogate pair degrades to U+FFFD per
-        // `splice_utf16` doc — spec-valid and matches the lossy-not-panic
-        // test contract.
-        let units: Vec<u16> = data.encode_utf16().collect();
-        let s = String::from_utf16_lossy(&units[offset..end]);
-        Ok(JsValue::String(s))
+        let slice = data
+            .slice(offset..end)
+            .ok_or_else(|| index_size_error("invalid substring range"))?;
+        Ok(JsValue::String(slice))
     }
 }
 
@@ -204,10 +170,10 @@ impl DomApiHandler for AppendData {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let append_str = require_string_arg(args, 0)?;
+        let append_str = require_dom_string_arg(args, 0)?;
         // `appendData(s)` == `replaceData(length, 0, s)` (WHATWG DOM §4.10).
         let old_data = get_char_data(this, dom)?;
-        let len = utf16_len(&old_data);
+        let len = old_data.len();
         if let Some(record) = apply_replace_data(dom, this, len, 0, &append_str, old_data) {
             session.push_notify_record(record);
         }
@@ -231,9 +197,9 @@ impl DomApiHandler for InsertData {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let offset = require_usize_arg(args, 0)?;
-        let insert_str = require_string_arg(args, 1)?;
+        let insert_str = require_dom_string_arg(args, 1)?;
         let old_data = get_char_data(this, dom)?;
-        if offset > utf16_len(&old_data) {
+        if offset > old_data.len() {
             return Err(index_size_error("offset exceeds data length"));
         }
         // `insertData(offset, s)` == `replaceData(offset, 0, s)`.
@@ -262,11 +228,18 @@ impl DomApiHandler for DeleteData {
         let offset = require_usize_arg(args, 0)?;
         let count = require_usize_arg(args, 1)?;
         let old_data = get_char_data(this, dom)?;
-        if offset > utf16_len(&old_data) {
+        if offset > old_data.len() {
             return Err(index_size_error("offset exceeds data length"));
         }
         // `deleteData(offset, count)` == `replaceData(offset, count, "")`.
-        if let Some(record) = apply_replace_data(dom, this, offset, count, "", old_data) {
+        if let Some(record) = apply_replace_data(
+            dom,
+            this,
+            offset,
+            count,
+            &elidex_plugin::DomString::default(),
+            old_data,
+        ) {
             session.push_notify_record(record);
         }
         Ok(JsValue::Undefined)
@@ -290,9 +263,9 @@ impl DomApiHandler for ReplaceData {
     ) -> Result<JsValue, DomApiError> {
         let offset = require_usize_arg(args, 0)?;
         let count = require_usize_arg(args, 1)?;
-        let replace_str = require_string_arg(args, 2)?;
+        let replace_str = require_dom_string_arg(args, 2)?;
         let old_data = get_char_data(this, dom)?;
-        if offset > utf16_len(&old_data) {
+        if offset > old_data.len() {
             return Err(index_size_error("offset exceeds data length"));
         }
         if let Some(record) = apply_replace_data(dom, this, offset, count, &replace_str, old_data) {
