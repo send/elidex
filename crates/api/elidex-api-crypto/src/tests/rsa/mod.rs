@@ -340,6 +340,17 @@ fn modulus_length(key: &CryptoKeyData) -> u32 {
     }
 }
 
+/// The crate's `src/` directory, resolved at run time, not with `env!`: a shared
+/// target dir reuses another worktree's test binary, whose baked-in path would
+/// scan that tree.
+fn src_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time"),
+    )
+    .join("src")
+}
+
 /// Every `.rs` file under `src/` except `src/tests/`, as (path relative to
 /// `src`, text) — the corpus of the source-scan tripwires.
 fn source_files() -> Vec<(String, String)> {
@@ -360,12 +371,7 @@ fn source_files() -> Vec<(String, String)> {
             }
         }
     }
-    // Resolved at run time, not with `env!`: a shared target dir reuses another worktree's test binary, whose baked-in path would scan that tree.
-    let root = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR")
-            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time"),
-    )
-    .join("src");
+    let root = src_root();
     let mut files = Vec::new();
     walk(&root, &root, &mut files);
     files

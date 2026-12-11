@@ -894,12 +894,7 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
         );
     }
 
-    // Resolved at run time, not with `env!`: a shared target dir reuses another worktree's test binary, whose baked-in path would scan that tree.
-    let src = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR")
-            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time"),
-    )
-    .join("src");
+    let src = src_root();
 
     // (positive) the OAEP decrypt path runs on aws-lc-rs: `oaep_decrypt` builds
     // the aws-lc-rs key (comment lines do not count).
