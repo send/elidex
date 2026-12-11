@@ -392,6 +392,52 @@ fn replace_data_out_of_bounds() {
 }
 
 #[test]
+fn split_text_handler_returns_tail_and_enqueues_exact_old_units_once() {
+    use elidex_script_session::{JsObjectRef, MutationKind};
+    for attached in [false, true] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let original = elidex_plugin::DomString::from_units(vec![0xd800, 65, 0xdc00]);
+        let text = dom.create_text_ownerless_fixture(original.clone());
+        if attached {
+            assert!(dom.append_child(parent, text));
+        }
+        let mut session = SessionCore::new();
+        let JsValue::ObjectRef(id) = SplitText
+            .invoke(text, &[JsValue::Number(1.0)], &mut session, &mut dom)
+            .unwrap()
+        else {
+            panic!("splitText must return a Text wrapper");
+        };
+        let (tail, kind) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(id))
+            .unwrap();
+        assert_eq!(kind, ComponentKind::TextNode);
+        assert_ne!(tail, text);
+        assert_eq!(dom.get_parent(tail), attached.then_some(parent));
+        assert!(dom
+            .world()
+            .get::<&TextContent>(tail)
+            .unwrap()
+            .0
+            .units()
+            .eq([65, 0xdc00]));
+        let records = session.take_notify_records();
+        assert_eq!(records.len(), 1 + usize::from(attached));
+        if attached {
+            assert_eq!(records[0].kind, MutationKind::ChildList);
+            assert_eq!(records[0].target, parent);
+            assert_eq!(records[0].added_nodes, [tail]);
+        }
+        let change = records.last().unwrap();
+        assert_eq!(change.kind, MutationKind::CharacterData);
+        assert_eq!(change.target, text);
+        assert_eq!(change.old_value.as_ref(), Some(&original));
+    }
+}
+
+#[test]
 fn split_text_valid() {
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
@@ -415,6 +461,32 @@ fn split_text_valid() {
         .invoke(children[1], &[], &mut session, &mut dom)
         .unwrap();
     assert_eq!(second_data, JsValue::String("World".into()));
+}
+
+#[test]
+fn split_text_direct_handler_rejects_unnormalized_offsets_before_mutation() {
+    for args in [
+        vec![],
+        vec![JsValue::Undefined],
+        vec![JsValue::Number(1.9)],
+        vec![JsValue::Number(f64::NAN)],
+        vec![JsValue::Number(f64::INFINITY)],
+        vec![JsValue::Number(-1.0)],
+        vec![JsValue::Number(4_294_967_296.0)],
+    ] {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let text = dom.create_text_ownerless_fixture("ab");
+        assert!(dom.append_child(parent, text));
+        let mut session = SessionCore::new();
+        let err = SplitText
+            .invoke(text, &args, &mut session, &mut dom)
+            .unwrap_err();
+        assert_eq!(err.kind, DomApiErrorKind::TypeError);
+        assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "ab");
+        assert_eq!(dom.child_list_uncapped(parent), [text]);
+        assert!(session.take_notify_records().is_empty());
+    }
 }
 
 #[test]

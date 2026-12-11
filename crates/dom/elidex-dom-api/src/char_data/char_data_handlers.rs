@@ -300,24 +300,40 @@ impl DomApiHandler for SplitText {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let offset = require_usize_arg(args, 0)?;
-        let (new_node, records) = split_text_at_offset(this, offset, dom).map_err(|e| match e {
-            SplitTextError::NotTextNode => DomApiError {
-                kind: DomApiErrorKind::InvalidStateError,
-                message: "splitText: not a Text node".into(),
-            },
-            SplitTextError::MissingTextContent => DomApiError {
-                kind: DomApiErrorKind::InvalidStateError,
-                message: "splitText: missing TextContent payload".into(),
-            },
-            SplitTextError::OffsetOutOfBounds { offset, len } => {
-                index_size_error(&format!("offset {offset} exceeds data length {len}"))
+        // The binding has already performed Web IDL unsigned long conversion.
+        // Direct callers must supply the same normalized numeric offset.
+        let offset = match args.first() {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            Some(JsValue::Number(n))
+                if (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0 =>
+            {
+                *n as u32
             }
-            SplitTextError::InsertFailed | SplitTextError::InternalInvariant => DomApiError {
-                kind: DomApiErrorKind::InvalidStateError,
-                message: "splitText: internal invariant violation".into(),
-            },
-        })?;
+            _ => {
+                return Err(DomApiError {
+                    kind: DomApiErrorKind::TypeError,
+                    message: "splitText requires an unsigned 32-bit integer offset".into(),
+                })
+            }
+        };
+        let (new_node, records) =
+            split_text_at_offset(this, offset as usize, dom).map_err(|e| match e {
+                SplitTextError::NotTextNode => DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "splitText: not a Text node".into(),
+                },
+                SplitTextError::MissingTextContent => DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "splitText: missing TextContent payload".into(),
+                },
+                SplitTextError::OffsetOutOfBounds { offset, len } => {
+                    index_size_error(&format!("offset {offset} exceeds data length {len}"))
+                }
+                SplitTextError::InsertFailed | SplitTextError::InternalInvariant => DomApiError {
+                    kind: DomApiErrorKind::InvalidStateError,
+                    message: "splitText: internal invariant violation".into(),
+                },
+            })?;
         // §4.11 split-a-Text-node records ([childList insert?,
         // characterData truncate]) → push through the session, drained at
         // the `invoke_dom_api` boundary like the 5 CharacterData methods.
