@@ -317,7 +317,7 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | finding 5 | a pair's box construction asks B and P; where B is false the content is generated Text members that map back to (origin element, kind) by the provenance reverse lookup | §4 Generated text row, pseudo-box item, generation-rule paragraph; §5 "Routed" (c); §5 BX-3 row |
 | finding 6 | B(T) is eligibility to enter assembly; an empty Text generates no text sequence (CSS Display 3 §1) | §5 "Routed" (c) Text paragraph |
 | finding 8 | direction of D: a pair's P reads P(origin) and Cp(origin); no pair call nested inside D(origin); a pair has no M of its own | §5 "Routed" (c); §4 pseudo-box item |
-| finding 9 | divergence (i) holds: `content: normal` stays `Normal` (`elidex-style/src/resolve/box_model/mod.rs:408`, `:416`, `:421`; compensated at `pseudo.rs:59-63`); divergence (ii) holds: `generated_content.rs:115-120` returns before the pseudo-content resolution `:124-127`, and the spawner is guarded only by the origin's `display: none` (`walk.rs:185-186`), so a pair with its own `display: contents` loses its text today; SVG / MathML normalization not read | §5 "Routed" (c) divergences paragraph |
+| finding 9 | divergence (i) holds: `content: normal` stays `Normal` (`elidex-style/src/resolve/box_model/mod.rs:408`, `:416`, `:421`; compensated at `pseudo.rs:59-63`); divergence (ii) holds: `generated_content.rs:115-120` returns before the pseudo-content resolution `:158-162` (cited `:124-127` until N10-2), and the spawner is guarded only by the origin's `display: none` (`walk.rs:185-186`), so a pair with its own `display: contents` loses its text today; SVG / MathML normalization: divergence (iii), added by N10-4 below | §5 "Routed" (c) divergences paragraph |
 | findings 7, 10 (requirements on other memos) | LC-1c2: a counter read can have side effects (Lists 3 §4.7), a `contents` element's `counter-reset` creates no scope, replaced elements' descendants are undefined (§4.5) with elidex's choice by B (N4-2's sentence rewritten); IBP: the four content-source cases and a per-element table | §5 "Routed" (c) and its receiver column; §5.1 LC-1 row; §4 replacedness row; §7 proposal 8 third line |
 | v41 | the `dependency-order.md` predicate row | §7 proposal note |
 
@@ -332,6 +332,17 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | N9-5 | P wording: "stops participating", "participates (P) in this pass", "participated (P) in the previous publication" | §4 `display: none` item, outcome contract |
 | N9-6 | the prerequisite's creator line asks B, which reads P and so Cp, consistent with (c)'s call-site list | §5.1 replaced-origin slot row; §5 "Routed" (c) creator paragraph |
 | C-a11y-gen (driver) | the cell moves to a non-replaced `span role="button"` (expected name "xyz" after BX-3); a `button` sub-case whose expectation follows IBP's Cp answer ("xyz" or "y"), owned by IBP | §6 C-a11y-gen |
+
+**Step 4.5 on `db3d2f07` (rev 2.4.10, driver).** N10 (`handoff/layout/render-constructs-step45-db3d2f07.md`), CRIT 0 / IMP 1 / MIN 4. Applied as the driver decided them, in one more rev 2.4.10 commit; sections are the memo's. Code facts read at `78c34407`.
+
+| Finding | What | Where |
+|---|---|---|
+| N10-1 | the cross-lane contract text returns to the standing contract: disappear → cancel (ruling (c) item 3, PM 1576; the memo's "Identity and lifetime are decided here (X33, BX-3)"). Kept from PM 1753: continue / disappear is judged by comparison with the previous publication, not by P alone. Removed: "effect by effect as slice 5 decides" and "not cancelled for that P alone" (rev 2.4.10's first commit). Added: the exception question below, pending | §4 `display: none` item and outcome contract; §7 proposal 9 |
+| N10-1 exception question with the architect | whether an animation whose last sample sets `display: none` is an exception to disappear → cancel (second opinion finding on PM 1750, table 3 of PM 1753); with the architect via the PM under PM 1753 B; until answered the contract stands | §4 outcome contract |
+| N10-2 | divergence (ii)'s pseudo-content resolution is `generated_content.rs:158-162` (`:124-128` is the `is_list_tag` probe) | §5 "Routed" (c) divergences; this record's PM 1753 finding 9 row |
+| N10-3 | the S(Text) home clause dropped: whether a text sequence forms is the later stage's writer's (PM 1753 invariant 3), and moving the flex / grid rule into the predicate would change that invariant, so it returns to a ruling (PM 1753 B) | §4 member paragraph; §5 "Routed" (c) Text paragraph |
+| N10-4 | divergence (iii) holds: an SVG / MathML element keeps a computed `display: contents` (`walk.rs:95-126`, namespace test `:98`; `resolve/mod.rs:189-195`, arm `:192`); a style fact read by S and B, receiver the predicate's memo (BX-3's per-PR plan, or the first creator's memo); the routing to IBP's Appendix B question and the "not read" mark removed | §5 "Routed" (c) divergences |
+| N10-5 | the side effect belongs to the `counter()` read that P permits (Lists 3 §4.7), not to P; the predicate stays pure (invariant 1) | §5 "Routed" (c) LC-1c2 requirement |
 
 ### §8.1 Settled (record only)
 
