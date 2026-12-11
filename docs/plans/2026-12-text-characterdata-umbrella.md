@@ -8,12 +8,12 @@ Draft for structural review at base 71b725fb. PM 1518 / 1524 assigned the findin
 |---|---|---|
 | [Character data as code units](2026-12-text-characterdata-units.md) | Data, substring, replacement and saved old values survive a round trip with isolated surrogates. | First. Establish the ECS and script value contract. |
 | [Split operation](2026-12-text-characterdata-split.md) | Required argument, exception identity, two exact halves and ordered updates agree through script and the shared operation. | Code-unit PR landed. |
-| [Text interface](2026-12-text-characterdata-interface.md) | Window exposes both interface objects, CDATA inherits CharacterData, and wholeText concatenates adjacent Text data without losing units. | Code-unit PR landed. Schedule after split for the full public acceptance test. |
+| [Text prototype and CharacterData](2026-12-text-characterdata-interface.md) | Existing wrappers support CDATA's inherited members and the wholeText query. | After splitText. PM 1770 assigns interface publication to #11-dom-interface-objects-exposure after R-NAT and EventTarget. |
 | Script markup producer (PR 4, outline below) | A literal isolated surrogate supplied by script reaches Text and Comment unchanged after strict rejection and recovery. | PR 1 landed. PRs 2 and 3 can land independently of PR 4. |
 
 PM 1630 transfers `#11-dom-text-code-unit-fidelity` (PM 1316, plan required) from L3 to DOM-Codex. PR 1 owns its storage remedy, including exact CharacterData Range slicing. L3 had not started this remedy before the PM 1611 pause. Within the binding slot, only IMP 5 (splitting a surrogate pair) requires new storage. The other findings keep their existing PR assignments so each public entry lands with its complete acceptance tests.
 
-PR 1 changes the CharacterData producers, their shared script transport, saved old values and all dependent readers together. A second live storage path would make the answer depend on which producer created a node. The PM 1396 attribute-value facet stays open on the storage slot for DOM-Codex to migrate attribute values and set/get marshalling to the same DOMString type. Form-control selection retains its own receiver, `#11-selection-mid-surrogate-fidelity`. Close the binding slot when the public controls for PRs 1–3 pass. Track the attribute facet and the PM 1631 script-markup facet separately under the storage slot. PR 4 closes only the markup facet.
+PR 1 changes the CharacterData producers, their shared script transport, saved old values and all dependent readers together. A second live storage path would make the answer depend on which producer created a node. The PM 1396 attribute-value facet stays open on the storage slot for DOM-Codex to migrate attribute values and set/get marshalling to the same DOMString type. Form-control selection retains its own receiver, `#11-selection-mid-surrogate-fidelity`. Record the prototype and binding findings when the controls for PRs 1–3 pass; PM 1770 transfers the remaining interface publication checks to #11-dom-interface-objects-exposure. Track the attribute facet and the PM 1631 script-markup facet separately under the storage slot. PR 4 closes only the markup facet.
 
 ### PR 4 outline — script markup through HTML recovery (PM 1631)
 
@@ -65,8 +65,8 @@ For a split, DOM-Codex owns the operation producing the insert, split and replac
 | Web IDL §3.2.10 | DOMString conversion | paired and unpaired units | VM to shared character data | yes | yes |
 | WHATWG DOM §4.11 | split steps 1–9 | errors, parented and detached | shared split operation | yes | yes |
 | WHATWG DOM §4.10 | data access and replacement | Text and inherited CharacterData members | shared handlers | yes | yes |
-| WHATWG DOM §4.11 | constructor and wholeText | optional data, contiguous Text | Window and text query | yes | yes |
-| WHATWG DOM §4.12 | CDATASection interface | inherits Text | Window and wrappers | yes | yes |
+| WHATWG DOM §4.11 | wholeText | contiguous Text and CDATA | existing Text prototype and DOM query | yes | yes |
+| WHATWG DOM §4.12 | CDATASection interface | inherits Text | existing wrappers | yes | yes |
 | WHATWG HTML §13.2.3.5 | preprocess input | strict success for scalar input or strict rejection and recovery for a literal surrogate | PR 4 fragment and document input | yes | yes |
 
 Each linked plan defines the branch controls for its rows. Stage 2 and independent implementation review apply to each landed change.

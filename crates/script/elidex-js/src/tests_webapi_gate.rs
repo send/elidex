@@ -384,6 +384,42 @@ fn legacy_excluded_via_table_and_handler_attr_seams() {
 }
 
 #[test]
+fn text_prototype_members_preserve_pre_exposure_globals() {
+    let url = url::Url::parse("https://example.com/test.js").unwrap();
+    let mut worker = Vm::new_worker(
+        String::new(),
+        url.clone(),
+        true,
+        elidex_net::CredentialsMode::SameOrigin,
+        EngineMode::BrowserCompat,
+    );
+    let mut sw = Vm::new_service_worker(
+        url.clone(),
+        url,
+        true,
+        elidex_net::CredentialsMode::SameOrigin,
+        EngineMode::BrowserCompat,
+    );
+    let mut window = Vm::new();
+    for vm in [&mut window, &mut worker, &mut sw] {
+        for name in [
+            "EventTarget",
+            "Node",
+            "CharacterData",
+            "Text",
+            "CDATASection",
+        ] {
+            let visible = vm.eval(&format!("'{name}' in globalThis")).unwrap();
+            assert_eq!(
+                visible,
+                JsValue::Boolean(false),
+                "{name} exposed before PM 1770 prerequisites"
+            );
+        }
+    }
+}
+
+#[test]
 fn worker_realms_inherit_engine_mode() {
     // Codex R1 regression: the dedicated-worker and service-worker constructors
     // must honor the supplied engine mode, not reset it to `BrowserCompat` — a
