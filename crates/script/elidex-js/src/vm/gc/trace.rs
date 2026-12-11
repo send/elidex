@@ -548,13 +548,7 @@ pub(super) fn trace_work_list(
             | ObjectKind::BooleanWrapper(_)
             | ObjectKind::BigIntWrapper(_)
             | ObjectKind::SymbolWrapper(_) => {}
-            // `HostObject` itself carries no inline ObjectId, but the
-            // `input.files` wrapper cache uses the
-            // input wrapper's ObjectId as key — fan out so the cached
-            // FileList survives across GC even when JS has dropped
-            // its direct reference.  HashMap::get is O(1) and the map
-            // is empty whenever no `<input type=file>.files` has been
-            // observed, so this stays close to a no-op in common case.
+            // Mark the cached FileList, if this host wrapper has an entry in the shared wrapper store.
             ObjectKind::HostObject { .. } => {
                 #[cfg(feature = "engine")]
                 if let Some(&file_list_id) =

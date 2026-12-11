@@ -3,11 +3,8 @@
 //!
 //! ## Layering
 //!
-//! Per CLAUDE.md "Layering mandate".  All form-control state
-//! (value / checked / selection / validation) lives in
-//! [`elidex_form::FormControlState`]; this module reads / writes
-//! that state through the public methods exposed by elidex-form.
-//! No standalone HashMap state on the VM side.
+//! Accessors delegate form algorithms to `elidex-form`, reflect DOM attributes,
+//! and marshal JS values and collection wrappers.
 //!
 //! ## Members installed
 //!
@@ -18,15 +15,16 @@
 //! Reflected boolean: disabled / multiple / readOnly / required /
 //! autofocus / formNoValidate.
 //!
-//! Reflected long: maxLength / minLength / size / width / height.
+//! Integer accessors: maxLength / minLength / size / width / height.
 //!
 //! Enumerated: type (default = "text").
 //!
-//! IDL state-backed:
-//! - `value` reads/writes `FormControlState.value` (setter marks
-//!   the value dirty in value mode, HTML §4.10.5.4).
-//! - `defaultValue` reflects content attribute `value` (mirrors
-//!   `default_value` in FormControlState).
+//! - `value` dispatches by input type (HTML §4.10.5.4). Value mode reads the
+//!   live value and marks it dirty on assignment. Default and default/on modes
+//!   reflect the content attribute with empty-string and `"on"` fallbacks.
+//!   Filename mode currently reads an empty string and rejects a nonempty
+//!   assignment (`#11-input-file-shell-staging`).
+//! - `defaultValue` reflects the `value` content attribute.
 //! - `checked` / `defaultChecked` for checkbox/radio.
 //! - `indeterminate` round-trips through
 //!   `FormControlState.indeterminate` (HTML §4.10.5). For a checkbox without

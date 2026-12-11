@@ -3,10 +3,9 @@
 //!
 //! ## Layering
 //!
-//! Per CLAUDE.md "Layering mandate".  Form association resolves
-//! through [`elidex_form::find_form_ancestor`]; label collection is
-//! deferred to the elidex-form integration once `FormControlState`
-//! attachment lands on createElement-backed buttons.
+//! The `form` getter calls [`elidex_form::find_form_ancestor`]. The `labels`
+//! getter returns an empty snapshot even for a button with an associated label
+//! (`#11-form-labels-walker`).
 
 #![cfg(feature = "engine")]
 
@@ -115,9 +114,7 @@ impl VmInner {
             None,
             attrs,
         );
-        // `labels` — Phase 5 stub: returns an empty NodeList.  Full
-        // walk lands when label collection is wired through the
-        // form-association infrastructure.
+        // `labels` returns an empty NodeList snapshot (#11-form-labels-walker).
         self.install_accessor_pair(
             proto_id,
             self.well_known.labels,
@@ -389,10 +386,8 @@ fn native_button_get_form(
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 
-/// Phase 5 stub.  Real labels collection lands when
-/// `FormControlState` attachment is wired through createElement and
-/// elidex-form's `collect_labels_for` walker is exposed at
-/// `elidex_form::label`.
+/// HTML §4.10.6 requires the labels associated with this button. This stub
+/// always allocates an empty snapshot (`#11-form-labels-walker`).
 fn native_button_get_labels(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
