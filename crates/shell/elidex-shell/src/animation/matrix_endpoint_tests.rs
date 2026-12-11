@@ -66,6 +66,36 @@ fn quarter_turn_mixed_spatial() {
 }
 
 #[test]
+fn mismatched_shear_transition_keeps_authored_endpoints() {
+    let shear = "matrix(1,0,3,4,0,8)";
+    let rotate = "rotate(0deg)";
+    for (from, to) in [(shear, rotate), (rotate, shear)] {
+        let css = format!(
+            "div {{transform:{from};transition:transform 1s linear}} .to {{transform:{to}}}"
+        );
+        let mut p = build_pipeline_interactive("<div></div>", &css);
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        p.dom.set_attribute(target, "class", "to");
+        re_render(&mut p);
+        for (ms, expected) in [(0, from), (1000, to)] {
+            p.advance_animation_frame(origin + Duration::from_millis(ms));
+            re_render(&mut p);
+            let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+            let matrix =
+                elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+            let mut reference = elidex_plugin::transform_math::IDENTITY_4X4;
+            if expected == shear {
+                reference[4] = 3.;
+                reference[5] = 4.;
+                reference[13] = 8.;
+            }
+            assert_eq!(matrix, reference, "{from} to {to}, {ms}ms");
+        }
+    }
+}
+
+#[test]
 fn singular_matrix_restyle_skips_transition_and_events() {
     for (singular, coefficients) in crate::animation::grammar_tests::singular_matrices() {
         let identity = "matrix(1,0,0,1,0,0)";

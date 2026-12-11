@@ -125,11 +125,21 @@ impl Spatial {
         if homogeneous == 0. {
             return None;
         }
-        matrix = matrix.map(|x| x / homogeneous);
-        let rhs = [matrix[3], matrix[7], matrix[11], 1.];
+        let rhs = [
+            matrix[3] / homogeneous,
+            matrix[7] / homogeneous,
+            matrix[11] / homogeneous,
+            1.,
+        ];
         matrix[3] = 0.;
         matrix[7] = 0.;
         matrix[11] = 0.;
+        // CSS Transforms 2 §13.1.1 requires the perspective-cleared matrix
+        // to be invertible too. Test before normalization rounds its columns.
+        if super::rank::spatial_sign(&matrix).is_eq() {
+            return None;
+        }
+        matrix = matrix.map(|x| x / homogeneous);
         let perspective = solve(matrix, rhs)?;
         let mut x = [matrix[0], matrix[1], matrix[2]];
         let mut y = [matrix[4], matrix[5], matrix[6]];

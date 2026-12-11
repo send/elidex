@@ -44,7 +44,7 @@ fn singular_matrix_keyframes_switch_the_complete_value() {
     }
 }
 
-pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 3] {
+pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 4] {
     let mut duplicate = elidex_plugin::transform_math::IDENTITY_4X4;
     duplicate[3] = 1.;
     duplicate[12] = 1.;
@@ -59,6 +59,13 @@ pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 3] {
         ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,1,0,0,1)", duplicate),
         ("matrix(1,3,7,21,0,0)", affine),
         ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,49,0,0,49)", proportional),
+        // The full determinant is 49. Removing perspective makes columns 1 and 2 proportional.
+        (
+            "matrix3d(1,1,0,1,49,49,0,0,0,0,1,0,0,1,0,1)",
+            [
+                1., 1., 0., 1., 49., 49., 0., 0., 0., 0., 1., 0., 0., 1., 0., 1.,
+            ],
+        ),
     ]
 }
 
