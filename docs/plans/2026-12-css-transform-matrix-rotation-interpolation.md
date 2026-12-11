@@ -1,6 +1,14 @@
 # Interpolate CSS transform matrices and rotation axes
 
-PM 1748 assigns L1 `#11-css-transform-matrix-rotation-interpolation`, following the [weighted interpolation plan](2026-12-css-anim-weighted-numeric-interpolation.md). Base is `341a8359`. This change needs a per-PR plan because primitive selection, matrix dimensionality and failure to decompose independently change observable animation behavior.
+PM 1748 assigns L1 `#11-css-transform-matrix-rotation-interpolation`, following the [weighted interpolation plan](2026-12-css-anim-weighted-numeric-interpolation.md). Base is `341a8359`. This umbrella separates three intersections between primitive selection, matrix dimensionality and pair eligibility.
+
+| Implementation order and per-PR plan | Intersection and handoff |
+|---|---|
+| 1. [Explicit matrix endpoints](2026-12-css-transform-matrix-endpoints.md) | The original endpoint's invertibility and dimensionality determine whether a matrix sample exists. Keyframes and transition detection consume the same eligibility result. |
+| 2. [Rotation axes](2026-12-css-transform-rotation-axes.md) | The shared normalization used by matrix conversion and primitive comparison determines which rotations need PR 1's matrix operation. |
+| 3. [List pairing](2026-12-css-transform-primitive-list-pairing.md) | Primitive compatibility determines the first matrix suffix. Its outcome applies to the entire property. Reuse the two earlier operations. |
+
+Review the umbrella first. Submit each linked plan for independent review against its actual base before implementing it. Independently full-review and land each implementation in table order. Close the slot after PR 3. X35 PR-2 landing gives visibility slice 2 priority at the next handoff.
 
 ## Failure at the sampling boundary
 
@@ -21,9 +29,9 @@ Keep selection of CSS primitives and discrete animation behavior in elidex-css-a
 | Spec section | Step | Branch | Touch | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | CSS Transforms 1 §9 | Pair transform lists in order | none, padding, compatible prefix, first incompatible suffix | interpolate_transform_lists | all list shapes | authored keyframes and restyles |
-| CSS Transforms 2 §§12.3, 14 | Select primitive | matrix pair, normalized axes equal/different, zero angles | interpolate_function and list pairing | matrix and rotation families | parsed transform functions |
+| CSS Transforms 1 §7.2 and CSS Transforms 2 §§12.2–12.3, 14 | Select primitive | translate, scale, rotation derivatives, matrix pair, tiny and null axes, zero angles | shared axis normalization, interpolate_function and list pairing | 2D and 3D derivatives | parsed transform functions |
 | CSS Transforms 1 §§11–11.2.3 | Classify and combine affine matrices | scale sign, rotation wrap, residual components, singular endpoint | transform_math and discrete consumer | 2D stages | matrix or affine matrix3d |
-| CSS Transforms 2 §§13–13.1.3 | Decompose, combine and recompose | perspective, skew, scale, translation, quaternion, failed normalization or inversion | shared 4×4 math | all five components | matrix3d or rotation conversion |
+| CSS Transforms 1 §11 and CSS Transforms 2 §§13–13.1.3 | Validate original endpoints, decompose, combine and recompose | full 4×4 singularity, independent decomposition failure, perspective, skew, scale, translation, quaternion | shared matrix pair operation | all five components | matrix3d or rotation conversion |
 | CSS Transitions 1 §3, Web Animations 1 §5.2 | Consume a non-interpolable pair | normal transition eligibility and discrete keyframe switch | detection and sampling | both consumers | restyle or registered keyframes |
 
 Section anchors for the algorithms were checked with webref at the planning base. [List interpolation](https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms) · [2D matrices](https://drafts.csswg.org/css-transforms-1/#matrix-interpolation) · [3D matrices](https://drafts.csswg.org/css-transforms-2/#matrix-interpolation) · [Primitive dispatch](https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions).
