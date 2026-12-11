@@ -425,7 +425,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         // unclonable here.  Each wrapper carries an
         // engine-bridge `Wasm{Module,Instance,Memory,Table,Global,Func}`
         // handle whose `WasmStoreHandle` clone (F1 D-ii) belongs to the
-        // owning agent's store (§4.1).  None of the six is
+        // owning agent's store (WebAssembly JS API §4.1).  None of the six is
         // `[Transferable]`.  Instance / Memory / Table / Global are not
         // `[Serializable]` either, so HTML StructuredSerializeInternal
         // step 21 rejects them as platform objects; the exported function
