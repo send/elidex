@@ -351,10 +351,13 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check required for `<select>`: considers placeholder option rule.
+/// Check whether a required select is missing a selection.
 ///
-/// HTML §4.10.5.3.11: A select is `value_missing` if required and the value
-/// is empty, or the first option is a placeholder (value="") and is selected.
+/// HTML §4.10.7: a required select is missing if no option is selected or
+/// its only selected option is the placeholder label option. That placeholder
+/// is the first option, with an empty value, at display size 1 and with no
+/// intervening optgroup. This check also flags a selected non-placeholder
+/// option when the control's value is empty.
 fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
     if !state.required {
         return;
@@ -363,7 +366,8 @@ fn check_required_select(validity: &mut ValidityState, state: &FormControlState)
         validity.value_missing = true;
         return;
     }
-    // Placeholder option rule: if the first option has value="" and is selected.
+    // This first-option check omits display size, optgroup ancestry, and
+    // whether another option is also selected.
     if state.selected_index == 0 {
         if let Some(first) = state.options.first() {
             if first.value.is_empty() {

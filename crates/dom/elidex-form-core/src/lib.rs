@@ -965,7 +965,9 @@ impl FormControlState {
     /// Parse `<select>` element attributes.
     fn from_select_element(attrs: &Attributes) -> Self {
         let multiple = attrs.contains("multiple");
-        // HTML spec §4.10.5: default size is 4 for multiple, 1 for single.
+        // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
+        // display size defaults to 4 with multiple and 1 otherwise. Rust parsing
+        // below also rejects " 3" (#11-form-numeric-attr-html-integer-parsing).
         let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
