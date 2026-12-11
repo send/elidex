@@ -92,24 +92,22 @@ pub fn recompose_2d(d: &Decomposed2d) -> [f64; 6] {
 /// Linearly interpolate two `Decomposed2d` values.
 #[must_use]
 pub fn interpolate_decomposed(a: &Decomposed2d, b: &Decomposed2d, t: f64) -> Decomposed2d {
-    fn lerp(a: f64, b: f64, t: f64) -> f64 {
-        a + (b - a) * t
-    }
-    // CSS Transforms L1 S12: rotation uses shortest-path interpolation.
-    let mut angle_diff = b.rotate - a.rotate;
+    // Choose the equivalent end angle along the shortest path.
+    let angle_diff = b.rotate - a.rotate;
+    let mut end_angle = b.rotate;
     if angle_diff > std::f64::consts::PI {
-        angle_diff -= 2.0 * std::f64::consts::PI;
+        end_angle -= std::f64::consts::TAU;
     } else if angle_diff < -std::f64::consts::PI {
-        angle_diff += 2.0 * std::f64::consts::PI;
+        end_angle += std::f64::consts::TAU;
     }
 
     let result = Decomposed2d {
-        translate_x: lerp(a.translate_x, b.translate_x, t),
-        translate_y: lerp(a.translate_y, b.translate_y, t),
-        rotate: a.rotate + angle_diff * t,
-        scale_x: lerp(a.scale_x, b.scale_x, t),
-        scale_y: lerp(a.scale_y, b.scale_y, t),
-        skew: lerp(a.skew, b.skew, t),
+        translate_x: crate::weighted_sum(a.translate_x, b.translate_x, t),
+        translate_y: crate::weighted_sum(a.translate_y, b.translate_y, t),
+        rotate: crate::weighted_sum(a.rotate, end_angle, t),
+        scale_x: crate::weighted_sum(a.scale_x, b.scale_x, t),
+        scale_y: crate::weighted_sum(a.scale_y, b.scale_y, t),
+        skew: crate::weighted_sum(a.skew, b.skew, t),
     };
     debug_assert!(
         result.translate_x.is_finite()

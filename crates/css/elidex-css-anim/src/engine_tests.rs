@@ -3,6 +3,9 @@ use crate::instance::TransitionInstance;
 use crate::timing::TimingFunction;
 use elidex_plugin::{CssValue, LengthUnit};
 
+#[path = "weighted_sample_tests.rs"]
+mod weighted_sample_tests;
+
 #[test]
 fn backwards_fill_skips_jump_start_until_active_start() {
     use crate::style::{AnimationFillMode, IterationCount, PlayState};

@@ -6,7 +6,7 @@
 use elidex_plugin::transform_math::{
     decompose_2d, interpolate_decomposed, project_to_2d, recompose_2d, IDENTITY_4X4,
 };
-use elidex_plugin::{CssColor, CssValue, TransformFunction};
+use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
 
 /// Interpolate between two CSS values at progress `t` (0.0..=1.0).
 ///
@@ -35,7 +35,7 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
     match (from, to) {
         // Number ↔ Number
         (CssValue::Number(a), CssValue::Number(b)) => {
-            let n = lerp64(f64::from(*a), f64::from(*b), t);
+            let n = weighted_sum(f64::from(*a), f64::from(*b), t);
             // CSS Values 4 §5.2.1: ties round toward positive infinity.
             let n = if matches!(property, "order" | "z-index") {
                 let floor = n.floor();
@@ -97,16 +97,12 @@ fn discrete(from: &CssValue, to: &CssValue, t: f64) -> CssValue {
     }
 }
 
-/// Linear interpolation: `a + (b - a) * t`.
+/// Combine endpoints before converting the weighted result to binary32.
 ///
 /// Returns `a` if the result is not finite (NaN or infinity), which can
 /// happen when inputs are NaN or extreme values near `f32::MAX` overflow.
 fn lerp(a: f32, b: f32, t: f64) -> f32 {
-    output_number(lerp64(f64::from(a), f64::from(b), t), a)
-}
-
-fn lerp64(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
+    output_number(weighted_sum(f64::from(a), f64::from(b), t), a)
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -136,10 +132,10 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
     let to_g = f64::from(to.g) * to_alpha;
     let to_b = f64::from(to.b) * to_alpha;
     // Interpolate in premultiplied space
-    let alpha = lerp64(from_alpha, to_alpha, t);
-    let red = lerp64(from_r, to_r, t);
-    let green = lerp64(from_g, to_g, t);
-    let blue = lerp64(from_b, to_b, t);
+    let alpha = weighted_sum(from_alpha, to_alpha, t);
+    let red = weighted_sum(from_r, to_r, t);
+    let green = weighted_sum(from_g, to_g, t);
+    let blue = weighted_sum(from_b, to_b, t);
     // Un-premultiply
     if alpha < 1e-3 {
         CssColor::new(0, 0, 0, 0)
@@ -352,8 +348,12 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
             TransformFunction::Rotate3d(ax, ay, az, ad),
             TransformFunction::Rotate3d(bx, by, bz, bd),
         ) => {
-            // CSS Transforms L2: rotate3d interpolation lerps axis and angle
-            let lf = |a: f64, b: f64| a + (b - a) * t;
+            // CSS Transforms 2 §14 compares normalized axes. Distinct axes with
+            // two nonzero angles require matrix interpolation. Otherwise interpolate
+            // the angle on the nonzero-angle axis (Z when both angles are zero).
+            // Blending raw axes here is a known deviation tracked by
+            // #11-css-transform-matrix-rotation-interpolation.
+            let lf = |a, b| weighted_sum(a, b, t);
             TransformFunction::Rotate3d(lf(*ax, *bx), lf(*ay, *by), lf(*az, *bz), lerp(*ad, *bd, t))
         }
         (TransformFunction::Scale(asx, asy), TransformFunction::Scale(bsx, bsy)) => {
@@ -384,17 +384,21 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
         }
+        // CSS Transforms 2 §14 routes both matrix() and matrix3d() through
+        // matrix decomposition, interpolation and recomposition. The two loops
+        // below blend coefficients directly, which can shrink a rotating basis.
+        // #11-css-transform-matrix-rotation-interpolation tracks both cases.
         (TransformFunction::Matrix(am), TransformFunction::Matrix(bm)) => {
             let mut m = [0.0; 6];
             for i in 0..6 {
-                m[i] = am[i] + (bm[i] - am[i]) * t;
+                m[i] = weighted_sum(am[i], bm[i], t);
             }
             TransformFunction::Matrix(m)
         }
         (TransformFunction::Matrix3d(am), TransformFunction::Matrix3d(bm)) => {
             let mut m = [0.0; 16];
             for i in 0..16 {
-                m[i] = am[i] + (bm[i] - am[i]) * t;
+                m[i] = weighted_sum(am[i], bm[i], t);
             }
             TransformFunction::Matrix3d(m)
         }
@@ -444,6 +448,49 @@ fn lerp_css_value(a: &CssValue, b: &CssValue, t: f64) -> CssValue {
 mod tests {
     use super::*;
     use elidex_plugin::LengthUnit;
+
+    #[test]
+    fn weighted_angle_in_matching_rotate3d() {
+        let rotation = |angle| TransformFunction::Rotate3d(0.0, 0.0, 1.0, angle);
+        let TransformFunction::Rotate3d(x, y, z, angle) = interpolate_function(
+            &rotation(1.0),
+            &rotation(2.0_f32.powi(-54)),
+            1.0_f64.next_down(),
+        ) else {
+            panic!("expected matching rotate3d functions to produce rotate3d");
+        };
+        assert_eq!([x, y, z], [0.0, 0.0, 1.0]);
+        assert_eq!(angle.to_bits(), 0x2540_0000);
+    }
+
+    #[test]
+    fn weighted_translation_in_matching_matrices() {
+        let check = |translation: fn(f64) -> TransformFunction| {
+            let start = translation(1.0);
+            let end = translation(2.0_f64.powi(-54));
+            let expected = translation(3.0 * 2.0_f64.powi(-54));
+            assert_eq!(
+                interpolate_function(&start, &end, 1.0_f64.next_down()),
+                expected
+            );
+        };
+        check(|x| {
+            let mut m = elidex_plugin::transform_math::IDENTITY;
+            m[4] = x;
+            TransformFunction::Matrix(m)
+        });
+        check(|x| {
+            let mut m = IDENTITY_4X4;
+            m[12] = x;
+            TransformFunction::Matrix3d(m)
+        });
+    }
+
+    #[test]
+    fn weighted_output_preserves_subnormals_and_handles_overflow() {
+        assert_eq!(lerp(0.0, f32::from_bits(2), 0.5).to_bits(), 1);
+        assert_eq!(lerp(0.0, f32::MAX, 2.0), 0.0);
+    }
 
     #[test]
     fn interpolate_numbers() {
