@@ -519,3 +519,44 @@ fn bridge_send_sync_marker() {
     assert_send_sync::<LiveRangeBridge>();
     assert_send_sync::<LiveRangeRegistry>();
 }
+
+/// `#11-live-range-bridge-wide-sibling-index` (reported-index facet; the
+/// slot stays open for the `Remove.descendants` snapshot, which
+/// `#11-capped-child-reader-width` PR-1 closes): past `MAX_ANCESTOR_DEPTH`
+/// preceding siblings, `remove_child` and `insert_before` still report the
+/// child's index, so a live range after it shifts (DOM §5.6 *live range
+/// pre-remove steps* 6-7, §4.2.3 *insert* step 5). A boundary at exactly that
+/// index is not "greater than" it and stays, which pins the reported index
+/// itself, not just its being present.
+#[test]
+fn wide_parent_remove_and_insert_shift_live_range_offsets() {
+    let wide = elidex_ecs::MAX_ANCESTOR_DEPTH + 5;
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let children: Vec<_> = (0..wide).map(|_| elem(&mut dom, "span")).collect();
+    assert!(dom.insert_children_before(parent, &children, None));
+    let (mut reg, bridge) = LiveRangeRegistry::new_pair();
+    dom.set_mutation_dispatcher(crate::range::make_range_only_test_dispatcher(bridge));
+    let at = elidex_ecs::MAX_ANCESTOR_DEPTH + 1;
+    let register = |reg: &mut LiveRangeRegistry, start: usize, end: usize| {
+        let mut r = Range::new(parent);
+        r.set_start(parent, start);
+        r.set_end(parent, end);
+        reg.register(r)
+    };
+    let after = register(&mut reg, at + 2, at + 3);
+    let at_index = register(&mut reg, at, at);
+    let offsets = |reg: &mut LiveRangeRegistry, dom: &EcsDom, id| {
+        reg.with_range(id, dom, |range, _| (range.start_offset, range.end_offset))
+            .expect("range present")
+    };
+
+    assert!(dom.remove_child(parent, children[at]));
+    assert_eq!(offsets(&mut reg, &dom, after), (at + 1, at + 2));
+    assert_eq!(offsets(&mut reg, &dom, at_index), (at, at));
+
+    let extra = elem(&mut dom, "b");
+    assert!(dom.insert_before(parent, extra, children[at + 1]));
+    assert_eq!(offsets(&mut reg, &dom, after), (at + 2, at + 3));
+    assert_eq!(offsets(&mut reg, &dom, at_index), (at, at));
+}
