@@ -244,6 +244,20 @@ and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (
 
 Also at rev 2.4.7: the text-characterdata line (`dependency-order.md` §4 CharacterData row, v26 / v27; PM 1630, PM 1631): BX-3's generated text is a scalar producer, no ordering edge, the later lander adapts (§5.1, new row).
 
+**Step 4.5 on `efc802c0` (rev 2.4.8).** CRIT 0 / IMP 4 / MIN 3 (`handoff/layout/render-constructs-step45-efc802c0.md`), applied as the driver decided them (`render-constructs-prepush-25d7cd4d-decisions.md`, section "Step 4.5 on efc802c0", same directory). Sections are the memo's.
+
+| Item | What | Where |
+|---|---|---|
+| S45-1 | condition 2 is the ruling's text again ("After invalidation no old geometry or target is returned"), with no exception inside it | §4 condition 2; §2 I-phase × I-public |
+| S45-2 | no "last completed pass" output and no hit-time copy: the hit boundary is a geometry reader that, in the invalid window, brings layout up to date through the same entry the other geometry readers use, then answers. The memo had no such entry and the code has none (`layout_query.rs` reads `LayoutBox` as found; X01 is open), so BX-2's memo pins it: one entry shared with X01's script reads, its call in place of `lib.rs:278`, and with X01's owner which lands it first | §4 public-target row; §5 BX-2 Removes; §5.3 hit results, invalid-window list; §5.1 X01 row; §6 C-hit-stale |
+| S45-3 | the generation rule stays in `elidex-style` with no writer and calls G_pair; G_pair lives in the predicate module, whose crate the first creator picks; the paragraph is marked memo text | §4 "Home of the box relation" |
+| S45-4 | the creator rule at every party: BX-2 (whichever of the four lands first), the PM 1561 slot ("agreed with BX-3's and LC-1c2's memos"), (3′)'s home of that time, a creator line for the prerequisite PR, §7 proposal 8's fourth line; each form lands with its first caller | §5 BX-2, "Routed" (c); §5.1 PM 1510 slot row, replaced-origin slot row; §7 proposal 8 |
+| S45-5 | BX-2 is not neutral at the hit boundary: a removed element is no longer returned, named as the defect it fixes (`hit_test.rs:86` walks `root_entities()`) | §5 BX-2; §6 C-hit-stale, C-neutral |
+| S45-6 | the `find_roots` fallback under positive roots: no Document, no root; production parses create the Document; fixtures that lack one are BX-1's change | §5 BX-1 |
+| S45-7 | one term: "rendering root" = the Document entity the pass renders, identified by BX-1's root component | §5 "Routed" (c); §5 BX-1; §7 browsing-context row |
+
+**IMP-4 re-decided.** Rev 2.4.7 had the hit boundary answer from the last completed pass's output, owner-transferred, with a liveness / connectedness check, as an exception inside condition 2. Step 4.5 found that this made an exception to a user-approved ruling condition (PM 1410, condition 2; S45-1) and needed a hit-time copy of laid-out data with no home, writer or owner in the §4 table (S45-2). The driver's new decision keeps condition 2 as the ruling wrote it and makes the hit boundary a geometry reader that flushes through the shared entry: no copied state (Concurrency by ownership: the main thread stays the single writer, the reader asks for the phase), no side-store (Ideal over pragmatic), and the hit target is what is rendered now. `lib.rs:278`'s re-prepare stays BX-2's to remove; the flush replaces it.
+
 ### §8.1 Settled (record only)
 
 Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
