@@ -314,23 +314,39 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
 
 fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOption {
     let attrs = dom.world().get::<&Attributes>(entity).ok();
-    let text = option_text(dom, entity);
-    let value = attrs
-        .as_ref()
-        .and_then(|a| a.get("value").map(DomString::from))
-        .unwrap_or_else(|| text.clone());
+    let value = option_value_string(dom, entity);
     let disabled = attrs.as_ref().is_some_and(|a| a.contains("disabled"));
     let selected = attrs.as_ref().is_some_and(|a| a.contains("selected"));
     SelectOption {
-        text: attrs
-            .as_ref()
-            .and_then(|a| a.get("label"))
-            .filter(|label| !label.is_empty())
-            .map_or_else(|| text.to_scalar().into_owned(), str::to_owned),
+        entity,
+        text: display_label(dom, entity),
         value,
         disabled,
         group,
         selected,
+    }
+}
+
+/// HTML §15.5.16 uses image alternatives when rendering the fallback label.
+fn display_label(dom: &EcsDom, option: Entity) -> String {
+    dom.get_attribute(option, "label")
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| html_aware_text(dom, option, true).to_scalar().into_owned())
+}
+
+pub(super) fn refresh_display_label(dom: &EcsDom, node: Entity) {
+    let Some(select) = find_option_select(dom, node) else {
+        return;
+    };
+    let Ok(mut state) = dom.world().get::<&mut FormControlState>(select) else {
+        return;
+    };
+    if let Some(option) = state
+        .options
+        .iter_mut()
+        .find(|option| option.entity == node)
+    {
+        option.text = display_label(dom, node);
     }
 }
 
@@ -340,6 +356,10 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
 /// whitespace is removed, and internal runs of whitespace are collapsed to a single space.
 #[must_use]
 pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
+    html_aware_text(dom, entity, false)
+}
+
+fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString {
     let mut units = Vec::new();
     let mut pending = dom.child_list_uncapped(entity);
     pending.reverse();
@@ -360,7 +380,14 @@ pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
                 dom.namespace_of(node),
                 elidex_ecs::Namespace::Html | elidex_ecs::Namespace::Svg
             ),
-            Some("img") => dom.is_html_namespace(node),
+            Some("img") if dom.is_html_namespace(node) => {
+                if include_alt {
+                    if let Ok(attrs) = dom.world().get::<&Attributes>(node) {
+                        units.extend(attrs.get("alt").unwrap_or_default().encode_utf16());
+                    }
+                }
+                true
+            }
             _ => false,
         });
         if !ignored {

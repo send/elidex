@@ -453,6 +453,8 @@ fn select_required_placeholder() {
         selected_index: 0,
         value: String::new().into(),
         options: vec![crate::SelectOption {
+            entity: elidex_ecs::EcsDom::new()
+                .create_element_ownerless_fixture("option", Attributes::default()),
             text: "-- Select --".into(),
             value: String::new().into(),
             disabled: false,

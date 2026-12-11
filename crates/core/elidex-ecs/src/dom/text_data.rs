@@ -10,16 +10,20 @@ impl EcsDom {
     /// DOM child text content: join authored Text children in tree order.
     #[must_use]
     pub fn child_text_content(&self, parent: Entity) -> DomString {
-        let mut text = DomString::default();
+        let mut units = Vec::new();
+        self.extend_child_text(parent, &mut units);
+        DomString::from_units(units)
+    }
+
+    fn extend_child_text(&self, parent: Entity, units: &mut impl Extend<u16>) {
         for child in self.child_list_uncapped(parent) {
             if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
                 continue;
             }
             if let Ok(data) = self.world.get::<&TextContent>(child) {
-                text.push(&data.0);
+                units.extend(data.0.units());
             }
         }
-        text
     }
 
     /// Replace an entire Text payload and notify live ranges of its new length.
@@ -81,5 +85,38 @@ impl EcsDom {
             count_utf16,
             new_data_len_utf16,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct CountUnits(usize);
+
+    impl Extend<u16> for CountUnits {
+        fn extend<T: IntoIterator<Item = u16>>(&mut self, units: T) {
+            self.0 += units.into_iter().count();
+        }
+    }
+
+    #[test]
+    fn child_text_visits_each_unit_once_with_an_unpaired_prefix() {
+        for count in [32, 64, 128] {
+            let mut dom = EcsDom::new();
+            let parent = dom.create_document_root();
+            let mut expected = vec![0xd800];
+            expected.extend(std::iter::repeat_n(65, count));
+            expected.extend([0xd83d, 0xde00]);
+            for &unit in &expected {
+                let node = dom.create_text_ownerless_fixture(DomString::from_units(vec![unit]));
+                assert!(dom.append_child(parent, node));
+            }
+            let mut writes = CountUnits::default();
+            dom.extend_child_text(parent, &mut writes);
+            assert_eq!(writes.0, count + 3);
+            assert!(dom.child_text_content(parent).units().eq(expected));
+        }
     }
 }

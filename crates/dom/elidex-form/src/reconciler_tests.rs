@@ -40,6 +40,42 @@ fn with_fcs<R>(dom: &EcsDom, entity: Entity, f: impl FnOnce(&FormControlState) -
 }
 
 #[test]
+fn option_label_changes_update_only_the_rendered_label() {
+    let (mut dom, select) = setup("select", &[]);
+    for name in ["first", "second"] {
+        let option = dom.create_element_ownerless_fixture("option", Attributes::default());
+        dom.set_attribute(option, "label", "initial");
+        let text = dom.create_text_ownerless_fixture(name);
+        assert!(dom.append_child(option, text));
+        assert!(dom.append_child(select, option));
+    }
+    crate::init_form_controls(&mut dom);
+    crate::select_option(
+        &mut dom.world().get::<&mut FormControlState>(select).unwrap(),
+        1,
+    );
+    let option = dom.child_list_uncapped(select)[1];
+    for (label, expected) in [
+        (Some("updated"), "updated"),
+        (Some(""), "second"),
+        (Some("again"), "again"),
+        (None, "second"),
+    ] {
+        if let Some(value) = label {
+            dom.set_attribute(option, "label", value);
+        } else {
+            dom.remove_attribute(option, "label");
+        }
+        with_fcs(&dom, select, |s| {
+            assert_eq!(s.options[1].text, expected);
+            assert_eq!(s.selected_index, 1);
+            assert!(s.options[1].selected);
+            assert_eq!(s.value, "second");
+        });
+    }
+}
+
+#[test]
 fn e1_set_name_attribute_reflects_to_fcs() {
     let (mut dom, e) = setup("input", &[]);
     assert!(dom.set_attribute(e, "name", "q").did_set);

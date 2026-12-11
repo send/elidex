@@ -330,6 +330,8 @@ impl FormControlKind {
 /// An option within a `<select>` element.
 #[derive(Clone, Debug)]
 pub struct SelectOption {
+    /// The option element represented by this entry in the select state.
+    pub entity: elidex_ecs::Entity,
     /// The display text for this option.
     pub text: String,
     /// The value attribute (defaults to text if not set).

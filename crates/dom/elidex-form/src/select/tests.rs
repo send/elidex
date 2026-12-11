@@ -43,9 +43,22 @@ fn option_generated_text_and_display_label_are_separate_from_value() {
     init_select_options(&dom, select, &mut state);
     assert_eq!(state.options[0].text, "Display");
     assert_eq!(state.value, "Red");
-    dom.set_attribute(option, "label", "");
+}
+
+#[test]
+fn display_fallback_includes_image_alt_only_for_rendering() {
+    let (mut dom, select) = make_select_dom();
+    let option = dom.first_child_with_tag(select, "option").unwrap();
+    dom.remove_attribute(option, "value");
+    let img = dom.create_element_ownerless_fixture("img", Attributes::default());
+    dom.set_attribute(img, "alt", " image ");
+    assert!(dom.append_child(option, img));
+    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, select, &mut state);
-    assert_eq!(state.options[0].text, "Red");
+    assert_eq!(state.options[0].text, "Red image");
+    assert_eq!(option_text(&dom, option), "Red");
+    assert_eq!(option_value_string(&dom, option), "Red");
+    assert_eq!(state.value, "Red");
 }
 
 #[test]

@@ -460,12 +460,14 @@ fn hidden_input_is_submittable() {
 
 #[test]
 fn select_multiple_submits_all_selected() {
+    let mut dom = EcsDom::new();
     let mut state = FormControlState::default();
     state.kind = FormControlKind::Select;
     state.name = "colors".to_string();
     state.multiple = true;
     state.options = vec![
         crate::SelectOption {
+            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
             text: "R".into(),
             value: "r".into(),
             disabled: false,
@@ -473,6 +475,7 @@ fn select_multiple_submits_all_selected() {
             selected: true,
         },
         crate::SelectOption {
+            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
             text: "G".into(),
             value: "g".into(),
             disabled: false,
@@ -480,6 +483,7 @@ fn select_multiple_submits_all_selected() {
             selected: false,
         },
         crate::SelectOption {
+            entity: dom.create_element_ownerless_fixture("option", Attributes::default()),
             text: "B".into(),
             value: "b".into(),
             disabled: false,
