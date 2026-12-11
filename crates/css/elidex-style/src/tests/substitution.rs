@@ -385,6 +385,28 @@ fn pending_flex_members_retain_the_original_rank() {
 }
 
 #[test]
+fn authored_font_family_reparses_through_its_receiving_grammar() {
+    for (declarations, expected) in [
+        ("font-family:'A,B', serif", vec!["A,B", "serif"]),
+        (
+            "--names:'A,B', serif; font-family:var(--names)",
+            vec!["A,B", "serif"],
+        ),
+        (
+            "font-family:Child; font-family:f(g(a,b)), serif",
+            vec!["Child"],
+        ),
+        (
+            "--bad:f(g(a,b)), serif; font-family:Child; font-family:var(--bad)",
+            vec!["Parent"],
+        ),
+    ] {
+        let css = format!("body {{font-family:Parent}} div {{{declarations}}}");
+        assert_eq!(resolve_single(&css).2.font_family, expected, "{css}");
+    }
+}
+
+#[test]
 fn receiving_grammars_match_direct_declarations() {
     for (property, value) in [
         ("font-family", "'Courier New', monospace"),
