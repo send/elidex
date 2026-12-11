@@ -173,7 +173,8 @@ impl VmInner {
     /// The shared per-iteration step of the dedicated-worker loop
     /// (`worker_thread.rs`) and both service-worker pumps (`sw_thread.rs`), so
     /// no loop re-spells the sequence (HTML §8.1.7.3: run a task, then a
-    /// microtask checkpoint).
+    /// microtask checkpoint — `drain_tasks` runs one after each task; the
+    /// following `drain_microtasks` is the checkpoint when no task ran).
     pub(crate) fn pump_once(&mut self) {
         self.drain_tasks();
         self.drain_microtasks();
