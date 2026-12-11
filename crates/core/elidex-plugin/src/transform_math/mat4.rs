@@ -131,6 +131,10 @@ pub fn determinant_4x4(m: &[f64; 16]) -> f64 {
         - d * (e * (j * o - k * n) - f * (i * o - k * mn) + g * (i * n - j * mn))
 }
 
+pub(super) fn lift([a, b, c, d, tx, ty]: [f64; 6]) -> [f64; 16] {
+    [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.]
+}
+
 /// Convert a single `TransformFunction` to a 4x4 matrix.
 #[allow(clippy::many_single_char_names)]
 pub(super) fn function_to_4x4(
@@ -176,16 +180,7 @@ pub(super) fn function_to_4x4(
         TransformFunction::Skew(ax, ay) => skew_4x4(*ax, *ay),
         TransformFunction::SkewX(ax) => skew_4x4(*ax, 0.0),
         TransformFunction::SkewY(ay) => skew_4x4(0.0, *ay),
-        TransformFunction::Matrix(m) => {
-            // Embed 2D affine [a,b,c,d,e,f] into 4x4
-            let [a, b, c, d, e, f] = *m;
-            [
-                a, b, 0.0, 0.0, //
-                c, d, 0.0, 0.0, //
-                0.0, 0.0, 1.0, 0.0, //
-                e, f, 0.0, 1.0,
-            ]
-        }
+        TransformFunction::Matrix(m) => lift(*m),
         TransformFunction::Matrix3d(m) => *m,
         TransformFunction::PerspectiveFunc(d) => perspective_4x4(f64::from(*d)),
     }

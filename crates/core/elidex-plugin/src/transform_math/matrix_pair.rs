@@ -1,4 +1,5 @@
 //! Explicit matrix interpolation (CSS Transforms 1 §11 and Transforms 2 §13).
+use super::mat4::lift;
 use super::{
     decompose_2d, interpolate_decomposed, mul_4x4, recompose_2d, Decomposed2d, IDENTITY_4X4,
 };
@@ -58,12 +59,7 @@ fn matrix(f: &TransformFunction) -> Option<[f64; 16]> {
     }
 }
 
-fn lift([a, b, c, d, tx, ty]: [f64; 6]) -> [f64; 16] {
-    [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.]
-}
-
-// Pivoted elimination on the stored rows (CSS columns). The same operation
-// checks original rank and solves the transposed perspective equation.
+// Solve the transposed perspective equation using pivoted elimination.
 fn solve(m: [f64; 16], mut rhs: [f64; 4]) -> Option<[f64; 4]> {
     let mut rows: [[f64; 4]; 4] = std::array::from_fn(|i| std::array::from_fn(|j| m[4 * i + j]));
     for col in 0..4 {
@@ -122,7 +118,9 @@ fn subtract_projection(v: &mut [f64; 3], axis: [f64; 3]) -> f64 {
 
 impl Spatial {
     fn new(mut matrix: [f64; 16]) -> Option<Self> {
-        solve(matrix, [0.; 4])?;
+        if super::rank::spatial_sign(&matrix).is_eq() {
+            return None;
+        }
         let homogeneous = matrix[15];
         if homogeneous == 0. {
             return None;
@@ -338,7 +336,9 @@ mod tests {
         near(sample(small, IDENTITY_4X4, 0.5)[10], 0.5 + 0.5e-14);
         let mut reflect = IDENTITY_4X4;
         reflect[0] = -1.;
-        near(sample(reflect, IDENTITY_4X4, 0.5)[0], 0.);
+        let mid = sample(reflect, IDENTITY_4X4, 0.5);
+        assert_eq!(&mid[..4], &[0.; 4]);
+        assert_eq!(&mid[4..8], &[0., 1., 0., 0.]);
     }
 
     #[test]
@@ -346,12 +346,13 @@ mod tests {
         let mut end = IDENTITY_4X4;
         end[4] = 3.;
         end[5] = 4.;
-        end[12] = 8.;
+        end[13] = 8.;
         // The second column has magnitude 5 and unit direction (0.6,0.8).
         // At halfway its scale is 3 and its residual column is (0.3,0.9).
         let mid = sample(IDENTITY_4X4, end, 0.5);
         near(mid[4], 0.9);
         near(mid[5], 2.7);
-        near(mid[12], 4.);
+        near(mid[12], 1.2);
+        near(mid[13], 3.6);
     }
 }

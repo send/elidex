@@ -25,22 +25,41 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
 
 #[test]
 fn singular_matrix_keyframes_switch_the_complete_value() {
-    let singular = "matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,1,0,0,1)";
-    let identity = "matrix(1,0,0,1,0,0)";
-    for (a, b) in [(singular, identity), (identity, singular)] {
-        let rule = format!("from {{transform:{a}}} to {{transform:{b}}}");
-        for (t, expected) in [(0.499, a), (0.5, b)] {
-            let result = sample(&rule, t).transform;
-            assert_eq!(result.len(), 1);
-            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&result[0]);
-            let mut reference = elidex_plugin::transform_math::IDENTITY_4X4;
-            if expected == singular {
-                reference[3] = 1.;
-                reference[12] = 1.;
+    for (singular, coefficients) in singular_matrices() {
+        let identity = "matrix(1,0,0,1,0,0)";
+        for (a, b) in [(singular, identity), (identity, singular)] {
+            let rule = format!("from {{transform:{a}}} to {{transform:{b}}}");
+            for (t, expected) in [(0.499, a), (0.5, b)] {
+                let result = sample(&rule, t).transform;
+                assert_eq!(result.len(), 1);
+                let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&result[0]);
+                let reference = if expected == singular {
+                    coefficients
+                } else {
+                    elidex_plugin::transform_math::IDENTITY_4X4
+                };
+                assert_eq!(matrix, reference);
             }
-            assert_eq!(matrix, reference);
         }
     }
+}
+
+pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 3] {
+    let mut duplicate = elidex_plugin::transform_math::IDENTITY_4X4;
+    duplicate[3] = 1.;
+    duplicate[12] = 1.;
+    let mut proportional = duplicate;
+    proportional[12] = 49.;
+    proportional[15] = 49.;
+    let mut affine = elidex_plugin::transform_math::IDENTITY_4X4;
+    affine[1] = 3.;
+    affine[4] = 7.;
+    affine[5] = 21.;
+    [
+        ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,1,0,0,1)", duplicate),
+        ("matrix(1,3,7,21,0,0)", affine),
+        ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,49,0,0,49)", proportional),
+    ]
 }
 
 #[test]

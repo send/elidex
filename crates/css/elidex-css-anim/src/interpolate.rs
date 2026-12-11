@@ -251,11 +251,11 @@ pub fn is_animatable(property: &str) -> bool {
 
 /// Interpolate two transform function lists.
 ///
-/// CSS Transforms L1 §9:
-/// 1. If both lists have the same length and matching function types,
-///    interpolate each function's numeric parameters individually.
-/// 2. Otherwise, convert both to 2D matrices, decompose, interpolate
-///    decomposed values, and recompose.
+/// CSS Transforms 2 §14 combines explicit matrix functions through matrix
+/// decomposition. A non-invertible endpoint makes the property pair discrete
+/// (CSS Transforms 1 §11). Other matching functions interpolate by parameter.
+/// Incompatible lists currently use whole-list 2D projection. The list-pairing
+/// plan (PR 3) owns §9's compatible prefix and unprojected matrix suffix.
 fn interpolate_transform_lists(
     from: &[TransformFunction],
     to: &[TransformFunction],

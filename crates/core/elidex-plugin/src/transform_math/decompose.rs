@@ -18,11 +18,11 @@ pub fn decompose_2d([a, b, c, d, translate_x, translate_y]: [f64; 6]) -> Option<
     if sx == 0.0 || sy == 0.0 {
         return None;
     }
-    let det = (a / sx) * (d / sy) - (b / sx) * (c / sy);
-    if det == 0.0 {
+    let orientation = super::rank::affine_sign([[a, b], [c, d]]);
+    if orientation.is_eq() {
         return None;
     }
-    if det < 0.0 {
+    if orientation.is_lt() {
         if a < d {
             sx = -sx;
         } else {
@@ -87,7 +87,7 @@ pub fn recompose_2d(factors: &Decomposed2d) -> [f64; 6] {
         (yx * cos + yy * sin) * factors.scale_x,
         (xy * cos - xx * sin) * factors.scale_y,
         (yy * cos - yx * sin) * factors.scale_y,
-        factors.translate_x,
-        factors.translate_y,
+        xx * factors.translate_x + xy * factors.translate_y,
+        yx * factors.translate_x + yy * factors.translate_y,
     ]
 }
