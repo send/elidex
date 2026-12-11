@@ -260,6 +260,15 @@ Also at rev 2.4.7: the text-characterdata line (`dependency-order.md` §4 Charac
 
 **Step 4.5 on `aad4168b` and `a1427653` (rev 2.4.8 / 2.4.9, driver).** N5 (`handoff/layout/render-constructs-step45-aad4168b.md`): N5-1 → PM 1740 (§5.1 X01 row, §5.3, §7 proposal 11); N5-2 header and the S45-5 row; N5-3 C-roots (BX-1's display-list change); N5-4 Routed (c) caller list; N5-5 C-teardown; N5-6 revision list; N5-7 the rendering root's Document. N6 (`…-step45-a1427653.md`): N6-1 "the entry that publishes layout (the frame's function)" at four sites, "names no such entry" removed; N6-2 "the other side's owner", "X01 (FU-4)"; N6-3 header fold-in and this block; N6-4 the S45-2 row; N6-5 BX-1 row and C-roots owner; N6-6 "until BX-3"; N6-7 "a box-only entity not yet reclaimed" (the ruling's words read so that an element's own `LayoutBox` stays X01's defect — reported to the PM).
 
+**Pre-push /code-review round 2 on `f0431c6b` (rev 2.4.10).** IMP 6 / nit 0 (`handoff/layout/render-constructs-prepush-f0431c6b.md`). Items 3–6 applied as the driver decided them; items 1–2 (R's base case and Text members; R's replaced clause against IBP I1) change ruling text of PM 1600 2″-a: 1–2 with the PM. Sections are the memo's.
+
+| Item | What | Where |
+|---|---|---|
+| 3 | one entry publishes layout: `re_render`'s frame, the initial build (`pipeline.rs:378-387`, its own `layout_tree` call at the base) and the paged path become callers of the one function (PM 1740; One issue, one way); paged layout is a mode of it; each call's content is the creating side's memo's | §4 "Box construction is a phase of every entry"; §6 C-window |
+| 4 | the predicate module identifies the rendering root through one accessor: `EcsDom::document_root()` (`dom/mod.rs:532`) until BX-1, whose root component changes the accessor's body, not the module; the browsing-context slot later picks which Document; no edge. Memo text; which slice creates the module is unchanged | §5 "Routed" (c); §7 browsing-context row |
+| 5 | BX-1's second named change: a removed element is no longer laid out (`find_roots`, `layout/mod.rs:450-455`), so its `LayoutBox` keeps old connected geometry for the seam's fallback (`geometry.rs:256-261`) and the scroll extent (`content/scroll.rs:133-141`). Receiver `#11-layout-box-retained-after-display-none` (PM 1561): the cell is "passes once fixed", no edge — PM 1561 orders that slot before BX-2 only, and its plan already states the "drops out of the flat tree" case | §5 BX-1; §6 C-roots |
+| 6 | the rendering root (the Document) is a box member and the box root, as `layout_root`'s "Document root" branch (`layout/mod.rs:517-527`); it is the one member without `ComputedStyle`; `<html>` stays a non-root | §4 table (`BoxRelation`, member style) and the member paragraph; §5.4; §6 C-root |
+
 ### §8.1 Settled (record only)
 
 Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
