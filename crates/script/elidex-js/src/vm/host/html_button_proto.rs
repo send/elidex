@@ -277,7 +277,10 @@ button_string_attr!(
     "formTarget"
 );
 
-// type — enumerated, defaults to "submit".  HTML §4.10.6.
+// HTML §4.10.6: missing and invalid types select Auto. Without command or
+// commandfor and outside a select parent, Auto returns "submit"; otherwise
+// it returns "button". This getter always returns "submit" for Auto
+// (#11-button-type-auto-state).
 fn native_button_get_type(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

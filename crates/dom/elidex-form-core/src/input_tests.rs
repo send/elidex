@@ -555,8 +555,8 @@ fn resolve_input_list_returns_none_for_password_type() {
 
 #[test]
 fn resolve_input_list_returns_none_for_button_types() {
-    // image is grouped with the button-typed exclusions per spec
-    // ("button"-state inputs in the HTML §4.10.5 type-state table).
+    // HTML §4.10.5 excludes list in each of the Submit Button, Reset Button,
+    // Button and Image Button states.
     for ty in ["submit", "reset", "button", "image"] {
         let mut dom = EcsDom::new();
         let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, ty);

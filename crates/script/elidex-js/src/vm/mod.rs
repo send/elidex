@@ -1077,7 +1077,7 @@ pub(crate) struct VmInner {
     /// `#11-template-parser-content`).
     #[cfg(feature = "engine")]
     pub(crate) html_template_prototype: Option<ObjectId>,
-    /// `HTMLDataListElement.prototype` (HTML §4.10.10).  Carries the
+    /// `HTMLDataListElement.prototype` (HTML §4.10.8). Carries the
     /// `[SameObject]` `options` HTMLCollection of descendant
     /// `<option>` elements.
     #[cfg(feature = "engine")]

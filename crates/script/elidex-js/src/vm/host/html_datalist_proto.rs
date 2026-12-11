@@ -44,7 +44,7 @@ impl VmInner {
     }
 
     /// Allocate (or return cached) `<datalist>.options` HTMLCollection
-    /// wrapper.  HTML §4.10.10 mandates `[SameObject]`.
+    /// wrapper. HTML §4.10.8 requires `[SameObject]`.
     pub(crate) fn alloc_or_cached_datalist_options(&mut self, owner: Entity) -> ObjectId {
         self.intern_wrapper(
             WrapperKey::entity(owner, WrapperKind::DatalistOptions),

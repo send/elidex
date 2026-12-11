@@ -111,9 +111,8 @@ fn request_submit_no_submitter_fires_submit_then_formdata() {
 }
 
 // E-3 — requestSubmit(button) propagates the submitter into the
-// submit event.  `<button>` created via `createElement` defaults to
-// `type=submit` per HTML §4.10.6 (FormControlKind::SubmitButton),
-// no explicit type setter needed.
+// submit event. Under HTML §4.10.6 this button is in Auto: it has no
+// command or commandfor and its parent is a form, so it is a submit button.
 #[test]
 fn request_submit_with_valid_submitter_propagates_to_event() {
     let out = run("var f = document.createElement('form'); \
