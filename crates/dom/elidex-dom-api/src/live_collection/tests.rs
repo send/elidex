@@ -835,11 +835,9 @@ fn selected_options_listbox_size_gt_one_no_implicit_default() {
 
 #[test]
 fn selected_options_size_zero_falls_to_implicit_default() {
-    // `size="0"` is invalid per HTML; display size defaults to
-    // 1 for non-multiple selects, so implicit default still
-    // applies.  Mirrors `elidex_form::init_select_options`'s
-    // `state.size <= 1` gate after the parsed value falls back
-    // to the missing-default of 1.
+    // HTML §4.10.7 parses size="0" as display size 0, so the display-size-1
+    // fallback does not apply. This test records the collection's current
+    // fallback to 1 (#11-form-numeric-attr-html-integer-parsing).
     let mut dom = EcsDom::new();
     let mut s_attrs = Attributes::default();
     s_attrs.set("size", "0");
