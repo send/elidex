@@ -768,7 +768,10 @@ pub(super) fn native_html_element_get_style(
 /// a new (`[NewObject]`) wrapper for `element`, which CSSOM §7.2 step 6
 /// makes a live `CSSStyleProperties` with its computed and readonly flags
 /// set; here it is the read-only Computed-source wrapper, whose reads
-/// resolve `element`'s values at each access.  The `pseudoElt` arg is
+/// resolve `element`'s values at each access.  That wrapper is branded
+/// `CSSStyleDeclaration`, not the `CSSStyleProperties` interface the IDL
+/// names — a defect against CSSOM §7.2 whose receiver is slot
+/// `#11-cssstyleproperties-interface`.  The `pseudoElt` arg is
 /// accepted but ignored.  CSSOM §7.2
 /// step 3 applies only when `pseudoElt` is provided, is not the empty
 /// string and starts with a colon: it is then parsed as a
