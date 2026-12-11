@@ -346,7 +346,7 @@ pub(crate) fn convert_value_to_number(state: &FormControlState) -> Option<f64> {
 }
 
 /// "Convert a string to a number" for the `min` / `max` content
-/// attributes and the value-derived step base (HTML §4.10.5.3.7).  The
+/// attributes (HTML §4.10.5.3.7) and the step base (§4.10.5.3.8). The
 /// numeric states use the permissive floating-point rules the spec
 /// specifies for those attributes; the date/time states use the
 /// per-type microsyntax conversion.
@@ -386,9 +386,9 @@ pub(crate) fn allowed_value_step(state: &FormControlState) -> Option<f64> {
     }
 }
 
-/// HTML "step base" (§4.10.5.3.7 "The `min` and `max` attributes"):
-/// `min` content attribute → `value` content attribute
-/// (`default_value`) → the type's default step base → `0`.
+/// HTML §4.10.5.3.8, "The `step` attribute": use the first convertible
+/// content attribute in the order `min`, then `value` (`default_value`).
+/// Otherwise use the type's default step base, or zero if none is defined.
 ///
 /// Only the week state defines a non-zero default step base
 /// (−259 200 000 ms, the Monday starting 1970-W01); every other state

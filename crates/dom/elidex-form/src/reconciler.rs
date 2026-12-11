@@ -122,7 +122,7 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
 
 /// HTML §4.10.5.1.13 continuous Range correction: when a **grid-affecting**
 /// attribute changes (`min`/`max`/`step`, or the `value` content attribute
-/// that serves as the step base when `min` is absent — §4.10.5.3.7), a
+/// when it supplies the step base under HTML §4.10.5.3.8), a
 /// Range control "must" re-clamp/snap its value.  This is stated
 /// unconditionally (NOT part of the value-sanitization trigger set, and NOT
 /// gated on the dirty flag — a slider cannot represent an out-of-range /
@@ -199,7 +199,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         // every `value` attribute mutation INCLUDING while the dirty
         // value flag suppresses the IDL `value` update — otherwise
         // anything reading the step base off this field (`input.rs`
-        // `step_base`, §4.10.5.3.7) sees a stale base for a dirty input
+        // `step_base`, §4.10.5.3.8) sees a stale base for a dirty input
         // whose `value` attribute was later changed.  `<textarea>` /
         // `<select>` / `<output>` take their default value from child
         // text content, NOT a `value` attribute, so their
@@ -219,8 +219,9 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         }
         if fcs.dirty_value {
             // Dirty: the live value is suppressed (dirty-value-flag), but
-            // for a Range control the `value` content attribute is the step
-            // base when `min` is absent (§4.10.5.3.7) — so changing it can
+            // for a Range control a convertible `value` content attribute
+            // supplies the step base if `min` is missing or fails conversion
+            // (§4.10.5.3.8). Changing the attribute can therefore
             // shift the step grid under the dirty value and leave it off-grid.
             // Range must continuously correct that (§4.10.5.1.13).
             recorrect_range(&mut fcs);
