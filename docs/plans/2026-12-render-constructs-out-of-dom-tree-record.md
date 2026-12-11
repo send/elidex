@@ -221,7 +221,28 @@ and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (
 
 **Final focused check on `f7036350` (rev 2.4.4).** CRIT 0 / IMP 1 / MIN 5. NF3-3 (C-a11y-labelledby-hidden wording), NF3-4 (the visited-origin removal in "One reconciler per fact" and the BX-3 row), NF3-5 (C-replaced-gen: the instance check is slice 5's), NF3-6 (header clause for rev 2.4.2) applied. NF3-1 (the predicate's inputs cannot see a `display: none` ancestor) and NF3-2 (element and pair forms) are held for the architect's ruling on 2′'s wording (PM, 2026-12-06). NF3-1 / NF3-2 applied at rev 2.4.5 per PM 1600 (`rulings/2026-12-06-box-generation-predicate-forms-and-inputs.md` r1: 2″ replaces 2′, item 7 added): §5 "Routed", (c) rewritten to 2″-a (R, the element form, the pair form; the suppression in R), 2″-b (five input sources; the walking caller passes the parent's R, the style walk R = false under `none`), 2″-c (callers per form), 2″-d (LC-1c2's question) and item 7; §4 replacedness row, "The box", the `display: none` item and the outcome key; the LC-1 counter reader; §3 Pseudo 4 §4.1 row; §5.1 replaced-origin slot row ((2″), (3′) read as R's clause, (7)) and LC-1 row; §7 proposal 8 (third line), the defer row and the §7 intro (v25); header.
 
-**Focused check on `fdce1560` (rev 2.4.6).** CRIT 0 / IMP 0 / MIN 5; NF3-1 … NF3-6 applied. N4-1 (§3 Lists 3 §4.5 row: receiver LC-1c2's memo), N4-2 (replaced descendants' counters: rung-2 reading, §5 "Routed" (c)), N4-3 (header and §5.1 slot row: "one function of the module"), N4-4 (box construction's own-box omission added to the element form's callers, §5 "Routed" (c); routed (c) is the authoritative caller list by 2″-c), N4-5 (§7 proposal 8: `box_generation` takes the parent's R) applied by the driver. Plan-review converged: no CRIT or IMP open.
+**Focused check on `fdce1560` (rev 2.4.5; its fixes are rev 2.4.6, `52ee0cf8`).** CRIT 0 / IMP 0 / MIN 5. The check found NF3-1 … NF3-6 applied (rev 2.4.4 and 2.4.5). Its five MINs: N4-1 (§3 Lists 3 §4.5 row: receiver LC-1c2's memo), N4-2 (replaced descendants' counters: rung-2 reading, §5 "Routed" (c)), N4-3 (header and §5.1 slot row: "one function of the module"), N4-4 (box construction's own-box omission added to the element form's callers, §5 "Routed" (c); routed (c) is the authoritative caller list by 2″-c), N4-5 (§7 proposal 8: `box_generation` takes the parent's R), all applied in rev 2.4.6 by the driver. Plan-review converged: no CRIT or IMP open.
+
+**Pre-push /code-review xhigh on `25d7cd4d` (rev 2.4.7).** IMP 5 / nit 9 (`handoff/layout/render-constructs-prepush-25d7cd4d.md`), applied as the driver decided them (`…-decisions.md`, same directory; PM 1733 resume). Sections are the memo's.
+
+| Item | What | Where |
+|---|---|---|
+| IMP-1 | the visited-origin removal is resolution's (the pair's content) only; the style stage removes the pair's style only from holders a completed pass did not visit (R3 F2) | §2 I-writer × I-source |
+| IMP-2 | the predicate module is created by the first slice that lands with a caller (the PM 1561 slot's PR or BX-2) with R and G_el, BX-3 adds G_pair; that slice's memo picks the crate, agreed with BX-3's and LC-1c2's; forbidden form (y) meanwhile. Memo text only: the items of PM 1595 and PM 1600 are unchanged | §5 "Routed" (c); §5 BX-2; §5.1 PM 1510 slot row, replaced-origin slot row ((3′)'s "home of that time") |
+| IMP-3 | BX-1 defines roots positively (document roots by a component query), so the parentless W2 wrapper is never a root; C-roots' BX-1 part is the roots | §2 I-author × I-node, I-window × I-node; §5 BX-1; §6 C-roots; §7 browsing-context row |
+| IMP-4 | the re-prepare in `PipelineResult::hit_test` (`elidex-shell/src/lib.rs:278` at `78c34407`) is BX-2's to remove; a hit reads the last completed pass's output and drops an entity that is not alive or not connected | §2 I-phase × I-public; §4 public-target row, condition 2; §5 BX-2 Removes; §5.3 hit results, invalid-window list; §6 C-neutral, new C-hit-stale |
+| IMP-5 | "zero versions" = DOM-tree versions (`inclusive_descendants_version`) and dispatcher events | §2 I-author; §5 BX-5; §6 C-window |
+| nit 6 | the hoisted fixup visits exactly the parents dispatch reached | §5.4; §6 C-window sub-cases |
+| nit 7 | both walks drop the completion signal today (`walk.rs:382-385`, `generated_content.rs:166`); resolution's structural-stop detection to BX-3 | §4 "One reconciler per fact"; §5 "Routed" (f) |
+| nit 8 | the pair's own `display: none` | §6 C-idem |
+| nit 9 | CSSOM §7.2 step 3's conditions and step 3.2 in the host comment. The `CSSOMString?` conversion's receiver: not written (no ledger slot names it; reported to the driver) | `elidex-js/src/vm/host/css_style_declaration.rs` doc of `native_window_get_computed_style`; §4 (the `getComputedStyle` reader) |
+| nit 10 | K7's full path; the stale base remarks dropped; §9 revision range | §1.3 K7; §9 |
+| nit 11 | header revision SHAs (rev 2.3 = `11ef2a61`, rev 2.4.6 = `52ee0cf8`); fold-in clauses for 2.4.4, 2.4.6, 2.4.7; the 2.4.6 block above | header; this file |
+| nit 12 | `walk.rs:185-200`; `names.rs:120-123`; `grid.rs:247` labelled by commit; `collect.rs:293` | §4 the `display: none` item; §5 BX-3; §6 C-reprepare; §5.1 line-box row |
+| nit 13 | LC-1's element side asks G_el or R per 2″-d; one root term ("the rendering root") | §5 "Routed" (c); §5.1 LC-1 row; §4 "Other readers of the pair" |
+| nit 14 | the generation rule's code stays in `elidex-style` with no writer; box construction writes under its capability | §4 "Home of the box relation" |
+
+Also at rev 2.4.7: the text-characterdata line (`dependency-order.md` §4 CharacterData row, v26 / v27; PM 1630, PM 1631): BX-3's generated text is a scalar producer, no ordering edge, the later lander adapts (§5.1, new row).
 
 ### §8.1 Settled (record only)
 
