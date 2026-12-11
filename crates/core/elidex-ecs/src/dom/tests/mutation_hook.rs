@@ -577,13 +577,9 @@ fn index_in_parent_counts_past_max_ancestor_depth_siblings() {
     let mut dom = EcsDom::new();
     let parent = elem(&mut dom, "div");
     let n = MAX_ANCESTOR_DEPTH + 2;
-    let mut last = None;
-    for _ in 0..n {
-        let child = elem(&mut dom, "span");
-        assert!(dom.append_child(parent, child));
-        last = Some(child);
-    }
-    let last = last.unwrap();
+    let children: Vec<_> = (0..n).map(|_| elem(&mut dom, "span")).collect();
+    assert!(dom.insert_children_before(parent, &children, None));
+    let last = children[n - 1];
     assert_eq!(dom.index_in_parent(last), Some(n - 1));
 
     let events = install_mock(&mut dom);
