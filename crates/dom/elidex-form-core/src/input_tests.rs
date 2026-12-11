@@ -616,9 +616,8 @@ fn resolve_input_list_ignores_stale_form_control_state_when_attr_excludes() {
 #[test]
 fn resolve_input_list_returns_none_for_image_type() {
     // R2 regression: the HTML §4.10.5 applicability table excludes Image Button even
-    // though `FormControlKind::from_type_str("image")` falls back
-    // to `TextInput` (pre-existing FormControlKind coverage gap).
-    // The attribute-direct check correctly excludes it.
+    // though `from_type_str` maps `image` to TextInput
+    // (#11-input-type-keyword-state-mapping). The raw keyword check excludes it.
     let mut dom = EcsDom::new();
     let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, "image");
     assert_eq!(resolve_input_list(&dom, input), None);

@@ -809,12 +809,8 @@ fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &str) -> bool {
 ///
 /// The `type` attribute defaults to the Text state when missing (HTML §4.10.5).
 ///
-/// Exclusion set is matched against the spec text directly (rather than
-/// routed through [`FormControlKind`]) because `from_type_str` collapses
-/// `"image"` (and the unmodeled `"month"` / `"week"` / `"time"`) onto
-/// `TextInput` — that fallback is harmless for the applicable types but
-/// would incorrectly admit `<input type="image">` if the predicate was
-/// gated on `FormControlKind::list_applies`.
+/// The raw keyword check excludes Image Button even though `from_type_str`
+/// misclassifies `image` as TextInput (`#11-input-type-keyword-state-mapping`).
 fn input_list_applies_to_type(dom: &EcsDom, input_entity: Entity) -> bool {
     let Ok(attrs) = dom.world().get::<&Attributes>(input_entity) else {
         return true;

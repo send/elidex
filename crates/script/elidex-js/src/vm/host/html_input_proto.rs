@@ -34,17 +34,18 @@
 //!   The setter leaves the selector's state bit stale
 //!   (`#11-input-live-pseudo-state-elementstate-reconciliation`).
 //!
-//! Read-only:
-//! - `type`, `form`, `files` (null stub), `labels` (snapshot),
-//!   `list` (the resolved datalist wrapper, or null).
+//! `type` has a getter and setter. `form`, `labels` and `list` have getters;
+//! `list` wraps the resolved datalist or returns null. The `files` getter returns
+//! an empty FileList even outside File Upload, where HTML §4.10.5.4 requires null.
+//! The VM also omits the files setter (`#11-input-files-idl-applicability`).
 //!
 //! Methods:
 //! - `select()` — selects all (text controls).
 //! - `setSelectionRange(start, end, dir?)` — text controls.
 //! - `setRangeText(replacement, start?, end?, mode?)` — text
 //!   controls; uses `elidex_form::selection`-flavoured replace.
-//! - `stepUp(n?)` / `stepDown(n?)` — number/range; throw
-//!   `InvalidStateError` for other types.
+//! - `stepUp(n?)` / `stepDown(n?)` apply to Number, Range, Date, Month, Week,
+//!   Time and Local Date and Time (HTML §4.10.5, applicability table).
 //! - `showPicker()` — `NotSupportedError` stub
 //!   (`#11-show-picker`).
 //!
@@ -918,28 +919,11 @@ fn native_input_get_files(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // FileAPI integration (slot `#11-file-api` Phase 3).  Returns a
-    // real per-instance FileList wrapper (NOT null) per HTML
-    // §4.10.5.4 — `input.files` is an empty FileList when no files
-    // are staged, never null while the input remains a `type=file`.
-    //
-    // Identity-stable via the unified wrapper store keyed by
-    // `WrapperKey::object(input_id, FileList)`: repeated reads of
-    // `input.files` return the same `ObjectId` per spec `[SameObject]`
-    // semantics.
-    //
-    // **Always empty for now** — shell-side file picker UI integration
-    // (the "staged files" Vec on the FormControlState) is deferred to
-    // slot `#11-input-file-shell-staging` (re-eval with `elidex-shell`
-    // UI milestone, post M4-12).  The wrapper itself is allocated +
-    // cached eagerly so framework code that polls `input.files.length`
-    // observes a stable identity even before any file is staged, and
-    // so that DataTransfer.files / DataTransferItemList tests can use
-    // the same cache once Phase 5 wires those sites.
-    // Brand-check first (rejects non-input receivers); the
-    // wrapper's own `ObjectId` is the cache key for SameObject
-    // identity (NOT the backing Entity — the wrapper is the
-    // observable JS-side identity).
+    // HTML §4.10.5.4 requires null outside File Upload. The VM checks the
+    // receiver but skips the type check (#11-input-files-idl-applicability).
+    // For File Upload, identity must stay stable until the selected files change.
+    // The VM caches an empty FileList per input wrapper; picker integration is
+    // tracked separately (#11-input-file-shell-staging).
     let _entity = require_input_receiver(ctx, this, "files")?;
     let JsValue::Object(input_id) = this else {
         unreachable!("require_input_receiver returned Ok for non-Object this")

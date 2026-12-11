@@ -109,7 +109,7 @@ pub(super) fn trace_work_list(
         super::super::host::file_reader::FileReaderSideData,
     >,
     // `#11-wrapper-identity-seam` — unified wrapper-identity store.
-    // The `<input type=file>.files` FileList `[SameObject]` cache lives
+    // The `input.files` wrapper cache lives
     // here keyed by `WrapperKey::object(input_id, FileList)`: when the
     // HTMLInputElement `HostObject` is marked, its cached FileList must
     // be marked too (`MarkAgent::ViaOwnerTrace`) — otherwise the entry
@@ -549,7 +549,7 @@ pub(super) fn trace_work_list(
             | ObjectKind::BigIntWrapper(_)
             | ObjectKind::SymbolWrapper(_) => {}
             // `HostObject` itself carries no inline ObjectId, but the
-            // `<input type=file>.files` `[SameObject]` cache uses the
+            // `input.files` wrapper cache uses the
             // input wrapper's ObjectId as key — fan out so the cached
             // FileList survives across GC even when JS has dropped
             // its direct reference.  HashMap::get is O(1) and the map

@@ -240,7 +240,9 @@ impl FormControlKind {
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
-    /// HTML §4.10.5 defaults missing and invalid input types to Text. In §4.10.6,
+    /// HTML §4.10.5 defaults missing and invalid input types to Text. The input
+    /// branch delegates to [`Self::from_type_str`], including its keyword mapping
+    /// defect (`#11-input-type-keyword-state-mapping`). In HTML §4.10.6,
     /// a button defaults to Auto: it submits only without command or commandfor
     /// and with a parent other than select (including no parent). This classifier
     /// always maps Auto to SubmitButton (`#11-button-type-auto-state`).
@@ -264,7 +266,9 @@ impl FormControlKind {
 
     /// Parse an input type string to a `FormControlKind`.
     ///
-    /// HTML §4.10.5 assigns the Text state to an unknown input type keyword.
+    /// HTML §4.10.5 defaults unknown keywords to Text and defines Image Button for `image`.
+    /// This helper maps invalid `select-one` and `textarea` to Select and TextArea,
+    /// and valid `image` to TextInput (`#11-input-type-keyword-state-mapping`).
     #[must_use]
     pub fn from_type_str(s: &str) -> Self {
         match s {
@@ -915,7 +919,8 @@ impl FormControlState {
     /// Parse `<button>` element attributes.
     ///
     /// Per HTML §4.10.6: `<button>` reflects `name` and `value` content attributes.
-    /// A button contributes its name and value when it is the submitter.
+    /// HTML §4.10.22.4 skips disabled buttons, buttons other than the submitter,
+    /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
         let kind = FormControlKind::from_tag_and_type_attr("button", attrs.get("type"))
