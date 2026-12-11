@@ -201,14 +201,14 @@ mod tests {
     }
 
     #[test]
-    fn textarea_strips_leading_newline() {
+    fn textarea_initialization_retains_dom_created_leading_newline() {
         let mut dom = EcsDom::new();
         let ta = dom.create_element_ownerless_fixture("textarea", Attributes::default());
         let text_node = dom.create_text_ownerless_fixture("\nHello");
         let _ = dom.append_child(ta, text_node);
         init_form_controls(&mut dom);
         let state = dom.world().get::<&FormControlState>(ta).unwrap();
-        assert_eq!(state.value, "Hello");
+        assert_eq!(state.value, "\nHello");
     }
 
     #[test]

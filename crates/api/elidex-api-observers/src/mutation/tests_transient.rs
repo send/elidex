@@ -444,7 +444,7 @@ fn notify_collapse_old_value_union_is_order_independent() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: Some("class".to_string()),
-        old_value: Some("old".to_string().into()),
+        old_value: Some("old".into()),
     };
     assert!(reg.notify(&dom, &record));
     let records = reg.take_records(id);

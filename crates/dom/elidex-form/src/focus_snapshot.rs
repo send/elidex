@@ -500,8 +500,8 @@ mod tests {
                 .insert_one(
                     marked,
                     FocusValueSnapshot {
-                        first_focus: "kept".to_string().into(),
-                        user_change_from: Some("kept-mark".to_string().into()),
+                        first_focus: "kept".into(),
+                        user_change_from: Some("kept-mark".into()),
                     },
                 )
                 .unwrap();

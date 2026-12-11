@@ -680,7 +680,7 @@ mod tests {
         ScrollIntoView
             .invoke(
                 child,
-                &[JsValue::String("end".to_string().into())],
+                &[JsValue::String("end".into())],
                 &mut session,
                 &mut dom,
             )

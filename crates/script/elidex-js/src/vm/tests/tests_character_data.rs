@@ -518,6 +518,9 @@ fn character_data_keeps_units_through_clone_splice_and_observation() {
         globalThis.saved = null;
         globalThis.callback = new MutationObserver(function(rs) { if (saved === null) globalThis.saved = rs; });
         callback.observe(t, {characterData: true, characterDataOldValue: true});
+        globalThis.hidden = null;
+        const maskedCallback = new MutationObserver(function(rs) { if (hidden === null) globalThis.hidden = rs; });
+        maskedCallback.observe(t, {characterData: true});
         const observed = new MutationObserver(() => {});
         const masked = new MutationObserver(() => {});
         observed.observe(t, {characterDataOldValue: true});
@@ -528,6 +531,7 @@ fn character_data_keeps_units_through_clone_splice_and_observation() {
         const pair = t.data;
         t.insertData(1, 'B');
         const r = observed.takeRecords(), m = masked.takeRecords();
+        copy.charCodeAt(0) === 0xD800 && copy.charCodeAt(1) === 65 && copy.charCodeAt(2) === 0xDC00 &&
         copy === '\uD800A\uDC00' && pair === '\uD800\uDC00' &&
         t.data === '\uD800B\uDC00' && t.substringData(0,1) === '\uD800' &&
         r.length === 3 && r[0].oldValue === '' && r[1].oldValue === copy &&
@@ -539,7 +543,9 @@ fn character_data_keeps_units_through_clone_splice_and_observation() {
     let result = vm
         .eval(
             r"saved.length === 3 && saved[0].oldValue === '' &&
-        saved[1].oldValue === '\uD800A\uDC00' && saved[2].oldValue === '\uD800\uDC00'",
+        saved[1].oldValue === '\uD800A\uDC00' && saved[2].oldValue === '\uD800\uDC00' &&
+        hidden.length === 3 && hidden[0].oldValue === null && hidden[1].oldValue === null &&
+        hidden[2].oldValue === null",
         )
         .unwrap();
     assert!(matches!(result, JsValue::Boolean(true)));

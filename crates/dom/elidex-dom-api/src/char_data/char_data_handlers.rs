@@ -63,12 +63,8 @@ pub fn utf16_len(s: &str) -> usize {
 /// string. Returns `None` if `utf16_offset` exceeds the string's UTF-16
 /// length or lands in the middle of a surrogate pair.
 ///
-/// Currently used by [`Range`](crate::Range) for boundary-point math
-/// where a `None` result is tolerated via `.unwrap_or(s.len())`. The
-/// CharacterData splice methods route through `apply_replace_data`
-/// (→ `EcsDom::replace_text_data` / `replace_comment_data`) instead,
-/// because they must accept mid-surrogate offsets per the WHATWG DOM
-/// "replace data" algorithm (§4.10), which operates on UTF-16 code units.
+/// Range and CharacterData use code-unit offsets directly on DOMString
+/// payloads, including offsets between the halves of a surrogate pair.
 pub fn utf16_to_byte_offset(s: &str, utf16_offset: usize) -> Option<usize> {
     let mut utf16_pos = 0;
     for (byte_pos, ch) in s.char_indices() {

@@ -663,7 +663,8 @@ impl FormControlState {
     }
 
     pub fn set_dom_value(&mut self, text: elidex_plugin::DomString) {
-        let old = self.value.clone(); // step 1: oldValue
+        // HTML §4.10.11 compares textarea API values after newline normalization.
+        let old_api_value = self.api_value();
         self.value = text; // step 2
         self.dirty_value = true; // step 3
         self.settle_value(); // step 4 (sanitize) + bounds clamp
@@ -676,7 +677,7 @@ impl FormControlState {
                              // set, which excludes email/number): those controls have an editing
                              // cursor even though their `selectionStart` getter does not apply, so
                              // a stale `cursor_pos` would mis-place the next typed character.
-        if self.value != old && self.kind.has_selectable_text() {
+        if self.kind.has_selectable_text() && self.api_value() != old_api_value {
             self.move_text_cursor_to(self.value().len());
         }
     }

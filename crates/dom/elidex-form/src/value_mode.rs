@@ -224,7 +224,7 @@ mod tests {
         // but the mirror diverged (the reconciler value-arm never ran).
         {
             let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-            state.default_value = "stale".to_string().into();
+            state.default_value = "stale".into();
         }
         assert!(dom.set_attribute(e, "type", "text").did_set); // → value mode
         with_fcs(&dom, e, |s| {

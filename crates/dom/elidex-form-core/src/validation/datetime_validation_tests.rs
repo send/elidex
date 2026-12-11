@@ -238,7 +238,7 @@ fn number_step_cancellation_not_mismatch() {
     // old crude `% step` tolerance could have flagged it.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "16.001".to_string().into(),
+        value: "16.001".into(),
         min: Some("16".to_string()),
         step: Some("0.001".to_string()),
         ..FormControlState::default()

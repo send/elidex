@@ -748,7 +748,7 @@ fn multiple_toggle_does_not_resanitize_non_email() {
     let (mut dom, e) = setup("input", &[("type", "text")]);
     {
         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.value = "a\nb".to_string().into(); // direct set bypasses sanitize
+        state.value = "a\nb".into(); // direct set bypasses sanitize
     }
     assert!(dom.set_attribute(e, "multiple", "").did_set);
     with_fcs(&dom, e, |s| {

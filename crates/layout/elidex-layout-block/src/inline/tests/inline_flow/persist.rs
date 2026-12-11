@@ -138,9 +138,7 @@ fn persists_pseudo_element_flow() {
     };
     let _ = dom.world_mut().insert_one(pseudo, pseudo_style);
     let _ = dom.world_mut().insert_one(pseudo, PseudoElementMarker);
-    let _ = dom
-        .world_mut()
-        .insert_one(pseudo, TextContent("AB".to_string().into()));
+    let _ = dom.world_mut().insert_one(pseudo, TextContent("AB".into()));
     dom.append_child(parent, pseudo);
 
     let children = dom.composed_children(parent);

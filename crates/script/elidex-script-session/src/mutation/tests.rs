@@ -871,15 +871,8 @@ fn replace_child_fragment_old_not_child_is_failure() {
 fn apply_replace_data_text_records_old_value() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
-    let record = super::apply_replace_data(
-        &mut dom,
-        text,
-        0,
-        5,
-        &"X".into(),
-        "hello".to_string().into(),
-    )
-    .expect("Text node yields a record");
+    let record = super::apply_replace_data(&mut dom, text, 0, 5, &"X".into(), "hello".into())
+        .expect("Text node yields a record");
     assert_eq!(record.kind, MutationKind::CharacterData);
     assert_eq!(record.target, text);
     assert_eq!(record.old_value, Some("hello".into()));
@@ -890,15 +883,8 @@ fn apply_replace_data_text_records_old_value() {
 fn apply_replace_data_comment_records_old_value() {
     let mut dom = EcsDom::new();
     let comment = dom.create_comment_ownerless_fixture("hello");
-    let record = super::apply_replace_data(
-        &mut dom,
-        comment,
-        0,
-        5,
-        &"X".into(),
-        "hello".to_string().into(),
-    )
-    .expect("Comment node yields a record");
+    let record = super::apply_replace_data(&mut dom, comment, 0, 5, &"X".into(), "hello".into())
+        .expect("Comment node yields a record");
     assert_eq!(record.kind, MutationKind::CharacterData);
     assert_eq!(record.target, comment);
     assert_eq!(record.old_value, Some("hello".into()));
@@ -909,15 +895,8 @@ fn apply_replace_data_comment_records_old_value() {
 fn apply_replace_data_mid_splice() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
-    let record = super::apply_replace_data(
-        &mut dom,
-        text,
-        1,
-        3,
-        &"XY".into(),
-        "hello".to_string().into(),
-    )
-    .expect("Text node yields a record");
+    let record = super::apply_replace_data(&mut dom, text, 1, 3, &"XY".into(), "hello".into())
+        .expect("Text node yields a record");
     assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "hXYo");
 }
@@ -927,15 +906,8 @@ fn apply_replace_data_append_shape() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
     // appendData shape: (len, 0, "!").
-    let record = super::apply_replace_data(
-        &mut dom,
-        text,
-        5,
-        0,
-        &"!".into(),
-        "hello".to_string().into(),
-    )
-    .expect("Text node yields a record");
+    let record = super::apply_replace_data(&mut dom, text, 5, 0, &"!".into(), "hello".into())
+        .expect("Text node yields a record");
     assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "hello!");
 }
