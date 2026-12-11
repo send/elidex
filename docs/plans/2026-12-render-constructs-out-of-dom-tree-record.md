@@ -282,7 +282,7 @@ Also at rev 2.4.7: the text-characterdata line (`dependency-order.md` §4 Charac
 | N7-6 | BX-1 row: a requirement on the PM 1561 slot's plan, not a fact; record: the unreached-element sentence in its own row, the 1–2 intro updated | §5 BX-1; this record's round-2 block |
 | N7-7 | IBP: what was read (I1, `:244-245`, `:1214`; spec-fixed content sources `:1216-1224`) and what was not (F4's row `:1174`, the final home) | §4 replacedness row |
 
-With the architect, not applied: N7-2 (paged), N7-4 count / G_el, N7-8, N7-9.
+PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2; `rulings/2026-12-12-box-generation-predicate-cause-homes.md` r1 for N7-4's count and G_el's condition, N7-8, N7-9; `dependency-order.md` v39) applied in the commit after `4152490b` — where: paged is a separate entry that does not publish; two rules (one entry publishes layout; box construction is a phase of every caller that runs layout); the paged exit invalidates the screen pass and the box relation's view, style generation included; overwrite receiver `#11-paged-layout-overwrites-shared-components` → §4 entry paragraph; §5 BX-2 row; §5.1 L1 reader-projection row and X01 row; §5.3 hit results and invalid-window list; §5.4 hoist; §6 C-window (paged-exit sub-case), C-reprepare; §7 new slot row and proposal 11; header. The predicate as parts M, S, C, R and three forms, count out of the invariant, M in G_pair and G_text, S(Text) empty today, item 7 restated → §5 "Routed" (c); §5.1 replaced-origin slot row (1), (2″), (3′), (7); §4 replacedness row, member paragraph, pseudo-box item; §7 replaced-origin row and proposal note; header.
 
 ### §8.1 Settled (record only)
 
