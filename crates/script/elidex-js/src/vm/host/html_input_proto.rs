@@ -866,14 +866,9 @@ fn native_input_set_type(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
     let s = ctx.vm.strings.get_utf8(sid);
-    // HTML §4.10.5 "type attribute changes state": the entire type-change
-    // algorithm (kind update + value-mode migration steps 1–3 + value
-    // sanitization steps 6–9, all in `elidex-form`) runs canonically in the
-    // `FormControlReconciler` off this `set_attribute("type")` mutation —
-    // the single canonical type-change site.  The IDL setter is pure
-    // marshalling; it must NOT re-run the migration inline (One-issue-one-
-    // way), and `from_tag_and_type_attr` in the reconciler is more correct
-    // than `from_type_str` here (it distinguishes `<button>` types).
+    // Write the type attribute; the form reconciler handles value-mode migration,
+    // kind changes, value sanitization and selection transitions (HTML §4.10.5).
+    // The missing radio-group update is tracked by #11-input-type-change-radio-group.
     super::element_attrs::attr_set(ctx, entity, "type", &s);
     Ok(JsValue::Undefined)
 }
