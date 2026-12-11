@@ -42,16 +42,12 @@ impl FormControlReconciler {
         match *event {
             MutationEvent::Insert { node, parent, .. } => {
                 handle_insert(node, dom);
-                sync_textarea_children(dom, parent);
-                crate::select::refresh_ancestor_labels(dom, Some(parent));
+                sync_child_text(dom, parent);
             }
-            MutationEvent::Remove { parent, .. } => {
-                sync_textarea_children(dom, parent);
-                crate::select::refresh_ancestor_labels(dom, Some(parent));
-            }
+            MutationEvent::Remove { parent, .. } => sync_child_text(dom, parent),
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
                 if let Some(parent) = dom.get_parent(node) {
-                    sync_textarea_children(dom, parent);
+                    sync_child_text(dom, parent);
                 }
             }
             MutationEvent::AttributeChange {
@@ -68,7 +64,8 @@ impl FormControlReconciler {
     }
 }
 
-fn sync_textarea_children(dom: &EcsDom, parent: Entity) {
+fn sync_child_text(dom: &EcsDom, parent: Entity) {
+    crate::select::refresh_ancestor_labels(dom, Some(parent));
     let Ok(mut state) = dom.world().get::<&mut FormControlState>(parent) else {
         return;
     };

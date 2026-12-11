@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn option_label_after_split_and_replace_data() {
+    let (mut dom, select) = setup("select", &[]);
+    let option = dom.create_element_ownerless_fixture("option", Attributes::default());
+    dom.set_attribute(option, "value", "submitted");
+    let text = dom.create_text_ownerless_fixture("ab");
+    assert!(dom.append_child(option, text));
+    assert!(dom.append_child(select, option));
+    crate::init_form_controls(&mut dom);
+    let check = |dom: &EcsDom, label: &str| {
+        with_fcs(dom, select, |state| {
+            assert_eq!(state.options[0].text, label);
+            assert!(state.options[0].selected);
+            assert_eq!(state.selected_index, 0);
+            assert_eq!(state.value, "submitted");
+        });
+    };
+    check(&dom, "ab");
+    let (tail, _) =
+        elidex_dom_api::char_data::split_text::split_text_at_offset(text, 1, &mut dom).unwrap();
+    check(&dom, "ab");
+    assert_eq!(dom.replace_text_data(tail, 0, 1, &"c".into()), Some(1));
+    check(&dom, "ac");
+}
+
+#[test]
 fn moving_a_subtree_refreshes_both_option_labels() {
     let (mut dom, select) = setup("select", &[]);
     let options = ["first", "second"].map(|value| {
