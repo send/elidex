@@ -1,17 +1,15 @@
 //! `HTMLDataListElement.prototype` intrinsic — per-tag prototype layer
-//! for `<datalist>` wrappers (HTML §4.10.10, slot
+//! for `<datalist>` wrappers (HTML §4.10.8, slot
 //! `#11-tags-T2d-interactive`).
 //!
-//! IDL surface (HTML §4.10.10):
+//! IDL surface (HTML §4.10.8):
 //! - `options` — `[SameObject]` HTMLCollection of descendant `<option>`
 //!   elements.  Reuses the existing `CollectionFilter::Options` filter
 //!   (same shape as `<select>.options`).  Identity is preserved per
 //!   `[SameObject]` by interning under `WrapperKind::DatalistOptions`.
 //!
-//! `<input>.list` back-reference is deferred to slot
-//! `#11-tags-T2d-input-list` (the `<input>.list` accessor still
-//! returns `null` from the existing stub at
-//! `html_input_proto.rs:913-921`).
+//! The input's `list` getter (HTML §4.10.5.4) wraps the datalist returned
+//! by `resolve_input_list`, or returns null if the resolver finds none.
 //!
 //! ## Layering
 //!

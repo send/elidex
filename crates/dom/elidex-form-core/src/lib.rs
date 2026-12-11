@@ -240,7 +240,7 @@ impl FormControlKind {
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
-    /// Spec defaults: HTML §4.10.5.1 (input → "text"), §4.10.6 (button
+    /// Spec defaults: HTML §4.10.5 (input → "text"), §4.10.6 (button
     /// → "submit").
     #[must_use]
     pub fn from_tag_and_type_attr(tag: &str, raw_value: Option<&str>) -> Option<Self> {
@@ -441,8 +441,10 @@ pub struct FormControlState {
     /// trigger `customError = false`.
     pub custom_validity_message: Option<String>,
     /// IDL-only `indeterminate` bit for `<input type=checkbox>`
-    /// (HTML §4.10.5, `#dom-input-indeterminate`). Independent of `checked`; observable
-    /// via the `:indeterminate` CSS pseudo-class once styling lands.
+    /// (HTML §4.10.5, `#dom-input-indeterminate`), independent of `checked`.
+    /// HTML §4.16.3 matches an indeterminate checkbox without `switch`.
+    /// The IDL setter updates this field but leaves the selector's state bit
+    /// stale (`#11-input-live-pseudo-state-elementstate-reconciliation`).
     pub indeterminate: bool,
 }
 

@@ -29,13 +29,14 @@
 //!   `default_value` in FormControlState).
 //! - `checked` / `defaultChecked` for checkbox/radio.
 //! - `indeterminate` round-trips through
-//!   `FormControlState.indeterminate` (HTML §4.10.5); a
-//!   JS-only IDL bit independent of `checked`, observable via the
-//!   `:indeterminate` CSS pseudo-class once styling lands.
+//!   `FormControlState.indeterminate` (HTML §4.10.5). For a checkbox without
+//!   `switch`, HTML §4.16.3 matches `:indeterminate` when this bit is true.
+//!   The setter leaves the selector's state bit stale
+//!   (`#11-input-live-pseudo-state-elementstate-reconciliation`).
 //!
 //! Read-only:
 //! - `type`, `form`, `files` (null stub), `labels` (snapshot),
-//!   `list` (null stub).
+//!   `list` (the resolved datalist wrapper, or null).
 //!
 //! Methods:
 //! - `select()` — selects all (text controls).
@@ -801,7 +802,7 @@ input_long_attr!(
 );
 
 // ---------------------------------------------------------------------------
-// type — enumerated keyword (default "text").  HTML §4.10.5.1
+// type — enumerated keyword (default "text").  HTML §4.10.5
 // ---------------------------------------------------------------------------
 
 const KNOWN_INPUT_TYPES: &[&str] = &[
@@ -848,7 +849,7 @@ fn native_input_get_type(
         // Echo the canonical lowercase form.
         raw.as_str()
     } else {
-        // Missing / invalid → "text" per HTML §4.10.5.1 default.
+        // Missing and invalid values default to the Text state (HTML §4.10.5).
         "text"
     };
     let sid = ctx.vm.strings.intern(canonical);
