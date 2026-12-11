@@ -253,9 +253,7 @@ pub(super) fn compile_nested_function(
     }
 
     // Ensure the function ends with a return.
-    if child_fc.bytecode.last() != Some(&(Op::Return as u8))
-        && child_fc.bytecode.last() != Some(&(Op::ReturnUndefined as u8))
-    {
+    if !child_fc.ends_with_return() {
         child_fc.emit(Op::ReturnUndefined);
     }
 
@@ -325,9 +323,7 @@ pub(super) fn compile_arrow_function(
                 super::stmt::compile_stmt(&mut child_fc, prog, analysis, func_scopes, stmt_id)?;
             }
             // Ensure block-body arrow ends with return.
-            if child_fc.bytecode.last() != Some(&(Op::Return as u8))
-                && child_fc.bytecode.last() != Some(&(Op::ReturnUndefined as u8))
-            {
+            if !child_fc.ends_with_return() {
                 child_fc.emit(Op::ReturnUndefined);
             }
         }

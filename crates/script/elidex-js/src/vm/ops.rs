@@ -254,8 +254,8 @@ impl VmInner {
                     }
                     return Ok(result);
                 }
-                // No @@toPrimitive → OrdinaryToPrimitive (§7.1.1 step 1.d →
-                // §7.1.1.1). Factored into a reusable method so
+                // No @@toPrimitive → ToPrimitive step 1.d calls
+                // OrdinaryToPrimitive (§7.1.1.1). Factored into a reusable method so
                 // `Date.prototype[Symbol.toPrimitive]` (§21.4.4.45 step 6) can
                 // invoke it directly, without re-checking @@toPrimitive (which
                 // would recurse back into this function).
@@ -409,7 +409,7 @@ impl VmInner {
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Convert a `JsValue` to a `PropertyKey`, preserving symbols (ECMA-262 §7.1.20 ToPropertyKey).
+    /// Convert a `JsValue` to a `PropertyKey`, preserving symbols (ECMA-262 ToPropertyKey, §7.1.21).
     pub(crate) fn make_property_key(&mut self, key: JsValue) -> Result<PropertyKey, VmError> {
         match key {
             JsValue::Symbol(sid) => Ok(PropertyKey::Symbol(sid)),
@@ -764,7 +764,7 @@ impl VmInner {
         };
 
         // GC safety: suppress GC during alloc_object. The instance is rooted
-        // via CallFrame.new_instance (JS) or this_value (JS) / Rust local (native)
+        // via CallFrame.new_instance (JS) or this_env (JS) / Rust local (native)
         // immediately after allocation.
         let saved_gc = self.gc_enabled;
         self.gc_enabled = false;
@@ -788,7 +788,7 @@ impl VmInner {
             // never fires — the `?` is for signature compatibility.
             self.push_js_call_frame(
                 callee,
-                JsValue::Object(instance),
+                super::frame::FrameThisEnv::bound(JsValue::Object(instance)),
                 argc,
                 1,
                 Some(instance),
@@ -840,6 +840,7 @@ impl VmInner {
 
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
+        let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
 
         let func_id = self.register_function(compiled);
@@ -875,9 +876,17 @@ impl VmInner {
             super::value::ThisMode::Strict
         };
 
-        // Arrow functions capture the enclosing `this` at closure-creation time.
-        let captured_this = if is_arrow {
-            Some(self.frames.last().unwrap().this_value)
+        // An arrow that observes the this-environment (the compiler's flag,
+        // `false` for every non-arrow function) shares the enclosing
+        // record (a function's, or the script / eval entry frame's): box it
+        // now (or reuse the cell).  The cell is
+        // held by the frame before the function object's allocation below.
+        let this_env = if observes_this_environment {
+            debug_assert!(
+                is_arrow,
+                "observes_this_environment on a non-arrow function"
+            );
+            Some(self.box_this_environment()?)
         } else {
             None
         };
@@ -890,7 +899,7 @@ impl VmInner {
                 upvalue_ids: upvalue_ids.into(),
                 this_mode,
                 name: name_id,
-                captured_this,
+                this_env,
             }),
             storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
             prototype: self.function_prototype,

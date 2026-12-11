@@ -613,16 +613,7 @@ pub fn compile_stmt(
             // Patch the no-match jump.
             if has_default {
                 let default_pc = entry_pcs[default_idx];
-                // Manually patch to default_pc (not current PC) using assert-checked offset.
-                #[allow(clippy::cast_possible_wrap)]
-                let offset = (default_pc as i32) - (no_match_jump as i32) - 2;
-                assert!(
-                    (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
-                    "switch default jump offset {offset} out of i16 range"
-                );
-                let bytes = (offset as i16).to_le_bytes();
-                fc.bytecode[no_match_jump as usize] = bytes[0];
-                fc.bytecode[(no_match_jump + 1) as usize] = bytes[1];
+                fc.patch_jump_to(no_match_jump, default_pc);
             } else {
                 fc.patch_jump(no_match_jump);
                 fc.emit(Op::Pop); // pop discriminant (no case matched)

@@ -149,9 +149,7 @@ pub fn compile(
     }
 
     // Ensure the function ends with a return.
-    if fc.bytecode.last() != Some(&(Op::Return as u8))
-        && fc.bytecode.last() != Some(&(Op::ReturnUndefined as u8))
-    {
+    if !fc.ends_with_return() {
         fc.emit(Op::ReturnUndefined);
     }
 

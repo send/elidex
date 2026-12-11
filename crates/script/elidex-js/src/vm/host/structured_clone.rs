@@ -241,6 +241,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::Function(_)
         | ObjectKind::NativeFunction(_)
         | ObjectKind::BoundFunction { .. }
+        | ObjectKind::ThisEnvironment(_)
         | ObjectKind::ReadableStreamStartStep { .. }
         | ObjectKind::ReadableStreamPullStep { .. }
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),
@@ -421,14 +422,24 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::CustomElementRegistry => CloneKind::Unclonable("CustomElementRegistry"),
         // D-16 `#11-wasm-vm` — WebAssembly `Module` / `Instance` /
         // `Memory` / `Table` / `Global` / exported function are
-        // unclonable per WASM JS API §5: each wrapper carries an
+        // unclonable here.  Each wrapper carries an
         // engine-bridge `Wasm{Module,Instance,Memory,Table,Global,Func}`
         // handle whose `WasmStoreHandle` clone (F1 D-ii) belongs to the
-        // owning agent's store (§4.1).  No `[Transferable]` IDL extended
-        // attribute on any of them.  Chrome / Firefox throw
-        // `DataCloneError` on `structuredClone(memory)` etc.; matches
-        // here (the helper turns `Unclonable` into `DataCloneError`
-        // upstream).
+        // owning agent's store (WebAssembly JS API §4.1).  None of the six is
+        // `[Transferable]`.  Instance / Memory / Table / Global are not
+        // `[Serializable]` either, so HTML StructuredSerializeInternal
+        // step 21 rejects them as platform objects; the exported function
+        // is not a platform object but is callable, so step 22 rejects
+        // it.  Both throw `DataCloneError` (the helper turns `Unclonable`
+        // into it upstream).
+        //
+        // Defect against the spec: WebAssembly Web API §3 Serialization
+        // makes `Module` `[Serializable]` in web user agents ("Web user
+        // agents must augment the Module interface with the [Serializable]
+        // extended attribute"), so StructuredSerializeInternal step 20
+        // applies and its serialization steps succeed when forStorage is
+        // false (they throw only for storage).  Rejecting it here is
+        // VM-defined and wrong; slot `#11-wasm-module-serializable`.
         ObjectKind::WasmModule => CloneKind::Unclonable("WebAssembly.Module"),
         ObjectKind::WasmInstance => CloneKind::Unclonable("WebAssembly.Instance"),
         ObjectKind::WasmMemory => CloneKind::Unclonable("WebAssembly.Memory"),

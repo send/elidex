@@ -1,5 +1,5 @@
 # R-JS — ECMAScript `[[Construct]]`, the this-binding and SuperCall (per-PR plan, native-construct umbrella §4.2)
-Status: **plan (pre-implementation), Rev 3.4.1** (C3: R-0b's landing re-stated per umbrella Rev 1.8, PM 944, §13; Rev 3.4 folds the targeted A3 MINs per PM 904; local cites re-pointed per PM 899 / PM 904, §13; Rev 3.3: re-check at `2dcce2e2` folded per PM 899, §12; Rev 3.2.1 moved §13's tables to a tracked companion, §13; re-check at `b8029ab9` folded per PM 892 with an additions ledger, §13; re-check at `58b666a6` folded per PM 886, §13; plan-review R1 at `bee45988` folded, §13; PM 883 D1 / D2 / IMPs; PM 880 in Rev 2),
+Status: **plan (pre-implementation), Rev 3.4.4** (Rev 3.4.4: §5 `structured_clone.rs` row — no split, Slice F stays canonical (PM 1415, replacing PM 1341's in-PR split); §9 slot `#11-wasm-module-serializable`; Rev 3.4.3: §5 `structured_clone.rs` row (PM 1341); Rev 3.4.2: R-JS-1 re-anchored at `29f47113` (clerical; no design change), §4.1 / §5 / §10; C3: R-0b's landing re-stated per umbrella Rev 1.8, PM 944, §13; Rev 3.4 folds the targeted A3 MINs per PM 904; local cites re-pointed per PM 899 / PM 904, §13; Rev 3.3: re-check at `2dcce2e2` folded per PM 899, §12; Rev 3.2.1 moved §13's tables to a tracked companion, §13; re-check at `b8029ab9` folded per PM 892 with an additions ledger, §13; re-check at `58b666a6` folded per PM 886, §13; plan-review R1 at `bee45988` folded, §13; PM 883 D1 / D2 / IMPs; PM 880 in Rev 2),
 for `/elidex-plan-review` (edge-dense: §2). Owner: VM P4. Umbrella:
 `docs/plans/2026-11-vm-native-construct-contract.md` (ratified at #643 `b46a030c`, PM 811 / PM 818). This memo is the
 derivation the repo ledger row `#11-vm-derived-constructor-this-binding` (`docs/plans/2026-07-vm-p4-slot-ledger.md`,
@@ -483,7 +483,7 @@ Rust reaches it (C3-8). Adjacent pre-existing lax surface: `Op::NewSpread` is a 
   `Value(v)` → `mark_value`, `Cell(id)` → `mark_object(id.object_id())`, `Nothing` → nothing; `gc_edge` maps
   `Inline(Initialized(v))` / `Cell` / `Unobserved` (R-JS-3 adds `Inline(Uninitialized)` → `Nothing` with the variant);
   `vm/gc/trace.rs`: the Function arm marks `this_env` instead of `captured_this`; a `ThisEnvironment` arm marks
-  `traced_value()`.
+  `traced_value()`. (At `29f47113`: `mark_frame` is `vm/gc/mod.rs:168`, it destructures `this_value` at :178 and marks it at :218; the Function arm's `captured_this` mark is `vm/gc/trace.rs:257-258`; the exhaustive `match &obj.kind` is `trace.rs:247`.)
 - `.claude/tools/native-ctor-guard-trip-wire.sh`: **wire #5 born** (umbrella §4.6). Its header names the property,
   **the record half: the handle's one way out, `ThisEnvId::object_id`, is used by the collector (`vm/gc/`) only**
   (§1.3.1). Scan (re-check A3 MIN-1): a word match, `git grep -n -w object_id -- crates/script/elidex-js/src
@@ -494,7 +494,7 @@ Rust reaches it (C3-8). Adjacent pre-existing lax surface: `Op::NewSpread` is a 
   every run first matches the scan's pattern and flags (`git grep --no-index -n -w`) against sample lines
   `h.object_id()`, `.map(ThisEnvId::object_id)` and `ThisEnvId::object_id(&h)`, and fails if any misses (a wire that
   cannot fire is not green). Control mutant (a call in `vm/dispatch.rs`) in the same commit.
-- `vm/natives_generator.rs`, `vm/tests/tests_with_call_mode.rs`, `vm/gc/tests.rs`: struct literals (§10 S-2).
+- `vm/tests/helpers.rs`, `vm/gc/tests.rs`: struct literals (§10 S-2). (At `29f47113`: the `CallFrame` test literal is `vm/tests/helpers.rs:255-256`, not `vm/tests/tests_with_call_mode.rs`; `vm/natives_generator.rs` is dropped from this row because `git grep -n -P 'CallFrame \{|FunctionObject \{|JsCalleeInfo \{|CallIC \{|CompiledFunction \{' 29f47113 -- crates/script/elidex-js/src/vm/natives_generator.rs` has no hit (rc 1) — it holds no struct literal of these five types. The other literal files are unchanged.)
 - Compiler (§1.3.3, the emission rule): `bytecode/opcode.rs` `Op::reads_this_environment` (exhaustive, no wildcard;
   precedent `Op::operand_size`, exhaustive at `3cbd5b88`); `compiler/function.rs` `push_op` (every `emit*` helper),
   the flag, its copy in `finish`, `bytecode` private with `patch_jump_to` and `ends_with_return` (§1.3.3; their
@@ -770,8 +770,9 @@ row has no site and D-4 reads `construct`'s `Err` (both reported to its owner); 
 | `vm/mod.rs` | 2787 | R-JS-2: one `mod construct;` line; R-JS-3: the helper module's `mod` line | no seam for this touch (umbrella §7 row; `#11-vm-inner-substruct-decomposition`) |
 | `vm/object_kind.rs` | 1646 | R-JS-1: one variant (+ doc) in the `ObjectKind` enum | **no split**: the enum is a flat case table (CLAUDE.md 1000-line rule's exemption) and the touch is one variant; the umbrella's conditional row resolves here. `HostObject`'s definition untouched (PM 642 (a) not fired) |
 | `vm/gc/trace.rs` | 1265 | R-JS-1: the Function arm's `this_env` mark and the `ThisEnvironment` arm | R-0b's seam is on main (umbrella §9.1 step 3); the remainder is the exempt `ObjectKind` match (umbrella §7) |
-| `vm/dispatch.rs` | 1105 | R-JS-1/3: `Op::PushThis`; R-JS-2: `complete_inline_frame` leaves (net −17) and the three entry-frame return sites call the step | no prereq split: the opcode match is exempt and the file shrinks (umbrella §7) |
+| `vm/dispatch.rs` | 1105 (1110 at `29f47113`, +5; verdict unchanged) | R-JS-1/3: `Op::PushThis`; R-JS-2: `complete_inline_frame` leaves (net −17) and the three entry-frame return sites call the step | no prereq split: the opcode match is exempt and the file shrinks (umbrella §7) |
 | `vm/tests/tests_custom_elements.rs` | 1321 | R-JS-3: comment lines only | no seam for this touch; new cells go to `tests_construct_upgrade.rs` |
+| `vm/host/structured_clone.rs` | 1032 at `29f47113` | R-JS-1: one forced `ThisEnvironment` arm in the exhaustive `classify` match | **touched without a split** (PM 1415): the arm lands in `classify`'s flat case table, which CLAUDE.md's 1000-line rule excludes from touch-time splitting. The file's one canonical split stays VM-P4 Slice F (`#11-vm-structured-clone-file-split`, slice-plan row F), with its own seam and plan-review, next after R-JS-1 and before E1. (Rev 3.4.3 had split it inside R-JS-1 per PM 1341, a second decision surface for the same split; withdrawn.) §5 omitted this file at Rev 3.4.1 — a ratified-surface miss: §10 S-1's population contained it |
 
 Under 1000 and touched: `vm/value.rs` 968 (field renames, net 0), `vm/ops.rs` 939, `bytecode/opcode.rs` 577,
 `vm/natives_generator.rs` 671 (at `378633f6`), `compiler/expr_class.rs` 653, `vm/gc/roots.rs` 618, `vm/interpreter_call.rs` 613 (at `378633f6`, after #653),
@@ -902,6 +903,10 @@ of P0a-1 past 11-28 moves all three (rule (a)).
   landing (C2): rows `:248`, `:254` (`#11-vm-call-depth-guard`), `:257`
   (`#11-vm-native-callback-reentry-single-loop`) re-pointed from `construct_synchronous` to `VmInner::construct`.
 - **D-17b R4 G4-2** (`extends_null_default_ctor_is_base`): superseded by C-3 at R-JS-2.
+- **PM ledger, new slot** (PM 1415; carved by R-JS-1's Stage 5 review): `#11-wasm-module-serializable` — Defect: [spec]
+  WebAssembly Web API §3 Serialization makes `Module` `[Serializable]` in web user agents; `structuredClone(wasmModule)`
+  throws `DataCloneError` (`vm/host/structured_clone.rs` `classify`, `ObjectKind::WasmModule` arm) where the serialization
+  steps succeed with forStorage false. Owner: VM P4. **Re-eval-date**: 2027-01-15.
 
 **Umbrella items left for a later revision** (R1 A3 MIN): none. R-0b §5.4's re-pointing to `mark_frame` was made by
 the umbrella's Rev 1.8; S-3's cite by #654 itself (C-7); "R-JS = three children" by Rev 1.7 (RS-5).
@@ -913,7 +918,7 @@ the umbrella's Rev 1.8; S-3's cite by #654 itself (C-7); "R-JS = three children"
   command and a control hit.
 - S-2 Every struct literal of `CallFrame`, `FunctionObject`, `JsCalleeInfo`, `CallIC`, `CompiledFunction` (tests
   included): `git grep -n -P '<Type> \{'` at the child's base (at `3cbd5b88`: 7 / 3 / 3 / 3 / 11 lines, comments and
-  type definitions included).
+  type definitions included; at `29f47113`: 8 / 3 / 3 / 3 / 11 — `CallFrame`'s extra line is R-0b's `let CallFrame {` destructure in `vm/gc/mod.rs` `mark_frame` (:175), not a literal; the others unchanged; each `git grep -n -P '<Type> \{' 29f47113 -- crates/script/elidex-js/src`).
 - S-3 E-4's red at base for `HTMLElement`, `DataTransfer`, `Touch` and C1-10; R-1's red (C3-9). (C-4's red, C2-6, is
   measured: C-4.)
 - S-4 Whether any reader of `this_value` outside `vm/` exists (`git grep -n -w this_value -- crates`), and every
@@ -927,8 +932,8 @@ the umbrella's Rev 1.8; S-3's cite by #654 itself (C-7); "R-JS = three children"
   meaning, not by what its dispatch arm reads today (controls: `Op::PushThis`, and `GetSuperProp` / `SetSuperProp` /
   `GetSuperElem`, whose stub arms read nothing at `3cbd5b88`): the `Reads` side of `Op::reads_this_environment` must
   contain every one. Cross-check: every op whose dispatch arm reads the frame's `this_value`, `mode` (newTarget) or
-  `home_class` (`vm/dispatch*.rs`) is in the list, except `Op::Closure`: its arm reads the frame's `this_value` to
-  capture it (`create_closure`, `vm/ops.rs:878-879` at `3cbd5b88`), which is the propagation, so it is
+  `home_class` (`vm/dispatch*.rs`) is in the list, except `Op::Closure`: its arm reads nothing itself; its helper `create_closure` reads the frame's `this_value` to
+  capture it (`vm/ops.rs:871-872` at `29f47113`, was 878-879 at `3cbd5b88`), which is the propagation, so it is
   `ByChildConstant` (§1.3.3) — the cross-check's one expected non-`Reads` hit (Rev 3.2, re-check A2 MIN-3).
 
 ## §11. PM questions (answered, PM 880; PM 883 on plan-review R1)

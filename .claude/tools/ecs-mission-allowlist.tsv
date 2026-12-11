@@ -84,7 +84,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/request
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/request_response/mod.rs	/// matches Chromium / Firefox).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage.rs	// matches Chrome / Firefox when an underlying I/O fault
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/storage_event.rs	/// type as `Storage?`, but Chrome / Firefox / Safari all accept
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/structured_clone.rs	// attribute on any of them. Chrome / Firefox throw
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// message prefix so JS-visible errors match Chrome's wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// render Chrome-parity `parameter N` text in the rejection
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/text_encoding.rs	/// silently process zero bytes — divergent from browser behaviour).

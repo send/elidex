@@ -254,8 +254,13 @@ pub(super) fn trace_work_list(
                 for &uv_id in fo.upvalue_ids.iter() {
                     mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
                 }
-                if let Some(ct) = fo.captured_this {
-                    mark_value(ct, obj_marks, work);
+                if let Some(env) = fo.this_env {
+                    mark_object(env.object_id(), obj_marks, work);
+                }
+            }
+            ObjectKind::ThisEnvironment(record) => {
+                if let Some(v) = record.traced_value() {
+                    mark_value(v, obj_marks, work);
                 }
             }
             ObjectKind::BoundFunction {

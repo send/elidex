@@ -12,8 +12,9 @@
 
 use std::sync::Arc;
 
+use super::frame::ThisEnvId;
 use super::shape::ShapeId;
-use super::value::{FuncId, JsValue, ObjectId, ThisMode, UpvalueId};
+use super::value::{FuncId, ObjectId, ThisMode, UpvalueId};
 
 /// Inline cache for a property access site (GetProp / SetProp).
 #[derive(Clone, Debug)]
@@ -56,5 +57,5 @@ pub struct CallIC {
     pub func_id: FuncId,
     pub this_mode: ThisMode,
     pub upvalue_ids: Arc<[UpvalueId]>,
-    pub captured_this: Option<JsValue>,
+    pub this_env: Option<ThisEnvId>,
 }
