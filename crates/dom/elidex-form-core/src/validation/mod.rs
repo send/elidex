@@ -43,7 +43,7 @@ pub fn is_constraint_validation_candidate(
     !crate::is_fieldset_disabled(entity, dom)
 }
 
-/// WHATWG HTML §4.10.5.1.6 email validation regex, compiled once.
+/// Single-address validation regex from HTML §4.10.5.1.5, Email state.
 fn email_regex() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -207,7 +207,7 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
 fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState) {
     check_required(validity, state);
     check_length(validity, state);
-    // WHATWG §4.10.7.3.1: textarea does not support the pattern attribute.
+    // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     if state.kind != FormControlKind::TextArea {
         check_pattern(validity, state);
     }
@@ -221,17 +221,20 @@ fn check_required(validity: &mut ValidityState, state: &FormControlState) {
 }
 
 fn check_length(validity: &mut ValidityState, state: &FormControlState) {
-    // Use cached char_count (O(1) instead of O(n)).
+    // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
+    // scalars, undercounting astral characters (#11-form-length-utf16-units).
     let char_count = state.char_count;
     if let Some(min) = state.minlength {
-        // HTML spec §4.10.15.2: minlength only applies when the value has been
-        // edited by the user (dirty_value flag) and is non-empty.
+        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
+        // A script assignment can also set dirty_value (#11-form-length-user-edit).
         if state.dirty_value && !state.value.is_empty() && char_count < min {
             tracing::debug!(kind = ?state.kind, name = %state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
+        // HTML §4.10.19.3 also requires a dirty value last changed by a user
+        // edit. This check uses length alone (#11-form-length-user-edit).
         if char_count > max {
             validity.too_long = true;
         }
@@ -239,18 +242,15 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
 }
 
 fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
-    // HTML spec §4.10.5.3.8: pattern is a JavaScript regex anchored to match the entire value.
-    // We anchor with ^(?:...)$ to match the entire string, per spec.
-    // Note: HTML spec says patterns should use JS regex semantics; Rust `regex` differs
-    // in some areas (e.g., `\b` is Unicode-aware, no backreferences). This is acceptable
-    // for Phase 4; full JS regex integration deferred to Phase 5.
-    // Per HTML spec: if the pattern is not a valid regex, it is ignored (no mismatch).
+    // HTML §4.10.5.3.6 checks nonempty values against the compiled pattern.
+    // When multiple is specified and applies, each value must match. This path
+    // tests the whole string once (#11-input-pattern-multiple-values).
     if state.value.is_empty() {
         return;
     }
 
     match &state.cached_pattern_regex {
-        // No pattern attribute, or pattern set but regex compilation failed — ignore per HTML spec.
+        // No compiled regex: this also covers engine-specific rejection in compile_pattern_regex.
         None | Some(None) => {}
         // Valid cached regex.
         Some(Some(re)) => {
@@ -277,12 +277,9 @@ fn check_bad_input(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check email `type_mismatch` per WHATWG HTML §4.10.5.1.6.
-///
-/// Uses the spec-defined regex which validates local-part and domain labels
-/// (each label: starts/ends with alphanumeric, up to 63 chars, hyphens allowed internally).
-///
-/// Note: `user@localhost` is valid per WHATWG (dot in domain not required).
+/// HTML §4.10.5.1.5 validates a single address when `multiple` is absent.
+/// With `multiple`, it validates an address list. Applying the single-address
+/// regex to the entire list rejects valid lists (`#11-input-email-multiple-type-mismatch`).
 fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
     if state.value.is_empty() {
         return;
@@ -293,13 +290,9 @@ fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check URL `type_mismatch` (WHATWG §4.10.5.1.7).
-///
-/// Per WHATWG: `<input type="url">` accepts any valid absolute URL.
-/// Uses `url::Url::parse` which implements the WHATWG URL Standard.
-/// Maximum URL length accepted for `<input type="url">` validation.
-///
-/// Prevents excessive memory usage in `url::Url::parse()` for extremely long inputs.
+/// Engine-defined URL validation limit, in UTF-8 bytes. HTML §4.10.5.1.4
+/// checks for a valid absolute URL without imposing this length limit.
+/// Longer valid URLs incorrectly get typeMismatch (`#11-input-url-validation-length-cap`).
 const MAX_URL_INPUT_LENGTH: usize = 2048;
 
 fn check_url_type(validity: &mut ValidityState, state: &FormControlState) {

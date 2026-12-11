@@ -295,11 +295,10 @@ fn native_validity_valid(
 /// `HTMLInputElement.prototype.checkValidity.call(div)`) must throw
 /// TypeError per WebIDL "Illegal invocation".
 ///
-/// `<output>` is a constraint-validation candidate per
-/// HTML §4.10.10.1 lists `<output>` as a listed form-control too;
-/// slot `#11-tags-T2d-interactive` extends the brand check to include
-/// it now that `HTMLOutputElement.prototype` is registered with the
-/// ConstraintValidation mixin installed (`globals.rs`).  `<form>` has
+/// HTML §4.10.12 classifies `<output>` as a listed form-associated element
+/// and declares the constraint validation API on `HTMLOutputElement`.
+/// This brand check accepts `<output>` receivers for the members installed
+/// in `globals.rs` (slot `#11-tags-T2d-interactive`).  `<form>` has
 /// its own delegate-to-children checkValidity / reportValidity bodies
 /// on `HTMLFormElement.prototype` (R2) that use `require_form_receiver`,
 /// so it does not flow through this brand check either.

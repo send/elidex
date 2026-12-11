@@ -112,8 +112,8 @@ fn jwk_mirror_rsa_private_all_crt_members() {
 #[test]
 fn jwk_mirror_rsa_oth_multiprime() {
     // The `oth` (otherPrimeInfos) sequence + its per-entry r / d / t members
-    // mirror identically (multi-prime import is later rejected, but the
-    // marshalled struct must still match for the wrap↔import lockstep).
+    // mirror identically (a multi-prime key imports and exports `oth`, so the
+    // marshalled struct must match for the wrap↔import lockstep).
     assert_mirror(
         "{kty:'RSA',n:'bbbb',e:'AQAB',d:'ZGRk',oth:[{r:'cjE',d:'ZDE',t:'dDE'},{r:'cjI'}]}",
         r#"{"kty":"RSA","n":"bbbb","e":"AQAB","d":"ZGRk","oth":[{"r":"cjE","d":"ZDE","t":"dDE"},{"r":"cjI"}]}"#,

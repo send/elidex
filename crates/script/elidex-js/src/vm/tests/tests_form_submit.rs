@@ -1,17 +1,18 @@
 //! Slot `#11-form-submission-dispatcher` (D-29) — `form.submit()` /
 //! `form.requestSubmit(submitter?)` coverage per WHATWG HTML
-//! §4.10.21.3 + §4.10.21.4.
+//! §4.10.22.3 and §4.10.3.
 //!
 //! Test catalogue (JS-observable surface):
 //!
-//! - E-1 `form.submit()` fires neither `submit` nor `formdata` event
-//!   (HTML §4.10.21.3 step 5: from-submit-method=true).
+//! - E-1 The VM's `form.submit()` fires neither event. HTML §4.10.22.3
+//!   skips `submit` for this method, but entry-list construction still fires
+//!   `formdata` when reached (§4.10.22.4).
 //! - E-2 `form.requestSubmit()` (no submitter) fires `submit` event
 //!   (`submitter === null`) then `formdata` event.
 //! - E-3 `form.requestSubmit(button)` propagates the submitter into
 //!   the `submit` event slot.
 //! - E-4 `form.requestSubmit(otherFormButton)` throws `NotFoundError`
-//!   DOMException (§4.10.21.4 step 2.2).
+//!   DOMException (§4.10.3, requestSubmit step 1.2).
 //! - E-5 Calling `preventDefault()` in the `submit` listener
 //!   suppresses the subsequent `formdata` event.
 //! - E-6 `FormDataEvent.formData` carries an entry list populated
@@ -23,8 +24,8 @@
 //!   form's controls via the §C-3 single-source-of-truth path
 //!   (existing FormData ctor TODO closed).
 //! - E-8 `form.requestSubmit(divEl)` with a non-submit-button
-//!   wrapper throws `TypeError` per HTML §4.10.21.4 step 2.1.
-//! - E-9 Interactive validation arm (§4.10.21.3 substep): a form
+//!   wrapper throws `TypeError` per HTML §4.10.3, requestSubmit step 1.1.
+//! - E-9 Interactive validation arm (HTML §4.10.22.3 step 5.4): a form
 //!   with a single `<input required>` empty control fires `invalid`
 //!   on the control and aborts before `submit` / `formdata`.
 //! - E-10 `form.noValidate = true` (and `submitter.formNoValidate`)
@@ -80,7 +81,7 @@ fn run(script: &str) -> String {
     out
 }
 
-// E-1 — form.submit() fires no events per spec step 5.
+// E-1 records the current VM behavior described above.
 #[test]
 fn submit_does_not_fire_submit_or_formdata_events() {
     let out = run("var f = document.createElement('form'); \
@@ -110,9 +111,8 @@ fn request_submit_no_submitter_fires_submit_then_formdata() {
 }
 
 // E-3 — requestSubmit(button) propagates the submitter into the
-// submit event.  `<button>` created via `createElement` defaults to
-// `type=submit` per HTML §4.10.6 (FormControlKind::SubmitButton),
-// no explicit type setter needed.
+// submit event. Under HTML §4.10.6 this button is in Auto: it has no
+// command or commandfor and its parent is a form, so it is a submit button.
 #[test]
 fn request_submit_with_valid_submitter_propagates_to_event() {
     let out = run("var f = document.createElement('form'); \
@@ -128,7 +128,7 @@ fn request_submit_with_valid_submitter_propagates_to_event() {
 }
 
 // E-4 — requestSubmit(otherFormButton) → NotFoundError per
-// §4.10.21.4 step 2.2.  Tree-ancestor of `btn` is form `b`, not `a`,
+// §4.10.3, requestSubmit step 1.2.  Tree-ancestor of `btn` is form `b`, not `a`,
 // and the button has no `form` IDREF — both ownership paths fail.
 #[test]
 fn request_submit_wrong_form_throws_not_found_error() {
@@ -197,7 +197,7 @@ fn new_form_data_with_form_populates_entries() {
 }
 
 // E-8 — requestSubmit(non-submit-button) → TypeError per HTML
-// §4.10.21.4 step 2.1.  `<div>` passes `entity_from_this` (it has a
+// §4.10.3, requestSubmit step 1.1.  `<div>` passes `entity_from_this` (it has a
 // HostObject wrapper) but fails `is_submit_button` because it has
 // no `FormControlState`.
 #[test]
@@ -211,7 +211,7 @@ fn request_submit_non_submit_button_throws_type_error() {
 
 // E-9 — Interactive validation arm: a form with `<input required>`
 // empty must NOT fire `submit` / `formdata`, and must fire `invalid`
-// on the failing control.  Per HTML §4.10.21.3 the "interactively
+// on the failing control.  Per HTML §4.10.22.3 the "interactively
 // validate the constraints" substep runs before `submit` and aborts
 // on failure.
 #[test]
@@ -231,8 +231,8 @@ fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
 
 // E-10 — `form.noValidate = true` skips the interactive-validation
 // substep so `submit` / `formdata` still fire even when constraints
-// would otherwise fail.  Matches HTML §4.10.21.3 "if form's
-// no-validate state is true" carve-out.
+// would otherwise fail.  HTML §4.10.22.3 step 5.4 runs validation
+// only when the submitter's no-validate state is false.
 #[test]
 fn request_submit_novalidate_skips_validation() {
     let out = run("var f = document.createElement('form'); \

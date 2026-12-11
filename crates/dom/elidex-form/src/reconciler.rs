@@ -115,18 +115,8 @@ fn recorrect_range(fcs: &mut FormControlState) {
 /// [`FormControlState`] fields based on attribute name.  `new_value`
 /// `None` = removed (reset to default); `Some(v)` = set to `v`.
 fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, dom: &mut EcsDom) {
-    // `type` arm: HTML §4.10.5 "input type change steps" (and §4.10.6
-    // for `<button>`).  In-place kind update + `sanitize_for_type_
-    // change` preserves user-input state (dirty `value`, `checked`,
-    // selection, etc.) per the spec — value sanitization clears only
-    // non-numeric values on entry into `type=number`.  Clearing
-    // checked/indeterminate on a checkable→non-checkable switch is an
-    // elidex normalization beyond the spec type-change steps (the spec
-    // leaves them inert, not cleared); everything else persists.  Full
-    // `from_element` re-derive would clobber
-    // user state (regresses
-    // `elidex-js/src/vm/host/html_input_proto.rs::native_input_set_type`
-    // contract preservation).
+    // HTML §4.10.5 input type changes update the existing control state in place.
+    // The same branch reclassifies button types under §4.10.6.
     if name == "type" {
         let new_kind = match dom.world().get::<&TagType>(node) {
             Ok(tag) => match FormControlKind::from_tag_and_type_attr(&tag.0, new_value) {
@@ -141,11 +131,14 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             return;
         };
         // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
-        // MUST run BEFORE the kind update + sanitization (steps 4–9).
+        // Run migration before replacing the kind and settling the new value.
         // Step 1 writes the `value` content attribute via the
         // non-dispatching primitive (re-entry contract — see fn docs).
         apply_type_change_value_migration(old_kind, new_kind, dom, node);
-        // Steps 4–9: kind update + value sanitization + selectability.
+        // Set the kind (step 4), settle the value (step 6), and move the cursor
+        // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
+        // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
+        // Only this control is updated here (#11-input-type-change-radio-group).
         {
             let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
                 return;

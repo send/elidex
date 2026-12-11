@@ -101,6 +101,12 @@ impl ElidexJsEngine {
         Self { vm }
     }
 
+    /// Monotonic origin shared by this global's performance clock and event timestamps.
+    #[must_use]
+    pub fn time_origin(&self) -> Instant {
+        self.vm.inner.start_instant
+    }
+
     /// Access the underlying VM (e.g., for setting globals from host).
     ///
     /// This is the one remaining concrete touchpoint into VM internals; the
@@ -168,7 +174,7 @@ impl ElidexJsEngine {
 
 /// The one place `EvalResult`'s `outcome.is_err() <=> error.is_some()`
 /// pairing is built: a failure carries its message in `error`.  The message
-/// is [`VmInner::exception_text`] of the failure (one formatter for one
+/// is [`VmInner::exception_text`](crate::vm::VmInner::exception_text) of the failure (one formatter for one
 /// `VmError`), produced by the caller while the thrown value is still live
 /// (`drain_timers` does so at fire time).
 fn eval_result(r: Result<(), String>) -> EvalResult {
@@ -713,6 +719,15 @@ impl HostDriver for ElidexJsEngine {
         if let Some(hd) = self.vm.host_data() {
             hd.set_visibility(visible);
         }
+    }
+
+    fn is_visible(&self) -> bool {
+        !self
+            .vm
+            .inner
+            .host_data
+            .as_deref()
+            .is_some_and(HostData::is_tab_hidden)
     }
 
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {

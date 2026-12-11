@@ -92,7 +92,7 @@ fn eval_bool_on(vm: &mut Vm, src: &str) -> bool {
 
 /// Drive `vm.drain_worker_messages()` until `predicate` evaluates truthy or
 /// `timeout` elapses; returns whether the predicate became true. Mirror of
-/// `tests_worker::pump_until`.
+/// `tests_worker_parent::pump_until`.
 fn pump_until(vm: &mut Vm, predicate: &str, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {

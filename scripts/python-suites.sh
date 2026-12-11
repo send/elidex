@@ -7,9 +7,13 @@
 # neither caller can skip a part of them. Plan of record:
 # docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md (slice A-iii).
 #
-# The Python half (driver, per-root loader, complement checks) and the offline
-# guard are the two heredocs below, so the procedure has one home. They need the
-# pinned interpreter's standard library and nothing else.
+# The Python half (driver, per-member loader, complement checks) is
+# scripts/python_suites_driver.py and the offline guard is
+# scripts/python_suites_guard.py. The bash part ends by `exec`-ing the driver,
+# which makes the temporary directory, copies itself and the guard into it (a
+# missing one stops the run) and owns it (INTERRUPTION below), so the
+# procedure has one home, this header.
+# They need the pinned interpreter's standard library and nothing else.
 #
 # ----------------------------------------------------------------------------
 # THE PROCEDURE (one way for a suite to enter)
@@ -46,15 +50,29 @@
 #        root, or relative to the member's own directory (posixpath.relpath,
 #        exact string equality). A bare filename elsewhere, or a path assembled
 #        from several constants, is not a name. (b) checks the naming clause
-#        only.
+#        only. The one path `scripts/python_suites_driver.py` is outside (b)'s
+#        population: it is the checker, not a self-test entry point (its guard
+#        launches it, its constant is (b)'s own needle); only being a tracked
+#        `.py` puts it under (b)'s predicate.
 #    A tracked `.py` -- member or not -- that does not parse under the running
 #    interpreter fails, naming it.
-# 4. The roots are the set's unique dirnames, derived on every run. Each root
-#    runs in its own interpreter, NON-recursively: it imports exactly the set
-#    members whose dirname is that root, each loaded from its PATH under a
-#    unique module name (sys.path[0] = the root, cwd = the repository root), in
-#    sorted order; a member that does not come from its own path fails, naming
-#    both. The loader never walks a directory. Every root runs under the offline
+# 4. The roots are the set's unique dirnames, derived on every run. Each MEMBER runs
+#    in its own interpreter (the loader), NON-recursively: the loader imports exactly
+#    that one member, loaded from its PATH under a module name that is not its stem
+#    (sys.path[0] = the member's root, cwd = the repository root); a member that does
+#    not come from its own path fails, naming both. The loader never walks a
+#    directory. At most J loaders run at once, started in (root, member) order. J is
+#    PYSUITES_JOBS when set (a positive decimal integer of at most six digits,
+#    else the run fails naming it), otherwise half the CPUs this process may use
+#    (at least 1); never more than the set. PYSUITES_JOBS is the driver's alone:
+#    no loader sees it. A member's
+#    output (stdout and stderr, its children's included) is held until every member
+#    before it in that order has been reported, then printed as one block followed by
+#    its verdict line and its time line, so the report does not depend on J or on
+#    which member finishes first. A loader that ends without a result fails that
+#    member alone, by name; the other members still run. A member writes only under
+#    its own tempfile directory and binds only (host, 0): no fixed path, port or lock
+#    name, since up to J members run at once. Every loader runs under the offline
 #    regime below.
 # 5. Every member contributes at least one test that executed and passed, else
 #    the run fails naming the file. A test counts only if it executed and
@@ -68,20 +86,23 @@
 # ----------------------------------------------------------------------------
 # THE OFFLINE REGIME
 #
-# Environment half -- the REGIME KEYS, set for every root's interpreter:
+# Environment half -- the REGIME KEYS, set for every member's interpreter:
 #   PYTHONPATH            the guard's directory, first (inherited entries kept after it)
-#   http_proxy/https_proxy  http://127.0.0.1:<a closed local port>
+#   http_proxy/https_proxy  http://127.0.0.1:<a local port the driver holds bound, not listening, for the run>
 #   NO_PROXY/no_proxy     absent
-#   XDG_CACHE_HOME        a fresh empty directory per root
+#   XDG_CACHE_HOME        a fresh empty directory per member
 #   GIT_*                 every variable dropped (the driver's own git calls too)
-# Before each member is imported and run, the loader restores the regime in one
-# step: these keys (os.environ and the process environment) AND the socket guard
-# (re-installed from the table the guard publishes), so one member's mutation
-# cannot unguard the next member or its children.
+# Each loader starts from the regime and runs one member, so nothing a member does in
+# its own process -- to these keys, the socket guard or anything else -- reaches
+# another member. The proxy port is held by one socket bound to 127.0.0.1 with
+# neither SO_REUSEADDR nor SO_REUSEPORT, never listening, until the run ends: the
+# claim is that no connection to it succeeds during the run (how it fails -- refused
+# or timed out -- is the platform's), not that no other socket can bind the port.
 #
-# Behaviour half -- the socket guard, a `sitecustomize.py` in the guard
-# directory, so it is installed at interpreter startup in the loader and in every
-# Python child that inherits the regime. In a guarded process these fail with an
+# Behaviour half -- the socket guard, `scripts/python_suites_guard.py` copied to
+# `sitecustomize.py` in the guard directory (a missing guard file stops the run),
+# so it is installed at interpreter startup in the loader and in every Python
+# child that inherits the regime. In a guarded process these fail with an
 # OSError whose message starts "python-suites offline regime:":
 #   socket.socket.connect, socket.socket.connect_ex (every family except AF_UNIX:
 #   AF_INET, AF_INET6 and any family not known here are denied; AF_UNIX is local
@@ -94,7 +115,9 @@
 # without the guard still runs. If the guard itself fails to install, the
 # process exits 97 (fail closed) -- CPython's `site` would otherwise print the
 # error and carry on unguarded. The loader also refuses to run (exit 98) unless
-# the marker says the guard is installed exactly once.
+# the marker says the guard is installed exactly once, the table the guard
+# published (the functions it installed) is present and non-empty, and every
+# entry of it is still in place when the member is about to be imported.
 #
 # THE STATED LIMIT -- the unguarded-child class: a child whose environment
 # differs from the regime (of the nearest enclosing driver run) on any regime key
@@ -106,7 +129,64 @@
 # loader and every child outside the class, over the functions listed above.
 #
 # ----------------------------------------------------------------------------
+# INTERRUPTION
+#
+# The last step of this script is `exec`: from then on the process the caller
+# launched IS the Python driver, and the driver makes the temporary directory
+# and is the one to remove it. The loaders run in the driver's own process
+# group -- the caller's -- so whatever the caller or a supervisor sends to that
+# group (a terminal's Ctrl-C; Claude Code's TaskStop: SIGTERM, then a kill
+# about 1.5 s later) reaches the driver and every loader directly. The driver
+# and each loader treat SIGINT, SIGTERM and SIGHUP alike (one that was ignored
+# when the run started stays ignored, except that a loader always takes
+# SIGTERM): the first raises KeyboardInterrupt, once, and later ones are
+# ignored, so the cleanup it starts is not cut short by a second signal. In a
+# loader the member's own cleanup then runs (its `finally` blocks and the
+# current test's doCleanups). In the driver -- on a stop signal or any other
+# exception -- no further loader starts; each loader still running gets SIGTERM
+# by its PID, then SIGKILL if it has not ended within a grace period, and is
+# reaped; only then is the directory removed. A run a stop signal ended has
+# reported the members released so far, fails with one line saying it was
+# stopped, and exits 1. A member that starts a process in a session or group
+# of its own stops it in a `finally` or an `addCleanup` of the test that
+# started it.
+# THE STATED LIMITS (this part is kept simple on purpose; each is fixed when
+# it hurts):
+# - SIGKILL to the driver alone leaves its loaders running until their members
+#   end, and the directory behind.
+# - A supervisor that kills the group soon after its first signal (TaskStop:
+#   about 1.5 s) cuts short any cleanup that takes longer; the directory may
+#   stay.
+# - A signal sent to the driver's PID alone is passed on to the loaders' PIDs
+#   only: a member's children are stopped by their member's cleanup or not at
+#   all. A process a member moved to a session or group of its own gets no
+#   signal, whoever was signalled.
+# - On KeyboardInterrupt a loader runs only the current test's cleanups:
+#   tearDown and the class and module fixtures are not run.
+# - A run that ends normally stops nothing: a child a finished member left
+#   behind runs on.
+# - SIGQUIT is not handled (the default action for the whole group; the
+#   directory stays). A stop signal the caller had blocked is never seen. A
+#   second stop signal does not shorten the grace period.
+# - A stop signal that arrives in the instant between a loader's start and the
+#   driver recording it, or while the driver is already stopping its loaders
+#   for an exception of its own, can leave a loader running until its member
+#   ends.
+# - A stop signal that arrives while the driver is outside its stop handling
+#   (making or removing the directory, or after the last member was reported)
+#   ends it with a traceback and exit 130; the directory may stay.
+# - A member's async cleanups (`addAsyncCleanup`, coroutine cleanups of an
+#   IsolatedAsyncioTestCase) do not run on KeyboardInterrupt: the test's
+#   event loop is already closed.
+# - A process a loader's cleanup starts inherits the stop signals ignored
+#   (SIGINT, SIGTERM, SIGHUP); stopping it takes SIGKILL.
+# - What a GitHub Actions cancel sends is not measured.
+#
+# ----------------------------------------------------------------------------
 # THE WRAPPER CONTRACT -- how a command-shaped self-test enters the set
+#
+# (As of tooling review PR-3 no tracked command-shaped self-test uses this
+# contract; it stays for the next one.)
 #
 # A self-test that is a command rather than a unittest module enters as a thin
 # tracked `test_*.py` beside it (the wrapper). The contract:
@@ -129,7 +209,7 @@
 # Step 3(b) checks the naming clause; the other clauses are the wrapper's own
 # test body, reviewed in the wrapper's PR.
 #
-# The pins for every clause above live in scripts/test_python_suites_{driver,regime,ci}.py
+# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,sched,interrupt,ci}.py
 # (set members, so they run here too, with the helper modules python_suites_fixtures.py /
 # python_suites_readers.py, which are not members; none ever runs this driver on the live tree --
 # only on scratch repositories). `scripts/test_python_pin.py` (Step 1's reader and refusal)
@@ -172,8 +252,7 @@ fi
 # kill). Its stderr is shown live and teed to a temp file; the trap is installed first so an
 # interrupt does not leave the file behind. (bash 3.2: no `wait` on a process substitution.)
 pin_err=""
-tmp=""
-trap 'rm -rf ${tmp:+"$tmp"} ${pin_err:+"$pin_err"}' EXIT
+trap 'rm -f ${pin_err:+"$pin_err"}' EXIT
 if ! pin_err="$(mktemp "${TMPDIR:-/tmp}/python-suites-pin.XXXXXX")"; then
   pin_err=""
   echo "python-suites: FAIL pin: cannot create a temp file under ${TMPDIR:-/tmp}" >&2
@@ -200,631 +279,17 @@ case "$pin_last" in
 esac
 echo "python-suites: python3 -VV: $(python3 -VV 2>&1 | tr '\n' ' ')"
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/python-suites.XXXXXX")"
-mkdir "$tmp/driver" "$tmp/guard"
-
-cat > "$tmp/driver/python_suites.py" <<'PY_DRIVER'
-"""Python half of scripts/python-suites.sh -- see that file's header."""
-
-import ast
-import importlib.util
-import inspect
-import json
-import os
-import posixpath
-import subprocess
-import sys
-import traceback
-import unittest
-import warnings
-
-PREFIX = "python-suites:"
-# The set definition, in one place (the pins read it from here): the git
-# pathspec the driver lists, and the regex for the same names on a path string.
-MEMBER_PATHSPEC = ":(glob)**/test_*.py"
-MEMBER_RE = r"(^|/)test_[^/]*\.py$"
-ALL_PY_PATHSPEC = ":(glob)**/*.py"
-SELF_TEST_FLAG = "--self-test"
-TESTCASE_BASES = ("TestCase", "IsolatedAsyncioTestCase")
-GUARD_MARK = "_python_suites_guard_installs"
-GUARD_TABLE = "_python_suites_guard_table"  # [(owner, name, guarded value)], published by the guard
-REGIME_KEYS = (
-    "PYTHONPATH",
-    "http_proxy",
-    "https_proxy",
-    "NO_PROXY",
-    "no_proxy",
-    "XDG_CACHE_HOME",
-)
-MEMBER_MODULE_PREFIX = "python_suites_member_"
-
-
-def say(msg):
-    print("%s %s" % (PREFIX, msg), flush=True)
-
-
-# --------------------------------------------------------------------------
-# Step 3 predicates (also imported by scripts/test_python_suites_driver.py, P6).
-
-
-def parse(source, path):
-    """ast.parse under the running interpreter; SyntaxError propagates."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return ast.parse(source, filename=path)
-
-
-def string_constants(tree):
-    return {
-        n.value
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Constant) and isinstance(n.value, str)
-    }
-
-
-def _is_main_guard(test):
-    if not (
-        isinstance(test, ast.Compare)
-        and len(test.ops) == 1
-        and isinstance(test.ops[0], ast.Eq)
-    ):
-        return False
-    a, b = test.left, test.comparators[0]
-
-    def is_name(n):
-        return isinstance(n, ast.Name) and n.id == "__name__"
-
-    def is_main(n):
-        return isinstance(n, ast.Constant) and n.value == "__main__"
-
-    return (is_name(a) and is_main(b)) or (is_main(a) and is_name(b))
-
-
-def is_self_test_entry_point(tree):
-    """3(b)'s population: a top-level __main__ guard AND the '--self-test' constant."""
-    guard = any(
-        isinstance(n, ast.If) and _is_main_guard(n.test) for n in tree.body
-    )
-    return guard and SELF_TEST_FLAG in string_constants(tree)
-
-
-def names_by_path(constants, entry, member):
-    """Does a member whose string constants are `constants` name `entry` by path?"""
-    if entry in constants:
-        return True
-    rel = posixpath.relpath(entry, posixpath.dirname(member) or ".")
-    return rel in constants
-
-
-def _is_unittest_name(name):
-    return name == "unittest" or name.startswith("unittest.")
-
-
-def testcase_analysis(tree):
-    """3(a): ([(name, lineno)], [unresolved]) for one file.
-
-    The first list is the classes whose base resolves in-file to a TestCase /
-    IsolatedAsyncioTestCase of any `unittest.*` module. The second lists the
-    unittest import forms this resolver cannot follow (a dynamic import of a
-    unittest module): the caller fails closed on any."""
-    modules = set()  # names bound to unittest or a unittest.* module
-    direct = set()  # names bound to TestCase / IsolatedAsyncioTestCase
-    unresolved = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                if _is_unittest_name(a.name):
-                    # `import unittest.mock` binds `unittest`; `... as m` binds the submodule.
-                    modules.add(a.asname or "unittest")
-        elif isinstance(node, ast.ImportFrom):
-            if node.level or not node.module or not _is_unittest_name(node.module):
-                continue
-            for a in node.names:
-                if a.name == "*":
-                    direct.update(TESTCASE_BASES)
-                elif a.name in TESTCASE_BASES:
-                    direct.add(a.asname or a.name)
-                else:
-                    # any other imported name may be a submodule (`from unittest import mock`)
-                    modules.add(a.asname or a.name)
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            callee = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else None
-            if (
-                callee in ("__import__", "import_module")
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-                and _is_unittest_name(node.args[0].value)
-            ):
-                unresolved.append("%s(%r) (line %d)" % (callee, node.args[0].value, node.lineno))
-
-    def is_module(expr):
-        if isinstance(expr, ast.Name):
-            return expr.id in modules
-        return isinstance(expr, ast.Attribute) and is_module(expr.value)
-
-    def resolves(expr):
-        if isinstance(expr, ast.Name):
-            return expr.id in direct
-        if isinstance(expr, ast.Attribute):
-            return expr.attr in TESTCASE_BASES and is_module(expr.value)
-        return False
-
-    def alias_targets(node):
-        if isinstance(node, ast.Assign) and resolves(node.value):
-            return [t.id for t in node.targets if isinstance(t, ast.Name)]
-        if (
-            isinstance(node, ast.AnnAssign)
-            and node.value is not None
-            and isinstance(node.target, ast.Name)
-            and resolves(node.value)
-        ):
-            return [node.target.id]
-        return []
-
-    found = {}
-    changed = True
-    while changed:
-        changed = False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef) and node.name not in found:
-                if any(resolves(b) for b in node.bases):
-                    found[node.name] = node.lineno
-                    direct.add(node.name)
-                    changed = True
-            else:
-                for name in alias_targets(node):
-                    if name not in direct:
-                        direct.add(name)
-                        changed = True
-    return sorted(found.items(), key=lambda kv: kv[1]), unresolved
-
-
-def complement_failures(members, trees, all_py):
-    """Step 3 over non-members. `trees` maps every parsed tracked .py to its AST."""
-    member_set = set(members)
-    member_constants = {
-        m: string_constants(trees[m]) for m in members if m in trees
-    }
-    failures = []
-    for path in all_py:  # git_lines returns it sorted
-        if path in member_set or path not in trees:
-            continue
-        tree = trees[path]
-        classes, unresolved = testcase_analysis(tree)
-        if unresolved:
-            failures.append(
-                "%s imports unittest in a form step 3(a) cannot resolve: %s"
-                " (use a plain `import unittest` / `from unittest import ...`)"
-                % (path, ", ".join(unresolved))
-            )
-        if classes:
-            failures.append(
-                "%s defines unittest.TestCase subclass(es) %s but is not a set member"
-                " (step 3(a): rename it test_*.py)"
-                % (path, ", ".join("%s (line %d)" % c for c in classes))
-            )
-        if is_self_test_entry_point(tree) and not any(
-            names_by_path(consts, path, m) for m, consts in member_constants.items()
-        ):
-            failures.append(
-                "%s is a %s entry point that no set member names by path"
-                " (step 3(b): add a tracked test_*.py wrapper per the contract in"
-                " scripts/python-suites.sh)" % (path, SELF_TEST_FLAG)
-            )
-    return failures
-
-
-# --------------------------------------------------------------------------
-# The driver.
-
-
-def without_git_env(env):
-    """`env` minus every GIT_* variable: the caller's hook / worktree context
-    must neither relocate the driver's own git calls (GIT_DIR, GIT_INDEX_FILE,
-    ...), reinterpret its pathspecs (GIT_NOGLOB_PATHSPECS, ...) nor reach a
-    member's git children."""
-    return {k: v for k, v in env.items() if not k.startswith("GIT_")}
-
-
-def git_lines(root, *args):
-    env = without_git_env(os.environ)
-    out = subprocess.run(
-        ["git", "-C", root] + list(args),
-        env=env,
-        stdout=subprocess.PIPE,
-        check=True,
-    ).stdout
-    return sorted(p for p in out.decode("utf-8", "surrogateescape").split("\0") if p)
-
-
-def closed_local_port():
-    import socket
-
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-    finally:
-        s.close()
-
-
-def regime_env(base, guard_dir, port, cache_dir):
-    env = without_git_env(base)
-    inherited = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = guard_dir + (os.pathsep + inherited if inherited else "")
-    env["http_proxy"] = "http://127.0.0.1:%d" % port
-    env["https_proxy"] = "http://127.0.0.1:%d" % port
-    env.pop("NO_PROXY", None)
-    env.pop("no_proxy", None)
-    env["XDG_CACHE_HOME"] = cache_dir
-    return env
-
-
-def run(root, tmp):
-    failures = []
-
-    members = git_lines(root, "ls-files", "-z", "--", MEMBER_PATHSPEC)
-    if not members:
-        say("FAIL set: git ls-files '%s' is empty -- nothing to run" % MEMBER_PATHSPEC)
-        return 1
-    all_py = git_lines(root, "ls-files", "-z", "--", ALL_PY_PATHSPEC)
-    outside = sorted(set(members) - set(all_py))
-    if outside:
-        say("FAIL set: member(s) %s missing from the tracked .py population" % ", ".join(outside))
-        return 1
-
-    trees = {}
-    for path in all_py:
-        try:
-            with open(os.path.join(root, path), "rb") as f:
-                trees[path] = parse(f.read(), path)
-        except (OSError, SyntaxError, ValueError) as e:
-            failures.append(
-                "%s does not parse under Python %d.%d (%s: %s)"
-                % (path, sys.version_info[0], sys.version_info[1], type(e).__name__, e)
-            )
-    failures.extend(complement_failures(members, trees, all_py))
-
-    roots = {}
-    for m in members:
-        roots.setdefault(posixpath.dirname(m), []).append(m)
-    say(
-        "%d member(s) in %d root(s); %d tracked .py parsed"
-        % (len(members), len(roots), len(trees))
-    )
-
-    guard_dir = os.path.join(tmp, "guard")
-    script = os.path.abspath(__file__)
-    total = 0
-    for i, (rdir, rmembers) in enumerate(sorted(roots.items())):
-        cache_dir = os.path.join(tmp, "xdg-cache-%d" % i)
-        os.mkdir(cache_dir)
-        out = os.path.join(tmp, "result-%d.json" % i)
-        env = regime_env(os.environ, guard_dir, closed_local_port(), cache_dir)
-        say("root %s (%d member(s))" % (rdir or ".", len(rmembers)))
-        proc = subprocess.run(
-            [sys.executable, script, "load", root, rdir, out] + rmembers,
-            env=env,
-            cwd=root,
-        )
-        if proc.returncode != 0 or not os.path.exists(out):
-            failures.append(
-                "root %s: loader exited %d without a result" % (rdir or ".", proc.returncode)
-            )
-            continue
-        with open(out) as f:
-            result = json.load(f)
-        for m in rmembers:
-            r = result.get(m)
-            if r is None:
-                failures.append("%s: no result from the loader" % m)
-                continue
-            for p in r["problems"]:
-                failures.append(p)
-            if r["passed"] == 0:
-                failures.append("%s: no test executed and passed (step 5)" % m)
-            total += r["passed"]
-            say(
-                "%s %s: %d test(s) passed"
-                % ("ok  " if r["passed"] and not r["problems"] else "FAIL", m, r["passed"])
-            )
-
-    if failures:
-        for f in failures:
-            say("FAIL " + f)
-        say("RED -- %d failure(s)" % len(failures))
-        return 1
-    say("GREEN -- %d member(s), %d test(s) passed, offline" % (len(members), total))
-    return 0
-
-
-# --------------------------------------------------------------------------
-# The per-root loader (runs under the regime).
-
-
-def _restore_regime(snapshot, guard):
-    """The one way the regime is put back: the REGIME_KEYS environment and the
-    socket guard (re-installed from the guard's own table), so a member that
-    undid either in-process cannot leave a later member unguarded. The install
-    marker is left as the member left it: stamping it here would hide a member
-    (or a chained sitecustomize) that changed the count."""
-    for k, v in snapshot.items():
-        if v is None:
-            os.environ.pop(k, None)
-            if hasattr(os, "unsetenv"):
-                os.unsetenv(k)
-        else:
-            os.environ[k] = v
-    for owner, name, value in guard:
-        setattr(owner, name, value)
-
-
-class _Result(unittest.TestResult):
-    def __init__(self, member, modname):
-        super().__init__()
-        self.member = member
-        self.modname = modname
-        self.passed = 0
-        self.problems = []
-
-    def _name(self, test):
-        tid = test.id()
-        if tid.startswith(self.modname + "."):
-            tid = tid[len(self.modname) + 1 :]
-        return "%s::%s" % (self.member, tid)
-
-    def _bad(self, kind, test, detail):
-        name = self._name(test)
-        say("test %s %s" % (kind, name))
-        if detail:
-            sys.stdout.write(detail if detail.endswith("\n") else detail + "\n")
-        self.problems.append("%s %s" % (kind, name))
-
-    def addSuccess(self, test):
-        super().addSuccess(test)
-        self.passed += 1
-        say("test ok %s" % self._name(test))
-
-    def addFailure(self, test, err):
-        super().addFailure(test, err)
-        self._bad("FAILED", test, self._exc_info_to_string(err, test))
-
-    def addError(self, test, err):
-        super().addError(test, err)
-        self._bad("ERROR", test, self._exc_info_to_string(err, test))
-
-    def addSkip(self, test, reason):
-        super().addSkip(test, reason)
-        self._bad("SKIPPED", test, "skip reason: %s" % reason)
-
-    def addExpectedFailure(self, test, err):
-        super().addExpectedFailure(test, err)
-        self._bad("EXPECTED-FAILURE", test, "")
-
-    def addUnexpectedSuccess(self, test):
-        super().addUnexpectedSuccess(test)
-        self._bad("UNEXPECTED-SUCCESS", test, "")
-
-    def addSubTest(self, test, subtest, err):
-        super().addSubTest(test, subtest, err)
-        if err is not None:
-            self._bad("FAILED", subtest, self._exc_info_to_string(err, subtest))
-
-
-def _never_runs_body(test):
-    """The function kind of a test method whose body we cannot show runs, else
-    None: a generator / async generator function on any class, or a coroutine
-    function on a class that is not IsolatedAsyncioTestCase (calling it only
-    creates the coroutine / generator). The one exemption is a coroutine
-    function on an IsolatedAsyncioTestCase, which awaits it."""
-    method = getattr(test, getattr(test, "_testMethodName", ""), None)
-    if method is None:
-        return None
-    try:
-        method = inspect.unwrap(method)
-    except ValueError:
-        pass
-    for kind, check in (
-        ("coroutine function", inspect.iscoroutinefunction),
-        ("generator function", inspect.isgeneratorfunction),
-        ("async generator function", inspect.isasyncgenfunction),
-    ):
-        if check(method):
-            if kind == "coroutine function" and isinstance(test, unittest.IsolatedAsyncioTestCase):
-                return None
-            return kind
-    return None
-
-
-def _flatten(suite):
-    for t in suite:
-        if isinstance(t, unittest.TestSuite):
-            yield from _flatten(t)
-        else:
-            yield t
-
-
-def load(root, rdir, out, members):
-    import socket
-
-    if getattr(socket, GUARD_MARK, 0) != 1:
-        say(
-            "FAIL root %s: the offline guard is not installed exactly once"
-            " (marker %r) -- refusing to run" % (rdir or ".", getattr(socket, GUARD_MARK, 0))
-        )
-        sys.exit(98)
-    guard = list(getattr(socket, GUARD_TABLE, ()))
-    if not guard:
-        say("FAIL root %s: the offline guard published no table -- refusing to run" % (rdir or "."))
-        sys.exit(98)
-    snapshot = {k: os.environ.get(k) for k in REGIME_KEYS}
-    rootdir = os.path.join(root, rdir)
-    here = os.path.dirname(os.path.abspath(__file__))
-    if sys.path and os.path.abspath(sys.path[0] or ".") == here:
-        sys.path[0] = rootdir
-    else:
-        sys.path.insert(0, rootdir)
-    os.chdir(root)
-    results = {}
-    for n, member in enumerate(sorted(members)):
-        _restore_regime(snapshot, guard)
-        # Loaded from its PATH under a unique name: a same-named module elsewhere
-        # on sys.path or in sys.modules can never stand in for the member.
-        modname = "%s%d_%s" % (MEMBER_MODULE_PREFIX, n, posixpath.splitext(posixpath.basename(member))[0])
-        r = _Result(member, modname)
-        try:
-            path = os.path.join(root, member)
-            spec = importlib.util.spec_from_file_location(modname, path)
-            mod = importlib.util.module_from_spec(spec)
-            sys.modules[modname] = mod
-            spec.loader.exec_module(mod)
-            if os.path.realpath(getattr(mod, "__file__", "") or "") != os.path.realpath(path):
-                raise ImportError(
-                    "member %s loaded from %s, not from %s"
-                    % (member, getattr(mod, "__file__", None), path)
-                )
-            loader = unittest.TestLoader()
-            suite = loader.loadTestsFromModule(mod)
-            for t in _flatten(suite):
-                kind = _never_runs_body(t)
-                if kind:
-                    where = (
-                        " on a class that is not IsolatedAsyncioTestCase"
-                        if kind == "coroutine function"
-                        else ""
-                    )
-                    r.problems.append(
-                        "%s::%s is a %s%s (calling it runs no body)"
-                        % (member, t.id()[len(modname) + 1 :], kind, where)
-                    )
-            for e in loader.errors:
-                r.problems.append("%s: loader error: %s" % (member, e.strip().splitlines()[-1]))
-                sys.stdout.write(e)
-            suite.run(r)
-        except KeyboardInterrupt:
-            raise
-        except BaseException:
-            tb = traceback.format_exc()
-            sys.stdout.write(tb)
-            r.problems.append(
-                "%s: import failed (%s)" % (member, tb.strip().splitlines()[-1])
-            )
-        results[member] = {"passed": r.passed, "problems": r.problems}
-        sys.stdout.flush()
-    _restore_regime(snapshot, guard)
-    with open(out, "w") as f:
-        json.dump(results, f)
-    return 0
-
-
-def main(argv):
-    if argv[:1] == ["run"] and len(argv) == 3:
-        return run(argv[1], argv[2])
-    if argv[:1] == ["load"] and len(argv) >= 4:
-        return load(argv[1], argv[2], argv[3], argv[4:])
-    say("FAIL usage: python_suites.py run ROOT TMP | load ROOT RDIR OUT MEMBER...")
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
-PY_DRIVER
-
-cat > "$tmp/guard/sitecustomize.py" <<'PY_GUARD'
-# The python-suites offline guard (scripts/python-suites.sh). Installed through
-# PYTHONPATH; runs at interpreter startup, before any member loads.
-import os
-import sys
-
-_MARK = "_python_suites_guard_installs"
-_TABLE = "_python_suites_guard_table"
-
-
-class _OfflineRegimeError(OSError):
-    pass
-
-
-def _deny(what):
-    def deny(*args, **kwargs):
-        raise _OfflineRegimeError("python-suites offline regime: %s denied" % what)
-
-    deny.__name__ = what.rsplit(".", 1)[-1]
-    return deny
-
-
-def _deny_unless_unix(what, original):
-    """connect / connect_ex: AF_UNIX (local IPC: multiprocessing's forkserver
-    and Manager, ...) goes through; every other family -- AF_INET, AF_INET6 and
-    any family not known here -- is denied (fail closed)."""
-    import socket
-
-    unix = getattr(socket, "AF_UNIX", None)
-    deny = _deny(what)
-
-    def guarded(self, *args, **kwargs):
-        if unix is not None and self.family == unix:
-            return original(self, *args, **kwargs)
-        return deny()
-
-    guarded.__name__ = what.rsplit(".", 1)[-1]
-    return guarded
-
-
-def _install():
-    import socket
-
-    if getattr(socket, _MARK, 0):
-        return
-    table = [
-        (socket.socket, "connect", _deny_unless_unix("socket.connect", socket.socket.connect)),
-        (socket.socket, "connect_ex", _deny_unless_unix("socket.connect_ex", socket.socket.connect_ex)),
-    ] + [
-        (socket, name, _deny("socket." + name))
-        for name in (
-            "getaddrinfo",
-            "gethostbyname",
-            "gethostbyname_ex",
-            "gethostbyaddr",
-            "getnameinfo",
-        )
-    ]
-    for owner, name, fn in table:
-        setattr(owner, name, fn)
-    setattr(socket, _TABLE, table)  # the loader re-installs it before each member
-    setattr(socket, _MARK, getattr(socket, _MARK, 0) + 1)
-
-
-def _chain_next_sitecustomize():
-    here = os.path.dirname(os.path.abspath(__file__))
-    rest = None
-    for i, p in enumerate(sys.path):
-        if os.path.abspath(p or ".") == here:
-            rest = sys.path[i + 1 :]
-            break
-    if rest is None:
-        return
-    import importlib.util
-    from importlib.machinery import PathFinder
-
-    spec = PathFinder.find_spec("sitecustomize", rest)
-    if spec is None or spec.loader is None:
-        return
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-
-try:
-    _install()
-except BaseException as e:  # fail closed: `site` would print this and carry on
-    sys.stderr.write(
-        "python-suites: FAIL the offline guard did not install (%s: %s);"
-        " refusing to run unguarded\n" % (type(e).__name__, e)
-    )
-    sys.stderr.flush()
-    os._exit(97)
-_chain_next_sitecustomize()
-PY_GUARD
-
-python3 -I "$tmp/driver/python_suites.py" run "$root" "$tmp"
+driver_src="$root/scripts/python_suites_driver.py"
+# Fail closed: no member loads without the driver from its tracked file. The driver
+# copies itself and the guard into the directory it makes (header, INTERRUPTION).
+if [ ! -f "$driver_src" ]; then
+  echo "python-suites: FAIL driver: cannot install the driver from $driver_src -- refusing to run" >&2
+  exit 1
+fi
+
+# The last step (header, INTERRUPTION): the driver replaces this shell, so the PID
+# the caller started is the driver's and the trap above never runs after this line;
+# it only cleans up a failure before it. What the shell alone holds goes first.
+rm -f "$pin_err"
+pin_err=""
+exec python3 -I "$root/scripts/python_suites_driver.py" run "$root"

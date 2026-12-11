@@ -64,6 +64,9 @@ impl EcsDom {
             self.invalidate_world_projections();
             return false;
         }
+        let capture = self
+            .prepare_despawn
+            .and_then(|prepare| prepare(self, entity));
         // Clean up shadow DOM cross-references before despawn.
         // Extract references first to avoid borrow conflicts.
         let shadow_host_of = self.world.get::<&ShadowRoot>(entity).ok().map(|sr| sr.host);
@@ -187,6 +190,9 @@ impl EcsDom {
             child = next;
         }
 
+        if let Some(capture) = capture {
+            capture(self);
+        }
         self.despawn_with_link_revision(entity);
         if self.projection_recovery_pending {
             self.invalidate_world_projections();

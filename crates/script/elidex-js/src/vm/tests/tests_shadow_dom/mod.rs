@@ -15,6 +15,7 @@
 
 #![cfg(feature = "engine")]
 
+mod assigned_slot;
 mod attach;
 mod events;
 

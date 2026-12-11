@@ -4,9 +4,9 @@
 //!
 //! Members covered:
 //!
-//! - `value` / `defaultValue` accessor pair (HTML §4.10.18.1 "A form
-//!   control's value" dirty-value-flag tracking via
-//!   `FormControlState.set_value` / `set_value_initial`).
+//! - `value` dispatches through the four HTML §4.10.5.4 modes. A value-mode
+//!   assignment updates the live value and dirty flag. `defaultValue` reads
+//!   and writes the value content attribute.
 //! - `checked` / `defaultChecked` / `indeterminate` round-trip
 //!   accessors.
 //! - `valueAsNumber` / `valueAsDate` (Date support is the

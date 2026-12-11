@@ -27,7 +27,7 @@ HTMLバイト
   ▼
 DOM (ECS)
   │  [Script Execution] ─ JS/WasmがScriptSession経由でDOM/CSSOMを変更
-  │  [Session Flush]    ─ Mutation Buffer → ECSコンポーネント書込（バッチ）
+  │  [Microtasks]       ─ 操作時に予約した observer 通知などを順に実行
   │  [StyleSystem]      ─ サブツリー単位で並列（rayon）
   ▼
 Styled DOM
@@ -45,7 +45,7 @@ Vello Scene
 画面上のピクセル
 ```
 
-ScriptSessionのflushはスクリプト世界とレンダリングパイプラインの境界。スクリプト実行中のすべてのDOMおよびCSSOM変更はセッションにバッファされ、flush時にECSコンポーネントに一括適用。これによりレンダリングパイプラインが部分的に変更されたDOMを見ることがなく、MutationObserverが一貫したレコードを受け取る。
+ScriptSession を通る操作はその場で DOM・CSSOM の変更を ECS に適用する。MutationObserver のレコードは操作順にキューに入る。描画の機会には、レンダラーが script と microtask checkpoint の後で更新済みの ECS を読み、版の変化と明示的な描画入力に応じて処理を進める（第13章 §13.3）。
 
 elidexがquirksモードとレガシーレイアウトアルゴリズムを排除するため、各ステージのブランチが既存エンジンより大幅に少なく、シングルスレッドスループットと並列スケーリングの両方が改善。
 

@@ -647,7 +647,9 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     }
 }
 
-/// Check if inserting a character would exceed maxlength.
+/// Check the cached scalar count before inserting one character. HTML §4.10.5.3.1
+/// uses UTF-16 code units: an astral character needs two available units
+/// (`#11-form-length-utf16-units`).
 fn would_exceed_maxlength(state: &FormControlState) -> bool {
     if let Some(max) = state.maxlength {
         state.char_count >= max
@@ -712,7 +714,9 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if state.kind == FormControlKind::Number && !is_valid_number_char(ch) {
                         return KeyAction::None;
                     }
-                    // Enforce maxlength (HTML spec §4.10.5.2.7).
+                    // HTML §4.10.5.1.12 excludes maxlength for Number. This guard
+                    // still rejects the first digit with maxlength=0 on an empty
+                    // Number input (#11-input-number-maxlength-applicability).
                     if would_exceed_maxlength(state) {
                         return KeyAction::None;
                     }
@@ -735,10 +739,9 @@ fn handle_readonly_navigation(state: &mut FormControlState, key: &str) -> bool {
     navigate_cursor(state, key) == KeyAction::Consumed
 }
 
-/// Resolve `<input>.list` to its associated `<datalist>` per WHATWG HTML
-/// §4.10.5.1.16: "the first element in the tree of type `HTMLDataListElement`
-/// whose ID is equal to the value of the `list` attribute, if that element is
-/// in the same tree as the input element".
+/// HTML §4.10.5.3.9 uses the first element in tree order with the matching ID.
+/// It supplies suggestions only if it is a datalist. This resolver skips earlier
+/// non-datalist matches and can return a later datalist (`#11-input-list-first-id-match`).
 ///
 /// Returns `None` for input types the `list` attribute does not apply to
 /// (hidden / checkbox / radio / file / submit / image / reset / button /
@@ -800,7 +803,7 @@ fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &str) -> bool {
         .is_ok_and(|a| a.get("id") == Some(id))
 }
 
-/// `<input>.list` applicability per HTML §4.10.5.1.16.
+/// Input states supporting `list`, per the applicability table in HTML §4.10.5.
 ///
 /// Reads the `type` content attribute directly (spec source of truth):
 /// `setAttribute("type", X)` mutates `Attributes` synchronously while
@@ -808,15 +811,10 @@ fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &str) -> bool {
 /// sanitize pass — preferring the cached kind would let stale state
 /// mask a fresh `setAttribute("type", "hidden")` mutation.
 ///
-/// Missing attribute defaults to `"text"` per HTML §4.10.5.1 missing-
-/// value-default rule.
+/// The `type` attribute defaults to the Text state when missing (HTML §4.10.5).
 ///
-/// Exclusion set is matched against the spec text directly (rather than
-/// routed through [`FormControlKind`]) because `from_type_str` collapses
-/// `"image"` (and the unmodeled `"month"` / `"week"` / `"time"`) onto
-/// `TextInput` — that fallback is harmless for the applicable types but
-/// would incorrectly admit `<input type="image">` if the predicate was
-/// gated on `FormControlKind::list_applies`.
+/// The raw keyword check excludes Image Button even though `from_type_str`
+/// misclassifies `image` as TextInput (`#11-input-type-keyword-state-mapping`).
 fn input_list_applies_to_type(dom: &EcsDom, input_entity: Entity) -> bool {
     let Ok(attrs) = dom.world().get::<&Attributes>(input_entity) else {
         return true;

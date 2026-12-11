@@ -247,6 +247,8 @@ pub struct PipelineResult {
     pub registry: Arc<elidex_plugin::CssPropertyRegistry>,
     /// CSS animation/transition engine.
     pub animation_engine: AnimationEngine,
+    /// CSS Transitions 2 §3.2 generation shared by this top-level context.
+    transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Current viewport dimensions for layout.
     pub viewport: Size,
     /// Whether the text input caret should be visible in the display list.
@@ -318,6 +320,20 @@ impl PipelineResult {
         unsafe {
             self.runtime
                 .with_bound(&mut ctx, |engine, ctx| engine.eval(source, ctx))
+        }
+    }
+
+    /// Web Animations 1 §4.4, “update animations and send events”, steps 3–5: run the
+    /// microtask checkpoint before taking the document’s pending-event snapshot.
+    #[allow(unsafe_code)]
+    fn animation_microtask_checkpoint(&mut self) {
+        let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
+        // SAFETY: the exclusive pipeline borrow owns both the runtime and the context.
+        unsafe {
+            self.runtime.with_bound(
+                &mut ctx,
+                elidex_script_session::ScriptEngine::run_microtasks,
+            );
         }
     }
 
@@ -474,6 +490,7 @@ impl PipelineResult {
     /// bind/unbind (it is terminal, not a per-turn deliver helper). Idempotent.
     #[allow(unsafe_code)]
     pub fn teardown_document(&mut self) {
+        self.clear_document_animations();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: `ctx` borrows `self.session` / `self.dom` exclusively for this
         // call and nothing else accesses them meanwhile — the `with_bound`
@@ -541,12 +558,22 @@ impl PipelineResult {
         }
     }
 
-    /// Remove animation/transition state for entities that no longer exist in the DOM.
-    pub(crate) fn prune_dead_animation_entities(&mut self) {
-        self.animation_engine.prune_dead_entities(&|entity_id| {
-            Entity::from_bits(entity_id).is_some_and(|entity| self.dom.world().contains(entity))
-        });
-        self.animation_engine.prune_unused_keyframes();
+    /// Collect standalone rule references from surviving target components.
+    pub(crate) fn prune_unused_keyframes(&mut self) {
+        let mut targets = self
+            .dom
+            .world()
+            .query::<&elidex_css_anim::engine::ActiveAnimations>();
+        let referenced = targets
+            .iter()
+            .flat_map(|target| {
+                target
+                    .active_animations()
+                    .iter()
+                    .map(elidex_css_anim::instance::AnimationInstance::name)
+            })
+            .collect();
+        self.animation_engine.prune_unused_keyframes(&referenced);
     }
 }
 
@@ -554,7 +581,7 @@ impl PipelineResult {
 ///
 /// Includes transition detection: saves old computed values for entities with
 /// `AnimStyle`, re-resolves styles, compares old vs new values to detect
-/// transitions, feeds them to the `AnimationEngine`, and applies animated
+/// transitions, updates the target’s `ActiveAnimations`, and applies animated
 /// values to `ComputedStyle` before layout.
 ///
 /// The flush record stream is delivered + consumed INTERNALLY (observers + CE via
@@ -603,10 +630,9 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
         }
     }
 
-    // Prune animations/transitions for destroyed entities unconditionally.
-    // JS event handlers may destroy entities without generating style mutations,
-    // so conditional pruning could leak animation state.
-    result.prune_dead_animation_entities();
+    // Despawn drops the target component. Reclaim standalone keyframes once
+    // the last running or filled animation referencing them is gone.
+    result.prune_unused_keyframes();
 
     // WHATWG HTML "update the rendering" step 17 — the focus fixup. What it
     // resets, the events it fires and the single-element model's limits are
@@ -635,8 +661,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
-    let old_styles = collect_old_anim_styles(&result.dom);
-    let old_computed_no_anim = collect_computed_without_anim(&result.dom);
+    let old_styles = collect_old_anim_styles(&result.dom, result.document);
+    let old_computed_no_anim = collect_computed_without_anim(&result.dom, result.document);
 
     // Phase 2: Re-resolve styles.
     //

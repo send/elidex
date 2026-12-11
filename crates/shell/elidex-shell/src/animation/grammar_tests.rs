@@ -17,7 +17,7 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
     let css = format!("@keyframes test {{ {keyframes} }} div {{ {underlying}; animation-name:test; animation-duration:1s; animation-timing-function:linear }}");
     let mut result = build_pipeline_interactive("<div></div>", &css);
     let target = result.dom.query_by_tag("div")[0];
-    let _events = result.animation_engine.tick(progress);
+    let _events = result.tick_animations(progress);
     re_render(&mut result);
     let style = result.dom.world().get::<&ComputedStyle>(target).unwrap();
     (*style).clone()
@@ -78,7 +78,7 @@ fn missing_endpoints_read_underlying_value() {
 fn shared_keyframes_use_each_targets_font_and_current_viewport() {
     let css = "@keyframes test { from {margin-left:0px;margin-top:0px} to {margin-left:2em;margin-top:10lvw} } div {animation-name:test;animation-duration:1s;animation-timing-function:linear} #a {font-size:12px} #b {font-size:24px}";
     let mut result = build_pipeline_interactive("<div id=a></div><div id=b></div>", css);
-    let _events = result.animation_engine.tick(0.5);
+    let _events = result.tick_animations(0.5);
     for width in [200., 400.] {
         result.viewport.width = width;
         re_render(&mut result);
@@ -110,7 +110,7 @@ fn keyframe_translation_uses_target_font_before_interpolating() {
 fn parent_and_child_read_pre_animation_fonts_for_the_frame() {
     let css = "@keyframes parent {from {font-size:20px} to {font-size:40px}} @keyframes child {from {font-size:2em} to {font-size:2em}} div, span {animation-duration:1s;animation-timing-function:linear} div {font-size:20px;animation-name:parent} span {animation-name:child}";
     let mut result = build_pipeline_interactive("<div><span></span></div>", css);
-    let _events = result.animation_engine.tick(0.5);
+    let _events = result.tick_animations(0.5);
     re_render(&mut result);
     for (tag, size) in [("div", 30.), ("span", 40.)] {
         let entity = result.dom.query_by_tag(tag)[0];
@@ -135,7 +135,7 @@ fn two_targets_share_declared_keyframes_and_keep_distinct_underlying_values() {
         .get_keyframes("test")
         .unwrap()
         .clone();
-    let _events = result.animation_engine.tick(0.5);
+    let _events = result.tick_animations(0.5);
     re_render(&mut result);
     let entities = result.dom.query_by_tag("div");
     assert_eq!(entities.len(), 2);
@@ -292,7 +292,7 @@ fn stylesheet_versions_replace_only_changed_keyframe_indices() {
 fn inherited_flex_keyframe_uses_the_parents_computed_factors() {
     let css = "@keyframes test {from {flex:inherit} to {flex:2 1 auto}} main {flex:6 3 auto} span {flex:8 5 auto;animation-name:test;animation-duration:1s;animation-timing-function:linear}";
     let mut result = build_pipeline_interactive("<main><span></span></main>", css);
-    let _events = result.animation_engine.tick(0.5);
+    let _events = result.tick_animations(0.5);
     re_render(&mut result);
     let span = result.dom.query_by_tag("span")[0];
     let style = result.dom.world().get::<&ComputedStyle>(span).unwrap();

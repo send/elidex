@@ -3,7 +3,6 @@
 //! The content thread runs a message loop, processing events from the browser
 //! thread and sending back display list updates.
 
-mod animation;
 mod drain_host;
 mod event_handlers;
 mod event_loop;

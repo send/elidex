@@ -45,7 +45,7 @@ elidex/
 │   └── elidex-a11y/          # Accessibility tree generation
 ├── elidex-script/             # Scripting layer
 │   ├── elidex-script-session/ # ScriptSession: unified Script ↔ ECS boundary
-│   │                          #   Identity Map, Mutation Buffer, GC coordination
+│   │                          #   Synchronous operations, ordered effects, entity handles
 │   ├── elidex-js/            # Self-built JS engine (ES2020+ core, Rust)
 │   ├── elidex-js-compat/     # ES legacy semantics (Annex B, var quirks)
 │   ├── elidex-js/ # Boa bridge (Phase 1-3 fallback)
