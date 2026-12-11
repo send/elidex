@@ -254,7 +254,7 @@ fn crt_field_length_bound_order_and_value() {
     // exponent1 of L_p + 1 octets (p is the 160-octet prime, n has 256) reaches
     // the comparison.
     let l_p = hex(fx.primes[0]).len();
-    assert!(l_p + 1 <= fx.n_bytes().len(), "L_p + 1 is within L_n");
+    assert!(l_p < fx.n_bytes().len(), "L_p + 1 is within L_n");
     let mut crt = Crt::of(fx);
     crt.dp = long_value(l_p + 1, &crt.dp);
     let err = import_pkcs8(pkcs8_with_crt(fx, &crt)).expect_err("L_p + 1");
