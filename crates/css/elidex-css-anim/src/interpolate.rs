@@ -290,9 +290,13 @@ fn interpolate_transform_lists(
     let to_affine = functions_to_affine(to);
     let from_d = decompose_2d(from_affine)?;
     let to_d = decompose_2d(to_affine)?;
-    if t == 0.0 || t == 1.0 {
-        let endpoint = if t == 0.0 { from } else { to };
-        return Some(CssValue::TransformList(endpoint.to_vec()));
+    // Preserve authored endpoints. In this matrix fallback, an empty list
+    // contributes the identity matrix throughout the active interpolation.
+    if t == 0.0 && !from.is_empty() {
+        return Some(CssValue::TransformList(from.to_vec()));
+    }
+    if t == 1.0 && !to.is_empty() {
+        return Some(CssValue::TransformList(to.to_vec()));
     }
     let mid = interpolate_decomposed(&from_d, &to_d, t);
     let m = recompose_2d(&mid);

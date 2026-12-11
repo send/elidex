@@ -65,33 +65,65 @@ fn quarter_turn_mixed_spatial() {
     check_quarter_turn(IDENTITY_2D, ROTATE_X, 0);
 }
 
+fn active_step_transform(from: &str, to: &str, timing: &str) -> ComputedStyle {
+    let css =
+        format!("div {{transform:{from};transition:transform 1s {timing}}} .to {{transform:{to}}}");
+    let mut p = build_pipeline_interactive("<div></div>", &css);
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "class", "to");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    re_render(&mut p);
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .unwrap()
+            .active_transitions()
+            .len(),
+        1
+    );
+    let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+    (*style).clone()
+}
+
 #[test]
 fn mismatched_shear_transition_keeps_authored_endpoints() {
     let shear = "matrix(1,0,3,4,0,8)";
     let rotate = "rotate(0deg)";
-    for (from, to) in [(shear, rotate), (rotate, shear)] {
-        let css = format!(
-            "div {{transform:{from};transition:transform 1s linear}} .to {{transform:{to}}}"
+    for (from, to, timing) in [
+        (shear, rotate, "steps(1,end)"),
+        (rotate, shear, "steps(1,start)"),
+    ] {
+        let style = active_step_transform(from, to, timing);
+        let mut expected = elidex_plugin::transform_math::IDENTITY_4X4;
+        expected[4] = 3.;
+        expected[5] = 4.;
+        expected[13] = 8.;
+        assert_eq!(
+            elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]),
+            expected,
+            "{timing}"
         );
-        let mut p = build_pipeline_interactive("<div></div>", &css);
-        let origin = clock(&mut p);
-        let target = p.dom.query_by_tag("div")[0];
-        p.dom.set_attribute(target, "class", "to");
-        re_render(&mut p);
-        for (ms, expected) in [(0, from), (1000, to)] {
-            p.advance_animation_frame(origin + Duration::from_millis(ms));
-            re_render(&mut p);
-            let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
-            let matrix =
-                elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
-            let mut reference = elidex_plugin::transform_math::IDENTITY_4X4;
-            if expected == shear {
-                reference[4] = 3.;
-                reference[5] = 4.;
-                reference[13] = 8.;
-            }
-            assert_eq!(matrix, reference, "{from} to {to}, {ms}ms");
-        }
+    }
+}
+
+#[test]
+fn none_matrix_transition_retains_identity_at_active_endpoint() {
+    let scale = "matrix(2,0,0,2,0,0)";
+    for (from, to, timing) in [
+        ("none", scale, "steps(1,end)"),
+        (scale, "none", "steps(1,start)"),
+    ] {
+        let style = active_step_transform(from, to, timing);
+        assert!(style.has_transform, "{from} to {to}");
+        assert_eq!(
+            style.transform,
+            vec![elidex_plugin::TransformFunction::Matrix(
+                elidex_plugin::transform_math::IDENTITY
+            )]
+        );
     }
 }
 
