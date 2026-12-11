@@ -144,7 +144,8 @@ mod tests {
     #[test]
     fn accessible_name_projects_but_preserves_isolated_text_units() {
         let mut dom = EcsDom::new();
-        let button = dom.create_element_ownerless_fixture("button", Default::default());
+        let button =
+            dom.create_element_ownerless_fixture("button", elidex_ecs::Attributes::default());
         let text = dom
             .create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![0xd800, 65]));
         assert!(dom.append_child(button, text));

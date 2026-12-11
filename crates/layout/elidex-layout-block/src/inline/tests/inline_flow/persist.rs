@@ -201,7 +201,7 @@ fn stale_flow_cleared_when_run_becomes_gated_out() {
     // the simplest "becomes non-persistable" flip; same generation = 0).
     let _ = dom
         .world_mut()
-        .insert_one(key, TextContent(Default::default()));
+        .insert_one(key, TextContent(elidex_plugin::DomString::default()));
 
     // Pass 2: now non-persistable → the stale flow must be removed (not consumable).
     let children = dom.composed_children(parent);

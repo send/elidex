@@ -402,7 +402,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             // selected file).
             entries.push(FormDataEntry {
                 name: fcs.name.clone(),
-                value: Default::default(),
+                value: elidex_plugin::DomString::default(),
             });
         }
         _ => {

@@ -374,7 +374,7 @@ pub fn select_option(state: &mut FormControlState, index: i32) {
     if index < 0 {
         clear_all_selected(state);
         state.selected_index = -1;
-        state.value = Default::default();
+        state.value = DomString::default();
         return;
     }
     #[allow(clippy::cast_sign_loss)]
