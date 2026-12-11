@@ -290,10 +290,10 @@ fn vm_redundant_focus_keeps_first_focus_value() {
             .world()
             .get::<&elidex_form::FocusValueSnapshot>(holder)
             .unwrap();
-        assert_eq!(held.first_focus(), "", "the first-focus value survives");
+        assert_eq!(*held.first_focus(), "", "the first-focus value survives");
         assert_eq!(
-            held.user_change_from(),
-            Some("x"),
+            held.user_change_from().cloned(),
+            Some("x".into()),
             "the mark survives (a re-seed would leave it unmarked)"
         );
     }

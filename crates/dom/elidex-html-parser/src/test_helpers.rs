@@ -24,7 +24,7 @@ pub fn child_text(dom: &EcsDom, parent: Entity) -> String {
     let mut result = String::new();
     for child in dom.children_iter(parent) {
         if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-            result.push_str(&tc.0);
+            result.push_str(&tc.0.to_scalar());
         }
     }
     result

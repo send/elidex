@@ -1,10 +1,10 @@
 //! Additional `Document` property handlers.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, PseudoElementMarker, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{ComponentKind, DomApiError, DomApiHandler, SessionCore};
 
-use crate::util::require_string_arg;
+use crate::util::require_dom_string_arg;
 
 // ===========================================================================
 // Document property handlers
@@ -251,17 +251,8 @@ impl DomApiHandler for GetBody {
 
 /// DOM `#concept-child-text-content`: concatenate the data of Text children in tree order.
 #[must_use]
-pub fn child_text_content(entity: Entity, dom: &EcsDom) -> String {
-    let mut result = String::new();
-    for child in dom.child_list_uncapped(entity) {
-        if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
-            continue;
-        }
-        if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-            result.push_str(&tc.0);
-        }
-    }
-    result
+pub fn child_text_content(entity: Entity, dom: &EcsDom) -> elidex_plugin::DomString {
+    dom.child_text_content(entity)
 }
 
 /// `document.title` getter — finds `<title>` in `<head>`, strips and collapses whitespace.
@@ -280,28 +271,18 @@ impl DomApiHandler for GetTitle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let Some(html) = find_child_element(dom, this, "html") else {
-            return Ok(JsValue::String(String::new()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
         let Some(head) = find_child_element(dom, html, "head") else {
-            return Ok(JsValue::String(String::new()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
         let Some(title_elem) = find_child_element(dom, head, "title") else {
-            return Ok(JsValue::String(String::new()));
+            return Ok(JsValue::String(elidex_plugin::DomString::default()));
         };
 
         let raw = child_text_content(title_elem, dom);
-        // WHATWG HTML §dom-document-title: "strip and collapse ASCII
-        // whitespace" — only U+0009 / U+000A / U+000C / U+000D /
-        // U+0020 collapse to a single SPACE.  Rust's `split_whitespace`
-        // would also collapse NBSP / ideographic space / other Unicode
-        // whitespace, which mangles localized titles (`is_ascii_whitespace`
-        // matches the spec set exactly).
-        let collapsed: String = raw
-            .split(|c: char| c.is_ascii_whitespace())
-            .filter(|seg| !seg.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        Ok(JsValue::String(collapsed))
+        // HTML document.title strips and collapses ASCII whitespace.
+        Ok(JsValue::String(raw.collapse_ascii_whitespace()))
     }
 }
 
@@ -320,7 +301,7 @@ impl DomApiHandler for SetTitle {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let title_text = require_string_arg(args, 0)?;
+        let title_text = require_dom_string_arg(args, 0)?;
 
         let Some(html) = find_child_element(dom, this, "html") else {
             return Ok(JsValue::Undefined);
@@ -357,7 +338,7 @@ impl DomApiHandler for SetTitle {
         // synthesised <title> above.
         if !title_text.is_empty() {
             let text_node =
-                dom.create_text_with_owner(&title_text, dom.node_document_for_new_nodes(this));
+                dom.create_text_with_owner(title_text, dom.node_document_for_new_nodes(this));
             let ok = dom.append_child(title_elem, text_node);
             debug_assert!(ok, "append_child: title_elem verified");
         }
@@ -402,8 +383,8 @@ impl DomApiHandler for CreateComment {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let data = require_string_arg(args, 0)?;
-        let entity = dom.create_comment_with_owner(&data, dom.node_document_for_new_nodes(this));
+        let data = require_dom_string_arg(args, 0)?;
+        let entity = dom.create_comment_with_owner(data, dom.node_document_for_new_nodes(this));
         let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::Comment);
         Ok(JsValue::ObjectRef(obj_ref.to_raw()))
     }

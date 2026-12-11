@@ -217,8 +217,8 @@ impl TreeBuilder<'_> {
                     .get::<&TextContent>(last)
                     .map(|t| t.0.clone())
                     .unwrap_or_default();
-                combined.push_str(text);
-                self.dom.set_text_data(last, &combined);
+                combined.push(&text.into());
+                self.dom.set_text_data(last, combined);
                 return;
             }
         }

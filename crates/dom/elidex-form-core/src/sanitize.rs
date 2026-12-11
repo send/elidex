@@ -31,18 +31,8 @@ fn strip_newlines(s: &str) -> String {
 /// with U+000A LF (order-significant).  This derives a `<textarea>`'s
 /// **API value** from its raw value (HTML §4.10.11): the API value is what
 /// the `value` / `textLength` IDL attributes and `maxlength` / `minlength`
-/// observe.  Storing the normalized value at every value-establishment site
-/// keeps those observers (and the shared selection conversion) spec-correct
-/// uniformly — see [`FormControlState::settle_value`].  Also applied by
-/// [`FormControlState::replace_selection`] for the `setRangeText` value
-/// mutation (which bypasses `settle_value`).
-///
-/// Scope: value-*establishment* (IDL `value` setter / parser child-text /
-/// reset) plus `setRangeText`.  The remaining *interactive* edit paths —
-/// paste ([`crate::clipboard_paste`]) and IME ([`FormControlState::insert_at_cursor`])
-/// — are NOT covered here: they fold newlines together with maxlength
-/// counted on the API value and the `InputEvent` data, a coupled
-/// engine+shell follow-up (`#11-textarea-edit-path-newline-normalization`).
+/// observe. FormControlState retains the raw value and applies this projection
+/// when computing scalar API text or the displayed length of an edit.
 pub(crate) fn normalize_newlines(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -93,7 +83,7 @@ fn sanitize_range(state: &FormControlState) -> Option<String> {
     // below) — validity is the GRAMMAR, not numeric representability.  A
     // grammar-invalid value (`"abc"`, `"1e"`) → best representation of the
     // default (midpoint).
-    let parsed = is_valid_floating_point_string(state.value())
+    let parsed = is_valid_floating_point_string(&state.value())
         .then(|| state.value().parse::<f64>().ok())
         .flatten();
     let default = if max < min {
@@ -227,16 +217,16 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         FormControlKind::TextInput
         | FormControlKind::Search
         | FormControlKind::Tel
-        | FormControlKind::Password => Some(strip_newlines(state.value())),
+        | FormControlKind::Password => Some(strip_newlines(&state.value())),
         // §4.10.5.1.4 URL: strip newlines, then strip leading/trailing
         // ASCII whitespace.
-        FormControlKind::Url => Some(strip_ascii_whitespace_ends(&strip_newlines(state.value()))),
+        FormControlKind::Url => Some(strip_ascii_whitespace_ends(&strip_newlines(&state.value()))),
         // §4.10.5.1.5 Email: single → strip newlines + trim; multiple →
         // comma-split / trim each token / rejoin.
         FormControlKind::Email => Some(if state.multiple {
-            sanitize_email_list(state.value())
+            sanitize_email_list(&state.value())
         } else {
-            strip_ascii_whitespace_ends(&strip_newlines(state.value()))
+            strip_ascii_whitespace_ends(&strip_newlines(&state.value()))
         }),
         // §4.10.5.1.12 Number: not a valid floating-point number → empty
         // (a valid number is kept verbatim, never reserialized).  Validity
@@ -244,7 +234,7 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         // grammatically valid magnitude that overflows f64 (`"1e309"`) is a
         // valid floating-point number string and is kept verbatim.
         FormControlKind::Number => {
-            (!is_valid_floating_point_string(state.value())).then(String::new)
+            (!is_valid_floating_point_string(&state.value())).then(String::new)
         }
         // §4.10.5.1.13 Range: invalid → default; clamp; snap to step.
         FormControlKind::Range => sanitize_range(state),
@@ -261,7 +251,7 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         | FormControlKind::Month
         | FormControlKind::Week
         | FormControlKind::Time => {
-            (!datetime::is_valid_datetime_string(state.kind, state.value())).then(String::new)
+            (!datetime::is_valid_datetime_string(state.kind, &state.value())).then(String::new)
         }
         // §4.10.5.1.11 Local Date and Time: valid → *normalized* valid
         // string (the one date/time state the spec normalizes); else empty.
@@ -270,28 +260,18 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         // kept rather than emptied by an i64 ms overflow (mirrors the
         // date/month/week/time syntactic-validity fix above).
         FormControlKind::DatetimeLocal => {
-            Some(datetime::normalize_local_date_time(state.value()).unwrap_or_default())
+            Some(datetime::normalize_local_date_time(&state.value()).unwrap_or_default())
         }
-        // §4.10.11 `<textarea>`: the stored value is the element's API
-        // value = its raw value with newlines normalized (CRLF→LF, lone
-        // CR→LF).  Normalizing at every value-*establishment* site (the IDL
-        // `value` setter, parser child-text init, form reset — all via
-        // `settle_value`) makes `value` / `textLength` / `maxlength` and the
-        // shared selection conversion observe the API value for values set
-        // that way.  `setRangeText` is additionally folded in
-        // `replace_selection`.  The *interactive* edit paths (paste / IME) do
-        // NOT pass through here and still leave raw CRs in the value — folding
-        // them, with the coupled maxlength / `InputEvent` handling, is the
-        // follow-up `#11-textarea-edit-path-newline-normalization`.
-        FormControlKind::TextArea => Some(normalize_newlines(state.value())),
         // §4.10.5.1.14 Color: parse as a CSS color → opaque black on failure →
         // force opaque → `#rrggbb` lowercase (default Limited-sRGB-opaque path;
         // alpha/colorspace deferred to `#11-color-well-alpha-colorspace`).
-        FormControlKind::Color => Some(sanitize_color(state.value())),
+        FormControlKind::Color => Some(sanitize_color(&state.value())),
         // No value sanitization algorithm: hidden, checkbox, radio, file,
         // submit/reset/image/button, and the remaining non-input kinds
         // (select / output / meter / progress).
-        FormControlKind::Hidden
+        // Textarea keeps its raw value; its API getter normalizes newlines.
+        FormControlKind::TextArea
+        | FormControlKind::Hidden
         | FormControlKind::Checkbox
         | FormControlKind::Radio
         | FormControlKind::File
@@ -304,7 +284,7 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         | FormControlKind::Progress => None,
     };
     if let Some(sanitized) = sanitized {
-        state.value = sanitized;
+        state.value = sanitized.into();
     }
 }
 

@@ -408,7 +408,7 @@ impl DomApiHandler for TokenListHandler {
             }
             TokenListOp::ValueGet => {
                 let s = get_token_string(this, dom, self.attr_name)?;
-                Ok(JsValue::String(s))
+                Ok(JsValue::String(s.into()))
             }
             TokenListOp::ValueSet => {
                 let value = require_string_arg(args, 0)?;
@@ -434,7 +434,7 @@ impl DomApiHandler for TokenListHandler {
                 };
                 let s = get_token_string(this, dom, self.attr_name)?;
                 match parse_ordered_set(&s).get(index) {
-                    Some(token) => Ok(JsValue::String((*token).to_string())),
+                    Some(token) => Ok(JsValue::String((*token).to_string().into())),
                     None => Ok(JsValue::Null),
                 }
             }

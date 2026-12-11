@@ -5,8 +5,7 @@ use elidex_css::{parse_stylesheet, Declaration, Origin, PseudoElement, Styleshee
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, TagType, TextContent,
-    MAX_ANCESTOR_DEPTH,
+    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, TagType, MAX_ANCESTOR_DEPTH,
 };
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
@@ -41,6 +40,9 @@ pub(crate) struct WalkState<'a> {
     pub document_element: Option<Entity>,
     pub total_shadow_css: &'a mut usize,
 }
+
+#[cfg(test)]
+mod source_tests;
 
 /// Build an `AnimStyle` from cascade winners if any animation/transition properties are set.
 ///
@@ -501,15 +503,7 @@ fn collect_shadow_styles_recursive(
             return;
         }
         if dom.has_tag(child, "style") {
-            // Only authored text contributes to the sheet on a subsequent style pass.
-            for text_child in dom.checked_physical_children(child).0 {
-                if is_generated_pseudo(dom, text_child) {
-                    continue;
-                }
-                if let Ok(tc) = dom.world().get::<&TextContent>(text_child) {
-                    css.push_str(&tc.0);
-                }
-            }
+            css.push_str(&dom.child_text_content(child).to_scalar());
         } else {
             collect_shadow_styles_recursive(dom, child, css, total_css, depth + 1);
         }

@@ -23,7 +23,8 @@
 //! [`utf16_to_byte_offset`] snaps them down to the character start
 //! (deterministic, documented).  Exact preservation of a mid-surrogate
 //! code-unit offset would require UTF-16-internal selection storage →
-//! slot `#11-selection-mid-surrogate-fidelity`.
+//! PM 1635 assigns “text control の selection の offset が surrogate のペアの内側を指す時”
+//! to the `#11-textarea-edit-path-newline-normalization` facet.
 //!
 //! For `<textarea>`, §4.10.20's "relevant value" is the **API value**
 //! (CR / CRLF normalized to LF).  `FormControlState` normalizes textarea
@@ -160,7 +161,7 @@ pub(super) fn get_selection_start(ctx: &mut NativeContext<'_>, entity: Entity) -
     let pos = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| byte_offset_to_utf16(s.value(), s.selection_start()))
+        .map(|s| byte_offset_to_utf16(&s.value(), s.selection_start()))
         .unwrap_or(0);
     JsValue::Number(f64::from(u32::try_from(pos).unwrap_or(u32::MAX)))
 }
@@ -178,7 +179,7 @@ pub(super) fn set_selection_start(
         // the internal byte offset.  `utf16_to_byte_offset` self-clamps
         // to `value.len()` for over-length input (= spec "set it to the
         // length"), so no separate UTF-16-length clamp is needed.
-        let byte = utf16_to_byte_offset(state.value(), n);
+        let byte = utf16_to_byte_offset(&state.value(), n);
         state.set_selection_start(byte);
     }
     Ok(())
@@ -191,7 +192,7 @@ pub(super) fn get_selection_end(ctx: &mut NativeContext<'_>, entity: Entity) -> 
     let pos = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| byte_offset_to_utf16(s.value(), s.selection_end()))
+        .map(|s| byte_offset_to_utf16(&s.value(), s.selection_end()))
         .unwrap_or(0);
     JsValue::Number(f64::from(u32::try_from(pos).unwrap_or(u32::MAX)))
 }
@@ -206,7 +207,7 @@ pub(super) fn set_selection_end(
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         // `n` is a UTF-16 code-unit offset (HTML §4.10.20) → byte.
-        let byte = utf16_to_byte_offset(state.value(), n);
+        let byte = utf16_to_byte_offset(&state.value(), n);
         state.set_selection_end(byte);
     }
     Ok(())
@@ -284,8 +285,8 @@ pub(super) fn set_selection_range(
     };
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        let byte_start = utf16_to_byte_offset(state.value(), start);
-        let byte_end = utf16_to_byte_offset(state.value(), end);
+        let byte_start = utf16_to_byte_offset(&state.value(), start);
+        let byte_end = utf16_to_byte_offset(&state.value(), end);
         state.set_selection(byte_start, byte_end);
         state.selection_direction = dir;
     }
@@ -299,7 +300,7 @@ pub(super) fn set_range_text(
 ) -> Result<(), VmError> {
     let replacement_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, replacement_arg)?;
-    let replacement = ctx.vm.strings.get_utf8(sid);
+    let replacement = elidex_plugin::DomString::from_units(ctx.get_u16(sid).to_vec());
     // Optional start / end via WebIDL `unsigned long` coercion
     // (HTML §4.10.20) — `to_uint32` runs ToNumber first so strings
     // ("2") and booleans (true → 1 / false → 0) coerce.  BigInt inputs
@@ -320,18 +321,18 @@ pub(super) fn set_range_text(
         // arg with an unconverted byte fallback is the hazard the
         // per-arg `match` prevents).
         let start = match coerced_start {
-            Some(u) => utf16_to_byte_offset(state.value(), u),
+            Some(u) => utf16_to_byte_offset(&state.value(), u),
             None => cur_s,
         };
         let end = match coerced_end {
-            Some(u) => utf16_to_byte_offset(state.value(), u),
+            Some(u) => utf16_to_byte_offset(&state.value(), u),
             None => cur_e,
         };
         state.set_selection(start, end);
         // FormControlState exposes `replace_selection` directly,
         // matching `elidex_form::selection::replace_selection` but
         // accessible without the private-module re-export.
-        state.replace_selection(replacement.as_str());
+        state.replace_selection_units(&replacement);
     }
     Ok(())
 }

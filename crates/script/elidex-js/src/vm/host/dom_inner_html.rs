@@ -114,7 +114,7 @@ fn get_inner_html_for(
         return Ok(JsValue::String(empty));
     };
     let html = serialize_inner_html(entity, dom);
-    let sid = strings.intern(&html);
+    let sid = strings.intern_utf16(&html.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 
@@ -136,7 +136,8 @@ fn set_inner_html_for(
     };
     let raw_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let html_sid = super::super::coerce::to_string(ctx.vm, raw_arg)?;
-    let html = ctx.vm.strings.get_utf8(html_sid);
+    let input = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
+    let html = elidex_dom_api::element::parser_markup_input(&input);
     let host_data = ctx
         .vm
         .host_data
@@ -315,7 +316,7 @@ fn get_html_for(
         return Ok(JsValue::String(empty));
     };
     let html = serialize_inner_html_with_options(entity, dom, &serialize_opts);
-    let sid = strings.intern(&html);
+    let sid = strings.intern_utf16(&html.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 
@@ -337,7 +338,7 @@ pub(super) fn native_element_get_outer_html(
         return Ok(JsValue::String(empty));
     };
     let html = serialize_outer_html(entity, dom);
-    let sid = strings.intern(&html);
+    let sid = strings.intern_utf16(&html.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 
@@ -351,7 +352,8 @@ pub(super) fn native_element_set_outer_html(
     };
     let raw_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let html_sid = super::super::coerce::to_string(ctx.vm, raw_arg)?;
-    let html = ctx.vm.strings.get_utf8(html_sid);
+    let input = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
+    let html = elidex_dom_api::element::parser_markup_input(&input);
     let host_data = ctx
         .vm
         .host_data

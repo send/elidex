@@ -38,7 +38,7 @@ impl DomApiHandler for GetComputedStyle {
         let property = require_string_arg(args, 0)?;
         // CSSOM §7.2 step 5 requires flat-tree participation at the time of the read.
         if !dom.in_document_flat_tree(this) {
-            return Ok(JsValue::String(String::new()));
+            return Ok(JsValue::String(String::new().into()));
         }
         let style = dom
             .world()
@@ -59,7 +59,9 @@ impl DomApiHandler for GetComputedStyle {
         // serialized in the `rgb()`/`rgba()` form (CSS Color 4 §16.2.2) — NOT
         // the declared `#rrggbb` form. `serialize_resolved_value` applies that
         // resolved-value transform; non-color properties are unchanged.
-        Ok(JsValue::String(serialize_resolved_value(&property, &style)))
+        Ok(JsValue::String(
+            serialize_resolved_value(&property, &style).into(),
+        ))
     }
 }
 

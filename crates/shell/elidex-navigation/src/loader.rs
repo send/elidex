@@ -43,9 +43,18 @@ pub struct LoadedDocument {
 #[derive(Debug)]
 pub struct ResolvedScript {
     /// The JavaScript source code.
-    pub source: String,
+    pub source: elidex_plugin::DomString,
     /// The entity of the `<script>` element in the DOM.
     pub entity: Entity,
+}
+
+impl ResolvedScript {
+    /// Source for the VM's scalar-only script input. This conversion is lossy for
+    /// isolated surrogates until VM P4 implements #11-vm-source-text-code-points.
+    #[must_use]
+    pub fn source_for_vm(&self) -> std::borrow::Cow<'_, str> {
+        self.source.to_scalar()
+    }
 }
 
 /// Extract the **inline** classic scripts from an already-parsed DOM in
@@ -265,7 +274,7 @@ pub fn load_document(
                 match resolve_and_fetch_text(&response.url, &src, network_handle) {
                     Ok((js_text, _)) => {
                         scripts.push(ResolvedScript {
-                            source: js_text,
+                            source: js_text.into(),
                             entity,
                         });
                     }
@@ -535,6 +544,25 @@ mod tests {
         assert_eq!(scripts.len(), 1);
         assert_eq!(scripts[0].source, "var a = 1;");
         assert_eq!(scripts[0].entity, inline);
+    }
+
+    #[test]
+    fn inline_source_keeps_dom_units_until_vm_input() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let script = dom.create_element_ownerless_fixture("script", Attributes::default());
+        assert!(dom.append_child(doc, script));
+        for units in [vec![39, 0xd83d], vec![0xde00, 0xd800, 39]] {
+            let text =
+                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(units));
+            assert!(dom.append_child(script, text));
+        }
+        let scripts = extract_inline_scripts(&dom, doc);
+        assert_eq!(
+            scripts[0].source.units().collect::<Vec<_>>(),
+            [39, 0xd83d, 0xde00, 0xd800, 39]
+        );
+        assert_eq!(scripts[0].source_for_vm(), "'😀�'");
     }
 
     #[test]

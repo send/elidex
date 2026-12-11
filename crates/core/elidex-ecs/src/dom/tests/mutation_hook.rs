@@ -843,7 +843,7 @@ fn replace_text_data_fires_after_replace_data_with_offset_count_replacement_len(
     let events = install_mock(&mut dom);
     // Replace "ell" (offset=1, count=3) with "XYZ" (replacement_len=3) →
     // "hXYZo" (new total length 5).
-    assert_eq!(dom.replace_text_data(text, 1, 3, "XYZ"), Some(5));
+    assert_eq!(dom.replace_text_data(text, 1, 3, &"XYZ".into()), Some(5));
 
     let log = events.lock().unwrap().clone();
     assert_eq!(
@@ -877,7 +877,7 @@ fn replace_text_data_clamps_count_silently() {
     // reports the CLAMPED count (4), per WHATWG DOM §4.10 step 3 — Range
     // live-tracking math depends on the actual spliced span, not the
     // caller's possibly-overflowing argument (PR186 R3 #1).
-    assert_eq!(dom.replace_text_data(text, 1, 99, "Z"), Some(2));
+    assert_eq!(dom.replace_text_data(text, 1, 99, &"Z".into()), Some(2));
 
     let log = events.lock().unwrap().clone();
     assert_eq!(
@@ -899,7 +899,7 @@ fn replace_text_data_on_non_text_entity_returns_none_and_does_not_fire() {
     let element = elem(&mut dom, "div");
 
     let events = install_mock(&mut dom);
-    assert_eq!(dom.replace_text_data(element, 0, 0, "x"), None);
+    assert_eq!(dom.replace_text_data(element, 0, 0, &"x".into()), None);
 
     assert!(events.lock().unwrap().is_empty());
 }
@@ -919,7 +919,7 @@ fn replace_text_data_bumps_inclusive_descendants_version() {
     let before_doc = dom.inclusive_descendants_version(doc);
     let before_text = dom.inclusive_descendants_version(text);
 
-    dom.replace_text_data(text, 1, 2, "X");
+    dom.replace_text_data(text, 1, 2, &"X".into());
 
     assert!(
         dom.inclusive_descendants_version(text) > before_text,

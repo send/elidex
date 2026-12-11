@@ -139,11 +139,12 @@ pub(crate) fn emit_form_control(
         | FormControlKind::File => {
             if ctx.dom.has_tag(entity, "input") {
                 ctx.dom.with_attribute(entity, "value", |value| {
-                    let label = fcs.kind.input_button_label(value).unwrap_or(fcs.value());
+                    let live = fcs.value();
+                    let label = fcs.kind.input_button_label(value).unwrap_or(&live);
                     emit_button(lb, label, style, fonts, dl);
                 });
             } else {
-                emit_button(lb, fcs.value(), style, fonts, dl);
+                emit_button(lb, &fcs.value(), style, fonts, dl);
             }
         }
         FormControlKind::Select => {

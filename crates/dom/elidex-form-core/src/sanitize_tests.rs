@@ -11,7 +11,7 @@ use elidex_ecs::Attributes;
 fn raw_state(kind: FormControlKind, value: &str) -> FormControlState {
     FormControlState {
         kind,
-        value: value.to_string(),
+        value: value.to_string().into(),
         char_count: value.chars().count(),
         ..FormControlState::default()
     }
@@ -99,7 +99,7 @@ fn sanitize_range_snaps_step_tie_rounds_up() {
     // → 60 (equidistant tie rounds toward positive infinity).
     let mut s = FormControlState {
         kind: FormControlKind::Range,
-        value: "50".to_string(),
+        value: "50".into(),
         min: Some("0".to_string()),
         max: Some("100".to_string()),
         step: Some("20".to_string()),
@@ -152,7 +152,7 @@ fn sanitize_range_invalid_default_then_snaps() {
     // min=0 max=100 step=20 value=<invalid> → default 50 → snap → 60.
     let mut s = FormControlState {
         kind: FormControlKind::Range,
-        value: "abc".to_string(),
+        value: "abc".into(),
         min: Some("0".to_string()),
         max: Some("100".to_string()),
         step: Some("20".to_string()),
@@ -301,7 +301,7 @@ fn sanitize_range_extreme_endpoints_no_infinity() {
     // infinity that would store an invalid `"inf"`.
     let mut s = FormControlState {
         kind: FormControlKind::Range,
-        value: "x".to_string(),
+        value: "x".into(),
         min: Some("-1e308".to_string()),
         max: Some("1e308".to_string()),
         ..FormControlState::default()

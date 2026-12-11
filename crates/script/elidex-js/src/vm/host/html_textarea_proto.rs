@@ -645,7 +645,10 @@ fn native_textarea_get_default_value(
     let Some(entity) = require_textarea_receiver(ctx, this, "defaultValue")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    super::dom_bridge::invoke_dom_api(ctx, "textContent.get", entity, &[])
+    let text = elidex_dom_api::char_data::child_text_content(entity, ctx.host().dom());
+    Ok(JsValue::String(
+        ctx.intern_utf16(&text.units().collect::<Vec<_>>()),
+    ))
 }
 
 fn native_textarea_set_default_value(
@@ -660,17 +663,6 @@ fn native_textarea_set_default_value(
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
     let coerced = JsValue::String(sid);
     super::dom_bridge::invoke_dom_api(ctx, "textContent.set", entity, &[coerced])?;
-    // Mirror into FormControlState — `default_value` always tracks
-    // the textContent; the live `value` only resets when the
-    // control hasn't been dirtied (HTML §4.10.11.1).
-    let s = ctx.vm.strings.get_utf8(sid);
-    let dom = ctx.host().dom();
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.default_value.clone_from(&s);
-        if !state.is_dirty() {
-            state.set_value_initial(s);
-        }
-    }
     Ok(JsValue::Undefined)
 }
 
@@ -687,9 +679,9 @@ fn native_textarea_get_value(
     let v = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| s.value().to_owned())
+        .map(|s| s.api_value())
         .unwrap_or_default();
-    let sid = ctx.vm.strings.intern(&v);
+    let sid = ctx.intern_utf16(&v.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 
@@ -703,10 +695,10 @@ fn native_textarea_set_value(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
+    let s = elidex_plugin::DomString::from_units(ctx.get_u16(sid).to_vec());
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        state.set_value(s);
+        state.set_dom_value(s);
     }
     Ok(JsValue::Undefined)
 }
@@ -723,7 +715,7 @@ fn native_textarea_get_text_length(
     let len = dom
         .world()
         .get::<&FormControlState>(entity)
-        .map(|s| u32::try_from(s.value().encode_utf16().count()).unwrap_or(u32::MAX))
+        .map(|s| u32::try_from(s.api_value().len()).unwrap_or(u32::MAX))
         .unwrap_or(0);
     Ok(JsValue::Number(f64::from(len)))
 }

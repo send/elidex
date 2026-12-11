@@ -3,7 +3,7 @@
 //! Walks the DOM in document order to collect `<style>`, `<link rel="stylesheet">`,
 //! `<script>`, and `<img>` elements, producing lists of resources to fetch or inline.
 
-use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
+use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 
 /// A stylesheet source found in the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub enum ScriptSource {
     /// Inline `<script>` element with text content.
     Inline {
         /// The script source code.
-        source: String,
+        source: elidex_plugin::DomString,
         /// The entity of the `<script>` element.
         entity: Entity,
     },
@@ -38,17 +38,6 @@ pub enum ScriptSource {
         /// The entity of the `<script>` element.
         entity: Entity,
     },
-}
-
-/// Collect all text content from direct children of the given entity.
-fn collect_text_content(dom: &EcsDom, entity: Entity) -> String {
-    let mut text = String::new();
-    for child in dom.children_iter(entity) {
-        if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-            text.push_str(&tc.0);
-        }
-    }
-    text
 }
 
 /// Extract all stylesheet sources from the DOM in document order.
@@ -65,7 +54,7 @@ fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) 
     if let Ok(tag) = dom.world().get::<&TagType>(entity) {
         match tag.0.as_str() {
             "style" => {
-                let text = collect_text_content(dom, entity);
+                let text = dom.child_text_content(entity).to_scalar().into_owned();
                 if !text.is_empty() {
                     sources.push(StyleSource::Inline(text));
                 }
@@ -167,7 +156,7 @@ fn collect_scripts(dom: &EcsDom, entity: Entity, sources: &mut Vec<ScriptSource>
                 }
             } else {
                 // Collect inline text content.
-                let source = collect_text_content(dom, entity);
+                let source = dom.child_text_content(entity);
                 if !source.is_empty() {
                     sources.push(ScriptSource::Inline { source, entity });
                 }
@@ -249,6 +238,23 @@ mod tests {
         let link = dom.create_element_ownerless_fixture("link", attrs);
         let _ = dom.append_child(head, link);
         (dom, doc)
+    }
+
+    #[test]
+    fn inline_css_joins_units_before_projection() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let style = dom.create_element_ownerless_fixture("style", Attributes::default());
+        assert!(dom.append_child(doc, style));
+        for unit in [0xd83d, 0xde00, 0xd800] {
+            let text =
+                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(vec![unit]));
+            assert!(dom.append_child(style, text));
+        }
+        assert_eq!(
+            extract_style_sources(&dom, doc),
+            [StyleSource::Inline("😀�".into())]
+        );
     }
 
     #[test]
@@ -344,7 +350,7 @@ mod tests {
         let sources = extract_script_sources(&dom, doc);
         assert_eq!(sources.len(), 1);
         match &sources[0] {
-            ScriptSource::Inline { source, .. } => assert_eq!(source, "alert(1)"),
+            ScriptSource::Inline { source, .. } => assert_eq!(*source, "alert(1)"),
             ScriptSource::External { .. } => panic!("expected inline"),
         }
     }
@@ -388,7 +394,7 @@ mod tests {
         let sources = extract_script_sources(&dom, doc);
         assert_eq!(sources.len(), 2);
         assert!(
-            matches!(&sources[0], ScriptSource::Inline { source, .. } if source == "var a = 1;")
+            matches!(&sources[0], ScriptSource::Inline { source, .. } if *source == "var a = 1;")
         );
         assert!(matches!(&sources[1], ScriptSource::External { src, .. } if src == "b.js"));
     }

@@ -123,7 +123,7 @@ fn toggle_attribute_rejects_invalid_name() {
     let err = ToggleAttribute
         .invoke(
             parent,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )
@@ -147,6 +147,7 @@ fn get_attribute_names() {
         .invoke(parent, &[], &mut session, &mut dom)
         .unwrap();
     if let JsValue::String(s) = result {
+        let s = s.to_scalar();
         let names: Vec<&str> = s.split('\0').collect();
         assert!(names.contains(&"id"));
         assert!(names.contains(&"class"));
@@ -161,7 +162,7 @@ fn get_attribute_names_empty() {
     let result = GetAttributeNames
         .invoke(parent, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 }
 
 // -----------------------------------------------------------------------
@@ -175,7 +176,7 @@ fn classname_get_set() {
     let result = GetClassName
         .invoke(parent, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 
     // Set.
     SetClassName
@@ -200,7 +201,7 @@ fn classname_get_set() {
 fn id_get_set() {
     let (mut dom, parent, _, mut session) = setup();
     let result = GetId.invoke(parent, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 
     SetId
         .invoke(
@@ -318,6 +319,7 @@ fn dataset_keys() {
         .invoke(parent, &[], &mut session, &mut dom)
         .unwrap();
     if let JsValue::String(s) = result {
+        let s = s.to_scalar();
         let keys: Vec<&str> = s.split('\0').collect();
         assert_eq!(keys.len(), 2);
         assert!(keys.contains(&"x"));
@@ -344,6 +346,7 @@ fn dataset_keys_excludes_uppercase_remainder() {
     let JsValue::String(s) = result else {
         panic!("expected string");
     };
+    let s = s.to_scalar();
     let keys: Vec<&str> = s.split('\0').collect();
     assert_eq!(keys, vec!["fooBar"]);
 }

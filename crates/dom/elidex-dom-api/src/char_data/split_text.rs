@@ -84,9 +84,7 @@ pub enum SplitTextError {
 /// Steps (with dispatch ordering):
 /// 1. Brand-check `entity` is Text / CDATASection.
 /// 2. Read `entity.TextContent`, verify `offset_utf16 ≤ utf16_len`.
-/// 3. Split UTF-16 view at `offset_utf16` → head / tail strings
-///    (surrogate-pair split lossy-coerces to U+FFFD per the engine
-///    contract on `EcsDom::set_text_data`).
+/// 3. Split the payload into exact head and tail code units.
 /// 4. Allocate `new_node` carrying the tail, in `entity`'s node document
 ///    (`node_document_for_new_nodes(entity)` → `create_text_with_owner`).
 /// 5. If `entity` has a parent: insert `new_node` as the next sibling.
@@ -126,8 +124,7 @@ pub fn split_text_at_offset(
         Ok(tc) => tc.0.clone(),
         Err(_) => return Err(SplitTextError::MissingTextContent),
     };
-    let units: Vec<u16> = original.encode_utf16().collect();
-    let len = units.len();
+    let len = original.len();
     if offset_utf16 > len {
         return Err(SplitTextError::OffsetOutOfBounds {
             offset: offset_utf16,
@@ -135,12 +132,12 @@ pub fn split_text_at_offset(
         });
     }
 
-    // Step 3: split UTF-16 view (surrogate-pair split is spec-valid and
-    // produces U+FFFD via `from_utf16_lossy` — same lossy contract as
-    // `EcsDom::set_text_data`).
-    let (head_units, tail_units) = units.split_at(offset_utf16);
-    let head = String::from_utf16_lossy(head_units);
-    let tail = String::from_utf16_lossy(tail_units);
+    let head = original
+        .slice(0..offset_utf16)
+        .ok_or(SplitTextError::InternalInvariant)?;
+    let tail = original
+        .slice(offset_utf16..len)
+        .ok_or(SplitTextError::InternalInvariant)?;
 
     // Step 4 (= spec *split a Text node* step 5): allocate new_node with
     // the tail, in entity's node document (DOM §4.11 "a new Text node
@@ -202,7 +199,7 @@ pub fn split_text_at_offset(
     // `Option::None` arm covers a defensive-only branch (TextContent
     // disappeared after the brand check); roll back the insertion to
     // leave the tree shape unchanged.
-    if dom.set_text_data(entity, &head).is_none() {
+    if dom.set_text_data(entity, head).is_none() {
         if let Some(parent) = dom.get_parent(new_node) {
             let _ = dom.remove_child(parent, new_node);
         }
@@ -269,7 +266,7 @@ mod tests {
         assert_eq!(records[0].added_nodes, vec![new_node]);
         assert_eq!(records[1].kind, MutationKind::CharacterData);
         assert_eq!(records[1].target, t);
-        assert_eq!(records[1].old_value.as_deref(), Some("hello world"));
+        assert_eq!(records[1].old_value, Some("hello world".into()));
     }
 
     #[test]
@@ -353,7 +350,7 @@ mod tests {
         assert_eq!(records.len(), 1, "characterData only (no childList)");
         assert_eq!(records[0].kind, MutationKind::CharacterData);
         assert_eq!(records[0].target, t);
-        assert_eq!(records[0].old_value.as_deref(), Some("hello world"));
+        assert_eq!(records[0].old_value, Some("hello world".into()));
     }
 
     #[test]
