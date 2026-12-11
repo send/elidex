@@ -235,7 +235,7 @@ and re-shows `p`; routed (e) keeps its row, marked answered, so the letters of (
 | nit 6 | the hoisted fixup visits exactly the parents dispatch reached | §5.4; §6 C-window sub-cases |
 | nit 7 | both walks drop the completion signal today (`walk.rs:382-385`, `generated_content.rs:166`); resolution's structural-stop detection to BX-3 | §4 "One reconciler per fact"; §5 "Routed" (f) |
 | nit 8 | the pair's own `display: none` | §6 C-idem |
-| nit 9 | CSSOM §7.2 step 3's conditions and step 3.2 in the host comment. The `CSSOMString?` conversion's receiver: not written (no ledger slot names it; reported to the driver) | `elidex-js/src/vm/host/css_style_declaration.rs` doc of `native_window_get_computed_style`; §4 (the `getComputedStyle` reader) |
+| nit 9 | CSSOM §7.2 step 3's conditions and step 3.2 in the host comment. The `CSSOMString?` conversion's receiver: `#11-nullable-domstring-undefined-is-null`, widened to operation arguments (PM 1735); `#11-get-computed-style-pseudo-element` stays on the algorithm side | `elidex-js/src/vm/host/css_style_declaration.rs` doc of `native_window_get_computed_style`; §4 (the `getComputedStyle` reader) |
 | nit 10 | K7's full path; the stale base remarks dropped; §9 revision range | §1.3 K7; §9 |
 | nit 11 | header revision SHAs (rev 2.3 = `11ef2a61`, rev 2.4.6 = `52ee0cf8`); fold-in clauses for 2.4.4, 2.4.6, 2.4.7; the 2.4.6 block above | header; this file |
 | nit 12 | `walk.rs:185-200`; `names.rs:120-123`; `grid.rs:247` labelled by commit; `collect.rs:293` | §4 the `display: none` item; §5 BX-3; §6 C-reprepare; §5.1 line-box row |

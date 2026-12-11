@@ -776,6 +776,10 @@ pub(super) fn native_html_element_get_style(
 /// `pseudoElt` that step 3 applies to still yields `element`'s own computed
 /// values — a defect against CSSOM §7.2, whose receiver is slot
 /// `#11-get-computed-style-pseudo-element`.
+/// The argument itself is also never converted as WebIDL `CSSOMString?`
+/// (so, for example, a Symbol does not throw `TypeError`) — a host/
+/// marshalling defect whose receiver is slot
+/// `#11-nullable-domstring-undefined-is-null`.
 pub(super) fn native_window_get_computed_style(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
