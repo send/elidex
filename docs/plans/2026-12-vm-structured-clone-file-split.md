@@ -302,7 +302,7 @@ edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_re
 - **L-3. Ledgers at landing.** Close `#11-vm-structured-clone-file-split` (PM ledger pointer row `:1361`; the repo
   slot ledger has **no row** for it — `:156` / `:180`-`:181` record it as new and unregistered, and row F `:962`
   still carries the bold **new** marker; who records registration + closure + row F landed there, and in which PR,
-  is Q7); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
+  is Q7: S1's PR, not F's); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
   satisfied on F's side (E1 also waits for the derivation's ordering, §2.3).
 - **L-4. E1.** No E1 memo edit: E1 cites by function "(after Slice F)"; its five functions and `clone_value` stay
   in `A` byte-identical (G-3).
@@ -385,16 +385,17 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
 
 ## §8. PM answers (PM 1765, 2026-12-12), and round-2 questions
 
-Open (round 2, R2-A5-IMP):
+Round 2 (R2-A5-IMP), **answered as proposed** (PM 1765 補正, 2026-12-12):
 
 - **Q7.** The repo-side close of `#11-vm-structured-clone-file-split` (L-3) needs a vehicle: the slot has no repo
   ledger row and row F keeps the **new** marker, and "row F landed (squash sha)" needs a sha only known after the
   merge. Proposal: S1's PR (the small PR right after F, Q4) records F's registration-and-closure in the slot ledger,
-  drops row F's **new** marker and records the squash sha; F's PR itself does not.
+  drops row F's **new** marker and records the squash sha; F's PR itself does not. **Answer**: as proposed.
 - **Q8.** E1's order is stated three times in a form that, with this review ordering no child, lets E1 start after
   F's plan-review — contrary to Q3: `docs/plans/2026-11-vm-native-error-program.md:188`-`:189`,
   `docs/plans/2026-11-vm-native-error-e1-errordata.md:41`, and the PM ledger `:1361`. Proposal: F's PR rewrites the two
   repo texts to "after the layering-seam derivation's ordering output (PM 1765 Q3)"; the PM ledger line is the PM's.
+  **Answer**: as proposed — F's PR rewrites the two repo texts; the PMO fixes the PM ledger `:1361`.
 
 Answered (PM 1765):
 
