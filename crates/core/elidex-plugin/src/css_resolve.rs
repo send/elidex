@@ -158,12 +158,13 @@ pub fn resolve_flex_factor(value: &CssValue, ctx: &ResolveContext) -> Option<f32
     Some(finite_length(n).max(0.0))
 }
 
-/// Resolve a [`CssValue::Number`] to an `i32`.
+/// Resolve an exact CSS integer or a finite number to an `i32`.
 ///
 /// Non-finite values (NaN/Infinity) return `default`.
 #[must_use]
 pub fn resolve_i32(value: &CssValue, default: i32) -> i32 {
     match value {
+        CssValue::Integer(n) => *n,
         #[allow(clippy::cast_possible_truncation)]
         CssValue::Number(n) if n.is_finite() => *n as i32,
         _ => default,

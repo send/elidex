@@ -309,9 +309,8 @@ impl CssPropertyHandler for BoxHandler {
             "bottom" => style.bottom = resolve_dimension(value, ctx),
             "left" => style.left = resolve_dimension(value, ctx),
             "z-index" => {
-                style.z_index = if let CssValue::Number(n) = value {
-                    #[allow(clippy::cast_possible_truncation)]
-                    Some(*n as i32)
+                style.z_index = if let CssValue::Integer(n) = value {
+                    Some(*n)
                 } else {
                     None
                 };
@@ -497,11 +496,7 @@ impl CssPropertyHandler for BoxHandler {
             "right" => dimension_to_css_value(style.right),
             "bottom" => dimension_to_css_value(style.bottom),
             "left" => dimension_to_css_value(style.left),
-            #[allow(clippy::cast_precision_loss)]
-            "z-index" => match style.z_index {
-                Some(z) => CssValue::Number(z as f32),
-                None => CssValue::Auto,
-            },
+            "z-index" => style.z_index.map_or(CssValue::Auto, CssValue::Integer),
 
             "break-before" => keyword_from(&style.break_before),
             "break-after" => keyword_from(&style.break_after),

@@ -33,21 +33,18 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
     }
 
     match (from, to) {
-        // Number ↔ Number
-        (CssValue::Number(a), CssValue::Number(b)) => {
+        (CssValue::Number(a), CssValue::Number(b)) => Some(CssValue::Number(lerp(*a, *b, t))),
+        (CssValue::Integer(a), CssValue::Integer(b)) => {
             let n = weighted_sum(f64::from(*a), f64::from(*b), t);
-            // CSS Values 4 §5.2.1: ties round toward positive infinity.
-            let n = if matches!(property, "order" | "z-index") {
-                let floor = n.floor();
-                if n - floor >= 0.5 {
-                    floor + 1.0
-                } else {
-                    floor
-                }
+            // CSS Values 4 §§5.2–5.2.1: round to nearest, with ties toward +∞.
+            let rounded = if n.fract() == -0.5 {
+                n.ceil()
             } else {
-                n
+                n.round()
             };
-            Some(CssValue::Number(output_number(n, *a)))
+            // The integer computed fields support i32; this conversion saturates.
+            #[allow(clippy::cast_possible_truncation)]
+            Some(CssValue::Integer(rounded as i32))
         }
 
         // Length ↔ Length (same unit)
@@ -505,18 +502,38 @@ mod tests {
     #[test]
     fn interpolation_preserves_progress_until_property_output() {
         let before_half = 0.5 - 2.0_f64.powi(-28);
-        for (property, start, end, expected) in [
-            ("opacity", 1.0, -1.0, 2.0_f32.powi(-27)),
-            ("order", 0.0, 1.0, 0.0),
+        assert_eq!(
+            interpolate(
+                &CssValue::Number(1.0),
+                &CssValue::Number(-1.0),
+                before_half,
+                "opacity"
+            ),
+            Some(CssValue::Number(2.0_f32.powi(-27)))
+        );
+        assert_eq!(
+            interpolate(
+                &CssValue::Integer(0),
+                &CssValue::Integer(1),
+                before_half,
+                "order"
+            ),
+            Some(CssValue::Integer(0))
+        );
+    }
+
+    #[test]
+    fn integer_rounding_and_storage_bounds() {
+        for (a, b, p, expected) in [
+            (0, 1, 0.5_f64.next_down(), 0),
+            (0, 1, 0.5_f64.next_up(), 1),
+            (0, -3, 0.5, -1),
+            (0, i32::MAX, 2.0, i32::MAX),
+            (0, i32::MIN, 2.0, i32::MIN),
         ] {
             assert_eq!(
-                interpolate(
-                    &CssValue::Number(start),
-                    &CssValue::Number(end),
-                    before_half,
-                    property
-                ),
-                Some(CssValue::Number(expected)),
+                interpolate(&CssValue::Integer(a), &CssValue::Integer(b), p, "order"),
+                Some(CssValue::Integer(expected))
             );
         }
     }
