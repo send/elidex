@@ -1,9 +1,22 @@
 # WebCrypto の操作を in parallel にする — umbrella plan
 
-Status: **draft 1** (2026-12-11)。base `61a8f960` (origin/main、rsa 0.10 移行 #934 の着地後)。slot `#11-webcrypto-ops-not-in-parallel` (PM 1702)、
+Status: **draft 2** (2026-12-11)。base `61a8f960` (origin/main、rsa 0.10 移行 #934 の着地後)。slot `#11-webcrypto-ops-not-in-parallel` (PM 1702)、
 範囲は PM 1706 (user 承認) の 5 項目。この memo は **umbrella** で、構造・境界・切り方だけを決める。実装の細部は per-PR plan が決め、
-各 per-PR plan は実装前に `/elidex-plan-review` を通す (CLAUDE.md「Edge-dense work」)。次の gate: PM → architect の構造 review
+各 per-PR plan は実装前に `/elidex-plan-review` を通す (CLAUDE.md「Edge-dense work」)。次の gate: architect の差分の再 review
 (`.claude/skills/architect/SKILL.md` §4) → `/elidex-plan-review`。
+
+draft 1 (`b88ffc18`) からの変更 (切り方・順序・最終形は変えていない。architect の構造 review r1 = REVISE、切り直しなし):
+
+- **architect r1 の R-1〜R-5 と追加の 4 行を反映。** 共有 pool の置き場所と持ち主 (旧 Q1 → U-D2)、完了で loop を起こす仕組み (旧 Q2 → U-D5)、
+  同時実行数の上限の単位 (I7・U-D8)、PR-2 が直す設計文書の一覧 (§5)、in-process の iframe の drain の条件 (§5 PR-2)、in-flight の表と
+  例外 (a) の区別 (§2 I2×I3)、文書が変わる経路の問い (§9 の 6)、§3 の T の step 番号の空欄の行き先 (§3)。
+- **PM 1707**: slot は最後の PR の着地まで開けておく (旧 Q3)。PR-4 は生成の上限 8192 と import の上限 16384 も導き直す (旧 Q4)。
+  PR-0 はこの umbrella の最初の PR (旧 Q5)。
+- **PM 1708**: fetch の完了の poll に別の slot は立てず、**PR-5** を足す (architect R-4 の受け手)。PR-3 は PR-2 の直後。
+- **PM 1709**: dedicated worker の loop が `drain_tasks` を呼ばない欠陥は、この umbrella の外の小さな PR が PR-0 の前に直す。
+  `teardown_document` が guard なしで bind する slot の受け手は PR-0。
+- **PM 1710**: wasm の storage が bracket をまたいで失われる欠陥 (F2 の兄弟) の受け手も PR-0。PR-0 の条件 4 つ (§5 PR-0)。
+- **scout の結果** (§9 の 1〜5 を解消、§1.2 の F2・F3・F7〜F9 と各 PR に反映)。
 
 根拠の段の書き方: 決定の行末に **[仕様]** / **[設計原則: <原則名>]** / **[測定]** / **[VM-defined]** を付ける。仕様が沈黙している点は
 「仕様は沈黙」と書き、VM が決めた値・挙動は VM-defined と書く。既存ブラウザの振る舞い・構造はこの memo のどの決定の根拠にもしていない。
@@ -28,14 +41,23 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
 
 - **F1. 共有 rayon pool はまだコードに無い。** `docs/design/ja/06-thread-model.md` §6.3 は Renderer に 1 つの rayon pool
   (`create_renderer_thread_pool`) を定めるが、`git grep -n 'create_renderer_thread_pool\|ThreadPoolBuilder' -- crates` は 0 件
-  (対照: `git grep -n 'rayon' -- docs/design/ja/06-thread-model.md` は 20 件以上)。`Cargo.lock` の rayon は推移的依存だけ。
+  (対照: `git grep -n 'rayon' -- docs/design/ja/06-thread-model.md` は 20 件以上)。`Cargo.lock` の rayon は推移的依存だけ (F9)。
   この program が共有 pool の **最初の利用者** になる。
-- **F2. `CryptoKey` の状態は batch をまたいで生き残らない。** `Vm::unbind` は `crypto_key_states` を clear する
-  (`crates/script/elidex-js/src/vm/lifecycle.rs:490-499`)。shell は `eval` / `drain_timers` / `tick_network` をそれぞれ別の
-  `with_bound` で囲む (`crates/shell/elidex-shell/src/lib.rs:309-554`、`HostDriver` の doc は bind / unbind を batch 単位と定める)。
+- **F2. `CryptoKey` の状態は batch をまたいで生き残らない。** `Vm::unbind` は `crypto_key_states` と `crypto_key_js_cache` を clear する
+  (`crates/script/elidex-js/src/vm/lifecycle.rs:498-499`)。shell は `eval` / `drain_timers` / `tick_network` などをそれぞれ別の
+  `with_bound` で囲み (`crates/shell/elidex-shell/src/lib.rs` の 13 か所: `:309` `:322` `:333` `:347` `:368` `:387` `:420` `:444` `:462`
+  `:479` `:515` `:534` `:554`。verified 2026-12-11 via `git grep -n 'with_bound(' -- crates/shell/elidex-shell/src/lib.rs` = 13 行)、
+  `with_bound` は `UnbindGuard` の `Drop` で必ず `Vm::unbind` に届く (`crates/script/elidex-js/src/engine.rs:430-448`、`:413-415`)。
   したがって、ある batch で得た `CryptoKey` を後の batch (timer の callback、fetch の後など) で使うと brand check
   (`crates/script/elidex-js/src/vm/host/crypto_key.rs:167-190`) が落ちる。今は同期 settle が `await` の連鎖を 1 つの checkpoint に
   畳むので見えにくいが、**結果を後の turn に渡す設計では必ず踏む**。既存の欠陥であり、この program の前提条件 (PR-0)。
+  - **兄弟 (PM 1710)**: 同じ `Vm::unbind` が wasm の storage 7 つも clear する (`lifecycle.rs:483-489` — `wasm_module_storage` /
+    `wasm_instance_storage` / `wasm_memory_storage` / `wasm_table_storage` / `wasm_global_storage` / `wasm_exported_func_storage` /
+    `wasm_backed_buffers`)。wrapper は生き残るので、後の bracket で使うと `.expect` の panic (`instance.exports`、`memory.buffer`、
+    table、global)、cache 済みの export 関数の TypeError、`byteLength` が黙って 0、のどれかになる (scout の静的な読み。window と
+    iframe だけ — worker と SW の VM は unbind しない)。**根は 1 つ**: clear の理由の comment (`lifecycle.rs:462-474`) は「cross-DOM
+    rebind」を前提にしているが、shell は同じ文書のまま bracket ごとに unbind する — `Vm::unbind` を文書の終わりとして扱っている。
+    slot `#11-wasm-objects-lose-storage-across-bind-brackets`、受け手は PR-0。
 - **F3. event loop の入口は 1 つではない。** `crypto.subtle` は scope の種類に依らず登録される
   (`crates/script/elidex-js/src/vm/globals.rs:483-485`、IDL は `[Exposed=(Window,Worker)]`)。turn を回す場所は少なくとも 5 つ:
   content thread (`crates/shell/elidex-shell/src/content/event_loop.rs:274`)、in-process の iframe
@@ -44,9 +66,13 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
   (`crates/script/elidex-js/src/vm/worker_thread.rs:226-228`)、service worker の pump
   (`crates/script/elidex-js/src/vm/sw_thread.rs:466`)。(verified 2026-12-11 via
   `git grep -n 'drain_timers\|fn pump_once' -- crates/shell crates/script/elidex-js/src/vm/worker_thread.rs crates/script/elidex-js/src/vm/sw_thread.rs`)
-- **F4. 完了を loop に知らせる仕組みは無い。** content thread は IPC の channel を `recv_timeout` で待ち、上限は
-  `DEFAULT_POLL_INTERVAL` = 100 ms (`crates/shell/elidex-shell/src/content/mod.rs:29`)。fetch の応答は turn ごとの poll で拾われる
-  (`crates/script/elidex-js/src/vm/host/fetch_tick.rs:73`)。
+  1 つの loop が 1 つの VM を回すとは限らない: content thread の loop は main の VM と in-process の iframe の VM を全部回し、
+  in-process の iframe は **timer の期限が来た時しか drain されない** (`content/iframe/render.rs:124-137`)。
+- **F4. 完了を loop に知らせる仕組みは無い。** 5 つの loop はどれも crossbeam の `recv_timeout` で待つ (`content/event_loop.rs:124`、
+  `content/iframe/thread.rs:65`、`worker_thread.rs:214`、`sw_thread.rs:234`)。content thread の上限は
+  `DEFAULT_POLL_INTERVAL` = 100 ms (`crates/shell/elidex-shell/src/content/mod.rs:29`、`content/event_loop.rs:63`)。fetch の応答は
+  turn ごとの poll で拾われる (`crates/script/elidex-js/src/vm/host/fetch_tick.rs:73`)。poll の turn に乗っているのは fetch だけでは
+  ない — `idle_wait_timeout` の doc は「periodic work (caret blink) runs on poll turns」と書く (`content/event_loop.rs:36-38`)。
 - **F5. 鍵と操作の入力・出力は所有データだけでできている。** `CryptoKeyData` / `KeyMaterial` は `Vec<u8>` と enum
   (`crates/api/elidex-api-crypto/src/key.rs:244-342`)、crate に `Rc` / `RefCell` は無い
   (`/usr/bin/grep -rn 'Rc<\|RefCell' crates/api/elidex-api-crypto/src` は 0 件、対照: 同じ式で `dyn ` は `rng.rs:49` ほかに当たる)。
@@ -55,6 +81,24 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
   借用で渡る。
 - **F6. 同期 settle は意図された暫定だった。** `crates/api/elidex-api-crypto/src/pbkdf2.rs:44-55` は「cross-cutting ideal is
   off-main-thread async-settle for the whole vertical, not a per-op cap」と書く。この program がその ideal を実装し、その comment を消す。
+- **F7. `teardown_document` は task も timer も捨てない。** `Vm::teardown_document` (`lifecycle.rs:519`〜) の本体に `pending_tasks` と
+  `timer_queue` は現れない (`/usr/bin/grep -n 'pending_tasks\|timer_queue' crates/script/elidex-js/src/vm/lifecycle.rs` は 0 件、
+  対照: 同じ file で `crypto_key_states` は `:498` に当たる)。経路は `engine.rs:418-427` (bind → `Vm::teardown_document` → 末尾で
+  unbind)、backstop は engine の `Drop` (`engine.rs:845-846`、bind 中は skip)。したがって「破棄で queue の task を捨てる」処理は
+  **既存のものに乗れず、新しく作る** (U-D6 の L2)。`engine.rs:418` の bind は `UnbindGuard` を通らない (slot
+  `#11-teardown-document-bind-without-unbind-guard`、受け手は PR-0、PM 1709)。
+- **F8. dedicated worker の loop は `PendingTask` を drain しない。** loop の 1 周は `drain_microtasks` → `drain_timers` →
+  `tick_network` (`worker_thread.rs:226-228`) で、`drain_tasks` は eval の終わり (`vm/interpreter.rs:68`) と timer の発火
+  (`vm/natives_timer.rs:306`、`:334`) でしか走らない。module の doc (`worker_thread.rs:15-17`) は「Window の `pending_tasks` は
+  使わない」と書くが、worker の realm は既に同じ queue に積む (`CacheDeliver` `vm/host/cache/mod.rs:118`、`FileRead`
+  `vm/host/file_reader.rs:431`、IDB `vm/host/indexeddb/factory.rs:182` ほか — scout の読み)。timer の無い worker では積んだ task が
+  走らない。SW の `pump_once` (`sw_thread.rs:466-470`) は `drain_tasks` から始める。slot `#11-worker-loop-pending-tasks-not-drained`
+  (PM 1709) で、**この umbrella の外の小さな PR が PR-0 の前に直す** (worker の loop を SW の `pump_once` の step に寄せる)。
+- **F9. rayon の利用者は wasmtime だけ。** `Cargo.lock` で rayon に依るのは wasmtime (`Cargo.lock:6706`)。root の `Cargo.toml` は
+  wasmtime の `parallel-compilation` を有効にし、comment は「that compile runs its functions on rayon's global pool」と書く
+  (`Cargo.toml:259-260`、`:273`)。workspace の中に `rayon::` を書いた箇所は無い (`git grep -n 'rayon::' -- crates` は 0 件、対照:
+  `git grep -c 'crossbeam' -- crates` は当たる)。共有 pool を rayon の **global** pool として作ると、wasmtime の compile が同じ pool に
+  断りなく入る。
 
 ### 1.3 目的 (最終形)
 
@@ -62,7 +106,10 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
 2. 並行の段は Renderer の共有 rayon pool で走り、VM の heap と ECS には触れない。結果は所有権の移動で agent の event loop に戻り、
    task として Promise を settle する。**[設計原則: Concurrency by ownership and phases]**
 3. 文書の破棄・worker の終了・batch の境界での扱いが決まっている (§4 U-D6)。
-4. u_max と d だけの復元の n の上限が、停止の番人ではなく資源の上限として、elidex の測定で根拠づけ直される (§5 PR-4)。
+4. RSA の上限 (u_max、d だけの復元の n の上限 8192、生成の上限 8192、import の上限 16384) がすべて、停止の番人ではなく資源の上限
+   として、elidex の測定で根拠づけ直される (§5 PR-4、PM 1707)。
+5. 「loop の外で終わった仕事が loop を起こす」仕組みが 1 つになる: crypto の完了も fetch の完了も同じ合図で loop を起こし、
+   完了を拾うための poll が残らない (§5 PR-5、PM 1708)。**[設計原則: One issue, one way]**
 
 ### 1.4 位置
 
@@ -84,7 +131,7 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
 | I4 | **鍵の寿命と不変性**: `CryptoKey` の状態は文書の寿命。job は呼び出し時点の鍵を共有参照で持ち、wrapper が GC されても P は完走できる |
 | I5 | **task の順序**: P の後の settle は必ず task。task の後に microtask checkpoint。S の失敗は task を経ない |
 | I6 | **寿命と取り消し**: batch の境界では何も失わない。文書の破棄・worker の終了の後は settle しない。取り消された job は CPU を使い続けない |
-| I7 | **資源**: 共有 pool を page が占有できない。上限 (同時実行数、u_max、n の上限) は資源の量で根拠づける |
+| I7 | **資源**: 共有 pool を page が占有できない。上限 (同時実行数、u_max、n の上限) は資源の量で根拠づける。同時実行数の上限の単位は **pool 全体** で、持ち主は pool の crate (U-D2 の条件 3) — page は worker と iframe で VM を増やせるので、VM ごとの上限だけではこの行を満たせない |
 | I8 | **error の写像**: P の失敗は engine-independent な `AlgorithmError` のまま thread を越え、DOMException は T で realm の中に作る。job の panic は process を落とさない |
 | I9 | **entropy の所有**: 乱数はこれまでどおり VM の `fill_random` seam から来る (rsa 移行 plan の I2)。seam は pool の thread で呼ばれる |
 
@@ -100,16 +147,22 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
   (T で起き得る失敗 = 割り当ての失敗の扱いは PR-2 の plan)。
 - **I2×I3**: in-flight の表 (job id → Promise) は VM の side-store。pool の thread は id だけを持ち帰る。表は per-VM identity handle
   を持ち、entity の事実でもないので component にしない (Side-store→component 判定ルールの対象外)。
+  この表が `Vm::unbind` をまたぐことは、CLAUDE.md の例外 (a) の「unbind-clear」と衝突しない: 例外 (a) の clear は **entity を key に
+  した表** の話 (entity の番号が別の DOM を指し得る) で、job の id を key にし値が Promise の表は entity を持たない。寿命は文書
+  (I4×I6、U-D6 の L1)。**[設計原則: ECS-native first (Side-store→component 判定ルール)。architect r1]**
 - **I2×I5**: 完了は channel で agent の loop に移り、loop の決まった場所で `PendingTask` になる。pool の thread からの settle、
-  task の途中での settle、描画の window の中での settle は無い。
+  task の途中での settle、描画の window の中での settle は無い。T の後の reaction は script を走らせ、その script は ScriptSession を
+  通して DOM を書き得るので、T が走れるのは **bind された batch の中の task の phase** だけ (U-D5)。
 - **I2×I9**: seam の closure は `Send`。今の実体は OS の CSPRNG を呼ぶ関数 (`ops.rs:39`) で thread に依らない。draw の予算の
   adapter (rsa plan D2) は job の中で作る。
 - **I3×I6**: 文書の破棄で表を空にする = root を外す。以後に届いた完了は id が表に無いので捨てる。receiver を落とすので、
-  pool 側の送信は失敗して結果はそこで drop される。
+  pool 側の送信は失敗して結果はそこで drop される。既に queue に入った task は、今の `teardown_document` が queue を捨てないので
+  (F7)、捨てる処理を新しく置く (U-D6 の L2)。
 - **I3×I5**: 同じ Promise への settle は 1 回。完了は job ごとに必ず 1 つ届く (panic と取り消しを含む、I8) か、文書ごと捨てられるか。
   「届かないまま pending が残る」経路を作らない。
 - **I4×I6**: `CryptoKey` の状態と in-flight の表は同じ寿命の class (文書)。`Vm::unbind` では消さず、`teardown_document` で消す。
-  T で作った `CryptoKey` が次の batch で生きていること (F2) がこの交点。
+  T で作った `CryptoKey` が次の batch で生きていること (F2) がこの交点。裏側の条件: 文書の寿命に移した秘密が **次の文書に
+  渡らない** こと — VM が指す文書が変わる経路のすべてで clear されること (§9 の 6、PR-0)。**[設計原則: Security by structure]**
 - **I4×I7**: job が鍵を `Arc` で持つので、同じ鍵への N 個の並行操作で秘密の copy は増えない。入力 byte の copy は仕様の step
   (「getting a copy of the bytes」) そのもので、page が増やせる memory は今と同じ式。
 - **I5×I6**: 文書が fully active でない間の task は走らない (HTML §8.1.7.1 の runnable)。これは task queue 全体の性質で、
@@ -118,7 +171,7 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
   資源の上限 (I7) の一部になる (PR-3 が測る)。
 - **I6×I8**: 取り消された job の結果は「取り消し」として pool 側で捨てる。JS に見える error にはしない (settle しないのが仕様)。
 - **I7×I8**: 上限を超えた入力の error (NotSupportedError) は今と同じく crate が返す。同時実行数の上限を超えた呼び出しは error に
-  せず待たせる (仕様に対応する error が無い)。
+  せず待たせる (仕様に対応する error が無い)。待たせる場所は pool の crate の入場の制限 (I7)。
 - **I7×I9**: 鍵生成と復元の停止性は draw の予算で保たれたまま (rsa plan I4)。thread を移しても予算の数え方は変わらない。
 
 ---
@@ -161,19 +214,23 @@ Step 欄は「S の最後 / P の範囲 / T の範囲」を仕様の step 番号
 | WHATWG HTML §10.2.4 Processing model | terminate a worker | worker の終了で task は捨てられる | worker VM の drop で取り消し (U-D6 の L4) | ✓ | no |
 
 **Breadth**: K=2 specs、M=22 entries (verified 2026-12-11 via `python3 .claude/skills/elidex-plan-review/preflight.py` の total entries)。
-**Split decision**: M≥20 → 分割推奨。この memo は umbrella で、§5 の 5 PR に分割する (単一 PR の主張はしない)。
+**Split decision**: M≥20 → 分割推奨。この memo は umbrella で、§5 の 6 PR に分割する (単一 PR の主張はしない)。PR-5 (fetch の完了)
+が触る仕様の節 (Fetch の task の queue) はこの表に入れていない — PR-5 の plan が自分の coverage map を持つ。
 
-verify・digest・deriveBits・unwrapKey の T の最後の step 番号は PR-1 の plan が `webref body` で引き直して埋める (この表では範囲の
-始まりだけを確かめた)。
+verify・digest・deriveBits・unwrapKey の T の最後の step 番号は空欄のまま (この表では範囲の始まりだけを確かめた)。PR-1 の plan が
+`webref body` で引き直して埋め、PR-1 の `/elidex-plan-review` が確かめる (architect r1 の注 5: plan-review 行き)。
 
 ### §3.1 User-input touch audit
 
 - page が選ぶ入力で費用が動くもの: RSA の modulusLength と publicExponent (generateKey)、d だけの JWK の n と素数の個数 (importKey)、
   PBKDF2 の iterations と length、digest / encrypt / sign の data の長さ、同時に出す呼び出しの数。前 4 つは今は script thread の停止、
   移した後は pool の worker の占有になる (I7)。最後の 1 つは移した後に初めて「並行」になる (今は直列) — 同時実行数の上限が要る理由。
-- 隣接する既存の面: (i) F2 の `Vm::unbind` での鍵の clear (PR-0 が直す)。(ii) `CryptoKey` の structured clone
+- 隣接する既存の面: (i) F2 の `Vm::unbind` での鍵と wasm の storage の clear (PR-0 が直す)。(ii) `CryptoKey` の structured clone
   (`crates/script/elidex-js/src/vm/host/structured_clone.rs:772` の `.cloned()`) は鍵の状態の型が `Arc` になると共有に変わる — 露出の増減なし
-  (鍵は不変)。(iii) fetch の完了が poll で拾われること (F4) は変えない。crypto の完了の起こし方は PR-2 が決める (U-D5)。
+  (鍵は不変)。(iii) fetch の完了が poll で拾われること (F4)。PR-2 の後は「合図で起きる完了 (crypto)」と「poll で拾う完了 (fetch)」が並ぶので、
+  **PR-5 が fetch の完了を同じ合図に寄せる** (PM 1708。別の slot は立てない)。(iv) dedicated worker の loop が task を drain しない
+  こと (F8) は umbrella の外の PR が先に直す (PM 1709)。(v) `teardown_document` が queue と timer を捨てないこと (F7) — task の側は
+  PR-2 が L2 で扱い、範囲は §7 Q6。
 
 ---
 
@@ -183,8 +240,24 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は PR-1 
   無い時に inline で走らせる fallback も置かない。**[仕様 (12 個すべてが in parallel)。設計原則: One issue, one way]**
 - **U-D2. 並行の段は Renderer の共有 rayon pool で走る。** design doc §6.3 が定める 1 つの pool を、この program が初めて実体にする
   (F1)。crypto 専用の pool・thread は作らない。job は `spawn` で投げ、script thread は待たず参加もしない (§6.3.3 の「main thread が
-  参加する」形は phase の中の並列 (style / layout) のもので、event loop と並んで走る仕事には当てない)。pool の置き場所は未決 (§7 Q1)。
+  参加する」形は phase の中の並列 (style / layout) のもので、event loop と並んで走る仕事には当てない)。
   **[設計原則: Concurrency by ownership and phases (Thread pool は重複させない)。機構そのものは仕様が定めない (HTML §2.1.1)]**
+  - **置き場所と持ち主 (architect r1、旧 Q1 = A)**: `crates/core` の新しい小さな crate (NEW、名前は PR-2 の plan)。作るのは process の
+    入口 (shell)、寿命は process。VM は handle を受け取るだけで、自分が起こす worker / SW の VM には同じ handle を渡す (pool は VM
+    ごとでも thread ごとでもない)。**[設計原則: Concurrency by ownership and phases → A。Layering mandate (script の crate に engine
+    全体の資源を置かない) → A。Plugin-first (`elidex-plugin` は拡張点の型の crate) → B を棄却。設計文書 6 章 §6.1 / §6.3.1 の
+    「Renderer に 1 つ」の当てはめ]**
+    - **条件 1 (依存の向き)**: pool の crate は script・shell・`elidex-api-crypto` のどれにも依らない。`elidex-api-crypto` も pool に
+      依らない (job は「走らせれば結果を返す所有データ」で、どこで走るかを知らない)。pool に投げるのは host。
+    - **条件 2 (面)**: crate が外に出すのは elidex の名前の handle (NEW) で、「loop と並んで走る job を投げる」入口を持つ。test の
+      手で進める executor も同じ crate の同じ面の実装にする (VM は rayon の型を直接握らない)。§6.3.3 の「phase の中の fork-join」は
+      別の入口で、この program は足さない。
+    - **条件 3 (上限の持ち主)**: 同時実行数の上限は pool の crate が持つ (共有資源の入場の制限は資源の持ち主のもの)。単位は pool
+      全体 (I7)。VM ごとの公平さを足すかは PR-3 の plan。
+  - **global pool にしない**: pool は rayon の ThreadPoolBuilder の build (外部 crate の API) で作る独立の pool で、`build_global` は使わない。rayon の
+    global pool は wasmtime の parallel-compilation が使っており (F9)、共有 pool を global にすると、入場の上限 (条件 3) の外から
+    wasm の compile が同じ worker を使う。wasmtime の compile を共有 pool に寄せるか (「pool は 1 つ」の読み) はこの program の
+    範囲外で、§9 の 8 に問いとして残す。**[測定 (F9 の grep)。設計原則: Concurrency by ownership and phases]**
 - **U-D3. P は engine-independent な job。** `elidex-api-crypto` に、P の入力を所有データで持つ型 `CryptoJob` (NEW) と結果の型
   `CryptoOutcome` (NEW) を置く。どちらも `Send`。host の native は S (marshal と normalize) で job を作り、T で outcome を JS の値に
   変える。P の中身 (鍵の検査・操作・事後検査) は今の `ops::*` を job から呼ぶ形に寄せ、host に algorithm を書かない。鍵は
@@ -199,14 +272,31 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は PR-1 
   MutationRecord・版・寿命の効果を生まない (ScriptSession を通す対象ではないことをここで明示する)。Promise の settle は VM の中の事で、
   起きる場所は **agent の event loop の task の phase だけ**。loop への入口は F3 の 5 か所すべてが同じ 1 つの VM の step
   (`VmInner::drain_parallel_completions` (NEW)) を通る。`HostDriver` の面をどう変えるか (新しい method か、`tick_network` の役割の
-  整理か) と、完了が loop を起こす仕組みは PR-2 の plan が決める。制約: 入口は 1 つ、poll 用の新しい定数を足さない、完了は待たずに
-  loop を起こす (§7 Q2)。**[設計原則: ScriptSession as the sole Script↔ECS boundary、Concurrency by ownership and phases]**
+  整理か) は PR-2 の plan が決める。制約: 入口は 1 つ、poll 用の新しい定数を足さない。
+  **[設計原則: ScriptSession as the sole Script↔ECS boundary、Concurrency by ownership and phases]**
+  - **T の置き場所 (architect r1)**: T の後の reaction は script を走らせ、その script は ScriptSession を通して DOM を書き得る。
+    したがって入口は **bind の内側、描画の window の前**。bind の外で settle する経路を作らない。
+    **[設計原則: ScriptSession as the sole Script↔ECS boundary、Concurrency by ownership and phases (phase の所有)]**
+  - **完了で loop を起こす仕組み (architect r1、旧 Q2 = A)**: 形を 2 つに分ける。
+    - **結果の道は VM ごと**。所有権の移動で渡り、receiver の drop が破棄 (U-D6 の L2)。
+    - **起こす合図は loop (thread) ごとに 1 つ** (NEW)。中身を持たない。持ち主は loop を回す側 (shell の各 loop、worker / SW の
+      thread)。VM は「合図を鳴らせる handle」を executor と一緒に受け取るだけで、loop がどう待つかを知らない。1 つの loop が複数の
+      VM を回す (content thread と in-process の iframe、F3) ので、合図は VM ごとにしない。
+    - loop から見た合図は **「早く来た timeout」** と同じ扱い。`pump_turn` の step 1 (「channel / buffer の読み手は 1 つ、1 turn に
+      message は 1 つ」、`content/event_loop.rs:112-116`) は変えない。合図を IPC の message の型の variant にしない。
+    - 合図に crypto の名を付けない。PR-5 が fetch の完了を同じ 1 つに寄せる。
+    - 2 つの receiver を select で待つか、合図の closure を渡すかは PR-2 の plan。
+    **[設計原則: Concurrency by ownership and phases (readiness は loop の待ちの境界に寄せる) → A。Ideal over pragmatic → B・C を
+    棄却。One issue, one way → 合図は loop に 1 つ。設計文書 5 章 §5.4.2 の Phase 5 (待つ場所は 1 つ、起こす条件が複数) の当てはめ]**
 - **U-D6. 寿命と取り消し。**
   - **L1 batch の境界 (`Vm::unbind`)**: 何も取り消さない。in-flight の表と `CryptoKey` の状態は文書の寿命の class
     (`lifecycle.rs:405-430` の taxonomy の 2) で、`Vm::unbind` をまたぐ。**[設計原則: 設計優先 (既存の taxonomy に載せる)。仕様: CryptoKey は
     参照がある限り使える object]**
   - **L2 文書の破棄 (`teardown_document`)**: Promise は settle しない。表を空にし、queue に入った crypto の task を捨て、channel の
     receiver を落とす。以後に終わった job の結果は pool 側で drop される。**[仕様: HTML §7.5.10 destroy a document step 5]**
+    今の `teardown_document` は `pending_tasks` を捨てない (F7) ので、queue の task を捨てる処理は PR-2 が新しく置く。step 5 の
+    単位は「その document の task すべて」で、crypto の task だけを選んで捨てるのは仕様の形ではない — crypto 以外の task
+    (`CacheDeliver`、IDB、`FileRead` など) も同じ場所で捨てるかは範囲の追加なので §7 Q6。
     あわせて job に取り消しを知らせる。並行の仕事を止めるかどうかに仕様は沈黙 — 結果が観測されない仕事に共有 pool を使わせない
     ために止める。**[VM-defined。設計原則: Concurrency by ownership (pool は共有資源)]**
   - **L3 fully active でない文書**: task は runnable でないので queue に残り、fully active に戻れば走る。並行の仕事は止めない
@@ -215,16 +305,23 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は PR-1 
     (`docs/plans/2026-06-agent-scoped-ecsdom-world.md` §5 req 5、`#11-browsing-context-state-ecs-components` を畳んだ先) が持つ。
     crypto の task は通常の `PendingTask` なので、その gate が入った時に追加の作業なしで従う。
   - **L4 worker の終了**: worker の VM の drop が L2 と同じ処理 (取り消しと receiver の drop) を行う。**[仕様: HTML §10.2.4 terminate a worker]**
+    worker と SW の VM は unbind しない (scout) ので L1 は window と iframe の VM だけの話。worker の loop の入口は、PM 1709 の PR が
+    入れる `pump_once` の step (F8) の上に作る。
   - **L5 取り消しの形**: 協調的。job は開始時・seam の draw のたび・長い loop の区切りで取り消しを読む。検査点の一覧と、取り消しから
     停止までの時間の上限は PR-3 が測って決める。**[VM-defined]**
 - **U-D7. panic と取りこぼし。** job の panic は pool の thread で捕まえ、OperationError の outcome として届ける (process を落とさない。
   page content から届く release の abort を作らない)。job は完了を必ず 1 つ送る。**[VM-defined。設計原則: Ideal over pragmatic]**
-- **U-D8. 上限の役割。** 移した後の u_max・d だけの復元の n の上限 (8192)・同時実行数の上限は、どれも「共有 pool の資源の上限」で、
-  置いてよい根拠は Web Cryptography API §6.1。値は elidex の測定で決める (PR-3 / PR-4)。PR-4 の着地まで今の値は変えない (資源の上限と
-  しても安全側)。**[上限を置いてよいこと: 仕様 (§6.1)。上限が要ること: 設計原則 (Concurrency by ownership)。値: 測定、VM-defined]**
+- **U-D8. 上限の役割。** 移した後の u_max・d だけの復元の n の上限 (8192)・生成の上限 (8192)・import の上限 (16384)・同時実行数の
+  上限は、どれも「共有 pool の資源の上限」で、置いてよい根拠は Web Cryptography API §6.1。値は elidex の測定で決める (PR-3 / PR-4)。
+  PR-4 の着地まで今の値は変えない (資源の上限としても安全側)。生成と import の上限を PR-4 に含めるのは PM 1707 — 同じ種類の上限を
+  2 つの基準で根拠づけない。同時実行数の上限の単位は pool 全体、持ち主は pool の crate (U-D2 の条件 3、architect r1 の R-3)。
+  **[上限を置いてよいこと: 仕様 (§6.1)。上限が要ること: 設計原則 (Concurrency by ownership)。上限の根拠を 1 つにすること:
+  設計原則 (One issue, one way)。値: 測定、VM-defined]**
 
 ECS-native check: 足す状態は (1) in-flight の表 — VM の `ObjectId` を持ち entity の事実でない → VM の side-store が正、(2) job と
-outcome — 所有権が thread を移る値で、共有されない、(3) 取り消しの flag — 一方向の `AtomicBool` で、データを守る lock ではない。
+outcome — 所有権が thread を移る値で、共有されない、(3) 取り消しの flag — 一方向の `AtomicBool` で、データを守る lock ではない、
+(4) loop ごとの合図 — 中身の無い readiness で、状態を運ばない (状態は VM ごとの結果の道が運ぶ)。`crypto_key_states` 自体が
+例外 (a) の side-store のままか component かは PR-0 の plan が決める (PM 1707)。
 observer registry・callback の登録・共有の可変状態は足さない。OO の「worker に callback を渡し、終わったら呼び戻す」を
 「job を渡し、完了を queue で受け、loop の phase で読む」に置き換えている (callback → event queue)。
 
@@ -232,15 +329,24 @@ observer registry・callback の登録・共有の可変状態は足さない。
 
 ## §5. PR の切り方
 
-順序は PR-0 → PR-1 → PR-2 → PR-3 → PR-4。各 PR は自分の plan memo を持ち、実装前に `/elidex-plan-review` を通す。
+順序は (前提: worker の loop の PR、umbrella の外) → PR-0 → PR-1 → PR-2 → PR-3 → PR-4 → PR-5。各 PR は自分の plan memo を持ち、
+実装前に `/elidex-plan-review` を通す。slot `#11-webcrypto-ops-not-in-parallel` は **最後の PR (PR-5) の着地まで開けておく**
+(PM 1707 / PM 1708。受け手を増やさない — 設計原則: TODO 先送り禁止)。
+
+- **前提 (umbrella の外、PM 1709)**: slot `#11-worker-loop-pending-tasks-not-drained` (F8) を直す小さな PR が PR-0 の前に着地する
+  (dedicated worker の loop を SW の `pump_once` の step に寄せる)。PR-2 の worker の入口はその上に作る。
+- **PR-0 を最初に置く (PM 1707 / PM 1710)**: PR-2 の前提であり、panic する欠陥 (F2 の兄弟) を含むので早く直す。
+- **PR-3 は PR-2 の直後 (PM 1708)**: 上限なしで並行になる窓 (§6) を短くする。
+- **PR-5 の依存は PR-2 だけ**。PR-3 より前には置かない (上の行)。PR-4 との前後は依存が無く、PM のスケジュール。
 
 | PR | 範囲 (1 行) | 不変条件の軸 | 依存 | 主な場所 |
 |---|---|---|---|---|
-| PR-0 | `CryptoKey` の状態を文書の寿命にする (F2 の修正) | I4×I6 | なし | `vm/lifecycle.rs`、`vm/host/crypto_key.rs` |
+| PR-0 | `Vm::unbind` が文書の終わりとして clear している状態 (`CryptoKey` の 2 つと wasm の storage 7 つ) を文書の寿命にする (F2 とその兄弟の修正)。`teardown_document` の bind を guard に通す | I4×I6 | 前提の PR (PM 1709) | `vm/lifecycle.rs`、`vm/host/crypto_key.rs`、`vm/host/` の wasm の wrapper、`engine.rs` |
 | PR-1 | 12 メソッドを S / P / T に分け、P を `CryptoJob` にする (実行はまだ同じ thread で inline、settle は今と同じ) | I1、I8、I9 | PR-0 | `elidex-api-crypto` (job と outcome)、`vm/host/subtle_crypto/` |
-| PR-2 | 共有 pool・完了の channel・task での settle・5 つの loop への接続・破棄時の安全 (L1 / L2 / L4 の表と receiver)。12 メソッドを同時に切り替える | I2、I3、I5、I6 (構造の部分) | PR-1、§7 Q1 | pool の置き場所、`vm/host/subtle_crypto/mod.rs`、`vm/host/pending_tasks.rs`、shell と worker / SW の loop |
-| PR-3 | 協調的な取り消し (L5) と同時実行数の上限 | I6×I7 | PR-2 | `elidex-api-crypto` (検査点)、executor |
-| PR-4 | u_max と d だけの復元の n の上限を資源の上限として測り直し、値と根拠を決める | I7 | PR-3 | `elidex-api-crypto/src/rsa/`、rsa 移行 plan の D10 の記述 |
+| PR-2 | 共有 pool の crate・VM ごとの結果の道・loop ごとの合図・task での settle・5 つの loop への接続・破棄時の安全 (L1 / L2 / L4 の表と receiver、queue の task の破棄)。12 メソッドを同時に切り替える | I2、I3、I5、I6 (構造の部分) | PR-1 | `crates/core` の新しい crate、`vm/host/subtle_crypto/mod.rs`、`vm/host/pending_tasks.rs`、shell と worker / SW の loop |
+| PR-3 | 協調的な取り消し (L5) と同時実行数の上限 (pool 全体、pool の crate が持つ) | I6×I7 | PR-2 (直後) | `elidex-api-crypto` (検査点)、pool の crate |
+| PR-4 | RSA の上限 4 つ (u_max、d だけの復元の n、生成の 8192、import の 16384) を資源の上限として測り直し、値と根拠を決める | I7 | PR-3 | `elidex-api-crypto/src/rsa/`、rsa 移行 plan の D10 の記述 |
+| PR-5 | fetch の完了を PR-2 の合図に寄せ、完了を拾うための 100 ms の poll をなくす | I2×I5 (合図は loop に 1 つ) | PR-2 | `vm/host/fetch_tick.rs`、`content/event_loop.rs` (`idle_wait_timeout`)、`content/mod.rs`、worker / SW / iframe の loop |
 
 切り方の理由:
 
@@ -251,27 +357,70 @@ observer registry・callback の登録・共有の可変状態は足さない。
 - **PR-2 に L1 / L2 / L4 の構造を入れる**: 破棄の後に届いた完了が settle しないことは安全の条件で、切り替えと同時でなければならない。
   PR-3 に送るのは「CPU を止める」部分だけ。PR-2 の時点で取り消された job は走り切って結果が捨てられる (上限は今の u_max と 8192 が
   抑えている)。
-- **PR-4 を最後に置く**: 測る対象 (取り消しまでの時間、上限つきの pool の占有) が PR-3 で初めて存在する。
+- **PR-4 を PR-3 の後に置く**: 測る対象 (取り消しまでの時間、上限つきの pool の占有) が PR-3 で初めて存在する。
+- **PR-5 を足す (PM 1708)**: PR-2 の後に fetch の poll を残すと、「合図で起きる完了」と「poll で拾う完了」が共存する strangler に
+  なる。別の slot に送らず、同じ umbrella の中で 1 つの形に収束させる。PR-2 に入れないのは、PR-2 が既に大きく (§6)、fetch の
+  完了の経路 (broker、SW の fetch の待ち) は crypto と別の交点を持つから。**[設計原則: One issue, one way]**
+- **PR-0 に wasm を入れる (PM 1710)**: 欠陥の根が同じ (`Vm::unbind` を文書の終わりとして扱う) なので、規則を 1 回で直す。
+  `CryptoKey` だけを直すと、同じ clear の並びに 2 つの寿命の読みが残る。**[設計原則: One issue, one way]**
 
 各 per-PR plan が決めること:
 
-- **PR-0**: `crypto_key_states` と `crypto_key_js_cache` を clear する場所 (`teardown_document`)。「次の bind に秘密を持ち越さない」
-  という今の comment の意図を文書の境界で保つこと。worker VM と SW VM での同じ寿命。`crypto_key.rs:167` の brand check の doc。
-  test: bind → 鍵を得る → unbind → bind → その鍵で sign (今は落ちる)。`Vm::new()` だけの test は unbind が no-op なので、bind を伴う
-  harness で書く (fixture は実物の形)。
+- **PR-0** (受ける slot: `#11-wasm-objects-lose-storage-across-bind-brackets` (PM 1710)、
+  `#11-teardown-document-bind-without-unbind-guard` (PM 1709))。PM 1710 の条件 4 つ:
+  - **(a) architect の review を通す。** PR-0 の plan は architect の review を受け、CLAUDE.md の例外 (a) の「unbind-clear」が
+    **文書の境界** を指すのか **bracket の境界** を指すのかを明示する (今の `lifecycle.rs:462-474` の comment は cross-DOM の rebind を
+    前提にして bracket ごとに clear している)。あわせて `crypto_key_states` が例外 (a) の side-store か component かを決める
+    (PM 1707。値は `Send + Sync` な所有データ (F5) で、key は VM の `ObjectId`)。
+  - **(b) 受け入れ条件。** VM が指す文書が変わる **すべての経路** で clear され、秘密の鍵の素材が次の文書に渡らない (architect r1 の
+    注 1、設計原則: Security by structure)。経路の一覧は PR-0 の plan が grep の artifact つきで列挙する (§9 の 6) — navigation、
+    pipeline の差し替え、engine の `Drop` の backstop (`engine.rs:845-846`、bind 中は skip する)、`teardown_document` を通らない
+    rebind があればそれも。realm の global が rebind をまたいで残る既知の漏れ (`lifecycle.rs` の comment、B1 が受ける) と同じ面。
+  - **(c) 直す前に実行で再現する。** `CryptoKey` と wasm の両方について、欠陥を再現する test を先に書いて落ちることを確かめる
+    (wasm の症状は scout の静的な読みで、実行では未確認)。形: bind → 得る → unbind → bind → 使う。`Vm::new()` だけの test は
+    unbind が no-op なので、`with_bound` を 2 回通す harness で書く (fixture は実物の形)。
+  - **(d) umbrella の早い位置。** panic する欠陥を含むので PR-1 より前 (上の順序)。
+  ほかに plan が決めること: wasm の instance / export 関数の adapter は outgoing の bind から取った
+  `ScriptHostBinding { session, dom, document }` を持つ (`lifecycle.rs:465-469` の comment) ので、storage を残すだけでは古い pointer が
+  残る — bracket をまたいで binding をどう張り直すか。`wasm_backed_buffers` の key の扱い。`teardown_document` の bind を
+  `UnbindGuard` に通す形 (`engine.rs:418-427`)。`crypto_key.rs:167` の brand check の doc。worker と SW の VM (unbind しない) で
+  同じ寿命になること。1000 行を超える file を触る場合の prereq split。
 - **PR-1**: メソッドごとの S / P / T の step の表 (§3 を step 単位に展開)。`CryptoJob` / `CryptoOutcome` の variant、`Send` の静的な
   assert、seam の型 (`FnMut + Send`)、鍵の `Arc` 化と structured clone への波及。wrapKey / unwrapKey の fallback の normalize が S に
   残ること。`ops.rs` (798 行) と crate の `ops.rs` の分割の要否 (1000-line の規則)。`pbkdf2.rs:44-55` の comment の扱い。
-- **PR-2**: pool の置き場所と初期化 (§7 Q1)、VM が executor を得る経路 (`Vm::new()` を含む。inline の fallback は置かない)、
-  完了の channel と起こし方 (§7 Q2)、`PendingTask` の variant と GC の root (`gc/roots.rs`)、in-flight の表の key、5 つの loop の
-  どこで `drain_parallel_completions` を呼ぶか (dedicated worker の loop は今 `drain_tasks` を直接は呼ばない — `worker_thread.rs:226-228`)、
-  `teardown_document` と worker の drop での処理、SW の `pump_lifetime` の待ち方、panic の捕捉 (U-D7)、test の決定的な executor、
-  既存の crypto test の harness の変更 (下)。design doc `docs/design/ja/06-thread-model.md` §6.3.2 と en の同じ節・
-  `docs/architecture/script.md` の更新。
+- **PR-2**:
+  - pool の crate の名前と面 (U-D2 の条件 1〜3 の中で)、rayon の ThreadPoolBuilder の build での初期化と worker の本数、process の終了時の
+    drop。
+  - VM が executor と合図の handle を得る経路 (`Vm::new()` を含む。inline の fallback は置かない)。実行中に host の資源を入れる
+    既存の入口は `install_host_data` (`vm/vm_api.rs:137`)、`install_network_handle` (`:675`)、`install_idb_backend` (`:701`)、
+    `vm/host/context_config.rs` の `install_web_storage` (`:22`) / `install_cache_storage` (`:49`) / `install_cookie_jar` (`:74`) ほか
+    (scout の一覧、§9 の 5)。executor はこれらと同じ「shell が作って入れる」形にし、最初の eval の前に入っていること・VM が起こす
+    worker / SW の VM に同じ handle が渡ることを plan が示す。
+  - VM ごとの結果の道と loop ごとの合図 (U-D5)。select か closure か。4 種類の loop の thread (content、iframe thread、worker、SW)
+    それぞれで合図の持ち主と待ち方。SW の `pump_lifetime` の待ち方。
+  - **in-process の iframe**: 今は timer の期限が来た時しか drain されない (F3、`content/iframe/render.rs:124-137`)。完了が届いた
+    VM を drain する条件を決める (architect r1。合図は loop に 1 つなので、どの VM に完了が届いたかは VM ごとの結果の道で分かる)。
+  - **dedicated worker**: PM 1709 の PR が入れた `pump_once` の step の上に入口を置く (F8)。`dispatch_worker_message`
+    (`vm/host/worker_scope.rs:224`) の中の drain は scout が未確認 — plan が読む。
+  - `PendingTask` の variant と GC の root (`gc/roots.rs`)、in-flight の表の key。
+  - 5 つの loop のどこで `drain_parallel_completions` を呼ぶか (bind の内側、描画の window の前 — U-D5)。
+  - `teardown_document` での処理: 表を空にする・receiver を落とす・queue の task を捨てる (新しい処理、F7。範囲は §7 Q6)。
+    worker の drop での処理。
+  - panic の捕捉 (U-D7)、test の決定的な executor、既存の crypto test の harness の変更 (下)。
+  - 設計文書の更新 (ja と en の両方、architect r1 の R-5): `docs/design/ja/05-process-async.md` §5.4.2 の Phase 5 (起こす条件に
+    並列 job の完了を足す)、`docs/design/ja/06-thread-model.md` §6.3 (loop と並んで走る job という 2 つ目の使い方、入場の上限、
+    §6.3.2 の作業分散)、`docs/design/en/` の同じ節、`docs/architecture/script.md` と `docs/architecture/core.md` (新しい crate)。
 - **PR-3**: 取り消しの検査点の一覧 (seam の draw、PBKDF2 の反復、大きな data の digest / cipher)、検査点ごとの最大間隔の測定、
-  同時実行数の上限の単位 (VM ごとか process ごとか) と値、上限を超えた呼び出しの待ち行列 (error にしない、I7×I8)、style / layout が
-  pool を使い始めた時に上限を見直す条件。
+  同時実行数の上限の値 (単位は umbrella が決めた: pool 全体、pool の crate)、VM ごとの公平さを足すか、上限を超えた呼び出しの
+  待ち行列 (error にしない、I7×I8)、style / layout が pool を使い始めた時に上限を見直す条件。
 - **PR-4**: 下の「上限の再評価」。
+- **PR-5**: fetch の完了が loop に届く経路 (broker の応答 → `tick_network`、`fetch_tick.rs:73`) を PR-2 の合図に乗せる形。
+  100 ms の上限 (`DEFAULT_POLL_INTERVAL`) の turn に **今乗っているものの一覧** — fetch のほか、`idle_wait_timeout` の doc は caret
+  blink を名指す (`content/event_loop.rs:36-38`)、`tick_network` が拾う WebSocket / EventSource / IDB などの応答も候補 (§9 の 7)。
+  完了を拾うものはすべて合図に寄せ、周期の仕事 (caret blink) は期限つきの wake に寄せて、poll の定数を消す。合図に寄せられない
+  ものが見つかったら、定数を残す前に PM に返す。worker / SW / iframe thread の loop の `FRAME_INTERVAL` の待ち
+  (`worker_thread.rs:214`、`sw_thread.rs:52`) が同じ「完了を拾うための poll」に当たるかの判定。SW の fetch の待ちの loop
+  (`drain_host::dispatch_or_buffer_reentrant`) との関係。PR-5 自身の spec coverage map (Fetch の task の queue) と test。
 
 ### test の方針 (Supported-surface testing)
 
@@ -285,7 +434,13 @@ observer registry・callback の登録・共有の可変状態は足さない。
   task は queue に無く、取り消しが立っている。(4) 呼び出し → unbind → bind → 完了、で settle され、得た鍵が使える (PR-0 との交点)。
   (5) job の panic が OperationError の reject になる。
 - **loop ごと**: F3 の 5 つの入口それぞれで、完了が次の turn に settle されることを 1 本ずつ (shell は `pump_turn` を 1 turn ずつ回す
-  既存の形)。
+  既存の形)。in-process の iframe は「timer が 1 つも無い iframe で完了が settle される」、dedicated worker は「timer が 1 つも無い
+  worker で settle される」を含める (どちらも今の loop では drain されない形、F3 / F8)。合図は「待ち時間の上限より前に loop が
+  起きた」ことを、時計ではなく turn の数で確かめる。
+- **PR-0**: 上の (c)。`CryptoKey` と wasm のそれぞれで、直す前に落ちる test を実行で確かめる。文書が変わる経路ごとに「前の文書の
+  鍵が使えない」test を 1 本ずつ。
+- **PR-5**: fetch の完了が poll の上限を待たずに settle されること (turn の数で)、caret blink などの周期の仕事が poll の定数なしで
+  続くこと。
 - **既存の test**: `crates/script/elidex-js/src/vm/tests/tests_crypto/` は `eval` の直後に結果を読む形で、`crypto.subtle` の出現は
   elidex-js 全体で 322 行 (verified 2026-12-11 via `git grep -c 'crypto\.subtle' -- crates/script/elidex-js` の合計)。共有の helper
   (`tests_crypto/mod.rs` の `eval_*`) に「in-flight が 0 になるまで完了を待って drain する」step を入れて吸収する。待ちは channel の
@@ -294,7 +449,7 @@ observer registry・callback の登録・共有の可変状態は足さない。
   0 件、対照: `git grep -c 'wpt' -- crates/tools/elidex-wpt` は当たる)。この program は subset を足さない。守るのは上の unit / VM / loop の
   test。
 
-### 上限の再評価 (PM 1706 の 5、PR-4)
+### 上限の再評価 (PM 1706 の 5 と PM 1707、PR-4)
 
 今の根拠 (`docs/plans/2026-12-rsa-0-10-migration.md`): 上限が要る理由は「VM thread は 1 つで、script が大きさを選ぶ仕事を走らせると
 DoS になる」(D1、D10「復元の上限」PM 1698、「素数の個数の上限」PM 1700)。値は、d だけの復元 8192 bit が 2 素数で約 50 s (M-e)、
@@ -311,18 +466,31 @@ PR-2 / PR-3 の後はこの比較の前提 (停止) が無くなる。PR-4 は�
 判定の基準はこの umbrella が決める: 上限は「取り消せる job 1 つが共有 pool の worker を占める量」で根拠づけ、他の実装の定数や
 「生成の最悪より短い」という相対の比較では根拠づけない。error の種類 (NotSupportedError) と検査の位置は、値を外さない限り変えない。
 rsa 移行 plan の D10 の該当の記述は PR-4 が改訂する。生成の上限 8192 と import の上限 16384 の値の導き直しは既存の
-`#11-core-browser-parity-deviations` group (h) が持っており、PR-4 に含めるかは未決 (§7 Q4)。
+`#11-core-browser-parity-deviations` group (h) が持っていたが、**PR-4 に含める** (PM 1707): 上限はすべて資源の上限になり、同じ
+種類の上限を 2 つの基準で根拠づけない (設計原則: One issue, one way)。group (h) の該当の行を PR-4 が受け手として書き換えることを
+PR-4 の plan に入れる (台帳の反映は PM)。
 
 ---
 
 ## §6. Risks
 
+- **PR-0 が広がった**: `CryptoKey` の 2 つに加えて wasm の storage 7 つと `teardown_document` の guard (PM 1709 / PM 1710)。wasm の
+  adapter が bind ごとの `ScriptHostBinding` を持つので、clear の場所を移すだけでは済まない見込み。PR-0 の plan-review で M≥20 か
+  交点が 3 軸以上なら、`CryptoKey` と wasm を同じ規則の 2 つの commit に切る (規則の決定は 1 つ、PR は 1 つ)。
 - **PR-2 が大きい**: pool の導入・5 つの loop・12 メソッドの切り替え・test の harness が 1 つの PR に入る。PR-1 で段の分割を先に
   済ませること、切り替えが harness の 1 か所であることで抑える。PR-2 の plan-review で M≥20 なら、pool の crate を prereq の commit に
   切る (利用者と同じ PR の中で)。
 - **pool の占有**: PR-2 と PR-3 の間は、同時実行数の上限が無いまま並行になる (今は直列)。page は worker の本数だけ長い job を
-  並べられる。pool の利用者が crypto だけの間は他の仕事を止めないが、PR-3 を PR-2 の直後に置く。style / layout が pool を使い始める
-  前に PR-3 が着地していること (architect の依存の順序に 1 行)。
+  並べられる。pool の利用者が crypto だけの間は他の仕事を止めないが、PR-3 を PR-2 の直後に置く (PM 1708)。style / layout が pool を
+  使い始める前に PR-3 が着地していること — architect は `dependency-order.md` に「PR-3 → 共有 pool の 2 人目の利用者」の辺を 1 本
+  足す (umbrella が origin/main に着地した後、architect r1)。wasmtime の compile は rayon の global pool を使い続けるので (F9)、
+  この窓でも crypto の job と wasm の compile は worker を取り合わない。
+- **PR-2 と PR-5 の間**: 合図で起きる完了 (crypto) と poll で拾う完了 (fetch) が並ぶ。PR-5 が閉じる (PM 1708)。slot を最後の PR まで
+  開けておくので、この中間状態は台帳から見える。
+- **PR-5 の広がり**: 100 ms の上限には fetch 以外も乗っている (F4 — caret blink)。「poll をなくす」は完了の経路だけでなく周期の
+  仕事の起こし方にも触る。PR-5 の plan の一覧 (§5) で大きさが分かった時点で PM に報告する。
+- **同じ file を触る他の仕事**: `content/event_loop.rs` は rAF (`M4-13:#raf-tick`、VM P4) も触る。技術的な依存は無く、衝突は PM の
+  スケジュール (architect r1 の注 4)。
 - **終了時**: 長い job が走っている間の process の終了。PR-3 までは取り消しが効かないので、pool の drop が job を待たないことを
   PR-2 の plan が確かめる (rayon の挙動を測る)。
 - **時刻に依る test**: 負荷で落ちる assert を作らない (手で進める executor と channel の待ち)。
@@ -336,23 +504,33 @@ rsa 移行 plan の D10 の該当の記述は PR-4 が改訂する。生成の�
 
 ## §7. PM への問い
 
-- **Q1. 共有 pool の置き場所と持ち主。** 選択肢: (A) `crates/core` に小さな crate を新設し、shell が作って engine に install する
-  (`install_network_handle` と同じ形)。(B) `elidex-plugin` に置く。(C) `elidex-js` の中に置く。推奨は **(A)**: pool は style / layout /
-  decode と共有するもの (design doc §6.3) で script の crate のものではなく (C を棄却 — *Thread pool は重複させない* に反する形に
-  育つ)、plugin の型の crate に実行時の資源を混ぜない (B を棄却)。決める原則は *Concurrency by ownership and phases*。分野をまたぐ
-  資源の持ち主なので architect の R2 に当たると考える。
-- **Q2. 完了が loop を起こす仕組み。** 選択肢: (A) loop が IPC の channel と完了の channel の両方を待つ。(B) 既存の poll (最大 100 ms、
-  F4) に乗せる。(C) job の実行中だけ待ち時間を縮める。推奨は **(A)**: (B) は結果を最大 100 ms 遅らせ、(C) は poll の定数を増やす
-  近道。決める原則は *Ideal over pragmatic* と *Concurrency by ownership* (readiness は runtime の境界に寄せる)。fetch の完了が同じ
-  poll に乗っていること (F4) はこの program の範囲外で、同じ仕組みに寄せるかは別の判断。
-- **Q3. slot を閉じる時点。** 選択肢: (A) PR-2 の着地で `#11-webcrypto-ops-not-in-parallel` を閉じ、PR-3 / PR-4 に新しい slot を
-  立てる。(B) PR-4 の着地まで開けておく。推奨は **(B)**: 欠陥の記述 (同期実行) は PR-2 で消えるが、PM 1706 の範囲 3 と 5 は PR-3 /
-  PR-4 で、slot を 1 つのままにすれば受け手が増えない。決める原則は *TODO 先送り禁止* (受け手の明示)。
-- **Q4. PR-4 に生成の上限 8192 と import の上限 16384 の導き直しを含めるか。** 選択肢: (A) 含める (同じ測定の道具、同じ基準)。
-  (B) 含めず `#11-core-browser-parity-deviations` group (h) に残す。推奨は **(A)**: 同じ種類の上限を 2 つの基準で根拠づけない
-  (*One issue, one way*)。ただし PM 1706 の範囲 5 は u_max と 8192 (復元) だけを名指すので、範囲の追加として確認が要る。
-- **Q5. PR-0 の扱い。** F2 は欠陥の記述に無い既存の欠陥。選択肢: (A) この umbrella の PR-0。(B) 別の slot で先に直す。推奨は **(A)**:
-  PR-2 の前提で、交点 (I4×I6) がこの program の不変条件。
+### 答えが出た問い (draft 1 の Q1〜Q5)
+
+| 問い | 答え | 決めた人 | 反映先 |
+|---|---|---|---|
+| Q1 共有 pool の置き場所と持ち主 | (A) `crates/core` の小さな crate、shell が作って engine に install する。条件 3 つ (依存の向き・面・上限の持ち主) | architect r1 (R2 の問い) | U-D2 |
+| Q2 完了が loop を起こす仕組み | (A) 待ちの境界で起こす。結果の道は VM ごと、合図は loop (thread) ごとに 1 つ・中身なし・loop の側の持ち物・「早く来た timeout」として扱う。`pump_turn` の step 1 と IPC の message の型は変えない。合図に crypto の名を付けない。select か closure かは PR-2 の plan | architect r1 (R2 の問い) | U-D5 |
+| Q3 slot を閉じる時点 | (B) 最後の PR の着地まで `#11-webcrypto-ops-not-in-parallel` を開けておく。最後の PR は PR-5 | PM 1707 (PR-5 は PM 1708) | §5 |
+| Q4 PR-4 に生成の上限 8192 と import の上限 16384 を含めるか | (A) 含める。上限はすべて資源の上限になる | PM 1707 | U-D8、§5「上限の再評価」 |
+| Q5 PR-0 の扱い | (A) umbrella の最初の PR。test は欠陥を実行で再現する。`crypto_key_states` が例外 (a) か component かは PR-0 の plan が決める | PM 1707 | §5 PR-0 |
+
+draft 1 の後に PM が決めたこと (問いの番号は無い):
+
+- **PM 1708**: architect R-4 (fetch の poll の受け手) は slot を立てず **PR-5** を足す。PR-3 は PR-2 の直後。文書が変わる経路の一覧は
+  PR-0 の plan。
+- **PM 1709**: `#11-worker-loop-pending-tasks-not-drained` は umbrella の外の小さな PR が PR-0 の前に直す。
+  `#11-teardown-document-bind-without-unbind-guard` の受け手は PR-0。
+- **PM 1710**: `#11-wasm-objects-lose-storage-across-bind-brackets` の受け手は PR-0。条件 (a)〜(d) は §5 PR-0。
+
+### 開いている問い
+
+- **Q6. `teardown_document` で捨てる task の範囲。** 今の `teardown_document` は `pending_tasks` を捨てない (F7)。PR-2 は L2 のために
+  捨てる処理を新しく置く。選択肢: (A) HTML §7.5.10 destroy a document step 5 のとおり、その document の task を **すべて** 捨てる
+  (`CacheDeliver`、IDB、`FileRead` などを含む)。(B) crypto の variant だけを捨てる。lens: 仕様 → A (step 5 は「any tasks whose
+  document is document」)。*One issue, one way* → A (破棄の規則を variant ごとに持たない)。*設計優先* → A。全行が A で、推奨は
+  **(A)**。問うのは設計ではなく **範囲**: (A) は crypto 以外の subsystem の破棄時の振る舞いを PR-2 で変える — PM 1706 の 5 項目に
+  無い追加なので確認が要る。あわせて `timer_queue` も破棄で空にされない (F7)。timer は task queue の外の持ち物で、この program は
+  触らない — slot を立てるかは PM。
 
 ---
 
@@ -370,15 +548,67 @@ rsa 移行 plan の D10 の該当の記述は PR-4 が改訂する。生成の�
 - **crypto task source 専用の queue**: 仕様が求めない。既存の queue は 1 本で、task source ごとの queue を足すのは別の設計。
 - **上限 (u_max、8192) を今すぐ外す**: 取り消しと同時実行数の上限が入るまでは、上限が pool の占有を抑える唯一のもの。
 
+draft 2 で足した棄却 (architect r1 と PM の決定から):
+
+- **pool を `elidex-plugin` に置く (旧 Q1 の B)**: plugin の crate は拡張点の型の置き場で、実行時の資源の置き場ではない
+  (*Plugin-first*)。architect r1。
+- **pool を `elidex-js` の中に置く (旧 Q1 の C)**: pool は style / layout / decode と共有する engine 全体の資源 (*Layering mandate*、
+  *Thread pool は重複させない*)。architect r1。
+- **共有 pool を rayon の global pool として作る (`build_global`)**: wasmtime の parallel-compilation が global pool を使っており (F9)、
+  入場の上限の外から同じ worker を使われる。
+- **同時実行数の上限を VM ごとにだけ置く**: page は worker と iframe で VM を増やせるので I7 を満たせない。単位は pool 全体。
+  architect r1 の R-3。
+- **上限の単位を PR-3 の plan に送る**: 資源の持ち主を決める構造の決定で、umbrella が決める。architect r1 の R-3。
+- **既存の poll (最大 100 ms) に完了を乗せる (旧 Q2 の B)**: 結果を最大 100 ms 遅らせ、poll で辻褄を合わせる (*Ideal over
+  pragmatic*、*Concurrency by ownership and phases*)。architect r1。
+- **job の実行中だけ待ち時間を縮める (旧 Q2 の C)**: poll の定数を増やす近道。architect r1。
+- **合図を IPC の message の型の variant にする**: 4 つの loop の message 型それぞれに variant が要り、`pump_turn` の step 1 の
+  「1 turn に message は 1 つ」に合図が混ざる。architect r1。
+- **合図を VM ごとに持つ / crypto の名を付ける**: 1 つの loop は複数の VM を回す。名を付けると fetch の完了 (PR-5) が 2 つ目の合図を
+  作る (*One issue, one way*)。architect r1。
+- **fetch の poll を別の slot に送る**: 合図で起きる完了と poll で拾う完了が共存する strangler を、期限の無い受け手に預けることに
+  なる。umbrella の PR-5 にする。PM 1708。
+- **PR-2 の着地で slot を閉じ、残りに新しい slot を立てる (旧 Q3 の A)**: 受け手が増える。PM 1707。
+- **生成の上限 8192 と import の上限 16384 を group (h) に残す (旧 Q4 の B)**: 同じ種類の上限に 2 つの根拠が残る。PM 1707。
+- **PR-0 を別の slot で先に直す (旧 Q5 の B)**: 交点 I4×I6 はこの program の不変条件。PM 1707。
+- **wasm の storage の欠陥を PR-0 と別に直す**: 根が同じ規則 (`Vm::unbind` を文書の終わりとして扱う) で、2 回に分けると clear の
+  並びに 2 つの読みが残る。PM 1710。
+- **worker の loop の drain を PR-2 の中で直す**: crypto と無関係に今ある欠陥 (Cache / IDB / FileReader の task が走らない) で、
+  小さく先に直せる。PM 1709。
+- **`teardown_document` で crypto の task だけを捨てる**: 推奨しない (§7 Q6 の B)。範囲の確認が済むまで棄却は確定しない。
+
 ---
 
-## §9. 確かめていない事実 (per-PR plan の前に scout に回す問い)
+## §9. 確かめた事実と、まだ確かめていない事実
 
-1. `teardown_document` は今 `pending_tasks` と timer を空にしているか (L2 で crypto の task だけを捨てる処理が要るか、queue ごと
-   捨てられているか)。
-2. dedicated worker の loop で、timer が 1 つも無い時に `PendingTask` が drain される経路があるか (`worker_thread.rs:226-228` は
-   `drain_tasks` を直接は呼ばない)。
-3. `Cargo.lock` で rayon に依存している crate はどれか (共有 pool と rayon の global pool が 2 つ並ばないことの確認)。
-4. shell の各 `with_bound` が `Vm::unbind` まで届くこと (F2 は `lib.rs` の呼び出しと `HostDriver` の doc から読んだ。実行での確認は
-   PR-0 の test が行う)。
-5. `Vm::install_network_handle` のように、実行中に差し替わる host の資源が他にあり、executor の install と順序の関係を持つか。
+### 解消した問い (draft 1 の 1〜5。scout の静的な読み @`61a8f960`。「自分で確かめた」と書いた行だけ、この改訂で読み直した)
+
+1. **`teardown_document` は `pending_tasks` も `timer_queue` も空にしない。** `Vm::teardown_document` (`lifecycle.rs:519`〜) →
+   末尾で unbind。呼び出しは `engine.rs:418-427`、backstop は `engine.rs:845-846`。自分で確かめた (F7 の grep と `engine.rs` の両方)。
+   → L2 の task の破棄は新しい処理 (U-D6、§5 PR-2、§7 Q6)。
+2. **dedicated worker の loop に、timer が無い時に `PendingTask` を drain する経路は無い。** `worker_thread.rs:226-228`、
+   `interpreter.rs:68`、`natives_timer.rs:306` / `:334`、`fetch_tick.rs:73` (drain なし)。SW は `sw_thread.rs:466-470` で drain する。
+   loop の本体 (`worker_thread.rs:208-228`) と `pump_once` は自分で確かめた。→ F8、PM 1709 の PR が先に直す。
+3. **rayon に依るのは wasmtime だけ。** `Cargo.lock:6706`、`Cargo.toml:259-260` / `:273`。自分で確かめた (F9)。→ 独立の pool を
+   rayon の ThreadPoolBuilder の build で作る (U-D2)。
+4. **shell の `with_bound` は 13 か所すべてが `Vm::unbind` に届く。** `engine.rs:430-448` の `UnbindGuard`。自分で確かめた (F2)。
+   `teardown_document` の bind だけが guard の外 (`engine.rs:418`) → PR-0。実行での確認は PR-0 の test。
+5. **実行中に入れる host の資源の一覧。** `install_host_data` (`vm/vm_api.rs:137`)、`install_network_handle` (`:675`)、
+   `install_idb_backend` (`:701`)、`set_navigation_referrer` (`:187`)、viewport の setter (`vm/vm_api_viewport.rs:39` / `:51` / `:89`)、
+   `vm/host/context_config.rs` の `install_web_storage` (`:22`) / `install_cache_storage` (`:49`) / `install_cookie_jar` (`:74`) /
+   `set_sandbox_flags` (`:91`) / `set_origin` (`:144`) / `set_iframe_depth` (`:163`) / `set_visibility` (`:174`)、`set_sw_clients`
+   (`vm/host/service_worker/mod.rs:180`)、`set_window_entity` (`vm/host/bind.rs:504`)。scout の一覧で、自分では読み直していない。
+   executor の install との順序の制約は見つかっていない — PR-2 の plan が一覧を引き直して示す (§5 PR-2)。
+
+### まだ確かめていない事実 (per-PR plan の前に scout に回す問い)
+
+6. **VM が指す文書が変わる経路は、すべて `teardown_document` を通るか** (architect r1 の注 1)。PR-0 の plan が経路を grep の
+   artifact つきで列挙する (PM 1708)。通らない経路が 1 つでもあれば、文書の寿命に移した秘密が次の文書に渡る。
+7. **100 ms の上限の turn に乗っているものは何か** (PR-5)。`DEFAULT_POLL_INTERVAL` と各 loop の `FRAME_INTERVAL` の待ちで拾われて
+   いる完了・周期の仕事の一覧 (fetch、WebSocket / EventSource、IDB、caret blink、ほか)。
+8. **wasmtime の parallel-compilation を共有 pool に寄せられるか、寄せるべきか** (wasmtime が rayon の global pool 以外を受け取れるか)。
+   この program は決めない — 設計文書 6 章の「pool は 1 つ」の読みとして architect / PM に渡す。
+9. **`dispatch_worker_message` (`vm/host/worker_scope.rs:224`) の中で task が drain されるか** (scout が未確認)。PR-2 の worker の入口と
+   PM 1709 の PR の両方に効く。
+10. **SW の thread がどの process にあるか** (architect r1 が未確認と書いた点)。pool の handle を SW の VM に渡す経路に効く (PR-2)。
+11. **wasm の欠陥の症状を実行で確かめる** (F2 の兄弟は scout の静的な読み)。PR-0 の条件 (c) が test で行う。
