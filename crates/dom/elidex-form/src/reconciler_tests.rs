@@ -99,7 +99,7 @@ fn e5_value_attribute_suppressed_when_dirty_value_flag_set() {
 fn e5e_value_attribute_write_updates_default_value_even_when_dirty() {
     // `defaultValue` reflects the `value` content attribute even
     // while the dirty value flag suppresses the IDL `value` update
-    // (HTML §4.10.5.4).  The step base (§4.10.5.3.7) reads this
+    // (HTML §4.10.5).  The step base (§4.10.5.3.8) reads this
     // field, so it must stay fresh for a dirty input.
     let (mut dom, e) = setup("input", &[("value", "initial")]);
     {
