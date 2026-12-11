@@ -132,23 +132,23 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   (上限は復元の前に効くので)。test は bits(n) を assert してから import する。(c) CRT 付きは上限を受けない: `BIG_12288` の CRT 付きの
   JWK と pkcs8 は受け (modulusLength = 12288)、同じ鍵の CRT を全部外した JWK は NotSupported。(d) 順序: 8193 bit の偶数の n (公開鍵の
   検査で拒否される) の CRT の無い JWK → DataError (公開鍵の検査が上限より先)。X39 / X40 / X41 で赤になる。
-- **T-prime-cap** (`import_shapes.rs`、本体 D10 の「素数の個数の上限と bit 長の前検査」、PM 1700、delta 4): fixture `PRIMES_U8` / `PRIMES_U9` / `PRIMES_U32` (NEW) =
+- **T-prime-cap** (`prime_cap.rs` (1000 行の規則で import_shapes.rs から分けた)、本体 D10 の「素数の個数の上限と bit 長の前検査」、PM 1700、delta 4): fixture `PRIMES_U8` / `PRIMES_U9` / `PRIMES_U32` (NEW) =
   相異なる **64 bit** の素数 8 / 9 / 32 個 (≡ 3 mod 4、gcd(65537, r_i − 1) = 1。`gen_fixtures.py` に固定の seed で足す)。n は 512 / 576 / 2048 bit で、
   u = 8 の鍵は SHA-256 で署名できる (rsa 0.10 `pkcs1v15.rs:71` は k ≥ t_len + 11 = 62 octet を要り、512 bit = 64 octet は足りる。32 bit の素数では n ≤ 256 bit で足りない)。DER と JWK は test の中で fixture の
   素数から組む (crate は個数を制限しない)。(a) pkcs8 version multi: u = 8 は受ける (RSASSA の import と sign / verify)、u = 9 は **NotSupported** (`DecodeError::TooManyPrimes` の message)。
   (b) JWK `oth` 6 個 (u = 8) は受け、7 個 (u = 9) は NotSupported。(c) CRT の無い JWK: u = 8 は復元して素数が fixture と等しい (降順)、
   u = 9 は NotSupported で、seam は呼ばれている (復元は手順 4 の上限まで走る。前に置いた検査ではないことの確かめ)。(d) 1 つの述語:
   `src/` (`src/tests/` を除く) で `exceeds_max_prime_count` の呼び出しが pkcs8 の decode・`jwk_primes`・復元の 3 か所、`MAX_RSA_PRIME_COUNT` の
-  出現が定義と述語の中だけ (`//` の行は数えない。T-trip-decode (b) と同じ形)。(e) **仕事の上限** (focused review round 2 の IMP-2):
+  出現が定義と述語 (`components.rs`) と復元の予算の定数とその import (`recover.rs`) だけ (`//` の行は数えない。T-trip-decode (b) と同じ形)。(e) **仕事の上限** (focused review round 2 の IMP-2):
   `PRIMES_U32` (u = 32 ≫ u_max、n は 2048 bit で復元の上限 8192 の内側) の CRT の無い JWK を数える seam の下で import → NotSupported で、seam の呼び出しは
   ≤ T·(2u_max − 1) = 960。上限が loop の後なら葉だけで 32·64 = 2048 draw が要り、B_rec (960) が先に切れて DataError になる。X42 / X43 / X47 で赤になる。
-- **T-prime-bitlen** (`import_shapes.rs` と `components.rs` の unit test、delta 4): 前検査の message (VM-defined、例「RSA private key primes are too long
+- **T-prime-bitlen** (`prime_cap.rs` と `components.rs` の unit test、delta 4): 前検査の message (VM-defined、例「RSA private key primes are too long
   for the modulus」) を assert する — 外すと crate の積の検査が同じ DataError を別の message で返すため (T-floor-gen の X2 と同じ区別)。
   (a) **crate の fold に届く集合**: pkcs8 の 2 素数で p の bit 長 = bits(n) (L_n octet、奇数。長さの上限は通る)、q = 3 → DataError (`DecodeError::PrimesTooLong` の前検査の message。Σ = bits(n) で境界ちょうど)。
   (b) JWK `oth` 1 個で、3 素数どれも bit 長 = bits(n) → DataError (同)。(c) unit `check_prime_bit_lengths_edges`: n = 15 (4 bit) で [3, 5]
   (Σ = 3 = bits(n) − 1、有効な鍵が届く境界) は通り、[5, 7] (Σ = 4) は拒否、0 の素数は 0 と数える (飽和。拒否は crate に任せる)。
   (d) control: T-multi / T-unbalanced / T-recover の有効な鍵は緑のまま。X44 / X45 / X48 で赤になる。
-- **T-prime-order** (`import_shapes.rs`、delta 4。本体 D10 の「順序」): (a) pkcs8 u = 9 で 1 つの素数が L_n octet を超える → NotSupported (個数が
+- **T-prime-order** (`prime_cap.rs`、delta 4。本体 D10 の「順序」): (a) pkcs8 u = 9 で 1 つの素数が L_n octet を超える → NotSupported (個数が
   長さの上限より先)。(b) pkcs8 u = 9 で bit 長が前検査に落ちる → NotSupported (個数が前検査より先)。(c) JWK `oth` 7 個で dq が無い →
   NotSupported (個数が CRT の全部の有無より先)。(d) 経路の差の記録: n が偶数で u = 9 の JWK → DataError (`public_key_from_parts` が個数より先)、
   同じ値の pkcs8 → NotSupported (公開部分は crate が個数の後に検査する)。(e) 前検査に落ち、かつ 1 つの素数が L_n octet を超える pkcs8 → 長さの
