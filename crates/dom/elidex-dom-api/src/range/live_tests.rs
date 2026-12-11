@@ -520,7 +520,9 @@ fn bridge_send_sync_marker() {
     assert_send_sync::<LiveRangeRegistry>();
 }
 
-/// `#11-live-range-bridge-wide-sibling-index`: past `MAX_ANCESTOR_DEPTH`
+/// `#11-live-range-bridge-wide-sibling-index` (reported-index facet; the
+/// slot stays open for the `Remove.descendants` snapshot, which
+/// `#11-capped-child-reader-width` PR-1 closes): past `MAX_ANCESTOR_DEPTH`
 /// preceding siblings, `remove_child` and `insert_before` still report the
 /// child's index, so a live range after it shifts (DOM §5.6 *live range
 /// pre-remove steps* 6-7, §4.2.3 *insert* step 5). A boundary at exactly that
