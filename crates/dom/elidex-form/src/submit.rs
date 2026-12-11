@@ -273,7 +273,7 @@ pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 /// a non-null submitter must be a submit button. Submit and image inputs
 /// qualify. Under HTML §4.10.6 a button qualifies in the Submit Button state,
 /// or in Auto with neither command attribute (`command`, `commandfor`) and
-/// a parent other than a select. The stored kind also accepts Auto buttons
+/// no `select` parent (including no parent at all). The stored kind also accepts Auto buttons
 /// outside those conditions (`#11-button-type-auto-state`).
 ///
 /// Caller maps `false` to `TypeError` per spec.
