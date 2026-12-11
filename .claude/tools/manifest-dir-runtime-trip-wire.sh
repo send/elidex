@@ -100,7 +100,7 @@ if [ -n "$hits" ]; then
   red "FAIL: compile-time env!(\"CARGO_MANIFEST_DIR\") used for a path resolved at run time"
   printf '%s\n' "$hits"
   echo "  Use the run-time value instead:"
-  echo "    std::env::var_os(\"CARGO_MANIFEST_DIR\").expect(\"cargo / nextest set CARGO_MANIFEST_DIR at run time\")"
+  echo "    std::env::var_os(\"CARGO_MANIFEST_DIR\").expect(\"the test runner sets CARGO_MANIFEST_DIR at run time\")"
   echo "  Why: env! bakes the path into the test binary at compile time. A target dir"
   echo "  shared between worktrees reuses another worktree's binary without rebuilding,"
   echo "  so the test silently scans that other tree (or fails NotFound once it is gone)."
