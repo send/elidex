@@ -2,7 +2,9 @@
 //! §20.9.5 / §21.4.5 / §22.4.5 jwk export; RFC 7518 §6.3): import (shape
 //! validation, prime decoding or recovery, CRT consistency) and export, plus
 //! the `Base64urlUInt` member decoders they share.  Split from [`super`] to keep
-//! it under the file-size ceiling; a pure move, no logic change.
+//! it under the file-size ceiling.  Besides the moved import / export, it holds
+//! the prime-count cap and bit-length pre-check in `jwk_primes` and the `oth`
+//! member export in `export_jwk`.
 
 use super::*;
 

@@ -256,7 +256,11 @@ pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), Deco
 /// `id-RSASSA-PSS`, so this seam checks it explicitly) and **step 5–6**'s
 /// RSAPrivateKey parse (pkcs1 rejects a version that disagrees with the
 /// presence of otherPrimeInfos).  The modulus cap is checked before the other
-/// components are decoded.  The CRT fields of the DER (exponent1/2,
+/// components are decoded.  Then the prime count (2 + otherPrimeInfos) is
+/// capped (`TooManyPrimes` → NotSupported) before `d` and the primes are
+/// decoded, and after decoding the primes' bit lengths are pre-checked against
+/// n (`PrimesTooLong` → DataError), in that order.  `reconstruct_private`
+/// shares this decode.  The CRT fields of the DER (exponent1/2,
 /// coefficient, the other primes' exponent / coefficient) are not read: the
 /// key is rebuilt from n / e / d / primes and its CRT values recomputed.
 pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> {

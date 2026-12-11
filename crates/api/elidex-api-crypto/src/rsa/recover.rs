@@ -200,7 +200,8 @@ pub(crate) fn recover_with_budget(
                 split_trials.push(trials);
                 // The factor count after this split (leaves + pending + the two
                 // halves) is capped before any further arithmetic: a key with
-                // more than u_max primes stops after u_max − 1 successes.
+                // more than u_max primes stops at the split after u_max − 1 successes (the
+                // u_max-th successful split).
                 if exceeds_max_prime_count(leaves.len() + pending.len() + 2) {
                     return Err(decode_error(DecodeError::TooManyPrimes, ""));
                 }

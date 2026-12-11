@@ -113,9 +113,9 @@ fn multi_prime_wrap_key_jwk_agrees_with_export_key_jwk() {
     // wrapKey('jwk') serializes the same JsonWebKey as exportKey('jwk'): the
     // AES-GCM-decrypted wrap payload parses to a JWK with the same members
     // (`oth` included), and unwrapKey('jwk') yields a signer equal to the
-    // original.  Member order is compared canonically: the wrap payload is the
-    // struct serialization, whose member order is not the Web IDL order (a
-    // divergence from §14.3.11 step 14 that predates `oth`).
+    // original.  Members are compared canonically: JSON member order is not
+    // specified (WebCrypto §14.3.11 step 14.1 only requires a UTF-16 string
+    // conforming to the JSON grammar).
     let src = format!(
         "globalThis.r = 'pending'; {} \
          const iv = new Uint8Array(12).fill(3); \

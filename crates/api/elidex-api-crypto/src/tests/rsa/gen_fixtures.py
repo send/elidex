@@ -197,8 +197,8 @@ def build(name):
         return key(ps, e)
     if name.startswith("primes_u"):
         # The prime-count cap fixtures: u distinct 64-bit primes, each = 3 (mod 4)
-        # and prime to e, so n is about 64u bits (u = 8 is 505..512 bits, enough
-        # to sign with SHA-256).
+        # and prime to e, so n is exactly 64u bits (u = 8 is 512 bits, enough to
+        # sign with SHA-256; 576 / 2048 for u = 9 / 32).
         e = 65537
         u = int(name[len("primes_u"):])
         ok = lambda p: p % 4 == 3 and math.gcd(e, p - 1) == 1

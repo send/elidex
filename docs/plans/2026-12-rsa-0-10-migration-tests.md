@@ -500,8 +500,7 @@ PM の 2 つの決定を plan に戻す。plan だけの変更と、fixture の 
 4. **反映**: 本体の Status、§2 I3 / I4 / I1×I3 / I3×I4、§3 の pkcs8 step 6・jwk step 10 (CRT あり / なし) の行、§3.1、D1 の表 (2 行を新設、
    CRT の欠けた JWK の行)、D7 の長さの上限の順序の pointer、D10 (入口の順序、手順 4、error の写し方、費用、復元の上限の訂正、新しい項
    「素数の個数の上限と bit 長の前検査」)、§6 M-f、§10 (iii) / (vii) / (x)。tests §5.2 T-prime-cap / T-prime-bitlen / T-prime-order、§5.3 X42–X46。
-5. **既存の欠陥の記録 (この PR の外、直さない)**: coder が見つけた。`wrapKey('jwk')` は JWK を struct の serializer で直列化するので、member の順序が
-   Web IDL の辞書順ではない (`oth` だけでなく RSA / EC のすべての鍵)。driver が slot として PM に回す。
+5. **member の順序 (確認済み、欠陥ではない)**: `wrapKey('jwk')` の payload の member の順序は規定されない (webcrypto-2 §14.3.11 step 14.1 とその note)。
 6. **focused review (round 2 of delta 4)**: CRIT 0 / IMP 2 / MIN 5、反映した (delta 4 のまま。5 つ目の delta ではない)。**u_max 16 → 8 (IMP-1)**: 2 の値は
    有効な鍵の期待値だけを見ていた。d だけの入力の試行の構造的な上限 T·(2u_max − 1) は 16 で 1984 ≈ 770 s、8 で 960 ≈ 375 s ≤ 477 s (1 試行 0.39 s、
    入力に依らない)。B_rec を定数 T·(2u_max − 1) に、M-f を 1 試行の時間の測定 + 上限の式に改め、pkcs8 の import は sanity check に下げた (本体 D10 の
