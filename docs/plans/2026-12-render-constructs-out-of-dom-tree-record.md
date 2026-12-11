@@ -372,6 +372,19 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | N11-6 cross-lane (L1, via the PM) | declaring `content` animatable is L1's animation plan's, as `display` (PM 1757 item 5) | §6 C-anim-sample-none |
 | N11-7 | a pass without a style pass publishes nothing; the previous publication stands (PM 1757); the L1 requirement says "within a pass that has a style pass" | §5 BX-3; §7 proposal 9 |
 
+**Step 4.5 on `6dfa5adc` + v43 (rev 2.4.10, driver).** N12 (`handoff/layout/render-constructs-step45-6dfa5adc.md`), CRIT 0 / IMP 3 / MIN 2, and `dependency-order.md` v43 (PM 1757 correction), read at row `:123` (the version / generation row) and its version row `:50`. Applied as the driver decided them, in one more rev 2.4.10 commit; sections are the memo's. Code facts read at `78c34407`.
+
+| Finding | What | Where |
+|---|---|---|
+| v43 | reading (i) vs (ii) is decided by the value that changed, not its writer: a change of a value box construction reads, cascaded or sampled, is (i); crossing `none` is one example. The rule widened from "crosses `none`" at every site; N11-1's text in the header stays as what N11 applied | header; §2 I-writer (c); §4 outcome contract; §4 "Style generation" and the derived-copy paragraph; §5 "Routed" (a), (c); §7 proposal 10 |
+| v43, the (i) list | owned by the predicate's memo, in §5 "Routed" (c) until the first creator's memo; first version: the formula's inputs — computed `display` of any element or pair, a pair's computed `content` (any change), the inputs of IBP's content-source decision (Cc, Cp); M and the parent chain are structure (condition 2) | §5 "Routed" (c) |
+| N12-4 | the time-only question is no longer pending with the architect: row `:123` (v43) states it; `:121` citations replaced | §4 derived-copy paragraph; §7 proposal 10 |
+| N12-1 | a time-only frame whose sample changes an (i) value runs generated-content resolution and counters, then box construction; C-anim-sample-none gains a reverse-crossing row (`content: none` → `"x"` yields the text; a sampled `display: none` on the second `li` re-counts the third's marker) | §4 derived-copy paragraph; §5 "Routed" (a); §5 BX-3; §6 C-anim-sample-none, reverse crossing |
+| N12-1 with the architect (via the PM) | that v43's time-only sentence names the whole chain (input to U21) | §4 derived-copy paragraph; §7 proposal 10 |
+| N12-2 (slice-boundary change) | the generated-content walk is one unit at `78c34407` (`generated_content.rs:55` `resolve_tree` with one `CounterState`; marker `:155`; `:164-165`; `resolve_pseudo_content` `:177`): BX-3 moves the whole walk (counters, list markers, pseudo content) after the sample; LC-1c2 keeps only the counter operations decided by B and PM 1753's three facts; the `counter()` read by P is the walk's. No new edge | §5 BX-3; §5 "Routed" (c) LC-1c2 requirement; §5.1 LC-1 row; §7 proposals 8 and 9; header |
+| N12-3 | any change of a pair's `content` is (i), not only a crossing of `none` (closed by the (i) list) | §5 "Routed" (c) |
+| N12-5 | §2 I-writer (c) states PM 1757 item 4 as decided; only its shape (the history's pre-sample call, the walk's move) is BX-3's per-PR plan's | §2 I-writer (c) |
+
 ### §8.1 Settled (record only)
 
 Ruling file for OQ-1 … OQ-4: `rulings/2026-12-03-render-constructs-umbrella-oq.md` r1 (kept at r1 after the second
