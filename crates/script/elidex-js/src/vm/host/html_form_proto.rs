@@ -28,12 +28,11 @@
 //! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
 //!   `submit` event for this method, then constructs the entry list if submission
 //!   proceeds. See `native_form_submit` for the current gap.
-//! - `requestSubmit(submitter?)` — fires cancelable `submit` event
-//!   then, if not cancelled, populates a `FormData` from controls
-//!   and fires the `formdata` event per HTML §4.10.22.4.  Submitter
-//!   validation throws `TypeError` (non-submit-button) or
-//!   `NotFoundError` (not owned by this form) per spec.  Navigation
-//!   deferred to slot `#11-form-navigation`.
+//! - `requestSubmit(submitter?)` checks the submit button and its form owner.
+//!   Failed interactive validation aborts before either event. Otherwise the
+//!   VM fires `submit` and, if uncancelled, `formdata`. Spec defect: the VM
+//!   omits the submitter from entry-list construction (HTML §4.10.22.3 step 7).
+//!   Navigation is deferred to slot `#11-form-navigation`.
 //! - `reset()` — dispatches a cancelable `reset` event then, if not
 //!   default-prevented, calls `elidex_form::reset_form` to roll
 //!   each form control back to its `default_value` /
@@ -479,13 +478,18 @@ fn native_form_submit(
 ///      otherwise throw `TypeError`.
 ///    - HTML §4.10.3 step 1.2: must be owned by this form (`is_form_owner`) →
 ///      otherwise throw `NotFoundError` `DOMException`.
-/// 3. Dispatch cancelable `submit` event with `submitter` slot.
+/// 3. Unless the no-validate state applies, run interactive validation.
+///    Failure returns before either event (HTML §4.10.22.3 step 5.4).
+/// 4. Dispatch cancelable `submit` event with `submitter` slot.
 ///    If a listener calls `preventDefault()` the submission is
 ///    cancelled and `requestSubmit` returns `undefined` without
 ///    firing the `formdata` event.
-/// 4. Construct `FormData` from this form's controls via the same
+/// 5. Construct `FormData` from this form's controls via the same
 ///    code path as `new FormData(form)` ([`build_form_data_from_form`](super::form_data::build_form_data_from_form)).
-/// 5. Dispatch non-cancelable `formdata` event with the FormData.
+///    Spec defect: HTML §4.10.22.3 step 7 passes the submitter to entry-list
+///    construction. This call passes only the form, so an eligible named
+///    submit button's entry is missing from the event payload.
+/// 6. Dispatch non-cancelable `formdata` event with the FormData.
 ///
 /// Navigation / network submission deferred to slot
 /// `#11-form-navigation` (D-33 paired sweep) — `submit` + `formdata`

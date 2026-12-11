@@ -165,7 +165,7 @@ fn checkbox_only_submitted_when_checked() {
 fn checkbox_submits_value_content_attribute_not_stale_live_value() {
     // HTML §4.10.22.4 step 5.7: a checkbox submits the value of its
     // `value` content attribute, NOT the live value (step 5.10's "value of
-    // the field element", used for hidden/text).  A dirty value-mode →
+    // the field element", used for text inputs). A dirty value-mode →
     // checkbox/default-on type change decouples the two — the live value
     // is frozen by the dirty flag while the default/on IDL setter updates
     // the content attribute — so submission must follow the content
