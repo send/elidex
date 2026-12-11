@@ -104,7 +104,7 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
             let text = dom
                 .world()
                 .get::<&TextContent>(entity)
-                .map(|t| t.0.clone())
+                .map(|t| t.0.to_scalar().into_owned())
                 .unwrap_or_default();
             let _ = writeln!(out, "| {indent}\"{text}\"");
         }
@@ -112,7 +112,7 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
             let data = dom
                 .world()
                 .get::<&CommentData>(entity)
-                .map(|c| c.0.clone())
+                .map(|c| c.0.to_scalar().into_owned())
                 .unwrap_or_default();
             let _ = writeln!(out, "| {indent}<!-- {data} -->");
         }
@@ -440,7 +440,11 @@ fn declarative_shadow_attaches_to_host() {
     assert_eq!(
         children(dom, span)
             .iter()
-            .filter_map(|&e| dom.world().get::<&TextContent>(e).ok().map(|t| t.0.clone()))
+            .filter_map(|&e| dom
+                .world()
+                .get::<&TextContent>(e)
+                .ok()
+                .map(|t| t.0.to_scalar().into_owned()))
             .collect::<String>(),
         "s"
     );

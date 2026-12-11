@@ -36,13 +36,11 @@ fn compile_accessor(
         match &property.key {
             PropertyKey::Identifier(name) => {
                 let idx = fc.add_name_u16(prog.interner.get(*name));
-                fc.emit_u16(define_op, idx);
-                fc.bytecode.push(flags);
+                fc.emit_u16_u8(define_op, idx, flags);
             }
             PropertyKey::Literal(Literal::String(s)) => {
                 let idx = fc.add_name_u16(prog.interner.get(*s));
-                fc.emit_u16(define_op, idx);
-                fc.bytecode.push(flags);
+                fc.emit_u16_u8(define_op, idx, flags);
             }
             _ => {
                 fc.emit(Op::Pop);

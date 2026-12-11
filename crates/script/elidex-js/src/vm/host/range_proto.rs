@@ -897,7 +897,7 @@ fn native_range_to_string(
         let dom = ctx.host().dom();
         Ok(r.to_string(dom))
     })?;
-    let sid = ctx.vm.strings.intern(&text);
+    let sid = ctx.intern_utf16(&text.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 

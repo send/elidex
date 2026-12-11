@@ -444,14 +444,14 @@ fn notify_collapse_old_value_union_is_order_independent() {
         previous_sibling: None,
         next_sibling: None,
         attribute_name: Some("class".to_string()),
-        old_value: Some("old".to_string()),
+        old_value: Some("old".into()),
     };
     assert!(reg.notify(&dom, &record));
     let records = reg.take_records(id);
     assert_eq!(records.len(), 1, "collapsed to one record");
     assert_eq!(
         records[0].old_value,
-        Some("old".to_string()),
+        Some("old".into()),
         "the requesting registration's old value survives the non-requesting match"
     );
 }

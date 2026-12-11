@@ -22,6 +22,8 @@ elidex-script-session.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+elidex-css.workspace = true
+elidex-style.workspace = true
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
 [lints]

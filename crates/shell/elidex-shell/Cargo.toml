@@ -52,6 +52,7 @@ egui-winit.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+elidex-net = { workspace = true, features = ["test-hooks"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
 [lints]

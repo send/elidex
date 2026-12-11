@@ -24,8 +24,8 @@ fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<String, String> {
 /// compared separately by the recursive walk.
 type NodeSig = (
     Option<String>,      // TagType
-    Option<String>,      // TextContent
-    Option<String>,      // CommentData
+    Option<Vec<u16>>,    // TextContent
+    Option<Vec<u16>>,    // CommentData
     Option<DocTypeData>, // DocTypeData
     BTreeMap<String, String>,
 );
@@ -34,8 +34,8 @@ fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
     let w = dom.world();
     (
         w.get::<&TagType>(e).ok().map(|t| t.0.clone()),
-        w.get::<&TextContent>(e).ok().map(|t| t.0.clone()),
-        w.get::<&CommentData>(e).ok().map(|c| c.0.clone()),
+        w.get::<&TextContent>(e).ok().map(|t| t.0.units().collect()),
+        w.get::<&CommentData>(e).ok().map(|c| c.0.units().collect()),
         w.get::<&DocTypeData>(e).ok().map(|d| (*d).clone()),
         attr_map(dom, e),
     )
@@ -931,4 +931,29 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
         dom.assigned_nodes(secondary, false),
         vec![children[1], children[0]]
     );
+}
+
+#[test]
+fn parser_tiers_preserve_text_and_comment_units() {
+    let body = "<html><head></head><body><p>A😀<!--B😀--></p></body></html>";
+    let valid = format!("<!DOCTYPE html>{body}");
+    for (result, tier) in [
+        (parse_progressive_str(&valid), ParseTier::Clean),
+        (parse_progressive_str(body), ParseTier::Recovered),
+        (
+            parse_progressive(valid.as_bytes(), Some("UTF-8")),
+            ParseTier::Clean,
+        ),
+    ] {
+        assert_eq!(result.tier, tier);
+        let world = result.dom.world();
+        assert!(world
+            .query::<&TextContent>()
+            .iter()
+            .any(|t| t.0.units().eq("A😀".encode_utf16())));
+        assert!(world
+            .query::<&CommentData>()
+            .iter()
+            .any(|c| c.0.units().eq("B😀".encode_utf16())));
+    }
 }

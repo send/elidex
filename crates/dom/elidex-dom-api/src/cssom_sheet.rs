@@ -101,7 +101,7 @@ pub(crate) fn with_owner_source<R>(
 ) -> R {
     match dom.world().get::<&LinkStylesheet>(owner) {
         Ok(link) => parse(&link.source),
-        Err(_) => parse(&collect_text_content(owner, dom)),
+        Err(_) => parse(&collect_text_content(owner, dom).to_scalar()),
     }
 }
 
@@ -564,7 +564,7 @@ impl DomApiHandler for RuleCssText {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             r.source_text.clone()
         });
-        Ok(JsValue::String(text))
+        Ok(JsValue::String(text.into()))
     }
 }
 
@@ -591,7 +591,7 @@ impl DomApiHandler for RuleSelectorText {
         let text = with_rule(this, args, session, dom, String::new(), |r, _| {
             r.selector_text.clone()
         });
-        Ok(JsValue::String(text))
+        Ok(JsValue::String(text.into()))
     }
 }
 
@@ -635,7 +635,7 @@ impl DomApiHandler for RuleStyleGetPropertyValue {
             .or_else(|| last(&normalized).map(|(value, _)| value))
             .unwrap_or_default()
         });
-        Ok(JsValue::String(value))
+        Ok(JsValue::String(value.into()))
     }
 }
 
@@ -681,7 +681,7 @@ impl DomApiHandler for RuleStyleGetPropertyPriority {
             }
         });
         Ok(JsValue::String(
-            if important { "important" } else { "" }.to_string(),
+            if important { "important" } else { "" }.to_string().into(),
         ))
     }
 }
@@ -737,7 +737,7 @@ impl DomApiHandler for RuleStyleItem {
                 .get(idx)
                 .map_or_else(String::new, |d| d.property.clone())
         });
-        Ok(JsValue::String(name))
+        Ok(JsValue::String(name.into()))
     }
 }
 
@@ -772,7 +772,7 @@ impl DomApiHandler for RuleStyleCssText {
             }
             out
         });
-        Ok(JsValue::String(text))
+        Ok(JsValue::String(text.into()))
     }
 }
 

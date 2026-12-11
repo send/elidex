@@ -56,6 +56,7 @@ pub(super) fn app_at(html: &str, url: url::Url) -> App {
         None, // No WebStorageManager (app-mode test → in-memory fallback).
         elidex_plugin::Size::new(1024.0, 768.0),
         crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
         None,
     );
     let mut app = App::new_interactive_with_url(pipeline, "elidex".to_string());

@@ -159,7 +159,7 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
                 let ws_only = dom
                     .world()
                     .get::<&TextContent>(child)
-                    .is_ok_and(|tc| tc.0.chars().all(is_document_white_space));
+                    .is_ok_and(|tc| tc.0.to_scalar().chars().all(is_document_white_space));
                 if !ws_only {
                     return false;
                 }

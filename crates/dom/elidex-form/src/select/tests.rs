@@ -20,6 +20,48 @@ fn make_select_dom() -> (EcsDom, Entity) {
 }
 
 #[test]
+fn option_generated_text_and_display_label_are_separate_from_value() {
+    let (mut dom, select) = make_select_dom();
+    let doc = dom.create_document_root();
+    assert!(dom.append_child(doc, select));
+    let option = dom.first_child_with_tag(select, "option").unwrap();
+    dom.remove_attribute(option, "value");
+    dom.set_attribute(option, "label", "Display");
+    assert_eq!(option_text(&dom, option), "Red");
+    let css = elidex_css::parse_stylesheet(
+        "option::before { content: 'generated' }",
+        elidex_css::Origin::Author,
+    );
+    elidex_style::resolve_styles(&mut dom, &[&css], elidex_plugin::Size::new(800.0, 600.0));
+    assert!(dom.children_iter(option).any(|c| dom
+        .world()
+        .get::<&elidex_ecs::PseudoElementMarker>(c)
+        .is_ok()));
+    assert_eq!(option_text(&dom, option), "Red");
+    assert_eq!(option_value_string(&dom, option), "Red");
+    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
+    init_select_options(&dom, select, &mut state);
+    assert_eq!(state.options[0].text, "Display");
+    assert_eq!(state.value, "Red");
+}
+
+#[test]
+fn display_fallback_includes_image_alt_only_for_rendering() {
+    let (mut dom, select) = make_select_dom();
+    let option = dom.first_child_with_tag(select, "option").unwrap();
+    dom.remove_attribute(option, "value");
+    let img = dom.create_element_ownerless_fixture("img", Attributes::default());
+    dom.set_attribute(img, "alt", " image ");
+    assert!(dom.append_child(option, img));
+    let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
+    init_select_options(&dom, select, &mut state);
+    assert_eq!(state.options[0].text, "Red image");
+    assert_eq!(option_text(&dom, option), "Red");
+    assert_eq!(option_value_string(&dom, option), "Red");
+    assert_eq!(state.value, "Red");
+}
+
+#[test]
 fn init_select_collects_options() {
     let (dom, sel) = make_select_dom();
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
@@ -612,7 +654,7 @@ fn select_set_value_marks_first_matching_option() {
             TestOpt::valued("c"),
         ],
     );
-    select_set_value(&mut dom, sel, "b");
+    select_set_value(&mut dom, sel, &"b".into());
     assert_eq!(select_selected_index(&dom, sel), 1.0);
     assert_eq!(select_get_value(&dom, sel), "b");
 }
@@ -625,7 +667,7 @@ fn select_set_value_clears_other_selections() {
     );
     let opts: Vec<Entity> = dom.children(sel);
     dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, "b");
+    select_set_value(&mut dom, sel, &"b".into());
     // First option's `selected` attribute was cleared.
     assert!(!dom
         .world()
@@ -647,7 +689,7 @@ fn select_set_value_no_match_leaves_no_selection() {
     );
     let opts: Vec<Entity> = dom.children(sel);
     dom.set_attribute(opts[0], "selected", "");
-    select_set_value(&mut dom, sel, "missing");
+    select_set_value(&mut dom, sel, &"missing".into());
     // All options' `selected` attribute is cleared.
     assert!(!dom
         .world()
@@ -666,7 +708,7 @@ fn select_set_value_first_match_wins() {
             TestOpt::valued("other"),
         ],
     );
-    select_set_value(&mut dom, sel, "dup");
+    select_set_value(&mut dom, sel, &"dup".into());
     assert_eq!(select_selected_index(&dom, sel), 0.0);
 }
 

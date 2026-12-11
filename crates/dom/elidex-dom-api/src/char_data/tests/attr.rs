@@ -244,7 +244,7 @@ fn attr_value_get_set() {
     let result = GetAttrValue
         .invoke(attr, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 
     SetAttrValue
         .invoke(

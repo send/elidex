@@ -54,7 +54,7 @@ use lifecycle::unload_iframe_handle;
 pub struct IframeRegistry {
     entries: HashMap<Entity, IframeEntry>,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
-    lazy_pending: Vec<Entity>,
+    lazy_pending: Vec<(Entity, u64)>,
 }
 
 impl IframeRegistry {
@@ -65,8 +65,11 @@ impl IframeRegistry {
     }
 
     /// Insert a new iframe entry.
-    pub fn insert(&mut self, entity: Entity, entry: IframeEntry) {
-        self.entries.insert(entity, entry);
+    pub fn insert(&mut self, entity: Entity, entry: IframeEntry, visible: bool) {
+        let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
+        if let IframeHandle::OutOfProcess(oop) = &entry.handle {
+            let _ = oop.channel.send(BrowserToIframe::Activate { visible });
+        }
     }
 
     /// Remove an iframe entry, returning it if present.
@@ -121,15 +124,39 @@ impl IframeRegistry {
     /// Both feed the same `Vec<ParentMessage>` → the same gate at the parent
     /// event-loop chokepoint. Returns an owned `Vec` so the `self.entries`
     /// borrow is released before the parent dispatches (borrow-discipline).
-    pub fn drain_parent_messages(&mut self) -> Vec<ParentMessage> {
+    pub fn drain_parent_messages(
+        &mut self,
+        dom: &elidex_ecs::EcsDom,
+        system_visible: bool,
+    ) -> (Vec<ParentMessage>, bool) {
         let mut parent_messages = Vec::new();
-        for entry in self.entries.values_mut() {
+        let mut frame_admitted = false;
+        for (&entity, entry) in &mut self.entries {
+            let current = entry.is_current(dom, entity);
             match &mut entry.handle {
                 IframeHandle::OutOfProcess(oop) => {
                     while let Ok(msg) = oop.channel.try_recv() {
                         match msg {
-                            IframeToBrowser::DisplayListReady(dl) => {
-                                oop.display_list = dl;
+                            IframeToBrowser::RequestFrame(generation) => {
+                                let admitted =
+                                    system_visible && oop.generation == generation && current;
+                                if oop
+                                    .channel
+                                    .send(BrowserToIframe::FrameAdmission {
+                                        generation,
+                                        admitted,
+                                    })
+                                    .is_ok()
+                                {
+                                    frame_admitted |= admitted;
+                                }
+                            }
+                            IframeToBrowser::DisplayListReady {
+                                display_list,
+                                needs_animation_frame,
+                            } => {
+                                oop.display_list = display_list;
+                                oop.needs_animation_frame = needs_animation_frame;
                             }
                             IframeToBrowser::PostMessage {
                                 data,
@@ -150,11 +177,12 @@ impl IframeRegistry {
                 }
             }
         }
-        parent_messages
+        (parent_messages, frame_admitted)
     }
 
     /// Shut down all iframes gracefully (WHATWG HTML §7.1.3).
     pub fn shutdown_all(&mut self) {
+        self.lazy_pending.clear();
         for (_, entry) in self.entries.drain() {
             unload_iframe_handle(entry.handle);
         }
@@ -163,20 +191,15 @@ impl IframeRegistry {
     // --- Lazy loading management ---
 
     /// Add an entity to the lazy-pending list.
-    pub fn add_lazy_pending(&mut self, entity: Entity) {
-        if !self.lazy_pending.contains(&entity) {
-            self.lazy_pending.push(entity);
+    pub fn add_lazy_pending(&mut self, entity: Entity, incarnation: u64) {
+        if !self.lazy_pending.contains(&(entity, incarnation)) {
+            self.lazy_pending.push((entity, incarnation));
         }
     }
 
     /// Remove a single entity from the lazy-pending list.
     pub fn remove_lazy_pending(&mut self, entity: Entity) {
-        self.lazy_pending.retain(|&e| e != entity);
-    }
-
-    /// Remove entities from the lazy-pending list by a provided list.
-    pub fn remove_lazy_pending_list(&mut self, entities: &[Entity]) {
-        self.lazy_pending.retain(|e| !entities.contains(e));
+        self.lazy_pending.retain(|&(e, _)| e != entity);
     }
 
     /// Whether there are any lazy-pending entities.
@@ -186,8 +209,8 @@ impl IframeRegistry {
     }
 
     /// Iterate over lazy-pending entities.
-    pub fn lazy_pending_iter(&self) -> std::slice::Iter<'_, Entity> {
-        self.lazy_pending.iter()
+    pub fn lazy_pending_iter(&self) -> impl Iterator<Item = &Entity> {
+        self.lazy_pending.iter().map(|(entity, _)| entity)
     }
 }
 
@@ -215,6 +238,7 @@ mod tests {
             entity,
             IframeEntry {
                 handle,
+                incarnation: None,
                 loaded_src: None,
                 loaded_srcdoc: None,
             },
@@ -227,7 +251,7 @@ mod tests {
         assert!(registry.is_empty());
 
         let (entity, entry) = make_test_entry();
-        registry.insert(entity, entry);
+        registry.insert(entity, entry, true);
 
         assert_eq!(registry.len(), 1);
         assert!(registry.get(entity).is_some());
@@ -240,7 +264,7 @@ mod tests {
     #[test]
     fn iframe_registry_drain_empty() {
         let mut registry = IframeRegistry::new();
-        let messages = registry.drain_parent_messages();
+        let (messages, _) = registry.drain_parent_messages(&elidex_ecs::EcsDom::new(), true);
         assert!(messages.is_empty());
     }
 
@@ -254,7 +278,7 @@ mod tests {
     fn iframe_registry_iter() {
         let mut registry = IframeRegistry::new();
         let (entity, entry) = make_test_entry();
-        registry.insert(entity, entry);
+        registry.insert(entity, entry, true);
 
         let count = registry.iter().count();
         assert_eq!(count, 1);
@@ -266,11 +290,11 @@ mod tests {
         let (entity, _) = make_test_entry();
 
         assert!(!registry.has_lazy_pending());
-        registry.add_lazy_pending(entity);
+        registry.add_lazy_pending(entity, 1);
         assert!(registry.has_lazy_pending());
 
         // Duplicate add is idempotent.
-        registry.add_lazy_pending(entity);
+        registry.add_lazy_pending(entity, 1);
         assert_eq!(registry.lazy_pending_iter().count(), 1);
 
         registry.remove_lazy_pending(entity);

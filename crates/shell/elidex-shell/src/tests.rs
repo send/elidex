@@ -33,7 +33,7 @@ fn get_text_content(dom: &EcsDom, entity: Entity) -> String {
             dom.world()
                 .get::<&elidex_ecs::TextContent>(tc)
                 .ok()
-                .map(|t| t.0.clone())
+                .map(|t| t.0.to_scalar().into_owned())
         })
         .unwrap_or_default()
 }
@@ -57,6 +57,16 @@ fn build_pipeline_interactive_with_script() {
         "",
     );
     assert!(result.dom.contains(result.document));
+}
+
+#[test]
+fn inline_script_executes_well_formed_unicode_source() {
+    let result = build_pipeline_interactive(
+        "<div id='target'></div><script>document.getElementById('target').textContent = '雪😀';</script>",
+        "",
+    );
+    let target = find_by_id(&result, "div", "target").expect("target element");
+    assert_eq!(result.dom.child_text_content(target), "雪😀");
 }
 
 #[test]
@@ -681,6 +691,7 @@ fn pipeline_construction_installs_web_storage_manager() {
         Some(std::sync::Arc::clone(&manager)),
         elidex_plugin::Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
         crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
         None, // top-level: origin derives from `url`
     );
     drop(installed);

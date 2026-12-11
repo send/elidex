@@ -2,6 +2,8 @@
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, MAX_ANCESTOR_DEPTH};
 
+use elidex_plugin::DomString;
+
 use crate::{FormControlState, SelectOption};
 
 /// HTML §4.10.10 option disabledness. [`select_selected_index`] and
@@ -70,17 +72,16 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 
 /// Compute a single `<option>`'s value (HTML §4.10.10).
 ///
-/// When `value` is absent, HTML collects HTML-aware text and collapses ASCII
-/// whitespace. Raw descendant text here includes script contents and preserves
-/// whitespace (`#11-option-text-algorithm`).
+/// When `value` is absent, collect HTML-aware option text and collapse ASCII
+/// whitespace, excluding script contents and image alternatives (`#11-option-text-algorithm`).
 #[must_use]
-pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
+pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
         if let Some(v) = attrs.get("value") {
-            return v.to_string();
+            return v.into();
         }
     }
-    elidex_dom_api::element::collect_text_content(option, dom)
+    option_text(dom, option)
 }
 
 /// Resolve `<select>.value` (HTML §4.10.7, The select element).
@@ -89,7 +90,7 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
 /// This getter checks attributes and can return the first enabled option's value
 /// after clearing the selection (`#11-select-value-split-sot`).
 #[must_use]
-pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
+pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
         elidex_dom_api::CollectionFilter::Options,
@@ -112,7 +113,7 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
             }
         }
     }
-    String::new()
+    DomString::default()
 }
 
 /// Set `<select>.value` (HTML §4.10.7 The select element, value setter; `#dom-select-value`).
@@ -120,7 +121,7 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> String {
 /// HTML updates selectedness and marks the first match dirty. This setter changes
 /// content attributes, allowing the getter fallback to report a value after a
 /// nonmatching assignment (`#11-select-value-split-sot`).
-pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &str) {
+pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
         elidex_dom_api::CollectionFilter::Options,
@@ -130,7 +131,7 @@ pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &str) {
     let mut found_first = false;
     for opt in &snap {
         let candidate = option_value_string(dom, *opt);
-        if !found_first && candidate == target {
+        if !found_first && &candidate == target {
             dom.set_attribute(*opt, "selected", "");
             found_first = true;
         } else {
@@ -295,15 +296,12 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
 
 fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOption {
     let attrs = dom.world().get::<&Attributes>(entity).ok();
-    let text = get_option_text(dom, entity);
-    let value = attrs
-        .as_ref()
-        .and_then(|a| a.get("value").map(String::from))
-        .unwrap_or_else(|| text.clone());
+    let value = option_value_string(dom, entity);
     let disabled = attrs.as_ref().is_some_and(|a| a.contains("disabled"));
     let selected = attrs.as_ref().is_some_and(|a| a.contains("selected"));
     SelectOption {
-        text,
+        entity,
+        text: display_label(dom, entity),
         value,
         disabled,
         group,
@@ -311,22 +309,95 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
     }
 }
 
+/// HTML §15.5.16 uses image alternatives when rendering the fallback label.
+fn display_label(dom: &EcsDom, option: Entity) -> String {
+    dom.get_attribute(option, "label")
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| html_aware_text(dom, option, true).to_scalar().into_owned())
+}
+
+/// Attribute inputs of display_label and the HTML-aware text traversal below.
+pub(super) fn refresh_label_for_attribute(dom: &EcsDom, node: Entity, name: &str) {
+    if name == "label" && dom.has_tag(node, "option") {
+        refresh_display_label(dom, node);
+    } else if name == "alt" && dom.has_tag(node, "img") && dom.is_html_namespace(node) {
+        // DOM APIs can nest options and insert arbitrary wrappers between an
+        // option and the image. Each cached ancestor label reads its own subtree.
+        refresh_ancestor_labels(dom, dom.get_parent(node));
+    }
+}
+
+pub(super) fn refresh_ancestor_labels(dom: &EcsDom, first: Option<Entity>) {
+    for ancestor in
+        std::iter::successors(first, |&n| dom.get_parent(n)).take(dom.world().len() as usize)
+    {
+        if dom.has_tag(ancestor, "option") {
+            refresh_display_label(dom, ancestor);
+        }
+    }
+}
+
+fn refresh_display_label(dom: &EcsDom, node: Entity) {
+    let Some(select) = find_option_select(dom, node) else {
+        return;
+    };
+    let Ok(mut state) = dom.world().get::<&mut FormControlState>(select) else {
+        return;
+    };
+    if let Some(option) = state
+        .options
+        .iter_mut()
+        .find(|option| option.entity == node)
+    {
+        option.text = display_label(dom, node);
+    }
+}
+
 /// Get the text content of an `<option>` element.
 ///
-/// HTML §4.10.10 collects eligible descendant text and collapses ASCII whitespace.
-/// This helper misses nested text and also collapses non-ASCII whitespace such
-/// as a non-breaking space (`#11-option-text-algorithm`).
-fn get_option_text(dom: &EcsDom, entity: Entity) -> String {
-    let mut text = String::new();
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        if let Ok(tc) = dom.world().get::<&elidex_ecs::TextContent>(c) {
-            text.push_str(&tc.0);
+/// HTML §4.10.10 collects eligible descendant text and collapses ASCII whitespace
+/// while preserving non-breaking spaces (`#11-option-text-algorithm`).
+#[must_use]
+pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
+    html_aware_text(dom, entity, false)
+}
+
+fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString {
+    let mut units = Vec::new();
+    let mut pending = dom.child_list_uncapped(entity);
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        if dom
+            .world()
+            .get::<&elidex_ecs::PseudoElementMarker>(node)
+            .is_ok()
+        {
+            continue;
         }
-        child = dom.get_next_sibling(c);
+        if let Ok(text) = dom.world().get::<&elidex_ecs::TextContent>(node) {
+            units.extend(text.0.units());
+            continue;
+        }
+        let ignored = dom.with_tag_name(node, |tag| match tag {
+            Some("script") => matches!(
+                dom.namespace_of(node),
+                elidex_ecs::Namespace::Html | elidex_ecs::Namespace::Svg
+            ),
+            Some("img") if dom.is_html_namespace(node) => {
+                if include_alt {
+                    if let Ok(attrs) = dom.world().get::<&Attributes>(node) {
+                        units.extend(attrs.get("alt").unwrap_or_default().encode_utf16());
+                    }
+                }
+                true
+            }
+            _ => false,
+        });
+        if !ignored {
+            pending.extend(dom.child_list_uncapped(node).into_iter().rev());
+        }
     }
-    // Join whitespace-delimited runs with a single space.
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    DomString::from_units(units).collapse_ascii_whitespace()
 }
 
 /// Clear all `selected` flags on options.
@@ -344,7 +415,7 @@ pub fn select_option(state: &mut FormControlState, index: i32) {
     if index < 0 {
         clear_all_selected(state);
         state.selected_index = -1;
-        state.value.clear();
+        state.value = DomString::default();
         return;
     }
     #[allow(clippy::cast_sign_loss)]

@@ -314,7 +314,13 @@ impl VmInner {
             // by `with_call_mode`'s entry push, so resetting here
             // does not corrupt nested re-entry.
             vm.completion_value = JsValue::Undefined;
-            vm.call_internal(func_id, this, args, Arc::from([]), FrameKind::Eval)
+            vm.call_internal(
+                func_id,
+                super::frame::FrameThisEnv::bound(this),
+                args,
+                Arc::from([]),
+                FrameKind::Eval,
+            )
         })
     }
 }

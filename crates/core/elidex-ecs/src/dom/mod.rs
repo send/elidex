@@ -20,6 +20,7 @@ mod attribute_reconcile;
 mod classify;
 pub(crate) mod equality;
 mod geometry;
+mod iframe_connection;
 mod mutation_event;
 mod node_document;
 pub mod shadow;
@@ -28,7 +29,6 @@ pub use slot::{SlotExpansion, SlotOrigin, SummarySlots};
 pub use tree::StructuralStop;
 mod template_owner;
 mod text_data;
-mod text_util;
 mod tree;
 mod tree_clone;
 
@@ -36,7 +36,6 @@ pub use attribute::AttributeWrite;
 pub use geometry::{FragmentView, ScreenGeometry};
 pub use mutation_event::{AdoptedContents, CloneScope, MutationDispatcher, MutationEvent};
 pub use node_document::NewNodeOwner;
-pub(crate) use text_util::splice_utf16;
 pub use tree::{FragmentInsertion, TemplateContentsWalk};
 
 use crate::components::{
@@ -465,13 +464,7 @@ impl EcsDom {
         attrs: Attributes,
         owner: NewNodeOwner,
     ) -> Entity {
-        let entity = self.spawn_node(
-            NodeKind::Element,
-            (TagType(tag.into()), attrs, TreeRelation::default()),
-            owner,
-        );
-        self.enroll_slot_route(entity);
-        entity
+        self.create_element_ns(tag, Namespace::Html, attrs, owner)
     }
 
     /// Create a foreign-namespace element node (SVG / MathML).
@@ -491,7 +484,19 @@ impl EcsDom {
         attrs: Attributes,
         owner: NewNodeOwner,
     ) -> Entity {
-        let entity = self.create_element_with_owner(tag, attrs, owner);
+        let tag = tag.into();
+        let iframe = namespace == Namespace::Html && tag == "iframe";
+        let entity = self.spawn_node(
+            NodeKind::Element,
+            (TagType(tag), attrs, TreeRelation::default()),
+            owner,
+        );
+        if iframe {
+            let _ = self
+                .world
+                .insert_one(entity, iframe_connection::IframeConnection::default());
+        }
+        self.enroll_slot_route(entity);
         if namespace != Namespace::Html {
             let _ = self.world.insert_one(entity, namespace);
         }
@@ -532,8 +537,25 @@ impl EcsDom {
         self.spawn_with_link_revision((
             TreeRelation::default(),
             NodeKind::Document,
+            DocumentVisibility::default(),
             DocumentBaseUrl(crate::about_blank_url()),
         ))
+    }
+
+    /// Read the Document's delivered visibility (HTML §6.2).
+    #[must_use]
+    pub fn document_is_visible(&self, document: Entity) -> bool {
+        self.world
+            .get::<&DocumentVisibility>(document)
+            .is_ok_and(|state| state.0)
+    }
+
+    /// Set initial or updated visibility, returning whether the value changed.
+    pub fn set_document_visibility(&mut self, document: Entity, visible: bool) -> bool {
+        let Ok(mut state) = self.world.get::<&mut DocumentVisibility>(document) else {
+            return false;
+        };
+        std::mem::replace(&mut state.0, visible) != visible
     }
 
     /// Returns the document root entity created by [`create_document_root()`](Self::create_document_root).
@@ -612,14 +634,17 @@ impl EcsDom {
     /// (production creators take a [`NewNodeOwner`] from
     /// [`node_document_for_new_nodes`](Self::node_document_for_new_nodes)).
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn create_text_ownerless_fixture(&mut self, text: impl Into<String>) -> Entity {
+    pub fn create_text_ownerless_fixture(
+        &mut self,
+        text: impl Into<elidex_plugin::DomString>,
+    ) -> Entity {
         self.create_text_with_owner(text, NewNodeOwner::NONE)
     }
 
     /// Create a text node whose node document is `owner` (DOM §4.4).
     pub fn create_text_with_owner(
         &mut self,
-        text: impl Into<String>,
+        text: impl Into<elidex_plugin::DomString>,
         owner: NewNodeOwner,
     ) -> Entity {
         self.spawn_node(
@@ -655,14 +680,17 @@ impl EcsDom {
     /// (production creators take a [`NewNodeOwner`] from
     /// [`node_document_for_new_nodes`](Self::node_document_for_new_nodes)).
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn create_comment_ownerless_fixture(&mut self, data: impl Into<String>) -> Entity {
+    pub fn create_comment_ownerless_fixture(
+        &mut self,
+        data: impl Into<elidex_plugin::DomString>,
+    ) -> Entity {
         self.create_comment_with_owner(data, NewNodeOwner::NONE)
     }
 
     /// Create a comment node whose node document is `owner` (DOM §4.4).
     pub fn create_comment_with_owner(
         &mut self,
-        data: impl Into<String>,
+        data: impl Into<elidex_plugin::DomString>,
         owner: NewNodeOwner,
     ) -> Entity {
         self.spawn_node(
@@ -967,3 +995,7 @@ impl Default for EcsDom {
 #[cfg(test)]
 #[allow(unused_must_use)]
 mod tests;
+
+/// Delivered visibility of a Document. HTML §6.2 initializes it to hidden.
+#[derive(Default)]
+struct DocumentVisibility(bool);

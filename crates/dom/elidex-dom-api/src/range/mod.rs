@@ -36,8 +36,6 @@ pub(crate) fn make_range_only_test_dispatcher(
 
 use elidex_ecs::{CommentData, EcsDom, Entity, TextContent};
 
-use crate::char_data::{utf16_len, utf16_to_byte_offset};
-
 // ---------------------------------------------------------------------------
 // Compare boundary points constants
 // ---------------------------------------------------------------------------
@@ -367,19 +365,6 @@ pub(crate) fn adjust_ranges_for_normalize_merge(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Convert a UTF-16 offset to a byte offset, clamping to string length.
-///
-/// DOM §5.2 bounds a boundary offset by its container’s length. Under DOM §4.2,
-/// CharacterData uses UTF-16 code units, while an element uses its child count.
-/// For a CharacterData offset inside a surrogate pair, this VM-defined conversion
-/// returns the end of the string, losing the DOM §5.2 boundary used for slicing
-/// (`#11-dom-text-code-unit-fidelity`).
-fn utf16_offset_to_byte_clamped(s: &str, utf16_offset: usize) -> usize {
-    let len16 = utf16_len(s);
-    let clamped = utf16_offset.min(len16);
-    utf16_to_byte_offset(s, clamped).unwrap_or(s.len())
-}
-
 /// Get the index of a child within its parent.
 fn child_index(parent: Entity, child: Entity, dom: &EcsDom) -> usize {
     dom.children_iter(parent)
@@ -398,10 +383,10 @@ fn child_index(parent: Entity, child: Entity, dom: &EcsDom) -> usize {
 /// child count of 0).
 pub fn node_length(node: Entity, dom: &EcsDom) -> usize {
     if let Ok(tc) = dom.world().get::<&TextContent>(node) {
-        return utf16_len(&tc.0);
+        return tc.0.len();
     }
     if let Ok(cd) = dom.world().get::<&CommentData>(node) {
-        return utf16_len(&cd.0);
+        return cd.0.len();
     }
     dom.children_iter(node).count()
 }

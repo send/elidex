@@ -184,8 +184,8 @@ impl DomApiHandler for CreateElement {
         // validity); `Null` = an explicit `customElementRegistry:
         // null` (mutually exclusive with `is` by the flatten step
         // 3.2.1 conflict, so one positional slot carries both).
-        let is_value: Option<&str> = match args.get(1) {
-            Some(JsValue::String(s)) => Some(s.as_str()),
+        let is_value = match args.get(1) {
+            Some(JsValue::String(s)) => Some(s.to_scalar()),
             _ => None,
         };
         let null_registry = matches!(args.get(1), Some(JsValue::Null));
@@ -219,7 +219,7 @@ impl DomApiHandler for CreateElement {
         let components = elidex_custom_elements::derive_created_element_components(
             &local_name,
             elidex_ecs::Namespace::Html,
-            is_value,
+            is_value.as_deref(),
             &Attributes::default(),
         );
         let mut ce_state = components.custom_element_state;
@@ -293,7 +293,7 @@ impl DomApiHandler for CreateTextNode {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let text = require_string_arg(args, 0)?;
+        let text = crate::util::require_dom_string_arg(args, 0)?;
         let entity = dom.create_text_with_owner(text, dom.node_document_for_new_nodes(this));
         let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::TextNode);
         Ok(JsValue::ObjectRef(obj_ref.to_raw()))

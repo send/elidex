@@ -313,7 +313,7 @@ impl DomApiHandler for GetTagName {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         if let Ok(tag) = dom.world().get::<&TagType>(this) {
-            Ok(JsValue::String(tag.0.to_ascii_uppercase()))
+            Ok(JsValue::String(tag.0.to_ascii_uppercase().into()))
         } else {
             Ok(JsValue::Null)
         }
@@ -375,7 +375,7 @@ impl DomApiHandler for GetNodeName {
                 String::new()
             }
         };
-        Ok(JsValue::String(name))
+        Ok(JsValue::String(name.into()))
     }
 }
 

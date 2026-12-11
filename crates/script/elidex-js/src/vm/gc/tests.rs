@@ -10,7 +10,7 @@
 #![cfg(test)]
 
 use super::super::coroutine_types::{FrameCompletion, GeneratorStatus, SuspendedFrame};
-use super::super::frame::{CallFrame, Upvalue, UpvalueState};
+use super::super::frame::{CallFrame, FrameThisEnv, Upvalue, UpvalueState};
 use super::super::shape;
 use super::super::tests::forged_frame;
 use super::super::value::{
@@ -160,7 +160,7 @@ fn gc_traces_function_upvalues() {
             upvalue_ids: vec![uv_id].into(),
             this_mode: super::super::value::ThisMode::Strict,
             name: None,
-            captured_this: None,
+            this_env: None,
         }),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
@@ -278,7 +278,7 @@ fn gc_invalidates_call_ic() {
         func_id: super::super::value::FuncId(0),
         this_mode: super::super::value::ThisMode::Strict,
         upvalue_ids: std::sync::Arc::from([]),
-        captured_this: None,
+        this_env: None,
     }));
     vm.inner.collect_garbage();
     // The callee was collected → IC should be invalidated.
@@ -477,7 +477,7 @@ fn frame_holding(vm: &mut Vm, handle: Handle, place: bool) -> (ObjectId, CallFra
     let mut f = forged_frame(0, Vec::new());
     if place {
         match handle {
-            Handle::This => f.this_value = JsValue::Object(obj),
+            Handle::This => f.this_env = FrameThisEnv::bound(JsValue::Object(obj)),
             Handle::UpvalueIds => {
                 let uv = closed_upvalue(vm, obj);
                 f.upvalue_ids = std::sync::Arc::from([uv]);

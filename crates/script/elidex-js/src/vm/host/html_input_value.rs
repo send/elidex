@@ -63,7 +63,7 @@ pub(super) fn native_input_get_value(
     let (mode, live) = {
         let dom = ctx.host().dom();
         match dom.world().get::<&FormControlState>(entity).ok() {
-            Some(state) => (state.kind.value_idl_mode(), state.value().to_owned()),
+            Some(state) => (state.kind.value_idl_mode(), state.value().into_owned()),
             None => return Ok(JsValue::String(empty)),
         }
     };

@@ -2424,7 +2424,7 @@ pub(crate) struct VmInner {
     /// `contains_key` is the brand-check; the value indexes `sw_registrations`.
     ///
     /// GC contract: payload-free (a `String`); the sweep prunes a key when its
-    /// wrapper `ObjectId` is collected (`gc/collect.rs` `.retain(marked)` — a
+    /// wrapper `ObjectId` is collected (`gc/prune.rs` `.retain(marked)` — a
     /// harmless backstop, since the wrapper is now retained across unbind).
     /// **Document-lifetime**: SURVIVES a per-turn [`Vm::unbind`] (cleared at
     /// [`Vm::teardown_document`]) in lockstep with the `ServiceWorkerRegistration`

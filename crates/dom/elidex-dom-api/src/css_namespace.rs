@@ -43,7 +43,7 @@ impl DomApiHandler for CssEscape {
         _dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let ident = require_string_arg(args, 0)?;
-        Ok(JsValue::String(elidex_css::escape_ident(&ident)))
+        Ok(JsValue::String(elidex_css::escape_ident(&ident).into()))
     }
 }
 

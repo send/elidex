@@ -287,7 +287,7 @@ impl VmInner {
                 func_id: fo.func_id,
                 this_mode: fo.this_mode,
                 upvalue_ids: fo.upvalue_ids.clone(),
-                captured_this: fo.captured_this,
+                this_env: fo.this_env,
             })
         } else {
             None

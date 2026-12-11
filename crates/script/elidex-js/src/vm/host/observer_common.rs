@@ -119,7 +119,7 @@ pub(crate) fn require_observer_receiver(
 /// become collectible once its last observation ends (and, for MutationObserver,
 /// its record queue drains) unless independently JS-rooted.
 /// The binding-map row is sweep-pruned by the `instance` mark bit
-/// (`gc/collect.rs`).  Retained across `Vm::unbind` because the
+/// (`gc/prune.rs`).  Retained across `Vm::unbind` because the
 /// `u64` key is per-registry monotonic (no `Entity` / recycled
 /// `ObjectId` aliasing risk) so a retained `mo` / `ro` / `io`
 /// reference can `observe()` again after a rebind and have its

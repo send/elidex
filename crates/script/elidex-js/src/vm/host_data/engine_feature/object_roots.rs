@@ -107,7 +107,7 @@ impl HostData {
         // `keepalive_survivors`) — kept iff the observer has ≥1 active
         // observation (or, MutationObserver-only, ≥1 pending undelivered
         // record) — and their binding-map rows are swept by the instance
-        // mark bit in `gc/collect.rs`.
+        // mark bit in `gc/prune.rs`.
         self.listener_store
             .values()
             .copied()

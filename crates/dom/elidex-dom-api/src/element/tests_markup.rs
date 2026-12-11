@@ -105,6 +105,7 @@ fn serialize_inner_html_excludes_shadow_root_subtree() {
     assert!(dom.append_child(shadow, shadow_child));
 
     let html = serialize_inner_html(host, &dom);
+    let html = html.to_scalar();
     assert!(
         html.contains("<span>"),
         "light DOM child must serialize: {html}"
@@ -140,6 +141,7 @@ fn serialize_emits_is_for_customized_builtin_without_attr() {
         )
         .unwrap();
     let html = serialize_outer_html(button, &dom);
+    let html = html.to_scalar();
     assert_eq!(html, r#"<button is="my-btn"></button>"#);
 }
 
@@ -158,6 +160,7 @@ fn serialize_no_double_is_when_attr_present() {
         )
         .unwrap();
     let html = serialize_outer_html(button, &dom);
+    let html = html.to_scalar();
     assert_eq!(html.matches("is=").count(), 1);
 }
 
@@ -174,6 +177,7 @@ fn serialize_no_is_for_autonomous_custom_element() {
         )
         .unwrap();
     let html = serialize_outer_html(el, &dom);
+    let html = html.to_scalar();
     assert_eq!(html, "<my-widget></my-widget>");
 }
 
@@ -195,6 +199,7 @@ fn serialize_escapes_synthetic_is_value() {
         )
         .unwrap();
     let html = serialize_outer_html(button, &dom);
+    let html = html.to_scalar();
     assert!(
         html.contains("is=\"x&quot; onclick=&quot;evil\""),
         "synthetic is value must route through escape_attr: {html}"
@@ -221,6 +226,7 @@ fn serialize_emits_is_for_autonomous_element_with_is_value() {
         )
         .unwrap();
     let html = serialize_outer_html(el, &dom);
+    let html = html.to_scalar();
     assert_eq!(html, r#"<my-el is="my-other"></my-el>"#);
 }
 
@@ -242,5 +248,18 @@ fn serialize_emits_is_equal_to_local_name() {
         )
         .unwrap();
     let html = serialize_outer_html(el, &dom);
+    let html = html.to_scalar();
     assert_eq!(html, r#"<button is="button"></button>"#);
+}
+
+#[test]
+fn markup_ingress_replaces_isolated_unit() {
+    let (mut dom, parent, _, mut session) = setup();
+    let input = elidex_plugin::DomString::from_units(vec![0xd800, 0xd83d, 0xde00]);
+    SetInnerHtml
+        .invoke(parent, &[JsValue::String(input)], &mut session, &mut dom)
+        .unwrap();
+    session.flush(&mut dom);
+    let text = collect_text_content(parent, &dom);
+    assert_eq!(text.units().collect::<Vec<_>>(), [0xfffd, 0xd83d, 0xde00]);
 }

@@ -138,9 +138,7 @@ fn persists_pseudo_element_flow() {
     };
     let _ = dom.world_mut().insert_one(pseudo, pseudo_style);
     let _ = dom.world_mut().insert_one(pseudo, PseudoElementMarker);
-    let _ = dom
-        .world_mut()
-        .insert_one(pseudo, TextContent("AB".to_string()));
+    let _ = dom.world_mut().insert_one(pseudo, TextContent("AB".into()));
     dom.append_child(parent, pseudo);
 
     let children = dom.composed_children(parent);
@@ -201,7 +199,9 @@ fn stale_flow_cleared_when_run_becomes_gated_out() {
     // Make the run non-persistable: empty its text so the IFC produces no items
     // (justify no longer gates — it converged in slice 4 — so emptying the content is
     // the simplest "becomes non-persistable" flip; same generation = 0).
-    let _ = dom.world_mut().insert_one(key, TextContent(String::new()));
+    let _ = dom
+        .world_mut()
+        .insert_one(key, TextContent(elidex_plugin::DomString::default()));
 
     // Pass 2: now non-persistable → the stale flow must be removed (not consumable).
     let children = dom.composed_children(parent);
@@ -249,4 +249,32 @@ fn rtl_text_persists_logical_order() {
         Some("שלום עולם"),
         "persisted run carries the logical source-order text; visual reorder is render's job"
     );
+}
+
+#[test]
+fn isolated_text_unit_projects_only_for_inline_layout() {
+    let Some((mut dom, parent, _, font_db)) = setup_inline_test("initial") else {
+        return;
+    };
+    let children = dom.composed_children(parent);
+    let node = run_start(&dom, parent);
+    let original = elidex_plugin::DomString::from_units(vec![0xd800, 65]);
+    dom.set_text_data(node, original.clone()).unwrap();
+    layout_inline_context(
+        &mut dom,
+        &children,
+        800.0,
+        parent,
+        Point::ZERO,
+        &env(&font_db),
+    );
+    let flow = dom.world().get::<&InlineFlow>(node).unwrap();
+    let projected: String = flow.fragments[0]
+        .lines
+        .iter()
+        .flat_map(|line| &line.runs)
+        .filter_map(|run| run.text())
+        .collect();
+    assert_eq!(projected, "�A");
+    assert_eq!(dom.world().get::<&TextContent>(node).unwrap().0, original);
 }

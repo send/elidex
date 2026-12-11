@@ -486,6 +486,44 @@ mod tests {
     }
 
     #[test]
+    fn text_host_abi_projects_only_on_read_and_rejects_invalid_utf8() {
+        let mut env = TestEnv::new();
+        let instance = env.compile_and_instantiate(&format!(
+            r#"(module
+            (import "elidex" "create_text_node" (func $create (param i32 i32) (result i64)))
+            (import "elidex" "get_text_content" (func $read (param i64) (result i64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "\f0\9f\98\80\ff")
+            {WAT_BUMP_ALLOC}
+            (func (export "read") (param i64) (result i64) (call $read (local.get 0)))
+            (func (export "valid") (result i64) (call $create (i32.const 0) (i32.const 4)))
+            (func (export "invalid") (result i64) (call $create (i32.const 4) (i32.const 1)))
+        )"#
+        ));
+        let handle = env.call(&instance, "valid", &[]).unwrap();
+        let read = env.call(&instance, "read", &handle).unwrap();
+        assert_eq!(read_wasm_string(&instance, expect_i64(&read[0])), "😀");
+        assert_eq!(
+            expect_i64(&env.call(&instance, "invalid", &[]).unwrap()[0]),
+            0
+        );
+        let bits = u64::from_ne_bytes(expect_i64(&handle[0]).to_ne_bytes());
+        let node = Entity::from_bits(bits).unwrap();
+        let exact = elidex_plugin::DomString::from_units(vec![0xd800]);
+        env.dom.set_text_data(node, exact.clone()).unwrap();
+        let read = env.call(&instance, "read", &handle).unwrap();
+        assert_eq!(read_wasm_string(&instance, expect_i64(&read[0])), "�");
+        assert_eq!(
+            env.dom
+                .world()
+                .get::<&elidex_ecs::TextContent>(node)
+                .unwrap()
+                .0,
+            exact
+        );
+    }
+
+    #[test]
     fn null_entity_returns_zero() {
         let mut env = TestEnv::new();
         let instance = env.compile_and_instantiate(

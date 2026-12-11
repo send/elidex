@@ -268,7 +268,7 @@ impl DomApiHandler for GetAttrName {
             .world()
             .get::<&AttrData>(this)
             .map_err(|_| not_found_error("not an Attr node"))?;
-        Ok(JsValue::String(ad.local_name.clone()))
+        Ok(JsValue::String(ad.local_name.clone().into()))
     }
 }
 
@@ -291,7 +291,7 @@ impl DomApiHandler for GetAttrValue {
             .world()
             .get::<&AttrData>(this)
             .map_err(|_| not_found_error("not an Attr node"))?;
-        Ok(JsValue::String(ad.value.clone()))
+        Ok(JsValue::String(ad.value.clone().into()))
     }
 }
 

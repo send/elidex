@@ -117,15 +117,6 @@ mod engine_feature {
         /// World (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6);
         /// interim form unchanged until B1.
         pub(crate) wrapper_store: HashMap<WrapperKey, ObjectId>,
-        /// Page-visibility state of this document's top-level browsing
-        /// context (WHATWG HTML §6.2): `true` when the tab/window is
-        /// hidden (background tab, minimized, occluded).  Drives
-        /// `document.hidden` / `document.visibilityState`.  A per-VM
-        /// browsing-context fact driven by the embedding shell — not a
-        /// per-entity DOM fact — so it lives on `HostData` (the shared
-        /// cross-cutting (b) exception in the side-store→component rule),
-        /// not as an ECS component.  Defaults visible.
-        pub(crate) tab_hidden: bool,
         /// Shared cookie storage owned by the embedding shell
         /// (PR6).  Populated via [`Self::install_cookie_jar`]
         /// (typically reached from the shell as
@@ -250,7 +241,7 @@ mod engine_feature {
         /// cross-DOM aliasing does not apply.  A retained `mo`
         /// reference can re-`observe` after a rebind (same or
         /// different DOM) and have its callback fire.  The binding **row** no
-        /// longer leaks (S5-3c): `gc/collect.rs` sweep-prunes each row whose
+        /// longer leaks (S5-3c): `gc/prune.rs` sweep-prunes each row whose
         /// `instance` mark bit is clear, so a `disconnect()`ed / never-observed
         /// unreferenced observer's row is reclaimed at the next GC (the prior
         /// grow-monotonically-until-unbind leak is fixed for the collected case).
@@ -259,7 +250,7 @@ mod engine_feature {
         /// `Symbol.iterator` filter handling, etc.), **not** the binding leak.
         ///
         /// **The engine-independent registry row is retired alongside the binding
-        /// row.** The `gc/collect.rs` sweep captures each pruned observer id and
+        /// row.** The `gc/prune.rs` sweep captures each pruned observer id and
         /// calls `retire_collected` on its registry — dropping the
         /// `MutationObserverRegistry::records` empty-`Vec` row + `pending` slot,
         /// the `ResizeObserverRegistry` `registered` id, and the
@@ -591,7 +582,6 @@ mod engine_feature {
                 bind_epoch: 0,
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
-                tab_hidden: false,
                 cookie_jar: None,
                 sandbox_flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),
                 document_origin_override: None,

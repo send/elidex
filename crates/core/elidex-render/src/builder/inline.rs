@@ -206,7 +206,10 @@ fn collect_styled_inline_text(
                 if visible {
                     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
                         if !tc.0.is_empty() {
-                            segments.push(StyledTextSegment::from_style(tc.0.clone(), &style));
+                            segments.push(StyledTextSegment::from_style(
+                                tc.0.to_scalar().into_owned(),
+                                &style,
+                            ));
                         }
                     }
                 }
@@ -228,7 +231,10 @@ fn collect_styled_inline_text(
         if parent_style.visibility == Visibility::Visible {
             if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
                 if !tc.0.is_empty() {
-                    segments.push(StyledTextSegment::from_style(tc.0.clone(), parent_style));
+                    segments.push(StyledTextSegment::from_style(
+                        tc.0.to_scalar().into_owned(),
+                        parent_style,
+                    ));
                 }
             }
         }

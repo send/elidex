@@ -168,16 +168,4 @@ impl HostData {
     pub(crate) fn iframe_depth(&self) -> usize {
         self.iframe_depth
     }
-
-    /// Set the page-visibility state (WHATWG HTML §6.2), driven by the
-    /// embedding shell on tab show/hide.  `visible = false` ⇒ hidden.
-    pub(crate) fn set_visibility(&mut self, visible: bool) {
-        self.tab_hidden = !visible;
-    }
-
-    /// Whether this document's top-level browsing context is hidden
-    /// (WHATWG HTML §6.2) — backs `document.hidden`.
-    pub(crate) fn is_tab_hidden(&self) -> bool {
-        self.tab_hidden
-    }
 }

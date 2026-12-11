@@ -144,7 +144,7 @@ mod tests {
         let mut out = String::new();
         for child in dom.children_iter(parent) {
             if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-                out.push_str(&tc.0);
+                out.push_str(&tc.0.to_scalar());
             }
         }
         out

@@ -388,7 +388,7 @@ fn apply_set_attribute_records_old_value() {
         value: "new".into(),
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
-    assert_eq!(record.old_value.as_deref(), Some("old"));
+    assert_eq!(record.old_value, Some("old".into()));
 }
 
 #[test]
@@ -407,7 +407,7 @@ fn apply_remove_attribute() {
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::Attribute);
     assert_eq!(record.attribute_name.as_deref(), Some("id"));
-    assert_eq!(record.old_value.as_deref(), Some("test"));
+    assert_eq!(record.old_value, Some("test".into()));
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();
     assert!(!attrs.contains("id"));
@@ -424,7 +424,7 @@ fn apply_set_text_content() {
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::CharacterData);
-    assert_eq!(record.old_value.as_deref(), Some("hello"));
+    assert_eq!(record.old_value, Some("hello".into()));
 
     let tc = dom.world().get::<&TextContent>(text).unwrap();
     assert_eq!(tc.0, "world");
@@ -871,11 +871,11 @@ fn replace_child_fragment_old_not_child_is_failure() {
 fn apply_replace_data_text_records_old_value() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
-    let record = super::apply_replace_data(&mut dom, text, 0, 5, "X", "hello".to_string())
+    let record = super::apply_replace_data(&mut dom, text, 0, 5, &"X".into(), "hello".into())
         .expect("Text node yields a record");
     assert_eq!(record.kind, MutationKind::CharacterData);
     assert_eq!(record.target, text);
-    assert_eq!(record.old_value, Some("hello".to_string()));
+    assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "X");
 }
 
@@ -883,11 +883,11 @@ fn apply_replace_data_text_records_old_value() {
 fn apply_replace_data_comment_records_old_value() {
     let mut dom = EcsDom::new();
     let comment = dom.create_comment_ownerless_fixture("hello");
-    let record = super::apply_replace_data(&mut dom, comment, 0, 5, "X", "hello".to_string())
+    let record = super::apply_replace_data(&mut dom, comment, 0, 5, &"X".into(), "hello".into())
         .expect("Comment node yields a record");
     assert_eq!(record.kind, MutationKind::CharacterData);
     assert_eq!(record.target, comment);
-    assert_eq!(record.old_value, Some("hello".to_string()));
+    assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&CommentData>(comment).unwrap().0, "X");
 }
 
@@ -895,9 +895,9 @@ fn apply_replace_data_comment_records_old_value() {
 fn apply_replace_data_mid_splice() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
-    let record = super::apply_replace_data(&mut dom, text, 1, 3, "XY", "hello".to_string())
+    let record = super::apply_replace_data(&mut dom, text, 1, 3, &"XY".into(), "hello".into())
         .expect("Text node yields a record");
-    assert_eq!(record.old_value, Some("hello".to_string()));
+    assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "hXYo");
 }
 
@@ -906,9 +906,9 @@ fn apply_replace_data_append_shape() {
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hello");
     // appendData shape: (len, 0, "!").
-    let record = super::apply_replace_data(&mut dom, text, 5, 0, "!", "hello".to_string())
+    let record = super::apply_replace_data(&mut dom, text, 5, 0, &"!".into(), "hello".into())
         .expect("Text node yields a record");
-    assert_eq!(record.old_value, Some("hello".to_string()));
+    assert_eq!(record.old_value, Some("hello".into()));
     assert_eq!(dom.world().get::<&TextContent>(text).unwrap().0, "hello!");
 }
 
@@ -919,6 +919,6 @@ fn apply_replace_data_non_character_data_returns_none() {
     // None — no spurious CharacterData record (mirrors apply_set_text).
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
-    let record = super::apply_replace_data(&mut dom, el, 0, 0, "X", String::new());
+    let record = super::apply_replace_data(&mut dom, el, 0, 0, &"X".into(), String::new().into());
     assert!(record.is_none());
 }

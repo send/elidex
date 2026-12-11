@@ -562,7 +562,7 @@ pub(super) fn dispatch_simple_event(
     // runs on the normal-return path.
     //
     // Earlier R22/R24 comments described the
-    // `gc/collect.rs:558` sweep-tail block as defensive cleanup
+    // `gc/prune.rs` (`prune_side_stores`) sweep-tail block as defensive cleanup
     // if a Rust panic skipped the `.remove`, but that framing was
     // incorrect: `dispatched_events` is now itself a GC root
     // (`gc/roots.rs:215`), so a leaked id keeps its underlying

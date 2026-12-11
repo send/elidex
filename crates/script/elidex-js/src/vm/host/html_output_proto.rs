@@ -255,7 +255,7 @@ fn output_get_default_value(
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
     if let Some(stored) = read_default_value(ctx, entity) {
-        let sid = ctx.vm.strings.intern(&stored);
+        let sid = ctx.intern_utf16(&stored.units().collect::<Vec<_>>());
         return Ok(JsValue::String(sid));
     }
     // No explicit default: fall through to descendant text content.
@@ -274,7 +274,7 @@ fn output_set_default_value(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Undefined);
     }
-    let owned: String = ctx.vm.strings.get_utf8(value_sid);
+    let owned = elidex_plugin::DomString::from_units(ctx.get_u16(value_sid).to_vec());
     let in_default_mode = !has_value_override(ctx, entity);
     write_default_value(ctx, entity, owned);
     if in_default_mode {
@@ -302,7 +302,7 @@ fn output_get_value(
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
     if let Some(override_value) = read_value_override(ctx, entity) {
-        let sid = ctx.vm.strings.intern(&override_value);
+        let sid = ctx.intern_utf16(&override_value.units().collect::<Vec<_>>());
         return Ok(JsValue::String(sid));
     }
     invoke_dom_api(ctx, "textContent.get", entity, &[])
@@ -334,11 +334,12 @@ fn output_set_value(
     {
         let snapshot = invoke_dom_api(ctx, "textContent.get", entity, &[])?;
         if let JsValue::String(text_sid) = snapshot {
-            let snapshot_owned = ctx.vm.strings.get_utf8(text_sid);
+            let snapshot_owned =
+                elidex_plugin::DomString::from_units(ctx.get_u16(text_sid).to_vec());
             write_default_value(ctx, entity, snapshot_owned);
         }
     }
-    let owned: String = ctx.vm.strings.get_utf8(value_sid);
+    let owned = elidex_plugin::DomString::from_units(ctx.get_u16(value_sid).to_vec());
     write_value_override(ctx, entity, owned);
     invoke_dom_api(
         ctx,
@@ -368,7 +369,10 @@ fn output_get_labels(
 // ECS state helpers
 // ---------------------------------------------------------------------------
 
-fn read_default_value(ctx: &mut NativeContext<'_>, entity: Entity) -> Option<String> {
+fn read_default_value(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+) -> Option<elidex_plugin::DomString> {
     ctx.host()
         .dom()
         .world()
@@ -377,7 +381,11 @@ fn read_default_value(ctx: &mut NativeContext<'_>, entity: Entity) -> Option<Str
         .map(|d| d.0.clone())
 }
 
-fn write_default_value(ctx: &mut NativeContext<'_>, entity: Entity, value: String) {
+fn write_default_value(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    value: elidex_plugin::DomString,
+) {
     let world = ctx.host().dom().world_mut();
     if let Ok(mut existing) = world.get::<&mut OutputDefaultValue>(entity) {
         existing.0 = value;
@@ -394,7 +402,10 @@ fn has_value_override(ctx: &mut NativeContext<'_>, entity: Entity) -> bool {
         .is_ok_and(|ov| ov.0.is_some())
 }
 
-fn read_value_override(ctx: &mut NativeContext<'_>, entity: Entity) -> Option<String> {
+fn read_value_override(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+) -> Option<elidex_plugin::DomString> {
     ctx.host()
         .dom()
         .world()
@@ -403,7 +414,11 @@ fn read_value_override(ctx: &mut NativeContext<'_>, entity: Entity) -> Option<St
         .and_then(|ov| ov.0.clone())
 }
 
-fn write_value_override(ctx: &mut NativeContext<'_>, entity: Entity, value: String) {
+fn write_value_override(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    value: elidex_plugin::DomString,
+) {
     let world = ctx.host().dom().world_mut();
     if let Ok(mut existing) = world.get::<&mut OutputValueOverride>(entity) {
         existing.0 = Some(value);

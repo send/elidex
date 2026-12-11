@@ -118,7 +118,7 @@ fn split_text_offset_zero() {
         .invoke(text, &[JsValue::Number(0.0)], &mut session, &mut dom)
         .unwrap();
     let head = GetData.invoke(text, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(head, JsValue::String(String::new()));
+    assert_eq!(head, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -533,4 +533,78 @@ fn split_text_still_works() {
     assert!(matches!(result, JsValue::ObjectRef(_)));
     let tc = dom.world().get::<&TextContent>(text).unwrap();
     assert_eq!(tc.0, "Hello");
+}
+
+#[test]
+fn character_data_nodes_splice_and_slice_individual_units() {
+    use elidex_plugin::DomString;
+
+    let mut dom = EcsDom::new();
+    let mut session = SessionCore::new();
+    let text = dom.create_text_ownerless_fixture("");
+    let comment = dom.create_comment_ownerless_fixture("");
+    let cdata = dom.create_text_ownerless_fixture("");
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    let string = |units: &[u16]| JsValue::String(DomString::from_units(units.to_vec()));
+    for node in [text, comment, cdata] {
+        SetData
+            .invoke(
+                node,
+                &[string(&[0xd800, 65, 0xdc00])],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        DeleteData
+            .invoke(
+                node,
+                &[JsValue::Number(1.0), JsValue::Number(1.0)],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        for (offset, expected) in [(0.0, vec![0xd800]), (1.0, vec![0xdc00]), (2.0, vec![])] {
+            let result = SubstringData
+                .invoke(
+                    node,
+                    &[JsValue::Number(offset), JsValue::Number(1.0)],
+                    &mut session,
+                    &mut dom,
+                )
+                .unwrap();
+            assert_eq!(result, string(&expected));
+        }
+        InsertData
+            .invoke(
+                node,
+                &[JsValue::Number(1.0), string(&[66])],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        assert_eq!(
+            GetData.invoke(node, &[], &mut session, &mut dom).unwrap(),
+            string(&[0xd800, 66, 0xdc00])
+        );
+    }
+}
+
+#[test]
+fn split_text_inside_surrogate_pair_preserves_both_payloads() {
+    let mut dom = EcsDom::new();
+    let node = dom.create_text_ownerless_fixture("😀");
+    let (tail, _) = crate::char_data::split_text::split_text_at_offset(node, 1, &mut dom).unwrap();
+    for (entity, unit) in [(node, 0xd83d), (tail, 0xde00)] {
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_ecs::TextContent>(entity)
+                .unwrap()
+                .0
+                .units()
+                .collect::<Vec<_>>(),
+            [unit]
+        );
+    }
 }

@@ -238,7 +238,7 @@ pub(super) struct GcRoots<'a> {
     /// event mid-setup.
     ///
     /// **Panic-leak caveat** — earlier comments (R22/R24) framed the
-    /// `collect.rs` sweep tail (`dispatched_events.retain(|id|
+    /// `gc/prune.rs` sweep tail (`dispatched_events.retain(|id|
     /// bit_get(marks, id.0))`) as defensive cleanup if a Rust panic
     /// skipped the matching `.remove`.  That's not actually
     /// achievable now: rooting the entry here means the underlying

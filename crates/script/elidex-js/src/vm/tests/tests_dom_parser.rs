@@ -821,3 +821,165 @@ fn xml_serializer_rejects_canvas_2d_context_as_non_node() {
     );
     vm.unbind();
 }
+
+#[test]
+fn markup_ingress_replaces_isolated_unit() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('div');
+        host.innerHTML = '\uD800\uD83D\uDE00';
+        host.firstChild.data === '\uFFFD\uD83D\uDE00'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn title_preserves_direct_text_units_and_collapses_ascii_whitespace() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var doc = new DOMParser().parseFromString('<title></title>', 'text/html');
+        var title = doc.querySelector('title');
+        title.appendChild(doc.createTextNode(' A\t'));
+        var nested = doc.createElement('span'); nested.textContent = 'excluded'; title.appendChild(nested);
+        title.appendChild(doc.createTextNode('\uD800  '));
+        title.text === ' A\t\uD800  ' && doc.title === 'A \uD800'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn parsed_textarea_strips_only_the_first_line_feed() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var doc = new DOMParser().parseFromString('<textarea>\n\n\uD83D\uDE00</textarea>', 'text/html');
+        var field = doc.querySelector('textarea');
+        field.value === '\n\uD83D\uDE00' && field.defaultValue === field.value",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn textarea_exact_units_on_children_and_range_edit() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"globalThis.t = document.createElement('textarea');
+        document.appendChild(t);
+        globalThis.first = document.createTextNode('\uD800');
+        t.appendChild(first);
+        var nested = document.createElement('span');
+        nested.textContent = 'excluded';
+        t.appendChild(nested);
+        t.appendChild(document.createTextNode('\r\n'));
+        t.defaultValue === '\uD800\r\n' && t.value === '\uD800\n' && t.textLength === 2",
+    );
+    assert_true(
+        &mut vm,
+        r"t.value = '\r\n\uD800AB\r\n';
+        t.setRangeText('X', 2, 3);
+        first.data = 'A';
+        t.value === '\n\uD800XB\n' && t.defaultValue === 'A\r\n' && t.textLength === 5",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn range_and_serialization_preserve_partial_pairs() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('div');
+        document.appendChild(host);
+        var text = document.createTextNode('A\uD83D\uDE00B');
+        host.appendChild(text);
+        var r = document.createRange(); r.setStart(text, 1); r.setEnd(text, 2);
+        var high = r.toString();
+        r.setStart(text, 2); r.setEnd(text, 3);
+        var low = r.toString();
+        var f = r.extractContents();
+        host.appendChild(document.createTextNode('<&'));
+        host.appendChild(document.createComment('\uDC00'));
+        high === '\uD83D' && low === '\uDE00' && f.textContent === low &&
+        text.data === 'A\uD83DB' && host.innerHTML === 'A\uD83DB&lt;&amp;<!--\uDC00-->'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn live_range_replacement_clamps_in_code_units() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var text = document.createTextNode('A\uD83D\uDE00BCD');
+        var range = document.createRange();
+        range.setStart(text, 2); range.setEnd(text, 5);
+        text.replaceData(1, 3, '\uDC00X');
+        var shifted = range.startOffset === 1 && range.endOffset === 4;
+        text.replaceData(2, 99, '');
+        shifted && range.startOffset === 1 && range.endOffset === 2 && text.data === 'A\uDC00'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn selection_and_range_join_partial_text_siblings() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('div'); document.appendChild(host);
+        var first = document.createTextNode('A\uD83D\uDE00');
+        var middle = document.createTextNode('M');
+        var last = document.createTextNode('\uD83D\uDE00Z');
+        host.appendChild(first); host.appendChild(middle); host.appendChild(last);
+        var r = document.createRange(); r.setStart(first, 2); r.setEnd(last, 1);
+        var sel = document.getSelection(); sel.addRange(r);
+        var expected = '\uDE00M\uD83D';
+        r.toString() === expected && sel.toString() === expected",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn adjacent_text_joins_surrogate_halves_before_and_after_normalize() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var host = document.createElement('p');
+        var first = document.createTextNode('\uD83D'); host.appendChild(first);
+        host.appendChild(document.createTextNode('\uDE00'));
+        var joined = host.textContent === '\uD83D\uDE00';
+        host.normalize();
+        joined && host.firstChild === first && first.nextSibling === null &&
+        first.data === '\uD83D\uDE00'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn option_fallbacks_compare_exact_units() {
+    let (mut vm, _session, _dom) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"var select = document.createElement('select');
+        document.appendChild(select);
+        var a = document.createElement('option');
+        var b = document.createElement('option');
+        a.appendChild(document.createTextNode('A\t'));
+        var script = document.createElement('script'); script.textContent = 'ignore'; a.appendChild(script);
+        var img = document.createElement('img'); img.setAttribute('alt','ignore'); a.appendChild(img);
+        a.appendChild(document.createTextNode('\u00A0\uD800'));
+        b.text = 'A \u00A0\uFFFD'; select.appendChild(a); select.appendChild(b);
+        var v = 'A \u00A0\uD800', absent = a.label === v && a.value === v && a.text === v;
+        a.setAttribute('label',''); select.value = b.value;
+        var second = select.selectedIndex === 1;
+        select.value = v;
+        var selected = select.selectedIndex === 0 && select.value === v;
+        a.setAttribute('value', 'explicit');
+        absent && second && selected && a.label === '' && a.text === v &&
+        a.value === 'explicit' && select.value === 'explicit'",
+    );
+    vm.unbind();
+}

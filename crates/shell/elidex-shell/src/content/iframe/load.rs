@@ -14,6 +14,41 @@ use super::types::{
 // Public loading entry point
 // ---------------------------------------------------------------------------
 
+pub(super) enum IframeSource<'a> {
+    Srcdoc(&'a str),
+    Blank(url::Url),
+    Url(url::Url),
+}
+
+impl<'a> IframeSource<'a> {
+    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank.
+    pub(super) fn from_attributes(
+        data: &'a elidex_ecs::IframeData,
+        parent: Option<&url::Url>,
+    ) -> Self {
+        if let Some(html) = data.srcdoc.as_deref() {
+            return Self::Srcdoc(html);
+        }
+        let blank = elidex_ecs::about_blank_url();
+        let base = parent.unwrap_or(&blank);
+        let url = data
+            .src
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .and_then(|s| base.join(s).ok())
+            .unwrap_or(blank);
+        Self::from_url(url)
+    }
+
+    pub(super) fn from_url(url: url::Url) -> Self {
+        if url.scheme() == "about" && url.host().is_none() && url.path() == "blank" {
+            Self::Blank(url)
+        } else {
+            Self::Url(url)
+        }
+    }
+}
+
 /// Load an iframe document from a `src` URL or `srcdoc` content.
 ///
 /// 1. Resolves the iframe's origin from its URL (or parent origin for srcdoc/about:blank)
@@ -26,7 +61,8 @@ use super::types::{
 ///
 /// `ctx.depth` is the nesting depth of this iframe (`parent_depth + 1`).
 /// It is stored on the iframe's bridge so nested iframes can compute their own depth.
-pub fn load_iframe(
+pub(super) fn load_iframe(
+    source: IframeSource<'_>,
     iframe_data: &elidex_ecs::IframeData,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
@@ -49,25 +85,16 @@ pub fn load_iframe(
         );
     }
 
-    // A real `src` URL (srcdoc absent — srcdoc takes precedence): network load,
-    // with its origin derived from the loaded URL inside.
-    if iframe_data.srcdoc.is_none() {
-        if let Some(src) = iframe_data.src.as_deref() {
-            if !src.is_empty() && src != "about:blank" {
-                return load_iframe_from_url(src, iframe_data, sandbox_flags, referrer_policy, ctx);
-            }
+    let (content, document_url) = match source {
+        IframeSource::Url(url) => {
+            return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
         }
-    }
-
-    // srcdoc / about:blank / no-src documents inherit the parent origin
-    // (WHATWG HTML §4.8.5), with sandbox / credentialless opaqueness applied.
-    // Computed BEFORE the pipeline build (via `pre_eval_state`): the build runs
-    // the initial scripts, which must already observe this origin — and the
-    // referrer, both installed at the pre-eval chokepoint (see `PreEvalFrameState`).
-    let content = iframe_data.srcdoc.as_deref().unwrap_or("");
+        IframeSource::Blank(url) => ("", Some(url)),
+        IframeSource::Srcdoc(html) => (html, ctx.parent_url.cloned()),
+    };
     let pipeline = build_iframe_pipeline(
         content,
-        ctx.parent_url.cloned(),
+        document_url,
         ctx,
         pre_eval_state(
             parent_inherited_origin(iframe_data, sandbox_flags, ctx),
@@ -84,27 +111,12 @@ pub fn load_iframe(
 /// Load an iframe from a URL, handling security checks and origin-based dispatch.
 #[allow(clippy::too_many_lines)] // Cohesive load → framing-check → origin-dispatch routine.
 fn load_iframe_from_url(
-    src: &str,
+    resolved: &url::Url,
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
-    let base = ctx
-        .parent_url
-        .cloned()
-        .unwrap_or_else(|| url::Url::parse("about:blank").expect("about:blank is a valid URL"));
-    let Ok(resolved) = base.join(src) else {
-        eprintln!("iframe: invalid src URL: {src}");
-        return blank_entry(
-            parent_inherited_origin(iframe_data, sandbox_flags, ctx),
-            sandbox_flags,
-            iframe_data.credentialless,
-            referrer_policy,
-            ctx,
-        );
-    };
-
     // Credentialless iframes use an isolated broker (no shared cookies).
     // Non-credentialless iframes share the parent's NetworkHandle.
     let credentialless_broker = if iframe_data.credentialless {
@@ -119,7 +131,7 @@ fn load_iframe_from_url(
         .map(elidex_net::broker::NetworkProcessHandle::create_renderer_handle);
     let effective_handle: &elidex_net::broker::NetworkHandle =
         credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
-    match elidex_navigation::load_document(&resolved, effective_handle, None) {
+    match elidex_navigation::load_document(resolved, effective_handle, None) {
         Ok(loaded) => {
             let doc_origin = SecurityOrigin::from_url(&loaded.url);
             if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {
@@ -183,7 +195,7 @@ fn load_iframe_from_url(
                     state,
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
-                    ctx.visible,
+                    ctx.activation,
                 );
             }
 
@@ -217,14 +229,14 @@ fn load_iframe_from_url(
             // iframe initial build: the sub-browsing-context box is not yet known
             // (the parent lays out the <iframe> element + delivers it via
             // SetViewport later), so build at DEFAULT *size*. NOTE C1's
-            // `run_scripts_and_finalize` now also seeds the JS bridge from this
+            // `prepare_script_runtime` now also seeds the JS bridge from this
             // viewport before initial scripts run (the same cascade/bridge
             // unification F1 applies to top-level), so iframe initial-script
             // `innerWidth` observes DEFAULT — where pre-C1 the bridge
             // stayed at its 800x600 default while the cascade used DEFAULT. The
             // size is a placeholder for the real iframe box; the correct box-at-build
             // is deferred → slot #11-iframe-build-viewport.
-            let mut pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 pipeline_handle,
                 ctx.font_db.clone(),
@@ -240,8 +252,8 @@ fn load_iframe_from_url(
                 // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
                 // of stuck at 1×/Light on a HiDPI/dark display.
                 ctx.device_facts,
-                // Security installs precede the initial scripts run inside this
-                // build (see `PreEvalFrameState`).
+                ctx.activation,
+                // Security installs precede the initial scripts released after registration (see `PreEvalFrameState`).
                 Some(pre_eval_state(
                     origin,
                     sandbox_flags,
@@ -288,8 +300,8 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
             pipeline,
             nav_controller: NavigationController::new(),
             scroll_state: elidex_ecs::ScrollState::default(),
-            // The build ran the child's initial scripts and produced its first
-            // display list without passing through `crate::re_render`, so the
+            // Registration runs initial scripts and builds the first display list
+            // without passing through `crate::re_render`, so the
             // child's first rendering update (step-17 focus fixup included) is
             // still owed: a load-time `b.focus(); b.disabled = true;` must be
             // reset on the next frame, not whenever a later writer sets the flag.
@@ -298,6 +310,7 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
         })),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
         // single registry chokepoint); `None` until then.
+        incarnation: None,
         loaded_src: None,
         loaded_srcdoc: None,
     }
@@ -324,11 +337,23 @@ pub(in crate::content) fn make_out_of_process_entry(
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    visible: bool,
+    activation: crate::DocumentActivation,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
     let thread = std::thread::spawn(move || {
+        let visible = loop {
+            match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
+                Ok(BrowserToIframe::Activate { visible }) => break visible,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                _ => return,
+            }
+        };
+        let activation = crate::DocumentActivation {
+            defer_until_registered: false,
+            visible,
+            ..activation
+        };
         // Build pipeline on this thread (PipelineResult is !Send).
         // Use the already-fetched LoadedDocument — no redundant HTTP request.
         let network_handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
@@ -337,7 +362,7 @@ pub(in crate::content) fn make_out_of_process_entry(
         // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
         // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
         // (was the boa 800x600 bridge default pre-C1); a placeholder pending the real box.
-        let mut oop_pipeline = crate::build_pipeline_from_loaded(
+        let mut oop_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             network_handle,
             font_db,
@@ -357,6 +382,7 @@ pub(in crate::content) fn make_out_of_process_entry(
             // across origins on the same display, so a cross-origin OOP frame inherits them
             // too (they carry no origin-private information — already exposed via matchMedia).
             device_facts,
+            activation,
             // Security installs precede the initial scripts run inside this
             // build (see `PreEvalFrameState`) — the same chokepoint as the
             // in-process paths. `PreEvalFrameState` is `Send`, captured into this
@@ -368,17 +394,20 @@ pub(in crate::content) fn make_out_of_process_entry(
         );
 
         oop_pipeline.transition_generation = transition_generation;
-        iframe_thread_main(oop_pipeline, &iframe_chan, visible);
+        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible);
     });
 
     IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
+            generation: activation.generation,
+            needs_animation_frame: true,
             channel: parent_chan,
             display_list: elidex_render::DisplayList::default(),
             thread: Some(thread),
         }),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
         // single registry chokepoint); `None` until then.
+        incarnation: None,
         loaded_src: None,
         loaded_srcdoc: None,
     }
@@ -500,6 +529,7 @@ fn build_iframe_pipeline(
         // Device facts ARE known: window/display facts inherited from the parent (C3),
         // not box facts — so seed the real dppx/color-scheme, not a 1×/Light placeholder.
         ctx.device_facts,
+        ctx.activation,
         Some(state),
     )
 }

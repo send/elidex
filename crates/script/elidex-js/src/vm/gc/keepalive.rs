@@ -123,7 +123,7 @@ enum KeepaliveClass {
     /// The arm marshals **only** the readyState from `HostData::websocket_states` +
     /// a typed-listener closure over [`vm_path_has_listener`], and delegates the
     /// tier rule to [`elidex_api_ws::ws_keepalive`].  A genuine orphan (no
-    /// in-tier listener) or a CLOSED wrapper is NOT kept → the `collect.rs` sweep
+    /// in-tier listener) or a CLOSED wrapper is NOT kept → the `gc/prune.rs` sweep
     /// prunes it and force-closes the connection (the spec's GC-while-open close).
     WebSocket,
     /// `EventSource` (HTML §9.2.9 Garbage collection).  **State-tiered OR
@@ -229,7 +229,7 @@ impl KeepaliveClass {
 ///   `WebSocket` / `EventSource` are state-tiered (WebSockets §7 / HTML §9.2.9,
 ///   delegated to `elidex-api-ws`) over the per-VM `HostData::websocket_states` /
 ///   `event_source_states` side-stores; a kept connection survives the
-///   `collect.rs` sweep (so it is NOT force-closed and keeps delivering), the
+///   `gc/prune.rs` sweep (so it is NOT force-closed and keeps delivering), the
 ///   un-kept orphan/CLOSED wrapper is swept + force-closed (the sweep is the
 ///   predicate's `false` else-branch — see [`KeepaliveClass::WebSocket`]).
 ///   `MediaQueryList` is document-scoped
@@ -278,7 +278,7 @@ pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
 
     // AbortSignal.timeout — membership (timer-pending). The signal is reachable
     // only via this map until the timer fires; the sweep tail
-    // (`collect.rs`) prunes any entry whose signal was somehow collected.
+    // (`gc/prune.rs`) prunes any entry whose signal was somehow collected.
     keep.extend(vm.pending_timeout_signals.values().copied());
 
     // WebSocket / EventSource — state-tiered listener predicate (WebSockets §7 /
@@ -287,7 +287,7 @@ pub(super) fn keepalive_survivors(vm: &VmInner) -> Vec<ObjectId> {
     // listener-held OR buffer-window (`has_queued_task`, §9.2.9/F3) non-CLOSED ES,
     // survives this GC and keeps delivering; a genuine orphan (no in-tier
     // listener, and for ES no queued task) or a CLOSED wrapper is NOT marked here,
-    // so the `collect.rs` sweep tail prunes its state row AND emits the broker
+    // so the `gc/prune.rs` sweep tail prunes its state row AND emits the broker
     // `WebSocketClose` / `EventSourceClose` (the spec's GC-while-open closing
     // handshake / fetch-abort). That sweep keys purely on the mark bit, so it is
     // already the predicate's `false` else-branch — no edit there. Keys collected

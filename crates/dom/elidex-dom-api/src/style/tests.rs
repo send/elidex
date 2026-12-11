@@ -125,7 +125,7 @@ fn set_property_invalid_priority_is_no_op() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(value, JsValue::String(String::new()));
+    assert_eq!(value, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn set_property_clears_prior_importance() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(priority, JsValue::String(String::new()));
+    assert_eq!(priority, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn get_nonexistent_property() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn remove_property() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -425,7 +425,7 @@ fn custom_property_case_preserved() {
             &mut dom,
         )
         .unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 }
 
 #[test]
@@ -467,7 +467,7 @@ fn length_and_item() {
     let item_oob = StyleItem
         .invoke(elem, &[JsValue::Number(99.0)], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(item_oob, JsValue::String(String::new()));
+    assert_eq!(item_oob, JsValue::String(String::new().into()));
 }
 
 /// Codex #335 R6 F19: `item(unsigned long index)` applies WebIDL
@@ -561,7 +561,7 @@ fn css_text_round_trip() {
     let JsValue::String(text_s) = text else {
         panic!("expected string")
     };
-    assert!(text_s.contains("display: block"));
+    assert!(text_s.to_scalar().contains("display: block"));
 }
 
 /// REGRESSION (Codex PR#473 R2) — a later whole-shorthand `var()` for an

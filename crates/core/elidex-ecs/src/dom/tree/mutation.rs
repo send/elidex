@@ -213,6 +213,7 @@ impl EcsDom {
                 None => self.read_rel(parent, |rel| rel.last_child),
             };
             self.link_node(parent, child, previous, reference);
+            self.update_iframe_connections(child, true);
             if fire_insert {
                 if let Some(index) = next_index.or_else(|| self.index_in_parent(child)) {
                     next_index = Some(index + usize::from(!self.is_shadow_root(child)));
@@ -351,6 +352,7 @@ impl EcsDom {
         // `disconnectedCallback` transition gate).
         let was_connected = self.is_connected(child);
         self.detach(child);
+        self.update_iframe_connections(child, false);
         if let Some(idx) = removed_index {
             self.fire_after_remove(child, parent, idx, was_connected);
         } else if was_connected {
@@ -449,6 +451,7 @@ impl EcsDom {
         // replacement as the follower instead of `old_child`'s real next
         // sibling.
         self.detach(old_child);
+        self.update_iframe_connections(old_child, false);
 
         if let Some(idx) = old_index {
             self.fire_after_remove(old_child, parent, idx, old_child_was_connected);
@@ -468,6 +471,7 @@ impl EcsDom {
             return (true, false);
         }
         self.link_node(parent, new_child, old_prev, old_next);
+        self.update_iframe_connections(new_child, true);
 
         if let Some(idx) = old_index {
             self.fire_after_insert(new_child, parent, idx, new_child_was_connected);

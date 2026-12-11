@@ -527,6 +527,8 @@ impl BfCache {
 | `visible` | タブがフォアグラウンド、ウィンドウが最小化されていない |
 | `hidden` | タブがバックグラウンドまたはウィンドウが最小化 |
 
+最上位の traversable は最新のシステム入力を保持する。各 Document の ECS 上の初期状態は hidden であり、アクティブ化の際、最初のスクリプトより前にその入力を反映する。JavaScript の両 getter と描画処理は各 Document の状態を読む。状態変更は最上位と直属の子の Document に届く。現段階では最上位の Document が状態の変化ごとに一度 `visibilitychange` を発火する。
+
 可視性変更の影響：タイマースロットリング（バックグラウンドタブ）、rAF停止、メディア自動再生ポリシー、FramePolicy（第15章：バックグラウンドタブはOnDemandに移行可能）。
 
 ### 9.8.2 ページライフサイクル状態（拡張）

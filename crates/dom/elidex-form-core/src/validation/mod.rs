@@ -254,8 +254,8 @@ fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
         None | Some(None) => {}
         // Valid cached regex.
         Some(Some(re)) => {
-            if !re.is_match(&state.value) {
-                tracing::debug!(kind = ?state.kind, name = %state.name, pattern = ?state.pattern, value_len = state.value.len(), "validation: pattern_mismatch");
+            if !re.is_match(&state.value()) {
+                tracing::debug!(kind = ?state.kind, name = %state.name, pattern = ?state.pattern, value_len = state.value().len(), "validation: pattern_mismatch");
                 validity.pattern_mismatch = true;
             }
         }
@@ -284,8 +284,8 @@ fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
     if state.value.is_empty() {
         return;
     }
-    if !email_regex().is_match(&state.value) {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value.len(), "validation: email type_mismatch");
+    if !email_regex().is_match(&state.value()) {
+        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: email type_mismatch");
         validity.type_mismatch = true;
     }
 }
@@ -299,13 +299,13 @@ fn check_url_type(validity: &mut ValidityState, state: &FormControlState) {
     if state.value.is_empty() {
         return;
     }
-    if state.value.len() > MAX_URL_INPUT_LENGTH {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value.len(), "validation: url type_mismatch (too long)");
+    if state.value().len() > MAX_URL_INPUT_LENGTH {
+        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch (too long)");
         validity.type_mismatch = true;
         return;
     }
-    if url::Url::parse(&state.value).is_err() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value.len(), "validation: url type_mismatch");
+    if url::Url::parse(&state.value()).is_err() {
+        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch");
         validity.type_mismatch = true;
     }
 }

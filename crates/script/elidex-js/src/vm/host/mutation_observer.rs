@@ -322,8 +322,12 @@ fn mutation_record_to_js(
         .map_or(JsValue::Null, |name| {
             JsValue::String(removed_guard.strings.intern(name))
         });
-    let old_value = record.old_value.as_deref().map_or(JsValue::Null, |v| {
-        JsValue::String(removed_guard.strings.intern(v))
+    let old_value = record.old_value.as_ref().map_or(JsValue::Null, |v| {
+        JsValue::String(
+            removed_guard
+                .strings
+                .intern_utf16(&v.units().collect::<Vec<_>>()),
+        )
     });
     // The 3 spec values for `MutationRecord.type` are already
     // pre-interned via `well_known.{child_list,attributes,character_data}`

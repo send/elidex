@@ -201,7 +201,7 @@ impl DomApiHandler for StyleSetProperty {
         let important = match args.get(2) {
             None | Some(JsValue::Undefined) => false,
             Some(JsValue::String(p)) if p.is_empty() => false,
-            Some(JsValue::String(p)) if p.eq_ignore_ascii_case("important") => true,
+            Some(JsValue::String(p)) if p.to_scalar().eq_ignore_ascii_case("important") => true,
             Some(_) => return Ok(JsValue::Undefined),
         };
 
@@ -273,11 +273,9 @@ impl DomApiHandler for StyleGetPropertyValue {
             return Err(not_found_error("element not found"));
         }
         ensure_inline_style(this, dom);
-        Ok(JsValue::String(inline_property_value(
-            dom,
-            this,
-            property.as_ref(),
-        )))
+        Ok(JsValue::String(
+            inline_property_value(dom, this, property.as_ref()).into(),
+        ))
     }
 }
 
@@ -325,7 +323,7 @@ impl DomApiHandler for StyleGetPropertyPriority {
             }
         });
         Ok(JsValue::String(
-            if important { "important" } else { "" }.to_string(),
+            if important { "important" } else { "" }.to_string().into(),
         ))
     }
 }
@@ -369,14 +367,14 @@ impl DomApiHandler for StyleRemoveProperty {
         let returned = inline_property_value(dom, this, property.as_ref());
         let removed = match dom.world_mut().get::<&mut InlineStyle>(this) {
             Ok(mut style) => remove_declarations(&mut style, property.as_ref()),
-            Err(_) => return Ok(JsValue::String(String::new())),
+            Err(_) => return Ok(JsValue::String(String::new().into())),
         };
         // §6.6.1 removeProperty step 6: write back only "if removed is
         // true" — removing an absent property is observably a no-op.
         if removed {
             sync_to_attribute(this, dom, session);
         }
-        Ok(JsValue::String(returned))
+        Ok(JsValue::String(returned.into()))
     }
 }
 
@@ -449,9 +447,9 @@ impl DomApiHandler for StyleItem {
         ensure_inline_style(this, dom);
         match dom.world().get::<&InlineStyle>(this) {
             Ok(style) => Ok(JsValue::String(
-                style.property_at(idx).unwrap_or("").to_string(),
+                style.property_at(idx).unwrap_or("").to_string().into(),
             )),
-            Err(_) => Ok(JsValue::String(String::new())),
+            Err(_) => Ok(JsValue::String(String::new().into())),
         }
     }
 }
@@ -487,7 +485,7 @@ impl DomApiHandler for StyleCssTextGet {
             Ok(style) => style.css_text(),
             Err(_) => String::new(),
         };
-        Ok(JsValue::String(text))
+        Ok(JsValue::String(text.into()))
     }
 }
 

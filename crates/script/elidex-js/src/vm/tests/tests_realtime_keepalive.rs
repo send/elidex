@@ -4,7 +4,7 @@
 //! A `WebSocket` / `EventSource` wrapper is a non-Node `EventTarget` anchored
 //! only by its listeners (callbacks rooted in `listener_store`, the wrapper
 //! itself NOT a GC root). Before this arm, the GC sweep
-//! (`collect.rs`) pruned its state row AND emitted a broker
+//! (`gc/prune.rs`) pruned its state row AND emitted a broker
 //! `WebSocketClose` / `EventSourceClose` — force-closing a connection a page
 //! was still listening on. The seam (`gc::keepalive::keepalive_survivors`)
 //! marks a listener-held non-CLOSED WS (pure §7 tier), or a listener-held OR

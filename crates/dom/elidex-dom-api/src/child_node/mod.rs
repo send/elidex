@@ -285,7 +285,7 @@ pub(crate) fn collect_nodes(
     for arg in args {
         match arg {
             JsValue::String(s) => {
-                let text_node = dom.create_text_with_owner(s.as_str(), owner);
+                let text_node = dom.create_text_with_owner(s.clone(), owner);
                 entities.push(text_node);
             }
             JsValue::ObjectRef(id) => {

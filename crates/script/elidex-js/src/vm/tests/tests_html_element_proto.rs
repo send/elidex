@@ -26,6 +26,7 @@ use super::super::Vm;
 
 fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
     let doc = dom.create_document_root();
+    dom.set_document_visibility(doc, true);
     let html = dom.create_element_ownerless_fixture("html", Attributes::default());
     let body = dom.create_element_ownerless_fixture("body", Attributes::default());
     assert!(dom.append_child(doc, html));
@@ -289,10 +290,10 @@ fn vm_redundant_focus_keeps_first_focus_value() {
             .world()
             .get::<&elidex_form::FocusValueSnapshot>(holder)
             .unwrap();
-        assert_eq!(held.first_focus(), "", "the first-focus value survives");
+        assert_eq!(*held.first_focus(), "", "the first-focus value survives");
         assert_eq!(
-            held.user_change_from(),
-            Some("x"),
+            held.user_change_from().cloned(),
+            Some("x".into()),
             "the mark survives (a re-seed would leave it unmarked)"
         );
     }

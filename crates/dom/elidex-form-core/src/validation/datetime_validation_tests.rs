@@ -23,7 +23,7 @@ fn datetime_state(
 ) -> FormControlState {
     FormControlState {
         kind,
-        value: value.to_string(),
+        value: value.to_string().into(),
         min: min.map(str::to_string),
         max: max.map(str::to_string),
         step: step.map(str::to_string),
@@ -238,7 +238,7 @@ fn number_step_cancellation_not_mismatch() {
     // old crude `% step` tolerance could have flagged it.
     let state = FormControlState {
         kind: FormControlKind::Number,
-        value: "16.001".to_string(),
+        value: "16.001".into(),
         min: Some("16".to_string()),
         step: Some("0.001".to_string()),
         ..FormControlState::default()
@@ -261,7 +261,7 @@ fn range_validation_on_unsanitized_value() {
     let range = |value: &str, min: Option<&str>, max: Option<&str>, step: Option<&str>| {
         validate_control(&FormControlState {
             kind: FormControlKind::Range,
-            value: value.to_string(),
+            value: value.to_string().into(),
             min: min.map(str::to_string),
             max: max.map(str::to_string),
             step: step.map(str::to_string),

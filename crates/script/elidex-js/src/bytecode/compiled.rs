@@ -85,6 +85,13 @@ pub struct CompiledFunction {
     /// to `false`, so code nobody classified is refused by `new` rather
     /// than silently constructed.
     pub has_construct: bool,
+    /// Whether a closure created from this code observes the enclosing
+    /// function's this-environment record: an arrow whose own bytecode
+    /// contains an op that reads the record, directly or through an arrow
+    /// child (`Op::reads_this_environment`, set at emission by
+    /// `FunctionCompiler::push_op`).  `false` for every non-arrow function,
+    /// which has its own record.  `create_closure` boxes the record for it.
+    pub observes_this_environment: bool,
     /// Inline cache slots for property access (GetProp/SetProp).
     /// Allocated by the compiler; populated at runtime.
     pub ic_slots: Vec<Option<crate::vm::ic::PropertyIC>>,
@@ -113,6 +120,7 @@ impl CompiledFunction {
             has_rest_param: false,
             is_class_ctor: false,
             has_construct: false,
+            observes_this_environment: false,
             ic_slots: Vec::new(),
             call_ic_slots: Vec::new(),
         }

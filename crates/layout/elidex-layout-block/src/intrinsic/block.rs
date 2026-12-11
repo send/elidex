@@ -180,7 +180,11 @@ fn collect_child_intrinsic_sizes(
             let visible = text.iter().any(|&node| {
                 dom.world()
                     .get::<&elidex_ecs::TextContent>(node)
-                    .is_ok_and(|t| !t.0.trim_matches([' ', '\t', '\r', '\n', '\x0c']).is_empty())
+                    .is_ok_and(|t| {
+                        !t.0.to_scalar()
+                            .trim_matches([' ', '\t', '\r', '\n', '\x0c'])
+                            .is_empty()
+                    })
             });
             if visible {
                 result.push(IntrinsicSizes {

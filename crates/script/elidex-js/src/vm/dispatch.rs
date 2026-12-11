@@ -744,8 +744,14 @@ impl VmInner {
                     }
                 }
                 Op::PushThis => {
-                    let this = self.frames[frame_idx].this_value;
-                    self.stack.push(this);
+                    // ResolveThisBinding → GetThisBinding on the frame's
+                    // record.  Outer `Err` (a VM invariant violation) is
+                    // propagated, not made catchable; the inner one is the
+                    // spec's throw.
+                    match self.this_binding(&self.frames[frame_idx].this_env)? {
+                        Ok(this) => self.stack.push(this),
+                        Err(e) => self.throw_error(e, entry_frame_depth)?,
+                    }
                 }
                 Op::Closure => {
                     let const_idx = self.read_u16_op();

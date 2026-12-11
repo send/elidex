@@ -367,7 +367,7 @@ mod tests {
             }
             out.push_str("</>");
         } else if let Ok(tc) = dom.world().get::<&elidex_ecs::TextContent>(entity) {
-            let _ = write!(out, "\"{}\"", tc.0);
+            let _ = write!(out, "\"{}\"", tc.0.to_scalar());
         }
     }
 

@@ -307,7 +307,9 @@ fn prepare_arg(ctx: &mut NativeContext<'_>, v: JsValue) -> Result<PreVal, VmErro
         JsValue::Null => PreVal::Primitive(Pv::Null),
         JsValue::Boolean(b) => PreVal::Primitive(Pv::Bool(b)),
         JsValue::Number(n) => PreVal::Primitive(Pv::Number(n)),
-        JsValue::String(sid) => PreVal::Primitive(Pv::String(ctx.get_utf8(sid))),
+        JsValue::String(sid) => PreVal::Primitive(Pv::String(
+            elidex_plugin::DomString::from_units(ctx.get_u16(sid).to_vec()),
+        )),
         JsValue::Object(obj_id) => match &ctx.vm.get_object(obj_id).kind {
             ObjectKind::HostObject { entity_bits } => {
                 let entity = Entity::from_bits(*entity_bits).ok_or_else(|| {
@@ -346,7 +348,7 @@ fn plugin_primitive_to_vm_value(
         Pv::Null => JsValue::Null,
         Pv::Bool(b) => JsValue::Boolean(b),
         Pv::Number(n) => JsValue::Number(n),
-        Pv::String(s) => JsValue::String(ctx.intern(&s)),
+        Pv::String(s) => JsValue::String(ctx.intern_utf16(&s.units().collect::<Vec<_>>())),
         Pv::ObjectRef(_) => {
             // Should never reach here — ObjectRef returns are
             // intercepted in `invoke_dom_api` and routed through

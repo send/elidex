@@ -80,7 +80,7 @@ fn with_fcs<T>(state: &ContentState, id: &str, f: impl FnOnce(&FormControlState)
 }
 
 fn value(state: &ContentState, id: &str) -> String {
-    with_fcs(state, id, |f| f.value().to_owned())
+    with_fcs(state, id, |f| f.value().into_owned())
 }
 
 /// Whether the log holds an event named `name` (an `input:<inputType>` entry

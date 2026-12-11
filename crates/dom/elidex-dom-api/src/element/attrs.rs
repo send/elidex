@@ -150,7 +150,7 @@ impl DomApiHandler for GetAttributeNames {
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
         let names: Vec<&str> = attrs.keys();
-        Ok(JsValue::String(names.join("\0")))
+        Ok(JsValue::String(names.join("\0").into()))
     }
 }
 
@@ -175,7 +175,7 @@ impl DomApiHandler for GetClassName {
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
         Ok(JsValue::String(
-            attrs.get("class").unwrap_or("").to_string(),
+            attrs.get("class").unwrap_or("").to_string().into(),
         ))
     }
 }
@@ -230,7 +230,9 @@ impl DomApiHandler for GetId {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
-        Ok(JsValue::String(attrs.get("id").unwrap_or("").to_string()))
+        Ok(JsValue::String(
+            attrs.get("id").unwrap_or("").to_string().into(),
+        ))
     }
 }
 
@@ -362,7 +364,7 @@ impl DomApiHandler for DatasetGet {
         let attr_name = camel_to_data_attr(&key);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(&attr_name) {
-            Some(val) => Ok(JsValue::String(val.to_string())),
+            Some(val) => Ok(JsValue::String(val.to_string().into())),
             None => Ok(JsValue::Undefined),
         }
     }
@@ -481,6 +483,6 @@ impl DomApiHandler for DatasetKeys {
             .filter(|k| is_dataset_pair_name(k))
             .map(|k| data_attr_to_camel(k))
             .collect();
-        Ok(JsValue::String(keys.join("\0")))
+        Ok(JsValue::String(keys.join("\0").into()))
     }
 }

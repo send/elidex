@@ -110,7 +110,7 @@ fn title_get() {
 fn title_get_empty() {
     let (mut dom, doc, mut session) = setup_document();
     let result = GetTitle.invoke(doc, &[], &mut session, &mut dom).unwrap();
-    assert_eq!(result, JsValue::String(String::new()));
+    assert_eq!(result, JsValue::String(String::new().into()));
 }
 
 #[test]

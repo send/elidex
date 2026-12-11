@@ -47,7 +47,7 @@
 //! [`super::super::VmInner::dom_rect_states`].  Steady-state delivery
 //! without an intervening GC cycle therefore grows that map linearly
 //! in the count of delivered entries — bounded in practice by the GC
-//! sweep tail at `gc/collect.rs::collect_garbage` which prunes rows
+//! sweep tail at `gc/prune.rs` (`VmInner::prune_side_stores`) which prunes rows
 //! whose key `ObjectId` was collected.  Frame-tick allocation pressure
 //! normally triggers periodic GC, so a long-running page with many
 //! intersection callbacks does not accumulate unboundedly.  A pooled

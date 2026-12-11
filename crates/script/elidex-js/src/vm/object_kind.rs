@@ -40,6 +40,7 @@
 use super::coroutine_types::{
     GeneratorState, PromiseCombinatorState, PromiseCombinatorStep, PromiseState,
 };
+use super::frame::ThisEnvironment;
 use super::value::{
     ArrayIterState, BigIntId, ElementKind, ForInState, FunctionObject, JsValue, NativeFunction,
     ObjectId, StringId, StringIterState, SymbolId,
@@ -174,6 +175,12 @@ pub enum ObjectKind {
     /// results for all, `{status,value/reason}` objects for allSettled,
     /// rejection reasons for any), and the remaining counter.
     PromiseCombinatorState(PromiseCombinatorState),
+    /// A boxed this-environment record (the this-part of a Function
+    /// Environment Record, or its VM-defined stand-in for the global / module
+    /// one at the script entry frame), shared by a non-arrow call frame and the arrows
+    /// created in it that observe it (`vm/frame.rs`).  Internal: never a
+    /// `JsValue`, reached only through a `ThisEnvId` handle.
+    ThisEnvironment(ThisEnvironment),
     /// Per-item fulfill/reject step for a combinator.  Stores the shared
     /// state handle + the index the callback should write, so the native
     /// function pointer itself stays stateless.
@@ -912,7 +919,7 @@ pub enum ObjectKind {
     /// kept iff the observer has ≥1 active observation OR (MutationObserver only)
     /// ≥1 pending undelivered record, NOT for-life; a never-observed /
     /// disconnected unreferenced observer is collectible and its binding-map row
-    /// is sweep-pruned by the `instance` mark bit (`gc/collect.rs`).  `Vm::unbind`
+    /// is sweep-pruned by the `instance` mark bit (`gc/prune.rs`).  `Vm::unbind`
     /// drains each registry's per-observer target lists (so a rebind
     /// to a different `EcsDom` cannot match a stale `Entity`) but
     /// intentionally retains the binding maps (keyed by per-registry
@@ -1091,7 +1098,7 @@ pub enum ObjectKind {
     /// (R4-R7) used unconditional rooting and Copilot flagged the
     /// leak cycle where a filter closure capturing the wrapper
     /// would survive forever.  Wrapper unreachability now drops
-    /// the filter naturally; sweep tail in `vm/gc/collect.rs`
+    /// the filter naturally; sweep tail in `vm/gc/prune.rs`
     /// prunes the state-table entry alongside.
     #[cfg(feature = "engine")]
     TreeWalker { walker_id: u64 },

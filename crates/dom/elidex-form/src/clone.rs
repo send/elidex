@@ -212,7 +212,7 @@ mod tests {
         let src_shadow = control(&mut dom, "input", &[]);
         for (e, v) in [(src_light, "light"), (src_shadow, "shadow")] {
             let mut st = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-            st.value = v.to_string();
+            st.value = v.to_string().into();
             st.dirty_value = true;
             st.update_char_count();
         }
@@ -251,7 +251,7 @@ mod tests {
         let src = control(&mut dom, "input", &[]);
         {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
-            s.value = "deep".to_string();
+            s.value = "deep".into();
             s.dirty_value = true;
             s.update_char_count();
         }
@@ -282,7 +282,7 @@ mod tests {
         let src = control(&mut dom, "input", &[]);
         {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
-            s.value = "typed".to_string();
+            s.value = "typed".into();
             s.dirty_value = true;
             s.update_char_count();
         }
@@ -356,7 +356,7 @@ mod tests {
         let src = control(&mut dom, "textarea", &[]);
         {
             let mut s = dom.world_mut().get::<&mut FormControlState>(src).unwrap();
-            s.value = "edited raw".to_string();
+            s.value = "edited raw".into();
             s.dirty_value = true;
             s.update_char_count();
         }

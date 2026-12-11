@@ -39,6 +39,9 @@ fn with_fcs<R>(dom: &EcsDom, entity: Entity, f: impl FnOnce(&FormControlState) -
     f(&state)
 }
 
+#[path = "reconciler_option_tests.rs"]
+mod option;
+
 #[test]
 fn e1_set_name_attribute_reflects_to_fcs() {
     let (mut dom, e) = setup("input", &[]);
@@ -748,7 +751,7 @@ fn multiple_toggle_does_not_resanitize_non_email() {
     let (mut dom, e) = setup("input", &[("type", "text")]);
     {
         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
-        state.value = "a\nb".to_string(); // direct set bypasses sanitize
+        state.value = "a\nb".into(); // direct set bypasses sanitize
     }
     assert!(dom.set_attribute(e, "multiple", "").did_set);
     with_fcs(&dom, e, |s| {

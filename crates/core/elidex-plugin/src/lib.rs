@@ -16,6 +16,7 @@ mod color;
 pub mod component_values;
 mod computed_style;
 pub mod css_resolve;
+mod dom_string;
 mod error;
 mod event_types;
 pub mod handlers;
@@ -52,6 +53,7 @@ pub use computed_style::{
     TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace,
     WritingMode,
 };
+pub use dom_string::DomString;
 pub use error::ParseError;
 pub use event_types::{
     AnimationEventInit, ClipboardEventInit, CloseEventInit, CompositionEventInit, EventPayload,

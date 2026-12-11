@@ -68,7 +68,7 @@ pub struct MutationRecord {
     /// The attribute name (for attribute mutations).
     pub attribute_name: Option<String>,
     /// The old value (if requested).
-    pub old_value: Option<String>,
+    pub old_value: Option<elidex_plugin::DomString>,
 }
 
 /// A single registered observer on a node (WHATWG DOM §4.3 "registered observer").
@@ -362,7 +362,7 @@ impl MutationObserverRegistry {
     /// was GC-collected (binding row swept). Dom-free: a GC-collected observer is
     /// guaranteed non-observing (its observation components are already gone), so
     /// no target-list scrub is needed — mirrors [`Self::clear_pending_records`]'s
-    /// rationale. Called only from the `gc/collect.rs` binding-row sweep.
+    /// rationale. Called only from the `gc/prune.rs` binding-row sweep.
     ///
     /// Removes the (necessarily empty — a collected observer is non-pending, so
     /// its record queue drained) `records` row and its `pending` membership.
@@ -371,7 +371,7 @@ impl MutationObserverRegistry {
     /// **Internal VM-integration helper — not a supported public API** (hence
     /// `#[doc(hidden)]`). The GC-only precondition — the observer is already
     /// proven collected (non-observing + non-pending) — is the caller's
-    /// obligation; call only from the `gc/collect.rs` binding-row sweep.
+    /// obligation; call only from the `gc/prune.rs` binding-row sweep.
     #[doc(hidden)]
     pub fn retire_collected(&mut self, id: MutationObserverId) {
         self.records.remove(&id);
@@ -442,7 +442,8 @@ impl MutationObserverRegistry {
         // §4.3.2 step 1: interestedObservers — an insertion-ordered map
         // (observer → mapped old value), preserving walk order for spec-faithful
         // delivery order. Linear search dedups (per-record observer count is tiny).
-        let mut interested: Vec<(MutationObserverId, Option<String>)> = Vec::new();
+        let mut interested: Vec<(MutationObserverId, Option<elidex_plugin::DomString>)> =
+            Vec::new();
         let mut node = Some(record.target);
         let mut is_target = true;
         // Cap the ancestor walk against a corrupted tree (cycle / self-parent),

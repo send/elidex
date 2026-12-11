@@ -41,7 +41,7 @@ impl VmInner {
     /// resolves the super class via `home_class.[[Prototype]]`
     /// (\[C13\] GetSuperConstructor), dispatches `[[Construct]]` with
     /// the outer frame's `new_target` propagated unchanged, and
-    /// substitutes the current frame's `this_value` + `new_instance`
+    /// substitutes the current frame's this-binding + `new_instance`
     /// to the returned object so subsequent reads see the
     /// super-initialized receiver.
     pub(super) fn op_super_call(
@@ -137,7 +137,9 @@ impl VmInner {
             CallMode::Construct { new_target } => new_target,
             CallMode::Call => home,
         };
-        let receiver = self.frames[frame_idx].this_value;
+        // The receiver handed to the pre-allocation contract: the frame's
+        // this-binding, read through its record (`vm/frame.rs`).
+        let receiver = self.this_binding(&self.frames[frame_idx].this_env)??;
         let pre_alloc = self.frames[frame_idx].new_instance;
 
         let result = self.construct_synchronous(
@@ -151,10 +153,13 @@ impl VmInner {
 
         // Substitute the outer frame's `this`/`new_instance` to the
         // super-returned object so subsequent reads (e.g.
-        // `this.tagName` after `super()`) see the spec receiver.
+        // `this.tagName` after `super()`) see the spec receiver.  The
+        // `this` write goes into the frame's record, so an arrow created
+        // before `super()` (sharing the record) sees it too.  Today's
+        // pre-allocation swap, not BindThisValue.
         let frame_idx = self.frames.len() - 1;
         if let JsValue::Object(id) = result {
-            self.frames[frame_idx].this_value = result;
+            self.overwrite_this_for_pre_allocation(frame_idx, result)?;
             self.frames[frame_idx].new_instance = Some(id);
         }
 
@@ -343,7 +348,7 @@ impl VmInner {
                         let frames_before = vm.frames.len();
                         vm.push_js_call_frame(
                             callee,
-                            receiver,
+                            super::frame::FrameThisEnv::bound(receiver),
                             args.len(),
                             1,
                             pre_alloc_instance,

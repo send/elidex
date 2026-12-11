@@ -320,7 +320,7 @@ impl App {
                 // `viewport` / `device_facts`) were cloned out above, so teardown
                 // does not invalidate them.
                 interactive.pipeline.teardown_document();
-                let new_pipeline = crate::build_pipeline_from_loaded(
+                let new_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                     loaded,
                     network_handle,
                     font_db,
@@ -328,6 +328,8 @@ impl App {
                     Some(web_storage),
                     viewport,
                     device_facts,
+                    crate::DocumentActivation::new(interactive.pipeline.is_visible())
+                        .after_publication(),
                     // Top-level document: no frame security (URL-derived origin).
                     None,
                     // App-mode does not seed the rebuilt document's `history.state`
@@ -340,6 +342,7 @@ impl App {
                     None,
                 );
                 interactive.pipeline = new_pipeline;
+                interactive.pipeline.run_initial_scripts();
                 interactive
                     .pipeline
                     .runtime

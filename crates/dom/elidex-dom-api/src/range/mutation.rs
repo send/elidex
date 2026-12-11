@@ -1,47 +1,45 @@
 //! Range content manipulation methods (WHATWG DOM §5.6 "Interface Range").
 
 use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
+use elidex_plugin::DomString;
 use elidex_script_session::{
     apply_append_child, apply_insert_before, apply_remove_child, apply_replace_data, MutationRecord,
 };
 
-use super::{
-    compare_points, next_in_preorder_global, node_length, utf16_offset_to_byte_clamped, Range,
-};
-use crate::element::collect_text_content;
+use super::{compare_points, next_in_preorder_global, node_length, Range};
+use crate::element::tree::extend_text_units;
 
 impl Range {
     /// Concatenate text content within the range.
     #[must_use]
-    pub fn to_string(&self, dom: &EcsDom) -> String {
+    pub fn to_string(&self, dom: &EcsDom) -> DomString {
         if self.collapsed() {
-            return String::new();
+            return DomString::default();
         }
 
         // Simple case: same container, text node.
         if self.start_container == self.end_container {
             if let Ok(tc) = dom.world().get::<&TextContent>(self.start_container) {
-                let start = utf16_offset_to_byte_clamped(&tc.0, self.start_offset);
-                let end = utf16_offset_to_byte_clamped(&tc.0, self.end_offset);
-                return tc.0[start..end].to_string();
+                let start = self.start_offset.min(tc.0.len());
+                let end = self.end_offset.min(tc.0.len());
+                return tc.0.slice(start..end).unwrap_or_default();
             }
             // Non-text container: collect text from children in range.
-            let mut result = String::new();
+            let mut result = Vec::new();
             let children: Vec<_> = dom.children_iter(self.start_container).collect();
             for &child in &children[self.start_offset..self.end_offset.min(children.len())] {
-                result.push_str(&collect_text_content(child, dom));
+                extend_text_units(child, dom, &mut result);
             }
-            return result;
+            return DomString::from_units(result);
         }
 
         // Different containers: collect partial start, full middle, partial end.
         // Simplified: walk pre-order from start to end collecting text.
-        let mut result = String::new();
+        let mut result = Vec::new();
 
         // Partial start text.
         if let Ok(tc) = dom.world().get::<&TextContent>(self.start_container) {
-            let start = utf16_offset_to_byte_clamped(&tc.0, self.start_offset);
-            result.push_str(&tc.0[start..]);
+            result.extend(tc.0.units().skip(self.start_offset));
         }
 
         // Walk from start_container to end_container in pre-order.
@@ -52,7 +50,7 @@ impl Range {
             }
             if dom.node_kind(next) == Some(NodeKind::Text) {
                 if let Ok(tc) = dom.world().get::<&TextContent>(next) {
-                    result.push_str(&tc.0);
+                    result.extend(tc.0.units());
                 }
             }
             current = next;
@@ -60,11 +58,10 @@ impl Range {
 
         // Partial end text.
         if let Ok(tc) = dom.world().get::<&TextContent>(self.end_container) {
-            let end = utf16_offset_to_byte_clamped(&tc.0, self.end_offset);
-            result.push_str(&tc.0[..end]);
+            result.extend(tc.0.units().take(self.end_offset));
         }
 
-        result
+        DomString::from_units(result)
     }
 
     /// Among visited candidates, keep contained nodes whose parent is not also
@@ -178,7 +175,7 @@ impl Range {
                     self.start_container,
                     self.start_offset,
                     count,
-                    "",
+                    &DomString::default(),
                     old_full,
                 ));
                 self.end_offset = self.start_offset;
@@ -207,14 +204,14 @@ impl Range {
         // [start_offset..] → empty via `apply_replace_data` (Text→
         // replace_text_data live-range fixup / Comment→replace_comment_data).
         if let Ok(old_full) = crate::char_data::get_char_data(self.start_container, dom) {
-            let len = crate::char_data::utf16_len(&old_full);
+            let len = old_full.len();
             let count = len.saturating_sub(self.start_offset);
             records.extend(apply_replace_data(
                 dom,
                 self.start_container,
                 self.start_offset,
                 count,
-                "",
+                &DomString::default(),
                 old_full,
             ));
         }
@@ -238,7 +235,7 @@ impl Range {
                 self.end_container,
                 0,
                 self.end_offset,
-                "",
+                &DomString::default(),
                 old_full,
             ));
         }
@@ -300,9 +297,9 @@ impl Range {
                     .get::<&TextContent>(self.start_container)
                     .map(|tc| tc.0.clone())
                     .unwrap_or_default();
-                let start_byte = utf16_offset_to_byte_clamped(&text, self.start_offset);
-                let end_byte = utf16_offset_to_byte_clamped(&text, self.end_offset);
-                let extracted = text[start_byte..end_byte].to_string();
+                let start = self.start_offset.min(text.len());
+                let end = self.end_offset.min(text.len());
+                let extracted = text.slice(start..end).unwrap_or_default();
                 let count = self.end_offset.saturating_sub(self.start_offset);
                 // §5.6 extractContents step 4.3 = replace data on the
                 // original (oldValue = pre-splice full data) → characterData
@@ -312,13 +309,13 @@ impl Range {
                     self.start_container,
                     self.start_offset,
                     count,
-                    "",
+                    &DomString::default(),
                     text,
                 ));
                 if !extracted.is_empty() {
                     // *extract* step 4.1: a clone of the original start node
                     // (its node document by *clone a node*'s default: `owner`).
-                    let text_node = dom.create_text_with_owner(&extracted, owner);
+                    let text_node = dom.create_text_with_owner(extracted, owner);
                     // Fresh clone appended to the (unobserved) fragment —
                     // childList on the fragment, no observed record.
                     let _ = dom.append_child(frag, text_node);
@@ -354,9 +351,9 @@ impl Range {
                 .get::<&TextContent>(self.start_container)
                 .map(|tc| tc.0.clone())
                 .unwrap_or_default();
-            let start_byte = utf16_offset_to_byte_clamped(&text, self.start_offset);
-            let tail = text[start_byte..].to_string();
-            let total = crate::char_data::utf16_len(&text);
+            let start = self.start_offset.min(text.len());
+            let tail = text.slice(start..text.len()).unwrap_or_default();
+            let total = text.len();
             let count = total.saturating_sub(self.start_offset);
             // When this Text is the first partially contained child, DOM §5.6 “extract”
             // step 16.3 splices it here. Nested endpoints require recursion in step 17
@@ -366,12 +363,12 @@ impl Range {
                 self.start_container,
                 self.start_offset,
                 count,
-                "",
+                &DomString::default(),
                 text,
             ));
             if !tail.is_empty() {
                 // Copy the tail into the outer fragment.
-                let text_node = dom.create_text_with_owner(&tail, owner);
+                let text_node = dom.create_text_with_owner(tail, owner);
                 let _ = dom.append_child(frag, text_node);
             }
         }
@@ -395,8 +392,8 @@ impl Range {
                 .get::<&TextContent>(self.end_container)
                 .map(|tc| tc.0.clone())
                 .unwrap_or_default();
-            let end_byte = utf16_offset_to_byte_clamped(&text, self.end_offset);
-            let head = text[..end_byte].to_string();
+            let end = self.end_offset.min(text.len());
+            let head = text.slice(0..end).unwrap_or_default();
             // When this Text is the last partially contained child, DOM §5.6 “extract”
             // step 19.3 splices it here. Nested endpoints require recursion in step 20
             // (`#11-range-extract-partial-ancestor-clone`).
@@ -405,13 +402,13 @@ impl Range {
                 self.end_container,
                 0,
                 self.end_offset,
-                "",
+                &DomString::default(),
                 text,
             ));
             if !head.is_empty() {
                 // Copy the head into the outer fragment.
                 let owner = dom.node_document_for_new_nodes(self.end_container);
-                let text_node = dom.create_text_with_owner(&head, owner);
+                let text_node = dom.create_text_with_owner(head, owner);
                 // Fresh clone appended to the (unobserved) fragment.
                 let _ = dom.append_child(frag, text_node);
             }

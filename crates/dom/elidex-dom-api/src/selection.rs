@@ -742,9 +742,13 @@ impl SelectionState {
 
     /// Uses the contained Range's DOM text. Selection §3 requires rendered text
     /// (#11-selection-stringifier-rendered-text).
-    pub fn to_string(&self, registry: &mut LiveRangeRegistry, dom: &EcsDom) -> String {
+    pub fn to_string(
+        &self,
+        registry: &mut LiveRangeRegistry,
+        dom: &EcsDom,
+    ) -> elidex_plugin::DomString {
         let Some(id) = self.active_range_id else {
-            return String::new();
+            return elidex_plugin::DomString::default();
         };
         registry
             .with_range(id, dom, Range::to_string)

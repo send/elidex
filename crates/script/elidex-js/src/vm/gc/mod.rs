@@ -24,6 +24,8 @@
 //!   `EventTarget` whose spec keepalive rule holds (engine-only).
 //! - [`mod@trace`] — work-list closure walker (`trace_work_list`).
 //! - [`mod@sweep`] — post-mark slot reclamation + IC invalidation.
+//! - `prune` — post-sweep side-store prune (phase 4, `VmInner::prune_side_stores`;
+//!   engine-only).
 //! - [`mod@collect`] — `VmInner::collect_garbage` orchestrator.
 //!
 //! Bit-vector helpers, the single-object mark primitives and the
@@ -40,6 +42,8 @@
 mod collect;
 #[cfg(feature = "engine")]
 mod keepalive;
+#[cfg(feature = "engine")]
+mod prune;
 mod roots;
 mod sweep;
 mod trace;
@@ -48,7 +52,7 @@ mod trace;
 mod tests;
 
 use super::coroutine_types::{FrameCompletion, ReactionOwner, ReactionTarget};
-use super::frame::{CallFrame, FrameKind, HandlerEntry, Upvalue, UpvalueState};
+use super::frame::{CallFrame, FrameKind, HandlerEntry, ThisEnvEdge, Upvalue, UpvalueState};
 use super::value::{CallMode, FuncId, JsValue, ObjectId, UpvalueId};
 
 // ---------------------------------------------------------------------------
@@ -175,7 +179,7 @@ pub(super) fn mark_frame(
     let CallFrame {
         upvalue_ids,
         local_upvalue_ids,
-        this_value,
+        this_env,
         actual_args,
         new_instance,
         mode,
@@ -215,7 +219,11 @@ pub(super) fn mark_frame(
         let _: &usize = stack_depth;
     }
 
-    mark_value(*this_value, obj_marks, work);
+    match this_env.gc_edge() {
+        ThisEnvEdge::Value(v) => mark_value(v, obj_marks, work),
+        ThisEnvEdge::Cell(id) => mark_object(id.object_id(), obj_marks, work),
+        ThisEnvEdge::Nothing => {}
+    }
     for &uv_id in upvalue_ids.iter() {
         mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
     }

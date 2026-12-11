@@ -1,12 +1,4 @@
-//! S2 (boa→VM cutover): the page-visibility + scroll transport method-group on
-//! the `HostDriver` contract ([`ElidexJsEngine`]). Covers `set_visibility` →
-//! `document.hidden` / `document.visibilityState` (WHATWG HTML §6.2), and the
-//! scroll read-back round-trip — `window.scrollTo` records a pending offset the
-//! shell drains via `take_pending_scroll`, and `set_scroll_offset` syncs the
-//! applied offset back so `window.scrollX` / `scrollY` read it (CSSOM View §4).
-//!
-//! Like S1a–S1d these drive the VM while boa stays live (the S5 flip wires the
-//! shell to call these instead). See `memory/boa-vm-cutover-s2-plan.md` §5-U1/U2.
+//! Document visibility (HTML §6.2) and window scroll transport (CSSOM View §4).
 
 #![cfg(feature = "engine")]
 
@@ -66,7 +58,7 @@ fn global_number(engine: &mut ElidexJsEngine, name: &str) -> f64 {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn visibility_defaults_to_visible() {
+fn visibility_defaults_to_hidden() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
@@ -77,22 +69,20 @@ fn visibility_defaults_to_visible() {
     );
     engine.unbind();
     assert!(
-        !global_bool(&mut engine, "h"),
-        "default document.hidden is false"
+        global_bool(&mut engine, "h"),
+        "a newly created document is hidden"
     );
     assert_eq!(
         global_string(&mut engine, "vs"),
-        "visible",
-        "default visibilityState is visible"
+        "hidden",
+        "default visibilityState is hidden"
     );
 }
 
 #[test]
 fn set_visibility_false_drives_hidden() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    // The shell drives visibility; `set_visibility` is valid before binding (it
-    // is a `HostData` setter, like the other security-context setters).
-    engine.set_visibility(false);
+    dom.set_document_visibility(doc, false);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     eval_ok(
@@ -116,7 +106,7 @@ fn has_focus_is_false_when_tab_hidden_but_active_element_retained() {
     // reports that element (focus is preserved across tab switches), so ONLY the
     // hasFocus read is visibility-gated.
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_visibility(false);
+    dom.set_document_visibility(doc, false);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     eval_ok(
@@ -149,7 +139,7 @@ fn visibility_getters_scope_to_bound_document() {
     // cloned/non-bound `Document` has no browsing context, so it answers its
     // initial visibility state (HTML §6.2: "hidden"), not the bound tab's.
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_visibility(false);
+    dom.set_document_visibility(doc, true);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     eval_ok(
@@ -162,8 +152,8 @@ fn visibility_getters_scope_to_bound_document() {
     );
     engine.unbind();
     assert!(
-        global_bool(&mut engine, "boundHidden"),
-        "the bound document reflects the hidden tab"
+        !global_bool(&mut engine, "boundHidden"),
+        "the bound document reflects the visible tab"
     );
     assert!(
         global_bool(&mut engine, "cloneHidden"),
@@ -179,8 +169,8 @@ fn visibility_getters_scope_to_bound_document() {
 #[test]
 fn set_visibility_toggles_back_to_visible() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_visibility(false);
-    engine.set_visibility(true);
+    dom.set_document_visibility(doc, false);
+    dom.set_document_visibility(doc, true);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     eval_ok(

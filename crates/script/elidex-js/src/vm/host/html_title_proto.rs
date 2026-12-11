@@ -69,7 +69,9 @@ fn title_get_text(
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
     let text = elidex_dom_api::char_data::child_text_content(entity, host.dom());
-    Ok(JsValue::String(ctx.vm.strings.intern(&text)))
+    Ok(JsValue::String(
+        ctx.intern_utf16(&text.units().collect::<Vec<_>>()),
+    ))
 }
 
 fn title_set_text(

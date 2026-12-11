@@ -54,9 +54,9 @@ pub fn apply_user_edit<R>(
 ) -> Option<UserEdit<R>> {
     let (result, before, changed) = {
         let mut fcs = dom.world_mut().get::<&mut FormControlState>(entity).ok()?;
-        let before = fcs.value().to_owned();
+        let before = fcs.api_value();
         let result = edit(&mut fcs);
-        let changed = fcs.value() != before;
+        let changed = fcs.api_value() != before;
         (result, before, changed)
     };
     if changed {

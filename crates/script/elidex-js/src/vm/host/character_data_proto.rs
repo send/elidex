@@ -193,12 +193,12 @@ fn native_char_data_set_data(
         return Ok(JsValue::Undefined);
     };
     ensure_character_data(ctx, entity, "data")?;
-    // WebIDL `CharacterData.data` is a non-nullable `DOMString`: every
-    // value (including `null`) goes through `ToString`, so `null`
-    // becomes the literal string `"null"`.  This differs from
-    // `Node.nodeValue` / `textContent`, whose nullable setters treat
-    // `null` as the empty string.
-    let coerced = coerce_string_arg(ctx, args, 0)?;
+    // DOM §4.10 annotates data with Web IDL LegacyNullToEmptyString.
+    let coerced = if matches!(args.first(), Some(JsValue::Null)) {
+        JsValue::String(ctx.vm.well_known.empty)
+    } else {
+        coerce_string_arg(ctx, args, 0)?
+    };
     super::dom_bridge::invoke_dom_api(ctx, "data.set", entity, &[coerced])
 }
 

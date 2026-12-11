@@ -550,7 +550,7 @@ fn native_select_get_value(
     // `WellKnownStrings::intern_all`, so we always intern unconditionally
     // rather than re-encoding the empty short-circuit at every call site.
     let value = elidex_form::select_get_value(ctx.host().dom(), entity);
-    let sid = ctx.vm.strings.intern(&value);
+    let sid = ctx.intern_utf16(&value.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }
 
@@ -564,7 +564,7 @@ fn native_select_set_value(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let target_sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let target = ctx.vm.strings.get_utf8(target_sid);
+    let target = elidex_plugin::DomString::from_units(ctx.get_u16(target_sid).to_vec());
     // HTML §4.10.7 value setter hoisted to elidex-form
     // (slot #11-tags-T1-v2-drift-hoist D-4).  Pre-PR semantics: only
     // options whose `selected` attribute is *removed* by the setter

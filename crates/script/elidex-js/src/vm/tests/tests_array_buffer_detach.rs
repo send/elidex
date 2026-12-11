@@ -127,7 +127,7 @@ fn detached_state_persists_across_unbind() {
 fn detached_entry_pruned_on_arraybuffer_gc() {
     // Hold no JS-side reference to the buffer so the next GC pass
     // can sweep it; the `detached_buffers` entry's ObjectId then
-    // becomes invalid, and the sweep tail in `gc/collect.rs` is
+    // becomes invalid, and the sweep tail in `gc/prune.rs` is
     // required to prune the membership so a recycled ObjectId slot
     // can't inherit a stale detach flag.
     let mut vm = Vm::new();

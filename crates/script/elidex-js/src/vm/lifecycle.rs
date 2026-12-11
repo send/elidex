@@ -231,7 +231,7 @@ impl Vm {
             // AND `reg === getRegistration()` across batches; clearing the brand
             // per-turn would instead break a retained wrapper (illegal receiver).
             // The GC sweep still prunes a brand entry if its wrapper `ObjectId`
-            // is ever collected (`gc/collect.rs`), a harmless backstop now that
+            // is ever collected (`gc/prune.rs`), a harmless backstop now that
             // the wrapper is retained.
             //
             // The SW WORKER-side per-dispatch event state above
@@ -271,7 +271,7 @@ impl Vm {
             // for-life leak: the GC keepalive seam keeps a binding
             // only per its liveness predicate (canonical statement =
             // `gc/keepalive.rs` `keepalive_survivors`), and the sweep
-            // (`gc/collect.rs`) prunes collected binding rows and
+            // (`gc/prune.rs`) prunes collected binding rows and
             // `retire_collected`s their registry entries — including
             // after a rebind, once the World is readable again (while
             // unbound, bindings are kept fail-safe).

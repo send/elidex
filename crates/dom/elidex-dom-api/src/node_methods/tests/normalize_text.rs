@@ -244,7 +244,7 @@ fn text_content_get_element_empty() {
     let r = GetTextContentNodeKind
         .invoke(div, &[], &mut session, &mut dom)
         .unwrap();
-    assert_eq!(r, JsValue::String(String::new()));
+    assert_eq!(r, JsValue::String(String::new().into()));
 }
 
 // -----------------------------------------------------------------------

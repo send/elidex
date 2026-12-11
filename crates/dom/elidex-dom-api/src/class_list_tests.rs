@@ -195,7 +195,7 @@ fn add_rejects_empty_token() {
     let err = CLASS_LIST_ADD
         .invoke(
             elem,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )
@@ -373,7 +373,7 @@ fn replace_rejects_invalid_token() {
         .invoke(
             elem,
             &[
-                JsValue::String(String::new()),
+                JsValue::String(String::new().into()),
                 JsValue::String("baz".into()),
             ],
             &mut session,
@@ -634,7 +634,7 @@ fn validate_token_empty_is_syntax_error() {
     let err = CLASS_LIST_ADD
         .invoke(
             elem,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )
@@ -648,7 +648,7 @@ fn contains_no_validate_empty() {
     let result = CLASS_LIST_CONTAINS
         .invoke(
             elem,
-            &[JsValue::String(String::new())],
+            &[JsValue::String(String::new().into())],
             &mut session,
             &mut dom,
         )
@@ -933,7 +933,10 @@ fn variadic_add_remove_run_update_steps_once() {
     CLASS_LIST_ADD
         .invoke(
             fresh,
-            &[JsValue::String("ok".into()), JsValue::String(String::new())],
+            &[
+                JsValue::String("ok".into()),
+                JsValue::String(String::new().into()),
+            ],
             &mut session,
             &mut dom,
         )

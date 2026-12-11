@@ -47,7 +47,7 @@ pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
             format!(
                 "{}={}",
                 percent_encode(&entry.name),
-                percent_encode(&entry.value)
+                percent_encode(&entry.value.to_scalar())
             )
         })
         .collect::<Vec<_>>()
@@ -169,7 +169,7 @@ pub fn build_form_submission(
                     .unwrap_or_default();
                 data.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value,
+                    value: value.into(),
                 });
             }
         }
@@ -251,7 +251,7 @@ pub struct FormDataEntry {
     /// The `name` attribute of the control.
     pub name: String,
     /// The value of the control.
-    pub value: String,
+    pub value: elidex_plugin::DomString,
 }
 
 /// Find the nearest `<form>` ancestor of an entity.
@@ -370,7 +370,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
                     .unwrap_or_else(|| "on".to_string());
                 entries.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value,
+                    value: value.into(),
                 });
             }
         }
@@ -402,7 +402,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             // selected file).
             entries.push(FormDataEntry {
                 name: fcs.name.clone(),
-                value: String::new(),
+                value: elidex_plugin::DomString::default(),
             });
         }
         _ => {
@@ -423,7 +423,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             // step 5.7 = the content attribute.)
             entries.push(FormDataEntry {
                 name: fcs.name.clone(),
-                value: fcs.value.clone(),
+                value: fcs.api_value(),
             });
         }
     }
@@ -498,7 +498,7 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
         .get::<&OutputDefaultValue>(entity)
         .map(|d| d.0.clone())
         .unwrap_or_default();
-    replace_children_with_text(dom, entity, &default_text);
+    replace_children_with_text(dom, entity, default_text);
 }
 
 /// Drop every child of `entity` and append a single fresh text node
@@ -512,7 +512,7 @@ fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
 /// stale and are pruned at the next GC sweep.  This matches the
 /// session-less mutation precedent (`update_pattern` /
 /// `dom.set_attribute` direct calls).
-fn replace_children_with_text(dom: &mut EcsDom, entity: Entity, text: &str) {
+fn replace_children_with_text(dom: &mut EcsDom, entity: Entity, text: elidex_plugin::DomString) {
     let children: Vec<Entity> = dom.children(entity);
     for child in children {
         let _ = dom.remove_child(entity, child);

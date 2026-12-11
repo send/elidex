@@ -8,7 +8,7 @@
 //! fragments.
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType, TextContent};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, Mutation, SessionCore};
 
 use crate::util::{escape_attr, escape_html};
@@ -22,6 +22,14 @@ use crate::util::{escape_attr, escape_html};
 const RAW_TEXT_ELEMENTS: &[&str] = &[
     "script", "style", "xmp", "iframe", "noembed", "noframes", "noscript",
 ];
+
+/// Shared script markup ingress. The isolated-surrogate markup facet of
+/// `#11-dom-text-code-unit-fidelity` closes in umbrella PR 4, which will
+/// pass a code point sequence into the parser here (PM 1633).
+#[must_use]
+pub fn parser_markup_input(markup: &elidex_plugin::DomString) -> std::borrow::Cow<'_, str> {
+    markup.to_scalar()
+}
 
 /// `element.innerHTML` setter — replaces children with parsed HTML.
 ///
@@ -50,7 +58,7 @@ impl DomApiHandler for SetInnerHtml {
         _dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let html = match args.first() {
-            Some(JsValue::String(s)) => s.clone(),
+            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
             _ => String::new(),
         };
         session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
@@ -80,7 +88,7 @@ impl DomApiHandler for InsertAdjacentHtml {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let position = match args.first() {
-            Some(JsValue::String(s)) => s.to_ascii_lowercase(),
+            Some(JsValue::String(s)) => s.to_scalar().to_ascii_lowercase(),
             _ => {
                 return Err(DomApiError::syntax_error(
                     "insertAdjacentHTML requires a position string",
@@ -88,7 +96,7 @@ impl DomApiHandler for InsertAdjacentHtml {
             }
         };
         let html = match args.get(1) {
-            Some(JsValue::String(s)) => s.clone(),
+            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
             _ => String::new(),
         };
 
@@ -147,7 +155,7 @@ impl DomApiHandler for GetInnerHtml {
 /// Serialize children of an entity to HTML using the default options
 /// (matches plain `innerHTML` / `outerHTML` getter behaviour — shadow
 /// roots are skipped to preserve encapsulation per WHATWG DOM §4.8).
-pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> String {
+pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> DomString {
     serialize_inner_html_with_options(entity, dom, &SerializeOptions::default())
 }
 
@@ -157,10 +165,10 @@ pub fn serialize_inner_html(entity: Entity, dom: &EcsDom) -> String {
 /// callers needing shadow visibility, the entity tag is serialized
 /// here and the inner content is routed through
 /// [`serialize_inner_html_with_options`] separately.
-pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> String {
-    let mut html = String::new();
+pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> DomString {
+    let mut html = Vec::new();
     serialize_node(entity, dom, &mut html, false, &SerializeOptions::default());
-    html
+    DomString::from_units(html)
 }
 
 /// Serialize an **arbitrary** node to its HTML-fragment markup, dispatching by
@@ -183,7 +191,7 @@ pub fn serialize_outer_html(entity: Entity, dom: &EcsDom) -> String {
 ///   serializes as the markup of its children — the empty string when it has
 ///   none.
 #[must_use]
-pub fn serialize_node_to_string(entity: Entity, dom: &EcsDom) -> String {
+pub fn serialize_node_to_string(entity: Entity, dom: &EcsDom) -> DomString {
     use elidex_ecs::NodeKind;
     match dom.node_kind(entity) {
         // No tag of their own → serialize the markup of their children.
@@ -237,8 +245,8 @@ pub fn serialize_inner_html_with_options(
     entity: Entity,
     dom: &EcsDom,
     opts: &SerializeOptions,
-) -> String {
-    let mut html = String::new();
+) -> DomString {
+    let mut html = Vec::new();
     emit_own_shadow_root_if_needed(entity, dom, &mut html, opts);
     let raw_text = dom
         .world()
@@ -249,7 +257,7 @@ pub fn serialize_inner_html_with_options(
     for child in dom.children_iter(serialization_children_root(entity, dom)) {
         serialize_node(child, dom, &mut html, raw_text, opts);
     }
-    html
+    DomString::from_units(html)
 }
 
 /// The node whose children the HTML fragment serialization algorithm
@@ -301,7 +309,7 @@ fn shadow_root_should_emit(
 fn emit_own_shadow_root_if_needed(
     entity: Entity,
     dom: &EcsDom,
-    html: &mut String,
+    html: &mut Vec<u16>,
     opts: &SerializeOptions,
 ) {
     let Some(sr) = dom.get_shadow_root(entity) else {
@@ -322,23 +330,26 @@ fn emit_shadow_root_template(
     sr: Entity,
     sr_component: &elidex_ecs::ShadowRoot,
     dom: &EcsDom,
-    html: &mut String,
+    html: &mut Vec<u16>,
     opts: &SerializeOptions,
 ) {
-    html.push_str("<template shadowrootmode=\"");
-    html.push_str(match sr_component.mode {
-        elidex_ecs::ShadowRootMode::Open => "open",
-        elidex_ecs::ShadowRootMode::Closed => "closed",
-    });
-    html.push('"');
+    html.extend("<template shadowrootmode=\"".encode_utf16());
+    html.extend(
+        (match sr_component.mode {
+            elidex_ecs::ShadowRootMode::Open => "open",
+            elidex_ecs::ShadowRootMode::Closed => "closed",
+        })
+        .encode_utf16(),
+    );
+    html.push(u16::from(b'"'));
     if sr_component.delegates_focus {
-        html.push_str(" shadowrootdelegatesfocus=\"\"");
+        html.extend(" shadowrootdelegatesfocus=\"\"".encode_utf16());
     }
     if sr_component.clonable {
-        html.push_str(" shadowrootclonable=\"\"");
+        html.extend(" shadowrootclonable=\"\"".encode_utf16());
     }
     if sr_component.serializable {
-        html.push_str(" shadowrootserializable=\"\"");
+        html.extend(" shadowrootserializable=\"\"".encode_utf16());
     }
     // `shadowrootslotassignment` is an enumerated declarative attribute
     // (manual / named) that the parser hook honours; omit for the
@@ -347,19 +358,19 @@ fn emit_shadow_root_template(
         sr_component.slot_assignment,
         elidex_ecs::SlotAssignmentMode::Manual
     ) {
-        html.push_str(" shadowrootslotassignment=\"manual\"");
+        html.extend(" shadowrootslotassignment=\"manual\"".encode_utf16());
     }
-    html.push('>');
+    html.push(u16::from(b'>'));
     for child in dom.children_iter(sr) {
         serialize_node(child, dom, html, false, opts);
     }
-    html.push_str("</template>");
+    html.extend("</template>".encode_utf16());
 }
 
 fn serialize_node(
     entity: Entity,
     dom: &EcsDom,
-    html: &mut String,
+    html: &mut Vec<u16>,
     in_raw_text: bool,
     opts: &SerializeOptions,
 ) {
@@ -371,9 +382,9 @@ fn serialize_node(
     // (called for every Element below).
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
         if in_raw_text {
-            html.push_str(&tc.0);
+            html.extend(tc.0.units());
         } else {
-            html.push_str(&escape_html(&tc.0));
+            escape_html(&tc.0, html);
         }
         return;
     }
@@ -383,9 +394,9 @@ fn serialize_node(
     // `TextContent`/`TagType`) would fall through to the child loop and
     // vanish from inner/outer serialization.
     if let Ok(comment) = dom.world().get::<&elidex_ecs::CommentData>(entity) {
-        html.push_str("<!--");
-        html.push_str(&comment.0);
-        html.push_str("-->");
+        html.extend("<!--".encode_utf16());
+        html.extend(comment.0.units());
+        html.extend("-->".encode_utf16());
         return;
     }
     // HTML §13.3 DocumentType: `<!DOCTYPE ` + name + `>`. This is the COMPLETE
@@ -393,14 +404,14 @@ fn serialize_node(
     // name (public/system identifiers are never serialized by §13.3; emitting
     // them is XML serialization, deferred to `#11-domparser-xml-real-parsing`).
     if let Ok(doctype) = dom.world().get::<&elidex_ecs::DocTypeData>(entity) {
-        html.push_str("<!DOCTYPE ");
-        html.push_str(&doctype.name);
-        html.push('>');
+        html.extend("<!DOCTYPE ".encode_utf16());
+        html.extend(doctype.name.encode_utf16());
+        html.push(u16::from(b'>'));
         return;
     }
     if let Ok(tag) = dom.world().get::<&TagType>(entity) {
-        html.push('<');
-        html.push_str(&tag.0);
+        html.push(u16::from(b'<'));
+        html.extend(tag.0.encode_utf16());
         // HTML §13.3 "Serializing HTML fragments": if the node's *is
         // value* is non-null and the element has no `is` attribute in
         // its attribute list, append ` is="..."` (the spec places this
@@ -420,9 +431,9 @@ fn serialize_node(
         {
             if let Some(is_value) = ce.is_value() {
                 if !dom.has_attribute(entity, "is") {
-                    html.push_str(" is=\"");
-                    html.push_str(&escape_attr(is_value));
-                    html.push('"');
+                    html.extend(" is=\"".encode_utf16());
+                    html.extend(escape_attr(is_value).encode_utf16());
+                    html.push(u16::from(b'"'));
                 }
             }
         }
@@ -433,14 +444,14 @@ fn serialize_node(
                 if !is_safe_attr_name(name) {
                     continue;
                 }
-                html.push(' ');
-                html.push_str(name);
-                html.push_str("=\"");
-                html.push_str(&escape_attr(value));
-                html.push('"');
+                html.push(u16::from(b' '));
+                html.extend(name.encode_utf16());
+                html.extend("=\"".encode_utf16());
+                html.extend(escape_attr(value).encode_utf16());
+                html.push(u16::from(b'"'));
             }
         }
-        html.push('>');
+        html.push(u16::from(b'>'));
         if VOID_ELEMENTS.contains(&tag.0.as_str()) {
             return;
         }
@@ -451,9 +462,9 @@ fn serialize_node(
         for child in dom.children_iter(serialization_children_root(entity, dom)) {
             serialize_node(child, dom, html, child_raw_text, opts);
         }
-        html.push_str("</");
-        html.push_str(&tag.0);
-        html.push('>');
+        html.extend("</".encode_utf16());
+        html.extend(tag.0.encode_utf16());
+        html.push(u16::from(b'>'));
         return;
     }
     for child in dom.children_iter(entity) {

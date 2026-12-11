@@ -656,7 +656,7 @@ fn setter_step_order() {
     assert!(sel.is_empty());
 }
 
-fn text_data(t: &Tree, n: Entity) -> String {
+fn text_data(t: &Tree, n: Entity) -> elidex_plugin::DomString {
     t.dom
         .world()
         .get::<&elidex_ecs::TextContent>(n)

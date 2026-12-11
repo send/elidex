@@ -30,31 +30,8 @@
 //! was the one in the window); the placement itself is witnessed by these
 //! cells failing on the pre-fix code.
 
-use crate::vm::{JsValue, Vm, VmError, VmInner};
-
-/// Arm one collection at the `k`-th `alloc_object` of the next evaluation.
-fn arm_gc_at_alloc(vm: &mut Vm, k: usize) {
-    assert!(k >= 1);
-    if k == 1 {
-        vm.inner.force_gc_before_next_alloc = true;
-    } else {
-        // alloc i (1-based) collects iff (i-1)·E + E >= k·E, i.e. i >= k.
-        vm.inner.gc_bytes_since_last = 0;
-        vm.inner.gc_threshold = k * VmInner::object_alloc_estimate();
-    }
-}
-
-/// True once the armed collection has run.
-fn armed_gc_fired(vm: &Vm, k: usize) -> bool {
-    if k == 1 {
-        !vm.inner.force_gc_before_next_alloc
-    } else {
-        // `collect_garbage` resets the threshold to at least 32768 (the
-        // inline floor in `vm/gc/collect.rs`; not shared here so this fix
-        // does not touch that >1000-line file).
-        vm.inner.gc_threshold >= 32768
-    }
-}
+use super::{arm_gc_at_alloc, armed_gc_fired, POOL};
+use crate::vm::{JsValue, Vm, VmError};
 
 /// Evaluate `setup`, arm a collection at the `k`-th allocation, evaluate `expr`.
 fn eval_with_gc_at(setup: &str, k: usize, expr: &str) -> (Vm, Result<JsValue, VmError>) {
@@ -143,11 +120,9 @@ fn assert_global_number(vm: &Vm, name: &str, expected: f64, what: &str) {
     );
 }
 
-const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return pool.pop() }; ";
-
 /// `push_js_call_frame` generator branch: the receiver of a generator method
 /// call is dropped from the stack (`truncate(cleanup_base)`) and is then held
-/// only by the initial frame's `this_value`.
+/// only by the initial frame's `this_env`.
 #[test]
 fn generator_method_receiver_survives_generator_allocation() {
     let setup = format!("{POOL} pool.push({{tag: 7, *m() {{ return this.tag }} }});");
@@ -415,7 +390,7 @@ fn async_awaited_object_survives_await_promise_allocation() {
 /// `actual_args` and the frame's `stack_slice` and a drain-before-alloc order
 /// is hidden behind the `actual_args` push (and vice versa).  The receiver
 /// is the value that is held only by the VM stack below `base` (it leaves
-/// the stack at `truncate(cleanup_base)` and then sits in `this_value`), so
+/// the stack at `truncate(cleanup_base)` and then sits in `this_env`), so
 /// it is what makes the cell sensitive to the drain order.  Each object is
 /// reachable only through the call (`mk()` for all three).
 ///

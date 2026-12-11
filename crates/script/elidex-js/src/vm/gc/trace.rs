@@ -126,7 +126,7 @@ pub(super) fn trace_work_list(
     // AbortSignal / IndexedDB.  The `websocket_states` /
     // `event_source_states` side-stores carry no `ObjectId` fields now,
     // so they are no longer threaded into the mark phase — only the
-    // sweep phase in `collect.rs` still prunes their dead entries.)
+    // sweep phase in `gc/prune.rs` still prunes their dead entries.)
     // D-16 `#11-wasm-vm` — WebAssembly side-store fan-out.  Instance arms
     // mark `module_id` (always set) + `exports_id` if `Some` so the
     // parent Module + cached exports namespace survive while the
@@ -254,8 +254,13 @@ pub(super) fn trace_work_list(
                 for &uv_id in fo.upvalue_ids.iter() {
                     mark_upvalue(uv_id, upvalues, uv_marks, obj_marks, work);
                 }
-                if let Some(ct) = fo.captured_this {
-                    mark_value(ct, obj_marks, work);
+                if let Some(env) = fo.this_env {
+                    mark_object(env.object_id(), obj_marks, work);
+                }
+            }
+            ObjectKind::ThisEnvironment(record) => {
+                if let Some(v) = record.traced_value() {
+                    mark_value(v, obj_marks, work);
                 }
             }
             ObjectKind::BoundFunction {

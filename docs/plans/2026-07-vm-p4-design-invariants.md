@@ -72,7 +72,7 @@ for parse-time rejections (dec. 15). Earlier drafts of this invariant said "must
 `CompileError`"; that contradicted dec. 5 and Slice 0a shipped the contradiction before the gate
 caught it. **Explicit carve-out**:
 asserts that encode **ISA/bytecode-format invariants** (jump-offset and operand-width bounds —
-`compiler/function.rs:194/222/239`, `stmt.rs:614` (⚠ *at HEAD c032379d — the switch default-jump i16 assert, `stmt.rs:808` at `f7d9b5ce`*) — all genuine i16/u16 range asserts) **stay as
+one site since R-JS-1, `FunctionCompiler::patch_jump_to` (`compiler/function.rs`), which every jump patch goes through; before it `compiler/function.rs:194/222/239`, `stmt.rs:614` (⚠ *at HEAD c032379d — the switch default-jump i16 assert, `stmt.rs:808` at `f7d9b5ce`*) — all genuine i16/u16 range asserts) **stay as
 `assert!`** per
 [[feedback_compiler_asserts_are_isa_invariants]], which directs that "assert → Result" findings on
 those sites be declined with a pointer to that memo. R2 round-2 review flagged that some of these

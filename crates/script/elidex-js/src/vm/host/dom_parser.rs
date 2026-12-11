@@ -272,7 +272,8 @@ fn native_dom_parser_parse_from_string(
     // Resolve the markup to an owned String first — the string-pool
     // borrow conflicts with the `&mut EcsDom` borrow held inside
     // `with_session_and_dom`.
-    let markup = ctx.vm.strings.get_utf8(markup_sid);
+    let input = elidex_plugin::DomString::from_units(ctx.get_u16(markup_sid).to_vec());
+    let markup = elidex_dom_api::element::parser_markup_input(&input);
     // HTML §8.5.1 step 2: the new Document's URL is the URL of the CALLER
     // document, used as the base-URL fallback when the markup has no
     // `<base href>`. Read the bound document's current URL from the VM
@@ -388,6 +389,6 @@ fn native_xml_serializer_serialize_to_string(
     // round-trips to real markup, not concatenated text); a Comment as
     // `<!--data-->`; character data as the escaped text serialization.
     let serialized = elidex_dom_api::serialize_node_to_string(entity, dom);
-    let sid = strings.intern(&serialized);
+    let sid = strings.intern_utf16(&serialized.units().collect::<Vec<_>>());
     Ok(JsValue::String(sid))
 }

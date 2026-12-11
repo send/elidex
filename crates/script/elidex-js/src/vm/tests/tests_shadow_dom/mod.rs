@@ -114,10 +114,9 @@ fn registry_dispatched_live_slot_reader_prepares_at_the_midpoint() {
             let [published, shared] = dom.slot_reader_work_fixture();
             assert_eq!(after - before, published - installs);
             assert_eq!(shared, temporary);
-            Ok(ApiValue::String(format!(
-                "{}:{before}:{after}:{shared}",
-                members.len()
-            )))
+            Ok(ApiValue::String(
+                format!("{}:{before}:{after}:{shared}", members.len()).into(),
+            ))
         }
     }
 

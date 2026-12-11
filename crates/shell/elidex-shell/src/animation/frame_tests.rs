@@ -358,6 +358,7 @@ fn running_and_paused_documents() -> (PipelineResult, Instant, Entity, Entity, E
     let origin = clock(&mut p);
     let a = p.dom.query_by_tag("div")[0];
     let second = p.dom.create_document_node();
+    p.dom.set_document_visibility(second, true);
     let b = p.dom.create_element_with_owner(
         "div",
         elidex_ecs::Attributes::default(),
@@ -701,6 +702,7 @@ fn adoption_retires_the_original_effect_before_the_new_document_can_start_it() {
     let origin = clock(&mut p);
     let original_document = p.document;
     let new_document = p.dom.create_document_node();
+    p.dom.set_document_visibility(new_document, true);
     p.dom
         .world_mut()
         .insert(
@@ -826,6 +828,7 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
         Some(3.0)
     );
     let other = pipeline.dom.create_document_node();
+    pipeline.dom.set_document_visibility(other, true);
     pipeline.document = other;
     super::frame::initialize_document_animations(&mut pipeline);
     pipeline.clear_document_animations();

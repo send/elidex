@@ -6,6 +6,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use super::frame::ThisEnvId;
+
 // Coroutine runtime types live in `coroutine_types.rs` (split out to keep
 // this file under the 1000-line convention).  Re-exported here so the
 // ObjectKind variants + external callers resolve them via `value::` paths.
@@ -584,8 +586,11 @@ pub struct FunctionObject {
     pub this_mode: ThisMode,
     /// Function name (for stack traces / `.name` property).
     pub name: Option<StringId>,
-    /// For arrow functions: the lexical `this` captured at closure-creation time.
-    pub captured_this: Option<JsValue>,
+    /// For an arrow that observes the this-environment (the compiler's
+    /// `CompiledFunction::observes_this_environment`): the handle of the
+    /// enclosing function's record, boxed at closure creation and shared
+    /// with that frame.  `None` for every other function.
+    pub this_env: Option<ThisEnvId>,
 }
 
 /// How `this` is bound for a function.
@@ -655,7 +660,7 @@ pub struct JsCalleeInfo {
     pub func_id: FuncId,
     pub upvalue_ids: Arc<[UpvalueId]>,
     pub this_mode: ThisMode,
-    pub captured_this: Option<JsValue>,
+    pub this_env: Option<ThisEnvId>,
     /// The closure JS object being invoked. Carried so
     /// `push_js_call_frame` can derive `CallFrame::home_class` from
     /// the closure's `is_class_ctor` flag without an extra trailing

@@ -29,9 +29,8 @@
 //! `call_internal` named in each cell.  Each cell first evaluates the same
 //! `expr` without a collection to pin the expected value.
 
+use super::POOL;
 use crate::vm::{JsValue, Vm, VmError};
-
-const POOL: &str = "globalThis.pool = []; globalThis.mk = function () { return pool.pop() }; ";
 
 /// Evaluate `setup` then `expr` in a fresh VM; when `gc`, place one
 /// collection at the first allocation of `expr`.

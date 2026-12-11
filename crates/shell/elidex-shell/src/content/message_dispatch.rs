@@ -318,15 +318,35 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             );
             event.bubbles = true;
             event.cancelable = false;
-            state.pipeline.runtime.set_visibility(visible);
-            for (_, child) in state.iframes.iter_mut() {
-                if let super::iframe::IframeHandle::OutOfProcess(child) = &child.handle {
-                    let _ = child.channel.send(
-                        super::iframe::BrowserToIframe::AncestorRenderingEligible(visible),
-                    );
+            state.system_visible = visible;
+            let changed = state
+                .pipeline
+                .dom
+                .set_document_visibility(state.pipeline.document, visible);
+            for (&entity, child) in state.iframes.iter_mut() {
+                if !child.is_current(&state.pipeline.dom, entity) {
+                    continue;
+                }
+                match &mut child.handle {
+                    super::iframe::IframeHandle::InProcess(ip) => {
+                        ip.pipeline
+                            .dom
+                            .set_document_visibility(ip.pipeline.document, visible);
+                    }
+                    super::iframe::IframeHandle::OutOfProcess(child) => {
+                        let _ =
+                            child
+                                .channel
+                                .send(super::iframe::BrowserToIframe::VisibilityChanged {
+                                    generation: child.generation,
+                                    visible,
+                                });
+                    }
                 }
             }
-            state.pipeline.dispatch_event(&mut event);
+            if changed {
+                state.pipeline.dispatch_event(&mut event);
+            }
             state.re_render();
             state.send_display_list();
         }
