@@ -2,8 +2,9 @@
 //!
 //! Split into cohesive submodules:
 //! - [`mutation`] — relinking mutations (`append_child` / `insert_before` /
-//!   `replace_child` / `remove_child`), DOM §4.5 `adopt`, and their
+//!   `replace_child` / `remove_child`) and their
 //!   `MutationEvent` fire sites.
+//! - [`adoption`] — DOM §4.5 adoption and node-document propagation.
 //! - [`teardown`] — subtree destruction / despawn (`destroy_entity` /
 //!   `despawn_subtree`) and the HTML §13.4 fragment-build frame.
 //! - [`navigation`] — parent / child / sibling accessors, element-filtered and
@@ -16,6 +17,7 @@
 //! `pub(super)`, which from here resolves to the `dom` module).
 
 mod admission;
+mod adoption;
 mod membership;
 mod mutation;
 pub use mutation::FragmentInsertion;
