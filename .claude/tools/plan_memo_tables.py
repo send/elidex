@@ -450,8 +450,8 @@ def attributed_to_other(field, rid):
     kind) -- with nothing between them but dash punctuation and emphasis.
     Until PR #510 R20 the slug form did not match, so the field was read as
     the row's OWN declaration: kind umbrella, no `UMBRELLA-MARK` attribution
-    finding, a pointer row inside the census, exit 0.  The self-test carries
-    both directions -- a field that merely MENTIONS a sibling ("Unlike Slice
+    finding, a pointer row inside the census, exit 0.  Both directions
+    matter -- a field that merely MENTIONS a sibling ("Unlike Slice
     7z, **UMBRELLA, not a terminal unit.**") is self-declaring and must not
     attribute.  The FIRST marker occurrence decides: a field that declares
     itself and then says a sibling "is not it" is self-declaring, and a later

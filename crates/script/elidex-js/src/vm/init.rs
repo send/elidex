@@ -76,7 +76,7 @@ impl Vm {
     /// takes an explicit `engine_mode`, so leaving it `pub` would let a production
     /// embedder select [`EngineMode::BrowserCore`] / [`EngineMode::App`] for a
     /// worker realm and create the same no-storage realm the test-only gate on
-    /// [`Vm::new_with_mode`] prevents on the main thread (a core session is
+    /// `Vm::new_with_mode` prevents on the main thread (a core session is
     /// contracted to expose `elidex.storage`, design §14.4.3). Restricting it to the
     /// crate keeps mode selection by-construction-safe: the only in-crate caller
     /// (`vm/worker_thread.rs`, driven by `vm/host/worker.rs`) threads the
@@ -127,7 +127,7 @@ impl Vm {
     /// [`Vm::new_worker`], the explicit `engine_mode` is restricted to the crate so
     /// a production embedder cannot select [`EngineMode::BrowserCore`] /
     /// [`EngineMode::App`] for a SW realm and create the no-storage realm the
-    /// test-only gate on [`Vm::new_with_mode`] prevents on the main thread. The
+    /// test-only gate on `Vm::new_with_mode` prevents on the main thread. The
     /// public SW spawn entry (`sw_thread::sw_thread_main`) hard-derives
     /// `BrowserCompat` (a SW has no parent VM to inherit from); the explicit-mode
     /// parameter here is exercised only by the crate-internal `run_service_worker`
@@ -282,6 +282,8 @@ impl Vm {
                 character_data_prototype: None,
                 #[cfg(feature = "engine")]
                 text_prototype: None,
+                #[cfg(feature = "engine")]
+                cdata_section_prototype: None,
                 #[cfg(feature = "engine")]
                 document_type_prototype: None,
                 #[cfg(feature = "engine")]

@@ -1,6 +1,7 @@
 """Readers for `.github/workflows/ci.yml` and `mise.toml` (slice A-iii; python-pin PR-1).
 
-Used only by `test_python_suites_ci.py`. `ci.yml` is read as text (no stdlib YAML parser exists
+Used only by `test_python_suites_ci.py` (which also pins the `changes` job and the path-filter file,
+`gate_problems`, and the record of the real dorny run, `e4_problems`). `ci.yml` is read as text (no stdlib YAML parser exists
 on any version): the YAML reader models a stated subset and raises `ReaderError` naming the line
 on anything else inside the regions it reads; its grammar is stated on the reader. `mise.toml` is
 read with `tomllib`, which every interpreter the driver admits has. Not a set member, no tests,
@@ -9,6 +10,7 @@ no entry point.
 
 from __future__ import annotations
 
+import datetime
 import re
 import tomllib
 
@@ -424,8 +426,7 @@ def driver_step_index(job):
             isinstance(st, YMap)
             and "run" in st
             and not set(st) - DRIVER_STEP_KEYS
-            and isinstance(st["run"], YScalar)
-            and st["run"].style in ("plain", "quoted")
+            and _plain(st["run"])
             and driver_is_command(st["run"])
         ):
             return i
@@ -497,7 +498,7 @@ def setup_problems(job, di):
         problems.append("the actions/setup-python `with` is not exactly the one key %s" % PIN_FILE_INPUT)
     else:
         val = with_[PIN_FILE_INPUT]
-        if not (isinstance(val, YScalar) and val.style in ("plain", "quoted") and str(val) == PIN_FILE):
+        if not (_plain(val) and str(val) == PIN_FILE):
             problems.append("%s is not exactly the scalar %s" % (PIN_FILE_INPUT, PIN_FILE))
     return problems
 
@@ -535,42 +536,254 @@ def tools_problems(text):
 
 
 TOOLS_TEST_RUN = "bash " + DRIVER_REL
-CI_TASK_KEYS = {"description", "depends"}
+CI_RUN_TASK = "ci-run"
+CI_RUN = "bash scripts/ci-lock.sh mise run " + CI_RUN_TASK
+CI_TASK_KEYS = {"description", "run"}
+# `ci-full` is `ci` with the scope decision fixed: the same `run`, plus the one env entry.
+CI_FULL_TASK_KEYS = {"description", "env", "run"}
+CI_FULL_ENV = {"ELIDEX_CI_SCOPE": "full"}
+# The members of the graph task: the two ungated tasks and the gated half's entry. No `depends_post`: the
+# sweep is the `run` of `ci-rust` (inside the lock, after the cargo tasks), not a task after the graph.
+CI_RUN_TASK_KEYS = {"description", "depends", "hide"}
+CI_RUN_REQUIRED = ("tools-test", "trip-wires", "ci-gated")
+CI_GATED_TASK_KEYS = {"description", "hide", "run"}
+CI_GATED_RUN = "bash scripts/ci-scope.sh"
+CI_RUST_TASK_KEYS = {"description", "hide", "depends", "wait_for", "run"}
+CI_RUST_RUN = "bash scripts/ci-sweep.sh"
+CI_RUST_WAIT_FOR = ["deny"]
 TOOLS_TEST_TASK_KEYS = {"description", "run"}
+# The mise release the graph's nested `mise run`, `depends`, `wait_for` and the SIGTERM sent on a
+# failure were measured on (plan docs/plans/2026-12-scoped-local-ci-pr-b-local-scope.md, 4.4, E1). A PR
+# that raises it measures those again on the new release (E1 (d), (e), (e2), (e3), (f)) and says so in its
+# body.
+MISE_MIN_VERSION = "2026.12.5"
+
+
+def _str_list(value):
+    """True when `value` is a list of strings (the shape of a mise `depends` / `wait_for`)."""
+    return isinstance(value, list) and all(isinstance(d, str) for d in value)
+
+
+def _task_table(tasks, name, allowed, problems, run=None):
+    """`tasks[name]` when it is a table, else None; each defect is appended: a key outside `allowed`, and
+    (when `run` is given) a `run` that is not exactly `run`."""
+    t = tasks.get(name)
+    label = "[tasks.%s]" % name
+    if not isinstance(t, dict):
+        problems.append("%s is not a table" % label)
+        return None
+    for k in sorted(set(t) - allowed):
+        problems.append("%s has key %r outside %s" % (label, k, sorted(allowed)))
+    if run is not None and t.get("run") != run:
+        problems.append("%s.run is not the string %r" % (label, run))
+    return t
 
 
 def mise_problems(text):
-    """Q4 / N7 over parsed `mise.toml`: `[tasks.ci]` and `[tasks.tools-test]`.
+    """Q4 / N7 / N9 over parsed `mise.toml`: the path `[tasks.ci]` -> `[tasks.ci-run]` ->
+    `[tasks.tools-test]`, and the tasks the scoped local CI adds around it.
 
-    `tasks` is a table; `tasks.ci` a table with keys within CI_TASK_KEYS whose `depends` is a list
-    of strings containing "tools-test"; `tasks.tools-test` a table with keys within
-    TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`, `dir` and any future key are
-    red, naming it -- mise would skip a task on unchanged `sources`) whose `run` is exactly
-    TOOLS_TEST_RUN. A TOML syntax error is one problem naming tomllib's message. The install
-    settings are not this reader's (the T5 member asserts them, W2)."""
+    `min_version` is the string MISE_MIN_VERSION. `tasks` is a table; `tasks.ci` a table with keys
+    within CI_TASK_KEYS whose `run` is exactly CI_RUN (the lock wrapper running `mise run ci-run`: a
+    `ci` that keeps `depends`, names another task, skips the wrapper or passes `--lock-file` is red);
+    `tasks.ci-full` a table with keys within CI_FULL_TASK_KEYS, the same `run`, and `env` exactly
+    CI_FULL_ENV (a second graph, or any other value, is red); `tasks[CI_RUN_TASK]` a table with keys
+    within CI_RUN_TASK_KEYS (so no `depends_post`) whose `depends` is a list of strings containing
+    CI_RUN_REQUIRED -- the task CI_RUN names and the table checked come from the one constant;
+    `tasks.ci-gated` a table with keys within CI_GATED_TASK_KEYS whose `run` is exactly CI_GATED_RUN;
+    `tasks.ci-rust` a table with keys within CI_RUST_TASK_KEYS, `run` exactly CI_RUST_RUN, `wait_for`
+    exactly CI_RUST_WAIT_FOR and `depends` a non-empty list of strings (its members are not pinned: a
+    member removed only makes the local net coarser); `tasks.tools-test` a table with keys within
+    TOOLS_TEST_TASK_KEYS (an allowlist: `sources`, `outputs`, `env`, `dir` and any future key are red,
+    naming it -- mise would skip a task on unchanged `sources`) whose `run` is exactly TOOLS_TEST_RUN.
+    The remaining step of the path -- the launcher and wrapper running their command and returning its
+    status -- is not visible in TOML; `scripts/test_ci_lock.py` (T2, T7) holds it. A TOML syntax error
+    is one problem naming tomllib's message. The install settings are not this reader's (the T5 member
+    asserts them, W2)."""
     try:
         doc = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         return ["mise.toml does not parse: %s" % e]
+    problems = []
+    if doc.get("min_version") != MISE_MIN_VERSION:
+        problems.append("mise.toml `min_version` is not the string %r (a table form or another value is red)" % MISE_MIN_VERSION)
     tasks = doc.get("tasks")
     if not isinstance(tasks, dict):
-        return ["[tasks] is not a table"]
-    problems = []
-    ci = tasks.get("ci")
-    if not isinstance(ci, dict):
-        problems.append("[tasks.ci] is not a table")
-    else:
-        for k in sorted(set(ci) - CI_TASK_KEYS):
-            problems.append("[tasks.ci] has key %r outside %s" % (k, sorted(CI_TASK_KEYS)))
-        deps = ci.get("depends")
-        if not (isinstance(deps, list) and all(isinstance(d, str) for d in deps) and "tools-test" in deps):
-            problems.append('[tasks.ci].depends is not a list of strings containing "tools-test"')
-    tt = tasks.get("tools-test")
-    if not isinstance(tt, dict):
-        problems.append("[tasks.tools-test] is not a table")
-    else:
-        for k in sorted(set(tt) - TOOLS_TEST_TASK_KEYS):
-            problems.append("[tasks.tools-test] has key %r outside %s" % (k, sorted(TOOLS_TEST_TASK_KEYS)))
-        if tt.get("run") != TOOLS_TEST_RUN:
-            problems.append("[tasks.tools-test].run is not the string %r" % TOOLS_TEST_RUN)
+        return problems + ["[tasks] is not a table"]
+    _task_table(tasks, "ci", CI_TASK_KEYS, problems, run=CI_RUN)
+    full = _task_table(tasks, "ci-full", CI_FULL_TASK_KEYS, problems, run=CI_RUN)
+    if full is not None and full.get("env") != CI_FULL_ENV:
+        problems.append("[tasks.ci-full].env is not exactly %r" % CI_FULL_ENV)
+    name = "[tasks.%s]" % CI_RUN_TASK
+    cr = _task_table(tasks, CI_RUN_TASK, CI_RUN_TASK_KEYS, problems)
+    if cr is not None:
+        deps = cr.get("depends")
+        if not (_str_list(deps) and all(r in deps for r in CI_RUN_REQUIRED)):
+            problems.append("%s.depends is not a list of strings containing %s" % (name, ", ".join('"%s"' % r for r in CI_RUN_REQUIRED)))
+    _task_table(tasks, "ci-gated", CI_GATED_TASK_KEYS, problems, run=CI_GATED_RUN)
+    rust = _task_table(tasks, "ci-rust", CI_RUST_TASK_KEYS, problems, run=CI_RUST_RUN)
+    if rust is not None:
+        if rust.get("wait_for") != CI_RUST_WAIT_FOR:
+            problems.append("[tasks.ci-rust].wait_for is not exactly %r" % CI_RUST_WAIT_FOR)
+        deps = rust.get("depends")
+        if not (_str_list(deps) and deps):
+            problems.append("[tasks.ci-rust].depends is not a non-empty list of strings")
+    _task_table(tasks, "tools-test", TOOLS_TEST_TASK_KEYS, problems, run=TOOLS_TEST_RUN)
     return problems
+
+
+# ---------------------------------------------------------------------------------------------
+# The path filter: the `changes` job, the gated jobs, `.github/ci-paths.yml` (plan of record:
+# docs/plans/2026-12-scoped-local-ci-pr-a-filter-file-complement.md, 4.5).
+
+# The jobs a `changes` output gates (job -> output) and the jobs that run unconditionally. Every job of
+# ci.yml is `changes`, `ci-result`, one of these, or red: a new job is classified before it can merge.
+GATES = {"check": "rust", "feature-profiles": "rust", "deny": "config"}
+UNGATED = ("trip-wires", "tools")
+FILTER_FILE = ".github/ci-paths.yml"
+CHANGES_JOB = "changes"
+# The job-level keys of `changes`: a job-level `if:` or `continue-on-error` would skip every gated job
+# while `ci-result` stays green, so no other key is accepted.
+CHANGES_JOB_KEYS = {"name", "runs-on", "outputs", "steps"}
+DORNY_USES = re.compile(r"dorny/paths-filter@([0-9a-f]{40})")
+E4_RECORD_KEYS = {"sha", "tag", "run_id", "date", "log_sha", "observed", "info_newline"}
+
+
+def _gate_if(output):
+    return "needs.changes.outputs.%s == 'true' || github.event_name == 'push'" % output
+
+
+def _plain(v):
+    return isinstance(v, YScalar) and v.style in ("plain", "quoted")
+
+
+DORNY_PREFIX = "dorny/paths-filter@"
+
+
+def _dorny_match(step):
+    return DORNY_USES.fullmatch(str(step["uses"]))
+
+
+def dorny_sha(text):
+    """The commit SHA of the `changes` job's `dorny/paths-filter` step, or None when it is not
+    exactly `dorny/paths-filter@<40 lowercase hex>`."""
+    try:
+        job = Workflow(text).job(CHANGES_JOB)
+    except ReaderError:
+        return None
+    steps = job.get("steps") if isinstance(job, YMap) else None
+    if not isinstance(steps, YSeq):
+        return None
+    for st in steps:
+        if isinstance(st, YMap) and str(st.get("uses", "")).startswith(DORNY_PREFIX):
+            m = _dorny_match(st)
+            return m.group(1) if m else None
+    return None
+
+
+def _changes_problems(job):
+    out = []
+    for k in sorted(set(job) - CHANGES_JOB_KEYS):
+        out.append("changes: job-level key %r is outside %s" % (k, sorted(CHANGES_JOB_KEYS)))
+    steps = job.get("steps")
+    if not isinstance(steps, YSeq) or len(steps) != 2 or not all(isinstance(s, YMap) for s in steps):
+        return out + ["changes: `steps` is not exactly two steps (checkout, dorny/paths-filter)"]
+    first, second = steps
+    if set(first) != {"uses"} or not str(first["uses"]).startswith("actions/checkout@"):
+        out.append("changes: step 1 is not exactly `uses: actions/checkout@...`")
+    if set(second) != {"uses", "id", "with"}:
+        out.append("changes: step 2 keys are not exactly uses, id, with")
+        return out
+    if _dorny_match(second) is None:
+        out.append("changes: step 2 `uses` is not `dorny/paths-filter@<40 lowercase hex commit SHA>`: %r" % str(second["uses"]))
+    if str(second["id"]) != "filter":
+        out.append("changes: step 2 `id` is not `filter`")
+    with_ = second["with"]
+    if not isinstance(with_, YMap) or set(with_) != {"filters"}:
+        out.append("changes: `with` keys are not exactly `filters`")
+    elif not (isinstance(with_["filters"], YScalar) and with_["filters"].style == "plain" and str(with_["filters"]) == FILTER_FILE):
+        out.append("changes: `filters` is not the plain scalar %s (an inline list is red)" % FILTER_FILE)
+    return out
+
+
+def gate_problems(text, filter_text):
+    """G1 (shape: steps, SHA form, `with`, `outputs`), G2 (every job classified; each gated job's
+    `needs` and `if` exact; ungated jobs have neither) and G3 (the filter file's keys equal the gate
+    outputs), over ci.yml's text and the filter file's text. The SHA's agreement with the record of
+    the real run is `e4_problems`."""
+    try:
+        wf = Workflow(text)
+    except ReaderError as e:
+        return ["ci.yml: %s" % e]
+    out = []
+    try:
+        names = list(wf.jobs)
+        known = {CHANGES_JOB, "ci-result"} | set(GATES) | set(UNGATED)
+        for n in names:
+            if n not in known:
+                out.append("job %r is not classified (GATES / UNGATED / changes / ci-result)" % n)
+        for n in sorted(known - set(names)):
+            out.append("job %r is absent" % n)
+        for n, output in GATES.items():
+            job = wf.job(n)
+            if not isinstance(job, YMap):
+                continue
+            if not (_plain(job.get("needs")) and str(job["needs"]) == CHANGES_JOB):
+                out.append("job %s: `needs` is not exactly `changes`" % n)
+            if not (_plain(job.get("if")) and str(job["if"]) == _gate_if(output)):
+                out.append("job %s: `if` is not exactly %r" % (n, _gate_if(output)))
+        for n in UNGATED:
+            job = wf.job(n)
+            if isinstance(job, YMap):
+                for k in ("needs", "if"):
+                    if k in job:
+                        out.append("job %s is ungated but has `%s`" % (n, k))
+        ch = wf.job(CHANGES_JOB)
+        if isinstance(ch, YMap):
+            out += _changes_problems(ch)
+            outs = ch.get("outputs")
+            want = {o: "${{ steps.filter.outputs.%s }}" % o for o in set(GATES.values())}
+            if not isinstance(outs, YMap) or {k: str(v) for k, v in outs.items()} != want:
+                out.append("changes: `outputs` is not exactly %s" % want)
+    except ReaderError as e:
+        out.append("ci.yml: %s" % e)
+    try:
+        node = _YamlSubset(list(enumerate(filter_text.splitlines(), 1))).parse()
+    except ReaderError as e:
+        return out + ["%s: %s" % (FILTER_FILE, e)]
+    keys = set(node) if isinstance(node, YMap) else set()
+    if keys != set(GATES.values()):
+        out.append("%s keys %s differ from the gate outputs %s" % (FILTER_FILE, sorted(keys), sorted(set(GATES.values()))))
+    return out
+
+
+def e4_problems(text, record, expected):
+    """G1 (b): the `changes` job's dorny SHA equals the SHA of the recorded real run, and the record
+    has the whole shape (`log_sha` = `sha`, `observed` = `expected`, a positive `run_id`, an ISO date)."""
+    sha = dorny_sha(text)
+    out = []
+    if sha is None:
+        out.append("ci.yml has no `dorny/paths-filter@<40 hex>` step in `changes`")
+    if not isinstance(record, dict) or set(record) != E4_RECORD_KEYS:
+        keys = sorted(record) if isinstance(record, dict) else type(record).__name__
+        return out + ["DORNY_E4_RUN keys %s are not exactly %s" % (keys, sorted(E4_RECORD_KEYS))]
+    if record["sha"] != sha:
+        out.append("DORNY_E4_RUN sha %r is not the SHA in ci.yml (%r): run E4 again and record it" % (record["sha"], sha))
+    if record["log_sha"] != record["sha"]:
+        out.append("DORNY_E4_RUN log_sha %r is not its sha %r" % (record["log_sha"], record["sha"]))
+    run_id = record["run_id"]
+    if not (isinstance(run_id, int) and not isinstance(run_id, bool) and run_id > 0):
+        out.append("DORNY_E4_RUN run_id %r is not a positive int" % (run_id,))
+    date = record["date"]
+    try:
+        datetime.date.fromisoformat(date)
+    except (TypeError, ValueError):
+        out.append("DORNY_E4_RUN date %r is not an ISO 8601 date" % (date,))
+    if not (isinstance(record["tag"], str) and record["tag"]):
+        out.append("DORNY_E4_RUN tag is empty")
+    if record["info_newline"] not in (True, False, None):
+        out.append("DORNY_E4_RUN info_newline is not True, False or None")
+    obs = record["observed"]
+    if not (isinstance(obs, dict) and all(isinstance(v, bool) for v in obs.values())) or obs != expected:
+        out.append("DORNY_E4_RUN observed %r differs from E4_EXPECTED %r" % (record["observed"], expected))
+    return out

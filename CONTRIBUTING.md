@@ -13,17 +13,14 @@ Thanks for your interest in contributing!
    pins (`cargo install cargo-deny@<that version> --locked`; CI's two deny checks install it), and Python at the version
    `.tool-versions` pins (`mise install` installs it; `mise run tools-test` runs the Python suites with it and
    refuses any other version; the pin moves only under the bump rule in `docs/plans/2026-10-python-pin-umbrella.md` §4.1).
-3. Run `mise run ci` to verify everything works locally.
+3. Run `mise run ci` to verify everything works locally (it skips the Rust checks when nothing you changed is under `.github/ci-paths.yml`; `mise run ci-full` runs every check).
 
 ## Development Workflow
 
 1. Create a feature branch from `main`.
 2. Make your changes with clear, focused commits.
 3. Add tests for new functionality.
-4. Ensure `mise run ci` passes (formatting, clippy, tests, docs, license checks, the
-   layering trip-wires and the Python suites — the last two also run as their own ungated
-   CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite
-   reds the PR).
+4. Ensure `mise run ci` passes. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests and docs when your change touches a path in `.github/ci-paths.yml`, and the license check (`deny`) only when it touches a path in that file's `config` list — the same filter CI uses. `mise run ci-full` runs everything.
 5. Open a pull request against `main`.
 
 ## Code Style
@@ -41,20 +38,22 @@ Thanks for your interest in contributing!
 ## CI
 
 Pull requests are tested on Ubuntu, macOS, and Windows. CI checks (the
-clippy / test / doc steps run with `--all-features` so feature-gated code
+clippy / test steps run with `--all-features` so feature-gated code
 paths like `#![cfg(feature = "engine")]` are exercised; `cargo fmt --check`
 doesn't depend on feature selection, and `cargo deny check` takes its feature
 selection from `deny.toml` (`[graph] all-features`), so neither needs the
-flag; the one deliberate exception is the default-features clippy,
-which verifies production builds compile with no dev-only feature on —
-rationale in the step's comment in `.github/workflows/ci.yml`):
+flag; rustdoc and the default-configuration clippy instead run per
+feature-profile row — each member's `default` row and each profile it
+declares, lib + bin with no dev-only feature on, plus one doc row per member —
+in the `feature-profiles` job, whose comment in `.github/workflows/ci.yml`
+gives the rationale):
 
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - `cargo nextest run --workspace --all-features` (unit tests, no doc-tests)
 - `cargo test --workspace --doc --all-features` (doc-tests only)
-- `cargo doc --workspace --no-deps --all-features` (with `-D warnings`)
-- `cargo clippy --workspace -- -D warnings` (default features, lib + bin)
+- `cargo run -p elidex-feature-profiles` (the `feature-profiles` job: per row,
+  `cargo clippy -D warnings` and `cargo doc --document-private-items` with `-D warnings`)
 - `cargo deny check` (licenses and vulnerabilities)
 - `bash scripts/python-suites.sh` (the `tools` job: every tracked `test_*.py`, offline, on
   the Python version `.tool-versions` pins)

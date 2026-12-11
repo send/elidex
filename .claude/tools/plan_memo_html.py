@@ -36,7 +36,7 @@ import re
 # grammar, the spec's order; the two are disjoint by construction (an autolink
 # needs a `:` or an `@` where a tag name may hold neither, and a tag's `<!` /
 # `</` / `<?` opener is not an ASCII letter), so the order is stated, not
-# load-bearing -- the §6.5 and §6.6 example lists are the falsifier.
+# load-bearing -- the spec's §6.5 and §6.6 example lists are the reference.
 # --------------------------------------------------------------------------
 
 # "A URI autolink consists of <, followed by an absolute URI followed by >" --

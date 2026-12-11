@@ -436,6 +436,7 @@ fn style_pass_scans_shadow_wrappers_and_named_children_linearly() {
 
 #[test]
 fn manual_named_slot_walks_unnamed_member_once_and_stops_after_move() {
+    let _trace = entered_children::Recording::start();
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("section", Attributes::default());
     assert!(dom.append_child(body, host));

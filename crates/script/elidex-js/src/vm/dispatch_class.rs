@@ -1,5 +1,5 @@
 //! Class-related opcode handlers: `Op::SuperCall`, `Op::SuperCallSpread`,
-//! `Op::NewTarget`, plus the synchronous [[Construct]] helper
+//! `Op::NewTarget`, plus the synchronous `[[Construct]]` helper
 //! (`construct_synchronous`) used to invoke a constructor via
 //! `super(...)`.
 //!
@@ -174,7 +174,7 @@ impl VmInner {
     /// bind-time and cannot be mutated), but an attacker can build
     /// arbitrarily long chains.
     ///
-    /// Shared SoT for [[Construct]] BoundFunction unwrapping: called
+    /// Shared SoT for `[[Construct]]` BoundFunction unwrapping: called
     /// by the construct admission [`Self::admit_construct`] — which
     /// both [`super::VmInner::do_new`] (the user-visible `new` path)
     /// and [`Self::construct_synchronous`] (the `super(...)` /

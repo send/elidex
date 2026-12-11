@@ -27,7 +27,7 @@ HTML bytes
   ▼
 DOM (ECS)
   │  [Script Execution] ─ JS/Wasm modifies DOM/CSSOM via ScriptSession
-  │  [Session Flush]    ─ Mutation Buffer → ECS component writes (batched)
+  │  [Microtasks]       ─ Run queued work, including observer notifications scheduled during mutations
   │  [StyleSystem]      ─ Parallel per subtree (rayon)
   ▼
 Styled DOM
@@ -45,7 +45,7 @@ Vello Scene
 Pixels on screen
 ```
 
-The ScriptSession flush is the boundary between the script world and the rendering pipeline. All DOM and CSSOM mutations made during script execution are buffered in the session and applied to ECS components in a single batch at flush time. This ensures that the rendering pipeline never sees a partially-mutated DOM, and that mutation observers receive consistent records.
+Operations through ScriptSession apply DOM and CSSOM writes to the ECS synchronously. Observer records are queued in operation order. At a rendering opportunity, the renderer reads the updated ECS after script and its microtask checkpoint, using version changes and explicit rendering inputs to decide what work to run (Chapter 13 §13.3).
 
 Because elidex eliminates quirks mode and legacy layout algorithms, each stage has significantly less branching than existing engines, improving both single-threaded throughput and parallel scaling.
 

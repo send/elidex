@@ -193,15 +193,21 @@ where
 }
 
 /// `importKey` (WebCrypto §14.3.9), dispatching on the normalized
-/// algorithm family.
+/// algorithm family.  `fill_random` is the VM entropy seam (as for
+/// [`generate_key`] / [`sign`]); only the RSA import of a private-key JWK
+/// without its CRT members draws from it (the prime-factor recovery).
 #[allow(clippy::needless_pass_by_value)] // uniform ops signature; see `generate_key`
-pub fn import_key(
+pub fn import_key<F>(
     format: KeyFormat,
     algorithm: NormalizedAlgorithm,
     extractable: bool,
     usages: Vec<KeyUsage>,
     key_data: KeyData,
-) -> Result<CryptoKeyData, AlgorithmError> {
+    mut fill_random: F,
+) -> Result<CryptoKeyData, AlgorithmError>
+where
+    F: FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+{
     match algorithm {
         NormalizedAlgorithm::HmacKeyParams { hash, length } => {
             import_hmac_key(format, hash, length, extractable, usages, key_data)
@@ -218,9 +224,15 @@ pub fn import_key(
         NormalizedAlgorithm::EcImport { algorithm, curve } => {
             crate::ec::import(algorithm, curve, format, extractable, usages, key_data)
         }
-        NormalizedAlgorithm::RsaImport { variant, hash } => {
-            crate::rsa::import(variant, hash, format, extractable, usages, key_data)
-        }
+        NormalizedAlgorithm::RsaImport { variant, hash } => crate::rsa::import(
+            variant,
+            hash,
+            format,
+            extractable,
+            usages,
+            key_data,
+            &mut fill_random,
+        ),
         _ => Err(not_supported_op("importKey")),
     }
 }
@@ -620,15 +632,22 @@ fn derive_bits_raw(
 /// `derive_bits_raw`); `result` = importKey("raw", secret,
 /// `import_algorithm`, …) (step 16, which enforces the step-17 empty-usages
 /// SyntaxError for a secret key via `require_secret_usages_nonempty`).
+/// `fill_random` is the VM entropy seam, passed to the step-16 [`import_key`]
+/// (the one entropy owner for every import; the raw import of a derived key
+/// draws nothing).
 #[allow(clippy::needless_pass_by_value)] // uniform ops signature; see `generate_key`
-pub fn derive_key(
+pub fn derive_key<F>(
     derive_algorithm: NormalizedAlgorithm,
     base_key: &CryptoKeyData,
     import_algorithm: NormalizedAlgorithm,
     length_algorithm: NormalizedAlgorithm,
     extractable: bool,
     usages: Vec<KeyUsage>,
-) -> Result<CryptoKeyData, AlgorithmError> {
+    fill_random: F,
+) -> Result<CryptoKeyData, AlgorithmError>
+where
+    F: FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+{
     // §14.3.7 step 12 (name equality) + step 13 (deriveKey usage).
     require_name_match(&derive_algorithm, base_key)?;
     require_usage(base_key, KeyUsage::DeriveKey)?;
@@ -645,6 +664,7 @@ pub fn derive_key(
         extractable,
         usages,
         KeyData::Raw(secret),
+        fill_random,
     )
 }
 

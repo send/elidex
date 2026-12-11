@@ -80,6 +80,7 @@ fn rfc_keys(curve: NamedCurve, d: &str, ux: &str, uy: &str) -> (CryptoKeyData, C
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::no_rng,
     )
     .expect("RFC private key imports");
     let mut point = vec![0x04];
@@ -91,6 +92,7 @@ fn rfc_keys(curve: NamedCurve, d: &str, ux: &str, uy: &str) -> (CryptoKeyData, C
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(point),
+        crate::tests::no_rng,
     )
     .expect("RFC public key imports");
     (private, public)
