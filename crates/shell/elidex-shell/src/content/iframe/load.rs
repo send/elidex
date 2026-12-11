@@ -183,7 +183,7 @@ fn load_iframe_from_url(
                     state,
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
-                    ctx.visible,
+                    ctx.activation,
                 );
             }
 
@@ -224,7 +224,7 @@ fn load_iframe_from_url(
             // stayed at its 800x600 default while the cascade used DEFAULT. The
             // size is a placeholder for the real iframe box; the correct box-at-build
             // is deferred → slot #11-iframe-build-viewport.
-            let mut pipeline = crate::build_pipeline_from_loaded(
+            let mut pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 pipeline_handle,
                 ctx.font_db.clone(),
@@ -240,6 +240,7 @@ fn load_iframe_from_url(
                 // iframe's `devicePixelRatio`/`matchMedia` are correct from birth instead
                 // of stuck at 1×/Light on a HiDPI/dark display.
                 ctx.device_facts,
+                ctx.activation,
                 // Security installs precede the initial scripts run inside this
                 // build (see `PreEvalFrameState`).
                 Some(pre_eval_state(
@@ -298,6 +299,7 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
         })),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
         // single registry chokepoint); `None` until then.
+        incarnation: None,
         loaded_src: None,
         loaded_srcdoc: None,
     }
@@ -324,11 +326,22 @@ pub(in crate::content) fn make_out_of_process_entry(
     state: crate::PreEvalFrameState,
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    visible: bool,
+    activation: crate::DocumentActivation,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
     let thread = std::thread::spawn(move || {
+        let visible = loop {
+            match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
+                Ok(BrowserToIframe::Activate { visible }) => break visible,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                _ => return,
+            }
+        };
+        let activation = crate::DocumentActivation {
+            visible,
+            ..activation
+        };
         // Build pipeline on this thread (PipelineResult is !Send).
         // Use the already-fetched LoadedDocument — no redundant HTTP request.
         let network_handle = std::rc::Rc::new(elidex_net::broker::NetworkHandle::disconnected());
@@ -337,7 +350,7 @@ pub(in crate::content) fn make_out_of_process_entry(
         // SetViewport (slot #11-iframe-build-viewport, same as the in-process path). As
         // there, C1 now seeds the bridge from this DEFAULT size before initial scripts
         // (was the boa 800x600 bridge default pre-C1); a placeholder pending the real box.
-        let mut oop_pipeline = crate::build_pipeline_from_loaded(
+        let mut oop_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
             loaded,
             network_handle,
             font_db,
@@ -357,6 +370,7 @@ pub(in crate::content) fn make_out_of_process_entry(
             // across origins on the same display, so a cross-origin OOP frame inherits them
             // too (they carry no origin-private information — already exposed via matchMedia).
             device_facts,
+            activation,
             // Security installs precede the initial scripts run inside this
             // build (see `PreEvalFrameState`) — the same chokepoint as the
             // in-process paths. `PreEvalFrameState` is `Send`, captured into this
@@ -368,17 +382,20 @@ pub(in crate::content) fn make_out_of_process_entry(
         );
 
         oop_pipeline.transition_generation = transition_generation;
-        iframe_thread_main(oop_pipeline, &iframe_chan, visible);
+        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible);
     });
 
     IframeEntry {
         handle: IframeHandle::OutOfProcess(OutOfProcessIframe {
+            generation: activation.generation,
+            needs_animation_frame: true,
             channel: parent_chan,
             display_list: elidex_render::DisplayList::default(),
             thread: Some(thread),
         }),
         // Stamped from the loaded `IframeData` at `register_iframe_entry` (the
         // single registry chokepoint); `None` until then.
+        incarnation: None,
         loaded_src: None,
         loaded_srcdoc: None,
     }
@@ -500,6 +517,7 @@ fn build_iframe_pipeline(
         // Device facts ARE known: window/display facts inherited from the parent (C3),
         // not box facts — so seed the real dppx/color-scheme, not a 1×/Light placeholder.
         ctx.device_facts,
+        ctx.activation,
         Some(state),
     )
 }

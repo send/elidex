@@ -38,6 +38,7 @@ fn page(dom: &mut EcsDom) -> Entity {
 }
 
 fn populate_page(dom: &mut EcsDom, doc: Entity) {
+    dom.set_document_visibility(doc, true);
     let html = dom.create_element_ownerless_fixture("html", Attributes::default());
     let body = dom.create_element_ownerless_fixture("body", Attributes::default());
     assert!(dom.append_child(doc, html));

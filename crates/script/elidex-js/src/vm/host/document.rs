@@ -455,9 +455,7 @@ const DOCUMENT_RO_ACCESSORS: &[(&str, super::super::NativeFn)] = &[
     // `activeElement` returns the focused Element (or `body` when no
     // element is focused, per WHATWG HTML §6.6.6 Focus management APIs).
     ("activeElement", native_document_get_active_element),
-    // WHATWG HTML §6.2 Page visibility — `document.hidden` /
-    // `document.visibilityState`, backed by `HostData::tab_hidden`
-    // (shell-driven via `HostDriver::set_visibility`).
+    // WHATWG HTML §6.2 reads delivered visibility from the receiver Document.
     ("hidden", native_document_get_hidden),
     ("visibilityState", native_document_get_visibility_state),
     // CSSOM §6.2.3 requires [SameObject]. Each read currently returns a fresh wrapper.

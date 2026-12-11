@@ -710,26 +710,6 @@ impl HostDriver for ElidexJsEngine {
             .and_then(HostData::window_entity)
     }
 
-    // ── page visibility / scroll transport (per-window; S2) ───────────────
-
-    fn set_visibility(&mut self, visible: bool) {
-        // Visibility is browsing-context UA state on `HostData`; a no-op when
-        // no host context is installed (like the other `HostData`-backed
-        // setters).
-        if let Some(hd) = self.vm.host_data() {
-            hd.set_visibility(visible);
-        }
-    }
-
-    fn is_visible(&self) -> bool {
-        !self
-            .vm
-            .inner
-            .host_data
-            .as_deref()
-            .is_some_and(HostData::is_tab_hidden)
-    }
-
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {
         self.vm.take_pending_scroll()
     }

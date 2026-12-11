@@ -220,6 +220,8 @@ pub(super) fn handle_navigate(
             // through this single `handle_navigate` chokepoint): force-close
             // WS/SSE AND terminate dedicated workers (WHATWG HTML §10.2.4 — the
             // former boa path only closed realtime, leaking workers across a nav).
+            state.iframes.shutdown_all();
+            state.focused_iframe = None;
             state.pipeline.teardown_document();
             // Preserve cookie jar across navigations.
             let cookie_jar = state.pipeline.cookie_jar.clone();
@@ -273,7 +275,7 @@ pub(super) fn handle_navigate(
                 HistoryCursorOp::Keep => state.nav_controller.current_scroll_position(),
                 HistoryCursorOp::Push => None,
             };
-            let mut new_pipeline = crate::build_pipeline_from_loaded(
+            let mut new_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 network_handle,
                 font_db,
@@ -284,13 +286,11 @@ pub(super) fn handle_navigate(
                 Some(std::sync::Arc::clone(&state.web_storage)),
                 viewport,
                 snapshot.facts,
+                crate::DocumentActivation::new(state.system_visible),
                 // Top-level document: no frame security (URL-derived origin).
                 None,
                 history_seed,
             );
-            new_pipeline
-                .runtime
-                .set_visibility(state.pipeline.runtime.is_visible());
             new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
             state.pipeline = new_pipeline;
             // Focus lives in the new pipeline's `EcsDom` (empty by construction
@@ -356,6 +356,7 @@ pub(super) fn handle_navigate(
             // `scrollX`/`scrollY`, so the display list `notify_navigation` ships is
             // already scrolled (not an un-applied 0 offset). Only for a traversal /
             // reload with a captured offset (F3).
+            super::iframe::scan_initial_iframes(state);
             if let Some((x, y)) = restored_scroll {
                 state.viewport_scroll.scroll_offset =
                     super::scroll::scroll_offset_from_position((x, y));
@@ -449,6 +450,10 @@ fn same_document_step(
             state.nav_controller.set_current_state(None);
         }
         SameDocStep::Traversal { target_index, .. } => {
+            state
+                .pipeline
+                .dom
+                .set_document_visibility(state.pipeline.document, state.system_visible);
             state.nav_controller.commit_index(*target_index);
         }
     }

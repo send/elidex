@@ -51,7 +51,9 @@ pub(super) fn idle_wait_timeout(
         .flatten()
         .min()
         .map(|d| d.saturating_duration_since(now));
-        if state.pipeline.needs_animation_frame() || iframe::any_iframe_needs_animation_frame(state)
+        if state.system_visible
+            && (state.pipeline.needs_animation_frame()
+                || iframe::any_iframe_needs_animation_frame(state))
         {
             let next_frame = last_frame + FRAME_INTERVAL;
             let frame_remaining = next_frame
@@ -290,7 +292,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // one input shape. `parent_key` is the parent's `storage_origin_key`
         // (byte-identical to the send-side resolution).
         let parent_key = state.pipeline.runtime.storage_origin_key();
-        for msg in state.iframes.drain_parent_messages() {
+        for msg in state
+            .iframes
+            .drain_parent_messages(&state.pipeline.dom, state.system_visible)
+        {
             if parent_message_allowed(&parent_key, &msg.target_origin) {
                 dispatch_message_event(state, &msg.data, &msg.origin);
             }
@@ -746,6 +751,28 @@ mod tests {
             "canvas-only turn must schedule re_render via has_dirty_canvas()"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_visibility_input_fires_only_on_change() {
+    let (mut state, browser) =
+        super::test_support::build_test_content_state("<div id='log'></div>", "");
+    let result = state.pipeline.eval_script("let log = document.getElementById('log'); document.addEventListener('visibilitychange', () => log.setAttribute('events', (log.getAttribute('events') || '') + document.visibilityState));");
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let mut frame = Instant::now();
+    for visible in [true, false, false, true] {
+        browser
+            .send(BrowserToContent::VisibilityChanged { visible })
+            .unwrap();
+        assert!(pump_turn(&mut state, &mut frame).is_continue());
+    }
+    let dom = &state.pipeline.dom;
+    let log = dom.find_by_id(state.pipeline.document, "log").unwrap();
+    assert_eq!(
+        dom.get_attribute(log, "events").as_deref(),
+        Some("hiddenvisible")
+    );
 }
 
 #[cfg(test)]

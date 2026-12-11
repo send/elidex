@@ -60,11 +60,15 @@ pub(in crate::content) fn any_iframe_needs_render(state: &crate::content::Conten
     )
 }
 
-/// In-process documents share their parent's rendering opportunities.
+/// Schedule a rendering opportunity when a child on either side of IPC needs a frame.
 pub(in crate::content) fn any_iframe_needs_animation_frame(
     state: &crate::content::ContentState,
 ) -> bool {
-    state.pipeline.runtime.is_visible() && state.iframes.iter().any(|(_,entry)| matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_animation_frame()))
+    state.system_visible
+        && state.iframes.iter().any(|(_, entry)| match &entry.handle {
+            IframeHandle::InProcess(ip) => ip.pipeline.needs_animation_frame(),
+            IframeHandle::OutOfProcess(oop) => oop.needs_animation_frame,
+        })
 }
 
 /// Earliest pending timer deadline across in-process iframes. PEEK only —
@@ -92,7 +96,7 @@ pub(in crate::content) fn advance_document_animation_frames(
 ) -> bool {
     // HTML step 3 excludes hidden documents from this opportunity, even if
     // the turn was woken by input or a timer. Descendants share the tab visibility.
-    if !state.pipeline.runtime.is_visible() {
+    if !state.system_visible {
         return false;
     }
     let dom = &state.pipeline.dom;
@@ -103,7 +107,7 @@ pub(in crate::content) fn advance_document_animation_frames(
             let IframeHandle::InProcess(ip) = &mut entry.handle else {
                 return None;
             };
-            if !ip.pipeline.runtime.is_visible() {
+            if !ip.pipeline.is_visible() {
                 return None;
             }
             let key = crate::animation::document_order_key(dom, state.pipeline.document, entity)?;

@@ -45,11 +45,12 @@ pub(in crate::content) fn click_event_types(button: u8) -> &'static [&'static st
 pub(super) fn iframe_thread_main(
     mut pipeline: crate::PipelineResult,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-    mut ancestor_rendering_eligible: bool,
+    mut system_visible: bool,
 ) {
     use std::time::{Duration, Instant};
 
     let mut last_frame = Instant::now();
+    let mut awaiting_frame = false;
     let frame_interval = Duration::from_millis(16);
 
     loop {
@@ -65,8 +66,28 @@ pub(super) fn iframe_thread_main(
         match channel.recv_timeout(timeout) {
             Ok(msg) => match msg {
                 BrowserToIframe::Shutdown => break,
-                BrowserToIframe::AncestorRenderingEligible(eligible) => {
-                    ancestor_rendering_eligible = eligible;
+                BrowserToIframe::Activate { .. } => {}
+                BrowserToIframe::VisibilityChanged {
+                    generation,
+                    visible,
+                } => {
+                    if generation == pipeline.generation {
+                        system_visible = visible;
+                        pipeline
+                            .dom
+                            .set_document_visibility(pipeline.document, visible);
+                    }
+                }
+                BrowserToIframe::FrameAdmission {
+                    generation,
+                    admitted,
+                } => {
+                    if generation == pipeline.generation {
+                        awaiting_frame = false;
+                        if admitted {
+                            pipeline.advance_animation_frame(Instant::now());
+                        }
+                    }
                 }
                 BrowserToIframe::MouseClick(click) => {
                     dispatch_click_in_pipeline(&mut pipeline, &click);
@@ -86,8 +107,18 @@ pub(super) fn iframe_thread_main(
                 BrowserToIframe::PostMessage { data, origin } => {
                     dispatch_message_in_pipeline(&mut pipeline, &data, &origin);
                 }
-                BrowserToIframe::Navigate(url) => {
-                    handle_navigate(&mut pipeline, &url, channel);
+                BrowserToIframe::Navigate { url, activation } => {
+                    handle_navigate(
+                        &mut pipeline,
+                        &url,
+                        activation,
+                        channel,
+                        crate::pipeline::build_pipeline_from_url_for_activation,
+                    );
+                    if pipeline.generation == activation.generation {
+                        awaiting_frame = false;
+                        system_visible = activation.visible;
+                    }
                 }
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -108,13 +139,16 @@ pub(super) fn iframe_thread_main(
         let dt = now.duration_since(last_frame);
         if dt >= frame_interval {
             last_frame = now;
-            if ancestor_rendering_eligible {
-                pipeline.advance_animation_frame(now);
+            if system_visible && !awaiting_frame && pipeline.needs_animation_frame() {
+                awaiting_frame = channel
+                    .send(IframeToBrowser::RequestFrame(pipeline.generation))
+                    .is_ok();
             }
             crate::re_render(&mut pipeline);
-            let _ = channel.send(IframeToBrowser::DisplayListReady(
-                pipeline.display_list.clone(),
-            ));
+            let _ = channel.send(IframeToBrowser::DisplayListReady {
+                display_list: pipeline.display_list.clone(),
+                needs_animation_frame: pipeline.needs_animation_frame(),
+            });
         }
 
         // Forward iframe→parent postMessage intents to the parent, carrying the
@@ -203,10 +237,17 @@ fn dispatch_message_in_pipeline(pipeline: &mut crate::PipelineResult, data: &str
 }
 
 /// Handle Navigate in OOP iframe: rebuild pipeline, applying sandbox origin (B1 fix).
-fn handle_navigate(
+pub(in crate::content) fn handle_navigate(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
+    activation: crate::DocumentActivation,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+    build: impl FnOnce(
+        &url::Url,
+        Size,
+        crate::DocumentActivation,
+        Option<crate::PreEvalFrameInputs>,
+    ) -> Result<crate::PipelineResult, elidex_navigation::LoadError>,
 ) {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
     // SetViewport), not DEFAULT — consistent with the top-level navigation fix (C1).
@@ -252,13 +293,14 @@ fn handle_navigate(
     //       handle instead of starting cookie-less.
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
-    match crate::build_pipeline_from_url(url, viewport, Some(inputs)) {
+    match build(url, viewport, activation, Some(inputs)) {
         Ok(mut new_pipeline) => {
             new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
-            let _ = channel.send(IframeToBrowser::DisplayListReady(
-                pipeline.display_list.clone(),
-            ));
+            let _ = channel.send(IframeToBrowser::DisplayListReady {
+                display_list: pipeline.display_list.clone(),
+                needs_animation_frame: pipeline.needs_animation_frame(),
+            });
         }
         Err(e) => {
             eprintln!("OOP iframe navigate to {url} failed: {e}");

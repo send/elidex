@@ -574,20 +574,6 @@ pub trait HostDriver {
     #[must_use]
     fn window_entity(&self) -> Option<Entity>;
 
-    // ── page visibility / scroll transport (per-window; S2) ────────────────
-    //
-    // Visibility is a per-browsing-context UA fact; scroll is per-window
-    // viewport geometry. Both are shell-driven transport (not per-entity DOM
-    // facts), so they live behind the engine boundary, exchanged here.
-
-    /// Set the page-visibility state (WHATWG HTML §6.2) — the shell drives this
-    /// on tab show/hide / window occlusion. `visible = false` ⇒ `document.hidden`
-    /// is `true` and `document.visibilityState` is `"hidden"`.
-    fn set_visibility(&mut self, visible: bool);
-
-    /// Whether the document is visible for HTML rendering opportunities.
-    fn is_visible(&self) -> bool;
-
     /// Drain the scroll offset a script requested via `window.scrollTo` /
     /// `scrollBy` (CSSOM View §4) since the last turn, for the shell to apply to
     /// the viewport and then echo back via [`set_scroll_offset`](Self::set_scroll_offset).

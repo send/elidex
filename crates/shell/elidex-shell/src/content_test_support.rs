@@ -163,6 +163,7 @@ pub(super) fn build_test_content_state_with_url(
         Some(test_web_storage()),
         viewport,
         crate::ipc::DeviceFacts::default(),
+        crate::DocumentActivation::new(true),
         // Top-level document: no frame security (origin derives from `url`).
         None,
     );
@@ -341,6 +342,9 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
     let IframeHandle::OutOfProcess(mut oop) = entry.handle else {
         panic!("expected an out-of-process iframe entry");
     };
+    oop.channel
+        .send(BrowserToIframe::Activate { visible: true })
+        .unwrap();
     let mut posts = Vec::new();
     let mut frames = 0_usize;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -349,7 +353,15 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
             .channel
             .recv_timeout(std::time::Duration::from_millis(100))
         {
-            Ok(IframeToBrowser::DisplayListReady(_)) => frames += 1,
+            Ok(IframeToBrowser::RequestFrame(generation)) => {
+                oop.channel
+                    .send(BrowserToIframe::FrameAdmission {
+                        generation,
+                        admitted: true,
+                    })
+                    .unwrap();
+            }
+            Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
             Ok(IframeToBrowser::PostMessage { data, origin, .. }) => posts.push((data, origin)),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,

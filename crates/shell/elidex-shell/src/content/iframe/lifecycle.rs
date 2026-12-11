@@ -29,51 +29,37 @@ use super::types::{BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext
 ///
 /// Returns `true` iff a load/unload/re-nav happened (a parent display-list rebuild
 /// is needed). Only runs when the caller has already observed a document-tree
-/// change this turn, so a full walk is acceptable. `collect_iframe_entities` walks
+/// change this turn, so a full walk is acceptable. `connected_iframes` walks
 /// from the document root, so it yields exactly the CONNECTED iframe entities —
 /// connectedness (the old `is_connected` gate) is structural here: a detached
 /// iframe simply is not in the set, so it neither loads (ADD) nor survives
 /// (REMOVE), matching HTML §4.8.5 "content navigable on connection".
 pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::ContentState) -> bool {
     // 1. Walk the document for the current CONNECTED <iframe> entity set.
-    let mut current = Vec::new();
-    collect_iframe_entities(
-        &state.pipeline.dom,
-        state.pipeline.document,
-        &mut current,
-        0,
-    );
-    let current_set: std::collections::HashSet<Entity> = current.iter().copied().collect();
+    let current = connected_iframes(&state.pipeline);
     let mut changed = false;
 
     // 2. REMOVE: registered entities no longer in the connected set (detached or
     //    removed → the walk can't reach them). Unload + drop any lazy-pending.
-    let gone: Vec<Entity> = state
+    let gone: Vec<_> = state
         .iframes
         .iter()
-        .map(|(e, _)| *e)
-        .filter(|e| !current_set.contains(e))
+        .filter(|(entity, entry)| {
+            entry.incarnation.is_none()
+                || entry.incarnation != state.pipeline.dom.iframe_incarnation(**entity)
+        })
+        .map(|(entity, entry)| (*entity, entry.incarnation))
         .collect();
-    for entity in gone {
+    for (entity, incarnation) in gone {
+        if state.iframes.get(entity).map(|entry| entry.incarnation) != Some(incarnation) {
+            continue;
+        }
+        state.iframes.remove_lazy_pending(entity);
         if let Some(entry) = state.iframes.remove(entity) {
             unload_iframe_entry(state, entity, entry);
         }
-        state.iframes.remove_lazy_pending(entity);
         changed = true;
     }
-    // Prune lazy-pending entities that vanished without ever registering (a lazy
-    // iframe detached before it scrolled into view).
-    let vanished_lazy: Vec<Entity> = state
-        .iframes
-        .lazy_pending_iter()
-        .copied()
-        .filter(|e| !current_set.contains(e))
-        .collect();
-    if !vanished_lazy.is_empty() {
-        state.iframes.remove_lazy_pending_list(&vanished_lazy);
-        changed = true;
-    }
-
     // 3. For each current iframe: ADD (new) or CHANGE (src/srcdoc differs).
     for &entity in &current {
         let current_data = state
@@ -88,40 +74,28 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
         };
         match state.iframes.get(entity) {
             None => {
-                // Not registered → an ADD, OR a lazy-pending entity being
-                // re-checked. ALWAYS re-run `try_load` (never early-continue on
-                // lazy-pending): `try_load` reads the FRESH `IframeData`, so a
-                // still-`loading="lazy"` iframe re-defers as an idempotent no-op
-                // (`add_lazy_pending` dedups via its `contains` guard), while an
-                // iframe whose `loading` flipped lazy→eager this turn (with a
-                // src/srcdoc change) loads NOW — instead of being stranded in the
-                // lazy queue until it happens to scroll near the viewport
-                // (`check_lazy_iframes` only re-tests the viewport margin, never
-                // the loading mode). Mirrors the pre-flip Attribute-record path,
-                // which called `remove_lazy_pending` + `try_load(force=false)` on
-                // any src/srcdoc change.
-                // force=false so a genuinely-lazy iframe still defers.
                 try_load_iframe_entity(state, entity, false);
-                // A REAL load (not a lazy defer) rebuilds the display list AND
-                // clears the now-stale lazy-pending entry (a still-lazy iframe
-                // re-defers as a no-op and correctly stays queued). Mirrors the
-                // pre-flip Attribute path's `remove_lazy_pending` on load.
-                if state.iframes.get(entity).is_some() {
-                    state.iframes.remove_lazy_pending(entity);
-                    changed = true;
-                }
+                changed = true;
             }
             Some(entry) => {
+                if state
+                    .iframes
+                    .lazy_pending_iter()
+                    .any(|pending| *pending == entity)
+                {
+                    if current_data.loading == elidex_ecs::LoadingAttribute::Lazy {
+                        continue;
+                    }
+                    try_load_iframe_entity(state, entity, true);
+                    changed = true;
+                    continue;
+                }
                 // Registered → re-navigate iff live src OR srcdoc drifted from
                 // what it loaded with (HTML "process the iframe attributes";
                 // matches the old `name == "src" || "srcdoc"` Attribute arm).
                 if entry.loaded_src != current_data.src
                     || entry.loaded_srcdoc != current_data.srcdoc
                 {
-                    state.iframes.remove_lazy_pending(entity);
-                    if let Some(old) = state.iframes.remove(entity) {
-                        unload_iframe_entry(state, entity, old);
-                    }
                     // `IframeData` is already re-derived from the new src/srcdoc
                     // by the `set_attribute` / flush reconcile seam, so `try_load`
                     // reads it fresh (srcdoc-over-src precedence in `load_iframe`).
@@ -198,6 +172,9 @@ pub(in crate::content) fn try_load_iframe_entity(
     entity: Entity,
     force: bool,
 ) {
+    if state.pipeline.dom.iframe_incarnation(entity).is_none() {
+        return;
+    }
     let iframe_data = state
         .pipeline
         .dom
@@ -207,27 +184,42 @@ pub(in crate::content) fn try_load_iframe_entity(
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
 
-    if !force && data.loading == elidex_ecs::LoadingAttribute::Lazy {
+    let has_navigation = data.srcdoc.is_some()
+        || data
+            .src
+            .as_deref()
+            .is_some_and(|src| !src.is_empty() && src != "about:blank");
+    let defer = has_navigation && !force && data.loading == elidex_ecs::LoadingAttribute::Lazy;
+    let parent_origin = state.pipeline.runtime.origin();
+    if state.iframes.get(entity).is_none() {
+        // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
+        let mut blank = data.clone();
+        blank.src = None;
+        blank.srcdoc = None;
+        let ctx = build_load_context(state, entity, &parent_origin);
+        let initial = load_iframe(&blank, &ctx);
+        register_iframe_entry(state, entity, &data, initial, !has_navigation);
+        if !has_navigation {
+            state.iframes.remove_lazy_pending(entity);
+            return;
+        }
+    }
+    if defer {
         state.iframes.add_lazy_pending(entity);
         return;
     }
-
-    let parent_origin = state.pipeline.runtime.origin();
+    state.iframes.remove_lazy_pending(entity);
+    if let Some(previous) = state.iframes.remove(entity) {
+        unload_iframe_entry(state, entity, previous);
+    }
     let ctx = build_load_context(state, entity, &parent_origin);
     let entry = load_iframe(&data, &ctx);
-    register_iframe_entry(state, entity, &data, entry);
+    register_iframe_entry(state, entity, &data, entry, true);
 }
 
 /// Walk the DOM tree and load any `<iframe>` elements found during initial parse.
 pub(in crate::content) fn scan_initial_iframes(state: &mut crate::content::ContentState) {
-    let mut iframes_to_load = Vec::new();
-    collect_iframe_entities(
-        &state.pipeline.dom,
-        state.pipeline.document,
-        &mut iframes_to_load,
-        0,
-    );
-    for entity in iframes_to_load {
+    for entity in connected_iframes(&state.pipeline) {
         try_load_iframe_entity(state, entity, false);
     }
 }
@@ -257,9 +249,6 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
         .lazy_pending_iter()
         .copied()
         .filter(|&entity| {
-            if state.iframes.get(entity).is_some() {
-                return false;
-            }
             state
                 .pipeline
                 .dom
@@ -282,22 +271,8 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
         return false;
     }
 
-    state.iframes.remove_lazy_pending_list(&to_load);
-
     for entity in to_load {
-        let iframe_data = state
-            .pipeline
-            .dom
-            .world()
-            .get::<&elidex_ecs::IframeData>(entity)
-            .ok()
-            .map(|d| (*d).clone());
-        if let Some(data) = iframe_data {
-            let parent_origin = state.pipeline.runtime.origin();
-            let ctx = build_load_context(state, entity, &parent_origin);
-            let entry = load_iframe(&data, &ctx);
-            register_iframe_entry(state, entity, &data, entry);
-        }
+        try_load_iframe_entity(state, entity, true);
     }
     true
 }
@@ -333,13 +308,6 @@ pub(in crate::content) fn navigate_iframe(
     iframe_entity: Entity,
     url: &url::Url,
 ) {
-    // Dispatch unload on the old iframe + tear its document down (WHATWG HTML
-    // §7.1.3). Route through the single `unload_iframe_handle` chokepoint so the
-    // old document's WS/SSE connections + workers are released (rather than
-    // leaked by a bare drop) — One-issue-one-way with the rescan REMOVE path.
-    if let Some(removed_entry) = state.iframes.remove(iframe_entity) {
-        unload_iframe_handle(removed_entry.handle);
-    }
     // Update `Attributes` directly, then re-derive `IframeData` from the
     // just-written attributes via the canonical reconcile seam. This
     // `navigate_iframe` path force-loads the new `src` itself (below), and
@@ -387,7 +355,7 @@ fn build_load_context<'a>(
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
     IframeLoadContext {
-        visible: state.pipeline.runtime.is_visible(),
+        activation: crate::DocumentActivation::new(state.system_visible),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.url.as_ref(),
@@ -415,11 +383,13 @@ fn register_iframe_entry(
     entity: Entity,
     data: &elidex_ecs::IframeData,
     mut entry: IframeEntry,
+    fire_load: bool,
 ) {
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
         ip.pipeline.transition_generation = state.pipeline.transition_generation.clone();
     }
 
+    entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
@@ -427,8 +397,10 @@ fn register_iframe_entry(
         ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
         set_iframe_display_list(&mut state.pipeline.dom, entity, arc_dl);
     }
-    state.iframes.insert(entity, entry);
-    dispatch_iframe_load_event(state, entity);
+    state.iframes.insert(entity, entry, state.system_visible);
+    if fire_load {
+        dispatch_iframe_load_event(state, entity);
+    }
 }
 
 /// Dispatch a "load" event on an iframe element entity in the parent document.
@@ -439,24 +411,19 @@ fn dispatch_iframe_load_event(state: &mut crate::content::ContentState, iframe_e
     state.pipeline.dispatch_event(&mut event);
 }
 
-/// Recursively collect entities with `IframeData` components.
-fn collect_iframe_entities(
-    dom: &elidex_ecs::EcsDom,
-    entity: Entity,
-    result: &mut Vec<Entity>,
-    walk_depth: usize,
-) {
-    if walk_depth > elidex_ecs::MAX_ANCESTOR_DEPTH {
-        return;
-    }
-    if dom.world().get::<&elidex_ecs::IframeData>(entity).is_ok() {
-        result.push(entity);
-    }
-    let mut child = dom.get_first_child(entity);
-    while let Some(c) = child {
-        collect_iframe_entities(dom, c, result, walk_depth + 1);
-        child = dom.get_next_sibling(c);
-    }
+/// Walk connected iframe containers, including those in shadow trees.
+fn connected_iframes(pipeline: &crate::PipelineResult) -> Vec<Entity> {
+    let mut connected = Vec::new();
+    pipeline.dom.for_each_uncapped_shadow_inclusive(
+        pipeline.document,
+        elidex_ecs::TemplateContentsWalk::Exclude,
+        &mut |entity| {
+            if pipeline.dom.iframe_incarnation(entity).is_some() {
+                connected.push(entity);
+            }
+        },
+    );
+    connected
 }
 
 #[cfg(test)]
@@ -601,7 +568,7 @@ mod tests {
     }
 
     /// Finding #5 regression: a `loading="lazy"` iframe defers to the lazy queue
-    /// on initial scan (unregistered). When a later turn flips `loading` lazy→eager
+    /// on initial scan (the initial blank is registered). When a later turn flips `loading` lazy→eager
     /// (with a src/srcdoc change), `rescan_iframes_by_diff` must load it
     /// IMMEDIATELY — NOT strand it in the lazy queue until it happens to scroll
     /// near the viewport (`check_lazy_iframes` only re-tests the viewport margin,
@@ -616,9 +583,9 @@ mod tests {
         );
         let entity = single_iframe_entity(&state);
 
-        // Initial scan deferred it: not registered, sitting in the lazy queue.
+        // The initial blank is live while its srcdoc navigation is pending.
         assert!(
-            state.iframes.get(entity).is_none(),
+            state.iframes.get(entity).is_some(),
             "a loading=lazy iframe must defer (not load) on initial scan"
         );
         assert!(
@@ -667,7 +634,7 @@ mod tests {
     /// Finding #5 (non-regression pin): a still-`loading="lazy"` iframe that is
     /// merely re-walked (no eager flip) must RE-DEFER as an idempotent no-op —
     /// dropping the old `is_lazy_pending` early-continue must not cause a
-    /// still-lazy iframe to force-load. It stays unregistered + queued exactly
+    /// still-lazy iframe to force-load. The blank stays registered and the navigation stays queued exactly
     /// once (`add_lazy_pending` dedups).
     #[test]
     fn still_lazy_iframe_redefers_idempotently_on_rescan() {
@@ -676,7 +643,7 @@ mod tests {
             "",
         );
         let entity = single_iframe_entity(&state);
-        assert!(state.iframes.get(entity).is_none());
+        assert!(state.iframes.get(entity).is_some());
         assert!(is_lazy_queued(&state, entity));
 
         let changed = rescan_iframes_by_diff(&mut state);
@@ -686,7 +653,7 @@ mod tests {
             "a re-walked still-lazy iframe must not load (no display-list rebuild)"
         );
         assert!(
-            state.iframes.get(entity).is_none(),
+            state.iframes.get(entity).is_some(),
             "a still-lazy iframe must stay deferred, not force-load"
         );
         assert_eq!(

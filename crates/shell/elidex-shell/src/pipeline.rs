@@ -200,9 +200,11 @@ pub(super) fn run_scripts_and_finalize(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
     engine_mode: EngineMode,
+    activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> (SessionCore, ElidexJsEngine, ViewportOverflow) {
+    dom.set_document_visibility(document, activation.visible);
     let stylesheet_refs: Vec<&Stylesheet> = stylesheets.iter().collect();
 
     // Initial style resolution (with compat layer) at the real content-area
@@ -565,6 +567,7 @@ fn html_with_author_style<'a>(html: &'a str, css: &str) -> std::borrow::Cow<'a, 
 /// dispatch DOM events, and re-render.
 #[must_use]
 pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
+    let activation = crate::DocumentActivation::new(true);
     let html = html_with_author_style(html, css);
     let parse_result = parse_progressive_str(html.as_ref());
     for err in &parse_result.errors {
@@ -604,6 +607,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         // No window → default device facts (1× / Light); C3 facts are a window thing.
         crate::ipc::DeviceFacts::default(),
         EngineMode::BrowserCompat,
+        activation,
         // Top-level document: no frame security (unsandboxed, URL-derived origin).
         None,
         // No traversal → no `history.state` seed (standalone/test build).
@@ -615,6 +619,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        generation: activation.generation,
         display_list,
         dom,
         document,
@@ -654,6 +659,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
 ) -> PipelineResult {
+    let activation = crate::DocumentActivation::new(true);
     let html = html_with_author_style(html, css);
     let parse_result = parse_progressive_str(html.as_ref());
     for err in &parse_result.errors {
@@ -688,6 +694,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         viewport,
         device_facts,
         EngineMode::BrowserCompat,
+        activation,
         // Top-level document: no frame security (unsandboxed, URL-derived origin).
         None,
         // No traversal → no `history.state` seed.
@@ -698,6 +705,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        generation: activation.generation,
         display_list,
         dom,
         document,
@@ -744,6 +752,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
+    activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
 ) -> PipelineResult {
     let parse_result = parse_progressive_str(html);
@@ -784,6 +793,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         viewport,
         device_facts,
         EngineMode::BrowserCompat,
+        activation,
         pre_eval_state,
         // Iframe same-document traversal (its `history.state` seed) is out of
         // scope for 5c (D7 `#11-iframe-fragment-navigation`); top-level only.
@@ -794,6 +804,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        generation: activation.generation,
         display_list,
         dom,
         document,
@@ -838,7 +849,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 /// (§7.4.6.2 step 6.3, restore-without-fire — J5/J6). A fresh navigation / reload
 /// passes `None` (`history.state = null`).
 #[allow(clippy::too_many_arguments)]
-pub fn build_pipeline_from_loaded(
+pub(crate) fn build_pipeline_from_loaded_for_activation(
     loaded: elidex_navigation::LoadedDocument,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     font_db: Arc<FontDatabase>,
@@ -846,6 +857,7 @@ pub fn build_pipeline_from_loaded(
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
     viewport: Size,
     device_facts: crate::ipc::DeviceFacts,
+    activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> PipelineResult {
@@ -885,6 +897,7 @@ pub fn build_pipeline_from_loaded(
         viewport,
         device_facts,
         EngineMode::BrowserCompat,
+        activation,
         pre_eval_state,
         history_state,
     );
@@ -894,6 +907,7 @@ pub fn build_pipeline_from_loaded(
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        generation: activation.generation,
         display_list,
         dom,
         document,
@@ -937,9 +951,10 @@ pub fn build_pipeline_from_loaded(
 /// credentialless)` — the same derivation the initial OOP load performs — before
 /// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
 /// top-level callers pass `None` (URL-derived origin, unsandboxed).
-pub fn build_pipeline_from_url(
+pub(crate) fn build_pipeline_from_url_for_activation(
     url: &url::Url,
     viewport: Size,
+    activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameInputs>,
 ) -> Result<PipelineResult, elidex_navigation::LoadError> {
     // Standalone mode: use a disconnected handle for pipeline (no broker).
@@ -948,31 +963,15 @@ pub fn build_pipeline_from_url(
     // we create a temporary broker for standalone URL loading.
     let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
     let network_handle = Rc::new(np.create_renderer_handle());
-    let loaded = elidex_navigation::load_document(url, &network_handle, None)?;
-    // Derive the frame security from the post-redirect loaded URL: the origin
-    // (and its credentialless/sandbox opaqueness) is a property of the document
-    // that actually loaded, not of the requested URL (F-a/F-c).
-    let pre_eval_state = pre_eval_state.map(|inputs| inputs.into_pre_eval_state(&loaded.url));
-    let font_db = Arc::new(FontDatabase::new());
-    let cookie_jar = Arc::clone(np.cookie_jar());
-    // Standalone mode is still a real browser window: persist `localStorage` to
-    // the default on-disk profile (origin-scoped) rather than the per-VM in-memory
-    // fallback (F14 / §4.3.3).
-    let web_storage = Arc::new(elidex_storage_core::WebStorageManager::with_default_profile());
-    let mut result = build_pipeline_from_loaded(
-        loaded,
-        network_handle,
-        font_db,
-        Some(cookie_jar),
-        Some(web_storage),
+    let mut result = crate::document_activation::build_url_with_handle(
+        url,
         viewport,
-        // Standalone (no window) → default device facts (1× / Light).
-        crate::ipc::DeviceFacts::default(),
+        activation,
         pre_eval_state,
-        // Standalone URL load → no traversal → no `history.state` seed.
-        None,
-    );
-    result.broker_keepalive = Some(np); // Keep broker alive for pipeline lifetime.
+        network_handle,
+        Arc::clone(np.cookie_jar()),
+    )?;
+    result.broker_keepalive = Some(np);
     Ok(result)
 }
 
