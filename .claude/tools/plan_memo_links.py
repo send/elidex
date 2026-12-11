@@ -161,7 +161,7 @@ def _is_escape(s, j):
 # ⚠ WHAT THIS IS NOT (PR #510 R26-1).  It is not a conformance fix, and the
 # report that asked for it was wrong about the spec: 33 levels are not "literal
 # Markdown", they are a destination every conforming implementation MAY read
-# and commonmark.js DOES read.  The vendored corpus cannot decide it either --
+# and commonmark.js DOES read.  The spec's examples cannot decide it either --
 # the deepest destination in all 630 examples is Example 496's
 # `[link](foo(and(bar)))`, depth 2, measured -- so this is a choice made
 # knowingly, in a region the spec leaves open.

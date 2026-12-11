@@ -452,11 +452,9 @@ fn walk_form_descendants(
 /// Reset all form controls within a form to their default values
 /// (HTML §4.10.21.5).
 ///
-/// `<output>` reset (HTML §4.10.13 step "reset algorithm"): clears the
-/// value-mode override (`OutputValueOverride`) and replaces the element's
-/// children with a single text node containing the default value
-/// (read from `OutputDefaultValue` if explicitly set, otherwise the
-/// empty string).  Slot `#11-tags-T2d-interactive`.
+/// For an output in value mode, restore the saved default text. A pristine
+/// output retains its descendant text (HTML §4.10.12, reset algorithm for
+/// output elements). Slot `#11-tags-T2d-interactive`.
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
     for entity in controls {
@@ -479,7 +477,7 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     }
 }
 
-/// `<output>` reset hook (HTML §4.10.13).  Clears the value-mode
+/// HTML §4.10.12, reset algorithm for output elements. Clears the value-mode
 /// override and re-renders the displayed text from the snapshotted
 /// `OutputDefaultValue`.  Pristine default-mode elements (no
 /// `OutputValueOverride` ever set) are left untouched: their

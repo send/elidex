@@ -9,18 +9,11 @@
 N	-	.plan-z1b-consume-delta.md	- **Per-column CHROME** (box-fragment chrome painted per column) → committed-next (render walks the box
 N	-	.plan-z1b-consume-delta.md	- **per-column CHROME** (background spanning columns) stays G11 single-column (no improvement, **no
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// ceiling ([`MAX_RSA_GENERATE_MODULUS_BITS`] = 8192, Chrome-faithful) is
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// demand p / q / dp / dq / qi; Safari rejects "private keys without
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// in the JWK *format*, but every browser requires them (Chrome/Firefox
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	//! import is a DataError — no browser supports multi-prime RSA (Chrome/Firefox
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	//! read only two primes; Safari rejects it explicitly), so the key shape is
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// 8192 is Chrome's generate cap (BoringSSL bounds keygen there: a >8192-bit
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// CRT set is required, like every browser). Multi-prime (`oth`) is a DataError.
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// Chrome's own rationale). Tighter than the 16384 *import* ceiling because
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// JWK *format*, but every browser requires the full set and none recover the
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// `OPENSSL_RSA_MAX_MODULUS_BITS` (Chrome's WebCrypto backend) and NSS's
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// `RSA_MAX_MODULUS_BITS` (Firefox). WebCrypto §20.8.4 sets **no** import
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/tests/rsa/keygen.rs	// The generate ceiling (`MAX_RSA_GENERATE_MODULUS_BITS` = 8192, Chrome-faithful)
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/tests/rsa/roundtrip.rs	// A CRT-less (d-only) private JWK is a DataError: every browser requires the
 N	-	crates/api/elidex-api-sw/src/sync.rs	//! Background Sync (WICG proposal — Chrome/Edge implemented).
 D	#11-design-docs-browser-lineage-rationale	crates/core/elidex-ecs/src/dom/mod.rs	/// This is the Servo-style version cache invalidation mechanism: any tree
 T	#11-core-browser-parity-deviations	crates/core/elidex-plugin/src/shorthand.rs	/// §6.7.2 step 2). Verified vs Blink: `column-rule: medium none currentcolor`

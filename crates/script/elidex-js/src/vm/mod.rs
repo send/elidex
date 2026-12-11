@@ -243,7 +243,7 @@ pub(crate) struct VmInner {
     /// Stack of saved `completion_value`s pushed by
     /// [`VmInner::with_call_mode`] on entry and popped on cleanup.
     /// Kept on `VmInner` (rather than in a Rust local) so
-    /// [`super::gc::roots::mark_roots`] can walk it as a GC root —
+    /// `gc::roots::mark_roots` can walk it as a GC root —
     /// otherwise an outer-scope heap Object displaced from
     /// `completion_value` by an inner Eval body's `Op::PopCompletion` would
     /// have no live reference for the duration of the closure and
@@ -551,7 +551,7 @@ pub(crate) struct VmInner {
     pub(crate) pending_slot_change_signals: std::collections::VecDeque<elidex_ecs::Entity>,
     /// Coalescing flag for the "notify mutation observers" microtask
     /// (WHATWG DOM §4.3 step 1).  Set to `true` when
-    /// [`crate::vm::host::html_slot_proto::VmInner::signal_slot_change`]
+    /// [`Self::signal_slot_change`]
     /// enqueues the first signal of a tick and resets to `false`
     /// when the microtask dispatches.  Ensures exactly one
     /// `slotchange` checkpoint per microtask burst, ordered at
@@ -1082,7 +1082,7 @@ pub(crate) struct VmInner {
     /// `<option>` elements.
     #[cfg(feature = "engine")]
     pub(crate) html_datalist_prototype: Option<ObjectId>,
-    /// `HTMLOutputElement.prototype` (HTML §4.10.13).  Carries
+    /// `HTMLOutputElement.prototype` (HTML §4.10.12).  Carries
     /// `htmlFor` (`[SameObject, PutForwards=value]` DOMTokenList) +
     /// `form` / `name` / `type` / `defaultValue` / `value` (state
     /// machine via [`elidex_ecs::OutputDefaultValue`] +
@@ -1272,7 +1272,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) media_query_list_event_prototype: Option<ObjectId>,
     /// Per-signal mutable state, keyed by the `AbortSignal`'s own
-    /// `ObjectId`.  Out-of-band so [`ObjectKind::AbortSignal`] stays
+    /// `ObjectId`.  Out-of-band so [`ObjectKind::AbortSignal`](value::ObjectKind::AbortSignal) stays
     /// payload-free and per-variant size discipline is preserved.
     ///
     /// GC contract:
@@ -1290,7 +1290,7 @@ pub(crate) struct VmInner {
     /// MQL's own `ObjectId`.  Full member of the `abort_signal_states`
     /// canonical ObjectId-keyed side-table contract: a `HashMap` (same
     /// shape as `abort_signal_states`, not an order-keyed map). Creation
-    /// **order and identity are carried by [`MediaQueryEntry::seq`]**, NOT
+    /// **order and identity are carried by [`MediaQueryEntry::seq`](host::media_query::MediaQueryEntry::seq)**, NOT
     /// the key: the GC free-list (`alloc_object` → `free_objects.pop()`)
     /// recycles a collected MQL's `ObjectId`, so `ObjectId` is neither a
     /// stable identity nor a monotonic creation order — `seq` (a
@@ -1319,7 +1319,7 @@ pub(crate) struct VmInner {
     /// document's report-changes pass.
     #[cfg(feature = "engine")]
     pub(crate) media_query_list_registry: HashMap<ObjectId, host::media_query::MediaQueryEntry>,
-    /// Monotonic source for [`MediaQueryEntry::seq`] — the recycle-immune
+    /// Monotonic source for [`MediaQueryEntry::seq`](host::media_query::MediaQueryEntry::seq) — the recycle-immune
     /// creation identity / report order for `media_query_list_registry`
     /// (the `ObjectId` key is recycled by the GC free-list, so it cannot
     /// serve either role). Bumped once per `create_media_query_list`; never
@@ -1406,12 +1406,12 @@ pub(crate) struct VmInner {
     /// chains through this prototype.
     pub(crate) event_prototype: Option<ObjectId>,
     /// `CustomEvent.prototype` (WebIDL §2.3).  Chains to
-    /// [`event_prototype`] and adds the `detail` accessor.  Set by
+    /// [`Self::event_prototype`] and adds the `detail` accessor.  Set by
     /// `register_custom_event_global` during `register_globals`.
     #[cfg(feature = "engine")]
     pub(crate) custom_event_prototype: Option<ObjectId>,
     /// `UIEvent.prototype` (UI Events §3.1).  Chains to
-    /// [`event_prototype`].  `view` / `detail` are own-data slots on
+    /// [`Self::event_prototype`].  `view` / `detail` are own-data slots on
     /// every UIEvent-family instance (constructed via `new UIEvent` or
     /// any descendant ctor), kept in shape slot 9 / 10 so reads hit
     /// the own-property fast path.  `UIEvent.prototype` itself carries
@@ -1421,7 +1421,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) ui_event_prototype: Option<ObjectId>,
     /// `MouseEvent.prototype` (UI Events §5.1).  Chains to
-    /// [`ui_event_prototype`].  MouseEvent instances have `view` /
+    /// [`Self::ui_event_prototype`].  MouseEvent instances have `view` /
     /// `detail` + 13 mouse-specific slots (clientX/Y, button, buttons,
     /// altKey/ctrlKey/metaKey/shiftKey, screenX/Y, movementX/Y,
     /// relatedTarget) as own-data, matching WebIDL `[Unforgeable]`
@@ -1429,85 +1429,85 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) mouse_event_prototype: Option<ObjectId>,
     /// `KeyboardEvent.prototype` (UI Events §7.1).  Chains to
-    /// [`ui_event_prototype`].  Adds 9 own-data slots (key, code,
+    /// [`Self::ui_event_prototype`].  Adds 9 own-data slots (key, code,
     /// altKey/ctrlKey/metaKey/shiftKey, repeat, location, isComposing)
     /// beyond the UIEvent base.  `None` until
     /// `register_keyboard_event_global()` runs.
     #[cfg(feature = "engine")]
     pub(crate) keyboard_event_prototype: Option<ObjectId>,
     /// `FocusEvent.prototype` (UI Events §6.1).  Chains to
-    /// [`ui_event_prototype`].  Adds `relatedTarget` own-data slot.
+    /// [`Self::ui_event_prototype`].  Adds `relatedTarget` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) focus_event_prototype: Option<ObjectId>,
     /// `InputEvent.prototype` (UI Events §8.1).  Chains to
-    /// [`ui_event_prototype`].  Adds `inputType` / `data` /
+    /// [`Self::ui_event_prototype`].  Adds `inputType` / `data` /
     /// `isComposing` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) input_event_prototype: Option<ObjectId>,
     /// `PromiseRejectionEvent.prototype` (HTML §8.1.4.7).  Chains to
-    /// [`event_prototype`] (sibling of UIEvent, not descendant).  Adds
+    /// [`Self::event_prototype`] (sibling of UIEvent, not descendant).  Adds
     /// `promise` / `reason` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) promise_rejection_event_prototype: Option<ObjectId>,
     /// `ErrorEvent.prototype` (HTML §8.1.4.6).  Chains to
-    /// [`event_prototype`].  Adds `message` / `filename` / `lineno` /
+    /// [`Self::event_prototype`].  Adds `message` / `filename` / `lineno` /
     /// `colno` / `error` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) error_event_prototype: Option<ObjectId>,
     /// `HashChangeEvent.prototype` (HTML §7.2.7.3).  Chains to
-    /// [`event_prototype`].  Adds `oldURL` / `newURL` own-data slots
+    /// [`Self::event_prototype`].  Adds `oldURL` / `newURL` own-data slots
     /// (reuses the UA-dispatch `hash_change` shape).
     #[cfg(feature = "engine")]
     pub(crate) hash_change_event_prototype: Option<ObjectId>,
     /// `PopStateEvent.prototype` (HTML §7.2.7.2).  Chains to
-    /// [`event_prototype`].  Adds `state` own-data slot.
+    /// [`Self::event_prototype`].  Adds `state` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) pop_state_event_prototype: Option<ObjectId>,
     /// `AnimationEvent.prototype` (CSS Animations Level 1 §4.2).
-    /// Chains to [`event_prototype`].  Adds `animationName` /
+    /// Chains to [`Self::event_prototype`].  Adds `animationName` /
     /// `elapsedTime` / `pseudoElement` own-data slots (reuses the
     /// UA-dispatch `animation` shape).
     #[cfg(feature = "engine")]
     pub(crate) animation_event_prototype: Option<ObjectId>,
     /// `TransitionEvent.prototype` (CSS Transitions Level 1 §6).
-    /// Chains to [`event_prototype`].  Adds `propertyName` /
+    /// Chains to [`Self::event_prototype`].  Adds `propertyName` /
     /// `elapsedTime` / `pseudoElement` own-data slots (reuses the
     /// UA-dispatch `transition` shape).
     #[cfg(feature = "engine")]
     pub(crate) transition_event_prototype: Option<ObjectId>,
     /// `CloseEvent.prototype` (WebSockets §6). Chains to
-    /// [`event_prototype`].  Adds `code` / `reason` / `wasClean`
+    /// [`Self::event_prototype`].  Adds `code` / `reason` / `wasClean`
     /// own-data slots (reuses the UA-dispatch `close_event` shape).
     #[cfg(feature = "engine")]
     pub(crate) close_event_prototype: Option<ObjectId>,
     /// `SubmitEvent.prototype` (HTML §4.10.22.10).  Chains to
-    /// [`event_prototype`].  Adds `submitter` own-data slot.
+    /// [`Self::event_prototype`].  Adds `submitter` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) submit_event_prototype: Option<ObjectId>,
     /// `FormDataEvent.prototype` (HTML §4.10.22.11).  Chains to
-    /// [`event_prototype`].  Adds `formData` own-data slot.
+    /// [`Self::event_prototype`].  Adds `formData` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) formdata_event_prototype: Option<ObjectId>,
     /// `ToggleEvent.prototype` (HTML §6.5.1).  Chains to
-    /// [`event_prototype`].  Adds `newState` / `oldState` own-data slots.
+    /// [`Self::event_prototype`].  Adds `newState` / `oldState` own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) toggle_event_prototype: Option<ObjectId>,
     /// `CompositionEvent.prototype` (UI Events §5.6).  Chains to
-    /// [`ui_event_prototype`].  Adds `data` own-data slot beyond the
+    /// [`Self::ui_event_prototype`].  Adds `data` own-data slot beyond the
     /// UIEvent base.
     #[cfg(feature = "engine")]
     pub(crate) composition_event_prototype: Option<ObjectId>,
     /// `ClipboardEvent.prototype` (Clipboard API §3).  Chains to
-    /// [`event_prototype`].  Adds `clipboardData` own-data slot.
+    /// [`Self::event_prototype`].  Adds `clipboardData` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) clipboard_event_prototype: Option<ObjectId>,
     /// `ProgressEvent.prototype` (XHR §10).  Chains to
-    /// [`event_prototype`].  Adds `lengthComputable` / `loaded` / `total`
+    /// [`Self::event_prototype`].  Adds `lengthComputable` / `loaded` / `total`
     /// own-data slots.
     #[cfg(feature = "engine")]
     pub(crate) progress_event_prototype: Option<ObjectId>,
     /// `BeforeUnloadEvent.prototype` (HTML §7.2.7.7).  Chains to
-    /// [`event_prototype`].  No public constructor — `new
+    /// [`Self::event_prototype`].  No public constructor — `new
     /// BeforeUnloadEvent(...)` throws TypeError "Illegal constructor".
     /// `returnValue` is a mutable accessor pair installed on the
     /// prototype (legacy spec — script reads/writes it inside an
@@ -1524,25 +1524,25 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) before_unload_return_values: HashMap<ObjectId, StringId>,
     /// `MessageEvent.prototype` (HTML §9.4.4).  Chains to
-    /// [`event_prototype`].  Adds `data` / `origin` / `lastEventId` /
+    /// [`Self::event_prototype`].  Adds `data` / `origin` / `lastEventId` /
     /// `source` / `ports` own-data slots (reuses the UA-dispatch
     /// `message` shape).
     #[cfg(feature = "engine")]
     pub(crate) message_event_prototype: Option<ObjectId>,
     /// `WheelEvent.prototype` (UI Events §5.5).  Chains to
-    /// [`mouse_event_prototype`].  Adds `deltaX` / `deltaY` / `deltaZ` /
+    /// [`Self::mouse_event_prototype`].  Adds `deltaX` / `deltaY` / `deltaZ` /
     /// `deltaMode` own-data slots beyond the MouseEvent base, plus
     /// DOM_DELTA_* constants installed as static fields on the prototype.
     #[cfg(feature = "engine")]
     pub(crate) wheel_event_prototype: Option<ObjectId>,
     /// `PageTransitionEvent.prototype` (HTML §7.10.1.7.4).  Chains to
-    /// [`event_prototype`].  Adds `persisted` own-data slot (reuses the
+    /// [`Self::event_prototype`].  Adds `persisted` own-data slot (reuses the
     /// UA-dispatch `page_transition` shape).
     #[cfg(feature = "engine")]
     pub(crate) page_transition_event_prototype: Option<ObjectId>,
     // -- D-9 events-modern-input (slot #11-events-modern-input) --
     /// `PointerEvent.prototype` (UI Events Pointer §6).  Chains to
-    /// [`mouse_event_prototype`].  Adds 12 own-data slots (pointerId
+    /// [`Self::mouse_event_prototype`].  Adds 12 own-data slots (pointerId
     /// / width / height / pressure / tangentialPressure / tiltX /
     /// tiltY / twist / altitudeAngle / azimuthAngle / pointerType /
     /// isPrimary), plus `getCoalescedEvents()` / `getPredictedEvents()`
@@ -1550,11 +1550,11 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) pointer_event_prototype: Option<ObjectId>,
     /// `DragEvent.prototype` (HTML DnD §6.4).  Chains to
-    /// [`mouse_event_prototype`].  Adds `dataTransfer` own-data slot.
+    /// [`Self::mouse_event_prototype`].  Adds `dataTransfer` own-data slot.
     #[cfg(feature = "engine")]
     pub(crate) drag_event_prototype: Option<ObjectId>,
     /// `TouchEvent.prototype` (Touch Events §5).  Chains to
-    /// [`ui_event_prototype`].  Adds 7 own-data slots (3 TouchLists +
+    /// [`Self::ui_event_prototype`].  Adds 7 own-data slots (3 TouchLists +
     /// 4 modifier flags).
     #[cfg(feature = "engine")]
     pub(crate) touch_event_prototype: Option<ObjectId>,
@@ -1629,7 +1629,7 @@ pub(crate) struct VmInner {
     pub(crate) headers_prototype: Option<ObjectId>,
     /// Per-`Headers` out-of-band state, keyed by the instance's own
     /// `ObjectId`.  Same pattern as [`Self::abort_signal_states`]:
-    /// payload lives here so [`ObjectKind::Headers`] stays
+    /// payload lives here so [`ObjectKind::Headers`](value::ObjectKind::Headers) stays
     /// payload-free (preserves per-variant size discipline).
     ///
     /// Entries hold interned `StringId`s only (name / value are
@@ -1653,7 +1653,7 @@ pub(crate) struct VmInner {
     pub(crate) request_prototype: Option<ObjectId>,
     /// Per-`Request` out-of-band state, keyed by the instance's
     /// own `ObjectId`.  Payload lives here so
-    /// [`ObjectKind::Request`] stays payload-free.
+    /// [`ObjectKind::Request`](value::ObjectKind::Request) stays payload-free.
     ///
     /// GC contract: trace marks `headers_id` (the paired Headers
     /// instance) so it survives alongside the Request.  URL /
@@ -1680,7 +1680,7 @@ pub(crate) struct VmInner {
     pub(crate) response_prototype: Option<ObjectId>,
     /// Per-`Response` out-of-band state, keyed by the instance's
     /// own `ObjectId`.  Payload lives here so
-    /// [`ObjectKind::Response`] stays payload-free and IDL
+    /// [`ObjectKind::Response`](value::ObjectKind::Response) stays payload-free and IDL
     /// readonly attrs can read from the authoritative internal
     /// slot rather than observable own-data (PR5a2 R7.1 lesson:
     /// `delete resp.url` must not affect `resp.url` reads).
@@ -1697,7 +1697,7 @@ pub(crate) struct VmInner {
     /// pivot on which side table owns the bytes.  Keyed by the
     /// owning object's `ObjectId`; the value is an owned
     /// `Vec<u8>`, so TypedArray / DataView writes mutate it in
-    /// place via [`crate::vm::host::byte_io`] (single-threaded VM,
+    /// place via `host::byte_io` (single-threaded VM,
     /// no shared mutability needed inside `body_data`).  Cross-
     /// subsystem callers that need to ferry bytes across an
     /// ownership boundary (`fetch` HTTP handoff,
@@ -2230,7 +2230,7 @@ pub(crate) struct VmInner {
     /// invariant from `host_data.rs`), so `Rc` instead of `Arc`
     /// is the tighter fit.  Each content thread owns its own
     /// handle; worker threads (future) allocate sibling handles
-    /// via [`NetworkHandle::create_sibling_handle`].
+    /// via [`NetworkHandle::create_sibling_handle`](elidex_net::broker::NetworkHandle::create_sibling_handle).
     ///
     /// GC contract: this is Rust-owned, not a JS object — the GC
     /// does not mark / sweep it, and dropping the `Rc` at `Vm`
@@ -2522,7 +2522,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) sw_worker_prototype: Option<ObjectId>,
     /// Fan-out map for `AbortSignal` → in-flight `FetchId`s.  When a
-    /// signal aborts, [`host::abort::abort_signal`] drains the entry
+    /// signal aborts, `host::abort::abort_signal` drains the entry
     /// for that signal's `ObjectId`, sends
     /// [`elidex_net::broker::RendererToNetwork::CancelFetch`] for each
     /// recorded fetch so the broker can post an early `Err("aborted")`
@@ -2536,13 +2536,13 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) fetch_abort_observers: HashMap<ObjectId, Vec<elidex_net::broker::FetchId>>,
     /// In-flight async `fetch()` requests: broker `FetchId` → pending
-    /// Promise [`ObjectId`].  Populated when [`host::fetch::native_fetch`]
+    /// Promise [`ObjectId`].  Populated when `host::fetch::native_fetch`
     /// enqueues a request via [`elidex_net::broker::NetworkHandle::fetch_async`]
     /// and drained when [`Self::tick_network`] sees the matching
     /// `FetchResponse` (broker success / error / synthesised abort).
     /// A late reply for an entry already removed by an earlier abort
     /// fan-out lands here as a `None` and is silently dropped — the
-    /// dedupe path that lets [`host::abort::abort_signal`] reject the
+    /// dedupe path that lets `host::abort::abort_signal` reject the
     /// Promise synchronously without coordinating with the broker.
     ///
     /// GC contract: values (Promise `ObjectId`s) are **strong roots**

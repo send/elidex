@@ -420,7 +420,7 @@ pub(super) fn native_string_iterator_next(
     create_iter_result(ctx, JsValue::String(str_id), false)
 }
 
-/// Local wrapper around [`VmInner::create_iter_result`] that fits the
+/// Local wrapper around [`VmInner::create_iter_result`](super::VmInner::create_iter_result) that fits the
 /// `NativeContext` call shape.  The shared helper on `VmInner` anchors
 /// the prototype at `%Object.prototype%` (§7.4.16) and is used by every
 /// IteratorResult-shaped allocation in the VM (generator, array, string

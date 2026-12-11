@@ -26,9 +26,9 @@ cargo fmt --all
 
 ### Stage 2 — Verify
 ```sh
-mise run ci   # check + check-default + lint + test-all + doc + deny + trip-wires + tools-test, then the ci-sweep cleanup after them (`depends_post`; no-op without cargo-sweep) — CLAUDE.md "Push 前"
+mise run ci   # always: trip-wires + tools-test. Path-gated by the same filter as ci.yml's Detect changes (.github/ci-paths.yml): ci-rust (check-default + lint + test-all + doc + fixture-boundary, then the ci-sweep cleanup) and deny — CLAUDE.md "Push 前"
 ```
-Machine-wide, only one local `mise run` at a time: see `/drive` §8 (interim rule, PM 968).
+`mise run ci` takes a machine-wide exclusive lock itself and waits its turn, printing the holder (`/drive` §8). It prints `ci-scope:` lines saying which gated tasks run and why; a `ci-scope: skipping` line is not a failure. `mise run ci-full` runs every task whatever changed. Do not run `mise run ci-run`, `ci-gated` or `ci-rust` (the unlocked graph) directly.
 
 All jobs must be green. (`test-all` includes doc-tests; cargo tasks are `--all-features`-gated except `check-default` (the default-features check), so feature-gated code is covered.)
 

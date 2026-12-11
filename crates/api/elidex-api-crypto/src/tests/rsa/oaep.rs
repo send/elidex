@@ -3,8 +3,8 @@
 //! `RSA-OAEP-*` `alg` + the `use` = "enc" gate), the `RsaOaepParams.label`
 //! normalization, the encrypt / decrypt / wrapKey / unwrapKey op-set over the
 //! aws-lc-rs backend (round-trip × hash × label, the `[[type]]` gates, the
-//! OperationError paths), and the refined Marvin (RUSTSEC-2023-0071)
-//! constant-time-decryption tripwire that guards the deny.toml ignore.
+//! OperationError paths), and the Marvin tripwire (T-trip) that keeps RSA-OAEP
+//! decryption on the constant-time backend.
 
 use super::*;
 use crate::key::{KeyAlgorithm, KeyType};
@@ -30,14 +30,16 @@ fn aes_gcm_key(raw: &[u8]) -> CryptoKeyData {
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         KeyData::Raw(raw.to_vec()),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("AES-GCM raw import")
 }
 
 #[test]
 fn generate_oaep_key_shape_and_usage_split() {
-    let (public, private) = generate_pair(
+    let (public, private) = generate_fresh_pair(
         RsaVariant::RsaOaep,
+        2048,
         HashAlgorithm::Sha256,
         vec![
             KeyUsage::Encrypt,
@@ -45,6 +47,7 @@ fn generate_oaep_key_shape_and_usage_split() {
             KeyUsage::WrapKey,
             KeyUsage::UnwrapKey,
         ],
+        0x5A,
     );
     // §22.4.3 usage split (distinct from the RSASSA / RSA-PSS sign families):
     // the public key takes {encrypt, wrapKey}, the private key {decrypt,
@@ -102,6 +105,7 @@ fn oaep_private_pkcs8_round_trip() {
         true,
         vec![KeyUsage::Decrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("PKCS#8 re-import");
     assert_eq!(reimported.key_type, KeyType::Private);
@@ -123,6 +127,7 @@ fn oaep_public_spki_round_trip() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("SPKI re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -147,6 +152,7 @@ fn oaep_jwk_private_round_trip_uses_rsa_oaep_alg() {
         true,
         vec![KeyUsage::Decrypt, KeyUsage::UnwrapKey],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("JWK re-import");
     assert_eq!(reimported.material, private.material);
@@ -173,6 +179,7 @@ fn oaep_jwk_public_round_trip_sha1_bare_alg() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("public JWK re-import");
     assert_eq!(reimported.key_type, KeyType::Public);
@@ -195,6 +202,7 @@ fn import_oaep_public_with_decrypt_usage_is_syntax_error() {
         true,
         vec![KeyUsage::Decrypt],
         KeyData::Raw(der),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("decrypt is not a valid public-key usage");
     assert!(matches!(err, AlgorithmError::Syntax(_)), "got {err:?}");
@@ -224,6 +232,7 @@ fn import_oaep_modulus_outside_2048_8192_is_not_supported() {
             true,
             vec![KeyUsage::Encrypt],
             KeyData::Jwk(Box::new(jwk)),
+            crate::tests::rsa::panicking_fill,
         )
     };
     // 8192 bits (1024 bytes) — at the upper bound → imports.
@@ -302,6 +311,7 @@ fn oaep_jwk_use_enc_accepted_sig_rejected() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(enc)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect("use=enc is accepted for RSA-OAEP");
     assert_eq!(imported.key_type, KeyType::Public);
@@ -314,6 +324,7 @@ fn oaep_jwk_use_enc_accepted_sig_rejected() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Jwk(Box::new(sig)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("use=sig is rejected for RSA-OAEP");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -337,6 +348,7 @@ fn rsassa_jwk_use_enc_rejected() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::rsa::panicking_fill,
     )
     .expect_err("use=enc is rejected for RSASSA-PKCS1-v1_5");
     assert!(matches!(err, AlgorithmError::Data(_)), "got {err:?}");
@@ -617,28 +629,16 @@ fn oaep_import_below_minimum_modulus_is_not_supported() {
     };
 
     let pkcs8 = expect_raw(export_key(KeyFormat::Pkcs8, &private_1024).expect("PKCS#8 export"));
-    let err = import_key(
-        KeyFormat::Pkcs8,
-        import_alg(RsaVariant::RsaOaep, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Decrypt],
-        KeyData::Raw(pkcs8),
-    )
-    .expect_err("a sub-2048 RSA-OAEP private import is rejected");
+    let err = import_der(RsaVariant::RsaOaep, KeyFormat::Pkcs8, pkcs8)
+        .expect_err("a sub-2048 RSA-OAEP private import is rejected");
     assert!(
         matches!(err, AlgorithmError::NotSupported(_)),
         "pkcs8 {err:?}"
     );
 
     let spki = expect_raw(export_key(KeyFormat::Spki, &public_1024).expect("SPKI export"));
-    let err = import_key(
-        KeyFormat::Spki,
-        import_alg(RsaVariant::RsaOaep, HashAlgorithm::Sha256),
-        true,
-        vec![KeyUsage::Encrypt],
-        KeyData::Raw(spki),
-    )
-    .expect_err("a sub-2048 RSA-OAEP public import is rejected");
+    let err = import_der(RsaVariant::RsaOaep, KeyFormat::Spki, spki)
+        .expect_err("a sub-2048 RSA-OAEP public import is rejected");
     assert!(
         matches!(err, AlgorithmError::NotSupported(_)),
         "spki {err:?}"
@@ -646,71 +646,284 @@ fn oaep_import_below_minimum_modulus_is_not_supported() {
 }
 
 #[test]
-fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
-    // Enforceable tripwire for the deny.toml RUSTSEC-2023-0071 (Marvin) ignore
-    // under the C1 dual-backend.  The ignore persists (the `rsa` crate still
-    // backs keygen / sign / import / export), so cargo-deny cannot distinguish a
-    // safe build from one that ships rsa-crate decryption — this test does, by a
-    // POSITIVE ∧ NEGATIVE contract:
-    //
-    //  (positive) RSA-OAEP decryption is performed by the constant-time
-    //  aws-lc-rs backend (`rsa/oaep.rs` uses `aws_lc_rs` +
-    //  `OaepPrivateDecryptingKey`); and
-    //  (negative) NO rsa-crate private-key decryption appears anywhere in src —
-    //  not the rsa-crate decryption padding types (`Oaep::`, `Pkcs1v15Encrypt`),
-    //  nor an `RsaPrivateKey` `.decrypt(` call.
-    //
-    // The markers are rsa-crate-specific: aws-lc-rs's decrypt is
-    // `OaepPrivateDecryptingKey::decrypt` (the type name has no `Oaep::`
-    // substring) on a key that is NOT an `RsaPrivateKey`, so the constant-time
-    // backend never false-matches.  If this fails you MUST resolve
-    // RUSTSEC-2023-0071 first (drop the ignore for a fixed `rsa` release, move
-    // the decryption to the CT backend, or security-review the timing risk — the
-    // deny.toml gate).  `tests/` is skipped (this test's own marker strings live
-    // here).
+fn oaep_import_of_a_multi_prime_key_is_not_supported_and_signing_keys_are_accepted() {
+    // T-oaep-multi: the aws-lc-rs OAEP backend reads only two-prime keys, so a
+    // multi-prime RSA-OAEP private key (pkcs8 version multi, jwk `oth`, or a
+    // CRT-less jwk whose primes are recovered) is NotSupported
+    // (`#11-rsa-oaep-backend-reunify`), while the signing families accept it.
+    use super::fixtures::{MULTI3_2048, REC_E65537_2048};
+    let fx = &MULTI3_2048;
+    let oaep = |format, data, fill: &mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>| {
+        import_key(
+            format,
+            import_alg(RsaVariant::RsaOaep, HashAlgorithm::Sha256),
+            true,
+            vec![KeyUsage::Decrypt],
+            data,
+            fill,
+        )
+    };
+    let mut no_draw = panicking_fill;
+    let mut seeded = seeded_fill(0x0A);
+    for (row, result) in [
+        (
+            "pkcs8 version multi",
+            oaep(KeyFormat::Pkcs8, KeyData::Raw(fx.pkcs8()), &mut no_draw),
+        ),
+        (
+            "jwk oth",
+            oaep(
+                KeyFormat::Jwk,
+                KeyData::Jwk(Box::new(fx.jwk_private())),
+                &mut no_draw,
+            ),
+        ),
+        (
+            "crt-less jwk (recovered)",
+            oaep(
+                KeyFormat::Jwk,
+                KeyData::Jwk(Box::new(fx.jwk_private_without_crt())),
+                &mut seeded,
+            ),
+        ),
+    ] {
+        let err = result.expect_err(row);
+        assert!(
+            matches!(err, AlgorithmError::NotSupported(_)),
+            "{row}: {err:?}"
+        );
+    }
+    // Control: the same keys import for the signing families.
+    for variant in [RsaVariant::RsassaPkcs1V15, RsaVariant::RsaPss] {
+        import_key(
+            KeyFormat::Pkcs8,
+            import_alg(variant, HashAlgorithm::Sha256),
+            true,
+            vec![KeyUsage::Sign],
+            KeyData::Raw(fx.pkcs8()),
+            panicking_fill,
+        )
+        .expect("a multi-prime signing key imports");
+    }
+    // Control: a two-prime RSA-OAEP key imports.
+    oaep(
+        KeyFormat::Pkcs8,
+        KeyData::Raw(REC_E65537_2048.pkcs8()),
+        &mut no_draw,
+    )
+    .expect("a two-prime RSA-OAEP key imports");
+}
 
-    // (negative) no rsa-crate private-key decryption anywhere in src.
-    fn scan_no_rsa_crate_decrypt(dir: &std::path::Path) {
-        for entry in std::fs::read_dir(dir).expect("read src dir") {
-            let path = entry.expect("dir entry").path();
-            if path.is_dir() {
-                if path.file_name() == Some(std::ffi::OsStr::new("tests")) {
-                    continue;
-                }
-                scan_no_rsa_crate_decrypt(&path);
-            } else if path.extension() == Some(std::ffi::OsStr::new("rs")) {
-                let body = std::fs::read_to_string(&path).expect("read .rs source");
-                for marker in ["Oaep::", "Pkcs1v15Encrypt"] {
-                    assert!(
-                        !body.contains(marker),
-                        "rsa-crate decryption padding `{marker}` in {} — resolve \
-                         RUSTSEC-2023-0071 (deny.toml Marvin gate) before adding it",
-                        path.display(),
-                    );
-                }
-                // The rsa crate's only `.decrypt(` is a method on `RsaPrivateKey`;
-                // aws-lc-rs decrypts on `OaepPrivateDecryptingKey` (no
-                // `RsaPrivateKey` in that file), so this co-occurrence is exact.
-                assert!(
-                    !(body.contains("RsaPrivateKey") && body.contains(".decrypt(")),
-                    "rsa-crate `RsaPrivateKey` decryption in {} — resolve \
-                     RUSTSEC-2023-0071 (deny.toml Marvin gate) before adding it",
-                    path.display(),
-                );
+/// The decryption-call forms that count as an rsa-crate private-key decryption
+/// when the file also names the crate's `PrivateKey`: the label reported, the
+/// marker, and whether it must start at an identifier boundary (`DecryptingKey`
+/// must not match inside aws-lc's `OaepPrivateDecryptingKey`; the trait path
+/// `Decryptor::decrypt` is matched as a suffix so `RandomizedDecryptor::decrypt`
+/// is caught too).
+const DECRYPT_FORMS: [(&str, &str, bool); 5] = [
+    (".decrypt( on the crate's PrivateKey", ".decrypt(", false),
+    (
+        ".decrypt( on the crate's PrivateKey",
+        ".decrypt_blinded(",
+        false,
+    ),
+    (
+        "DecryptingKey on the crate's PrivateKey",
+        "DecryptingKey",
+        true,
+    ),
+    (
+        "decrypt_with_rng( on the crate's PrivateKey",
+        "decrypt_with_rng(",
+        true,
+    ),
+    (
+        "Decryptor::decrypt on the crate's PrivateKey",
+        "Decryptor::decrypt",
+        false,
+    ),
+];
+
+/// The markers of an rsa-crate private-key decryption or an unblinded rsa-crate
+/// signature in `text` (comment lines skipped): OAEP / PKCS#1 v1.5 encryption
+/// padding types, the method forms of the crate's decrypt and rng-less sign
+/// calls, and the [`DECRYPT_FORMS`] in a file that names the crate's
+/// `PrivateKey`.
+fn rsa_crate_decrypt_or_unblinded_sign_markers(text: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let mut names_private_key = false;
+    let mut decrypt_labels: Vec<&'static str> = Vec::new();
+    for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+        for marker in ["Oaep::", "Oaep<"] {
+            if line
+                .match_indices(marker)
+                .any(|(i, _)| word_before(line, i))
+            {
+                found.push(marker);
             }
         }
+        for marker in [
+            "Pkcs1v15Encrypt",
+            ".oaep_decrypt",
+            ".pkcs1v15_decrypt",
+            ".pss_sign",
+            ".pkcs1v15_sign",
+            ".sign(",
+        ] {
+            if line.contains(marker) {
+                found.push(marker);
+            }
+        }
+        for (label, marker, bounded) in DECRYPT_FORMS {
+            let hit = line.match_indices(marker).any(|(i, m)| {
+                // A bounded marker starts at an identifier boundary and, if it
+                // ends in an identifier character, ends at one.
+                !bounded
+                    || (word_before(line, i)
+                        && (!m.ends_with(is_ident_char)
+                            || !line[i + m.len()..].starts_with(is_ident_char)))
+            });
+            if hit && !decrypt_labels.contains(&label) {
+                decrypt_labels.push(label);
+            }
+        }
+        if line.match_indices("PrivateKey").any(|(i, m)| {
+            word_before(line, i)
+                && !line[i + m.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        }) {
+            names_private_key = true;
+        }
+    }
+    if names_private_key {
+        found.extend(decrypt_labels);
+    }
+    found
+}
+
+/// The non-comment lines of the top-level `fn name` of `text`, from its
+/// signature to the closing `}` at column 0; `None` if there is no such fn.
+fn top_level_fn_body<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let signature = format!("fn {name}(");
+    let mut lines = text
+        .lines()
+        .skip_while(|l| l.trim_start().starts_with("//") || !l.contains(&signature));
+    let mut body = vec![lines.next()?];
+    for line in lines {
+        body.push(line);
+        if line == "}" {
+            return Some(
+                body.into_iter()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+#[test]
+fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
+    // T-trip.  RSA-OAEP decryption is the chosen-ciphertext oracle of the Marvin
+    // attack; rsa 0.10 hardens its private-key operation but that is not a
+    // verified constant-time guarantee, so elidex keeps decryption on the
+    // aws-lc-rs backend (plan D5; `#11-rsa-oaep-backend-reunify` lifts it).  A
+    // POSITIVE and NEGATIVE contract:
+    //
+    //  (positive) `rsa/oaep.rs` performs the decryption through aws-lc-rs's
+    //  `OaepPrivateDecryptingKey`; and
+    //  (negative) no rsa-crate private-key decryption or rng-less signature
+    //  appears anywhere in `src/` (`tests/` is skipped: this file holds the
+    //  marker strings).  The signing calls must be `sign_with_rng` (D3).
+    //
+    // The markers are rsa-crate-specific: aws-lc-rs decrypts on
+    // `OaepPrivateDecryptingKey::decrypt`, a key that is not the crate's
+    // `PrivateKey`, so the backend never false-matches.
+    // Control: every marker class is detected in a synthetic line, and the
+    // allowed forms are not.
+    for (sample, marker) in [
+        ("let p = Oaep::new::<Sha256>();", "Oaep::"),
+        ("let p: Oaep<Sha256>;", "Oaep<"),
+        ("key.decrypt(Pkcs1v15Encrypt, &ct)", "Pkcs1v15Encrypt"),
+        ("key.oaep_decrypt(padding, &ct)", ".oaep_decrypt"),
+        ("key.pkcs1v15_decrypt(&ct)", ".pkcs1v15_decrypt"),
+        ("key.pss_sign(rng, &d)", ".pss_sign"),
+        ("key.pkcs1v15_sign(rng, &d)", ".pkcs1v15_sign"),
+        ("key.sign(scheme, &d)", ".sign("),
+    ] {
+        assert!(
+            rsa_crate_decrypt_or_unblinded_sign_markers(sample).contains(&marker),
+            "control: `{sample}` is detected as {marker}"
+        );
+    }
+    for (sample, label) in [
+        (
+            "use rsa::PrivateKey;\nlet pt = key.decrypt_blinded(&mut rng, p, &ct);",
+            ".decrypt( on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet k = oaep::DecryptingKey::new(key);",
+            "DecryptingKey on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet pt = k.decrypt_with_rng(&mut rng, &ct);",
+            "decrypt_with_rng( on the crate's PrivateKey",
+        ),
+        (
+            "use rsa::PrivateKey;\nlet pt = RandomizedDecryptor::decrypt(&k, &ct);",
+            "Decryptor::decrypt on the crate's PrivateKey",
+        ),
+    ] {
+        assert!(
+            rsa_crate_decrypt_or_unblinded_sign_markers(sample).contains(&label),
+            "control: `{sample}` is detected as {label}"
+        );
+    }
+    for allowed in [
+        "key.sign_with_rng(&mut rng, scheme, &d)",
+        "oaep_decrypt(variant, key, &ct)",
+        "// Oaep::new is the rsa crate's padding",
+        "let k = OaepPrivateDecryptingKey::new(x); k.decrypt(a, b, c)",
+        // aws-lc's key type contains `DecryptingKey` but is not the crate's.
+        "use rsa::PrivateKey;\nuse aws_lc_rs::rsa::OaepPrivateDecryptingKey;",
+        // A decrypt form in a file that does not name the crate's PrivateKey.
+        "let pt = k.decrypt_with_rng(&mut rng, &ct);",
+    ] {
+        assert!(
+            rsa_crate_decrypt_or_unblinded_sign_markers(allowed).is_empty(),
+            "control: `{allowed}` is allowed"
+        );
     }
 
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
 
-    // (positive) the OAEP decrypt path actually runs on aws-lc-rs.
+    // (positive) the OAEP decrypt path runs on aws-lc-rs: `oaep_decrypt` builds
+    // the aws-lc-rs key (comment lines do not count).
     let oaep = std::fs::read_to_string(src.join("rsa").join("oaep.rs")).expect("read rsa/oaep.rs");
+    let sample = "// OaepPrivateDecryptingKey::new\nfn oaep_decrypt(a: A) {\n    // OaepPrivateDecryptingKey::new\n}\nfn other() {\n    OaepPrivateDecryptingKey::new(k)\n}\n";
+    let body = top_level_fn_body(sample, "oaep_decrypt").expect("control: the fn is found");
     assert!(
-        oaep.contains("aws_lc_rs") && oaep.contains("OaepPrivateDecryptingKey"),
-        "rsa/oaep.rs must perform RSA-OAEP decryption via the constant-time \
-         aws-lc-rs OaepPrivateDecryptingKey (the Marvin mitigation)"
+        !body
+            .iter()
+            .any(|l| l.contains("OaepPrivateDecryptingKey::new")),
+        "control: a comment and another fn do not satisfy the positive check"
+    );
+    let body = top_level_fn_body(&oaep, "oaep_decrypt").expect("rsa/oaep.rs declares oaep_decrypt");
+    assert!(
+        body.iter()
+            .any(|l| l.contains("OaepPrivateDecryptingKey::new")),
+        "`oaep_decrypt` in rsa/oaep.rs must perform RSA-OAEP decryption via the \
+         constant-time aws-lc-rs OaepPrivateDecryptingKey (plan D5, the Marvin mitigation)"
     );
 
-    // (negative) no rsa-crate private-key decryption anywhere in src.
-    scan_no_rsa_crate_decrypt(&src);
+    // (negative) no rsa-crate private-key decryption or rng-less signature in src.
+    for (path, body) in source_files() {
+        let found = rsa_crate_decrypt_or_unblinded_sign_markers(&body);
+        assert!(
+            found.is_empty(),
+            "{found:?} in {path}: rsa-crate decryption or an rng-less signature — \
+             RSA-OAEP decryption must stay on the constant-time aws-lc-rs backend \
+             (plan D5, `#11-rsa-oaep-backend-reunify`) and signing must blind \
+             (`sign_with_rng`, plan D3)",
+        );
+    }
 }

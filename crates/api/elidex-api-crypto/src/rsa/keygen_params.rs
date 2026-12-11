@@ -8,8 +8,7 @@
 
 use crate::error::AlgorithmError;
 
-use rsa::RsaPublicKey;
-
+use super::components::exceeds_max_pub_exponent;
 use super::{operation, MIN_RSA_GENERATE_MODULUS_BITS};
 
 /// Strip leading zero bytes.  §16 accepts any number of leading zero bits and
@@ -20,9 +19,10 @@ pub(crate) fn minimal_be(bytes: &[u8]) -> &[u8] {
 }
 
 /// elidex capability bounds, surfaced as Generate Key step 4's OperationError
-/// (§20.9.3 / §21.4.3 / §22.4.3): modulusLength below [`MIN_RSA_GENERATE_MODULUS_BITS`], or
-/// an exponent above the rsa crate's `MAX_PUB_EXPONENT`.  Compared on the
-/// bytes; no `BigUint` is built before the check.
+/// (§20.9.3 / §21.4.3 / §22.4.3): modulusLength below [`MIN_RSA_GENERATE_MODULUS_BITS`]
+/// (the rsa crate's `PublicKey::MIN_SIZE`, checked before the crate is reached),
+/// or an exponent above the rsa crate's `MAX_PUB_EXPONENT`.  Compared on the
+/// bytes; no big integer is built before the check.
 pub(crate) fn validate_rsa_generate_capability(
     modulus_length: u32,
     public_exponent: &[u8],
@@ -32,12 +32,8 @@ pub(crate) fn validate_rsa_generate_capability(
             "RSA modulusLength is below the supported minimum for key generation",
         ));
     }
-    let e = minimal_be(public_exponent);
-    // MAX_PUB_EXPONENT < 2^64, so an exponent longer than 8 bytes is above it.
-    let too_big = e.len() > 8
-        || e.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b))
-            > RsaPublicKey::MAX_PUB_EXPONENT;
-    if too_big {
+    // The exponent cap is one predicate shared with import (D7).
+    if exceeds_max_pub_exponent(public_exponent) {
         return Err(operation(
             "RSA publicExponent exceeds the supported maximum for key generation",
         ));

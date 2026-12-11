@@ -110,16 +110,11 @@ def phrase(pattern):
     the appositive in `plan_memo_tables`, and the licensing, ranking and seed
     vocabularies in `plan_memo_roles`.
 
-    ⚠ THAT IS A CONVENTION, NOT A GUARANTEE.  Each vocabulary above has rows
-    in `plan_memo_selftest_cases_gap._R22_GAP_TABLE` / `_R22_GAP_MIXED` that
-    read its gaps across U+00A0 and refuse them across U+000B, and an "R22
-    gap" mutant re-spelling its gaps as `(?a:\\s)` turns them red.  But the
-    table is a hand enumeration of 13 patterns, and no control enforces rows
-    for a new gap-bearing pattern (§8 (17) of
-    `docs/plans/2026-08-plan-memo-umbrella-checker.md`).  Per-gap reach is
-    measured, not enforced; ORDER_WORDS' `ordered before` / `sequenced after`
-    gaps are behaviour-neutral and have no rows (both: the table comment of
-    `plan_memo_selftest_cases_gap`).  A NEW vocabulary that writes `\\s` or a
+    ⚠ THAT IS A CONVENTION, NOT A GUARANTEE.  Each vocabulary above reads its gaps
+    across U+00A0 and refuses them across U+000B, but nothing enforces that for
+    a new gap-bearing pattern (§8 (17) of
+    `docs/plans/2026-08-plan-memo-umbrella-checker.md`).  ORDER_WORDS'
+    `ordered before` / `sequenced after` gaps are behaviour-neutral.  A NEW vocabulary that writes `\\s` or a
     literal U+0020 instead of calling this function is not seen either.
 
     ⚠ UNTIL PR #510 Codex R22 of 2026-09-27 THERE WERE TWO SPELLINGS.  This
@@ -182,9 +177,7 @@ row's kind, as (name, matcher) -- the ONE enumeration, read by BOTH sides of
 the kind question:
 
   * `Population._kind` takes its matches from here and never from a matcher
-    of its own, so a phrase that decides a kind is necessarily a member (the
-    self-test's `kind_phrase_gate_control` reads `_kind`'s own code object
-    for a second matcher and fails on one);
+    of its own, so a phrase that decides a kind is necessarily a member;
   * `split_units` scans for each member, so the residue gate
     (`Population._kind_residue`) covers every member BY DEFAULT.
 
@@ -396,7 +389,7 @@ def dispose(lx, keep):
     base = list(code_mask(lx, keep))    # already (a, b, kind): "code", or "mark" for a demoted span
     # ⚠ §6.6, INSIDE A RESOLVED IMAGE DESCRIPTION (PR #510, settled against
     # cmark 0.31.2 and commonmark.js 0.31.2 -- the two readings §8 carried as
-    # undecidable on the vendored corpus, which holds 22 Images examples and
+    # undecidable on the spec's examples, which hold 22 Images examples and
     # none with a `<` in a description).  A raw HTML span is NOT markup there:
     # §6.4 reduces the description to the plain string content of its inline
     # children, and an `html_inline` node's plain string content is its OWN
@@ -472,7 +465,7 @@ def _inner(kind, text):
     This function did only the second step, and asked it of the RAW content --
     so a span whose content opens with a line ending had neither step fire, and
     the line ending stood in the reader's text where the spec puts a space.
-    Falsified on every multi-line code span in the vendored corpus, not only
+    Falsified on every multi-line code span in the spec's examples, not only
     where a trim interacts: Example 335 `` ``\nfoo\nbar  \nbaz\n`` `` renders
     `foo bar   baz`, 336 `` ``\nfoo \n`` `` renders `foo `, 337
     `` `foo   bar \nbaz` `` renders `foo   bar  baz`.  The reported shape was
@@ -515,7 +508,7 @@ def _inner(kind, text):
     # not its TRUE half: a mutant that flips a kind to text-rendering (the RG4
     # rows, which re-inject a raw HTML span or a link tail as text) must reach
     # this function and get an answer, or it crashes instead of turning its
-    # control red -- and a crash proves nothing about a clause.  For those
+    # (since removed) control red -- and a crash proves nothing about a clause.  For those
     # kinds the reader text IS the span, which is exactly what the mutant makes
     # observable.  A kind NOBODY declared is the one this refuses.
     if kind in RENDERS_TEXT:
@@ -576,9 +569,7 @@ def stream(lx, reader=False):
     CAN NO LONGER ARISE: since R24 the file and citation tokens are read off
     the RENDERING, where the tail is already gone, so no `file` span is
     emitted inside one.  The ordering therefore stands with no witness, and
-    the mutant that proved it is retired (that row in
-    `plan_memo_selftest_mutants_inline.py` carries the re-runnable
-    measurement).  It is kept because `disp` is a max over 0 < 1 < 2 and the
+    the mutant that proved it was retired with the self-test (tooling review PR-3).  It is kept because `disp` is a max over 0 < 1 < 2 and the
     ordering is what makes that max total -- not because a case exercises it.
     If you find a shape where a blank span overlaps a drop span it belongs
     here as a control; the probe is `lx = Lexed(t); lx.resolve({});

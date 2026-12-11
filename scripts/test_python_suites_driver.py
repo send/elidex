@@ -60,6 +60,40 @@ class TestDriverPins(DriverCase, unittest.TestCase):
             assert hit is not None
             self.assertGreater(int(hit.group(1)), 0)
 
+    def refused_scene(self, missing, named):
+        # A run whose tracked file `missing` is gone is refused before any member loads: exit 1
+        # exactly (not a signal's death, not 128 + N), the FAIL line naming `named`, and nothing left
+        # in the scene's TMPDIR -- the driver removed the directory it made, the shell its pin file
+        # (PR-b plan §6.1).
+        s = self.scratch({"test_top.py": PASSING})
+        (s.dir / missing).unlink()
+        tmpdir = self.tmpdir("python-suites-pin-tmp-")
+        code, out = s.run({"TMPDIR": str(tmpdir)})
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("member(s) in", out)
+        self.assertRed((code, out), named)
+        self.assertEqual(sorted(os.listdir(tmpdir)), [], out)
+
+    def guard_missing_scene(self):
+        # G15: the driver copies the offline guard from scripts/python_suites_guard.py into the
+        # directory it makes: without it the run is refused, never run unguarded (Q1 is the control).
+        self.refused_scene("scripts/python_suites_guard.py", "guard: cannot install the offline guard")
+
+    def test_G15_guard_file_missing_refuses_to_run(self):
+        self.guard_missing_scene()
+
+    def test_SM35_SM36_mutants_are_killed(self):
+        # SM35: a failed copy does not stop the run; SM36: it exits 1 leaving the directory behind
+        # (python_suites_fixtures.SM_MUTANTS).
+        for mid in ("SM35", "SM36"):
+            with self.subTest(mid=mid):
+                self.assertMutantKilled(mid, self.guard_missing_scene)
+
+    def test_G16_driver_file_missing_refuses_to_run(self):
+        # G16: the shell checks scripts/python_suites_driver.py is there before it `exec`s it;
+        # without it the run is refused (Q1 is the control).
+        self.refused_scene(str(fixtures.DRIVER_PY.relative_to(fixtures.REPO)), "driver: cannot install the driver")
+
     def test_Q2_failing_plant_in_a_lone_directory_is_red(self):
         s = self.scratch(
             {
@@ -623,8 +657,8 @@ class TestComplementPins(DriverCase, unittest.TestCase):
             self.assertTrue(path in PIN_FILES or not imports(path) & helpers, "%s imports a pin helper but is not a pin file" % path)
         entry_points = []
         for path in tracked:
-            if re.search(DRV.MEMBER_RE, path):
-                continue  # members are not entry points for 3(b)
+            if re.search(DRV.MEMBER_RE, path) or path == fixtures.DRIVER_PY.relative_to(fixtures.REPO).as_posix():
+                continue  # members, and the driver's own file (header step 3(b)), are not entry points for 3(b)
             if DRV.is_self_test_entry_point(trees[path]):
                 entry_points.append(path)
         for e in entry_points:
@@ -643,6 +677,29 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         self.assertTrue(DRV.names_by_path(constants | {"x/tool.py"}, "x/tool.py", PIN_FILES[0]))
         self.assertTrue(DRV.names_by_path({"tool.py"}, "scripts/tool.py", PIN_FILES[0]))
         self.assertFalse(DRV.names_by_path({"tool.py"}, "x/tool.py", PIN_FILES[0]))
+
+    def driver_file_scene(self):
+        # Every scratch tree tracks scripts/python_suites_driver.py, which has a top-level __main__
+        # guard and the "--self-test" constant, and no scratch member names it: 3(b) leaves it out.
+        # a/tool.py, an entry point no member names, is the control that 3(b) still runs.
+        tool = 'if __name__ == "__main__":\n    print("--self-test")\n'
+        s = self.scratch({"ok/test_ok.py": PASSING, "a/tool.py": tool})
+        out = self.assertRed(s.run(), "a/tool.py is a --self-test entry point")
+        self.assertNotNamed(out, "scripts/python_suites_driver.py")
+        return out
+
+    def test_P5b_the_driver_file_is_outside_3b(self):
+        self.driver_file_scene()
+
+    def test_SM26_mutant_is_killed(self):
+        # SM26: 3(b) no longer leaves the driver's own file out (python_suites_fixtures.SM_MUTANTS).
+        # The scene is red on the mutant, and the run names the driver's file on a 3(b) FAIL line.
+        self.assertMutantKilled("SM26", self.driver_file_scene)
+        with self.mutant("SM26"):
+            self.assertRed(
+                self.scratch({"ok/test_ok.py": PASSING}).run(),
+                "scripts/python_suites_driver.py is a --self-test entry point",
+            )
 
     def test_P7_unparsable_tracked_py_is_red_member_or_not(self):
         s = self.scratch(
@@ -688,14 +745,29 @@ class TestComplementPins(DriverCase, unittest.TestCase):
         self.assertNotNamed(out, "p9z/helper.py")
 
     def test_P10_member_is_loaded_from_its_own_path(self):
-        # The live _webref idiom: a member puts its parent directory on sys.path; a
-        # later member of the same root, imported by name, would resolve to the
-        # same-named file of another root and the real file would never run.
+        self.p10_scene()
+
+    def p10_scene(self):
+        # A chained sitecustomize (appended to PYTHONPATH after the guard, so it runs at the
+        # loader's start -- G8's route) puts a green module named like the member's stem into
+        # sys.modules. A loader that imports the member by name would run that stand-in; one that
+        # loads it from its path runs the real (failing) file, so the run is red.
+        site = self.tmpdir("python-suites-standin-")
+        real = "t/test_refresh.py"
+        (site / "sitecustomize.py").write_text(
+            "import os, sys, types, unittest\n"
+            "m = types.ModuleType('test_refresh')\n"
+            "m.__file__ = os.environ['PYSUITES_PIN_REAL']\n"
+            "class Fake(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        pass\n"
+            "m.Fake = Fake\n"
+            "sys.modules['test_refresh'] = m\n",
+            encoding="utf-8",
+        )
         s = self.scratch(
             {
-                "t/w/test_a.py": PASSING
-                + "\nimport os, sys\nsys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n",
-                "t/w/test_refresh.py": """
+                real: """
                     import unittest
 
 
@@ -703,10 +775,16 @@ class TestComplementPins(DriverCase, unittest.TestCase):
                         def test_fails(self):
                             self.fail("the real member ran")
                 """,
-                "t/test_refresh.py": PASSING,
             }
         )
-        self.assertRed(s.run(), "t/w/test_refresh.py::Real.test_fails")
+        env = {"PYTHONPATH": self.pythonpath_after(site), "PYSUITES_PIN_REAL": str(s.dir / real)}
+        out = self.assertRed(s.run(env), "t/test_refresh.py::Real.test_fails")
+        self.assertNotIn("Fake", out)
+
+    def test_SM12_mutant_is_killed(self):
+        # SM12: the member is imported by its name (python_suites_fixtures.SM_MUTANTS); P10 is red-expected.
+        # The live-driver run of the scene is test_P10_member_is_loaded_from_its_own_path.
+        self.assertMutantKilled("SM12", self.p10_scene)
 
     def test_P11_function_kind_by_class_eight_cells(self):
         # function kind (plain / coroutine / generator / async generator) x class
