@@ -200,7 +200,7 @@ impl ResizeObserverRegistry {
     /// was GC-collected (binding row swept). Dom-free: a GC-collected observer is
     /// guaranteed non-observing (its observation components are already gone), so
     /// no target-list scrub is needed — mirrors the mutation registry's
-    /// `clear_pending_records` rationale. Called only from the `gc/collect.rs`
+    /// `clear_pending_records` rationale. Called only from the `gc/prune.rs`
     /// binding-row sweep. Retires only the `registered` id set (RO holds no other
     /// per-observer state; observations live on the `ResizeObservedBy`
     /// components, already gone); `next_id` stays monotonic.
@@ -208,7 +208,7 @@ impl ResizeObserverRegistry {
     /// **Internal VM-integration helper — not a supported public API** (hence
     /// `#[doc(hidden)]`). The GC-only precondition — the observer is already
     /// proven collected (non-observing + non-pending) — is the caller's
-    /// obligation; call only from the `gc/collect.rs` binding-row sweep.
+    /// obligation; call only from the `gc/prune.rs` binding-row sweep.
     #[doc(hidden)]
     pub fn retire_collected(&mut self, id: ResizeObserverId) {
         self.registered.remove(&id);
