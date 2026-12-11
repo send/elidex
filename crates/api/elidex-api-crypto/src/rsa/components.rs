@@ -88,7 +88,7 @@ pub(super) struct OtherPrime {
 /// not compared (it is the prime the key was built from).
 ///
 /// Spec: webcrypto-2 import-key pkcs8 step 6 throws a DataError when the
-/// RSAPrivateKey "is not a valid RSA private key according to [RFC3447]".
+/// RSAPrivateKey "is not a valid RSA private key according to \[RFC3447\]".
 /// RFC 3447 §3.2 gives `dP`, `dQ`, `qInv` and `t_i` by congruences that fix
 /// each one uniquely below its modulus, and §A.1.2 defines the fields as
 /// `d mod (p − 1)`, `d mod (q − 1)`, `q^−1 mod p`, `d_i = d mod (r_i − 1)` and

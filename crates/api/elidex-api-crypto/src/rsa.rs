@@ -86,7 +86,7 @@ pub(crate) const MAX_RSA_IMPORT_MODULUS_BITS: u32 = 16384;
 /// (the §20.9.3 step-4 generation-failure surface).
 ///
 /// Also the ceiling on prime-factor recovery for a d-only private JWK
-/// ([`jwk_primes`]): a randomized factorization whose cost the script sets
+/// (`jwk_primes` in `rsa/jwk.rs`): a randomized factorization whose cost the script sets
 /// through `n`, on the same VM thread, so the same bound.
 pub(crate) const MAX_RSA_GENERATE_MODULUS_BITS: u32 = 8192;
 
@@ -309,7 +309,7 @@ enum Pkcs8Error {
 /// compare the CRT fields the DER supplied with them ([`crt_mismatch`], the
 /// predicate the JWK import also uses).  WebCrypto §20.9.4 pkcs8 step 6: an
 /// RSAPrivateKey that "is not a valid RSA private key according to
-/// [RFC3447]" is a DataError.  RFC 3447 §3.2 states the validity of the
+/// \[RFC3447\]" is a DataError.  RFC 3447 §3.2 states the validity of the
 /// second representation by the congruences on dP / dQ / qInv / t_i, and
 /// §A.1.2 defines the fields; that a disagreeing field is "not valid" (and
 /// that `d_i` is compared with its §A.1.2 value) is VM-defined, matching the
