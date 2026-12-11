@@ -325,13 +325,9 @@ fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
 }
 
 /// Populate `out` for selectedOptions (HTML §4.10.7, The select element).
-/// This collection uses the selected attributes and the single-select fallback.
-///
-/// `<select><option>A</option></select>` (no explicit `selected`)
-/// must report `selectedOptions[0] === optionA` to match the
-/// outcome of `select.selectedIndex` (= 0) and `select.value`
-/// (= "A"); the previous attribute-only filter returned an empty
-/// collection and broke this consistency invariant.
+/// HTML filters by live selectedness. The attribute scan and fallback here
+/// can incorrectly include an option after `selectedIndex = -1`, when the
+/// collection should be empty (`#11-select-value-split-sot`).
 fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
     let mut options: Vec<Entity> = Vec::new();
     populate_options(root, dom, &mut options);
@@ -352,9 +348,10 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         }
         return;
     }
-    // HTML §4.10.7, selectedness setting algorithm, step 6 selects the
-    // first enabled option when none is selected and the display size is 1.
-    // This fallback parses a positive size and uses 1 if parsing fails.
+    // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
+    // selects. Step 6 selects the first enabled option when none is selected
+    // and display size is 1. HTML parses "0" as 0 and " 3" as 3. Both become 1
+    // here, incorrectly enabling the fallback (#11-form-numeric-attr-html-integer-parsing).
     let multiple = dom
         .world()
         .get::<&Attributes>(root)
@@ -494,7 +491,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         }
         // SelectedOptions / ChildNodes / ElementChildren / Snapshot
         // are dispatched in `populate_into` directly — SelectedOptions
-        // because its HTML §4.10.7 selectedness fallback needs to
+        // because its engine fallback (#11-select-value-split-sot) needs to
         // see the whole option list, the rest because they walk the
         // direct-child / cached-snapshot fast path.  The `false`
         // return makes the per-entity matcher path a no-op for these,

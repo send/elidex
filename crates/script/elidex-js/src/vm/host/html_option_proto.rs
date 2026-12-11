@@ -17,8 +17,9 @@
 //! - `disabled` — boolean reflect of the `disabled` content attribute.
 //! - `label` — DOMString reflect; falls back to `text` when absent.
 //! - `value` — DOMString reflect; falls back to `text` when absent.
-//! - `text` — HTML §4.10.10 specifies HTML-aware text content for the getter.
-//!   This wrapper reads and writes Node.textContent (`#11-option-text-algorithm`).
+//! - `text` — HTML §4.10.10 requires HTML-aware text. The VM getter uses raw
+//!   Node.textContent and preserves whitespace (`#11-option-text-algorithm`).
+//!   The setter uses Node.textContent to perform string replace all.
 //! - `defaultSelected` — boolean reflect of the `selected` content
 //!   attribute.
 //! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
@@ -236,7 +237,8 @@ fn native_option_get_label(
         };
         return Ok(JsValue::String(sid));
     }
-    // HTML §4.10.10, label getter: the absent-attribute path uses the option label.
+    // With no label attribute, HTML §4.10.10 uses HTML-aware text. This VM
+    // fallback preserves raw whitespace (#11-option-text-algorithm).
     option_text_value(ctx, entity)
 }
 
@@ -274,7 +276,8 @@ fn native_option_get_value(
         };
         return Ok(JsValue::String(sid));
     }
-    // Fall back to text content (HTML §4.10.10).
+    // With no value attribute, HTML §4.10.10 uses HTML-aware text. This VM
+    // fallback preserves raw whitespace (#11-option-text-algorithm).
     option_text_value(ctx, entity)
 }
 
