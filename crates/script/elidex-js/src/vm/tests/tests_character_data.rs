@@ -490,11 +490,13 @@ fn text_split_text_at_zero_leaves_original_empty() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("globalThis.t = document.createTextNode('abc');")
+    vm.eval("globalThis.t = document.createTextNode('😀');")
         .unwrap();
     vm.eval("globalThis.r = t.splitText(0);").unwrap();
     assert_eq!(eval_str(&mut vm, "t.data;"), "");
-    assert_eq!(eval_str(&mut vm, "r.data;"), "abc");
+    assert_eq!(eval_num(&mut vm, "r.data.length"), 2.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(0)"), 55357.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(1)"), 56832.0);
     vm.unbind();
 }
 
@@ -505,10 +507,12 @@ fn text_split_text_at_length_returns_empty() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("globalThis.t = document.createTextNode('abc');")
+    vm.eval("globalThis.t = document.createTextNode('😀');")
         .unwrap();
-    vm.eval("globalThis.r = t.splitText(3);").unwrap();
-    assert_eq!(eval_str(&mut vm, "t.data;"), "abc");
+    vm.eval("globalThis.r = t.splitText(2);").unwrap();
+    assert_eq!(eval_num(&mut vm, "t.data.length"), 2.0);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(0)"), 55357.0);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(1)"), 56832.0);
     assert_eq!(eval_str(&mut vm, "r.data;"), "");
     vm.unbind();
 }
