@@ -765,8 +765,11 @@ pub(super) fn native_html_element_get_style(
 // ---------------------------------------------------------------------------
 
 /// `window.getComputedStyle(element[, pseudoElt])` (CSSOM §7.2).  Returns
-/// a fresh read-only `CSSStyleDeclaration` (Computed source) wrapper for
-/// `element`.  The `pseudoElt` arg is accepted but ignored.  CSSOM §7.2
+/// a new (`[NewObject]`) wrapper for `element`, which CSSOM §7.2 step 6
+/// makes a live `CSSStyleProperties` with its computed and readonly flags
+/// set; here it is the read-only Computed-source wrapper, whose reads
+/// resolve `element`'s values at each access.  The `pseudoElt` arg is
+/// accepted but ignored.  CSSOM §7.2
 /// step 3 applies only when `pseudoElt` is provided, is not the empty
 /// string and starts with a colon: it is then parsed as a
 /// `<pseudo-element-selector>`; on failure, or for a `::slotted()` /
