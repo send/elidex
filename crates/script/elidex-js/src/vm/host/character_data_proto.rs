@@ -33,8 +33,9 @@ use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
+use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
-use super::event_target::{require_receiver, this_is_node_wrapper};
+use super::event_target::{primary_host_entity, require_receiver};
 
 use elidex_ecs::{Entity, NodeKind};
 
@@ -109,10 +110,18 @@ fn character_data_receiver(
     this: JsValue,
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
-    if !this_is_node_wrapper(ctx.vm, this) {
-        return Err(VmError::type_error(
-            "CharacterData requires a node receiver",
-        ));
+    let wrong_receiver = || VmError::type_error("CharacterData requires a CharacterData receiver");
+    let JsValue::Object(id) = this else {
+        return Err(wrong_receiver());
+    };
+    let entity = primary_host_entity(ctx.vm, id).ok_or_else(wrong_receiver)?;
+    if !ctx.vm.is_bound() {
+        let key = WrapperKey::entity(entity, WrapperKind::CharacterDataNode);
+        return if ctx.vm.get_wrapper(key) == Some(id) {
+            Ok(None)
+        } else {
+            Err(wrong_receiver())
+        };
     }
     require_receiver(ctx, this, "CharacterData", method, |kind| {
         matches!(

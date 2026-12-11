@@ -484,9 +484,11 @@ fn text_interface_whole_text_and_character_data() {
             host.insertBefore(barrier,right); var ok=left.wholeText==='A' && right.wholeText==='B';
             host.removeChild(barrier); return ok;
         });
-        var obs=new MutationObserver(function(){}); obs.observe(pi,{characterData:true});
+        host.insertBefore(pi,right);
+        var obs=new MutationObserver(function(){}); obs.observe(host,{childList:true,subtree:true,characterData:true});
         var missing=false; try { pi.appendData('z'); } catch(e) { missing=e.name==='InvalidStateError'; }
-        light && stops && missing && obs.takeRecords().length===0
+        light && stops && missing && pi.previousSibling===left && pi.nextSibling===right &&
+          obs.takeRecords().length===0
     ").unwrap();
     assert_eq!(boundaries, JsValue::Boolean(true));
     let borrowed = vm
@@ -531,6 +533,29 @@ fn text_interface_whole_text_and_character_data() {
           cdata.deleteData(arg,arg)===undefined && cdata.replaceData(arg,arg,arg)===undefined && n===0
     ").unwrap();
     assert_eq!(retained, JsValue::Boolean(true));
+}
+
+#[test]
+fn unbound_character_data_rejects_retained_element() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let cdata = dom.create_text_with_owner("x", dom.node_document_for_new_nodes(doc));
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(cdata);
+    vm.set_global("cdata", JsValue::Object(wrapper));
+    vm.eval("globalThis.div=document.createElement('div'); globalThis.read=cdata.substringData;")
+        .unwrap();
+    vm.unbind();
+    assert_eq!(eval_str(&mut vm, "read.call(cdata,0,1)"), "");
+    let rejected = vm
+        .eval("var error; try {read.call(div,0,1);} catch(e){error=e;} error instanceof TypeError")
+        .unwrap();
+    assert_eq!(rejected, JsValue::Boolean(true));
 }
 
 #[test]

@@ -35,9 +35,11 @@ impl HostData {
     }
 
     pub fn get_cached_wrapper(&self, entity: Entity) -> Option<ObjectId> {
-        self.wrapper_store
-            .get(&WrapperKey::entity(entity, WrapperKind::Node))
-            .copied()
+        WrapperKind::ROOTED_NODES.into_iter().find_map(|kind| {
+            self.wrapper_store
+                .get(&WrapperKey::entity(entity, kind))
+                .copied()
+        })
     }
 
     /// Return the primary wrapper whether its event-delivery root is active or released.
@@ -58,13 +60,17 @@ impl HostData {
     /// `gc_root_object_ids` while live JS references may still
     /// reach it.  Enforced in release too.
     pub fn cache_wrapper(&mut self, entity: Entity, obj: ObjectId) {
-        let prev = self
-            .wrapper_store
-            .insert(WrapperKey::entity(entity, WrapperKind::Node), obj);
+        self.cache_primary_node(entity, obj, WrapperKind::Node);
+    }
+
+    pub(crate) fn cache_primary_node(&mut self, entity: Entity, obj: ObjectId, kind: WrapperKind) {
+        assert!(WrapperKind::ROOTED_NODES.contains(&kind));
         assert!(
-            prev.is_none(),
+            self.get_cached_wrapper(entity).is_none(),
             "wrapper already cached for Entity {entity:?}"
         );
+        self.wrapper_store
+            .insert(WrapperKey::entity(entity, kind), obj);
     }
 
     /// Drop the cached wrapper for `entity`, returning the prior
@@ -79,8 +85,9 @@ impl HostData {
     /// bounded leak (capped by the number of distinct entities
     /// the page ever observes).
     pub fn remove_wrapper(&mut self, entity: Entity) -> Option<ObjectId> {
-        self.wrapper_store
-            .remove(&WrapperKey::entity(entity, WrapperKind::Node))
+        WrapperKind::ROOTED_NODES
+            .into_iter()
+            .find_map(|kind| self.wrapper_store.remove(&WrapperKey::entity(entity, kind)))
     }
 
     pub fn gc_root_object_ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
