@@ -229,7 +229,7 @@ impl LiveRangeBridge {
 
     /// Runs only inside DOM §4.11 *split a Text node* step 7, so `parent` is
     /// always present; `node_index` is `None` for a corrupt predecessor chain — see
-    /// [`MutationEvent::SplitText`](elidex_ecs::MutationEvent::SplitText).
+    /// [`MutationEvent::SplitText`].
     fn after_split_text(
         &mut self,
         node: Entity,

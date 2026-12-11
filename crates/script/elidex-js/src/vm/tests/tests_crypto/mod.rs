@@ -34,6 +34,7 @@ mod digest;
 mod ec;
 mod hmac;
 mod rsa;
+mod rsa_multi;
 mod wrap;
 
 use super::super::value::JsValue;

@@ -1,0 +1,2000 @@
+{
+ "records": [
+  {
+   "pr": 928,
+   "merge": "8bba459aa529cd6572b53528e1ed7fd92320e5e6",
+   "files": [
+    ".claude/tools/githooks/githooks_testlib.py",
+    ".claude/tools/githooks/pre-push",
+    ".claude/tools/githooks/shim.sh",
+    ".claude/tools/githooks/test_githooks_admission.py",
+    "docs/plans/2026-11-agent-neutral-git-guards-p1a.md",
+    "docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 927,
+   "merge": "6d0e8163c071839c2f302ac7daa62d847d2b0786",
+   "files": [
+    ".claude/skills/drive/SKILL.md",
+    ".claude/skills/drive/codex.md",
+    ".claude/skills/pre-push/SKILL.md",
+    "README.md",
+    "docs/plans/2026-12-local-ci-exclusive-lock.md",
+    "mise.toml",
+    "scripts/ci-lock.sh",
+    "scripts/ci_lock.py",
+    "scripts/python_suites_readers.py",
+    "scripts/test_ci_lock.py",
+    "scripts/test_python_suites_ci.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 926,
+   "merge": "fb178156fd4a0cfef556b84e9e8c980aa1169cd6",
+   "files": [
+    ".claude/skills/external-converge/project.md",
+    ".claude/tools/githooks/test_githooks.py",
+    ".claude/tools/test_ecs_mission_ratchet_rev.py",
+    ".claude/tools/test_review_watch.py",
+    "docs/plans/2026-10-python-pin-pr0-tracked-mise-config.md",
+    "docs/plans/2026-10-python-pin-pr1-pin-and-gate.md",
+    "docs/plans/2026-10-python-pin-pr1-tests.md",
+    "docs/plans/2026-11-agent-neutral-git-guards-p1a.md",
+    "docs/plans/2026-12-tooling-review.md",
+    "scripts/test_python_pin.py",
+    "scripts/test_tracked_tool_config.py",
+    "scripts/tracked_tool_config.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 925,
+   "merge": "7ae9066d89fd28efcf822b4ddfd7c66b9b93d37e",
+   "files": [
+    "docs/plans/2026-12-tooling-review.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md",
+    "scripts/python_suites_fixtures.py",
+    "scripts/test_python_suites_member.py",
+    "scripts/test_python_suites_sched.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 924,
+   "merge": "7986bc00d387a1d31b5b5f31b23e90df565888e4",
+   "files": [
+    ".claude/tools/commonmark-0.31.2-block-examples.json",
+    ".claude/tools/commonmark-0.31.2-html-block-tags.json",
+    ".claude/tools/commonmark-0.31.2-inline-examples.json",
+    ".claude/tools/plan-memo-umbrella-check.py",
+    ".claude/tools/plan_memo_blocks.py",
+    ".claude/tools/plan_memo_emphasis.py",
+    ".claude/tools/plan_memo_html.py",
+    ".claude/tools/plan_memo_ids.py",
+    ".claude/tools/plan_memo_lexer.py",
+    ".claude/tools/plan_memo_links.py",
+    ".claude/tools/plan_memo_memo.py",
+    ".claude/tools/plan_memo_population.py",
+    ".claude/tools/plan_memo_roles.py",
+    ".claude/tools/plan_memo_selftest_cases.py",
+    ".claude/tools/plan_memo_selftest_cases_gap.py",
+    ".claude/tools/plan_memo_selftest_cases_inline.py",
+    ".claude/tools/plan_memo_selftest_cases_pr510.py",
+    ".claude/tools/plan_memo_selftest_cases_r26.py",
+    ".claude/tools/plan_memo_selftest_cases_r42.py",
+    ".claude/tools/plan_memo_selftest_cases_sibling.py",
+    ".claude/tools/plan_memo_selftest_conformance.py",
+    ".claude/tools/plan_memo_selftest_controls.py",
+    ".claude/tools/plan_memo_selftest_growth.py",
+    ".claude/tools/plan_memo_selftest_harness.py",
+    ".claude/tools/plan_memo_selftest_invariants.py",
+    ".claude/tools/plan_memo_selftest_manifest.py",
+    ".claude/tools/plan_memo_selftest_manifest.txt",
+    ".claude/tools/plan_memo_selftest_mutants.py",
+    ".claude/tools/plan_memo_selftest_mutants_codex0927.py",
+    ".claude/tools/plan_memo_selftest_mutants_gap.py",
+    ".claude/tools/plan_memo_selftest_mutants_inline.py",
+    ".claude/tools/plan_memo_selftest_mutants_population.py",
+    ".claude/tools/plan_memo_selftest_mutants_pr510.py",
+    ".claude/tools/plan_memo_selftest_mutants_r26.py",
+    ".claude/tools/plan_memo_selftest_mutants_r30.py",
+    ".claude/tools/plan_memo_selftest_mutants_r45.py",
+    ".claude/tools/plan_memo_selftest_mutants_ratchets.py",
+    ".claude/tools/plan_memo_selftest_pipeline.py",
+    ".claude/tools/plan_memo_selftest_population.py",
+    ".claude/tools/plan_memo_selftest_properties.py",
+    ".claude/tools/plan_memo_selftest_ratchets.py",
+    ".claude/tools/plan_memo_selftest_records.py",
+    ".claude/tools/plan_memo_selftest_registry.py",
+    ".claude/tools/plan_memo_selftest_work.py",
+    ".claude/tools/plan_memo_sibling.py",
+    ".claude/tools/plan_memo_stream.py",
+    ".claude/tools/plan_memo_tables.py",
+    ".claude/tools/plan_memo_tokens.py",
+    ".claude/tools/plan_memo_umbrella_selftest.py",
+    ".claude/tools/test_plan_memo_umbrella_check.py",
+    ".github/workflows/ci.yml",
+    "CLAUDE.md",
+    "docs/plans/2026-12-tooling-review.md",
+    "docs/plans/test_vm_p4_family_layout.py",
+    "scripts/python-suites.sh"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 923,
+   "merge": "67712b1ccec53fc4336c835d623184444a67a96f",
+   "files": [
+    ".github/actions/pinned-rust-toolchain/action.yml",
+    ".github/workflows/ci.yml",
+    "CONTRIBUTING.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "crates/core/elidex-ecs/Cargo.toml",
+    "crates/css/elidex-style/Cargo.toml",
+    "crates/net/elidex-net/Cargo.toml",
+    "crates/script/elidex-js/Cargo.toml",
+    "crates/text/elidex-shaping/Cargo.toml",
+    "crates/tools/elidex-feature-profiles/Cargo.toml",
+    "crates/tools/elidex-feature-profiles/src/decl.rs",
+    "crates/tools/elidex-feature-profiles/src/main.rs",
+    "crates/tools/elidex-feature-profiles/src/metadata.rs",
+    "crates/tools/elidex-feature-profiles/src/reader.rs",
+    "crates/tools/elidex-feature-profiles/src/rows.rs",
+    "crates/tools/elidex-feature-profiles/src/run.rs",
+    "docs/architecture/tools.md",
+    "docs/plans/2026-11-per-profile-build-matrix-umbrella.md",
+    "docs/plans/2026-12-per-profile-build-matrix-pr-m1.md",
+    "docs/plans/2026-12-tooling-review.md",
+    "mise.toml",
+    "scripts/doc-changed.sh"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 922,
+   "merge": "cb6641989118ef39c53ab7bda8e5f57272832096",
+   "files": [
+    "crates/script/elidex-js/src/vm/tests/helpers.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_timer.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_timer_checkpoint_gc.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 921,
+   "merge": "ed76d7c45f42e9c41313bdf9865e0001c42ad43f",
+   "files": [
+    "crates/dom/elidex-dom-api/src/range/live.rs",
+    "crates/script/elidex-js/src/compiler/expr_class.rs",
+    "crates/script/elidex-js/src/engine.rs",
+    "crates/script/elidex-js/src/scope/mod.rs",
+    "crates/script/elidex-js/src/vm/dispatch.rs",
+    "crates/script/elidex-js/src/vm/dispatch_class.rs",
+    "crates/script/elidex-js/src/vm/dispatch_iter.rs",
+    "crates/script/elidex-js/src/vm/error.rs",
+    "crates/script/elidex-js/src/vm/gc/mod.rs",
+    "crates/script/elidex-js/src/vm/host/data_view.rs",
+    "crates/script/elidex-js/src/vm/host_data/engine_feature/bind.rs",
+    "crates/script/elidex-js/src/vm/host_data/engine_feature/context_config.rs",
+    "crates/script/elidex-js/src/vm/host_data/mod.rs",
+    "crates/script/elidex-js/src/vm/init.rs",
+    "crates/script/elidex-js/src/vm/interpreter_call.rs",
+    "crates/script/elidex-js/src/vm/mod.rs",
+    "crates/script/elidex-js/src/vm/natives_date/mod.rs",
+    "crates/script/elidex-js/src/vm/natives_generator.rs",
+    "crates/script/elidex-js/src/vm/natives_object/prototype.rs",
+    "crates/script/elidex-js/src/vm/natives_promise.rs",
+    "crates/script/elidex-js/src/vm/natives_promise_reaction.rs",
+    "crates/script/elidex-js/src/vm/natives_symbol.rs",
+    "crates/script/elidex-js/src/vm/ops_property.rs",
+    "crates/script/elidex-js/src/vm/resource_limit.rs",
+    "crates/script/elidex-js/src/vm/shape_ops.rs",
+    "crates/script/elidex-js/src/vm/vm_api.rs",
+    "crates/script/elidex-js/src/vm/well_known.rs",
+    "crates/script/elidex-js/src/vm/worker_thread.rs",
+    "crates/script/elidex-script-session/src/engine.rs",
+    "crates/script/elidex-script-session/src/mutation/mod.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 920,
+   "merge": "6b05e74ca72449d6c6b4ff0759b0a065175f1074",
+   "files": [
+    ".claude/tools/githooks/githooks_testlib.py",
+    ".claude/tools/githooks/test_githooks.py",
+    ".claude/tools/githooks/test_githooks_admission.py",
+    ".claude/tools/githooks/test_githooks_install.py",
+    "docs/plans/2026-11-agent-neutral-git-guards-p1a.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 919,
+   "merge": "b69c23138cdef165ba092f4ceb0748cc0c5c6740",
+   "files": [
+    "docs/plans/2026-12-python-pin-pr2a-prepush-ratchet-launch.md",
+    "docs/plans/2026-12-tooling-review.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 918,
+   "merge": "636baede7f854978a7b36d2121dd13b47a795a60",
+   "files": [
+    ".github/workflows/ci.yml",
+    "docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-umbrella.md",
+    "scripts/python-suites.sh",
+    "scripts/python_suites_driver.py",
+    "scripts/python_suites_fixtures.py",
+    "scripts/python_suites_guard.py",
+    "scripts/test_python_suites_driver.py",
+    "scripts/test_python_suites_interrupt.py",
+    "scripts/test_python_suites_member.py",
+    "scripts/test_python_suites_sched.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 917,
+   "merge": "003aaef36f48296e2fe7a4873d5da306455c50fe",
+   "files": [
+    "docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-a-member-interpreter.md",
+    "docs/plans/2026-12-tools-test-parallel-members-umbrella.md",
+    "scripts/python-suites.sh",
+    "scripts/python_suites_driver.py",
+    "scripts/python_suites_fixtures.py",
+    "scripts/test_python_suites_driver.py",
+    "scripts/test_python_suites_member.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 916,
+   "merge": "278a6d6245a988f804255826766a181f832a0b3f",
+   "files": [
+    "docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-a-member-interpreter.md",
+    "docs/plans/2026-12-tools-test-parallel-members-umbrella.md",
+    "scripts/python-suites.sh",
+    "scripts/python_suites_fixtures.py",
+    "scripts/python_suites_guard.py",
+    "scripts/test_python_suites_driver.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 915,
+   "merge": "e3c0533450c1d87f8bc7c0693f63c6014b14645f",
+   "files": [
+    ".github/workflows/ci.yml",
+    "docs/plans/2026-07-citation-hygiene-Aiii-suite-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-a-member-interpreter.md",
+    "docs/plans/2026-12-tools-test-parallel-members-pr-b-parallel-scheduler.md",
+    "docs/plans/2026-12-tools-test-parallel-members-umbrella.md",
+    "scripts/python-suites.sh",
+    "scripts/python_suites_fixtures.py",
+    "scripts/test_python_suites_driver.py",
+    "scripts/test_python_suites_member.py",
+    "scripts/test_python_suites_regime.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 914,
+   "merge": "7ae2b9f0bc4215373bfb6d035aa5224bbf6e76fa",
+   "files": [
+    "Cargo.lock"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 913,
+   "merge": "7936eafda797a5d610d0bbfb1804616402bedc50",
+   "files": [
+    "crates/core/elidex-ecs/src/components.rs",
+    "crates/dom/elidex-form/src/submit.rs",
+    "crates/script/elidex-js/src/vm/globals.rs",
+    "crates/script/elidex-js/src/vm/host/html_output_proto.rs",
+    "crates/script/elidex-js/src/vm/host/validity_state.rs",
+    "crates/script/elidex-js/src/vm/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_html_t2d_protos.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 912,
+   "merge": "7cb23a529905f6d411398bba305b722e082c0f27",
+   "files": [
+    "crates/css/elidex-css-anim/src/engine.rs",
+    "crates/css/elidex-css-anim/src/engine/keyframe_index.rs",
+    "crates/css/elidex-css-anim/src/engine_tests.rs",
+    "crates/css/elidex-css-anim/src/instance.rs",
+    "crates/shell/elidex-shell/src/animation.rs",
+    "crates/shell/elidex-shell/src/animation/frame_tests.rs",
+    "docs/design/en/17-animation-scroll.md",
+    "docs/design/ja/17-animation-scroll.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 911,
+   "merge": "71b725fb018e08a509977e1759908d49063ca980",
+   "files": [
+    ".claude/tools/ecs-mission-allowlist.tsv",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/core/elidex-ecs/src/dom/mod.rs",
+    "crates/core/elidex-ecs/src/dom/tree/teardown.rs",
+    "crates/core/elidex-ecs/src/lib.rs",
+    "crates/css/elidex-css-anim/Cargo.toml",
+    "crates/css/elidex-css-anim/src/detection.rs",
+    "crates/css/elidex-css-anim/src/engine.rs",
+    "crates/css/elidex-css-anim/src/engine/keyframe_index.rs",
+    "crates/css/elidex-css-anim/src/engine_tests.rs",
+    "crates/css/elidex-css-anim/src/instance.rs",
+    "crates/css/elidex-css-anim/src/instance/iteration.rs",
+    "crates/css/elidex-css-anim/src/interpolate.rs",
+    "crates/css/elidex-css-anim/src/lib.rs",
+    "crates/css/elidex-css-anim/src/parse.rs",
+    "crates/css/elidex-css-anim/src/parse_tests.rs",
+    "crates/css/elidex-css-anim/src/resolve.rs",
+    "crates/css/elidex-css-anim/src/style.rs",
+    "crates/css/elidex-css-anim/src/time.rs",
+    "crates/css/elidex-css-anim/src/timeline.rs",
+    "crates/css/elidex-css-anim/src/timing.rs",
+    "crates/script/elidex-js/src/engine.rs",
+    "crates/script/elidex-script-session/src/engine.rs",
+    "crates/shell/elidex-shell/src/animation.rs",
+    "crates/shell/elidex-shell/src/animation/event_matrix_tests.rs",
+    "crates/shell/elidex-shell/src/animation/frame.rs",
+    "crates/shell/elidex-shell/src/animation/frame_tests.rs",
+    "crates/shell/elidex-shell/src/animation/grammar_tests.rs",
+    "crates/shell/elidex-shell/src/content/animation.rs",
+    "crates/shell/elidex-shell/src/content/event_loop.rs",
+    "crates/shell/elidex-shell/src/content/iframe/lifecycle.rs",
+    "crates/shell/elidex-shell/src/content/iframe/load.rs",
+    "crates/shell/elidex-shell/src/content/iframe/mod.rs",
+    "crates/shell/elidex-shell/src/content/iframe/render.rs",
+    "crates/shell/elidex-shell/src/content/iframe/thread.rs",
+    "crates/shell/elidex-shell/src/content/iframe/types.rs",
+    "crates/shell/elidex-shell/src/content/message_dispatch.rs",
+    "crates/shell/elidex-shell/src/content/mod.rs",
+    "crates/shell/elidex-shell/src/content/navigation.rs",
+    "crates/shell/elidex-shell/src/content_eh_attrs_bind_tests.rs",
+    "crates/shell/elidex-shell/src/content_focus_fixup_tests.rs",
+    "crates/shell/elidex-shell/src/content_iframe_security_tests.rs",
+    "crates/shell/elidex-shell/src/lib.rs",
+    "crates/shell/elidex-shell/src/pipeline.rs",
+    "crates/shell/elidex-shell/src/tests/animation.rs",
+    "docs/design/en/17-animation-scroll.md",
+    "docs/design/ja/17-animation-scroll.md",
+    "docs/plans/2026-12-animation-sampled-value-dependencies.md",
+    "docs/plans/2026-12-animation-state-adr30-migration.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 910,
+   "merge": "6e98ad2051934602bfb2928c55afa97b8ea45014",
+   "files": [
+    "CLAUDE.md",
+    "docs/architecture/script.md",
+    "docs/design/en/01-executive-summary.md",
+    "docs/design/en/02-architecture-overview.md",
+    "docs/design/en/05-process-async.md",
+    "docs/design/en/06-thread-model.md",
+    "docs/design/en/12-dom-cssom.md",
+    "docs/design/en/13-script-session.md",
+    "docs/design/en/14-script-engines-webapi.md",
+    "docs/design/en/15-rendering-pipeline.md",
+    "docs/design/en/28-adr.md",
+    "docs/design/en/README.md",
+    "docs/design/ja/01-executive-summary.md",
+    "docs/design/ja/02-architecture-overview.md",
+    "docs/design/ja/05-process-async.md",
+    "docs/design/ja/06-thread-model.md",
+    "docs/design/ja/12-dom-cssom.md",
+    "docs/design/ja/13-script-session.md",
+    "docs/design/ja/14-script-engines-webapi.md",
+    "docs/design/ja/15-rendering-pipeline.md",
+    "docs/design/ja/28-adr.md",
+    "docs/design/ja/README.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 909,
+   "merge": "b98113afc951e0f48bc7790129d578f4f48230df",
+   "files": [
+    "crates/script/elidex-js/src/vm/host/headers/mod.rs",
+    "crates/script/elidex-js/src/vm/host/headers/parse_init.rs",
+    "crates/script/elidex-js/src/vm/host/headers/record.rs",
+    "crates/script/elidex-js/src/vm/ops.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_headers.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_storage.rs",
+    "crates/script/elidex-js/src/vm/webidl_sequence.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 907,
+   "merge": "cec9e4b6d645425af22670d7a62013b50e61e842",
+   "files": [
+    ".claude/skills/drive/codex.md",
+    ".claude/skills/pre-push/SKILL.md",
+    "docs/plans/2026-10-python-pin-pr1-pin-and-gate.md",
+    "mise.toml",
+    "scripts/python_suites_readers.py",
+    "scripts/test_python_suites_ci.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 906,
+   "merge": "4d90a0282d22fc13031440c7caf56cde0cc508c1",
+   "files": [
+    "crates/core/elidex-ecs/src/dom/slot/mod.rs",
+    "crates/core/elidex-ecs/src/dom/tests/shadow_dom.rs",
+    "crates/core/elidex-ecs/src/dom/tests/slot_lifetime.rs",
+    "crates/css/elidex-style/src/tests/entered_children.rs",
+    "crates/css/elidex-style/src/tests/mod.rs",
+    "crates/css/elidex-style/src/tests/recursive_slots.rs",
+    "crates/css/elidex-style/src/tests/shadow_compat.rs",
+    "crates/css/elidex-style/src/walk.rs",
+    "crates/dom/elidex-dom-api/src/computed_style.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_shadow_dom/attach.rs",
+    "crates/shell/elidex-shell/src/slot_projection_tests.rs",
+    "docs/plans/2026-12-shadow-slot-downstream-integration.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 905,
+   "merge": "a15f483db748202d36768aa2b26aea1046f39e5a",
+   "files": [
+    ".claude/tools/ecs-mission-allowlist.tsv",
+    "crates/script/elidex-js/src/vm/host/blob.rs",
+    "crates/script/elidex-js/src/vm/host/fetch/dispatch.rs",
+    "crates/script/elidex-js/src/vm/host/headers/methods.rs",
+    "crates/script/elidex-js/src/vm/host/headers/mod.rs",
+    "crates/script/elidex-js/src/vm/host/headers/parse_init.rs",
+    "crates/script/elidex-js/src/vm/host/request_response/mod.rs",
+    "crates/script/elidex-js/src/vm/host/request_response/response_ctor.rs",
+    "crates/script/elidex-js/src/vm/host/request_response/response_statics.rs",
+    "crates/script/elidex-js/src/vm/host/subtle_crypto/marshal/key.rs",
+    "crates/script/elidex-js/src/vm/host/url_search_params.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_blob.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_crypto/hmac.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_headers.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_inner_html_mixin.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_integration_fetch.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_request_response.rs",
+    "crates/script/elidex-js/src/vm/webidl_sequence.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 904,
+   "merge": "78c34407e65cf5b781cc7c42c8f23f82daccf0ec",
+   "files": [
+    ".github/actions/pinned-cargo-deny/action.yml",
+    ".github/workflows/ci.yml"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 903,
+   "merge": "24c2705f8e298c3cf7bfdff6a48522f6d1003b7e",
+   "files": [
+    ".claude/tools/review_watch.py",
+    ".claude/tools/test_review_watch.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 901,
+   "merge": "a6f769900f005e22f1e5aa9e579dba361102849a",
+   "files": [
+    ".claude/skills/pm/SKILL.md",
+    ".claude/skills/pm/lanes.md",
+    ".claude/skills/pm/merge.md",
+    ".claude/skills/pm/roles.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 900,
+   "merge": "7e78a49f5fc7444ee7f5f765131a449de28e33ac",
+   "files": [
+    "Cargo.lock",
+    "crates/core/elidex-ecs/Cargo.toml",
+    "crates/core/elidex-ecs/src/dom/mod.rs",
+    "crates/core/elidex-ecs/src/dom/node_document.rs",
+    "crates/core/elidex-ecs/src/dom/shadow.rs",
+    "crates/core/elidex-ecs/src/dom/slot/evidence.rs",
+    "crates/core/elidex-ecs/src/dom/slot/mod.rs",
+    "crates/core/elidex-ecs/src/dom/slot/projection.rs",
+    "crates/core/elidex-ecs/src/dom/tests/checked_membership.rs",
+    "crates/core/elidex-ecs/src/dom/tests/mod.rs",
+    "crates/core/elidex-ecs/src/dom/tests/slot_attachment.rs",
+    "crates/core/elidex-ecs/src/dom/tree/membership.rs",
+    "crates/core/elidex-ecs/src/dom/tree/mod.rs",
+    "crates/core/elidex-ecs/src/dom/tree/navigation.rs",
+    "crates/core/elidex-ecs/src/dom/tree/teardown.rs",
+    "crates/core/elidex-ecs/src/dom/tree_clone.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": true
+   }
+  },
+  {
+   "pr": 899,
+   "merge": "d5413f75c36c43d74cc0ad5ff4c49f64dac49e80",
+   "files": [
+    "crates/script/elidex-js/src/vm/host/websocket.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 898,
+   "merge": "8eb1a8665cd7dedc9637528cd9f69fd0cccffa8d",
+   "files": [
+    ".claude/settings.json"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 897,
+   "merge": "49051f891f33fa913959e466fb57dc37c14c107e",
+   "files": [
+    "crates/script/elidex-js/src/vm/gc/collect.rs",
+    "crates/script/elidex-js/src/vm/gc/roots.rs",
+    "crates/script/elidex-js/src/vm/globals.rs",
+    "crates/script/elidex-js/src/vm/host/canvas/mod.rs",
+    "crates/script/elidex-js/src/vm/host/dom_parser.rs",
+    "crates/script/elidex-js/src/vm/host/element_proto.rs",
+    "crates/script/elidex-js/src/vm/host/elements.rs",
+    "crates/script/elidex-js/src/vm/host/event_target.rs",
+    "crates/script/elidex-js/src/vm/host/mod.rs",
+    "crates/script/elidex-js/src/vm/host/node_proto.rs",
+    "crates/script/elidex-js/src/vm/host/offscreen_canvas/mod.rs",
+    "crates/script/elidex-js/src/vm/host/slottable.rs",
+    "crates/script/elidex-js/src/vm/host/text_proto.rs",
+    "crates/script/elidex-js/src/vm/host/worker.rs",
+    "crates/script/elidex-js/src/vm/host_data/engine_feature/entity_kind.rs",
+    "crates/script/elidex-js/src/vm/host_data/engine_feature/object_roots.rs",
+    "crates/script/elidex-js/src/vm/init.rs",
+    "crates/script/elidex-js/src/vm/lifecycle.rs",
+    "crates/script/elidex-js/src/vm/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_json_shortcut_date.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_shadow_dom/assigned_slot.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_shadow_dom/attach.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_shadow_dom/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_unbind_survivor.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_worker.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_worker_parent.rs",
+    "crates/script/elidex-js/src/vm/wrapper_intern.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "rust-toolchain",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "rustfmt.toml",
+     ".config/nextest.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     ".deny.toml",
+     ".cargo/deny.toml",
+     ".config/deny.toml",
+     ".cargo/config.toml",
+     ".cargo/config",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 896,
+   "merge": "40c19ce53428ff419a3c09d379d69113427189d3",
+   "files": [
+    ".claude/tools/githooks/test_githooks_admission.py"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 895,
+   "merge": "8f684ddfff993f789c91ffbc626de9e2fbf4f3a3",
+   "files": [
+    "crates/shell/elidex-shell/src/tests.rs",
+    "crates/shell/elidex-shell/src/tests/animation.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 894,
+   "merge": "4580775d7aa74e18c77de7fd2ff8d22ce071ddc8",
+   "files": [
+    "docs/plans/2026-12-animation-state-adr30-migration.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 893,
+   "merge": "b4563b12a73258d572563783e7ddcf0c1ce432d1",
+   "files": [
+    "docs/plans/2026-12-checked-edge-membership.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 892,
+   "merge": "c163310dc8f18b6ed67002cea1bb1d47423f10a5",
+   "files": [
+    "crates/core/elidex-plugin/src/lib.rs",
+    "crates/core/elidex-plugin/src/traits.rs",
+    "crates/net/elidex-net/src/broker/dispatch/mod.rs",
+    "crates/net/elidex-net/src/broker/tests/cancel.rs",
+    "crates/net/elidex-net/src/lib.rs",
+    "docs/design/en/07-plugin-system.md",
+    "docs/design/ja/07-plugin-system.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 891,
+   "merge": "f16537e58173f2ece5c29a765ce08448417c191b",
+   "files": [
+    "crates/api/elidex-api-ws/src/websocket.rs",
+    "crates/net/elidex-net/src/broker/dispatch/mod.rs",
+    "crates/net/elidex-net/src/broker/dispatch/ws_tests.rs",
+    "crates/net/elidex-net/src/broker/handle.rs",
+    "crates/net/elidex-net/src/broker/mod.rs",
+    "crates/net/elidex-net/src/ws/io_loop.rs",
+    "crates/net/elidex-net/src/ws/mod.rs",
+    "crates/net/elidex-net/src/ws/tests.rs",
+    "crates/script/elidex-js/src/vm/host/fetch_tick.rs",
+    "crates/script/elidex-js/src/vm/host/websocket.rs",
+    "crates/script/elidex-js/src/vm/host/websocket_dispatch.rs",
+    "crates/script/elidex-js/src/vm/host_data/engine_feature/realtime.rs",
+    "crates/script/elidex-js/src/vm/host_data/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_realtime_keepalive.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/close.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/events.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/handlers.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/messages.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/mod.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/ready_state.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_websocket/send.rs",
+    "docs/design/en/05-process-async.md",
+    "docs/design/ja/05-process-async.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 890,
+   "merge": "539c19c07e8e7f2d138f439756fd737da879b7f8",
+   "files": [
+    "docs/plans/2026-12-animation-sampled-value-dependencies.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 889,
+   "merge": "94f9308fd5bdfe79dc570dde5e67a4e8850ce689",
+   "files": [
+    "docs/plans/2026-12-shadow-slot-downstream-integration.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": false,
+    "config": false
+   }
+  },
+  {
+   "pr": 888,
+   "merge": "6575a6e1617a140adda3cf338c0266a90d6da8fd",
+   "files": [
+    "crates/shell/elidex-shell/src/content/message_dispatch.rs",
+    "crates/shell/elidex-shell/src/content_tests.rs"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  },
+  {
+   "pr": 887,
+   "merge": "5ec10e38006a17f5f1ed6c36155dd48af0d1da49",
+   "files": [
+    "crates/net/elidex-net/src/broker/cancel.rs",
+    "crates/net/elidex-net/src/broker/dispatch/mod.rs",
+    "crates/net/elidex-net/src/broker/dispatch/teardown.rs",
+    "crates/net/elidex-net/src/broker/handle.rs",
+    "crates/net/elidex-net/src/broker/mod.rs",
+    "crates/net/elidex-net/src/broker/tests/cancel.rs",
+    "crates/net/elidex-net/src/cancel.rs",
+    "crates/script/elidex-js/src/vm/tests/tests_async_fetch/abort.rs",
+    "docs/design/en/05-process-async.md",
+    "docs/design/en/10-network-architecture.md",
+    "docs/design/ja/05-process-async.md",
+    "docs/design/ja/10-network-architecture.md"
+   ],
+   "renamed": 0,
+   "filters": {
+    "rust": [
+     "crates/**",
+     "Cargo.toml",
+     "Cargo.lock",
+     "rust-toolchain.toml",
+     "scripts/check-fixture-boundary.sh",
+     ".rustfmt.toml",
+     "clippy.toml",
+     ".clippy.toml",
+     "mise.toml",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ],
+    "config": [
+     "deny.toml",
+     "Cargo.toml",
+     "Cargo.lock",
+     ".github/workflows/**",
+     ".github/actions/**"
+    ]
+   },
+   "observed": {
+    "rust": true,
+    "config": false
+   }
+  }
+ ]
+}

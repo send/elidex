@@ -60,6 +60,13 @@ pub(in crate::content) fn any_iframe_needs_render(state: &crate::content::Conten
     )
 }
 
+/// In-process documents share their parent's rendering opportunities.
+pub(in crate::content) fn any_iframe_needs_animation_frame(
+    state: &crate::content::ContentState,
+) -> bool {
+    state.pipeline.runtime.is_visible() && state.iframes.iter().any(|(_,entry)| matches!(&entry.handle, IframeHandle::InProcess(ip) if ip.pipeline.needs_animation_frame()))
+}
+
 /// Earliest pending timer deadline across in-process iframes. PEEK only —
 /// [`tick_iframe_timers`] stays the single consumer. Folded into the event
 /// loop's idle-wait timeout so a child timer wakes the parent's wait.
@@ -76,12 +83,49 @@ pub(in crate::content) fn next_iframe_timer_deadline(
         .min()
 }
 
+/// HTML “update the rendering” step 2 selects documents in container order before
+/// step 11 dispatches animation events. A listener can reorder containers for the next frame.
+/// Returns the parent's render request; each child retains its own request.
+pub(in crate::content) fn advance_document_animation_frames(
+    state: &mut crate::content::ContentState,
+    now: std::time::Instant,
+) -> bool {
+    // HTML step 3 excludes hidden documents from this opportunity, even if
+    // the turn was woken by input or a timer. Descendants share the tab visibility.
+    if !state.pipeline.runtime.is_visible() {
+        return false;
+    }
+    let dom = &state.pipeline.dom;
+    let mut children: Vec<_> = state
+        .iframes
+        .iter_mut()
+        .filter_map(|(&entity, entry)| {
+            let IframeHandle::InProcess(ip) = &mut entry.handle else {
+                return None;
+            };
+            if !ip.pipeline.runtime.is_visible() {
+                return None;
+            }
+            let key = crate::animation::document_order_key(dom, state.pipeline.document, entity)?;
+            Some((key, ip))
+        })
+        .collect();
+    children.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    let parent_needs_render = state.pipeline.advance_animation_frame(now);
+    for (_, child) in children {
+        child.needs_render |= child.pipeline.advance_animation_frame(now);
+    }
+    parent_needs_render
+}
+
 /// Drain timers for in-process (same-origin) iframes.
 ///
 /// Timers always run (for correctness), but layout/render is deferred
 /// to the next `re_render_all_iframes` call via the `needs_render` flag.
-pub(in crate::content) fn tick_iframe_timers(state: &mut crate::content::ContentState) {
-    let now = std::time::Instant::now();
+pub(in crate::content) fn tick_iframe_timers(
+    state: &mut crate::content::ContentState,
+    now: std::time::Instant,
+) {
     for (_, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
             if ip

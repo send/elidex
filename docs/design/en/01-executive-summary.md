@@ -19,7 +19,7 @@ The project serves dual purposes: as a **web browser** that handles modern websi
 
 **Data-oriented design.** DOM internals use an ECS (Entity Component System) for cache efficiency and parallelism, inspired by game engine architecture (Bevy).
 
-**Session-mediated scripting.** A unified ScriptSession layer mediates between the object-oriented script world and the data-oriented ECS world, analogous to a database ORM's Unit of Work pattern.
+**Session-mediated scripting.** JS and Wasm invoke shared DOM and CSSOM operations through ScriptSession. Each operation updates the ECS synchronously and hands its effects to the calling agent in operation order.
 
 **Parallel by default.** Style resolution and layout are parallelized using Rust's ownership model, following Servo's proven approach.
 

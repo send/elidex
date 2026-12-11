@@ -28,8 +28,8 @@ use crate::key::{CryptoKeyData, KeyUsage};
 /// Cap on every WebCrypto `sequence<T>` length — the JWK `key_ops` / `oth`
 /// members here, and the live `importKey` marshaller's `keyUsages` / `key_ops`
 /// / `oth` conversions (which `use` this constant).  Far above any legitimate
-/// list (there are only a handful of `KeyUsage` values; a real RSA key has no
-/// `oth`).  This is the **single source of truth** so the live (JS object →
+/// list (there are only a handful of `KeyUsage` values; a multi-prime RSA key has one
+/// `oth` entry per prime beyond the second).  This is the **single source of truth** so the live (JS object →
 /// `JsonWebKey`) and bytes ([`from_json_bytes`]) halves of the `wrapKey` /
 /// `unwrapKey` mirror reject an oversized sequence identically — a script must
 /// not be able to feed a huge `oth` / `key_ops` array through one half that the
@@ -77,10 +77,10 @@ pub struct JsonWebKey {
     // RSA members (WebCrypto §15 + RFC 7518 / JWA §6.3): `n` / `e` are the
     // base64url modulus / public exponent; `p` / `q` are the first / second
     // prime; `dp` / `dq` are the CRT exponents; `qi` is the CRT coefficient;
-    // `oth` is the multi-prime `otherPrimeInfos` (>2 primes — rejected at
-    // import as a DataError, see `rsa::import`, but retained for the
-    // live↔bytes mirror).  Read / written in both mirror halves for the
-    // RSASSA-PKCS1-v1_5 / RSA-PSS `jwk` round-trip (PR-5a).
+    // `oth` is the multi-prime `otherPrimeInfos` (the primes beyond the
+    // second; used by the private-key import and emitted by the multi-prime
+    // export, see `rsa::import` / `rsa::export`).  Read / written in both
+    // mirror halves for the RSA `jwk` round-trip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub n: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,9 +102,9 @@ pub struct JsonWebKey {
 /// A JWK `RsaOtherPrimesInfo` entry (RFC 7518 §6.3.2.7) — the prime `r`, its
 /// CRT exponent `d`, and its CRT coefficient `t`, for a multi-prime (>2)
 /// RSA key.  Retained in both mirror halves (`marshal_jwk` live +
-/// [`from_json_bytes`]) so the live↔bytes equivalence holds; multi-prime
-/// import itself is a DataError (`rsa::import` — no browser supports multi-prime
-/// RSA and the rsa crate's DER encoder rejects >2 primes).
+/// [`from_json_bytes`]) so the live↔bytes equivalence holds; a private-key
+/// import uses it for the primes beyond the second (`rsa::import`, RFC 3447
+/// §3.2 multi-prime keys), and a multi-prime private-key export emits it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RsaOtherPrimesInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,9 +171,9 @@ const AES_KW_BLOCK: usize = 8;
 /// a wrapped `{ "ext": null }` / `{ "key_ops": null }` is rejected here exactly
 /// as the normal JWK import path rejects it (rather than silently accepted).
 /// The EC members (crv / x / y / d) are retained for the ECDSA / ECDH `jwk`
-/// round-trip (PR-4); the RSA members (n / e / …) of a non-`oct`/-EC key
-/// remain ignored until the RSA vertical (PR-5, `#11-crypto-subtle-full`);
-/// malformed JSON or a non-object document is a `DataError`.
+/// round-trip, and the RSA members (n / e / d / p / q / dp / dq / qi / `oth`)
+/// for the RSA `jwk` import; malformed JSON or a non-object document is a
+/// `DataError`.
 pub fn from_json_bytes(bytes: &[u8]) -> Result<JsonWebKey, AlgorithmError> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| data("unwrapped key data is not valid JSON"))?;
@@ -242,7 +242,8 @@ pub fn from_json_bytes(bytes: &[u8]) -> Result<JsonWebKey, AlgorithmError> {
 /// entry is not a dictionary → `TypeError`.  The `r`/`d`/`t` members are
 /// optional `DOMString`s that always convert (read in WebIDL lexicographic
 /// order d < r < t, matching the live half), and are retained so the
-/// live↔bytes mirror holds (multi-prime import itself is a DataError).
+/// live↔bytes mirror holds (the RSA import reads them as the primes beyond the
+/// second).
 fn read_oth(map: &Map<String, Value>) -> Result<Option<Vec<RsaOtherPrimesInfo>>, AlgorithmError> {
     let Some(oth) = map.get("oth") else {
         return Ok(None);
@@ -254,9 +255,9 @@ fn read_oth(map: &Map<String, Value>) -> Result<Option<Vec<RsaOtherPrimesInfo>>,
     };
     // Mirror the live marshaller's `MAX_CRYPTO_SEQUENCE_LEN` cap before
     // allocating / iterating: a huge `oth` array on the `unwrapKey` bytes path
-    // is otherwise a memory / CPU DoS the live half already rejects (multi-prime
-    // `oth` is a DataError regardless, but the cap fires first, as in the
-    // live half, so the live↔bytes precedence agrees).
+    // is otherwise a memory / CPU DoS the live half already rejects (the cap fires
+    // before any entry is converted, as in the live half, so the live↔bytes
+    // precedence agrees).
     if entries.len() > MAX_CRYPTO_SEQUENCE_LEN {
         return Err(AlgorithmError::Type(
             "JWK 'oth' member exceeds the maximum length".to_string(),

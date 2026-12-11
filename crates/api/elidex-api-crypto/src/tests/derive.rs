@@ -20,6 +20,7 @@ fn import_kdf(alg: NormalizedAlgorithm, material: &[u8], usages: Vec<KeyUsage>) 
         false,
         usages,
         KeyData::Raw(material.to_vec()),
+        crate::tests::no_rng,
     )
     .expect("KDF raw import")
 }
@@ -230,6 +231,7 @@ fn kdf_export_key_is_not_supported_before_extractable() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0x0b; 32]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(
@@ -430,6 +432,7 @@ fn kdf_import_raw_success() {
         false,
         vec![KeyUsage::DeriveBits, KeyUsage::DeriveKey],
         KeyData::Raw(b"secret".to_vec()),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(key.algorithm, KeyAlgorithm::Hkdf);
@@ -447,6 +450,7 @@ fn kdf_import_extractable_true_is_syntax_error() {
             true,
             vec![KeyUsage::DeriveBits],
             KeyData::Raw(b"pw".to_vec()),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Syntax(_))
     ));
@@ -461,6 +465,7 @@ fn kdf_import_non_derive_usage_is_syntax_error() {
             false,
             vec![KeyUsage::Sign],
             KeyData::Raw(b"ikm".to_vec()),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Syntax(_))
     ));
@@ -475,6 +480,7 @@ fn kdf_import_empty_usages_is_syntax_error() {
             false,
             vec![],
             KeyData::Raw(b"ikm".to_vec()),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Syntax(_))
     ));
@@ -490,6 +496,7 @@ fn kdf_import_non_raw_format_is_not_supported() {
             false,
             vec![KeyUsage::DeriveBits],
             KeyData::Raw(b"ikm".to_vec()),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::NotSupported(_))
     ));
@@ -519,6 +526,7 @@ fn derive_key_pbkdf2_to_aes_gcm_kat() {
         },
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(
@@ -560,6 +568,7 @@ fn derive_key_hkdf_to_hmac_signs() {
         },
         true,
         vec![KeyUsage::Sign, KeyUsage::Verify],
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(
@@ -590,6 +599,7 @@ fn derive_key_name_mismatch_is_invalid_access() {
         },
         true,
         vec![KeyUsage::Encrypt],
+        crate::tests::no_rng,
     );
     assert!(matches!(result, Err(AlgorithmError::InvalidAccess(_))));
 }
@@ -618,6 +628,7 @@ fn derive_key_missing_derive_key_usage_is_invalid_access() {
         },
         true,
         vec![KeyUsage::Encrypt],
+        crate::tests::no_rng,
     );
     assert!(matches!(result, Err(AlgorithmError::InvalidAccess(_))));
 }
@@ -647,6 +658,7 @@ fn derive_key_empty_usages_is_syntax_error() {
         },
         true,
         vec![],
+        crate::tests::no_rng,
     );
     assert!(matches!(result, Err(AlgorithmError::Syntax(_))));
 }
@@ -668,6 +680,7 @@ fn derive_key_kdf_derived_key_type_degenerates_to_operation_error() {
         NormalizedAlgorithm::Hkdf,
         false,
         vec![KeyUsage::DeriveBits],
+        crate::tests::no_rng,
     );
     assert!(matches!(result, Err(AlgorithmError::Operation(_))));
 }

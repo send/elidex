@@ -1,5 +1,7 @@
 # PR-0 plan — the tracked-tree rule T5, clauses 2–5 (python-pin program, draft 2, 2026-11-03)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): `scripts/test_tracked_tool_config.py` is a smoke (live tree accepted, a python-free `mise.toml` accepted, two T5 clause-4 forms rejected); C0, the T5 mutants and `CLAUSES_2_TO_5` are gone. Text below that describes them is history.
+
 ## §0 Status
 
 **Lane**: CI/tools. **Program**: the Python interpreter pin, umbrella `docs/plans/2026-10-python-pin-umbrella.md`

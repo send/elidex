@@ -385,6 +385,59 @@ fn pending_flex_members_retain_the_original_rank() {
 }
 
 #[test]
+fn valid_authored_font_family_winners_are_typed_lists() {
+    let expected = CssValue::List(vec![
+        CssValue::String("A,B".into()),
+        CssValue::Keyword("serif".into()),
+    ]);
+    for decls in [
+        "font-family:'A,B', serif",
+        "--names:'A,B', serif; font-family:var(--names)",
+    ] {
+        let sheet = elidex_css::parse_stylesheet_with_registry(
+            &format!("body {{{decls}}}"),
+            Origin::Author,
+            Some(default_css_property_registry()),
+        );
+        let (dom, _, _, body) = build_simple_dom();
+        let sheets = [&sheet];
+        let entries = crate::cascade::collect_and_cascade(
+            body,
+            &dom,
+            crate::cascade::ElementSheets::document(&sheets),
+            &[],
+            &[],
+            &crate::cascade::ShadowCascade::default(),
+            &MediaEnvironment::default(),
+        );
+        let result = crate::resolve::resolve_candidates(&entries, &ComputedStyle::default());
+        assert_eq!(result.ordinary()["font-family"], &expected, "{decls}");
+    }
+}
+
+#[test]
+fn authored_font_family_reparses_through_its_receiving_grammar() {
+    for (declarations, expected) in [
+        ("font-family:'A,B', serif", vec!["A,B", "serif"]),
+        (
+            "--names:'A,B', serif; font-family:var(--names)",
+            vec!["A,B", "serif"],
+        ),
+        (
+            "font-family:Child; font-family:f(g(a,b)), serif",
+            vec!["Child"],
+        ),
+        (
+            "--bad:f(g(a,b)), serif; font-family:Child; font-family:var(--bad)",
+            vec!["Parent"],
+        ),
+    ] {
+        let css = format!("body {{font-family:Parent}} div {{{declarations}}}");
+        assert_eq!(resolve_single(&css).2.font_family, expected, "{css}");
+    }
+}
+
+#[test]
 fn receiving_grammars_match_direct_declarations() {
     for (property, value) in [
         ("font-family", "'Courier New', monospace"),

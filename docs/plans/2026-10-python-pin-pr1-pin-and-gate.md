@@ -1,5 +1,7 @@
 # PR-1 plan — pin, gate and provisioning (python-pin program, draft 1, 2026-11-04)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): the NM mutants are gone from `scripts/test_python_pin.py` and `scripts/test_tracked_tool_config.py` is a smoke; C0 and `CLAUSES_2_TO_5` are gone. Text below that describes them is history.
+
 ## §0 Status
 
 **Lane**: CI/tools. **Program**: the Python interpreter pin, umbrella `docs/plans/2026-10-python-pin-umbrella.md`
@@ -443,7 +445,8 @@ read. These sit with the tamper slot `#11-aiii-gate-tamper-hardening` (§8.3's r
 **The reader → `tomllib`** (C3; body :270–277). `mise_problems(text)` parses with `tomllib.loads` (a
 `TOMLDecodeError` is one problem naming its message) and asserts over the document: `tasks` a table;
 `tasks.ci` a table with keys within `{description, depends}`, `depends` a list of strings containing
-`"tools-test"`; `tasks.tools-test` a table with keys within `{description, run}` (an allowlist — `sources`,
+`"tools-test"` (2026-12-06, PM 1606: `depends_post`, a list of strings, joined the allowlist so that ci-sweep runs
+after the checks; `depends` still carries the `"tools-test"` requirement); `tasks.tools-test` a table with keys within `{description, run}` (an allowlist — `sources`,
 `outputs`, `env`, `dir`, any future key red, naming it; M2 generalised, A-iii D1's direction), `run` exactly
 `bash scripts/python-suites.sh`. Deleted, no shim (CLAUDE.md): `_TKEY`, `_THEADER`, `_TPART`, `_toml_key_path`,
 `_toml_value`, `_CLOSED`, `_scan_strings`, `mise_sections`. The module docstring: "`ci.yml` is read as text (no

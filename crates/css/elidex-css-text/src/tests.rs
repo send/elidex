@@ -72,6 +72,38 @@ fn parse_font_family_quoted_and_generic() {
 }
 
 #[test]
+fn font_family_handler_keeps_its_word_and_family_limits() {
+    for count in [31, 32, 33] {
+        let css = vec!["a"; count].join(" ");
+        let mut input = cssparser::ParserInput::new(&css);
+        let mut input = cssparser::Parser::new(&mut input);
+        let d = TextHandler.parse("font-family", &mut input).unwrap();
+        assert_eq!(
+            d[0].value,
+            CssValue::List(vec![CssValue::Keyword(vec!["a"; count.min(32)].join(" "))])
+        );
+        if count > 32 {
+            input.expect_ident_matching("a").unwrap();
+        }
+        input.expect_exhausted().unwrap();
+    }
+    for count in [255, 256, 257] {
+        let css = vec!["serif"; count].join(",");
+        let mut input = cssparser::ParserInput::new(&css);
+        let mut input = cssparser::Parser::new(&mut input);
+        let d = TextHandler.parse("font-family", &mut input).unwrap();
+        assert_eq!(
+            d[0].value,
+            CssValue::List(vec![CssValue::Keyword("serif".into()); count.min(256)])
+        );
+        if count > 256 {
+            input.expect_ident_matching("serif").unwrap();
+        }
+        input.expect_exhausted().unwrap();
+    }
+}
+
+#[test]
 fn parse_font_family_multi_word_unquoted() {
     let val = parse_value("font-family", "Times New Roman, serif");
     match val {

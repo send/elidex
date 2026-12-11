@@ -2,6 +2,8 @@
 
 **Umbrella**: `docs/plans/2026-07-citation-hygiene-umbrella.md`, slice **A-i-wire-fgit**.
 
+(amended 2026-12-11 by PM 1668 (2): tooling review PR-4 (`docs/plans/2026-12-tooling-review.md` row C3) deleted the controls, harness, fixtures and mutation files this plan describes and cut the wire to its check plus a two-case smoke, `.claude/tools/test_webref_generic_core_trip_wire.py`; what follows describes the wire before that cut.)
+
 **Companion**: `docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic-provenance.md`. It holds the
 measurements, corpus scripts, provenance of `ff6b99a3`'s commits and false premises. **Review
 record**: `docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic-reviews.md`. Its §D holds plan-review

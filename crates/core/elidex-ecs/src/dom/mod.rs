@@ -77,6 +77,7 @@ enum ProjectionChange {
 pub struct EcsDom {
     #[cfg(any(test, feature = "fixtures"))]
     after_physical_unlink: Option<UnlinkObservation>,
+    prepare_despawn: Option<fn(&EcsDom, Entity) -> Option<DespawnCapture>>,
     world: World,
     link_revision: u64,
     slot_change_trace: Option<Vec<Entity>>,
@@ -136,6 +137,9 @@ pub struct EcsDom {
     append_panic_countdown: u32,
 }
 
+/// Optional payload captured while links are intact, consumed only on physical destruction.
+pub type DespawnCapture = Box<dyn FnOnce(&EcsDom)>;
+
 #[cfg(any(test, feature = "fixtures"))]
 type UnlinkObservation = Box<dyn FnOnce(&EcsDom, Entity) + Send + Sync>;
 
@@ -191,6 +195,7 @@ impl EcsDom {
             slot_change_trace: None,
             document_root: None,
             dispatcher: DispatcherSlot::Absent,
+            prepare_despawn: None,
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
             descendants_version: 0,
@@ -379,6 +384,12 @@ impl EcsDom {
              passes lost.  Restore the dispatcher before cloning."
         );
         self.dispatch_event(&MutationEvent::CloneCreated { root, scope });
+    }
+
+    /// Install the integration that captures owned payloads immediately before
+    /// physical despawn, including subtree destruction with dispatch suppressed.
+    pub fn set_before_despawn(&mut self, prepare: fn(&EcsDom, Entity) -> Option<DespawnCapture>) {
+        self.prepare_despawn = Some(prepare);
     }
 
     /// Provides read-only access to the underlying `hecs::World`.

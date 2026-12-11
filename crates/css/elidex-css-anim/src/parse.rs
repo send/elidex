@@ -1,6 +1,5 @@
 //! CSS animation/transition property parsing and `@keyframes` rule parsing.
 
-use crate::style::TransitionProperty;
 use crate::timing::{StepPosition, TimingFunction};
 use elidex_plugin::{CssValue, ParseError, PropertyDeclaration};
 
@@ -35,6 +34,15 @@ fn parse_comma_list<T>(
 /// Returns negative values (valid for delays). Use `parse_duration_time()`
 /// for duration properties that reject negative values.
 pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseError> {
+    parse_seconds(input, false).map(crate::time::delay)
+}
+
+fn parse_seconds(
+    input: &mut cssparser::Parser<'_, '_>,
+    for_duration: bool,
+) -> Result<f32, ParseError> {
+    input.skip_whitespace();
+    let start = input.position();
     let token = input
         .next()
         .map_err(|_| parse_err("time", "unexpected EOF"))?;
@@ -43,11 +51,23 @@ pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseErr
             value, ref unit, ..
         } => {
             let lower = unit.to_ascii_lowercase();
-            match lower.as_str() {
-                "s" => Ok(value),
-                "ms" => Ok(value / 1000.0),
-                _ => Err(parse_err("time", &format!("unknown unit: {lower}"))),
+            let seconds = match lower.as_str() {
+                "s" => value,
+                "ms" => value / 1000.0,
+                _ => return Err(parse_err("time", &format!("unknown unit: {lower}"))),
+            };
+            if for_duration && seconds == 0.0 {
+                // The tokenizer stores binary32. Preserve a nonzero significand
+                // that underflowed, so a positive duration cannot become zero.
+                let text = input.slice_from(start);
+                let significant = text
+                    .bytes()
+                    .take_while(|b| matches!(b, b'0'..=b'9' | b'.' | b'+' | b'-'));
+                if significant.into_iter().any(|b| matches!(b, b'1'..=b'9')) {
+                    return Ok(crate::time::MIN_DURATION.copysign(value));
+                }
             }
+            Ok(seconds)
         }
         // Browsers accept unitless 0 for backwards compatibility with
         // CSS Transitions / Animations, even though CSS Values Level 3 §5.1
@@ -63,11 +83,11 @@ pub fn parse_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseErr
 /// values (CSS Transitions §2.1, CSS Animations §3.2). Delays may be
 /// negative and should use [`parse_time`] directly.
 pub fn parse_duration_time(input: &mut cssparser::Parser<'_, '_>) -> Result<f32, ParseError> {
-    let t = parse_time(input)?;
+    let t = parse_seconds(input, true)?;
     if t < 0.0 {
         return Err(parse_err("duration", "negative duration"));
     }
-    Ok(t)
+    Ok(crate::time::duration(t))
 }
 
 /// Parse a `<timing-function>` value.
@@ -125,33 +145,19 @@ pub fn parse_transition_property(
         let ident = i
             .expect_ident()
             .map_err(|_| parse_err("transition-property", "expected identifier"))?;
-        let lower = ident.to_ascii_lowercase();
-        Ok(match lower.as_str() {
-            "none" => TransitionProperty::None,
-            "all" => TransitionProperty::All,
-            _ => TransitionProperty::Property(lower),
-        })
+        Ok(ident.to_ascii_lowercase())
     })?;
     // CSS Transitions Level 1: `none` is a standalone value.  If it appears
     // anywhere in a multi-value list, treat the whole list as `none`.
-    if props.len() > 1 && props.iter().any(|p| matches!(p, TransitionProperty::None)) {
-        props = vec![TransitionProperty::None];
+    if props.len() > 1 && props.iter().any(|p| p == "none") {
+        props = vec!["none".into()];
     }
     // Serialize as a verbatim keyword list via `CssValue::RawTokens`
     // (NOT `CssValue::String`, which `to_css_string` quotes as a CSS
     // string — `transition-property: "opacity"` would not re-parse).
-    let serialized = props
-        .iter()
-        .map(|p| match p {
-            TransitionProperty::None => "none".to_string(),
-            TransitionProperty::All => "all".to_string(),
-            TransitionProperty::Property(name) => name.clone(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     Ok(vec![PropertyDeclaration::new(
         "transition-property",
-        CssValue::RawTokens(serialized),
+        crate::identifier_list_value(props.iter().map(String::as_str)),
     )])
 }
 
@@ -209,10 +215,9 @@ pub fn parse_animation_name(
         }
         Ok(ident.to_string())
     })?;
-    let serialized = names.join(", ");
     Ok(vec![PropertyDeclaration::new(
         "animation-name",
-        CssValue::RawTokens(serialized),
+        crate::identifier_list_value(names.iter().map(String::as_str)),
     )])
 }
 
@@ -670,14 +675,14 @@ impl TimeAndTiming {
             self.timing_function = tf;
             return Ok(true);
         }
-        if let Ok(t) = input.try_parse(parse_time) {
+        if let Ok(t) = input.try_parse(|i| parse_seconds(i, !self.found_duration)) {
             if self.found_duration {
-                self.delay = t;
+                self.delay = crate::time::delay(t);
             } else {
                 if reject_negative_duration && t < 0.0 {
                     return Err(parse_err("duration", "negative duration is invalid"));
                 }
-                self.duration = t;
+                self.duration = crate::time::duration(t);
                 self.found_duration = true;
             }
             return Ok(true);
@@ -721,7 +726,7 @@ pub fn parse_transition_shorthand(
     }
 
     let values = [
-        CssValue::RawTokens(properties.join(", ")),
+        crate::identifier_list_value(properties.iter().map(String::as_str)),
         crate::time_list_value(&durations),
         crate::display_list_value(&timing_fns),
         crate::time_list_value(&delays),
