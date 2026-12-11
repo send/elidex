@@ -228,11 +228,23 @@ pub(crate) fn display_list_value<T: std::fmt::Display>(items: &[T]) -> CssValue 
     )
 }
 
+/// CSSOM §2.1: serialize each identifier before inserting list separators.
+fn identifier_list_value<'a>(names: impl Iterator<Item = &'a str>) -> CssValue {
+    let mut result = String::new();
+    for (i, name) in names.enumerate() {
+        if i > 0 {
+            result.push_str(", ");
+        }
+        cssparser::serialize_identifier(name, &mut result)
+            .expect("writing to a String is infallible");
+    }
+    CssValue::RawTokens(result)
+}
+
 /// Extract the 8 animation longhand values from parsed shorthand specs.
 fn extract_animation_lists(specs: &[SingleAnimationSpec]) -> [CssValue; 8] {
-    let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
     [
-        CssValue::RawTokens(names.join(", ")),
+        identifier_list_value(specs.iter().map(|s| s.name.as_str())),
         time_list_value(&specs.iter().map(|s| s.duration).collect::<Vec<_>>()),
         display_list_value(
             &specs
@@ -316,6 +328,35 @@ const _: () = {
 mod tests {
     use super::*;
     use elidex_plugin::CssPropertyHandler;
+
+    #[test]
+    fn identifier_list_storage_retokenizes_as_individual_identifiers() {
+        for (property, input, member) in [
+            ("animation-name", r"a\(, b\,c", "animation-name"),
+            ("animation", r"1s a\(, 2s b\,c", "animation-name"),
+            ("transition-property", r"a\(, b\,c", "transition-property"),
+            ("transition", r"a\( 1s, b\,c 2s", "transition-property"),
+        ] {
+            let mut source = cssparser::ParserInput::new(input);
+            let declarations = AnimHandler
+                .parse(property, &mut cssparser::Parser::new(&mut source))
+                .unwrap();
+            let value = &declarations
+                .iter()
+                .find(|d| d.property == member)
+                .unwrap()
+                .value;
+            let CssValue::RawTokens(raw) = value else {
+                panic!("expected raw list in {member}")
+            };
+            let mut stored = cssparser::ParserInput::new(raw);
+            let mut stored = cssparser::Parser::new(&mut stored);
+            stored.expect_ident_matching("a(").unwrap();
+            stored.expect_comma().unwrap();
+            stored.expect_ident_matching("b,c").unwrap();
+            stored.expect_exhausted().unwrap();
+        }
+    }
 
     #[test]
     fn handler_property_names() {
