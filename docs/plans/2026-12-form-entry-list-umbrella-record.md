@@ -4,7 +4,7 @@
 
 ## §8. Measurements (base `c6050081`、2026-12-12 に測った)
 
-grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対照を付けた。M15 以降は R1 で足した。M26 は R1.1 で足した。台帳
+grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対照を付けた。M15 以降は R1 で足した。M26 は R1.1 で、M27-M34 は R1.2 で足した。台帳
 (`project_open-defer-slots.md`) と roadmap は memory の file で、`/usr/bin/grep` で引いた。
 
 | # | 主張 | コマンドと結果 |
@@ -35,6 +35,19 @@ grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対�
 | M24 | 要素単位の `checkValidity` は host で `invalid` の発火を組み立てている | `validity_state.rs` の `native_check_validity` が `dispatch_simple_event` を直接呼ぶ (`:448-485` の範囲) |
 | M25 | IBP-sandbox の C34 / C35 の文面 | `docs/plans/2026-09-ibp-sandbox-input.md:159-160` |
 | M26 | (R1.1) reset の経路は 2 本で、どちらも locked for reset を持たない。`fe2r` の新しい名前は base に無い | `git grep -n -P 'locked_for_reset|LockedForReset|locked for reset' c6050081 -- crates` は 0 件、`git grep -n -P 'run_form_reset|form_reset_method|fire_reset' c6050081 -- crates` も 0 件 (対照: `git grep -n -w 'reset_form' c6050081 -- crates` は 15 件)。`native_form_reset` (`html_form_proto.rs:583-600`) は `dispatch_simple_event` で `reset` を発火して `reset_form` (`submit.rs:459`) を呼ぶ。`handle_form_reset` (`form_input.rs:293-305`) は `find_form_ancestor` → `DispatchEvent::new("reset", form_entity)` (`:298`) → `reset_form`。`reset_form` を先例として引く comment は `dialog.rs:12`、`html_dialog_proto.rs:332`、`form_input.rs:172`。test からの crate の外の呼び出しは `elidex-render` `builder/tests/input_button.rs:102` |
+| M27 | (R1.2) `Vm::teardown_document` は entity を despawn せず、task の queue も捨てない | `git grep -n -w 'pending_tasks' c6050081 -- crates/script/elidex-js/src/vm/lifecycle.rs` は 0 件、同 file の `despawn` の一致は comment の 3 行だけ (対照: `git grep -n -P 'fn teardown_document' c6050081 -- …/vm/lifecycle.rs` は `:519`)。本体 (`:519-` ) は realtime の接続の close、worker の終了、wrapper と custom element の表の clear、`unbind` |
+| M28 | (R1.2) constraint validation の候補の判定は 1 つの関数で、保存した `state.disabled` を先に読む | `crates/dom/elidex-form-core/src/validation/mod.rs:21` `is_constraint_validation_candidate` (`:29` `state.disabled`、`:43` `is_fieldset_disabled`)。production の読み手は `html_form_proto.rs:629` (form の validation) と `validity_state.rs:175`、`:404`、`:444`、`:466` (要素単位)。`git grep -n -c -w 'is_constraint_validation_candidate' c6050081 -- crates ':!*tests*'` は 5 file に 13 |
+| M29 | (R1.2) base の requestSubmit の順は submitter の検査 → validation → `submit` → 構築 → `formdata` で、flag の読みは無い | `html_form_proto.rs:498-572` を読んだ (`run_form_check_validity` → `dispatch_submit_event` → `build_form_data_from_form` → `dispatch_formdata_event`) |
+| M30 | (R1.2) select の option の list を作るのは init の 1 か所 | `git grep -n -w 'init_select_options' c6050081 -- crates ':!*tests*'` は 3 行: 定義 `select/mod.rs:227`、re-export `lib.rs:58`、呼び出し `init.rs:143` |
+| M31 | (R1.2) VM の Blob の格納は `Arc<[u8]>`。Blob の構築に大きさの上限は無い | `vm/host/blob.rs:72-75` `BlobData { type_sid, bytes: Arc<[u8]> }`。`collect_blob_parts_bytes_with_endings` (`:459-`) は `webidl_sequence_to_vec` に `usize::MAX` を渡す |
+| M32 | (R1.2) 「browsing context が在るか」を読むのは VM host の 1 つの関数で、engine-independent な読みは無い。fully active の述語は X36 の slice 1 (#954、`08c066d8`) の後も本体が `true` | `document_accessors.rs:52` `document_has_browsing_context` (HostData の bound な文書との比較。`git grep -n -w` は 8 行で、すべて同 file)。`git grep -n -P 'fn window_has_fully_active_document' origin/main -- …/vm/host/window.rs` は `:759` で本体は `true` のまま。#954 が足した文書の component は `elidex-ecs` `dom/mod.rs` の `DocumentVisibility` |
+| M33 | (R1.2) 未 merge の `origin/dom-text-characterdata` の head は `e6f41f07` (M22 の `fe9dcf1b` から進んだ)。型のほかに reconciler と select を変える | `git diff c6050081...origin/dom-text-characterdata -- crates/dom/elidex-form/src/reconciler.rs` (`sync_child_text` を Insert / Remove / TextChange / ReplaceData で呼ぶ。textarea の `value` 属性の腕を外す)、同 `select/mod.rs` (`option_value_string` が `DomString` を返す、`refresh_ancestor_labels`) |
+| M34 | (R1.2) 台帳の状態が R1.1 から変わった: PM 1715 / 1725 / 1727 の 5 つの slot は行が在る。`#11-invoker-commands`、`#11-validation-ui` はまだ無い。`well_known.rs` の label の slot は無い | `/usr/bin/grep -c -- '<ID>' project_open-defer-slots.md` が `#11-form-entry-hidden-charset`、`#11-formdata-constructor-formdata-event`、`#11-form-requestsubmit-submitter-entry`、`#11-button-type-auto-state`、`#11-input-files-idl-applicability` でそれぞれ 1。`invoker-commands`、`validation-ui`、`well-known-formdata-label`、`active_sandboxing` は 0。`XHR §4.3` は 1 (`#11-form-requestsubmit-submitter-entry` の行の「別件」の注記)。`#11-form-requestsubmit-reentrancy-guard` (`:1898`)、`#11-implicit-submission-default-button-and-field-count` (`:1792`)、`#11-form-owner-ecs-component` (`:1071`) の Re-eval は 2026-12-31。`#11-form-state-script-write-no-redraw` は `:2066`、`#11-ecs-component-write-capability` は `:1882`、`#11-cs-routing-unverified-vm-p4` は `:1960`、P1 (P1-R3 を含む) は `:693` |
+
+確かめていないこと (R1.2 の追記): cargo は走らせていない。browsing context の無い文書の form に `requestSubmit()` が届くこと (Q4-h)
+と、listener の実行中に shell の入口が走る道が無いこと (§2 FLAG × PATH) は code を読んだ見込みで、§6 F5 / F13 が確かめる。
+PM 1754 / 1755 の文面は driver の brief の写しで、PM の記録を自分では読んでいない。Step 3.5 の IMP 7 件の根拠は driver が
+確かめたもので、R1.2 で自分で確かめ直したのは M27-M34 と、IBP-sandbox の memo の `:69-70`、`:158-160`。
 
 確かめていないこと: cargo は走らせていない (R1 も同じ)。PM 1715 / 1725 / 1727 の「登録が決まっていて未反映」は
 driver の通知のままで、PM の記録を自分では読んでいない。X35 の PR-2 と X36 の slice 2 は未着地で、Q4-c の「同じ答え」は
@@ -90,3 +103,49 @@ driver の通知のままで、PM の記録を自分では読んでいない。X
 | PM 1751 の 1 (locked for reset を入れる) | Status、§0.1 D14 (新)、§1.2 Q2-e から Q2-i (新) と shell の reset の経路、Q4-b、§2 (reset との交点 6 行、外との交点の guard の行)、§3 (2 行。M は 52 から 54)、§3.1、§4 (lens)、§5.1 (`fe2r` の行、`fe5` の範囲と依存、順序、reset の経路の表)、§5.2、§5.3 (`fe2r` の 11 cell、`fe5` の 3 cell)、§6 F8・F9・F12 (新)、§7.1、§7.2 H7 (取り下げ)、§7.3 OQ-5 (a)、§7.4 `fe2r`、§8 M26 (新)、§9 | 「locked for reset」を form の entity 上の marker `LockedForReset` にし、slice `fe2r` (`fe2` の後) で `reset()` の method steps を elidex-form の `form_reset_method` に置く。shell の `handle_form_reset` は `fe5` で同じ `run_form_reset` に寄せる。slot は作らない。slice は 8 から 9 |
 | PM 1751 の 2 (OQ-6) | §4 (H1 の lens の行、割れた問い)、§7.1、§7.3 (OQ-6 を決着の側へ)、§7.4 `fe5` | `#11-element-lifecycle-hooks` (P1) への facet は今 APPEND。§7.4 の landing item ではなく、`fe5` の landing に残るのは「予定」を事実に直す 1 行 |
 | PM 1754 (文案の file の直し) | — (memo の外: `handoff/l3/form-entry-list-slot-texts.md` の項 1・3・6) | 項 1 は「umbrella に入れた、slot は作らない」。項 3 は base の事実と `fe1` から `fe4b` で作るものを分けた。項 6 は `event_handlers.rs` の分岐の形を base に合わせた |
+
+**R1.1 (`635935e7`) の後の、設計を変えない commit** (R1.2 で記録した、J27)。
+
+| commit | 内容 |
+|---|---|
+| `b0b6ec47` | §8 (測定) と §10 (改訂の履歴) をこの file に逐語で移した (touch-time split、PM 1751)。memo の本文は変えていない |
+| `68f7ea04` | clerical: memo がまだ名指している N5 の accessor に `(planned)` を付けた (split の後)。full re-review と architect の再提出の対象の head |
+
+**PM 1755** (2026-12-12): (A) を採る。memo は分けずに進める (行数は許容)。§5.3 の cell は、per-PR plan を書く時にその plan へ
+出る。architect の再提出は `68f7ea04` で行う。
+
+**R1.1 (`68f7ea04`) → R1.2** (2026-12-12)。入力: R1.1 の full re-review (5 軸、CRIT 0 / IMP 7 / MIN 22 / FP 1) の Step 3.5 の
+決定 J1-J27、PM 1754、PM 1755。§ の見出しの構造、slice の骨格 (9 つ)、Q1-Q4 の決定、architect r1 の契約は変えていない。
+design-affecting (localized) なのは J2 と J20、それに J1・J11・J21 の一部。
+
+| 入力 | 変えた § | 内容 |
+|---|---|---|
+| J1 | Q1-c、Q2-b、§1.6、§2 FLAG × EVENT、§3、§3.1 (再入の表)、§5.1 (`fe2` / `fe4a` の行、段落)、§5.3 (`fe2` / `fe4a`)、§7.4 `fe2` | requestSubmit の step 2 を `fe4a` に移した。cell は `fe4a-requestsubmit-reentrant-in-formdata`。`fe2` から `fe4a` の前までは、内側の構築が null を返して再帰が止まる (`fe2-requestsubmit-in-formdata-terminates` を足した) |
+| J2 | Q1-g、§1.6、§2 の外との交点、§3、§3.1、§5.1 `fe3`、§5.3 `fe3`、§7.2 H13、§7.3、§7.4 `fe3` | constraint validation の候補の判定の disabled の読みを `fe3` が `is_effectively_disabled` に替える。cell `fe3-fieldset-undisabled-candidate`。reconciliation の Slice 2 への landing item |
+| J3 (+A4-2) | Q4-c の 3、§2 NAV の invariant、§3、§5.3 `fe4b-teardown-drops-plan`、§6 F11 (c)、§9 | 寿命を事実に直した (despawn は form が消える場合だけ。破棄は PR-2 の前は pipeline の置き換え)。runnable と destroy の step 5 |
+| J4 (+A5-8) | §5.1 の制約、§6 F4 | F4 / F6 の答えは `fe4a` の merge の前。否定なら 3 つで待つ。直す側の slot と作り方 |
+| J5 | Q4-b、Q4-e、§5.2、§7.1、§7.2 H16 (新)、§7.4 `fe4a` | 一時の口を消す義務の slot の文案 (file の項 7) |
+| J6 | §2 FLAG × PATH、§5.3 `fe4a-unit-submit-while-constructing` (新)、§6 F13 (新) | `fe5-click-while-constructing` は定義せず、到達の問いを F13 に。driver の性質は unit で守る |
+| J7 | §4 H10、§7.3 | (ii) の共存の区間は `fe2` から `fe5` の前まで |
+| J8 | §7.1、§7.2 H10 | 受け手の slot の文案 (file の項 8) |
+| J9 | Q1-d、§3.1 | `EntryValue::File` の `bytes` は Blob の storage と共有。slot は作らない |
+| J10 | §4 H11 | 表を 9 slice の範囲に引き直した (`fe2r`、`fe3` の行、`fe5` の数え直し) |
+| J11 | Q4-h、§5.3 `fe4a-cannot-navigate-no-browsing-context` (新)、§6 F5、§7.2 H17 (新)、§9 | browsing context の無い文書には `fe4a` が false を返す。答えない枝の受け手は B1 の plan の §5 req 5 |
+| J12 | §7.4 (先頭) | `#11-form-requestsubmit-reentrancy-guard` の Re-eval の再設定 |
+| J13 | Q4-f、§1.6、§7.2 H9、§7.4 `fe3` | `validationMessage` の stub は `#11-validation-ui` の facet |
+| J14 | Q4-f | 移す先は既存の 2 つの判定を使う |
+| J15 | §6 F14 (新) | submitter の検査を 1 つの関数にするかは `fe1` の plan |
+| J16 | §7.2 H6、§7.4 `fe1` | option の list そのものも init の写し |
+| J17 | Q4-c の 3 | adopt の扱い |
+| J18 | Q4-g、§3、§7.3 OQ-6、§9 | DOM §2.9 の祖先の step |
+| J19 | §1.4 の表、§2、§5.3 | 裸の step 番号に § を併記 |
+| J20 | Q4-e (iv)、§1.6、§2 の外との交点、§5.3 (`fe4a` の 2 cell の注、`fe5` の 2 cell (新))、§7.4 `fe4a` / `fe4b` / `fe5` | C34 / C35 と A96 の義務が変わる slice は `fe5`。N5 への通知は `fe5` の landing。文案の file の項 3 を直した |
+| J21 | Q2-b、§1.6、§2 の外との交点、§5.3 (構造の cell 3 つ (新)、`fe2r-single-marker-writer`)、§7.4 `fe2r` / `fe5` | 2 つの slot との接点。4 つの component の型は elidex-form の外に公開しない (Step 3.5 の「grep の構造 cell を第 1 段に」より強い形: 裁定の最終形を最初から満たす) |
+| J22 | Status、§1.5、§1.6、§5.3 の前文、§7.1、§7.2 H5・H9・H11、§7.3、§7.4 | PM 1754 / 1755。登録の決まった ID で書いた |
+| J23 | §1.6、§7.4 `fe1` | 2 つの slot の trigger は `fe1` で発火 |
+| J24 | §7.4 `fe5` | `handle_form_reset` の読み手 |
+| J25 | §2 の外との交点、§7.2 H14 | その branch の `sync_child_text` と option の値 |
+| J26 | §7.3 OQ-6 | P1-R3 (B13) への参照 (文案の file の項 6 も) |
+| J27 | この file の §8 (M27-M34)、§10 | split、clerical、PM 1755、R1.2 |
+| 台帳の変化 (J の外) | §7.1 | PM 1715 / 1725 / 1727 の slot は R1.2 の時点で台帳に行が在る (M34) |
+
