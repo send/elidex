@@ -399,6 +399,7 @@ PM 1749 (rulings `rulings/2026-12-12-paged-entry-not-publishing.md` r1 for N7-2;
 | A2-5 (per-PR) | `ImageData` inserted by the loader advances no version (`loader.rs:286`) | §5 "Routed" (k), BX-2's memo |
 | A2-4 (architect, via the PM) | a time-only frame reruns the generated-content walk on a change of any walk input, a superset of (i) (`interpolate.rs:228`); the relation rebuild stays keyed on (i); input to U21 | §4 derived-copy paragraph |
 | A3-m2, A3-m4, A5-3 | not edited: A3-m2 FP (receiver accepted at R1 F20); A3-m4 and A5-3 are the PM's | — |
+| A2-4, A3-m4 (driver follow-up) | A2-4 answered by `dependency-order.md` v45 (PM adopted): one invariant — a stage runs in every frame in which a value it reads changed; memo :558 states it for the N12-1 chain and the walk key. A3-m4 decided by PM 1764: the CSSOM §7.2 step 3.2 branch does not wait for BX-3 (memo §7 `#11-get-computed-style-pseudo-element` row). | memo :558; §7 row of `#11-get-computed-style-pseudo-element` |
 
 ### §8.1 Settled (record only)
 
