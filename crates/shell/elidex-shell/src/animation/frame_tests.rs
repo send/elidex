@@ -89,6 +89,64 @@ fn backwards_fill_uses_the_starting_keyframe_until_active_start() {
     }
 }
 
+// The binary64 references below are exactly representable as binary32.
+fn opacity_matches(actual: f32, reference: f32) -> bool {
+    (reference.next_down()..=reference.next_up()).contains(&actual)
+}
+
+#[test]
+fn sampled_opacity_allows_one_final_ulp() {
+    for reference in [0.125_f32, 0.5] {
+        assert!(opacity_matches(reference, reference));
+        assert!(opacity_matches(reference.next_up(), reference));
+        assert!(opacity_matches(reference.next_down(), reference));
+        assert!(!opacity_matches(reference.next_up().next_up(), reference));
+        assert!(!opacity_matches(
+            reference.next_down().next_down(),
+            reference
+        ));
+    }
+}
+
+#[test]
+fn element_steps_apply_at_active_start_after_backwards_fill() {
+    let mut p = build_pipeline_interactive("<div></div>",
+        "@keyframes fade {from {opacity:0} to {opacity:1}} div {animation:fade 1s steps(2,jump-start) 1s backwards}");
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    for (millis, opacity) in [(500, 0.0), (1000, 0.5), (1250, 0.5)] {
+        p.advance_animation_frame(origin + Duration::from_millis(millis));
+        apply_active_animations(&mut p);
+        let actual = p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+        assert!(
+            opacity_matches(actual, opacity),
+            "{actual} at {millis}ms, expected {opacity}"
+        );
+    }
+}
+
+#[test]
+fn element_transition_samples_all_four_cubic_arguments() {
+    let mut p = build_pipeline_interactive(
+        "<div id='t'></div>",
+        "div {opacity:0;transition:opacity 1s cubic-bezier(.25,0,.75,0)} .show {opacity:1}",
+    );
+    let origin = clock(&mut p);
+    eval(
+        &mut p,
+        "document.getElementById('t').setAttribute('class','show')",
+    );
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    apply_active_animations(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    let actual = p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+    assert!(
+        opacity_matches(actual, 0.125),
+        "midpoint opacity {actual}, expected 0.125"
+    );
+}
+
 #[test]
 fn frame_time_is_relative_to_the_existing_global_clock() {
     let mut p = build_pipeline_interactive("<body></body>", "");

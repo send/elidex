@@ -16,10 +16,13 @@ pub fn resolve_transition_property(value: &CssValue) -> Vec<TransitionProperty> 
         CssValue::Keyword(k) => k.as_str(),
         _ => return vec![TransitionProperty::All],
     };
-    split_comma_list(s, |p| match p {
-        "none" => TransitionProperty::None,
-        "all" => TransitionProperty::All,
-        _ => TransitionProperty::Property(p.to_string()),
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let name = decode_identifier(part);
+        match name.as_str() {
+            "none" => TransitionProperty::None,
+            "all" => TransitionProperty::All,
+            _ => TransitionProperty::Property(name),
+        }
     })
 }
 
@@ -54,8 +57,8 @@ pub fn resolve_timing_function_list(value: &CssValue) -> Vec<TimingFunction> {
         _ => return vec![TimingFunction::default()],
     };
     // Each entry could be a keyword or a function — re-parse
-    split_comma_list(s, |part| {
-        let mut pi = cssparser::ParserInput::new(part);
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let mut pi = cssparser::ParserInput::new(part.trim());
         let mut parser = cssparser::Parser::new(&mut pi);
         crate::parse::parse_timing_function(&mut parser).unwrap_or_default()
     })
@@ -69,7 +72,18 @@ pub fn resolve_animation_names(value: &CssValue) -> Vec<String> {
         CssValue::Keyword(k) => k.as_str(),
         _ => return Vec::new(),
     };
-    split_comma_list(s, str::to_string)
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, decode_identifier)
+}
+
+fn decode_identifier(part: &str) -> String {
+    let mut input = cssparser::ParserInput::new(part);
+    let mut parser = cssparser::Parser::new(&mut input);
+    if let Ok(name) = parser.expect_ident_cloned() {
+        if parser.is_exhausted() {
+            return name.to_string();
+        }
+    }
+    part.trim().to_owned()
 }
 
 /// Resolve a comma-separated string into iteration count list.
@@ -79,7 +93,8 @@ pub fn resolve_iteration_counts(value: &CssValue) -> Vec<IterationCount> {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         _ => return vec![IterationCount::default()],
     };
-    split_comma_list(s, |part| {
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| {
+        let part = part.trim();
         if part.eq_ignore_ascii_case("infinite") {
             IterationCount::Infinite
         } else {
@@ -126,24 +141,13 @@ pub fn resolve_play_states(value: &CssValue) -> Vec<PlayState> {
     })
 }
 
-/// Split a comma-separated string into items, applying `mapper` to each trimmed part.
-///
-/// Limits the result to `MAX_LIST_ITEMS` entries to prevent unbounded growth.
-fn split_comma_list<T>(input: &str, mapper: impl Fn(&str) -> T) -> Vec<T> {
-    input
-        .split(',')
-        .take(MAX_LIST_ITEMS)
-        .map(|s| mapper(s.trim()))
-        .collect()
-}
-
 fn resolve_keyword_list<T: Default>(value: &CssValue, f: impl Fn(&str) -> T) -> Vec<T> {
     let s = match value {
         CssValue::String(s) | CssValue::RawTokens(s) => s.as_str(),
         CssValue::Keyword(k) => k.as_str(),
         _ => return vec![T::default()],
     };
-    split_comma_list(s, f)
+    elidex_css::map_comma_list(s, MAX_LIST_ITEMS, |part| f(part.trim()))
 }
 
 /// Animation/transition longhand property names handled by this module.
@@ -249,6 +253,93 @@ mod tests {
             CssValue::Time(0.5),
         ]));
         assert_eq!(times, vec![0.3, 0.5]);
+    }
+
+    #[test]
+    fn timing_list_recovers_each_outer_item() {
+        use crate::timing::StepPosition::{JumpEnd, JumpStart};
+        use TimingFunction::{Linear, Steps};
+        for (css, expected) in [
+            (
+                "\u{000b}linear junk,step-end",
+                vec![Linear, Steps(1, JumpEnd)],
+            ),
+            ("\u{00a0}linear,step-end", vec![Linear, Steps(1, JumpEnd)]),
+            (" linear,step-end", vec![Linear, Steps(1, JumpEnd)]),
+            (
+                "linear junk, steps(2,start)",
+                vec![Linear, Steps(2, JumpStart)],
+            ),
+            (
+                "linear, unknown(a,b), step-end",
+                vec![Linear, TimingFunction::EASE, Steps(1, JumpEnd)],
+            ),
+            (
+                "linear(0,1), step-end",
+                vec![TimingFunction::EASE, Steps(1, JumpEnd)],
+            ),
+            ("", vec![TimingFunction::EASE]),
+            ("linear,", vec![Linear, TimingFunction::EASE]),
+            (" steps(3) /*,*/, linear", vec![Steps(3, JumpEnd), Linear]),
+        ] {
+            for value in [
+                CssValue::RawTokens(css.into()),
+                CssValue::String(css.into()),
+            ] {
+                assert_eq!(resolve_timing_function_list(&value), expected, "{css}");
+            }
+        }
+        assert_eq!(
+            resolve_timing_function_list(&CssValue::Number(1.0)),
+            [TimingFunction::EASE]
+        );
+    }
+
+    #[test]
+    fn timing_list_cap_counts_outer_items() {
+        let mut css = "linear,".repeat(MAX_LIST_ITEMS - 1);
+        css.push_str("steps(2,start)");
+        for suffix in ["", ",ease"] {
+            let items =
+                resolve_timing_function_list(&CssValue::RawTokens(format!("{css}{suffix}")));
+            assert_eq!(items.len(), MAX_LIST_ITEMS);
+            assert_eq!(
+                items.last(),
+                Some(&TimingFunction::Steps(
+                    2,
+                    crate::timing::StepPosition::JumpStart
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn scalar_lists_preserve_one_position_for_nested_commas() {
+        let raw = |s: &str| CssValue::RawTokens(s.to_owned());
+        assert_eq!(
+            resolve_animation_names(&raw("a, f(1,2), b")),
+            ["a", "f(1,2)", "b"]
+        );
+        assert_eq!(
+            resolve_transition_property(&raw("f(1,2), opacity")).len(),
+            2
+        );
+        assert_eq!(
+            resolve_iteration_counts(&raw("f(1,2), infinite")),
+            [IterationCount::default(), IterationCount::Infinite]
+        );
+        assert_eq!(
+            resolve_animation_directions(&raw("f(1,2), reverse")),
+            [AnimationDirection::Normal, AnimationDirection::Reverse]
+        );
+        assert_eq!(
+            resolve_fill_modes(&raw("f(1,2), both")),
+            [AnimationFillMode::None, AnimationFillMode::Both]
+        );
+        assert_eq!(
+            resolve_play_states(&raw("f(1,2), paused")),
+            [PlayState::Running, PlayState::Paused]
+        );
     }
 
     #[test]

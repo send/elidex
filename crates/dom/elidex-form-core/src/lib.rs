@@ -241,8 +241,12 @@ impl FormControlKind {
     /// Map a `type` content-attribute value to a [`FormControlKind`]
     /// for the given tag.  Returns `None` for tags whose `type`
     /// attribute does not select a kind (e.g. `textarea` / `select`).
-    /// Spec defaults: HTML §4.10.5.1 (input → "text"), §4.10.6 (button
-    /// → "submit").
+    /// HTML §4.10.5 defaults missing and invalid input types to Text. The input
+    /// branch delegates to [`Self::from_type_str`], including its keyword mapping
+    /// defect (`#11-input-type-keyword-state-mapping`). In HTML §4.10.6,
+    /// a button defaults to Auto: it submits only without command or commandfor
+    /// and with a parent other than select (including no parent). This classifier
+    /// always maps Auto to SubmitButton (`#11-button-type-auto-state`).
     #[must_use]
     pub fn from_tag_and_type_attr(tag: &str, raw_value: Option<&str>) -> Option<Self> {
         match tag {
@@ -263,7 +267,9 @@ impl FormControlKind {
 
     /// Parse an input type string to a `FormControlKind`.
     ///
-    /// Unrecognized types fall back to `TextInput` per HTML spec §4.10.5.1.
+    /// HTML §4.10.5 defaults unknown keywords to Text and defines Image Button for `image`.
+    /// This helper maps invalid `select-one` and `textarea` to Select and TextArea,
+    /// and valid `image` to TextInput (`#11-input-type-keyword-state-mapping`).
     #[must_use]
     pub fn from_type_str(s: &str) -> Self {
         match s {
@@ -444,8 +450,10 @@ pub struct FormControlState {
     /// trigger `customError = false`.
     pub custom_validity_message: Option<String>,
     /// IDL-only `indeterminate` bit for `<input type=checkbox>`
-    /// (HTML §4.10.5.1.16).  Independent of `checked`; observable
-    /// via the `:indeterminate` CSS pseudo-class once styling lands.
+    /// (HTML §4.10.5, `#dom-input-indeterminate`), independent of `checked`.
+    /// HTML §4.16.3 matches an indeterminate checkbox without `switch`.
+    /// The IDL setter updates this field but leaves the selector's state bit
+    /// stale (`#11-input-live-pseudo-state-elementstate-reconciliation`).
     pub indeterminate: bool,
 }
 
@@ -920,7 +928,8 @@ impl FormControlState {
     /// Parse `<button>` element attributes.
     ///
     /// Per HTML §4.10.6: `<button>` reflects `name` and `value` content attributes.
-    /// The submit button's name/value pair is appended to form data on submission.
+    /// HTML §4.10.22.4 skips disabled buttons, buttons other than the submitter,
+    /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
         let kind = FormControlKind::from_tag_and_type_attr("button", attrs.get("type"))

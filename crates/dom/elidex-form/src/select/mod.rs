@@ -11,17 +11,11 @@ use crate::{FormControlState, SelectOption};
 /// The DOM API also uses it to populate the live selectedOptions collection.
 pub use elidex_dom_api::element::is_option_disabled;
 
-/// HTML §4.10.10.2 "ask for a reset" implicit-default predicate.
+/// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
-/// Returns `true` when a `<select>`'s implicit default selection (the
-/// first non-disabled option) is in effect: the select must not be
-/// `multiple` AND its display size must be 1.  Display size = parsed
-/// positive `size` attribute, defaulting to 1 when missing / "0" /
-/// invalid.
-///
-/// Four call sites (`selectedIndex` getter / `value` getter /
-/// `init_select_options` / `populate_selected_options`) must agree
-/// on this gate so the surfaces stay consistent.
+/// Step 1 excludes multiple selects. Step 6 requires display size 1.
+/// HTML parses "0" as 0 and " 3" as 3. Both become 1 here, incorrectly
+/// enabling the fallback (`#11-form-numeric-attr-html-integer-parsing`).
 #[must_use]
 pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
     if dom
@@ -41,21 +35,14 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
     display_size <= 1
 }
 
-/// Resolve `<select>.selectedIndex` (HTML §4.10.10.2).
+/// Resolve `<select>.selectedIndex` (HTML §4.10.7, The select element).
 ///
-/// Returns the index of the first option whose own `selected` content
-/// attribute is set.  When no option is explicitly selected and the
-/// select is in implicit-default mode (see [`select_uses_implicit_default`]),
-/// returns the index of the first non-disabled option.  Returns
-/// `-1.0` when the select has no usable selection.
+/// HTML reads live selectedness. The attribute scan and fallback here can return
+/// an index after `selectedIndex = -1`, when the result should be −1
+/// (`#11-select-value-split-sot`).
 ///
-/// Returns `f64` (matching the JS-observable `JsValue::Number(...)`
-/// shape) rather than WebIDL-spec `long` / `i32`, so the pre-PR
-/// VM-host saturation cap (`u32::MAX` → `f64::from`) is preserved
-/// exactly.  The "pure hoist / no behavior change" invariant for
-/// slot `#11-tags-T1-v2-drift-hoist` requires preserving the prior
-/// saturation; tightening to a true WebIDL `long` (i32-clamped)
-/// would be a separate intentional behaviour change.
+/// The VM-defined cap of `u32::MAX` lets indices exceed the IDL `long` upper
+/// bound of `i32::MAX` (`#11-select-selectedindex-long-cap`).
 #[must_use]
 pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
     let mut opts = elidex_dom_api::LiveCollection::new(
@@ -85,9 +72,8 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 
 /// Compute a single `<option>`'s value (HTML §4.10.10).
 ///
-/// Returns the `value` content attribute when present; otherwise
-/// uses HTML-aware option text, excluding script and image subtrees and
-/// stripping and collapsing ASCII whitespace.
+/// When `value` is absent, collect HTML-aware option text and collapse ASCII
+/// whitespace, excluding script contents and image alternatives (`#11-option-text-algorithm`).
 #[must_use]
 pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
@@ -98,13 +84,11 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     option_text(dom, option)
 }
 
-/// Resolve `<select>.value` (HTML §4.10.10).
+/// Resolve `<select>.value` (HTML §4.10.7, The select element).
 ///
-/// Returns the first selected option's value; if no option carries
-/// the `selected` attribute and the select is in implicit-default
-/// mode (see [`select_uses_implicit_default`]), returns the value of
-/// the first non-disabled option.  Returns an empty string when no
-/// usable option is found.
+/// HTML reads live selectedness and returns the empty string if none is selected.
+/// This getter checks attributes and can return the first enabled option's value
+/// after clearing the selection (`#11-select-value-split-sot`).
 #[must_use]
 pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
     let mut opts = elidex_dom_api::LiveCollection::new(
@@ -134,10 +118,9 @@ pub fn select_get_value(dom: &EcsDom, select: Entity) -> DomString {
 
 /// Set `<select>.value` (HTML §4.10.7 The select element, value setter; `#dom-select-value`).
 ///
-/// The first option whose value (per [`option_value_string`]) equals
-/// `target` becomes selected; all other options have their `selected`
-/// attribute cleared.  When no option matches, every option ends up
-/// without a `selected` attribute.
+/// HTML updates selectedness and marks the first match dirty. This setter changes
+/// content attributes, allowing the getter fallback to report a value after a
+/// nonmatching assignment (`#11-select-value-split-sot`).
 pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
@@ -157,12 +140,11 @@ pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &DomString) {
     }
 }
 
-/// Set `<select>.selectedIndex` (HTML §4.10.10 selectedIndex setter).
+/// Set `<select>.selectedIndex` (HTML §4.10.7, selectedIndex setter).
 ///
-/// All `selected` attributes are cleared from the option list.  If
-/// `n` is a valid in-range non-negative index, the option at that
-/// index gets `selected` set; out-of-range / negative indices result
-/// in no option being selected.
+/// HTML clears selectedness and sets the matched option's selectedness and
+/// dirtiness. This setter changes content attributes. With index −1 it clears
+/// them all, but getters can then report a selection (`#11-select-value-split-sot`).
 pub fn select_set_selected_index(dom: &mut EcsDom, select: Entity, n: i32) {
     let mut opts = elidex_dom_api::LiveCollection::new(
         select,
@@ -285,9 +267,9 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
         return;
     }
 
-    // HTML spec §4.10.5: if no option is selected, select the first non-disabled
-    // option — but only for single-select without explicit size > 1.
-    // For `<select multiple>` or `<select size="N">` (N > 1), no auto-selection.
+    // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
+    // selects. Step 6 requires no selection and display size 1. This comparison
+    // also accepts explicit zero (#11-form-numeric-attr-html-integer-parsing).
     if selected_index < 0 && !options.is_empty() && !state.multiple && state.size <= 1 {
         for (i, opt) in options.iter().enumerate() {
             if !opt.disabled {
@@ -369,8 +351,8 @@ fn refresh_display_label(dom: &EcsDom, node: Entity) {
 
 /// Get the text content of an `<option>` element.
 ///
-/// Per HTML §4.10.10, #get-html-aware-text-content: strip/collapse whitespace — leading/trailing
-/// whitespace is removed, and internal runs of whitespace are collapsed to a single space.
+/// HTML §4.10.10 collects eligible descendant text and collapses ASCII whitespace
+/// while preserving non-breaking spaces (`#11-option-text-algorithm`).
 #[must_use]
 pub fn option_text(dom: &EcsDom, entity: Entity) -> DomString {
     html_aware_text(dom, entity, false)
@@ -424,7 +406,7 @@ fn clear_all_selected(state: &mut FormControlState) {
 /// Select an option by index.
 ///
 /// Programmatic selection (JS `selectedIndex = n`) is allowed even for
-/// disabled options per HTML spec §4.10.10.3.
+/// disabled options (HTML §4.10.7, selectedIndex setter).
 pub fn select_option(state: &mut FormControlState, index: i32) {
     if index < 0 {
         clear_all_selected(state);

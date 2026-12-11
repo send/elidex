@@ -627,12 +627,11 @@ fn file_list_prototype_constructor_identity() {
 }
 
 // ---------------------------------------------------------------------------
-// HTMLInputElement.files (Phase 3) — empty FileList wrapper, SameObject
+// HTMLInputElement.files — empty FileList and identity across unchanged reads
 //
 // The wrapper is always empty until shell-side file picker staging
 // lands (defer slot `#11-input-file-shell-staging`).  These tests
-// verify the wrapper shape + SameObject identity, NOT actual file
-// staging behaviour.
+// verify the wrapper shape and identity while the selection is unchanged.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -693,7 +692,7 @@ fn input_files_item_out_of_range_null() {
 
 #[test]
 fn input_files_same_object_identity() {
-    // Spec [SameObject] — `input.files === input.files` per read.
+    // HTML §4.10.5.4 preserves identity until the selected files change.
     assert!(eval_in_doc_bool(
         "let i = document.createElement('input'); i.type = 'file'; \
          i.files === i.files;"
@@ -702,8 +701,7 @@ fn input_files_same_object_identity() {
 
 #[test]
 fn input_files_distinct_per_input_instance() {
-    // Two distinct `<input>` elements get distinct FileList wrappers
-    // (per-instance SameObject — NOT shared across inputs).
+    // Each input has its own selected files and its own cached wrapper.
     assert!(eval_in_doc_bool(
         "let a = document.createElement('input'); a.type = 'file'; \
          let b = document.createElement('input'); b.type = 'file'; \
@@ -713,13 +711,8 @@ fn input_files_distinct_per_input_instance() {
 
 #[test]
 fn input_files_same_object_identity_survives_gc() {
-    // `[SameObject]` requires `input.files === input.files` even when
-    // GC runs between the two reads with no script-side reference
-    // holding the intermediate FileList alive.  Pre-fix the cached
-    // wrapper would be swept (its only "root" was the cache entry,
-    // which the trace walker did not fan out to from the input
-    // wrapper) and the second read would allocate a fresh wrapper —
-    // breaking identity.
+    // Collect garbage between reads with the same selection. HTML §4.10.5.4
+    // requires the same FileList on the second read.
     with_doc_vm(|vm| {
         vm.eval(
             "globalThis.input = document.createElement('input'); \
@@ -737,13 +730,8 @@ fn input_files_same_object_identity_survives_gc() {
 
 #[test]
 fn input_files_available_on_non_file_type_input() {
-    // HTML spec: `input.files` returns FileList only when type=file,
-    // null otherwise (per §4.10.5.3.10).  Phase 3 implementation
-    // ALWAYS returns FileList regardless of type — matches the
-    // simpler implementation choice; type=file gating is a small
-    // future refinement noted at the accessor.  Verify current
-    // behaviour to lock in the design (so a future spec-tightening
-    // tightens this test too).
+    // HTML §4.10.5.4 requires null for Text. This test records the current VM
+    // defect: it returns a FileList (#11-input-files-idl-applicability).
     assert!(eval_in_doc_bool(
         "let i = document.createElement('input'); i.type = 'text'; \
          i.files instanceof FileList;"

@@ -316,7 +316,7 @@ fn sanitize_no_op_when_kind_unchanged() {
 }
 
 // -----------------------------------------------------------------
-// resolve_input_list — HTML §4.10.5.1.16 `<input>.list` IDREF
+// resolve_input_list — HTML §4.10.5.3.9, The list attribute
 // -----------------------------------------------------------------
 
 fn input_with_list(dom: &mut EcsDom, list_value: &str) -> Entity {
@@ -405,9 +405,7 @@ fn resolve_input_list_returns_datalist_when_id_matches() {
 
 #[test]
 fn resolve_input_list_picks_tree_order_first_when_duplicate_id() {
-    // Malformed (duplicate ids), but spec says "the first such
-    // element ... of type HTMLDataListElement".  Pre-order DFS
-    // wins.
+    // Both matches are datalists. HTML §4.10.5.3.9 uses the first in tree order.
     let mut dom = EcsDom::new();
     let container = dom.create_element_ownerless_fixture("div", Attributes::default());
     let input = input_with_list(&mut dom, "opts");
@@ -433,10 +431,8 @@ fn resolve_input_list_id_match_is_case_sensitive() {
 
 #[test]
 fn resolve_input_list_skips_non_datalist_match_then_finds_datalist() {
-    // Filter-during-walk lock: a `<div>` with matching id appearing
-    // earlier in tree order must NOT poison the lookup — the spec
-    // requires the FIRST `<datalist>` match, not the first id match.
-    // Mirrors `resolve_label_for_skips_non_labelable_when_id_collision`.
+    // HTML §4.10.5.3.9 yields no suggestions source because the div matches first.
+    // This test records the later datalist returned by the engine (#11-input-list-first-id-match).
     let mut dom = EcsDom::new();
     let mut div_attrs = Attributes::default();
     div_attrs.set("id", "opts");
@@ -523,7 +519,7 @@ fn input_with_type_and_list_plus_datalist(dom: &mut EcsDom, input_type: &str) ->
 
 #[test]
 fn resolve_input_list_returns_none_for_hidden_type() {
-    // HTML §4.10.5.1.16: `list` does not apply to `<input type=hidden>`.
+    // HTML §4.10.5 applicability table: `list` does not apply to the Hidden state.
     let mut dom = EcsDom::new();
     let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, "hidden");
     assert_eq!(resolve_input_list(&dom, input), None);
@@ -559,8 +555,8 @@ fn resolve_input_list_returns_none_for_password_type() {
 
 #[test]
 fn resolve_input_list_returns_none_for_button_types() {
-    // image is grouped with the button-typed exclusions per spec
-    // ("button"-state inputs in the HTML §4.10.5 type-state table).
+    // HTML §4.10.5 excludes list in each of the Submit Button, Reset Button,
+    // Button and Image Button states.
     for ty in ["submit", "reset", "button", "image"] {
         let mut dom = EcsDom::new();
         let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, ty);
@@ -592,7 +588,7 @@ fn resolve_input_list_applies_to_search_url_email_tel() {
 #[test]
 fn resolve_input_list_ignores_stale_form_control_state_when_attr_excludes() {
     // Stale-state guard: the IDL accessor must reflect the current
-    // `type` content attribute (HTML §4.10.5.1.16) — a cached
+    // `type` content attribute (HTML §4.10.5, applicability table) — a cached
     // `FormControlState.kind` that disagrees with the current
     // attribute must not override.  This locks against the
     // Copilot R2 regression where preferring `state.kind` over
@@ -619,10 +615,9 @@ fn resolve_input_list_ignores_stale_form_control_state_when_attr_excludes() {
 
 #[test]
 fn resolve_input_list_returns_none_for_image_type() {
-    // R2 regression: `image` is excluded per HTML §4.10.5.1.16 even
-    // though `FormControlKind::from_type_str("image")` falls back
-    // to `TextInput` (pre-existing FormControlKind coverage gap).
-    // The attribute-direct check correctly excludes it.
+    // R2 regression: the HTML §4.10.5 applicability table excludes Image Button even
+    // though `from_type_str` maps `image` to TextInput
+    // (#11-input-type-keyword-state-mapping). The raw keyword check excludes it.
     let mut dom = EcsDom::new();
     let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, "image");
     assert_eq!(resolve_input_list(&dom, input), None);

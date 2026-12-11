@@ -17,9 +17,9 @@
 //! - `disabled` — boolean reflect of the `disabled` content attribute.
 //! - `label` — DOMString reflect; falls back to `text` when absent.
 //! - `value` — DOMString reflect; falls back to `text` when absent.
-//! - `text` — derived from the option's text content (HTML
-//!   §4.10.10.1), reading via Node.textContent and writing back
-//!   through the same channel.
+//! - `text` — the getter collects HTML-aware text under HTML §4.10.10,
+//!   collapsing ASCII whitespace (`#11-option-text-algorithm`).
+//!   The setter uses Node.textContent to perform string replace all.
 //! - `defaultSelected` — boolean reflect of the `selected` content
 //!   attribute.
 //! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
@@ -237,7 +237,7 @@ fn native_option_get_label(
         };
         return Ok(JsValue::String(sid));
     }
-    // Fall back to text content (HTML §4.10.10.2).
+    // With no label attribute, use HTML-aware text (§4.10.10, #11-option-text-algorithm).
     option_text_value(ctx, entity)
 }
 
@@ -275,7 +275,7 @@ fn native_option_get_value(
         };
         return Ok(JsValue::String(sid));
     }
-    // Fall back to text content (HTML §4.10.10).
+    // With no value attribute, use HTML-aware text (§4.10.10, #11-option-text-algorithm).
     option_text_value(ctx, entity)
 }
 

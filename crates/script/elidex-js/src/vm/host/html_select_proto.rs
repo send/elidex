@@ -485,7 +485,7 @@ fn native_select_get_selected_index(
     let Some(entity) = require_select_receiver(ctx, this, "selectedIndex")? else {
         return Ok(JsValue::Number(-1.0));
     };
-    // HTML §4.10.10.2 selectedness fallback hoisted to elidex-form
+    // HTML §4.10.7 selectedIndex resolution is delegated to elidex-form
     // (slot #11-tags-T1-v2-drift-hoist D-3) — vm/host/ retains only
     // brand check + JsValue marshalling.
     let value = elidex_form::select_selected_index(ctx.host().dom(), entity);
@@ -503,7 +503,7 @@ fn native_select_set_selected_index(
     select_set_selected_index_impl(ctx, entity, args)
 }
 
-/// HTML §4.10.10 `selectedIndex` setter algorithm shared by
+/// HTML §4.10.7 `selectedIndex` setter algorithm shared by
 /// `HTMLSelectElement.prototype.selectedIndex` and
 /// `HTMLOptionsCollection.prototype.selectedIndex`.  The setter
 /// itself is hoisted to elidex-form (drift-hoist D-4); this wrapper
@@ -544,7 +544,7 @@ fn native_select_get_value(
     let Some(entity) = require_select_receiver(ctx, this, "value")? else {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     };
-    // HTML §4.10.10 select.value resolution hoisted to elidex-form
+    // HTML §4.10.7 select.value resolution hoisted to elidex-form
     // (slot #11-tags-T1-v2-drift-hoist D-4).  `intern("")` lands on
     // the same `StringId` as `well_known.empty` per the invariant in
     // `WellKnownStrings::intern_all`, so we always intern unconditionally
@@ -565,7 +565,7 @@ fn native_select_set_value(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let target_sid = super::super::coerce::to_string(ctx.vm, val)?;
     let target = elidex_plugin::DomString::from_units(ctx.get_u16(target_sid).to_vec());
-    // HTML §4.10.7.4 value setter hoisted to elidex-form
+    // HTML §4.10.7 value setter hoisted to elidex-form
     // (slot #11-tags-T1-v2-drift-hoist D-4).  Pre-PR semantics: only
     // options whose `selected` attribute is *removed* by the setter
     // need their `attr_wrapper_cache` entry invalidated; the matching

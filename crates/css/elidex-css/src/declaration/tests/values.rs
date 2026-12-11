@@ -383,6 +383,28 @@ fn parse_font_family_list() {
 }
 
 #[test]
+fn font_shorthand_and_longhand_share_uncapped_typed_family_items() {
+    let words = vec!["A"; 33].join(" ");
+    let names = vec!["serif"; 257].join(",");
+    let families = format!("'A,B', '', Times New Roman, {words}, {names}");
+    let mut expected = vec![
+        CssValue::String("A,B".into()),
+        CssValue::String(String::new()),
+        CssValue::Keyword("Times New Roman".into()),
+        CssValue::Keyword(words),
+    ];
+    expected.extend(vec![CssValue::Keyword("serif".into()); 257]);
+    for (property, css) in [
+        ("font", format!("12px {families}")),
+        ("font-family", families),
+    ] {
+        let decls = crate::parse_value_for_property(property, &css, None).unwrap();
+        let family = decls.iter().find(|d| d.property == "font-family").unwrap();
+        assert_eq!(family.value, CssValue::List(expected.clone()));
+    }
+}
+
+#[test]
 fn parse_font_family_multiword_unquoted() {
     let decls = parse_single("font-family", "Times New Roman, sans-serif");
     assert_eq!(decls.len(), 1);

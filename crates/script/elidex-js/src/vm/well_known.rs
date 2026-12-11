@@ -1125,13 +1125,13 @@ define_well_known_strings! {
         enctype_urlencoded_lower => "application/x-www-form-urlencoded",
         enctype_multipart => "multipart/form-data",
         enctype_text_plain => "text/plain",
-        // `reset` event name (HTML §4.10.21.3).
+        // `reset` event name (HTML §4.10.23).
         reset_event => "reset",
-        // `submit` event name (HTML §4.10.21.3 step 8.4).  Fired by
+        // `submit` event name (HTML §4.10.22.3 step 5.6).  Fired by
         // `form.requestSubmit()` UA dispatch — not by `form.submit()`,
-        // which sets from-submit-method=true and skips event firing.
+        // which skips the `submit` event.
         submit_event => "submit",
-        // `formdata` event name (HTML §4.10.21.3 step 8.5).  Fired
+        // `formdata` event name (HTML §4.10.22.4 step 7).  Fired
         // after a non-cancelled `submit` event during `requestSubmit()`
         // dispatch, carrying the populated `FormData` on the
         // `FormDataEvent.formData` slot.

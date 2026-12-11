@@ -1,4 +1,4 @@
-//! `FormData` tests (WHATWG XHR §4.3) + multipart-encoder
+//! `FormData` tests (WHATWG XHR §4) + multipart-encoder
 //! integration via the body-extraction path.
 
 #![cfg(feature = "engine")]
@@ -306,7 +306,7 @@ fn response_with_form_data_blob_default_filename_is_blob() {
         body.contains("filename=\"blob\""),
         "expected default filename 'blob' in body: {body:?}"
     );
-    // Untyped Blob → application/octet-stream per WHATWG XHR §4.3.
+    // The multipart encoder uses this fallback for a Blob with an empty type.
     assert!(
         body.contains("Content-Type: application/octet-stream"),
         "{body:?}"

@@ -43,7 +43,7 @@ pub fn is_constraint_validation_candidate(
     !crate::is_fieldset_disabled(entity, dom)
 }
 
-/// WHATWG HTML §4.10.5.1.6 email validation regex, compiled once.
+/// Single-address validation regex from HTML §4.10.5.1.5, Email state.
 fn email_regex() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -207,7 +207,7 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
 fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState) {
     check_required(validity, state);
     check_length(validity, state);
-    // WHATWG §4.10.7.3.1: textarea does not support the pattern attribute.
+    // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     if state.kind != FormControlKind::TextArea {
         check_pattern(validity, state);
     }
@@ -277,12 +277,9 @@ fn check_bad_input(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check email `type_mismatch` per WHATWG HTML §4.10.5.1.6.
-///
-/// Uses the spec-defined regex which validates local-part and domain labels
-/// (each label: starts/ends with alphanumeric, up to 63 chars, hyphens allowed internally).
-///
-/// Note: `user@localhost` is valid per WHATWG (dot in domain not required).
+/// HTML §4.10.5.1.5 validates a single address when `multiple` is absent.
+/// With `multiple`, it validates an address list. Applying the single-address
+/// regex to the entire list rejects valid lists (`#11-input-email-multiple-type-mismatch`).
 fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
     if state.value.is_empty() {
         return;
@@ -293,13 +290,9 @@ fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check URL `type_mismatch` (WHATWG §4.10.5.1.7).
-///
-/// Per WHATWG: `<input type="url">` accepts any valid absolute URL.
-/// Uses `url::Url::parse` which implements the WHATWG URL Standard.
-/// Maximum URL length accepted for `<input type="url">` validation.
-///
-/// Prevents excessive memory usage in `url::Url::parse()` for extremely long inputs.
+/// Engine-defined URL validation limit, in UTF-8 bytes. HTML §4.10.5.1.4
+/// checks for a valid absolute URL without imposing this length limit.
+/// Longer valid URLs incorrectly get typeMismatch (`#11-input-url-validation-length-cap`).
 const MAX_URL_INPUT_LENGTH: usize = 2048;
 
 fn check_url_type(validity: &mut ValidityState, state: &FormControlState) {
