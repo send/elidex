@@ -1,6 +1,6 @@
 # VM P4 Slice F — the `vm/host/structured_clone.rs` touch-time split (per-PR plan)
 
-**Rev 2.1** (2026-12-12; Rev 2 + the PM's answers to Q1–Q6, PM 1765). Base `87e08848` (origin/main; merged into this branch at `6deb8935`); every `file:line` is
+**Rev 2.2** (2026-12-12; Rev 2 + the PM's answers to Q1–Q6, PM 1765, + plan-review round 2's fixes, table below). Base `87e08848` (origin/main; merged into this branch at `6deb8935`); every `file:line` is
 at that revision unless it names another. The file is unchanged since Rev 1's base `26af482b`
 (`git diff --stat 26af482b 87e08848 -- <file>` → empty). Slot `#11-vm-structured-clone-file-split`; row **F** of
 `docs/plans/2026-07-vm-p4-slice-plan.md` §5 (`git grep -n '^| \*\*F\*\* |' -- <that file>` → `:962`). A terminal
@@ -34,6 +34,15 @@ Paths are relative to `crates/script/elidex-js/src/` unless they start with `cra
 | R1-A5-IMP4 | fixed: supersession recorded; branch retirement listed | header, L-6 |
 | R1-A5-MIN | fixed: landing list (Listed, not made) | §6.1 |
 | Rev 1 §6 candidates | rechecked: all three dropped (each names `A` and an item that stays in it) | §6.3 |
+
+**Round 2 (Rev 2.2)**: R2-A4-IMP (§7.4.11 precedence is VM-defined, a defect against step 5) and R2-A4-IMP (FileList
+is File API §5) fixed in §3 / §7; R2-A4-MINs (Web IDL §3.6 / §3.2.17 rows, §3.2.21 branches, §13.5 VM-defined, no
+§2.9 in `A`) fixed in §2.1 / §3 / §7; R2-A3-MINs (S2 Trigger, S1's three missed sites, receivers) fixed in §7;
+R2-A5-MINs (L-2 owner, design-invariants `:157`) fixed in §6.1 L-2 / L-2b; R2-A5-IMPs routed as Q7 / Q8 (§8);
+R2-A1-MIN: S1's narrowing of `clone_value` to `pub(super)` holds for `A`'s current home and is re-done by the
+layering derivation's child if that child moves `A` (S1 does not pre-decide the home); R2-A1-MIN: `B`'s
+`sequence<object>` conversion stays hand-rolled rather than on `vm/webidl_sequence.rs` for the reasons slot-ledger
+`:326` / `:329` own (dense-Array fast path, early-exit drain); R2-A2-MIN was the review's dry-run note, corrected.
 
 ## §1. Scope and the seam
 
@@ -172,7 +181,7 @@ while moving.
 **G-4 declared green guard** (row F: zero content delta on the §2.7.5-vs-§2.7.7 classification comments), with
 `P='§2\.[79]|Serializ|Deserializ'`:
 `diff <(git show $b:$A | grep -E "$P" | LC_ALL=C sort) <(git show $h:$A $h:$B | grep -E "$P" | LC_ALL=C sort)` →
-no output (39 lines at the base; the 15 `§2.7` / `§2.9` tags split 14 in `A`, 1 in `B` — base `:899`).
+no output (39 lines at the base; the 15 `§2.7.x` tags split 14 in `A`, 1 in `B`; `A` holds no `§2.9` tag (`/usr/bin/grep -c '§2\.9'` → 0, control `§2\.7` → 15; HTML has no §2.9) — base `:899`).
 
 **G-5 behaviour**: `cargo clippy -p elidex-js --all-features --all-targets -- -D warnings`;
 `RUSTDOCFLAGS='-D warnings' cargo doc -p elidex-js --no-deps --all-features`, with and without
@@ -221,27 +230,29 @@ agrees.
 
 No spec step changes branch; each touch is on one side of the seam, and the one crossing is HTML §2.7.11's call
 `clone_value(ctx.vm, value)`. Numbers from `webref heading html 2.7`, `dfn html StructuredSerializeOptions`
-(§9.4.4), `dfn html "window post message steps"` (§9.3.3), `heading webidl 3.2.21` / `3.2.21.1`,
+(§9.4.4), `heading webidl 3.6` / `3.2.17`, `dfn html "window post message steps"` (§9.3.3), `heading webidl 3.2.21` / `3.2.21.1`,
 `body webidl js-sequence` (steps 1–4), `heading webcrypto 13.5`, `aoid ecma262 IteratorStep` / `IteratorStepValue`
 / `IteratorClose`; re-verified by `webref coverage-map`.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG HTML §2.7.11 Structured cloning API | method steps 1–3 | missing `value`; `options` | `native_structured_clone` → `B` (moved) | ✓ (move only) | yes |
-| WHATWG HTML §9.4.4 Message ports | `StructuredSerializeOptions` conversion | undefined/null; Object → `Get("transfer")`; other → TypeError | `validate_transfer` → `B` (moved) | ✓ | yes |
+| WHATWG HTML §2.7.11 Structured cloning API | method steps 1–3 | StructuredSerializeWithTransfer → StructuredDeserializeWithTransfer → return | `native_structured_clone` → `B` (moved) | ✓ (move only) | yes |
+| Web IDL §3.6 Overload resolution algorithm | argument count | missing `value` → TypeError (the message text is VM-defined) | `native_structured_clone` → `B` (moved) | ✓ | yes |
+| WHATWG HTML §9.4.4 Message ports | `StructuredSerializeOptions` definition | — (the dictionary's members only) | `validate_transfer` → `B` (moved) | ✓ | yes |
+| Web IDL §3.2.17 Dictionary types | steps 1, 4.1.3.1 | undefined/null → defaults; Object → `? Get(jsDict, "transfer")`; other → TypeError | `validate_transfer` → `B` (moved) | ✓ | yes |
 | WHATWG HTML §2.7.8 StructuredSerializeWithTransfer ( value, transferList ) | 2 | engine restriction: non-empty list → DataCloneError | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
-| Web IDL §3.2.21 Sequences — sequence<T> | 1–4 | non-Object → TypeError; `@@iterator` undefined → TypeError; step 4 → §3.2.21.1 | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
-| Web IDL §3.2.21.1 Creating a sequence from an iterable | step 4's iteration | first `next()`; the `iter_close` on the non-empty branch is Pc's removal site (base `:1030` → `B:163`) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| Web IDL §3.2.21 Sequences — sequence<T> | 1–4 | non-Object → TypeError; `@@iterator` undefined or not callable (GetMethod) → TypeError; step 4 → §3.2.21.1; the dense-Array read (base `:971`-`:981`) skips step 2's GetMethod — a deviation, slot `#11-webidl-sequence-dense-array-fast-path` | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| Web IDL §3.2.21.1 Creating a sequence from an iterable | step 4's iteration | step 1 GetIteratorFromMethod: non-Object iterator → TypeError; first `next()`; the `iter_close` on the non-empty branch is Pc's removal site (base `:1030` → `B:163`) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | ECMA-262 §7.4.9 IteratorStep ( iteratorRecord ) | abrupt `next()` | propagated without a close (comment cite) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | ECMA-262 §7.4.10 IteratorStepValue ( iteratorRecord ) | as §7.4.9 | same | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
-| ECMA-262 §7.4.11 IteratorClose ( iteratorRecord, completion ) | `.return()` throw precedence | close before DataCloneError | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| ECMA-262 §7.4.11 IteratorClose ( iteratorRecord, completion ) | VM-defined, not a §7.4.11 step | the VM closes as if the completion were normal, then throws DataCloneError, so a `.return()` throw wins; step 5 ("If completion is a throw completion, return ? completion") would keep the throw — a defect against the spec, and §3.2.21.1 has no IteratorClose step; Pc deletes the call. The moved comment (base `:1024`-`:1029`) carries the same attribution: S1 (§7) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | WHATWG HTML §9.3.3 Posting messages | transfer argument | same conversion via the shared helper | `vm/host/pending_tasks.rs:661` (call path only) | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | cited steps | per-kind arms | `clone_recursive`, `classify`, per-kind helpers — stay in `A` (−1) | ✓ | yes |
 | WHATWG HTML §2.7.5 StructuredSerialize ( value ) | fused entry | — | `clone_value` — stays in `A` | ✓ | yes |
 | WHATWG HTML §2.7.7 StructuredDeserialize ( serialized, targetRealm [ , memory ] ) | fused output side | per-kind arms | per-kind helpers — stay in `A` | ✓ | yes |
-| Web Cryptography API §13.5 Serialization and deserialization steps | serialize + deserialize | missing side-store entry → DataCloneError | `clone_crypto_key` — stays in `A` (§5) | ✓ | yes |
+| Web Cryptography API §13.5 Serialization and deserialization steps | serialize + deserialize | the steps have no failure branch; missing side-store entry → DataCloneError is VM-defined | `clone_crypto_key` — stays in `A` (§5) | ✓ | yes |
 
-**Breadth**: K=4 (html, webidl, ecma262, webcrypto), M=13; the tool says SPLIT-RECOMMENDED (K≥4). It does not
+**Breadth**: K=4 (html, webidl, ecma262, webcrypto), M=15; the tool says SPLIT-RECOMMENDED (K≥4). It does not
 apply: no step is touched (every row is a moved or unmoved site, byte-identical by G-2/G-3), and a one-file move
 cannot be split further. User-input exposure: unchanged.
 
@@ -270,7 +281,7 @@ edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_re
   **1077** at `658cc302` and unchanged today" → "… at `658cc302`, **1043** at `87e08848`; after F 879 / 176"; and
   the post-split paths `vm/host/structured_clone.rs` (algorithm) / `vm/host/structured_clone_binding.rs`
   (binding), citing this memo by backticked path.
-- **L-2. Re-point candidates — live paths F would make vacuous** (owner: PM; family files):
+- **L-2. Re-points of live paths F would make vacuous** (made in F's PR, PM 1765 Q6; family files, L-7):
   - Row **Pc** (`:938`) `Primary module(s)`: "`vm/host/structured_clone.rs`" → "`vm/host/structured_clone.rs`,
     `vm/host/structured_clone_binding.rs`" (Pc retags comments in both and removes the `iter_close` in `B`).
   - Row Pc's removal list: after "or `vm/host/structured_clone.rs:1064`, each of which `git grep -n 'iter_close'
@@ -283,8 +294,15 @@ edits one file at its old path; the `CryptoKey` arms of `classify` and `clone_re
   - Slot ledger `:329` (`#11-vm-webidl-sequence-early-exit-drain`), both "`vm/host/structured_clone.rs:1064`" →
     "`vm/host/structured_clone_binding.rs` (`ensure_empty_transfer_list`'s `iter_close`)" (unpinned; already
     drifted to `:1030` independent of F).
-- **L-3. Ledgers at landing.** Close `#11-vm-structured-clone-file-split` (PM ledger pointer row `:1361` and the repo
-  slot ledger's entry); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
+- **L-2b. Design invariants** (`docs/plans/2026-07-vm-p4-design-invariants.md:156`-`:163`, made in F's PR): the
+  paragraph instructs Pa's and Pc's memos and places the `iter_close` (`:1062` / `:1064` at `658cc302`) "inside
+  `ensure_empty_transfer_list`" under the `vm/host/structured_clone.rs` path; append "(after Slice F:
+  `vm/host/structured_clone_binding.rs`)" beside that function name (R2-A5-MIN; the path is on `:157`, the name on
+  `:163`, so §6.3's single-line search missed it).
+- **L-3. Ledgers at landing.** Close `#11-vm-structured-clone-file-split` (PM ledger pointer row `:1361`; the repo
+  slot ledger has **no row** for it — `:156` / `:180`-`:181` record it as new and unregistered, and row F `:962`
+  still carries the bold **new** marker; who records registration + closure + row F landed there, and in which PR,
+  is Q7); row F landed (squash sha); edges **F → E1** (PM 374) and **F → PR-0b** (dependency-order v36)
   satisfied on F's side (E1 also waits for the derivation's ordering, §2.3).
 - **L-4. E1.** No E1 memo edit: E1 cites by function "(after Slice F)"; its five functions and `clone_value` stay
   in `A` byte-identical (G-3).
@@ -334,7 +352,7 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
 
 - **Where new `[Serializable]` kinds land** (`#11-wasm-module-serializable`, R-JS `:906`-`:909`, names no file):
   the layering derivation's (R1-A1-IMP). F names no landing file.
-- **Pc's retag** of the §2.7.x / §2.9 comments: row Pc (`:938`); G-4 holds them fixed.
+- **Pc's retag** of the §2.7.x comments in `A` / `B`: row Pc (`:938`); G-4 holds them fixed.
 - **S1 (registered, PM 1765 Q4)** `#11-vm-structured-clone-retained-claims` — **Defect** (comments that misstate
   the tree). Owner VM P4; Re-eval-date 2027-01-31; Trigger: F's landing (item a is created by F). Measured items:
   (a) `A:1`-`:3` describe `structuredClone(value, options?)`, which after F lives in `B`;
@@ -345,21 +363,41 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   (c) retired-numbering pointers with no slot — "§Deferred #10–#15", "PR5d", "Phase 3" (`:9`, `:34`-`:41`, base
   `:903` `:922` `:956` `:1027`) and "defer to a future PR if cross-Worker File transfer surfaces" (`:390`-`:391`),
   each re-pointed to a live slot (Map / Set above; File / FileList S2; OffscreenCanvas
-  `#11-offscreen-canvas-worker-transfer`, PM ledger `:1188`) or to a slot S1 registers;
+  `#11-offscreen-canvas-worker-transfer`, PM ledger `:1188`; cross-realm / worker clone "§Deferred #15 / PR5d"
+  (`:5`-`:9`) → candidate `#11-history-state-structured-serialize-fidelity`, PM ledger `:149` / `:1110`, which absorbed
+  `#11-worker-structured-serialize`) or, for ImageData / ImageBitmap "#13" (`:37`) and MessagePort transfer "#14"
+  (`:38`-`:41`), to a slot S1's PR registers only after a ledger check finds none; also measured: "(Phase 2 does not
+  support transferables)" (`:1003`-`:1004`), the user-visible "Transferable objects are not yet supported." (~`:1035`),
+  "when the GC safety token refactor lands (see `project_gc_safety_token.md`)" (`:28`-`:30`, a memory file, not a
+  slot), and the IteratorClose attribution (`:1024`-`:1029`, §3);
   (d) two visibilities wider than their consumers: `clone_value` `pub(crate)`, all of whose consumers are under
   `vm::host` (`pending_tasks.rs:53` / `:581`, `indexeddb/value.rs:382`, `B`), so `pub(super)` suffices; and
   `native_structured_clone` `pub(super)`, used only in its own file (`git grep -n -w` above). Not a defect against
   the spec; held in S1 so that the narrowing has an owner. Fixed by its own small PR right after F (PM 1765 Q4); not
   bundled with Pc, and F stays a pure move.
 - **S2 (registered, PM 1765 Q5)** `#11-file-filelist-serializable` — **Defect** (against the spec): File API §4
-  `File` and `FileList` are `[Serializable]` (`webref idl FileAPI File` / `FileList` →
+  `File` and §5 `FileList` are `[Serializable]` (each section's serialization steps) (`webref idl FileAPI File` / `FileList` →
   `[Exposed=(Window,Worker), Serializable]`), but `classify` maps `ObjectKind::File` / `FileList` to `Unclonable`
   (`:392`-`:393`) under a comment (`:387`-`:391`) saying they "do not implement structured clone per spec", so
   `structuredClone(file)` throws `DataCloneError`. Owner VM P4 (as `#11-wasm-module-serializable`); Re-eval-date
-  2027-01-31; landing file per the layering derivation. Ledger audit: `/usr/bin/grep -n -i 'filelist\|serializ'`
+  2027-01-31; Trigger: the layering derivation's output naming the clone algorithm's home (§2.3); landing file per the layering derivation. Ledger audit: `/usr/bin/grep -n -i 'filelist\|serializ'`
   on the PM ledger finds no such slot (controls: `#11-file-api` closed `:963`; `#11-filelist-indexed-exotic` `:835`).
 
-## §8. PM answers (PM 1765, 2026-12-12)
+## §8. PM answers (PM 1765, 2026-12-12), and round-2 questions
+
+Open (round 2, R2-A5-IMP):
+
+- **Q7.** The repo-side close of `#11-vm-structured-clone-file-split` (L-3) needs a vehicle: the slot has no repo
+  ledger row and row F keeps the **new** marker, and "row F landed (squash sha)" needs a sha only known after the
+  merge. Proposal: S1's PR (the small PR right after F, Q4) records F's registration-and-closure in the slot ledger,
+  drops row F's **new** marker and records the squash sha; F's PR itself does not.
+- **Q8.** E1's order is stated three times in a form that, with this review ordering no child, lets E1 start after
+  F's plan-review — contrary to Q3: `docs/plans/2026-11-vm-native-error-program.md:188`-`:189`,
+  `docs/plans/2026-11-vm-native-error-e1-errordata.md:41`, and the PM ledger `:1361`. Proposal: F's PR rewrites the two
+  repo texts to "after the layering-seam derivation's ordering output (PM 1765 Q3)"; the PM ledger line is the PM's.
+
+Answered (PM 1765):
+
 
 - **Q1.** Supersession of Rev 1 / e7cd2811 accepted; deleting `origin/vm-p4-slice-f-plan` is a user item (L-6).
 - **Q2.** Derivation: VM P4, its own umbrella memo after F lands, by 2027-01-30, plus the architect's structure review (§2.3).
