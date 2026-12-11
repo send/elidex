@@ -348,7 +348,11 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
             TransformFunction::Rotate3d(ax, ay, az, ad),
             TransformFunction::Rotate3d(bx, by, bz, bd),
         ) => {
-            // CSS Transforms L2: rotate3d interpolation lerps axis and angle
+            // CSS Transforms 2 §14 compares normalized axes. Distinct axes with
+            // two nonzero angles require matrix interpolation. Otherwise interpolate
+            // the angle on the nonzero-angle axis (Z when both angles are zero).
+            // Blending raw axes here is a known deviation tracked by
+            // #11-css-transform-matrix-rotation-interpolation.
             let lf = |a, b| weighted_sum(a, b, t);
             TransformFunction::Rotate3d(lf(*ax, *bx), lf(*ay, *by), lf(*az, *bz), lerp(*ad, *bd, t))
         }
@@ -380,6 +384,10 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
         }
+        // CSS Transforms 2 §14 routes both matrix() and matrix3d() through
+        // matrix decomposition, interpolation and recomposition. The two loops
+        // below blend coefficients directly, which can shrink a rotating basis.
+        // #11-css-transform-matrix-rotation-interpolation tracks both cases.
         (TransformFunction::Matrix(am), TransformFunction::Matrix(bm)) => {
             let mut m = [0.0; 6];
             for i in 0..6 {
@@ -440,6 +448,20 @@ fn lerp_css_value(a: &CssValue, b: &CssValue, t: f64) -> CssValue {
 mod tests {
     use super::*;
     use elidex_plugin::LengthUnit;
+
+    #[test]
+    fn weighted_angle_in_matching_rotate3d() {
+        let rotation = |angle| TransformFunction::Rotate3d(0.0, 0.0, 1.0, angle);
+        let TransformFunction::Rotate3d(x, y, z, angle) = interpolate_function(
+            &rotation(1.0),
+            &rotation(2.0_f32.powi(-54)),
+            1.0_f64.next_down(),
+        ) else {
+            panic!("expected matching rotate3d functions to produce rotate3d");
+        };
+        assert_eq!([x, y, z], [0.0, 0.0, 1.0]);
+        assert_eq!(angle.to_bits(), 0x2540_0000);
+    }
 
     #[test]
     fn weighted_translation_in_matching_matrices() {
