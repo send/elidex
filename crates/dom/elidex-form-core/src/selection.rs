@@ -80,6 +80,25 @@ mod tests {
     }
 
     #[test]
+    fn textarea_splice_keeps_api_newlines_on_both_sides() {
+        for (raw, replacement, expected) in [
+            ("\rX\n", "", "\n\n"),
+            ("\rX\n", "\n\r", "\n\n\n\n"),
+            ("\r\rX\n", "\r\n", "\n\n\n\n"),
+        ] {
+            let mut state = FormControlState {
+                kind: crate::FormControlKind::TextArea,
+                ..FormControlState::default()
+            };
+            state.set_value(raw.to_owned());
+            let start = state.value().find('X').unwrap();
+            state.set_selection(start, start + 1);
+            state.replace_selection(replacement);
+            assert_eq!(state.api_value(), expected);
+        }
+    }
+
+    #[test]
     fn typing_and_paste_replace_between_surrogates() {
         for paste in [false, true] {
             let mut state = FormControlState {

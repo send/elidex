@@ -263,18 +263,18 @@ impl DomApiHandler for ReplaceChild {
 
 /// Collect all text content from an entity and its descendants.
 pub fn collect_text_content(entity: Entity, dom: &EcsDom) -> DomString {
-    let mut result = DomString::default();
-    collect_text_recursive(entity, dom, &mut result);
-    result
+    let mut units = Vec::new();
+    extend_text_units(entity, dom, &mut units);
+    DomString::from_units(units)
 }
 
-fn collect_text_recursive(entity: Entity, dom: &EcsDom, result: &mut DomString) {
+pub(crate) fn extend_text_units(entity: Entity, dom: &EcsDom, units: &mut Vec<u16>) {
     if let Ok(tc) = dom.world().get::<&TextContent>(entity) {
-        result.push(&tc.0);
+        units.extend(tc.0.units());
         return;
     }
     for child in dom.children_iter(entity) {
-        collect_text_recursive(child, dom, result);
+        extend_text_units(child, dom, units);
     }
 }
 

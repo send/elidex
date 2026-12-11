@@ -43,8 +43,12 @@ impl FormControlReconciler {
             MutationEvent::Insert { node, parent, .. } => {
                 handle_insert(node, dom);
                 sync_textarea_children(dom, parent);
+                crate::select::refresh_ancestor_labels(dom, Some(parent));
             }
-            MutationEvent::Remove { parent, .. } => sync_textarea_children(dom, parent),
+            MutationEvent::Remove { parent, .. } => {
+                sync_textarea_children(dom, parent);
+                crate::select::refresh_ancestor_labels(dom, Some(parent));
+            }
             MutationEvent::TextChange { node, .. } | MutationEvent::ReplaceData { node, .. } => {
                 if let Some(parent) = dom.get_parent(node) {
                     sync_textarea_children(dom, parent);

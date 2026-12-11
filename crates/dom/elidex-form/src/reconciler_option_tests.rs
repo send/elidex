@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn moving_a_subtree_refreshes_both_option_labels() {
+    let (mut dom, select) = setup("select", &[]);
+    let options = ["first", "second"].map(|value| {
+        let node = dom.create_element_ownerless_fixture("option", Attributes::default());
+        dom.set_attribute(node, "value", value);
+        assert!(dom.append_child(select, node));
+        node
+    });
+    let wrapper = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let img = dom.create_element_ownerless_fixture("img", Attributes::default());
+    dom.set_attribute(img, "alt", "picture");
+    assert!(dom.append_child(wrapper, img));
+    crate::init_form_controls(&mut dom);
+    crate::select_option(
+        &mut dom.world().get::<&mut FormControlState>(select).unwrap(),
+        1,
+    );
+    let check = |dom: &EcsDom, labels: [&str; 2]| {
+        with_fcs(dom, select, |s| {
+            assert_eq!(
+                [s.options[0].text.as_str(), s.options[1].text.as_str()],
+                labels
+            );
+            assert_eq!(s.selected_index, 1);
+            assert!(s.options[1].selected);
+            assert_eq!(s.value, "second");
+        });
+    };
+    assert!(dom.append_child(options[1], wrapper));
+    check(&dom, ["", "picture"]);
+    assert!(dom.append_child(options[0], wrapper));
+    check(&dom, ["picture", ""]);
+    assert!(dom.remove_child(options[0], wrapper));
+    check(&dom, ["", ""]);
+}
+
+#[test]
 fn nested_image_alt_changes_refresh_the_selected_option_label() {
     let (mut dom, select) = setup("select", &[]);
     let option = dom.create_element_ownerless_fixture("option", Attributes::default());

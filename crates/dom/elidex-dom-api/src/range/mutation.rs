@@ -7,7 +7,7 @@ use elidex_script_session::{
 };
 
 use super::{compare_points, next_in_preorder_global, node_length, Range};
-use crate::element::collect_text_content;
+use crate::element::tree::extend_text_units;
 
 impl Range {
     /// Concatenate text content within the range.
@@ -25,22 +25,21 @@ impl Range {
                 return tc.0.slice(start..end).unwrap_or_default();
             }
             // Non-text container: collect text from children in range.
-            let mut result = DomString::default();
+            let mut result = Vec::new();
             let children: Vec<_> = dom.children_iter(self.start_container).collect();
             for &child in &children[self.start_offset..self.end_offset.min(children.len())] {
-                result.push(&collect_text_content(child, dom));
+                extend_text_units(child, dom, &mut result);
             }
-            return result;
+            return DomString::from_units(result);
         }
 
         // Different containers: collect partial start, full middle, partial end.
         // Simplified: walk pre-order from start to end collecting text.
-        let mut result = DomString::default();
+        let mut result = Vec::new();
 
         // Partial start text.
         if let Ok(tc) = dom.world().get::<&TextContent>(self.start_container) {
-            let start = self.start_offset.min(tc.0.len());
-            result.push(&tc.0.slice(start..tc.0.len()).unwrap_or_default());
+            result.extend(tc.0.units().skip(self.start_offset));
         }
 
         // Walk from start_container to end_container in pre-order.
@@ -51,7 +50,7 @@ impl Range {
             }
             if dom.node_kind(next) == Some(NodeKind::Text) {
                 if let Ok(tc) = dom.world().get::<&TextContent>(next) {
-                    result.push(&tc.0);
+                    result.extend(tc.0.units());
                 }
             }
             current = next;
@@ -59,11 +58,10 @@ impl Range {
 
         // Partial end text.
         if let Ok(tc) = dom.world().get::<&TextContent>(self.end_container) {
-            let end = self.end_offset.min(tc.0.len());
-            result.push(&tc.0.slice(0..end).unwrap_or_default());
+            result.extend(tc.0.units().take(self.end_offset));
         }
 
-        result
+        DomString::from_units(result)
     }
 
     /// Among visited candidates, keep contained nodes whose parent is not also

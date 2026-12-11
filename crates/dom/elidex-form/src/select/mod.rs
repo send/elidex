@@ -323,12 +323,16 @@ pub(super) fn refresh_label_for_attribute(dom: &EcsDom, node: Entity, name: &str
     } else if name == "alt" && dom.has_tag(node, "img") && dom.is_html_namespace(node) {
         // DOM APIs can nest options and insert arbitrary wrappers between an
         // option and the image. Each cached ancestor label reads its own subtree.
-        for ancestor in std::iter::successors(dom.get_parent(node), |&n| dom.get_parent(n))
-            .take(dom.world().len() as usize)
-        {
-            if dom.has_tag(ancestor, "option") {
-                refresh_display_label(dom, ancestor);
-            }
+        refresh_ancestor_labels(dom, dom.get_parent(node));
+    }
+}
+
+pub(super) fn refresh_ancestor_labels(dom: &EcsDom, first: Option<Entity>) {
+    for ancestor in
+        std::iter::successors(first, |&n| dom.get_parent(n)).take(dom.world().len() as usize)
+    {
+        if dom.has_tag(ancestor, "option") {
+            refresh_display_label(dom, ancestor);
         }
     }
 }
