@@ -196,7 +196,7 @@ Step 4 通過後 (lens 収束 → そのまま進行 / genuinely user-owned な 
 3. 変更タイプによる分岐:
    - **clerical のみ** (citation / wording / scope-doc) → re-review skip 可、implementation 着手 OR prereq PR carve-out
    - **design-affecting (localized)** → Step 4.5 focused 再レビュー (clean まで Step 3.5/4 を回す) → 着手
-   - **structural (plan §section 構造変化)** → **full re-review 必須**: 修正 plan-memo で Step 1 から再走
+   - **structural (plan §section 構造変化)** → **full re-review 必須**: 修正 plan-memo で Step 1 から再走 (読む範囲は `workflow.md` Step 4.5 の structural の行)
 4. Prerequisite PR carve-out 決定なら別 plan-memo 立てて `/elidex-plan-review`、元 plan は prereq merge 後再 invoke
 
 ⚠️ Step 5 の re-review skip (clerical 以外) は **anti-pattern** (`workflow.md` § "Step 4.5" / "Anti-patterns"、D-29 trial precedent)。
