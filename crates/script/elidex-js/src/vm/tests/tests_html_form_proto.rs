@@ -140,8 +140,8 @@ fn form_elements_is_same_object() {
 
 // `submit()` and `requestSubmit()` behaviour tests live in
 // `tests_form_submit` (D-29 #11-form-submission-dispatcher) — the
-// prior NotSupportedError stubs were replaced by spec-compliant
-// event dispatch + (deferred) navigation per WHATWG HTML §4.10.21.
+// tests cover the implemented event paths for HTML §4.10.22.3 and
+// the current `submit()` limitation.
 
 #[test]
 fn form_reset_returns_undefined_no_op_when_empty() {

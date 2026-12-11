@@ -2121,14 +2121,14 @@ pub(crate) struct VmInner {
     /// `ObjectId` was collected.
     #[cfg(feature = "engine")]
     pub(crate) usp_parent_url: HashMap<ObjectId, ObjectId>,
-    /// `FormData.prototype` (WHATWG XHR §4.3).  Chains to
+    /// `FormData.prototype` (WHATWG XHR §4).  Chains to
     /// `Object.prototype`.  `None` until
     /// `register_form_data_global()` runs during
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) form_data_prototype: Option<ObjectId>,
     /// Per-`FormData` entry list keyed by the instance's own
-    /// `ObjectId` (WHATWG XHR §4.3 "entry list").  Each entry
+    /// `ObjectId` (WHATWG XHR §4 "entry list").  Each entry
     /// carries a name + value (`String` or `Blob`-backed) +
     /// optional filename.
     ///

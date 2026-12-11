@@ -793,7 +793,7 @@ pub enum ObjectKind {
     /// `ObjectId` was collected.
     #[cfg(feature = "engine")]
     URL,
-    /// `FormData` instance (WHATWG XHR §4.3).  Payload-free;
+    /// `FormData` instance (WHATWG XHR §4).  Payload-free;
     /// the entry list lives out-of-band in
     /// `VmInner::form_data_states` keyed by this
     /// `ObjectId`.  Each entry is `(name, value, filename?)`,
