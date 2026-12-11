@@ -82,7 +82,7 @@ pub(super) struct OtherPrime {
 /// The one predicate for the CRT values a key's encoding supplies (a pkcs8
 /// RSAPrivateKey's exponent1 / exponent2 / coefficient and OtherPrimeInfos, a
 /// JWK's `dp` / `dq` / `qi` / `oth`) against the values computed from the key
-/// ([`crt_values`]): the name of the first field that differs, `None` when
+/// ([`crt_values`]): the first field that differs ([`CrtField`]), `None` when
 /// they all agree.  Numeric comparison, independent of precision; the order is
 /// `dp`, `dq`, `qi`, then each additional prime's `d_i` and `t_i`.  `r_i` is
 /// not compared (it is the prime the key was built from).
@@ -96,29 +96,70 @@ pub(super) struct OtherPrime {
 /// but whose second-representation fields disagree is "not valid" is not
 /// decided by the text; that such a key is a DataError (and `d_i` is compared
 /// against the §A.1.2 value although §3.2 does not bound it) is VM-defined,
-/// shared by pkcs8 and JWK (one issue, one way).  The returned names are
-/// VM-defined message text.
-pub(super) fn crt_mismatch(supplied: &CrtValues, computed: &CrtValues) -> Option<String> {
+/// shared by pkcs8 and JWK (one issue, one way).  The names each format gives
+/// the field are VM-defined message text.
+pub(super) fn crt_mismatch(supplied: &CrtValues, computed: &CrtValues) -> Option<CrtField> {
     if supplied.dp != computed.dp {
-        return Some("dp".to_owned());
+        return Some(CrtField::Dp);
     }
     if supplied.dq != computed.dq {
-        return Some("dq".to_owned());
+        return Some(CrtField::Dq);
     }
     if supplied.qi != computed.qi {
-        return Some("qi".to_owned());
+        return Some(CrtField::Qi);
     }
     for (i, (s, c)) in supplied.others.iter().zip(&computed.others).enumerate() {
         if s.d != c.d {
-            return Some(format!("oth[{i}].d"));
+            return Some(CrtField::OthD(i));
         }
         if s.t != c.t {
-            return Some(format!("oth[{i}].t"));
+            return Some(CrtField::OthT(i));
         }
     }
     // A supplied list of a different length cannot occur (both are built from
     // the same primes), but is a mismatch if it ever does.
-    (supplied.others.len() != computed.others.len()).then(|| "oth".to_owned())
+    (supplied.others.len() != computed.others.len()).then_some(CrtField::OthCount)
+}
+
+/// The CRT field [`crt_mismatch`] found different, independent of the encoding
+/// that supplied it; each format names it in its own vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CrtField {
+    Dp,
+    Dq,
+    Qi,
+    /// The `d_i` of additional prime `i` (0-based).
+    OthD(usize),
+    /// The `t_i` of additional prime `i` (0-based).
+    OthT(usize),
+    /// The additional-prime lists differ in length.
+    OthCount,
+}
+
+impl CrtField {
+    /// The JWK member name (RFC 7518 §6.3.2.4-.7).
+    pub(super) fn jwk_name(self) -> String {
+        match self {
+            Self::Dp => "dp".to_owned(),
+            Self::Dq => "dq".to_owned(),
+            Self::Qi => "qi".to_owned(),
+            Self::OthD(i) => format!("oth[{i}].d"),
+            Self::OthT(i) => format!("oth[{i}].t"),
+            Self::OthCount => "oth".to_owned(),
+        }
+    }
+
+    /// The RFC 3447 §A.1.2 field name (RSAPrivateKey / OtherPrimeInfo).
+    pub(super) fn pkcs8_name(self) -> String {
+        match self {
+            Self::Dp => "exponent1".to_owned(),
+            Self::Dq => "exponent2".to_owned(),
+            Self::Qi => "coefficient".to_owned(),
+            Self::OthD(i) => format!("otherPrimeInfos[{i}].exponent"),
+            Self::OthT(i) => format!("otherPrimeInfos[{i}].coefficient"),
+            Self::OthCount => "otherPrimeInfos".to_owned(),
+        }
+    }
 }
 
 /// Why a component decode rejected its input.
@@ -402,7 +443,8 @@ pub(super) fn private_key_from_parts(parts: PrivateParts) -> Result<PrivateKey, 
     PrivateKey::from_components_with_wide_primes(parts.n, parts.e, parts.d, parts.primes)
 }
 
-/// The CRT values of `key` (RFC 3447 §3.2), computed with crypto-bigint's
+/// The CRT values of `key`: the closed forms are the RFC 3447 §A.1.2 field
+/// definitions, their validity is §3.2 (as for [`CrtValues`] / [`crt_mismatch`]); computed with crypto-bigint's
 /// constant-time operations at the key's prime precision.  `None` if a prime
 /// has no inverse modulo the primes before it (a `t_i` that does not exist).
 /// rsa 0.10 does not test primality, so a key whose "primes" share a factor
@@ -635,18 +677,27 @@ mod tests {
         let computed = synthetic_crt(11, None);
         assert_eq!(crt_mismatch(&computed, &computed), None);
         for i in 0..9 {
+            let d = crt_mismatch(&synthetic_crt(11, Some((i, true))), &computed);
+            assert_eq!(d, Some(CrtField::OthD(i)));
+            assert_eq!(d.unwrap().jwk_name(), format!("oth[{i}].d"));
             assert_eq!(
-                crt_mismatch(&synthetic_crt(11, Some((i, true))), &computed),
-                Some(format!("oth[{i}].d"))
+                d.unwrap().pkcs8_name(),
+                format!("otherPrimeInfos[{i}].exponent")
             );
+            let t = crt_mismatch(&synthetic_crt(11, Some((i, false))), &computed);
+            assert_eq!(t, Some(CrtField::OthT(i)));
+            assert_eq!(t.unwrap().jwk_name(), format!("oth[{i}].t"));
             assert_eq!(
-                crt_mismatch(&synthetic_crt(11, Some((i, false))), &computed),
-                Some(format!("oth[{i}].t"))
+                t.unwrap().pkcs8_name(),
+                format!("otherPrimeInfos[{i}].coefficient")
             );
         }
+        // The `others` lists differ in length.
         assert_eq!(
-            crt_mismatch(&synthetic_crt(11, Some((6, true))), &computed).as_deref(),
-            Some("oth[6].d")
+            crt_mismatch(&synthetic_crt(10, None), &computed),
+            Some(CrtField::OthCount)
         );
+        assert_eq!(CrtField::OthCount.jwk_name(), "oth");
+        assert_eq!(CrtField::OthCount.pkcs8_name(), "otherPrimeInfos");
     }
 }

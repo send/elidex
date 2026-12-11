@@ -146,6 +146,19 @@ fn single_field_changes(fx: &Fx) -> Vec<(String, Crt)> {
     out
 }
 
+/// The RFC 3447 §A.1.2 name of the field a JWK member name stands for.
+fn pkcs8_name(jwk: &str) -> String {
+    match jwk {
+        "dp" => "exponent1".to_owned(),
+        "dq" => "exponent2".to_owned(),
+        "qi" => "coefficient".to_owned(),
+        other => other
+            .replace("oth[", "otherPrimeInfos[")
+            .replace("].d", "].exponent")
+            .replace("].t", "].coefficient"),
+    }
+}
+
 fn assert_inconsistent(err: &AlgorithmError, name: &str, what: &str) {
     assert!(is_data(err), "{what} {name}: {err:?}");
     let message = data_message(err);
@@ -158,14 +171,14 @@ fn assert_inconsistent(err: &AlgorithmError, name: &str, what: &str) {
 #[test]
 fn pkcs8_changed_crt_field_is_data_error_naming_it() {
     // (a) the two-prime key: exponent1 / exponent2 / coefficient, one at a time.
-    // (b) the three-prime key's first entry and the four-prime key's second entry
-    // (d_i and t_i one at a time; the message names the entry).
+    // (b) every entry of the three- and four-prime keys: each entry's d_i and
+    // t_i changed one at a time (the message names the entry).
     for (fx, expect) in [(&UNBALANCED_2048, 3), (&MULTI3_2048, 5), (&MULTI4_2048, 7)] {
         let changes = single_field_changes(fx);
         assert_eq!(changes.len(), expect);
         for (name, crt) in changes {
             let err = import_pkcs8(pkcs8_with_crt(fx, &crt)).expect_err("a changed CRT field");
-            assert_inconsistent(&err, &name, "pkcs8");
+            assert_inconsistent(&err, &pkcs8_name(&name), "pkcs8");
         }
     }
 }
@@ -194,7 +207,7 @@ fn same_material_same_result_in_pkcs8_and_jwk() {
         for (name, crt) in single_field_changes(fx) {
             let pkcs8 = import_pkcs8(pkcs8_with_crt(fx, &crt)).expect_err("pkcs8");
             let jwk = import_jwk(jwk_with_crt(fx, &crt)).expect_err("jwk");
-            assert_inconsistent(&pkcs8, &name, "pkcs8");
+            assert_inconsistent(&pkcs8, &pkcs8_name(&name), "pkcs8");
             assert_inconsistent(&jwk, &name, "jwk");
         }
         let from_der = import_pkcs8(fx.pkcs8()).expect("pkcs8 control");
@@ -218,7 +231,7 @@ fn d_i_is_compared_with_its_a_1_2_value() {
     crt.oth[0][0] = be_add(&crt.oth[0][0], &r_minus_one);
     let pkcs8 = import_pkcs8(pkcs8_with_crt(fx, &crt)).expect_err("pkcs8");
     let jwk = import_jwk(jwk_with_crt(fx, &crt)).expect_err("jwk");
-    assert_inconsistent(&pkcs8, "oth[0].d", "pkcs8");
+    assert_inconsistent(&pkcs8, "otherPrimeInfos[0].exponent", "pkcs8");
     assert_inconsistent(&jwk, "oth[0].d", "jwk");
 }
 
@@ -258,7 +271,7 @@ fn crt_field_length_bound_order_and_value() {
     let mut crt = Crt::of(fx);
     crt.dp = long_value(l_p + 1, &crt.dp);
     let err = import_pkcs8(pkcs8_with_crt(fx, &crt)).expect_err("L_p + 1");
-    assert_inconsistent(&err, "dp", "pkcs8 L_p + 1");
+    assert_inconsistent(&err, "exponent1", "pkcs8 L_p + 1");
 }
 
 #[test]

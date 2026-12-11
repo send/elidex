@@ -37,7 +37,7 @@ mod components;
 use components::{
     b64, check_prime_bit_lengths, component_octets, crt_mismatch, crt_values, decode_public_pair,
     decode_rsa_pkcs8, decode_rsa_spki, decode_uint, encode_rsa_pkcs8, exceeds_max_prime_count,
-    private_key_from_parts, public_key_from_parts, CrtValues, DecodeError, OtherPrime,
+    private_key_from_parts, public_key_from_parts, CrtField, CrtValues, DecodeError, OtherPrime,
     PrivateParts,
 };
 
@@ -282,7 +282,8 @@ fn parse_pkcs8(der: &[u8]) -> Result<(PrivateKey, CrtValues), AlgorithmError> {
         Pkcs8Error::Key => data("invalid PKCS#8 RSA private key"),
         Pkcs8Error::NoCrt => data("RSA private key cannot be encoded"),
         Pkcs8Error::Inconsistent(field) => data_owned(format!(
-            "PKCS#8 '{field}' is inconsistent with the RSA private key"
+            "PKCS#8 '{}' is inconsistent with the RSA private key",
+            field.pkcs8_name()
         )),
     })
 }
@@ -298,7 +299,7 @@ enum Pkcs8Error {
     NoCrt,
     /// The named CRT field of the DER disagrees with the one computed from the
     /// key ([`crt_mismatch`]).
-    Inconsistent(String),
+    Inconsistent(CrtField),
 }
 
 /// The one decode of a PKCS#8 RSA private key into a typed key, for the

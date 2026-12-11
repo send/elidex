@@ -194,18 +194,22 @@ fn validate_jwk_crt(
     let qi = member(jwk.qi.as_deref(), "qi")?;
     let oth = jwk.oth.as_deref().unwrap_or_default();
     let mut others = Vec::with_capacity(oth.len());
-    for (info, c) in oth.iter().zip(&computed.others) {
+    // Every member is decoded before any comparison, so an undecodable later
+    // member is reported before an earlier mismatch (both DataError; only the
+    // message order).
+    for (i, (info, c)) in oth.iter().zip(&computed.others).enumerate() {
         others.push(OtherPrime {
             r: c.r.clone(),
-            d: member(info.d.as_deref(), "oth.d")?,
-            t: member(info.t.as_deref(), "oth.t")?,
+            d: member(info.d.as_deref(), &format!("oth[{i}].d"))?,
+            t: member(info.t.as_deref(), &format!("oth[{i}].t"))?,
         });
     }
     let supplied = CrtValues { dp, dq, qi, others };
     match crt_mismatch(&supplied, computed) {
         None => Ok(()),
-        Some(name) => Err(data_owned(format!(
-            "JWK '{name}' is inconsistent with the RSA private key"
+        Some(field) => Err(data_owned(format!(
+            "JWK '{}' is inconsistent with the RSA private key",
+            field.jwk_name()
         ))),
     }
 }
