@@ -153,18 +153,18 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
   NotSupported (個数が CRT の全部の有無より先)。(d) 経路の差の記録: n が偶数で u = 9 の JWK → DataError (`public_key_from_parts` が個数より先)、
   同じ値の pkcs8 → NotSupported (公開部分は crate が個数の後に検査する)。(e) 前検査に落ち、かつ 1 つの素数が L_n octet を超える pkcs8 → 長さの
   上限 (`DecodeError::Malformed`、「invalid PKCS#8 RSA private key」) の DataError で、`PrimesTooLong` の message ではない (長さが前検査より先)。X46 で赤になる。
-- **T-pkcs8-crt** (`crt_consistency.rs` (NEW)、本体 D7 の「CRT の整合」、PM 1701、delta 5): fixture は T-unbalanced の 2 素数の鍵と T-multi の 3 素数の鍵。DER と JWK は
+- **T-pkcs8-crt** (`crt_consistency.rs` (NEW)、本体 D7 の「CRT の整合」、PM 1701、delta 5): fixture は T-unbalanced の 2 素数の鍵、T-multi の 3 素数の鍵、T-recover (b) の 4 素数の鍵 (`gen_fixtures.py` で作り `fixtures.rs` に置いた素数。CRT は test の中で計算する)。DER と JWK は
   test の中で fixture から組み、1 つの field だけを変える (値は L_n octet 以下に保ち、長さの上限でなく比較で落ちることを message で確かめる)。
   (a) 2 素数の pkcs8 で exponent1 / exponent2 / coefficient を 1 つずつ +1 → どれも **DataError** で、message が変えた field を名指す (VM-defined)。
-  (b) 3 素数の pkcs8 で OtherPrimeInfo の exponent (d_3) / coefficient (t_3) を 1 つずつ +1 → **DataError** (同)。
-  (c) control: 整合した 2 素数と 3 素数の pkcs8 は受け、export が byte 単位で round-trip し、sign / verify が通る (`reconstruct_private` の経路も整合を通って成功する)。
-  (d) 同じ素材は同じ結果: (a) / (b) の 5 つの変更を JWK の dp / dq / qi / `oth` の d / t に同じ値で入れたものは、pkcs8 と同じく DataError。(c) の鍵は JWK でも受け、
+  (b) 3 素数の pkcs8 で OtherPrimeInfo の exponent (d_3) / coefficient (t_3) を 1 つずつ +1 → **DataError** (同)。4 素数の pkcs8 で 2 つ目の OtherPrimeInfo の d_4 と t_4 を 1 つずつ +1 → **DataError** で、message が 2 つ目の entry を名指す (最初の entry だけ比べる・entry の組を取り違える実装を落とす)。
+  (c) control: 整合した 2 素数・3 素数・4 素数の pkcs8 は受け、export が byte 単位で round-trip し、sign / verify が通る (`reconstruct_private` の経路も整合を通って成功する)。
+  (d) 同じ素材は同じ結果: (a) / (b) の 7 つの変更を JWK の dp / dq / qi / `oth` の d / t に同じ値で入れたものは、pkcs8 と同じく DataError。(c) の鍵は JWK でも受け、
   pkcs8 で入れた鍵と JWK で入れた鍵の pkcs8 の export が byte 単位で等しい。
-  (e) §A.1.2 の読みの記録: d_3 + (r_3 − 1) (§3.2 の合同式は満たし、§3.2 は d_i に上限を書かない) → pkcs8 と JWK のどちらも DataError。
+  (e) §A.1.2 の読みの記録: d_3 + (r_3 − 1) (§3.2 の合同式は満たし、§3.2 は d_i に上限を書かない) → pkcs8 と JWK のどちらも DataError。JWK 側の根拠は §A.1.2 (pkcs8 の RSAPrivateKey だけを定義する) でなく、One issue, one way と既存の code (本体 D7 の「CRT の整合」)。
   (f) 順序: exponent1 が L_n + 1 octet → 長さの上限の DataError (`DecodeError::Malformed` の message で、整合の message ではない)。u = 9 で OtherPrimeInfo の
-  exponent が L_n + 1 octet → NotSupported (個数が CRT の field の decode より先)。
+  exponent が L_n + 1 octet → NotSupported (個数が CRT の field の decode より先)。**上限は L_n で L_p ではない (IMP-1)**: T-unbalanced の鍵で exponent1 を L_p + 1 octet (≤ L_n。L_p は p の octet 数) の値にする → 整合の DataError (message が exponent1 を名指す) で、`DecodeError::Malformed` の message ではない。(f) の L_n + 1 の case は「上限が無い」mutant を落とし、こちらは「上限が L_p」の mutant を落とす。
   (g) 1 つの述語: `src/` (`src/tests/` を除く) で `crt_mismatch` の呼び出しが `validate_jwk_crt` と `private_key_from_pkcs8` の 2 か所だけ (`//` の行は数えない。
-  T-prime-cap (d) と同じ形)。X49–X51 で赤になる。
+  T-prime-cap (d) と同じ形)。(h) decode の入口が 1 つ: `src/` (`src/tests/` を除く) で `decode_rsa_pkcs8` の呼び出しが `private_key_from_pkcs8` の中の 1 か所だけ (同じ comment の扱い)。**対照**: (g) は 2 つの関数のそれぞれで hit を 1 件、(h) は `private_key_from_pkcs8` の中で hit を 1 件見つけることを assert する (名前を変えた時に 0 件で緑にならない)。X49–X53 で赤になる。
 - **T-oaep-multi** (`oaep.rs`): T-multi の 3 素数の鍵 (pkcs8 version multi と jwk `oth`) と、T-recover (b) の CRT の欠けた 3 素数の
   JWK を RSA-OAEP で import → NotSupportedError。同じ鍵を RSASSA-PKCS1-v1_5 / RSA-PSS で import → 受ける (control)。
   2 素数の OAEP の鍵は受ける (control)。
@@ -325,6 +325,8 @@ T-pkcs8-pss-oid / T-unbalanced / T-multi / T-recover* / T-normalize) は fixture
 | X49 | pkcs8 の整合の検査を削除する (JWK は残す、delta 5) | T-pkcs8-crt (a) / (b) が受けられ、(d) の JWK と pkcs8 の結果が分かれる、(e) の pkcs8 が受けられる。(g) (呼び出しが 1 か所) |
 | X50 | 述語で field を 1 つ比べない (X50a exponent1 / dp、X50b exponent2 / dq、X50c coefficient / qi、X50d d_i、X50e t_i。field ごとに 1 回) | T-pkcs8-crt (a) / (b) のその field の case が pkcs8 と JWK の両方で受けられる (X50d は (e) も) |
 | X51 | pkcs8 で DER の field を鍵から計算した値でなく DER 自身と比べる (computed に supplied を渡す) | T-pkcs8-crt (a) / (b) / (e) の pkcs8 が受けられ、(d) で JWK と分かれる |
+| X52 | pkcs8 の CRT の field の長さの上限を L_n でなく L_p (または対応する素数の octet 数) にする (delta 5 の focused review の IMP-1) | T-pkcs8-crt (f) の L_p + 1 octet の case が整合の message でなく `DecodeError::Malformed` の message になる |
+| X53 | `reconstruct_private` が `private_key_from_pkcs8` を通らず `decode_rsa_pkcs8` を直接呼ぶ (整合を飛ばす組み直し、delta 5 の focused review の MIN-3) | T-pkcs8-crt (h) (呼び出しが 2 か所) |
 
 ## §8. 問いの答え
 
@@ -539,6 +541,10 @@ PM の 2 つの決定を plan に戻す。plan だけの変更と、fixture の 
 5. **同じ commit の wording (挙動の変更なし)**: Axis 2 MIN — 本体 D1 の上限の値の出所を [evidence] から [history] に (中身は定数の借用で axes.md 2d の class D、
    段 (3) の証拠ではない)、拒否の来歴の句に [history]。Axis 5 MIN — 本体 D9 / §9 / §10 (vi) の allowlist の行番号と `rsa.rs:53-54` が base (origin/main) の
    番号であると明記。Axis 5 の FP の文言 — `#11-rsa-oaep-backend-reunify` は登録済み (PM 1583): 本体 §9 の「新規」の表を pointer にし、上の Q2 の「登録待ち」を直した。
+6. **focused review (`8f32d0b6..9370f43f`): CRIT 0 / IMP 1 / MIN 8、applied** (delta 5 のまま): IMP-1 — CRT の field の上限が L_p でなく L_n であることを T-pkcs8-crt (f) の L_p + 1 の case と X52 で固定。MIN-1 — delta 5 の code の行に `@ 8f32d0b6`。
+   MIN-2 — 本体の「base (origin/main)」を `a15f483d` に。MIN-3 — `reconstruct_private` も `(PrivateKey, CrtValues)` を返す (署名は捨てる)、T-pkcs8-crt (h) と X53。MIN-4 — 費用の文言 (precompute は dp / dq / qinv だけ、u > 2 の追加の仕事)。
+   MIN-5 — 4 素数の鍵の d_4 / t_4 の case。MIN-6 — §A.1.2 は pkcs8 だけを定義し、JWK の `oth` の d の拒否は One issue, one way と既存の code による (RFC 7518 §6.3.2.7.2 は未確認)。MIN-7 — 本体の「精度」の (b) の比較の場所を `crt_mismatch` に。
+   MIN-8 — 本体 §9 の `#11-rsa-oaep-backend-reunify` の pointer を ledger の entry の field (Owner・Re-eval・「解除の条件」) に合わせた。
 
 **未決 (M-e の後)**: D10 の費用の上限。page が n (≤ 16384 bit) と素数の個数を選べるので、復元は VM thread を長く占有し得る。
 上限 (u の上限、または復元だけの n の上限。どちらも VM-defined の拒否) が要るかを M-e の結果で決め、要るなら PM に上げる。 → **決まった (PM 1698、上の delta 3 の 5)**: 復元だけの n の上限 8192 bit。→ **訂正 (PM 1700、上の delta 4)**: 仕事を抑えるのは素数の個数の上限 u_max。
