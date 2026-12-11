@@ -9,13 +9,10 @@ use crate::{FormControlState, SelectOption};
 /// The DOM API also uses it to populate the live selectedOptions collection.
 pub use elidex_dom_api::element::is_option_disabled;
 
-/// HTML §4.10.10.2 "ask for a reset" implicit-default predicate.
+/// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
-/// Returns `true` when a `<select>`'s implicit default selection (the
-/// first non-disabled option) is in effect: the select must not be
-/// `multiple` AND its display size must be 1.  Display size = parsed
-/// positive `size` attribute, defaulting to 1 when missing / "0" /
-/// invalid.
+/// For single-select controls this helper uses a positive parsed size,
+/// defaulting to 1 when the attribute is missing, zero or invalid.
 ///
 /// Four call sites (`selectedIndex` getter / `value` getter /
 /// `init_select_options` / `populate_selected_options`) must agree
@@ -39,7 +36,7 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
     display_size <= 1
 }
 
-/// Resolve `<select>.selectedIndex` (HTML §4.10.10.2).
+/// Resolve `<select>.selectedIndex` (HTML §4.10.7, The select element).
 ///
 /// Returns the index of the first option whose own `selected` content
 /// attribute is set.  When no option is explicitly selected and the
@@ -83,9 +80,8 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 
 /// Compute a single `<option>`'s value (HTML §4.10.10).
 ///
-/// Returns the `value` content attribute when present; otherwise
-/// falls back to the descendant text content (concatenation of all
-/// text-node descendants).
+/// HTML §4.10.10 uses HTML-aware text content when `value` is absent.
+/// This helper uses descendant text content (`#11-option-text-algorithm`).
 #[must_use]
 pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
@@ -96,7 +92,7 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> String {
     elidex_dom_api::element::collect_text_content(option, dom)
 }
 
-/// Resolve `<select>.value` (HTML §4.10.10).
+/// Resolve `<select>.value` (HTML §4.10.7, The select element).
 ///
 /// Returns the first selected option's value; if no option carries
 /// the `selected` attribute and the select is in implicit-default
@@ -155,7 +151,7 @@ pub fn select_set_value(dom: &mut EcsDom, select: Entity, target: &str) {
     }
 }
 
-/// Set `<select>.selectedIndex` (HTML §4.10.10 selectedIndex setter).
+/// Set `<select>.selectedIndex` (HTML §4.10.7, selectedIndex setter).
 ///
 /// All `selected` attributes are cleared from the option list.  If
 /// `n` is a valid in-range non-negative index, the option at that
@@ -283,9 +279,8 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
         return;
     }
 
-    // HTML spec §4.10.5: if no option is selected, select the first non-disabled
-    // option — but only for single-select without explicit size > 1.
-    // For `<select multiple>` or `<select size="N">` (N > 1), no auto-selection.
+    // HTML §4.10.7, selectedness setting algorithm: when a single-select
+    // has no selection and display size 1, select the first enabled option.
     if selected_index < 0 && !options.is_empty() && !state.multiple && state.size <= 1 {
         for (i, opt) in options.iter().enumerate() {
             if !opt.disabled {
@@ -330,8 +325,8 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
 
 /// Get the text content of an `<option>` element.
 ///
-/// Per WHATWG §4.10.5 "option text": strip/collapse whitespace — leading/trailing
-/// whitespace is removed, and internal runs of whitespace are collapsed to a single space.
+/// HTML §4.10.10 specifies HTML-aware text content. This helper collects
+/// direct text children and folds whitespace (`#11-option-text-algorithm`).
 fn get_option_text(dom: &EcsDom, entity: Entity) -> String {
     let mut text = String::new();
     let mut child = dom.get_first_child(entity);
@@ -341,7 +336,7 @@ fn get_option_text(dom: &EcsDom, entity: Entity) -> String {
         }
         child = dom.get_next_sibling(c);
     }
-    // WHATWG §4.10.5: strip and collapse whitespace.
+    // Join whitespace-delimited runs with a single space.
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -355,7 +350,7 @@ fn clear_all_selected(state: &mut FormControlState) {
 /// Select an option by index.
 ///
 /// Programmatic selection (JS `selectedIndex = n`) is allowed even for
-/// disabled options per HTML spec §4.10.10.3.
+/// disabled options (HTML §4.10.7, selectedIndex setter).
 pub fn select_option(state: &mut FormControlState, index: i32) {
     if index < 0 {
         clear_all_selected(state);

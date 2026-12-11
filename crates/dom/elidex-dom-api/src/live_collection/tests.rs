@@ -682,7 +682,7 @@ fn refresh_reuses_cache_buffer_capacity() {
     assert_eq!(coll.cached_snapshot.as_ptr(), ptr_after_first);
 }
 
-// -- SelectedOptions implicit-default rule (HTML §4.10.10.2) -------------
+// -- SelectedOptions implicit-default rule (HTML §4.10.7) ---------------
 
 fn make_select(dom: &mut EcsDom, multiple: bool) -> Entity {
     let mut attrs = Attributes::default();
@@ -817,10 +817,8 @@ fn selected_options_explicit_overrides_implicit() {
 #[test]
 fn selected_options_listbox_size_gt_one_no_implicit_default() {
     // R28 regression — `<select size="3">` is a listbox-style
-    // select (display size > 1).  HTML §4.10.10.2 "ask for a
-    // reset" only auto-selects when display size == 1, so a
-    // listbox with no explicit `selected` attr must yield an
-    // empty `selectedOptions`.
+    // select. HTML §4.10.7, selectedness setting algorithm step 6, requires
+    // display size 1 for the fallback. Here selectedOptions stays empty.
     let mut dom = EcsDom::new();
     let mut s_attrs = Attributes::default();
     s_attrs.set("size", "3");

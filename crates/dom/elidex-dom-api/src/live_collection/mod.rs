@@ -324,10 +324,8 @@ fn populate_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) {
     }
 }
 
-/// Populate `out` with the selected option descendants of `root`,
-/// applying HTML §4.10.10 selectedness — both the explicit
-/// `selected` attribute path AND the implicit default for
-/// `<select size=1>` / non-multiple selects.
+/// Populate `out` for selectedOptions (HTML §4.10.7, The select element).
+/// This collection uses the selected attributes and the single-select fallback.
 ///
 /// `<select><option>A</option></select>` (no explicit `selected`)
 /// must report `selectedOptions[0] === optionA` to match the
@@ -354,13 +352,9 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         }
         return;
     }
-    // Implicit default per HTML §4.10.10.2 ("ask for a reset"):
-    // only non-multiple selects with `display size == 1` pick the
-    // first non-disabled option.  Multi-select OR `<select
-    // size="N">` (N > 1, listbox style) yields an empty
-    // `selectedOptions`.  "Display size" is the parsed `size`
-    // attribute (positive integer) — missing / "0" / invalid →
-    // default 1 (matching `elidex_form::init_select_options`).
+    // HTML §4.10.7, selectedness setting algorithm, step 6 selects the
+    // first enabled option when none is selected and the display size is 1.
+    // This fallback parses a positive size and uses 1 if parsing fails.
     let multiple = dom
         .world()
         .get::<&Attributes>(root)
@@ -500,7 +494,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         }
         // SelectedOptions / ChildNodes / ElementChildren / Snapshot
         // are dispatched in `populate_into` directly — SelectedOptions
-        // because its HTML §4.10.10.2 implicit-default rule needs to
+        // because its HTML §4.10.7 selectedness fallback needs to
         // see the whole option list, the rest because they walk the
         // direct-child / cached-snapshot fast path.  The `false`
         // return makes the per-entity matcher path a no-op for these,
