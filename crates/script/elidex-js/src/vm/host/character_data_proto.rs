@@ -111,27 +111,29 @@ fn character_data_receiver(
     method: &str,
 ) -> Result<Option<Entity>, VmError> {
     let wrong_receiver = || VmError::type_error("CharacterData requires a CharacterData receiver");
+    if ctx.vm.is_bound() {
+        let entity = require_receiver(ctx, this, "CharacterData", method, |kind| {
+            matches!(
+                kind,
+                NodeKind::Text
+                    | NodeKind::CdataSection
+                    | NodeKind::Comment
+                    | NodeKind::ProcessingInstruction
+            )
+        })?
+        .ok_or_else(wrong_receiver)?;
+        return Ok(Some(entity));
+    }
     let JsValue::Object(id) = this else {
         return Err(wrong_receiver());
     };
     let entity = primary_host_entity(ctx.vm, id).ok_or_else(wrong_receiver)?;
-    if !ctx.vm.is_bound() {
-        let key = WrapperKey::entity(entity, WrapperKind::CharacterDataNode);
-        return if ctx.vm.get_wrapper(key) == Some(id) {
-            Ok(None)
-        } else {
-            Err(wrong_receiver())
-        };
+    let key = WrapperKey::entity(entity, WrapperKind::CharacterDataNode);
+    if ctx.vm.get_wrapper(key) == Some(id) {
+        Ok(None)
+    } else {
+        Err(wrong_receiver())
     }
-    require_receiver(ctx, this, "CharacterData", method, |kind| {
-        matches!(
-            kind,
-            NodeKind::Text
-                | NodeKind::CdataSection
-                | NodeKind::Comment
-                | NodeKind::ProcessingInstruction
-        )
-    })
 }
 
 fn require_arguments(args: &[JsValue], count: usize, method: &str) -> Result<(), VmError> {
