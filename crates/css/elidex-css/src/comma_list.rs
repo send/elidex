@@ -7,10 +7,16 @@ pub fn map_comma_list<'i, T>(
     limit: usize,
     mut convert: impl FnMut(&'i str) -> T,
 ) -> Vec<T> {
+    let mut values = Vec::new();
+    visit_comma_list(source, limit, |slice| values.push(convert(slice)));
+    values
+}
+
+/// Visit at most `limit` outer segments, including tokenless segments.
+pub fn visit_comma_list<'i>(source: &'i str, limit: usize, mut visit: impl FnMut(&'i str)) {
     let mut input = ParserInput::new(source);
     let mut parser = Parser::new(&mut input);
-    let mut values = Vec::new();
-    while values.len() < limit {
+    for index in 0..limit {
         let start = parser.position();
         // cssparser skips a function or block's contents on the next read.
         // The bounded parser therefore ends only at EOF or an outer comma.
@@ -20,12 +26,11 @@ pub fn map_comma_list<'i, T>(
                 Ok::<_, cssparser::ParseError<'_, ()>>(item.slice_from(start))
             })
             .expect("draining the segment consumes every token");
-        values.push(convert(slice));
-        if values.len() == limit || parser.expect_comma().is_err() {
+        visit(slice);
+        if index + 1 == limit || parser.expect_comma().is_err() {
             break;
         }
     }
-    values
 }
 
 #[cfg(test)]

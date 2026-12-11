@@ -385,6 +385,37 @@ fn pending_flex_members_retain_the_original_rank() {
 }
 
 #[test]
+fn valid_authored_font_family_winners_are_typed_lists() {
+    let expected = CssValue::List(vec![
+        CssValue::String("A,B".into()),
+        CssValue::Keyword("serif".into()),
+    ]);
+    for decls in [
+        "font-family:'A,B', serif",
+        "--names:'A,B', serif; font-family:var(--names)",
+    ] {
+        let sheet = elidex_css::parse_stylesheet_with_registry(
+            &format!("body {{{decls}}}"),
+            Origin::Author,
+            Some(default_css_property_registry()),
+        );
+        let (dom, _, _, body) = build_simple_dom();
+        let sheets = [&sheet];
+        let entries = crate::cascade::collect_and_cascade(
+            body,
+            &dom,
+            crate::cascade::ElementSheets::document(&sheets),
+            &[],
+            &[],
+            &crate::cascade::ShadowCascade::default(),
+            &MediaEnvironment::default(),
+        );
+        let result = crate::resolve::resolve_candidates(&entries, &ComputedStyle::default());
+        assert_eq!(result.ordinary()["font-family"], &expected, "{decls}");
+    }
+}
+
+#[test]
 fn authored_font_family_reparses_through_its_receiving_grammar() {
     for (declarations, expected) in [
         ("font-family:'A,B', serif", vec!["A,B", "serif"]),
