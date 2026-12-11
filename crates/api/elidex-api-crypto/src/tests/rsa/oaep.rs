@@ -894,7 +894,7 @@ fn rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate() {
         );
     }
 
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = src_root();
 
     // (positive) the OAEP decrypt path runs on aws-lc-rs: `oaep_decrypt` builds
     // the aws-lc-rs key (comment lines do not count).
