@@ -1,0 +1,35 @@
+# Interpolate CSS transform matrices and rotation axes
+
+PM 1748 assigns L1 `#11-css-transform-matrix-rotation-interpolation`, following the [weighted interpolation plan](2026-12-css-anim-weighted-numeric-interpolation.md). Base is `341a8359`. This change needs a per-PR plan because primitive selection, matrix dimensionality and failure to decompose independently change observable animation behavior.
+
+## Failure at the sampling boundary
+
+Give an element a one-second linear transition between the identity matrix and `matrix(0,1,-1,0,0,0)`. Halfway through, the image of (1,0) should be (√½,√½). The coefficient loop in elidex-css-anim's interpolate.rs yields (½,½), shrinking the element. Its Matrix3d loop makes the same error for an X-axis quarter-turn. The Rotate3d arm weights raw axes and angles independently, even for two distinct axes with nonzero angles.
+
+## Ownership and algorithm
+
+Keep selection of CSS primitives and discrete animation behavior in elidex-css-anim. Put matrix classification, decomposition, interpolation and recomposition in elidex-plugin's existing transform_math module. Use its column-major layout, multiplication and function conversion. Keep intermediate arithmetic in binary64 and use the shared weighted_sum for scalar components. The sampled value travels through the existing transform list on computed style. No per-element storage is required.
+
+1. Route matrix pairs through one matrix interpolation entry point, including mixed matrix/matrix3d and the matrices produced by a rotation pair. Select 2D when both matrices have the 2D affine form, even if authored with matrix3d. Otherwise preserve all sixteen coefficients through the 3D algorithm. Update the current list matrix fallback to use this entry point before any projection. For a list with matching prefix functions, preserve their independent interpolation and compose only the suffix at the first incompatible pair. Pad a shorter list with the corresponding identity functions, including the empty list for none. Exercise derived rotation primitives by conversion to their common primitive. Reference-box resolution and the CSS perspective() conversion belong to the [reference-box plan](2026-11-transform-reference-box.md).
+2. For two 2D matrices, audit the existing decompose.rs helpers against all three steps of §11.2. Preserve the residual linear components, reflection sign reconciliation and angle adjustment prescribed there. A shear or reflection exposes errors that an isolated rotation cannot. Keep one implementation for matched matrices and the list suffix.
+3. For a 3D pair normalize by the homogeneous bottom-right coefficient, isolate perspective with the inverse transpose, extract translation, scales and shears, correct handedness and extract the rotation quaternion. Interpolate the quaternion using §13.1.2, including its clamped dot product and coincident/antipodal case. Recompose in perspective, translation, rotation, shear and scale order. Validate signs, indices and multiplication order with transformed basis vectors. Preserve finite nonzero scales below the current ZERO_EPSILON where decomposition exists. Test overshooting easing on a well-conditioned pair.
+4. Normalize rotation directions before comparison. Equal directions retain authored angle interpolation, including multiple turns. When exactly one angle is zero, use the other rotation's axis. Both zero angles use the positive Z axis. A null direction represents the identity rotation. Different normalized directions with both angles nonzero enter the shared matrix path. Replace the existing rotate3d comment with the section and its branch conditions.
+5. Propagate decomposition failure to the combination of the whole property value. For keyframes with a singular endpoint, sample the appropriate endpoint discretely around eased ½. Check ordinary transition eligibility for that pair before starting a transition. A singular intermediate matrix between eligible endpoints is a separate rendering case. Preserve that sample for the rendering consumer. Retain exact endpoint transforms and validate after matrix conversion where the CSS representation can differ.
+
+## §3. Spec coverage map
+
+| Spec section | Step | Branch | Touch | Full enum? | User-input flow |
+|---|---|---|---|---|---|
+| CSS Transforms 1 §9 | Pair transform lists in order | none, padding, compatible prefix, first incompatible suffix | interpolate_transform_lists | all list shapes | authored keyframes and restyles |
+| CSS Transforms 2 §§12.3, 14 | Select primitive | matrix pair, normalized axes equal/different, zero angles | interpolate_function and list pairing | matrix and rotation families | parsed transform functions |
+| CSS Transforms 1 §§11–11.2.3 | Classify and combine affine matrices | scale sign, rotation wrap, residual components, singular endpoint | transform_math and discrete consumer | 2D stages | matrix or affine matrix3d |
+| CSS Transforms 2 §§13–13.1.3 | Decompose, combine and recompose | perspective, skew, scale, translation, quaternion, failed normalization or inversion | shared 4×4 math | all five components | matrix3d or rotation conversion |
+| CSS Transitions 1 §3, Web Animations 1 §5.2 | Consume a non-interpolable pair | normal transition eligibility and discrete keyframe switch | detection and sampling | both consumers | restyle or registered keyframes |
+
+Section anchors for the algorithms were checked with webref at the planning base. [List interpolation](https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms) · [2D matrices](https://drafts.csswg.org/css-transforms-1/#matrix-interpolation) · [3D matrices](https://drafts.csswg.org/css-transforms-2/#matrix-interpolation) · [Primitive dispatch](https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions).
+
+## Acceptance
+
+Record red at base and green at the implementation head for the CSS transition above and a registered keyframe pair rotating 90° about X and Y respectively. For the latter, the midpoint quaternion in (x,y,z,w) order is (1,1,0,2)/√6. Apply it to basis vectors to derive expected values independently of production decomposition. Check a genuine 3D identity-to-quarter-turn and the equivalent affine matrix3d spelling. Verify endpoints, quarter progress, midpoint and reversed inputs. Use absolute error at zero and a stated floating-point tolerance for basis vector coordinates (1e−12 for these unit-scale binary64 fixtures).
+
+Cover proportional and opposite axes, a zero angle on either side, both angles zero, a zero-length axis, and a same-axis full spin. Include translation with shear and unequal scales, a reflection, a perspective term, a 2D/3D mixed pair, a matching multi-turn prefix before an incompatible suffix, and a singular endpoint on either side. Derive expected matrices from independently specified factors. Round-tripping with the production decomposition alone cannot detect matching sign errors. Keep #957's pure translations as controls. Run touched-crate tests, downstream shell sampling tests, Clippy and Stage 2 at the independently reviewed implementation head.
