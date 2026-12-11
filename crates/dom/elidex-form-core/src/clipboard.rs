@@ -28,7 +28,7 @@ pub fn clipboard_cut(state: &mut FormControlState) -> String {
     selection::delete_selection(state)
 }
 
-/// Maximum paste size in characters when no `maxlength` is set (1MB of chars).
+/// Fallback limit on the resulting value's Unicode scalar count when pasting.
 const MAX_PASTE_CHARS: usize = 1_000_000;
 
 /// Paste text at cursor position (replaces selection if any).
@@ -38,7 +38,8 @@ const MAX_PASTE_CHARS: usize = 1_000_000;
 /// For textarea, HTML counts CRLF as one newline. This path truncates the
 /// raw paste first, so CRLF consumes two places and can displace a following
 /// character (`#11-textarea-edit-path-newline-normalization`).
-/// When no `maxlength` is set, applies a safety limit of 1M characters.
+/// Without `maxlength`, the existing text outside the selection and the
+/// inserted text share a budget of one million Unicode scalars.
 pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {
         return;
@@ -58,7 +59,7 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if available == 0 {
         return;
     }
-    // Allocation bounded by min(maxlength, MAX_PASTE_CHARS) via `available`.
+    // An explicit maxlength can allow more scalars than the fallback.
     let truncated: String = text.chars().take(available).collect();
     if selection::has_selection(state) {
         selection::replace_selection(state, &truncated);
