@@ -12,8 +12,8 @@
 //! - [`walkers`] — shadow-inclusive descendant / ancestor walks, connectedness,
 //!   tree-order comparison, and tree-root resolution.
 //!
-//! This module itself hosts the low-level `TreeRelation` plumbing shared by all
-//! four submodules — and by sibling `dom` modules such as `tree_clone` (hence
+//! This module hosts the low-level `TreeRelation` plumbing shared by its
+//! submodules and sibling `dom` modules such as `tree_clone` (hence
 //! `pub(super)`, which from here resolves to the `dom` module).
 
 mod admission;
