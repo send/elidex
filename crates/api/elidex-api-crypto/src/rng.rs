@@ -1,162 +1,121 @@
-//! The VM entropy-seam adapters shared by the asymmetric key generators.
+//! The VM entropy-seam adapter shared by the asymmetric algorithms.
 //!
-//! Elliptic-curve (`ec::generate` -> `NonZeroScalar::try_generate_from_rng`)
-//! and RSA (`rsa::generate` -> `RsaPrivateKey::new_with_exp`, plus RSA signing
-//! via `sign_with_rng`) both draw their
-//! randomness through RustCrypto `rand_core` traits, but from two
-//! generations: EC (`elliptic-curve` 0.14) uses `rand_core` 0.10, RSA
-//! (`rsa` 0.9) still uses 0.6.  Rather than each backend reaching for a
-//! separate `getrandom` path, two thin adapters wrap the VM's single fallible
-//! `fill_random` closure (which ultimately calls the OS CSPRNG), so all key
-//! generation flows through the one VM entropy seam while the curve / RSA
-//! crates still perform their own vetted rejection sampling:
+//! Elliptic-curve key generation (`ec::generate` ->
+//! `NonZeroScalar::try_generate_from_rng`), RSA key generation
+//! (`rsa::generate` -> `PrivateKey::new_with_exp`), RSA signing (the blinding
+//! and the PSS salt drawn by `sign_with_rng`) and the CRT-less JWK prime-factor
+//! recovery (`rsa::recover`) all draw their randomness through the RustCrypto
+//! `rand_core` 0.10 fallible traits.  Rather than each backend reaching for a
+//! separate `getrandom` path, one thin adapter, [`TryClosureRng`], wraps the
+//! VM's single fallible `fill_random` closure (which ultimately calls the OS
+//! CSPRNG), so every random byte flows through the one VM entropy seam while
+//! the curve / RSA crates still perform their own vetted sampling.
 //!
-//! - [`TryClosureRng`]: `rand_core` 0.10 (EC), fallible, stateless.
-//! - [`ClosureRng`]: `rand_core` 0.6 (RSA key generation and signing),
-//!   infallible, with the error latch.  When `rsa` 0.10 is stable it moves to
-//!   the `rand_core` 0.10 infallible traits (keeping the latch and SplitMix64
-//!   fallback) and the 0.6 impl goes (`#11-closure-rng-rand-core-06-bridge`); [`TryClosureRng`] stays
-//!   for EC.  Any `rsa` version change also triggers a re-check of `#11-rsa-keygen-search-budget`: the
-//!   keygen floor and exponent-cap derivations depend on rsa 0.9's internals.
-
-use elliptic_curve::rand_core as rand_core10;
+//! The traits are fallible, so a seam failure is returned to the consumer,
+//! which stops (the RSA crate surfaces it as `rsa::Error::Rng`; the caller
+//! reads the original error back with [`TryClosureRng::take_error`]).  No
+//! operation runs on substitute bytes.
+//!
+//! **Draw budget.**  [`TryClosureRng::with_draw_budget`] bounds the number of
+//! draws: a draw past the budget fails without calling the seam.  The RSA key
+//! generator's prime search and the prime-factor recovery loop until a random
+//! candidate succeeds, so the budget is what makes them terminate on every
+//! input (the failed draw ends the consumer's loop through its error return).
+//! EC and RSA signing use the unbudgeted [`TryClosureRng::new`]: their draw
+//! counts are fixed by the algorithm.
 
 use crate::error::AlgorithmError;
 
-/// A `rand_core` 0.6 RNG over the VM's `fill_random` closure, for RSA (key generation and signing).
-///
-/// The 0.6 `fill_bytes` is infallible, so a closure error is captured and
-/// surfaced by [`Self::into_result`] **after** key generation.  Once the error
-/// is latched, the buffer is filled from a deterministic but *varying*
-/// SplitMix64 stream so the consumer's rejection-sampling loop still
-/// **terminates**, and the resulting key is discarded because `into_result`
-/// returns the captured error.
-///
-/// The `rand_core` 0.6 *impl* is what goes away with `rsa` 0.9 (see the removal
-/// statement on it); the type stays, since `rsa` 0.10 takes an infallible
-/// `rand_core` 0.10 `CryptoRng` and so still needs this latch / SplitMix64 /
-/// `into_result` workaround.  The EC path uses [`TryClosureRng`].
-///
-/// The fill must *vary* per call, not be constant: RSA's
-/// `RsaPrivateKey::new_with_exp` does iterative **prime search**, and a
-/// *constant* candidate never becomes prime, so a fixed fill would spin its
-/// loop forever (the entropy error would never surface). The SplitMix64
-/// stream feeds the prime search fresh candidates so it converges, then the
-/// key is discarded.
-pub(crate) struct ClosureRng<'a> {
-    fill: &'a mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
-    error: Option<AlgorithmError>,
-    /// SplitMix64 state for the post-error fallback fill (see the type doc).
-    fallback: u64,
+/// The one message of the exhausted-budget event (the adapter's own error and
+/// the [`RngFailure::DrawBudgetExhausted`] mapping of the callers).
+pub(crate) const DRAW_BUDGET_EXHAUSTED: &str = "the random-draw budget is exhausted";
+
+/// Why a [`TryClosureRng`] draw failed (the first failure, read back with
+/// [`TryClosureRng::take_error`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RngFailure {
+    /// The VM `fill_random` seam returned this error.
+    Seam(AlgorithmError),
+    /// The draw budget of [`TryClosureRng::with_draw_budget`] was exhausted.
+    DrawBudgetExhausted,
 }
 
-impl<'a> ClosureRng<'a> {
-    pub(crate) fn new(fill: &'a mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>) -> Self {
-        Self {
-            fill,
-            error: None,
-            fallback: 0,
-        }
-    }
-
-    /// The first captured `fill_random` error, if any, checked by the RSA
-    /// caller after key generation to reject a key built over failed entropy.
-    pub(crate) fn into_result(self) -> Result<(), AlgorithmError> {
-        match self.error {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    }
-}
-
-impl ClosureRng<'_> {
-    /// The infallible fill behind the `rand_core` 0.6 (RSA) impl: latches the
-    /// first closure error and keeps filling so the consumer terminates.
-    fn fill(&mut self, dest: &mut [u8]) {
-        if self.error.is_none() {
-            if let Err(e) = (self.fill)(dest) {
-                self.error = Some(e);
-            }
-        }
-        if self.error.is_some() {
-            // The entropy seam failed: emit a deterministic but *varying*
-            // SplitMix64 stream so the consumer's rejection sampling converges
-            // (RSA prime search needs fresh bytes per iteration — a constant
-            // fill would spin keygen forever). The key built over these bytes
-            // is discarded via `into_result`.
-            for chunk in dest.chunks_mut(8) {
-                self.fallback = self.fallback.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = self.fallback;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                z ^= z >> 31;
-                let bytes = z.to_le_bytes();
-                chunk.copy_from_slice(&bytes[..chunk.len()]);
-            }
-        }
-    }
-}
-
-/// `rand_core` 0.6 (RSA key generation and signing).  Exists only because
-/// `rsa`'s stable line (0.9) is still on the 0.6 generation.  When `rsa` 0.10 is
-/// stable (its `RsaPrivateKey::new_with_exp` / `sign_with_rng` take an infallible
-/// `rand_core` 0.10 `CryptoRng`, which `rand_core` blanket-implements only for
-/// `TryRng<Error = Infallible>`, so [`TryClosureRng`] cannot serve RSA),
-/// `ClosureRng` moves to the 0.10 infallible traits, keeping its error latch and
-/// SplitMix64 fallback; this 0.6 impl and the workspace `rand_core = "0.6"`
-/// dependency are then removed (`#11-closure-rng-rand-core-06-bridge`).
-impl rand_core::RngCore for ClosureRng<'_> {
-    fn next_u32(&mut self) -> u32 {
-        rand_core::impls::next_u32_via_fill(self)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        rand_core::impls::next_u64_via_fill(self)
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        self.fill(dest);
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill(dest);
-        Ok(())
-    }
-}
-
-impl rand_core::CryptoRng for ClosureRng<'_> {}
-
-/// A fallible `rand_core` 0.10 RNG over the VM's `fill_random` closure, for the
-/// EC key generators.  A closure failure is returned as-is (no latch, no
-/// fallback stream), so the caller's `?` propagates the original error.
+/// A fallible `rand_core` 0.10 RNG over the VM's `fill_random` closure.  A
+/// closure failure is returned as-is (no latch, no substitute stream), so an
+/// EC caller's `?` propagates the original error; the first failure is also
+/// kept for [`Self::take_error`], for consumers (the RSA crate) that flatten
+/// the RNG error into their own error type.
 pub(crate) struct TryClosureRng<'a> {
     fill: &'a mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+    /// The maximum number of draws, if budgeted.
+    budget: Option<u64>,
+    /// Draws attempted so far (each `try_fill_bytes` / `try_next_u32` /
+    /// `try_next_u64` call is one draw).
+    draws: u64,
+    /// The first failure, for [`Self::take_error`].
+    failure: Option<RngFailure>,
 }
 
 impl<'a> TryClosureRng<'a> {
+    /// An unbudgeted adapter (EC key generation, RSA signing).
     pub(crate) fn new(fill: &'a mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>) -> Self {
-        Self { fill }
+        Self {
+            fill,
+            budget: None,
+            draws: 0,
+            failure: None,
+        }
+    }
+
+    /// An adapter that allows at most `budget` draws: draw `budget + 1` fails
+    /// with [`RngFailure::DrawBudgetExhausted`] without calling the seam.
+    pub(crate) fn with_draw_budget(
+        fill: &'a mut dyn FnMut(&mut [u8]) -> Result<(), AlgorithmError>,
+        budget: u64,
+    ) -> Self {
+        Self {
+            budget: Some(budget),
+            ..Self::new(fill)
+        }
+    }
+
+    /// The first draw failure, if any (taken, so a second call returns `None`).
+    pub(crate) fn take_error(&mut self) -> Option<RngFailure> {
+        self.failure.take()
+    }
+
+    /// One draw: count it, enforce the budget, then call the seam.
+    fn draw(&mut self, dst: &mut [u8]) -> Result<(), AlgorithmError> {
+        self.draws = self.draws.saturating_add(1);
+        if self.budget.is_some_and(|budget| self.draws > budget) {
+            self.failure.get_or_insert(RngFailure::DrawBudgetExhausted);
+            return Err(AlgorithmError::Operation(DRAW_BUDGET_EXHAUSTED.to_string()));
+        }
+        (self.fill)(dst).inspect_err(|e| {
+            self.failure
+                .get_or_insert_with(|| RngFailure::Seam(e.clone()));
+        })
     }
 }
 
 /// `rand_core` 0.10 `TryRng` / `TryCryptoRng` only.  The infallible `Rng` /
 /// `CryptoRng` are blanket-implemented by `rand_core` solely for
 /// `Error = Infallible`, so they do **not** follow here: consumers must use
-/// the `try_*` entry points (e.g. `try_generate_from_rng`).
-impl rand_core10::TryRng for TryClosureRng<'_> {
+/// the `try_*` entry points (e.g. `try_generate_from_rng`, `sign_with_rng`).
+impl rand_core::TryRng for TryClosureRng<'_> {
     type Error = AlgorithmError;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        rand_core10::utils::next_word_via_fill(self)
+        rand_core::utils::next_word_via_fill(self)
     }
 
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        rand_core10::utils::next_word_via_fill(self)
+        rand_core::utils::next_word_via_fill(self)
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        (self.fill)(dst)
+        self.draw(dst)
     }
 }
 
-impl rand_core10::TryCryptoRng for TryClosureRng<'_> {}
+impl rand_core::TryCryptoRng for TryClosureRng<'_> {}

@@ -1,27 +1,26 @@
 //! RSA-OAEP encrypt / decrypt (WebCrypto §22.4.1 / §22.4.2, RFC 3447 §7.1
-//! RSAES-OAEP), on the **constant-time aws-lc-rs** (AWS-LC) backend.
+//! RSAES-OAEP), on the aws-lc-rs (AWS-LC) backend.
 //!
 //! Split from the `rsa`-crate signing / key-management backend ([`super`])
-//! because the OAEP op-set runs on aws-lc-rs rather than the `rsa` crate for
-//! two reasons:
+//! because the OAEP op-set runs on aws-lc-rs rather than the `rsa` crate:
+//! `decrypt` / `unwrapKey` is the private-key operation the Marvin attack
+//! targets — a chosen-ciphertext timing oracle a malicious same-origin script
+//! could use to recover a non-extractable private key.  rsa 0.10 hardens its
+//! private-key operations (crypto-bigint constant-time modexp, implicit
+//! rejection), but that is hardening, not a verified constant-time result
+//! (upstream left the side-channel evaluation as follow-up), while this
+//! backend is already in service.  Replacing the backend of the oracle needs
+//! positive evidence for the replacement, which does not exist yet, so the
+//! op-set stays here (`#11-rsa-oaep-backend-reunify` holds the re-evaluation;
+//! the source tripwire `tests::rsa::oaep::rsa_oaep_decryption_runs_on_constant_time_aws_lc_not_rsa_crate`
+//! forbids rsa-crate decryption).  This is the SOLE aws-lc-rs call site,
+//! isolated so a future swap touches only this file.  `encrypt` is a public-key
+//! op; it runs here so `encrypt` ↔ `decrypt` share one OAEP implementation
+//! (guaranteed interop).  The aws-lc-rs label is `Option<&[u8]>`, so
+//! WebCrypto's arbitrary-octet `RsaOaepParams.label` (§22.3) is carried as is.
 //!
-//! 1. **Constant-time decryption.**  `decrypt` / `unwrapKey` is the private-key
-//!    op RUSTSEC-2023-0071 (Marvin) targets — a chosen-ciphertext timing oracle
-//!    a malicious same-origin script could use to recover a non-extractable
-//!    private key.  aws-lc-rs (a FIPS-family BoringSSL fork) performs the
-//!    private-key exponentiation + OAEP unpadding in constant time; the pure-Rust
-//!    `rsa` crate carries Marvin on its decryption and ships no constant-time
-//!    decrypt ([`super::signing`]'s blinding has no rsa-crate *decryption*
-//!    analogue).  This is the SOLE aws-lc-rs call site, isolated so a future swap
-//!    back to a constant-time pure-Rust `rsa` (RustCrypto/RSA#390) touches only
-//!    this file.
-//! 2. **Arbitrary-byte labels.**  WebCrypto's `RsaOaepParams.label` (§22.3) is a
-//!    `BufferSource` (arbitrary octets); the `rsa` crate models the OAEP label as
-//!    a UTF-8 `String` (`rsa::Oaep.label: Option<String>`), so it cannot carry a
-//!    non-UTF-8 label.  aws-lc-rs takes `Option<&[u8]>`, so the whole OAEP op-set
-//!    is faithful (and `encrypt` ↔ `decrypt` share one OAEP implementation =
-//!    guaranteed interop).  `encrypt` is a public-key op (Marvin-safe on either
-//!    backend); it runs here only to share that implementation + the byte label.
+//! aws-lc-rs reads only two-prime private keys, so an RSA-OAEP key with more
+//! than two primes is rejected at import ([`super::import`], VM-defined).
 //!
 //! Both ops reconstruct the typed key from the canonical DER [`super`] stores
 //! ([`crate::key::KeyMaterial::Rsa`]) — the cross-backend bridge, so the split
@@ -75,10 +74,9 @@ pub(crate) fn oaep_encrypt(
 /// RSADP under the private half then OAEP-decode.  §22.4.2 step 1 (`[[type]]` must
 /// be private → InvalidAccessError) is enforced HERE via the stored PKCS#8 DER
 /// ([`rsa_private_der`] → `None` ⇒ InvalidAccessError on a public-only key), NOT
-/// in [`crate::ops::decrypt`] (name + usage only).  **The sole constant-time
-/// CT-bridge site** (see the module docs): malformed ciphertext / wrong label /
-/// wrong size → OperationError (aws-lc-rs returns Err; never a panic), so the
-/// Marvin chosen-ciphertext oracle the advisory warns about is closed.
+/// in [`crate::ops::decrypt`] (name + usage only).  **The sole RSA decryption
+/// site** (see the module docs): malformed ciphertext / wrong label / wrong
+/// size → OperationError (aws-lc-rs returns Err; never a panic).
 pub(crate) fn oaep_decrypt(
     key: &CryptoKeyData,
     hash: HashAlgorithm,

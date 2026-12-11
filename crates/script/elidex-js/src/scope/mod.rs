@@ -339,7 +339,7 @@ impl ScopeState {
     ///
     /// A formal parameter occupies exactly one positional argument slot,
     /// filled by the caller in source order. A simple `Identifier` param
-    /// names its slot directly via [`add_binding`]; a destructuring
+    /// names its slot directly via [`Self::add_binding`]; a destructuring
     /// (pattern) param has no single name for its slot, so this records a
     /// nameless [`BindingKind::Param`] placeholder. `resolve` allocates one
     /// local slot per placeholder, keeping subsequent simple params aligned

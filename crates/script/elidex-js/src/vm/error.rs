@@ -118,7 +118,7 @@ impl VmInner {
     /// stderr (the embedder-side channel is `#11-embedder-diagnostic-channel`);
     /// and a no-script reading of step 2's error information
     /// ([`Self::exception_text`]; its text format is VM-defined).  Step 7.1
-    /// ("set errorInfo[error] to null") is moot for a text-only stand-in: the
+    /// ("set errorInfo\[error\] to null") is moot for a text-only stand-in: the
     /// report carries no error object.  Missing:
     /// step 1 (`notHandled`), steps 3-5 (the running script, muted errors,
     /// `omitError`), step 6 (error reporting mode and the `ErrorEvent` fired

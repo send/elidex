@@ -48,10 +48,9 @@ never a delimiter -- the scan jumps past those) and calls `process` where
 the Appendix does: when a link or an image closes, over the delimiters
 inside it, and once more at the end of the block.
 
-The falsifier is the spec's own example list: `Emphasis and strong emphasis`
-Examples 350-481, vendored with the other inline sections and consumed by
-`plan_memo_selftest_conformance.py`, which requires one `<em>` per pair of
-length 1 and one `<strong>` per pair of length 2 in the html the spec prints.
+The reference is the spec's own example list: `Emphasis and strong emphasis`
+Examples 350-481: one `<em>` per pair of length 1 and one `<strong>` per pair
+of length 2 in the html the spec prints.
 """
 
 import unicodedata
@@ -111,12 +110,10 @@ category, which Unicode's stability policy does not freeze, so nothing promises
 a future Zs character lands below U+10000.  Every Zs character of UCD 13.0-16.0
 does (the highest is U+3000).  Enumerating all 0x110000 code points instead
 costs 0.09-0.14 s per module load (3.14 / 3.9, measured) against 0.005-0.008 s
-for the BMP, and the mutation proof loads the module set once per row, so the
-bound is kept and the fact is a CONTROL
-(`plan_memo_selftest_invariants.unicode_whitespace_class_control`): it asks the
-predicate of every code point under the running interpreter, so a Unicode
-version that puts a Zs character above the bound turns the self-test red
-rather than leaving that character out of the class in silence."""
+for the BMP, so the bound is kept.  A Unicode
+version that puts a Zs character above the bound would leave that character
+out of the class in silence; asking the predicate of every code point under
+the running interpreter is how to check it."""
 
 
 def _is_ws(ch):

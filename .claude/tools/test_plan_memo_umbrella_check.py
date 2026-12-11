@@ -1,60 +1,86 @@
-"""Wrapper that enters plan-memo-umbrella-check.py's self-test into the `tools` job.
+"""Smoke for plan-memo-umbrella-check.py: the checker runs, one known red, one known green.
 
-Contract: THE WRAPPER CONTRACT in scripts/python-suites.sh.
-  - names the command's file by path, as ONE string constant equal to its path
-    relative to this file's directory (CHECKER, step 3(b));
-  - runs it through sys.executable, no -I / -E / -S, with the process
-    environment inherited unchanged (a copy of os.environ that sets only the
-    non-regime key PYTHONDONTWRITEBYTECODE), so every regime key is untouched;
-  - asserts exit 0 AND a nonzero control count AND a nonzero mutant count, as
-    the self-test's own summary lines report them -- defence in depth: the
-    self-test has its own emptiness guard
-    (`plan_memo_selftest_controls.empty_registry_fails` makes an empty run
-    exit 1), and this wrapper does not rely on it;
-  - decodes the captured output as UTF-8 explicitly (`encoding="utf-8"`): the
-    checker writes UTF-8 whatever the locale, so a locale-derived decode
-    (under `LC_ALL=C PYTHONUTF8=0`, US-ASCII) dies on its first non-ASCII byte;
-  - stays offline (the checker reads only local files and builds tempdirs).
-`--mutants` runs the mutation proof as well as the controls.
+docs/plans/2026-12-tooling-review.md row A2 and §5 PR-3: the checker is an AI-side tool whose
+failures cannot reach the engine (tier (3)), so its old self-test (controls and mutants) was
+cut to this.  The fixtures are the base memo of the deleted self-test's case builder and its
+POSITIVE case "(cell) a `Deps` cell naming a row is still an edge" (`d9z="**7z**"`, the umbrella row).
+AI-guard: from <incidents: #506, #510>; review on 2027-03-09.
+
+A plain unittest member that runs the checker as a subprocess.  Facts it keeps from the old
+command-shaped contract in scripts/python-suites.sh:
+  - names the command's file by path, as ONE string constant (CHECKER);
+  - runs it through sys.executable, no -I / -E / -S, in a copy of os.environ that sets only
+    the non-regime key PYTHONDONTWRITEBYTECODE;
+  - decodes the output as UTF-8 explicitly (`encoding="utf-8"`);
+  - stays offline (the checker reads local files only; the memos are built in a tempdir).
 """
 
 import os
-import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 CHECKER = "plan-memo-umbrella-check.py"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# A minimal memo carrying every table schema the checker parses.  `@D9Z@` is the one cell a
+# case varies (the Deps cell of the umbrella row).
+MEMO = """# fixture
 
-def _tail(text, n=40):
-    return "\n".join(text.splitlines()[-n:])
+## §0.5 Spec citation table
+
+| ID | Citation | Anchor | Used by |
+|---|---|---|---|
+| [C1] | ECMA-262 §1 X | `#a` | — |
+
+## §4 Stubs
+
+| Site | Syntax | Emits | Observable | Tier | Slice |
+|---|---|---|---|---|---|
+| `x.rs` | `a` | nothing | none | T1 | 7z |
+
+## §5. Slice plan
+
+| # | Slice | Primary module(s) | Slot | Tier | Deps |
+|---|---|---|---|---|---|
+| **9z** | **UMBRELLA, not a terminal unit.** charter. | `a.rs` | — | T1 | @D9Z@ |
+| **7z** | Terminal. Acceptance: the probe must return 3. | `b.rs` | — | T1 | — |
+
+## §8. Slot ledger changes at landing
+
+| Slot | Why deferred | Trigger | Re-eval |
+|---|---|---|---|
+| `#11-zz-alpha` | **UMBRELLA, not a terminal unit.** why. | now | 2026-12-31 |
+| `#11-zz-beta` | Terminal. why. | now | 2026-12-31 |
+"""
 
 
-class PlanMemoUmbrellaCheckSelfTest(unittest.TestCase):
-    def test_self_test_with_mutants(self):
-        env = dict(os.environ)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        proc = subprocess.run(
-            [sys.executable, os.path.join(HERE, CHECKER), "--self-test", "--mutants"],
+def _run(deps):
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with tempfile.TemporaryDirectory() as d:
+        memo = os.path.join(d, "memo.md")
+        with open(memo, "w", encoding="utf-8") as f:
+            f.write(MEMO.replace("@D9Z@", deps) + "\n")
+        return subprocess.run(
+            [sys.executable, os.path.join(HERE, CHECKER), memo],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",
             env=env,
         )
-        out = proc.stdout
-        detail = "\n--- tail of output ---\n" + _tail(out)
-        self.assertEqual(proc.returncode, 0, "self-test exited %d%s" % (proc.returncode, detail))
-        controls = re.search(r"^(\d+) control\(s\):", out, re.M)
-        mutants = re.search(r"^(\d+) mutant\(s\), (\d+) survived, (\d+) crashed\.", out, re.M)
-        self.assertIsNotNone(controls, "no control summary line" + detail)
-        self.assertIsNotNone(mutants, "no mutant summary line" + detail)
-        self.assertGreater(int(controls.group(1)), 0, "zero controls ran" + detail)
-        self.assertGreater(int(mutants.group(1)), 0, "zero mutants ran" + detail)
-        self.assertEqual(
-            (mutants.group(2), mutants.group(3)), ("0", "0"), "mutant survived/crashed" + detail
-        )
+
+
+class PlanMemoUmbrellaCheckSmoke(unittest.TestCase):
+    def test_green_memo_exits_0(self):
+        proc = _run("—")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_red_memo_exits_1_and_names_the_violation(self):
+        proc = _run("**9z**")
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("umbrella row '9z' carries a Deps edge", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# Architecture: Tools (crawler, WPT, benchmarks)
+# Architecture: Tools (crawler, WPT, feature profiles, benchmarks)
 
 ## elidex-crawler
 
@@ -20,6 +20,15 @@
 - **run_test_suite()**: batch runner returning `Vec<WptTestResult>`.
 - **Built-in suites**: `suites::cascade::cascade_suite()` — 10 cascade/specificity/inheritance test cases.
 - **Dependencies**: elidex-html-parser, elidex-css, elidex-ecs, elidex-style, elidex-plugin, serde, serde_json.
+
+## elidex-feature-profiles
+
+- **What it checks**: every workspace member builds clean in each feature configuration it ships in. A row is (member × feature profile); each row runs `cargo clippy -p <member> <flags> -- -D warnings` and `cargo doc -p <member> --no-deps --document-private-items <flags>` with `RUSTDOCFLAGS=-D warnings` (lib + bin targets, so no dev-only feature is on). Design: `docs/plans/2026-11-per-profile-build-matrix-umbrella.md` (U0) and `docs/plans/2026-12-per-profile-build-matrix-pr-m1.md`.
+- **Declarations**: `[package.metadata.elidex.feature-profiles]` in a member's `Cargo.toml`, the only place rows are named. `profiles.<name>.features = [...]` declares a profile (row flags `--no-default-features --features <list>`); `test-only = [...]` names features enabled only from `[dev-dependencies]`. Any other key (here, or directly under `[package.metadata.elidex]`), a profile named `default` or `doc`, or a name that is not a feature of the member is red. Every member has the implicit `default` row.
+- **Doc rows**: one per member, rustdoc only, with every member feature some row enables for it plus its `test-only` features — so code gated on a test-only feature, or on a feature only another member's row turns on, is documented too.
+- **Reader** (`src/reader.rs`): `cargo tree --locked -p <member> <flags> -e normal,build --prefix none --format '{p}|{f}|'` per row on the host platform, parsed into package (name, version, source) → enabled features. Fail-closed: a cargo failure, a line outside the grammar, no output, or the row's member missing is red. Rows of one member whose whole resolves are equal run once; the other is reported `shared-with` it.
+- **Entry point**: `cargo run --locked -p elidex-feature-profiles`, no argument (no subset or report-only mode). Called by the `feature-profiles` job of `.github/workflows/ci.yml` (three OS, the gate) and by `mise run check-profiles` (host OS only, by hand; not part of `mise run ci`).
+- **Dependencies**: serde_json.
 
 ## Benchmarks (criterion)
 

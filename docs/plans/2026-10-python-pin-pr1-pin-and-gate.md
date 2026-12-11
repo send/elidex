@@ -1,5 +1,7 @@
 # PR-1 plan — pin, gate and provisioning (python-pin program, draft 1, 2026-11-04)
 
+> Amended 2026-12-10 by tooling review PR-5 (`docs/plans/2026-12-tooling-review.md` §5, user-approved PM 1668 (4)): the NM mutants are gone from `scripts/test_python_pin.py` and `scripts/test_tracked_tool_config.py` is a smoke; C0 and `CLAUSES_2_TO_5` are gone. Text below that describes them is history.
+
 ## §0 Status
 
 **Lane**: CI/tools. **Program**: the Python interpreter pin, umbrella `docs/plans/2026-10-python-pin-umbrella.md`

@@ -16,9 +16,7 @@ that directory, and nothing here knows what a memo is.
 That is a different subject from `plan_memo_memo.py`'s `Memo`, which is one
 document's block structure and lexing; it imports this module (`linked_files`
 / `unresolved_references` are its consumers of the resolver) and this one
-never imports it.  The controls are `plan_memo_selftest_cases_sibling.py`'s,
-carved on the same subject.
-"""
+never imports it."""
 
 import pathlib
 import re
@@ -66,13 +64,10 @@ def sibling_path(directory, dest):
           on all of them.  The stage is KEPT because it is the URL
           standard's own question, asked before the path question and
           answering it for the right reason, not because a case
-          exercises it; the two mutants that used to witness it (the
-          stage dropped, and the scheme read after decoding) are DELETED
-          as equivalent in `plan_memo_selftest_mutants.py` /
-          `_mutants_pr510.py`, each with that reasoning where the row
-          stood.  If you find a destination the scheme test refuses and
-          stage (c) admits, it belongs beside this stage as a control and
-          those rows come back with it;
+          exercises it; the two mutants that used to witness it (self-test removed in tooling review PR-3) (the
+          stage dropped, and the scheme read after decoding) were deleted
+          as equivalent.  If you find a destination the scheme test refuses
+          and stage (c) admits, it needs a test beside this stage;
       (b) percent-decode (`slice%20sib.md` is `slice sib.md`, as
           `<slice sib.md>` is) -- WHATWG URL §1.3 "Percent-encoded
           bytes", *percent-decode* on a string
