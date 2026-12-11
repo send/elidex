@@ -410,6 +410,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             // controls, including text inputs. Spec defect: for a hidden input
             // whose name matches "_charset_" ASCII case-insensitively, step 5.9
             // requires the encoding name. This branch copies fcs.value instead.
+            // `#11-form-entry-hidden-charset`
             //
             // This is the LIVE value, NOT the `value` content attribute / the
             // default-mode IDL getter.  For a control dirtied in a value-mode

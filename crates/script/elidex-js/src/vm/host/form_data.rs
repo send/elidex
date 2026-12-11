@@ -35,6 +35,7 @@
 //!   For a form wrapper, this VM collects entries via
 //!   [`elidex_form::collect_form_data`]. Spec defect: the constructor omits
 //!   the `formdata` event required by HTML §4.10.22.4 step 7.
+//!   `#11-formdata-constructor-formdata-event`
 //!   VM-defined deviations: explicit null and non-form objects produce an
 //!   empty list, and the VM ignores the second argument.
 //! - `.append(name, value, filename?)` /

@@ -489,6 +489,7 @@ fn native_form_submit(
 ///    Spec defect: HTML §4.10.22.3 step 7 passes the submitter to entry-list
 ///    construction. This call passes only the form, so an eligible named
 ///    submit button's entry is missing from the event payload.
+///    `#11-form-requestsubmit-submitter-entry`
 /// 6. Dispatch non-cancelable `formdata` event with the FormData.
 ///
 /// Navigation / network submission deferred to slot
