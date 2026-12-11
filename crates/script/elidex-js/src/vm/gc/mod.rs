@@ -40,6 +40,8 @@
 mod collect;
 #[cfg(feature = "engine")]
 mod keepalive;
+#[cfg(feature = "engine")]
+mod prune;
 mod roots;
 mod sweep;
 mod trace;
