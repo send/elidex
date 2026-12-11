@@ -243,15 +243,20 @@ impl VmInner {
     /// `drain_tasks` runs one after each task; the following `drain_microtasks`
     /// is the checkpoint when no task ran).
     ///
-    /// Timers are skipped once the worker's closing flag is set: a timer firing
-    /// is a task the closed event loop discards (HTML
-    /// `dom-workerglobalscope-closing`: "timers stop firing").
+    /// Once the worker's closing flag is set, timers and the network tick are
+    /// skipped: a timer firing and a fetch / WebSocket / EventSource delivery
+    /// are tasks the closed event loop discards (HTML
+    /// `dom-workerglobalscope-closing`: "timers stop firing, notifications for
+    /// all pending background operations are dropped"). Tasks queued after the
+    /// flag never enter the queue (`queue_task`). The service-worker realm never
+    /// sets the flag.
     pub(crate) fn pump_once(&mut self) {
         self.drain_tasks();
         self.drain_microtasks();
-        if !self.worker_close_requested {
-            self.drain_timers(std::time::Instant::now());
+        if self.worker_close_requested {
+            return;
         }
+        self.drain_timers(std::time::Instant::now());
         self.tick_network();
     }
 }
