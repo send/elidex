@@ -35,9 +35,10 @@ use crate::rng::{RngFailure, TryClosureRng, DRAW_BUDGET_EXHAUSTED};
 
 mod components;
 use components::{
-    b64, check_prime_bit_lengths, component_octets, crt_values, decode_public_pair,
+    b64, check_prime_bit_lengths, component_octets, crt_mismatch, crt_values, decode_public_pair,
     decode_rsa_pkcs8, decode_rsa_spki, decode_uint, encode_rsa_pkcs8, exceeds_max_prime_count,
-    private_key_from_parts, public_key_from_parts, CrtValues, DecodeError, PrivateParts,
+    private_key_from_parts, public_key_from_parts, CrtValues, DecodeError, OtherPrime,
+    PrivateParts,
 };
 
 pub(crate) mod recover;
@@ -186,8 +187,8 @@ pub(crate) fn import(
         (KeyFormat::Pkcs8, KeyData::Raw(der)) => {
             // §20.9.4 pkcs8: a private-only format.
             validate_import_usages(variant, KeyType::Private, &usages)?;
-            let privkey = parse_pkcs8(&der)?;
-            private_imported(&privkey, &private_crt(&privkey)?)?
+            let (privkey, crt) = parse_pkcs8(&der)?;
+            private_imported(&privkey, &crt)?
         }
         (KeyFormat::Jwk, KeyData::Jwk(jwk)) => {
             import_jwk(variant, hash, extractable, &usages, &jwk, fill_random)?
@@ -268,15 +269,59 @@ fn parse_spki(der: &[u8]) -> Result<PublicKey, AlgorithmError> {
 }
 
 /// Parse a PKCS#8 PrivateKeyInfo (WebCrypto §20.9.4 pkcs8 steps 2–6): the
-/// [`decode_rsa_pkcs8`] seam checks the rsaEncryption OID + NULL parameters,
-/// decodes the (two- or multi-prime) RSAPrivateKey and applies the
+/// shared [`private_key_from_pkcs8`] decodes (OID + NULL parameters, the
+/// two- or multi-prime RSAPrivateKey, the
 /// [`MAX_RSA_IMPORT_MODULUS_BITS`] ceiling (NotSupported) before any other
-/// component is decoded; [`private_key_from_parts`] validates the key (step 6,
-/// DataError).
-fn parse_pkcs8(der: &[u8]) -> Result<PrivateKey, AlgorithmError> {
-    let parts =
-        decode_rsa_pkcs8(der).map_err(|err| decode_error(err, "invalid PKCS#8 RSA private key"))?;
-    private_key_from_parts(parts).map_err(|_| data("invalid PKCS#8 RSA private key"))
+/// component is decoded), builds and validates the key, and compares the
+/// DER's CRT fields with the computed ones (step 6, DataError); the failures
+/// are mapped here to their import classes.  Returns the key and its CRT
+/// values, computed once.
+fn parse_pkcs8(der: &[u8]) -> Result<(PrivateKey, CrtValues), AlgorithmError> {
+    private_key_from_pkcs8(der).map_err(|err| match err {
+        Pkcs8Error::Decode(err) => decode_error(err, "invalid PKCS#8 RSA private key"),
+        Pkcs8Error::Key => data("invalid PKCS#8 RSA private key"),
+        Pkcs8Error::NoCrt => data("RSA private key cannot be encoded"),
+        Pkcs8Error::Inconsistent(field) => data_owned(format!(
+            "PKCS#8 '{field}' is inconsistent with the RSA private key"
+        )),
+    })
+}
+
+/// Why [`private_key_from_pkcs8`] failed; each caller maps it to its own class
+/// (import → DataError / NotSupported, op-time reconstruction → OperationError).
+enum Pkcs8Error {
+    /// The DER decode ([`decode_rsa_pkcs8`]).
+    Decode(DecodeError),
+    /// The crate rejected the components.
+    Key,
+    /// A CRT value does not exist for the key ([`crt_values`] is `None`).
+    NoCrt,
+    /// The named CRT field of the DER disagrees with the one computed from the
+    /// key ([`crt_mismatch`]).
+    Inconsistent(&'static str),
+}
+
+/// The one decode of a PKCS#8 RSA private key into a typed key, for the
+/// pkcs8 import and [`reconstruct_private`] (the sole caller of
+/// [`decode_rsa_pkcs8`]): decode, build the key
+/// ([`private_key_from_parts`]), compute its CRT values ([`crt_values`]), then
+/// compare the CRT fields the DER supplied with them ([`crt_mismatch`], the
+/// predicate the JWK import also uses).  WebCrypto §20.9.4 pkcs8 step 6: an
+/// RSAPrivateKey that "is not a valid RSA private key according to
+/// [RFC3447]" is a DataError.  RFC 3447 §3.2 states the validity of the
+/// second representation by the congruences on dP / dQ / qInv / t_i, and
+/// §A.1.2 defines the fields; that a disagreeing field is "not valid" (and
+/// that `d_i` is compared with its §A.1.2 value) is VM-defined, matching the
+/// JWK import.  The comparison needs the built key, so it follows the crate.
+/// Returns the key and the computed CRT values.
+fn private_key_from_pkcs8(der: &[u8]) -> Result<(PrivateKey, CrtValues), Pkcs8Error> {
+    let (parts, supplied) = decode_rsa_pkcs8(der).map_err(Pkcs8Error::Decode)?;
+    let privkey = private_key_from_parts(parts).map_err(|_| Pkcs8Error::Key)?;
+    let computed = crt_values(&privkey).ok_or(Pkcs8Error::NoCrt)?;
+    match crt_mismatch(&supplied, &computed) {
+        Some(field) => Err(Pkcs8Error::Inconsistent(field)),
+        None => Ok((privkey, computed)),
+    }
 }
 
 /// Build the [`Imported`] facts for a public key: the canonical SPKI DER +
@@ -588,14 +633,16 @@ fn reconstruct_public(key: &CryptoKeyData) -> Result<PublicKey, AlgorithmError> 
     public_key_from_parts(n, e).map_err(|()| key_inaccessible())
 }
 
-/// Reconstruct the typed `PrivateKey` from a key's stored canonical PKCS#8
-/// DER (export / sign), through the same decode seam and construction as the
-/// pkcs8 import (so a multi-prime or unbalanced key rebuilds as it was
-/// imported; the primes are stored, so nothing is recovered here).  Requires
-/// `[[type]]` = private (InvalidAccessError).
-fn reconstruct_private(key: &CryptoKeyData) -> Result<PrivateKey, AlgorithmError> {
-    let parts = decode_rsa_pkcs8(rsa_private_der(key)?).map_err(|_| key_inaccessible())?;
-    private_key_from_parts(parts).map_err(|_| key_inaccessible())
+/// Reconstruct the typed `PrivateKey` and its CRT values from a key's stored
+/// canonical PKCS#8 DER (export / sign), through the same
+/// [`private_key_from_pkcs8`] as the pkcs8 import (so a multi-prime or
+/// unbalanced key rebuilds as it was imported; the primes are stored, so
+/// nothing is recovered here).  The stored form is written from the computed
+/// CRT values, so the comparison always passes; any failure is the key
+/// material being inaccessible.  Export uses the returned values, signing
+/// discards them.  Requires `[[type]]` = private (InvalidAccessError).
+fn reconstruct_private(key: &CryptoKeyData) -> Result<(PrivateKey, CrtValues), AlgorithmError> {
+    private_key_from_pkcs8(rsa_private_der(key)?).map_err(|_| key_inaccessible())
 }
 
 /// The single mapping of an rsa crate error from an operation that drew from

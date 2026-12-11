@@ -16,6 +16,7 @@
 //! - `keygen` — generateKey shape / usage-split / WebIDL member order /
 //!   modulus ceiling / entropy + DoS bounds.
 //! - `measure` — `#[ignore]` measurement harness for the migration plan's §6 (M-a..M-d).
+//! - `crt_consistency` — the pkcs8 CRT-field consistency, one predicate with the JWK (D7, delta 5).
 //! - `fixtures` — fixed keys (and a small DER writer) for `import_shapes`.
 //! - `import_shapes` — the key shapes rsa 0.10 cannot generate (512 bit,
 //!   unbalanced, multi-prime), the CRT-less JWK recovery, and the decode bounds.
@@ -37,6 +38,7 @@ use crate::key::{KeyAlgorithm, KeyMaterial, KeyType, KeyUsage};
 use crate::ops::{generate_key, import_key, ExportedKey, GeneratedKey, KeyData, KeyFormat};
 use crate::{normalize, CryptoKeyData, JsonWebKey, NormalizedAlgorithm, Operation, RawAlgorithm};
 
+mod crt_consistency;
 mod fixtures;
 mod import_shapes;
 mod keygen;

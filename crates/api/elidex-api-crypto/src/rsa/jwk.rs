@@ -172,38 +172,42 @@ fn jwk_primes(
 /// Validate the JWK's supplied CRT members against the values recomputed from
 /// the key (RFC 7518 §6.3.2.4–.7): `dp` / `dq` / `qi`, and each `oth` entry's
 /// `d` / `t` — present but inconsistent → DataError (the key material is
-/// malformed; do not silently repair it).  A CRT-less JWK (primes recovered)
-/// has nothing to compare.  Compared as numbers (crypto-bigint comparison is precision-independent).
+/// malformed; do not silently repair it).  The members are decoded into the
+/// same [`CrtValues`] shape the pkcs8 import supplies and compared by the one
+/// predicate, [`crt_mismatch`].  A CRT-less JWK (primes recovered) has nothing
+/// to compare.  The JWK's `oth` `r` is the prime already used to build the
+/// key, so the computed one stands in for it.
 // `dp` / `dq` are the canonical RFC 7518 CRT-exponent member names — renaming
 // them to satisfy `similar_names` would obscure the spec mapping.
 #[allow(clippy::similar_names)]
 fn validate_jwk_crt(
     jwk: &JsonWebKey,
-    crt: &CrtValues,
+    computed: &CrtValues,
     max_octets: usize,
 ) -> Result<(), AlgorithmError> {
     if jwk.dp.is_none() {
         return Ok(());
     }
-    let same = |member: Option<&str>, name: &str, expected: &BoxedUint| {
-        let supplied = decode_component(member, name, max_octets)?;
-        if supplied == *expected {
-            Ok(())
-        } else {
-            Err(data_owned(format!(
-                "JWK '{name}' is inconsistent with the RSA private key"
-            )))
-        }
-    };
-    same(jwk.dp.as_deref(), "dp", &crt.dp)?;
-    same(jwk.dq.as_deref(), "dq", &crt.dq)?;
-    same(jwk.qi.as_deref(), "qi", &crt.qi)?;
+    let member = |value: Option<&str>, name: &str| decode_component(value, name, max_octets);
+    let dp = member(jwk.dp.as_deref(), "dp")?;
+    let dq = member(jwk.dq.as_deref(), "dq")?;
+    let qi = member(jwk.qi.as_deref(), "qi")?;
     let oth = jwk.oth.as_deref().unwrap_or_default();
-    for (info, other) in oth.iter().zip(&crt.others) {
-        same(info.d.as_deref(), "oth.d", &other.d)?;
-        same(info.t.as_deref(), "oth.t", &other.t)?;
+    let mut others = Vec::with_capacity(oth.len());
+    for (info, c) in oth.iter().zip(&computed.others) {
+        others.push(OtherPrime {
+            r: c.r.clone(),
+            d: member(info.d.as_deref(), "oth.d")?,
+            t: member(info.t.as_deref(), "oth.t")?,
+        });
     }
-    Ok(())
+    let supplied = CrtValues { dp, dq, qi, others };
+    match crt_mismatch(&supplied, computed) {
+        None => Ok(()),
+        Some(name) => Err(data_owned(format!(
+            "JWK '{name}' is inconsistent with the RSA private key"
+        ))),
+    }
 }
 
 /// Build the RSA `jwk` (WebCrypto §20.9.5 / §21.4.5 jwk): `kty`="RSA", `n` /
@@ -234,9 +238,8 @@ pub(super) fn export_jwk(
             })
         }
         KeyType::Private => {
-            let privkey = reconstruct_private(key)?;
+            let (privkey, crt) = reconstruct_private(key)?;
             let primes = privkey.primes();
-            let crt = crt_values(&privkey).ok_or_else(key_inaccessible)?;
             let oth = (!crt.others.is_empty()).then(|| {
                 crt.others
                     .iter()

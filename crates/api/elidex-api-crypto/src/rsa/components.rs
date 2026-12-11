@@ -57,9 +57,14 @@ pub(super) struct PrivateParts {
     pub(super) primes: Vec<BoxedUint>,
 }
 
-/// The CRT values of a private key (RFC 3447 §3.2): `dp` / `dq` / `qi` for
-/// the first two primes, and `(r_i, d_i, t_i)` for each additional prime
-/// (`d_i = d mod (r_i − 1)`, `t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i`).
+/// The CRT values of a private key: `dp` / `dq` / `qi` for the first two
+/// primes, and `(r_i, d_i, t_i)` for each additional prime.  The closed forms
+/// `d_i = d mod (r_i − 1)` and `t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i` are the
+/// field definitions of RFC 3447 §A.1.2 (`exponent` and `coefficient` of an
+/// OtherPrimeInfo; §3.2 gives only the congruences and no bound on `d_i`);
+/// the values are valid (§3.2) when they satisfy those congruences.  The same
+/// shape holds the values a pkcs8 / JWK supplies and the values computed from
+/// the key ([`crt_mismatch`] compares the two).
 pub(super) struct CrtValues {
     pub(super) dp: BoxedUint,
     pub(super) dq: BoxedUint,
@@ -72,6 +77,59 @@ pub(super) struct OtherPrime {
     pub(super) r: BoxedUint,
     pub(super) d: BoxedUint,
     pub(super) t: BoxedUint,
+}
+
+/// The member names [`crt_mismatch`] returns for the additional primes' `d_i`
+/// and `t_i`, one per entry up to the prime cap minus two (VM-defined text:
+/// neither WebCrypto nor the RFCs name them; a larger index, were the cap
+/// raised, falls back to a name without the index).
+const OTH_D_NAMES: [&str; 6] = [
+    "oth[0].d", "oth[1].d", "oth[2].d", "oth[3].d", "oth[4].d", "oth[5].d",
+];
+const OTH_T_NAMES: [&str; 6] = [
+    "oth[0].t", "oth[1].t", "oth[2].t", "oth[3].t", "oth[4].t", "oth[5].t",
+];
+
+/// The one predicate for the CRT values a key's encoding supplies (a pkcs8
+/// RSAPrivateKey's exponent1 / exponent2 / coefficient and OtherPrimeInfos, a
+/// JWK's `dp` / `dq` / `qi` / `oth`) against the values computed from the key
+/// ([`crt_values`]): the name of the first field that differs, `None` when
+/// they all agree.  Numeric comparison, independent of precision; the order is
+/// `dp`, `dq`, `qi`, then each additional prime's `d_i` and `t_i`.  `r_i` is
+/// not compared (it is the prime the key was built from).
+///
+/// Spec: webcrypto-2 import-key pkcs8 step 6 throws a DataError when the
+/// RSAPrivateKey "is not a valid RSA private key according to [RFC3447]".
+/// RFC 3447 §3.2 gives `dP`, `dQ`, `qInv` and `t_i` by congruences that fix
+/// each one uniquely below its modulus, and §A.1.2 defines the fields as
+/// `d mod (p − 1)`, `d mod (q − 1)`, `q^−1 mod p`, `d_i = d mod (r_i − 1)` and
+/// `t_i = (r_1 ⋯ r_{i−1})^−1 mod r_i`.  Whether a key whose `(n, d)` is valid
+/// but whose second-representation fields disagree is "not valid" is not
+/// decided by the text; that such a key is a DataError (and `d_i` is compared
+/// against the §A.1.2 value although §3.2 does not bound it) is VM-defined,
+/// shared by pkcs8 and JWK (one issue, one way).  The returned names are
+/// VM-defined message text.
+pub(super) fn crt_mismatch(supplied: &CrtValues, computed: &CrtValues) -> Option<&'static str> {
+    if supplied.dp != computed.dp {
+        return Some("dp");
+    }
+    if supplied.dq != computed.dq {
+        return Some("dq");
+    }
+    if supplied.qi != computed.qi {
+        return Some("qi");
+    }
+    for (i, (s, c)) in supplied.others.iter().zip(&computed.others).enumerate() {
+        if s.d != c.d {
+            return Some(OTH_D_NAMES.get(i).copied().unwrap_or("oth.d"));
+        }
+        if s.t != c.t {
+            return Some(OTH_T_NAMES.get(i).copied().unwrap_or("oth.t"));
+        }
+    }
+    // A supplied list of a different length cannot occur (both are built from
+    // the same primes), but is a mismatch if it ever does.
+    (supplied.others.len() != computed.others.len()).then_some("oth")
 }
 
 /// Why a component decode rejected its input.
@@ -140,12 +198,13 @@ pub(super) fn exceeds_max_pub_exponent(e: &[u8]) -> bool {
         || e.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b)) > PublicKey::MAX_PUB_EXPONENT
 }
 
-/// Reject a public exponent above the rsa crate's cap (2^33 − 1,
-/// [`exceeds_max_pub_exponent`]) as a NotSupported capability boundary, rather
-/// than letting `PublicKey::new_with_size_limits` surface it as a generic
-/// DataError.  WebCrypto / JWA accept any valid `Base64urlUInt` `e`, but the
-/// rsa crate caps it (every real key uses e=65537 ≪ 2^33), so an over-cap `e`
-/// is an unsupported capability, not malformed material.  All three import
+/// Reject a public exponent above the rsa crate's cap ([`exceeds_max_pub_exponent`])
+/// as a NotSupported capability boundary, rather than letting
+/// `PublicKey::new_with_size_limits` surface it as a generic DataError.  The
+/// cap (2^33 − 1, the crate's `MAX_PUB_EXPONENT`) and the NotSupported class
+/// are VM-defined: WebCrypto / JWA accept any valid `Base64urlUInt` `e`, but
+/// the rsa crate caps it (every real key uses e=65537 ≪ 2^33), so this engine
+/// treats an over-cap `e` as an unsupported capability, not malformed material.  All three import
 /// formats (spki, pkcs8, jwk) run it on the exponent octets before the value is
 /// read, so they agree: an over-cap exponent is NotSupported in each (the
 /// pkcs8 path used to leave it to the crate's DataError).
@@ -249,7 +308,8 @@ pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), Deco
 }
 
 /// Decode a PKCS#8 PrivateKeyInfo holding an RSA private key (two-prime or
-/// multi-prime) into its components.  WebCrypto §20.9.4 pkcs8 **steps 2–3**
+/// multi-prime) into its components and the CRT values the DER supplies.
+/// WebCrypto §20.9.4 pkcs8 **steps 2–3**
 /// (parse the PrivateKeyInfo; the rsaEncryption parameters are NULL per
 /// RFC 3447 Appendix A.1, so another value is a parse error), **step 4** (the
 /// OID must be rsaEncryption — rsa 0.10's own decode also admits
@@ -258,12 +318,15 @@ pub(super) fn decode_rsa_spki(der: &[u8]) -> Result<(BoxedUint, BoxedUint), Deco
 /// presence of otherPrimeInfos).  The modulus cap is checked before the other
 /// components are decoded.  Then the prime count (2 + otherPrimeInfos) is
 /// capped (`TooManyPrimes` → NotSupported) before `d` and the primes are
-/// decoded, and after decoding the primes' bit lengths are pre-checked against
-/// n (`PrimesTooLong` → DataError), in that order.  `reconstruct_private`
-/// shares this decode.  The CRT fields of the DER (exponent1/2,
-/// coefficient, the other primes' exponent / coefficient) are not read: the
-/// key is rebuilt from n / e / d / primes and its CRT values recomputed.
-pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> {
+/// decoded; then the CRT fields (exponent1, exponent2, coefficient and each
+/// OtherPrimeInfo's exponent / coefficient, RFC 3447 §A.1.2) are read at the
+/// same bound as the other components, the octet length of `n` (not of the
+/// field's prime, so the bound depends only on the public `n`); and after
+/// decoding the primes' bit lengths are pre-checked against n
+/// (`PrimesTooLong` → DataError), in that order.  The fields are only *read*
+/// here: [`super::private_key_from_pkcs8`] compares them with the values
+/// computed from the built key ([`crt_mismatch`]), the only caller.
+pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<(PrivateParts, CrtValues), DecodeError> {
     let info = PrivateKeyInfoRef::from_der(der).map_err(|_| DecodeError::Malformed)?;
     if info.algorithm.oid != pkcs1::ALGORITHM_OID {
         return Err(DecodeError::Malformed);
@@ -298,10 +361,33 @@ pub(super) fn decode_rsa_pkcs8(der: &[u8]) -> Result<PrivateParts, DecodeError> 
         .into_iter()
         .collect::<Result<Vec<_>, ()>>()
         .map_err(|()| DecodeError::Malformed)?;
+    // The CRT fields, after the count cap and before the pre-check.
+    let field = |u: &UintRef<'_>| uint(u).map_err(|()| DecodeError::Malformed);
+    let (dp, dq, qi) = (
+        field(&key.exponent1)?,
+        field(&key.exponent2)?,
+        field(&key.coefficient)?,
+    );
+    let mut supplied_others = Vec::with_capacity(others);
+    if let Some(infos) = &key.other_prime_infos {
+        for (info, r) in infos.iter().zip(primes.iter().skip(2)) {
+            supplied_others.push(OtherPrime {
+                r: r.clone(),
+                d: field(&info.exponent)?,
+                t: field(&info.coefficient)?,
+            });
+        }
+    }
     if !check_prime_bit_lengths(&n, &primes) {
         return Err(DecodeError::PrimesTooLong);
     }
-    Ok(PrivateParts { n, e, d, primes })
+    let supplied = CrtValues {
+        dp,
+        dq,
+        qi,
+        others: supplied_others,
+    };
+    Ok((PrivateParts { n, e, d, primes }, supplied))
 }
 
 /// The public key `(n, e)` at the elidex import range:

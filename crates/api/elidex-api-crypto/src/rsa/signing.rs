@@ -79,7 +79,7 @@ where
 {
     // §20.9.1 / §21.4.1 step 1: the key must be private (reconstruct from the
     // stored PKCS#8 DER, InvalidAccessError if public).
-    let privkey = reconstruct_private(key)?;
+    let (privkey, _crt) = reconstruct_private(key)?;
     let digest = hash.digest(message);
     let mut rng = TryClosureRng::new(&mut fill_random);
     match variant {
