@@ -1,6 +1,6 @@
 # WebCrypto の操作を in parallel にする — umbrella plan
 
-Status: **draft 2** (2026-12-11)。base `61a8f960` (origin/main、rsa 0.10 移行 #934 の着地後)。slot `#11-webcrypto-ops-not-in-parallel` (PM 1702)、
+Status: **draft 3: PM 1711** (2026-12-11)。base `61a8f960` (origin/main、rsa 0.10 移行 #934 の着地後)。slot `#11-webcrypto-ops-not-in-parallel` (PM 1702)、
 範囲は PM 1706 (user 承認) の 5 項目。この memo は **umbrella** で、構造・境界・切り方だけを決める。実装の細部は per-PR plan が決め、
 各 per-PR plan は実装前に `/elidex-plan-review` を通す (CLAUDE.md「Edge-dense work」)。次の gate: architect の差分の再 review
 (`.claude/skills/architect/SKILL.md` §4) → `/elidex-plan-review`。
@@ -17,6 +17,11 @@ draft 1 (`b88ffc18`) からの変更 (切り方・順序・最終形は変えて
   `teardown_document` が guard なしで bind する slot の受け手は PR-0。
 - **PM 1710**: wasm の storage が bracket をまたいで失われる欠陥 (F2 の兄弟) の受け手も PR-0。PR-0 の条件 4 つ (§5 PR-0)。
 - **scout の結果** (§9 の 1〜5 を解消、§1.2 の F2・F3・F7〜F9 と各 PR に反映)。
+
+draft 3 (draft 2 `9c3b3648` = architect PASS からの変更。切り方・順序・最終形は変えていない):
+
+- **PM 1711**: §7 Q6 は (A)。PR-2 は破棄された document の task を **すべての** task queue から捨てる (Cache / IDB / FileReader の
+  完了を含む)。`timer_queue` も PR-2 の範囲に入り、同じ破棄の処理で捨てる (別の slot は立てない)。PR-0 の分割の条件 (§5)。
 
 根拠の段の書き方: 決定の行末に **[仕様]** / **[設計原則: <原則名>]** / **[測定]** / **[VM-defined]** を付ける。仕様が沈黙している点は
 「仕様は沈黙」と書き、VM が決めた値・挙動は VM-defined と書く。既存ブラウザの振る舞い・構造はこの memo のどの決定の根拠にもしていない。
@@ -179,7 +184,9 @@ Web Cryptography API §14.3 の全メソッドは「Return promise and perform t
 ## §3. Spec coverage map
 
 引用は 2026-12-11 に `.claude/tools/webref` で引いた (`heading webcrypto 14`、`body webcrypto subtlecrypto-interface`、
-`body html queuing-tasks`、`body html destroying-documents`、`body html definitions-3`、`body html parallelism`、
+`body html queuing-tasks`、`body html destroying-documents`、`body html destroy-a-document`、`body html unloading-documents`、
+`body html unloading-document-cleanup-steps`、`body html timers`、`body html map-of-active-timers`、`body html fully-active`、
+`body html definitions-3`、`body html parallelism`、
 `body webcrypto security-implementers`、`dfn html 'terminate a worker'`)。
 
 「in parallel」を持つメソッドは §14.3.1〜§14.3.12 の 12 個すべて (verified 2026-12-11 via
@@ -209,11 +216,13 @@ Step 欄は「S の最後 / P の範囲 / T の範囲」を仕様の step 番号
 | WHATWG HTML §8.1.7.1 Definitions | — | task は document が null か fully active の時だけ runnable。task source は queue に coalesce してよい | 既存の単一の queue (`pending_tasks`) | ✓ | no |
 | WHATWG HTML §8.1.7.2 Queuing tasks | queue a global task 1–3 | global が Window → task の document = associated Document / それ以外 → null | settle の task の document (U-D6) | ✓ | no |
 | WHATWG HTML §8.1.7.3 Processing model | 2.1–2.6 と task の後の checkpoint | 最初の runnable な task を 1 つ実行 | `drain_tasks` (既存。task ごとに checkpoint) | ✓ | no |
-| WHATWG HTML §7.5.10 Destroying documents | destroy a document step 5 | その document の task を走らせずに取り除く | `teardown_document` で表と queue の crypto task を捨てる (U-D6 の L2) | ✓ | no |
+| WHATWG HTML §7.5.10 Destroying documents | destroy a document step 3–5 | step 3 で salvageable を false にし、step 4 で unloading document cleanup steps を走らせ、step 5 でその document の task を **すべて** 走らせずに取り除く | `teardown_document` の破棄の処理 (PR-2): 表を空にし、queue からその document の task をすべて捨て (crypto / Cache / IDB / FileReader ほか)、`timer_queue` を空にする (U-D6 の L2、PM 1711) | ✓ | no |
+| WHATWG HTML §7.5.9 Unloading documents | unloading document cleanup steps 5.1–5.2 | salvageable が false (破棄では step 3 により常に) → map of active timers を clear | 同じ破棄の処理で `timer_queue` を空にする (PR-2) | ✓ | no |
+| WHATWG HTML §8.7 Timers | run steps after a timeout 4.1 | Window の timer は associated Document が fully active である時間だけ待つ (破棄された document は fully active に戻らない) → 期限の来ていない timer は発火しない | `timer_queue` を空にすることで、まだ queue されていない timer の task も作られない (PR-2) | ✓ | no |
 | WHATWG HTML §7.3.3 Fully active documents | — | fully active の定義 | 既存の述語 `window_has_fully_active_document` (単一文書 model では常に真) | ✓ | no |
 | WHATWG HTML §10.2.4 Processing model | terminate a worker | worker の終了で task は捨てられる | worker VM の drop で取り消し (U-D6 の L4) | ✓ | no |
 
-**Breadth**: K=2 specs、M=22 entries (verified 2026-12-11 via `python3 .claude/skills/elidex-plan-review/preflight.py` の total entries)。
+**Breadth**: K=2 specs、M=24 entries (verified 2026-12-11 via `python3 .claude/skills/elidex-plan-review/preflight.py` の total entries)。
 **Split decision**: M≥20 → 分割推奨。この memo は umbrella で、§5 の 6 PR に分割する (単一 PR の主張はしない)。PR-5 (fetch の完了)
 が触る仕様の節 (Fetch の task の queue) はこの表に入れていない — PR-5 の plan が自分の coverage map を持つ。
 
@@ -229,8 +238,8 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は空欄
   (`crates/script/elidex-js/src/vm/host/structured_clone.rs:772` の `.cloned()`) は鍵の状態の型が `Arc` になると共有に変わる — 露出の増減なし
   (鍵は不変)。(iii) fetch の完了が poll で拾われること (F4)。PR-2 の後は「合図で起きる完了 (crypto)」と「poll で拾う完了 (fetch)」が並ぶので、
   **PR-5 が fetch の完了を同じ合図に寄せる** (PM 1708。別の slot は立てない)。(iv) dedicated worker の loop が task を drain しない
-  こと (F8) は umbrella の外の PR が先に直す (PM 1709)。(v) `teardown_document` が queue と timer を捨てないこと (F7) — task の側は
-  PR-2 が L2 で扱い、範囲は §7 Q6。
+  こと (F8) は umbrella の外の PR が先に直す (PM 1709)。(v) `teardown_document` が queue と timer を捨てないこと (F7) — task も
+  timer も PR-2 が L2 の同じ破棄の処理で扱う (PM 1711、§7 Q6)。
 
 ---
 
@@ -294,9 +303,12 @@ verify・digest・deriveBits・unwrapKey の T の最後の step 番号は空欄
     参照がある限り使える object]**
   - **L2 文書の破棄 (`teardown_document`)**: Promise は settle しない。表を空にし、queue に入った crypto の task を捨て、channel の
     receiver を落とす。以後に終わった job の結果は pool 側で drop される。**[仕様: HTML §7.5.10 destroy a document step 5]**
-    今の `teardown_document` は `pending_tasks` を捨てない (F7) ので、queue の task を捨てる処理は PR-2 が新しく置く。step 5 の
-    単位は「その document の task すべて」で、crypto の task だけを選んで捨てるのは仕様の形ではない — crypto 以外の task
-    (`CacheDeliver`、IDB、`FileRead` など) も同じ場所で捨てるかは範囲の追加なので §7 Q6。
+    今の `teardown_document` は `pending_tasks` も `timer_queue` も捨てない (F7) ので、破棄の処理は PR-2 が新しく置く。step 5 の
+    単位は「その document の task すべて」で、crypto 以外の task (`CacheDeliver`、IDB、`FileRead` など) も同じ処理で捨てる
+    (PM 1711)。`timer_queue` も同じ処理で空にする: step 4 が走らせる unloading document cleanup steps の step 5.2 が map of active
+    timers を clear し、run steps after a timeout の step 4.1 は fully active でない document の timer を待たせ続ける。
+    **[仕様: HTML §7.5.10 destroy a document step 3–5、§7.5.9 unloading document cleanup steps 5.2、§8.7 run steps after a timeout
+    4.1。破棄の規則を種類ごとに持たない — 設計原則: One issue, one way (PM 1711)]**
     あわせて job に取り消しを知らせる。並行の仕事を止めるかどうかに仕様は沈黙 — 結果が観測されない仕事に共有 pool を使わせない
     ために止める。**[VM-defined。設計原則: Concurrency by ownership (pool は共有資源)]**
   - **L3 fully active でない文書**: task は runnable でないので queue に残り、fully active に戻れば走る。並行の仕事は止めない
@@ -336,6 +348,7 @@ observer registry・callback の登録・共有の可変状態は足さない。
 - **前提 (umbrella の外、PM 1709)**: slot `#11-worker-loop-pending-tasks-not-drained` (F8) を直す小さな PR が PR-0 の前に着地する
   (dedicated worker の loop を SW の `pump_once` の step に寄せる)。PR-2 の worker の入口はその上に作る。
 - **PR-0 を最初に置く (PM 1707 / PM 1710)**: PR-2 の前提であり、panic する欠陥 (F2 の兄弟) を含むので早く直す。
+- **PR-0 の分割 (PM 1711 の 3)**: PR-0 が 1000 行を超える、または edge-dense になるなら、PR-0 の plan が分割案を PM に出す。
 - **PR-3 は PR-2 の直後 (PM 1708)**: 上限なしで並行になる窓 (§6) を短くする。
 - **PR-5 の依存は PR-2 だけ**。PR-3 より前には置かない (上の行)。PR-4 との前後は依存が無く、PM のスケジュール。
 
@@ -343,7 +356,7 @@ observer registry・callback の登録・共有の可変状態は足さない。
 |---|---|---|---|---|
 | PR-0 | `Vm::unbind` が文書の終わりとして clear している状態 (`CryptoKey` の 2 つと wasm の storage 7 つ) を文書の寿命にする (F2 とその兄弟の修正)。`teardown_document` の bind を guard に通す | I4×I6 | 前提の PR (PM 1709) | `vm/lifecycle.rs`、`vm/host/crypto_key.rs`、`vm/host/` の wasm の wrapper、`engine.rs` |
 | PR-1 | 12 メソッドを S / P / T に分け、P を `CryptoJob` にする (実行はまだ同じ thread で inline、settle は今と同じ) | I1、I8、I9 | PR-0 | `elidex-api-crypto` (job と outcome)、`vm/host/subtle_crypto/` |
-| PR-2 | 共有 pool の crate・VM ごとの結果の道・loop ごとの合図・task での settle・5 つの loop への接続・破棄時の安全 (L1 / L2 / L4 の表と receiver、queue の task の破棄)。12 メソッドを同時に切り替える | I2、I3、I5、I6 (構造の部分) | PR-1 | `crates/core` の新しい crate、`vm/host/subtle_crypto/mod.rs`、`vm/host/pending_tasks.rs`、shell と worker / SW の loop |
+| PR-2 | 共有 pool の crate・VM ごとの結果の道・loop ごとの合図・task での settle・5 つの loop への接続・破棄時の安全 (L1 / L2 / L4 の表と receiver、その document の task すべてと `timer_queue` の破棄、PM 1711)。12 メソッドを同時に切り替える | I2、I3、I5、I6 (構造の部分) | PR-1 | `crates/core` の新しい crate、`vm/host/subtle_crypto/mod.rs`、`vm/host/pending_tasks.rs`、shell と worker / SW の loop |
 | PR-3 | 協調的な取り消し (L5) と同時実行数の上限 (pool 全体、pool の crate が持つ) | I6×I7 | PR-2 (直後) | `elidex-api-crypto` (検査点)、pool の crate |
 | PR-4 | RSA の上限 4 つ (u_max、d だけの復元の n、生成の 8192、import の 16384) を資源の上限として測り直し、値と根拠を決める | I7 | PR-3 | `elidex-api-crypto/src/rsa/`、rsa 移行 plan の D10 の記述 |
 | PR-5 | fetch の完了を PR-2 の合図に寄せ、完了を拾うための 100 ms の poll をなくす | I2×I5 (合図は loop に 1 つ) | PR-2 | `vm/host/fetch_tick.rs`、`content/event_loop.rs` (`idle_wait_timeout`)、`content/mod.rs`、worker / SW / iframe の loop |
@@ -404,8 +417,9 @@ observer registry・callback の登録・共有の可変状態は足さない。
     (`vm/host/worker_scope.rs:224`) の中の drain は scout が未確認 — plan が読む。
   - `PendingTask` の variant と GC の root (`gc/roots.rs`)、in-flight の表の key。
   - 5 つの loop のどこで `drain_parallel_completions` を呼ぶか (bind の内側、描画の window の前 — U-D5)。
-  - `teardown_document` での処理: 表を空にする・receiver を落とす・queue の task を捨てる (新しい処理、F7。範囲は §7 Q6)。
-    worker の drop での処理。
+  - `teardown_document` での処理 (新しい処理、F7。PM 1711): 表を空にする・receiver を落とす・その document の task を
+    **すべての** task queue から捨てる (crypto / Cache / IDB / FileReader の完了を含む)・`timer_queue` を空にする。task と timer は
+    1 つの破棄の処理で捨て、種類ごとの破棄を置かない (§4 U-D6 の L2 の仕様の根拠)。worker の drop での処理。
   - panic の捕捉 (U-D7)、test の決定的な executor、既存の crypto test の harness の変更 (下)。
   - 設計文書の更新 (ja と en の両方、architect r1 の R-5): `docs/design/ja/05-process-async.md` §5.4.2 の Phase 5 (起こす条件に
     並列 job の完了を足す)、`docs/design/ja/06-thread-model.md` §6.3 (loop と並んで走る job という 2 つ目の使い方、入場の上限、
@@ -431,7 +445,9 @@ observer registry・callback の登録・共有の可変状態は足さない。
   PR-2 は **手で進める executor** (job を溜め、test が 1 つずつ走らせる) を用意する。これで次を固定する:
   (1) 2 つの完了の間に microtask checkpoint が入る (1 つ目の reaction が 2 つ目の settle より先)。(2) S の失敗は task を待たずに reject
   される (同じ checkpoint で reaction が走る)。(3) 呼び出し → `teardown_document` → job を走らせる、で Promise は pending のまま、
-  task は queue に無く、取り消しが立っている。(4) 呼び出し → unbind → bind → 完了、で settle され、得た鍵が使える (PR-0 との交点)。
+  task は queue に無く、取り消しが立っている。(3') 破棄された document について、crypto の完了・IDB の完了・FileReader の完了の
+  task と、期限前の timer (`setTimeout`) を 1 つずつ用意し、`teardown_document` の後に queue と timer を回しても **どれも走らない**
+  (PM 1711)。(4) 呼び出し → unbind → bind → 完了、で settle され、得た鍵が使える (PR-0 との交点)。
   (5) job の panic が OperationError の reject になる。
 - **loop ごと**: F3 の 5 つの入口それぞれで、完了が次の turn に settle されることを 1 本ずつ (shell は `pump_turn` を 1 turn ずつ回す
   既存の形)。in-process の iframe は「timer が 1 つも無い iframe で完了が settle される」、dedicated worker は「timer が 1 つも無い
@@ -522,15 +538,20 @@ draft 1 の後に PM が決めたこと (問いの番号は無い):
   `#11-teardown-document-bind-without-unbind-guard` の受け手は PR-0。
 - **PM 1710**: `#11-wasm-objects-lose-storage-across-bind-brackets` の受け手は PR-0。条件 (a)〜(d) は §5 PR-0。
 
-### 開いている問い
+### 答えが出た問い (draft 2 の Q6)
 
-- **Q6. `teardown_document` で捨てる task の範囲。** 今の `teardown_document` は `pending_tasks` を捨てない (F7)。PR-2 は L2 のために
-  捨てる処理を新しく置く。選択肢: (A) HTML §7.5.10 destroy a document step 5 のとおり、その document の task を **すべて** 捨てる
-  (`CacheDeliver`、IDB、`FileRead` などを含む)。(B) crypto の variant だけを捨てる。lens: 仕様 → A (step 5 は「any tasks whose
-  document is document」)。*One issue, one way* → A (破棄の規則を variant ごとに持たない)。*設計優先* → A。全行が A で、推奨は
-  **(A)**。問うのは設計ではなく **範囲**: (A) は crypto 以外の subsystem の破棄時の振る舞いを PR-2 で変える — PM 1706 の 5 項目に
-  無い追加なので確認が要る。あわせて `timer_queue` も破棄で空にされない (F7)。timer は task queue の外の持ち物で、この program は
-  触らない — slot を立てるかは PM。
+- **Q6. `teardown_document` で捨てる task の範囲** → **(A)、PM 1711**。PR-2 は破棄された document の task を **すべての** task
+  queue から捨てる (`CacheDeliver`、IDB、`FileRead` などの完了を含む)。根拠は HTML §7.5.10 destroy a document step 5「Remove any
+  tasks whose document is document from any task queue (without running those tasks).」。`timer_queue` も PR-2 の範囲に入り、同じ
+  破棄の処理で空にする (別の slot は立てない — One issue, one way)。timer の根拠: destroy a document step 3 が salvageable を false に
+  し、step 4「Run any unloading document cleanup steps for document that are defined by this specification and other applicable
+  specifications.」が走らせる §7.5.9 unloading document cleanup steps の step 5.2「Clear window's map of active timers.」(step 5 の
+  条件「If document's salvageable state is false」は破棄では常に真)。加えて §8.7 run steps after a timeout の step 4.1「If global
+  is a Window object, wait until global's associated Document has been fully active for a further milliseconds milliseconds (not necessarily consecutively).」により、
+  破棄された document (destroy a document step 7 で session history entry の document が null になり、§7.3.3 の fully active に戻らない) の timer は期限が来ても task を作らず、既に queue された timer の task は
+  step 5 で取り除かれる。したがって「破棄された document の timer は走らない」は仕様の要求で、`timer_queue` を空にするのはその
+  実現 (map of setTimeout and setInterval IDs は仕様では clear されないが、残っても観測できない)。反映先: U-D6 の L2、§3、§5 PR-2。
+- 開いている問いは無い。
 
 ---
 
@@ -575,7 +596,9 @@ draft 2 で足した棄却 (architect r1 と PM の決定から):
   並びに 2 つの読みが残る。PM 1710。
 - **worker の loop の drain を PR-2 の中で直す**: crypto と無関係に今ある欠陥 (Cache / IDB / FileReader の task が走らない) で、
   小さく先に直せる。PM 1709。
-- **`teardown_document` で crypto の task だけを捨てる**: 推奨しない (§7 Q6 の B)。範囲の確認が済むまで棄却は確定しない。
+- **`teardown_document` で crypto の task だけを捨てる (§7 Q6 の B)**: 仕様の step 5 は「any tasks whose document is document」で、
+  破棄の規則を variant ごとに持つことになる。PM 1711。
+- **`timer_queue` の破棄を別の slot に送る**: task と timer で破棄の処理が 2 つになる (*One issue, one way*)。PM 1711。
 
 ---
 
@@ -585,7 +608,7 @@ draft 2 で足した棄却 (architect r1 と PM の決定から):
 
 1. **`teardown_document` は `pending_tasks` も `timer_queue` も空にしない。** `Vm::teardown_document` (`lifecycle.rs:519`〜) →
    末尾で unbind。呼び出しは `engine.rs:418-427`、backstop は `engine.rs:845-846`。自分で確かめた (F7 の grep と `engine.rs` の両方)。
-   → L2 の task の破棄は新しい処理 (U-D6、§5 PR-2、§7 Q6)。
+   → L2 の task と timer の破棄は新しい処理 (U-D6、§5 PR-2、§7 Q6 = PM 1711)。
 2. **dedicated worker の loop に、timer が無い時に `PendingTask` を drain する経路は無い。** `worker_thread.rs:226-228`、
    `interpreter.rs:68`、`natives_timer.rs:306` / `:334`、`fetch_tick.rs:73` (drain なし)。SW は `sw_thread.rs:466-470` で drain する。
    loop の本体 (`worker_thread.rs:208-228`) と `pump_once` は自分で確かめた。→ F8、PM 1709 の PR が先に直す。
