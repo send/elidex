@@ -165,7 +165,7 @@ impl VmInner {
     /// `pub(crate)` without letting every module mutate it.
     ///
     /// Once a dedicated worker's closing flag is set (`worker_close_requested`)
-    /// the task is dropped: HTML `dom-workerglobalscope-closing` — "the event
+    /// the task is dropped: HTML §10.2.2 `dom-workerglobalscope-closing` — "the event
     /// loop's task queues must discard any further tasks that would be added
     /// to them (tasks already on the queue are unaffected ...) ... notifications
     /// for all pending background operations are dropped". The service-worker

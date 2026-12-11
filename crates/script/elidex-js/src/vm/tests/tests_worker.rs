@@ -439,7 +439,7 @@ fn worker_thread_round_trip_echo() {
 
 /// `pending_tasks` completions (FileReader load here) must settle in the real
 /// dedicated-worker loop with no timer armed: the loop owns the task-queue
-/// drain (HTML event loop processing model), not only `eval`'s trailing drain.
+/// drain (HTML §8.1.7.3 Processing model), not only `eval`'s trailing drain.
 #[test]
 fn worker_thread_drains_pending_tasks_without_timer() {
     let url = Url::parse(WORKER_URL).unwrap();
@@ -497,7 +497,7 @@ fn worker_thread_discards_task_queued_after_close() {
         Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
         other => panic!("expected the pre-close message, got {other:?}"),
     }
-    // HTML `dom-workerglobalscope-closing`: once the closing flag is set the
+    // HTML §10.2.2 `dom-workerglobalscope-closing`: once the closing flag is set the
     // event loop discards further tasks, so nothing may follow but `Closed`.
     assert!(
         matches!(recv_next(&handle), Some(WorkerToParent::Closed)),
@@ -530,7 +530,7 @@ fn worker_thread_discards_timer_set_before_close() {
         Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
         other => panic!("expected the pre-close message, got {other:?}"),
     }
-    // HTML `dom-workerglobalscope-closing`: once the closing flag is set the
+    // HTML §10.2.2 `dom-workerglobalscope-closing`: once the closing flag is set the
     // event loop discards further tasks, so nothing may follow but `Closed`.
     assert!(
         matches!(recv_next(&handle), Some(WorkerToParent::Closed)),

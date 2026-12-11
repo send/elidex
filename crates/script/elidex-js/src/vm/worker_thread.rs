@@ -245,7 +245,7 @@ impl VmInner {
     ///
     /// Once the worker's closing flag is set, timers and the network tick are
     /// skipped: a timer firing and a fetch / WebSocket / EventSource delivery
-    /// are tasks the closed event loop discards (HTML
+    /// are tasks the closed event loop discards (HTML §10.2.2
     /// `dom-workerglobalscope-closing`: "timers stop firing, notifications for
     /// all pending background operations are dropped"). Tasks queued after the
     /// flag never enter the queue (`queue_task`). The service-worker realm never
