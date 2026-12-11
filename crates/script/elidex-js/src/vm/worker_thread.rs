@@ -8,9 +8,9 @@
 //! classic worker script"), then [`run_worker_with_source`] builds a fresh
 //! worker-mode [`Vm`] bound to an empty [`EcsDom`], evaluates the script, and
 //! drives the worker's own event loop: inbound `postMessage` → MessageEvent
-//! dispatch, task + microtask + timer + network drain each tick, outgoing-message +
-//! close/shutdown handling. ([`run_worker_with_source`] is also the unit-test
-//! seam, exercised directly with already-fetched source.)
+//! dispatch, task + microtask + timer + network drain each tick,
+//! outgoing-message + close/shutdown handling. ([`run_worker_with_source`] is
+//! also the unit-test seam, exercised directly with already-fetched source.)
 //!
 //! The per-tick step is `VmInner::pump_once` (shared with the service-worker
 //! pumps): it drains the `pending_tasks` queue too, so IndexedDB / FileReader /
@@ -36,7 +36,7 @@ use elidex_plugin::LocalChannel;
 use elidex_script_session::SessionCore;
 
 use super::host_data::HostData;
-use super::Vm;
+use super::{Vm, VmInner};
 
 /// 16 ms frame interval for the recv-timeout / timer-drain cadence (matches the
 /// content thread).
@@ -230,6 +230,29 @@ pub(crate) fn run_worker_with_source(
             let _ = channel.send(WorkerToParent::Closed);
             break;
         }
+    }
+}
+
+impl VmInner {
+    /// One event-loop iteration of a non-window realm: drain queued tasks
+    /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
+    /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
+    /// The shared per-iteration step of the dedicated-worker loop (this file)
+    /// and both service-worker pumps (`sw_thread.rs`), so no loop re-spells the
+    /// sequence (HTML §8.1.7.3: run a task, then a microtask checkpoint —
+    /// `drain_tasks` runs one after each task; the following `drain_microtasks`
+    /// is the checkpoint when no task ran).
+    ///
+    /// Timers are skipped once the worker's closing flag is set: a timer firing
+    /// is a task the closed event loop discards (HTML
+    /// `dom-workerglobalscope-closing`: "timers stop firing").
+    pub(crate) fn pump_once(&mut self) {
+        self.drain_tasks();
+        self.drain_microtasks();
+        if !self.worker_close_requested {
+            self.drain_timers(std::time::Instant::now());
+        }
+        self.tick_network();
     }
 }
 

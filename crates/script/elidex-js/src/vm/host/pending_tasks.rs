@@ -163,23 +163,18 @@ impl VmInner {
     /// Enqueue `task` for the next drain.  Producer-visible wrapper
     /// around `pending_tasks.push_back` so the field can stay
     /// `pub(crate)` without letting every module mutate it.
+    ///
+    /// Once a dedicated worker's closing flag is set (`worker_close_requested`)
+    /// the task is dropped: HTML `dom-workerglobalscope-closing` — "the event
+    /// loop's task queues must discard any further tasks that would be added
+    /// to them (tasks already on the queue are unaffected ...) ... notifications
+    /// for all pending background operations are dropped". The service-worker
+    /// realm never sets the flag, so it is unaffected.
     pub(crate) fn queue_task(&mut self, task: PendingTask) {
+        if self.worker_close_requested {
+            return;
+        }
         self.pending_tasks.push_back(task);
-    }
-
-    /// One event-loop iteration of a non-window realm: drain queued tasks
-    /// (completions settled via `pending_tasks` — IndexedDB, FileReader, Cache
-    /// API `settle_async`) + microtask checkpoint + timer drain + network tick.
-    /// The shared per-iteration step of the dedicated-worker loop
-    /// (`worker_thread.rs`) and both service-worker pumps (`sw_thread.rs`), so
-    /// no loop re-spells the sequence (HTML §8.1.7.3: run a task, then a
-    /// microtask checkpoint — `drain_tasks` runs one after each task; the
-    /// following `drain_microtasks` is the checkpoint when no task ran).
-    pub(crate) fn pump_once(&mut self) {
-        self.drain_tasks();
-        self.drain_microtasks();
-        self.drain_timers(std::time::Instant::now());
-        self.tick_network();
     }
 
     /// Drain every queued task in FIFO order, running a microtask

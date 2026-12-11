@@ -471,6 +471,74 @@ fn worker_thread_drains_pending_tasks_without_timer() {
 }
 
 #[test]
+fn worker_thread_discards_task_queued_after_close() {
+    let url = Url::parse(WORKER_URL).unwrap();
+    let handle = spawn_worker(String::new(), move |ch| {
+        run_worker_with_source(
+            "self.onmessage = () => {
+                 postMessage('first');
+                 close();
+                 const fr = new FileReader();
+                 fr.onload = () => postMessage('leak');
+                 fr.readAsText(new Blob(['x']));
+             };",
+            &url,
+            String::new(),
+            true,
+            CredentialsMode::SameOrigin,
+            None,
+            elidex_plugin::EngineMode::BrowserCompat,
+            &ch,
+        );
+    });
+
+    handle.post_message("\"go\"".to_string());
+    match recv_next(&handle) {
+        Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
+        other => panic!("expected the pre-close message, got {other:?}"),
+    }
+    // HTML `dom-workerglobalscope-closing`: once the closing flag is set the
+    // event loop discards further tasks, so nothing may follow but `Closed`.
+    assert!(
+        matches!(recv_next(&handle), Some(WorkerToParent::Closed)),
+        "a task queued after close() must be discarded"
+    );
+}
+
+#[test]
+fn worker_thread_discards_timer_set_before_close() {
+    let url = Url::parse(WORKER_URL).unwrap();
+    let handle = spawn_worker(String::new(), move |ch| {
+        run_worker_with_source(
+            "self.onmessage = () => {
+                 postMessage('first');
+                 setTimeout(() => postMessage('late'), 0);
+                 close();
+             };",
+            &url,
+            String::new(),
+            true,
+            CredentialsMode::SameOrigin,
+            None,
+            elidex_plugin::EngineMode::BrowserCompat,
+            &ch,
+        );
+    });
+
+    handle.post_message("\"go\"".to_string());
+    match recv_next(&handle) {
+        Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
+        other => panic!("expected the pre-close message, got {other:?}"),
+    }
+    // HTML `dom-workerglobalscope-closing`: once the closing flag is set the
+    // event loop discards further tasks, so nothing may follow but `Closed`.
+    assert!(
+        matches!(recv_next(&handle), Some(WorkerToParent::Closed)),
+        "a task queued after close() must be discarded"
+    );
+}
+
+#[test]
 fn worker_thread_inbound_message_origin_is_empty() {
     // Parent→worker direction of the S5-4e contract: the worker-side
     // `message` event fires with `origin = ""` — the *message port post
