@@ -33,7 +33,8 @@ const MAX_PASTE_CHARS: usize = 1_000_000;
 
 /// Paste text at cursor position (replaces selection if any).
 ///
-/// Truncates pasted text to fit within `maxlength` constraint if set.
+/// Truncates by Unicode scalar count. An astral character uses two UTF-16
+/// code units under HTML §4.10.19.3 (`#11-form-length-utf16-units`).
 /// When no `maxlength` is set, applies a safety limit of 1M characters.
 pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
     if state.readonly {

@@ -647,7 +647,9 @@ pub fn sanitize_for_type_change(state: &mut FormControlState, old_kind: FormCont
     }
 }
 
-/// Check if inserting a character would exceed maxlength.
+/// Check the cached scalar count before inserting one character. HTML §4.10.5.3.1
+/// uses UTF-16 code units: an astral character needs two available units
+/// (`#11-form-length-utf16-units`).
 fn would_exceed_maxlength(state: &FormControlState) -> bool {
     if let Some(max) = state.maxlength {
         state.char_count >= max
@@ -712,7 +714,7 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                     if state.kind == FormControlKind::Number && !is_valid_number_char(ch) {
                         return KeyAction::None;
                     }
-                    // Enforce maxlength (HTML spec §4.10.5.2.7).
+                    // Apply the input maxlength editing guard (HTML §4.10.5.3.1, §4.10.19.3).
                     if would_exceed_maxlength(state) {
                         return KeyAction::None;
                     }

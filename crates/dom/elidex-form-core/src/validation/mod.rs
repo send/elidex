@@ -221,17 +221,20 @@ fn check_required(validity: &mut ValidityState, state: &FormControlState) {
 }
 
 fn check_length(validity: &mut ValidityState, state: &FormControlState) {
-    // Use cached char_count (O(1) instead of O(n)).
+    // HTML §§4.10.19.3–4 measure UTF-16 code units. This cache counts Unicode
+    // scalars, undercounting astral characters (#11-form-length-utf16-units).
     let char_count = state.char_count;
     if let Some(min) = state.minlength {
-        // HTML spec §4.10.15.2: minlength only applies when the value has been
-        // edited by the user (dirty_value flag) and is non-empty.
+        // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
+        // A script assignment can also set dirty_value (#11-form-length-user-edit).
         if state.dirty_value && !state.value.is_empty() && char_count < min {
             tracing::debug!(kind = ?state.kind, name = %state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
     if let Some(max) = state.maxlength {
+        // HTML §4.10.19.3 also requires a dirty value last changed by a user
+        // edit. This check uses length alone (#11-form-length-user-edit).
         if char_count > max {
             validity.too_long = true;
         }
@@ -239,18 +242,15 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
 }
 
 fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
-    // HTML spec §4.10.5.3.8: pattern is a JavaScript regex anchored to match the entire value.
-    // We anchor with ^(?:...)$ to match the entire string, per spec.
-    // Note: HTML spec says patterns should use JS regex semantics; Rust `regex` differs
-    // in some areas (e.g., `\b` is Unicode-aware, no backreferences). This is acceptable
-    // for Phase 4; full JS regex integration deferred to Phase 5.
-    // Per HTML spec: if the pattern is not a valid regex, it is ignored (no mismatch).
+    // HTML §4.10.5.3.6 checks nonempty values against the compiled pattern.
+    // When multiple applies, each value must match. This path tests the whole
+    // string once (#11-input-pattern-multiple-values).
     if state.value.is_empty() {
         return;
     }
 
     match &state.cached_pattern_regex {
-        // No pattern attribute, or pattern set but regex compilation failed — ignore per HTML spec.
+        // No compiled regex: this also covers engine-specific rejection in compile_pattern_regex.
         None | Some(None) => {}
         // Valid cached regex.
         Some(Some(re)) => {
