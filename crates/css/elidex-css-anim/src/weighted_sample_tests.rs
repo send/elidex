@@ -23,7 +23,7 @@ fn weighted_opacity_transition_near_end() {
         TimingFunction::Linear,
     );
     let mut target = ActiveAnimations::new(2);
-    target.add_transition(1, transition);
+    assert!(target.add_transition(1, transition).is_empty());
     target.sample_at(1, 1.0_f64.next_down(), &mut Vec::new());
     assert_weighted_opacity(&target.active_transitions()[0].current_value().unwrap());
 }
