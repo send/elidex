@@ -1,4 +1,4 @@
-//! Form validation (HTML §4.10.15).
+//! Form validation (HTML §4.10.21, Constraints).
 
 use std::sync::OnceLock;
 
@@ -54,7 +54,7 @@ fn email_regex() -> &'static regex::Regex {
     })
 }
 
-/// Validity state for a form control (HTML §4.10.14.2).
+/// Validity state for a form control (HTML §4.10.21.3, The constraint validation API).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // HTML spec defines validity as individual boolean constraints.
 pub struct ValidityState {
@@ -185,14 +185,9 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
         | FormControlKind::Progress => {}
     }
 
-    // Custom validity, per HTML §4.10.21.3 (the constraint validation
-    // API): when
-    // `setCustomValidity()` was called with a non-empty string, the
-    // `customError` bit is set and the message becomes the
-    // `validationMessage`.  `customError` does NOT replace the other
-    // anchor bits — `valid` is the OR over all 10 flags, so any
-    // anchor (`valueMissing`, `tooLong`, …) keeps the control invalid
-    // even if the custom message is cleared.
+    // HTML §4.10.21.3: a nonempty custom validity message sets customError.
+    // valid is true only when all ten error flags are false. Clearing the
+    // message therefore leaves the control invalid if another flag is set.
     if let Some(msg) = state.custom_validity_message.as_deref() {
         if !msg.is_empty() {
             validity.custom_error = true;
