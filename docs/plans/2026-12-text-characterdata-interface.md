@@ -15,6 +15,8 @@ The exposure unit owns constructor/prototype links, Window-only exposure of the 
 - **ProcessingInstruction fixture.** The wrapper factory recognizes the kind, while the HTML parser skips PI and the base exposes no public PI factory. Construct a bare PI entity without TextContent or CommentData. Exercise brand success separately from the handler's InvalidStateError for absent data; assert unchanged siblings and no records on failure. Use the same kind as a wholeText stop. Public PI creation and replace-data attribute synchronization require a real PI producer and payload.
 - **Read-only query.** Register wholeText in elidex-dom-api. Use `prev_exposed_sibling` to find the start of the contiguous Text/CDATA run and `next_exposed_sibling` to walk it in order, stopping at the first other exposed node. Extend one unit buffer from each payload, then call from_units once. The VM accessor brands the receiver and forwards the query. A detached Text returns its own data. Slot assignment never contributes siblings.
 
+CSS-generated text currently enters the sibling chain as Text. After style resolution, generated brackets around a DOM Text containing "A" can therefore make wholeText return "[A]". The [render-constructs umbrella, §3.1](2026-12-render-constructs-out-of-dom-tree.md) owns this existing tree defect and the check that the result becomes "A" once generated content moves outside the DOM tree. The PR 3 traversal uses the exposed sibling APIs directly. Its wholeText acceptance fixtures use trees without generated pseudo-elements.
+
 ## §3. Spec coverage map
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
@@ -29,6 +31,8 @@ The exposure unit owns constructor/prototype links, Window-only exposure of the 
 | WHATWG DOM §4.12 | inherited members | CDATA uses Text and CharacterData prototypes | canonical wrapper | yes | yes |
 
 ## §4. Acceptance
+
+Obtain the wholeText getter from the own property descriptor on the prototype of a real Text wrapper. Call that getter with a Comment receiver and assert TypeError. Call it with the original Text receiver and check its data as a positive control.
 
 1. Borrow every CharacterData getter, setter and operation on CDATA; check returned units and mutation records (count, target and oldValue). Retain ordinary Text and Comment controls. On an unrelated receiver check exception type before coercion. On a retained unbound wrapper check each VM-defined result in §2.
 2. Exercise all five operations below required arity on CDATA, including insertData with a side-effecting offset and missing data. Assert TypeError, zero conversions, unchanged data and zero records in the same turn. Pair each with the full argument list containing explicit undefined and verify the converted offset, count or data. Check null on the data setter.
