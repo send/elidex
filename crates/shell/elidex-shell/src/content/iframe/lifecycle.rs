@@ -331,27 +331,8 @@ pub(in crate::content) fn navigate_iframe(
     iframe_entity: Entity,
     url: &url::Url,
 ) {
-    // Update `Attributes` directly, then re-derive `IframeData` from the
-    // just-written attributes via the canonical reconcile seam. This
-    // `navigate_iframe` path force-loads the new `src` itself (below), and
-    // `register_iframe_entry` stamps `loaded_src`/`loaded_srcdoc` from that same
-    // `IframeData` — so the next `rescan_iframes_by_diff` sees the registered
-    // entry already matching the live src/srcdoc and does NOT re-navigate (no
-    // double load), while the whole component (not just `.src`) stays consistent
-    // with its attributes.
-    let url_str = url.to_string();
-    if let Ok(mut attrs) = state
-        .pipeline
-        .dom
-        .world_mut()
-        .get::<&mut elidex_ecs::Attributes>(iframe_entity)
-    {
-        attrs.set("src", &url_str);
-    }
-    state
-        .pipeline
-        .dom
-        .reconcile_attribute_derived_components(iframe_entity, "src");
+    // HTML window open steps 16.1 navigate the selected child. Its container
+    // retains the authored source for subsequent attribute processing and reconnection.
     try_load_iframe_entity(state, iframe_entity, FrameLoad::Navigate(url));
 }
 

@@ -20,7 +20,7 @@
 //!   upstream), the gate is exercised directly on synthesized payloads.
 //!
 //! Boa is the live shell engine until the S5-6 flip, so the oracle is the
-//! `ContentToBrowser` channel (drain wiring) + the iframe `src` attribute
+//! `ContentToBrowser` channel (drain wiring) + the child document URL
 //! (HIT navigate) — the same seams the S5-4b ordering tests observe.
 
 use elidex_script_session::{HostDriver, NamedFrameNavigation, OpenTabRequest, WindowOpenIntent};
@@ -245,8 +245,56 @@ fn check_named_frame_connection(reconnect: bool, cleanup: bool) {
     );
 }
 
+#[test]
+fn reinserting_named_child_loads_the_authored_src_again() {
+    let base = super::test_support::base();
+    let original = base.join("original").unwrap();
+    let explicit = base.join("next").unwrap();
+    let (mut state, _browser) = build_test_content_state_with_url(
+        "<iframe name='child' src='/original' loading='lazy'></iframe>",
+        base,
+    );
+    let frame = state.pipeline.dom.query_by_tag("iframe")[0];
+    let parent = state.pipeline.dom.get_parent(frame).unwrap();
+    assert!(state.pipeline.dom.remove_child(parent, frame));
+    assert!(state.pipeline.dom.append_child(parent, frame));
+    super::test_support::serve_page(&mut state, &explicit, "<div>next</div>");
+    let result = state.pipeline.eval_script("window.open('/next','child')");
+    assert!(result.error.is_none());
+    let intents = state.pipeline.runtime.take_pending_window_opens();
+    assert!(route_window_opens(&mut state, intents).navigated_iframe);
+    assert_eq!(
+        super::test_support::in_process_entry(&state)
+            .pipeline
+            .url
+            .as_ref(),
+        Some(&explicit)
+    );
+    assert_eq!(iframe_src(&state).as_deref(), Some("/original"));
+    super::test_support::serve_page(&mut state, &original, "<div>original</div>");
+    assert!(state.pipeline.dom.remove_child(parent, frame));
+    state.pipeline.dom.set_attribute(frame, "loading", "eager");
+    assert!(state.pipeline.dom.append_child(parent, frame));
+    assert!(super::iframe::rescan_iframes_by_diff(&mut state));
+    assert_eq!(
+        super::test_support::in_process_entry(&state)
+            .pipeline
+            .url
+            .as_ref(),
+        Some(&original)
+    );
+    assert_eq!(
+        state
+            .pipeline
+            .network_handle
+            .drain_recorded_requests()
+            .len(),
+        1
+    );
+}
+
 /// Named-target HIT stays ungated even with `aux_nav_allowed: false`: the found
-/// iframe is navigated (its `src` attribute updates) and NO `OpenNewTab` is
+/// child navigable loads the explicit URL and NO `OpenNewTab` is
 /// sent. The descendant-only `find_iframe_by_name` makes the source an ancestor
 /// of the target, discharging §7.4.2.4 step 2 unconditionally.
 #[test]
@@ -259,7 +307,7 @@ fn named_hit_navigates_iframe_ungated() {
         &mut state,
         named(vec![NamedFrameNavigation {
             name: "child".to_string(),
-            url: Some("https://navigated.example/".to_string()),
+            url: Some("about:blank#next".to_string()),
             aux_nav_allowed: false,
         }]),
     );
@@ -268,10 +316,15 @@ fn named_hit_navigates_iframe_ungated() {
         "a named HIT navigates the iframe, never promotes to a new tab"
     );
     assert_eq!(
-        iframe_src(&state).as_deref(),
-        Some("https://navigated.example/"),
-        "a named HIT updates the target iframe's src (ungated navigate), even with aux_nav_allowed=false"
+        super::test_support::in_process_entry(&state)
+            .pipeline
+            .url
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "about:blank#next"
     );
+    assert_eq!(iframe_src(&state), None);
 }
 
 /// Async-pump drain symmetry (edge E4, Codex R1): the async `run_event_loop`
@@ -296,7 +349,7 @@ fn async_pump_drains_named_window_open_channel() {
         .pipeline
         .runtime
         .vm()
-        .eval("window.open('https://navigated.example/', 'child');");
+        .eval("window.open('about:blank#next', 'child');");
     let intents = state.pipeline.runtime.take_pending_window_opens();
     let outcome = route_window_opens(&mut state, intents);
     assert!(
@@ -309,10 +362,15 @@ fn async_pump_drains_named_window_open_channel() {
         "a named HIT navigates the iframe, never promotes to a new tab"
     );
     assert_eq!(
-        iframe_src(&state).as_deref(),
-        Some("https://navigated.example/"),
-        "the async pump routed the named open to the matching iframe"
+        super::test_support::in_process_entry(&state)
+            .pipeline
+            .url
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "about:blank#next"
     );
+    assert_eq!(iframe_src(&state), None);
 }
 
 /// Codex R5-F1: a batch whose every intent is a dropped no-op (a sandbox-blocked
