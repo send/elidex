@@ -384,6 +384,67 @@ fn parse_font_family_from_raw_mixed_quotes() {
 }
 
 #[test]
+fn raw_font_family_winners_preserve_outer_items() {
+    for (css, expected) in [
+        (r#""A,B", serif"#, vec!["A,B", "serif"]),
+        ("serif, 'A,B'", vec!["serif", "A,B"]),
+        (r#"A\,B, " x\"y ", End\ "#, vec!["A,B", " x\"y ", "End "]),
+        (r#""", serif"#, vec!["", "serif"]),
+        ("'", vec![""]),
+        (",,A, /*,*/, Times New Roman,", vec!["A", "Times New Roman"]),
+        ("f(g(a,b)), serif", vec!["f(g(a,b))", "serif"]),
+        ("A !, serif", vec!["A !", "serif"]),
+        ("'A' !, serif", vec!["'A' !", "serif"]),
+        ("A,\u{b},serif", vec!["A", "", "serif"]),
+        ("A,\t,serif", vec!["A", "serif"]),
+        ("", vec![]),
+    ] {
+        for winner in [
+            CssValue::RawTokens(css.into()),
+            CssValue::String(css.into()),
+        ] {
+            let parent = ComputedStyle {
+                font_family: vec!["Parent".into()],
+                ..ComputedStyle::default()
+            };
+            let winners = PropertyMap::from([("font-family", &winner)]);
+            let actual = build_computed_style(&winners, &parent, &default_ctx());
+            assert_eq!(actual.font_family, expected, "{css:?}");
+        }
+    }
+}
+
+#[test]
+fn typed_font_family_winners_and_inheritance() {
+    let parent = ComputedStyle {
+        font_family: vec!["Parent".into()],
+        ..ComputedStyle::default()
+    };
+    let list = CssValue::List(vec![
+        CssValue::String(String::new()),
+        CssValue::Keyword("serif".into()),
+    ]);
+    let keyword = CssValue::Keyword("serif".into());
+    for (winner, expected) in [
+        (Some(&list), vec!["", "serif"]),
+        (Some(&keyword), vec!["serif"]),
+        (None, vec!["Parent"]),
+    ] {
+        let winners = winner.into_iter().map(|v| ("font-family", v)).collect();
+        assert_eq!(
+            build_computed_style(&winners, &parent, &default_ctx()).font_family,
+            expected
+        );
+    }
+}
+
+#[test]
+fn raw_font_family_preserves_uncapped_family_count() {
+    let css = vec!["a"; 1025].join(",");
+    assert_eq!(parse_font_family_from_raw(&css), vec!["a"; 1025]);
+}
+
+#[test]
 fn parse_font_family_from_raw_empty() {
     let result = parse_font_family_from_raw("");
     assert!(result.is_empty());

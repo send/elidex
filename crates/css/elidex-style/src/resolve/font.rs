@@ -200,26 +200,23 @@ fn extract_font_family_names(items: &[CssValue]) -> Vec<String> {
         .collect()
 }
 
-/// Parse a comma-separated font-family string (from `var()` resolution)
-/// into a list of family names.
-///
-/// Handles quoted names (`'SFMono-Regular'`, `"Courier New"`), unquoted
-/// multi-word names (`Times New Roman`), and generic families (`monospace`).
+/// Resolve a winner carrying raw list source. Typed lists and individual
+/// keywords have already been decoded by their respective declaration parsers.
 pub(super) fn parse_font_family_from_raw(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|s| {
-            let trimmed = s.trim();
-            // Strip matching outer quotes (single or double).
-            if (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-                || (trimmed.starts_with('"') && trimmed.ends_with('"'))
-            {
-                trimmed[1..trimmed.len() - 1].to_string()
-            } else {
-                trimmed.to_string()
-            }
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
+    let mut families = Vec::new();
+    elidex_css::visit_comma_list(raw, usize::MAX, |slice| {
+        let mut input = cssparser::ParserInput::new(slice);
+        let mut item = cssparser::Parser::new(&mut input);
+        if item.is_exhausted() {
+            return;
+        }
+        let name = match elidex_css::read_font_family_item(&mut item, usize::MAX) {
+            Some(CssValue::String(s) | CssValue::Keyword(s)) if item.is_exhausted() => s,
+            _ => slice.trim().to_owned(),
+        };
+        families.push(name);
+    });
+    families
 }
 
 fn resolve_font_weight(

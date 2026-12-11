@@ -868,7 +868,7 @@ impl VmInner {
             self.register_service_worker_globals();
         }
 
-        // `URLSearchParams` + `FormData` (WHATWG URL §6 / XHR §4.3).
+        // `URLSearchParams` + `FormData` (WHATWG URL §6 / XHR §4).
         // Both rely only on `Object.prototype` (URLSearchParams) +
         // `Blob.prototype` (FormData reads `ObjectKind::Blob` in its
         // append fast path), so they land after both are installed.

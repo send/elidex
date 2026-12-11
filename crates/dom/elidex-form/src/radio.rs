@@ -144,11 +144,10 @@ pub fn find_radio_group_scoped(dom: &EcsDom, radio: Entity) -> Vec<Entity> {
     group
 }
 
-/// Check if a radio group's `required` constraint is satisfied.
-///
-/// Per HTML §4.10.5.3.4: a radio button's `required` constraint is satisfied
-/// if any radio in the same name group is checked. Individual `check_required_checked`
-/// validates per-control; use this function for group-level validation.
+/// Test whether any member of the supplied radio group is checked.
+/// For a group with a required member, HTML §4.10.5.1.16 makes the value
+/// missing if every member is unchecked. The caller determines group membership
+/// and whether the required condition applies.
 #[must_use]
 pub fn is_radio_group_satisfied(group: &[&FormControlState]) -> bool {
     group.iter().any(|fcs| fcs.checked)

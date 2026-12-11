@@ -355,7 +355,7 @@ fn email_rejects_multiple_at() {
 
 #[test]
 fn email_allows_dotless_domain() {
-    // WHATWG HTML §4.10.5.1.6: user@localhost is valid (dot in domain not required).
+    // HTML §4.10.5.1.5: user@localhost is valid (a domain may have one label).
     let state = FormControlState {
         kind: FormControlKind::Email,
         value: "user@localhost".to_string(),
@@ -475,7 +475,7 @@ fn select_required_placeholder() {
 
 #[test]
 fn textarea_ignores_pattern() {
-    // WHATWG §4.10.7.3.1: textarea does not support the pattern attribute.
+    // HTML §4.10.11: `pattern` is absent from the textarea content attributes.
     let mut state = FormControlState {
         kind: FormControlKind::TextArea,
         value: "wrong".to_string(),
@@ -643,8 +643,8 @@ fn email_whatwg_invalid_no_domain() {
 
 #[test]
 fn pattern_unicode_false_digit_shorthand() {
-    // Rust regex default for `\d` is ASCII `[0-9]` (matches the JS `u` flag
-    // semantics that HTML §4.10.5.3.8 prescribes for the `pattern` attribute).
+    // HTML §4.10.5.3.6: these ASCII examples check a matching and a nonmatching
+    // value. They do not exercise the Rust/ECMAScript difference for Unicode digits.
     let mut attrs = Attributes::default();
     attrs.set("pattern", r"\d{3}");
     attrs.set("value", "123");

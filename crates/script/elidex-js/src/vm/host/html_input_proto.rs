@@ -3,11 +3,8 @@
 //!
 //! ## Layering
 //!
-//! Per CLAUDE.md "Layering mandate".  All form-control state
-//! (value / checked / selection / validation) lives in
-//! [`elidex_form::FormControlState`]; this module reads / writes
-//! that state through the public methods exposed by elidex-form.
-//! No standalone HashMap state on the VM side.
+//! Accessors delegate form algorithms to `elidex-form`, reflect DOM attributes,
+//! and marshal JS values and collection wrappers.
 //!
 //! ## Members installed
 //!
@@ -18,32 +15,35 @@
 //! Reflected boolean: disabled / multiple / readOnly / required /
 //! autofocus / formNoValidate.
 //!
-//! Reflected long: maxLength / minLength / size / width / height.
+//! Integer accessors: maxLength / minLength / size / width / height.
 //!
 //! Enumerated: type (default = "text").
 //!
-//! IDL state-backed:
-//! - `value` reads/writes `FormControlState.value` (setter marks
-//!   the value dirty in value mode, HTML §4.10.5.4).
-//! - `defaultValue` reflects content attribute `value` (mirrors
-//!   `default_value` in FormControlState).
+//! - `value` dispatches by input type (HTML §4.10.5.4). Value mode reads the
+//!   live value and marks it dirty on assignment. Default and default/on modes
+//!   reflect the content attribute with empty-string and `"on"` fallbacks.
+//!   Filename mode currently reads an empty string and rejects a nonempty
+//!   assignment (`#11-input-file-shell-staging`).
+//! - `defaultValue` reflects the `value` content attribute.
 //! - `checked` / `defaultChecked` for checkbox/radio.
 //! - `indeterminate` round-trips through
-//!   `FormControlState.indeterminate` (HTML §4.10.5); a
-//!   JS-only IDL bit independent of `checked`, observable via the
-//!   `:indeterminate` CSS pseudo-class once styling lands.
+//!   `FormControlState.indeterminate` (HTML §4.10.5). For a checkbox without
+//!   `switch`, HTML §4.16.3 matches `:indeterminate` when this bit is true.
+//!   The setter leaves the selector's state bit stale
+//!   (`#11-input-live-pseudo-state-elementstate-reconciliation`).
 //!
-//! Read-only:
-//! - `type`, `form`, `files` (null stub), `labels` (snapshot),
-//!   `list` (null stub).
+//! `type` has a getter and setter. `form`, `labels` and `list` have getters;
+//! `list` wraps the resolved datalist or returns null. The `files` getter returns
+//! an empty FileList even outside File Upload, where HTML §4.10.5.4 requires null.
+//! The VM also omits the files setter (`#11-input-files-idl-applicability`).
 //!
 //! Methods:
 //! - `select()` — selects all (text controls).
 //! - `setSelectionRange(start, end, dir?)` — text controls.
 //! - `setRangeText(replacement, start?, end?, mode?)` — text
 //!   controls; uses `elidex_form::selection`-flavoured replace.
-//! - `stepUp(n?)` / `stepDown(n?)` — number/range; throw
-//!   `InvalidStateError` for other types.
+//! - `stepUp(n?)` / `stepDown(n?)` apply to Number, Range, Date, Month, Week,
+//!   Time and Local Date and Time (HTML §4.10.5, applicability table).
 //! - `showPicker()` — `NotSupportedError` stub
 //!   (`#11-show-picker`).
 //!
@@ -801,7 +801,7 @@ input_long_attr!(
 );
 
 // ---------------------------------------------------------------------------
-// type — enumerated keyword (default "text").  HTML §4.10.5.1
+// type — enumerated keyword (default "text").  HTML §4.10.5
 // ---------------------------------------------------------------------------
 
 const KNOWN_INPUT_TYPES: &[&str] = &[
@@ -848,7 +848,7 @@ fn native_input_get_type(
         // Echo the canonical lowercase form.
         raw.as_str()
     } else {
-        // Missing / invalid → "text" per HTML §4.10.5.1 default.
+        // Missing and invalid values default to the Text state (HTML §4.10.5).
         "text"
     };
     let sid = ctx.vm.strings.intern(canonical);
@@ -866,14 +866,9 @@ fn native_input_set_type(
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
     let s = ctx.vm.strings.get_utf8(sid);
-    // HTML §4.10.5 "type attribute changes state": the entire type-change
-    // algorithm (kind update + value-mode migration steps 1–3 + value
-    // sanitization steps 6–9, all in `elidex-form`) runs canonically in the
-    // `FormControlReconciler` off this `set_attribute("type")` mutation —
-    // the single canonical type-change site.  The IDL setter is pure
-    // marshalling; it must NOT re-run the migration inline (One-issue-one-
-    // way), and `from_tag_and_type_attr` in the reconciler is more correct
-    // than `from_type_str` here (it distinguishes `<button>` types).
+    // Write the type attribute; the form reconciler handles value-mode migration,
+    // kind changes, value sanitization and selection transitions (HTML §4.10.5).
+    // The missing radio-group update is tracked by #11-input-type-change-radio-group.
     super::element_attrs::attr_set(ctx, entity, "type", &s);
     Ok(JsValue::Undefined)
 }
@@ -917,28 +912,11 @@ fn native_input_get_files(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // FileAPI integration (slot `#11-file-api` Phase 3).  Returns a
-    // real per-instance FileList wrapper (NOT null) per HTML
-    // §4.10.5.4 — `input.files` is an empty FileList when no files
-    // are staged, never null while the input remains a `type=file`.
-    //
-    // Identity-stable via the unified wrapper store keyed by
-    // `WrapperKey::object(input_id, FileList)`: repeated reads of
-    // `input.files` return the same `ObjectId` per spec `[SameObject]`
-    // semantics.
-    //
-    // **Always empty for now** — shell-side file picker UI integration
-    // (the "staged files" Vec on the FormControlState) is deferred to
-    // slot `#11-input-file-shell-staging` (re-eval with `elidex-shell`
-    // UI milestone, post M4-12).  The wrapper itself is allocated +
-    // cached eagerly so framework code that polls `input.files.length`
-    // observes a stable identity even before any file is staged, and
-    // so that DataTransfer.files / DataTransferItemList tests can use
-    // the same cache once Phase 5 wires those sites.
-    // Brand-check first (rejects non-input receivers); the
-    // wrapper's own `ObjectId` is the cache key for SameObject
-    // identity (NOT the backing Entity — the wrapper is the
-    // observable JS-side identity).
+    // HTML §4.10.5.4 requires null outside File Upload. The VM checks the
+    // receiver but skips the type check (#11-input-files-idl-applicability).
+    // For File Upload, identity must stay stable until the selected files change.
+    // The VM caches an empty FileList per input wrapper; picker integration is
+    // tracked separately (#11-input-file-shell-staging).
     let _entity = require_input_receiver(ctx, this, "files")?;
     let JsValue::Object(input_id) = this else {
         unreachable!("require_input_receiver returned Ok for non-Object this")
