@@ -353,7 +353,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 - **決定 Q4-e (sandbox、step 4)**: architect r1 の OQ-3 の答え (順序の辺は置かず、契約にする) を写す。
   (i) step 4 の読みは driver の中の 1 か所。
   (ii) flag の出所の accessor は 1 つ。IBP-sandbox の N5 (`docs/plans/2026-09-ibp-sandbox-input.md:69-70`) が
-  入れば「form の文書の flag (F10r)」= `EcsDom::active_sandboxing_flags` (planned、base に無い、§8 M5)。
+  入れば「form の文書の flag (F10r)」= `EcsDom::active_sandboxing_flags` (planned) (N5 の surface、base に無い、§8 M5)。
   (iii) 後に着地する側が合わせる — N5 が先なら `fe4a` は N5 の 2 つの読みを driver に移し、driver は F10r を直接読む
   (sink の method を足さない)。`fe4a` が先なら N5 は driver の出所を替える。
   (iv) N5 が pin した C34 / C35 の期待値を変える持ち主は `fe4a` (§2 の外との交点)。
