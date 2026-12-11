@@ -212,7 +212,6 @@ pub(super) fn parse_font_family_from_raw(raw: &str) -> Vec<String> {
         }
         let name = match elidex_css::read_font_family_item(&mut item, usize::MAX) {
             Some(CssValue::String(s) | CssValue::Keyword(s)) if item.is_exhausted() => s,
-            _ if slice.trim().is_empty() => return,
             _ => slice.trim().to_owned(),
         };
         families.push(name);

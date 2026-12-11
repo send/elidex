@@ -393,6 +393,10 @@ fn raw_font_family_winners_preserve_outer_items() {
         ("'", vec![""]),
         (",,A, /*,*/, Times New Roman,", vec!["A", "Times New Roman"]),
         ("f(g(a,b)), serif", vec!["f(g(a,b))", "serif"]),
+        ("A !, serif", vec!["A !", "serif"]),
+        ("'A' !, serif", vec!["'A' !", "serif"]),
+        ("A,\u{b},serif", vec!["A", "", "serif"]),
+        ("A,\t,serif", vec!["A", "serif"]),
         ("", vec![]),
     ] {
         for winner in [
