@@ -270,8 +270,6 @@ fn parse_init_entries(
 
 /// Extract `[name, value]` from an inner pair — fast-path on Array,
 /// fall back to the iterator protocol for any other iterable.
-/// Mirror of `super::headers::collect_header_pair_values` —
-/// arity-2 contract is identical, only the validation differs.
 fn validate_pair_entry(
     ctx: &mut NativeContext<'_>,
     pair: JsValue,

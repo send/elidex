@@ -400,6 +400,8 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        true,
     );
     let posts = run_oop_and_collect_posts(entry);
     assert!(
@@ -434,6 +436,8 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        true,
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -470,6 +474,8 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
             referrer: None,
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        true,
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -514,6 +520,8 @@ fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
             referrer: Some(url::Url::parse("https://parent.example/").unwrap()),
         },
         crate::ipc::DeviceFacts::default(),
+        std::sync::Arc::default(),
+        true,
     );
     let posts = run_oop_and_collect_posts(entry);
     assert_eq!(
@@ -590,4 +598,26 @@ fn navigate_inputs_credentialless_stays_opaque() {
         state.credentialless,
         "the credentialless flag rides through so the NEXT navigation stays opaque too"
     );
+}
+
+#[test]
+fn hidden_parent_skips_child_sample_without_changing_child_visibility() {
+    let (mut state, _browser) = build_test_content_state_with_url(
+        r#"<iframe srcdoc='<style>@keyframes fade { to {opacity:0} } #x {animation:fade 4s infinite}</style><div id="x"></div><script>document.getElementById("x").addEventListener("animationstart", () => document.getElementById("x").setAttribute("started", document.visibilityState));document.addEventListener("visibilitychange", () => document.getElementById("x").setAttribute("visibility-event","seen"));</script>'></iframe>"#,
+        url::Url::parse("https://parent.example/").unwrap(),
+    );
+    for visible in [false, true] {
+        super::message_dispatch::handle_message_public(
+            crate::ipc::BrowserToContent::VisibilityChanged { visible },
+            &mut state,
+        );
+        super::iframe::advance_document_animation_frames(&mut state, std::time::Instant::now());
+        let child = &in_process_entry(&state).pipeline;
+        assert!(child.runtime.is_visible());
+        assert_eq!(probe_attr(child, "x", "visibility-event"), None);
+        assert_eq!(
+            probe_attr(child, "x", "started").as_deref(),
+            visible.then_some("visible")
+        );
+    }
 }

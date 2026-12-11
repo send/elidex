@@ -83,7 +83,7 @@ pub(super) fn run_reaction(
 ///   resolver pair's `promiseOrEmpty` record (CreateResolvingFunctions
 ///   step 1) is honoured.
 /// - `Stream(id)` errors the stream through
-///   [`super::host::readable_stream::fail_step`].
+///   `host::readable_stream::fail_step`.
 ///
 /// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
 /// step 1.f.i "Assert: handlerResult is not an abrupt completion"); the
@@ -147,7 +147,7 @@ pub(super) fn subscribe_then(
 /// and names the owner a failed handler call settles.
 ///
 /// The capability-bearing path is the user-visible `.then` / `.catch` /
-/// `.finally`; those go through [`then_impl`].
+/// `.finally`; those go through [`then_impl`](super::natives_promise::then_impl).
 pub(super) fn then_impl_internal(
     vm: &mut VmInner,
     src: ObjectId,

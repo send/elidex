@@ -391,7 +391,7 @@ pub trait HostDriver {
     /// both become user-visible browser actions and the page's issue order
     /// must be preserved (two separate queues would let a later `_blank`
     /// surface before an earlier named MISS). The shell drains this each pump
-    /// (see [`WindowOpenIntent`](crate::WindowOpenIntent) for how each variant
+    /// (see [`WindowOpenIntent`] for how each variant
     /// routes); the enqueue is popup-gated (a sandbox-blocked popup never
     /// enters the queue). boa's private bridge channels coexist with this
     /// drain only until the S5-6 flip deletes the crate.
@@ -584,6 +584,9 @@ pub trait HostDriver {
     /// on tab show/hide / window occlusion. `visible = false` ⇒ `document.hidden`
     /// is `true` and `document.visibilityState` is `"hidden"`.
     fn set_visibility(&mut self, visible: bool);
+
+    /// Whether the document is visible for HTML rendering opportunities.
+    fn is_visible(&self) -> bool;
 
     /// Drain the scroll offset a script requested via `window.scrollTo` /
     /// `scrollBy` (CSSOM View §4) since the last turn, for the shell to apply to

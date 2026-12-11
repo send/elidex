@@ -27,7 +27,7 @@ Elidexはレガシー後方互換性を排除して最大パフォーマンス�
 | 10 | [ネットワークアーキテクチャ](10-network-architecture.md) | HTTPスタック、fetch、キャッシング、Service Worker |
 | 11 | [HTMLパーサー](11-parser-design.md) | 厳格コアパーサー、compatエラー回復（LLM関連は停止中） |
 | 12 | [DOM＆CSSOM](12-dom-cssom.md) | ECS DOM、CSSカスケード、セレクタマッチング、計算済みスタイル |
-| 13 | [ScriptSession](13-script-session.md) | Script ↔ ECS境界、アイデンティティマッピング、変更バッファリング |
+| 13 | [ScriptSession](13-script-session.md) | Script ↔ ECS 境界、同期操作、操作順の効果の引き渡しと寿命 |
 | 14 | [スクリプトエンジン＆Web API](14-script-engines-webapi.md) | Boa、elidex-js、wasmtime、Web APIバインディング |
 
 ### Part IV — レンダリング

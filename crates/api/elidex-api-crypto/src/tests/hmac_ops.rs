@@ -83,7 +83,8 @@ fn ops_import_valid_material_empty_usages_is_syntax_error() {
             alg,
             true,
             vec![],
-            KeyData::Raw(vec![0x0b; 20])
+            KeyData::Raw(vec![0x0b; 20]),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Syntax(_))
     ));
@@ -96,7 +97,14 @@ fn ops_import_empty_material_empty_usages_is_data_error() {
     // surfaces DataError (the material problem), not SyntaxError.
     let alg = hmac_keygen_alg(HashAlgorithm::Sha256, None);
     assert!(matches!(
-        ops::import_key(KeyFormat::Raw, alg, true, vec![], KeyData::Raw(vec![])),
+        ops::import_key(
+            KeyFormat::Raw,
+            alg,
+            true,
+            vec![],
+            KeyData::Raw(vec![]),
+            crate::tests::no_rng
+        ),
         Err(AlgorithmError::Data(_))
     ));
 }
@@ -114,6 +122,7 @@ fn ops_import_invalid_usage_kind_beats_material() {
             true,
             vec![KeyUsage::Encrypt],
             KeyData::Raw(vec![]),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Syntax(_))
     ));
@@ -132,6 +141,7 @@ fn ops_import_raw_sign_matches_vector() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0x0b; 20]),
+        crate::tests::no_rng,
     )
     .unwrap();
     let sig = ops::sign(NormalizedAlgorithm::Hmac, &key, b"Hi There", no_rng).unwrap();
@@ -153,6 +163,7 @@ fn ops_import_raw_length_masks_trailing_bits() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0xFF, 0xFF, 0xFF, 0xFF]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(key.material.as_bytes(), &[0xFF, 0xFF, 0xFF, 0xF0]);
@@ -185,6 +196,7 @@ fn import_raw_len(len: u32) -> Result<crate::key::CryptoKeyData, AlgorithmError>
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0; 4]),
+        crate::tests::no_rng,
     )
 }
 
@@ -212,6 +224,7 @@ fn ops_import_normalizes_usages_dedup_and_order() {
         true,
         vec![KeyUsage::Verify, KeyUsage::Sign, KeyUsage::Sign],
         KeyData::Raw(vec![0x0b; 20]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(key.usages, vec![KeyUsage::Sign, KeyUsage::Verify]);
@@ -226,6 +239,7 @@ fn ops_import_unsupported_format() {
             true,
             vec![KeyUsage::Sign],
             KeyData::Raw(vec![1, 2, 3]),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::NotSupported(_))
     ));
@@ -256,6 +270,7 @@ fn ops_import_empty_material_is_data_error() {
             true,
             vec![KeyUsage::Sign],
             KeyData::Jwk(Box::new(jwk)),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Data(_))
     ));
@@ -268,6 +283,7 @@ fn import_raw_len_data(bytes: Vec<u8>) -> Result<crate::key::CryptoKeyData, Algo
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(bytes),
+        crate::tests::no_rng,
     )
 }
 
@@ -283,6 +299,7 @@ fn ops_export_non_extractable_is_invalid_access() {
         false, // not extractable
         vec![KeyUsage::Sign],
         KeyData::Raw(vec![0x0b; 20]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(
@@ -309,6 +326,7 @@ fn ops_import_jwk_export_jwk_roundtrip() {
         true,
         vec![KeyUsage::Sign, KeyUsage::Verify],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(key.material.as_bytes(), &vec![0x0b; 20][..]);
@@ -333,6 +351,7 @@ fn import_jwk(jwk: JsonWebKey, usages: Vec<KeyUsage>) -> Result<(), AlgorithmErr
         true,
         usages,
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::no_rng,
     )
     .map(|_| ())
 }
@@ -432,6 +451,7 @@ fn ops_sign_without_sign_usage_is_invalid_access() {
         true,
         vec![KeyUsage::Verify], // verify only
         KeyData::Raw(vec![0x0b; 20]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(

@@ -11,29 +11,29 @@
 //!
 //! # Test-only injection
 //!
-//! [`inject`] arms one failure: the n-th check of one [`CheckKind`] on the
+//! `inject` arms one failure: the n-th check of one `CheckKind` on the
 //! current thread fails with C-1's kind ([`VmError::resource_limit`], or
-//! [`CompileErrorKind::ResourceLimit`] for [`CheckKind::Compile`]).  The rules:
+//! [`CompileErrorKind::ResourceLimit`](crate::compiler::CompileErrorKind::ResourceLimit) for `CheckKind::Compile`).  The rules:
 //!
 //! - **Per thread.**  The state is a thread-local, so tests running on
 //!   parallel threads never see each other's injection.
-//! - **One guard at a time.**  Arming while an [`Armed`] guard is alive (its
+//! - **One guard at a time.**  Arming while an `Armed` guard is alive (its
 //!   injection armed or already fired) panics: dropping the first guard would
 //!   otherwise disarm the second's injection.  `n` counts from the arming,
 //!   starting at 1; `n == 0` panics.
 //! - **Disarms after firing.**  The n-th check fails once; every later check
-//!   passes.  [`Armed::fired`] reports whether it fired.
-//! - **Scoped, so nothing leaks.**  [`inject`] returns an [`Armed`] guard;
+//!   passes.  `Armed::fired` reports whether it fired.
+//! - **Scoped, so nothing leaks.**  `inject` returns an `Armed` guard;
 //!   dropping it (at the end of the test, or by unwinding from a failed
 //!   assertion) disarms and forgets the fired flag, so a later test on the
-//!   same thread (`--test-threads=1`) starts clean.  [`count`] restores its
+//!   same thread (`--test-threads=1`) starts clean.  `count` restores its
 //!   state on exit the same way.
-//! - **Counting.**  [`count`] runs a body and returns how many checks of a
+//! - **Counting.**  `count` runs a body and returns how many checks of a
 //!   kind it performed, so a cell derives `n` from a dry run of the same body
 //!   instead of guessing it.  Counting and an armed injection are
 //!   independent; counts do not nest.
 //!
-//! The boundary hooks ([`compile_hook`], [`hook`]) sit at the entry of
+//! The boundary hooks (`compile_hook`, `hook`) sit at the entry of
 //! `compile_script`, `parse_json_str`, `stringify_for_structured_shortcut` and
 //! `dispatch_vm_simple_event`, each as one `#[cfg(test)]`-attributed statement.
 //! They are not production probe sites.

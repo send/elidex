@@ -57,12 +57,12 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 /// `is_class_ctor: true` is consumed by
 /// `VmInner::push_js_call_frame` for the ECMA-262 §10.2.1 step 4
 /// "class constructor invoked without `new`" TypeError guard and to
-/// thread `CallFrame::home_class` for `super()` resolution ([C16]
+/// thread `CallFrame::home_class` for `super()` resolution (\[C16\]
 /// ClassDefinitionEvaluation). The function/ctor body's implicit
 /// fall-through return goes through
 /// [`crate::vm::frame::FrameKind::Function`]'s `Op::ReturnUndefined`
 /// arm (returns literal Undefined regardless of `is_class_ctor`); the
-/// [[Construct]]-observable substitution (§10.2.2 step 12-13/15-17)
+/// `[[Construct]]`-observable substitution (§10.2.2 step 12-13/15-17)
 /// happens in `construct_synchronous` / `do_new` after that Undefined
 /// surfaces. `is_strict: true`
 /// reflects ECMA-262 §15.7 ClassBody strict-mode region.

@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn timing_conversion_respects_supported_seconds() {
+    let min = 2.0_f32.powi(-20);
+    let max = 2.0_f32.powi(31);
+    for (input, expected) in [
+        (0.0, 0.0),
+        (min.next_down(), min),
+        (min, min),
+        (min.next_up(), min.next_up()),
+        (max.next_down(), max.next_down()),
+        (max, max),
+        (max.next_up(), max),
+    ] {
+        let css = format!("{input}s");
+        let mut input = cssparser::ParserInput::new(&css);
+        assert_eq!(
+            parse_duration_time(&mut cssparser::Parser::new(&mut input)).unwrap(),
+            expected
+        );
+    }
+    for (css, expected) in [("1e40s", max), ("1e-50s", min), ("1e-44ms", min)] {
+        let mut input = cssparser::ParserInput::new(css);
+        assert_eq!(
+            parse_duration_time(&mut cssparser::Parser::new(&mut input)).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn parse_time_seconds() {
     let mut pi = cssparser::ParserInput::new("0.3s");
     let mut parser = cssparser::Parser::new(&mut pi);

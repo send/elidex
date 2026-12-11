@@ -66,97 +66,19 @@ MODULES
                           reaches through its links, and the ONE `ids` map
   plan_memo_roles.py      licensing rule, role ranking, assertions (a)-(d)
   (this file)             mention scanners, `check()`, the report
-  plan_memo_umbrella_selftest.py (the runner) / _selftest_controls.py (the
-                          function-shaped controls + `registry()`) /
-                          _selftest_properties.py (the PROPERTY controls whose
-                          subject is this checker AS WRITTEN: the source-text,
-                          AST, code-object and docstring sweeps, which call
-                          nothing of it -- and the §4.6 type-6 tag list, which
-                          it holds against commonmark-0.31.2-html-block-tags.json,
-                          vendored from the spec text with its sha256) /
-                          _selftest_records.py (the PROPERTY controls whose
-                          subject is a sentence SOMEBODY WROTE about this module
-                          set -- this map, an attribution `mod.sym`, an "only
-                          importer of X" -- held against what the set IS) /
-                          _selftest_invariants.py (the PROPERTY controls whose
-                          subject is this checker RUN: one document written two
-                          ways that render the same must get one verdict, and a
-                          reader must answer its own definition) /
-                          _selftest_work.py (the controls that state a COST and
-                          count it over one call handed a STRING) /
-                          _selftest_pipeline.py (the cost controls whose probe
-                          is a MEMO written to disk: Phase 1 parsing it, or
-                          `check()` end to end -- the only importer of
-                          `tempfile` among the WRITTEN-shape work modules) /
-                          _selftest_growth.py (the controls whose POPULATION is
-                          generated rather than written against a reported
-                          shape: from the grammar, and from the definition of a
-                          memo family) /
-                          _selftest_harness.py (loader, fixture runner,
-                          work witnesses) / _selftest_cases.py /
-                          _selftest_cases_pr510.py /
-                          _selftest_cases_inline.py /
-                          _selftest_cases_r26.py /
-                          _selftest_cases_r42.py /
-                          _selftest_ratchets.py (the controls that assert a
-                          MECHANISM covers a derived class, not a property of
-                          the source) /
-                          _selftest_cases_sibling.py (the resolver's controls,
-                          carved on a SUBJECT rather than a review round) /
-                          _selftest_cases_gap.py (the reader-gap controls: §2.1
-                          whitespace in the 13 gap-bearing patterns it
-                          enumerates (no control enforces completeness: §8
-                          (17)), the file-name
-                          boundary, §6.2's reading -- the same kind of seam) /
-                          _selftest_mutants.py / _selftest_mutants_pr510.py /
-                          _selftest_mutants_inline.py /
-                          _selftest_mutants_r26.py /
-                          _selftest_mutants_r30.py /
-                          _selftest_mutants_r45.py /
-                          _selftest_mutants_ratchets.py (the rows against the
-                          ratchets, carved on a SUBJECT like the sibling cases) /
-                          _selftest_mutants_gap.py (the rows against the
-                          reader-gap controls and the role measure they read,
-                          the same kind of seam) /
-                          _selftest_mutants_codex0927.py (the rows of Codex
-                          R38 of 2026-09-27 and R40 / R47 of 2026-09-28,
-                          carved at the review-round seam) /
-                          _selftest_mutants_population.py (the rows against the
-                          module population's rules, the same kind of seam) /
-                          _selftest_population.py (the partner controls of the
-                          population and of the two row registries) /
-                          _selftest_manifest.py (the golden manifest: the
-                          collection compared against the committed
-                          plan_memo_selftest_manifest.txt, and `--write-manifest`) /
-                          _selftest_registry.py (the ONE collection step of
-                          the case and mutant registries) /
-                          _selftest_conformance.py (the
-                          CommonMark 0.31.2 spec examples: `run` and
-                          `run_inline` take the vendored block and inline
-                          corpora (commonmark-0.31.2-block-examples.json /
-                          -inline-examples.json) through ONE aligner, `align`
-                          -- every example's block structure against Phase 1
-                          and every paragraph's inline claim (`inline_claim`)
-                          against Phase 2, whichever corpus it comes from;
-                          beside them `run_code_reading` reads the §6.1
-                          examples' code spans and `demoted_agreement_control`
-                          holds §6.4 demotion on hand-written cases)
-  This map is CHECKED, in both directions and against the files on disk:
-  `plan_memo_selftest_records`'s `module_map_completeness_control` fails
-  when a module here is not named, and `module_map_existence_control` when a
-  name here is not a module. It is the descriptions, not the names, that a
-  reader still has to keep true. Until PR #510 R28 the map was prose with a
-  warning attached saying that it drifts, and it drifted the round after the
-  warning was written (`_selftest_growth`, carved by R27's split) exactly as
-  three modules had drifted before it -- each time by a touch-time split that
-  updated the references its OWN move broke and not the map.
+
+The self-test that used to sit beside these modules (controls and mutants, ~17.7k
+lines) is gone: this checker guards an AI-side workflow and its failures cannot
+reach the engine, so it is held by a smoke (`test_plan_memo_umbrella_check.py`).
+Comments below that say "control" or "mutant" describe the reasoning the
+modules were built on, not files that exist.
 
 WHERE THIS RUNS.  By hand on a memo: `SCHEMAS` matches one document family's
 exact header rows, so against any other plan memo it prints `FATAL: no table
 matched schema ...` and exits 2 -- which is why the MEMO run is not a
-trip-wire.  Its self-test runs on every PR in the `tools` job: the wrapper
-`test_plan_memo_umbrella_check.py` runs `--self-test --mutants` through
-`scripts/python-suites.sh` (the `tools` job's one leg, the pinned interpreter).
+trip-wire.  A smoke runs on every PR in the `tools` job: the wrapper
+`test_plan_memo_umbrella_check.py` runs this checker on one known-green and one
+known-red fixture memo through `scripts/python-suites.sh` (the pinned interpreter).
 
 FINDING CODES.  Mechanical (gate the exit status): UMBRELLA-MARK (a),
 UMBRELLA-CELL (b, the `Deps` half only -- the acceptance half has no cell and
@@ -197,9 +119,9 @@ ones the plan names, what each asks, and why they are not collapsed into
 one, is held in one place, the "Plan-memo checkers, and what each answers"
 paragraph of `docs/plans/2026-08-plan-memo-umbrella-checker.md` §1.
 
+AI-guard: from <incidents: #506, #510>; review on 2027-03-09.
+
 Usage:  plan-memo-umbrella-check.py <memo> [--worklist]   (linked memos = the population)
-        plan-memo-umbrella-check.py --self-test [--mutants]
-        plan-memo-umbrella-check.py --write-manifest   (regenerate the self-test's golden manifest)
 """
 
 import sys
@@ -207,7 +129,7 @@ import pathlib
 from collections import Counter, defaultdict, namedtuple
 
 HERE = str(pathlib.Path(__file__).resolve().parent)
-if HERE not in sys.path:      # the self-test execs this file once per mutant
+if HERE not in sys.path:
     sys.path.insert(0, HERE)
 from plan_memo_ids import ROW_KINDS, tokens  # noqa: E402
 from plan_memo_tokens import covers, file_and_cite_spans  # noqa: E402
@@ -392,7 +314,7 @@ def _bare(b, keep, out):
     the other things these documents write: pure digits are §-numbers, step
     numbers, file counts and line numbers; an undecorated single letter is
     an English article or a family name.  Both are DECLARED MISSES, carried
-    as red controls in the self-test rather than argued away.  Everything
+    as declared misses rather than argued away.  Everything
     else the grammar bounds is reported, licensed or not.
     """
     for t in b.tokens:
@@ -587,7 +509,7 @@ def _result(findings, notes, rc, mentions, pop):
 
 
 def check(path):
-    """The ONLY pipeline: `main()` and `--self-test` both run this.
+    """The ONLY pipeline: `main()` runs this.
 
     Returns `Result(findings, notes, rc, mentions, population, mechanical)`;
     findings are `(code, file, lineno, message)`.  rc 2 = the population could
@@ -649,13 +571,10 @@ def _utf8_streams():
     Every line this tool prints can carry `§`, `⚠`, a spec quotation or a memo's
     own Japanese, so its streams name UTF-8 for the same reason its files do:
     what it emits is a property of the DOCUMENT, never of the host it runs on.
-    Left to the locale, `--self-test` under `LC_ALL=C` died with a
-    `UnicodeEncodeError` part-way down the control list -- a proof that stops
-    halfway is not a red one, it is an unreadable one.  This is the half of the
-    encoding rule that `plan_memo_selftest_properties.encoding_sweep_control`
-    structurally CANNOT see: that sweep reads call sites for a missing argument,
-    and a stream nobody configured is an absence with no call site to read.
-    `stream_encoding_control` is its partner and reads this function instead.
+    Left to the locale, a run under `LC_ALL=C` died with a
+    `UnicodeEncodeError` part-way down the report.  A stream nobody configured
+    is an absence with no call site to read, so this function is the only place
+    the rule can live.
 
     `getattr` rather than a version test: `reconfigure` is a `TextIOWrapper`
     method from Python 3.7 (long before the pinned interpreter), but a
@@ -672,30 +591,19 @@ def printable(text):
     surrogate rendered as `<U+XXXX>`, so the run's verdict can be read by
     `grep` and written to a strict UTF-8 stream.
 
-    WHY THE PRINTER AND NOT THE ONE CONTROL THAT CARRIES A NUL (PR #510 Axis 5; moved here from the self-test at R42-4).
-    A control name may legitimately BE its fixture -- the R24 NUL control spells
-    a literal U+0000 in a link destination, because that is what it is about --
-    and
-    the trip-wire (retired at 8a81b93d) captured the run through `$(...)`, which
-    bash strips NULs from.  The rc was unaffected, so the wire's verdict was
-    right and only its captured TEXT was silently altered (the `tools` job's
-    wrapper, which decodes with `encoding="utf-8"`, would keep any NUL the
-    child wrote -- `python3 -c 'import subprocess,sys;print(repr(subprocess.run(
-    [sys.executable,"-c","import sys;sys.stdout.write(chr(0))"],
-    stdout=subprocess.PIPE,encoding="utf-8").stdout))'` prints a one-character
-    string holding U+0000 -- and `printable()` leaves none); but a gate whose
-    output cannot be grepped is a
-    gate nobody reads (the memo's §6 note already tells a reader to reach for
-    `grep -a`, which is the workaround naming the defect).  Renaming that one
-    control would be the enumerated exemption this suite keeps being bitten by
-    (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`):
-    the next control whose subject is a control character would arrive with the
-    same problem and no rule.  The rule is about the CHANNEL -- a run line is
-    text a reader greps -- so it lives at the one place every line goes through.
+    WHY THE PRINTER (PR #510 Axis 5).  A fixture name may legitimately BE its
+    fixture (a NUL spelled in a link destination), and a captured run through
+    `$(...)` has its NULs stripped by bash, silently altering the TEXT while the
+    rc stays right.  A gate whose output cannot be grepped is a gate nobody
+    reads (the memo's §6 note already tells a reader to reach for `grep -a`,
+    which is the workaround naming the defect).  The rule is about the CHANNEL --
+    a run line is text a reader greps -- so it lives at the one place every line
+    goes through, not in an exemption for one fixture name
+    (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`).
 
-    HONESTLY, what it does not do: the fixture text itself is unchanged (the
-    controls still build and parse real NULs -- only the REPORT is escaped), and
-    a non-C0 character that a terminal happens to swallow is not its business.
+    HONESTLY, what it does not do: only the REPORT is escaped, never the memo
+    text being read, and a non-C0 character that a terminal happens to swallow
+    is not its business.
 
     ⚠ AND EVERY LONE SURROGATE (U+D800-U+DFFF; Codex on `100462db`).  On POSIX
     a filename byte that is not UTF-8 reaches Python as a surrogate escape, and
@@ -708,57 +616,24 @@ def printable(text):
     return "".join("<U+%04X>" % ord(c) if c < " " or c == "\x7f" or "\ud800" <= c <= "\udfff" else c for c in text)
 
 
-# The options this entry point accepts, spelled ONCE.  ⚠ A CLOSED SET whose
-# COMPLEMENT is rejected, never a list of known-bad spellings: the accepted set
-# is the thing a reader and an `if` can both be held to, and a deny-list leaves
-# the next spelling authoritative
-# (`memory/feedback_enumerated-exemptions-leave-the-next-class-authoritative.md`).
-# ⚠ THE SET WAS NOT ENOUGH (PR #510 R42-4).  Rejecting an unknown option still
-# accepted a KNOWN one in the wrong mode: `--mutants memo.md` ran the ordinary
-# memo check and returned 0 without executing a single mutant, and `--self-test
-# --worklist memo.md` returned from the self-test branch having validated
-# neither the path nor the flag.  Automation with a misplaced known flag got a
-# SUCCESSFUL result for the wrong operation -- the same failure shape as the
-# discarded option, one level up.  So the contract is per MODE: which flags it
-# accepts, and how many positional arguments.
-MODES = (
-    ("--self-test", frozenset(("--self-test", "--mutants")), 0),
-    ("--write-manifest", frozenset(("--write-manifest",)), 0),
-    (None,          frozenset(("--worklist",)),              1),
-)
-OPTIONS = frozenset(f for _sel, flags, _n in MODES for f in flags)
+# The one option this entry point accepts.  ⚠ A CLOSED SET whose COMPLEMENT is
+# rejected, never a list of known-bad spellings (PR #510 R42): an unknown option
+# used to be discarded in silence, so `--worklis` ran the ordinary report at
+# rc 0 -- a gate whose answer is the wrong SHAPE, exiting 0.
+OPTIONS = frozenset(("--worklist",))
 
 
 def main(argv):
     _utf8_streams()
-    # ⚠ AN UNKNOWN OPTION USED TO BE DISCARDED IN SILENCE (PR #510 R42).  The
-    # path list was `[a for a in argv[1:] if not a.startswith("--")]`, so
-    # `--worklis` -- one character off `--worklist` -- ran the ordinary report
-    # at rc 0, and a caller that asked for the worklist got the other format
-    # with no error to say so.  That is this program's own failure mode turned
-    # on its operator: a gate whose answer is the wrong SHAPE, exiting 0.  The
-    # census attestation on this PR is a byte comparison of `--worklist`
-    # output, which is exactly the consumer that would have been fooled.
-    # ⚠ A SEPARATE "unknown option" GUARD STOOD HERE AND IS GONE (PR #510
-    # R42-4).  The per-mode check below refuses anything outside the SELECTED
-    # mode's allowed set, and no mode allows a spelling outside `OPTIONS`, so
-    # the set test was a strictly weaker second spelling of the same question --
-    # the "one issue, one way" the plan's own §0 asks for, and the shape this
-    # checker has reported three times in the memos it reads.  Its mutant
-    # survived the moment the mode check landed, which is how the redundancy was
-    # measured rather than argued.
     given = {a for a in argv[1:] if a.startswith("--")}
     paths = [a for a in argv[1:] if not a.startswith("--")]
-    sel, allowed, want = next((m for m in MODES if m[0] is None or m[0] in given), MODES[-1])
-    misplaced = sorted(given - allowed)
-    if misplaced or len(paths) != want:
-        mode = sel or "<memo>"
+    misplaced = sorted(given - OPTIONS)
+    if misplaced or len(paths) != 1:
         if misplaced:
-            print(printable("option(s) %s do not apply in %s mode; it accepts %s"
-                            % (", ".join(misplaced), mode, ", ".join(sorted(allowed)) or "no options")))
+            print(printable("option(s) %s do not apply; it accepts %s"
+                            % (", ".join(misplaced), ", ".join(sorted(OPTIONS)))))
         else:
-            print(printable("%s mode takes %d positional argument(s), got %d"
-                            % (mode, want, len(paths))))
+            print(printable("takes 1 positional argument(s), got %d" % len(paths)))
         # ⚠ THE USAGE TEXT IS THIS PROGRAM'S OWN STATIC TEXT, not a report
         # line: routing it through the escape turned the help into ONE
         # physical line (its line endings became `<U+000A>`), which is what
@@ -767,12 +642,6 @@ def main(argv):
         # break a line-oriented consumer -- and trusted literals do not.
         print(__doc__)
         return 2
-    if sel == "--self-test":
-        import plan_memo_umbrella_selftest as st  # noqa
-        return st.run(mutants="--mutants" in argv)
-    if sel == "--write-manifest":
-        import plan_memo_umbrella_selftest as st  # noqa -- the ONE self-test dispatch
-        return st.write_manifest()
     res = check(paths[0])
     if res.rc == 2:
         for code, file, lineno, msg in res.findings:
@@ -793,7 +662,7 @@ def main(argv):
     print(printable("[NAMING] %d mentions of a no-owner id; %d licensed, %d REPORTED."
           % (len(mentions), len(mentions) - len(unlicensed), len(unlicensed))))
     print("         SEED, not an inventory.  Two classes are DECLARED MISSES and are")
-    print("         carried as red controls in --self-test rather than argued away:")
+    print("         carried as declared misses rather than argued away:")
     print("           * a purely numeric id written without a row noun --")
     print("             indistinguishable from a §-number or a step;")
     print("           * an undecorated single letter written without a row noun --")

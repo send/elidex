@@ -11,19 +11,45 @@
 //! [`super`] (the canonical DER stores) and are reused here via `super::`.
 
 use rsa::traits::PublicKeyParts;
-use rsa::{Pkcs1v15Sign, Pss};
-use sha1_oid::Sha1;
-use sha2_oid::{Sha256, Sha384, Sha512};
+use rsa::{Pkcs1v15Sign, PrivateKey, Pss, PublicKey};
+use sha1::Sha1;
+use sha2::digest::{Digest, FixedOutputReset};
+use sha2::{Sha256, Sha384, Sha512};
 
 use crate::algorithm::RsaVariant;
 use crate::error::AlgorithmError;
 use crate::hash::HashAlgorithm;
 use crate::key::CryptoKeyData;
-use crate::rng::ClosureRng;
+use crate::rng::TryClosureRng;
 
-use super::{
-    operation, reconstruct_private, reconstruct_public, require_public, ENTROPY_PROBE_LEN,
-};
+use super::components::component_octets;
+use super::{operation, reconstruct_private, reconstruct_public, require_public, rsa_error};
+
+/// Run `$body` with the type alias `$d` bound to the digest type of `$hash` —
+/// the one hash dispatch of RSA-PSS sign and verify (the same shape as the
+/// `with_curve!` macro of `ec.rs`).
+macro_rules! with_pss_digest {
+    ($hash:expr, $d:ident => $body:expr) => {
+        match $hash {
+            HashAlgorithm::Sha1 => {
+                type $d = Sha1;
+                $body
+            }
+            HashAlgorithm::Sha256 => {
+                type $d = Sha256;
+                $body
+            }
+            HashAlgorithm::Sha384 => {
+                type $d = Sha384;
+                $body
+            }
+            HashAlgorithm::Sha512 => {
+                type $d = Sha512;
+                $body
+            }
+        }
+    };
+}
 
 /// RSA `sign` (WebCrypto §20.9.1 RSASSA-PKCS1-v1_5 / §21.4.1 RSA-PSS): digest
 /// `message` with the key's `hash` (carried on `[[algorithm]]`, §20.7), then
@@ -33,12 +59,13 @@ use super::{
 /// name / `sign`-usage gate ran in
 /// [`crate::ops::sign`]; this enforces step 1 (`[[type]]` must be private — via
 /// the stored PKCS#8 DER).  `fill_random` is the VM entropy seam — both
-/// families consume it: RSA-PSS for the salt, and RSASSA-PKCS1-v1_5 to
-/// **blind** the private-key exponentiation (`sign_with_rng` masks the
-/// modular exponentiation against timing sidechannels — important since
-/// WebCrypto exposes signing to untrusted script; the signature output stays
-/// deterministic).  An entropy failure surfaces as an OperationError (the
-/// private-key op is never run unblinded).
+/// families consume it through `sign_with_rng`: to **blind** the private-key
+/// exponentiation (base and exponent blinding — important since WebCrypto
+/// exposes signing to untrusted script; the RSASSA-PKCS1-v1_5 output stays
+/// deterministic), and for RSA-PSS also the salt.  The adapter is fallible, so
+/// a seam failure stops the operation where the draw fails: no private-key
+/// exponentiation runs without fresh blinding, and the seam's own error is
+/// returned (Sign step 3's OperationError).
 pub(crate) fn sign<F>(
     variant: RsaVariant,
     hash: HashAlgorithm,
@@ -52,34 +79,18 @@ where
 {
     // §20.9.1 / §21.4.1 step 1: the key must be private (reconstruct from the
     // stored PKCS#8 DER, InvalidAccessError if public).
-    let privkey = reconstruct_private(key)?;
-    // Fail BEFORE the private-key exponentiation if the entropy seam is down.
-    // `sign_with_rng` blinds (and, for PSS, salts) via `ClosureRng`, whose
-    // infallible `fill_bytes` falls back to a *deterministic* stream on a
-    // `fill_random` error so the rsa op can still complete — acceptable for
-    // keygen (the candidate key is discarded), but for *signing* an existing
-    // key it would run the exponentiation with predictable blinding, exactly
-    // the timing-observable private-key work the Marvin (RUSTSEC-2023-0071)
-    // mitigation must avoid.  Probe the seam first so a down CSPRNG rejects the
-    // sign before any private-key work runs.  (A CSPRNG seam is live or down
-    // for the whole call; the per-arm `into_result()` below is the backstop for
-    // the non-realistic case where the probe succeeds but a later draw fails —
-    // the op then runs on the fallback but its signature is still rejected.)
-    let mut entropy_probe = [0u8; ENTROPY_PROBE_LEN];
-    fill_random(&mut entropy_probe)?;
+    let (privkey, _crt) = reconstruct_private(key)?;
     let digest = hash.digest(message);
+    let mut rng = TryClosureRng::new(&mut fill_random);
     match variant {
         RsaVariant::RsassaPkcs1V15 => {
-            // `sign_with_rng` (not `sign`) so the rsa crate blinds the
-            // private-key operation with the entropy seam — `sign` uses a
-            // DummyRng (no blinding).  The EMSA-PKCS1-v1_5 signature output is
-            // still deterministic; only the exponentiation timing is masked.
-            let mut rng = ClosureRng::new(&mut fill_random);
-            let result = privkey.sign_with_rng(&mut rng, pkcs1v15_scheme(hash), &digest);
-            // Backstop for a draw that fails after the pre-op probe: reject the
-            // (fallback-blinded) signature rather than return it.
-            rng.into_result()?;
-            result.map_err(|_| operation("RSASSA-PKCS1-v1_5 signing failed"))
+            // `sign_with_rng`, never the rng-less `sign`: without the crate's
+            // `getrandom` feature (disabled — the VM owns entropy) `sign` does
+            // not blind.  The EMSA-PKCS1-v1_5 signature output is still
+            // deterministic; only the exponentiation is masked.
+            privkey
+                .sign_with_rng(&mut rng, pkcs1v15_scheme(hash), &digest)
+                .map_err(|err| rsa_error(&err, &mut rng, "RSASSA-PKCS1-v1_5 signing failed"))
         }
         RsaVariant::RsaPss => {
             let salt_len = pss_salt_len(salt_length)?;
@@ -91,15 +102,13 @@ where
             // 2, so any saltLength past the modulus byte size is certainly invalid
             // — reject those up front here; the rsa crate still rejects the narrow,
             // alloc-bounded window just below the ceiling as an OperationError.
-            let modulus_bytes = privkey.n().bits().div_ceil(8);
+            let modulus_bytes = component_octets(privkey.n().as_ref());
             if salt_len > modulus_bytes {
                 return Err(operation("RSA-PSS saltLength exceeds the modulus size"));
             }
-            let mut rng = ClosureRng::new(&mut fill_random);
-            let result = privkey.sign_with_rng(&mut rng, pss_scheme(hash, salt_len), &digest);
-            // A `fill_random` error wins over the (otherwise opaque) PSS error.
-            rng.into_result()?;
-            result.map_err(|_| operation("RSA-PSS signing failed"))
+            let signed =
+                with_pss_digest!(hash, D => sign_pss::<D>(&privkey, &mut rng, salt_len, &digest));
+            signed.map_err(|err| rsa_error(&err, &mut rng, "RSA-PSS signing failed"))
         }
         // RSA-OAEP (WebCrypto §22) is an encrypt-only family: it never reaches
         // `sign`.  The registry resolves (Sign, "RSA-OAEP") to NotSupported, and
@@ -135,9 +144,7 @@ pub(crate) fn verify(
             .is_ok(),
         RsaVariant::RsaPss => {
             let salt_len = pss_salt_len(salt_length)?;
-            pubkey
-                .verify(pss_scheme(hash, salt_len), &digest, signature)
-                .is_ok()
+            with_pss_digest!(hash, D => verify_pss::<D>(&pubkey, salt_len, &digest, signature))
         }
         // RSA-OAEP (§22) is encrypt-only; it never reaches `verify` (guarded as
         // in `sign`).  Return an error rather than `unreachable!`.
@@ -147,9 +154,9 @@ pub(crate) fn verify(
 }
 
 /// The `Pkcs1v15Sign` scheme for `hash` — `Pkcs1v15Sign::new::<D>()` derives
-/// the RFC 3447 §9.2 DigestInfo prefix from the digest's OID (the `rsa::sha*`
-/// 0.10 marker type), while the digest itself is the prehashed bytes from
-/// hash.rs (sha2 0.11).
+/// the RFC 3447 §9.2 DigestInfo prefix from the digest's OID (the sha1 / sha2
+/// 0.11 `oid` feature, the same crates hash.rs digests with), while the digest
+/// itself is the prehashed bytes from hash.rs.
 fn pkcs1v15_scheme(hash: HashAlgorithm) -> Pkcs1v15Sign {
     match hash {
         HashAlgorithm::Sha1 => Pkcs1v15Sign::new::<Sha1>(),
@@ -159,24 +166,35 @@ fn pkcs1v15_scheme(hash: HashAlgorithm) -> Pkcs1v15Sign {
     }
 }
 
-/// The `Pss` scheme for `hash` + `salt_len` — `Pss::new_blinded_with_salt::<D>`
-/// sets the MGF1 hash + the enforced salt length (the EMSA-PSS encoding,
-/// RFC 3447 §9.1).  The **`_blinded_`** constructor is load-bearing for signing:
-/// in rsa 0.9 `Pss::sign` only blinds the private-key exponentiation when its
-/// `blinded` flag is set (`sign(blind.then_some(rng), …)`), and `new_with_salt`
-/// leaves it `false` — so a plain `Pss` would draw the RNG for the salt yet run
-/// the exponentiation *unblinded*, leaving RSA-PSS `sign()` timing-observable
-/// (the Marvin / RUSTSEC-2023-0071 surface the `deny.toml` rationale relies on
-/// being mitigated; RSASSA's `Pkcs1v15Sign` blinds unconditionally under
-/// `sign_with_rng`).  On the `verify` path the flag is inert (a public-key
-/// operation has no private exponent to blind).
-fn pss_scheme(hash: HashAlgorithm, salt_len: usize) -> Pss {
-    match hash {
-        HashAlgorithm::Sha1 => Pss::new_blinded_with_salt::<Sha1>(salt_len),
-        HashAlgorithm::Sha256 => Pss::new_blinded_with_salt::<Sha256>(salt_len),
-        HashAlgorithm::Sha384 => Pss::new_blinded_with_salt::<Sha384>(salt_len),
-        HashAlgorithm::Sha512 => Pss::new_blinded_with_salt::<Sha512>(salt_len),
-    }
+/// RSA-PSS sign with the digest `D` as both the EMSA-PSS hash and the MGF1
+/// hash and `salt_len` enforced (RFC 3447 §9.1).  `Pss::<D>::new_with_salt`
+/// sets the scheme's `blinded` flag (rsa 0.10), so the private-key
+/// exponentiation is base-blinded with the seam's randomness — load-bearing:
+/// without it the RSA-PSS exponentiation would be timing-observable to the
+/// script that calls `sign()` (pinned by
+/// `tests::rsa::sign_verify::rsapss_sign_blinds_the_private_key_exponentiation`).
+fn sign_pss<D>(
+    privkey: &PrivateKey,
+    rng: &mut TryClosureRng<'_>,
+    salt_len: usize,
+    digest: &[u8],
+) -> rsa::Result<Vec<u8>>
+where
+    D: 'static + Digest + FixedOutputReset,
+{
+    privkey.sign_with_rng(rng, Pss::<D>::new_with_salt(salt_len), digest)
+}
+
+/// RSA-PSS verify with the digest `D` (as [`sign_pss`]); an invalid signature
+/// is `false`.  The `blinded` flag is inert here (a public-key operation has no
+/// private exponent).
+fn verify_pss<D>(pubkey: &PublicKey, salt_len: usize, digest: &[u8], signature: &[u8]) -> bool
+where
+    D: 'static + Digest + FixedOutputReset,
+{
+    pubkey
+        .verify(Pss::<D>::new_with_salt(salt_len), digest, signature)
+        .is_ok()
 }
 
 /// The RSA-PSS `saltLength` as a `usize` — required (the registry guarantees

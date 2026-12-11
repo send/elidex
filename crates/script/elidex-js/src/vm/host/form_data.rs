@@ -1,4 +1,4 @@
-//! `FormData` interface (WHATWG XHR §4.3).
+//! `FormData` interface (WHATWG XHR §4).
 //!
 //! `FormData` is a WebIDL interface rooted at `Object` — not an
 //! `EventTarget`, not a `Node`.  Prototype chain:
@@ -30,23 +30,14 @@
 //!
 //! ## Implemented
 //!
-//! - `new FormData(form?)` (WHATWG XHR §4.3 + HTML §4.10.21.3 step 7
-//!   "construct the entry list").  Optional `form` argument:
-//!   - missing / `undefined` / `null` → empty FormData.
-//!   - `<form>` element wrapper → entry list populated from the
-//!     form's submittable controls (delegates to
-//!     [`elidex_form::collect_form_data`], which walks descendants
-//!     AND cross-tree controls associated via the `form` IDREF
-//!     attribute).  Same code path is reused by
-//!     `form.requestSubmit()` to build the `FormDataEvent.formData`.
-//!   - non-form Object (plain object / non-form element wrapper)
-//!     → empty FormData (matches an `<form>` with no submittable
-//!     controls; the WebIDL `optional HTMLFormElement form` coercion
-//!     is permissive about non-form Objects in elidex per the silent-
-//!     empty precedent).
-//!   - any primitive (number / boolean / string / Symbol / BigInt)
-//!     → `TypeError`, matching the WebIDL `optional HTMLFormElement
-//!     form` coercion of a non-Object operand.
+//! - The XHR §4 constructor accepts an optional HTMLFormElement and an
+//!   optional nullable submitter. With no form it creates an empty list.
+//!   For a form wrapper, this VM collects entries via
+//!   [`elidex_form::collect_form_data`]. Spec defect: the constructor omits
+//!   the `formdata` event required by HTML §4.10.22.4 step 7.
+//!   `#11-formdata-constructor-formdata-event`
+//!   VM-defined deviations: explicit null and non-form objects produce an
+//!   empty list, and the VM ignores the second argument.
 //! - `.append(name, value, filename?)` /
 //!   `.delete(name)` / `.get(name)` / `.getAll(name)` /
 //!   `.has(name)` / `.set(name, value, filename?)`.
@@ -163,7 +154,7 @@ impl VmInner {
         let entries_fn_id = entries_fn_id.expect("entries method id not captured during install");
 
         // `FormData.prototype[Symbol.iterator] === .entries` —
-        // WHATWG XHR §4.3 IDL `iterable<USVString, FormDataEntryValue>`
+        // WHATWG XHR §4 IDL `iterable<USVString, FormDataEntryValue>`
         // mirrors `Map.prototype` precedent.
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
         self.define_shaped_property(
@@ -179,21 +170,14 @@ impl VmInner {
 // Constructor
 // ---------------------------------------------------------------------------
 
-/// `new FormData(form?)` — WHATWG XHR §4.3 constructor + WHATWG HTML
-/// §4.10.21.3 step 7 "construct the entry list" for the `form` argument.
+/// The XHR §4 FormData constructor calls HTML §4.10.22.4 entry-list
+/// construction when given a form. This binding populates the entries but
+/// omits the required bubbling `formdata` event at the form (step 7).
 ///
-/// The `form` argument, when an `<form>` element wrapper, populates
-/// the entry list by walking submittable controls (descendants AND
-/// cross-tree controls via the `form` IDREF attribute) through
-/// [`elidex_form::collect_form_data`].  Same code path is reused by
-/// `form.requestSubmit()` via [`populate_form_data_from_form`] so the
-/// "form → FormData" construction has a single source of truth.
-///
-/// Non-form Objects (plain object, non-form element wrapper) install
-/// an empty entry list — matches the silent-empty precedent retained
-/// from the pre-D-29 stub for tests that pass arbitrary objects.
-/// Primitives throw `TypeError` per WebIDL nullable-interface
-/// coercion.
+/// The optional first parameter has non-nullable HTMLFormElement type.
+/// Web IDL §3.2.15 rejects values that do not implement that interface.
+/// Accepting explicit null or other objects as empty, and ignoring the
+/// optional submitter, are VM-defined deviations.
 fn native_form_data_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -203,10 +187,8 @@ fn native_form_data_constructor(
         unreachable!("constructor `this` is always an Object after `do_new`");
     };
 
-    // WebIDL `optional HTMLFormElement form` coercion: undefined /
-    // missing / null → no source; Object → may be a form wrapper
-    // (populate from controls) or non-form (silent empty); primitives
-    // throw TypeError.
+    // A missing or undefined first argument leaves the entry list empty.
+    // The VM also accepts null and non-form objects here.
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let source_form_entity = match arg {
         JsValue::Undefined | JsValue::Null => None,
@@ -230,7 +212,7 @@ fn native_form_data_constructor(
 }
 
 /// Populate the `FormData` instance at `id` by walking `form_entity`'s
-/// submittable controls per WHATWG HTML §4.10.21.3 step 7.
+/// submittable controls per WHATWG HTML §4.10.22.4.
 ///
 /// Delegates the form-walk to [`elidex_form::collect_form_data`] (which
 /// handles tree descendants + cross-tree `form` IDREF association) and
@@ -266,7 +248,7 @@ pub(super) fn populate_form_data_from_form(
 }
 
 /// Allocate a fresh `FormData` instance backed by the entry list
-/// constructed from `form_entity` per WHATWG HTML §4.10.21.3 step 7.
+/// constructed from `form_entity` per WHATWG HTML §4.10.22.4.
 ///
 /// Used by `form.requestSubmit()` (vm/host/html_form_proto.rs) to
 /// build the `FormDataEvent.formData` payload BEFORE the formdata
@@ -297,7 +279,7 @@ pub(super) fn build_form_data_from_form(
 // Methods
 // ---------------------------------------------------------------------------
 
-/// `append(name, value, filename?)` — WHATWG XHR §4.3.  Always
+/// `append(name, value, filename?)` — WHATWG XHR §4.  Always
 /// appends to the entry list (no replace-and-append semantics, that
 /// is `set`'s job).
 fn native_fd_append(
@@ -381,7 +363,7 @@ fn native_fd_has(
     Ok(JsValue::Boolean(present))
 }
 
-/// `set(name, value, filename?)` — WHATWG XHR §4.3 step "set":
+/// `set(name, value, filename?)` — WHATWG XHR §4 step "set":
 /// replace the *first* matching entry's value (and filename), drop
 /// every subsequent matching entry, append if none matched.
 fn native_fd_set(

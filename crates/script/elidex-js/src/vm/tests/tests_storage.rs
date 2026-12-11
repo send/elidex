@@ -86,6 +86,18 @@ fn storage_constructor_throws_illegal() {
 }
 
 #[test]
+fn headers_record_reads_local_storage_entries() {
+    let result = run("
+        var payload = 'a'.repeat(65536);
+        localStorage.setItem('x-large', payload);
+        localStorage.setItem('x-small', 'two');
+        var headers = new Headers(localStorage);
+        headers.get('x-large') === payload ? headers.get('x-small') : 'payload mismatch';
+    ");
+    assert_eq!(result, "two");
+}
+
+#[test]
 fn storage_local_same_object() {
     let out = run("(localStorage === localStorage) ? 'yes' : 'no';");
     assert_eq!(out, "yes");

@@ -9,6 +9,8 @@ disposition left open — where this instrument should live at all — was **dec
 §7's mutation-set criterion. What those sections leave open is booked in §8, and §11 is the
 revision that followed them.
 
+(amended 2026-12-11 by PM 1668 (2): tooling review PR-4 (`docs/plans/2026-12-tooling-review.md` row C3) deleted the controls, harness, fixtures and mutation files this plan describes and cut the wire to its check plus a two-case smoke, `.claude/tools/test_webref_generic_core_trip_wire.py`; what follows describes the wire before that cut.)
+
 ⚠ **SUPERSEDED IN PART — read `docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic.md` first**
 (slice A-i-wire-fgit, branch `k2-wire-fgit-hermetic`). That slice rebuilds how the K2 wire's fixtures are built, splits the controls, harness and mutation files, and lets mutation records target the other parts
 (`_MUT_TARGETS`, in `…trip-wire.mutations.sh`). The body below is left as #519 wrote it, because it is provenance; its §10 and §11 are in
