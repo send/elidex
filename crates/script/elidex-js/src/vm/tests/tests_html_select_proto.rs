@@ -258,7 +258,7 @@ fn select_add_with_out_of_range_numeric_before_appends() {
 #[test]
 fn select_selected_options_is_live_across_mutation() {
     // R16 F2 regression — `selectedOptions` is spec'd as a live
-    // HTMLCollection (HTML §4.10.7.4); a snapshot would surface
+    // HTMLCollection (HTML §4.10.7); a snapshot would surface
     // stale data when a caller mutates `option.selected` after
     // reading the collection.  R26 update — pre-R26, removing the
     // last `selected` attribute from a single-option select made
@@ -413,10 +413,8 @@ fn select_selected_index_setter_marks_option_selected() {
 
 #[test]
 fn select_selected_index_default_skips_options_in_disabled_optgroup() {
-    // R7 F3 regression — implicit default selection (size=1) must
-    // skip options whose `<optgroup>` ancestor is disabled (HTML
-    // §4.10.10.2 — option is disabled if it has `disabled` attr OR
-    // sits inside a disabled optgroup).
+    // HTML §4.10.7, selectedness setting algorithm: skip disabled options.
+    // Here the direct optgroup parent disables its option (HTML §4.10.10).
     let out = run("var s = document.createElement('select'); \
          var g = document.createElement('optgroup'); g.disabled = true; \
          var inGroup = document.createElement('option'); \
@@ -651,7 +649,7 @@ fn fieldset_elements_includes_listed_descendants() {
 
 // ---------------------------------------------------------------------------
 // R26 regressions — `selectedOptions` consistency with
-// `selectedIndex` / `value` (HTML §4.10.10.2 implicit-default rule).
+// `selectedIndex` / `value` (HTML §4.10.7 selectedness setting algorithm).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -708,7 +706,7 @@ fn select_selected_options_consistency_with_selected_index() {
 #[test]
 fn select_listbox_size_gt_one_selected_index_minus_one() {
     // R28 regression — `<select size="3">` is a listbox-style select
-    // (HTML §4.10.10.2 "display size > 1").  No explicit `selected`
+    // (HTML §4.10.7, display size).  No explicit `selected`
     // means selectedIndex == -1, value == "", and selectedOptions is
     // empty.  Listbox selects do NOT pick up the implicit default
     // that single-line selects use.
