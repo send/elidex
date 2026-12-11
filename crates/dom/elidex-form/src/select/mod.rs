@@ -334,7 +334,24 @@ fn display_label(dom: &EcsDom, option: Entity) -> String {
         .unwrap_or_else(|| html_aware_text(dom, option, true).to_scalar().into_owned())
 }
 
-pub(super) fn refresh_display_label(dom: &EcsDom, node: Entity) {
+/// Attribute inputs of display_label and the HTML-aware text traversal below.
+pub(super) fn refresh_label_for_attribute(dom: &EcsDom, node: Entity, name: &str) {
+    if name == "label" && dom.has_tag(node, "option") {
+        refresh_display_label(dom, node);
+    } else if name == "alt" && dom.has_tag(node, "img") && dom.is_html_namespace(node) {
+        // DOM APIs can nest options and insert arbitrary wrappers between an
+        // option and the image. Each cached ancestor label reads its own subtree.
+        for ancestor in std::iter::successors(dom.get_parent(node), |&n| dom.get_parent(n))
+            .take(dom.world().len() as usize)
+        {
+            if dom.has_tag(ancestor, "option") {
+                refresh_display_label(dom, ancestor);
+            }
+        }
+    }
+}
+
+fn refresh_display_label(dom: &EcsDom, node: Entity) {
     let Some(select) = find_option_select(dom, node) else {
         return;
     };

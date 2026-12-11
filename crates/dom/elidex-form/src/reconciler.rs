@@ -138,8 +138,8 @@ fn recorrect_range(fcs: &mut FormControlState) {
 /// [`FormControlState`] fields based on attribute name.  `new_value`
 /// `None` = removed (reset to default); `Some(v)` = set to `v`.
 fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, dom: &mut EcsDom) {
-    if name == "label" && dom.has_tag(node, "option") {
-        crate::select::refresh_display_label(dom, node);
+    if matches!(name, "label" | "alt") {
+        crate::select::refresh_label_for_attribute(dom, node, name);
         return;
     }
     // `type` arm: HTML §4.10.5 "input type change steps" (and §4.10.6
