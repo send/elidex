@@ -191,13 +191,13 @@ impl VmInner {
     /// iterator-result object.
     ///
     /// `completion`:
-    /// - [`FrameCompletion::Normal(v)`] — resume `.next(v)`.  `v` is used
+    /// - [`FrameCompletion::Normal`]`(v)` — resume `.next(v)`.  `v` is used
     ///   as the value of the yield expression (or discarded on the first
     ///   entry, which hasn't hit a yield yet).
-    /// - [`FrameCompletion::Throw(e)`] — resume `.throw(e)`: inject an
+    /// - [`FrameCompletion::Throw`]`(e)` — resume `.throw(e)`: inject an
     ///   exception at the yield point, letting any in-scope catch/finally
     ///   observe it.
-    /// - [`FrameCompletion::Return(v)`] — resume `.return(v)` or implicit
+    /// - [`FrameCompletion::Return`]`(v)` — resume `.return(v)` or implicit
     ///   iterator close (e.g. `for (… of gen) { break }`): walk handlers
     ///   to find a finally block, run it, then complete with `v`.  If no
     ///   finally is in scope, no body runs — the generator is marked

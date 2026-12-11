@@ -22,6 +22,15 @@ start form (§4.2 step 0), the end mark (§4.3), H11's observation and the class
 gate-f893cac9 with PM 1495 — `BASH_XTRACEFD` kept out of the restart without closing its fd (§4.2 step 0), the end
 mark's per-run part (§4.3), H6 (iv), H12 row 21, HM14, §13 M8; then gate-dbec68d7 with PM 1506 — the shim's first
 command (§4.2), H12's shim block and HM18 (§6), the edit set (§7), §13 M8's chronology and M9.
+**Amended 2026-12-09 by PM 1664** (user decision; plan of record `docs/plans/2026-12-tooling-review.md` §2): the githooks
+tests are tier (2)/(3) tooling — an early net; main-protection and CI are the final stop. The tests keep, per hook
+rule, one case that stops what must be stopped and one that passes what must pass, on the environment's one bash.
+**Retired from the tests**: H12 — the inherited-shell-state matrix (its controls, rows 1–21, and its shim block) —,
+the per-bash-version repeats, every mutant-killing test (HM1–HM18 and the H11 mutant spellings) and the 3 s "slow"
+run. This replaces PM 1648 / 1649's P1–P4. The retired parts below carry this note and stay as the record of what
+#883 held; they are no longer requirements. The hook's design (§4.2 step 0, the shim's start) is unchanged by this
+amendment — the hook-body simplification is a separate PR (the tooling-review plan §4) — and §13's measurements
+are history. Limit, in one line: a push whose shell state changes the hook's verdict is not tested.
 
 **Provenance.** This design was §4.6 of the PR-2 plan's draft 4 (`46e1edd1`). It is a memo of its own since
 draft 5: `.claude/skills/elidex-plan-review/SKILL.md` Step 5, item 4 — a prerequisite PR carve-out gets a separate
@@ -87,7 +96,7 @@ Body §2 defines I1–I7. PR-2a's share:
 | the path launch × PR-2's prelude | the three blobs sit at their tracked depths, so the prelude finds `<tmp>/scripts/python_pin.py` | §13 M2 |
 | the temporary copy × exits | removed on every exit, signals included | H9 |
 | the `--rev` test × its own evidence | the signal case checks cleanup only after the child reached the target | H10; HM6 |
-| the hook's verdict × the shell state of the push | the process that judges is a restart under `bash -p`: it takes no startup file, function, option or attribute from the push's shell (§4.2 step 0) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | H12; HM13–HM16 |
+| the hook's verdict × the shell state of the push | the process that judges is a restart under `bash -p`: it takes no startup file, function, option or attribute from the push's shell (§4.2 step 0) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | none — H12 and HM13–HM16 are retired; the limit is in §0 (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2) |
 | O7 × a read of `admit.err` | a read counts only when it ends on the hook's end mark (§4.3) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | H6; HM17 |
 
 ---
@@ -119,6 +128,8 @@ prelude fail-closed and drop the hook's ratchet.
 Every line picks (a); none is split.
 
 ### §4.2 The steps
+
+*(amended 2026-12-10 by the tooling review PR-2, PM 1668 (S-1…S-6, `docs/plans/2026-12-tooling-review.md` §4): step 0 (the `bash -p` restart, the marker, the `unset`), the builtin-only read of `<tmp>/admit.err` with its end mark, `command -p rm`, the "hook's text" constraint and the shim's start (`set +x …`, `unset -f …`, the `GIT_*` resets) were removed from `pre-push` and `shim.sh`; the hook reads `admit.err` with `tail` / `sed` / `cat` and removes the temporary directory with `rm -rf`. The admission's decisions (O1–O7) are unchanged. Text below that describes the removed code is the record of #883, not a requirement.)*
 
 0. **Starts itself in a form that takes no inherited shell state** (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488). This step precedes the ref
    rules: it is the hook's first command, and everything else in the file (P1a's ref rules, steps 1–4) is the
@@ -464,9 +475,9 @@ between the options (the same lens). W names the way back.
 ## §6 Pins
 
 **Files.** `.claude/tools/githooks/test_githooks_admission.py` (the II9 admission cases — H1–H9, H11, H12 and their
-mutants; split at 703e7dac from `test_githooks.py`, which keeps P1a's ref-rule cases) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488), the githooks sandbox module
+mutants; H12, the mutants and H11's mutant spellings are retired, and each kept H is one stop or one pass case on one bash (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2); split at 703e7dac from `test_githooks.py`, which keeps P1a's ref-rule cases) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488), the githooks sandbox module
 `.claude/tools/githooks/githooks_testlib.py` (child environments, and the xtrace check's parser `xtrace_problems`), `.claude/tools/test_ecs_mission_ratchet_rev.py`,
-`.claude/tools/githooks/test_githooks_install.py` (H12's shim block, HM18) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506),
+`.claude/tools/githooks/test_githooks_install.py` (H12's shim block, HM18; both retired (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2)) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506),
 and `scripts/python_pin_testing.py`, which gains `READER_LAUNCH` (NEW) = `("-I", "-S")`. The sandbox's pinned
 commit carries, beside the stub ratchet it carries today, a pin file and a copy of the live reader (`pin_tree`).
 `python3` in a fixture child is the pin helper's fake (`write_fake_python3`): it runs the reader under a replaced
@@ -496,7 +507,7 @@ fake `mise` and assert its sentinel log empty (I7); the sandbox module loads the
 | **H9** cleanup | X22k: after each of H1–H8, H11 and H12 no directory of the hook remains under the child's `TMPDIR` | yes |
 | **H10** the `--rev` test | every `--rev` case runs through the one launch helper; the signal case is false when the child ends before the target (control: a ratchet text that exits at once) | yes |
 | **H11** one `PATH` search | X22l, two halves on one push. **Dynamic**: the child's `PATH` puts an empty directory before the githooks fake's; when that fake runs the reader it writes a second fake `python3` (it logs and exits 1) into that directory. The push passes on the pin, the ratchet's launch is in the first fake's log, the second's log is empty. **Xtrace**: the same push runs the hook's text behind a three-line prefix that turns bash's xtrace on, and the trace passes the check below (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488). The halves see different things: bash's command hash can serve a by-name run from an earlier search, which the dynamic half cannot see and the trace shows as the word `python3`; a run inside a child process (`sh -c 'python3 …'`) is not in the hook's trace, and the dynamic half sees it (the second fake runs). The xtrace check also runs on H1's push | yes (the launch is stdin) |
-| **H12** the start form (class pin) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) | X22m: every control of *H12's controls* below — a run of the hook whose outcome is known without the added state, repeated with the state, on each bash the test finds (`/bin/bash` 3.2 where it exists and a 5.x; CI has a 5.x) and in both starts (`bash <hook> <remote> <url>`, the T5 wrapper's; `bash -c <hook text> pre-push <remote> <url>`, the shim's last line), the pushed-ref line on stdin: the same exit status and the same fake-`python3` log as without the state, the outcome's message where the row names one, `TMPDIR` empty | yes (no restart at the base) |
+| **H12** the start form (class pin) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) — **retired**: no test; the kept cases all run through step 0's restart, so a restart that fails is red in each of them (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2) | X22m: every control of *H12's controls* below — a run of the hook whose outcome is known without the added state, repeated with the state, on each bash the test finds (`/bin/bash` 3.2 where it exists and a 5.x; CI has a 5.x) and in both starts (`bash <hook> <remote> <url>`, the T5 wrapper's; `bash -c <hook text> pre-push <remote> <url>`, the shim's last line), the pushed-ref line on stdin: the same exit status and the same fake-`python3` log as without the state, the outcome's message where the row names one, `TMPDIR` empty | yes (no restart at the base) |
 
 **The check's scope.** The xtrace check runs only on pushes that pass: H11's push and H1's. A rejecting push is
 never traced by it, so what only a rejection runs is not constrained by it — P1a's `add`, whose variable
@@ -562,7 +573,7 @@ on the assignment's value and on the run; `"${X:-python3}"`, `"python3"`, `\pyth
 expanded word; `sh -c 'python3 …'`, the dynamic half on H11's push (the second fake runs), and (c) on H1's;
 `set +x` before the launch, HM12. At the base the check fails: no `command -v python3`, two by-name runs.
 
-**H12's controls** (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) — the counterexamples of the three gates of #883 that are one class: shell state of the
+**H12's controls** — **retired, kept as the record of #883's gates; not run and not required** (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2) (amended 2026-12-05 by #883, gate-fa593e0b, PM 1488) — the counterexamples of the three gates of #883 that are one class: shell state of the
 push that is not the hook's input. (The gates' other counterexamples — a `PATH` short of `tail`, `head`, `cat` or `rm`, the
 exit line inside a diagnostic, the two opens of `admit.err`, the read that fails after its open — are other classes
 and keep their own pins: H3's restricted bin, the O3/O6 cases, H6.) "clean" is an on-pin push of a clean tree (exit 0; the admission and one launch
@@ -601,7 +612,7 @@ Rows 1–19 and 21 expect the outcome of the same run without the state; row 20 
 rejecting (§4.2 step 0, (ii)). Rows 8 and 11 are red only on 5.x at the old form, and green on both at the new; row
 21 is red only on 5.x at f893cac9's form (M8).
 
-**H12's shim block** (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) (`test_githooks_install.py`, `Shim.test_h12_shim_start`) — the
+**H12's shim block** — **retired with HM18, kept as the record; not run and not required** (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2) (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506) (`test_githooks_install.py`, `Shim.test_h12_shim_start`) — the
 shim's start (§4.2). Real `git push`es of the worktree branch through the installer-written shim, whose `#!` the test
 points at a link named `sh` to each shell it finds: `/bin/bash` (3.2 where it exists), `PATH`'s bash (5.x; CI's) and
 dash. Each state × each shell × three runs: "clean" (passes, the stub ratchet ran), "finding" (rejected with the
@@ -617,7 +628,7 @@ and leaves the push unguarded). **HM18** (five mutants): the `set` line removed 
 xtrace cases on 5.x and the `errexit` "no ref" cases on bash; `+x` dropped → the xtrace cases on 5.x; `+e` dropped →
 the `errexit` "no ref" cases; the `unset -f` line removed → the function states' "clean" and "finding" on bash; the tests written with `[` again → the `[` state's "finding" on bash.
 
-**Mutants** (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
+**Mutants** — **HM1–HM18 and the mutant spellings under *H11's xtrace check* are retired; the list is the record of what #883 proved, not a requirement** (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2) (each killed by the control named). HM1 the hook reads the reader from the worktree → H7.
 HM2 a refusal mapped to "finding" (reject) → H2. HM3 the hook compares a version itself → H1's text check, H2.
 HM4 exit 2 or 3 sent down the warn-and-pass path → H4, H5; exit 0 accepted without the admitted line → H5.
 HM5 a failed `--show-toplevel` rejects, or prints the worktree remedy with an empty path → H8.
@@ -736,7 +747,7 @@ None. Two limits are stated ones:
    against `main` and reviewed.
 
 **DoD.**
-- [ ] H1–H12 green; HM1–HM18 killed (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), and every mutant spelling under §6 *H11's xtrace check* killed by the
+- [ ] (as landed with #883; since 2026-12-09 the standing requirement is the kept stop / pass cases of the tooling-review plan §2.1 only (amended 2026-12-09 by PM 1664, `docs/plans/2026-12-tooling-review.md` §2)) H1–H12 green; HM1–HM18 killed (amended 2026-12-05 by #883, gate-dbec68d7, PM 1506), and every mutant spelling under §6 *H11's xtrace check* killed by the
       assertion named there; each control red at the base where §6 says so;
 - [ ] no executable argv and no tracked text launches the ratchet from stdin: §13 M1's three commands, run at
       PR-2a's head (M1 records them at `b4e93693`; the revision argument is replaced), over the population M1

@@ -70,6 +70,7 @@ fn ecdsa_jwk_private_import_export_round_trip() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(private_jwk())),
+        crate::tests::no_rng,
     )
     .expect("private EC JWK imports");
     assert_eq!(key.key_type, KeyType::Private);
@@ -94,6 +95,7 @@ fn ecdsa_private_pkcs8_round_trip() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(private_jwk())),
+        crate::tests::no_rng,
     )
     .unwrap();
 
@@ -105,6 +107,7 @@ fn ecdsa_private_pkcs8_round_trip() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Raw(der),
+        crate::tests::no_rng,
     )
     .expect("PKCS#8 re-import");
     assert_eq!(reimported.key_type, KeyType::Private);
@@ -121,6 +124,7 @@ fn ecdsa_public_raw_and_spki_round_trip() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(private_jwk())),
+        crate::tests::no_rng,
     )
     .unwrap();
     // A private key cannot export `raw` (public-only) → InvalidAccessError.
@@ -135,6 +139,7 @@ fn ecdsa_public_raw_and_spki_round_trip() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Jwk(Box::new(public_jwk)),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(public.key_type, KeyType::Public);
@@ -149,6 +154,7 @@ fn ecdsa_public_raw_and_spki_round_trip() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(raw),
+        crate::tests::no_rng,
     )
     .expect("raw re-import");
     assert_eq!(from_raw.material, public.material);
@@ -160,6 +166,7 @@ fn ecdsa_public_raw_and_spki_round_trip() {
         true,
         vec![KeyUsage::Verify],
         KeyData::Raw(spki),
+        crate::tests::no_rng,
     )
     .expect("SPKI re-import");
     assert_eq!(from_spki.material, public.material);
@@ -176,6 +183,7 @@ fn ecdh_public_import_requires_empty_usages() {
         true,
         vec![KeyUsage::DeriveBits],
         KeyData::Jwk(Box::new(public_jwk.clone())),
+        crate::tests::no_rng,
     )
     .unwrap_err();
     assert!(matches!(err, crate::AlgorithmError::Syntax(_)));
@@ -187,6 +195,7 @@ fn ecdh_public_import_requires_empty_usages() {
         true,
         vec![],
         KeyData::Jwk(Box::new(public_jwk)),
+        crate::tests::no_rng,
     )
     .expect("ECDH public JWK with empty usages imports");
     assert_eq!(ok.key_type, KeyType::Public);
@@ -287,6 +296,7 @@ fn ec_generate_all_curves_round_trip_through_pkcs8() {
             true,
             vec![KeyUsage::Sign],
             KeyData::Raw(der),
+            crate::tests::no_rng,
         )
         .expect("PKCS#8 re-import");
         assert_eq!(reimported.material, private.material);
@@ -522,6 +532,7 @@ fn ecdh_derive_key_to_aes_gcm() {
         aes_get_key_length_alg(256),
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
+        crate::tests::no_rng,
     )
     .expect("ECDH deriveKey → AES-GCM");
     assert_eq!(derived.key_type, KeyType::Secret);
@@ -540,6 +551,7 @@ fn import_ecdsa_jwk(jwk: JsonWebKey, usages: Vec<KeyUsage>) -> crate::error::Alg
         true,
         usages,
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::no_rng,
     )
     .expect_err("import should fail")
 }
@@ -609,6 +621,7 @@ fn ec_import_garbage_der_and_point_are_data_errors() {
             true,
             vec![KeyUsage::Verify],
             KeyData::Raw(garbage.clone()),
+            crate::tests::no_rng
         )
         .unwrap_err(),
         Data(_)
@@ -621,6 +634,7 @@ fn ec_import_garbage_der_and_point_are_data_errors() {
             true,
             vec![KeyUsage::Verify],
             KeyData::Raw(garbage.clone()),
+            crate::tests::no_rng
         )
         .unwrap_err(),
         Data(_)
@@ -633,6 +647,7 @@ fn ec_import_garbage_der_and_point_are_data_errors() {
             true,
             vec![KeyUsage::Sign],
             KeyData::Raw(garbage),
+            crate::tests::no_rng
         )
         .unwrap_err(),
         Data(_)
@@ -648,6 +663,7 @@ fn ec_import_curve_mismatch_is_data_error() {
         true,
         vec![KeyUsage::Sign],
         KeyData::Jwk(Box::new(private_jwk())),
+        crate::tests::no_rng,
     )
     .unwrap_err();
     assert!(matches!(err, crate::AlgorithmError::Data(_)));

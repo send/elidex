@@ -464,6 +464,7 @@ fn ops_aes_import_raw_bad_length_is_data_error() {
                     true,
                     vec![KeyUsage::Encrypt],
                     KeyData::Raw(vec![0u8; len]),
+                    crate::tests::no_rng
                 ),
                 Err(AlgorithmError::Data(_))
             ),
@@ -484,6 +485,7 @@ fn ops_aes_import_raw_then_encrypt_matches_known_vector() {
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         KeyData::Raw(from_hex("2b7e151628aed2a6abf7158809cf4f3c")),
+        crate::tests::no_rng,
     )
     .unwrap();
     let ct = ops::encrypt(
@@ -508,6 +510,7 @@ fn ops_aes_export_jwk_roundtrip() {
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         KeyData::Raw(vec![0x7u8; 32]),
+        crate::tests::no_rng,
     )
     .unwrap();
     let ExportedKey::Jwk(jwk) = ops::export_key(KeyFormat::Jwk, &key).unwrap() else {
@@ -526,6 +529,7 @@ fn ops_aes_export_jwk_roundtrip() {
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         // `jwk` is already a `Box<JsonWebKey>` (the `ExportedKey::Jwk` payload).
         KeyData::Jwk(jwk),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(reimported.material, key.material);
@@ -541,6 +545,7 @@ fn ops_aes_encrypt_wrong_usage_is_invalid_access() {
         true,
         vec![KeyUsage::Decrypt], // decrypt only
         KeyData::Raw(vec![0u8; 16]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(
@@ -560,6 +565,7 @@ fn ops_aes_encrypt_mode_mismatch_is_invalid_access() {
         true,
         vec![KeyUsage::Encrypt],
         KeyData::Raw(vec![0u8; 16]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(

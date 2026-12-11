@@ -183,9 +183,7 @@ impl VmInner {
         #[cfg(feature = "engine")]
         self.register_character_data_prototype();
 
-        // Text.prototype — chained to CharacterData.prototype.  Carries
-        // Text-only members (`splitText` today; `wholeText` /
-        // `assignedSlot` land in PR4f / PR5b).
+        // Text.prototype mixes in Slottable and inherits CharacterData.prototype.
         #[cfg(feature = "engine")]
         self.register_text_prototype();
 
@@ -337,7 +335,7 @@ impl VmInner {
             self.register_html_progress_prototype();
             self.register_html_meter_prototype();
             // ConstraintValidation mixin install on `<output>` —
-            // HTML §4.10.13 lists `<output>` as a listed form-control
+            // HTML §4.10.12 lists `<output>` as a listed form-control
             // (`willValidate` / `validity` / `validationMessage` /
             // `checkValidity` / `reportValidity` / `setCustomValidity`).
             // Mirrors the T1-v2 install block above for the 5 form

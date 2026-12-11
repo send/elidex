@@ -451,14 +451,8 @@ fn append_usv_bytes(out: &mut Vec<u8>, raw: &str, endings: EndingsKind) {
 /// Collect `blobParts` bytes into a single `Arc<[u8]>` with optional
 /// line-ending normalisation per `endings`.
 ///
-/// WebIDL types `blobParts` as `sequence<BlobPart>`, so conversion
-/// runs through the iterator protocol — any value with a callable
-/// `[Symbol.iterator]` is accepted (arrays, strings, user-defined
-/// iterables, Sets, Maps).  Non-iterable values produce TypeError.
-/// Abrupt completion (TypeError during `ToString` / `iter_next`
-/// throwing) calls `IteratorClose` on custom iterables to let
-/// `.return()` run cleanup, per ECMA-262 §7.4.11 IteratorClose — same invariant we
-/// added to `HeadersInit` parsing in R17.1 / R18.1 (R21.1).
+/// Web IDL §3.2.21 converts the iterable object to a sequence of BlobPart
+/// values, propagating each iterator or element conversion exception.
 ///
 /// Used by both `Blob` and `File` constructors (the latter via
 /// `vm/host/file.rs`).

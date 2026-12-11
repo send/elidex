@@ -291,7 +291,8 @@ fn ctor_symbol_iterator_null_falls_through_to_record() {
     assert_eq!(
         eval_string(
             &mut vm,
-            "var src = { 'x-a': '1', [Symbol.iterator]: null }; \
+            "var src = { 'x-a': '1' }; \
+             Object.defineProperty(src, Symbol.iterator, {value: null, enumerable: false}); \
              var h = new Headers(src); h.get('x-a');"
         ),
         "1"
@@ -340,9 +341,7 @@ fn ctor_inner_pair_accepts_custom_iterable() {
 #[test]
 fn ctor_inner_pair_arity_three_throws() {
     let mut vm = Vm::new();
-    // Inner iterable yielding three items is a spec TypeError
-    // ("must contain iterables of length 2").  Closes inner
-    // iterator before propagating (R22.1 early-exit path).
+    // Fetch §5.2 checks pair length after Web IDL consumes the sequence.
     assert!(eval_bool(
         &mut vm,
         "globalThis.returnCalled = false; \
@@ -353,7 +352,7 @@ fn ctor_inner_pair_arity_three_throws() {
                      step++; \
                      if (step === 1) return { value: 'a', done: false }; \
                      if (step === 2) return { value: 'b', done: false }; \
-                     return { value: 'c', done: false }; \
+                     if (step === 3) return { value: 'c', done: false }; return { done: true }; \
                  }, \
                  return() { \
                      globalThis.returnCalled = true; \
@@ -364,7 +363,7 @@ fn ctor_inner_pair_arity_three_throws() {
          var threw = false; \
          try { new Headers([inner]); } \
          catch (e) { threw = e instanceof TypeError; } \
-         threw && globalThis.returnCalled;"
+         threw && !globalThis.returnCalled;"
     ));
 }
 
@@ -412,17 +411,8 @@ fn ctor_honours_array_iterator_override() {
 }
 
 #[test]
-fn ctor_iterable_abrupt_completion_calls_return() {
+fn ctor_validates_pair_length_after_iteration() {
     let mut vm = Vm::new();
-    // ECMA-262 §7.4.11 / WebIDL sequence conversion: if a yielded pair
-    // fails validation (abrupt completion of the for-of-like body),
-    // `IteratorClose` must invoke the iterator's `.return()`.  This
-    // regression test hands the ctor an iterator whose second value
-    // is an invalid 3-tuple; `validate_pair_entry` rejects it, which
-    // triggers the abrupt-completion path.  `.return()` records its
-    // invocation by setting `globalThis.returnCalled = true`; the
-    // outer expression asserts both that the ctor threw TypeError
-    // **and** that `.return()` was called (R18.1).
     assert!(eval_bool(
         &mut vm,
         "globalThis.returnCalled = false; \
@@ -432,7 +422,7 @@ fn ctor_iterable_abrupt_completion_calls_return() {
                  next() { \
                      step++; \
                      if (step === 1) return { value: ['a', '1'], done: false }; \
-                     return { value: ['b', 'c', 'd'], done: false }; \
+                     if (step === 2) return { value: ['b', 'c', 'd'], done: false }; return { done: true }; \
                  }, \
                  return() { \
                      globalThis.returnCalled = true; \
@@ -443,11 +433,98 @@ fn ctor_iterable_abrupt_completion_calls_return() {
          var threw = false; \
          try { new Headers(src); } \
          catch (e) { threw = e instanceof TypeError; } \
-         threw && globalThis.returnCalled;"
+         threw && !globalThis.returnCalled;"
     ));
 }
 
 #[test]
 fn headers_ctor_requires_new() {
     super::assert_ctor_requires_new("Headers()", "Headers");
+}
+#[test]
+fn record_rechecks_own_descriptors_in_snapshot_order() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var input = { get a() { delete this.b; Object.defineProperty(this, 'c', {enumerable:true}); this.late = 'late'; return 'A'; }, b:'B' };
+        Object.defineProperty(input, 'c', {configurable:true, enumerable:false, value:'C'});
+        var h = new Headers(input);
+        h.get('a') === 'A' && !h.has('b') && h.get('c') === 'C' && !h.has('late');"));
+}
+
+#[test]
+fn record_includes_typed_array_indices_and_skips_sparse_array_holes() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function asRecord(input) {
+            Object.defineProperty(input, Symbol.iterator, {value: null});
+            return new Headers(input);
+        }
+        var typed = asRecord(new Uint8Array([65, 66]));
+        var sparse = asRecord(['a', , 'c']);
+        typed.get('0') === '65' && typed.get('1') === '66' &&
+            sparse.get('0') === 'a' && !sparse.has('1') && sparse.get('2') === 'c';
+    "
+    ));
+}
+
+#[test]
+fn headers_record_omits_argument_deleted_before_construction() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(value) {
+            'use strict';
+            Object.defineProperty(arguments, Symbol.iterator, {value: null});
+            delete arguments[0];
+            return new Headers(arguments);
+        }
+        !build('removed').has('0');
+    "
+    ));
+}
+
+#[test]
+fn headers_record_omits_argument_deleted_during_value_conversion() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "
+        function build(first, second) {
+            'use strict';
+            var args = arguments;
+            Object.defineProperty(args, Symbol.iterator, {value: null});
+            first.toString = function() { delete args[1]; return 'kept'; };
+            Object.defineProperty(args, '0', {value: first, enumerable: true, configurable: true});
+            Object.defineProperty(args, '1', {value: second, enumerable: true, configurable: true});
+            return new Headers(args);
+        }
+        var headers = build({}, 'removed');
+        headers.get('0') === 'kept' && !headers.has('1');
+    "
+    ));
+}
+
+#[test]
+fn record_rejects_enumerable_symbol_before_reading_its_value() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var key = Symbol(), reads = 0, rejected = false, input = {};
+        Object.defineProperty(input, key, {enumerable:true, get() { reads++; return 'v'; }});
+        try { new Headers(input); } catch(e) { rejected = e instanceof TypeError; }
+        rejected && reads === 0;"
+    ));
+}
+
+#[test]
+fn headers_init_captures_next_once_at_both_sequence_levels() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(&mut vm, "var reads = 0;
+        function sequence(values) { return { [Symbol.iterator]() { var i = 0, seen = false; return {
+            get next() { if (seen) throw new Error('second read'); seen = true; reads++;
+                return function() { return i < values.length ? {value:values[i++]} : {done:true}; }; }
+        }; } }; }
+        new Headers(sequence([sequence(['x','v'])])).get('x') === 'v' && reads === 2;"));
 }

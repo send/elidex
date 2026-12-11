@@ -30,11 +30,7 @@ module).
 Every block type of the spec's closed list (§4 leaf blocks, §5 container
 blocks, GFM tables) has a disposition in the plan's §3.0 table, and every
 one is LEXED (a leaf, a raw extent, or a container: §5.1 block quotes, §5.2
-list items grouped into §5.3 lists).  The
-falsifier of every row is the spec's own example list, vendored in
-`commonmark-0.31.2-block-examples.json` and run through this Phase 1 by
-`plan_memo_selftest_conformance.py` (every control run) -- a spec-table
-transcription error here turns that control red.
+list items grouped into §5.3 lists).
 """
 
 import bisect
@@ -152,9 +148,7 @@ def quote_marker(line):
     the container -- and `quote_content`'s answer is a fresh copy of the rest
     of the line.  Inside N nested quotes the same suffix was copied twice per
     level and the second copy was thrown away after a comparison against
-    `None`.  Those two callers read this function instead;
-    `plan_memo_selftest_pipeline.quote_build_once_control` is the count that keeps
-    them here.  ⚠ What this does NOT fix is the copy the gather still makes
+    `None`.  Those two callers read this function instead.  ⚠ What this does NOT fix is the copy the gather still makes
     once per line per enclosing quote: Phase 1 hands each container's content
     to itself as a list of STRINGS, so the characters it materialises are the
     sum of the content lengths over the nesting levels, which is quadratic in

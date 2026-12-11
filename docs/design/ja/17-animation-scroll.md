@@ -22,8 +22,8 @@ FrameProducerはイベントループとレンダリングパイプラインの�
 ```
 EventLoop（第5章）                    FrameProducer（第17章）
 ┌─────────────────────┐              ┌─────────────────────────┐
-│ vsync / dirty signal │              │ AnimationEngine.tick()  │
-│ drain microtasks     │──produce()──▶│ ObserverRunner.run()    │
+│ freeze frame time   │              │ sample at frozen time   │
+│ advance and deliver │──produce()──▶│ ObserverRunner.run()    │
 │ run rAF callbacks    │              │ RenderingPipeline.run() │
 │ (script-side work)   │              │ CompositorChannel.submit│
 └─────────────────────┘              └─────────────────────────┘
@@ -43,14 +43,14 @@ EventLoop（第5章）                    FrameProducer（第17章）
 vsyncシグナル到着
   │
   │  [Event Loop — スクリプト側]
-  ├─ 1. マイクロタスクキューのドレイン
-  ├─ 2. requestAnimationFrameコールバック実行
-  │     └─ JSがDOM/CSSOMを変更する可能性（ScriptSessionにバッファ）
-  ├─ 3. ScriptSession flush（変更 → ECS）
+  ├─ 1. フレーム時刻を確定し、対象の文書タイムラインを更新する。
+  │     └─ イベントを生成し、マイクロタスクのチェックポイント後にキューを取得・整列・配送する。
+  ├─ 2. 同じ時刻で文書の rAF コールバックを呼ぶ（M4-13:#raf-tick）。
+  │     └─ ScriptSession の操作は同期的に ECS を更新し、効果を順序通りに配送する。
+  ├─ 3. チェックポイントでスタイル・レイアウト用の派生データを準備する。
   │
   │  [FrameProducer — レンダリング側]
-  ├─ 4. AnimationEngine.tick(frame_time)
-  │     └─ すべてのアニメーションをサンプリング、ComputedStyle書込またはコンポジタ更新をキュー
+  ├─ 4. 確定済みの文書時刻でエフェクトをサンプルし、スタイルの公開に使う。
   ├─ 5. ResizeObserver通知
   ├─ 6. IntersectionObserver通知
   ├─ 7. StyleSystem.resolve()       ─ 並列（rayon）
@@ -62,7 +62,7 @@ vsyncシグナル到着
   └─ フレーム完了。イベントループが次のイベントバッチを再開。
 ```
 
-ステップ5–6（Observer）はさらなるDOM変更をトリガーしうるため、再フラッシュとアニメーション再tickが必要になりうる。FrameProducerはこの再入ループを上限設定（最大4回、Chromiumと同一）して無限Observerサイクルを防止。
+ステップ5–6のObserverコールバックで行うDOM操作は、ECSを同期的に更新する。その効果を順に配信してから、FrameProducerは同じ固定フレーム時刻で派生データを準備し、スタイルを再計算できる。Observerの配信は1フレームにつき最大4回とする。
 
 ### 17.2.3 インターフェース
 
@@ -79,8 +79,8 @@ pub struct FrameProducer {
 impl FrameProducer {
     /// スクリプト側ステップ完了後にイベントループから呼び出される。
     pub fn produce(&mut self, world: &mut World, frame_time: FrameTime) {
-        // ステップ4: アニメーションtick
-        let compositor_updates = self.animation_engine.tick(world, frame_time);
+        // ステップ4: 固定フレーム時刻でサンプル
+        let compositor_updates = self.animation_engine.sample(world, frame_time);
 
         // ステップ5–6: Observer（最大4回まで再入）
         let mut observer_rounds = 0;
@@ -116,8 +116,23 @@ loop {
     handle_event(&mut world, event);
 
     if world.resource::<DirtyFlag>().is_set() {
-        let frame_time = FrameTime::now();
-        frame_producer.produce(&mut world, frame_time);
+        let instant = Instant::now();
+        let documents = selected_documents(&world);
+        let mut frames = Vec::new();
+        for document in documents {
+            let timeline = world.get_mut::<DocumentTimeline>(document);
+            timeline.advance(instant);
+            frames.push(FrameTime { document, document_time: timeline.current_time });
+        }
+        for &frame_time in &frames {
+            deliver_animation_events(&mut world, frame_time);
+        }
+        for &frame_time in &frames {
+            run_frame_callbacks(&mut world, frame_time);
+        }
+        for frame_time in frames {
+            frame_producer.produce(&mut world, frame_time);
+        }
         world.resource_mut::<DirtyFlag>().clear();
     }
 }
@@ -196,10 +211,10 @@ pub enum PlayState {
 }
 ```
 
-`DocumentTimeline`はECSリソース（ドキュメント/World単位で1つ）：
+各文書エンティティは自身の既定の `DocumentTimeline` を所有する。イベントループはその文書の描画更新の開始時にタイムラインを進める。
 
 ```rust
-/// ECSリソース：ドキュメントのデフォルトタイムライン。
+/// 文書エンティティに付く既定のタイムライン。
 pub struct DocumentTimeline {
     pub current_time: f64,         // ミリ秒
     pub origin_time: Instant,      // ドキュメント作成時
@@ -347,14 +362,15 @@ pub fn create_animation(
     };
 
     let id = instance.id;
-    self.mutation_buffer.add_animation(entity, instance);
+    self.world.get_or_insert_default::<ActiveAnimations>(entity)
+        .animations.push(instance);
     id
 }
 ```
 
 ## 17.4 AnimationEngine
 
-### 17.4.1 Tick
+### 17.4.1 文書の確定時刻でのサンプリング
 
 AnimationEngineはECS並列クエリを使用してすべてのアクティブアニメーションをサンプリング：
 
@@ -365,27 +381,23 @@ pub struct AnimationEngine {
 }
 
 impl AnimationEngine {
-    pub fn tick(
+    pub fn sample(
         &mut self,
         world: &mut World,
         frame_time: FrameTime,
     ) -> Vec<CompositorAnimationUpdate> {
-        // ドキュメントタイムラインを進める
-        world.resource_mut::<DocumentTimeline>().advance(frame_time.instant);
-
-        let timeline_time = world.resource::<DocumentTimeline>().current_time;
+        // イベントループはコールバックより前にこの文書の時刻を確定する（§17.2.2）。
+        let timeline_time = frame_time.document_time;
         self.compositor_updates.clear();
 
         // 並列クエリ：各エンティティが独立して処理。
-        // 並列クロージャ内での&mut self借用競合を回避するためスレッドローカルアキュムレータを使用。
         let interpolator = &self.interpolator;
-        let finish_events: Mutex<Vec<(Entity, AnimationId)>> = Mutex::new(Vec::new());
 
-        world.par_query::<(Entity, &mut ActiveAnimations, &mut ComputedStyle)>()
-            .for_each(|(entity, anims, style)| {
+        world.document(frame_time.document).par_query::<(&mut ActiveAnimations, &mut ComputedStyle)>()
+            .for_each(|(anims, style)| {
                 anims.animations.retain_mut(|anim| {
-                    if anim.play_state != PlayState::Running {
-                        return anim.play_state != PlayState::Idle;
+                    if anim.play_state == PlayState::Idle {
+                        return false;
                     }
 
                     // コンポジタ昇格済みアニメーションはスキップ（コンポジタがサンプリング処理）
@@ -394,44 +406,26 @@ impl AnimationEngine {
                     }
 
                     // アニメーションをサンプリング
-                    let local_time = anim.timing.local_time(timeline_time);
-                    match anim.timing.phase(local_time) {
-                        AnimationPhase::Before => {
-                            if anim.timing.fill == FillMode::Backwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(0.0, interpolator);
-                                style.set(anim.target_property, value);
+                    // 一時停止中は保持時刻を使う。現在時刻が未解決ならサンプルを生成しない。
+                    let Some(current_time) = anim.current_time(timeline_time) else {
+                        return true;
+                    };
+                    if let Some(sample) = anim.timing.keyframe_sample(current_time) {
+                        // backwards fill と反復回数 0 の forwards fill は開始側の端点を使う。
+                        let value = match sample {
+                            KeyframeSample::FillFrom => anim.keyframes.endpoint(anim.target_property, 0.0),
+                            KeyframeSample::FillTo => anim.keyframes.endpoint(anim.target_property, 1.0),
+                            KeyframeSample::Progress(p) => {
+                                let interval = anim.keyframes.interval_for(anim.target_property, p);
+                                let easing = interval.easing().unwrap_or(&anim.timing.easing);
+                                interval.interpolate(easing.ease(interval.local_progress(p)), interpolator)
                             }
-                        }
-                        AnimationPhase::Active(progress) => {
-                            let eased = anim.timing.easing.ease(progress);
-                            let value = anim.keyframes.sample(eased, interpolator);
-                            style.set(anim.target_property, value);
-                        }
-                        AnimationPhase::After => {
-                            if anim.timing.fill == FillMode::Forwards
-                                || anim.timing.fill == FillMode::Both
-                            {
-                                let value = anim.keyframes.sample(1.0, interpolator);
-                                style.set(anim.target_property, value);
-                            }
-                            anim.play_state = PlayState::Finished;
-                            finish_events.lock().unwrap().push((entity, anim.id));
-                        }
-                        AnimationPhase::Idle => {
-                            // アクティブセットから除去
-                            return false;
-                        }
+                        };
+                        style.set(anim.target_property, value);
                     }
                     true
                 });
             });
-
-        // 並列クエリ完了後にfinishイベントをディスパッチ
-        for (entity, anim_id) in finish_events.into_inner().unwrap() {
-            self.queue_finish_event(entity, anim_id);
-        }
 
         std::mem::take(&mut self.compositor_updates)
     }
@@ -861,7 +855,7 @@ impl AnimationEngine {
 AnimationEngineがtickして`ComputedStyle`に書き込んだ後、StyleSystemの後続resolve passはアニメーション値を考慮する必要がある。相互作用は以下の順序：
 
 ```
-AnimationEngine.tick()
+AnimationEngine.sample(world, frame_time)
   → アニメーション値をComputedStyleに書込
   → 影響エンティティにAnimationDirtyFlagをセット
 
@@ -880,7 +874,7 @@ StyleSystem.resolve()
 | --- | --- | --- |
 | FrameProducerドライバ | イベントループ（第5章） | アプリ独自のメインループまたはイベントループ |
 | デフォルトFramePolicy | Vsync | OnDemand（第15章§15.8） |
-| DocumentTimeline | ドキュメントごとに自動作成 | World初期化時に作成 |
+| DocumentTimeline | ドキュメントごとに自動作成 | アプリの文書の初期化時に作成 |
 | コンポジタ昇格 | 自動 | 自動（同一ロジック） |
 | rAF利用可能性 | あり（HTML仕様） | あり（elidex-app API経由で公開） |
 | スクロール連動アニメーション | フルサポート | スクロールコンテナが存在すれば利用可能 |

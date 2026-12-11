@@ -9,18 +9,11 @@
 N	-	.plan-z1b-consume-delta.md	- **Per-column CHROME** (box-fragment chrome painted per column) → committed-next (render walks the box
 N	-	.plan-z1b-consume-delta.md	- **per-column CHROME** (background spanning columns) stays G11 single-column (no improvement, **no
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// ceiling ([`MAX_RSA_GENERATE_MODULUS_BITS`] = 8192, Chrome-faithful) is
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// demand p / q / dp / dq / qi; Safari rejects "private keys without
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	// in the JWK *format*, but every browser requires them (Chrome/Firefox
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	//! import is a DataError — no browser supports multi-prime RSA (Chrome/Firefox
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	//! read only two primes; Safari rejects it explicitly), so the key shape is
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// 8192 is Chrome's generate cap (BoringSSL bounds keygen there: a >8192-bit
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// CRT set is required, like every browser). Multi-prime (`oth`) is a DataError.
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// Chrome's own rationale). Tighter than the 16384 *import* ceiling because
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// JWK *format*, but every browser requires the full set and none recover the
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// `OPENSSL_RSA_MAX_MODULUS_BITS` (Chrome's WebCrypto backend) and NSS's
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/rsa.rs	/// `RSA_MAX_MODULUS_BITS` (Firefox). WebCrypto §20.8.4 sets **no** import
 D	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/tests/rsa/keygen.rs	// The generate ceiling (`MAX_RSA_GENERATE_MODULUS_BITS` = 8192, Chrome-faithful)
-T	#11-core-browser-parity-deviations	crates/api/elidex-api-crypto/src/tests/rsa/roundtrip.rs	// A CRT-less (d-only) private JWK is a DataError: every browser requires the
 N	-	crates/api/elidex-api-sw/src/sync.rs	//! Background Sync (WICG proposal — Chrome/Edge implemented).
 D	#11-design-docs-browser-lineage-rationale	crates/core/elidex-ecs/src/dom/mod.rs	/// This is the Servo-style version cache invalidation mechanism: any tree
 T	#11-core-browser-parity-deviations	crates/core/elidex-plugin/src/shorthand.rs	/// §6.7.2 step 2). Verified vs Blink: `column-rule: medium none currentcolor`
@@ -73,7 +66,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_modern/pointer.rs	// ±∞ is allowed at IDL level (matches Chrome / Firefox).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	// `undefined` — matching Chrome / Firefox where the IDL
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/events_ui.rs	//! Init-dict coercion follows Chrome's invocation order verified via a
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/dispatch.rs	// null})` and Chromium / Firefox Fetch), mirroring the
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// Firefox / Safari):
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/fetch/mod.rs	/// must therefore throw synchronously (verified on Chrome /
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/headers/mod.rs	/// matching Chromium's wording.
@@ -143,7 +135,6 @@ N	-	docs/design/en/10-network-architecture.md	| HTTPS-Only mode | ON | Chrome/Fi
 N	-	docs/design/en/10-network-architecture.md	| Mixed content | Blocked (active), upgraded (passive) | Chrome: auto-upgrades passive. Firefox: similar. | Active mixed content (scripts, iframes) always blocked. Passive (images) auto-upgraded to HTTPS. |
 N	-	docs/design/en/10-network-architecture.md	| Third-party cookies | Blocked | Chrome: phasing out. Firefox: blocked (ETP). Safari: blocked (ITP). | Sites can request Storage Access API for exceptions |
 D	#11-design-docs-browser-lineage-rationale	docs/design/en/15-rendering-pipeline.md	The rendering pipeline proceeds in stages. Style resolution and layout computation are parallelized using rayon, following Servo's proven approach:
-D	#11-design-docs-browser-lineage-rationale	docs/design/en/17-animation-scroll.md	Steps 5–6 (Observers) may trigger further DOM mutations, which require re-flushing and potentially re-ticking animations. The FrameProducer caps this re-entrant loop (maximum 4 iterations, matching Chromium) to prevent infinite observer cycles.
 D	#11-design-docs-browser-lineage-rationale	docs/design/en/18-image-decode.md	/// Default: 1250px vertical, 2500px horizontal (matches Chrome).
 T	#11-core-browser-parity-deviations	docs/design/en/18-image-decode.md	| APNG | Core | png (APNG extension) | Animated PNG. All major browsers support. |
 T	#11-core-browser-parity-deviations	docs/design/en/18-image-decode.md	| JPEG XL | Not supported | — | Browser support unstable (Chrome added then removed). Reconsider when spec stabilizes. |
@@ -188,7 +179,6 @@ N	-	docs/design/ja/10-network-architecture.md	| HTTPS-Onlyモード | ON | Chrom
 N	-	docs/design/ja/10-network-architecture.md	| Mixed content | ブロック（アクティブ）、アップグレード（パッシブ） | Chrome: パッシブ自動アップグレード。Firefox: 同様。 | アクティブmixed content（スクリプト、iframe）は常にブロック。パッシブ（画像）はHTTPSに自動アップグレード。 |
 N	-	docs/design/ja/10-network-architecture.md	| サードパーティCookie | ブロック | Chrome: 段階的廃止。Firefox: ブロック（ETP）。Safari: ブロック（ITP）。 | サイトがStorage Access APIで例外を要求可能 |
 D	#11-design-docs-browser-lineage-rationale	docs/design/ja/15-rendering-pipeline.md	レンダリングパイプラインはステージで進行。スタイル解決とレイアウト計算はServoの実証済みアプローチに従いrayonで並列化：
-D	#11-design-docs-browser-lineage-rationale	docs/design/ja/17-animation-scroll.md	ステップ5–6（Observer）はさらなるDOM変更をトリガーしうるため、再フラッシュとアニメーション再tickが必要になりうる。FrameProducerはこの再入ループを上限設定（最大4回、Chromiumと同一）して無限Observerサイクルを防止。
 D	#11-design-docs-browser-lineage-rationale	docs/design/ja/18-image-decode.md	/// デフォルト：垂直1250px、水平2500px（Chrome準拠）。
 T	#11-core-browser-parity-deviations	docs/design/ja/18-image-decode.md	| JPEG XL | 未対応 | — | ブラウザサポートが不安定（Chrome実装後削除）。仕様安定時に再評価。 |
 D	#11-design-docs-browser-lineage-rationale	docs/design/ja/22-storage-cache.md	Chromeの実証済みアプローチに準拠。値のstructured cloneシリアライゼーション形式は`postMessage`（第5章IPC）と共有し、複数のシリアライゼーション形式を回避。

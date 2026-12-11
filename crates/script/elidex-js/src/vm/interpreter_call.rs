@@ -463,7 +463,7 @@ impl VmInner {
     /// Does **not** call `run()` — the caller must `continue` the dispatch loop.
     ///
     /// Returns `Err` (without mutating the stack or frame state)
-    /// when invoked in [`CallMode::Call`] mode on a class
+    /// when invoked in [`CallMode::Call`](super::value::CallMode::Call) mode on a class
     /// constructor — ECMA-262 §10.2.1 step 4 requires throwing a
     /// `TypeError` at the call boundary. Single chokepoint for this
     /// check so every Op::Call / Op::CallMethod / Vm::call entry

@@ -1,76 +1,66 @@
-//! Document timeline for CSS Animations (Web Animations Level 1 §3.3).
+//! Default document timeline (Web Animations Level 1 §4.3.1).
 
-/// A document timeline tracks the current time for all animations.
-///
-/// Time is measured in seconds since the timeline origin (document creation).
+use std::time::Instant;
+
+/// The document's clock origin and most recently sampled frame.
 #[derive(Clone, Debug)]
 pub struct DocumentTimeline {
-    /// Current time in seconds.
-    current_time: f64,
+    origin: Instant,
+    frame: Option<Instant>,
 }
 
 impl DocumentTimeline {
-    /// Create a new timeline starting at time 0.
+    /// Create an unresolved timeline at document initialization.
     #[must_use]
-    pub fn new() -> Self {
-        Self { current_time: 0.0 }
-    }
-
-    /// Advance the timeline by `dt` seconds.
-    ///
-    /// No-ops for non-finite or negative values.
-    pub fn advance(&mut self, dt: f64) {
-        if dt.is_finite() && dt >= 0.0 {
-            self.current_time += dt;
+    pub fn new(origin: Instant) -> Self {
+        Self {
+            origin,
+            frame: None,
         }
     }
 
-    /// Get the current time in seconds.
-    #[must_use]
-    pub fn current_time(&self) -> f64 {
-        self.current_time
-    }
-
-    /// Set the current time directly (for testing or seeking).
-    ///
-    /// No-ops for non-finite or negative values.
-    pub fn set_time(&mut self, time: f64) {
-        if time.is_finite() && time >= 0.0 {
-            self.current_time = time;
+    /// Freeze the clock for a rendering update. A repeated or older frame
+    /// produces no new tick. The first tick measures from the document origin.
+    pub fn sample_frame(&mut self, frame: Instant) -> Option<f64> {
+        if self.frame.is_some_and(|previous| frame <= previous) {
+            return None;
         }
+        let elapsed = frame.checked_duration_since(self.frame.unwrap_or(self.origin))?;
+        self.frame = Some(frame);
+        Some(elapsed.as_secs_f64())
     }
-}
 
-impl Default for DocumentTimeline {
-    fn default() -> Self {
-        Self::new()
+    /// Seconds from the document origin, unresolved until the first active sample.
+    #[must_use]
+    pub fn current_time(&self) -> Option<f64> {
+        Some(self.frame?.duration_since(self.origin).as_secs_f64())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
-    fn timeline_advance() {
-        let mut tl = DocumentTimeline::new();
-        assert_eq!(tl.current_time(), 0.0);
-        tl.advance(0.016);
-        assert!((tl.current_time() - 0.016).abs() < 1e-10);
-        tl.advance(0.016);
-        assert!((tl.current_time() - 0.032).abs() < 1e-10);
-    }
-
-    #[test]
-    fn timeline_set_time() {
-        let mut tl = DocumentTimeline::new();
-        tl.set_time(5.0);
-        assert_eq!(tl.current_time(), 5.0);
-    }
-
-    #[test]
-    fn timeline_default() {
-        let tl = DocumentTimeline::default();
-        assert_eq!(tl.current_time(), 0.0);
+    fn document_clocks_freeze_independently_across_effect_free_frames() {
+        let origin = Instant::now();
+        let mut active = DocumentTimeline::new(origin);
+        let mut inactive = DocumentTimeline::new(origin + Duration::from_secs(1));
+        assert_eq!(active.sample_frame(origin), Some(0.0));
+        assert_eq!(active.current_time(), Some(0.0));
+        assert_eq!(
+            active.sample_frame(origin + Duration::from_secs(3)),
+            Some(3.0)
+        );
+        let frame = origin + Duration::from_millis(4500);
+        assert_eq!(active.sample_frame(frame), Some(1.5));
+        assert_eq!(active.sample_frame(frame), None);
+        assert_eq!(active.sample_frame(origin), None);
+        assert_eq!(active.current_time(), Some(4.5));
+        assert_eq!(inactive.current_time(), None);
+        assert_eq!(inactive.sample_frame(origin), None);
+        assert_eq!(inactive.sample_frame(frame), Some(3.5));
+        assert_eq!(inactive.current_time(), Some(3.5));
     }
 }

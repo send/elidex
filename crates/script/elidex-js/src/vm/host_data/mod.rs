@@ -155,7 +155,7 @@ mod engine_feature {
         /// The document's security origin override (WHATWG HTML §7.1.1).
         /// `None` until the embedder's load path installs it via
         /// [`Self::set_origin`]; while `None`,
-        /// [`super::VmInner::document_origin`] derives the origin from
+        /// [`VmInner::document_origin`](crate::vm::VmInner::document_origin) derives the origin from
         /// `navigation.current_url` (the spec default: a document's origin is
         /// its URL's origin unless overridden).  The shell installs
         /// `Some(opaque)` for a sandboxed iframe (HTML §7.1.5), so the
@@ -186,7 +186,7 @@ mod engine_feature {
         /// World decision (PR #434 §5 req 5 / §6.1).
         document_origin_override: Option<elidex_plugin::SecurityOrigin>,
         /// Per-VM **stable** opaque origin returned by
-        /// [`super::VmInner::document_origin`] when no override is installed and
+        /// [`VmInner::document_origin`](crate::vm::VmInner::document_origin) when no override is installed and
         /// `navigation.current_url` is itself opaque (e.g. the standalone /
         /// `about:blank` pipeline path, where the shell never calls
         /// [`Self::set_origin`] because `current_url` is `None`).  A document's
@@ -531,7 +531,7 @@ mod engine_feature {
         /// constructor_id`. Populated + cleared in lockstep with the
         /// forward map. This is the **single SoT** for reverse-mapping
         /// `new.target` back to its registered `constructor_id` inside
-        /// [`super::custom_elements::html_element::native_html_element_ctor`]
+        /// `host::custom_elements::html_element::native_html_element_ctor`
         /// (\[C1\] §3.2.3 step 5). Keeping the map host-side instead of
         /// stamping a JS-visible property on the ctor makes spoofing
         /// impossible by construction — user code with access to a

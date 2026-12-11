@@ -94,6 +94,10 @@ impl VmInner {
                 #[cfg(not(feature = "engine"))]
                 None,
                 #[cfg(feature = "engine")]
+                self.cdata_section_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
                 self.text_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,

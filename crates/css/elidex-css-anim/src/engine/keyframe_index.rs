@@ -1,5 +1,6 @@
 //! CSS Animations 1 §§3, 3.1: offsets and interval timing belong to each animated property.
 use crate::{
+    instance::KeyframeSample,
     parse::{IntervalTiming, KeyframesRule},
     timing::TimingFunction,
 };
@@ -44,20 +45,19 @@ impl IndexedRule {
 
     pub(super) fn sample(
         &self,
-        p: f32,
+        sample: KeyframeSample,
         timing: Option<&TimingFunction>,
         target: &super::KeyframeTarget<'_>,
     ) -> Vec<(String, CssValue)> {
+        let p = match sample {
+            KeyframeSample::FillFrom => 0.0,
+            KeyframeSample::FillTo => 1.0,
+            KeyframeSample::Progress(p) => p.clamp(0.0, 1.0),
+        };
         self.tracks
             .iter()
             .filter_map(|(name, entries)| {
-                let index =
-                    entries.partition_point(|entry| self.rule.keyframes[entry.frame].offset <= p);
-                let before = index.checked_sub(1).map(|i| entries[i]);
-                let after = entries.get(index).copied();
-                let offset = |entry: Entry| self.rule.keyframes[entry.frame].offset;
-                let start = before.map_or(0., offset);
-                let end = after.map_or(1., offset);
+                let offset = |entry: Entry| f64::from(self.rule.keyframes[entry.frame].offset);
                 let reference = if name == "font-size" {
                     target.font_lengths
                 } else {
@@ -110,6 +110,17 @@ impl IndexedRule {
                         _ => value.clone(),
                     })
                 };
+                // CSS Animations 1 §§4.3, 4.8: backwards fill samples the
+                // starting keyframe directly, including an implicit endpoint.
+                let index = entries.partition_point(|entry| offset(*entry) <= p);
+                let before = index.checked_sub(1).map(|i| entries[i]);
+                if !matches!(sample, KeyframeSample::Progress(_)) {
+                    let entry = before.filter(|entry| offset(*entry) == p);
+                    return Some((name.clone(), endpoint(entry)?));
+                }
+                let after = entries.get(index).copied();
+                let start = before.map_or(0., offset);
+                let end = after.map_or(1., offset);
                 let from = endpoint(before);
                 let to = endpoint(after);
                 let value = match (from, to) {
@@ -129,8 +140,32 @@ impl IndexedRule {
                     (Some(value), _) | (None, Some(value)) => value,
                     (None, None) => return None,
                 };
-                (!matches!(value, CssValue::Pending(_))).then(|| (name.clone(), value))
+                Some((name.clone(), value))
             })
+            .filter(|(_, value)| !matches!(value, CssValue::Pending(_)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{engine::AnimationEngine, parse::parse_keyframes};
+
+    #[test]
+    fn backwards_fill_uses_last_declaration_at_start_offset() {
+        let mut rule = parse_keyframes("fade", "from {opacity:0} to {opacity:1}");
+        let mut later = rule.keyframes[0].clone();
+        later.declarations[0].value = CssValue::Number(0.75);
+        rule.keyframes.insert(1, later);
+        let mut engine = AnimationEngine::new();
+        engine.register_keyframes(rule);
+
+        for sample in [KeyframeSample::FillFrom, KeyframeSample::Progress(0.0)] {
+            assert_eq!(
+                engine.keyframe_values("fade", sample, None, None),
+                vec![("opacity".into(), CssValue::Number(0.75))]
+            );
+        }
     }
 }

@@ -39,7 +39,7 @@ impl Vm {
     /// Push `value` onto the VM stack as a temporary GC root and
     /// return an RAII guard that restores the stack on drop.
     ///
-    /// Thin wrapper over [`VmInner::push_temp_root`] — see that for
+    /// Thin wrapper over [`VmInner::push_temp_root`](super::VmInner::push_temp_root) — see that for
     /// the rooting contract (RAII Drop + length/slot-identity
     /// asserts + panic-safe).
     ///

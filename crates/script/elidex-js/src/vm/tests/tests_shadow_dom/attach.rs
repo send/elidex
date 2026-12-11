@@ -763,7 +763,17 @@ fn adopted_cdata_uses_text_brand_and_late_failure_preserves_intent() {
         var defaultSlot = document.createElement('slot');
         named.attachShadow({mode:'open'}).appendChild(defaultSlot);
         named.appendChild(cdata);
-        failed && manual && defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0
+        var text = document.createTextNode('');
+        var getter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(text), 'assignedSlot').get;
+        var cdataProto = Object.getPrototypeOf(cdata);
+        var textProto = Object.getPrototypeOf(text);
+        var tag = Object.getOwnPropertyDescriptor(cdataProto, Symbol.toStringTag);
+        var tagged = tag && tag.value === 'CDATASection' && !tag.writable && !tag.enumerable &&
+            tag.configurable && Object.prototype.toString.call(cdata) === '[object CDATASection]';
+        var inherited = tagged && cdataProto !== textProto && Object.getPrototypeOf(cdataProto) === textProto;
+        var assigned = inherited && cdata.assignedSlot === defaultSlot && getter.call(cdata) === defaultSlot;
+        var stored = defaultSlot.assignedNodes()[0] === cdata && defaultSlot.assignedElements().length === 0;
+        failed && manual && stored && assigned && cdata.splitText(2).data === 'lue'
     ").unwrap();
     vm.unbind();
     assert_eq!(dom.node_document(cdata), Some(doc));
@@ -788,6 +798,29 @@ fn reactivated_manual_input_is_live_before_republication() {
           live[0] === child && live[1] === text && slot.assignedElements().length === 0 &&
           elements.length === 1 && elements[0] === child ? 'ok' : 'wrong'
     "
+    ));
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn slot_transfer_keeps_old_slots_text_member() {
+    let result = run(&format!(
+        "{}{}",
+        super::MANUAL_SLOT_PRELUDE,
+        "
+        var second = document.createElement('slot');
+        sr.appendChild(second);
+        var t = document.createTextNode('value');
+        host.appendChild(t);
+        slot.assign(child,child,t);
+        var nodes = slot.assignedNodes(), elements = slot.assignedElements();
+        second.assign(child);
+        var old = slot.assignedNodes(), fresh = second.assignedNodes();
+        nodes.length === 2 && nodes[0] === child && nodes[1] === t &&
+          elements.length === 1 && elements[0] === child &&
+          old.length === 1 && old[0] === t && fresh.length === 1 &&
+          fresh[0] === child ? 'ok' : 'wrong'
+        "
     ));
     assert_eq!(result, "ok");
 }

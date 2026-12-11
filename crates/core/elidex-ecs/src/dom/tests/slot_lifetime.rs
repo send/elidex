@@ -2,6 +2,43 @@ use super::*;
 use crate::dom::{MutationDispatcher, MutationEvent};
 
 #[test]
+fn publication_survivors_distinguish_reused_member_and_slot_generations() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let first = elem(&mut dom, "slot");
+    let second = elem(&mut dom, "slot");
+    let member = elem(&mut dom, "span");
+    let history = elem(&mut dom, "i");
+    for slot in [first, second] {
+        assert!(dom.append_child(root, slot));
+    }
+    for node in [member, history] {
+        assert!(dom.append_child(host, node));
+    }
+    assert!(dom.remove_child(host, history));
+    assert_eq!(dom.current_assigned_slot(history, false), None);
+    assert_eq!(dom.historical_assigned_slot(history), Some(first));
+    assert!(dom.despawn_subtree(first));
+    assert_eq!(dom.historical_assigned_slot(history), None);
+    let replacement = elem(&mut dom, "div");
+    assert_eq!(replacement.id(), first.id());
+    assert_ne!(replacement, first);
+    assert_eq!(dom.historical_assigned_slot(history), None);
+    assert_eq!(dom.assigned_nodes(second, false), [member]);
+    assert_eq!(dom.current_assigned_slot(member, false), Some(second));
+    assert!(dom.despawn_subtree(member));
+    let replacement = elem(&mut dom, "b");
+    assert_eq!(replacement.id(), member.id());
+    assert_ne!(replacement, member);
+    for flatten in [false, true] {
+        assert!(dom.assigned_nodes(second, flatten).is_empty());
+    }
+    assert_eq!(dom.current_assigned_slot(replacement, false), None);
+    assert_eq!(dom.historical_assigned_slot(replacement), None);
+}
+
+#[test]
 fn bulk_unlink_publishes_the_surviving_named_bucket() {
     for warm in [false, true] {
         let mut dom = EcsDom::new();
@@ -605,4 +642,41 @@ fn fragment_finish_rejects_a_foreign_child_before_reclamation() {
     assert_eq!(dom.get_parent(root), Some(document));
     assert_eq!(dom.children(p), [x]);
     assert_eq!(dom.get_parent(x), Some(p));
+}
+
+#[test]
+fn detached_clones_and_moved_first_slot_acquire_only_destination_members() {
+    let mut dom = EcsDom::new();
+    let a = elem(&mut dom, "div");
+    let b = elem(&mut dom, "div");
+    let ar = dom.attach_shadow(a, ShadowRootMode::Open).unwrap();
+    let br = dom.attach_shadow(b, ShadowRootMode::Open).unwrap();
+    let first = elem(&mut dom, "slot");
+    let peer = elem(&mut dom, "slot");
+    let x = elem(&mut dom, "i");
+    assert!(dom.append_child(ar, first));
+    assert!(dom.append_child(ar, peer));
+    assert!(dom.append_child(a, x));
+    let owner = dom.node_document_for_new_nodes(x);
+    let y = dom.clone_node_shallow(x, owner).unwrap();
+    let copy = dom.clone_node_shallow(first, owner).unwrap();
+    assert_ne!(x, y);
+    assert_eq!(dom.historical_assigned_slot(y), None);
+    assert_eq!(dom.current_assigned_slot(y, false), None);
+    assert_eq!(dom.flat_tree_parent(y), None);
+    for flatten in [false, true] {
+        assert!(dom.assigned_nodes(copy, flatten).is_empty());
+    }
+    assert_eq!(dom.assigned_nodes(first, false), [x]);
+    assert!(dom.append_child(ar, first));
+    assert_eq!(dom.assigned_nodes(peer, false), [x]);
+    assert!(dom.assigned_nodes(first, false).is_empty());
+    assert!(dom.append_child(br, peer));
+    assert!(dom.append_child(b, y));
+    for flatten in [false, true] {
+        assert_eq!(dom.assigned_nodes(first, flatten), [x]);
+        assert_eq!(dom.assigned_nodes(peer, flatten), [y]);
+    }
+    assert_eq!(dom.current_assigned_slot(x, false), Some(first));
+    assert_eq!(dom.current_assigned_slot(y, false), Some(peer));
 }

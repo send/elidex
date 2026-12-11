@@ -1,6 +1,6 @@
 //! Tracing mark-and-sweep garbage collector for the elidex-js VM.
 //!
-//! Collects unreachable [`Object`]s and [`Upvalue`]s.  Strings, symbols,
+//! Collects unreachable [`Object`](super::value::Object)s and [`Upvalue`]s.  Strings, symbols,
 //! shapes, and compiled functions are permanent and not collected.
 //!
 //! ## Design

@@ -14,6 +14,9 @@ categories = ["web-programming"]
 [features]
 fixtures = []
 
+[package.metadata.elidex.feature-profiles]
+test-only = ["fixtures"]
+
 [dependencies]
 elidex-ecs.workspace = true
 elidex-css.workspace = true

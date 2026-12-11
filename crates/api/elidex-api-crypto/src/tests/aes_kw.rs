@@ -188,6 +188,7 @@ fn ops_aes_kw_import_raw_then_export_jwk_roundtrip() {
         true,
         vec![KeyUsage::WrapKey, KeyUsage::UnwrapKey],
         KeyData::Raw(vec![0x42u8; 24]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(
@@ -212,6 +213,7 @@ fn ops_aes_kw_import_raw_then_export_jwk_roundtrip() {
         vec![KeyUsage::WrapKey, KeyUsage::UnwrapKey],
         // `jwk` is already a `Box<JsonWebKey>` (the `ExportedKey::Jwk` payload).
         KeyData::Jwk(jwk),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(reimported.material, key.material);
@@ -249,6 +251,7 @@ fn import_raw(
         true,
         usages,
         KeyData::Raw(material),
+        crate::tests::no_rng,
     )
     .unwrap()
 }
@@ -311,6 +314,7 @@ fn ops_wrap_unwrap_jwk_roundtrip_via_gcm() {
         true,
         vec![KeyUsage::Encrypt, KeyUsage::Decrypt],
         KeyData::Jwk(Box::new(jwk)),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert_eq!(reimported.material, key.material);
@@ -369,6 +373,7 @@ fn ops_wrap_key_non_extractable_is_invalid_access() {
         false, // non-extractable
         vec![KeyUsage::Encrypt],
         KeyData::Raw(vec![0x22u8; 16]),
+        crate::tests::no_rng,
     )
     .unwrap();
     assert!(matches!(
@@ -394,6 +399,7 @@ fn ops_wrap_key_name_mismatch_precedes_export_support() {
         false,
         vec![KeyUsage::DeriveBits],
         KeyData::Raw(vec![0x22u8; 16]),
+        crate::tests::no_rng,
     )
     .unwrap();
     // AesKwWrap (name "AES-KW") against an AES-GCM wrapping key.
@@ -480,6 +486,7 @@ fn jwk_from_json_present_null_ext_is_false() {
             true,
             vec![KeyUsage::Encrypt],
             KeyData::Jwk(Box::new(jwk)),
+            crate::tests::no_rng
         ),
         Err(AlgorithmError::Data(_))
     ));
