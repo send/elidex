@@ -104,6 +104,9 @@ pub(in crate::content) fn advance_document_animation_frames(
         .iframes
         .iter_mut()
         .filter_map(|(&entity, entry)| {
+            if !entry.is_current(dom, entity) {
+                return None;
+            }
             let IframeHandle::InProcess(ip) = &mut entry.handle else {
                 return None;
             };

@@ -6,7 +6,24 @@ use crate::{Entity, TemplateContentsWalk};
 #[derive(Default)]
 pub(super) struct IframeConnection(Option<u64>);
 
+/// Installed by the browsing-context owner. Parser and cloned Documents stay inert
+/// even when they own a connected subtree in this World.
+struct NavigableDocument;
+
 impl EcsDom {
+    /// Associate a parsed Document with its navigable (HTML §4.8.5).
+    /// Frames parsed before activation become eligible at this boundary.
+    pub fn activate_iframe_containers(&mut self, document: Entity) {
+        if self.document_root() == Some(document)
+            && self.world.get::<&NavigableDocument>(document).is_err()
+        {
+            self.world
+                .insert_one(document, NavigableDocument)
+                .expect("live document");
+            self.update_iframe_connections(document, true);
+        }
+    }
+
     /// Identity of this container's current connection. Ordinary reconnection
     /// creates a new navigable even when the element and its URL are unchanged.
     #[must_use]
@@ -24,10 +41,7 @@ impl EcsDom {
             } else if let Ok(shadow) = self.world.get::<&crate::ShadowRoot>(node) {
                 node = shadow.host;
             } else {
-                return self
-                    .world
-                    .get::<&crate::NodeKind>(node)
-                    .is_ok_and(|kind| matches!(*kind, crate::NodeKind::Document));
+                return self.world.get::<&NavigableDocument>(node).is_ok();
             }
         }
     }
@@ -80,9 +94,27 @@ mod tests {
     use crate::{Attributes, ShadowRootMode};
 
     #[test]
+    fn independent_document_does_not_create_an_iframe_navigable() {
+        let mut dom = EcsDom::new();
+        let active = dom.create_document_root();
+        dom.activate_iframe_containers(active);
+        let detached = dom.create_document_node();
+        let frame = dom.create_element_with_owner(
+            "iframe",
+            Attributes::default(),
+            dom.node_document_for_new_nodes(detached),
+        );
+        assert!(dom.append_child(detached, frame));
+        assert_eq!(dom.iframe_incarnation(frame), None);
+        assert!(dom.append_child(active, frame));
+        assert!(dom.iframe_incarnation(frame).is_some());
+    }
+
+    #[test]
     fn shadow_frame_retains_connection_on_preserving_move_and_renews_it_on_reinsert() {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
+        dom.activate_iframe_containers(doc);
         let owner = dom.node_document_for_new_nodes(doc);
         let host = dom.create_element_with_owner("div", Attributes::default(), owner);
         let other = dom.create_element_with_owner("div", Attributes::default(), owner);

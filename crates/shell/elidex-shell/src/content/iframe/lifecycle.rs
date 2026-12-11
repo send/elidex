@@ -44,10 +44,7 @@ pub(in crate::content) fn rescan_iframes_by_diff(state: &mut crate::content::Con
     let gone: Vec<_> = state
         .iframes
         .iter()
-        .filter(|(entity, entry)| {
-            entry.incarnation.is_none()
-                || entry.incarnation != state.pipeline.dom.iframe_incarnation(**entity)
-        })
+        .filter(|(entity, entry)| !entry.is_current(&state.pipeline.dom, **entity))
         .map(|(entity, entry)| (*entity, entry.incarnation))
         .collect();
     for (entity, incarnation) in gone {
@@ -172,9 +169,9 @@ pub(in crate::content) fn try_load_iframe_entity(
     entity: Entity,
     force: bool,
 ) {
-    if state.pipeline.dom.iframe_incarnation(entity).is_none() {
+    let Some(incarnation) = state.pipeline.dom.iframe_incarnation(entity) else {
         return;
-    }
+    };
     let iframe_data = state
         .pipeline
         .dom
@@ -205,7 +202,7 @@ pub(in crate::content) fn try_load_iframe_entity(
         }
     }
     if defer {
-        state.iframes.add_lazy_pending(entity);
+        state.iframes.add_lazy_pending(entity, incarnation);
         return;
     }
     state.iframes.remove_lazy_pending(entity);
@@ -244,11 +241,12 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
     let visible_top = scroll_y - margin;
     let visible_bottom = scroll_y + vp_height + margin;
 
-    let to_load: Vec<Entity> = state
+    let to_load: Vec<_> = state
         .iframes
-        .lazy_pending_iter()
+        .lazy_pending
+        .iter()
         .copied()
-        .filter(|&entity| {
+        .filter(|&(entity, _)| {
             state
                 .pipeline
                 .dom
@@ -271,10 +269,14 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
         return false;
     }
 
-    for entity in to_load {
-        try_load_iframe_entity(state, entity, true);
+    let mut loaded = false;
+    for (entity, incarnation) in to_load {
+        if state.pipeline.dom.iframe_incarnation(entity) == Some(incarnation) {
+            try_load_iframe_entity(state, entity, true);
+            loaded = true;
+        }
     }
-    true
+    loaded
 }
 
 /// Find an iframe entity by its `name` attribute.
@@ -355,7 +357,10 @@ fn build_load_context<'a>(
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
     IframeLoadContext {
-        activation: crate::DocumentActivation::new(state.system_visible),
+        activation: crate::DocumentActivation {
+            defer_until_registered: true,
+            ..crate::DocumentActivation::new(state.system_visible)
+        },
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.url.as_ref(),
@@ -392,12 +397,17 @@ fn register_iframe_entry(
     entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
+    state.iframes.insert(entity, entry, state.system_visible);
+    let entry = state
+        .iframes
+        .get_mut(entity)
+        .expect("newly registered iframe");
     if let IframeHandle::InProcess(ref mut ip) = entry.handle {
+        ip.pipeline.run_initial_scripts();
         let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
         ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
         set_iframe_display_list(&mut state.pipeline.dom, entity, arc_dl);
     }
-    state.iframes.insert(entity, entry, state.system_visible);
     if fire_load {
         dispatch_iframe_load_event(state, entity);
     }
@@ -432,6 +442,32 @@ mod tests {
     use crate::content::test_support::build_test_content_state;
     use crate::content::ContentState;
     use elidex_script_session::ScriptEngine;
+
+    #[test]
+    fn same_thread_initial_script_is_released_by_registration() {
+        let (mut state, _browser) = build_test_content_state("<iframe></iframe>", "");
+        let entity = single_iframe_entity(&state);
+        state.iframes.remove(entity).unwrap();
+        let origin = state.pipeline.runtime.origin();
+        let ctx = build_load_context(&state, entity, &origin);
+        let data = elidex_ecs::IframeData {
+            srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
+            ..elidex_ecs::IframeData::default()
+        };
+        let entry = load_iframe(&data, &ctx);
+        let observed = |entry: &IframeEntry| {
+            let IframeHandle::InProcess(child) = &entry.handle else {
+                panic!("expected in-process child")
+            };
+            crate::content::test_support::probe_attr(&child.pipeline, "x", "ran")
+        };
+        assert_eq!(observed(&entry), None);
+        register_iframe_entry(&mut state, entity, &data, entry, true);
+        assert_eq!(
+            observed(state.iframes.get(entity).unwrap()).as_deref(),
+            Some("yes")
+        );
+    }
 
     /// The single `<iframe>` entity in the parent DOM.
     fn single_iframe_entity(state: &ContentState) -> Entity {
@@ -484,6 +520,7 @@ mod tests {
             super::super::advance_document_animation_frames(&mut state, std::time::Instant::now());
             assert_eq!(ANIMATION_VISITS.take(), expected);
             assert!(state.pipeline.dom.append_child(parent, first));
+            rescan_iframes_by_diff(&mut state);
         }
     }
 

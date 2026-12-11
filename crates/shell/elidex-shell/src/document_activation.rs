@@ -9,6 +9,7 @@ pub(crate) struct DocumentGeneration(u64);
 pub(crate) struct DocumentActivation {
     pub generation: DocumentGeneration,
     pub visible: bool,
+    pub defer_until_registered: bool,
 }
 
 use crate::{PipelineResult, PreEvalFrameInputs, PreEvalFrameState};
@@ -95,6 +96,7 @@ impl DocumentActivation {
         Self {
             generation: DocumentGeneration(NEXT.fetch_add(1, Ordering::Relaxed)),
             visible,
+            defer_until_registered: false,
         }
     }
 }

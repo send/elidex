@@ -292,10 +292,13 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // one input shape. `parent_key` is the parent's `storage_origin_key`
         // (byte-identical to the send-side resolution).
         let parent_key = state.pipeline.runtime.storage_origin_key();
-        for msg in state
+        let (messages, frame_admitted) = state
             .iframes
-            .drain_parent_messages(&state.pipeline.dom, state.system_visible)
-        {
+            .drain_parent_messages(&state.pipeline.dom, state.system_visible);
+        if frame_admitted {
+            *last_frame = now;
+        }
+        for msg in messages {
             if parent_message_allowed(&parent_key, &msg.target_origin) {
                 dispatch_message_event(state, &msg.data, &msg.origin);
             }

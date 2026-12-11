@@ -199,6 +199,7 @@ pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
 ///
 /// Contains all state needed to handle user events and re-render.
 pub struct PipelineResult {
+    pending_initial_scripts: Option<Vec<String>>,
     generation: DocumentGeneration,
     /// The initial display list.
     pub display_list: DisplayList,

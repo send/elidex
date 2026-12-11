@@ -1,6 +1,6 @@
 //! Internal pipeline helpers: script execution, lifecycle event dispatch, and
 //! the `build_pipeline_*` builder family (co-located with [`PreEvalFrameState`] and
-//! the `run_scripts_and_finalize` chokepoint they feed).
+//! the `prepare_script_runtime` chokepoint they feed).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,7 +38,7 @@ use crate::{
 /// Carried by the iframe load paths (`content/iframe/load.rs`, including the
 /// OOP thread's initial build and its `Navigate` re-build in
 /// `content/iframe/thread.rs`) into the pipeline builders so
-/// `run_scripts_and_finalize` installs it at the same pre-eval seam that
+/// `prepare_script_runtime` installs it at the same pre-eval seam that
 /// seeds the cookie jar / viewport / device facts.
 /// Invariant (S5-4b, closes `#11-iframe-origin-before-initial-scripts`):
 /// **the installs precede the first eval on ALL iframe paths**
@@ -169,32 +169,15 @@ fn flush_with_ce_reactions(
     }
 }
 
-/// Common script execution and finalization phase shared by pipeline builders.
-///
-/// Performs:
-/// 1. Initial style resolution
-/// 2. Script execution (eval each source, drain timers, flush mutations)
-/// 3. Lifecycle event dispatch (`DOMContentLoaded`, `load`)
-/// 4. Post-script style re-resolution and layout
-///
-/// The `registry` is passed in from the caller to avoid creating a duplicate
-/// registry when the caller already holds one (e.g. for storage in `PipelineResult`).
-///
-/// `pre_eval_state` (`Some` on iframe builds, in-process and OOP-thread) is
-/// installed on the bridge **before** step 2 — see [`PreEvalFrameState`] for the
-/// ordering invariant.
-///
-/// Returns `(SessionCore, ElidexJsEngine, ViewportOverflow)` for the caller to include in `PipelineResult`.
-#[allow(clippy::too_many_arguments, unsafe_code)]
-pub(super) fn run_scripts_and_finalize(
+/// Install the browsing context, styles and runtime inputs before author callbacks.
+#[allow(clippy::too_many_arguments)]
+fn prepare_script_runtime(
     dom: &mut EcsDom,
     document: Entity,
     stylesheets: &[Stylesheet],
-    script_sources: &[&str],
     network_handle: Option<Rc<elidex_net::broker::NetworkHandle>>,
     cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
     web_storage: Option<Arc<elidex_storage_core::WebStorageManager>>,
-    font_db: &Arc<elidex_text::FontDatabase>,
     current_url: Option<&url::Url>,
     registry: &elidex_plugin::CssPropertyRegistry,
     viewport: Size,
@@ -204,12 +187,13 @@ pub(super) fn run_scripts_and_finalize(
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
 ) -> (SessionCore, ElidexJsEngine, ViewportOverflow) {
+    dom.activate_iframe_containers(document);
     dom.set_document_visibility(document, activation.visible);
     let stylesheet_refs: Vec<&Stylesheet> = stylesheets.iter().collect();
 
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
-    resolve_with_mode(
+    let viewport_overflow = resolve_with_mode(
         dom,
         &stylesheet_refs,
         registry,
@@ -219,7 +203,6 @@ pub(super) fn run_scripts_and_finalize(
     );
 
     // Script execution phase.
-    let mut session = SessionCore::new();
     // S5-6b construction chokepoint (§3.1 / §5 item 2): boa
     // `JsRuntime::with_network` → VM `ElidexJsEngine::new()` + trait installs.
     // `ElidexJsEngine::new()` installs a `HostData` by construction
@@ -303,7 +286,7 @@ pub(super) fn run_scripts_and_finalize(
     // Seed the JS bridge viewport + device facts BEFORE running scripts so initial
     // scripts read the real `window.innerWidth`/`matchMedia`/`devicePixelRatio` (the
     // bridge defaults to 800×600 / 1× / Light otherwise). This is the bridge half of
-    // the single construction-input injection (`run_scripts_and_finalize` feeds
+    // the single construction-input injection (`prepare_script_runtime` feeds
     // cascade + bridge + layout from one `viewport`+`device_facts`); it mirrors the
     // per-message resize / `SetDeviceFacts` paths (`event_loop.rs`). Device facts ride
     // the same construction seam as the size (C3) so a tab on a HiDPI / dark display
@@ -340,55 +323,69 @@ pub(super) fn run_scripts_and_finalize(
     // B23: `.bridge().set_history_state` → trait `set_history_state`.
     runtime.set_history_state(history_state);
 
-    // S5-6b batch-bind bracket (§4.1 "`<script>` eval loop"): ONE bracket around
-    // the per-script eval loop + timer drain — NOT per-script (cross-script
-    // wrapper identity; `unbind` is a heavy browsing-context-cycle op). The
-    // per-script `ScriptContext::new` is HOISTED OUT of the loop and reused
-    // through the bound `ctx` (driving-order invariant: a fresh `&mut dom`
-    // mid-bracket would invalidate the bound `*mut dom`). Scoped so `ctx` drops
-    // (releasing the `&mut dom` reborrow) BEFORE the unbound `flush` below (§4.1
-    // F11: flush takes `&mut dom`, forbidden while a bracket is open).
-    {
-        let mut ctx = ScriptContext::new(&mut session, dom, document);
-        // SAFETY: `ctx` outlives the bracket; the loop body only drives the
-        // assume-bound trait methods (eval / drain_timers), never touching
-        // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
-        unsafe {
-            runtime.with_bound(&mut ctx, |engine, ctx| {
-                for source in script_sources {
-                    engine.eval(source, ctx);
-                }
-                engine.drain_timers(ctx);
-            });
+    (SessionCore::new(), runtime, viewport_overflow)
+}
+
+impl PipelineResult {
+    /// Release parser scripts and lifecycle callbacks once the owner publishes this Document.
+    #[allow(unsafe_code)]
+    pub(crate) fn run_initial_scripts(&mut self) {
+        let Some(script_sources) = self.pending_initial_scripts.take() else {
+            return;
+        };
+        let document = self.document;
+        let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
+        // S5-6b batch-bind bracket (§4.1 "`<script>` eval loop"): ONE bracket around
+        // the per-script eval loop + timer drain — NOT per-script (cross-script
+        // wrapper identity; `unbind` is a heavy browsing-context-cycle op). The
+        // per-script `ScriptContext::new` is HOISTED OUT of the loop and reused
+        // through the bound `ctx` (driving-order invariant: a fresh `&mut dom`
+        // mid-bracket would invalidate the bound `*mut dom`). Scoped so `ctx` drops
+        // (releasing the `&mut dom` reborrow) BEFORE the unbound `flush` below (§4.1
+        // F11: flush takes `&mut dom`, forbidden while a bracket is open).
+        {
+            let mut ctx = ScriptContext::new(session, dom, document);
+            // SAFETY: `ctx` outlives the bracket; the loop body only drives the
+            // assume-bound trait methods (eval / drain_timers), never touching
+            // `ctx.session` / `ctx.dom` directly — the `with_bound` contract.
+            unsafe {
+                runtime.with_bound(&mut ctx, |engine, ctx| {
+                    for source in script_sources {
+                        engine.eval(&source, ctx);
+                    }
+                    engine.drain_timers(ctx);
+                });
+            }
         }
+        // TODO(S5-6b stage2 — B2/§4.3.1 CE-reaction dissolve + §4.1 bracket): under the
+        // VM, VM-native mutations settle CE inside the VM's own checkpoints, so this
+        // boa 2-call `flush_with_ce_reactions` LOOP dissolves to the external-record
+        // case; `enqueue_ce_reactions_from_mutations` / `drain_custom_element_reactions_public`
+        // die with the crate. The lifecycle dispatch must ALSO be bracketed (it
+        // reconstructs `ScriptContext::new` per event today — violates the
+        // driving-order invariant). Left calling the boa helpers (will not compile
+        // under `ElidexJsEngine`) as the stage-2 worklist marker.
+        flush_with_ce_reactions(runtime, session, dom, document);
+
+        // Dispatch lifecycle events.
+        dispatch_lifecycle_events(runtime, session, dom, document);
+        flush_with_ce_reactions(runtime, session, dom, document);
+
+        // Re-resolve styles after DOM mutations from scripts (with compat layer).
+        let stylesheet_refs: Vec<_> = self.stylesheets.iter().collect();
+        self.viewport_overflow = resolve_with_mode(
+            dom,
+            &stylesheet_refs,
+            &self.registry,
+            self.viewport,
+            Medium::Screen,
+            self.engine_mode,
+        );
+
+        layout_tree(dom, self.viewport, &self.font_db);
+        self.display_list = build_display_list(dom, &self.font_db);
+        initialize_document_animations(self);
     }
-    // TODO(S5-6b stage2 — B2/§4.3.1 CE-reaction dissolve + §4.1 bracket): under the
-    // VM, VM-native mutations settle CE inside the VM's own checkpoints, so this
-    // boa 2-call `flush_with_ce_reactions` LOOP dissolves to the external-record
-    // case; `enqueue_ce_reactions_from_mutations` / `drain_custom_element_reactions_public`
-    // die with the crate. The lifecycle dispatch must ALSO be bracketed (it
-    // reconstructs `ScriptContext::new` per event today — violates the
-    // driving-order invariant). Left calling the boa helpers (will not compile
-    // under `ElidexJsEngine`) as the stage-2 worklist marker.
-    flush_with_ce_reactions(&mut runtime, &mut session, dom, document);
-
-    // Dispatch lifecycle events.
-    dispatch_lifecycle_events(&mut runtime, &mut session, dom, document);
-    flush_with_ce_reactions(&mut runtime, &mut session, dom, document);
-
-    // Re-resolve styles after DOM mutations from scripts (with compat layer).
-    let viewport_overflow = resolve_with_mode(
-        dom,
-        &stylesheet_refs,
-        registry,
-        viewport,
-        Medium::Screen,
-        engine_mode,
-    );
-
-    layout_tree(dom, viewport, font_db);
-
-    (session, runtime, viewport_overflow)
 }
 
 /// Build a paged media pipeline result.
@@ -588,17 +585,14 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let font_db = Arc::new(FontDatabase::new());
 
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
-    let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
+    let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
         None, // No NetworkHandle in standalone mode.
         None, // No CookieJar.
         None, // No WebStorageManager (hermetic test build → in-memory fallback).
-        &font_db,
         None,
         &registry,
         // Standalone/test build: no window, so the default viewport is the
@@ -614,13 +608,12 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         None,
     );
 
-    let display_list = build_display_list(&dom, &font_db);
-
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
         generation: activation.generation,
-        display_list,
+        display_list: elidex_render::DisplayList::default(),
         dom,
         document,
         session,
@@ -644,7 +637,9 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     };
 
     // Start CSS animations declared in initial styles.
-    initialize_document_animations(&mut result);
+    if !activation.defer_until_registered {
+        result.run_initial_scripts();
+    }
 
     result
 }
@@ -678,17 +673,14 @@ pub(crate) fn build_pipeline_interactive_with_network(
     )];
     let font_db = Arc::new(FontDatabase::new());
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
-    let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
+    let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
         Some(Rc::clone(&network_handle)),
         Some(Arc::clone(&cookie_jar)),
         Some(web_storage),
-        &font_db,
         None,
         &registry,
         viewport,
@@ -701,12 +693,12 @@ pub(crate) fn build_pipeline_interactive_with_network(
         None,
     );
 
-    let display_list = build_display_list(&dom, &font_db);
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
         generation: activation.generation,
-        display_list,
+        display_list: elidex_render::DisplayList::default(),
         dom,
         document,
         session,
@@ -729,7 +721,9 @@ pub(crate) fn build_pipeline_interactive_with_network(
         engine_mode: EngineMode::BrowserCompat,
     };
 
-    initialize_document_animations(&mut result);
+    if !activation.defer_until_registered {
+        result.run_initial_scripts();
+    }
 
     result
 }
@@ -738,7 +732,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
 ///
 /// Like [`build_pipeline_interactive`], but uses the provided `font_db`,
 /// `network_handle`, and `registry` instead of creating fresh instances.
-// Mirrors `run_scripts_and_finalize`: the construction inputs (resources + viewport +
+// Mirrors `prepare_script_runtime`: the construction inputs (resources + viewport +
 // device facts) are each distinct values fed straight through to the builder; bundling
 // them into a struct would only move the argument list, not reduce it.
 #[allow(clippy::too_many_arguments)]
@@ -771,7 +765,6 @@ pub(crate) fn build_pipeline_interactive_shared(
     )];
 
     let scripts = extract_inline_scripts(&dom, document);
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the
@@ -779,15 +772,13 @@ pub(crate) fn build_pipeline_interactive_shared(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
+    let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
-        &font_db,
         url.as_ref(),
         &registry,
         viewport,
@@ -800,12 +791,12 @@ pub(crate) fn build_pipeline_interactive_shared(
         None,
     );
 
-    let display_list = build_display_list(&dom, &font_db);
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
         generation: activation.generation,
-        display_list,
+        display_list: elidex_render::DisplayList::default(),
         dom,
         document,
         session,
@@ -828,7 +819,9 @@ pub(crate) fn build_pipeline_interactive_shared(
         engine_mode: EngineMode::BrowserCompat,
     };
 
-    initialize_document_animations(&mut result);
+    if !activation.defer_until_registered {
+        result.run_initial_scripts();
+    }
 
     result
 }
@@ -873,8 +866,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
 
     elidex_form::init_form_controls(&mut dom);
 
-    let script_sources: Vec<&str> = scripts.iter().map(|s| s.source.as_str()).collect();
-
     let registry = Arc::new(create_css_property_registry());
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
@@ -883,15 +874,13 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = run_scripts_and_finalize(
+    let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
-        &script_sources,
         Some(Rc::clone(&network_handle)),
         cookie_jar.clone(),
         web_storage,
-        &font_db,
         Some(&url),
         &registry,
         viewport,
@@ -902,13 +891,12 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         history_state,
     );
 
-    let display_list = build_display_list(&dom, &font_db);
-
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
+        pending_initial_scripts: Some(scripts.into_iter().map(|s| s.source).collect()),
         generation: activation.generation,
-        display_list,
+        display_list: elidex_render::DisplayList::default(),
         dom,
         document,
         session,
@@ -932,7 +920,9 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     };
 
     // Start CSS animations declared in initial styles.
-    initialize_document_animations(&mut result);
+    if !activation.defer_until_registered {
+        result.run_initial_scripts();
+    }
 
     result
 }

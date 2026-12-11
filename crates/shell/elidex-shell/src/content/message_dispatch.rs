@@ -324,9 +324,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 .dom
                 .set_document_visibility(state.pipeline.document, visible);
             for (&entity, child) in state.iframes.iter_mut() {
-                if child.incarnation.is_none()
-                    || state.pipeline.dom.iframe_incarnation(entity) != child.incarnation
-                {
+                if !child.is_current(&state.pipeline.dom, entity) {
                     continue;
                 }
                 match &mut child.handle {

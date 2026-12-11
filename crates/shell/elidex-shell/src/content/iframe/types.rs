@@ -153,6 +153,16 @@ pub struct IframeEntry {
     pub loaded_srcdoc: Option<String>,
 }
 
+impl IframeEntry {
+    pub(in crate::content) fn is_current(
+        &self,
+        dom: &elidex_ecs::EcsDom,
+        entity: elidex_ecs::Entity,
+    ) -> bool {
+        self.incarnation.is_some() && self.incarnation == dom.iframe_incarnation(entity)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // IframeLoadContext
 // ---------------------------------------------------------------------------

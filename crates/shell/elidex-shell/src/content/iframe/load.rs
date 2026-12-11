@@ -217,7 +217,7 @@ fn load_iframe_from_url(
             // iframe initial build: the sub-browsing-context box is not yet known
             // (the parent lays out the <iframe> element + delivers it via
             // SetViewport later), so build at DEFAULT *size*. NOTE C1's
-            // `run_scripts_and_finalize` now also seeds the JS bridge from this
+            // `prepare_script_runtime` now also seeds the JS bridge from this
             // viewport before initial scripts run (the same cascade/bridge
             // unification F1 applies to top-level), so iframe initial-script
             // `innerWidth` observes DEFAULT — where pre-C1 the bridge
@@ -241,8 +241,7 @@ fn load_iframe_from_url(
                 // of stuck at 1×/Light on a HiDPI/dark display.
                 ctx.device_facts,
                 ctx.activation,
-                // Security installs precede the initial scripts run inside this
-                // build (see `PreEvalFrameState`).
+                // Security installs precede the initial scripts released after registration (see `PreEvalFrameState`).
                 Some(pre_eval_state(
                     origin,
                     sandbox_flags,
@@ -289,8 +288,8 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
             pipeline,
             nav_controller: NavigationController::new(),
             scroll_state: elidex_ecs::ScrollState::default(),
-            // The build ran the child's initial scripts and produced its first
-            // display list without passing through `crate::re_render`, so the
+            // Registration runs initial scripts and builds the first display list
+            // without passing through `crate::re_render`, so the
             // child's first rendering update (step-17 focus fixup included) is
             // still owed: a load-time `b.focus(); b.disabled = true;` must be
             // reset on the next frame, not whenever a later writer sets the flag.
@@ -339,6 +338,7 @@ pub(in crate::content) fn make_out_of_process_entry(
             }
         };
         let activation = crate::DocumentActivation {
+            defer_until_registered: false,
             visible,
             ..activation
         };

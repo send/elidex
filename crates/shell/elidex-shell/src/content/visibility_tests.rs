@@ -63,7 +63,7 @@ document.getElementById("x").addEventListener("animationstart", () => postMessag
 </script>"#;
 
 #[test]
-fn hidden_oop_child_first_script_and_its_first_two_admitted_frames() {
+fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
     use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
     let url = url::Url::parse("https://child.example/page").unwrap();
     let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
@@ -179,6 +179,43 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     assert!(state.pipeline.dom.remove_child(parent, entity));
     assert!(state.pipeline.dom.append_child(parent, entity));
     assert!(!admit(&mut state, activation.generation));
+}
+
+#[test]
+fn pump_advances_deadline_for_successive_oop_only_frames() {
+    use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
+    let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
+    let entity = iframe_entity(&state);
+    let mut entry = state.iframes.remove(entity).unwrap();
+    let generation = crate::DocumentActivation::new(true).generation;
+    let (parent, child) = crate::ipc::channel_pair();
+    entry.handle = IframeHandle::OutOfProcess(iframe::OutOfProcessIframe {
+        generation,
+        needs_animation_frame: true,
+        channel: parent,
+        display_list: elidex_render::DisplayList::default(),
+        thread: None,
+    });
+    state.iframes.insert(entity, entry, true);
+    assert!(matches!(
+        child.try_recv(),
+        Ok(BrowserToIframe::Activate { .. })
+    ));
+    state.re_render();
+    for _ in 0..2 {
+        let mut last = Instant::now() - FRAME_INTERVAL * 3;
+        child
+            .send(IframeToBrowser::RequestFrame(generation))
+            .unwrap();
+        let before = Instant::now();
+        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert!(std::iter::from_fn(|| child.try_recv().ok())
+            .any(|msg| matches!(msg, BrowserToIframe::FrameAdmission { admitted: true, .. })));
+        assert_eq!(
+            super::event_loop::idle_wait_timeout(&mut state, last, last.max(before)),
+            FRAME_INTERVAL
+        );
+    }
 }
 
 #[test]
@@ -386,6 +423,62 @@ fn fresh_fragment_and_back_preserve_generation_and_only_back_reinitializes_visib
     assert_eq!(state.pipeline.generation, generation);
     assert!(!state.pipeline.is_visible());
     assert_eq!(probe_attr(&state.pipeline, "x", "event"), None);
+}
+
+#[test]
+fn reconnected_child_is_excluded_before_registry_rescan() {
+    let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
+    let frame = iframe_entity(&state);
+    state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<style>@keyframes k{to{opacity:0}}div{animation:k 10s linear}</style><div id="x"></div><script>let x=document.getElementById('x'); x.addEventListener('animationstart',()=>x.setAttribute('starts','old'));</script>"#);
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    let iframe::IframeHandle::InProcess(child) = &mut state.iframes.get_mut(frame).unwrap().handle
+    else {
+        unreachable!()
+    };
+    child.pipeline.after_animation_production(|pipeline| {
+        eval(
+            pipeline,
+            "document.body.setAttribute('stale-frame','sampled')",
+        );
+    });
+    let parent = state.pipeline.dom.get_parent(frame).unwrap();
+    assert!(state.pipeline.dom.remove_child(parent, frame));
+    assert!(state.pipeline.dom.append_child(parent, frame));
+    let now = Instant::now();
+    for n in [1, 2] {
+        iframe::advance_document_animation_frames(&mut state, now + FRAME_INTERVAL * n);
+    }
+    let pipeline = &in_process_entry(&state).pipeline;
+    let body = pipeline.dom.query_by_tag("body")[0];
+    assert_eq!(pipeline.dom.get_attribute(body, "stale-frame"), None);
+    assert_eq!(probe_attr(pipeline, "x", "starts"), None);
+}
+
+#[test]
+fn reconnect_in_first_lazy_load_does_not_resume_second_reservation() {
+    let (mut state, _browser) = build_test_content_state_with_url("<div></div>", base());
+    let url = base().join("child").unwrap();
+    serve_page(&mut state, &url, FIRST);
+    eval(&mut state.pipeline, "var frames=[]; for(let n=0;n<2;n++){let f=document.createElement('iframe');f.loading='lazy';f.src='/child';f.setAttribute('style','display:block;width:100px;height:100px');document.body.appendChild(f);frames.push(f);} frames[0].addEventListener('load',()=>{document.body.removeChild(frames[1]);document.body.appendChild(frames[1]);});");
+    iframe::rescan_iframes_by_diff(&mut state);
+    crate::re_render(&mut state.pipeline);
+    assert!(iframe::check_lazy_iframes(&mut state));
+    assert_eq!(
+        state
+            .pipeline
+            .network_handle
+            .drain_recorded_requests()
+            .len(),
+        1
+    );
+    let second = state.pipeline.dom.query_by_tag("iframe")[1];
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    assert!(state.iframes.lazy_pending_iter().any(|e| *e == second));
+    assert!(state
+        .pipeline
+        .network_handle
+        .drain_recorded_requests()
+        .is_empty());
 }
 
 #[test]
