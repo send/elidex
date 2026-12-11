@@ -164,6 +164,32 @@ fn named_miss_with_aux_nav_grant_promotes_to_open_new_tab() {
     );
 }
 
+#[test]
+fn retired_named_lazy_frame_routes_open_through_the_miss_path() {
+    for reconnect in [false, true] {
+        let (mut state, browser) = build_test_content_state_with_url(
+            "<iframe name='child' loading='lazy' src='/pending'></iframe>",
+            super::test_support::base(),
+        );
+        let frame = state.pipeline.dom.query_by_tag("iframe")[0];
+        let parent = state.pipeline.dom.get_parent(frame).unwrap();
+        assert!(state.pipeline.dom.remove_child(parent, frame));
+        if reconnect {
+            assert!(state.pipeline.dom.append_child(parent, frame));
+        }
+        let target = url::Url::parse("https://example.com/").unwrap();
+        route_window_opens(
+            &mut state,
+            named(vec![NamedFrameNavigation {
+                name: "child".into(),
+                url: Some(target.to_string()),
+                aux_nav_allowed: true,
+            }]),
+        );
+        assert_eq!(drain_open_new_tabs(&browser), vec![target]);
+    }
+}
+
 /// Named-target HIT stays ungated even with `aux_nav_allowed: false`: the found
 /// iframe is navigated (its `src` attribute updates) and NO `OpenNewTab` is
 /// sent. The descendant-only `find_iframe_by_name` makes the source an ancestor

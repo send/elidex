@@ -43,6 +43,8 @@ const CARET_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 struct ContentState {
     /// Latest visibility input accepted by the traversable owner (HTML §6.2).
     system_visible: bool,
+    #[cfg(test)]
+    on_top_publication: Option<fn(&crate::PipelineResult)>,
     pipeline: PipelineResult,
     /// This content thread's clone of the process-wide `localStorage` backend
     /// (WHATWG HTML §12.2.3). Threaded from the browser process at spawn so every
@@ -257,6 +259,8 @@ impl ContentState {
             focusable_cache: None,
             viewport_scroll: elidex_ecs::ScrollState::default(),
             system_visible: pipeline.is_visible(),
+            #[cfg(test)]
+            on_top_publication: None,
             pipeline,
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),

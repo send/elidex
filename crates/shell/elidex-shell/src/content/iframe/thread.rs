@@ -153,13 +153,20 @@ pub(super) fn iframe_thread_main(
 
         // Forward iframe→parent postMessage intents to the parent, carrying the
         // resolved §9.3.3 `targetOrigin` key so the parent gate can compare it.
-        for msg in pipeline.runtime.take_pending_parent_messages() {
-            let _ = channel.send(IframeToBrowser::PostMessage {
-                data: msg.data,
-                origin: msg.origin,
-                target_origin: msg.target_origin,
-            });
-        }
+        forward_parent_messages(&mut pipeline, channel);
+    }
+}
+
+fn forward_parent_messages(
+    pipeline: &mut crate::PipelineResult,
+    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+) {
+    for msg in pipeline.runtime.take_pending_parent_messages() {
+        let _ = channel.send(IframeToBrowser::PostMessage {
+            data: msg.data,
+            origin: msg.origin,
+            target_origin: msg.target_origin,
+        });
     }
 }
 
@@ -293,10 +300,11 @@ pub(in crate::content) fn handle_navigate(
     //       handle instead of starting cookie-less.
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
-    match build(url, viewport, activation, Some(inputs)) {
+    match build(url, viewport, activation.after_publication(), Some(inputs)) {
         Ok(mut new_pipeline) => {
             new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
+            pipeline.run_initial_scripts();
             let _ = channel.send(IframeToBrowser::DisplayListReady {
                 display_list: pipeline.display_list.clone(),
                 needs_animation_frame: pipeline.needs_animation_frame(),

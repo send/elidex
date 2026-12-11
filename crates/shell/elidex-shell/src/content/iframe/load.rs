@@ -14,6 +14,37 @@ use super::types::{
 // Public loading entry point
 // ---------------------------------------------------------------------------
 
+pub(super) enum IframeSource<'a> {
+    Srcdoc(&'a str),
+    Blank(url::Url),
+    Url(url::Url),
+}
+
+impl<'a> IframeSource<'a> {
+    /// HTML §4.8.5 shared attribute processing and §2.4.1 matches about:blank.
+    pub(super) fn from_attributes(
+        data: &'a elidex_ecs::IframeData,
+        parent: Option<&url::Url>,
+    ) -> Self {
+        if let Some(html) = data.srcdoc.as_deref() {
+            return Self::Srcdoc(html);
+        }
+        let blank = elidex_ecs::about_blank_url();
+        let base = parent.unwrap_or(&blank);
+        let url = data
+            .src
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .and_then(|s| base.join(s).ok())
+            .unwrap_or(blank);
+        if url.scheme() == "about" && url.host().is_none() && url.path() == "blank" {
+            Self::Blank(url)
+        } else {
+            Self::Url(url)
+        }
+    }
+}
+
 /// Load an iframe document from a `src` URL or `srcdoc` content.
 ///
 /// 1. Resolves the iframe's origin from its URL (or parent origin for srcdoc/about:blank)
@@ -26,7 +57,8 @@ use super::types::{
 ///
 /// `ctx.depth` is the nesting depth of this iframe (`parent_depth + 1`).
 /// It is stored on the iframe's bridge so nested iframes can compute their own depth.
-pub fn load_iframe(
+pub(super) fn load_iframe(
+    source: IframeSource<'_>,
     iframe_data: &elidex_ecs::IframeData,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
@@ -49,25 +81,16 @@ pub fn load_iframe(
         );
     }
 
-    // A real `src` URL (srcdoc absent — srcdoc takes precedence): network load,
-    // with its origin derived from the loaded URL inside.
-    if iframe_data.srcdoc.is_none() {
-        if let Some(src) = iframe_data.src.as_deref() {
-            if !src.is_empty() && src != "about:blank" {
-                return load_iframe_from_url(src, iframe_data, sandbox_flags, referrer_policy, ctx);
-            }
+    let (content, document_url) = match source {
+        IframeSource::Url(url) => {
+            return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
         }
-    }
-
-    // srcdoc / about:blank / no-src documents inherit the parent origin
-    // (WHATWG HTML §4.8.5), with sandbox / credentialless opaqueness applied.
-    // Computed BEFORE the pipeline build (via `pre_eval_state`): the build runs
-    // the initial scripts, which must already observe this origin — and the
-    // referrer, both installed at the pre-eval chokepoint (see `PreEvalFrameState`).
-    let content = iframe_data.srcdoc.as_deref().unwrap_or("");
+        IframeSource::Blank(url) => ("", Some(url)),
+        IframeSource::Srcdoc(html) => (html, ctx.parent_url.cloned()),
+    };
     let pipeline = build_iframe_pipeline(
         content,
-        ctx.parent_url.cloned(),
+        document_url,
         ctx,
         pre_eval_state(
             parent_inherited_origin(iframe_data, sandbox_flags, ctx),
@@ -84,27 +107,12 @@ pub fn load_iframe(
 /// Load an iframe from a URL, handling security checks and origin-based dispatch.
 #[allow(clippy::too_many_lines)] // Cohesive load → framing-check → origin-dispatch routine.
 fn load_iframe_from_url(
-    src: &str,
+    resolved: &url::Url,
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
     referrer_policy: &str,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
-    let base = ctx
-        .parent_url
-        .cloned()
-        .unwrap_or_else(|| url::Url::parse("about:blank").expect("about:blank is a valid URL"));
-    let Ok(resolved) = base.join(src) else {
-        eprintln!("iframe: invalid src URL: {src}");
-        return blank_entry(
-            parent_inherited_origin(iframe_data, sandbox_flags, ctx),
-            sandbox_flags,
-            iframe_data.credentialless,
-            referrer_policy,
-            ctx,
-        );
-    };
-
     // Credentialless iframes use an isolated broker (no shared cookies).
     // Non-credentialless iframes share the parent's NetworkHandle.
     let credentialless_broker = if iframe_data.credentialless {
@@ -119,7 +127,7 @@ fn load_iframe_from_url(
         .map(elidex_net::broker::NetworkProcessHandle::create_renderer_handle);
     let effective_handle: &elidex_net::broker::NetworkHandle =
         credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
-    match elidex_navigation::load_document(&resolved, effective_handle, None) {
+    match elidex_navigation::load_document(resolved, effective_handle, None) {
         Ok(loaded) => {
             let doc_origin = SecurityOrigin::from_url(&loaded.url);
             if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {

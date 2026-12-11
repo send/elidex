@@ -3,7 +3,7 @@
 use elidex_ecs::Entity;
 use elidex_script_session::HostDriver;
 
-use super::load::load_iframe;
+use super::load::{load_iframe, IframeSource};
 use super::render::set_iframe_display_list;
 use super::types::{BrowserToIframe, IframeEntry, IframeHandle, IframeLoadContext};
 
@@ -181,27 +181,24 @@ pub(in crate::content) fn try_load_iframe_entity(
         .map(|d| (*d).clone());
     let Some(data) = iframe_data else { return };
 
-    let has_navigation = data.srcdoc.is_some()
-        || data
-            .src
-            .as_deref()
-            .is_some_and(|src| !src.is_empty() && src != "about:blank");
-    let defer = has_navigation && !force && data.loading == elidex_ecs::LoadingAttribute::Lazy;
+    let source = IframeSource::from_attributes(&data, state.pipeline.url.as_ref());
     let parent_origin = state.pipeline.runtime.origin();
     if state.iframes.get(entity).is_none() {
         // HTML §4.8.5 creates an initial blank before processing src/srcdoc.
-        let mut blank = data.clone();
-        blank.src = None;
-        blank.srcdoc = None;
         let ctx = build_load_context(state, entity, &parent_origin);
-        let initial = load_iframe(&blank, &ctx);
-        register_iframe_entry(state, entity, &data, initial, !has_navigation);
-        if !has_navigation {
-            state.iframes.remove_lazy_pending(entity);
+        if matches!(source, IframeSource::Blank(_)) {
+            let initial = load_iframe(source, &data, &ctx);
+            register_iframe_entry(state, entity, &data, initial, true);
             return;
         }
+        let initial = load_iframe(
+            IframeSource::Blank(elidex_ecs::about_blank_url()),
+            &data,
+            &ctx,
+        );
+        register_iframe_entry(state, entity, &data, initial, false);
     }
-    if defer {
+    if !force && data.loading == elidex_ecs::LoadingAttribute::Lazy {
         state.iframes.add_lazy_pending(entity, incarnation);
         return;
     }
@@ -210,7 +207,7 @@ pub(in crate::content) fn try_load_iframe_entity(
         unload_iframe_entry(state, entity, previous);
     }
     let ctx = build_load_context(state, entity, &parent_origin);
-    let entry = load_iframe(&data, &ctx);
+    let entry = load_iframe(source, &data, &ctx);
     register_iframe_entry(state, entity, &data, entry, true);
 }
 
@@ -287,7 +284,10 @@ pub(in crate::content) fn find_iframe_by_name(
     state: &crate::content::ContentState,
     name: &str,
 ) -> Option<Entity> {
-    for (&entity, _entry) in state.iframes.iter() {
+    for (&entity, entry) in state.iframes.iter() {
+        if !entry.is_current(&state.pipeline.dom, entity) {
+            continue;
+        }
         let matches = state
             .pipeline
             .dom
@@ -357,10 +357,7 @@ fn build_load_context<'a>(
     // so the shell retains its own copy rather than reading it back).
     let parent_depth = state.pipeline.runtime.iframe_depth();
     IframeLoadContext {
-        activation: crate::DocumentActivation {
-            defer_until_registered: true,
-            ..crate::DocumentActivation::new(state.system_visible)
-        },
+        activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
         parent_url: state.pipeline.url.as_ref(),
@@ -454,7 +451,8 @@ mod tests {
             srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
             ..elidex_ecs::IframeData::default()
         };
-        let entry = load_iframe(&data, &ctx);
+        let source = IframeSource::from_attributes(&data, ctx.parent_url);
+        let entry = load_iframe(source, &data, &ctx);
         let observed = |entry: &IframeEntry| {
             let IframeHandle::InProcess(child) = &entry.handle else {
                 panic!("expected in-process child")

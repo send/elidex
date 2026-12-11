@@ -91,6 +91,12 @@ pub(crate) fn build_url_with_handle(
 }
 
 impl DocumentActivation {
+    /// Delay initial script and lifecycle delivery until the owner installs the pipeline.
+    pub fn after_publication(mut self) -> Self {
+        self.defer_until_registered = true;
+        self
+    }
+
     pub fn new(visible: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {

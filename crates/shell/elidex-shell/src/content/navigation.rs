@@ -286,13 +286,18 @@ pub(super) fn handle_navigate(
                 Some(std::sync::Arc::clone(&state.web_storage)),
                 viewport,
                 snapshot.facts,
-                crate::DocumentActivation::new(state.system_visible),
+                crate::DocumentActivation::new(state.system_visible).after_publication(),
                 // Top-level document: no frame security (URL-derived origin).
                 None,
                 history_seed,
             );
             new_pipeline.transition_generation = state.pipeline.transition_generation.clone();
             state.pipeline = new_pipeline;
+            #[cfg(test)]
+            if let Some(observe) = state.on_top_publication.take() {
+                observe(&state.pipeline);
+            }
+            state.pipeline.run_initial_scripts();
             // Focus lives in the new pipeline's `EcsDom` (empty by construction
             // — a fresh document); no field to reset, no blur to dispatch.
             state.hover_chain.clear();

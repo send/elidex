@@ -203,7 +203,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
     ));
     state.re_render();
     for _ in 0..2 {
-        let mut last = Instant::now() - FRAME_INTERVAL * 3;
+        let mut last = Instant::now().checked_sub(FRAME_INTERVAL * 3).unwrap();
         child
             .send(IframeToBrowser::RequestFrame(generation))
             .unwrap();
@@ -588,6 +588,61 @@ fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
     state.pipeline.network_handle = std::rc::Rc::new(
         elidex_net::broker::NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]),
     );
+}
+
+#[test]
+fn top_publication_precedes_first_script() {
+    let url = base();
+    let (mut state, _browser) = build_test_content_state_with_url("<p>old</p>", url.clone());
+    serve_page(&mut state, &url, FIRST);
+    let old = state.pipeline.generation;
+    state.on_top_publication = Some(|published| {
+        assert!(published.dom.find_by_id(published.document, "x").is_some());
+        assert_eq!(probe_attr(published, "x", "first"), None);
+    });
+    assert!(handle_navigate(
+        &mut state,
+        &url,
+        HistoryCursorOp::Keep,
+        None
+    ));
+    assert!(state.on_top_publication.is_none());
+    assert_ne!(state.pipeline.generation, old);
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "first").as_deref(),
+        Some("visible/false")
+    );
+}
+
+#[test]
+fn initial_blank_url_does_not_schedule_a_lazy_navigation() {
+    for src in ["about:blank?foo", "ABOUT:blank#anchor"] {
+        let html = format!("<iframe loading='lazy' src='{src}'></iframe>");
+        let (state, _browser) = build_test_content_state_with_url(&html, base());
+        assert!(!state.iframes.has_lazy_pending());
+        assert_eq!(
+            in_process_entry(&state).pipeline.url,
+            Some(url::Url::parse(src).unwrap())
+        );
+    }
+}
+
+#[test]
+fn lazy_navigation_to_blank_retains_document_until_resumed() {
+    let (mut state, _browser) =
+        build_test_content_state_with_url("<iframe srcdoc='<div>old</div>'></iframe>", base());
+    let generation = in_process_entry(&state).pipeline.generation;
+    eval(&mut state.pipeline,"let f=document.querySelector('iframe');f.setAttribute('style','display:block;width:100px;height:100px;margin-top:5000px');f.loading='lazy';f.src='about:blank';f.removeAttribute('srcdoc');");
+    assert!(iframe::rescan_iframes_by_diff(&mut state));
+    assert_eq!(in_process_entry(&state).pipeline.generation, generation);
+    assert!(state.iframes.has_lazy_pending());
+    crate::re_render(&mut state.pipeline);
+    assert!(!iframe::check_lazy_iframes(&mut state));
+    eval(&mut state.pipeline,"document.querySelector('iframe').setAttribute('style','display:block;width:100px;height:100px')");
+    crate::re_render(&mut state.pipeline);
+    assert!(iframe::check_lazy_iframes(&mut state));
+    assert_ne!(in_process_entry(&state).pipeline.generation, generation);
+    assert!(!state.iframes.has_lazy_pending());
 }
 
 #[test]
