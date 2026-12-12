@@ -373,6 +373,122 @@ For general each read starts at m. It tests m−1 down to 4, then only the four 
 - Compare + and ~ with chained siblings, intervening text and comments, no predecessor, reverse typed predicates, namespaced elements, an enclosing opposite total, host changes, slot reassignment, detached nodes and sibling moves. Verify independent IDs through DOM queries where admitted and computed styles after ordinary turns. Keep the parser's combined-depth and component-limit tests on the normal stack.
 - Repeat the release matrix and isolated misses at the new head, including the typed and mixed-name outliers, with the same commands and timing protocol. Require all six shifted cases and the all-hit control to meet **both** full and style medians ≤25 ms at 256 and growth ≤6× from 128 to 256. Keep the previous local targets and report any miss to PM before landing. Then run the five-crate checks, Stage 2 and independent implementation review. No push without PM go.
 
+### PM 1796 release checks at 9f7a65db
+
+The production matcher now advances a separate stream for each reached sibling combinator. Only completed parent searches are shared across those streams within one immutable read. At fe17aec9 all six shifted stops and the parent regression met their limits. Typed and names took 26.093 and 25.068 ms full on the first run, above 25 ms. The isolated extension rerun measured 18.377 and 17.893 ms. The final implementation takes the updated count directly from the type cursor to avoid a second lookup of the current name.
+
+The tests in `selector/tests/child_positions/ranks.rs` exercise the actual public path with counting enabled. The measured visit breakdown at 256 agreed with the tables above, including 163,212 visits for general and 255 parent searches with 130,561 root, adjacent and div entries in the all-miss case. The reverse interval test follows the same three witnesses across gaps. Moving a span between parents also exercises fresh DOM queries and ordinary style turns in the shell.
+
+- `cargo test -p elidex-css --all-features --release -j 2 child_positions -- --show-output` checks the release counters.
+- `cargo test -p elidex-style --all-features --release -j 2 position_time_probe -- --show-output --test-threads=1` runs the temporary style probes without CSS test instrumentation. The 45 baseline rows and 52 additional rows use the PM 1795 protocol above. The four parent rows add m divs under body with m spans in the last div and the all-miss selector above. Single tests the last span. The stylesheet targets spans under divs. Each probe checks the selector and computed colors outside timing. Temporary probes are removed before the five-crate checks.
+- Table values are medians in microseconds. Growth is single / full / style against half width. Ratios for sub-microsecond early misses are especially noisy.
+
+| Case | m | Single | Full | Style | Growth |
+|---|---:|---:|---:|---:|---:|
+| type+ | 256 | 24.79 | 3245.38 | 1715.00 | — |
+| type+ | 512 | 12.50 | 3331.29 | 4815.58 | 0.50 / 1.03 / 2.81 |
+| type+ | 1024 | 24.96 | 14395.75 | 18652.88 | 2.00 / 4.32 / 3.87 |
+| type- | 256 | 9.29 | 796.21 | 2088.75 | — |
+| type- | 512 | 11.92 | 3312.79 | 5241.83 | 1.28 / 4.16 / 2.51 |
+| type- | 1024 | 27.58 | 14406.92 | 17177.92 | 2.31 / 4.35 / 3.28 |
+| all+ | 256 | 3.08 | 404.83 | 1329.25 | — |
+| all+ | 512 | 8.04 | 1653.54 | 3298.46 | 2.61 / 4.08 / 2.48 |
+| all+ | 1024 | 14.38 | 7692.63 | 10630.08 | 1.79 / 4.65 / 3.22 |
+| all- | 256 | 3.42 | 513.83 | 1327.88 | — |
+| all- | 512 | 6.63 | 1896.08 | 3441.63 | 1.94 / 3.69 / 2.59 |
+| all- | 1024 | 14.00 | 7608.71 | 10760.38 | 2.11 / 4.01 / 3.13 |
+| hit+ | 256 | 7.92 | 1287.71 | 1776.75 | — |
+| hit+ alt | 256 | 0.04 | 489.46 | 1276.04 | — |
+| hit+ | 512 | 15.08 | 4241.96 | 5872.29 | 1.91 / 3.29 / 3.31 |
+| hit+ alt | 512 | 0.04 | 1921.08 | 3518.96 | 1.00 / 3.92 / 2.76 |
+| hit+ | 1024 | 35.96 | 16581.42 | 21572.75 | 2.38 / 3.91 / 3.67 |
+| hit+ alt | 1024 | 0.08 | 8626.63 | 11886.71 | 1.98 / 4.49 / 3.38 |
+| hit- | 256 | 10.88 | 1005.04 | 1868.21 | — |
+| hit- alt | 256 | 6.88 | 447.25 | 1212.46 | — |
+| hit- | 512 | 17.21 | 4173.38 | 6030.33 | 1.58 / 4.15 / 3.23 |
+| hit- alt | 512 | 14.58 | 2052.63 | 3669.13 | 2.12 / 4.59 / 3.03 |
+| hit- | 1024 | 32.75 | 17211.17 | 20398.83 | 1.90 / 4.12 / 3.38 |
+| hit- alt | 1024 | 32.21 | 8078.17 | 11497.21 | 2.21 / 3.94 / 3.13 |
+| even | 32 | 1.17 | 18.63 | 124.04 | — |
+| even | 64 | 1.83 | 66.54 | 268.71 | 1.57 / 3.57 / 2.17 |
+| even | 128 | 3.71 | 245.29 | 743.83 | 2.02 / 3.69 / 2.77 |
+| reverse | 32 | 3.33 | 75.42 | 199.96 | — |
+| reverse alt | 32 | 0.08 | 44.96 | 155.67 | — |
+| reverse | 64 | 5.88 | 225.50 | 433.08 | 1.76 / 2.99 / 2.17 |
+| reverse alt | 64 | 0.04 | 119.25 | 325.04 | 0.51 / 2.65 / 2.09 |
+| reverse | 128 | 11.25 | 976.92 | 1310.29 | 1.91 / 4.33 / 3.03 |
+| reverse alt | 128 | 0.08 | 570.46 | 876.92 | 1.98 / 4.78 / 2.70 |
+| identity | 32 | 1.25 | 22.71 | 161.21 | — |
+| identity alt | 32 | 0.08 | 13.96 | 137.13 | — |
+| identity | 64 | 3.04 | 99.42 | 352.67 | 2.43 / 4.38 / 2.19 |
+| identity alt | 64 | 0.08 | 50.79 | 278.38 | 1.01 / 3.64 / 2.03 |
+| identity | 128 | 5.00 | 317.25 | 777.96 | 1.64 / 3.19 / 2.21 |
+| identity alt | 128 | 0.08 | 170.21 | 615.79 | 0.99 / 3.35 / 2.21 |
+| quartic | 32 | 2.00 | 33.33 | 148.08 | — |
+| quartic | 64 | 3.67 | 114.63 | 325.71 | 1.83 / 3.44 / 2.20 |
+| quartic | 128 | 6.83 | 459.25 | 839.75 | 1.86 / 4.01 / 2.58 |
+| quartic | 256 | 16.33 | 2058.00 | 2730.08 | 2.39 / 4.48 / 3.25 |
+| overlap | 128 | 4.29 | 277.92 | 730.50 | — |
+| overlap alt | 128 | 0.04 | 178.67 | 548.88 | — |
+| mirror | 32 | 2.04 | 36.50 | 146.38 | — |
+| mirror | 64 | 3.54 | 129.67 | 330.29 | 1.73 / 3.55 / 2.26 |
+| mirror | 128 | 6.88 | 456.00 | 871.50 | 1.94 / 3.52 / 2.64 |
+| mirror | 256 | 15.79 | 1941.29 | 2824.42 | 2.30 / 4.26 / 3.24 |
+| mixed | 32 | 4.42 | 96.71 | 222.75 | — |
+| mixed | 64 | 6.79 | 303.04 | 530.21 | 1.54 / 3.13 / 2.38 |
+| mixed | 128 | 14.08 | 1395.25 | 1786.33 | 2.07 / 4.60 / 3.37 |
+| mixed | 256 | 29.67 | 5414.46 | 6384.83 | 2.11 / 3.88 / 3.57 |
+| typed | 32 | 11.17 | 272.79 | 357.63 | — |
+| typed | 64 | 20.88 | 974.25 | 1207.83 | 1.87 / 3.57 / 3.38 |
+| typed | 128 | 41.21 | 3910.38 | 4257.33 | 1.97 / 4.01 / 3.52 |
+| typed | 256 | 81.92 | 15994.33 | 16655.54 | 1.99 / 4.09 / 3.91 |
+| names | 32 | 10.42 | 251.46 | 372.79 | — |
+| names | 64 | 21.04 | 1018.17 | 1226.88 | 2.02 / 4.05 / 3.29 |
+| names | 128 | 40.42 | 3909.88 | 4324.67 | 1.92 / 3.84 / 3.52 |
+| names | 256 | 77.29 | 15000.13 | 16745.92 | 1.91 / 3.84 / 3.87 |
+| endpoint | 32 | 5.33 | 118.88 | 228.71 | — |
+| endpoint | 64 | 9.92 | 435.00 | 639.67 | 1.86 / 3.66 / 2.80 |
+| endpoint | 128 | 19.38 | 1670.63 | 2084.42 | 1.95 / 3.84 / 3.26 |
+| endpoint | 256 | 38.42 | 6578.13 | 7415.42 | 1.98 / 3.94 / 3.56 |
+| late | 32 | 11.33 | 92.67 | 207.63 | — |
+| late | 64 | 22.71 | 353.88 | 543.83 | 2.00 / 3.82 / 2.62 |
+| late | 128 | 38.54 | 1210.88 | 1655.50 | 1.70 / 3.42 / 3.04 |
+| late | 256 | 76.96 | 4741.75 | 5708.38 | 2.00 / 3.92 / 3.45 |
+| adj | 32 | 2.17 | 42.58 | 138.63 | — |
+| adj | 64 | 3.88 | 132.50 | 332.83 | 1.79 / 3.11 / 2.40 |
+| adj | 128 | 8.42 | 566.92 | 914.71 | 2.17 / 4.28 / 2.75 |
+| adj | 256 | 15.42 | 1983.00 | 2934.17 | 1.83 / 3.50 / 3.21 |
+| general | 32 | 2.38 | 62.25 | 167.96 | — |
+| general | 64 | 4.88 | 255.04 | 449.13 | 2.05 / 4.10 / 2.67 |
+| general | 128 | 9.75 | 980.71 | 1355.08 | 2.00 / 3.85 / 3.02 |
+| general | 256 | 18.17 | 3649.04 | 4788.96 | 1.86 / 3.72 / 3.53 |
+| nestedadj | 32 | 3.17 | 60.21 | 169.38 | — |
+| nestedadj | 64 | 5.46 | 196.71 | 425.83 | 1.72 / 3.27 / 2.51 |
+| nestedadj | 128 | 11.38 | 766.58 | 1182.50 | 2.08 / 3.90 / 2.78 |
+| nestedadj | 256 | 26.54 | 3485.00 | 4197.33 | 2.33 / 4.55 / 3.55 |
+| all | 32 | 1.13 | 19.42 | 141.63 | — |
+| all | 64 | 2.00 | 67.17 | 302.13 | 1.78 / 3.46 / 2.13 |
+| all | 128 | 3.92 | 257.50 | 724.92 | 1.96 / 3.83 / 2.40 |
+| all | 256 | 7.46 | 1000.88 | 2016.58 | 1.90 / 3.89 / 2.78 |
+| gaps | 32 | 2.21 | 35.67 | 161.46 | — |
+| gaps | 64 | 3.33 | 107.29 | 362.46 | 1.51 / 3.01 / 2.24 |
+| gaps | 128 | 6.42 | 405.17 | 903.38 | 1.92 / 3.78 / 2.49 |
+| gaps | 256 | 12.13 | 1741.08 | 2686.88 | 1.89 / 4.30 / 2.97 |
+| first | 32 | 2.79 | 66.67 | 200.50 | — |
+| first | 64 | 6.33 | 220.17 | 464.96 | 2.27 / 3.30 / 2.32 |
+| first | 128 | 10.58 | 748.46 | 1335.13 | 1.67 / 3.40 / 2.87 |
+| first | 256 | 19.38 | 2905.79 | 3532.25 | 1.83 / 3.88 / 2.65 |
+| firstgaps | 32 | 3.00 | 58.21 | 175.33 | — |
+| firstgaps | 64 | 5.33 | 194.08 | 416.79 | 1.78 / 3.33 / 2.38 |
+| firstgaps | 128 | 11.17 | 719.67 | 1135.25 | 2.09 / 3.71 / 2.72 |
+| firstgaps | 256 | 18.67 | 2485.71 | 3670.46 | 1.67 / 3.45 / 3.23 |
+| parent | 32 | 3.38 | 71.38 | 301.88 | — |
+| parent | 64 | 6.29 | 269.33 | 714.79 | 1.86 / 3.77 / 2.37 |
+| parent | 128 | 12.88 | 1052.58 | 1972.71 | 2.05 / 3.91 / 2.76 |
+| parent | 256 | 24.38 | 4201.88 | 5891.13 | 1.89 / 3.99 / 2.99 |
+
+All final thresholds passed. At 256 the general case fell from 10,061.94 to 3.65 ms full and 8,779.94 to 4.79 ms style. For the six shifted cases, all-hit control and parent regression, the largest full and style medians were 4.20 and 5.89 ms. The largest corresponding growth factors were 4.55 and 3.55. The isolated extension rerun (`cargo test -p elidex-style --all-features --release -j 2 position_time_probe_more -- --show-output --test-threads=1`) also met its limits. Typed and names measured 15.125 and 16.859 ms full there. These measurements cover fixed selectors and widths, with no general bound on arbitrary selector complexity.
+
 ## §2. Acceptance matrix
 
 ### Parsing, specificity and errors
