@@ -110,20 +110,65 @@ def check_big(files, blobs):
     return grew, debt
 
 
+def parse_added(diff):
+    """[(path, lineno, text)] of the added lines of a `git diff -U0` text (run with --src-prefix=a/ --dst-prefix=b/).
+    Twin of `parse_added` in the PM's slot_homing_check.py: keep the two in step.
+    A `+++ ` line is a header only right after a `--- ` line that follows `diff --git`; inside a hunk the
+    `@@ -a,b +c,d @@` counts decide what is content, so an added line `++ b/zz` stays content. A hunk whose
+    file name cannot be read raises ValueError (the callers turn it into UNCHECKED / exit 2): lines are never dropped."""
+    res, path, state, rem_old, rem_new, n = [], None, "idle", 0, 0, 0
+    for line in diff.split("\n"):  # not splitlines(): it also splits on \r, \x0b, \x0c, \x1c.. inside content
+        if rem_old > 0 or rem_new > 0:
+            c = line[:1]
+            if c == "+":
+                if path is None:
+                    raise ValueError("added line under a file header that could not be parsed")
+                res.append((path, n, line[1:]))
+                n += 1
+                rem_new -= 1
+            elif c == "-":
+                rem_old -= 1
+            elif c == " ":
+                rem_old -= 1
+                rem_new -= 1
+                n += 1
+            continue  # "\\ No newline at end of file" and the like count for nothing
+        if line.startswith("diff --git "):
+            path, state = None, "diff"
+        elif line.startswith("--- ") and state == "diff":
+            state = "minus"
+        elif line.startswith("+++ ") and state == "minus":
+            state = "plus"
+            name = line[4:]
+            if name == "/dev/null":
+                path = None
+            elif name.startswith("b/") and not name.startswith('b/"'):
+                path = name[2:].rstrip("\t") if name.endswith("\t") else name[2:]  # git adds a TAB after a name with a space
+            else:
+                path = None
+                state = "bad"  # C-quoted or otherwise unreadable name
+        elif line.startswith("@@") and state in ("plus", "bad"):
+            m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if not m:
+                raise ValueError(f"unreadable hunk header: {line[:80]}")
+            if state == "bad":
+                raise ValueError("a file header could not be parsed (quoted or unusual path)")
+            rem_old = int(m.group(2)) if m.group(2) is not None else 1
+            rem_new = int(m.group(4)) if m.group(4) is not None else 1
+            n = int(m.group(3))
+        elif line.startswith("@@"):
+            raise ValueError(f"hunk without a file header: {line[:80]}")
+    return res
+
+
 def added_lines(repo, base):
     """[(path, lineno, text)] of added lines in base...HEAD for A/M/R files."""
-    out = git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", "-M", "--diff-filter=AMR", f"{base}...HEAD")
-    res, path, n = [], None, 0
-    for line in out.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("@@"):
-            m = re.match(r"@@ -\S+ \+(\d+)", line)
-            n = int(m.group(1)) if m else 0
-        elif line.startswith("+") and path:
-            res.append((path, n, line[1:]))
-            n += 1
-    return res
+    out = git(repo, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "-M",
+              "--diff-filter=AMR", f"{base}...HEAD")
+    try:
+        return parse_added(out)
+    except ValueError as e:
+        raise Unchecked(f"diff parse: {e}")
 
 
 def has_receiver(text):
@@ -159,6 +204,12 @@ def check_slots(repo, base, tool, ledger):
     return [l for l in p.stdout.splitlines() if l.strip()]
 
 
+def touched_paths(repo, base):
+    """Every path this branch touches, any status (deletes and binaries too; with --no-renames a rename is a delete + an add)."""
+    tok = git(repo, "diff", "--name-status", "-z", "--no-renames", f"{base}...HEAD").split("\0")
+    return {tok[i + 1] for i in range(0, len(tok) - 1, 2)}
+
+
 def check_branches(repo, base, touched):
     cur = git(repo, "branch", "--show-current").strip()
     # full refname, not :short -- the short form of refs/remotes/origin/HEAD is "origin"
@@ -169,7 +220,7 @@ def check_branches(repo, base, touched):
         if cur and ref.split("/", 1)[-1] == cur:
             continue
         try:
-            names = set(git(repo, "diff", "--name-only", "-z", f"{base}...{ref}").split("\0")) - {""}
+            names = set(git(repo, "diff", "--name-only", "-z", "--no-renames", f"{base}...{ref}").split("\0")) - {""}
         except Unchecked:  # no merge-base / unreadable
             skipped.append(ref)
             continue
@@ -233,11 +284,12 @@ def main(argv=None):
         files = changed_files(repo, base)
         adds = added_lines(repo, base)
         blobs = head_blobs(repo, [f[1] for f in files])
-    except Unchecked as e:
-        print(f"{header}\n\n## Unchecked\n- all checks: {e}")
+        touched = touched_paths(repo, base)
+    except Exception as e:
+        print(f"{header}\n\n## Unchecked\n- all checks: {e if isinstance(e, Unchecked) else type(e).__name__ + ': ' + str(e)}")
         return 2
     ctx = {"repo": repo, "base": base, "files": files, "adds": adds, "blobs": blobs,
-           "touched": {p for f in files for p in f[:2]}, "slot_tool": a.slot_tool, "slot_ledger": a.slot_ledger}
+           "touched": touched, "slot_tool": a.slot_tool, "slot_ledger": a.slot_ledger}
     unchecked, out = [], [header]
     for title, label, fn in SECTIONS:
         out += ["", f"## {title}"]
@@ -245,9 +297,9 @@ def main(argv=None):
             lines, extra = fn(ctx)
             out += lines
             unchecked += extra
-        except Unchecked as e:
+        except Exception as e:  # Unchecked or anything unexpected: this section is by hand, never a traceback
             unchecked.append(label)
-            out.append(f"UNCHECKED: {e}")
+            out.append(f"UNCHECKED: {e if isinstance(e, Unchecked) else type(e).__name__ + ': ' + str(e)}")
     if unchecked:
         out += ["", "## Unchecked (exit 2: the agent does these by hand; this is not clean)"]
         out += [f"- {u}" for u in unchecked]

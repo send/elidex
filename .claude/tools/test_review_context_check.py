@@ -245,5 +245,56 @@ class Failure(Repo):
         self.assertNotIn("UNCHECKED", out)
 
 
+class Adversarial(Repo):
+    """The -U0 parser (twin of slot_homing_check.parse_added) and the touched/overlap and exception contracts."""
+
+    def test_noprefix_space_unicode_and_plusplus_content(self):
+        self.g("config", "diff.noprefix", "true")
+        self.put("sp ace.rs", "// TODO bare\n")
+        self.put("caf\u00e9.rs", "// TODO bare\n")
+        self.put("pp.rs", "++ b/zz\n// TODO bare\n--- a/zz\n")
+        self.commit("adv")
+        adds = R.added_lines(self.repo, "origin/main")
+        self.assertIn(("sp ace.rs", 1, "// TODO bare"), adds)
+        self.assertIn(("caf\u00e9.rs", 1, "// TODO bare"), adds)
+        self.assertIn(("pp.rs", 1, "++ b/zz"), adds)
+        self.assertIn(("pp.rs", 2, "// TODO bare"), adds)
+        code, out = self.run_tool()
+        sec = out.split("## TODO")[1].split("## Slot IDs")[0]
+        for want in ("`sp ace.rs:1`", "`caf\u00e9.rs:1`", "`pp.rs:2`"):
+            self.assertIn(want, sec)
+
+    def test_unparsable_header_raises(self):
+        with self.assertRaises(ValueError):
+            R.parse_added('diff --git a/x b/x\n--- a/x\n+++ "b/q\\tz"\n@@ -0,0 +1 @@\n+TODO lost\n')
+
+    def test_delete_vs_edit_branch_overlap_listed(self):
+        self.g("checkout", "-q", "-b", "editor", "origin/main")
+        self.put("src/small.rs", lines(12))
+        self.commit("edit")
+        self.g("push", "-q", "origin", "editor")
+        self.g("checkout", "-q", "work")
+        self.g("branch", "-q", "-D", "editor")
+        self.g("rm", "-q", "src/small.rs")
+        self.commit("delete")
+        self.g("fetch", "-q", "origin")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertIn("`origin/editor`: `src/small.rs`", out.split("## Remote branches")[1])
+
+    def test_injected_exception_is_unchecked_exit_2(self):
+        import contextlib
+        import io
+        orig = R.check_todos
+        R.check_todos = lambda *a: 1 / 0
+        self.addCleanup(setattr, R, "check_todos", orig)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = R.main(["--repo", self.repo, "--slot-tool", self.slot_tool])
+        self.assertEqual(code, 2)
+        self.assertIn("UNCHECKED: ZeroDivisionError", buf.getvalue())
+        self.assertIn("- TODO receivers", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
