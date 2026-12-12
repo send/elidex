@@ -479,11 +479,30 @@ mod prefix_trace {
         bridge: LiveRangeBridge,
         registry: LiveRangeRegistry,
         endpoints: Vec<(RangeId, RangeId)>,
+        migrated: usize,
         after: RangeId,
         parent: Entity,
         first: Entity,
         events: Events,
     }
+    impl Trace {
+        fn check_migrated(&mut self, dom: &EcsDom) {
+            for (index, &(inside, at_index)) in
+                self.endpoints.iter().take(self.migrated).enumerate()
+            {
+                let offset = index + 1;
+                for (id, end) in [(inside, offset + 1), (at_index, offset)] {
+                    self.registry
+                        .with_range(id, dom, |r, _| {
+                            assert_eq!((r.start_container, r.start_offset), (self.first, offset));
+                            assert_eq!((r.end_container, r.end_offset), (self.first, end));
+                        })
+                        .unwrap();
+                }
+            }
+        }
+    }
+
     impl MutationDispatcher for Trace {
         fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
             self.bridge.handle(event, dom);
@@ -510,16 +529,9 @@ mod prefix_trace {
                     assert_eq!(parent, Some(self.parent));
                     assert_eq!(merged_child_index, Some(1));
                     assert_eq!(dom.get_parent(merged_child), parent);
-                    let offset = prev_old_len_utf16;
-                    let (inside, at_index) = self.endpoints[offset - 1];
-                    for (id, end) in [(inside, offset + 1), (at_index, offset)] {
-                        self.registry
-                            .with_range(id, dom, |r, _| {
-                                assert_eq!((r.start_container, r.start_offset), (prev, offset));
-                                assert_eq!((r.end_container, r.end_offset), (prev, end));
-                            })
-                            .unwrap();
-                    }
+                    self.migrated += 1;
+                    assert_eq!(prev_old_len_utf16, self.migrated);
+                    self.check_migrated(dom);
                     ("merge", merged_child)
                 }
                 MutationEvent::Remove {
@@ -529,6 +541,7 @@ mod prefix_trace {
                 } => {
                     assert_eq!(removed_index, 1);
                     assert_eq!(dom.get_parent(node), None);
+                    self.check_migrated(dom);
                     let end = dom.children(self.parent).len();
                     self.registry
                         .with_range(self.after, dom, |r, _| {
@@ -550,20 +563,27 @@ mod prefix_trace {
         }
     }
 
-    #[test]
-    fn normalize_migrates_each_prefix_before_removal() {
+    fn check_trace(units: &[Option<u16>]) {
         let (mut dom, mut session) = setup();
         let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
-        let units = [65, 0xd83d, 0xde00, 66];
-        let nodes =
-            units.map(|u| dom.create_text_ownerless_fixture(DomString::from_units(vec![u])));
+        let nodes: Vec<_> = units
+            .iter()
+            .map(|unit| {
+                dom.create_text_ownerless_fixture(DomString::from_units(
+                    unit.iter().copied().collect(),
+                ))
+            })
+            .collect();
         let outside = dom.create_comment_ownerless_fixture("stop");
-        for node in nodes.into_iter().chain([outside]) {
+        for node in nodes.iter().copied().chain([outside]) {
             assert!(dom.append_child(parent, node));
         }
         let (mut registry, bridge) = LiveRangeRegistry::new_pair();
         let mut endpoints = Vec::new();
         for (index, &node) in nodes.iter().enumerate().skip(1) {
+            if units[index].is_none() {
+                continue;
+            }
             let inside = registry.register(Range {
                 end_offset: 1,
                 ..Range::new(node)
@@ -576,8 +596,8 @@ mod prefix_trace {
             endpoints.push((inside, at_index));
         }
         let after = registry.register(Range {
-            start_offset: 5,
-            end_offset: 5,
+            start_offset: nodes.len() + 1,
+            end_offset: nodes.len() + 1,
             ..Range::new(parent)
         });
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -585,6 +605,7 @@ mod prefix_trace {
             bridge,
             registry,
             endpoints,
+            migrated: 0,
             after,
             parent,
             first: nodes[0],
@@ -594,14 +615,31 @@ mod prefix_trace {
             .invoke(parent, &[], &mut session, &mut dom)
             .unwrap();
         let events = events.lock().unwrap();
-        assert_eq!(events.len(), 9);
-        for (i, group) in events.as_chunks::<3>().0.iter().enumerate() {
-            for ((phase, node, value), expected) in group.iter().zip(["write", "merge", "remove"]) {
+        let mut actual = events.iter();
+        for (index, &child) in nodes.iter().enumerate().skip(1) {
+            let phases: &[&str] = if units[index].is_some() {
+                &["write", "merge", "remove"]
+            } else {
+                &["remove"]
+            };
+            for &expected in phases {
+                let (phase, node, value) = actual.next().unwrap();
                 assert_eq!(*phase, expected);
-                assert_eq!(*node, nodes[i + 1]);
-                assert!(value.units().eq(units[..i + 2].iter().copied()));
+                assert_eq!(*node, child);
+                assert!(value.units().eq(units[..=index].iter().flatten().copied()));
             }
         }
+        assert!(actual.next().is_none());
         assert_eq!(dom.children(parent), [nodes[0], outside]);
+    }
+
+    #[test]
+    fn normalize_migrates_each_prefix_before_removal() {
+        check_trace(&[65, 0xd83d, 0xde00, 66].map(Some));
+    }
+
+    #[test]
+    fn normalize_empty_followers_only_remove_and_keep_migrated_endpoints() {
+        check_trace(&[Some(65), None, Some(66), None, Some(67)]);
     }
 }

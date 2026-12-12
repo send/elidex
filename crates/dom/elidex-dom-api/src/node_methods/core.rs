@@ -92,15 +92,7 @@ impl Normalize {
             current = dom.get_next_sibling(child);
             match dom.node_kind(child) {
                 Some(NodeKind::Text) => {
-                    if dom
-                        .world()
-                        .get::<&TextContent>(child)
-                        .is_ok_and(|t| !t.0.is_empty())
-                    {
-                        current = Self::merge_followers(dom, entity, child, current);
-                    } else {
-                        Self::remove_text(dom, entity, child);
-                    }
+                    current = Self::normalize_run(dom, entity, child, current);
                 }
                 Some(NodeKind::Element | NodeKind::DocumentFragment) => {
                     Self::normalize_entity(child, dom);
@@ -110,15 +102,20 @@ impl Normalize {
         }
     }
 
-    // DOM §4.4 normalize() steps 2–5. Gather one exclusive Text run
-    // without publishing future siblings to synchronous consumers.
-    fn merge_followers(
+    // DOM §4.4 normalize() steps 1–5. Prepare every append under
+    // shared borrows before even an empty sibling can trigger dispatch.
+    fn normalize_run(
         dom: &mut EcsDom,
         parent: Entity,
         first: Entity,
         mut current: Option<Entity>,
     ) -> Option<Entity> {
-        let mut followers = Vec::new();
+        let survivor = dom.world().get::<&TextContent>(first).ok();
+        let Some(survivor) = survivor.filter(|t| !t.0.is_empty()) else {
+            Self::remove_text(dom, parent, first);
+            return current;
+        };
+        let mut appends = Vec::new();
         let mut units = Vec::new();
         let mut cuts = Vec::new();
         while let Some(child) = current {
@@ -127,37 +124,40 @@ impl Normalize {
             }
             current = dom.get_next_sibling(child);
             let text = dom.world().get::<&TextContent>(child).ok();
-            let old_len = text.filter(|t| !t.0.is_empty()).map(|t| {
+            if let Some(text) = text.filter(|t| !t.0.is_empty()) {
                 if units.is_empty() {
                     // Avoid copying a lone survivor, even with empty followers.
-                    units.extend(dom.world().get::<&TextContent>(first).unwrap().0.units());
+                    units.extend(survivor.0.units());
                 } else {
                     cuts.push(units.len());
                 }
-                let length = units.len();
-                units.extend(t.0.units());
-                length
-            });
-            if old_len.is_none() && followers.is_empty() {
-                // No pending append precedes this empty sibling. Remove it
-                // now so an empty tail needs no staging buffer.
-                Self::remove_text(dom, parent, child);
-            } else {
-                followers.push((child, old_len));
+                appends.push((child, units.len()));
+                units.extend(text.0.units());
             }
         }
+        drop(survivor);
 
-        let mut prefixes = if units.is_empty() {
+        // Validate the whole run before mutating it. Each nonempty follower
+        // gets exactly one value, including the final owned string.
+        let prefixes = if appends.is_empty() {
             Vec::new()
         } else {
-            elidex_plugin::DomString::prefixes(units, &cuts)
-                .expect("each nonempty append advances the cut")
-        }
-        .into_iter();
-        for (child, old_len) in followers {
-            if let Some(length) = old_len {
+            let Some(values) = elidex_plugin::DomString::prefixes(units, &cuts)
+                .filter(|values| values.len() == appends.len())
+            else {
+                // Leave the run intact if preparation failed.
+                return current;
+            };
+            values
+        };
+        let mut pending = appends.into_iter().zip(prefixes).peekable();
+        // The remaining siblings stay linked until their own removal.
+        // Walk to the saved boundary, including empty nodes between appends.
+        let mut next = dom.get_next_sibling(first);
+        while let Some(child) = next.filter(|&id| Some(id) != current) {
+            next = dom.get_next_sibling(child);
+            if let Some(((_, length), prefix)) = pending.next_if(|((id, _), _)| *id == child) {
                 let index = dom.index_in_parent(child);
-                let prefix = prefixes.next().expect("one prefix per nonempty follower");
                 // Step 5. The survivor still holds the previous value here
                 // for future observer capture (#11-normalize-mutation-records).
                 let _ = dom.set_text_data(first, prefix);
@@ -165,7 +165,6 @@ impl Normalize {
                 // the child. Removal adjusts later parent offsets once.
                 dom.fire_normalize_merge(child, first, length, Some(parent), index);
             }
-            // Preserve the current empty Text path (step 1).
             Self::remove_text(dom, parent, child);
         }
         current
