@@ -45,7 +45,7 @@ In selector/tests add a focused module. Use spans with IDs a, c, d, f in that or
 | odd or 2n-1 | a d | c f |
 | even | c f | a d |
 | -n+2 | a c | d f |
-| -2n+4 | c f | a c |
+| -2n+4 | c f | a d |
 | 2n+3 | d | c |
 | n or +n | a c d f | a c d f |
 | 0, -2, -n, 0n+0 or 5 | empty | empty |
