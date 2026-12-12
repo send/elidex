@@ -198,8 +198,10 @@ impl FormControlKind {
         )
     }
 
-    /// Returns `true` if this kind participates in form submission
-    /// (submittable element — HTML §4.10.2 Categories).
+    /// Filter shared by entry construction and constraint validation.
+    /// HTML §4.10.2 includes button and input elements in the submittable
+    /// category. Excluding all button kinds here also drops submit buttons
+    /// from validation (#11-constraint-validation-candidate-coverage).
     #[must_use]
     pub fn is_submittable(self) -> bool {
         matches!(
