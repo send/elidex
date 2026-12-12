@@ -29,13 +29,13 @@ use crate::{FormControlKind, FormControlState, ValueMode};
 ///   set the `value` content attribute to the live value, via
 ///   [`EcsDom::set_attribute_without_dispatch`] — the reconciler runs
 ///   inside `MutationDispatcher::dispatch` and must not re-enter
-///   `set_attribute` (re-entry contract).  That non-dispatching write
-///   suppresses the entire `AttributeChange` consumer fan-out, so the
-///   `value`-arm's `default_value` mirror (the sole effect step 1 needs)
-///   is reproduced inline.
-/// - **Step 2** (prev mode ≠ value, new value mode): set the live value
-///   from the `value` content attribute (mirrored by `default_value`) and
-///   clear the dirty value flag.
+///   `set_attribute` (re-entry contract). This bypasses all `AttributeChange`
+///   consumers, so we update `default_value` here. Defect: this write omits
+///   the separate mutation record for `value` required by DOM §4.9
+///   "handle attribute changes" step 1 (#11-input-type-change-value-attribute-record).
+/// - **Step 2** (prev mode ≠ value, new value mode): set the live value from
+///   the `value` content attribute (empty string if absent) and clear the
+///   dirty value flag. We also refresh `default_value` from the same read.
 /// - **Step 3** (prev mode ≠ filename, new filename mode): empty the
 ///   live value.
 pub(crate) fn apply_type_change_value_migration(
@@ -75,15 +75,9 @@ pub(crate) fn apply_type_change_value_migration(
     // + the step-1 branch above exclude `old_mode == Value` here, so the
     // spec's "previous … in any mode other than the value mode" holds.)
     if new_mode == ValueMode::Value {
-        // HTML §4.10.5 step 2 takes the new value from the `value` content
-        // attribute, using the empty string when absent, and clears the dirty
-        // value flag. Read the ACTUAL `value` content attribute straight
-        // from `Attributes` — NOT `FormControlState::default_value`.  The
-        // mirror is maintained by the `FormControlReconciler` `value`-arm,
-        // but the buffered-mutation flush path (`SessionCore::flush` →
-        // `apply_set_attribute`) writes `Attributes` directly without running
-        // that reconciler, so a `value` set through it leaves the mirror
-        // stale; the content attribute is the spec's source of truth.
+        // HTML §4.10.5 step 2 reads the content attribute directly.
+        // Even buffered SetAttribute writes go through EcsDom::set_attribute
+        // and dispatch to the installed reconciler.
         let content = dom
             .with_attribute(node, "value", |v| v.map(str::to_owned))
             .unwrap_or_default();
@@ -210,20 +204,12 @@ mod tests {
         });
     }
 
-    /// Step 2 re-derives BOTH the live value and the `default_value` mirror
-    /// from the actual `value` content attribute, so `value == default_value
-    /// == content attribute` holds by construction.  The buffered-mutation
-    /// flush path (`SessionCore::flush` → `apply_set_attribute`) writes
-    /// `Attributes` without running the `FormControlReconciler` `value`-arm,
-    /// so a `value` set through it leaves the mirror stale; step 2 adopts the
-    /// content attribute (§4.10.5 step 2) for the live value AND repairs the
-    /// mirror, so a later `reset_value` / step-base read cannot resurrect the
-    /// stale value.
+    /// HTML §4.10.5 step 2 takes the live value from the content attribute.
+    /// Verify that the same read repairs a stale mirror for later resets.
     #[test]
     fn tc2_reads_content_attribute_not_stale_default_value_mirror() {
         let (mut dom, e) = setup(&[("type", "hidden"), ("value", "real")]);
-        // Simulate the buffered-flush state: the content attribute is "real"
-        // but the mirror diverged (the reconciler value-arm never ran).
+        // Inject a stale mirror while leaving the content attribute at "real".
         {
             let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
             state.default_value = "stale".into();
