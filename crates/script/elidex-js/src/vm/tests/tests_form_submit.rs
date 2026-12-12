@@ -179,9 +179,9 @@ fn formdata_event_carries_populated_entries() {
     assert_eq!(out, "q=hello");
 }
 
-// E-7 — `new FormData(formEl)` populates entries from form controls.
-// Validates the §C-3 single-source-of-truth path that requestSubmit
-// reuses (existing `form_data.rs:203-207` TODO closed).
+// E-7 — Like the requestSubmit fixture above, this input is a direct
+// child of the form. Both exercise ordinary collection without a datalist
+// ancestor (HTML §4.10.22.4 step 5.1, #11-form-entry-datalist-ancestor).
 #[test]
 fn new_form_data_with_form_populates_entries() {
     let out = run("var f = document.createElement('form'); \
