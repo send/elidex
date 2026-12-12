@@ -45,8 +45,8 @@ impl VmInner {
     }
 
     fn install_html_anchor_string_reflect(&mut self, proto_id: ObjectId) {
-        // (IDL property name, HTML attribute lowercase name).  HTML
-        // §4.6.5 String reflect attributes (USVString for ping) for `<a>`.
+        // (IDL property name, lowercase content attribute name).
+        // HTML §4.5.1 #dom-a-ping reflects ping as USVString.
         let pairs: [(&'static str, &'static str); 5] = [
             ("target", "target"),
             ("download", "download"),

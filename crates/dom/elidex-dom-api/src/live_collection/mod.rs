@@ -71,7 +71,9 @@ pub enum CollectionFilter {
 }
 
 impl CollectionFilter {
-    /// DOM §4.2.10.2: match every class in the ASCII whitespace-separated input.
+    /// DOM §4.4 #concept-getelementsbyclassname steps 1–3. Split the class
+    /// names on ASCII whitespace. An empty list matches nothing.
+    /// Otherwise a descendant must have every listed class.
     #[must_use]
     pub fn by_class_names(names: &DomString) -> Self {
         Self::ByClassNames(names.ascii_whitespace_tokens().collect())
