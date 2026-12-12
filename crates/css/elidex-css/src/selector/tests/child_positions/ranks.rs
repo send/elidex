@@ -767,6 +767,14 @@ fn selector_is_preserves_shifted_population_work() {
                     let baseline = measure(false, || ids(&dom, &nodes, &direct));
                     let candidate = measure(false, || ids(&dom, &nodes, &wrapped));
                     assert_eq!(candidate, baseline, "{m} {gaps} {name} {list}");
+                    // Aggregate counts can hide work moving between subjects.
+                    for &node in &nodes {
+                        assert_eq!(
+                            measure(false, || wrapped.matches(node, &dom)),
+                            measure(false, || direct.matches(node, &dom)),
+                            "{m} {gaps} {name} {list} {node:?}"
+                        );
+                    }
                     println!(
                         "IS_COUNTS {name} m={m} gaps={gaps} list={list} counts={:?} ids={:?}",
                         candidate.1, candidate.0
