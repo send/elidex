@@ -67,7 +67,7 @@ Each SKILL.md supplies five variables before dispatching the agents (substitute 
 
 **Concurrency isolation (both skills)**: `$RUN_DIR` is a per-session scratch dir (`/tmp/<skill>.${CLAUDE_CODE_SESSION_ID:-$$}`) created + echoed by each SKILL.md Step 1, so `/elidex-review` (or `/elidex-plan-review`) running in **parallel sessions** never clobber each other's `diff` / `stat` / `dry-run.md` (fixed `/tmp/elidex-*.diff` paths silently cross-corrupted before — a later session's `git diff` overwrote an earlier session's, and the Step-1 stale-clear `rm` could delete another session's in-flight file). Substitute the resolved absolute literal into every agent prompt (agents Read the path; they do NOT recompute `$RUN_DIR` — like `${REPO_ROOT}`).
 
-Shared prompt template (one Agent tool call per axis, all 5 in a single message):
+Shared prompt template (one Agent tool call per axis, all of the mode's agents in a single message):
 
 ```
 Agent <N> — Axis <name> review.
@@ -92,9 +92,11 @@ Axis ↔ agent mapping (stable, both skills):
 | 4 | Axis 4 — Spec citation |
 | 5 | Axis 5 — Project-context |
 
+Plan-drift mode uses its own three-agent mapping (`elidex-review/SKILL.md`); plan-review always uses this one.
+
 ## Step 3 — Aggregate
 
-After 5 agents return, emit the summary in this exact format:
+After the mode's agents return (five; three in plan-drift mode), emit the summary in this exact format:
 
 ```markdown
 ## <skill-name> summary
@@ -220,7 +222,7 @@ When every fix is clerical under A **and** none answered a symptom-shaped findin
 
 ## Anti-patterns (common to both skills)
 
-- **5-agent 同時起動必須**: sequential = ~5x slow.  All 5 Agent tool calls in a single message.
+- **All agents of the mode in one message**: five in full mode, three in plan-drift mode (`SKILL.md` "Plan-drift mode"); sequential = ~Nx slow.
 - **Self-review ≠ multi-agent review**: 1 agent / inline self-evaluation skips parallel independent perspectives → single-perspective blind spot remains (2026-05-19 D-29 trial precedent: self-review missed Axis 2 sub-check 2b → 場当たり cascade).
 - **Step 1.5 mental dry-run skip NG**: Sub-check 2b uniquely depends on it.
 - **Auto-fix NG (正しい射程)**: (a) review agent 自身に編集させない、(b) agent の raw suggestion を Step 3.5 philosophy alignment 抜きで適用しない — の 2 点のみ。lens 収束済み disposition の実行まで user 承認に回す license ではない (Step 4)。
