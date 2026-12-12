@@ -123,7 +123,7 @@ impl EcsDom {
     pub(in crate::dom) fn slot_attribute_changed(
         &mut self,
         node: Entity,
-        name: &str,
+        name: &DomString,
         old: Option<&DomString>,
         new: Option<&DomString>,
     ) {

@@ -61,14 +61,14 @@ fn set_attribute_syncs_cached_attr_node_value() {
     // Materialize the `Attr` node as `getAttributeNode("value")` would: an
     // `AttrData` entity + an `AttrEntityCache` mapping on the element.
     let attr_entity = dom.world_mut().spawn((AttrData {
-        local_name: "value".to_string(),
+        local_name: "value".into(),
         value: "old".into(),
         owner_element: Some(el),
     },));
     let mut cache = AttrEntityCache {
         entries: HashMap::new(),
     };
-    cache.entries.insert("value".to_string(), attr_entity);
+    cache.entries.insert("value".into(), attr_entity);
     dom.world_mut().insert_one(el, cache).unwrap();
 
     // A chokepoint write (ANY caller — a reflected IDL setter such as

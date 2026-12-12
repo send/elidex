@@ -40,7 +40,7 @@ pub enum UpgradeResolution {
     /// [`finalize_success`].
     Proceed {
         constructor_id: u64,
-        observed_attributes: Vec<String>,
+        observed_attributes: Vec<DomString>,
     },
 }
 
@@ -174,7 +174,7 @@ pub fn finalize_success(
     dom: &mut EcsDom,
     queue: &mut VecDeque<CustomElementReaction>,
     entity: Entity,
-    observed_attributes: &[String],
+    observed_attributes: &[DomString],
 ) {
     set_state(dom, entity, CEState::Custom);
     if !observed_attributes.is_empty() {
@@ -182,13 +182,13 @@ pub fn finalize_success(
         // bounded by MAX_OBSERVED_ATTRIBUTES=1000 and typical N<20
         // so a per-upgrade HashSet alloc is cheaper than the O(attrs
         // × observed) nested linear search.
-        let observed_set: std::collections::HashSet<&str> =
-            observed_attributes.iter().map(String::as_str).collect();
-        let to_enqueue: Vec<(String, DomString)> = match dom.world().get::<&Attributes>(entity) {
+        let observed_set: std::collections::HashSet<&DomString> =
+            observed_attributes.iter().collect();
+        let to_enqueue: Vec<(DomString, DomString)> = match dom.world().get::<&Attributes>(entity) {
             Ok(attrs) => attrs
                 .iter()
                 .filter(|(name, _)| observed_set.contains(*name))
-                .map(|(name, value)| (name.to_string(), value.clone()))
+                .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
             Err(_) => Vec::new(),
         };

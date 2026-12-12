@@ -2,16 +2,14 @@
 //! className, id, dataset.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{
     apply_remove_attribute, apply_set_attribute, DomApiError, DomApiErrorKind, DomApiHandler,
     SessionCore,
 };
 
 use super::tree::validate_attribute_name;
-use crate::util::{
-    require_attrs, require_dom_string_arg, require_live_element, require_string_arg,
-};
+use crate::util::{require_attrs, require_dom_string_arg, require_live_element};
 
 // hasAttribute (§7i)
 // ---------------------------------------------------------------------------
@@ -33,7 +31,7 @@ impl DomApiHandler for HasAttribute {
     ) -> Result<JsValue, DomApiError> {
         // DOM §4.9 hasAttribute() step 1: HTML-namespace-gated lowercase via
         // the single canonical resolver (B2-Slice-3).
-        let raw = require_string_arg(args, 0)?;
+        let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw);
         let attrs = require_attrs(this, dom)?;
         Ok(JsValue::Bool(attrs.contains(name.as_ref())))
@@ -59,7 +57,7 @@ impl DomApiHandler for ToggleAttribute {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let raw_name = require_string_arg(args, 0)?;
+        let raw_name = require_dom_string_arg(args, 0)?;
         // §4.9 step 1 validates the qualified name (unlike removeAttribute);
         // keep that. The name is then resolved through the single canonical
         // `EcsDom::resolve_attribute_qname` (HTML-namespace-gated lowercase,
@@ -151,8 +149,14 @@ impl DomApiHandler for GetAttributeNames {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
-        let names: Vec<&str> = attrs.keys();
-        Ok(JsValue::String(names.join("\0").into()))
+        let mut units = Vec::new();
+        for (name, _) in attrs.iter() {
+            if !units.is_empty() {
+                units.push(0);
+            }
+            units.extend(name.units());
+        }
+        Ok(JsValue::String(DomString::from_units(units)))
     }
 }
 
@@ -271,49 +275,40 @@ impl DomApiHandler for SetId {
 /// `"data-foo-bar"` → `"fooBar"`. The `"data-"` prefix is stripped, then
 /// each `-x` sequence is converted to uppercase `X`.
 #[must_use]
-pub fn data_attr_to_camel(name: &str) -> String {
-    let stripped = name.strip_prefix("data-").unwrap_or(name);
-    let mut result = String::with_capacity(stripped.len());
-    let mut capitalize_next = false;
-    for ch in stripped.chars() {
-        if ch == '-' {
-            capitalize_next = true;
-        } else if capitalize_next {
-            if ch.is_ascii_lowercase() {
-                result.extend(ch.to_uppercase());
-            } else {
-                result.push('-');
-                result.push(ch);
+pub fn data_attr_to_camel(name: &DomString) -> DomString {
+    let skip = if has_data_prefix(name) { 5 } else { 0 };
+    let mut units = name.units().skip(skip).peekable();
+    let mut result = Vec::new();
+    while let Some(unit) = units.next() {
+        // HTML §3.2.6.6: only consume a hyphen immediately before a
+        // lowercase ASCII letter. In x--foo the first hyphen survives.
+        if unit == 0x2d {
+            if let Some(letter) = units.next_if(|next| (0x61..=0x7a).contains(next)) {
+                result.push(letter - 0x20);
+                continue;
             }
-            capitalize_next = false;
-        } else {
-            result.push(ch);
         }
+        result.push(unit);
     }
-    // Trailing dash.
-    if capitalize_next {
-        result.push('-');
-    }
-    result
+    DomString::from_units(result)
 }
 
-/// Convert a camelCase name to a `data-*` attribute name.
-///
-/// `"fooBar"` → `"data-foo-bar"`. Uppercase letters are converted to
-/// `"-"` + lowercase.
+/// Convert a dataset property name back to a content attribute.
 #[must_use]
-pub fn camel_to_data_attr(name: &str) -> String {
-    let mut result = String::with_capacity(name.len() + 5);
-    result.push_str("data-");
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            result.push('-');
-            result.extend(ch.to_lowercase());
+pub fn camel_to_data_attr(name: &DomString) -> DomString {
+    let mut result: Vec<_> = "data-".encode_utf16().collect();
+    for unit in name.units() {
+        if (0x41..=0x5a).contains(&unit) {
+            result.extend([0x2d, unit + 0x20]);
         } else {
-            result.push(ch);
+            result.push(unit);
         }
     }
-    result
+    DomString::from_units(result)
+}
+
+fn has_data_prefix(name: &DomString) -> bool {
+    name.units().take(5).eq("data-".encode_utf16())
 }
 
 /// Whether a `data-*` **content-attribute** name contributes a
@@ -326,9 +321,8 @@ pub fn camel_to_data_attr(name: &str) -> String {
 /// content where attribute names are not ASCII-lowercased — is
 /// intentionally excluded from `dataset`, and stays reachable only via
 /// `getAttribute("data-fooBar")`.
-fn is_dataset_pair_name(name: &str) -> bool {
-    name.strip_prefix("data-")
-        .is_some_and(|rest| !rest.bytes().any(|b| b.is_ascii_uppercase()))
+fn is_dataset_pair_name(name: &DomString) -> bool {
+    has_data_prefix(name) && !name.units().skip(5).any(|u| (0x41..=0x5a).contains(&u))
 }
 
 /// Whether a DOMStringMap **property** name contains a U+002D
@@ -337,10 +331,10 @@ fn is_dataset_pair_name(name: &str) -> bool {
 /// no round-tripping `data-*` form (the `-x` would re-derive as the
 /// camelCase `X`), so writing it is rejected rather than silently
 /// aliased onto a different property.
-fn dataset_name_has_dash_lower(name: &str) -> bool {
-    name.as_bytes()
-        .windows(2)
-        .any(|w| w[0] == b'-' && w[1].is_ascii_lowercase())
+fn dataset_name_has_dash_lower(name: &DomString) -> bool {
+    name.units()
+        .zip(name.units().skip(1))
+        .any(|(a, b)| a == 0x2d && (0x61..=0x7a).contains(&b))
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +356,7 @@ impl DomApiHandler for DatasetGet {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let key = require_string_arg(args, 0)?;
+        let key = require_dom_string_arg(args, 0)?;
         let attr_name = camel_to_data_attr(&key);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(&attr_name) {
@@ -387,12 +381,13 @@ impl DomApiHandler for DatasetSet {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let key = require_string_arg(args, 0)?;
+        let key = require_dom_string_arg(args, 0)?;
         let value = require_dom_string_arg(args, 1)?;
         // HTML §3.2.6.6 DOMStringMap setter step 1: a `-` followed by an
         // ASCII lower alpha in the property name is a `SyntaxError` (no
         // valid round-tripping `data-*` form exists).
         if dataset_name_has_dash_lower(&key) {
+            let key = key.to_scalar();
             return Err(DomApiError {
                 kind: DomApiErrorKind::SyntaxError,
                 message: format!(
@@ -441,7 +436,7 @@ impl DomApiHandler for DatasetDelete {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let key = require_string_arg(args, 0)?;
+        let key = require_dom_string_arg(args, 0)?;
         let attr_name = camel_to_data_attr(&key);
         // Record-producing chokepoint-route (B2-Slice-2, HTML §3.2.6.6
         // data-* attributes): `apply_remove_attribute` routes through
@@ -460,7 +455,7 @@ impl DomApiHandler for DatasetDelete {
 }
 
 /// `element.dataset.keys()` — return all data-* attribute keys as camelCase,
-/// joined by `\0`.
+/// each terminated by a zero unit, including an empty name.
 pub struct DatasetKeys;
 
 impl DomApiHandler for DatasetKeys {
@@ -479,12 +474,27 @@ impl DomApiHandler for DatasetKeys {
         // HTML §3.2.6.6 "get a DOMStringMap's name-value pairs" step 2:
         // only `data-*` attributes whose remainder holds no ASCII upper
         // alpha are exposed (step 3 then camelCases each `-x` run).
-        let keys: Vec<String> = attrs
-            .keys()
-            .iter()
-            .filter(|k| is_dataset_pair_name(k))
-            .map(|k| data_attr_to_camel(k))
-            .collect();
-        Ok(JsValue::String(keys.join("\0").into()))
+        let mut units = Vec::new();
+        for (name, _) in attrs.iter().filter(|(name, _)| is_dataset_pair_name(name)) {
+            units.extend(data_attr_to_camel(name).units());
+            units.push(0);
+        }
+        Ok(JsValue::String(DomString::from_units(units)))
     }
+}
+
+/// Decode the DatasetKeys result. The terminator distinguishes a single
+/// empty property from an empty list. Valid attribute names exclude NUL.
+pub fn decode_dataset_keys(encoded: &DomString) -> impl Iterator<Item = DomString> + '_ {
+    let mut units = encoded.units();
+    std::iter::from_fn(move || {
+        let mut name = Vec::new();
+        for unit in units.by_ref() {
+            if unit == 0 {
+                return Some(DomString::from_units(name));
+            }
+            name.push(unit);
+        }
+        None
+    })
 }

@@ -125,7 +125,11 @@ pub fn parse_html_fragment_checked<'a>(
     let escape_context = dom
         .world()
         .get::<&elidex_ecs::Attributes>(context)
-        .is_ok_and(|attrs| attrs.iter().any(|(_, value)| value.as_scalar().is_none()));
+        .is_ok_and(|attrs| {
+            attrs
+                .iter()
+                .any(|(name, value)| name.as_scalar().is_none() || value.as_scalar().is_none())
+        });
     let (mode, html) = Transport::prepare_with_context(html.into(), escape_context);
 
     // §13.4 (fragment context element): derive the context QualName (local name + namespace)
@@ -158,7 +162,7 @@ pub fn parse_html_fragment_checked<'a>(
                         name: QualName::new(
                             None,
                             ns!(),
-                            LocalName::from(mode.context(name).as_ref()),
+                            LocalName::from(mode.context_value(name).as_ref()),
                         ),
                         value: mode.context_value(value).as_ref().into(),
                     })

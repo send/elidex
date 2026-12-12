@@ -315,3 +315,33 @@ fn adjacent_markup_replays_once_at_requested_position() {
         assert!(session.flush(&mut dom).is_empty());
     }
 }
+
+#[test]
+fn attribute_key_serialization_uses_code_point_order() {
+    use elidex_plugin::DomString;
+    let high = DomString::from_units(vec![0x61, 0xd800]);
+    let mut expected: Vec<u16> = "<div a".encode_utf16().collect();
+    expected.push(0xd800);
+    expected
+        .extend("=\"h\" a\u{e000}=\"b\" a\u{fffd}=\"r\" a\u{10000}=\"p\"></div>".encode_utf16());
+    for reverse in [false, true] {
+        let mut dom = EcsDom::new();
+        let el = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut cases = [
+            (high.clone(), "h"),
+            ("a\u{fffd}".into(), "r"),
+            ("a\u{10000}".into(), "p"),
+            ("a\u{e000}".into(), "b"),
+        ];
+        if reverse {
+            cases.reverse();
+        }
+        for (name, value) in cases {
+            dom.set_attribute(el, &name, value);
+        }
+        assert_eq!(
+            serialize_outer_html(el, &dom).units().collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

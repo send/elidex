@@ -94,7 +94,7 @@ fn notify_attribute_with_filter() {
 
     let records = reg.take_records(id);
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].attribute_name, Some("class".to_string()));
+    assert_eq!(records[0].attribute_name, Some("class".into()));
     assert_eq!(records[0].old_value, Some("old".into()));
 }
 

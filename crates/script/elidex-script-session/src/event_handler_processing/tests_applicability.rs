@@ -97,7 +97,7 @@ fn attribute_change(
     EventHandlerAttributeConsumer::with_policy(policy).handle(
         &MutationEvent::AttributeChange {
             node,
-            name,
+            name: &name.into(),
             old_value: old_value.map(elidex_plugin::DomString::from).as_ref(),
             new_value: new_value.map(elidex_plugin::DomString::from).as_ref(),
         },

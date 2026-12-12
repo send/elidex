@@ -33,6 +33,17 @@ impl<'a> From<&'a DomString> for AttributeKey<'a> {
     }
 }
 
+impl<'a> AttributeKey<'a> {
+    /// Resolve a name for the mutation event and the exact-key identity cache.
+    #[must_use]
+    pub fn into_dom(self) -> std::borrow::Cow<'a, DomString> {
+        match self {
+            Self::Scalar(text) => std::borrow::Cow::Owned(text.into()),
+            Self::Exact(name) => std::borrow::Cow::Borrowed(name),
+        }
+    }
+}
+
 impl Hash for AttributeKey<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {

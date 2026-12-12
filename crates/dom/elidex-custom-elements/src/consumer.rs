@@ -266,7 +266,7 @@ impl CustomElementReactionConsumer {
     fn handle_attribute_change(
         &mut self,
         node: Entity,
-        name: &str,
+        name: &DomString,
         old_value: Option<&DomString>,
         new_value: Option<&DomString>,
         dom: &EcsDom,
@@ -371,7 +371,7 @@ pub fn classify_disconnected_subtree(
 #[must_use]
 pub fn classify_attribute_change(
     entity: Entity,
-    name: &str,
+    name: &DomString,
     old_value: Option<&DomString>,
     new_value: Option<&DomString>,
     dom: &EcsDom,
@@ -387,7 +387,7 @@ pub fn classify_attribute_change(
     }
     Some(CustomElementReaction::AttributeChanged {
         entity,
-        name: name.to_string(),
+        name: name.clone(),
         old_value: old_value.cloned(),
         new_value: new_value.cloned(),
     })

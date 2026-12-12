@@ -232,7 +232,7 @@ pub(crate) fn try_delete(
 /// Collect the supported property names (camelCase keys backing
 /// `data-*` attributes) for a DOMStringMap receiver.  Returns
 /// `None` when `id` is not a DOMStringMap.  The handler returns the
-/// keys joined by `\0`; this helper splits and re-interns each
+/// keys terminated by `\0`; this helper splits and re-interns each
 /// segment as a `StringId` so the OwnPropertyKeys / for-in dispatch
 /// sites can iterate without re-parsing.
 pub(crate) fn collect_keys(
@@ -247,12 +247,10 @@ pub(crate) fn collect_keys(
     let result = invoke_dom_api(&mut ctx, "dataset.keys", entity, &[]);
     Some(result.and_then(|raw| match raw {
         JsValue::String(sid) => {
-            let joined = vm.strings.get_utf8(sid);
-            let keys: Vec<_> = if joined.is_empty() {
-                Vec::new()
-            } else {
-                joined.split('\0').map(|s| vm.strings.intern(s)).collect()
-            };
+            let joined = vm.strings.dom_string(sid);
+            let keys: Vec<_> = elidex_dom_api::decode_dataset_keys(&joined)
+                .map(|key| vm.strings.intern_dom(&key))
+                .collect();
             // WebIDL §3.10 named-property visibility — drop any key
             // whose own-property descriptor would have been
             // shadowed by `Object.prototype` so `Object.keys(dataset)`

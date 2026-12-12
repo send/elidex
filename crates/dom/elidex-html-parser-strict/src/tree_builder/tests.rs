@@ -79,7 +79,12 @@ pub(super) fn serialize_node(dom: &EcsDom, entity: Entity, depth: usize, out: &m
             if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
                 let mut pairs: Vec<(&str, &str)> = attrs
                     .iter()
-                    .map(|(k, v)| (k, v.as_scalar().expect("scalar parser fixture")))
+                    .map(|(k, v)| {
+                        (
+                            k.as_scalar().expect("scalar parser fixture"),
+                            v.as_scalar().expect("scalar parser fixture"),
+                        )
+                    })
                     .collect();
                 pairs.sort_by(|a, b| a.0.cmp(b.0));
                 let attr_indent = "  ".repeat(depth + 1);

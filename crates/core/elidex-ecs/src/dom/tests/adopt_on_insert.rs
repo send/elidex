@@ -78,7 +78,7 @@ pub(super) fn x_subtree(dom: &mut EcsDom, x: Entity) -> (Entity, Vec<Entity>) {
     assert!(dom.append_child(contents, contents_child));
     let attr = dom.create_attribute("title", dom.node_document_for_new_nodes(x));
     let mut cache = AttrEntityCache::default();
-    cache.entries.insert("title".to_string(), attr);
+    cache.entries.insert("title".into(), attr);
     assert!(dom.world_mut().insert_one(n, cache).is_ok());
     let visited = vec![
         n,

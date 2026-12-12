@@ -366,7 +366,13 @@ fn apply_set_attribute() {
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::Attribute);
-    assert_eq!(record.attribute_name.as_deref(), Some("class"));
+    assert_eq!(
+        record
+            .attribute_name
+            .as_ref()
+            .and_then(DomString::as_scalar),
+        Some("class")
+    );
     assert_eq!(record.old_value, None);
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();
@@ -406,7 +412,13 @@ fn apply_remove_attribute() {
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::Attribute);
-    assert_eq!(record.attribute_name.as_deref(), Some("id"));
+    assert_eq!(
+        record
+            .attribute_name
+            .as_ref()
+            .and_then(DomString::as_scalar),
+        Some("id")
+    );
     assert_eq!(record.old_value, Some("test".into()));
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();

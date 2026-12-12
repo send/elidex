@@ -221,21 +221,21 @@ fn id_get_set() {
 
 #[test]
 fn data_attr_to_camel_basic() {
-    assert_eq!(data_attr_to_camel("data-foo-bar"), "fooBar");
-    assert_eq!(data_attr_to_camel("data-x"), "x");
-    assert_eq!(data_attr_to_camel("data-foo-bar-baz"), "fooBarBaz");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar".into()), "fooBar");
+    assert_eq!(data_attr_to_camel(&"data-x".into()), "x");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar-baz".into()), "fooBarBaz");
 }
 
 #[test]
 fn camel_to_data_attr_basic() {
-    assert_eq!(camel_to_data_attr("fooBar"), "data-foo-bar");
-    assert_eq!(camel_to_data_attr("x"), "data-x");
-    assert_eq!(camel_to_data_attr("fooBarBaz"), "data-foo-bar-baz");
+    assert_eq!(camel_to_data_attr(&"fooBar".into()), "data-foo-bar");
+    assert_eq!(camel_to_data_attr(&"x".into()), "data-x");
+    assert_eq!(camel_to_data_attr(&"fooBarBaz".into()), "data-foo-bar-baz");
 }
 
 #[test]
 fn data_attr_roundtrip() {
-    let camel = data_attr_to_camel("data-my-value");
+    let camel = data_attr_to_camel(&"data-my-value".into());
     let attr = camel_to_data_attr(&camel);
     assert_eq!(attr, "data-my-value");
 }
@@ -320,7 +320,7 @@ fn dataset_keys() {
         .unwrap();
     if let JsValue::String(s) = result {
         let s = s.to_scalar();
-        let keys: Vec<&str> = s.split('\0').collect();
+        let keys: Vec<&str> = s.split_terminator('\0').collect();
         assert_eq!(keys.len(), 2);
         assert!(keys.contains(&"x"));
         assert!(keys.contains(&"fooBar"));
@@ -347,7 +347,7 @@ fn dataset_keys_excludes_uppercase_remainder() {
         panic!("expected string");
     };
     let s = s.to_scalar();
-    let keys: Vec<&str> = s.split('\0').collect();
+    let keys: Vec<&str> = s.split_terminator('\0').collect();
     assert_eq!(keys, vec!["fooBar"]);
 }
 
@@ -541,11 +541,11 @@ fn dataset_delete_rev_version() {
 #[test]
 fn data_attr_to_camel_non_lowercase() {
     // Dash followed by non-lowercase should preserve dash + char.
-    assert_eq!(data_attr_to_camel("data-foo-Bar"), "foo-Bar");
-    assert_eq!(data_attr_to_camel("data-foo-1"), "foo-1");
-    assert_eq!(data_attr_to_camel("data-foo-bar"), "fooBar");
+    assert_eq!(data_attr_to_camel(&"data-foo-Bar".into()), "foo-Bar");
+    assert_eq!(data_attr_to_camel(&"data-foo-1".into()), "foo-1");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar".into()), "fooBar");
     // Trailing dash should be preserved.
-    assert_eq!(data_attr_to_camel("data-foo-"), "foo-");
+    assert_eq!(data_attr_to_camel(&"data-foo-".into()), "foo-");
 }
 
 // -----------------------------------------------------------------------
@@ -729,4 +729,41 @@ fn classname_id_dataset_setters_dispatch_mutation_event() {
         4,
         "present dataset.delete fires one record; absent dataset.delete fires none"
     );
+}
+
+#[test]
+fn attribute_key_dataset_round_trip() {
+    use elidex_plugin::DomString;
+    let (mut dom, el, _, mut session) = setup();
+    let keys = |dom: &mut EcsDom, session: &mut SessionCore| {
+        let JsValue::String(list) = DatasetKeys.invoke(el, &[], session, dom).unwrap() else {
+            panic!()
+        };
+        decode_dataset_keys(&list).collect::<Vec<_>>()
+    };
+    assert!(keys(&mut dom, &mut session).is_empty());
+    dom.set_attribute(el, "data-", "empty");
+    assert_eq!(keys(&mut dom, &mut session), [DomString::default()]);
+    let mut expected = vec![DomString::default()];
+    for unit in [0xd800, 0xfffd] {
+        let suffix = |s: &str| DomString::from_units(s.encode_utf16().chain([unit]).collect());
+        for (attr, key) in [("data-x--foo", "x-Foo"), ("data-x-foo", "xFoo")] {
+            dom.set_attribute(el, &suffix(attr), expected.len().to_string());
+            expected.push(suffix(key));
+        }
+    }
+    assert_eq!(keys(&mut dom, &mut session), expected);
+    dom.remove_attribute(el, "data-");
+    expected.remove(0);
+    let actual = keys(&mut dom, &mut session);
+    assert_eq!(actual, expected);
+    for (i, key) in actual.into_iter().enumerate() {
+        let value = DatasetGet
+            .invoke(el, &[JsValue::String(key)], &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(value, JsValue::String((i + 1).to_string().into()));
+    }
+    dom.set_attribute(el, "data-", "last");
+    expected.push(DomString::default());
+    assert_eq!(keys(&mut dom, &mut session), expected);
 }

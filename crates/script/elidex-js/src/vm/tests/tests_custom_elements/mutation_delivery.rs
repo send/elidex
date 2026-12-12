@@ -297,3 +297,42 @@ fn record_leg_added_gate_uses_captured_parent_connectedness() {
     );
     vm.unbind();
 }
+
+#[test]
+fn attribute_key_external_record_preserves_observed_name() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = super::build_doc(&mut dom);
+    let body = dom.children(dom.children(doc)[0])[0];
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(r"
+        globalThis.events = [];
+        class Exact extends HTMLElement {
+            static get observedAttributes() { return ['a\uD800']; }
+            attributeChangedCallback(n, o, v) { events.push((n === 'a\uD800') + ':' + o + ':' + v); }
+        }
+        customElements.define('x-exact', Exact);
+        var el = document.createElement('x-exact');
+        document.body.appendChild(el);
+        el.setAttribute('a\uD800', 'high');
+        el.setAttribute('a\uFFFD', 'other');
+    ").unwrap();
+    vm.inner.flush_ce_reactions();
+    vm.eval("globalThis.events = [];").unwrap();
+    let el = only_child_of(&mut vm, body);
+    let records = [0xfffd, 0xd800].map(|unit| {
+        elidex_script_session::attribute_record(
+            el,
+            elidex_plugin::DomString::from_units(vec![0x61, unit]),
+            Some("old".into()),
+        )
+    });
+    vm.deliver_mutation_records(&records);
+    vm.inner.flush_ce_reactions();
+    assert_eq!(eval_string(&mut vm, "events.join(',')"), "true:old:high");
+    vm.unbind();
+}

@@ -74,6 +74,29 @@ fn get_set_attribute() {
 }
 
 #[test]
+fn attribute_key_preserves_isolated_surrogate() {
+    let (mut dom, parent, _, mut session) = setup();
+    let key = |unit| JsValue::String(elidex_plugin::DomString::from_units(vec![0x61, unit]));
+    let cases = [(0xd800, "isolated"), (0xfffd, "replacement")];
+    for (unit, value) in cases {
+        SetAttribute
+            .invoke(
+                parent,
+                &[key(unit), JsValue::String(value.into())],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+    }
+    for (unit, value) in cases {
+        let actual = GetAttribute
+            .invoke(parent, &[key(unit)], &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(actual, JsValue::String(value.into()));
+    }
+}
+
+#[test]
 fn attribute_value_preserves_code_units() {
     let (mut dom, parent, _, mut session) = setup();
     let mut actual = Vec::new();
@@ -753,5 +776,54 @@ fn public_replace_child_publishes_the_outgoing_open_roots_version_before_link() 
         assert_eq!(dom.flat_tree_parent(child), None);
         assert_eq!(dom.get_shadow_root(host), Some(root));
         assert_eq!(dom.get_parent(fresh), Some(host));
+    }
+}
+
+#[test]
+fn attribute_key_foreign_case_and_invalid_writes() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    use elidex_plugin::DomString;
+    let (mut dom, _, _, mut session) = setup();
+    for ns in [Namespace::Svg, Namespace::MathMl] {
+        let el = dom.create_element_ns(
+            "x",
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        let names = [0x41, 0x61].map(|prefix| DomString::from_units(vec![prefix, 0xd800]));
+        for (name, value) in names.iter().zip(["upper", "lower"]) {
+            SetAttribute
+                .invoke(
+                    el,
+                    &[JsValue::String(name.clone()), JsValue::String(value.into())],
+                    &mut session,
+                    &mut dom,
+                )
+                .unwrap();
+        }
+        for (name, value) in names.iter().zip(["upper", "lower"]) {
+            assert_eq!(
+                GetAttribute
+                    .invoke(el, &[JsValue::String(name.clone())], &mut session, &mut dom)
+                    .unwrap(),
+                JsValue::String(value.into())
+            );
+        }
+        let records = session.take_notify_records();
+        assert_eq!(records.len(), 2);
+        for (record, name) in records.iter().zip(&names) {
+            assert_eq!(record.attribute_name.as_ref(), Some(name));
+        }
+        for forbidden in [0, 9, 10, 12, 13, 32, 47, 61, 62] {
+            let key = DomString::from_units(vec![0x61, 0xd800, forbidden]);
+            let args = [JsValue::String(key), JsValue::String("invalid".into())];
+            let err = SetAttribute
+                .invoke(el, &args, &mut session, &mut dom)
+                .unwrap_err();
+            assert_eq!(err.kind, DomApiErrorKind::InvalidCharacterError);
+        }
+        assert!(session.take_notify_records().is_empty());
+        assert_eq!(dom.world().get::<&Attributes>(el).unwrap().len(), 2);
     }
 }

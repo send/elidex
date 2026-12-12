@@ -109,7 +109,7 @@ impl VmInner {
                     }
                 }
                 MutationKind::Attribute => {
-                    if let Some(name) = record.attribute_name.as_deref() {
+                    if let Some(name) = record.attribute_name.as_ref() {
                         // The record carries `old_value`; the new value is
                         // the current DOM state (the record is delivered
                         // post-mutation).

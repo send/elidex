@@ -96,6 +96,7 @@ pub(crate) fn process_handler_content_attributes(
         };
         attrs
             .iter()
+            .filter_map(|(name, value)| Some((name.as_scalar()?, value)))
             .filter(|(name, _)| is_event_handler_content_attribute_of(dom, element, name))
             .filter_map(|(name, value)| {
                 event_handler_attr_lookup(name).map(|(event_type, scope)| {
@@ -259,7 +260,7 @@ fn is_only_deliverable_ordinary_name(
     let Ok(attrs) = dom.world().get::<&Attributes>(element) else {
         return false;
     };
-    let mut deliverable = attrs.iter().map(|(n, _)| n).filter(|n| {
+    let mut deliverable = attrs.iter().filter_map(|(n, _)| n.as_scalar()).filter(|n| {
         is_event_handler_content_attribute_of(dom, element, n)
             && policy.installs(event_handler_attr_spec_level(n))
             && !is_window_delegating_pair(dom, element, n)

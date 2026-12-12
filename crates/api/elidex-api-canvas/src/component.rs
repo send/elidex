@@ -339,7 +339,7 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
+                name: &"width".into(),
                 old_value: Some(&"10".into()),
                 new_value: Some(&"20".into()),
             },
@@ -370,7 +370,7 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
+                name: &"width".into(),
                 old_value: None,
                 new_value: Some(&"20".into()),
             },
@@ -404,7 +404,7 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
+                name: &"width".into(),
                 old_value: Some(&"4".into()),
                 new_value: Some(&"4294967295".into()),
             },
@@ -442,7 +442,7 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
+                name: &"width".into(),
                 old_value: Some(&"4".into()),
                 new_value: Some(&"0".into()),
             },

@@ -6,8 +6,7 @@ use elidex_ecs::EcsDom;
 #[test]
 fn define_and_get() {
     let mut registry = CustomElementRegistry::new();
-    let def =
-        CustomElementDefinition::new("my-element".to_string(), 1, vec!["title".to_string()], None);
+    let def = CustomElementDefinition::new("my-element".to_string(), 1, vec!["title".into()], None);
     registry.define(def).unwrap();
     assert!(registry.is_defined("my-element"));
     assert!(registry.get("my-element").is_some());
@@ -315,7 +314,7 @@ fn setup_custom_el() -> (EcsDom, elidex_ecs::Entity, CustomElementRegistry) {
         .define(CustomElementDefinition::new(
             "x-el".to_string(),
             1,
-            vec!["data-x".to_string()],
+            vec!["data-x".into()],
             None,
         ))
         .unwrap();
@@ -328,7 +327,7 @@ fn classify_attribute_change_one_reaction_observed_none_unobserved() {
     // Observed attribute on a Custom element → exactly one AttributeChanged.
     match classify_attribute_change(
         el,
-        "data-x",
+        &"data-x".into(),
         Some(&"old".into()),
         Some(&"new".into()),
         &dom,
@@ -348,9 +347,15 @@ fn classify_attribute_change_one_reaction_observed_none_unobserved() {
         other => panic!("expected one AttributeChanged, got {other:?}"),
     }
     // Unobserved attribute → no reaction (observedAttributes gate).
-    assert!(
-        classify_attribute_change(el, "data-y", None, Some(&"v".into()), &dom, &registry).is_none()
-    );
+    assert!(classify_attribute_change(
+        el,
+        &"data-y".into(),
+        None,
+        Some(&"v".into()),
+        &dom,
+        &registry
+    )
+    .is_none());
 }
 
 #[test]
@@ -383,7 +388,7 @@ fn event_leg_and_record_leg_share_one_classification() {
     consumer.handle(
         &elidex_ecs::MutationEvent::AttributeChange {
             node: el,
-            name: "data-x",
+            name: &"data-x".into(),
             old_value: Some(&"old".into()),
             new_value: Some(&"new".into()),
         },
@@ -396,7 +401,7 @@ fn event_leg_and_record_leg_share_one_classification() {
         let reg = registry.lock().unwrap();
         classify_attribute_change(
             el,
-            "data-x",
+            &"data-x".into(),
             Some(&"old".into()),
             Some(&"new".into()),
             &dom,

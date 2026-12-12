@@ -42,6 +42,23 @@ impl DomString {
         }
     }
 
+    /// Infra ASCII lowercase, leaving all other code units intact.
+    #[must_use]
+    pub fn to_ascii_lowercase(&self) -> Self {
+        match &self.0 {
+            Storage::Scalar(s) => Self::from(s.to_ascii_lowercase()),
+            Storage::Unpaired(units) => {
+                let mut result = units.clone();
+                for unit in &mut result {
+                    if (0x41..=0x5a).contains(unit) {
+                        *unit += 0x20;
+                    }
+                }
+                Self(Storage::Unpaired(result))
+            }
+        }
+    }
+
     /// Borrow the scalar representation only when no code units would be lost.
     #[must_use]
     pub fn as_scalar(&self) -> Option<&str> {
@@ -178,6 +195,12 @@ impl Default for DomString {
 impl From<String> for DomString {
     fn from(text: String) -> Self {
         Self(Storage::Scalar(text))
+    }
+}
+
+impl From<&DomString> for DomString {
+    fn from(text: &DomString) -> Self {
+        text.clone()
     }
 }
 

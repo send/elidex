@@ -39,6 +39,29 @@ fn element_tag_name_is_upper_case() {
 }
 
 #[test]
+fn attribute_key_preserves_isolated_surrogate() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, ..) = build_element_fixture(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let out = vm
+        .eval(
+            r"var el = document.getElementById('root');
+              el.setAttribute('a\uD800', 'isolated');
+              el.setAttribute('a\uFFFD', 'replacement');
+              el.getAttribute('a\uD800') + ',' + el.getAttribute('a\uFFFD');",
+        )
+        .unwrap();
+    let JsValue::String(sid) = out else { panic!() };
+    assert_eq!(vm.get_string(sid), "isolated,replacement");
+    vm.unbind();
+}
+
+#[test]
 fn element_get_attribute_present_and_missing() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();

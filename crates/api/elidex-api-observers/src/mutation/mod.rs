@@ -47,7 +47,7 @@ pub struct MutationObserverInit {
     /// Record old character data values.
     pub character_data_old_value: bool,
     /// Filter to specific attribute names.
-    pub attribute_filter: Option<Vec<String>>,
+    pub attribute_filter: Option<Vec<elidex_plugin::DomString>>,
 }
 
 /// A single mutation record delivered to the observer callback.
@@ -66,7 +66,7 @@ pub struct MutationRecord {
     /// The next sibling of added/removed nodes.
     pub next_sibling: Option<Entity>,
     /// The attribute name (for attribute mutations).
-    pub attribute_name: Option<String>,
+    pub attribute_name: Option<elidex_plugin::DomString>,
     /// The old value (if requested).
     pub old_value: Option<elidex_plugin::DomString>,
 }

@@ -318,9 +318,9 @@ fn mutation_record_to_js(
     });
     let attribute_name = record
         .attribute_name
-        .as_deref()
+        .as_ref()
         .map_or(JsValue::Null, |name| {
-            JsValue::String(removed_guard.strings.intern(name))
+            JsValue::String(removed_guard.strings.intern_dom(name))
         });
     let old_value = record.old_value.as_ref().map_or(JsValue::Null, |v| {
         JsValue::String(
@@ -731,7 +731,7 @@ fn parse_attribute_filter(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
     wk_length: super::super::value::StringId,
-) -> Result<Vec<String>, VmError> {
+) -> Result<Vec<elidex_plugin::DomString>, VmError> {
     let JsValue::Object(arr_id) = value else {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': \
@@ -766,7 +766,7 @@ fn parse_attribute_filter(
             .vm
             .get_element(JsValue::Object(arr_id), JsValue::Number(f64::from(i)))?;
         let sid = ctx.to_string_val(item)?;
-        filter.push(ctx.vm.strings.get_utf8(sid));
+        filter.push(ctx.vm.strings.dom_string(sid));
     }
     Ok(filter)
 }

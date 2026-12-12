@@ -55,7 +55,11 @@ impl FormControlReconciler {
                 name,
                 new_value,
                 ..
-            } => handle_attribute_change(node, name, new_value, dom),
+            } => {
+                if let Some(name) = name.as_scalar() {
+                    handle_attribute_change(node, name, new_value, dom);
+                }
+            }
             MutationEvent::CloneCreated { root, scope } => {
                 crate::clone::apply_clone_form_state(dom, root, scope);
             }

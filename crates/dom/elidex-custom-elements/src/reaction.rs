@@ -27,7 +27,7 @@ pub enum CustomElementReaction {
     /// An observed attribute was changed (`attributeChangedCallback`).
     AttributeChanged {
         entity: Entity,
-        name: String,
+        name: DomString,
         old_value: Option<DomString>,
         new_value: Option<DomString>,
     },
