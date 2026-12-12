@@ -33,7 +33,7 @@ impl VmInner {
 
         let attrs = shape::PropertyAttrs::WEBIDL_RO_ACCESSOR;
 
-        // Reflected DOMString attrs.  `formAction` / `formEnctype` /
+        // Reflected strings (USVString for formAction).  `formAction` / `formEnctype` /
         // `formMethod` / `formTarget` overrides for submitter buttons.
         self.install_accessor_pair(
             proto_id,
@@ -198,7 +198,8 @@ button_string_attr!(
     "value",
     "value"
 );
-button_string_attr!(
+super::element_attrs::usv_string_attr!(
+    require_button_receiver,
     native_button_get_form_action,
     native_button_set_form_action,
     "formaction",

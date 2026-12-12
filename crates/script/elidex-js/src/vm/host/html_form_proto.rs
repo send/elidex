@@ -11,7 +11,8 @@
 //!
 //! ## Members installed
 //!
-//! Reflected DOMString attributes: `action`, `method`, `enctype`,
+//! Reflected USVString: `action`.
+//! Reflected DOMString attributes: `method`, `enctype`,
 //! `encoding` (alias of `enctype`), `target`, `name`, `acceptCharset`,
 //! `autocomplete`, `rel`.
 //!
@@ -249,7 +250,13 @@ macro_rules! form_string_attr {
     };
 }
 
-form_string_attr!(form_get_action, form_set_action, "action", "action");
+super::element_attrs::usv_string_attr!(
+    require_form_receiver,
+    form_get_action,
+    form_set_action,
+    "action",
+    "action"
+);
 form_string_attr!(form_get_target, form_set_target, "target", "target");
 form_string_attr!(form_get_name, form_set_name, "name", "name");
 form_string_attr!(

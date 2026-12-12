@@ -250,8 +250,13 @@ macro_rules! reflect_setter {
     };
 }
 
-reflect_getter!(link_get_href, "href", "href");
-reflect_setter!(link_set_href, "href", "href");
+super::element_attrs::usv_string_attr!(
+    require_link_receiver,
+    link_get_href,
+    link_set_href,
+    "href",
+    "href"
+);
 reflect_getter!(link_get_media, "media", "media");
 reflect_setter!(link_set_media, "media", "media");
 reflect_getter!(link_get_hreflang, "hreflang", "hreflang");
@@ -260,8 +265,13 @@ reflect_getter!(link_get_type_, "type", "type");
 reflect_setter!(link_set_type_, "type", "type");
 reflect_getter!(link_get_integrity, "integrity", "integrity");
 reflect_setter!(link_set_integrity, "integrity", "integrity");
-reflect_getter!(link_get_image_srcset, "imagesrcset", "imageSrcset");
-reflect_setter!(link_set_image_srcset, "imagesrcset", "imageSrcset");
+super::element_attrs::usv_string_attr!(
+    require_link_receiver,
+    link_get_image_srcset,
+    link_set_image_srcset,
+    "imagesrcset",
+    "imageSrcset"
+);
 reflect_getter!(link_get_image_sizes, "imagesizes", "imageSizes");
 reflect_setter!(link_set_image_sizes, "imagesizes", "imageSizes");
 reflect_getter!(link_get_as_, "as", "as");

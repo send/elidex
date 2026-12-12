@@ -54,6 +54,45 @@ pub(super) fn native_element_get_tag_name(
     }
 }
 
+/// HTML §2.6.1 and Web IDL §3.2.12. Only USVString reflectors replace
+/// isolated surrogates, on the IDL side of both reads and writes. Ordinary
+/// getAttribute/setAttribute and DOMString reflectors retain every unit.
+macro_rules! usv_string_attr {
+    ($receiver:ident, $get:ident, $set:ident, $attr:literal, $label:literal) => {
+        fn $get(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, super::super::value::VmError> {
+            let empty = ctx.vm.well_known.empty;
+            let Some(entity) = $receiver(ctx, this, $label)? else {
+                return Ok(JsValue::String(empty));
+            };
+            let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
+                return Ok(JsValue::String(empty));
+            };
+            let sid = dom.with_attribute(entity, $attr, |v| {
+                v.map_or(empty, |s| strings.intern(&s.to_scalar()))
+            });
+            Ok(JsValue::String(sid))
+        }
+
+        fn $set(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            args: &[JsValue],
+        ) -> Result<JsValue, super::super::value::VmError> {
+            let Some(entity) = $receiver(ctx, this, $label)? else {
+                return Ok(JsValue::Undefined);
+            };
+            let value = super::dom_bridge::coerce_first_arg_to_string(ctx, args)?;
+            super::element_attrs::attr_set(ctx, entity, $attr, value);
+            Ok(JsValue::Undefined)
+        }
+    };
+}
+pub(super) use usv_string_attr;
+
 /// Read attribute `name` on `entity` as a String, or `None` if absent.
 ///
 /// Thin shim around [`elidex_ecs::EcsDom::get_attribute`]; retained here

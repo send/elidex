@@ -680,3 +680,67 @@ fn reflected_setter_no_old_value_when_not_requested() {
     );
     vm.unbind();
 }
+
+fn check_attribute_script(source: &str) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+    let result = vm.eval(source).unwrap();
+    assert_eq!(result, JsValue::Boolean(true), "{source}");
+    vm.unbind();
+}
+
+#[test]
+fn attribute_usv_reflection_converts_both_directions_only_at_idl_boundary() {
+    for (tag, property) in [
+        ("iframe", "src"),
+        ("form", "action"),
+        ("input", "formAction"),
+        ("button", "formAction"),
+        ("input", "src"),
+        ("img", "src"),
+        ("img", "srcset"),
+        ("link", "href"),
+        ("link", "imageSrcset"),
+        ("script", "src"),
+        ("a", "ping"),
+        ("area", "ping"),
+        ("q", "cite"),
+        ("blockquote", "cite"),
+    ] {
+        let attr = property.to_ascii_lowercase();
+        check_attribute_script(&format!(
+            r"
+            var el = document.createElement('{tag}');
+            var raw = String.fromCharCode(0xd800, 0xd83d, 0xde00, 0xdc00);
+            var usv = String.fromCharCode(0xfffd, 0xd83d, 0xde00, 0xfffd);
+            el.{property} = raw;
+            var stored = el.getAttribute('{attr}');
+            el.setAttribute('{attr}', raw);
+            stored === usv && el.{property} === usv && el.getAttribute('{attr}') === raw
+        "
+        ));
+    }
+    for tag in ["a", "area", "base"] {
+        check_attribute_script(&format!(
+            r"
+            var el = document.createElement('{tag}');
+            var raw = String.fromCharCode(0xd800);
+            el.href = raw;
+            var stored = el.getAttribute('href');
+            el.setAttribute('href', raw);
+            stored === String.fromCharCode(0xfffd) && el.href.indexOf(raw) === -1 &&
+                el.getAttribute('href') === raw
+        "
+        ));
+    }
+    check_attribute_script(
+        r"
+        var f = document.createElement('iframe');
+        var raw = String.fromCharCode(0xd800);
+        f.name = raw;
+        f.name === raw && f.getAttribute('name') === raw
+    ",
+    );
+}

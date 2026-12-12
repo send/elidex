@@ -9,8 +9,8 @@
 //! ## Members installed
 //!
 //! Reflected DOMString: name / accept / alt / autocomplete /
-//! dirName / formAction / formEnctype / formMethod / formTarget /
-//! max / min / pattern / placeholder / step / src.
+//! dirName / formEnctype / formMethod / formTarget /
+//! max / min / pattern / placeholder / step. Reflected USVString: formAction / src.
 //!
 //! Reflected boolean: disabled / multiple / readOnly / required /
 //! autofocus / formNoValidate.
@@ -483,7 +483,8 @@ input_string_attr!(
     "dirname",
     "dirName"
 );
-input_string_attr!(
+super::element_attrs::usv_string_attr!(
+    require_input_receiver,
     native_input_get_form_action,
     native_input_set_form_action,
     "formaction",
@@ -511,7 +512,13 @@ input_string_attr!(
     "placeholder"
 );
 input_string_attr!(native_input_get_step, native_input_set_step, "step", "step");
-input_string_attr!(native_input_get_src, native_input_set_src, "src", "src");
+super::element_attrs::usv_string_attr!(
+    require_input_receiver,
+    native_input_get_src,
+    native_input_set_src,
+    "src",
+    "src"
+);
 
 macro_rules! input_bool_attr {
     ($get:ident, $set:ident, $attr:expr, $label:expr) => {
