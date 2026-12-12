@@ -9,17 +9,26 @@ agent (is there a cohesion seam, is the named receiver a real one, is it convent
 Run it inside the checkout under review. BASE defaults to `origin/main`. Offline: git only, plus the
 PM's slot tool (`--slot-tool` or $ELIDEX_SLOT_TOOL; unset => the slot section is unchecked). Prints Markdown, one section per check:
 
-  1. 1000-line files. For A/M/R tracked text files (binary skipped): the merge-base and HEAD line
-     counts and the added-line count. Listed: files with >=1000 lines at HEAD that grew (HEAD lines
-     > merge-base lines; a file new at >=1000 counts), and files already >=1000 at the merge-base
-     whose net growth is >50 lines (`CLAUDE.md` "1000-line debt", `axes.md` Axis 5).
+  1. 1000-line files (`CLAUDE.md` "1000-line debt" is >1000; `axes.md` Axis 5 a substantive add is >50).
+     For A/M/R tracked text files (binary skipped), merge-base / HEAD line counts and the added-line
+     count. Listed: (a) crossed: >1000 lines at HEAD, <=1000 at the merge-base (a new file counts);
+     (b) added: already >1000 at the merge-base and more than 50 lines added (added, not net).
   2. TODO / FIXME / `todo!` / `unimplemented!` on added lines with no receiver: a `#11-...` slot ID
      or a `<path>:<line>` memo pointer, on the same line or on the comment line directly above or
      below it in the HEAD file (`CLAUDE.md` "TODO 先送り禁止").
   3. Slot IDs on added lines, from the PM's `slot_homing_check.py --added` (open / closed / pointer /
      unhomed). The tool lives outside the repo (per-user ledger); unset, absent or unreadable => unchecked.
-  4. Remote branches (`refs/remotes`) whose `BASE...branch` diff touches a file this diff
-     touches. The current branch and BASE are excluded.
+  4. Branches (local `refs/heads` and remote `refs/remotes`, each labelled) whose `BASE...branch` diff
+     touches a file this diff touches. The current branch, `*/HEAD` and a local branch whose tip equals
+     its upstream's remote ref (already listed as remote) are excluded.
+
+Every section prints what it examined, so an empty run is distinguishable from a clean one.
+
+AI-guard: from <incidents: review-dedup proposal d-1 (PM 1771 d / PM 1777)>; review on 2027-03-09.
+Tier (PM 1662/1665): (3) -- an AI-side review aid; a wrong answer cannot hide an engine defect, and exit 2
+sends the check back to the agent.
+Stated limit: `is_slot` / `parse_added` mirror $PMD/tools/slot_homing_check.py and CI cannot see the PM
+copy; drift is checked by hand when either changes.
 
 Exit: 0 every check ran; 2 some check could not run (the section says which, and a final
 "Unchecked" section lists them). Exit 2 is "the agent does that check by hand", never clean.
@@ -31,8 +40,8 @@ import subprocess
 import sys
 
 SLOT_TOOL_ENV = "ELIDEX_SLOT_TOOL"
-BIG = 1000
-GROW = 50
+BIG = 1000  # a file is "big" when it has MORE than this many lines
+GROW = 50   # a substantive add is MORE than this many added lines
 DEFER_RE = re.compile(r"\b(?:TODO|FIXME)\b|\b(?:todo|unimplemented)!")
 SLOT_RE = re.compile(r"#11-[a-z0-9][a-z0-9-]*[a-z0-9](-\*)?")
 POINTER_RE = re.compile(r"[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+")
@@ -99,15 +108,15 @@ def head_blobs(repo, paths):
 
 
 def check_big(files, blobs):
-    grew, debt = [], []
+    crossed, debt = [], []
     for _, new, added, deleted in files:
         head = count_lines(blobs[new])
         before = head - added + deleted  # 0 for an added file
-        if head >= BIG and head > before:
-            grew.append((new, before, head, added))
-        if before >= BIG and head - before > GROW:
+        if head > BIG and before <= BIG:
+            crossed.append((new, before, head, added))
+        if before > BIG and added > GROW:
             debt.append((new, before, head, added))
-    return grew, debt
+    return crossed, debt
 
 
 def parse_added(diff):
@@ -211,53 +220,73 @@ def touched_paths(repo, base):
 
 
 def check_branches(repo, base, touched):
+    """(hits, skipped, n_local, n_remote): hits = [(label, ref, files)]; label is "local" or "remote"."""
     cur = git(repo, "branch", "--show-current").strip()
     # full refname, not :short -- the short form of refs/remotes/origin/HEAD is "origin"
-    refs = [r[len("refs/remotes/"):] for r in git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
-            if not r.endswith("/HEAD")]
-    hits, skipped = [], []
-    for ref in refs:
-        if cur and ref.split("/", 1)[-1] == cur:
+    rows = [l.split(" ") for l in git(repo, "for-each-ref", "--format=%(refname) %(objectname) %(upstream)",
+                                       "refs/remotes", "refs/heads").splitlines()]
+    tips = {r[0]: r[1] for r in rows}
+    base_tip = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    cand = []
+    for ref, _, up in ((r + ["", ""])[:3] for r in rows):
+        if ref.endswith("/HEAD") or tips[ref] == base_tip:  # a branch at BASE has an empty diff
             continue
+        if ref.startswith("refs/remotes/"):
+            name = ref[len("refs/remotes/"):]
+            if cur and name.split("/", 1)[-1] == cur:
+                continue
+            cand.append(("remote", name))
+        else:
+            name = ref[len("refs/heads/"):]
+            if name == cur or (up and tips.get(up) == tips[ref]):
+                continue  # the current branch, or a local branch the remote ref already covers
+            cand.append(("local", name))
+    hits, skipped = [], []
+    for label, ref in cand:
         try:
             names = set(git(repo, "diff", "--name-only", "-z", "--no-renames", f"{base}...{ref}").split("\0")) - {""}
         except Unchecked:  # no merge-base / unreadable
-            skipped.append(ref)
+            skipped.append(f"{label} {ref}")
             continue
         both = sorted(names & touched)
         if both:
-            hits.append((ref, both))
-    return hits, skipped
+            hits.append((label, ref, both))
+    n_local = sum(1 for l, _ in cand if l == "local")
+    return hits, skipped, n_local, len(cand) - n_local
 
 
 def section_big(ctx):
-    grew, debt = check_big(ctx["files"], ctx["blobs"])
-    out = [f"{len(ctx['files'])} A/M/R text files in the diff.",
-           f"- >={BIG} lines at HEAD and grew: {len(grew)}"]
-    out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in grew]
-    out.append(f"- already >={BIG} lines and net growth >{GROW}: {len(debt)}")
-    out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in debt]
+    crossed, debt = check_big(ctx["files"], ctx["blobs"])
+    out = [f"Examined {len(ctx['files'])} changed A/M/R text files (binary skipped).",
+           f"- crossed >{BIG} lines (<={BIG} at the merge-base): {len(crossed)}"]
+    out += [f"  - `{p}`: before {b} / after {h} / added {ad}" for p, b, h, ad in crossed]
+    out.append(f"- already >{BIG} lines at the merge-base and >{GROW} lines added: {len(debt)}")
+    out += [f"  - `{p}`: before {b} / after {h} / added {ad}" for p, b, h, ad in debt]
     return out, []
 
 
 def section_todos(ctx):
     bad = check_todos(ctx["adds"], ctx["blobs"])
-    out = [f"{len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line."]
+    out = [f"Scanned {len(ctx['adds'])} added lines in {len({a[0] for a in ctx['adds']})} files.",
+           f"{len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line."]
     return out + [f"- `{p}:{n}`: `{t[:120]}`" for p, n, t in bad], []
 
 
 def section_slots(ctx):
-    return check_slots(ctx["repo"], ctx["base"], ctx["slot_tool"], ctx["slot_ledger"]) or ["(none)"], []
+    res = check_slots(ctx["repo"], ctx["base"], ctx["slot_tool"], ctx["slot_ledger"])
+    pre = f"Scanned {len(ctx['adds'])} added lines in {len({a[0] for a in ctx['adds']})} files by the PM slot tool."
+    return [pre] + (res or ["(none)"]), []
 
 
 def section_branches(ctx):
-    hits, skipped = check_branches(ctx["repo"], ctx["base"], ctx["touched"])
-    out = [f"{len(hits)} branch(es) (current branch and base excluded)."]
-    out += [f"- `{r}`: " + ", ".join(f"`{f}`" for f in fs[:8]) + (f" (+{len(fs) - 8} more)" if len(fs) > 8 else "")
-            for r, fs in hits]
+    hits, skipped, n_local, n_remote = check_branches(ctx["repo"], ctx["base"], ctx["touched"])
+    out = [f"Examined {n_local} local and {n_remote} remote branch(es) (current branch, `*/HEAD`, branches at BASE and local branches "
+           f"equal to their upstream excluded); {len(hits)} overlap."]
+    out += [f"- {lab} `{r}`: " + ", ".join(f"`{f}`" for f in fs[:8]) + (f" (+{len(fs) - 8} more)" if len(fs) > 8 else "")
+            for lab, r, fs in hits]
     extra = []
     if skipped:
-        extra.append(f"{len(skipped)} remote branch(es) with no merge-base")
+        extra.append(f"{len(skipped)} branch(es) with no merge-base")
         out.append("UNCHECKED: no merge-base / unreadable: " + ", ".join(f"`{r}`" for r in skipped))
     return out, extra
 
@@ -267,7 +296,7 @@ SECTIONS = [
     ("1000-line files", "1000-line files", section_big),
     ("TODO / FIXME / todo! / unimplemented! without a receiver", "TODO receivers", section_todos),
     ("Slot IDs on added lines", "slot IDs", section_slots),
-    ("Remote branches touching the same files", "remote branches", section_branches),
+    ("Branches touching the same files", "branches", section_branches),
 ]
 
 

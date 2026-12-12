@@ -1,7 +1,8 @@
 """Tests for review_context_check.py (runs in the `tools` job). Offline: every repo is a temp git repo built here
 (the "origin" is a local bare repo), and the PM's slot tool is a scripted stand-in. Kept: per check, a positive
 control (the thing is listed) and a negative control (the near miss is not), and exit 2 when a check cannot run.
-Tier (PM 1771 d): (2) -- the tool only pre-counts for a reviewer; a wrong answer cannot hide an engine defect.
+Tier (PM 1662/1665): (3) -- an AI-side review aid; a wrong answer cannot hide an engine defect (exit 2 sends the check back to the agent).
+AI-guard: from <incidents: review-dedup proposal d-1 (PM 1771 d / PM 1777)>; review on 2027-03-09.
 """
 import importlib.util
 import os
@@ -37,7 +38,8 @@ class Repo(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
         self.g("remote", "add", "origin", self.origin)
-        self.put("src/big.rs", lines(1000))
+        self.put("src/big.rs", lines(1001))
+        self.put("src/edge.rs", lines(1000))
         self.put("src/small.rs", lines(10))
         self.put("src/other.rs", lines(10))
         self.put("bin.dat", b"\0\1\2\3")
@@ -75,36 +77,61 @@ class Repo(unittest.TestCase):
 
 
 class Big(Repo):
-    def test_grown_and_debt_listed_small_and_binary_not(self):
-        self.put("src/big.rs", lines(1000) + lines(60, "y"))  # already >=1000, +60
+    def sec(self, out):
+        return out.split("## 1000-line files")[1].split("## TODO")[0]
+
+    def test_crossed_and_debt_listed_small_and_binary_not(self):
+        self.put("src/big.rs", lines(1001) + lines(60, "y"))  # already >1000, +60 added
         self.put("src/small.rs", lines(1005))                 # crosses 1000
         self.put("src/other.rs", lines(30))                   # grows, stays small
         self.put("bin.dat", b"\0\1\2\3\4")
         self.commit("grow")
         code, out = self.run_tool()
         self.assertEqual(code, 0, out)
-        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
-        self.assertIn("`src/big.rs`: 1000 -> 1060", sec)
-        self.assertIn("`src/small.rs`: 10 -> 1005", sec)
+        sec = self.sec(out)
+        self.assertIn("`src/big.rs`: before 1001 / after 1061 / added 60", sec)
+        self.assertIn("`src/small.rs`: before 10 / after 1005 / added 995", sec)
         self.assertNotIn("other.rs", sec)
         self.assertNotIn("bin.dat", sec)
-        self.assertIn("already >=1000 lines and net growth >50: 1", sec)
-        self.assertEqual(sec.count("`src/big.rs`"), 2)  # in both lists
+        self.assertIn("Examined 3 changed", sec)
+        self.assertIn("crossed >1000 lines (<=1000 at the merge-base): 1", sec)
+        self.assertIn("and >50 lines added: 1", sec)
 
-    def test_small_growth_of_big_file_and_shrink_not_in_debt(self):
-        self.put("src/big.rs", lines(1000) + lines(50, "y"))  # +50 is not >50
-        self.commit("grow50")
+    def test_exactly_1000_is_not_big_and_50_added_is_not_substantive(self):
+        self.put("src/big.rs", lines(1001) + lines(50, "y"))  # +50 is not >50
+        self.put("src/edge.rs", lines(1000))                  # unchanged at exactly 1000
+        self.put("src/small.rs", lines(1000))                 # reaches exactly 1000: not >1000
+        self.commit("edge")
         _, out = self.run_tool()
-        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
-        self.assertIn("and grew: 1", sec)  # still listed as >=1000 that grew
-        self.assertIn("net growth >50: 0", sec)
+        sec = self.sec(out)
+        self.assertIn("crossed >1000 lines (<=1000 at the merge-base): 0", sec)
+        self.assertIn("and >50 lines added: 0", sec)
+
+    def test_edge_file_crossing_to_1001_is_crossed(self):
+        self.put("src/edge.rs", lines(1001))
+        self.commit("edge+1")
+        _, out = self.run_tool()
+        self.assertIn("`src/edge.rs`: before 1000 / after 1001 / added 1", self.sec(out))
+
+    def test_added_counts_added_not_net(self):
+        self.put("src/big.rs", lines(40, "z") + lines(961, "x"))  # 1001 -> 1001: 40 replaced; net 0
+        self.put("src/edge.rs", lines(1000) + "")
+        self.commit("churn")
+        _, out = self.run_tool()
+        self.assertIn("already >1000", self.sec(out))
+        self.assertNotIn("src/big.rs", self.sec(out))  # 40 added <= 50
+        self.put("src/big.rs", lines(70, "w") + lines(931, "x"))  # net 0, 70 added
+        self.commit("churn2")
+        _, out = self.run_tool()
+        self.assertIn("`src/big.rs`: before 1001 / after 1001 / added", self.sec(out))
 
     def test_rename_uses_old_path_at_merge_base(self):
         self.g("mv", "src/big.rs", "src/big2.rs")
         self.commit("rename only")
         _, out = self.run_tool()
-        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
-        self.assertIn("and grew: 0", sec)
+        sec = self.sec(out)
+        self.assertIn("crossed >1000 lines (<=1000 at the merge-base): 0", sec)
+        self.assertIn("and >50 lines added: 0", sec)
 
 
 class Todo(Repo):
@@ -136,6 +163,7 @@ class Todo(Repo):
         self.assertNotIn("`src/a.rs:12`", sec)   # negative: not a marker word
         self.assertIn("`src/a.rs:13`", sec)      # a `#11-family-*` glob is not a slot receiver
         self.assertIn("3 added line(s)", sec)
+        self.assertIn("Scanned 14 added lines in 1 files", sec)
 
     def test_preexisting_todo_not_listed(self):
         self.put("src/a.rs", "// TODO old\n")
@@ -210,11 +238,30 @@ class Branches(Repo):
         self.g("fetch", "-q", "origin")
         code, out = self.run_tool()
         self.assertEqual(code, 0, out)
-        sec = out.split("## Remote branches")[1]
-        self.assertIn("`origin/same-file`: `src/small.rs`", sec)
+        sec = out.split("## Branches")[1]
+        self.assertIn("remote `origin/same-file`: `src/small.rs`", sec)
+        self.assertIn("Examined 0 local and 2 remote branch(es)", sec)
         self.assertNotIn("elsewhere", sec)
         self.assertNotIn("origin/work", sec)
         self.assertNotIn("origin/main`", sec)
+
+    def test_local_branch_listed_and_dedup_against_upstream(self):
+        self.g("branch", "-q", "unpushed", "origin/main")
+        self.g("checkout", "-q", "unpushed")
+        self.put("src/small.rs", lines(12))
+        self.commit("local only")
+        self.g("checkout", "-q", "work")
+        self.other_branch("same-file", "src/small.rs")
+        self.g("branch", "-q", "--track", "same-file", "origin/same-file")  # local == its upstream
+        self.put("src/small.rs", lines(11))
+        self.commit("mine")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        sec = out.split("## Branches")[1]
+        self.assertIn("local `unpushed`: `src/small.rs`", sec)
+        self.assertIn("remote `origin/same-file`", sec)
+        self.assertNotIn("local `same-file`", sec)
+        self.assertIn("Examined 1 local and 1 remote", sec)
 
     def test_unrelated_history_branch_is_unchecked(self):
         self.put("src/small.rs", lines(11))
@@ -228,7 +275,7 @@ class Branches(Repo):
         self.g("fetch", "-q", "origin")
         code, out = self.run_tool()
         self.assertEqual(code, 2)
-        self.assertIn("`origin/orph`", out.split("UNCHECKED")[1])
+        self.assertIn("`remote origin/orph`", out.split("UNCHECKED")[1])
 
 
 class Failure(Repo):
@@ -280,7 +327,7 @@ class Adversarial(Repo):
         self.g("fetch", "-q", "origin")
         code, out = self.run_tool()
         self.assertEqual(code, 0, out)
-        self.assertIn("`origin/editor`: `src/small.rs`", out.split("## Remote branches")[1])
+        self.assertIn("`origin/editor`: `src/small.rs`", out.split("## Branches")[1])
 
     def test_injected_exception_is_unchecked_exit_2(self):
         import contextlib
