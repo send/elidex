@@ -378,7 +378,12 @@ mod tests {
                 .get::<&elidex_ecs::Attributes>(entity)
                 .map(|a| {
                     a.iter()
-                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .map(|(k, v)| {
+                            (
+                                k.to_string(),
+                                v.as_scalar().expect("scalar fixture").to_owned(),
+                            )
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -431,8 +436,8 @@ mod tests {
 
         let a = find_tag(dom, doc, "a").expect("a");
         let attrs = dom.world().get::<&Attributes>(a).unwrap();
-        assert_eq!(attrs.get("href"), Some("https://example.com"));
-        assert_eq!(attrs.get("class"), Some("link"));
+        assert_eq!(attrs.get("href"), Some(&"https://example.com".into()));
+        assert_eq!(attrs.get("class"), Some(&"link".into()));
     }
 
     #[test]
@@ -451,7 +456,7 @@ mod tests {
             "InlineStyle must not be attached at parse time"
         );
         let attrs = dom.world().get::<&Attributes>(div).unwrap();
-        assert_eq!(attrs.get("style"), Some("color: red; margin: 10px"));
+        assert_eq!(attrs.get("style"), Some(&"color: red; margin: 10px".into()));
     }
 
     #[test]
@@ -493,8 +498,8 @@ mod tests {
         assert!(dom.world().get::<&InlineStyle>(img).is_err());
         // Attributes are still preserved.
         let attrs = dom.world().get::<&Attributes>(img).unwrap();
-        assert_eq!(attrs.get("width"), Some("100"));
-        assert_eq!(attrs.get("height"), Some("50"));
+        assert_eq!(attrs.get("width"), Some(&"100".into()));
+        assert_eq!(attrs.get("height"), Some(&"50".into()));
     }
 
     #[test]
@@ -601,7 +606,7 @@ mod tests {
         // style attribute preserved verbatim in Attributes; no eager
         // `InlineStyle` component (lazy CSSOM materialization).
         let attrs = dom.world().get::<&Attributes>(div).unwrap();
-        assert_eq!(attrs.get("style"), Some("color: red"));
+        assert_eq!(attrs.get("style"), Some(&"color: red".into()));
         assert!(dom.world().get::<&InlineStyle>(div).is_err());
     }
 
@@ -616,7 +621,7 @@ mod tests {
 
         let img = find_tag(dom, doc, "img").expect("img");
         let attrs = dom.world().get::<&Attributes>(img).unwrap();
-        assert_eq!(attrs.get("style"), Some("width: 200px"));
+        assert_eq!(attrs.get("style"), Some(&"width: 200px".into()));
         assert!(dom.world().get::<&InlineStyle>(img).is_err());
     }
 

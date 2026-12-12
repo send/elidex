@@ -728,7 +728,7 @@ fn lazy_iframe_srcdoc_change_while_offscreen_re_defers() {
             .get::<&elidex_ecs::IframeData>(f)
             .ok()
             .and_then(|d| d.srcdoc.clone()),
-        Some("<p>v2</p>".to_string()),
+        Some("<p>v2</p>".into()),
         "the srcdoc attribute change must re-derive IframeData to v2 (read by the later lazy load)"
     );
     assert!(

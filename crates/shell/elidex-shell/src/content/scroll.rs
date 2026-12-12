@@ -267,7 +267,7 @@ fn find_indicated_element(dom: &EcsDom, root: Entity, fragment: &str) -> Option<
             && dom
                 .world()
                 .get::<&Attributes>(entity)
-                .is_ok_and(|a| a.get("name") == Some(fragment));
+                .is_ok_and(|a| a.get("name").is_some_and(|name| name == fragment));
         if is_named_anchor {
             result = Some(entity);
             return false;

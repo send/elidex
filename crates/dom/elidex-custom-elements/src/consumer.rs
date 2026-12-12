@@ -62,6 +62,7 @@ use std::sync::{Arc, Mutex};
 use elidex_ecs::{
     AdoptedContents, CloneScope, EcsDom, Entity, MutationEvent, TemplateContentsWalk,
 };
+use elidex_plugin::DomString;
 
 use crate::reaction::CustomElementReaction;
 use crate::registry::CustomElementRegistry;
@@ -266,8 +267,8 @@ impl CustomElementReactionConsumer {
         &mut self,
         node: Entity,
         name: &str,
-        old_value: Option<&str>,
-        new_value: Option<&str>,
+        old_value: Option<&DomString>,
+        new_value: Option<&DomString>,
         dom: &EcsDom,
     ) {
         // Single-homed classification (H1): shared with the record leg.
@@ -371,8 +372,8 @@ pub fn classify_disconnected_subtree(
 pub fn classify_attribute_change(
     entity: Entity,
     name: &str,
-    old_value: Option<&str>,
-    new_value: Option<&str>,
+    old_value: Option<&DomString>,
+    new_value: Option<&DomString>,
     dom: &EcsDom,
     registry: &CustomElementRegistry,
 ) -> Option<CustomElementReaction> {
@@ -387,8 +388,8 @@ pub fn classify_attribute_change(
     Some(CustomElementReaction::AttributeChanged {
         entity,
         name: name.to_string(),
-        old_value: old_value.map(str::to_owned),
-        new_value: new_value.map(str::to_owned),
+        old_value: old_value.cloned(),
+        new_value: new_value.cloned(),
     })
 }
 

@@ -1939,6 +1939,7 @@ name = "elidex-custom-elements"
 version = "0.1.0"
 dependencies = [
  "elidex-ecs",
+ "elidex-plugin",
  "hecs",
 ]
 

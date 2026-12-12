@@ -117,16 +117,12 @@ impl VmInner {
                             .world()
                             .get::<&elidex_ecs::Attributes>(record.target)
                             .ok()
-                            .and_then(|attrs| attrs.get(name).map(str::to_owned));
+                            .and_then(|attrs| attrs.get(name).cloned());
                         if let Some(reaction) = elidex_custom_elements::classify_attribute_change(
                             record.target,
                             name,
-                            record
-                                .old_value
-                                .as_ref()
-                                .map(elidex_plugin::DomString::to_scalar)
-                                .as_deref(),
-                            new_value.as_deref(),
+                            record.old_value.as_ref(),
+                            new_value.as_ref(),
                             dom,
                             &registry,
                         ) {

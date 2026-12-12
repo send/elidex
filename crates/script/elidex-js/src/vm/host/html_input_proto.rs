@@ -9,8 +9,8 @@
 //! ## Members installed
 //!
 //! Reflected DOMString: name / accept / alt / autocomplete /
-//! dirName / formAction / formEnctype / formMethod / formTarget /
-//! max / min / pattern / placeholder / step / src.
+//! dirName / formEnctype / formMethod / formTarget /
+//! max / min / pattern / placeholder / step. Reflected USVString: formAction / src.
 //!
 //! Reflected boolean: disabled / multiple / readOnly / required /
 //! autofocus / formNoValidate.
@@ -438,9 +438,9 @@ macro_rules! input_string_attr {
                 return Ok(JsValue::String(empty));
             };
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -456,8 +456,8 @@ macro_rules! input_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
@@ -483,7 +483,8 @@ input_string_attr!(
     "dirname",
     "dirName"
 );
-input_string_attr!(
+super::element_attrs::usv_string_attr!(
+    require_input_receiver,
     native_input_get_form_action,
     native_input_set_form_action,
     "formaction",
@@ -511,7 +512,13 @@ input_string_attr!(
     "placeholder"
 );
 input_string_attr!(native_input_get_step, native_input_set_step, "step", "step");
-input_string_attr!(native_input_get_src, native_input_set_src, "src", "src");
+super::element_attrs::usv_string_attr!(
+    require_input_receiver,
+    native_input_get_src,
+    native_input_set_src,
+    "src",
+    "src"
+);
 
 macro_rules! input_bool_attr {
     ($get:ident, $set:ident, $attr:expr, $label:expr) => {
@@ -665,8 +672,9 @@ fn long_get_with_default(
         .host()
         .dom()
         .get_attribute(entity, attr)
-        .and_then(|s| s.parse::<i32>().ok())
-        .unwrap_or(default);
+        .map_or(default, |s| {
+            elidex_form::reflected_nonnegative(Some(&s.to_scalar()), default)
+        });
     Ok(JsValue::Number(f64::from(v)))
 }
 
@@ -682,7 +690,7 @@ fn long_set(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
-    super::element_attrs::attr_set(ctx, entity, attr, &n.to_string());
+    super::element_attrs::attr_set(ctx, entity, attr, n.to_string());
     Ok(JsValue::Undefined)
 }
 
@@ -774,7 +782,12 @@ fn native_input_get_size(
     };
     let raw = ctx.host().dom().get_attribute(entity, "size");
     Ok(JsValue::Number(f64::from(
-        elidex_form::parse_positive_with_fallback(raw.as_deref(), 20),
+        elidex_form::parse_positive_with_fallback(
+            raw.as_ref()
+                .map(elidex_plugin::DomString::to_scalar)
+                .as_deref(),
+            20,
+        ),
     )))
 }
 
@@ -842,6 +855,8 @@ fn native_input_get_type(
         .host()
         .dom()
         .get_attribute(entity, "type")
+        .as_ref()
+        .and_then(elidex_plugin::DomString::as_scalar)
         .unwrap_or_default()
         .to_ascii_lowercase();
     let canonical = if KNOWN_INPUT_TYPES.contains(&raw.as_str()) {
@@ -865,11 +880,11 @@ fn native_input_set_type(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
+    let s = ctx.vm.strings.dom_string(sid);
     // Write the type attribute; the form reconciler handles value-mode migration,
     // kind changes, value sanitization and selection transitions (HTML §4.10.5).
     // The missing radio-group update is tracked by #11-input-type-change-radio-group.
-    super::element_attrs::attr_set(ctx, entity, "type", &s);
+    super::element_attrs::attr_set(ctx, entity, "type", s);
     Ok(JsValue::Undefined)
 }
 

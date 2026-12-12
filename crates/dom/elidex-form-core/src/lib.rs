@@ -49,8 +49,10 @@ pub use value_mode::{ValueMode, ValueSetAction};
 // root so unqualified and `crate::compile_pattern_regex` paths keep resolving
 // after the `reflect` split.
 pub(crate) use reflect::compile_pattern_regex;
+use reflect::integer_input;
 
 use elidex_ecs::Attributes;
+use elidex_plugin::DomString;
 use std::sync::Arc;
 
 /// The kind of form control represented by an element.
@@ -391,7 +393,7 @@ pub struct FormControlState {
     /// Number of visible columns (textarea only, default 20 per HTML spec §4.10.11).
     pub cols: u32,
     /// The `name` attribute value (used for radio group association and form data).
-    pub name: String,
+    pub name: DomString,
     /// Default value (for form reset).
     pub default_value: elidex_plugin::DomString,
     /// Whether the user has modified the value (dirty flag).
@@ -407,7 +409,7 @@ pub struct FormControlState {
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
     /// The `form` attribute value (associates control with a form by ID).
-    pub form_owner: Option<String>,
+    pub form_owner: Option<DomString>,
     /// Whether the control has the `autofocus` attribute.
     pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
@@ -471,7 +473,7 @@ impl Default for FormControlState {
             readonly: false,
             rows: 0,
             cols: 0,
-            name: String::new(),
+            name: DomString::default(),
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
@@ -720,7 +722,7 @@ impl FormControlState {
     /// sanitizes at step 6
     /// ([`sanitize_for_type_change`], which
     /// settles under the new kind), so this sets the raw value only.
-    pub fn set_value_from_content_attr(&mut self, content: String) {
+    pub fn set_value_from_content_attr(&mut self, content: impl Into<DomString>) {
         let content = content.into();
         self.default_value.clone_from(&content);
         self.value = content;
@@ -849,7 +851,7 @@ impl FormControlState {
             "select" => Some(Self::from_select_element(attrs)),
             "output" => Some(Self {
                 kind: FormControlKind::Output,
-                name: attrs.get("name").unwrap_or("").to_string(),
+                name: attrs.get("name").cloned().unwrap_or_default(),
                 ..Self::default()
             }),
             "meter" => Some(Self {
@@ -867,43 +869,53 @@ impl FormControlState {
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
-            .unwrap_or(FormControlKind::TextInput);
-        let value = attrs.get("value").unwrap_or_default().to_owned();
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "input",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::TextInput);
+        let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
-        let char_count = value.chars().count();
+        // The regex backend accepts scalar text. Keep this projection local
+        // to the constraint cache, never the reflected content attribute.
+        let pattern = attrs.get("pattern").map(|v| v.to_scalar().into_owned());
         let mut state = Self {
             kind,
             // HTML §4.10.20: "The initial state must consist of a text entry
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: value.clone().into(),
-            char_count,
-            value: value.into(),
+            default_value: value.clone(),
+            value,
             checked,
             default_checked: checked,
-            size: input_visible_size(attrs.get("size")),
+            size: input_visible_size(integer_input(attrs, "size").as_deref()),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
-            pattern: attrs.get("pattern").map(String::from),
-            cached_pattern_regex: attrs.get("pattern").map(compile_pattern_regex),
-            form_owner: attrs.get("form").map(String::from),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
+            cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
+            pattern,
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
-            autocomplete: attrs.get("autocomplete").unwrap_or("").to_string(),
+            autocomplete: attrs
+                .get("autocomplete")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
             // `multiple` drives the Email-state value sanitization mode
             // (§4.10.5.1.5) as well as `<select multiple>`, so it must be
             // read at parse time for the sanitize call below to pick the
             // comma-list algorithm for `<input type=email multiple>`.
             multiple: attrs.contains("multiple"),
-            min: attrs.get("min").map(String::from),
-            max: attrs.get("max").map(String::from),
-            step: attrs.get("step").map(String::from),
+            min: attrs.get("min").map(|v| v.to_scalar().into_owned()),
+            max: attrs.get("max").map(|v| v.to_scalar().into_owned()),
+            step: attrs.get("step").map(|v| v.to_scalar().into_owned()),
             ..Self::default()
         };
         // HTML value sanitization (§4.10.5.1.x) at element creation: the
@@ -925,14 +937,17 @@ impl FormControlState {
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr("button", attrs.get("type"))
-            .unwrap_or(FormControlKind::SubmitButton);
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "button",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::SubmitButton);
         Self {
             kind,
-            value: attrs.get("value").unwrap_or("").into(),
+            value: attrs.get("value").cloned().unwrap_or_default(),
             disabled,
-            name: attrs.get("name").unwrap_or("").to_string(),
-            form_owner: attrs.get("form").map(String::from),
+            name: attrs.get("name").cloned().unwrap_or_default(),
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }
@@ -944,13 +959,16 @@ impl FormControlState {
             kind: FormControlKind::TextArea,
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            rows: parse_positive_with_fallback(attrs.get("rows"), 2),
-            cols: parse_positive_with_fallback(attrs.get("cols"), 20),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            rows: parse_positive_with_fallback(integer_input(attrs, "rows").as_deref(), 2),
+            cols: parse_positive_with_fallback(integer_input(attrs, "cols").as_deref(), 20),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             ..Self::default()
         }
     }
@@ -959,18 +977,17 @@ impl FormControlState {
     fn from_select_element(attrs: &Attributes) -> Self {
         let multiple = attrs.contains("multiple");
         // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
-        // display size defaults to 4 with multiple and 1 otherwise. Rust parsing
-        // below also rejects " 3" (#11-form-numeric-attr-html-integer-parsing).
+        // display size defaults to 4 with multiple and 1 otherwise.
         let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
             multiple,
-            size: attrs
-                .get("size")
-                .and_then(|v| v.parse().ok())
+            size: integer_input(attrs, "size")
+                .as_deref()
+                .and_then(elidex_plugin::html_integer::parse_html_u32)
                 .unwrap_or(default_size),
             ..Self::default()
         }

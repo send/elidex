@@ -65,7 +65,7 @@ fn e3_set_form_attribute_reflects_form_owner() {
     let (mut dom, e) = setup("input", &[]);
     assert!(dom.set_attribute(e, "form", "login").did_set);
     with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner.as_deref(), Some("login"));
+        assert_eq!(s.form_owner, Some("login".into()));
     });
 }
 
@@ -929,4 +929,38 @@ fn input_visible_size_preserves_positive_values_above_idl_maximum() {
         ),
         (2_147_483_648, 2_147_483_648)
     );
+}
+
+#[test]
+fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
+    let initial = elidex_plugin::DomString::from_units(vec![55, 0xd800, 56]);
+    let updated = elidex_plugin::DomString::from_units(vec![57, 0xdc00]);
+    for (tag, names) in [
+        ("input", &["size", "minlength", "maxlength"][..]),
+        ("textarea", &["rows", "cols", "minlength", "maxlength"][..]),
+        ("select", &["size"][..]),
+    ] {
+        let check = |state: &FormControlState, expected: u32| {
+            if tag == "textarea" {
+                assert_eq!((state.rows, state.cols), (expected, expected));
+            } else {
+                assert_eq!(state.size, expected);
+            }
+            if tag != "select" {
+                let limit = Some(usize::try_from(expected).unwrap());
+                assert_eq!((state.minlength, state.maxlength), (limit, limit));
+            }
+        };
+        let mut attrs = Attributes::default();
+        for &name in names {
+            attrs.set(name, initial.clone());
+        }
+        check(&FormControlState::from_element(tag, &attrs).unwrap(), 7);
+        let (mut dom, e) = setup(tag, &[]);
+        for &name in names {
+            dom.set_attribute(e, name, updated.clone());
+            assert_eq!(dom.get_attribute(e, name), Some(updated.clone()));
+        }
+        with_fcs(&dom, e, |s| check(s, 9));
+    }
 }

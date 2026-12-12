@@ -326,7 +326,14 @@ fn setup_custom_el() -> (EcsDom, elidex_ecs::Entity, CustomElementRegistry) {
 fn classify_attribute_change_one_reaction_observed_none_unobserved() {
     let (dom, el, registry) = setup_custom_el();
     // Observed attribute on a Custom element → exactly one AttributeChanged.
-    match classify_attribute_change(el, "data-x", Some("old"), Some("new"), &dom, &registry) {
+    match classify_attribute_change(
+        el,
+        "data-x",
+        Some(&"old".into()),
+        Some(&"new".into()),
+        &dom,
+        &registry,
+    ) {
         Some(CustomElementReaction::AttributeChanged {
             entity,
             name,
@@ -335,13 +342,15 @@ fn classify_attribute_change_one_reaction_observed_none_unobserved() {
         }) => {
             assert_eq!(entity, el);
             assert_eq!(name, "data-x");
-            assert_eq!(old_value.as_deref(), Some("old"));
-            assert_eq!(new_value.as_deref(), Some("new"));
+            assert_eq!(old_value, Some("old".into()));
+            assert_eq!(new_value, Some("new".into()));
         }
         other => panic!("expected one AttributeChanged, got {other:?}"),
     }
     // Unobserved attribute → no reaction (observedAttributes gate).
-    assert!(classify_attribute_change(el, "data-y", None, Some("v"), &dom, &registry).is_none());
+    assert!(
+        classify_attribute_change(el, "data-y", None, Some(&"v".into()), &dom, &registry).is_none()
+    );
 }
 
 #[test]
@@ -375,8 +384,8 @@ fn event_leg_and_record_leg_share_one_classification() {
         &elidex_ecs::MutationEvent::AttributeChange {
             node: el,
             name: "data-x",
-            old_value: Some("old"),
-            new_value: Some("new"),
+            old_value: Some(&"old".into()),
+            new_value: Some(&"new".into()),
         },
         &mut dom,
     );
@@ -385,7 +394,14 @@ fn event_leg_and_record_leg_share_one_classification() {
     // Record leg: the shared classification function directly.
     let record_leg = {
         let reg = registry.lock().unwrap();
-        classify_attribute_change(el, "data-x", Some("old"), Some("new"), &dom, &reg)
+        classify_attribute_change(
+            el,
+            "data-x",
+            Some(&"old".into()),
+            Some(&"new".into()),
+            &dom,
+            &reg,
+        )
     };
 
     assert_eq!(

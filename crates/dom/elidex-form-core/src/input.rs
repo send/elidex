@@ -734,7 +734,7 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
     if !input_list_applies_to_type(dom, input_entity) {
         return None;
     }
-    let list_id: String = {
+    let list_id = {
         let attrs = dom.world().get::<&Attributes>(input_entity).ok()?;
         let v = attrs.get("list")?;
         if v.is_empty() {
@@ -745,12 +745,12 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
 
     // `traverse_descendants` skips `root` itself; check explicitly.
     let root = dom.find_tree_root(input_entity);
-    if matches_datalist_with_id(dom, root, list_id.as_str()) {
+    if matches_datalist_with_id(dom, root, &list_id) {
         return Some(root);
     }
     let mut candidate = None;
     dom.traverse_descendants(root, |entity| {
-        if matches_datalist_with_id(dom, entity, list_id.as_str()) {
+        if matches_datalist_with_id(dom, entity, &list_id) {
             candidate = Some(entity);
             return false;
         }
@@ -759,7 +759,7 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
     candidate
 }
 
-fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &str) -> bool {
+fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
     // Tag name is the cheapest discriminator (this runs on every descendant
     // of the tree walk), so check it first and reject non-`<datalist>` nodes
     // before the namespace lookup.
@@ -797,7 +797,10 @@ fn input_list_applies_to_type(dom: &EcsDom, input_entity: Entity) -> bool {
     let Ok(attrs) = dom.world().get::<&Attributes>(input_entity) else {
         return true;
     };
-    let type_str = attrs.get("type").unwrap_or("text");
+    let type_str = attrs
+        .get("type")
+        .and_then(elidex_plugin::DomString::as_scalar)
+        .unwrap_or("text");
     !matches!(
         type_str.to_ascii_lowercase().as_str(),
         "hidden"

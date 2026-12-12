@@ -189,7 +189,7 @@ fn check_required(validity: &mut ValidityState, state: &FormControlState) {
     // Disabled inputs are immutable (§4.10.5). This check alone would report
     // them missing (#11-validity-state-barred-controls-report-defaults).
     if state.required && state.value.is_empty() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: value_missing (required)");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
     }
 }
@@ -202,7 +202,7 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
         // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
         // A script assignment can also set dirty_value (#11-form-length-user-edit).
         if state.dirty_value && !state.value.is_empty() && char_count < min {
-            tracing::debug!(kind = ?state.kind, name = %state.name, minlength = min, char_count, "validation: too_short");
+            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
@@ -229,7 +229,7 @@ fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
         // Valid cached regex.
         Some(Some(re)) => {
             if !re.is_match(&state.value()) {
-                tracing::debug!(kind = ?state.kind, name = %state.name, pattern = ?state.pattern, value_len = state.value().len(), "validation: pattern_mismatch");
+                tracing::debug!(kind = ?state.kind, name = ?state.name, pattern = ?state.pattern, value_len = state.value().len(), "validation: pattern_mismatch");
                 validity.pattern_mismatch = true;
             }
         }
@@ -246,7 +246,7 @@ fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
 /// the error case).  An empty value is never bad input.
 fn check_bad_input(validity: &mut ValidityState, state: &FormControlState) {
     if !state.value.is_empty() && convert_value_to_number(state).is_none() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: bad_input");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: bad_input");
         validity.bad_input = true;
     }
 }
@@ -259,7 +259,7 @@ fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
         return;
     }
     if !email_regex().is_match(&state.value()) {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: email type_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: email type_mismatch");
         validity.type_mismatch = true;
     }
 }
@@ -274,12 +274,12 @@ fn check_url_type(validity: &mut ValidityState, state: &FormControlState) {
         return;
     }
     if state.value().len() > MAX_URL_INPUT_LENGTH {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch (too long)");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: url type_mismatch (too long)");
         validity.type_mismatch = true;
         return;
     }
     if url::Url::parse(&state.value()).is_err() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: url type_mismatch");
         validity.type_mismatch = true;
     }
 }
@@ -378,7 +378,7 @@ fn check_step(validity: &mut ValidityState, state: &FormControlState) {
         return;
     };
     if !is_step_aligned(val, step_base(state), step) {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: step_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: step_mismatch");
         validity.step_mismatch = true;
     }
 }

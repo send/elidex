@@ -173,8 +173,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
             // the modal marker, sets returnValue); we fire the `close` event
             // here (close-the-dialog step 13) iff the dialog was open —
             // mirroring the `reset_form` precedent (caller fires the event).
-            if elidex_dom_api::close_the_dialog(&mut state.pipeline.dom, subject, result.as_deref())
-            {
+            if elidex_dom_api::close_the_dialog(&mut state.pipeline.dom, subject, result.as_ref()) {
                 let mut close_event = DispatchEvent::new("close", subject);
                 close_event.bubbles = false;
                 close_event.cancelable = false;

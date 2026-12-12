@@ -5,6 +5,7 @@
 //! WHATWG DOM specification's live collection semantics.
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_plugin::DomString;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -18,9 +19,9 @@ pub enum CollectionFilter {
     ByTagName(String),
     /// Match elements that have *all* of the given class names.
     /// An empty vec always produces an empty result (WHATWG spec).
-    ByClassNames(Vec<String>),
+    ByClassNames(Vec<DomString>),
     /// Match elements whose `name` attribute equals the given value.
-    ByName(String),
+    ByName(DomString),
     /// Match `<img>` elements.
     Images,
     /// Match `<form>` elements.
@@ -69,6 +70,16 @@ pub enum CollectionFilter {
     TableRows,
 }
 
+impl CollectionFilter {
+    /// DOM §4.4 #concept-getelementsbyclassname steps 1–3. Split the class
+    /// names on ASCII whitespace. An empty list matches nothing.
+    /// Otherwise a descendant must have every listed class.
+    #[must_use]
+    pub fn by_class_names(names: &DomString) -> Self {
+        Self::ByClassNames(names.ascii_whitespace_tokens().collect())
+    }
+}
+
 /// Whether the collection behaves as an `HTMLCollection` or a `NodeList`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectionKind {
@@ -109,7 +120,7 @@ impl LiveCollection {
             return None;
         }
         let matches =
-            |value: Option<&str>| value.is_some_and(|s| s.encode_utf16().eq(key.iter().copied()));
+            |value: Option<&DomString>| value.is_some_and(|s| s.units().eq(key.iter().copied()));
         self.snapshot(dom).iter().copied().find(|&element| {
             dom.with_attribute(element, "id", matches)
                 || (dom.is_html_namespace(element) && dom.with_attribute(element, "name", matches))
@@ -350,7 +361,7 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
     }
     // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
     // selects. Step 6 selects the first enabled option when none is selected
-    // and display size is 1. HTML parses "0" as 0 and " 3" as 3. Both become 1
+    // and display size is 1. HTML parses "0" as 0. It becomes 1
     // here, incorrectly enabling the fallback (#11-form-numeric-attr-html-integer-parsing).
     let multiple = dom
         .world()
@@ -363,7 +374,10 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         .world()
         .get::<&Attributes>(root)
         .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
+        .and_then(|a| {
+            a.get("size")
+                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
+        })
         .filter(|&n| n > 0)
         .unwrap_or(1);
     if display_size > 1 {
@@ -450,15 +464,9 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                     let Some(class_str) = attrs.get("class") else {
                         return false;
                     };
-                    // Iterator-based containment check — re-splits
-                    // `class_str` per needle, but avoids the per-entity
-                    // `Vec<&str>` allocation a `.collect()` would pay
-                    // on every visited descendant.
-                    names.iter().all(|name| {
-                        class_str
-                            .split_ascii_whitespace()
-                            .any(|tok| tok == name.as_str())
-                    })
+                    names
+                        .iter()
+                        .all(|name| class_str.contains_ascii_token(name))
                 }
                 Err(_) => false,
             }
@@ -470,7 +478,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                 return false;
             }
             match dom.world().get::<&Attributes>(entity) {
-                Ok(attrs) => attrs.get("name") == Some(name.as_str()),
+                Ok(attrs) => attrs.get("name") == Some(name),
                 Err(_) => false,
             }
         }

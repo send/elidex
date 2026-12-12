@@ -8,14 +8,10 @@ use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TagType, 
 use std::collections::BTreeMap;
 
 /// Collect an element's attributes as an order-independent name→value map.
-fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<String, String> {
+fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<String, elidex_plugin::DomString> {
     dom.world()
         .get::<&Attributes>(e)
-        .map(|a| {
-            a.iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect()
-        })
+        .map(|a| a.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
         .unwrap_or_default()
 }
 
@@ -27,7 +23,7 @@ type NodeSig = (
     Option<Vec<u16>>,    // TextContent
     Option<Vec<u16>>,    // CommentData
     Option<DocTypeData>, // DocTypeData
-    BTreeMap<String, String>,
+    BTreeMap<String, elidex_plugin::DomString>,
 );
 
 fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
@@ -750,7 +746,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
         "InlineStyle is not parser-derived (lazy CSSOM materialization)"
     );
     let attrs = dom.world().get::<&Attributes>(my_el).unwrap();
-    assert_eq!(attrs.get("style"), Some("color: red"));
+    assert_eq!(attrs.get("style"), Some(&"color: red".into()));
 }
 
 #[test]

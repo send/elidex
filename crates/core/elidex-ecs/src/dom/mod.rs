@@ -414,7 +414,7 @@ impl EcsDom {
         for _ in 0..=MAX_ANCESTOR_DEPTH {
             let Some(node) = current else { break };
             let editable = self.with_attribute(node, "contenteditable", |raw| {
-                let value = raw?;
+                let value = raw?.as_scalar()?;
                 if value.is_empty()
                     || value.eq_ignore_ascii_case("true")
                     || value.eq_ignore_ascii_case("plaintext-only")

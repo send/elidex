@@ -14,7 +14,7 @@ pub use elidex_dom_api::element::is_option_disabled;
 /// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
 /// Step 1 excludes multiple selects. Step 6 requires display size 1.
-/// HTML parses "0" as 0 and " 3" as 3. Both become 1 here, incorrectly
+/// HTML parses "0" as 0. It becomes 1 here, incorrectly
 /// enabling the fallback (`#11-form-numeric-attr-html-integer-parsing`).
 #[must_use]
 pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
@@ -29,7 +29,10 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
         .world()
         .get::<&Attributes>(select)
         .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
+        .and_then(|a| {
+            a.get("size")
+                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
+        })
         .filter(|&n| n > 0)
         .unwrap_or(1);
     display_size <= 1
@@ -78,7 +81,7 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
         if let Some(v) = attrs.get("value") {
-            return v.into();
+            return v.clone();
         }
     }
     option_text(dom, option)
@@ -237,13 +240,16 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
             try_mark_selected(&options, &mut selected_index);
         } else if dom.has_tag(c, "optgroup") {
             // Read attributes once per optgroup (L5).
-            let (group_label, group_disabled) = dom
-                .world()
-                .get::<&Attributes>(c)
-                .ok()
-                .map_or((None, false), |a| {
-                    (a.get("label").map(String::from), a.contains("disabled"))
-                });
+            let (group_label, group_disabled) =
+                dom.world()
+                    .get::<&Attributes>(c)
+                    .ok()
+                    .map_or((None, false), |a| {
+                        (
+                            a.get("label").map(|v| v.to_scalar().into_owned()),
+                            a.contains("disabled"),
+                        )
+                    });
 
             let mut opt_child = dom.get_first_child(c);
             while let Some(oc) = opt_child {
@@ -313,7 +319,9 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
 fn display_label(dom: &EcsDom, option: Entity) -> String {
     dom.get_attribute(option, "label")
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| html_aware_text(dom, option, true).to_scalar().into_owned())
+        .unwrap_or_else(|| html_aware_text(dom, option, true))
+        .to_scalar()
+        .into_owned()
 }
 
 /// Attribute inputs of display_label and the HTML-aware text traversal below.
@@ -386,7 +394,9 @@ fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString
             Some("img") if dom.is_html_namespace(node) => {
                 if include_alt {
                     if let Ok(attrs) = dom.world().get::<&Attributes>(node) {
-                        units.extend(attrs.get("alt").unwrap_or_default().encode_utf16());
+                        if let Some(alt) = attrs.get("alt") {
+                            units.extend(alt.units());
+                        }
                     }
                 }
                 true

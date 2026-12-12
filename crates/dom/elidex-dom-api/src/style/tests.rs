@@ -25,7 +25,7 @@ fn registered_transition_priority_and_removal_use_all_four_members() {
     assert_eq!(removed, JsValue::String("initial".into()));
     assert_eq!(
         dom.world().get::<&Attributes>(elem).unwrap().get("style"),
-        Some("color: #ff0000")
+        Some(&"color: #ff0000".into())
     );
 }
 
@@ -97,7 +97,10 @@ fn set_property_with_important_priority_round_trips_to_attribute() {
     assert_eq!(value, JsValue::String("#ff0000".into()));
 
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
-    assert_eq!(attrs.get("style"), Some("color: #ff0000 !important"));
+    assert_eq!(
+        attrs.get("style"),
+        Some(&"color: #ff0000 !important".into())
+    );
 }
 
 #[test]
@@ -187,7 +190,7 @@ fn parser_important_survives_unrelated_mutation() {
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
     assert_eq!(
         attrs.get("style"),
-        Some("color: #ff0000 !important; width: 10px")
+        Some(&"color: #ff0000 !important; width: 10px".into())
     );
 }
 

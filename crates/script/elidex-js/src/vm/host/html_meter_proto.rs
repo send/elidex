@@ -90,7 +90,7 @@ fn read_attr_raw(ctx: &mut NativeContext<'_>, entity: Entity, name: &str) -> Opt
         .world()
         .get::<&Attributes>(entity)
         .ok()
-        .and_then(|a| a.get(name).map(str::to_owned))
+        .and_then(|a| a.get(name).map(|v| v.to_scalar().into_owned()))
 }
 
 /// Compute the actual min / max pair per HTML §4.10.15:

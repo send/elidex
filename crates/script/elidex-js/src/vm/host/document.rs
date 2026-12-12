@@ -201,16 +201,11 @@ pub(super) fn native_document_get_elements_by_class_name(
     let Some(doc) = document_receiver(ctx, this, "getElementsByClassName")? else {
         return Ok(JsValue::Null);
     };
-    let class_str = coerce_first_arg_to_string(ctx, args)?;
-    // DOM §4.4 parses classNames with the ordered set parser (DOM §1.2).
-    // Split on ASCII whitespace so NBSP stays within a class name.
-    let class_names: Vec<String> = class_str
-        .split_ascii_whitespace()
-        .map(str::to_owned)
-        .collect();
+    let sid = coerce_first_arg_to_string_id(ctx, args)?;
+    let filter = elidex_dom_api::CollectionFilter::by_class_names(&ctx.vm.strings.dom_string(sid));
     let id = ctx.vm.alloc_collection(elidex_dom_api::LiveCollection::new(
         doc,
-        elidex_dom_api::CollectionFilter::ByClassNames(class_names),
+        filter,
         elidex_dom_api::CollectionKind::HtmlCollection,
     ));
     Ok(JsValue::Object(id))
@@ -227,7 +222,8 @@ pub(super) fn native_document_get_elements_by_name(
     let Some(doc) = document_receiver(ctx, this, "getElementsByName")? else {
         return Ok(JsValue::Null);
     };
-    let name = coerce_first_arg_to_string(ctx, args)?;
+    let sid = coerce_first_arg_to_string_id(ctx, args)?;
+    let name = ctx.vm.strings.dom_string(sid);
     let id = ctx.vm.alloc_collection(elidex_dom_api::LiveCollection::new(
         doc,
         elidex_dom_api::CollectionFilter::ByName(name),

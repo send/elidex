@@ -4,6 +4,8 @@ use elidex_ecs::{
     Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
+use elidex_plugin::DomString;
+
 use super::traverse::{is_root_element, is_type_endpoint, prev_element_sibling};
 use super::types::{AttributeMatcher, PseudoClass, SelectorComponent};
 
@@ -87,17 +89,14 @@ fn match_simple(
             .world()
             .get::<&TagType>(entity)
             .is_ok_and(|t| t.0 == *tag),
-        SelectorComponent::Class(class) => {
-            dom.world().get::<&Attributes>(entity).is_ok_and(|attrs| {
-                attrs
-                    .get("class")
-                    .is_some_and(|c| c.split_whitespace().any(|w| w == class.as_str()))
-            })
-        }
+        SelectorComponent::Class(class) => dom
+            .world()
+            .get::<&Attributes>(entity)
+            .is_ok_and(|attrs| attrs.get("class").is_some_and(|c| has_word(c, class))),
         SelectorComponent::Id(id) => dom
             .world()
             .get::<&Attributes>(entity)
-            .is_ok_and(|attrs| attrs.get("id") == Some(id.as_str())),
+            .is_ok_and(|attrs| attrs.get("id").is_some_and(|v| v == id.as_str())),
         SelectorComponent::PseudoClass(pseudo) => match_pseudo_class(*pseudo, entity, dom),
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)
@@ -364,11 +363,11 @@ fn is_checkable_element(entity: Entity, dom: &EcsDom) -> bool {
     if tag.0 != "input" {
         return false;
     }
-    dom.world()
-        .get::<&Attributes>(entity)
-        .ok()
-        .map(|a| a.get("type").unwrap_or("text").to_ascii_lowercase())
-        .is_some_and(|t| matches!(t.as_str(), "checkbox" | "radio"))
+    dom.world().get::<&Attributes>(entity).is_ok_and(|a| {
+        a.get("type")
+            .and_then(DomString::as_scalar)
+            .is_some_and(|t| t.eq_ignore_ascii_case("checkbox") || t.eq_ignore_ascii_case("radio"))
+    })
 }
 
 /// Filter by the input types and element names listed for `:indeterminate` in HTML §4.16.3.
@@ -390,11 +389,37 @@ fn is_disableable_element(entity: Entity, dom: &EcsDom) -> bool {
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "button" | "textarea" | "select"))
 }
 
-/// Check if an attribute value matches the given matcher.
-fn match_attribute(matcher: &AttributeMatcher, value: &str) -> bool {
+fn has_word(value: &DomString, word: &str) -> bool {
+    if let Some(s) = value.as_scalar() {
+        return s.split_ascii_whitespace().any(|part| part == word);
+    }
+    value.ascii_whitespace_tokens().any(|part| part == word)
+}
+
+/// Keep the scalar fast path. An isolated unit cannot equal any scalar
+/// selector character, but other parts of the value can still match.
+fn match_attribute(matcher: &AttributeMatcher, value: &DomString) -> bool {
+    let Some(value) = value.as_scalar() else {
+        let units: Vec<_> = value.units().collect();
+        return match matcher {
+            AttributeMatcher::Exact(_) => false,
+            AttributeMatcher::Includes(word) => has_word(value, word),
+            AttributeMatcher::DashMatch(p) => {
+                units.starts_with(&p.encode_utf16().chain([45]).collect::<Vec<_>>())
+            }
+            AttributeMatcher::Prefix(p) => units.starts_with(&p.encode_utf16().collect::<Vec<_>>()),
+            AttributeMatcher::Suffix(s) => units.ends_with(&s.encode_utf16().collect::<Vec<_>>()),
+            AttributeMatcher::Substring(s) => {
+                let needle: Vec<_> = s.encode_utf16().collect();
+                needle.is_empty() || units.windows(needle.len()).any(|part| part == needle)
+            }
+        };
+    };
     match matcher {
         AttributeMatcher::Exact(expected) => value == expected.as_str(),
-        AttributeMatcher::Includes(word) => value.split_whitespace().any(|w| w == word.as_str()),
+        AttributeMatcher::Includes(word) => {
+            value.split_ascii_whitespace().any(|w| w == word.as_str())
+        }
         AttributeMatcher::DashMatch(prefix) => {
             value == prefix.as_str()
                 || (value.starts_with(prefix.as_str())

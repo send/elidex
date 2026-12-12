@@ -140,7 +140,11 @@ pub(crate) fn emit_form_control(
             if ctx.dom.has_tag(entity, "input") {
                 ctx.dom.with_attribute(entity, "value", |value| {
                     let live = fcs.value();
-                    let label = fcs.kind.input_button_label(value).unwrap_or(&live);
+                    let display = value.map(elidex_plugin::DomString::to_scalar);
+                    let label = fcs
+                        .kind
+                        .input_button_label(display.as_deref())
+                        .unwrap_or(&live);
                     emit_button(lb, label, style, fonts, dl);
                 });
             } else {

@@ -233,8 +233,8 @@ mod tests {
             assert!(dom.append_child(root, parent));
             assert!(dom.append_child(parent, child));
             assert!(dom.append_child(parent, target));
-            dom.set_attribute(parent, "style", &format!("--x:{authored}"));
-            dom.set_attribute(child, "style", &format!("--m:{pending}"));
+            dom.set_attribute(parent, "style", format!("--x:{authored}"));
+            dom.set_attribute(child, "style", format!("--m:{pending}"));
             dom.set_attribute(target, "style", "--copy:old; width:var(--copy,7px)");
             let viewport = Size::new(800., 600.);
             elidex_style::resolve_styles(&mut dom, &[], viewport);

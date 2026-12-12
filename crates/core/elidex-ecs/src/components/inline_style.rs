@@ -30,8 +30,7 @@ struct InlineDeclaration {
 /// from `css_text()` after every `el.style.*` mutation, and the cascade
 /// re-parses that attribute — a priority-stripping serialization would
 /// silently demote `!important` inline declarations on the first
-/// unrelated style write. (Not `impl_string_map!`: the value carries the
-/// priority flag, so this is no longer a plain string map.)
+/// unrelated style write.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InlineStyle {
     properties: IndexMap<String, InlineDeclaration>,

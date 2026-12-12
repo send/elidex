@@ -89,6 +89,29 @@ impl DomString {
         }
     }
 
+    /// Split on Infra ASCII whitespace without replacing isolated units.
+    pub fn ascii_whitespace_tokens(&self) -> impl Iterator<Item = Self> + '_ {
+        let (text, units): (&str, &[u16]) = match &self.0 {
+            Storage::Scalar(s) => (s, &[]),
+            Storage::Unpaired(u) => ("", u),
+        };
+        text.split_ascii_whitespace().map(Self::from).chain(
+            units
+                .split(|u| matches!(*u, 9 | 10 | 12 | 13 | 32))
+                .filter(|s| !s.is_empty())
+                .map(|s| Self::from_units(s.to_vec())),
+        )
+    }
+
+    /// Compare a single token without allocating in the scalar case.
+    #[must_use]
+    pub fn contains_ascii_token(&self, token: &Self) -> bool {
+        if let (Some(value), Some(needle)) = (self.as_scalar(), token.as_scalar()) {
+            return value.split_ascii_whitespace().any(|part| part == needle);
+        }
+        self.ascii_whitespace_tokens().any(|part| part == *token)
+    }
+
     /// Infra's strip and collapse ASCII whitespace, preserving other units.
     #[must_use]
     pub fn collapse_ascii_whitespace(&self) -> Self {
@@ -118,9 +141,15 @@ impl DomString {
     }
 }
 
+impl PartialEq<str> for DomString {
+    fn eq(&self, other: &str) -> bool {
+        self.as_scalar() == Some(other)
+    }
+}
+
 impl PartialEq<&str> for DomString {
     fn eq(&self, other: &&str) -> bool {
-        self.units().eq(other.encode_utf16())
+        self == *other
     }
 }
 
@@ -133,6 +162,12 @@ impl Default for DomString {
 impl From<String> for DomString {
     fn from(text: String) -> Self {
         Self(Storage::Scalar(text))
+    }
+}
+
+impl From<&String> for DomString {
+    fn from(text: &String) -> Self {
+        Self::from(text.clone())
     }
 }
 

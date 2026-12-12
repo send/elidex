@@ -48,7 +48,7 @@ pub enum HandlerReconcile {
     Suppressed,
     /// Raw value, gate not firing (step 3.3 onward): compile this source (it
     /// has been taken from the entry).
-    Compile(String),
+    Compile(elidex_plugin::DomString),
 }
 
 /// Decide the arm for handler entry `id` on `entity`, in step order:
@@ -110,12 +110,12 @@ mod tests {
         (dom, el, id)
     }
 
-    fn source_of(dom: &EcsDom, el: Entity, id: ListenerId) -> Option<String> {
+    fn source_of(dom: &EcsDom, el: Entity, id: ListenerId) -> Option<elidex_plugin::DomString> {
         dom.world()
             .get::<&EventListeners>(el)
             .unwrap()
             .uncompiled_source(id)
-            .map(str::to_owned)
+            .cloned()
     }
 
     /// Run the decision with a gate spy returning `verdict`; returns the
@@ -173,12 +173,12 @@ mod tests {
             run(&mut dom, el, id, true),
             (HandlerReconcile::Suppressed, 1)
         );
-        assert_eq!(source_of(&dom, el, id).as_deref(), Some("A"));
+        assert_eq!(source_of(&dom, el, id), Some("A".into()));
         assert_eq!(
             run(&mut dom, el, id, true),
             (HandlerReconcile::Suppressed, 1)
         );
-        assert_eq!(source_of(&dom, el, id).as_deref(), Some("A"));
+        assert_eq!(source_of(&dom, el, id), Some("A".into()));
     }
 
     /// C8f (iv): raw value, gate not firing → compile; the source is taken.
@@ -188,9 +188,30 @@ mod tests {
         with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
         assert_eq!(
             run(&mut dom, el, id, false),
-            (HandlerReconcile::Compile("A".to_owned()), 1)
+            (HandlerReconcile::Compile("A".into()), 1)
         );
         assert_eq!(source_of(&dom, el, id), None);
+    }
+
+    #[test]
+    fn suppression_preserves_code_units_until_compilation() {
+        let (mut dom, el, id) = handler_fixture();
+        let source =
+            elidex_plugin::DomString::from_units(vec![39, 0xd800, 0xd83d, 0xde00, 0xdc00, 39]);
+        with_listeners(&mut dom, el, |l| l.set_uncompiled(id, source.clone()));
+        assert_eq!(
+            run(&mut dom, el, id, true),
+            (HandlerReconcile::Suppressed, 1)
+        );
+        assert_eq!(source_of(&dom, el, id), Some(source.clone()));
+        assert_eq!(
+            run(&mut dom, el, id, false),
+            (HandlerReconcile::Compile(source), 1)
+        );
+        assert_eq!(
+            run(&mut dom, el, id, false),
+            (HandlerReconcile::Unchanged, 0)
+        );
     }
 
     /// C8f (v): an entity with no `EventListeners` component.

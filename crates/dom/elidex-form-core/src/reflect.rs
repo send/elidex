@@ -22,6 +22,15 @@ pub(crate) fn compile_pattern_regex(p: &str) -> Option<Arc<regex::Regex>> {
         .map(Arc::new)
 }
 
+// HTML §2.3.4.2 consumes an ASCII prefix. A later isolated unit ends
+// the digit sequence just like its scalar replacement.
+pub(super) fn integer_input<'a>(
+    attrs: &'a elidex_ecs::Attributes,
+    key: &str,
+) -> Option<std::borrow::Cow<'a, str>> {
+    attrs.get(key).map(elidex_plugin::DomString::to_scalar)
+}
+
 /// HTML §2.3.4.2 rules for parsing non-negative integers. Saturate large
 /// magnitudes so every representable string length can be compared with them.
 #[must_use]
