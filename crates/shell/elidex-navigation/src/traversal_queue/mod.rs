@@ -88,7 +88,7 @@
 //!   **state only**.
 //! - `host.rs` — the [`DrainHost`] contract, and with it the two divergences that
 //!   are properties of the **contract** (the §7.4.3 issue-time hoist at
-//!   [`DrainHost::classify_traversal`], the §7.4.2.2 step-19 suppression
+//!   [`DrainHost::classify_traversal`], the §7.4.2.2 step-20 suppression
 //!   divergence at [`DrainHost::handle_navigation`]).
 //! - `coordinator.rs` — [`DrainCoordinator`] + [`DrainOutcome`]: the phase
 //!   ordering and the plan §4.5 I1/I2/I3 invariants — plus the substrate's

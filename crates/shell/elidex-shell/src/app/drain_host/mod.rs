@@ -401,7 +401,7 @@ impl App {
                 // EXIT (3) — a pipeline swap ended the turn. The predicate would
                 // otherwise silently switch to reading the NEW document's runtime,
                 // making "work this turn's handlers staged" and "the new document's
-                // initial staging" indistinguishable; and §7.4.6.1 step 14.12.5
+                // initial staging" indistinguishable; and §7.4.6.1 step 14.13.5
                 // queues `updateDocument` as a later task when the target document
                 // is not the displayed one, so a fresh document's initial scripts
                 // are that later task's business, not this input turn's. The
@@ -472,27 +472,21 @@ impl App {
     /// `app_turn_completion_tests::app_reinstated_navigation_runs_in_iteration_so_its_own_staging_settles`
     /// — hoisting this call out of the loop must not stay green.
     ///
-    /// **⚠ What per-iteration suppression does NOT cover, and it is not this tail's
-    /// to fix.** Phase 1c's `suppress` reads the traversal queue, which every
+    /// Phase 1c's `suppress` reads the traversal queue, which every
     /// iteration empties — so a `location.*` staged by a `popstate` handler that
     /// fired *inside* iteration N's Phase 2 reaches iteration N+1's Phase 1c with an
     /// EMPTY queue: it is neither suppressed nor held, and applies against the
     /// cursor the turn's later traversals moved to. Concretely, on `[base, /a, /b]`
     /// at `/b`, `history.back(); history.back();` whose first `popstate` sets
     /// `location.href` leaves for that URL resolved against `base`, and the
-    /// resulting push truncates the forward entries. WHATWG HTML §7.4.2.2
-    /// *Beginning navigation* step 19 would drop it — the assign ran inside *apply
-    /// the history step*, where *ongoing navigation* is "traversal".
+    /// resulting push truncates the forward entries.
     ///
-    /// This is the OTHER side of the same divergence the paragraph below states —
-    /// elidex's enqueue-time window is a strict superset of the spec's *for a
-    /// navigation issued before the apply*, and a strict SUBSET for one issued
-    /// during it — and it is `#11-nav-supersede-window-vs-ongoing-navigation`'s,
-    /// not this slice's: closing it needs a turn-scoped "a traversal applied this
-    /// turn" fact, which is drive-schedule state this design deliberately does not
-    /// mint. The loop does not create the hole (a later drive on `origin/main`
-    /// applies the same request against the same moved cursor) but it does make it
-    /// land promptly and predictably instead of whenever a drive is next reached.
+    /// For a same-document traversal, HTML §7.4.6.1 step 8.4 sets ongoing
+    /// navigation to "traversal". Step 14.11.1 clears it before step 14.11.2
+    /// queues the task that updates the document (steps 14.13.3–4). By the
+    /// time §7.4.6.2 step 7.4.3 fires `popstate`, that traversal no longer
+    /// blocks the handler's assignment under §7.4.2.2 step 20. This example
+    /// alone cannot establish a shorter suppression window in elidex.
     fn reinstate_deferred_navigation(&mut self, outcome: &mut DrainOutcome) {
         // **Reinstate a suppression this turn REFUTED** — the §7.4.2 leg of the
         // coordinator's Resolution-D rule, and the app-mode half of what keeps elidex's
@@ -500,17 +494,17 @@ impl App {
         //
         // Phase 1c suppresses the own-context navigation whenever a `Traversal` step is
         // QUEUED. That is a deliberate **divergence** from WHATWG HTML §7.4.2.2
-        // *Beginning navigation* step 19, not an application of it (webref-verified
-        // 2026-07-26; slot `#11-nav-supersede-window-vs-ongoing-navigation`, and the
+        // *Beginning navigation* step 20, not an application of it (webref-verified
+        // 2026-12-13; slot `#11-nav-supersede-window-vs-ongoing-navigation`, and the
         // full statement lives on the `DrainHost::handle_navigation` contract in
-        // `elidex-navigation`). Step 19's gate — *ongoing navigation* == "traversal"
+        // `elidex-navigation`). Step 20's gate — *ongoing navigation* == "traversal"
         // (§7.4.2.5 *Aborting navigation*: "a navigation ID, "traversal", or null,
         // initially null") — is evaluated when `navigate` RUNS, and only §7.4.6.1
         // *Updating the traversable* step 8.4 ever sets that value, inside the APPLY
         // (three sites reset it to null, each noting "This allows new navigations of
         // navigable to start, whereas during the traversal they were blocked").
         // §7.4.3's enqueue sets nothing. So a `location.*` issued before the apply is
-        // NEVER step-19-ignored, however the queued traversal later resolves —
+        // NEVER step-20-ignored, however the queued traversal later resolves —
         // elidex's window is a strict superset of the spec's. (That containment is a
         // property of TODAY's synchronous, non-yielding apply and is not permanent —
         // see the `DrainHost::handle_navigation` contract for why the planned

@@ -311,11 +311,11 @@ fn prepare_script_runtime(
     );
 
     // Seed `history.state` from the session-history entry BEFORE the initial
-    // scripts run (WHATWG HTML §7.4.6.2 step 6.3 "restore the history object
-    // state", which precedes step 8.4 "scripts may run" — J5): a CROSS-document
+    // scripts run (WHATWG HTML §7.4.6.2 step 7.3 "restore the history object
+    // state", which precedes step 9.4 "scripts may run" — J5): a CROSS-document
     // traversal's rebuilt document reads the restored `history.state`, not `null`.
     // This is the restore-WITHOUT-fire seed (NO popstate — the fresh document is
-    // `documentIsNew=true`, so §7.4.6.2 step 6.4 is skipped — J6), distinct from
+    // `documentIsNew=true`, so §7.4.6.2 step 7.4 is skipped — J6), distinct from
     // the same-document `deliver_history_step_events` fire path. `None` (a plain
     // load / fresh nav) → `null`. Flip-inert value: the live boa `set_history_state`
     // is a no-op stub (boa passes `None` on every pushState, so the seed is `None`
@@ -839,7 +839,7 @@ pub(crate) fn build_pipeline_interactive_shared(
 /// `history_state` is `Some` on a CROSS-document history *traversal* rebuild
 /// (`content/navigation.rs`): the target session-history entry's serialized
 /// `history.state`, seeded on the bridge **before** the initial scripts run
-/// (§7.4.6.2 step 6.3, restore-without-fire — J5/J6). A fresh navigation / reload
+/// (§7.4.6.2 step 7.3, restore-without-fire — J5/J6). A fresh navigation / reload
 /// passes `None` (`history.state = null`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_pipeline_from_loaded_for_activation(
