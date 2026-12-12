@@ -6,7 +6,7 @@
 //! `:nth-child()`, `:nth-last-child()`,
 //! `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()`,
 //! `:empty`, `:hover`, `:focus`, `:active`, `:link`, `:visited`),
-//! matches-any (`:is()`), and negation (`:not()`).
+//! matches-any (`:is()`, `:where()`), and negation (`:not()`).
 
 mod matching;
 mod nth;
@@ -102,7 +102,7 @@ impl Selector {
                     .all(|c| match c {
                         SelectorComponent::Host | SelectorComponent::HostFunction(_) => true,
                         SelectorComponent::Not(inner) => eligible(inner),
-                        SelectorComponent::Is(list) => {
+                        SelectorComponent::MatchesAny(_, list) => {
                             list.iter().any(Selector::allows_shadow_host)
                         }
                         _ => false,
@@ -129,7 +129,7 @@ impl Selector {
                 | SelectorComponent::HostFunction(_)
                 | SelectorComponent::Slotted(_) => true,
                 SelectorComponent::Not(inner) => inner.iter().any(contains_shadow),
-                SelectorComponent::Is(list)
+                SelectorComponent::MatchesAny(_, list)
                 | SelectorComponent::NthChild {
                     filter: Some(list), ..
                 } => list.iter().any(Selector::has_shadow_pseudo),

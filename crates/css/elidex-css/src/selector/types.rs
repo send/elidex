@@ -55,6 +55,15 @@ pub enum NthDirection {
     FromEnd,
 }
 
+/// Logical functions with the same matching semantics and distinct specificity.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum MatchesAnyKind {
+    /// Use the strongest retained branch.
+    Is,
+    /// Contribute zero, including the arguments.
+    Where,
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -95,8 +104,8 @@ pub enum SelectorComponent {
         name: String,
         matcher: Option<AttributeMatcher>,
     },
-    /// Retained complex selectors of `:is()`, in source order.
-    Is(Vec<super::Selector>),
+    /// Retained alternatives of `:is()` or `:where()`, in source order.
+    MatchesAny(MatchesAnyKind, Vec<super::Selector>),
     /// Negation pseudo-class `:not(selector)`.
     ///
     /// Contains a single compound selector (CSS Selectors Level 3).
