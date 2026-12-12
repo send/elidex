@@ -321,10 +321,9 @@ mod tests {
                 sel.components
                     .iter()
                     .any(|c| matches!(c, SelectorComponent::Tag(t) if t == "a"))
-                    && sel
-                        .components
-                        .iter()
-                        .any(|c| matches!(c, SelectorComponent::PseudoClass(p) if p == "link"))
+                    && sel.components.contains(&SelectorComponent::PseudoClass(
+                        elidex_css::PseudoClass::Link,
+                    ))
             }) && r.declarations.iter().any(|d| d.property == "color")
         });
         assert!(rule.is_some(), "a:link color rule not found");
@@ -345,10 +344,9 @@ mod tests {
                 sel.components
                     .iter()
                     .any(|c| matches!(c, SelectorComponent::Tag(t) if t == "a"))
-                    && sel
-                        .components
-                        .iter()
-                        .any(|c| matches!(c, SelectorComponent::PseudoClass(p) if p == "visited"))
+                    && sel.components.contains(&SelectorComponent::PseudoClass(
+                        elidex_css::PseudoClass::Visited,
+                    ))
             }) && r.declarations.iter().any(|d| d.property == "color")
         });
         assert!(rule.is_some(), "a:visited color rule not found");

@@ -26,20 +26,32 @@ impl StringPool {
         StringId(self.0.intern(s))
     }
 
-    /// Return `alias` when `s` is empty; otherwise intern `s` via
-    /// [`Self::intern`] and return the resulting `StringId`.  Lets call sites
-    /// route the WHATWG "value attribute resolves to empty string"
-    /// fast-path through a single pre-interned sentinel
-    /// (`well_known.empty`) instead of paying the per-call hash
-    /// lookup.  Centralises the alias-or-intern shape that
-    /// `setNamedItem` / `removeNamedItem` / `setAttributeNode` /
-    /// `removeAttributeNode` snapshot the prior attribute value
-    /// through.
-    pub fn intern_or_alias(&mut self, alias: StringId, s: &str) -> StringId {
+    /// Copy the pool's exact UTF-16 units into a DOM value.
+    #[cfg(feature = "engine")]
+    pub(crate) fn dom_string(&self, id: StringId) -> elidex_plugin::DomString {
+        elidex_plugin::DomString::from_units(self.get(id).to_vec())
+    }
+
+    /// Intern a DOM value without scalar replacement.
+    #[cfg(feature = "engine")]
+    pub(crate) fn intern_dom(&mut self, value: &elidex_plugin::DomString) -> StringId {
+        match value.as_scalar() {
+            Some(text) => self.intern(text),
+            None => self.intern_utf16(&value.units().collect::<Vec<_>>()),
+        }
+    }
+
+    /// Reuse the empty sentinel when capturing an empty attribute snapshot.
+    #[cfg(feature = "engine")]
+    pub(crate) fn intern_or_alias(
+        &mut self,
+        alias: StringId,
+        s: &elidex_plugin::DomString,
+    ) -> StringId {
         if s.is_empty() {
             alias
         } else {
-            self.intern(s)
+            self.intern_dom(s)
         }
     }
 

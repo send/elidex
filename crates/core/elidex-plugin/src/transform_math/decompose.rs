@@ -1,124 +1,93 @@
-//! 2D matrix decomposition (CSS Transforms L1 S12 "unmatrix") and interpolation.
+//! CSS Transforms 1 §11.2 affine decomposition in CSS column order.
 
-/// Decomposed 2D transform: translate, rotate, scale, skew.
-///
-/// CSS Transforms L1 S12 defines this decomposition for interpolation
-/// of mismatched transform lists.
+/// Factors of an affine transform, with the residual linear map in column order.
 #[derive(Clone, Copy, Debug)]
 pub struct Decomposed2d {
     pub translate_x: f64,
     pub translate_y: f64,
-    /// Rotation angle in radians.
     pub rotate: f64,
     pub scale_x: f64,
     pub scale_y: f64,
-    /// Skew angle in radians.
-    pub skew: f64,
+    pub residual: [f64; 4],
 }
 
-/// Decompose a 2D affine matrix `[a, b, c, d, e, f]` into translate, rotate, scale, skew.
-///
-/// Based on the "unmatrix" algorithm from CSS Transforms L1 S12.
-/// Returns `None` if the matrix is singular (determinant ~ 0).
-#[allow(clippy::many_single_char_names)]
 #[must_use]
-pub fn decompose_2d(m: [f64; 6]) -> Option<Decomposed2d> {
-    let [a, b, c, d, e, f] = m;
-
-    // 1. Translation
-    let translate_x = e;
-    let translate_y = f;
-
-    // 2. Compute scale_x from first row (a, b)
-    let mut scale_x = (a * a + b * b).sqrt();
-    if scale_x < super::ZERO_EPSILON {
+pub fn decompose_2d([a, b, c, d, translate_x, translate_y]: [f64; 6]) -> Option<Decomposed2d> {
+    let mut sx = a.hypot(b);
+    let mut sy = c.hypot(d);
+    if sx == 0.0 || sy == 0.0 {
         return None;
     }
-
-    // Normalize row 0
-    let mut r0x = a / scale_x;
-    let mut r0y = b / scale_x;
-
-    // 3. Skew = dot(row0, row1)
-    let mut skew = r0x * c + r0y * d;
-
-    // 4. Make row1 orthogonal: row1 -= skew * row0
-    let r1x = c - skew * r0x;
-    let r1y = d - skew * r0y;
-
-    // 5. scale_y from row1
-    let scale_y = (r1x * r1x + r1y * r1y).sqrt();
-    if scale_y < super::ZERO_EPSILON {
+    let orientation = super::rank::affine_sign([[a, b], [c, d]]);
+    if orientation.is_eq() {
         return None;
     }
-
-    // Normalize skew
-    skew /= scale_y;
-
-    // 6. Check orientation: if cross product < 0, negate scale_x and row0
-    let cross = r0x * (d - skew * r0y) - r0y * (c - skew * r0x);
-    if cross.is_finite() && cross < 0.0 {
-        scale_x = -scale_x;
-        r0x = -r0x;
-        r0y = -r0y;
+    if orientation.is_lt() {
+        if a < d {
+            sx = -sx;
+        } else {
+            sy = -sy;
+        }
     }
-
-    // 7. Rotation
-    let rotate = r0y.atan2(r0x);
-
+    let (cos, sin) = (a / sx, b / sx);
+    let (cx, cy) = (c / sy, d / sy);
     Some(Decomposed2d {
         translate_x,
         translate_y,
-        rotate,
-        scale_x,
-        scale_y,
-        skew,
+        rotate: sin.atan2(cos),
+        scale_x: sx,
+        scale_y: sy,
+        residual: [
+            cos * cos - sin * cx,
+            cos * sin - sin * cy,
+            sin * cos + cos * cx,
+            sin * sin + cos * cy,
+        ],
     })
 }
 
-/// Recompose a `Decomposed2d` back into a 2D affine matrix `[a, b, c, d, e, f]`.
-#[must_use]
-pub fn recompose_2d(d: &Decomposed2d) -> [f64; 6] {
-    let (sin, cos) = d.rotate.sin_cos();
-    // Matrix = translate * rotate * skew * scale
-    // skew is applied as shear on the Y axis of the pre-rotated frame
-    let a = d.scale_x * cos;
-    let b = d.scale_x * sin;
-    let c = d.scale_y * (-sin + cos * d.skew);
-    let d_val = d.scale_y * (cos + sin * d.skew);
-    [a, b, c, d_val, d.translate_x, d.translate_y]
-}
-
-/// Linearly interpolate two `Decomposed2d` values.
 #[must_use]
 pub fn interpolate_decomposed(a: &Decomposed2d, b: &Decomposed2d, t: f64) -> Decomposed2d {
-    fn lerp(a: f64, b: f64, t: f64) -> f64 {
-        a + (b - a) * t
+    use std::f64::consts::{PI, TAU};
+    let mut a = *a;
+    let mut end = b.rotate;
+    if (a.scale_x < 0.0 && b.scale_y < 0.0) || (a.scale_y < 0.0 && b.scale_x < 0.0) {
+        a.scale_x = -a.scale_x;
+        a.scale_y = -a.scale_y;
+        a.rotate += if a.rotate < 0.0 { PI } else { -PI };
     }
-    // CSS Transforms L1 S12: rotation uses shortest-path interpolation.
-    let mut angle_diff = b.rotate - a.rotate;
-    if angle_diff > std::f64::consts::PI {
-        angle_diff -= 2.0 * std::f64::consts::PI;
-    } else if angle_diff < -std::f64::consts::PI {
-        angle_diff += 2.0 * std::f64::consts::PI;
+    if a.rotate == 0.0 {
+        a.rotate = TAU;
     }
+    if end == 0.0 {
+        end = TAU;
+    }
+    if a.rotate - end > PI {
+        a.rotate -= TAU;
+    } else if end - a.rotate > PI {
+        end -= TAU;
+    }
+    let mix = |x, y| crate::weighted_sum(x, y, t);
+    Decomposed2d {
+        translate_x: mix(a.translate_x, b.translate_x),
+        translate_y: mix(a.translate_y, b.translate_y),
+        scale_x: mix(a.scale_x, b.scale_x),
+        scale_y: mix(a.scale_y, b.scale_y),
+        rotate: mix(a.rotate, end),
+        residual: std::array::from_fn(|i| mix(a.residual[i], b.residual[i])),
+    }
+}
 
-    let result = Decomposed2d {
-        translate_x: lerp(a.translate_x, b.translate_x, t),
-        translate_y: lerp(a.translate_y, b.translate_y, t),
-        rotate: a.rotate + angle_diff * t,
-        scale_x: lerp(a.scale_x, b.scale_x, t),
-        scale_y: lerp(a.scale_y, b.scale_y, t),
-        skew: lerp(a.skew, b.skew, t),
-    };
-    debug_assert!(
-        result.translate_x.is_finite()
-            && result.translate_y.is_finite()
-            && result.rotate.is_finite()
-            && result.scale_x.is_finite()
-            && result.scale_y.is_finite()
-            && result.skew.is_finite(),
-        "interpolate_decomposed produced non-finite values"
-    );
-    result
+#[must_use]
+pub fn recompose_2d(factors: &Decomposed2d) -> [f64; 6] {
+    let (sin, cos) = (factors.rotate % std::f64::consts::TAU).sin_cos();
+    let [xx, yx, xy, yy] = factors.residual;
+    [
+        (xx * cos + xy * sin) * factors.scale_x,
+        (yx * cos + yy * sin) * factors.scale_x,
+        (xy * cos - xx * sin) * factors.scale_y,
+        (yy * cos - yx * sin) * factors.scale_y,
+        xx * factors.translate_x + xy * factors.translate_y,
+        yx * factors.translate_x + yy * factors.translate_y,
+    ]
 }

@@ -15,6 +15,7 @@ categories = ["web-programming"]
 bitflags = { workspace = true }
 crossbeam-channel = { workspace = true }
 cssparser.workspace = true
+num-bigint.workspace = true
 url = { workspace = true }
 
 [lints]

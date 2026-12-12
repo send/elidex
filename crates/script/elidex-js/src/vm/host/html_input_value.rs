@@ -63,7 +63,7 @@ pub(super) fn native_input_get_value(
     let (mode, live) = {
         let dom = ctx.host().dom();
         match dom.world().get::<&FormControlState>(entity).ok() {
-            Some(state) => (state.kind.value_idl_mode(), state.value().into_owned()),
+            Some(state) => (state.kind.value_idl_mode(), state.value.clone()),
             None => return Ok(JsValue::String(empty)),
         }
     };
@@ -77,10 +77,10 @@ pub(super) fn native_input_get_value(
         // modeled (`#11-input-file-shell-staging`), so `first_filename` is
         // `None` and the filename getter returns "".
         let dom = ctx.host().dom();
-        let content_attr = dom.with_attribute(entity, "value", |v| v.map(str::to_owned));
-        mode.idl_get(&live, content_attr.as_deref(), None)
+        let content_attr = dom.get_attribute(entity, "value");
+        mode.idl_get(&live, content_attr.as_ref(), None)
     };
-    let sid = ctx.vm.strings.intern(&result);
+    let sid = ctx.vm.strings.intern_dom(&result);
     Ok(JsValue::String(sid))
 }
 
@@ -99,10 +99,10 @@ pub(super) fn native_input_set_value(
     // `fileInput.value = null` clears the selected files (the empty branch)
     // rather than throwing `InvalidStateError` on the literal "null".
     let s = if matches!(val, JsValue::Null) {
-        String::new()
+        elidex_plugin::DomString::default()
     } else {
         let sid = super::super::coerce::to_string(ctx.vm, val)?;
-        ctx.vm.strings.get_utf8(sid)
+        ctx.vm.strings.dom_string(sid)
     };
     let invalid_state_sid = ctx.vm.well_known.dom_exc_invalid_state_error;
     // HTML §4.10.5.4 `value` IDL setter — dispatch on the type attribute's
@@ -135,7 +135,7 @@ pub(super) fn native_input_set_value(
                 .world_mut()
                 .get::<&mut FormControlState>(entity)
             {
-                state.set_value(s);
+                state.set_dom_value(s);
             }
         }
         // default / default-on — set the `value` content attribute via the
@@ -143,7 +143,7 @@ pub(super) fn native_input_set_value(
         // the derived `default_value` (and, when not dirty, the live value)
         // and the §4.9 "attributes" MutationObserver record is emitted.
         ValueSetAction::SetContentAttr => {
-            super::element_attrs::attr_set(ctx, entity, "value", &s);
+            super::element_attrs::attr_set(ctx, entity, "value", s);
         }
         // filename mode, empty value — empty the list of selected files.
         // The list is not modeled yet (`#11-input-file-shell-staging`), but a
@@ -182,9 +182,9 @@ pub(super) fn native_input_get_default_value(
         return Ok(JsValue::String(empty));
     };
     let sid = match ctx.dom_and_strings_if_bound() {
-        Some((dom, strings)) => {
-            dom.with_attribute(entity, "value", |v| v.map_or(empty, |s| strings.intern(s)))
-        }
+        Some((dom, strings)) => dom.with_attribute(entity, "value", |v| {
+            v.map_or(empty, |s| strings.intern_dom(s))
+        }),
         None => empty,
     };
     Ok(JsValue::String(sid))
@@ -200,8 +200,8 @@ pub(super) fn native_input_set_default_value(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "value", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "value", s);
     Ok(JsValue::Undefined)
 }
 
@@ -481,7 +481,7 @@ pub(super) fn native_input_get_form_enctype(
     Ok(JsValue::String(
         ctx.vm
             .strings
-            .intern(reflect_form_enctype_override(raw.as_deref())),
+            .intern(reflect_form_enctype_override(raw.as_ref())),
     ))
 }
 
@@ -495,8 +495,8 @@ pub(super) fn native_input_set_form_enctype(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "formenctype", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "formenctype", s);
     Ok(JsValue::Undefined)
 }
 
@@ -513,7 +513,7 @@ pub(super) fn native_input_get_form_method(
     Ok(JsValue::String(
         ctx.vm
             .strings
-            .intern(reflect_form_method_override(raw.as_deref())),
+            .intern(reflect_form_method_override(raw.as_ref())),
     ))
 }
 
@@ -527,7 +527,7 @@ pub(super) fn native_input_set_form_method(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "formmethod", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "formmethod", s);
     Ok(JsValue::Undefined)
 }

@@ -122,7 +122,7 @@ pub fn get_presentational_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration
     ) {
         push_color_attr(&attrs, "bgcolor", "background-color", &mut decls);
         // background attribute → background-image: url(...) (WHATWG §15.3.8)
-        if let Some(url) = attrs.get("background") {
+        if let Some(url) = attrs.get("background").map(|v| v.to_scalar()) {
             let trimmed = url.trim();
             if !trimmed.is_empty() {
                 decls.push(Declaration::new(
@@ -199,8 +199,8 @@ fn push_dimension_attr(
     css_prop: &str,
     decls: &mut Vec<Declaration>,
 ) {
-    if let Some(val) = attrs.get(attr_name) {
-        if let Some(css_val) = parse_dimension_value(val) {
+    if let Some(val) = attrs.get(attr_name).map(|v| v.to_scalar()) {
+        if let Some(css_val) = parse_dimension_value(&val) {
             decls.push(Declaration::new(css_prop, css_val));
         }
     }
@@ -217,8 +217,8 @@ fn push_nonzero_dimension_attr(
     css_prop: &str,
     decls: &mut Vec<Declaration>,
 ) {
-    if let Some(val) = attrs.get(attr_name) {
-        if let Some(css_val) = parse_dimension_value(val) {
+    if let Some(val) = attrs.get(attr_name).map(|v| v.to_scalar()) {
+        if let Some(css_val) = parse_dimension_value(&val) {
             // Reject zero values.
             let is_zero = matches!(
                 css_val,
@@ -265,8 +265,8 @@ fn push_color_attr(
     css_prop: &str,
     decls: &mut Vec<Declaration>,
 ) {
-    if let Some(val) = attrs.get(attr_name) {
-        if let Some(color) = parse_html_color(val) {
+    if let Some(val) = attrs.get(attr_name).map(|v| v.to_scalar()) {
+        if let Some(color) = parse_html_color(&val) {
             decls.push(Declaration::new(css_prop, CssValue::Color(color)));
         }
     }
@@ -399,7 +399,7 @@ fn legacy_color_algorithm(input: &str) -> CssColor {
 /// `dir="rtl"` → `direction: rtl; unicode-bidi: isolate`,
 /// `dir="auto"` → first-strong-character algorithm determines direction.
 fn push_dir_attr(attrs: &Attributes, entity: Entity, dom: &EcsDom, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("dir") {
+    if let Some(val) = attrs.get("dir").map(|v| v.to_scalar()) {
         let dir = match val.trim().to_ascii_lowercase().as_str() {
             "ltr" => "ltr",
             "rtl" => "rtl",
@@ -452,7 +452,7 @@ fn collect_text_recursive(entity: Entity, dom: &EcsDom, out: &mut String, depth:
 
 /// Push align attribute → text-align CSS declaration.
 fn push_align_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("align") {
+    if let Some(val) = attrs.get("align").map(|v| v.to_scalar()) {
         let css_val = match val.trim().to_ascii_lowercase().as_str() {
             "left" => "left",
             "center" | "middle" => "center",
@@ -471,7 +471,7 @@ fn push_align_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
 ///
 /// Maps `top`/`middle`/`bottom`/`baseline` to the corresponding `vertical-align` keyword.
 fn push_valign_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("valign") {
+    if let Some(val) = attrs.get("valign").map(|v| v.to_scalar()) {
         let css_val = match val.trim().to_ascii_lowercase().as_str() {
             "top" => "top",
             "middle" => "middle",
@@ -493,7 +493,7 @@ fn push_valign_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
 /// - `align="right"` → `float: right`
 /// - `align="center"` → `margin-left: auto; margin-right: auto`
 fn push_table_align_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("align") {
+    if let Some(val) = attrs.get("align").map(|v| v.to_scalar()) {
         match val.trim().to_ascii_lowercase().as_str() {
             "center" => {
                 decls.push(Declaration::new("margin-left", CssValue::Auto));
@@ -536,7 +536,7 @@ fn parse_attr_f32(value: &str, fallback: f32) -> f32 {
 /// - `border="0"` → border-*-width: 0 + border-*-style: none
 /// - `border="N"` (N > 0) → border-*-width: Npx + border-*-style: outset
 fn push_table_border_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("border") {
+    if let Some(val) = attrs.get("border").map(|v| v.to_scalar()) {
         let trimmed = val.trim();
         let width = if trimmed.is_empty() {
             1.0
@@ -563,7 +563,7 @@ fn push_table_border_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
 /// Per WHATWG §15.4.3: only when the parsed border value is greater than zero.
 /// `border="0"` and `border=""` produce no presentational hints for `<img>`.
 fn push_img_border_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("border") {
+    if let Some(val) = attrs.get("border").map(|v| v.to_scalar()) {
         let trimmed = val.trim();
         if trimmed.is_empty() {
             return; // No hint for empty border attribute on img.
@@ -587,8 +587,8 @@ fn push_img_border_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
 
 /// Push cellspacing attribute → border-spacing-h/v.
 fn push_cellspacing_attr(attrs: &Attributes, decls: &mut Vec<Declaration>) {
-    if let Some(val) = attrs.get("cellspacing") {
-        let spacing = parse_attr_f32(val, 0.0);
+    if let Some(val) = attrs.get("cellspacing").map(|v| v.to_scalar()) {
+        let spacing = parse_attr_f32(&val, 0.0);
         decls.push(Declaration::new(
             "border-spacing-h",
             CssValue::Length(spacing, LengthUnit::Px),
@@ -606,7 +606,7 @@ fn push_font_attrs(attrs: &Attributes, decls: &mut Vec<Declaration>) {
     push_color_attr(attrs, "color", "color", decls);
 
     // face → font-family
-    if let Some(face) = attrs.get("face") {
+    if let Some(face) = attrs.get("face").map(|v| v.to_scalar()) {
         let families: Vec<CssValue> = face
             .split(',')
             .map(|f| CssValue::Keyword(f.trim().to_string()))
@@ -619,7 +619,7 @@ fn push_font_attrs(attrs: &Attributes, decls: &mut Vec<Declaration>) {
 
     // size → font-size keyword (absolute or relative +N/-N)
     // WHATWG §15.3.4: absolute sizes are [1,7], relative sizes adjust from base 3.
-    if let Some(size_str) = attrs.get("size") {
+    if let Some(size_str) = attrs.get("size").map(|v| v.to_scalar()) {
         let trimmed = size_str.trim();
         let size_val = if trimmed.starts_with('+') || trimmed.starts_with('-') {
             // Relative size: +N or -N adjusts from base 3.
@@ -657,8 +657,8 @@ fn get_cellpadding_hints(entity: Entity, dom: &EcsDom) -> Vec<Declaration> {
             let Ok(parent_attrs) = dom.world().get::<&Attributes>(parent) else {
                 return Vec::new();
             };
-            if let Some(val) = parent_attrs.get("cellpadding") {
-                let padding = parse_attr_f32(val, 0.0);
+            if let Some(val) = parent_attrs.get("cellpadding").map(|v| v.to_scalar()) {
+                let padding = parse_attr_f32(&val, 0.0);
                 // Emit padding even for 0 — overrides UA default `td { padding: 1px }`.
                 return SIDES
                     .iter()

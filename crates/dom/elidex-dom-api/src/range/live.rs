@@ -280,14 +280,14 @@ impl LiveRangeBridge {
         // LiveRangeBridge fires BEFORE the `Normalize` handler's `remove_child`
         // (which itself fires `after_remove` shifting parent-side
         // boundaries with `off > merged_child_index` by `-= 1`). Spec
-        // DOM §4.4 `normalize()` steps 6.3–6.4 want the parent-side boundary at exactly
+        // DOM §4.4 `normalize()` steps 8–9 want the parent-side boundary at exactly
         // `off == merged_child_index` to migrate to `(prev,
         // prev_old_len)` — the merge splice point. The subsequent
         // `after_remove` handles `off > merged_child_index` itself; we
         // apply ONLY the equality migration here to avoid double-
         // decrement.
         //
-        // The merged_child-side migration (rule 6.4.a:
+        // The merged_child-side migration (steps 6–7:
         // `(merged_child, off)` → `(prev, prev_old_len + off)`)
         // applies regardless of parent; we call the helper with null
         // parent args so it does not re-walk the parent-side rules

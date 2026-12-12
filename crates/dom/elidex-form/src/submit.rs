@@ -35,7 +35,7 @@ pub enum FormSubmission {
         /// or `None` when the submitter is not a submit button / has no
         /// `value` attribute. `None` leaves the dialog's `returnValue`
         /// unchanged; `Some` (incl. `Some("")`) sets it.
-        result: Option<String>,
+        result: Option<elidex_plugin::DomString>,
     },
 }
 
@@ -46,7 +46,7 @@ pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
         .map(|entry| {
             format!(
                 "{}={}",
-                percent_encode(&entry.name),
+                percent_encode(&entry.name.to_scalar()),
                 percent_encode(&entry.value.to_scalar())
             )
         })
@@ -103,10 +103,18 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
                 enctype: "application/x-www-form-urlencoded".to_string(),
             },
             |attrs| FormAttrs {
-                action: attrs.get("action").unwrap_or("").to_string(),
-                method: attrs.get("method").unwrap_or("get").to_ascii_lowercase(),
+                action: attrs
+                    .get("action")
+                    .map(|v| v.to_scalar().into_owned())
+                    .unwrap_or_default(),
+                method: attrs
+                    .get("method")
+                    .and_then(elidex_plugin::DomString::as_scalar)
+                    .unwrap_or("get")
+                    .to_ascii_lowercase(),
                 enctype: attrs
                     .get("enctype")
+                    .and_then(elidex_plugin::DomString::as_scalar)
                     .unwrap_or("application/x-www-form-urlencoded")
                     .to_string(),
             },
@@ -128,10 +136,10 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   collected entry list, the submitter's `formaction` override (if a
 ///   non-empty submit-button `formaction`), and the normalized method.
 ///
-/// The submitter's name/value is appended to the entry list for the
-/// navigate case per HTML §4.10.22.3 step 7 → §4.10.22.4 "Constructing
-/// the entry list" step 5 (a submit button is included iff it is the
-/// submitter).
+/// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
+/// Section 4.10.22.4 step 5 skips disabled controls and buttons other than
+/// the submitter. This navigation path separately appends the named submit
+/// button and can therefore include a disabled submitter.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
@@ -154,7 +162,7 @@ pub fn build_form_submission(
     }
 
     let mut data = collect_form_data(dom, form_entity);
-    // Add the submitter's name/value if it's a submit button with a name.
+    // This separate append checks the stored kind and name but omits disabledness.
     if let Some(submitter_entity) = submitter {
         if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
             if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
@@ -165,11 +173,11 @@ pub fn build_form_submission(
                 // null"). The implementation-defined display label is independent
                 // of the submitted value.
                 let value = dom
-                    .with_attribute(submitter_entity, "value", |v| v.map(str::to_owned))
+                    .get_attribute(submitter_entity, "value")
                     .unwrap_or_default();
                 data.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value: value.into(),
+                    value,
                 });
             }
         }
@@ -180,7 +188,7 @@ pub fn build_form_submission(
     // wins over the form's `action`).
     let action = submit_button_attr(dom, submitter, "formaction")
         .filter(|fa| !fa.is_empty())
-        .unwrap_or(attrs.action);
+        .map_or(attrs.action, |v| v.to_scalar().into_owned());
 
     Some(FormSubmission::Navigate {
         action,
@@ -194,10 +202,14 @@ pub fn build_form_submission(
 /// button. Centralizes the `is_submit_button` gate shared by the
 /// §attr-fs-method `formmethod`, §4.10.22.3 `formaction`, and step-11.5
 /// optional-`value` reads.
-fn submit_button_attr(dom: &EcsDom, submitter: Option<Entity>, name: &str) -> Option<String> {
+fn submit_button_attr(
+    dom: &EcsDom,
+    submitter: Option<Entity>,
+    name: &str,
+) -> Option<elidex_plugin::DomString> {
     submitter
         .filter(|&s| is_submit_button(dom, s))
-        .and_then(|s| dom.with_attribute(s, name, |v| v.map(str::to_owned)))
+        .and_then(|s| dom.get_attribute(s, name))
 }
 
 /// Resolve a submitter's **method** per WHATWG HTML §attr-fs-method:
@@ -213,8 +225,10 @@ fn resolve_effective_method(
     form_method: &str,
     submitter: Option<Entity>,
 ) -> &'static str {
-    let raw =
-        submit_button_attr(dom, submitter, "formmethod").unwrap_or_else(|| form_method.to_string());
+    let raw = submit_button_attr(dom, submitter, "formmethod");
+    let raw = raw
+        .as_ref()
+        .map_or(form_method, |v| v.as_scalar().unwrap_or("get"));
     match raw.to_ascii_lowercase().as_str() {
         "post" => "post",
         "dialog" => "dialog",
@@ -249,7 +263,7 @@ pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormDataEntry {
     /// The `name` attribute of the control.
-    pub name: String,
+    pub name: elidex_plugin::DomString,
     /// The value of the control.
     pub value: elidex_plugin::DomString,
 }
@@ -270,9 +284,11 @@ pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 }
 
 /// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.1:
-/// a non-null submitter must be a submit button — `<button type=submit>`,
-/// `<input type=submit>`, or `<input type=image>` (all classified as
-/// `FormControlKind::SubmitButton` by `from_element`).
+/// a non-null submitter must be a submit button. Submit and image inputs
+/// qualify. Under HTML §4.10.6 a button qualifies in the Submit Button state,
+/// or in Auto with neither command attribute (`command`, `commandfor`) and
+/// no `select` parent (including no parent at all). The stored kind also accepts Auto buttons
+/// outside those conditions (`#11-button-type-auto-state`).
 ///
 /// Caller maps `false` to `TypeError` per spec.
 #[must_use]
@@ -324,14 +340,14 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
         .world()
         .get::<&elidex_ecs::Attributes>(form_entity)
         .ok()
-        .and_then(|a| a.get("id").map(String::from))
+        .and_then(|a| a.get("id").cloned())
         .filter(|s| !s.is_empty());
     if let Some(ref id) = form_id {
         let associated: Vec<Entity> = dom
             .world()
             .query::<(Entity, &FormControlState)>()
             .iter()
-            .filter(|(_, fcs)| fcs.form_owner.as_deref() == Some(id.as_str()))
+            .filter(|(_, fcs)| fcs.form_owner.as_ref() == Some(id))
             .map(|(e, _)| e)
             .collect();
         for entity in associated {
@@ -366,16 +382,19 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
                 // attribute — not the dirty-frozen live value — is the
                 // submission source, consistent with the IDL `value` getter.
                 let value = dom
-                    .with_attribute(entity, "value", |v| v.map(str::to_owned))
-                    .unwrap_or_else(|| "on".to_string());
+                    .get_attribute(entity, "value")
+                    .unwrap_or_else(|| "on".into());
                 entries.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value: value.into(),
+                    value,
                 });
             }
         }
         FormControlKind::Select if fcs.multiple => {
-            // HTML spec: for <select multiple>, submit all selected options.
+            // HTML §4.10.22.4 step 5.6 applies to every select. Only
+            // multiple selects reach this loop. Its cached selectedness
+            // and disabledness can lag changes to options or optgroups
+            // (#11-select-value-split-sot).
             for opt in &fcs.options {
                 if opt.selected && !opt.disabled {
                     entries.push(FormDataEntry {
@@ -406,6 +425,13 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             });
         }
         _ => {
+            // Single selects incorrectly reach this branch and always add
+            // one entry (#11-select-single-entry-list). HTML §4.10.22.4
+            // step 5.6 requires one entry per selected, enabled option.
+            // No selection or a sole disabled selection yields no entry.
+            // An enabled selection with value="" yields one empty value.
+            // Even an up-to-date field value cannot make this distinction.
+            //
             // HTML §4.10.22.4 step 5.10 uses the field's value for remaining
             // controls, including text inputs. Spec defect: for a hidden input
             // whose name matches "_charset_" ASCII case-insensitively, step 5.9
@@ -450,12 +476,18 @@ fn walk_form_descendants(
     }
 }
 
-/// Reset all form controls within a form to their default values
-/// (HTML §4.10.23).
+/// HTML §4.10.23 step 2 calls each resettable element's own reset
+/// algorithm if this form is its owner. Callers handle the event first.
+/// This walk collects descendants with FormControlState, so it can miss
+/// external controls and include controls owned elsewhere
+/// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
+/// such as buttons (HTML §4.10.2).
 ///
-/// For an output in value mode, restore the saved default text. A pristine
-/// output retains its descendant text (HTML §4.10.12, reset algorithm for
-/// output elements). Slot `#11-tags-T2d-interactive`.
+/// Resetting the shared state leaves out the option selectedness and
+/// dirtiness updates for select (HTML §4.10.7, `#11-select-value-split-sot`).
+/// HTML §§4.10.5, 4.10.7 and 4.10.11 also require input, select and
+/// textarea to clear user validity, which is missing here
+/// (`#11-focus-change-user-validity`).
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
     for entity in controls {
@@ -478,13 +510,11 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     }
 }
 
-/// HTML §4.10.12, reset algorithm for output elements. Clears the value-mode
-/// override and re-renders the displayed text from the snapshotted
-/// `OutputDefaultValue`.  Pristine default-mode elements (no
-/// `OutputValueOverride` ever set) are left untouched: their
-/// descendant text content already IS the default per spec, and
-/// rewriting children unconditionally would wipe `<output>5</output>`
-/// to the empty string when no explicit snapshot exists.
+/// HTML §4.10.12 replaces all children with the default value, then
+/// clears the default value override. This helper removes the value-mode
+/// marker first and restores the saved text only if the marker was present.
+/// In default mode it preserves the text but skips the required child
+/// replacement (`#11-output-reset-default-mode-skips-replace-all`).
 fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
     let was_in_value_mode = dom
         .world_mut()

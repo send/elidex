@@ -132,13 +132,8 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         "flex-grow" => apply_non_negative_number(&mut style.flex_grow, value),
         "flex-shrink" => apply_non_negative_number(&mut style.flex_shrink, value),
         "order" => {
-            if let CssValue::Number(v) = value {
-                if v.is_finite() {
-                    #[allow(clippy::cast_possible_truncation)]
-                    {
-                        style.order = *v as i32;
-                    }
-                }
+            if let CssValue::Integer(v) = value {
+                style.order = *v;
             }
         }
         "top" => apply_dimension(&mut style.top, value),
@@ -146,13 +141,8 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         "bottom" => apply_dimension(&mut style.bottom, value),
         "left" => apply_dimension(&mut style.left, value),
         "z-index" => {
-            if let CssValue::Number(v) = value {
-                if v.is_finite() {
-                    #[allow(clippy::cast_possible_truncation)]
-                    {
-                        style.z_index = Some(*v as i32);
-                    }
-                }
+            if let CssValue::Integer(v) = value {
+                style.z_index = Some(*v);
             } else if matches!(value, CssValue::Auto) {
                 style.z_index = None;
             }

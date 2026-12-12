@@ -11,38 +11,34 @@
 //!
 //! ## Members installed
 //!
-//! Reflected DOMString attributes: `action`, `method`, `enctype`,
+//! Reflected USVString: `action`.
+//! Reflected DOMString attributes: `method`, `enctype`,
 //! `encoding` (alias of `enctype`), `target`, `name`, `acceptCharset`,
 //! `autocomplete`, `rel`.
 //!
 //! Reflected boolean: `noValidate`.
 //!
 //! Read-only:
-//! - `elements` — `[SameObject]`-cached `HTMLFormControlsCollection`
-//!   over listed-element descendants (`CollectionFilter::FormControls`,
-//!   added in Phase 7).
-//! - `length` — number of listed-element descendants (mirrors
-//!   `elements.length`).
+//! - HTML §4.10.3 defines `elements` as a `[SameObject]`
+//!   `HTMLFormControlsCollection` and `length` as its count. The VM uses
+//!   an `HTMLCollection` over a descendant tag filter. See
+//!   `native_form_get_elements` for the membership differences.
 //!
 //! Methods:
 //! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
 //!   `submit` event for this method, then constructs the entry list if submission
 //!   proceeds. See `native_form_submit` for the current gap.
-//! - `requestSubmit(submitter?)` checks the submit button and its form owner.
-//!   Failed interactive validation aborts before either event. Otherwise the
-//!   VM fires `submit` and, if uncancelled, `formdata`. Spec defect: the VM
-//!   omits the submitter from entry-list construction (HTML §4.10.22.3 step 7).
-//!   Navigation is deferred to slot `#11-form-navigation`.
-//! - `reset()` — dispatches a cancelable `reset` event then, if not
-//!   default-prevented, calls `elidex_form::reset_form` to roll
-//!   each form control back to its `default_value` /
-//!   `default_checked` (Group β F-7 + F-8 fold).
-//! - `checkValidity()` / `reportValidity()` delegate to
-//!   [`run_form_check_validity`], which documents the control-set and
-//!   event-ordering gaps in form validation. Form-level methods are
-//!   NOT installed via the `install_constraint_validation_mixin`
-//!   helper because the form's behaviour is delegate-to-children
-//!   rather than the per-control single-state shape.
+//! - `requestSubmit(submitter?)` checks an explicit submit button and its
+//!   form owner (HTML §4.10.3). The VM omits the navigation checks in
+//!   §4.10.22.3 (`#11-form-navigation`), so even disconnected forms can
+//!   reach validation and event dispatch. See `native_form_request_submit`
+//!   for the separate gap in passing the submitter to entry-list construction.
+//! - `reset()` fires a bubbling, cancelable `reset` event and delegates to
+//!   [`elidex_form::reset_form`] only if the event was not canceled
+//!   (HTML §4.10.23). See `native_form_reset` for the missing method lock.
+//! - HTML §4.10.3 calls for static validation in `checkValidity()` and
+//!   interactive validation in `reportValidity()`. Both currently use
+//!   [`run_form_check_validity`], which returns only the boolean outcome.
 
 #![cfg(feature = "engine")]
 
@@ -224,9 +220,9 @@ macro_rules! form_string_attr {
                 return Ok(JsValue::String(empty));
             };
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -242,14 +238,20 @@ macro_rules! form_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
 }
 
-form_string_attr!(form_get_action, form_set_action, "action", "action");
+super::element_attrs::usv_string_attr!(
+    require_form_receiver,
+    form_get_action,
+    form_set_action,
+    "action",
+    "action"
+);
 form_string_attr!(form_get_target, form_set_target, "target", "target");
 form_string_attr!(form_get_name, form_set_name, "name", "name");
 form_string_attr!(
@@ -292,8 +294,8 @@ fn form_set_method(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "method", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "method", s);
     Ok(JsValue::Undefined)
 }
 
@@ -329,8 +331,8 @@ fn form_set_enctype(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "enctype", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "enctype", s);
     Ok(JsValue::Undefined)
 }
 
@@ -366,8 +368,8 @@ fn form_set_autocomplete(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "autocomplete", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "autocomplete", s);
     Ok(JsValue::Undefined)
 }
 
@@ -418,9 +420,8 @@ fn native_form_get_length(
     let Some(entity) = require_form_receiver(ctx, this, "length")? else {
         return Ok(JsValue::Number(0.0));
     };
-    // HTML §4.10.3: form.length returns the number of listed elements
-    // in form.elements.  Build a transient FormControls collection,
-    // count, and discard.
+    // HTML §4.10.3 counts the nodes in form.elements. This temporary
+    // collection repeats the getter's filter and its membership gaps.
     let mut coll = elidex_dom_api::LiveCollection::new(
         entity,
         elidex_dom_api::CollectionFilter::FormControls,
@@ -432,15 +433,20 @@ fn native_form_get_length(
     ))
 }
 
+/// HTML §4.10.3 selects listed elements owned by this form from its tree
+/// root, excluding inputs in the Image Button state. Starting at the form
+/// misses external controls (`#11-form-elements-cross-tree`). The shared
+/// filter checks neither owner (`#11-form-owner-ecs-component`) nor input
+/// type (`#11-form-elements-image-exclusion`).
 fn native_form_get_elements(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_form_receiver(ctx, this, "elements")?;
-    // `[SameObject]` per WebIDL — successive `form.elements` reads
-    // return the same wrapper id (HTML §4.10.3.1).  The cache is
-    // entity-keyed and pruned weak-through-owner in `gc/prune.rs`.
+    // HTML §4.10.3 requires the same object on repeated reads. The
+    // wrapper currently lacks the HTMLFormControlsCollection namedItem
+    // override (HTML §2.6.4.2, #11-tags-radionodelist).
     let id = super::dom_collection::cached_form_collection(
         ctx.vm,
         entity,
@@ -471,15 +477,20 @@ fn native_form_submit(
 /// `form.requestSubmit(submitter?)` — HTML §4.10.3 (submitter checks), §4.10.22.3
 /// (submission) and §4.10.22.4 (entry-list construction).
 ///
-/// Algorithm:
+/// VM sequence. After the argument checks, HTML §4.10.3 step 3 starts
+/// submission. A disconnected form cannot navigate (§4.6.5), so §4.10.22.3
+/// step 1 should return before validation or events. The VM skips this
+/// check and the rechecks after dispatch (steps 5.9 and 9, `#11-form-navigation`).
+///
 /// 1. Brand check (require form receiver).
 /// 2. If `submitter` argument is provided (non-null, non-undefined):
 ///    - HTML §4.10.3 step 1.1: must be a submit button (`is_submit_button`) →
 ///      otherwise throw `TypeError`.
 ///    - HTML §4.10.3 step 1.2: must be owned by this form (`is_form_owner`) →
 ///      otherwise throw `NotFoundError` `DOMException`.
-/// 3. Unless the no-validate state applies, run interactive validation.
-///    Failure returns before either event (HTML §4.10.22.3 step 5.4).
+/// 3. Unless the no-validate state applies, check the form. A negative
+///    result aborts before `submit` and `formdata` (HTML §4.10.22.3
+///    step 5.4). Interactive reporting is missing (`#11-validation-ui`).
 /// 4. Dispatch cancelable `submit` event with `submitter` slot.
 ///    If a listener calls `preventDefault()` the submission is
 ///    cancelled and `requestSubmit` returns `undefined` without
@@ -492,9 +503,8 @@ fn native_form_submit(
 ///    `#11-form-requestsubmit-submitter-entry`
 /// 6. Dispatch non-cancelable `formdata` event with the FormData.
 ///
-/// Navigation / network submission deferred to slot
-/// `#11-form-navigation` (D-33 paired sweep) — `submit` + `formdata`
-/// events are observable; UA submission post-event is no-op.
+/// The VM stops after event dispatch. Navigation remains deferred
+/// (`#11-form-navigation`).
 fn native_form_request_submit(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -533,9 +543,9 @@ fn native_form_request_submit(
         }
     };
 
-    // HTML §4.10.22.3 runs interactive validation unless the no-validate
-    // state applies. See `run_form_check_validity` for the current control
-    // set and dispatch order. A validation failure aborts submission.
+    // HTML §4.10.22.3 step 5.4: even if listeners cancel every invalid
+    // event, a negative result still aborts submission (§4.10.21.2).
+    // See run_form_check_validity for the control set and dispatch order.
     // The per-form submission guard is tracked by
     // `#11-form-requestsubmit-reentrancy-guard`.
     let skip_validation = {
@@ -550,7 +560,8 @@ fn native_form_request_submit(
         }
     }
 
-    // Step 4: dispatch submit event.
+    // VM step 4. HTML §4.10.22.3 steps 5.5–5.6 expose null on the
+    // event when the form itself is the submitter, otherwise the button.
     let submitter_value = submitter_entity.map_or(JsValue::Null, |e| {
         JsValue::Object(ctx.vm.create_element_wrapper(e))
     });
@@ -560,26 +571,22 @@ fn native_form_request_submit(
         return Ok(JsValue::Undefined);
     }
 
-    // Step 5 + 6: build FormData from form controls + dispatch
-    // formdata event.
+    // VM steps 5–6. HTML §4.10.22.3 step 5.9 would return here if a
+    // submit listener disconnected the form. The VM goes straight to
+    // entry-list construction at step 7 (#11-form-navigation).
     let form_data_id = super::form_data::build_form_data_from_form(ctx, form_entity);
     let _ = super::event_target_dispatch::dispatch_formdata_event(ctx, form_entity, form_data_id)?;
 
     Ok(JsValue::Undefined)
 }
 
-/// `form.reset()` — HTML §4.10.23.
+/// HTML §4.10.3 reset() steps 1–4 lock this form for the duration of
+/// reset. A nested call on the same form must return before dispatch.
+/// This method omits the lock (`#11-form-reset-reentrancy-lock`).
 ///
-/// Group β F-7 + F-8 fold:
-///
-/// 1. Construct a cancelable `reset` event (bubbles=true,
-///    cancelable=true) at the precomputed core-9 shape.
-/// 2. Dispatch through the script-event walk; if a listener calls
-///    `preventDefault()` the reset is cancelled per spec.
-/// 3. On non-cancelled dispatch call
-///    [`elidex_form::reset_form`] to roll each descendant
-///    form-control's `FormControlState` back to its
-///    `default_value` / `default_checked`.
+/// HTML §4.10.23 fires reset first. Cancellation skips the per-element
+/// reset algorithms. [`elidex_form::reset_form`] describes which controls
+/// the current walk reaches after an uncanceled event.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -603,11 +610,11 @@ fn native_form_reset(
 // checkValidity / reportValidity (HTML §4.10.3)
 // ---------------------------------------------------------------------------
 
-/// HTML §4.10.21.2 step 1 selects submittable elements by form owner.
-/// This walk uses descendants and can miss externally associated controls
-/// (`#11-form-owner-ecs-component`). Step 3 collects failing controls
-/// before step 6 fires their `invalid` events. This loop fires during
-/// validation, so a listener can change the outcome for later controls
+/// HTML §4.10.21.2 static validation step 1 selects submittable elements
+/// by form owner. This descendant walk can miss externally associated
+/// controls (`#11-form-owner-ecs-component`). The snapshot fixes membership
+/// only. Step 3 must collect all failures before step 6 fires `invalid` in
+/// tree order. Here a listener can change a later control before its check
 /// (`#11-form-validation-snapshot-before-invalid-events`).
 fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Result<bool, VmError> {
     let mut coll = elidex_dom_api::LiveCollection::new(
@@ -634,6 +641,11 @@ fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Resul
         if !valid {
             all_valid = false;
             let invalid_sid = ctx.vm.well_known.invalid_event;
+            // HTML §4.10.21.2 steps 6–7: canceling invalid keeps this
+            // control off the unhandled list. The result stays negative.
+            // This loop discards the dispatch result. Form entry-list
+            // fe3 tracks collecting unhandled controls for reportValidity()
+            // and requestSubmit().
             let _ = super::event_target_dispatch::dispatch_simple_event(
                 ctx,
                 control,
@@ -663,8 +675,9 @@ fn native_form_report_validity(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Headless mode — same behaviour as `checkValidity()`.  The UA
-    // validation popup is deferred to the shell layer.
+    // HTML §4.10.21.2 interactive step 3 requires reporting at least
+    // one unhandled control's problems when that list is nonempty.
+    // This path only returns the validation result (#11-validation-ui).
     let Some(entity) = require_form_receiver(ctx, this, "reportValidity")? else {
         return Ok(JsValue::Boolean(true));
     };

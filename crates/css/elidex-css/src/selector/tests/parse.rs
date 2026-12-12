@@ -71,7 +71,7 @@ fn parse_pseudo_class_root() {
     let sel = parse_sel(":root").unwrap();
     assert_eq!(
         sel.components,
-        vec![SelectorComponent::PseudoClass("root".into())]
+        vec![SelectorComponent::PseudoClass(PseudoClass::Root)]
     );
     // Pseudo-class has class-level specificity (0, 1, 0).
     assert_eq!(sel.specificity, spec(0, 1, 0));
@@ -82,7 +82,7 @@ fn parse_pseudo_class_with_tag() {
     let sel = parse_sel("html:root").unwrap();
     assert!(sel
         .components
-        .contains(&SelectorComponent::PseudoClass("root".into())));
+        .contains(&SelectorComponent::PseudoClass(PseudoClass::Root)));
     assert!(sel
         .components
         .contains(&SelectorComponent::Tag("html".into())));
@@ -204,7 +204,7 @@ fn parse_first_child() {
     let sel = parse_sel(":first-child").unwrap();
     assert_eq!(
         sel.components,
-        vec![SelectorComponent::PseudoClass("first-child".into())]
+        vec![SelectorComponent::PseudoClass(PseudoClass::FirstChild)]
     );
 }
 
@@ -213,7 +213,7 @@ fn parse_last_child() {
     let sel = parse_sel(":last-child").unwrap();
     assert_eq!(
         sel.components,
-        vec![SelectorComponent::PseudoClass("last-child".into())]
+        vec![SelectorComponent::PseudoClass(PseudoClass::LastChild)]
     );
 }
 
@@ -222,7 +222,7 @@ fn parse_only_child() {
     let sel = parse_sel(":only-child").unwrap();
     assert_eq!(
         sel.components,
-        vec![SelectorComponent::PseudoClass("only-child".into())]
+        vec![SelectorComponent::PseudoClass(PseudoClass::OnlyChild)]
     );
 }
 
@@ -231,7 +231,7 @@ fn parse_empty() {
     let sel = parse_sel(":empty").unwrap();
     assert_eq!(
         sel.components,
-        vec![SelectorComponent::PseudoClass("empty".into())]
+        vec![SelectorComponent::PseudoClass(PseudoClass::Empty)]
     );
 }
 
@@ -463,5 +463,93 @@ fn slotted_compounds_respect_token_adjacency() {
         "#outer::slotted(li) ::before",
     ] {
         assert!(parse_selector_from_str(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn pseudo_class_admission_rejects_entire_invalid_selector() {
+    for selector in [
+        ":x-unknown",
+        ":X-UnKnOwN",
+        r":\78 -unknown",
+        "span:x-unknown",
+        "span:first-child, :x-unknown",
+        "span:first-child:not(:x-unknown)",
+        ":x-unknown, span:first-child",
+        "span.probe:x-unknown",
+        "div, :x-unknown, span",
+        ":host(.probe:x-unknown)",
+        "::slotted(span:x-unknown)",
+        ":not(.probe:x-unknown)",
+        ":not(:before)",
+        ":host(:after)",
+        ":not",
+        ":first-child()",
+        ": first-child",
+        ":x-unknown()",
+        "span::before:first-child",
+    ] {
+        assert!(parse_selector_from_str(selector).is_err(), "{selector}");
+        assert!(
+            crate::parse_single_rule(&format!("{selector} {{ color: red }}")).is_none(),
+            "{selector}"
+        );
+    }
+}
+
+#[test]
+fn pseudo_class_admission_preserves_dedicated_paths() {
+    for selector in [
+        ":host",
+        ":host(.probe)",
+        ":not(:host)",
+        "::slotted(span:first-child)",
+        ":before",
+        ":after",
+        "::before",
+        "::after",
+    ] {
+        assert!(parse_selector_from_str(selector).is_ok(), "{selector}");
+    }
+}
+
+#[test]
+fn pseudo_class_admission_decodes_supported_identifiers() {
+    for (selector, expected) in [
+        (":root", PseudoClass::Root),
+        (":first-child", PseudoClass::FirstChild),
+        (":last-child", PseudoClass::LastChild),
+        (":only-child", PseudoClass::OnlyChild),
+        (":first-of-type", PseudoClass::FirstOfType),
+        (":last-of-type", PseudoClass::LastOfType),
+        (":only-of-type", PseudoClass::OnlyOfType),
+        (":FiRsT-oF-TyPe", PseudoClass::FirstOfType),
+        (":empty", PseudoClass::Empty),
+        (":hover", PseudoClass::Hover),
+        (":focus", PseudoClass::Focus),
+        (":active", PseudoClass::Active),
+        (":link", PseudoClass::Link),
+        (":visited", PseudoClass::Visited),
+        (":disabled", PseudoClass::Disabled),
+        (":enabled", PseudoClass::Enabled),
+        (":indeterminate", PseudoClass::Indeterminate),
+        (":valid", PseudoClass::Valid),
+        (":invalid", PseudoClass::Invalid),
+        (":checked", PseudoClass::Checked),
+        (":required", PseudoClass::Required),
+        (":optional", PseudoClass::Optional),
+        (":read-only", PseudoClass::ReadOnly),
+        (":read-write", PseudoClass::ReadWrite),
+        (":defined", PseudoClass::Defined),
+        (":FiRsT-CHILD", PseudoClass::FirstChild),
+        (r":\66 irst-child", PseudoClass::FirstChild),
+    ] {
+        let parsed = parse_selector_from_str(selector).unwrap();
+        assert_eq!(
+            parsed[0].components,
+            [SelectorComponent::PseudoClass(expected)],
+            "{selector}"
+        );
+        assert_eq!(parsed[0].specificity, spec(0, 1, 0), "{selector}");
     }
 }

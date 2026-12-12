@@ -51,7 +51,7 @@ fn ensure_inline_style(entity: Entity, dom: &mut EcsDom) {
         .world()
         .get::<&Attributes>(entity)
         .ok()
-        .and_then(|a| a.get("style").map(str::to_owned));
+        .and_then(|a| a.get("style").map(|v| v.to_scalar().into_owned()));
     let hydrated = attr_value
         .map(|css| elidex_css::parse_inline_style(&css, Some(inline_style_registry())))
         .unwrap_or_default();
@@ -138,7 +138,7 @@ fn sync_to_attribute(entity: Entity, dom: &mut EcsDom, session: &mut SessionCore
         }
     };
     let css_text = style.css_text();
-    if let Some(record) = apply_set_attribute(dom, entity, "style", &css_text) {
+    if let Some(record) = apply_set_attribute(dom, entity, "style", css_text.as_str()) {
         session.push_notify_record(record);
     }
     let _ = dom.world_mut().insert_one(entity, style);

@@ -261,8 +261,8 @@ fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
         pipeline.advance_animation_frame(origin + Duration::from_secs(3));
         assert!(frames(&pipeline).is_empty());
         assert_eq!(
-            pipeline.dom.get_attribute(target, "events").as_deref(),
-            Some("")
+            pipeline.dom.get_attribute(target, "events"),
+            Some("".into())
         );
         let replacement = if reuse {
             assert!(pipeline.dom.destroy_entity(target));
@@ -293,7 +293,10 @@ fn all_eight_queued_kinds_stay_with_the_producing_document_after_adoption() {
                 assert!(p.dom.get_attribute(new_target, "delivered").is_none());
             } else {
                 assert_eq!(
-                    p.dom.get_attribute(target, "events").as_deref(),
+                    p.dom
+                        .get_attribute(target, "events")
+                        .as_ref()
+                        .and_then(|v| v.as_scalar()),
                     Some(expected_trace.as_str())
                 );
             }
@@ -512,7 +515,11 @@ fn replacing_same_generation_transitions_dispatches_cancel_then_incoming_run_and
     let starts =
         "transitionrun:color;transitionstart:color;transitionrun:opacity;transitionstart:opacity;";
     assert_eq!(
-        pipeline.dom.get_attribute(target, "events").as_deref(),
+        pipeline
+            .dom
+            .get_attribute(target, "events")
+            .as_ref()
+            .and_then(|v| v.as_scalar()),
         Some(starts)
     );
     pipeline.dom.set_attribute(target, "class", "incoming");
@@ -520,15 +527,17 @@ fn replacing_same_generation_transitions_dispatches_cancel_then_incoming_run_and
     pipeline.advance_animation_frame(origin + Duration::from_secs(1));
     let replacements = format!("{starts}transitioncancel:color;transitioncancel:opacity;{starts}");
     assert_eq!(
-        pipeline.dom.get_attribute(target, "events").as_deref(),
+        pipeline
+            .dom
+            .get_attribute(target, "events")
+            .as_ref()
+            .and_then(|v| v.as_scalar()),
         Some(replacements.as_str())
     );
     pipeline.advance_animation_frame(origin + Duration::from_millis(1500));
     assert_eq!(
         pipeline.dom.get_attribute(target, "events"),
-        Some(format!(
-            "{replacements}transitionend:color;transitionend:opacity;"
-        ))
+        Some(format!("{replacements}transitionend:color;transitionend:opacity;").into())
     );
 }
 
@@ -725,9 +734,9 @@ fn adopted_transition_restarts_from_connected_before_and_after_styles_in_its_new
         let origin = clock(&mut pipeline);
         let first = pipeline.document;
         let target = pipeline.dom.query_by_tag("div")[0];
-        pipeline.dom.set_attribute(target, "style", &style("1"));
+        pipeline.dom.set_attribute(target, "style", style("1"));
         re_render(&mut pipeline);
-        pipeline.dom.set_attribute(target, "style", &style("0"));
+        pipeline.dom.set_attribute(target, "style", style("0"));
         re_render(&mut pipeline);
         let transition = |p: &PipelineResult| {
             p.dom
@@ -763,9 +772,9 @@ fn adopted_transition_restarts_from_connected_before_and_after_styles_in_its_new
             .is_err());
         pipeline.advance_animation_frame(origin + Duration::from_secs(10));
         assert!(frames(&pipeline).is_empty());
-        pipeline.dom.set_attribute(target, "style", &style("0.5"));
+        pipeline.dom.set_attribute(target, "style", style("0.5"));
         re_render(&mut pipeline);
-        pipeline.dom.set_attribute(target, "style", &style("0.8"));
+        pipeline.dom.set_attribute(target, "style", style("0.8"));
         re_render(&mut pipeline);
         let replacement = transition(&pipeline);
         assert_ne!(original.id, replacement.id);
@@ -792,8 +801,8 @@ fn staggered_effects_ending_together_follow_the_live_animation_name_order() {
     re_render(&mut pipeline);
     pipeline.advance_animation_frame(origin + Duration::from_secs(2));
     assert_eq!(
-        pipeline.dom.get_attribute(target, "ends").as_deref(),
-        Some("later;first;")
+        pipeline.dom.get_attribute(target, "ends"),
+        Some("later;first;".into())
     );
 }
 

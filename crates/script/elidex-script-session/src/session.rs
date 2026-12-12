@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(dom.children(parent), vec![a, b]);
 
         let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-        assert_eq!(attrs.get("class"), Some("container"));
+        assert_eq!(attrs.get("class"), Some(&"container".into()));
     }
 
     #[test]

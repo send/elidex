@@ -308,7 +308,7 @@ pub(in crate::content) fn check_lazy_iframes(state: &mut crate::content::Content
 /// matches the given target name (WHATWG HTML §7.1.3).
 pub(in crate::content) fn find_iframe_by_name(
     state: &crate::content::ContentState,
-    name: &str,
+    name: &elidex_plugin::DomString,
 ) -> Option<Entity> {
     connected_iframes(&state.pipeline)
         .into_iter()
@@ -318,7 +318,7 @@ pub(in crate::content) fn find_iframe_by_name(
                 .dom
                 .world()
                 .get::<&elidex_ecs::IframeData>(entity)
-                .is_ok_and(|data| data.name.as_deref() == Some(name))
+                .is_ok_and(|data| data.name.as_ref() == Some(name))
         })
 }
 
@@ -489,8 +489,16 @@ mod tests {
     fn record_child_animation_phases(state: &mut ContentState) {
         fn record(p: &mut crate::PipelineResult) {
             let child = p.dom.query_by_tag("main")[0];
-            ANIMATION_VISITS
-                .with_borrow_mut(|log| log.push(p.dom.get_attribute(child, "id").unwrap()));
+            ANIMATION_VISITS.with_borrow_mut(|log| {
+                log.push(
+                    p.dom
+                        .get_attribute(child, "id")
+                        .unwrap()
+                        .as_scalar()
+                        .expect("scalar fixture id")
+                        .to_owned(),
+                );
+            });
         }
         ANIMATION_VISITS.take();
         for (_, entry) in state.iframes.iter_mut() {
@@ -512,7 +520,15 @@ mod tests {
             .dom
             .query_by_tag("iframe")
             .into_iter()
-            .find(|&e| state.pipeline.dom.get_attribute(e, "id").as_deref() == Some("first"))
+            .find(|&e| {
+                state
+                    .pipeline
+                    .dom
+                    .get_attribute(e, "id")
+                    .as_ref()
+                    .and_then(|v| v.as_scalar())
+                    == Some("first")
+            })
             .unwrap();
         let parent = state.pipeline.dom.get_parent(first).unwrap();
         for expected in [["a", "b"], ["b", "a"]] {
@@ -551,8 +567,8 @@ mod tests {
                 crate::content::event_loop::pump_turn(&mut state, &mut last_frame).is_continue()
             );
             assert_eq!(
-                state.pipeline.dom.get_attribute(target, "moved").as_deref(),
-                Some("yes")
+                state.pipeline.dom.get_attribute(target, "moved"),
+                Some("yes".into())
             );
             assert_eq!(ANIMATION_VISITS.take(), expected);
         }
@@ -568,7 +584,7 @@ mod tests {
             pipeline.dom.set_attribute(
                 target,
                 "style",
-                &format!("opacity:{opacity};transition:opacity 10s linear"),
+                format!("opacity:{opacity};transition:opacity 10s linear"),
             );
             crate::re_render(pipeline);
             pipeline

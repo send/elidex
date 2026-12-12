@@ -261,7 +261,7 @@ fn bridge_after_normalize_merge_migrates_to_prev() {
 
 #[test]
 fn bridge_after_normalize_merge_parent_boundary_at_idx_migrates_to_splice_point() {
-    // DOM §4.4 normalize() steps 6.3–6.4: a boundary on `parent` at exactly
+    // DOM §4.4 normalize() steps 8–9: a boundary on `parent` at exactly
     // `merged_child_index` migrates to `(prev, prev_old_len)` — the
     // merge splice point. The LiveRangeBridge applies ONLY the equality
     // case; boundaries at `off > merged_child_index` are handled by

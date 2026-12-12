@@ -107,7 +107,11 @@ use crate::create_form_control_state;
 /// html/head/body construction from arbitrary markup) is deferred to the same
 /// slot.
 #[must_use]
-pub fn parse_into_inert_document(dom: &mut EcsDom, markup: &str, caller_base_url: &Url) -> Entity {
+pub fn parse_into_inert_document(
+    dom: &mut EcsDom,
+    markup: impl Into<elidex_plugin::DomString>,
+    caller_base_url: &Url,
+) -> Entity {
     // Take the live dispatcher out for the inert build, restore it after.
     let saved_dispatcher = dom.take_mutation_dispatcher();
 
@@ -131,18 +135,12 @@ pub fn parse_into_inert_document(dom: &mut EcsDom, markup: &str, caller_base_url
     // The returned MutationRecord is intentionally dropped: a throwaway document
     // has no registered MutationObserver.
     //
-    // BOUNDARY (`#11-domparser-full-document-parse-fidelity`):
-    // `scripting_disabled` only takes effect where the FRAGMENT parse routes
-    // `<noscript>` to a real-element arm. A BARE leading `<noscript>` routes via
-    // the implied `<head>` into "in head noscript", where the first flow content
-    // is a strict parse error → §11.3 tolerant html5ever fallback, whose
-    // `parse_fragment` IGNORES `scripting_enabled` for `<noscript>`. So a bare
-    // `<noscript>` stays RAWTEXT. The fix is a true §13.2 full-document parse,
-    // deferred to that slot.
+    // Full-document insertion modes remain with #11-domparser-full-document-parse-fidelity.
+    let markup = markup.into();
     let _ = apply_set_inner_html(
         dom,
         html_el,
-        markup,
+        &markup,
         SetInnerHtmlOptions {
             scripting_disabled: true,
             ..SetInnerHtmlOptions::default()

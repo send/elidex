@@ -143,13 +143,8 @@ impl CssPropertyHandler for FlexHandler {
                 style.flex_basis = resolve_flex_basis_value(value, ctx);
             }
             "order" => {
-                if let CssValue::Number(n) = value {
-                    if n.is_finite() {
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-                        {
-                            style.order = n.clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-                        }
-                    }
+                if let CssValue::Integer(n) = value {
+                    style.order = *n;
                 }
             }
             _ => {}
@@ -168,7 +163,8 @@ impl CssPropertyHandler for FlexHandler {
             }
             "flex-basis" => CssValue::Auto,
             "align-self" => CssValue::Keyword("auto".to_string()),
-            "flex-grow" | "order" => CssValue::Number(0.0),
+            "flex-grow" => CssValue::Number(0.0),
+            "order" => CssValue::Integer(0),
             "flex-shrink" => CssValue::Number(1.0),
             _ => CssValue::Initial,
         }
@@ -210,8 +206,7 @@ impl CssPropertyHandler for FlexHandler {
                 FlexBasis::Length(px) => CssValue::Length(px, LengthUnit::Px),
                 FlexBasis::Percentage(pct) => CssValue::Percentage(pct),
             },
-            #[allow(clippy::cast_precision_loss)]
-            "order" => CssValue::Number(style.order as f32),
+            "order" => CssValue::Integer(style.order),
             _ => CssValue::Initial,
         }
     }
@@ -279,19 +274,14 @@ fn resolve_flex_basis_value(value: &CssValue, ctx: &ResolveContext) -> FlexBasis
 }
 
 fn parse_order(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    let token = input.next().map_err(|_| ParseError {
-        property: "order".into(),
-        input: String::new(),
-        message: "expected integer".into(),
-    })?;
-    match *token {
-        cssparser::Token::Number { value, .. } => Ok(CssValue::Number(value)),
-        _ => Err(ParseError {
+    input
+        .expect_integer()
+        .map(CssValue::Integer)
+        .map_err(|_| ParseError {
             property: "order".into(),
             input: String::new(),
             message: "expected integer".into(),
-        }),
-    }
+        })
 }
 
 #[cfg(test)]
@@ -414,7 +404,7 @@ mod tests {
     #[test]
     fn parse_order_integer() {
         let result = parse("order", "-3");
-        assert_eq!(result[0].value, CssValue::Number(-3.0));
+        assert_eq!(result[0].value, CssValue::Integer(-3));
     }
 
     #[test]
@@ -469,7 +459,7 @@ mod tests {
         let handler = FlexHandler;
         let ctx = ResolveContext::default();
         let mut style = ComputedStyle::default();
-        handler.resolve("order", &CssValue::Number(-2.0), &ctx, &mut style);
+        handler.resolve("order", &CssValue::Integer(-2), &ctx, &mut style);
         assert_eq!(style.order, -2);
     }
 
@@ -483,7 +473,7 @@ mod tests {
         assert_eq!(handler.initial_value("flex-grow"), CssValue::Number(0.0));
         assert_eq!(handler.initial_value("flex-shrink"), CssValue::Number(1.0));
         assert_eq!(handler.initial_value("flex-basis"), CssValue::Auto);
-        assert_eq!(handler.initial_value("order"), CssValue::Number(0.0));
+        assert_eq!(handler.initial_value("order"), CssValue::Integer(0));
     }
 
     #[test]
@@ -557,7 +547,7 @@ mod tests {
             handler.get_computed("flex-basis", &style),
             CssValue::Percentage(50.0)
         );
-        assert_eq!(handler.get_computed("order", &style), CssValue::Number(5.0));
+        assert_eq!(handler.get_computed("order", &style), CssValue::Integer(5));
     }
 
     #[test]

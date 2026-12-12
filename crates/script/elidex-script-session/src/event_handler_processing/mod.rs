@@ -90,12 +90,13 @@ pub(crate) fn process_handler_content_attributes(
     }
     // Snapshot (name, event_type, scope, value); no `Attributes` → nothing to do
     // (Document, Window, text nodes, shadow-root entities).
-    let snapshot: Vec<(String, String, HandlerScope, String)> = {
+    let snapshot: Vec<(String, String, HandlerScope, elidex_plugin::DomString)> = {
         let Ok(attrs) = dom.world().get::<&Attributes>(element) else {
             return;
         };
         attrs
             .iter()
+            .filter_map(|(name, value)| Some((name.as_scalar()?, value)))
             .filter(|(name, _)| is_event_handler_content_attribute_of(dom, element, name))
             .filter_map(|(name, value)| {
                 event_handler_attr_lookup(name).map(|(event_type, scope)| {
@@ -110,7 +111,7 @@ pub(crate) fn process_handler_content_attributes(
             .collect()
     };
     let mut carries_ordinary = false;
-    let mut writes: Vec<(HandlerScope, String, String)> = Vec::new();
+    let mut writes: Vec<(HandlerScope, String, elidex_plugin::DomString)> = Vec::new();
     for (name, event_type, scope, value) in snapshot {
         let window_delegating = is_window_delegating_pair(dom, element, &name);
         if !window_delegating {
@@ -132,7 +133,7 @@ pub(crate) fn process_handler_content_attributes(
     }
     for (scope, event_type, value) in writes {
         let target = resolve_handler_target(element, scope, dom);
-        set_inline_handler(target, &event_type, &value, dom);
+        set_inline_handler(target, &event_type, value, dom);
     }
     if carries_ordinary && !marked {
         let _ = dom.world_mut().insert_one(element, HandlerAttrsProcessed);
@@ -259,7 +260,7 @@ fn is_only_deliverable_ordinary_name(
     let Ok(attrs) = dom.world().get::<&Attributes>(element) else {
         return false;
     };
-    let mut deliverable = attrs.iter().map(|(n, _)| n).filter(|n| {
+    let mut deliverable = attrs.iter().filter_map(|(n, _)| n.as_scalar()).filter(|n| {
         is_event_handler_content_attribute_of(dom, element, n)
             && policy.installs(event_handler_attr_spec_level(n))
             && !is_window_delegating_pair(dom, element, n)
@@ -320,7 +321,12 @@ fn is_body_element(entity: Entity, dom: &EcsDom) -> bool {
 
 /// Ensure an event-handler listener exists for `(entity, event_type)` and
 /// record its uncompiled inline source.
-pub(crate) fn set_inline_handler(entity: Entity, event_type: &str, source: &str, dom: &mut EcsDom) {
+pub(crate) fn set_inline_handler(
+    entity: Entity,
+    event_type: &str,
+    source: elidex_plugin::DomString,
+    dom: &mut EcsDom,
+) {
     ensure_event_listeners(entity, dom);
     if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(entity) {
         let id = listeners
@@ -430,11 +436,11 @@ mod test_support {
         /// The entry exists with no uncompiled source (compiled or IDL-written).
         NoSource,
         /// The entry holds this raw uncompiled source.
-        Raw(String),
+        Raw(elidex_plugin::DomString),
     }
 
     pub(super) fn raw(src: &str) -> Entry {
-        Entry::Raw(src.to_owned())
+        Entry::Raw(src.into())
     }
 
     /// The `event_type` handler entry's store state on `target`.

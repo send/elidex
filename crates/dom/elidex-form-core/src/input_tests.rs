@@ -229,7 +229,9 @@ fn supports_selection_types() {
 
 // -------------------------------------------------------------------
 // sanitize_for_type_change: HTML §4.10.5 value sanitization (number etc.)
-// + elidex checkable-state normalization beyond the spec type-change steps
+// The next three tests capture a defect. A change to Text should preserve
+// checkedness and indeterminateness under HTML §4.10.5, but we clear both
+// (#11-input-type-change-checkable-state-preservation).
 // -------------------------------------------------------------------
 
 #[test]

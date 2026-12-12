@@ -44,6 +44,8 @@ pub enum CssValue {
     Color(CssColor),
     /// A unitless number (e.g. `line-height: 1.5`).
     Number(f32),
+    /// An exact signed CSS integer (order and numeric z-index).
+    Integer(i32),
     /// A percentage value (e.g. `50%`). Stored as `50.0`, not `0.5`.
     Percentage(f32),
     /// A quoted or unquoted string value.
@@ -595,6 +597,7 @@ impl CssValue {
             Self::String(s) => format!("\"{}\"", escape_css_string(s)),
             Self::Length(n, unit) => format!("{n}{}", unit.as_str()),
             Self::Color(c) => c.to_string(),
+            Self::Integer(n) => n.to_string(),
             Self::Number(n) => format!("{n}"),
             Self::Percentage(n) => format!("{n}%"),
             Self::Auto => "auto".into(),

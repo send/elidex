@@ -243,6 +243,21 @@ mod tests {
     }
 
     #[test]
+    fn pseudo_class_admission_rejects_invalid_target_lists() {
+        let doc = parse_html("<div><span>text</span></div>");
+        for selector in [
+            "span:first-child, :x-unknown",
+            "span:first-child:not(:x-unknown)",
+        ] {
+            assert!(
+                find_element_by_selector(&doc.dom, doc.document, selector).is_none(),
+                "{selector}"
+            );
+        }
+        assert!(find_element_by_selector(&doc.dom, doc.document, "span:first-child").is_some());
+    }
+
+    #[test]
     fn no_matching_selector() {
         let test = case(
             "missing",

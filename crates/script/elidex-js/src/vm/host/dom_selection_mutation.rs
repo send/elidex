@@ -1,4 +1,4 @@
-//! `Selection` mutating methods (Selection API Living Standard §3,
+//! `Selection` mutating methods (Selection API §3,
 //! "Selection interface").
 //!
 //! Split from sibling [`super::dom_selection_proto`] (1000-line

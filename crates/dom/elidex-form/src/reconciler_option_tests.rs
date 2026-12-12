@@ -112,6 +112,9 @@ fn option_label_changes_update_only_the_rendered_label() {
         1,
     );
     let option = dom.child_list_uncapped(select)[1];
+    // This checks the display label (HTML §§15.5.16 and 4.10.10).
+    // Both an empty and a missing attribute reveal "second" here.
+    // The IDL label getter would return "" for Some("").
     for (label, expected) in [
         (Some("updated"), "updated"),
         (Some(""), "second"),

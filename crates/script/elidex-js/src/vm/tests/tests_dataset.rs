@@ -488,3 +488,28 @@ fn dataset_traps_after_unbind_do_not_panic() {
         .unwrap();
     assert!(matches!(r, JsValue::Number(n) if n == 0.0), "{r:?}");
 }
+
+#[test]
+fn attribute_key_dataset_dash_pairs_and_empty_names() {
+    let out = run(r"
+        var el = document.createElement('div'), d = el.dataset;
+        var checks = [Object.keys(d).length === 0];
+        el.setAttribute('data-', 'empty');
+        checks.push(Object.keys(d).length === 1 && Object.keys(d)[0] === '' && d[''] === 'empty');
+        var keys = ['x-Foo\uD800', 'xFoo\uD800', 'x-Foo\uFFFD', 'xFoo\uFFFD'];
+        el.setAttribute('data-x--foo\uD800', '1');
+        el.setAttribute('data-x-foo\uD800', '2');
+        el.setAttribute('data-x--foo\uFFFD', '3');
+        el.setAttribute('data-x-foo\uFFFD', '4');
+        checks.push(Object.keys(d).join(',') === [''].concat(keys).join(','));
+        delete d[''];
+        checks.push(Object.keys(d).join(',') === keys.join(','));
+        checks.push(Object.keys(d).map(function(k) { return d[k]; }).join('') === '1234');
+        d[''] = 'last';
+        checks.push(Object.keys(d).join(',') === keys.concat(['']).join(','));
+        d[keys[0]] = 'changed';
+        checks.push(el.getAttribute('data-x--foo\uD800') === 'changed' && d[keys[2]] === '3');
+        checks.join(',');
+    ");
+    assert_eq!(out, ["true"; 7].join(","));
+}

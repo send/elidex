@@ -27,11 +27,17 @@ pub struct CanvasDirty;
 /// and [`CanvasReconciler`].
 #[must_use]
 pub fn canvas_dimensions(dom: &EcsDom, entity: Entity) -> (u32, u32) {
-    let width = parse_canvas_dim(dom.get_attribute(entity, "width").as_deref(), DEFAULT_WIDTH);
-    let height = parse_canvas_dim(
-        dom.get_attribute(entity, "height").as_deref(),
-        DEFAULT_HEIGHT,
-    );
+    // The HTML integer parser can accept a digit prefix before a non-digit.
+    let dimension = |name, default| {
+        dom.with_attribute(entity, name, |v| {
+            parse_canvas_dim(
+                v.map(elidex_plugin::DomString::to_scalar).as_deref(),
+                default,
+            )
+        })
+    };
+    let width = dimension("width", DEFAULT_WIDTH);
+    let height = dimension("height", DEFAULT_HEIGHT);
     (width, height)
 }
 
@@ -333,9 +339,9 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
-                old_value: Some("10"),
-                new_value: Some("20"),
+                name: &"width".into(),
+                old_value: Some(&"10".into()),
+                new_value: Some(&"20".into()),
             },
             &mut dom,
         );
@@ -364,9 +370,9 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
+                name: &"width".into(),
                 old_value: None,
-                new_value: Some("20"),
+                new_value: Some(&"20".into()),
             },
             &mut dom,
         );
@@ -398,9 +404,9 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
-                old_value: Some("4"),
-                new_value: Some("4294967295"),
+                name: &"width".into(),
+                old_value: Some(&"4".into()),
+                new_value: Some(&"4294967295".into()),
             },
             &mut dom,
         );
@@ -436,9 +442,9 @@ mod tests {
         rec.handle(
             &MutationEvent::AttributeChange {
                 node: e,
-                name: "width",
-                old_value: Some("4"),
-                new_value: Some("0"),
+                name: &"width".into(),
+                old_value: Some(&"4".into()),
+                new_value: Some(&"0".into()),
             },
             &mut dom,
         );

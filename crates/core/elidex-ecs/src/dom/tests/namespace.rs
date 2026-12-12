@@ -99,10 +99,20 @@ fn resolve_attribute_qname_html_lowercases() {
     // whole attribute IDL surface keys on the canonical form.
     let mut dom = EcsDom::new();
     let div = elem(&mut dom, "div");
-    assert_eq!(dom.resolve_attribute_qname(div, "ID"), "id");
-    assert_eq!(dom.resolve_attribute_qname(div, "DaTa-Foo"), "data-foo");
+    assert_eq!(
+        dom.resolve_attribute_qname(div, &"ID".into()).as_ref(),
+        "id"
+    );
+    assert_eq!(
+        dom.resolve_attribute_qname(div, &"DaTa-Foo".into())
+            .as_ref(),
+        "data-foo"
+    );
     // An already-lowercase name resolves to itself.
-    assert_eq!(dom.resolve_attribute_qname(div, "class"), "class");
+    assert_eq!(
+        dom.resolve_attribute_qname(div, &"class".into()).as_ref(),
+        "class"
+    );
 }
 
 #[test]
@@ -112,7 +122,7 @@ fn resolve_attribute_qname_html_returns_owned() {
     let mut dom = EcsDom::new();
     let div = elem(&mut dom, "div");
     assert!(matches!(
-        dom.resolve_attribute_qname(div, "ViewBox"),
+        dom.resolve_attribute_qname(div, &"ViewBox".into()),
         Cow::Owned(_)
     ));
 }
@@ -128,10 +138,13 @@ fn resolve_attribute_qname_svg_case_preserves() {
         Attributes::default(),
         NewNodeOwner::NONE,
     );
-    assert_eq!(dom.resolve_attribute_qname(svg, "viewBox"), "viewBox");
+    assert_eq!(
+        dom.resolve_attribute_qname(svg, &"viewBox".into()).as_ref(),
+        "viewBox"
+    );
     // Borrowed, not owned — case-preserving arm returns the argument as-is.
     assert!(matches!(
-        dom.resolve_attribute_qname(svg, "viewBox"),
+        dom.resolve_attribute_qname(svg, &"viewBox".into()),
         Cow::Borrowed(_)
     ));
 }
@@ -146,7 +159,8 @@ fn resolve_attribute_qname_mathml_case_preserves() {
         NewNodeOwner::NONE,
     );
     assert_eq!(
-        dom.resolve_attribute_qname(math, "definitionURL"),
+        dom.resolve_attribute_qname(math, &"definitionURL".into())
+            .as_ref(),
         "definitionURL"
     );
 }
@@ -157,9 +171,12 @@ fn resolve_attribute_qname_non_element_borrows() {
     // case-preserving (Borrowed) arm — defensive, never lowercases.
     let mut dom = EcsDom::new();
     let text = dom.create_text_ownerless_fixture("hi");
-    assert_eq!(dom.resolve_attribute_qname(text, "FOO"), "FOO");
+    assert_eq!(
+        dom.resolve_attribute_qname(text, &"FOO".into()).as_ref(),
+        "FOO"
+    );
     assert!(matches!(
-        dom.resolve_attribute_qname(text, "FOO"),
+        dom.resolve_attribute_qname(text, &"FOO".into()),
         Cow::Borrowed(_)
     ));
 }

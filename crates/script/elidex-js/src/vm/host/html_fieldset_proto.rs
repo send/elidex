@@ -15,17 +15,17 @@
 //! - `name` — DOMString reflect.
 //! - `type` — read-only constant `"fieldset"` per HTML §4.10.15.
 //! - `form` — read-only via `elidex_form::find_form_ancestor`.
-//! - `elements` — read-only.  `[SameObject]`-cached
-//!   `HTMLFormControlsCollection` over listed-element descendants,
-//!   backed by `CollectionFilter::FormControls` (Phase 7 + the cache
-//!   wiring added in this PR).
+//! - `elements` — HTML §4.10.15 specifies a `[SameObject]` HTMLCollection
+//!   of listed descendants, rooted at the fieldset.
 //! - ConstraintValidation mixin (`validity` / `validationMessage` /
 //!   `willValidate` / `checkValidity()` / `reportValidity()` /
 //!   `setCustomValidity()`) is installed by
 //!   `VmInner::install_constraint_validation_mixin` from Phase 9.
 //!   A fieldset exposes the API and is not submittable (HTML §4.10.15).
 //!   In elidex it has no `FormControlState`: the no-state path returns
-//!   false for `willValidate` and true for both validity checks.
+//!   false for `willValidate` and true for both validity checks. It also
+//!   loses custom errors (#11-fieldset-custom-validity-message), which
+//!   should remain visible via `validity` (HTML §§4.10.21.1 and 4.10.21.3).
 
 #![cfg(feature = "engine")]
 
@@ -149,9 +149,9 @@ fn native_fieldset_get_name(
         return Ok(JsValue::String(empty));
     };
     let sid = match ctx.dom_and_strings_if_bound() {
-        Some((dom, strings)) => {
-            dom.with_attribute(entity, "name", |v| v.map_or(empty, |s| strings.intern(s)))
-        }
+        Some((dom, strings)) => dom.with_attribute(entity, "name", |v| {
+            v.map_or(empty, |s| strings.intern_dom(s))
+        }),
         None => empty,
     };
     Ok(JsValue::String(sid))
@@ -167,8 +167,8 @@ fn native_fieldset_set_name(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "name", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "name", s);
     Ok(JsValue::Undefined)
 }
 
@@ -194,20 +194,18 @@ fn native_fieldset_get_form(
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 
-/// `fieldset.elements` — HTML §4.10.15.  Returns an
-/// `HTMLFormControlsCollection` over the listed-element descendants
-/// of the fieldset.  Backed by
-/// [`elidex_dom_api::CollectionFilter::FormControls`].
+/// HTML §4.10.15 uses the listed category (§4.10.2) without the form
+/// owner restriction or Image Button exclusion of form.elements (§4.10.3).
+/// [`elidex_dom_api::CollectionFilter::FormControls`] approximates that
+/// category by built-in tag names.
 fn native_fieldset_get_elements(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_fieldset_receiver(ctx, this, "elements")?;
-    // `[SameObject]` per WebIDL.  Shares
-    // `form_controls_collection_wrappers` with `form.elements` because
-    // both surfaces produce one HTMLFormControlsCollection per owner
-    // entity, keyed by that entity.
+    // Reuse the wrapper for this fieldset. Sharing the cache kind with
+    // form.elements does not change the HTMLCollection interface here.
     let id = super::dom_collection::cached_form_collection(
         ctx.vm,
         entity,

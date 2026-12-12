@@ -139,7 +139,11 @@ fn read_href_attr(entity: Entity, dom: &EcsDom) -> Result<String, DomApiError> {
         .world()
         .get::<&Attributes>(entity)
         .map_err(|_| not_found_error("element not found"))?;
-    Ok(attrs.get("href").unwrap_or("").to_string())
+    // URL parsing and the href USVString getter consume scalar values.
+    Ok(attrs
+        .get("href")
+        .map(|v| v.to_scalar().into_owned())
+        .unwrap_or_default())
 }
 
 fn write_href_attr(

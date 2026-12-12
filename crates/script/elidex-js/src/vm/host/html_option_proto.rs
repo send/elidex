@@ -6,29 +6,26 @@
 //! Per CLAUDE.md "Layering mandate", this file contains only the
 //! engine-bound responsibilities: prototype install, brand check,
 //! reflected attribute shaping, and JsValue↔Entity marshalling.
-//! `<option>`'s spec is mostly direct DOM-attribute reflection
-//! (`disabled`, `label`, `value`, `selected`); the IDL `selected`
-//! dirty-tracking gap is documented inline (currently aliased to
-//! `defaultSelected` — full dirty tracking lands when
-//! `elidex-form::OptionState` is hoisted in a follow-up).
+//! HTML §4.10.10 distinguishes the `selected` content attribute
+//! from the option's current selectedness.
 //!
 //! ## Members installed
 //!
-//! - `disabled` — boolean reflect of the `disabled` content attribute.
-//! - `label` — DOMString reflect; falls back to `text` when absent.
+//! - `disabled` — reflects this option's own attribute. A disabled optgroup
+//!   can disable the option while this property remains false (HTML §4.10.10).
+//! - `label` — returns the attribute even when empty. Only a missing
+//!   attribute falls back to the same text as `option.text`.
 //! - `value` — DOMString reflect; falls back to `text` when absent.
 //! - `text` — the getter collects HTML-aware text under HTML §4.10.10,
 //!   collapsing ASCII whitespace (`#11-option-text-algorithm`).
 //!   The setter uses Node.textContent to perform string replace all.
 //! - `defaultSelected` — boolean reflect of the `selected` content
 //!   attribute.
-//! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
-//!   approximation; dirty-tracked semantics land with
-//!   `elidex-form::OptionState`).
+//! - `selected` — currently aliases `defaultSelected`, so it loses
+//!   independent selectedness and dirtiness (`#11-select-value-split-sot`).
 //! - `index` — read-only position in the select element’s list of options,
 //!   or zero if this option belongs to no such list.
-//! - `form` — read-only walks up via the parent `<select>` and
-//!   uses `elidex_form::find_form_ancestor`.
+//! - `form` — read-only, via the nearest ancestor select (HTML §4.10.10).
 
 #![cfg(feature = "engine")]
 
@@ -55,7 +52,8 @@ impl VmInner {
 
         let attrs = shape::PropertyAttrs::WEBIDL_RO_ACCESSOR;
 
-        // disabled — boolean reflect.
+        // Bind the boolean reflector here. The ancestor check belongs
+        // to the separate option disabledness algorithm (HTML §4.10.10).
         self.install_accessor_pair(
             proto_id,
             self.well_known.disabled,
@@ -63,7 +61,7 @@ impl VmInner {
             Some(native_option_set_disabled),
             attrs,
         );
-        // label — DOMString reflect (falls back to text when absent).
+        // HTML §4.10.10: the label getter preserves an empty attribute.
         self.install_accessor_pair(
             proto_id,
             self.well_known.label_attr,
@@ -79,7 +77,7 @@ impl VmInner {
             Some(native_option_set_value),
             attrs,
         );
-        // text — derived from textContent.
+        // HTML §4.10.10 text getter uses HTML-aware text without image alt.
         self.install_accessor_pair(
             proto_id,
             self.well_known.text,
@@ -87,7 +85,7 @@ impl VmInner {
             Some(native_option_set_text),
             attrs,
         );
-        // defaultSelected — boolean reflect of `selected`.
+        // HTML §4.10.10: defaultSelected reflects the selected attribute.
         self.install_accessor_pair(
             proto_id,
             self.well_known.default_selected,
@@ -95,9 +93,11 @@ impl VmInner {
             Some(native_option_set_default_selected),
             attrs,
         );
-        // selected — Phase 2 approximation: aliased to
-        // defaultSelected.  Dirty-tracking lands with
-        // `elidex-form::OptionState` follow-up.
+        // HTML §4.10.10: the selected getter reads selectedness. The setter
+        // sets selectedness to the given value and dirtiness to true, then
+        // resets the cached nearest ancestor select's selectedness if present.
+        // Reusing the reflectors here writes the attribute instead and cannot
+        // track dirtiness (#11-select-value-split-sot).
         self.install_accessor_pair(
             proto_id,
             self.well_known.selected,
@@ -230,14 +230,16 @@ fn native_option_get_label(
     let attr_present = ctx.host().dom().has_attribute(entity, "label");
     if attr_present {
         let sid = match ctx.dom_and_strings_if_bound() {
-            Some((dom, strings)) => {
-                dom.with_attribute(entity, "label", |v| v.map_or(empty, |s| strings.intern(s)))
-            }
+            Some((dom, strings)) => dom.with_attribute(entity, "label", |v| {
+                v.map_or(empty, |s| strings.intern_dom(s))
+            }),
             None => empty,
         };
         return Ok(JsValue::String(sid));
     }
-    // With no label attribute, use HTML-aware text (§4.10.10, #11-option-text-algorithm).
+    // HTML §4.10.10 label getter steps 1–3: only a missing attribute
+    // reaches the label algorithm with includeAltText = false. An empty
+    // label already returned above, unlike the display fallback (§15.5.16).
     option_text_value(ctx, entity)
 }
 
@@ -251,8 +253,8 @@ fn native_option_set_label(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "label", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "label", s);
     Ok(JsValue::Undefined)
 }
 
@@ -268,9 +270,9 @@ fn native_option_get_value(
     let attr_present = ctx.host().dom().has_attribute(entity, "value");
     if attr_present {
         let sid = match ctx.dom_and_strings_if_bound() {
-            Some((dom, strings)) => {
-                dom.with_attribute(entity, "value", |v| v.map_or(empty, |s| strings.intern(s)))
-            }
+            Some((dom, strings)) => dom.with_attribute(entity, "value", |v| {
+                v.map_or(empty, |s| strings.intern_dom(s))
+            }),
             None => empty,
         };
         return Ok(JsValue::String(sid));
@@ -289,8 +291,8 @@ fn native_option_set_value(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "value", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "value", s);
     Ok(JsValue::Undefined)
 }
 
@@ -355,16 +357,15 @@ fn native_option_get_form(
     let Some(entity) = require_option_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.10: option.form returns the form owner of the
-    // option's enclosing `<select>`, walking through `<optgroup>` /
-    // wrapper elements.  The select-ancestor walk is hoisted to
-    // `elidex_form::find_option_select` per the Layering mandate
-    // (slot `#11-tags-T1-v2-drift-hoist` D-1); the form-ancestor
-    // step (`find_form_ancestor`) was already in `elidex_form`.
+    // HTML §4.10.10 form getter steps 1–2: return null if there is
+    // no nearest ancestor select. The helper misses the intervening
+    // ancestor checks (#11-option-nearest-ancestor-select).
     let dom = ctx.host().dom();
     let Some(select_entity) = elidex_form::find_option_select(dom, entity) else {
         return Ok(JsValue::Null);
     };
+    // Step 3 returns the select's form owner. This ancestor walk ignores
+    // its form attribute (HTML §4.10.18.3, #11-form-owner-ecs-component).
     let form = elidex_form::find_form_ancestor(dom, select_entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

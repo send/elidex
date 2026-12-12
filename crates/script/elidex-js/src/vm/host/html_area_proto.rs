@@ -205,8 +205,13 @@ reflect_getter!(area_get_target, "target", "target");
 reflect_setter!(area_set_target, "target", "target");
 reflect_getter!(area_get_download, "download", "download");
 reflect_setter!(area_set_download, "download", "download");
-reflect_getter!(area_get_ping, "ping", "ping");
-reflect_setter!(area_set_ping, "ping", "ping");
+super::element_attrs::usv_string_attr!(
+    require_area_receiver,
+    area_get_ping,
+    area_set_ping,
+    "ping",
+    "ping"
+);
 
 // ---------------------------------------------------------------------------
 // Enumerated reflect — shape / referrerPolicy

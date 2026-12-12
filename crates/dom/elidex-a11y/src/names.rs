@@ -31,6 +31,7 @@ pub(crate) fn compute_accessible_name(dom: &EcsDom, entity: Entity) -> Option<St
 
     // 2. aria-label attribute (ACCNAME §4.3.2 step 2C).
     if let Some(label) = attrs.as_ref().and_then(|a| a.get("aria-label")) {
+        let label = label.to_scalar();
         let trimmed = label.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());
@@ -40,7 +41,7 @@ pub(crate) fn compute_accessible_name(dom: &EcsDom, entity: Entity) -> Option<St
     // 3. alt attribute (for img/area elements only, per ACCNAME spec).
     if matches!(tag, "img" | "area") {
         if let Some(alt) = attrs.as_ref().and_then(|a| a.get("alt")) {
-            return Some(alt.to_string());
+            return Some(alt.to_scalar().into_owned());
         }
     }
 
@@ -52,6 +53,7 @@ pub(crate) fn compute_accessible_name(dom: &EcsDom, entity: Entity) -> Option<St
 
     // 5. title attribute (lowest priority).
     if let Some(title) = attrs.as_ref().and_then(|a| a.get("title")) {
+        let title = title.to_scalar();
         let trimmed = title.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());
@@ -71,10 +73,10 @@ const MAX_ID_SCAN: usize = 50_000;
 ///
 /// The value is a space-separated list of element IDs. For each ID,
 /// find the element and collect its text content.
-pub(crate) fn resolve_labelledby(dom: &EcsDom, ids: &str) -> Option<String> {
+pub(crate) fn resolve_labelledby(dom: &EcsDom, ids: &elidex_plugin::DomString) -> Option<String> {
     let mut parts = Vec::new();
-    for id in ids.split_whitespace().take(MAX_LABELLEDBY_IDS) {
-        if let Some(entity) = find_element_by_id(dom, id) {
+    for id in ids.ascii_whitespace_tokens().take(MAX_LABELLEDBY_IDS) {
+        if let Some(entity) = find_element_by_id(dom, &id) {
             let text = collect_text_content(dom, entity);
             if !text.is_empty() {
                 parts.push(text);
@@ -91,7 +93,7 @@ pub(crate) fn resolve_labelledby(dom: &EcsDom, ids: &str) -> Option<String> {
 /// Find an element by its `id` attribute.
 ///
 /// Scans up to `MAX_ID_SCAN` entities to bound work on very large DOMs.
-fn find_element_by_id(dom: &EcsDom, id: &str) -> Option<Entity> {
+fn find_element_by_id(dom: &EcsDom, id: &elidex_plugin::DomString) -> Option<Entity> {
     dom.world()
         .query::<(Entity, &Attributes)>()
         .iter()

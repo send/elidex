@@ -54,15 +54,12 @@ pub enum SplitTextError {
     /// Receiver was branded as Text by `NodeKind` but is missing the
     /// `TextContent` payload — internal invariant breach.
     MissingTextContent,
-    /// `offset` exceeds the entity's UTF-16 data length. Surfaced as
-    /// `IndexSizeError` by VM-side callers, `RangeError` by the
-    /// `Text.prototype.splitText` natives path.
+    /// `offset` exceeds the entity's UTF-16 data length.
+    /// `Text.prototype.splitText` reports `IndexSizeError` (DOM §4.11).
     OffsetOutOfBounds { offset: usize, len: usize },
     /// Engine `insert_before` / `append_child` rejected the trailing
     /// node — should be impossible since `entity`'s parent was
-    /// verified above. Surfaced as `TypeError` ("could not insert
-    /// the trailing Text node") for symmetry with the legacy VM-side
-    /// behaviour.
+    /// verified above. The splitText handler reports `InvalidStateError`.
     InsertFailed,
     /// `set_text_data` returned `None` after a successful create +
     /// insert — internal invariant breach (the `TextContent`

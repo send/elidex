@@ -147,10 +147,10 @@ pub struct IframeEntry {
     /// attributes"). Stamped at registration (`register_iframe_entry`) from the
     /// exact `IframeData` used to load, replacing the record-driven
     /// `MutationKind::Attribute` `src`/`srcdoc` detection that starves under the VM.
-    pub loaded_src: Option<String>,
+    pub loaded_src: Option<elidex_plugin::DomString>,
     /// The `srcdoc` of the `IframeData` this entry was loaded from — the srcdoc
     /// analog of [`Self::loaded_src`] (both `src` and `srcdoc` trigger a re-nav).
-    pub loaded_srcdoc: Option<String>,
+    pub loaded_srcdoc: Option<elidex_plugin::DomString>,
 }
 
 impl IframeEntry {

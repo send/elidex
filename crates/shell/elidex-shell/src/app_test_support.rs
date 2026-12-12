@@ -83,6 +83,7 @@ pub(super) fn attr_value(app: &App, tag: &str, attr: &str) -> Option<String> {
     dom.query_by_tag(tag)
         .into_iter()
         .find_map(|e| dom.get_attribute(e, attr))
+        .map(|v| v.as_scalar().expect("scalar fixture").to_owned())
 }
 
 /// Whether the FIRST `<tag>` element carrying `attr` carries it as `"1"` — the

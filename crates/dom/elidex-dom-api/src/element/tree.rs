@@ -525,15 +525,22 @@ pub(crate) fn hierarchy_error(method: &str) -> DomApiError {
 /// only *ASCII* whitespace, so non-ASCII whitespace (NBSP U+00A0, U+2028, …)
 /// is a valid attribute-name character (matching `class_list::validate_token`,
 /// PR178 R4, which reached the same spec-accurate conclusion for tokens).
-pub fn validate_attribute_name(name: &str) -> Result<(), DomApiError> {
+pub fn validate_attribute_name<'a>(
+    name: impl Into<elidex_ecs::AttributeKey<'a>>,
+) -> Result<(), DomApiError> {
+    let name = name.into().into_dom();
     if name.is_empty() {
         return Err(DomApiError {
             kind: DomApiErrorKind::InvalidCharacterError,
             message: "attribute name must not be empty".into(),
         });
     }
-    for ch in name.chars() {
-        if ch.is_ascii_whitespace() || ch == '\0' || ch == '/' || ch == '=' || ch == '>' {
+    for unit in name.units() {
+        let Ok(byte) = u8::try_from(unit) else {
+            continue;
+        };
+        if byte.is_ascii_whitespace() || matches!(byte, 0 | b'/' | b'=' | b'>') {
+            let ch = char::from(byte);
             return Err(DomApiError {
                 kind: DomApiErrorKind::InvalidCharacterError,
                 message: format!("attribute name contains invalid character: {ch:?}"),

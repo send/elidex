@@ -6,8 +6,7 @@ use elidex_ecs::EcsDom;
 #[test]
 fn define_and_get() {
     let mut registry = CustomElementRegistry::new();
-    let def =
-        CustomElementDefinition::new("my-element".to_string(), 1, vec!["title".to_string()], None);
+    let def = CustomElementDefinition::new("my-element".to_string(), 1, vec!["title".into()], None);
     registry.define(def).unwrap();
     assert!(registry.is_defined("my-element"));
     assert!(registry.get("my-element").is_some());
@@ -315,7 +314,7 @@ fn setup_custom_el() -> (EcsDom, elidex_ecs::Entity, CustomElementRegistry) {
         .define(CustomElementDefinition::new(
             "x-el".to_string(),
             1,
-            vec!["data-x".to_string()],
+            vec!["data-x".into()],
             None,
         ))
         .unwrap();
@@ -326,7 +325,14 @@ fn setup_custom_el() -> (EcsDom, elidex_ecs::Entity, CustomElementRegistry) {
 fn classify_attribute_change_one_reaction_observed_none_unobserved() {
     let (dom, el, registry) = setup_custom_el();
     // Observed attribute on a Custom element → exactly one AttributeChanged.
-    match classify_attribute_change(el, "data-x", Some("old"), Some("new"), &dom, &registry) {
+    match classify_attribute_change(
+        el,
+        &"data-x".into(),
+        Some(&"old".into()),
+        Some(&"new".into()),
+        &dom,
+        &registry,
+    ) {
         Some(CustomElementReaction::AttributeChanged {
             entity,
             name,
@@ -335,13 +341,21 @@ fn classify_attribute_change_one_reaction_observed_none_unobserved() {
         }) => {
             assert_eq!(entity, el);
             assert_eq!(name, "data-x");
-            assert_eq!(old_value.as_deref(), Some("old"));
-            assert_eq!(new_value.as_deref(), Some("new"));
+            assert_eq!(old_value, Some("old".into()));
+            assert_eq!(new_value, Some("new".into()));
         }
         other => panic!("expected one AttributeChanged, got {other:?}"),
     }
     // Unobserved attribute → no reaction (observedAttributes gate).
-    assert!(classify_attribute_change(el, "data-y", None, Some("v"), &dom, &registry).is_none());
+    assert!(classify_attribute_change(
+        el,
+        &"data-y".into(),
+        None,
+        Some(&"v".into()),
+        &dom,
+        &registry
+    )
+    .is_none());
 }
 
 #[test]
@@ -374,9 +388,9 @@ fn event_leg_and_record_leg_share_one_classification() {
     consumer.handle(
         &elidex_ecs::MutationEvent::AttributeChange {
             node: el,
-            name: "data-x",
-            old_value: Some("old"),
-            new_value: Some("new"),
+            name: &"data-x".into(),
+            old_value: Some(&"old".into()),
+            new_value: Some(&"new".into()),
         },
         &mut dom,
     );
@@ -385,7 +399,14 @@ fn event_leg_and_record_leg_share_one_classification() {
     // Record leg: the shared classification function directly.
     let record_leg = {
         let reg = registry.lock().unwrap();
-        classify_attribute_change(el, "data-x", Some("old"), Some("new"), &dom, &reg)
+        classify_attribute_change(
+            el,
+            &"data-x".into(),
+            Some(&"old".into()),
+            Some(&"new".into()),
+            &dom,
+            &reg,
+        )
     };
 
     assert_eq!(

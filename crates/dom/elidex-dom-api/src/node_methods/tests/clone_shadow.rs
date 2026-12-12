@@ -264,7 +264,7 @@ fn clone_node_propagates_is_value_slot() {
             el,
             CustomElementState::for_created_element(
                 "my-el",
-                Some("my-other"),
+                Some(&"my-other".into()),
                 elidex_ecs::Namespace::Html,
             )
             .unwrap(),
@@ -278,7 +278,7 @@ fn clone_node_propagates_is_value_slot() {
     let cloned = cloned_entity(&r, &session);
     let ce = dom.world().get::<&CustomElementState>(cloned).unwrap();
     assert_eq!(ce.definition_name, "my-el");
-    assert_eq!(ce.is_value(), Some("my-other"));
+    assert_eq!(ce.is_value(), Some(&"my-other".into()));
 }
 
 #[test]

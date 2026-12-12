@@ -227,9 +227,9 @@ pub(super) fn native_node_clone_node(
 /// other Node method here; Window wrappers never reach this native
 /// because `Window.prototype` does not chain through `Node.prototype`.
 ///
-/// Live `Range` offset adjustment (spec steps 6.1-6.4) is still
-/// out of scope — `Range` is not yet implemented; `PR-Range` will
-/// re-visit when it lands.
+/// For a nonempty merge, the live Range bridge applies DOM §4.4
+/// steps 6–9 before removal. Empty Text follows step 1 and the
+/// ordinary live range pre-remove steps (DOM §5.6).
 pub(super) fn native_node_normalize(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

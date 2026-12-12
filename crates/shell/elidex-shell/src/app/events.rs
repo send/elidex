@@ -207,7 +207,7 @@ pub(crate) fn find_link_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Op
 pub(crate) fn find_link_ancestor_with_target(
     dom: &elidex_ecs::EcsDom,
     entity: Entity,
-) -> Option<(String, Option<String>)> {
+) -> Option<(String, Option<elidex_plugin::DomString>)> {
     let mut current = Some(entity);
     let mut depth = 0;
     while let Some(e) = current {
@@ -219,8 +219,8 @@ pub(crate) fn find_link_ancestor_with_target(
                 if let Ok(attrs) = dom.world().get::<&Attributes>(e) {
                     if let Some(href) = attrs.get("href") {
                         if !href.is_empty() {
-                            let target = attrs.get("target").map(String::from);
-                            return Some((href.to_string(), target));
+                            let target = attrs.get("target").cloned();
+                            return Some((href.to_scalar().into_owned(), target));
                         }
                     }
                 }

@@ -67,7 +67,12 @@ pub(super) fn compute_table_intrinsic(
                 .world()
                 .get::<&elidex_ecs::Attributes>(cell)
                 .ok()
-                .and_then(|attrs| attrs.get("colspan").and_then(|s| s.parse::<usize>().ok()))
+                .and_then(|attrs| {
+                    attrs
+                        .get("colspan")
+                        .and_then(elidex_plugin::DomString::as_scalar)
+                        .and_then(|s| s.parse::<usize>().ok())
+                })
                 .unwrap_or(1)
                 .clamp(1, 1000);
 

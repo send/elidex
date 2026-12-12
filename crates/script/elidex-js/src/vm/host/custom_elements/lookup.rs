@@ -167,7 +167,9 @@ pub(crate) fn native_ce_upgrade(
                         state.registry,
                         elidex_custom_elements::RegistryAssociation::Document
                     )
-                    && defined.contains(&state.definition_name)
+                    && state
+                        .registry_key()
+                        .is_some_and(|key| defined.contains(key))
                 {
                     candidates.push(e);
                 }

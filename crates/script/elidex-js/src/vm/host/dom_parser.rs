@@ -269,11 +269,10 @@ fn native_dom_parser_parse_from_string(
         }
     }
 
-    // Resolve the markup to an owned String first — the string-pool
+    // Resolve the markup to an owned DOMString first — the string-pool
     // borrow conflicts with the `&mut EcsDom` borrow held inside
     // `with_session_and_dom`.
-    let input = elidex_plugin::DomString::from_units(ctx.get_u16(markup_sid).to_vec());
-    let markup = elidex_dom_api::element::parser_markup_input(&input);
+    let markup = elidex_plugin::DomString::from_units(ctx.get_u16(markup_sid).to_vec());
     // HTML §8.5.1 step 2: the new Document's URL is the URL of the CALLER
     // document, used as the base-URL fallback when the markup has no
     // `<base href>`. Read the bound document's current URL from the VM
@@ -293,7 +292,7 @@ fn native_dom_parser_parse_from_string(
         .host_if_bound()
         .expect("DOMParser bound: host_if_bound() checked at native entry")
         .with_session_and_dom(|_session, dom| {
-            elidex_form::parse_into_inert_document(dom, &markup, &caller_url)
+            elidex_form::parse_into_inert_document(dom, markup, &caller_url)
         });
 
     // Wrap the Document entity: `create_element_wrapper` gives every

@@ -318,9 +318,9 @@ fn mutation_record_to_js(
     });
     let attribute_name = record
         .attribute_name
-        .as_deref()
+        .as_ref()
         .map_or(JsValue::Null, |name| {
-            JsValue::String(removed_guard.strings.intern(name))
+            JsValue::String(removed_guard.strings.intern_dom(name))
         });
     let old_value = record.old_value.as_ref().map_or(JsValue::Null, |v| {
         JsValue::String(
@@ -450,12 +450,8 @@ impl VmInner {
         self.deliver_pending_mutation_records();
     }
 
-    /// "Queue a mutation record" + "queue a mutation observer microtask"
-    /// (WHATWG DOM §4.3.2 steps 4–5) for a single already-applied mutation.
-    /// Synchronously enqueues the record into each interested observer's queue
-    /// (the ancestor walk), and — if any observer was interested — schedules the
-    /// `NotifyMutationObservers` microtask that invokes the callbacks. The flag
-    /// coalesces one microtask per checkpoint (shared with slotchange).
+    /// DOM §4.3 add transient registered observers step 1.8 and §4.3.2
+    /// queue a mutation record step 6 share the agent flag with slotchange.
     pub(crate) fn queue_mutation_record(&mut self, record: &elidex_script_session::MutationRecord) {
         // Silent no-op post-unbind so a stray late record does not panic via
         // `host_data` access.
@@ -477,12 +473,8 @@ impl VmInner {
         if !self.is_bound() {
             return;
         }
-        // Take the pending mutation observers as the §4.3 notifySet (step 2 clone
-        // + step 3 empty). Draining up front means re-entrant `mo.observe` /
-        // `mo.disconnect` / queued records from callbacks land in the next
-        // microtask's set, not this one. Keyed on the pending set (not record-queue
-        // non-emptiness) so an observer the page drained via `takeRecords()` before
-        // this microtask is still cleared of transients in step 6.3 below.
+        // DOM §4.3 notify steps 2–3 drain in creation order, including
+        // observers whose only pending work is transient cleanup.
         let host = self
             .host_data
             .as_deref_mut()
@@ -498,7 +490,7 @@ impl VmInner {
             self,
             &observer_ids,
             // `lookup`: resolve the binding for the Phase-1 batch root.
-            // Every pending observer in `notifySet` has a binding (the
+            // Every pending observer in `notifyList` has a binding (the
             // constructor inserts it and only a GC-collection prunes it,
             // which the batch root now prevents mid-batch), so none is
             // dropped from the batch — preserving delivery order + count.
@@ -521,7 +513,7 @@ impl VmInner {
                 // *interleaved* — per mo, after emptying its record queue (6.2)
                 // and before invoking its callback (6.4) — so a transient created
                 // by an earlier observer's callback for a later observer still in
-                // `notifySet` is cleared at that later observer's turn. Doing it
+                // `notifyList` is cleared at that later observer's turn. Doing it
                 // here (per mo, before the `records.is_empty()` short-circuit)
                 // rather than as one upfront set pass preserves that ordering and
                 // lets a transient created by *this* observer's own callback
@@ -546,19 +538,8 @@ impl VmInner {
         );
     }
 
-    /// Wrapper around `MutationObserverRegistry::notify`, which reads
-    /// each node's `MutationObservedBy` component while walking the
-    /// record target's inclusive ancestors (WHATWG DOM §4.3.2). The
-    /// shared `&EcsDom` lets the registry perform the ancestor walk via
-    /// `EcsDom::get_parent` directly. Returns whether any observer was
-    /// interested (so the caller can decide to schedule the microtask).
-    ///
-    /// This is the single eager per-record notify chokepoint — both the
-    /// embedder `deliver_mutation_records` batch loop and the internal
-    /// `queue_mutation_record` route through it. It runs synchronously at the
-    /// mutation (in JS-execution order), so the WHATWG DOM §4.2.3 "remove"
-    /// step-15 transient-observer creation hooked here happens "during remove",
-    /// before the removed subtree can be re-mutated — correct by construction.
+    /// Both the external batch and synchronous producers need a checkpoint
+    /// for either transient cleanup or record delivery (DOM §4.3).
     fn notify_one(&mut self, record: &elidex_script_session::MutationRecord) -> bool {
         use elidex_script_session::MutationKind;
 
@@ -574,12 +555,17 @@ impl VmInner {
         // parent, §4.5), `record.removed_nodes` the detached set (covers
         // coalesced replace / replace-all removals too). Not gated by
         // `suppressObservers` (step 15 ≠ step 16).
-        if record.kind == MutationKind::ChildList && !record.removed_nodes.is_empty() {
-            let (dom, observers) = host.split_dom_mut_and_observers();
-            observers.add_transient_observers(dom, record.target, &record.removed_nodes);
-        }
+        let installed =
+            if record.kind == MutationKind::ChildList && !record.removed_nodes.is_empty() {
+                let (dom, observers) = host.split_dom_mut_and_observers();
+                observers.add_transient_observers(dom, record.target, &record.removed_nodes)
+            } else {
+                false
+            };
+        // Always match the removal itself, even when cleanup is scheduled.
         let (dom, observers) = host.split_dom_and_observers();
-        observers.notify(dom, record)
+        let enqueued = observers.notify(dom, record);
+        installed || enqueued
     }
 }
 
@@ -731,7 +717,7 @@ fn parse_attribute_filter(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
     wk_length: super::super::value::StringId,
-) -> Result<Vec<String>, VmError> {
+) -> Result<Vec<elidex_plugin::DomString>, VmError> {
     let JsValue::Object(arr_id) = value else {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': \
@@ -766,7 +752,7 @@ fn parse_attribute_filter(
             .vm
             .get_element(JsValue::Object(arr_id), JsValue::Number(f64::from(i)))?;
         let sid = ctx.to_string_val(item)?;
-        filter.push(ctx.vm.strings.get_utf8(sid));
+        filter.push(ctx.vm.strings.dom_string(sid));
     }
     Ok(filter)
 }

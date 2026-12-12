@@ -59,7 +59,12 @@ pub(super) fn length_attr_get(
     };
     let raw = ctx.host().dom().get_attribute(entity, attr);
     Ok(JsValue::Number(f64::from(
-        elidex_form::reflected_nonnegative(raw.as_deref(), -1),
+        elidex_form::reflected_nonnegative(
+            raw.as_ref()
+                .map(elidex_plugin::DomString::to_scalar)
+                .as_deref(),
+            -1,
+        ),
     )))
 }
 
@@ -83,6 +88,6 @@ pub(super) fn length_attr_reflect(
             format!("{method} must be non-negative."),
         ));
     }
-    super::element_attrs::attr_set(ctx, entity, attr, &n.to_string());
+    super::element_attrs::attr_set(ctx, entity, attr, n.to_string());
     Ok(JsValue::Undefined)
 }

@@ -13,8 +13,9 @@ use super::ContentState;
 
 /// Toggle a checkbox's checked state on click.
 ///
-/// Returns `true` if the checkbox was actually toggled (enabled checkbox).
-/// HTML spec §4.10.5.4: disabled controls do not respond to user interaction.
+/// Returns `true` after toggling a checkbox whose own disabled flag is clear.
+/// HTML §4.10.19.5 requires disabled controls to suppress clicks queued on
+/// the user interaction task source. A disabled fieldset can also disable a control.
 pub(super) fn toggle_checkbox_if_needed(dom: &mut elidex_ecs::EcsDom, entity: Entity) -> bool {
     let is_enabled_checkbox = dom
         .world()
@@ -76,7 +77,9 @@ pub(super) fn handle_label_click(
 
 /// Dispatch "input" then "change" events for a checkbox/radio state change.
 ///
-/// HTML spec §4.10.5.4: after state change, fire input then change.
+/// HTML §§4.10.5.1.15–16: checkbox and radio activation stops if the
+/// element is disconnected. For a connected control, both events bubble
+/// and only `input` is composed. This helper performs the dispatch steps.
 pub(super) fn dispatch_state_change_events(state: &mut ContentState, target: Entity) {
     dispatch_input_event(state, target);
     // DOM spec: "change" event is NOT composed (does not cross shadow boundaries).
@@ -170,8 +173,7 @@ pub(super) fn handle_form_submit(state: &mut ContentState, target: Entity) {
             // the modal marker, sets returnValue); we fire the `close` event
             // here (close-the-dialog step 13) iff the dialog was open —
             // mirroring the `reset_form` precedent (caller fires the event).
-            if elidex_dom_api::close_the_dialog(&mut state.pipeline.dom, subject, result.as_deref())
-            {
+            if elidex_dom_api::close_the_dialog(&mut state.pipeline.dom, subject, result.as_ref()) {
                 let mut close_event = DispatchEvent::new("close", subject);
                 close_event.bubbles = false;
                 close_event.cancelable = false;
@@ -287,9 +289,10 @@ fn execute_submission(
     }
 }
 
-/// Handle form reset (reset button click).
-///
-/// Per HTML §4.10.15.4: dispatches a "reset" event, then restores default values.
+/// Reset button path. HTML §4.10.23 fires a bubbling, cancelable reset
+/// event and runs the controls' reset algorithms only if it was not canceled.
+/// The ancestor lookup can miss a button's external form owner
+/// (`#11-form-owner-ecs-component`).
 pub(super) fn handle_form_reset(state: &mut ContentState, target: Entity) {
     let Some(form_entity) = elidex_form::find_form_ancestor(&state.pipeline.dom, target) else {
         return;

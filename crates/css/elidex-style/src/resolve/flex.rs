@@ -167,7 +167,7 @@ mod tests {
         let justify = CssValue::Keyword("center".to_string());
         let align = CssValue::Keyword("flex-end".to_string());
         let basis = CssValue::Length(100.0, LengthUnit::Px);
-        let order = CssValue::Number(2.0);
+        let order = CssValue::Integer(2);
         winners.insert("flex-wrap", &wrap);
         winners.insert("justify-content", &justify);
         winners.insert("align-items", &align);

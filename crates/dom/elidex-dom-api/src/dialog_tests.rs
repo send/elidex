@@ -22,7 +22,7 @@ fn return_value(dom: &EcsDom, e: Entity) -> Option<String> {
     dom.world()
         .get::<&DialogReturnValue>(e)
         .ok()
-        .map(|drv| drv.0.clone())
+        .map(|drv| drv.0.as_scalar().expect("scalar fixture").to_owned())
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn close_open_dialog_with_result_sets_return_value_and_removes_open() {
     let mut dom = EcsDom::new();
     let d = dialog(&mut dom, true);
 
-    let closed = close_the_dialog(&mut dom, d, Some("ok"));
+    let closed = close_the_dialog(&mut dom, d, Some(&"ok".into()));
 
     assert!(closed, "an open dialog reports it was closed");
     assert!(!dom.has_attribute(d, "open"), "`open` attribute removed");
@@ -66,7 +66,7 @@ fn close_result_empty_string_sets_return_value_empty() {
         .insert_one(d, DialogReturnValue("prev".into()));
 
     // `Some("")` (submit button with `value=""`) sets returnValue to "".
-    let closed = close_the_dialog(&mut dom, d, Some(""));
+    let closed = close_the_dialog(&mut dom, d, Some(&"".into()));
 
     assert!(closed);
     assert_eq!(return_value(&dom, d).as_deref(), Some(""));
@@ -77,7 +77,7 @@ fn close_not_open_is_noop() {
     let mut dom = EcsDom::new();
     let d = dialog(&mut dom, false);
 
-    let closed = close_the_dialog(&mut dom, d, Some("ignored"));
+    let closed = close_the_dialog(&mut dom, d, Some(&"ignored".into()));
 
     assert!(!closed, "a closed dialog reports nothing was closed");
     assert_eq!(
@@ -110,7 +110,7 @@ fn close_dispatches_one_attribute_change_for_open_removal() {
     let count = counter.count.clone();
     dom.set_mutation_dispatcher(Box::new(counter));
 
-    let closed = close_the_dialog(&mut dom, d, Some("v"));
+    let closed = close_the_dialog(&mut dom, d, Some(&"v".into()));
 
     assert!(closed);
     assert_eq!(

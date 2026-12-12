@@ -625,36 +625,43 @@ mod tests {
     }
 
     #[test]
-    fn negative_calc_clamps_to_zero_but_literal_does_not() {
-        // R8-2 / css-values-4 §10.12: a top-level calc() result is clamped to the
-        // feature's allowed range; width/height are non-negative (MQ4 §4.1
-        // "width is false in the negative range"), so `calc(-100px)` clamps to
-        // `0px`. A *literal* negative length is NOT clamped (the css-values
-        // "-5px ≠ calc(-5px)" rule) — it stays false in the negative range.
-        let zero_w = MediaEnvironment {
+    fn negative_length_operands_keep_their_sign() {
+        // MQ4 §§2.4.3, 4.1–4.2: a zero viewport is strictly above a negative
+        // operand, even inside the conversion tolerance for tiny lengths.
+        let zero = MediaEnvironment {
             viewport_width: 0.0,
+            viewport_height: 0.0,
             ..landscape()
         };
-        // calc(-100px) → 0px: matches a 0-width viewport.
-        assert!(matches("(width: calc(-100px))", &zero_w));
-        assert!(matches("(max-width: calc(-100px))", &zero_w));
-        // …but not a normal viewport (0px ≠ 1024px).
-        assert!(!matches("(width: calc(-100px))", &landscape()));
-        assert!(matches("(min-width: calc(-100px))", &landscape())); // width ≥ 0px
-                                                                     // literal negative is unclamped → mathematical comparison (≥0 viewport).
-        assert!(!matches("(width: -100px)", &zero_w)); // 0 ≠ -100 (not clamped to 0)
-        assert!(!matches("(max-width: -100px)", &zero_w)); // 0 ≤ -100 is false
-        assert!(matches("(min-width: -100px)", &landscape())); // 1024 ≥ -100
+        for axis in ["width", "height"] {
+            for literal in ["-1px", "-2.54cm", "-0.00000001cm"] {
+                for value in [literal.to_owned(), format!("calc({literal})")] {
+                    for (query, expected) in [
+                        (format!("({axis}: {value})"), false),
+                        (format!("({axis} = {value})"), false),
+                        (format!("({axis} < {value})"), false),
+                        (format!("({axis} <= {value})"), false),
+                        (format!("({axis} > {value})"), true),
+                        (format!("({axis} >= {value})"), true),
+                        (format!("({value} < {axis})"), true),
+                        (format!("(max-{axis}: {value})"), false),
+                        (format!("(min-{axis}: {value})"), true),
+                    ] {
+                        assert_eq!(matches(&query, &zero), expected, "{query}");
+                    }
+                }
+            }
+            assert!(matches(&format!("not ({axis} <= calc(1px - 2px))"), &zero));
+            assert!(matches(&format!("({axis}: calc(0px))"), &zero));
+            assert!(matches(&format!("({axis} < calc(1px))"), &zero));
+        }
     }
 
     // --- Codex R9 regressions ---------------------------------------------
 
     #[test]
     fn calc_nan_is_censored_to_zero() {
-        // R9-1 / css-values-4 §10.9.2: a top-level calc() NaN (e.g. `0px / 0`) is
-        // censored to a zero value, then §10.12 clamps to the feature range — so
-        // `(width: calc(0px / 0))` resolves to `0px`, matching a 0-width viewport
-        // (not always-false from a NaN comparison).
+        // CSS Values 4 §10.9.2: a top-level calc() NaN is censored to zero.
         let zero_w = MediaEnvironment {
             viewport_width: 0.0,
             ..landscape()
@@ -684,21 +691,6 @@ mod tests {
         assert!(matches("screen", &landscape()));
         assert!(!matches("print", &landscape()));
         assert!(matches("not print", &landscape())); // negatable
-    }
-
-    #[test]
-    fn negative_converted_breakpoint_is_false_in_negative_range() {
-        // R9-3 / §2.4.3: width/height are false in the negative range, so a
-        // negative converted (abs-unit) target must compare exactly — the
-        // conversion tolerance must not rescue `approx_eq(0, -tiny)` onto a
-        // zero-width viewport.
-        let zero_w = MediaEnvironment {
-            viewport_width: 0.0,
-            ..landscape()
-        };
-        assert!(!matches("(width: -0.00000001cm)", &zero_w)); // 0 ≠ tiny-negative
-        assert!(!matches("(max-width: -0.00000001cm)", &zero_w)); // 0 ≤ negative is false
-        assert!(matches("(min-width: -0.00000001cm)", &zero_w)); // 0 ≥ negative is true
     }
 
     // --- §2.5 combining ----------------------------------------------------

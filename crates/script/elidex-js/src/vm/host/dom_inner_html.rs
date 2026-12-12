@@ -136,8 +136,7 @@ fn set_inner_html_for(
     };
     let raw_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let html_sid = super::super::coerce::to_string(ctx.vm, raw_arg)?;
-    let input = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
-    let html = elidex_dom_api::element::parser_markup_input(&input);
+    let html = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
     let host_data = ctx
         .vm
         .host_data
@@ -352,8 +351,7 @@ pub(super) fn native_element_set_outer_html(
     };
     let raw_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let html_sid = super::super::coerce::to_string(ctx.vm, raw_arg)?;
-    let input = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
-    let html = elidex_dom_api::element::parser_markup_input(&input);
+    let html = elidex_plugin::DomString::from_units(ctx.get_u16(html_sid).to_vec());
     let host_data = ctx
         .vm
         .host_data

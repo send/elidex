@@ -29,8 +29,8 @@
 //!   content.  Setter writes the override AND replaces the displayed
 //!   text content.  Switching from default-mode to value-mode happens
 //!   transparently (component insertion).
-//! - `labels` — empty `NodeList` stub (matches `<input>.labels` —
-//!   live-walker is `#11-form-labels-walker`).
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //! - ConstraintValidation mixin (`willValidate` / `validity` /
 //!   `validationMessage` / `checkValidity` / `reportValidity` /
 //!   `setCustomValidity`) installed by the parent `register_globals`

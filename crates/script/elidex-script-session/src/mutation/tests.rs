@@ -366,11 +366,17 @@ fn apply_set_attribute() {
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::Attribute);
-    assert_eq!(record.attribute_name.as_deref(), Some("class"));
+    assert_eq!(
+        record
+            .attribute_name
+            .as_ref()
+            .and_then(DomString::as_scalar),
+        Some("class")
+    );
     assert_eq!(record.old_value, None);
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();
-    assert_eq!(attrs.get("class"), Some("active"));
+    assert_eq!(attrs.get("class"), Some(&"active".into()));
 }
 
 #[test]
@@ -406,7 +412,13 @@ fn apply_remove_attribute() {
     };
     let record = expect_one(apply_mutation(&m, &mut dom));
     assert_eq!(record.kind, MutationKind::Attribute);
-    assert_eq!(record.attribute_name.as_deref(), Some("id"));
+    assert_eq!(
+        record
+            .attribute_name
+            .as_ref()
+            .and_then(DomString::as_scalar),
+        Some("id")
+    );
     assert_eq!(record.old_value, Some("test".into()));
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();
@@ -921,4 +933,34 @@ fn apply_replace_data_non_character_data_returns_none() {
     let el = elem(&mut dom, "div");
     let record = super::apply_replace_data(&mut dom, el, 0, 0, &"X".into(), String::new().into());
     assert!(record.is_none());
+}
+
+#[test]
+fn queued_attribute_mutations_preserve_old_and_new_units() {
+    let mut dom = EcsDom::new();
+    let entity = elem(&mut dom, "div");
+    let mut previous = None;
+    for unit in [0xd800, 0xd800, 0xfffd, 0xdc00] {
+        let value = elidex_plugin::DomString::from_units(vec![unit]);
+        let mutation = Mutation::SetAttribute {
+            entity,
+            name: "x".into(),
+            value: value.clone(),
+        };
+        assert_eq!(
+            expect_one(apply_mutation(&mutation, &mut dom)).old_value,
+            previous
+        );
+        previous = Some(value);
+        assert_eq!(dom.get_attribute(entity, "x"), previous);
+    }
+    let remove = Mutation::RemoveAttribute {
+        entity,
+        name: "x".into(),
+    };
+    assert_eq!(
+        expect_one(apply_mutation(&remove, &mut dom)).old_value,
+        previous
+    );
+    assert!(apply_mutation(&remove, &mut dom).is_empty());
 }

@@ -183,7 +183,7 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
     };
     attrs
         .get("span")
-        .and_then(|val| val.parse::<u32>().ok())
+        .and_then(|val| val.as_scalar()?.parse::<u32>().ok())
         .filter(|&n| n >= 1)
         .map_or(1, |n| n.min(1000) as usize)
 }

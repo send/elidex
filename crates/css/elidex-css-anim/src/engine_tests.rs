@@ -3,6 +3,9 @@ use crate::instance::TransitionInstance;
 use crate::timing::TimingFunction;
 use elidex_plugin::{CssValue, LengthUnit};
 
+#[path = "weighted_sample_tests.rs"]
+mod weighted_sample_tests;
+
 #[test]
 fn backwards_fill_skips_jump_start_until_active_start() {
     use crate::style::{AnimationFillMode, IterationCount, PlayState};
@@ -862,8 +865,8 @@ fn cubic_transition_uses_the_original_parameter_above_half_time() {
     for (x1, x2, successors) in [(0.0, 1.0, 1), (0.25, 0.75, 5)] {
         let mut transition = TransitionInstance::new(
             "order".into(),
-            CssValue::Number(0.0),
-            CssValue::Number(1.0),
+            CssValue::Integer(0),
+            CssValue::Integer(1),
             1.0,
             0.0,
             TimingFunction::CubicBezier(x1, 1.0, x2, 0.0),
@@ -883,8 +886,8 @@ fn cubic_transition_uses_the_original_parameter_above_half_time() {
 fn cubic_transition_rounds_the_inverse_before_interpolating_order() {
     let mut transition = TransitionInstance::new(
         "order".into(),
-        CssValue::Number(0.0),
-        CssValue::Number(1.0),
+        CssValue::Integer(0),
+        CssValue::Integer(1),
         1.0,
         0.0,
         TimingFunction::CubicBezier(0.0, 5.0, 0.0, -4.0),
@@ -904,8 +907,8 @@ fn cubic_transition_preserves_integer_tie_at_exact_parameter() {
     for (x1, x2, time) in [(0.0, 0.5, 0.3125), (0.5, 1.0, 0.6875)] {
         let mut transition = TransitionInstance::new(
             "order".into(),
-            CssValue::Number(0.0),
-            CssValue::Number(1.0),
+            CssValue::Integer(0),
+            CssValue::Integer(1),
             1.0,
             0.0,
             TimingFunction::CubicBezier(x1, 0.0, x2, 1.0),

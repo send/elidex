@@ -3,10 +3,10 @@
 //! Implements interpolation between CSS computed values for animatable
 //! properties (CSS Transitions Level 1 §4).
 
-use elidex_plugin::transform_math::{
-    decompose_2d, interpolate_decomposed, project_to_2d, recompose_2d, IDENTITY_4X4,
-};
-use elidex_plugin::{CssColor, CssValue, TransformFunction};
+use elidex_plugin::transform_math::MatrixPair;
+mod transform_lists;
+use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
+pub(crate) use transform_lists::transform_transitionable;
 
 /// Interpolate between two CSS values at progress `t` (0.0..=1.0).
 ///
@@ -33,21 +33,18 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
     }
 
     match (from, to) {
-        // Number ↔ Number
-        (CssValue::Number(a), CssValue::Number(b)) => {
-            let n = lerp64(f64::from(*a), f64::from(*b), t);
-            // CSS Values 4 §5.2.1: ties round toward positive infinity.
-            let n = if matches!(property, "order" | "z-index") {
-                let floor = n.floor();
-                if n - floor >= 0.5 {
-                    floor + 1.0
-                } else {
-                    floor
-                }
+        (CssValue::Number(a), CssValue::Number(b)) => Some(CssValue::Number(lerp(*a, *b, t))),
+        (CssValue::Integer(a), CssValue::Integer(b)) => {
+            let n = weighted_sum(f64::from(*a), f64::from(*b), t);
+            // CSS Values 4 §§5.2–5.2.1: round to nearest, with ties toward +∞.
+            let rounded = if n.fract() == -0.5 {
+                n.ceil()
             } else {
-                n
+                n.round()
             };
-            Some(CssValue::Number(output_number(n, *a)))
+            // The integer computed fields support i32; this conversion saturates.
+            #[allow(clippy::cast_possible_truncation)]
+            Some(CssValue::Integer(rounded as i32))
         }
 
         // Length ↔ Length (same unit)
@@ -68,17 +65,8 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         // Time ↔ Time
         (CssValue::Time(a), CssValue::Time(b)) => Some(CssValue::Time(lerp(*a, *b, t))),
 
-        // TransformList ↔ TransformList (CSS Transforms L1 §9)
-        (CssValue::TransformList(a), CssValue::TransformList(b)) => {
-            interpolate_transform_lists(a, b, t)
-        }
-
-        // transform: none ↔ TransformList — treat none as empty list
-        (CssValue::Keyword(k), CssValue::TransformList(b)) if k == "none" => {
-            interpolate_transform_lists(&[], b, t)
-        }
-        (CssValue::TransformList(a), CssValue::Keyword(k)) if k == "none" => {
-            interpolate_transform_lists(a, &[], t)
+        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => {
+            Some(transform_lists::sample(from, to, t))
         }
 
         // Discrete interpolation for non-animatable types (auto, keywords,
@@ -97,16 +85,12 @@ fn discrete(from: &CssValue, to: &CssValue, t: f64) -> CssValue {
     }
 }
 
-/// Linear interpolation: `a + (b - a) * t`.
+/// Combine endpoints before converting the weighted result to binary32.
 ///
 /// Returns `a` if the result is not finite (NaN or infinity), which can
 /// happen when inputs are NaN or extreme values near `f32::MAX` overflow.
 fn lerp(a: f32, b: f32, t: f64) -> f32 {
-    output_number(lerp64(f64::from(a), f64::from(b), t), a)
-}
-
-fn lerp64(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
+    output_number(weighted_sum(f64::from(a), f64::from(b), t), a)
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -136,10 +120,10 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
     let to_g = f64::from(to.g) * to_alpha;
     let to_b = f64::from(to.b) * to_alpha;
     // Interpolate in premultiplied space
-    let alpha = lerp64(from_alpha, to_alpha, t);
-    let red = lerp64(from_r, to_r, t);
-    let green = lerp64(from_g, to_g, t);
-    let blue = lerp64(from_b, to_b, t);
+    let alpha = weighted_sum(from_alpha, to_alpha, t);
+    let red = weighted_sum(from_r, to_r, t);
+    let green = weighted_sum(from_g, to_g, t);
+    let blue = weighted_sum(from_b, to_b, t);
     // Un-premultiply
     if alpha < 1e-3 {
         CssColor::new(0, 0, 0, 0)
@@ -256,61 +240,18 @@ pub fn is_animatable(property: &str) -> bool {
 // Transform list interpolation (CSS Transforms L1 §9)
 // ---------------------------------------------------------------------------
 
-/// Interpolate two transform function lists.
-///
-/// CSS Transforms L1 §9:
-/// 1. If both lists have the same length and matching function types,
-///    interpolate each function's numeric parameters individually.
-/// 2. Otherwise, convert both to 2D matrices, decompose, interpolate
-///    decomposed values, and recompose.
-fn interpolate_transform_lists(
-    from: &[TransformFunction],
-    to: &[TransformFunction],
-    t: f64,
-) -> Option<CssValue> {
-    // Try per-function interpolation if lists match
-    if from.len() == to.len() && functions_match(from, to) {
-        let mut result = Vec::with_capacity(from.len());
-        for (a, b) in from.iter().zip(to.iter()) {
-            result.push(interpolate_function(a, b, t));
-        }
-        return Some(CssValue::TransformList(result));
-    }
-
-    // Fallback: matrix decomposition interpolation
-    let from_affine = functions_to_affine(from);
-    let to_affine = functions_to_affine(to);
-    let from_d = decompose_2d(from_affine)?;
-    let to_d = decompose_2d(to_affine)?;
-    let mid = interpolate_decomposed(&from_d, &to_d, t);
-    let m = recompose_2d(&mid);
-    Some(CssValue::TransformList(vec![TransformFunction::Matrix(m)]))
-}
-
-/// Check if two transform lists have matching function types (same variant in same order).
-fn functions_match(a: &[TransformFunction], b: &[TransformFunction]) -> bool {
-    a.iter()
-        .zip(b.iter())
-        .all(|(fa, fb)| std::mem::discriminant(fa) == std::mem::discriminant(fb))
-}
-
-/// Convert a transform function list to a 2D affine matrix.
-///
-/// **Known limitation:** Percentage values in `translate()` / `translate3d()` are
-/// evaluated against a reference size of 0 (treated as 0px) because the element's
-/// layout box dimensions are not available at interpolation time. This only affects
-/// the matrix decomposition fallback path (mismatched function lists). Per-function
-/// interpolation of matching lists preserves percentage values correctly.
-fn functions_to_affine(funcs: &[TransformFunction]) -> [f64; 6] {
-    if funcs.is_empty() {
-        return elidex_plugin::transform_math::IDENTITY;
-    }
-    let mut mat = IDENTITY_4X4;
-    for f in funcs {
-        let fm = elidex_plugin::transform_math::function_to_4x4_no_resolve(f);
-        mat = elidex_plugin::transform_math::mul_4x4(&mat, &fm);
-    }
-    project_to_2d(&mat)
+/// CSS Transforms 2 §§12.2–12.3: express rotation derivatives as rotate3d.
+fn rotation(function: &TransformFunction) -> Option<([f64; 3], f32)> {
+    use TransformFunction::{Rotate, Rotate3d, RotateX, RotateY, RotateZ};
+    let z_axis = [0., 0., 1.];
+    Some(match *function {
+        Rotate(a) | RotateZ(a) => (z_axis, a),
+        RotateX(a) => ([1., 0., 0.], a),
+        RotateY(a) => ([0., 1., 0.], a),
+        Rotate3d(x, y, z, a) => elidex_plugin::transform_math::mat4::rotation_axis([x, y, z])
+            .map_or((z_axis, 0.), |axis| (axis, a)),
+        _ => return None,
+    })
 }
 
 /// Interpolate a single pair of matching transform functions.
@@ -348,14 +289,6 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::RotateZ(ad), TransformFunction::RotateZ(bd)) => {
             TransformFunction::RotateZ(lerp(*ad, *bd, t))
         }
-        (
-            TransformFunction::Rotate3d(ax, ay, az, ad),
-            TransformFunction::Rotate3d(bx, by, bz, bd),
-        ) => {
-            // CSS Transforms L2: rotate3d interpolation lerps axis and angle
-            let lf = |a: f64, b: f64| a + (b - a) * t;
-            TransformFunction::Rotate3d(lf(*ax, *bx), lf(*ay, *by), lf(*az, *bz), lerp(*ad, *bd, t))
-        }
         (TransformFunction::Scale(asx, asy), TransformFunction::Scale(bsx, bsy)) => {
             TransformFunction::Scale(lerp(*asx, *bsx, t), lerp(*asy, *bsy, t))
         }
@@ -384,31 +317,50 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
         }
-        (TransformFunction::Matrix(am), TransformFunction::Matrix(bm)) => {
-            let mut m = [0.0; 6];
-            for i in 0..6 {
-                m[i] = am[i] + (bm[i] - am[i]) * t;
-            }
-            TransformFunction::Matrix(m)
-        }
-        (TransformFunction::Matrix3d(am), TransformFunction::Matrix3d(bm)) => {
-            let mut m = [0.0; 16];
-            for i in 0..16 {
-                m[i] = am[i] + (bm[i] - am[i]) * t;
-            }
-            TransformFunction::Matrix3d(m)
-        }
         (TransformFunction::PerspectiveFunc(ad), TransformFunction::PerspectiveFunc(bd)) => {
             TransformFunction::PerspectiveFunc(lerp(*ad, *bd, t))
         }
-        // Should not happen (functions_match ensures same discriminant), but fallback
-        _ => a.clone(),
+        _ => interpolate_rotation(a, b, t),
     }
+}
+
+fn interpolate_rotation(a: &TransformFunction, b: &TransformFunction, t: f64) -> TransformFunction {
+    let (Some((axis_a, angle_a)), Some((axis_b, angle_b))) = (rotation(a), rotation(b)) else {
+        return a.clone();
+    };
+    // CSS Transforms 2 §14: a zero angle adopts the other direction;
+    // distinct axes with two nonzero angles interpolate as matrices.
+    let axis = if angle_a == 0. && angle_b == 0. {
+        [0., 0., 1.]
+    } else if angle_a == 0. {
+        axis_b
+    } else if angle_b == 0.
+        || elidex_plugin::transform_math::mat4::same_rotation_direction(axis_a, axis_b)
+    {
+        axis_a
+    } else {
+        if t == 0. {
+            return a.clone();
+        }
+        if t == 1. {
+            return b.clone();
+        }
+        let matrix = |f| {
+            TransformFunction::Matrix3d(elidex_plugin::transform_math::function_to_4x4_no_resolve(
+                f,
+            ))
+        };
+        return MatrixPair::new(&matrix(a), &matrix(b)).map_or_else(
+            || if t < 0.5 { a.clone() } else { b.clone() },
+            |pair| pair.sample(t),
+        );
+    };
+    TransformFunction::Rotate3d(axis[0], axis[1], axis[2], lerp(angle_a, angle_b, t))
 }
 
 /// Lerp a `CssValue` that is a Length or Percentage (for translate args).
 ///
-/// **Known limitation (M3):** Mismatched Length↔Percentage interpolation uses a
+/// **Known limitation (M3):** A nonzero length paired with a nonzero percentage uses a
 /// discrete flip at t=0.5 (each side lerps toward 0, then switches). The CSS spec
 /// says this should produce `calc(lerp(length) + lerp(percentage))` intermediate
 /// values, but `CssValue` does not support `calc()` expressions. This causes a
@@ -421,7 +373,17 @@ fn lerp_css_value(a: &CssValue, b: &CssValue, t: f64) -> CssValue {
         (CssValue::Percentage(av), CssValue::Percentage(bv)) => {
             CssValue::Percentage(lerp(*av, *bv, t))
         }
-        // Mismatched units: discrete flip at 50% (see doc comment above).
+        // A zero coordinate (including an omitted translate Y parsed as 0px)
+        // contributes nothing in either unit. Keep the other term throughout.
+        (CssValue::Length(0., _), CssValue::Percentage(v)) => CssValue::Percentage(lerp(0., *v, t)),
+        (CssValue::Percentage(v), CssValue::Length(0., _)) => CssValue::Percentage(lerp(*v, 0., t)),
+        (CssValue::Percentage(0.), CssValue::Length(v, unit)) => {
+            CssValue::Length(lerp(0., *v, t), *unit)
+        }
+        (CssValue::Length(v, unit), CssValue::Percentage(0.)) => {
+            CssValue::Length(lerp(*v, 0., t), *unit)
+        }
+        // Two nonzero terms with mixed units still require calc().
         (CssValue::Length(av, au), CssValue::Percentage(bv)) => {
             if t < 0.5 {
                 CssValue::Length(lerp(*av, 0.0, t), *au)
@@ -446,6 +408,150 @@ mod tests {
     use elidex_plugin::LengthUnit;
 
     #[test]
+    fn explicit_matrix_quarter_turn_preserves_unit_length_at_midpoint() {
+        let start = CssValue::TransformList(vec![TransformFunction::Matrix(
+            elidex_plugin::transform_math::IDENTITY,
+        )]);
+        let end = CssValue::TransformList(vec![TransformFunction::Matrix([
+            0.0, 1.0, -1.0, 0.0, 0.0, 0.0,
+        ])]);
+        let Some(CssValue::TransformList(sample)) = interpolate(&start, &end, 0.5, "transform")
+        else {
+            panic!("expected a transform list");
+        };
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+        let expected = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((matrix[0] - expected).abs() < 1e-12);
+        assert!((matrix[1] - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rotation_axes_preserve_extreme_directions_and_null_identity() {
+        for (size, expected_z) in [(1e-12, 1.), (1e-300, 1.), (1e300, 1.), (0., 0.)] {
+            let f = TransformFunction::Rotate3d(size, 0., 0., 90.);
+            for t in [0., 0.5, 1.] {
+                let sample = interpolate_function(&f, &f, t);
+                assert!(matches!(sample, TransformFunction::Rotate3d(..)));
+                let m = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample);
+                assert!(
+                    (m[5] - (1. - expected_z)).abs() < 1e-12 && (m[6] - expected_z).abs() < 1e-12,
+                    "{size}, {t}: {m:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_rotation_axes_with_equal_rounded_ratios_use_matrix_interpolation() {
+        // The exact XY determinant is n*(n+2) - (n+1)^2 = -1.
+        let n = 100_000_220.;
+        let from = CssValue::TransformList(vec![TransformFunction::Rotate3d(n, n + 1., 0., 90.)]);
+        let to =
+            CssValue::TransformList(vec![TransformFunction::Rotate3d(n + 1., n + 2., 0., 450.)]);
+        for (a, b) in [(&from, &to), (&to, &from)] {
+            let Some(CssValue::TransformList(sample)) = interpolate(a, b, 0.5, "transform") else {
+                panic!("expected a transform list");
+            };
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            // Both endpoints send X toward negative Z at an almost identical angle.
+            let expected_z = -(n + 1.) / n.hypot(n + 1.);
+            assert!((matrix[2] - expected_z).abs() < 1e-12, "{matrix:?}");
+        }
+    }
+
+    #[test]
+    fn proportional_rotation_axes_preserve_turns_across_binary64_scales() {
+        // A shared power-of-two scale preserves every ratio exactly.
+        let small = f64::from_bits(1);
+        let large = 2_f64.powi(1019);
+        for axis in [[0., -2., 3.], [3., 0., -2.], [-2., 3., 0.]] {
+            let rotation = |scale, angle| {
+                let [x, y, z] = axis.map(|v| v * scale);
+                TransformFunction::Rotate3d(x, y, z, angle)
+            };
+            for (start, end) in [(small, large), (large, small)] {
+                assert_eq!(
+                    interpolate_function(&rotation(start, 90.), &rotation(end, 450.), 0.5),
+                    rotation(start, 270.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rotation_axes_select_direction_before_interpolating_angles() {
+        use TransformFunction::{Rotate3d, RotateX, RotateY};
+        let x = Rotate3d(1e-300, 0., 0., 720.);
+        let zero = RotateY(0.);
+        for (a, b) in [(&x, &zero), (&zero, &x), (&x, &Rotate3d(1e300, 0., 0., 0.))] {
+            assert_eq!(
+                interpolate_function(a, b, 0.25),
+                Rotate3d(1., 0., 0., if *a == x { 540. } else { 180. })
+            );
+        }
+        assert_eq!(
+            interpolate_function(&RotateX(0.), &zero, 0.5),
+            Rotate3d(0., 0., 1., 0.)
+        );
+        assert_eq!(
+            interpolate_function(&x, &Rotate3d(1e300, 0., 0., 360.), 0.5),
+            Rotate3d(1., 0., 0., 540.)
+        );
+        assert!(matches!(
+            interpolate_function(&x, &Rotate3d(-1., 0., 0., 90.), 0.5),
+            TransformFunction::Matrix3d(_)
+        ));
+    }
+
+    #[test]
+    fn weighted_angle_in_matching_rotate3d() {
+        let rotation = |angle| TransformFunction::Rotate3d(0.0, 0.0, 1.0, angle);
+        let TransformFunction::Rotate3d(x, y, z, angle) = interpolate_function(
+            &rotation(1.0),
+            &rotation(2.0_f32.powi(-54)),
+            1.0_f64.next_down(),
+        ) else {
+            panic!("expected matching rotate3d functions to produce rotate3d");
+        };
+        assert_eq!([x, y, z], [0.0, 0.0, 1.0]);
+        assert_eq!(angle.to_bits(), 0x2540_0000);
+    }
+
+    #[test]
+    fn weighted_translation_in_matching_matrices() {
+        let check = |translation: fn(f64) -> TransformFunction| {
+            let start = translation(1.0);
+            let end = translation(2.0_f64.powi(-54));
+            let expected = translation(3.0 * 2.0_f64.powi(-54));
+            assert_eq!(
+                interpolate(
+                    &CssValue::TransformList(vec![start]),
+                    &CssValue::TransformList(vec![end]),
+                    1.0_f64.next_down(),
+                    "transform"
+                ),
+                Some(CssValue::TransformList(vec![expected]))
+            );
+        };
+        check(|x| {
+            let mut m = elidex_plugin::transform_math::IDENTITY;
+            m[4] = x;
+            TransformFunction::Matrix(m)
+        });
+        check(|x| {
+            let mut m = elidex_plugin::transform_math::IDENTITY_4X4;
+            m[12] = x;
+            TransformFunction::Matrix3d(m)
+        });
+    }
+
+    #[test]
+    fn weighted_output_preserves_subnormals_and_handles_overflow() {
+        assert_eq!(lerp(0.0, f32::from_bits(2), 0.5).to_bits(), 1);
+        assert_eq!(lerp(0.0, f32::MAX, 2.0), 0.0);
+    }
+
+    #[test]
     fn interpolate_numbers() {
         let from = CssValue::Number(0.0);
         let to = CssValue::Number(1.0);
@@ -458,18 +564,38 @@ mod tests {
     #[test]
     fn interpolation_preserves_progress_until_property_output() {
         let before_half = 0.5 - 2.0_f64.powi(-28);
-        for (property, start, end, expected) in [
-            ("opacity", 1.0, -1.0, 2.0_f32.powi(-27)),
-            ("order", 0.0, 1.0, 0.0),
+        assert_eq!(
+            interpolate(
+                &CssValue::Number(1.0),
+                &CssValue::Number(-1.0),
+                before_half,
+                "opacity"
+            ),
+            Some(CssValue::Number(2.0_f32.powi(-27)))
+        );
+        assert_eq!(
+            interpolate(
+                &CssValue::Integer(0),
+                &CssValue::Integer(1),
+                before_half,
+                "order"
+            ),
+            Some(CssValue::Integer(0))
+        );
+    }
+
+    #[test]
+    fn integer_rounding_and_storage_bounds() {
+        for (a, b, p, expected) in [
+            (0, 1, 0.5_f64.next_down(), 0),
+            (0, 1, 0.5_f64.next_up(), 1),
+            (0, -3, 0.5, -1),
+            (0, i32::MAX, 2.0, i32::MAX),
+            (0, i32::MIN, 2.0, i32::MIN),
         ] {
             assert_eq!(
-                interpolate(
-                    &CssValue::Number(start),
-                    &CssValue::Number(end),
-                    before_half,
-                    property
-                ),
-                Some(CssValue::Number(expected)),
+                interpolate(&CssValue::Integer(a), &CssValue::Integer(b), p, "order"),
+                Some(CssValue::Integer(expected))
             );
         }
     }
@@ -626,6 +752,55 @@ mod tests {
     }
 
     #[test]
+    fn primitive_pairing_preserves_percentage_translation_and_later_spin() {
+        use TransformFunction::{Rotate, Translate, TranslateX, TranslateY};
+        let from = CssValue::TransformList(vec![TranslateX(CssValue::Percentage(80.)), Rotate(0.)]);
+        let to = CssValue::TransformList(vec![TranslateY(CssValue::Percentage(40.)), Rotate(720.)]);
+        for (a, b) in [(&from, &to), (&to, &from)] {
+            assert_eq!(
+                interpolate(a, b, 0.5, "transform"),
+                Some(CssValue::TransformList(vec![
+                    Translate(CssValue::Percentage(40.), CssValue::Percentage(20.)),
+                    Rotate(360.)
+                ]))
+            );
+        }
+    }
+
+    #[test]
+    fn primitive_pairing_pads_each_function_after_the_end_of_a_list() {
+        use TransformFunction::{PerspectiveFunc, Rotate};
+        let none = CssValue::Keyword("none".into());
+        let target = CssValue::TransformList(vec![PerspectiveFunc(200.), Rotate(720.)]);
+        for (from, to, t) in [(&none, &target, 0.25), (&target, &none, 0.75)] {
+            let Some(CssValue::TransformList(sample)) = interpolate(from, to, t, "transform")
+            else {
+                panic!("missing transform list")
+            };
+            assert_eq!(sample.len(), 2);
+            assert_eq!(sample[1], Rotate(180.));
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            assert!((matrix[11] + 0.25 / 200.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn primitive_pairing_rejects_singular_matrix_padded_from_none() {
+        let none = CssValue::Keyword("none".into());
+        let singular =
+            CssValue::TransformList(vec![TransformFunction::Matrix([1., 2., 1., 2., 0., 0.])]);
+        for (a, b) in [(&none, &singular), (&singular, &none)] {
+            assert!(!transform_transitionable(a, b));
+            for t in [0.49, 0.5, 0.51] {
+                assert_eq!(
+                    interpolate(a, b, t, "transform").as_ref(),
+                    Some(if t < 0.5 { a } else { b })
+                );
+            }
+        }
+    }
+
+    #[test]
     fn interpolate_matching_translate() {
         let from = CssValue::TransformList(vec![TransformFunction::Translate(
             CssValue::Length(0.0, LengthUnit::Px),
@@ -735,10 +910,9 @@ mod tests {
         let from = CssValue::Keyword("none".into());
         let to = CssValue::TransformList(vec![TransformFunction::Rotate(90.0)]);
         let result = interpolate(&from, &to, 0.5, "transform").unwrap();
-        // Uses decomposition since lists don't match (empty vs rotate)
+        // The empty list is padded with the identity rotation.
         if let CssValue::TransformList(funcs) = &result {
-            assert_eq!(funcs.len(), 1);
-            assert!(matches!(&funcs[0], TransformFunction::Matrix(_)));
+            assert_eq!(funcs, &[TransformFunction::Rotate(45.)]);
         } else {
             panic!("expected TransformList");
         }

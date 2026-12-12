@@ -229,3 +229,51 @@ fn closest_stops_at_non_element_parent() {
         .unwrap();
     assert_eq!(cross_boundary, JsValue::Null);
 }
+
+#[test]
+fn typed_endpoints_follow_removal_in_matches_and_closest() {
+    let (mut dom, body, _, first, _, mut session) = setup();
+    let second = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+    assert!(dom.append_child(body, second));
+    assert!(dom.append_child(second, child));
+    let args = [JsValue::String("span:first-of-type".into())];
+    let wrapper =
+        session.get_or_create_wrapper(second, elidex_script_session::ComponentKind::Element);
+    for expected in [false, true] {
+        if expected {
+            assert!(dom.remove_child(body, first));
+        }
+        assert_eq!(
+            Matches
+                .invoke(second, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(expected)
+        );
+        assert_eq!(
+            Closest
+                .invoke(child, &args, &mut session, &mut dom)
+                .unwrap(),
+            if expected {
+                JsValue::ObjectRef(wrapper.to_raw())
+            } else {
+                JsValue::Null
+            }
+        );
+    }
+    for name in [":first-of-type", ":last-of-type", ":only-of-type"] {
+        let args = [JsValue::String(name.into())];
+        assert_eq!(
+            Matches
+                .invoke(first, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let result = Closest
+            .invoke(first, &args, &mut session, &mut dom)
+            .unwrap();
+        let wrapper =
+            session.get_or_create_wrapper(first, elidex_script_session::ComponentKind::Element);
+        assert_eq!(result, JsValue::ObjectRef(wrapper.to_raw()));
+    }
+}

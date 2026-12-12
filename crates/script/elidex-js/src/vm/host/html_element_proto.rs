@@ -412,7 +412,7 @@ fn string_reflect_get(
     // `dom_and_strings_if_bound` is a defensive fallback only.
     let sid = match ctx.dom_and_strings_if_bound() {
         Some((dom, strings)) => dom.with_attribute(entity, attr_name, |v| {
-            v.map_or(empty, |s| strings.intern(s))
+            v.map_or(empty, |s| strings.intern_dom(s))
         }),
         None => empty,
     };
@@ -430,8 +430,8 @@ fn string_reflect_set(
     let entity = require_html_element_receiver(ctx, this, idl_name)?;
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, attr_name, &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, attr_name, s);
     Ok(JsValue::Undefined)
 }
 
@@ -453,7 +453,8 @@ fn enumerated_reflect_get(
         .host()
         .dom()
         .with_attribute(entity, attr_name, |raw| {
-            raw.map(str::to_ascii_lowercase)
+            raw.and_then(elidex_plugin::DomString::as_scalar)
+                .map(str::to_ascii_lowercase)
                 .filter(|v| allowed.iter().any(|a| a == v))
         })
         .unwrap_or_else(|| default.to_string());
@@ -693,7 +694,12 @@ fn native_hidden_get(
         .dom()
         .with_attribute(entity, "hidden", |v| match v {
             None => HiddenKind::Absent,
-            Some(s) if s.eq_ignore_ascii_case("until-found") => HiddenKind::UntilFound,
+            Some(s)
+                if s.as_scalar()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("until-found")) =>
+            {
+                HiddenKind::UntilFound
+            }
             Some(_) => HiddenKind::Present,
         });
     Ok(match kind {
@@ -771,7 +777,11 @@ fn native_draggable_get(
     let entity = require_html_element_receiver(ctx, this, "draggable")?;
     let dom = ctx.host().dom();
     let result = dom.with_attribute(entity, "draggable", |raw| {
-        match raw.map(str::to_ascii_lowercase).as_deref() {
+        match raw
+            .and_then(elidex_plugin::DomString::as_scalar)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("true") => Some(true),
             Some("false") => Some(false),
             _ => None,
@@ -820,7 +830,12 @@ fn native_translate_get(
     let entity = require_html_element_receiver(ctx, this, "translate")?;
     // §6.9 step 4: missing / "" / "yes" → true; "no" → false.
     let result = ctx.host().dom().with_attribute(entity, "translate", |raw| {
-        !matches!(raw.map(str::to_ascii_lowercase).as_deref(), Some("no"))
+        !matches!(
+            raw.and_then(elidex_plugin::DomString::as_scalar)
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("no")
+        )
     });
     Ok(JsValue::Boolean(result))
 }
@@ -855,7 +870,12 @@ fn native_spellcheck_get(
         .host()
         .dom()
         .with_attribute(entity, "spellcheck", |raw| {
-            !matches!(raw.map(str::to_ascii_lowercase).as_deref(), Some("false"))
+            !matches!(
+                raw.and_then(elidex_plugin::DomString::as_scalar)
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("false")
+            )
         });
     Ok(JsValue::Boolean(result))
 }
@@ -889,7 +909,7 @@ fn native_tab_index_get(
     let entity = require_html_element_receiver(ctx, this, "tabIndex")?;
     let dom = ctx.host().dom();
     let parsed = dom.with_attribute(entity, "tabindex", |raw| {
-        raw.and_then(elidex_dom_api::focus::parse_tab_index_value)
+        raw.and_then(|v| elidex_dom_api::focus::parse_tab_index_value(&v.to_scalar()))
     });
     let value = parsed.unwrap_or_else(|| elidex_dom_api::focus::tab_index_default_for(dom, entity));
     Ok(JsValue::Number(f64::from(value)))
@@ -904,7 +924,7 @@ fn native_tab_index_set(
     // WebIDL `long` — truncate via `ToInt32`.
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
     let s = n.to_string();
-    super::element_attrs::attr_set(ctx, entity, "tabindex", &s);
+    super::element_attrs::attr_set(ctx, entity, "tabindex", s);
     Ok(JsValue::Undefined)
 }
 

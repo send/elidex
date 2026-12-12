@@ -1,6 +1,6 @@
 //! Flex property parsers: flex-grow/shrink, order, flex-basis, flex/flex-flow shorthands.
 
-use cssparser::{Parser, Token};
+use cssparser::Parser;
 use elidex_plugin::{CssValue, LengthUnit};
 
 use elidex_plugin::css_resolve::{parse_flex_basis, parse_flex_factor};
@@ -19,19 +19,8 @@ fn flex_triple(grow: CssValue, shrink: CssValue, basis: CssValue) -> Vec<Declara
 /// Parse an integer property (order).
 pub(super) fn parse_integer_property(input: &mut Parser, name: &str) -> Vec<Declaration> {
     input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let tok = i.next().map_err(|_| ())?;
-            match *tok {
-                Token::Number {
-                    int_value: Some(n), ..
-                } =>
-                {
-                    #[allow(clippy::cast_precision_loss)]
-                    Ok(single_decl(name, CssValue::Number(n as f32)))
-                }
-                _ => Err(()),
-            }
-        })
+        .try_parse(Parser::expect_integer)
+        .map(|n| single_decl(name, CssValue::Integer(n)))
         .unwrap_or_default()
 }
 

@@ -749,10 +749,10 @@ fn named_publication_accounts_for_each_physical_edge_and_first_name() {
         for n in 0..names {
             let name = n.to_string();
             let slot = elem(&mut dom, "slot");
-            dom.set_attribute(slot, "name", &name);
+            dom.set_attribute(slot, "name", name.as_str());
             assert!(dom.append_child(root, slot));
             let member = elem(&mut dom, "div");
-            dom.set_attribute(member, "slot", &name);
+            dom.set_attribute(member, "slot", name.as_str());
             assert!(dom.append_child(host, member));
             first.get_or_insert((slot, member));
         }

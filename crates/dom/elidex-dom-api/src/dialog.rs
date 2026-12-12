@@ -48,7 +48,11 @@ use elidex_ecs::{DialogReturnValue, EcsDom, Entity, IsModalDialog};
 /// `#11-canonical-focus-update-steps`), preserved here. step 13's `close`
 /// is fired synchronously by the caller rather than via the queued
 /// element task.
-pub fn close_the_dialog(dom: &mut EcsDom, subject: Entity, result: Option<&str>) -> bool {
+pub fn close_the_dialog(
+    dom: &mut EcsDom,
+    subject: Entity,
+    result: Option<&elidex_plugin::DomString>,
+) -> bool {
     // step 1: no `open` attribute → nothing to close.
     if !dom.has_attribute(subject, "open") {
         return false;
@@ -61,7 +65,7 @@ pub fn close_the_dialog(dom: &mut EcsDom, subject: Entity, result: Option<&str>)
         // otherwise keep `world` borrowed across `insert_one`).
         let updated = {
             if let Ok(mut existing) = dom.world_mut().get::<&mut DialogReturnValue>(subject) {
-                existing.0 = value.to_string();
+                existing.0.clone_from(value);
                 true
             } else {
                 false
@@ -70,7 +74,7 @@ pub fn close_the_dialog(dom: &mut EcsDom, subject: Entity, result: Option<&str>)
         if !updated {
             let _ = dom
                 .world_mut()
-                .insert_one(subject, DialogReturnValue(value.to_string()));
+                .insert_one(subject, DialogReturnValue(value.clone()));
         }
     }
     // step 8: set is-modal false (no-op when not modal).

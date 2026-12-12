@@ -261,7 +261,6 @@ fn parse_number_properties() {
         ("opacity", "1", 1.0),
         ("flex-grow", "2", 2.0),
         ("flex-shrink", "0", 0.0),
-        ("order", "-1", -1.0),
         ("line-height", "1.5", 1.5),
         ("grid-column-start", "2", 2.0),
         ("grid-row-end", "3", 3.0),
@@ -273,6 +272,19 @@ fn parse_number_properties() {
             CssValue::Number(expected),
             "{prop}: {input}"
         );
+    }
+}
+
+#[test]
+fn integer_literals_keep_their_exact_payload_and_css_text() {
+    for property in ["order", "z-index"] {
+        for n in [i32::MIN, -16_777_217, -1, 16_777_217, i32::MAX] {
+            let input = n.to_string();
+            let decls = parse_single(property, &input);
+            assert_eq!(decls[0].value, CssValue::Integer(n));
+            assert_eq!(decls[0].value.to_css_string(), input);
+        }
+        assert!(parse_single(property, "1.5").is_empty());
     }
 }
 

@@ -26,9 +26,8 @@
 //! - `control` — read-only accessor; walks via
 //!   [`elidex_form::find_label_target`] and returns the labelled
 //!   element wrapper or `null`.
-//! - `form` — read-only accessor; resolves the labelled control's
-//!   form ancestor via [`elidex_form::find_form_ancestor`] (HTML
-//!   §4.10.4 step 3).
+//! - `form` — the VM uses the labeled control's nearest form ancestor.
+//!   See `native_label_get_form` for the gaps in the HTML §4.10.4 getter.
 
 #![cfg(feature = "engine")]
 
@@ -121,9 +120,9 @@ fn native_label_get_html_for(
         return Ok(JsValue::String(empty));
     };
     let sid = match ctx.dom_and_strings_if_bound() {
-        Some((dom, strings)) => {
-            dom.with_attribute(entity, "for", |v| v.map_or(empty, |s| strings.intern(s)))
-        }
+        Some((dom, strings)) => dom.with_attribute(entity, "for", |v| {
+            v.map_or(empty, |s| strings.intern_dom(s))
+        }),
         None => empty,
     };
     Ok(JsValue::String(sid))
@@ -139,8 +138,8 @@ fn native_label_set_html_for(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "for", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "for", s);
     Ok(JsValue::Undefined)
 }
 
@@ -152,9 +151,9 @@ fn native_label_get_control(
     let Some(entity) = require_label_receiver(ctx, this, "control")? else {
         return Ok(JsValue::Null);
     };
-    // Engine-independent algorithm — `find_label_target` walks the
-    // `for` attribute first, then the descendant subtree (HTML
-    // §4.10.4).
+    // HTML §4.10.4 permits descendant lookup only when for is absent.
+    // The helper also falls back after a failed explicit lookup
+    // (#11-label-for-unresolved-fallback).
     let target = elidex_form::find_label_target(ctx.host().dom(), entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, target))
 }
@@ -167,9 +166,10 @@ fn native_label_get_form(
     let Some(entity) = require_label_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.4 step 3: `label.form` returns the form owner of
-    // the labelled control.  Resolve `control` first; if no labelled
-    // control or it has no form ancestor, return null.
+    // HTML §4.10.4 form getter steps 1–3 return null without a control
+    // or if it is not form-associated, otherwise its form owner. This
+    // ancestor walk misses explicit owners and can return a form for
+    // meter or progress (§4.10.2, #11-form-owner-ecs-component).
     let dom = ctx.host().dom();
     let Some(control) = elidex_form::find_label_target(dom, entity) else {
         return Ok(JsValue::Null);

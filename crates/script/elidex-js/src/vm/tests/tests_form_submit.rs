@@ -2,35 +2,35 @@
 //! `form.requestSubmit(submitter?)` coverage per WHATWG HTML
 //! §4.10.22.3 and §4.10.3.
 //!
-//! Test catalogue (JS-observable surface):
+//! These forms are disconnected. HTML §4.10.3 checks an explicit submitter
+//! before submission, so E-4 and E-8 can still throw. A disconnected form
+//! cannot navigate (§4.6.5), so §4.10.22.3 step 1 should return before
+//! validation or submission events. The VM omits this check in requestSubmit
+//! (`#11-form-navigation`). E-2, E-3, E-5, E-6, E-9 and E-10 record the
+//! resulting VM behavior. E-7 calls the FormData constructor directly.
+//!
+//! Test catalogue
 //!
 //! - E-1 The VM's `form.submit()` fires neither event. HTML §4.10.22.3
 //!   skips `submit` for this method, but entry-list construction still fires
 //!   `formdata` when reached (§4.10.22.4).
-//! - E-2 `form.requestSubmit()` (no submitter) fires `submit` event
-//!   (`submitter === null`) then `formdata` event.
-//! - E-3 `form.requestSubmit(button)` propagates the submitter into
-//!   the `submit` event slot.
+//! - E-2 With no argument the VM fires `submit` with a null
+//!   `submitter`, then `formdata`.
+//! - E-3 The VM exposes the supplied button as `SubmitEvent.submitter`.
 //! - E-4 `form.requestSubmit(otherFormButton)` throws `NotFoundError`
 //!   DOMException (§4.10.3, requestSubmit step 1.2).
-//! - E-5 Calling `preventDefault()` in the `submit` listener
-//!   suppresses the subsequent `formdata` event.
-//! - E-6 `FormDataEvent.formData` carries an entry list populated
-//!   from the form's submittable controls (exercises the `name` IDL
-//!   setter → content-attribute reflection →
-//!   `MutationEvent::AttributeChange` → `FormControlReconciler`
-//!   sync chain landed in PR #208 D-31 successor).
+//! - E-5 Canceling the VM's `submit` event prevents `formdata`.
+//! - E-6 The VM's `formdata` listener reads the named input's entry.
 //! - E-7 `new FormData(formEl)` populates the entry list from the
 //!   form's controls via the §C-3 single-source-of-truth path
 //!   (existing FormData ctor TODO closed).
 //! - E-8 `form.requestSubmit(divEl)` with a non-submit-button
 //!   wrapper throws `TypeError` per HTML §4.10.3, requestSubmit step 1.1.
-//! - E-9 Interactive validation arm (HTML §4.10.22.3 step 5.4): a form
-//!   with a single `<input required>` empty control fires `invalid`
-//!   on the control and aborts before `submit` / `formdata`.
-//! - E-10 `form.noValidate = true` (and `submitter.formNoValidate`)
-//!   skip the interactive-validation substep so `submit` /
-//!   `formdata` fire even when constraints would otherwise fail.
+//! - E-9 This disconnected form cannot navigate (HTML §4.6.5).
+//!   The VM skips the early return in §4.10.22.3 step 1
+//!   (`#11-form-navigation`), so it reaches step 5.4 and fires `invalid`.
+//! - E-10 With `form.noValidate` set and no submitter argument, the VM
+//!   skips validation and fires `submit` and `formdata`.
 //!
 //! Cross-tree submitter validation (`form="id"` attribute path) and
 //! `FormControlKind::Button` rejection (non-submit `type=button`) are
@@ -93,8 +93,9 @@ fn submit_does_not_fire_submit_or_formdata_events() {
     assert_eq!(out, "undef|");
 }
 
-// E-2 — requestSubmit() with no submitter fires submit (submitter=null)
-// then formdata.
+// E-2 — With no argument, HTML §4.10.3 step 2 uses the form as submitter.
+// If submission reaches §4.10.22.3 steps 5.5–5.6, the event's submitter
+// is null. The VM reaches those steps even for this disconnected form.
 #[test]
 fn request_submit_no_submitter_fires_submit_then_formdata() {
     let out = run("var f = document.createElement('form'); \
@@ -110,9 +111,10 @@ fn request_submit_no_submitter_fires_submit_then_formdata() {
     assert_eq!(out, "undef|submit/null,formdata/fd");
 }
 
-// E-3 — requestSubmit(button) propagates the submitter into the
-// submit event. Under HTML §4.10.6 this button is in Auto: it has no
-// command or commandfor and its parent is a form, so it is a submit button.
+// E-3 — This Auto button has no command or commandfor and its parent is
+// a form, so it qualifies as a submit button (HTML §4.10.6). The VM
+// skips the navigation check and exposes that same button on the event
+// (§4.10.22.3 steps 5.5–5.6).
 #[test]
 fn request_submit_with_valid_submitter_propagates_to_event() {
     let out = run("var f = document.createElement('form'); \
@@ -141,7 +143,9 @@ fn request_submit_wrong_form_throws_not_found_error() {
     assert_eq!(out, "ok");
 }
 
-// E-5 — preventDefault() in submit listener suppresses formdata event.
+// E-5 — The VM reaches submit despite the disconnected form. Canceling
+// it returns at HTML §4.10.22.3 step 5.8, before entry-list construction
+// at step 7 could fire formdata (§4.10.22.4 step 7).
 #[test]
 fn request_submit_prevent_default_suppresses_formdata() {
     let out = run("var f = document.createElement('form'); \
@@ -156,13 +160,9 @@ fn request_submit_prevent_default_suppresses_formdata() {
     assert_eq!(out, "undef|submit");
 }
 
-// E-6 — FormDataEvent.formData entries populated from form controls.
-// Exercises the post-PR #208 sync chain `input.name = "..."` →
-// content-attribute reflection (`set_attribute("name", …)`) →
-// `MutationEvent::AttributeChange` → `FormControlReconciler` →
-// `FormControlState.name` update.  Without the reconciler path,
-// `collect_form_data` would see `fcs.name == ""` and silently drop
-// the entry.
+// E-6 — The VM reaches entry-list construction despite the disconnected
+// form. The listener reads q=hello from the event's FormData (HTML
+// §4.10.22.4 steps 6–7).
 #[test]
 fn formdata_event_carries_populated_entries() {
     let out = run("var f = document.createElement('form'); \
@@ -209,11 +209,12 @@ fn request_submit_non_submit_button_throws_type_error() {
     assert_eq!(out, "ok");
 }
 
-// E-9 — Interactive validation arm: a form with `<input required>`
-// empty must NOT fire `submit` / `formdata`, and must fire `invalid`
-// on the failing control.  Per HTML §4.10.22.3 the "interactively
-// validate the constraints" substep runs before `submit` and aborts
-// on failure.
+// E-9 — The input is in the form, but the form is disconnected. It cannot
+// navigate (HTML §4.6.5), so §4.10.22.3 step 1 should return before any
+// invalid event or reporting. The VM omits step 1 (#11-form-navigation).
+// It therefore reaches step 5.4, where a negative validation result
+// aborts submission before submit and formdata. The trace records the
+// VM's invalid event on the empty required input.
 #[test]
 fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
     let out = run("var f = document.createElement('form'); \
@@ -229,10 +230,10 @@ fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
     assert_eq!(out, "invalid");
 }
 
-// E-10 — `form.noValidate = true` skips the interactive-validation
-// substep so `submit` / `formdata` still fire even when constraints
-// would otherwise fail.  HTML §4.10.22.3 step 5.4 runs validation
-// only when the submitter's no-validate state is false.
+// E-10 — After skipping the navigation check, the VM sees novalidate
+// on the form and bypasses validation (HTML §§4.10.19.6 and 4.10.22.3
+// step 5.4). No button is passed, so the submitter.formNoValidate
+// branch is untested here (#11-form-requestsubmit-submitter-entry).
 #[test]
 fn request_submit_novalidate_skips_validation() {
     let out = run("var f = document.createElement('form'); \

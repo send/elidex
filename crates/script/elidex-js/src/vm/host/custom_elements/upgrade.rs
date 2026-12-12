@@ -101,7 +101,7 @@ impl Drop for ConstructionStackGuard {
 /// `finalize_failure_shim` can run). Local to `invoke_upgrade`.
 enum Phase1Outcome {
     Skip,
-    Proceed(u64, Vec<String>, String),
+    Proceed(u64, Vec<elidex_plugin::DomString>, String),
     LookupFailed,
 }
 

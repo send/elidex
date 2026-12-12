@@ -5,6 +5,8 @@
 //! fallback (Tier-2) and the backend for the bare string/fragment entry points.
 //!
 //! Entry points:
+//! - [`parse_progressive_dom`] and [`parse_progressive_str`] — decoded documents.
+//! - [`parse_fragment_progressive_checked`] — decoded fragments with verified teardown.
 //! - [`parse_html`] — UTF-8 string input, tolerant html5ever (§11.3 Tier-2).
 //! - [`parse_progressive`] — raw byte input: charset auto-detection + §11.3
 //!   strict-first dispatch (Tier-1) with a tolerant fallback (Tier-2).
@@ -13,6 +15,9 @@
 pub mod charset;
 mod convert;
 mod element_init;
+mod transport;
+
+use transport::Transport;
 
 pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
 // `ParseResult`, `ParseTier`, `ParseFragmentOptions`, `StrictParseError`,
@@ -31,7 +36,7 @@ pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
 // fragment caller routes through, so the raw strict entry never reaches a
 // caller un-derived.
 pub use elidex_html_parser_strict::{
-    parse_fragment_strict, ParseFragmentOptions, ParseResult, ParseTier, StrictParseError,
+    parse_fragment_strict, Markup, ParseFragmentOptions, ParseResult, ParseTier, StrictParseError,
 };
 
 use convert::convert_document;
@@ -46,8 +51,21 @@ use markup5ever_rcdom::RcDom;
 /// Parse warnings are collected in [`ParseResult::errors`].
 #[must_use]
 pub fn parse_html(html: &str) -> ParseResult {
-    let rc_dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
-    convert_document(rc_dom)
+    recover_document(html.into())
+}
+
+fn recover_document(input: Markup<'_>) -> ParseResult {
+    let (mode, html) = Transport::prepare(input);
+    let rc_dom = parse_document(RcDom::default(), decoded_options(true)).one(html.as_ref());
+    convert_document(rc_dom, mode)
+}
+
+fn decoded_options(scripting_enabled: bool) -> ParseOpts {
+    let mut opts = ParseOpts::default();
+    // Byte-stream BOM handling precedes this entry. FEFF in decoded markup is data.
+    opts.tokenizer.discard_bom = false;
+    opts.tree_builder.scripting_enabled = scripting_enabled;
+    opts
 }
 
 /// Parse a conforming HTML5 document with the strict (Tier-1) backend.
@@ -63,7 +81,7 @@ pub fn parse_html(html: &str) -> ParseResult {
 /// # Errors
 /// Propagates the [`StrictParseError`] from the strict backend when the
 /// input is not conforming HTML5 (callers fall back to [`parse_html`]).
-pub fn parse_strict(html: &str) -> Result<ParseResult, StrictParseError> {
+pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, StrictParseError> {
     let mut result = elidex_html_parser_strict::parse_strict(html)?;
     element_init::derive_element_components(&mut result.dom, result.document);
     Ok(result)
@@ -95,13 +113,24 @@ pub fn parse_html_fragment(
 }
 
 /// Return failure when the parser cannot verify its throwaway tree.
-pub fn parse_html_fragment_checked(
-    html: &str,
+pub fn parse_html_fragment_checked<'a>(
+    html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Option<Vec<elidex_ecs::Entity>> {
     use html5ever::{ns, LocalName, QualName};
+    // Source and context share one decoder. A non-scalar context also
+    // requires escaping literal markers in otherwise scalar markup.
+    let escape_context = dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(context)
+        .is_ok_and(|attrs| {
+            attrs
+                .iter()
+                .any(|(name, value)| name.as_scalar().is_none() || value.as_scalar().is_none())
+        });
+    let (mode, html) = Transport::prepare_with_context(html.into(), escape_context);
 
     // §13.4 (fragment context element): derive the context QualName (local name + namespace)
     // from the context entity. The unified detached-return signature carries
@@ -115,18 +144,52 @@ pub fn parse_html_fragment_checked(
         elidex_ecs::Namespace::MathMl => ns!(mathml),
         elidex_ecs::Namespace::Html => ns!(html),
     };
-    let context_name = QualName::new(None, context_ns, LocalName::from(local.as_str()));
-    let rc_dom = html5ever::parse_fragment(
-        RcDom::default(),
-        ParseOpts::default(),
-        context_name,
-        Vec::new(),
-        // §13.2.4.5 scripting flag: enabled by default (scriptingMode ≠
-        // Disabled), DISABLED for an inert parse (`DOMParser`) so `<noscript>`
-        // content parses as ordinary elements.
-        !opts.scripting_disabled,
+    let context_name = QualName::new(
+        None,
+        context_ns,
+        LocalName::from(mode.context(&local).as_ref()),
+    );
+    let sink = RcDom::default();
+    let attrs = dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(context)
+        .map_or_else(
+            |_| Vec::new(),
+            |attrs| {
+                attrs
+                    .iter()
+                    .map(|(name, value)| html5ever::Attribute {
+                        name: QualName::new(
+                            None,
+                            ns!(),
+                            LocalName::from(mode.context_value(name).as_ref()),
+                        ),
+                        value: mode.context_value(value).as_ref().into(),
+                    })
+                    .collect()
+            },
+        );
+    let element = html5ever::tree_builder::create_element(&sink, context_name, attrs);
+    let form = elidex_html_parser_strict::fragment_form_ancestor(dom, context).map(|ancestor| {
+        if ancestor == context {
+            element.clone()
+        } else {
+            html5ever::tree_builder::create_element(
+                &sink,
+                QualName::new(None, ns!(html), LocalName::from("form")),
+                Vec::new(),
+            )
+        }
+    });
+    let scripting = !opts.scripting_disabled;
+    let rc_dom = html5ever::driver::parse_fragment_for_element(
+        sink,
+        decoded_options(scripting),
+        element,
+        scripting,
+        form,
     )
-    .one(html);
+    .one(html.as_ref());
 
     // html5ever wraps the fragment children under a single synthetic `<html>`
     // element; unwrap to the handle whose children are the real fragment roots
@@ -161,7 +224,7 @@ pub fn parse_html_fragment_checked(
     // parent; `root` redirects to the context's node document (*initialize an HTML fragment parser* step 15),
     // so nothing the build creates holds the throwaway `document`, which would
     // dangle once it is destroyed (Codex PR380 R2).
-    convert::convert_fragment_top_level(&children_owner, root, dom, opts);
+    convert::convert_fragment_top_level(&children_owner, root, dom, opts, mode);
     let detached = dom.finish_detached_fragment(root, document);
     if let Some(dispatcher) = saved {
         dom.set_mutation_dispatcher(dispatcher);
@@ -194,7 +257,17 @@ pub fn parse_html_fragment_checked(
 /// IframeData components either way.
 #[must_use]
 pub fn parse_progressive_str(html: &str) -> ParseResult {
-    parse_strict(html).unwrap_or_else(|_| parse_html(html))
+    progressive(html.into())
+}
+
+/// Parse already-decoded document markup, preserving every UTF-16 code unit.
+#[must_use]
+pub fn parse_progressive_dom(html: &elidex_plugin::DomString) -> ParseResult {
+    progressive(html.into())
+}
+
+fn progressive(html: Markup<'_>) -> ParseResult {
+    parse_strict(html).unwrap_or_else(|_| recover_document(html))
 }
 
 /// Parse an HTML5 document from raw bytes with `§11.3` progressive
@@ -230,8 +303,8 @@ pub fn parse_progressive(bytes: &[u8], charset_hint: Option<&str>) -> ParseResul
 /// `opts.allow_declarative_shadow` selects `innerHTML` (false) vs
 /// `setHTMLUnsafe` (true) semantics.
 #[must_use]
-pub fn parse_fragment_progressive(
-    html: &str,
+pub fn parse_fragment_progressive<'a>(
+    html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
@@ -240,12 +313,13 @@ pub fn parse_fragment_progressive(
 }
 
 /// Return failure when the parser cannot verify its throwaway tree.
-pub fn parse_fragment_progressive_checked(
-    html: &str,
+pub fn parse_fragment_progressive_checked<'a>(
+    html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Option<Vec<elidex_ecs::Entity>> {
+    let html = html.into();
     match elidex_html_parser_strict::parse_fragment_strict_checked(html, context, dom, opts) {
         Ok(roots) => {
             // The strict tree-builder crate is DOM-semantics-free, so the
@@ -280,3 +354,6 @@ mod tests_node_document;
 
 #[cfg(test)]
 mod tests_template_owner;
+
+#[cfg(test)]
+mod tests_markup;

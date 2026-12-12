@@ -198,7 +198,7 @@ mod tests {
             "InlineStyle must not be attached at parse time"
         );
         let attrs = dom.world().get::<&Attributes>(el).unwrap();
-        assert_eq!(attrs.get("style"), Some("color: red"));
+        assert_eq!(attrs.get("style"), Some(&"color: red".into()));
     }
 
     #[test]

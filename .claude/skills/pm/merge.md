@@ -2,7 +2,19 @@
 
 ## 4. Merge 検証 → "merge at head <sha>"
 
-driver の「CI green、review loop 終了、head `<sha>`」を受けたら、**PM 自身が** 確かめる:
+driver の「CI green、review loop 終了、head `<sha>`」を受けたら、**PM 自身が** 確かめる。**最初に** merge report を走らせる (読み取りだけ。各行が何を見るかは script の docstring が正で、ここに写さない):
+
+```sh
+python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/merge_report.py <N> --head <sha>   # converge-manual-ok
+```
+
+- **PASS** の行は、下の対応する確認 (head・mergeStateStatus・CI・threads・Codex の 3 channel と dry・ratchet・landing 条件と control・merge ref の鮮度) の代わりになる。手で重ねない
+- **FAIL** は merge しない (go を出さない)。直させてから走らせ直す
+- **NEEDS-PM** と末尾の **MANUAL** は PM の判断。例: single-pass の fix commit の後の codex 行 (dry の対象 commit が head でない)、lockfile / toolchain の行、landing 条件の hit の充足の証拠、main-moved の重なり
+- **ERROR** は、その確認が走っていない。PM が下の手順で手でやる (pass と読まない)
+- tool が見ない確認は下に全部残る: Codex driver の gate file の祖先と gate 後の commit (Codex driver が書いた PR の行)、gate 後の main の merge の `--remerge-diff`、review loop の終わり方、台帳に写す文面の用意
+
+以下は report が使えない時、または ERROR / NEEDS-PM の行を手で確かめる時の手順:
 
 ```sh
 gh pr view <N> -R send/elidex --json headRefOid,mergeStateStatus,baseRefName,isDraft,statusCheckRollup,body

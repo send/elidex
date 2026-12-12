@@ -278,6 +278,8 @@ fn input_check_validity_returns_false_when_required_empty() {
 
 #[test]
 fn input_report_validity_aliases_check_validity() {
+    // HTML §4.10.21.3: this checks only the false result. The uncanceled
+    // invalid event also calls for user reporting (#11-validation-ui).
     let out = run("var i = document.createElement('input'); \
          i.required = true; \
          '' + i.reportValidity();");
@@ -345,8 +347,8 @@ fn check_validity_returns_false_even_when_invalid_event_is_default_prevented() {
          i.required = true; \
          i.addEventListener('invalid', function(e) { e.preventDefault(); }); \
          '' + i.checkValidity();");
-    // checkValidity always returns the validity result; preventDefault
-    // only suppresses the UA's reporting, not the boolean return.
+    // HTML §4.10.21.3, check validity step 1: canceling invalid has
+    // no effect here. Only reportValidity() has a reporting step.
     assert_eq!(out, "false");
 }
 
@@ -415,15 +417,11 @@ fn validation_message_empty_for_barred_controls() {
 
 #[test]
 fn validity_anchor_flags_false_for_barred_controls() {
-    // R15 F1 regression — HTML §4.10.20.3: barred controls
-    // (disabled / hidden / disabled-fieldset descendant) skip the
-    // constraint-validation algorithm, so the stored ValidityState
-    // bits stay at their initial all-false values.  Browsers
-    // behave the same way: `disabled-required-input.validity.valueMissing
-    // === false`.  Without the gate, `validate_control(state)` was
-    // run on the raw FormControlState and returned `valueMissing=true`,
-    // contradicting `i.checkValidity() === true` and `i.willValidate
-    // === false`.
+    // This disabled text input is immutable (HTML §4.10.5), so the
+    // required constraint in §4.10.5.3.4 does not make its value missing.
+    // Separately, disabling bars validation (§§4.10.19.5 and 4.10.21.3).
+    // This case cannot detect a hidden custom error
+    // (#11-validity-state-barred-controls-report-defaults).
     let out = run("var i = document.createElement('input'); \
          i.required = true; \
          i.disabled = true; \
@@ -433,10 +431,9 @@ fn validity_anchor_flags_false_for_barred_controls() {
 
 #[test]
 fn check_validity_returns_true_when_inside_disabled_fieldset() {
-    // R7 F1 regression — HTML §4.10.19.5: a control inside a
-    // disabled `<fieldset>` is barred from constraint validation,
-    // so checkValidity returns true and no `invalid` event fires
-    // even when the control would otherwise fail (required+empty).
+    // The input is a direct child outside the first legend exemption
+    // (HTML §4.10.19.5). As a non-candidate it passes checkValidity()
+    // without an invalid event (§4.10.21.3).
     let out = run("var fs = document.createElement('fieldset'); \
          fs.disabled = true; \
          var i = document.createElement('input'); \

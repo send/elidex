@@ -65,7 +65,7 @@ fn e3_set_form_attribute_reflects_form_owner() {
     let (mut dom, e) = setup("input", &[]);
     assert!(dom.set_attribute(e, "form", "login").did_set);
     with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner.as_deref(), Some("login"));
+        assert_eq!(s.form_owner, Some("login".into()));
     });
 }
 
@@ -99,8 +99,8 @@ fn e5_value_attribute_suppressed_when_dirty_value_flag_set() {
 fn e5e_value_attribute_write_updates_default_value_even_when_dirty() {
     // `defaultValue` reflects the `value` content attribute even
     // while the dirty value flag suppresses the IDL `value` update
-    // (HTML §4.10.5.4).  The step base (§4.10.5.3.7) reads this
-    // field, so it must stay fresh for a dirty input.
+    // (HTML §4.10.5). For types with a step constraint, this mirror
+    // can supply the base when min fails to supply one (§4.10.5.3.8).
     let (mut dom, e) = setup("input", &[("value", "initial")]);
     {
         let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
@@ -687,26 +687,25 @@ fn multiple_toggle_sanitizes_even_when_dirty() {
 
 #[test]
 fn range_reclamps_on_min_max_step_change() {
-    // HTML §4.10.5.1.13: a Range control must continuously correct an
-    // over/underflow / step mismatch as its constraints change.
+    // HTML §4.10.5.1.13 requires correcting overflow and then, after
+    // the step change here, rounding to the nearest eligible value.
     let (mut dom, e) = setup("input", &[("type", "range"), ("min", "0"), ("max", "100")]);
     assert!(dom.set_attribute(e, "value", "80").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.value, "80"));
     // `max` lowered below the value → overflow → clamp to new max.
     assert!(dom.set_attribute(e, "max", "50").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.value, "50"));
-    // `step` change makes the value off-grid → snap to nearest in-range
-    // step (grid 0,30 within [0,50]; 50 is 20 from 30, 30 from 60-oor →
-    // nearest in-range is 30).
+    // With step 30, the eligible points are 0 and 30. Although 60 is
+    // closer to 50, it exceeds the maximum, so 30 wins.
     assert!(dom.set_attribute(e, "step", "30").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.value, "30"));
 }
 
 #[test]
 fn dirty_range_recorrects_on_value_attr_step_base_change() {
-    // §4.10.5.1.13 + §4.10.5.3.8: with no `min`, the `value` content
-    // attribute is the Range step base.  Changing it shifts the grid, so
-    // a dirty live value that was on the old grid must be re-corrected.
+    // HTML §§4.10.5.1.13 and 4.10.5.3.8: without min, the numeric
+    // value attribute supplies the base here. Moving the base by half
+    // a step leaves the dirty live value between two eligible points.
     let (mut dom, e) = setup(
         "input",
         &[("type", "range"), ("step", "20"), ("value", "40")],
@@ -930,4 +929,38 @@ fn input_visible_size_preserves_positive_values_above_idl_maximum() {
         ),
         (2_147_483_648, 2_147_483_648)
     );
+}
+
+#[test]
+fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
+    let initial = elidex_plugin::DomString::from_units(vec![55, 0xd800, 56]);
+    let updated = elidex_plugin::DomString::from_units(vec![57, 0xdc00]);
+    for (tag, names) in [
+        ("input", &["size", "minlength", "maxlength"][..]),
+        ("textarea", &["rows", "cols", "minlength", "maxlength"][..]),
+        ("select", &["size"][..]),
+    ] {
+        let check = |state: &FormControlState, expected: u32| {
+            if tag == "textarea" {
+                assert_eq!((state.rows, state.cols), (expected, expected));
+            } else {
+                assert_eq!(state.size, expected);
+            }
+            if tag != "select" {
+                let limit = Some(usize::try_from(expected).unwrap());
+                assert_eq!((state.minlength, state.maxlength), (limit, limit));
+            }
+        };
+        let mut attrs = Attributes::default();
+        for &name in names {
+            attrs.set(name, initial.clone());
+        }
+        check(&FormControlState::from_element(tag, &attrs).unwrap(), 7);
+        let (mut dom, e) = setup(tag, &[]);
+        for &name in names {
+            dom.set_attribute(e, name, updated.clone());
+            assert_eq!(dom.get_attribute(e, name), Some(updated.clone()));
+        }
+        with_fcs(&dom, e, |s| check(s, 9));
+    }
 }

@@ -7,8 +7,7 @@
 //! engine-bound responsibilities: prototype install, brand check,
 //! and JsValue↔Entity marshalling.  No algorithm lives here —
 //! `<legend>` exposes `align` (legacy DOMString reflect) plus the
-//! read-only `form` accessor that resolves through the parent
-//! `<fieldset>`'s form ancestor.
+//! read-only `form` accessor for the parent fieldset's form.
 //!
 //! ## Chain
 //!
@@ -41,8 +40,7 @@ impl VmInner {
         });
         self.html_legend_prototype = Some(proto_id);
 
-        // `form` read-only accessor — HTML §4.10.16: returns the
-        // form owner of the parent `<fieldset>` if any, else null.
+        // Read-only HTMLLegendElement.form (HTML §4.10.16).
         self.install_accessor_pair(
             proto_id,
             self.well_known.form_attr,
@@ -81,8 +79,8 @@ fn native_legend_get_form(
     let Some(entity) = require_legend_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.16: legend.form returns the form owner of the
-    // nearest ancestor fieldset (if any).
+    // HTML §4.10.16: return the parent fieldset's form IDL value,
+    // or null if the immediate parent is not a fieldset.
     let dom = ctx.host().dom();
     let parent = dom.get_parent(entity);
     let Some(parent_entity) = parent else {
@@ -93,6 +91,8 @@ fn native_legend_get_form(
     if !parent_is_fieldset {
         return Ok(JsValue::Null);
     }
+    // This walk ignores the fieldset's explicit form association
+    // (HTML §4.10.18.3, #11-form-owner-ecs-component).
     let form = elidex_form::find_form_ancestor(ctx.host().dom(), parent_entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

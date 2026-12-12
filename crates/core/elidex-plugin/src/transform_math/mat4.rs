@@ -131,6 +131,17 @@ pub fn determinant_4x4(m: &[f64; 16]) -> f64 {
         - d * (e * (j * o - k * n) - f * (i * o - k * mn) + g * (i * n - j * mn))
 }
 
+pub(super) fn lift([a, b, c, d, tx, ty]: [f64; 6]) -> [f64; 16] {
+    [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.]
+}
+
+/// Extract the six affine coefficients only when they represent the full matrix.
+#[must_use]
+pub fn as_affine_2d(m: &[f64; 16]) -> Option<[f64; 6]> {
+    let affine = [m[0], m[1], m[4], m[5], m[12], m[13]];
+    (lift(affine) == *m).then_some(affine)
+}
+
 /// Convert a single `TransformFunction` to a 4x4 matrix.
 #[allow(clippy::many_single_char_names)]
 pub(super) fn function_to_4x4(
@@ -176,16 +187,7 @@ pub(super) fn function_to_4x4(
         TransformFunction::Skew(ax, ay) => skew_4x4(*ax, *ay),
         TransformFunction::SkewX(ax) => skew_4x4(*ax, 0.0),
         TransformFunction::SkewY(ay) => skew_4x4(0.0, *ay),
-        TransformFunction::Matrix(m) => {
-            // Embed 2D affine [a,b,c,d,e,f] into 4x4
-            let [a, b, c, d, e, f] = *m;
-            [
-                a, b, 0.0, 0.0, //
-                c, d, 0.0, 0.0, //
-                0.0, 0.0, 1.0, 0.0, //
-                e, f, 0.0, 1.0,
-            ]
-        }
+        TransformFunction::Matrix(m) => lift(*m),
         TransformFunction::Matrix3d(m) => *m,
         TransformFunction::PerspectiveFunc(d) => perspective_4x4(f64::from(*d)),
     }
@@ -202,9 +204,9 @@ pub(super) fn apply_around_origin(
     origin: Vec3,
     inner: impl FnOnce(&mut [f64; 16]),
 ) {
-    *mat = mul_4x4(mat, &translate_4x4(origin));
+    *mat = mul_4x4(&translate_4x4(origin), mat);
     inner(mat);
-    *mat = mul_4x4(mat, &translate_4x4(origin.neg()));
+    *mat = mul_4x4(&translate_4x4(origin.neg()), mat);
 }
 
 #[must_use]
@@ -260,19 +262,58 @@ pub(super) fn rotate_y_4x4(deg: f32) -> [f64; 16] {
     ]
 }
 
+/// Preserve the direction of a CSS Transforms 2 §12.2 rotate3d() axis
+/// across sampling and retargeting. A coordinate axis has an exact unit
+/// representation; retain the original component ratios for other axes.
+#[must_use]
+pub fn rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
+    if !axis.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut nonzero = axis.iter().enumerate().filter(|(_, v)| **v != 0.);
+    let (index, component) = nonzero.next()?;
+    if nonzero.next().is_none() {
+        let mut unit = [0.; 3];
+        unit[index] = component.signum();
+        return Some(unit);
+    }
+    Some(axis)
+}
+
+/// CSS Transforms 2 §14 compares oriented directions. For finite, nonzero
+/// axes the pivot components must agree in sign and all pivot minors vanish.
+#[must_use]
+pub fn same_rotation_direction(a: [f64; 3], b: [f64; 3]) -> bool {
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return false;
+    }
+    let Some(pivot) = a.iter().position(|v| *v != 0.) else {
+        return false;
+    };
+    if a == b {
+        return true;
+    }
+    b[pivot] != 0.
+        && a[pivot].is_sign_negative() == b[pivot].is_sign_negative()
+        && (0..3).all(|i| {
+            i == pivot || super::rank::affine_sign([[a[pivot], a[i]], [b[pivot], b[i]]]).is_eq()
+        })
+}
+
 /// Rodrigues' rotation formula for arbitrary axis.
 #[must_use]
 pub(super) fn rotate_3d_4x4(x: f64, y: f64, z: f64, deg: f32) -> [f64; 16] {
-    // Guard against NaN in axis components — NaN propagates through sqrt and
-    // normalized values, corrupting the entire matrix.
-    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+    let Some(axis) = rotation_axis([x, y, z]) else {
         return IDENTITY_4X4;
+    };
+    if x == 0. && y == 0. {
+        // Keep the planar matrix's fixed entries exact for §11.2 decomposition.
+        return rotate_z_4x4(if z < 0. { -deg } else { deg });
     }
-    let len = (x * x + y * y + z * z).sqrt();
-    if len < ZERO_EPSILON {
-        return IDENTITY_4X4;
-    }
-    let (x, y, z) = (x / len, y / len, z / len);
+    let scale = axis.into_iter().map(f64::abs).fold(0., f64::max);
+    let scaled = axis.map(|v| v / scale);
+    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let [x, y, z] = scaled.map(|v| v / length);
     let (sin, cos) = deg_to_rad(deg).sin_cos();
     let t = 1.0 - cos;
     [

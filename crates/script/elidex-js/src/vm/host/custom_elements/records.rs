@@ -109,7 +109,7 @@ impl VmInner {
                     }
                 }
                 MutationKind::Attribute => {
-                    if let Some(name) = record.attribute_name.as_deref() {
+                    if let Some(name) = record.attribute_name.as_ref() {
                         // The record carries `old_value`; the new value is
                         // the current DOM state (the record is delivered
                         // post-mutation).
@@ -117,16 +117,12 @@ impl VmInner {
                             .world()
                             .get::<&elidex_ecs::Attributes>(record.target)
                             .ok()
-                            .and_then(|attrs| attrs.get(name).map(str::to_owned));
+                            .and_then(|attrs| attrs.get(name).cloned());
                         if let Some(reaction) = elidex_custom_elements::classify_attribute_change(
                             record.target,
                             name,
-                            record
-                                .old_value
-                                .as_ref()
-                                .map(elidex_plugin::DomString::to_scalar)
-                                .as_deref(),
-                            new_value.as_deref(),
+                            record.old_value.as_ref(),
+                            new_value.as_ref(),
                             dom,
                             &registry,
                         ) {

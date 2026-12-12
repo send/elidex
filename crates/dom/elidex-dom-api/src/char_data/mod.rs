@@ -17,8 +17,8 @@ pub use attr::{
 // `char_data_handlers` module, so siblings cannot name it without this.
 pub(crate) use char_data_handlers::get_char_data;
 pub use char_data_handlers::{
-    AppendData, DeleteData, GetData, GetLength, InsertData, ReplaceData, SetData, SplitText,
-    SubstringData,
+    AppendData, DeleteData, GetData, GetLength, GetWholeText, InsertData, ReplaceData, SetData,
+    SplitText, SubstringData,
 };
 pub use doctype::{GetDoctype, GetDoctypeName, GetDoctypePublicId, GetDoctypeSystemId};
 pub use document_props::{

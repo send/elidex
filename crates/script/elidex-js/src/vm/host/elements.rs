@@ -47,6 +47,8 @@ use super::super::shape;
 use super::super::value::{Object, ObjectId, ObjectKind, PropertyStorage};
 #[cfg(feature = "engine")]
 use super::super::VmInner;
+#[cfg(feature = "engine")]
+use super::super::{host_data::PrototypeKind, wrapper_intern::WrapperKind};
 
 #[cfg(feature = "engine")]
 impl VmInner {
@@ -209,10 +211,16 @@ impl VmInner {
         // Register in the wrapper cache so the next lookup for this
         // Entity returns the same ObjectId (and the object stays
         // rooted via `HostData::gc_root_object_ids`).
+        let cache_kind = match kind {
+            PrototypeKind::Text
+            | PrototypeKind::CdataSection
+            | PrototypeKind::OtherCharacterData => WrapperKind::CharacterDataNode,
+            _ => WrapperKind::Node,
+        };
         self.host_data
             .as_deref_mut()
             .expect("create_element_wrapper requires installed HostData")
-            .cache_wrapper(entity, obj);
+            .cache_primary_node(entity, obj, cache_kind);
         obj
     }
 

@@ -485,7 +485,7 @@ fn collect_focusable_entities(
             .ok()
             .and_then(|a| {
                 a.get("tabindex")
-                    .and_then(elidex_dom_api::focus::parse_tab_index_value)
+                    .and_then(|v| elidex_dom_api::focus::parse_tab_index_value(&v.to_scalar()))
             })
             .unwrap_or(0);
         // Negative tabindex: focusable but not in Tab order.

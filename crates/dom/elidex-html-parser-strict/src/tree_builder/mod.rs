@@ -99,8 +99,8 @@ impl<'d> TreeBuilder<'d> {
     ///
     /// `allow_declarative_shadow` initializes the parser's "allow declarative
     /// shadow roots" flag (HTML §13.2.4.5 Other parsing state flags).
-    fn new(
-        html: &str,
+    fn new<'a>(
+        html: impl Into<crate::Markup<'a>>,
         dom: &'d mut EcsDom,
         document: Entity,
         state: ParseState,
@@ -125,7 +125,7 @@ impl<'d> TreeBuilder<'d> {
     /// HTML5 (the Tier-1 happy path of the design doc's degradation model,
     /// `docs/design/ja/11-parser-design.md` `§11.3`).
     fn build_document(
-        html: &str,
+        html: crate::Markup<'_>,
         allow_declarative_shadow: bool,
     ) -> Result<ParseResult, StrictParseError> {
         let mut dom = EcsDom::new();
@@ -151,8 +151,10 @@ impl<'d> TreeBuilder<'d> {
     ///
     /// Declarative shadow roots are allowed (the document-parse default).
     /// Wired through [`crate::parse_strict`].
-    pub(crate) fn build(html: &str) -> Result<ParseResult, StrictParseError> {
-        Self::build_document(html, true)
+    pub(crate) fn build<'a>(
+        html: impl Into<crate::Markup<'a>>,
+    ) -> Result<ParseResult, StrictParseError> {
+        Self::build_document(html.into(), true)
     }
 
     /// Parse `html` as a full document with an explicit "allow declarative
@@ -162,7 +164,7 @@ impl<'d> TreeBuilder<'d> {
         html: &str,
         allow: bool,
     ) -> Result<ParseResult, StrictParseError> {
-        Self::build_document(html, allow)
+        Self::build_document(html.into(), allow)
     }
 
     /// Parse `html` as an HTML fragment in the given `context` element's
@@ -184,7 +186,7 @@ impl<'d> TreeBuilder<'d> {
     /// and the taken dispatcher is not put back
     /// (`#11-dispatcher-take-window-unwind-guard`).
     pub(crate) fn build_fragment(
-        html: &str,
+        html: crate::Markup<'_>,
         dom: &mut EcsDom,
         context: Entity,
         opts: ParseFragmentOptions,
@@ -316,26 +318,7 @@ impl<'d> TreeBuilder<'d> {
     /// §13.4 "the form element pointer": set the form element pointer to the nearest `form`
     /// element on the context element's inclusive ancestor chain, if any.
     fn set_fragment_form_pointer(&mut self, context: Entity) {
-        let mut node = Some(context);
-        while let Some(entity) = node {
-            // Form association is tree-scoped: do not cross a shadow boundary.
-            // `get_parent` returns a `ShadowRoot`'s host (shadow-inclusive
-            // ancestry, §13.4's form-pointer walk is the DOM ancestor chain), so
-            // stop at the shadow root — otherwise an outer light-DOM `<form>`
-            // would seed the pointer for a shadow-tree context and make an
-            // otherwise-valid `<form>` in the shadow fragment strict-reject.
-            if self.dom.is_shadow_root(entity) {
-                return;
-            }
-            // §13.4's form-pointer `form` reference is HTML-namespace-only, so a
-            // foreign element whose local name is `form` is not a form ancestor.
-            if self.dom.namespace_of(entity) == Namespace::Html && self.dom.has_tag(entity, "form")
-            {
-                self.state.form_pointer = Some(entity);
-                return;
-            }
-            node = self.dom.get_parent(entity);
-        }
+        self.state.form_pointer = crate::fragment_form_ancestor(self.dom, context);
     }
 
     /// Whether this parse was created for the §13.4 HTML fragment parsing

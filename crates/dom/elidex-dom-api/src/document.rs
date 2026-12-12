@@ -9,7 +9,9 @@ use elidex_script_session::{
     JsObjectRef, SessionCore,
 };
 
-use crate::util::{not_found_error, require_object_ref_arg, require_string_arg};
+use crate::util::{
+    not_found_error, require_dom_string_arg, require_object_ref_arg, require_string_arg,
+};
 
 // ---------------------------------------------------------------------------
 // querySelector
@@ -107,8 +109,8 @@ impl DomApiHandler for GetElementById {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let id = require_string_arg(args, 0)?;
-        match dom.find_by_id(this, &id) {
+        let id = require_dom_string_arg(args, 0)?;
+        match dom.find_by_id(this, id) {
             Some(entity) => {
                 let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::Element);
                 Ok(JsValue::ObjectRef(obj_ref.to_raw()))
@@ -185,7 +187,7 @@ impl DomApiHandler for CreateElement {
         // null` (mutually exclusive with `is` by the flatten step
         // 3.2.1 conflict, so one positional slot carries both).
         let is_value = match args.get(1) {
-            Some(JsValue::String(s)) => Some(s.to_scalar()),
+            Some(JsValue::String(s)) => Some(s),
             _ => None,
         };
         let null_registry = matches!(args.get(1), Some(JsValue::Null));
@@ -219,7 +221,7 @@ impl DomApiHandler for CreateElement {
         let components = elidex_custom_elements::derive_created_element_components(
             &local_name,
             elidex_ecs::Namespace::Html,
-            is_value.as_deref(),
+            is_value,
             &Attributes::default(),
         );
         let mut ce_state = components.custom_element_state;
@@ -417,6 +419,143 @@ mod tests {
         dom.append_child(body, p);
 
         (dom, doc)
+    }
+
+    #[test]
+    fn pseudo_class_admission_precedes_dom_traversal() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let span = query_selector_all(doc, "span", &dom).unwrap()[0];
+        assert_eq!(
+            query_selector_all(doc, "span:first-child:not(.absent)", &dom).unwrap(),
+            [span]
+        );
+        assert!(query_selector_all(doc, "span:first-child:not(span)", &dom)
+            .unwrap()
+            .is_empty());
+        let mut session = SessionCore::new();
+        for selector in [
+            "span:first-child, :x-unknown",
+            "span:first-child:not(:x-unknown)",
+            ":x-unknown, span:first-child",
+            "span.probe:x-unknown",
+            "span:first-child, span:nth-child(1 of .probe, :x-unknown)",
+            "span:nth-last-child(1 of :x-unknown, .probe), span",
+            "span.probe:nth-child(2 of .probe,)",
+            "span:not(:nth-last-child(1 of ::after))",
+            "span, :not(:host)",
+            "span:nth-child(1 of .probe, :host)",
+            "span:nth-last-child(1 of :not(:host(.x)))",
+            "span:nth-child(1 of .probe, :nth-child(2 of :host))",
+        ] {
+            let args = [JsValue::String(selector.into())];
+            for result in [
+                Matches.invoke(span, &args, &mut session, &mut dom),
+                Closest.invoke(span, &args, &mut session, &mut dom),
+                QuerySelector.invoke(doc, &args, &mut session, &mut dom),
+                QuerySelector.invoke(span, &args, &mut session, &mut dom),
+            ] {
+                assert_eq!(
+                    result.unwrap_err().kind,
+                    DomApiErrorKind::SyntaxError,
+                    "{selector}"
+                );
+            }
+            for root in [doc, span] {
+                assert_eq!(
+                    query_selector_all(root, selector, &dom).unwrap_err().kind,
+                    DomApiErrorKind::SyntaxError,
+                    "{selector}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn child_positions_filter_against_ancestors_outside_query_root() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let parent = query_selector_all(doc, "#target", &dom).unwrap()[0];
+        let second = dom.create_element_ownerless_fixture("span", Attributes::default());
+        let inner = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(parent, second));
+        assert!(dom.append_child(second, inner));
+        let css = "span:nth-child(2 of body .box > span, #missing)";
+        let args = [JsValue::String(css.into())];
+        let mut session = SessionCore::new();
+        let wrapper = session.get_or_create_wrapper(second, ComponentKind::Element);
+        let expected = JsValue::ObjectRef(wrapper.to_raw());
+        assert_eq!(query_selector_all(parent, css, &dom).unwrap(), [second]);
+        assert_eq!(
+            QuerySelector
+                .invoke(parent, &args, &mut session, &mut dom)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            Matches
+                .invoke(second, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            Closest
+                .invoke(inner, &args, &mut session, &mut dom)
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn typed_positions_query_current_prefix_and_return_static_results() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let mut session = SessionCore::new();
+        let parent = query_selector_all(doc, "#target", &dom).unwrap()[0];
+        let first = query_selector_all(doc, "span", &dom).unwrap()[0];
+        let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(first, child));
+        let args = [JsValue::String("span:nth-last-of-type(1)".into())];
+        let snapshot = query_selector_all(parent, "span:nth-last-of-type(1)", &dom).unwrap();
+        let other = dom.create_element_ownerless_fixture("span", Attributes::default());
+        for last in [first, other] {
+            if last == other {
+                assert!(dom.append_child(parent, other));
+            }
+            let wrapper = session.get_or_create_wrapper(last, ComponentKind::Element);
+            let expected = JsValue::ObjectRef(wrapper.to_raw());
+            assert_eq!(
+                QuerySelector
+                    .invoke(parent, &args, &mut session, &mut dom)
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                query_selector_all(parent, "span:nth-last-of-type(1)", &dom).unwrap(),
+                [last]
+            );
+            assert_eq!(
+                Matches
+                    .invoke(first, &args, &mut session, &mut dom)
+                    .unwrap(),
+                JsValue::Bool(first == last)
+            );
+            assert_eq!(
+                Closest
+                    .invoke(child, &args, &mut session, &mut dom)
+                    .unwrap(),
+                if first == last {
+                    expected
+                } else {
+                    JsValue::Null
+                }
+            );
+            assert_eq!(snapshot, [first]);
+        }
+        assert_eq!(
+            query_selector_all(doc, "span:nth-of-type(2)", &dom).unwrap(),
+            [other]
+        );
     }
 
     #[test]

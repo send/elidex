@@ -66,14 +66,30 @@ pub const FORM_ENCTYPE_VALUES: &[&str] =
 
 /// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formMethod`.
 /// A missing override has no state and reflects as the empty string.
-pub fn reflect_form_method_override(raw: Option<&str>) -> &'static str {
-    canonicalize_enumerated_attr(raw, FORM_METHOD_VALUES, "", FORM_METHOD_DEFAULT)
+pub fn reflect_form_method_override(raw: Option<&elidex_plugin::DomString>) -> &'static str {
+    match raw {
+        None => "",
+        Some(value) => canonicalize_enumerated_attr(
+            value.as_scalar(),
+            FORM_METHOD_VALUES,
+            FORM_METHOD_DEFAULT,
+            FORM_METHOD_DEFAULT,
+        ),
+    }
 }
 
 /// HTML §2.6.1 DOMString getter steps 4.1–4.2 for `formEnctype`.
 /// A missing override has no state and reflects as the empty string.
-pub fn reflect_form_enctype_override(raw: Option<&str>) -> &'static str {
-    canonicalize_enumerated_attr(raw, FORM_ENCTYPE_VALUES, "", FORM_ENCTYPE_DEFAULT)
+pub fn reflect_form_enctype_override(raw: Option<&elidex_plugin::DomString>) -> &'static str {
+    match raw {
+        None => "",
+        Some(value) => canonicalize_enumerated_attr(
+            value.as_scalar(),
+            FORM_ENCTYPE_VALUES,
+            FORM_ENCTYPE_DEFAULT,
+            FORM_ENCTYPE_DEFAULT,
+        ),
+    }
 }
 
 /// `referrerPolicy` IDL attribute (HTML §2.5.5 referrer policy).
@@ -159,9 +175,9 @@ mod tests {
 
     #[test]
     fn present_empty_submission_overrides_reflect_invalid_defaults() {
-        assert_eq!(reflect_form_method_override(Some("")), "get");
+        assert_eq!(reflect_form_method_override(Some(&"".into())), "get");
         assert_eq!(
-            reflect_form_enctype_override(Some("")),
+            reflect_form_enctype_override(Some(&"".into())),
             "application/x-www-form-urlencoded"
         );
     }

@@ -63,6 +63,8 @@ pub(crate) enum WrapperKind {
     /// Primary node-entity → its own DOM wrapper (the anchor; was
     /// `HostData::wrapper_cache`).
     Node,
+    /// Primary CharacterData wrapper; the interface remains identifiable while unbound.
+    CharacterDataNode,
     /// The primary Worker wrapper after its event delivery root is released.
     ClosedWorker,
     /// `Attr` per (element, attribute-name) — `subkey = Name(qname)`.
@@ -292,7 +294,8 @@ impl super::VmInner {
 }
 
 impl WrapperKind {
-    pub(crate) const PRIMARY: [Self; 2] = [Self::Node, Self::ClosedWorker];
+    pub(crate) const ROOTED_NODES: [Self; 2] = [Self::Node, Self::CharacterDataNode];
+    pub(crate) const PRIMARY: [Self; 3] = [Self::Node, Self::CharacterDataNode, Self::ClosedWorker];
 
     pub(crate) fn is_primary(self) -> bool {
         Self::PRIMARY.contains(&self)
@@ -300,7 +303,7 @@ impl WrapperKind {
 
     pub(crate) fn mark_agent(self) -> MarkAgent {
         match self {
-            Self::Node => MarkAgent::StrongRoot,
+            Self::Node | Self::CharacterDataNode => MarkAgent::StrongRoot,
             Self::CssStyleRule | Self::RuleStyle => MarkAgent::WeakViaOwnerEntityAndRuleId,
             Self::FileList => MarkAgent::ViaOwnerTrace,
             // The SW client wrappers are scope/id-owned, not Entity-owned, so the
@@ -339,7 +342,7 @@ impl WrapperKind {
 
     pub(crate) fn retain(self) -> RetainPredicate {
         match self {
-            Self::Node => RetainPredicate::NeverSweep,
+            Self::Node | Self::CharacterDataNode => RetainPredicate::NeverSweep,
             Self::FileList | Self::DataTransferItem => RetainPredicate::ValueAndOwnerMark,
             _ => RetainPredicate::ValueMark,
         }

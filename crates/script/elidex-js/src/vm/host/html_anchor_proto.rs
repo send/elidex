@@ -45,8 +45,8 @@ impl VmInner {
     }
 
     fn install_html_anchor_string_reflect(&mut self, proto_id: ObjectId) {
-        // (IDL property name, HTML attribute lowercase name).  HTML
-        // §4.6.5 DOMString reflect attributes for `<a>`.
+        // (IDL property name, lowercase content attribute name).
+        // HTML §4.5.1 #dom-a-ping reflects ping as USVString.
         let pairs: [(&'static str, &'static str); 5] = [
             ("target", "target"),
             ("download", "download"),
@@ -214,8 +214,13 @@ reflect_getter!(anchor_get_target, "target", "target");
 reflect_setter!(anchor_set_target, "target", "target");
 reflect_getter!(anchor_get_download, "download", "download");
 reflect_setter!(anchor_set_download, "download", "download");
-reflect_getter!(anchor_get_ping, "ping", "ping");
-reflect_setter!(anchor_set_ping, "ping", "ping");
+super::element_attrs::usv_string_attr!(
+    require_anchor_receiver,
+    anchor_get_ping,
+    anchor_set_ping,
+    "ping",
+    "ping"
+);
 reflect_getter!(anchor_get_hreflang, "hreflang", "hreflang");
 reflect_setter!(anchor_set_hreflang, "hreflang", "hreflang");
 reflect_getter!(anchor_get_type_, "type", "type");

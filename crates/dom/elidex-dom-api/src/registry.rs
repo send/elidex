@@ -420,6 +420,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     reg("data.get", Box::new(super::GetData));
     reg("data.set", Box::new(super::SetData));
     reg("length.get", Box::new(super::GetLength));
+    reg("wholeText.get", Box::new(super::char_data::GetWholeText));
     reg("substringData", Box::new(super::SubstringData));
     reg("appendData", Box::new(super::AppendData));
     reg("insertData", Box::new(super::InsertData));
@@ -631,6 +632,7 @@ mod tests {
             "deleteData",
             "replaceData",
             "splitText",
+            "wholeText.get",
             "document.URL.get",
             "document.readyState.get",
             "document.compatMode.get",

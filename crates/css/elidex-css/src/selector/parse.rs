@@ -2,116 +2,151 @@
 
 use cssparser::{Parser, Token};
 
-use super::types::{AttributeMatcher, PseudoElement, SelectorComponent, Specificity};
+use super::types::{
+    AnPlusB, AttributeMatcher, NthDirection, PseudoClass, PseudoElement, SelectorComponent,
+    Specificity,
+};
 use super::Selector;
 
 /// Maximum number of components in a single selector to prevent abuse via
 /// deeply nested selectors (e.g. `div > div > div > ... × 10000`).
 const MAX_SELECTOR_COMPONENTS: usize = 512;
 
-/// Parse a single selector from the token stream.
-///
-/// A selector is a sequence of compound selectors separated by combinators
-/// (whitespace for descendant, `>` for child, `+` for adjacent sibling,
-/// `~` for general sibling).
-pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
-    let mut components = Vec::new();
-    let mut specificity = Specificity::default();
-    let mut pseudo_element: Option<PseudoElement> = None;
+// Grammar follows the caller, independently of the nesting limits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListContext {
+    Outer,
+    Real,
+}
 
-    // Parse the first compound selector.
-    parse_compound_selector(
-        input,
-        &mut components,
-        &mut specificity,
-        CompoundContext::Top,
-        &mut pseudo_element,
-    )?;
+// Work belongs to an outer selector, including failed nested trials.
+// cssparser can rewind tokens, but cannot refund work or clear a limit.
+#[derive(Default)]
+struct Work {
+    components: usize,
+    exhausted: bool,
+}
 
-    // M3: ::slotted() acts as terminal — only ::before/::after may follow.
-    let has_slotted = components
-        .iter()
-        .any(|c| matches!(c, SelectorComponent::Slotted(_)));
-
-    // If a pseudo-element or ::slotted() was found, no more compounds are allowed.
-    if pseudo_element.is_none() && !has_slotted {
-        loop {
-            if components.len() >= MAX_SELECTOR_COMPONENTS {
-                return Err(());
-            }
-            // Try explicit combinators: > (child), + (adjacent sibling), ~ (general sibling).
-            let explicit_combinators = [
-                ('>', SelectorComponent::Child),
-                ('+', SelectorComponent::AdjacentSibling),
-                ('~', SelectorComponent::GeneralSibling),
-            ];
-            if let Some(combinator) = try_parse_combinator(input, &explicit_combinators) {
-                components.push(combinator);
-                parse_compound_selector(
-                    input,
-                    &mut components,
-                    &mut specificity,
-                    CompoundContext::Top,
-                    &mut pseudo_element,
-                )?;
-                if pseudo_element.is_some() {
-                    break;
-                }
-                // M3: ::slotted() terminates the selector.
-                if components
-                    .iter()
-                    .any(|c| matches!(c, SelectorComponent::Slotted(_)))
-                {
-                    break;
-                }
-                continue;
-            }
-
-            // Selectors 4 §14.1: whitespace separates descendant compounds.
-            if input.try_parse(Parser::expect_whitespace).is_err() {
-                break;
-            }
-            // We use a temporary vec to avoid corrupting `components` on failure.
-            let mut tmp_components = Vec::new();
-            let mut tmp_specificity = Specificity::default();
-            let mut tmp_pseudo = None;
-            let ok = input
-                .try_parse(|i| {
-                    parse_compound_selector(
-                        i,
-                        &mut tmp_components,
-                        &mut tmp_specificity,
-                        CompoundContext::Top,
-                        &mut tmp_pseudo,
-                    )
-                })
-                .is_ok();
-            if ok {
-                components.push(SelectorComponent::Descendant);
-                components.extend(tmp_components);
-                specificity = specificity.saturating_add(tmp_specificity);
-                if tmp_pseudo.is_some() {
-                    pseudo_element = tmp_pseudo;
-                    break;
-                }
-                // M3: ::slotted() terminates the selector.
-                if components
-                    .iter()
-                    .any(|c| matches!(c, SelectorComponent::Slotted(_)))
-                {
-                    break;
-                }
-                continue;
-            }
-
-            break;
+impl Work {
+    fn check(&self) -> Result<(), ()> {
+        if self.exhausted {
+            Err(())
+        } else {
+            Ok(())
         }
     }
 
-    if components.is_empty() && pseudo_element.is_none() {
-        return Err(());
+    fn require(&mut self, within_limit: bool) -> Result<(), ()> {
+        self.exhausted |= !within_limit;
+        self.check()
     }
 
+    fn charge(&mut self) -> Result<(), ()> {
+        self.components += 1;
+        self.require(self.components < MAX_SELECTOR_COMPONENTS)
+    }
+}
+
+// Only the path counters are local to a function call.
+struct ParseState<'a> {
+    work: &'a mut Work,
+    functions: u8,
+    filters: u8,
+}
+
+impl<'a> ParseState<'a> {
+    fn root(work: &'a mut Work) -> Self {
+        Self {
+            work,
+            functions: 0,
+            filters: 0,
+        }
+    }
+
+    fn function(&mut self) -> Result<ParseState<'_>, ()> {
+        self.work.require(self.functions < 16)?;
+        Ok(ParseState {
+            work: self.work,
+            functions: self.functions + 1,
+            filters: self.filters,
+        })
+    }
+}
+
+pub(super) fn parse_list(input: &mut Parser) -> Result<Vec<Selector>, ()> {
+    parse_list_inner(
+        input,
+        &mut ParseState::root(&mut Work::default()),
+        ListContext::Outer,
+    )
+}
+
+fn parse_list_inner(
+    input: &mut Parser,
+    state: &mut ParseState<'_>,
+    context: ListContext,
+) -> Result<Vec<Selector>, ()> {
+    input
+        .parse_comma_separated(|member| {
+            if context == ListContext::Outer {
+                *state.work = Work::default();
+            }
+            parse_complex(member, state, context)
+                .map_err(|()| member.new_custom_error::<(), ()>(()))
+        })
+        .map_err(|_| ())
+}
+
+#[cfg(test)]
+pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
+    parse_complex(
+        input,
+        &mut ParseState::root(&mut Work::default()),
+        ListContext::Outer,
+    )
+}
+
+fn parse_complex(
+    input: &mut Parser,
+    state: &mut ParseState<'_>,
+    context: ListContext,
+) -> Result<Selector, ()> {
+    let mut components = Vec::new();
+    let mut specificity = Specificity::default();
+    let mut pseudo_element = None;
+    loop {
+        parse_compound_selector(
+            input,
+            &mut components,
+            &mut specificity,
+            CompoundContext::Complex(context),
+            &mut pseudo_element,
+            state,
+        )?;
+        if pseudo_element.is_some()
+            || matches!(components.last(), Some(SelectorComponent::Slotted(_)))
+        {
+            break;
+        }
+        let combinators = [
+            ('>', SelectorComponent::Child),
+            ('+', SelectorComponent::AdjacentSibling),
+            ('~', SelectorComponent::GeneralSibling),
+        ];
+        if let Some(combinator) = try_parse_combinator(input, &combinators) {
+            state.work.charge()?;
+            components.push(combinator);
+        } else if input.try_parse(Parser::expect_whitespace).is_ok() {
+            // Whitespace at a list boundary does not introduce a descendant.
+            if input.is_exhausted() {
+                break;
+            }
+            state.work.charge()?;
+            components.push(SelectorComponent::Descendant);
+        } else {
+            break;
+        }
+    }
     components.reverse();
     Ok(Selector {
         components,
@@ -122,9 +157,15 @@ pub(super) fn parse_one_selector(input: &mut Parser) -> Result<Selector, ()> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompoundContext {
-    Top,
+    Complex(ListContext),
     Slotted,
     Functional,
+}
+
+impl CompoundContext {
+    fn allows_pseudo_elements(self) -> bool {
+        self == Self::Complex(ListContext::Outer)
+    }
 }
 
 /// Parse a compound selector (e.g. `div.foo#bar`, `[href]`, `:not(.x)`).
@@ -141,6 +182,7 @@ fn parse_compound_selector(
     specificity: &mut Specificity,
     context: CompoundContext,
     pseudo_element: &mut Option<PseudoElement>,
+    state: &mut ParseState<'_>,
 ) -> Result<(), ()> {
     input.skip_whitespace();
     let start_len = components.len();
@@ -163,6 +205,10 @@ fn parse_compound_selector(
         }
     });
 
+    if components.len() != start_len {
+        state.work.charge()?;
+    }
+
     // Parse class, ID, pseudo-class, attribute, :not(), and pseudo-element selectors.
     loop {
         let ok = input
@@ -180,7 +226,7 @@ fn parse_compound_selector(
                         Ok(())
                     }
                     Token::Colon => {
-                        parse_pseudo(i, components, specificity, context, pseudo_element)?;
+                        parse_pseudo(i, components, specificity, context, pseudo_element, state)?;
                         Ok(())
                     }
                     Token::SquareBracketBlock => {
@@ -200,9 +246,11 @@ fn parse_compound_selector(
                 }
             })
             .is_ok();
+        state.work.check()?;
         if !ok {
             break;
         }
+        state.work.charge()?;
         // If a pseudo-element was parsed, stop -- nothing may follow it.
         if pseudo_element.is_some() {
             break;
@@ -254,6 +302,38 @@ fn adjacent_ident<'a>(input: &'a mut Parser) -> Result<&'a str, ()> {
     }
 }
 
+// Selectors 4 §3.9: unsupported names invalidate the selector list.
+// Reject them here so neither a sibling selector nor negation can hide one.
+fn parse_pseudo_class(lower_name: &str) -> Result<PseudoClass, ()> {
+    match lower_name {
+        "root" => Ok(PseudoClass::Root),
+        "first-child" => Ok(PseudoClass::FirstChild),
+        "last-child" => Ok(PseudoClass::LastChild),
+        "only-child" => Ok(PseudoClass::OnlyChild),
+        "first-of-type" => Ok(PseudoClass::FirstOfType),
+        "last-of-type" => Ok(PseudoClass::LastOfType),
+        "only-of-type" => Ok(PseudoClass::OnlyOfType),
+        "empty" => Ok(PseudoClass::Empty),
+        "hover" => Ok(PseudoClass::Hover),
+        "focus" => Ok(PseudoClass::Focus),
+        "active" => Ok(PseudoClass::Active),
+        "link" => Ok(PseudoClass::Link),
+        "visited" => Ok(PseudoClass::Visited),
+        "disabled" => Ok(PseudoClass::Disabled),
+        "enabled" => Ok(PseudoClass::Enabled),
+        "indeterminate" => Ok(PseudoClass::Indeterminate),
+        "valid" => Ok(PseudoClass::Valid),
+        "invalid" => Ok(PseudoClass::Invalid),
+        "checked" => Ok(PseudoClass::Checked),
+        "required" => Ok(PseudoClass::Required),
+        "optional" => Ok(PseudoClass::Optional),
+        "read-only" => Ok(PseudoClass::ReadOnly),
+        "read-write" => Ok(PseudoClass::ReadWrite),
+        "defined" => Ok(PseudoClass::Defined),
+        _ => Err(()),
+    }
+}
+
 /// Parse a pseudo-class, functional pseudo-class (`:not()`), or pseudo-element.
 ///
 /// Slotted leaf compounds accept ordinary negation. Inner compounds exclude pseudo-elements.
@@ -268,9 +348,10 @@ fn parse_pseudo(
     specificity: &mut Specificity,
     context: CompoundContext,
     pseudo_element: &mut Option<PseudoElement>,
+    state: &mut ParseState<'_>,
 ) -> Result<(), ()> {
     // Try `::pseudo-element` (double-colon syntax).
-    if context == CompoundContext::Top {
+    if context.allows_pseudo_elements() {
         // Try ::slotted(selector) functional pseudo-element.
         let parsed_slotted = input
             .try_parse(|i| -> Result<(), ()> {
@@ -286,6 +367,7 @@ fn parse_pseudo(
                                 block,
                                 components,
                                 specificity,
+                                state,
                                 CompoundContext::Slotted,
                                 SelectorComponent::Slotted,
                                 (0, 1),
@@ -296,6 +378,7 @@ fn parse_pseudo(
                 }
             })
             .is_ok();
+        state.work.check()?;
         if parsed_slotted {
             return Ok(());
         }
@@ -348,7 +431,7 @@ fn parse_pseudo(
         return Ok(());
     }
 
-    // Try functional pseudo-classes: `:not()`, `:host()`.
+    // Try functional pseudo-classes.
     // :not() cannot be nested (CSS Selectors L3 §4.3.6), but :host() is
     // allowed inside :not() (CSS Selectors L4 §4.3).
     let parsed_functional = input
@@ -365,6 +448,7 @@ fn parse_pseudo(
                                 block,
                                 components,
                                 specificity,
+                                state,
                                 CompoundContext::Functional,
                                 SelectorComponent::Not,
                                 (0, 0),
@@ -379,22 +463,43 @@ fn parse_pseudo(
                             block,
                             components,
                             specificity,
+                            state,
                             CompoundContext::Functional,
                             SelectorComponent::HostFunction,
                             (1, 0),
                         )
                     })
                     .map_err(|_: cssparser::ParseError<'_, ()>| ()),
+                Token::Function(ref name) => {
+                    let (direction, typed) = match name.to_ascii_lowercase().as_str() {
+                        "nth-child" => (NthDirection::FromStart, false),
+                        "nth-last-child" => (NthDirection::FromEnd, false),
+                        "nth-of-type" => (NthDirection::FromStart, true),
+                        "nth-last-of-type" => (NthDirection::FromEnd, true),
+                        _ => return Err(()),
+                    };
+                    let mut nested = state.function()?;
+                    let (component, extra) = inner
+                        .parse_nested_block(|block| {
+                            parse_position(block, direction, typed, &mut nested)
+                        })
+                        .map_err(|_| ())?;
+                    components.push(component);
+                    specificity.class = specificity.class.saturating_add(1);
+                    *specificity = specificity.saturating_add(extra);
+                    Ok(())
+                }
                 _ => Err(()),
             }
         })
         .is_ok();
 
+    state.work.check()?;
     if !parsed_functional {
         let pseudo_name = adjacent_ident(input)?.to_ascii_lowercase();
 
         // Legacy single-colon pseudo-elements (CSS2 `:before` / `:after`).
-        if context == CompoundContext::Top {
+        if context.allows_pseudo_elements() {
             match pseudo_name.as_str() {
                 "before" => {
                     *pseudo_element = Some(PseudoElement::Before);
@@ -410,10 +515,57 @@ fn parse_pseudo(
             }
         }
 
-        components.push(SelectorComponent::PseudoClass(pseudo_name));
+        let pseudo = parse_pseudo_class(&pseudo_name)?;
+        components.push(SelectorComponent::PseudoClass(pseudo));
         specificity.class = specificity.class.saturating_add(1);
     }
     Ok(())
+}
+
+/// The caller commits only after the whole nested block succeeds.
+fn parse_position<'i>(
+    block: &mut Parser<'i, '_>,
+    direction: NthDirection,
+    typed: bool,
+    state: &mut ParseState<'_>,
+) -> Result<(SelectorComponent, Specificity), cssparser::ParseError<'i, ()>> {
+    let formula = AnPlusB::parse(block)?;
+    if typed {
+        return Ok((
+            SelectorComponent::NthOfType { direction, formula },
+            Specificity::default(),
+        ));
+    }
+    let filter = if block.is_exhausted() {
+        None
+    } else {
+        block.expect_ident_matching("of")?;
+        // Each nested filter can repeat a full sibling scan per candidate.
+        state
+            .work
+            .require(state.filters < 2)
+            .map_err(|()| block.new_custom_error(()))?;
+        state.filters += 1;
+        Some(
+            parse_list_inner(block, state, ListContext::Real)
+                .map_err(|()| block.new_custom_error(()))?,
+        )
+    };
+    // Selectors 4 §15 uses the most specific branch, even on a miss.
+    let extra = filter
+        .iter()
+        .flatten()
+        .map(|s| s.specificity)
+        .max()
+        .unwrap_or_default();
+    Ok((
+        SelectorComponent::NthChild {
+            direction,
+            formula,
+            filter,
+        },
+        extra,
+    ))
 }
 
 /// Parse a compound selector inside a functional pseudo-class/element block.
@@ -424,10 +576,12 @@ fn parse_functional_inner<'i>(
     block: &mut Parser<'i, '_>,
     components: &mut Vec<SelectorComponent>,
     specificity: &mut Specificity,
+    state: &mut ParseState<'_>,
     context: CompoundContext,
     make_component: fn(Vec<SelectorComponent>) -> SelectorComponent,
     base_specificity: (u16, u16),
 ) -> Result<(), cssparser::ParseError<'i, ()>> {
+    let mut nested = state.function().map_err(|()| block.new_custom_error(()))?;
     let mut inner_components = Vec::new();
     let mut inner_specificity = Specificity::default();
     let mut inner_pseudo = None;
@@ -437,6 +591,7 @@ fn parse_functional_inner<'i>(
         &mut inner_specificity,
         context,
         &mut inner_pseudo,
+        &mut nested,
     )
     .is_err()
     {
@@ -508,4 +663,70 @@ fn try_parse_combinator(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod strict_list_work {
+    use super::*;
+
+    fn parse(
+        css: &str,
+        state: &mut ParseState<'_>,
+        context: ListContext,
+    ) -> Result<Vec<Selector>, ()> {
+        let mut input = cssparser::ParserInput::new(css);
+        parse_list_inner(&mut Parser::new(&mut input), state, context)
+    }
+
+    #[test]
+    fn keeps_failed_child_charge() {
+        let mut work = Work::default();
+        let mut state = ParseState::root(&mut work);
+        assert!(parse(":host(.x .y)", &mut state, ListContext::Outer).is_err());
+        assert_eq!(state.work.components, 1);
+        assert!(!state.work.exhausted);
+        assert_eq!((state.functions, state.filters), (0, 0));
+    }
+
+    #[test]
+    fn grammar_and_accounting_do_not_depend_on_filter_depth() {
+        let mut work = Work::default();
+        work.charge().unwrap();
+        let mut state = ParseState::root(&mut work);
+        assert!(parse("::before", &mut state, ListContext::Real).is_err());
+        assert_eq!(
+            parse(".x,.y", &mut state, ListContext::Real).unwrap().len(),
+            2
+        );
+        assert_eq!(state.work.components, 3);
+        assert_eq!(
+            parse(".x,::before", &mut state, ListContext::Outer)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(state.work.components, 1);
+    }
+
+    #[test]
+    fn exhaustion_survives_speculation() {
+        for css in [
+            format!(".x{}.y{}", ":host(".repeat(17), ")".repeat(17)),
+            format!(".x:nth-child(1 of {})", ".y".repeat(511)),
+            ".x:nth-child(1 of :nth-child(1 of :nth-child(1 of .y)))".to_owned(),
+        ] {
+            let mut work = Work::default();
+            let mut state = ParseState::root(&mut work);
+            let mut input = cssparser::ParserInput::new(&css);
+            // Even the prefix parser must fail before full-member validation.
+            assert!(
+                parse_complex(&mut Parser::new(&mut input), &mut state, ListContext::Outer)
+                    .is_err()
+            );
+            assert!(state.work.exhausted);
+            assert_eq!((state.functions, state.filters), (0, 0));
+            assert!(super::super::parse_selector_from_str(&format!("{css},.ok")).is_err());
+            assert!(super::super::parse_selector_from_str(".ok").is_ok());
+        }
+    }
 }

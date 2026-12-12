@@ -399,8 +399,8 @@ mod engine_feature {
         /// unregisters the Range from
         /// `live_range_registry.ranges`.
         pub(crate) range_instances: HashMap<u64, ObjectId>,
-        /// Per-document `Selection` singleton state (Selection API §3,
-        /// formerly WHATWG HTML §7.5.5).  M4-12 single-document VM
+        /// Selection API §2 associates a unique selection with each document
+        /// that has a browsing context. The single-document VM
         /// models exactly one Selection per VM, so `Option<...>` is the
         /// right shape — promote to `HashMap<EntityBits, SelectionState>`
         /// when multi-document arrives (D-15 ShadowRoot / iframe).

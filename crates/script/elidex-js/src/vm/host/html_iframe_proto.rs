@@ -20,9 +20,8 @@
 //!
 //! Members installed here:
 //!
-//! - **String reflect RW attrs** (WHATWG "DOMString reflect" —
-//!   getter is `getAttribute(name) ?? ""`, setter is
-//!   `setAttribute(name, ToString(v))`): `src`, `srcdoc`, `name`,
+//! - **String reflect RW attrs** (USVString for src, DOMString otherwise):
+//!   `src`, `srcdoc`, `name`,
 //!   `referrerPolicy`, `allow`, `width`, `height`, `loading`,
 //!   `sandbox`.  `width` / `height` are kept as string-reflect
 //!   instead of the `long` variant so `"100px"` round-trips faithfully.
@@ -173,8 +172,7 @@ fn require_iframe_receiver(
     Ok(Some(entity))
 }
 
-/// Return a native getter that reads `attr_name` as a DOMString
-/// reflect (empty string when absent).
+/// Return a native getter that reads the reflected string (empty when absent).
 fn string_reflect_getter_for(attr_name: &'static str) -> NativeFn {
     // Nine attribute names resolve through a small match so the
     // getter stays a plain function pointer (no trait objects / no
@@ -222,9 +220,9 @@ macro_rules! iframe_string_attr {
             // Split borrow: `with_attribute` on `&EcsDom` + `intern`
             // on `&mut StringPool`, no per-call `String::from` clone.
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -240,14 +238,20 @@ macro_rules! iframe_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
 }
 
-iframe_string_attr!(iframe_get_src, iframe_set_src, "src", "src");
+super::element_attrs::usv_string_attr!(
+    require_iframe_receiver,
+    iframe_get_src,
+    iframe_set_src,
+    "src",
+    "src"
+);
 iframe_string_attr!(iframe_get_srcdoc, iframe_set_srcdoc, "srcdoc", "srcdoc");
 iframe_string_attr!(iframe_get_name, iframe_set_name, "name", "name");
 iframe_string_attr!(

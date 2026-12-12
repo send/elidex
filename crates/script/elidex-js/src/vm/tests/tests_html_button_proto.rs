@@ -133,6 +133,8 @@ fn button_form_resolves_via_form_ancestor() {
 
 #[test]
 fn button_labels_returns_collection() {
+    // A numeric length alone cannot verify the live list's identity
+    // or membership (HTML §4.10.4, #11-form-labels-walker).
     let out = run("var b = document.createElement('button'); \
          (b.labels != null && typeof b.labels.length === 'number') ? 'ok' : 'bad';");
     assert_eq!(out, "ok");

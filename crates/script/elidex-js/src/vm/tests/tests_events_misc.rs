@@ -871,11 +871,8 @@ fn ua_brand_fix_message_event_dispatched_via_post_message() {
 
 #[test]
 fn ua_brand_fix_existing_form_invalid_event_brand_check() {
-    // form.checkValidity() fires `invalid` events on each invalid
-    // control via dispatch_simple_event (Event.prototype, no payload
-    // variant).  Brand check confirms the dispatch_simple_event path
-    // still uses Event.prototype (it goes through alloc_object
-    // directly — not affected by §C-7's create_event_object fix).
+    // HTML §4.10.21.2 static step 6 fires invalid at the failing input.
+    // This fixture checks the Event brand from dispatch_simple_event.
     let out = run("var f = document.createElement('form'); \
          var inp = document.createElement('input'); \
          inp.required = true; \
