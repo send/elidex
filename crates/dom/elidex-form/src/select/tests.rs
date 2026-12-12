@@ -640,6 +640,10 @@ fn select_get_value_implicit_default_first_non_disabled() {
 
 #[test]
 fn select_get_value_returns_empty_string_when_listbox_with_no_selection() {
+    // Size 5 avoids automatic selection of the first enabled option
+    // (HTML §4.10.7, selectedness setting algorithm step 6). This checks
+    // the empty getter result only. With no selection, §4.10.22.4 step 5.6
+    // requires zero entries (#11-select-single-entry-list).
     let mut attrs = Attributes::default();
     attrs.set("size", "5");
     let (dom, sel) = build_select(attrs, &[TestOpt::valued("a")]);
