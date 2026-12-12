@@ -6,11 +6,8 @@
 //! Per CLAUDE.md "Layering mandate", this file contains only the
 //! engine-bound responsibilities: prototype install, brand check,
 //! reflected attribute shaping, and JsValue↔Entity marshalling.
-//! `<option>`'s spec is mostly direct DOM-attribute reflection
-//! (`disabled`, `label`, `value`, `selected`); the IDL `selected`
-//! dirty-tracking gap is documented inline (currently aliased to
-//! `defaultSelected` — full dirty tracking lands when
-//! `elidex-form::OptionState` is hoisted in a follow-up).
+//! HTML §4.10.10 distinguishes the `selected` content attribute
+//! from the option's current selectedness.
 //!
 //! ## Members installed
 //!
@@ -22,9 +19,8 @@
 //!   The setter uses Node.textContent to perform string replace all.
 //! - `defaultSelected` — boolean reflect of the `selected` content
 //!   attribute.
-//! - `selected` — IDL state aliased to `defaultSelected` (Phase 2
-//!   approximation; dirty-tracked semantics land with
-//!   `elidex-form::OptionState`).
+//! - `selected` — currently aliases `defaultSelected`, so it loses
+//!   independent selectedness and dirtiness (`#11-select-value-split-sot`).
 //! - `index` — read-only position in the select element’s list of options,
 //!   or zero if this option belongs to no such list.
 //! - `form` — read-only, via the nearest ancestor select (HTML §4.10.10).
@@ -86,7 +82,7 @@ impl VmInner {
             Some(native_option_set_text),
             attrs,
         );
-        // defaultSelected — boolean reflect of `selected`.
+        // HTML §4.10.10: defaultSelected reflects the selected attribute.
         self.install_accessor_pair(
             proto_id,
             self.well_known.default_selected,
@@ -94,9 +90,11 @@ impl VmInner {
             Some(native_option_set_default_selected),
             attrs,
         );
-        // selected — Phase 2 approximation: aliased to
-        // defaultSelected.  Dirty-tracking lands with
-        // `elidex-form::OptionState` follow-up.
+        // HTML §4.10.10: the selected getter reads selectedness. The setter
+        // sets selectedness to the given value and dirtiness to true, then
+        // resets the cached nearest ancestor select's selectedness if present.
+        // Reusing the reflectors here writes the attribute instead and cannot
+        // track dirtiness (#11-select-value-split-sot).
         self.install_accessor_pair(
             proto_id,
             self.well_known.selected,
