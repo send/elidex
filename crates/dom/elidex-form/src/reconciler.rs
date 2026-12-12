@@ -144,44 +144,13 @@ fn handle_attribute_change(
     new_value: Option<&elidex_plugin::DomString>,
     dom: &mut EcsDom,
 ) {
-    // Missing and invalid input use the same default for the type keyword grammar.
-    let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
     let scalar = || new_value.map(elidex_plugin::DomString::to_scalar);
     if matches!(name, "label" | "alt") {
         crate::select::refresh_label_for_attribute(dom, node, name);
         return;
     }
-    // HTML §4.10.5 input type changes update the existing control state in place.
-    // The same branch reclassifies button types under §4.10.6.
     if name == "type" {
-        let new_kind = match dom.world().get::<&TagType>(node) {
-            Ok(tag) => match FormControlKind::from_tag_and_type_attr(&tag.0, keyword) {
-                Some(k) => k,
-                None => return,
-            },
-            Err(_) => return,
-        };
-        // Read the old kind before any mutation (short borrow, dropped
-        // before the migration's `&mut EcsDom` calls).
-        let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
-            return;
-        };
-        // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
-        // Run migration before replacing the kind and settling the new value.
-        // Step 1 writes the `value` content attribute via the
-        // non-dispatching primitive (re-entry contract — see fn docs).
-        apply_type_change_value_migration(old_kind, new_kind, dom, node);
-        // Set the kind (step 4), settle the value (step 6), and move the cursor
-        // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
-        // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
-        // Only this control is updated here (#11-input-type-change-radio-group).
-        {
-            let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
-                return;
-            };
-            state.kind = new_kind;
-            sanitize_for_type_change(&mut state, old_kind);
-        }
+        reconcile_type_change(dom, node, new_value);
         return;
     }
 
@@ -347,6 +316,46 @@ fn handle_attribute_change(
 
         // Attribute not in FormControlState — ignore.
         _ => {}
+    }
+}
+
+// HTML §4.10.5 input type changes update the existing control state in place.
+// The same branch reclassifies button types under §4.10.6.
+fn reconcile_type_change(
+    dom: &mut EcsDom,
+    node: Entity,
+    new_value: Option<&elidex_plugin::DomString>,
+) {
+    // Missing and invalid input use the same default for the type keyword grammar.
+    let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
+    let Some(new_kind) = dom
+        .world()
+        .get::<&TagType>(node)
+        .ok()
+        .and_then(|tag| FormControlKind::from_tag_and_type_attr(&tag.0, keyword))
+    else {
+        return;
+    };
+    // Read the old kind before any mutation (short borrow, dropped
+    // before the migration's `&mut EcsDom` calls).
+    let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
+        return;
+    };
+    // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
+    // Run migration before replacing the kind and settling the new value.
+    // Step 1 writes the `value` content attribute via the
+    // non-dispatching primitive (re-entry contract — see fn docs).
+    apply_type_change_value_migration(old_kind, new_kind, dom, node);
+    // Set the kind (step 4), settle the value (step 6), and move the cursor
+    // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
+    // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
+    // Only this control is updated here (#11-input-type-change-radio-group).
+    {
+        let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
+            return;
+        };
+        state.kind = new_kind;
+        sanitize_for_type_change(&mut state, old_kind);
     }
 }
 

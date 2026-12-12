@@ -346,8 +346,9 @@ fn native_select_get_size(
         .host()
         .dom()
         .get_attribute(entity, "size")
-        .map(|s| elidex_form::reflected_nonnegative(Some(&s.to_scalar()), 0))
-        .unwrap_or(0);
+        .map_or(0, |s| {
+            elidex_form::reflected_nonnegative(Some(&s.to_scalar()), 0)
+        });
     Ok(JsValue::Number(f64::from(v)))
 }
 

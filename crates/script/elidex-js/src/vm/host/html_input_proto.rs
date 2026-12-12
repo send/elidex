@@ -672,8 +672,9 @@ fn long_get_with_default(
         .host()
         .dom()
         .get_attribute(entity, attr)
-        .map(|s| elidex_form::reflected_nonnegative(Some(&s.to_scalar()), default))
-        .unwrap_or(default);
+        .map_or(default, |s| {
+            elidex_form::reflected_nonnegative(Some(&s.to_scalar()), default)
+        });
     Ok(JsValue::Number(f64::from(v)))
 }
 
