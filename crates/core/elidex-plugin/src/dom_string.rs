@@ -118,9 +118,15 @@ impl DomString {
     }
 }
 
+impl PartialEq<str> for DomString {
+    fn eq(&self, other: &str) -> bool {
+        self.as_scalar() == Some(other)
+    }
+}
+
 impl PartialEq<&str> for DomString {
     fn eq(&self, other: &&str) -> bool {
-        self.units().eq(other.encode_utf16())
+        self == *other
     }
 }
 
@@ -133,6 +139,12 @@ impl Default for DomString {
 impl From<String> for DomString {
     fn from(text: String) -> Self {
         Self(Storage::Scalar(text))
+    }
+}
+
+impl From<&String> for DomString {
+    fn from(text: &String) -> Self {
+        Self::from(text.clone())
     }
 }
 

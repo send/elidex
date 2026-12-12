@@ -463,7 +463,7 @@ fn select_multiple_submits_all_selected() {
     let mut dom = EcsDom::new();
     let mut state = FormControlState::default();
     state.kind = FormControlKind::Select;
-    state.name = "colors".to_string();
+    state.name = "colors".into();
     state.multiple = true;
     state.options = vec![
         crate::SelectOption {
@@ -525,7 +525,7 @@ fn submitter_entry_included() {
 // ---------------------------------------------------------------
 
 /// Unwrap a [`FormSubmission::Dialog`], returning `(subject, result)`.
-fn dialog(sub: Option<FormSubmission>) -> (Entity, Option<String>) {
+fn dialog(sub: Option<FormSubmission>) -> (Entity, Option<elidex_plugin::DomString>) {
     match sub.expect("expected a submission") {
         FormSubmission::Dialog { subject, result } => (subject, result),
         FormSubmission::Navigate { .. } => panic!("expected Dialog, got Navigate"),
@@ -567,7 +567,7 @@ fn dialog_method_returns_dialog_with_submitter_value() {
     let (dlg, form, btn) = dialog_form(&mut dom, "dialog", None, Some("ok"));
     let (subject, result) = dialog(build_form_submission(&dom, form, Some(btn)));
     assert_eq!(subject, dlg);
-    assert_eq!(result.as_deref(), Some("ok"));
+    assert_eq!(result.as_ref().and_then(|v| v.as_scalar()), Some("ok"));
 }
 
 #[test]
@@ -577,7 +577,7 @@ fn formmethod_dialog_overrides_form_post() {
     let (dlg, form, btn) = dialog_form(&mut dom, "post", Some("dialog"), Some("v"));
     let (subject, result) = dialog(build_form_submission(&dom, form, Some(btn)));
     assert_eq!(subject, dlg);
-    assert_eq!(result.as_deref(), Some("v"));
+    assert_eq!(result.as_ref().and_then(|v| v.as_scalar()), Some("v"));
 }
 
 #[test]
@@ -608,7 +608,7 @@ fn dialog_result_empty_string_when_value_empty() {
     let (_, form, btn) = dialog_form(&mut dom, "dialog", None, Some(""));
     let (_, result) = dialog(build_form_submission(&dom, form, Some(btn)));
     assert_eq!(
-        result.as_deref(),
+        result.as_ref().and_then(|v| v.as_scalar()),
         Some(""),
         "value=\"\" → set returnValue to \"\""
     );
@@ -727,7 +727,7 @@ fn is_form_owner_cross_tree_via_form_attr() {
     btn_attrs.set("form", "login");
     let btn = dom.create_element_ownerless_fixture("input", btn_attrs.clone());
     let mut fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
-    fcs.form_owner = Some("login".to_string());
+    fcs.form_owner = Some("login".into());
     let _ = dom.world_mut().insert_one(btn, fcs);
     // Note: btn NOT appended to form.
     assert!(is_form_owner(&dom, btn, form));
@@ -743,7 +743,7 @@ fn is_form_owner_cross_tree_form_has_no_id_false() {
     btn_attrs.set("form", "login");
     let btn = dom.create_element_ownerless_fixture("input", btn_attrs.clone());
     let mut fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
-    fcs.form_owner = Some("login".to_string());
+    fcs.form_owner = Some("login".into());
     let _ = dom.world_mut().insert_one(btn, fcs);
     // btn detached AND form has no id → no ownership.
     assert!(!is_form_owner(&dom, btn, form));
@@ -761,7 +761,7 @@ fn is_form_owner_cross_tree_empty_id_false() {
     btn_attrs.set("form", "");
     let btn = dom.create_element_ownerless_fixture("input", btn_attrs.clone());
     let mut fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
-    fcs.form_owner = Some(String::new());
+    fcs.form_owner = Some(Default::default());
     let _ = dom.world_mut().insert_one(btn, fcs);
     assert!(!is_form_owner(&dom, btn, form));
 }

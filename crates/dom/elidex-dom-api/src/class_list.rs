@@ -70,7 +70,7 @@ fn set_token_string(
     dom: &mut EcsDom,
     session: &mut SessionCore,
     attr_name: &str,
-    value: &str,
+    value: DomString,
 ) -> Result<(), DomApiError> {
     // Route through the record-producing `apply_set_attribute` seam
     // (B2-Slice-2) — the single write helper for the WHOLE DOMTokenList family
@@ -120,7 +120,7 @@ fn run_update_steps(
     dom: &mut EcsDom,
     session: &mut SessionCore,
     attr_name: &str,
-    serialized: &str,
+    serialized: DomString,
 ) -> Result<(), DomApiError> {
     if serialized.is_empty() && !attribute_present(entity, dom, attr_name) {
         return Ok(());

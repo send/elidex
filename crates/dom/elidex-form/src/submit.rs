@@ -35,7 +35,7 @@ pub enum FormSubmission {
         /// or `None` when the submitter is not a submit button / has no
         /// `value` attribute. `None` leaves the dialog's `returnValue`
         /// unchanged; `Some` (incl. `Some("")`) sets it.
-        result: Option<String>,
+        result: Option<elidex_plugin::DomString>,
     },
 }
 
@@ -249,7 +249,7 @@ pub fn find_dialog_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormDataEntry {
     /// The `name` attribute of the control.
-    pub name: String,
+    pub name: elidex_plugin::DomString,
     /// The value of the control.
     pub value: elidex_plugin::DomString,
 }

@@ -207,7 +207,7 @@ pub(crate) fn find_link_ancestor(dom: &elidex_ecs::EcsDom, entity: Entity) -> Op
 pub(crate) fn find_link_ancestor_with_target(
     dom: &elidex_ecs::EcsDom,
     entity: Entity,
-) -> Option<(String, Option<String>)> {
+) -> Option<(String, Option<elidex_plugin::DomString>)> {
     let mut current = Some(entity);
     let mut depth = 0;
     while let Some(e) = current {

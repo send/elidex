@@ -75,7 +75,7 @@ pub enum ListenerKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UncompiledHandler {
     /// The attribute value (handler body source), e.g. `"alert('x')"`.
-    pub source: String,
+    pub source: elidex_plugin::DomString,
 }
 
 /// Metadata for a single registered event listener.
@@ -204,7 +204,7 @@ impl EventListeners {
     /// (content-attribute write path). Resets the `cleared` flag — a fresh
     /// inline value reactivates the handler. No-op if `id` is absent or not
     /// an event-handler listener.
-    pub fn set_uncompiled(&mut self, id: ListenerId, source: impl Into<String>) {
+    pub fn set_uncompiled(&mut self, id: ListenerId, source: impl Into<elidex_plugin::DomString>) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
             if let ListenerKind::EventHandler {
                 uncompiled,
@@ -279,14 +279,14 @@ impl EventListeners {
     /// (without draining). `None` if absent, not a handler, or already
     /// compiled.
     #[must_use]
-    pub fn uncompiled_source(&self, id: ListenerId) -> Option<&str> {
+    pub fn uncompiled_source(&self, id: ListenerId) -> Option<&elidex_plugin::DomString> {
         self.entries.iter().find(|e| e.id == id).and_then(|e| {
             if let ListenerKind::EventHandler {
                 uncompiled: Some(u),
                 ..
             } = &e.kind
             {
-                Some(u.source.as_str())
+                Some(&u.source)
             } else {
                 None
             }
@@ -469,7 +469,10 @@ mod tests {
         let id = listeners.add_event_handler("click");
         assert_eq!(listeners.uncompiled_source(id), None);
         listeners.set_uncompiled(id, "window.x = 1");
-        assert_eq!(listeners.uncompiled_source(id), Some("window.x = 1"));
+        assert_eq!(
+            listeners.uncompiled_source(id),
+            Some(&"window.x = 1".into())
+        );
         let taken = listeners.take_uncompiled(id).unwrap();
         assert_eq!(taken.source, "window.x = 1");
         // Drained.

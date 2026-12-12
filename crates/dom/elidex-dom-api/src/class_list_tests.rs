@@ -19,7 +19,7 @@ fn validate_token_rejects_ascii_whitespace() {
     // Spec scope: each of the 5 ASCII whitespace bytes must error.
     for ws in ["\t", "\n", "\x0c", "\r", " "] {
         let token = format!("foo{ws}bar");
-        let err = validate_token(&token).unwrap_err();
+        let err = validate_token(&token.into()).unwrap_err();
         assert_eq!(err.kind, DomApiErrorKind::InvalidCharacterError);
     }
 }
@@ -32,7 +32,7 @@ fn validate_token_accepts_non_ascii_whitespace() {
     for ch in ["\u{00A0}", "\u{2003}", "\u{3000}"] {
         let token = format!("foo{ch}bar");
         assert!(
-            validate_token(&token).is_ok(),
+            validate_token(&token.into()).is_ok(),
             "token containing {ch:?} should be accepted (non-ASCII whitespace)"
         );
     }
@@ -87,6 +87,8 @@ fn add_new_class() {
     let classes: Vec<&str> = attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .collect();
     assert!(classes.contains(&"baz"));
@@ -108,6 +110,8 @@ fn add_existing_class_noop() {
     let count = attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .filter(|c| *c == "foo")
         .count();
@@ -128,6 +132,8 @@ fn remove_class() {
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
     assert!(!attrs
         .get("class")
+        .unwrap()
+        .as_scalar()
         .unwrap()
         .split_ascii_whitespace()
         .any(|c| c == "foo"));
@@ -256,6 +262,8 @@ fn toggle_force_true_adds() {
     assert!(attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .any(|c| c == "baz"));
 }
@@ -276,6 +284,8 @@ fn toggle_force_true_keeps_existing() {
     assert!(attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .any(|c| c == "foo"));
 }
@@ -295,6 +305,8 @@ fn toggle_force_false_removes() {
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
     assert!(!attrs
         .get("class")
+        .unwrap()
+        .as_scalar()
         .unwrap()
         .split_ascii_whitespace()
         .any(|c| c == "foo"));
@@ -334,6 +346,8 @@ fn replace_existing_class() {
     let classes: Vec<&str> = attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .collect();
     // "baz" should be in the position of "foo" (first).
@@ -359,6 +373,8 @@ fn replace_missing_class() {
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
     let classes: Vec<&str> = attrs
         .get("class")
+        .unwrap()
+        .as_scalar()
         .unwrap()
         .split_ascii_whitespace()
         .collect();
@@ -718,6 +734,8 @@ fn replace_existing_new_token() {
     let classes: Vec<&str> = attrs
         .get("class")
         .unwrap()
+        .as_scalar()
+        .unwrap()
         .split_ascii_whitespace()
         .collect();
     assert_eq!(classes, vec!["bar", "baz"]);
@@ -743,6 +761,8 @@ fn replace_infra_ordered_set_position() {
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
     let classes: Vec<&str> = attrs
         .get("class")
+        .unwrap()
+        .as_scalar()
         .unwrap()
         .split_ascii_whitespace()
         .collect();
@@ -770,7 +790,7 @@ fn replace_infra_position_when_new_precedes_old() {
         .unwrap();
     assert_eq!(result, JsValue::Bool(true));
     let attrs = dom.world().get::<&Attributes>(elem).unwrap();
-    assert_eq!(attrs.get("class"), Some("bar x"));
+    assert_eq!(attrs.get("class"), Some(&"bar x".into()));
 }
 
 #[test]
@@ -867,7 +887,7 @@ fn remove_on_absent_attribute_is_noop() {
         .unwrap();
     assert_eq!(
         dom.world().get::<&Attributes>(el).unwrap().get("class"),
-        Some(""),
+        Some(&"".into()),
         "removing the last token from a present attribute leaves class=\"\""
     );
     assert_eq!(
@@ -903,7 +923,7 @@ fn variadic_add_remove_run_update_steps_once() {
         .unwrap();
     assert_eq!(
         dom.world().get::<&Attributes>(el).unwrap().get("class"),
-        Some("a b"),
+        Some(&"a b".into()),
         "both tokens appended in a single update"
     );
     assert_eq!(

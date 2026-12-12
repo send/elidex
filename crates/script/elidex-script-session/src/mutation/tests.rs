@@ -370,7 +370,7 @@ fn apply_set_attribute() {
     assert_eq!(record.old_value, None);
 
     let attrs = dom.world().get::<&Attributes>(e).unwrap();
-    assert_eq!(attrs.get("class"), Some("active"));
+    assert_eq!(attrs.get("class"), Some(&"active".into()));
 }
 
 #[test]

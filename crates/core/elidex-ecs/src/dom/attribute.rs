@@ -14,6 +14,7 @@
 //! are their read siblings. Rust permits the inherent `impl EcsDom` to be
 //! split across files in the same module.
 
+use elidex_plugin::DomString;
 use hecs::Entity;
 use std::borrow::Cow;
 
@@ -36,7 +37,7 @@ pub struct AttributeWrite {
     pub did_set: bool,
     /// The attribute's value immediately BEFORE this write, or `None` when
     /// the attribute was newly added (the record's `oldValue` is then null).
-    pub old_value: Option<String>,
+    pub old_value: Option<DomString>,
 }
 
 impl EcsDom {
@@ -50,7 +51,7 @@ impl EcsDom {
     ) -> Entity {
         let data = AttrData {
             local_name: local_name.into(),
-            value: String::new(),
+            value: DomString::default(),
             owner_element: None,
         };
         self.spawn_node(NodeKind::Attribute, (data,), owner)
@@ -104,14 +105,14 @@ impl EcsDom {
     /// genuinely-absent attribute; treat `None` as "no readable
     /// attribute" rather than "definitely no attribute".
     ///
-    /// Allocates a fresh `String` for the present-value arm; prefer
+    /// Allocates a fresh `DomString` for the present-value arm; prefer
     /// [`Self::with_attribute`] for borrow-only consumers (existence
     /// checks, equality comparisons, intern-on-Some) — that path
-    /// keeps the value as `Option<&str>` and skips the `String::from`
+    /// keeps the value as `Option<&DomString>` and skips the value
     /// clone.
     #[must_use]
-    pub fn get_attribute(&self, entity: Entity, name: &str) -> Option<String> {
-        self.with_attribute(entity, name, |v| v.map(String::from))
+    pub fn get_attribute(&self, entity: Entity, name: &str) -> Option<DomString> {
+        self.with_attribute(entity, name, |v| v.cloned())
     }
 
     /// Borrow attribute `name` on `entity` and project through `f`.
@@ -125,20 +126,20 @@ impl EcsDom {
     /// rather than "definitely no attribute".  This is the
     /// zero-allocation sibling of [`Self::get_attribute`] —
     /// callers that only need to compare, parse, or hash the value
-    /// can avoid the `String::from` clone the owned getter performs.
+    /// can avoid the value clone the owned getter performs.
     /// Mirrors the closure-borrow `read_rel` pattern used internally
     /// for `TreeRelation` reads.
     ///
-    /// The closure parameter is `for<'b> FnOnce(Option<&'b str>) -> R`
-    /// so the borrowed `&str` cannot escape `f`'s scope: `hecs::World`
+    /// The closure parameter is `for<'b> FnOnce(Option<&'b DomString>) -> R`
+    /// so the borrowed `&DomString` cannot escape `f`'s scope: `hecs::World`
     /// supports interior-mutable borrows via `&World`, so leaking the
-    /// `&str` past the internal `Ref<'_, Attributes>` guard could
+    /// `&DomString` past the internal `Ref<'_, Attributes>` guard could
     /// allow a later `&mut Attributes` borrow to alias it.
     pub fn with_attribute<R>(
         &self,
         entity: Entity,
         name: &str,
-        f: impl for<'b> FnOnce(Option<&'b str>) -> R,
+        f: impl for<'b> FnOnce(Option<&'b DomString>) -> R,
     ) -> R {
         match self.world.get::<&Attributes>(entity) {
             Ok(attrs) => f(attrs.get(name)),
@@ -149,7 +150,7 @@ impl EcsDom {
     /// Returns `true` if `entity` has an `Attributes` component
     /// with `name` present.  Equivalent to
     /// `self.get_attribute(entity, name).is_some()` but skips the
-    /// `String::from` clone.
+    /// value clone.
     #[must_use]
     pub fn has_attribute(&self, entity: Entity, name: &str) -> bool {
         self.world
@@ -175,8 +176,14 @@ impl EcsDom {
     /// newly-added attribute). The `old_value` lets the record-producing
     /// `ScriptSession` seam build the §4.9 "attributes" record without
     /// re-reading the `Attributes` component.
-    pub fn set_attribute(&mut self, entity: Entity, name: &str, value: &str) -> AttributeWrite {
-        let (did_set, old_value) = self.write_attribute_no_dispatch(entity, name, value);
+    pub fn set_attribute(
+        &mut self,
+        entity: Entity,
+        name: &str,
+        value: impl Into<DomString>,
+    ) -> AttributeWrite {
+        let value = value.into();
+        let (did_set, old_value) = self.write_attribute_no_dispatch(entity, name, &value);
         if !did_set {
             return AttributeWrite::default();
         }
@@ -189,8 +196,8 @@ impl EcsDom {
         let event = MutationEvent::AttributeChange {
             node: entity,
             name,
-            old_value: old_value.as_deref(),
-            new_value: Some(value),
+            old_value: old_value.as_ref(),
+            new_value: Some(&value),
         };
         self.dispatch_event(&event);
         AttributeWrite {
@@ -227,9 +234,10 @@ impl EcsDom {
         &mut self,
         entity: Entity,
         name: &str,
-        value: &str,
+        value: impl Into<DomString>,
     ) -> bool {
-        self.write_attribute_no_dispatch(entity, name, value).0
+        self.write_attribute_no_dispatch(entity, name, &value.into())
+            .0
     }
 
     /// Shared core of [`set_attribute`](Self::set_attribute) /
@@ -243,8 +251,8 @@ impl EcsDom {
         &mut self,
         entity: Entity,
         name: &str,
-        value: &str,
-    ) -> (bool, Option<String>) {
+        value: &DomString,
+    ) -> (bool, Option<DomString>) {
         if !self.contains(entity) {
             return (false, None);
         }
@@ -311,7 +319,7 @@ impl EcsDom {
     /// parser, and the reconciler's non-dispatching writes — keeps cached
     /// Attr nodes consistent.  A no-op when no Attr node was materialized for
     /// `name` (the common case).
-    fn sync_cached_attr_value(&mut self, entity: Entity, name: &str, value: &str) {
+    fn sync_cached_attr_value(&mut self, entity: Entity, name: &str, value: &DomString) {
         let cached_attr = self
             .world
             .get::<&AttrEntityCache>(entity)
@@ -319,7 +327,7 @@ impl EcsDom {
             .and_then(|cache| cache.entries.get(name).copied());
         if let Some(attr_entity) = cached_attr {
             if let Ok(mut ad) = self.world.get::<&mut AttrData>(attr_entity) {
-                value.clone_into(&mut ad.value);
+                ad.value.clone_from(value);
             }
         }
     }
@@ -357,7 +365,7 @@ impl EcsDom {
     /// this `Some`/`None` to gate the §4.9 "attributes" record: `None` ⇒ no
     /// record (`removeAttribute("missing")` queues nothing), `Some(old)` ⇒
     /// record with `oldValue = old`.
-    pub fn remove_attribute(&mut self, entity: Entity, name: &str) -> Option<String> {
+    pub fn remove_attribute(&mut self, entity: Entity, name: &str) -> Option<DomString> {
         if !self.contains(entity) {
             return None;
         }
@@ -374,7 +382,7 @@ impl EcsDom {
             .ok()
             .and_then(|mut attrs| attrs.remove(name));
         self.reconcile_attribute_derived_components(entity, name);
-        self.advance_attribute_version(entity, name, old_value.as_deref(), None);
+        self.advance_attribute_version(entity, name, old_value.as_ref(), None);
         // Fire `MutationEvent::AttributeChange` ONLY when an attribute was
         // actually removed. DOM "remove an attribute by name" (§"remove an
         // attribute by name", step 2) removes — and thus queues a mutation
@@ -387,11 +395,11 @@ impl EcsDom {
         // attribute-filtered live collections — distinct from the
         // observable mutation record gated here.
         if old_value.is_some() {
-            self.slot_attribute_changed(entity, name, old_value.as_deref(), None);
+            self.slot_attribute_changed(entity, name, old_value.as_ref(), None);
             let event = MutationEvent::AttributeChange {
                 node: entity,
                 name,
-                old_value: old_value.as_deref(),
+                old_value: old_value.as_ref(),
                 new_value: None,
             };
             self.dispatch_event(&event);

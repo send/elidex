@@ -58,7 +58,7 @@ fn toggle_attribute_adds_when_absent() {
         .unwrap();
     assert_eq!(result, JsValue::Bool(true));
     let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-    assert_eq!(attrs.get("hidden"), Some(""));
+    assert_eq!(attrs.get("hidden"), Some(&"".into()));
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn dataset_set_and_get() {
 
     // Verify it's stored as data-foo-bar.
     let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-    assert_eq!(attrs.get("data-foo-bar"), Some("42"));
+    assert_eq!(attrs.get("data-foo-bar"), Some(&"42".into()));
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn dataset_set_dash_digit_is_allowed() {
         )
         .unwrap();
     let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-    assert_eq!(attrs.get("data-a-1"), Some("v"));
+    assert_eq!(attrs.get("data-a-1"), Some(&"v".into()));
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn dataset_set_non_ascii_whitespace_key_is_stored() {
         )
         .unwrap();
     let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-    assert_eq!(attrs.get("data-a\u{00A0}b"), Some("v"));
+    assert_eq!(attrs.get("data-a\u{00A0}b"), Some(&"v".into()));
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn dataset_set_uppercase_key_round_trips() {
         )
         .unwrap();
     let attrs = dom.world().get::<&Attributes>(parent).unwrap();
-    assert_eq!(attrs.get("data-foo-bar"), Some("v"));
+    assert_eq!(attrs.get("data-foo-bar"), Some(&"v".into()));
 }
 
 #[test]

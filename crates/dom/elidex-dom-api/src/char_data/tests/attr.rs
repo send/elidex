@@ -117,7 +117,7 @@ fn set_attribute_node() {
         .unwrap();
 
     let attrs = dom.world().get::<&Attributes>(div).unwrap();
-    assert_eq!(attrs.get("data-x"), Some("42"));
+    assert_eq!(attrs.get("data-x"), Some(&"42".into()));
 
     let ad = dom.world().get::<&AttrData>(attr).unwrap();
     assert_eq!(ad.owner_element, Some(div));
@@ -284,7 +284,7 @@ fn attr_value_syncs_to_owner() {
         .unwrap();
 
     let el_attrs = dom.world().get::<&Attributes>(div).unwrap();
-    assert_eq!(el_attrs.get("class"), Some("new"));
+    assert_eq!(el_attrs.get("class"), Some(&"new".into()));
 }
 
 #[test]

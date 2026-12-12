@@ -48,7 +48,7 @@ pub enum HandlerReconcile {
     Suppressed,
     /// Raw value, gate not firing (step 3.3 onward): compile this source (it
     /// has been taken from the entry).
-    Compile(String),
+    Compile(elidex_plugin::DomString),
 }
 
 /// Decide the arm for handler entry `id` on `entity`, in step order:
@@ -110,12 +110,12 @@ mod tests {
         (dom, el, id)
     }
 
-    fn source_of(dom: &EcsDom, el: Entity, id: ListenerId) -> Option<String> {
+    fn source_of(dom: &EcsDom, el: Entity, id: ListenerId) -> Option<elidex_plugin::DomString> {
         dom.world()
             .get::<&EventListeners>(el)
             .unwrap()
             .uncompiled_source(id)
-            .map(str::to_owned)
+            .cloned()
     }
 
     /// Run the decision with a gate spy returning `verdict`; returns the
@@ -173,12 +173,12 @@ mod tests {
             run(&mut dom, el, id, true),
             (HandlerReconcile::Suppressed, 1)
         );
-        assert_eq!(source_of(&dom, el, id).as_deref(), Some("A"));
+        assert_eq!(source_of(&dom, el, id), Some("A".into()));
         assert_eq!(
             run(&mut dom, el, id, true),
             (HandlerReconcile::Suppressed, 1)
         );
-        assert_eq!(source_of(&dom, el, id).as_deref(), Some("A"));
+        assert_eq!(source_of(&dom, el, id), Some("A".into()));
     }
 
     /// C8f (iv): raw value, gate not firing → compile; the source is taken.

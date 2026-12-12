@@ -66,25 +66,25 @@ impl ValueMode {
     #[must_use]
     pub fn idl_get(
         self,
-        live: &str,
-        content_attr: Option<&str>,
+        live: &elidex_plugin::DomString,
+        content_attr: Option<&elidex_plugin::DomString>,
         first_filename: Option<&str>,
-    ) -> String {
+    ) -> elidex_plugin::DomString {
         match self {
             Self::Value => live.to_owned(),
-            Self::Default => content_attr.unwrap_or("").to_owned(),
-            Self::DefaultOn => content_attr.unwrap_or("on").to_owned(),
+            Self::Default => content_attr.cloned().unwrap_or_default(),
+            Self::DefaultOn => content_attr.cloned().unwrap_or_else(|| "on".into()),
             // "C:\fakepath\" + first file name, or "" if the list is empty.
-            Self::Filename => {
-                first_filename.map_or_else(String::new, |name| format!("C:\\fakepath\\{name}"))
-            }
+            Self::Filename => first_filename
+                .map_or_else(String::new, |name| format!("C:\\fakepath\\{name}"))
+                .into(),
         }
     }
 
     /// IDL `value` setter dispatch (HTML §4.10.5.4) — returns the
     /// marshalling action the host must perform.  Pure spec-logic.
     #[must_use]
-    pub fn idl_set_action(self, new_value: &str) -> ValueSetAction {
+    pub fn idl_set_action(self, new_value: &elidex_plugin::DomString) -> ValueSetAction {
         match self {
             Self::Value => ValueSetAction::SetLiveValue,
             Self::Default | Self::DefaultOn => ValueSetAction::SetContentAttr,
@@ -227,50 +227,56 @@ mod tests {
     fn value_idl_get_dispatch() {
         // value mode → live value (ignores content attr / filename).
         assert_eq!(
-            ValueMode::Value.idl_get("live", Some("attr"), Some("f.txt")),
+            ValueMode::Value.idl_get(&"live".into(), Some(&"attr".into()), Some("f.txt")),
             "live"
         );
         // default mode → content attr, fallback "".
         assert_eq!(
-            ValueMode::Default.idl_get("live", Some("attr"), None),
+            ValueMode::Default.idl_get(&"live".into(), Some(&"attr".into()), None),
             "attr"
         );
-        assert_eq!(ValueMode::Default.idl_get("live", None, None), "");
+        assert_eq!(ValueMode::Default.idl_get(&"live".into(), None, None), "");
         // default/on mode → content attr, fallback "on".
         assert_eq!(
-            ValueMode::DefaultOn.idl_get("live", Some("yes"), None),
+            ValueMode::DefaultOn.idl_get(&"live".into(), Some(&"yes".into()), None),
             "yes"
         );
-        assert_eq!(ValueMode::DefaultOn.idl_get("live", None, None), "on");
+        assert_eq!(
+            ValueMode::DefaultOn.idl_get(&"live".into(), None, None),
+            "on"
+        );
         // filename mode → "C:\fakepath\" + first file name, or "".
         assert_eq!(
-            ValueMode::Filename.idl_get("live", Some("attr"), Some("photo.png")),
+            ValueMode::Filename.idl_get(&"live".into(), Some(&"attr".into()), Some("photo.png")),
             "C:\\fakepath\\photo.png"
         );
-        assert_eq!(ValueMode::Filename.idl_get("live", Some("attr"), None), "");
+        assert_eq!(
+            ValueMode::Filename.idl_get(&"live".into(), Some(&"attr".into()), None),
+            ""
+        );
     }
 
     #[test]
     fn value_idl_set_action_dispatch() {
         assert_eq!(
-            ValueMode::Value.idl_set_action("x"),
+            ValueMode::Value.idl_set_action(&"x".into()),
             ValueSetAction::SetLiveValue
         );
         assert_eq!(
-            ValueMode::Default.idl_set_action("x"),
+            ValueMode::Default.idl_set_action(&"x".into()),
             ValueSetAction::SetContentAttr
         );
         assert_eq!(
-            ValueMode::DefaultOn.idl_set_action("x"),
+            ValueMode::DefaultOn.idl_set_action(&"x".into()),
             ValueSetAction::SetContentAttr
         );
         // filename: empty → clear files; non-empty → throw.
         assert_eq!(
-            ValueMode::Filename.idl_set_action(""),
+            ValueMode::Filename.idl_set_action(&"".into()),
             ValueSetAction::ClearFiles
         );
         assert_eq!(
-            ValueMode::Filename.idl_set_action("x"),
+            ValueMode::Filename.idl_set_action(&"x".into()),
             ValueSetAction::ThrowInvalidState
         );
     }

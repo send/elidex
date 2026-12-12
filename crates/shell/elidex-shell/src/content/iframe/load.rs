@@ -15,7 +15,7 @@ use super::types::{
 // ---------------------------------------------------------------------------
 
 pub(super) enum IframeSource<'a> {
-    Srcdoc(&'a str),
+    Srcdoc(&'a elidex_plugin::DomString),
     Blank(url::Url),
     Url(url::Url),
 }

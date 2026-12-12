@@ -51,6 +51,7 @@ pub use value_mode::{ValueMode, ValueSetAction};
 pub(crate) use reflect::compile_pattern_regex;
 
 use elidex_ecs::Attributes;
+use elidex_plugin::DomString;
 use std::sync::Arc;
 
 /// The kind of form control represented by an element.
@@ -389,7 +390,7 @@ pub struct FormControlState {
     /// Number of visible columns (textarea only, default 20 per HTML spec §4.10.11).
     pub cols: u32,
     /// The `name` attribute value (used for radio group association and form data).
-    pub name: String,
+    pub name: DomString,
     /// Default value (for form reset).
     pub default_value: elidex_plugin::DomString,
     /// Whether the user has modified the value (dirty flag).
@@ -405,7 +406,7 @@ pub struct FormControlState {
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
     /// The `form` attribute value (associates control with a form by ID).
-    pub form_owner: Option<String>,
+    pub form_owner: Option<DomString>,
     /// Whether the control has the `autofocus` attribute.
     pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
@@ -469,7 +470,7 @@ impl Default for FormControlState {
             readonly: false,
             rows: 0,
             cols: 0,
-            name: String::new(),
+            name: DomString::default(),
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
@@ -718,7 +719,7 @@ impl FormControlState {
     /// sanitizes at step 6
     /// ([`sanitize_for_type_change`], which
     /// settles under the new kind), so this sets the raw value only.
-    pub fn set_value_from_content_attr(&mut self, content: String) {
+    pub fn set_value_from_content_attr(&mut self, content: impl Into<DomString>) {
         let content = content.into();
         self.default_value.clone_from(&content);
         self.value = content;
@@ -847,7 +848,7 @@ impl FormControlState {
             "select" => Some(Self::from_select_element(attrs)),
             "output" => Some(Self {
                 kind: FormControlKind::Output,
-                name: attrs.get("name").unwrap_or("").to_string(),
+                name: attrs.get("name").cloned().unwrap_or_default(),
                 ..Self::default()
             }),
             "meter" => Some(Self {

@@ -166,9 +166,9 @@ fn attributes_keys_order() {
     attrs.set("m", "2");
     attrs.set("a", "3");
     let pairs: Vec<_> = attrs.iter().collect();
-    assert_eq!(pairs[0], ("z", "1"));
-    assert_eq!(pairs[1], ("m", "2"));
-    assert_eq!(pairs[2], ("a", "3"));
+    assert_eq!(pairs[0], ("z", &"1".into()));
+    assert_eq!(pairs[1], ("m", &"2".into()));
+    assert_eq!(pairs[2], ("a", &"3".into()));
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn attributes_overwrite_preserves_order() {
     attrs.set("b", "updated");
     let keys = attrs.keys();
     assert_eq!(keys, vec!["a", "b", "c"]);
-    assert_eq!(attrs.get("b"), Some("updated"));
+    assert_eq!(attrs.get("b"), Some(&"updated".into()));
 }
 
 #[test]

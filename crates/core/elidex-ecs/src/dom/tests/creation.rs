@@ -59,14 +59,14 @@ fn attributes_accessors() {
 
     attrs.set("class", "foo");
     assert!(attrs.contains("class"));
-    assert_eq!(attrs.get("class"), Some("foo"));
+    assert_eq!(attrs.get("class").cloned(), Some("foo".into()));
 
     let old = attrs.set("class", "bar");
-    assert_eq!(old, Some("foo".to_string()));
-    assert_eq!(attrs.get("class"), Some("bar"));
+    assert_eq!(old, Some("foo".into()));
+    assert_eq!(attrs.get("class").cloned(), Some("bar".into()));
 
     let removed = attrs.remove("class");
-    assert_eq!(removed, Some("bar".to_string()));
+    assert_eq!(removed, Some("bar".into()));
     assert!(!attrs.contains("class"));
 }
 
@@ -76,10 +76,10 @@ fn ecs_dom_set_get_attribute_roundtrip() {
     let el = elem(&mut dom, "div");
     assert_eq!(dom.get_attribute(el, "id"), None);
     assert!(dom.set_attribute(el, "id", "main").did_set);
-    assert_eq!(dom.get_attribute(el, "id"), Some("main".to_owned()));
+    assert_eq!(dom.get_attribute(el, "id"), Some("main".into()));
     // Second set overwrites in place.
     assert!(dom.set_attribute(el, "id", "hero").did_set);
-    assert_eq!(dom.get_attribute(el, "id"), Some("hero".to_owned()));
+    assert_eq!(dom.get_attribute(el, "id"), Some("hero".into()));
 }
 
 #[test]
@@ -108,22 +108,16 @@ fn ecs_dom_with_attribute_present_missing_and_no_component() {
     let el = elem(&mut dom, "div");
     let text = dom.create_text_ownerless_fixture("hello");
     // Element with no attributes yet → None for any key.
-    assert_eq!(dom.with_attribute(el, "id", |v| v.map(str::to_owned)), None);
+    assert_eq!(dom.with_attribute(el, "id", |v| v.cloned()), None);
     // After set, with_attribute borrows the same value get_attribute clones.
     assert!(dom.set_attribute(el, "id", "main").did_set);
-    let viewed = dom.with_attribute(el, "id", |v| v.map(str::to_owned));
-    assert_eq!(viewed.as_deref(), Some("main"));
+    let viewed = dom.with_attribute(el, "id", |v| v.cloned());
+    assert_eq!(viewed, Some("main".into()));
     assert_eq!(viewed, dom.get_attribute(el, "id"));
     // Missing key on a component-bearing element → None.
-    assert_eq!(
-        dom.with_attribute(el, "absent", |v| v.map(str::to_owned)),
-        None
-    );
+    assert_eq!(dom.with_attribute(el, "absent", |v| v.cloned()), None);
     // Entity without an Attributes component → None (text node).
-    assert_eq!(
-        dom.with_attribute(text, "id", |v| v.map(str::to_owned)),
-        None
-    );
+    assert_eq!(dom.with_attribute(text, "id", |v| v.cloned()), None);
 }
 
 #[test]

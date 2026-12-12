@@ -65,7 +65,7 @@ fn e3_set_form_attribute_reflects_form_owner() {
     let (mut dom, e) = setup("input", &[]);
     assert!(dom.set_attribute(e, "form", "login").did_set);
     with_fcs(&dom, e, |s| {
-        assert_eq!(s.form_owner.as_deref(), Some("login"));
+        assert_eq!(s.form_owner, Some("login".into()));
     });
 }
 

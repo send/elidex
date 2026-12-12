@@ -5,6 +5,7 @@
 //! WHATWG DOM specification's live collection semantics.
 
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
+use elidex_plugin::DomString;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -18,9 +19,9 @@ pub enum CollectionFilter {
     ByTagName(String),
     /// Match elements that have *all* of the given class names.
     /// An empty vec always produces an empty result (WHATWG spec).
-    ByClassNames(Vec<String>),
+    ByClassNames(Vec<DomString>),
     /// Match elements whose `name` attribute equals the given value.
-    ByName(String),
+    ByName(DomString),
     /// Match `<img>` elements.
     Images,
     /// Match `<form>` elements.

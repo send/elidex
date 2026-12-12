@@ -73,8 +73,8 @@ fn bulk_teardown_reuses_unchanged_historical_slot_owners() {
             let name = i.to_string();
             let slot = elem(&mut dom, "slot");
             let member = elem(&mut dom, "b");
-            dom.set_attribute(slot, "name", &name);
-            dom.set_attribute(member, "slot", &name);
+            dom.set_attribute(slot, "name", name.as_str());
+            dom.set_attribute(member, "slot", name.as_str());
             assert!(dom.append_child(root, slot));
             assert!(dom.append_child(host, member));
             assert!(dom.append_child(container, member));

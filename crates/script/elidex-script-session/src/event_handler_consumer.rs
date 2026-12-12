@@ -400,8 +400,8 @@ fn handle_attribute_change(
     policy: elidex_plugin::SpecLevelPolicy,
     node: Entity,
     name: &str,
-    old_value: Option<&str>,
-    new_value: Option<&str>,
+    old_value: Option<&elidex_plugin::DomString>,
+    new_value: Option<&elidex_plugin::DomString>,
     dom: &mut EcsDom,
 ) {
     let Some((event_type, scope)) = event_handler_attr_lookup(name) else {
@@ -429,7 +429,7 @@ fn handle_attribute_change(
     let event_type = event_type.to_string();
     let target = resolve_handler_target(node, scope, dom);
     match new_value {
-        Some(src) => set_inline_handler(target, &event_type, src, dom),
+        Some(src) => set_inline_handler(target, &event_type, src.clone(), dom),
         // Only a genuine content-attribute removal (an attribute that
         // actually existed) clears the handler. `remove_attribute` fires
         // unconditionally with `old_value = None` for an absent attribute
@@ -533,7 +533,7 @@ mod spec_level_tests {
                     node: el,
                     name: "onstorage",
                     old_value: None,
-                    new_value: Some("globalThis.hit = 1"),
+                    new_value: Some(&"globalThis.hit = 1".into()),
                 },
                 &mut dom,
             );

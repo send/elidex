@@ -334,7 +334,7 @@ fn two_targets_share_declared_keyframes_and_keep_distinct_underlying_values() {
             .world()
             .get::<&elidex_ecs::Attributes>(entity)
             .unwrap();
-        let expected = if attributes.get("id") == Some("first") {
+        let expected = if attributes.get("id").is_some_and(|v| v == "first") {
             3.
         } else {
             5.

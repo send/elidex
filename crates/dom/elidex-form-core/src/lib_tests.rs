@@ -28,7 +28,9 @@ fn submit_button_default_label() {
     assert_eq!(state.kind, FormControlKind::SubmitButton);
     assert_eq!(state.value(), "");
     assert_eq!(
-        state.kind.input_button_label(attrs.get("value")),
+        state
+            .kind
+            .input_button_label(attrs.get("value").map(|s| s.to_scalar()).as_deref()),
         Some("Submit")
     );
 }
@@ -116,7 +118,9 @@ fn reset_button_default_label() {
     assert_eq!(state.kind, FormControlKind::ResetButton);
     assert_eq!(state.value(), "");
     assert_eq!(
-        state.kind.input_button_label(attrs.get("value")),
+        state
+            .kind
+            .input_button_label(attrs.get("value").map(|s| s.to_scalar()).as_deref()),
         Some("Reset")
     );
 }

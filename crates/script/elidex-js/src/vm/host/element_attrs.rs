@@ -59,7 +59,11 @@ pub(super) fn native_element_get_tag_name(
 /// Thin shim around [`elidex_ecs::EcsDom::get_attribute`]; retained here
 /// to keep call sites terse and to enforce the `NativeContext` borrow
 /// discipline.
-pub(super) fn attr_get(ctx: &mut NativeContext<'_>, entity: Entity, name: &str) -> Option<String> {
+pub(super) fn attr_get(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    name: &str,
+) -> Option<elidex_plugin::DomString> {
     ctx.host().dom().get_attribute(entity, name)
 }
 
@@ -118,7 +122,7 @@ pub(super) fn attr_set(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     name: &str,
-    value: &str,
+    value: impl Into<elidex_plugin::DomString>,
 ) -> bool {
     let record = ctx
         .host_if_bound()

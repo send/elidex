@@ -151,7 +151,10 @@ mod tests {
             &attrs(&[("src", "child.html")]),
         );
         let data = c.iframe_data.expect("iframe derives IframeData");
-        assert_eq!(data.src.as_deref(), Some("child.html"));
+        assert_eq!(
+            data.src.as_ref().and_then(|s| s.as_scalar()),
+            Some("child.html")
+        );
     }
 
     #[test]
