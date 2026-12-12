@@ -25,9 +25,9 @@
 //!   (existing FormData ctor TODO closed).
 //! - E-8 `form.requestSubmit(divEl)` with a non-submit-button
 //!   wrapper throws `TypeError` per HTML §4.10.3, requestSubmit step 1.1.
-//! - E-9 Interactive validation arm (HTML §4.10.22.3 step 5.4): a form
-//!   with a single `<input required>` empty control fires `invalid`
-//!   on the control and aborts before `submit` / `formdata`.
+//! - E-9 This disconnected form cannot navigate (HTML §4.6.5).
+//!   The VM skips the early return in §4.10.22.3 step 1
+//!   (`#11-form-navigation`), so it reaches step 5.4 and fires `invalid`.
 //! - E-10 `form.noValidate = true` (and `submitter.formNoValidate`)
 //!   skip the interactive-validation substep so `submit` /
 //!   `formdata` fire even when constraints would otherwise fail.
@@ -209,10 +209,12 @@ fn request_submit_non_submit_button_throws_type_error() {
     assert_eq!(out, "ok");
 }
 
-// E-9 — HTML §4.10.22.3 step 5.4 aborts submission on a negative
-// validation result. This trace checks invalid fires before the return
-// and neither submit nor formdata fires. It does not observe reporting
-// for the uncanceled event (§4.10.21.2, #11-validation-ui).
+// E-9 — The input is in the form, but the form is disconnected. It cannot
+// navigate (HTML §4.6.5), so §4.10.22.3 step 1 should return before any
+// invalid event or reporting. The VM omits step 1 (#11-form-navigation).
+// It therefore reaches step 5.4, where a negative validation result
+// aborts submission before submit and formdata. The trace records the
+// VM's invalid event on the empty required input.
 #[test]
 fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
     let out = run("var f = document.createElement('form'); \

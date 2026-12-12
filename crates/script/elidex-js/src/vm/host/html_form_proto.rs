@@ -634,8 +634,9 @@ fn run_form_check_validity(ctx: &mut NativeContext<'_>, entity: Entity) -> Resul
             let invalid_sid = ctx.vm.well_known.invalid_event;
             // HTML §4.10.21.2 steps 6–7: canceling invalid keeps this
             // control off the unhandled list. The result stays negative.
-            // Discarding the dispatch result loses that distinction for
-            // reportValidity() and requestSubmit() (#11-validation-ui).
+            // This loop discards the dispatch result. Form entry-list
+            // fe3 tracks collecting unhandled controls for reportValidity()
+            // and requestSubmit().
             let _ = super::event_target_dispatch::dispatch_simple_event(
                 ctx,
                 control,
