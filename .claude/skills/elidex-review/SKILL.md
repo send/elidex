@@ -104,7 +104,7 @@ fi
 REPO_ROOT=$(git rev-parse --show-toplevel)
 test -f "$REPO_ROOT/.claude/skills/elidex-review/axes.md" || { echo "axes.md missing at $REPO_ROOT/.claude/skills/elidex-review/axes.md" >&2; exit 1; }
 
-# Mechanical pre-checks (no agent): 1000-line files, TODO/FIXME without a receiver, slot IDs on added lines, branches
+# Mechanical pre-checks (no agent): 1000-line files, deferral markers without a receiver, slot IDs on added lines, branches
 # touching the same files. Agents read this file and do not redo the counts.
 # Exit 2 = unchecked (offline, ledger unreadable, slot tool unreadable): the agent does that check by hand; it is not clean.
 python3 "$REPO_ROOT/.claude/tools/review_context_check.py" --base "$BASE" \
