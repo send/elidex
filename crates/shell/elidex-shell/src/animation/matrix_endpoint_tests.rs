@@ -5,6 +5,30 @@ const IDENTITY_3D: &str = "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)";
 const ROTATE_Z: &str = "matrix(0,1,-1,0,0,0)";
 const ROTATE_X: &str = "matrix3d(1,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,1)";
 
+#[test]
+fn rotation_axis_regression_retarget_preserves_full_turn() {
+    let css = "div { transform:rotate3d(2,3,0,0deg); transition:transform 1s linear }
+               .first { transform:rotate3d(2,3,0,180deg) }
+               .second { transform:rotate3d(2,3,0,450deg) }";
+    let mut p = build_pipeline_interactive("<div></div>", css);
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    for (class, elapsed, angle) in [("first", 500, 90.), ("second", 1000, 270.)] {
+        p.dom.set_attribute(target, "class", class);
+        re_render(&mut p);
+        p.advance_animation_frame(origin + Duration::from_millis(elapsed));
+        re_render(&mut p);
+        let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+        let expected = -3. / 13_f64.sqrt() * f64::to_radians(angle).sin();
+        assert!(
+            (matrix[2] - expected).abs() < 1e-12,
+            "{class}: {} vs {expected}",
+            matrix[2]
+        );
+    }
+}
+
 fn check_quarter_turn(identity: &str, rotation: &str, axis: usize) {
     for reverse in [false, true] {
         let (before, after) = if reverse {

@@ -255,11 +255,11 @@ pub(super) fn rotate_y_4x4(deg: f32) -> [f64; 16] {
     ]
 }
 
-/// Unit direction for CSS Transforms 2 §12.2 rotate3d(). A null or
-/// nonfinite direction has no rotation. Scaling first keeps the norm
-/// representable for every finite, nonzero input.
+/// Direction of a CSS Transforms 2 §12.2 rotate3d() axis, scaled so its
+/// largest absolute component is one. Rescaling a sampled direction returns
+/// the same components, including when a transition is retargeted (§14).
 #[must_use]
-pub fn normalized_rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
+pub fn scaled_rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
     if !axis.iter().all(|v| v.is_finite()) {
         return None;
     }
@@ -267,17 +267,21 @@ pub fn normalized_rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
     if scale == 0. {
         return None;
     }
-    let scaled = axis.map(|v| v / scale);
-    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
-    Some(scaled.map(|v| v / length))
+    Some(axis.map(|v| v / scale))
 }
 
 /// Rodrigues' rotation formula for arbitrary axis.
 #[must_use]
 pub(super) fn rotate_3d_4x4(x: f64, y: f64, z: f64, deg: f32) -> [f64; 16] {
-    let Some([x, y, z]) = normalized_rotation_axis([x, y, z]) else {
+    let Some(scaled) = scaled_rotation_axis([x, y, z]) else {
         return IDENTITY_4X4;
     };
+    if x == 0. && y == 0. {
+        // Keep the planar matrix's fixed entries exact for §11.2 decomposition.
+        return rotate_z_4x4(if z < 0. { -deg } else { deg });
+    }
+    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let [x, y, z] = scaled.map(|v| v / length);
     let (sin, cos) = deg_to_rad(deg).sin_cos();
     let t = 1.0 - cos;
     [

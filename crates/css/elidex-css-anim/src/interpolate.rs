@@ -358,7 +358,7 @@ fn rotation(function: &TransformFunction) -> Option<([f64; 3], f32)> {
         RotateX(a) => ([1., 0., 0.], a),
         RotateY(a) => ([0., 1., 0.], a),
         Rotate3d(x, y, z, a) => {
-            elidex_plugin::transform_math::mat4::normalized_rotation_axis([x, y, z])
+            elidex_plugin::transform_math::mat4::scaled_rotation_axis([x, y, z])
                 .map_or((z_axis, 0.), |axis| (axis, a))
         }
         _ => return None,

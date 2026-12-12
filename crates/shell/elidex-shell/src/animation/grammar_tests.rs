@@ -24,6 +24,20 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
 }
 
 #[test]
+fn rotation_axis_regression_opposite_z_uses_planar_interpolation() {
+    for (from, to) in [(1, -1), (-1, 1)] {
+        let rule = format!("from {{transform:rotate3d(0,0,{from},91deg)}} to {{transform:rotate3d(0,0,{to},91deg)}}");
+        let style = sample(&rule, 0.5);
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+        // The shorter planar arc crosses 180 degrees, mapping X to -X.
+        assert!(
+            (matrix[0] + 1.).abs() < 1e-12 && matrix[1].abs() < 1e-12,
+            "{matrix:?}"
+        );
+    }
+}
+
+#[test]
 fn keyframes_interpolate_distinct_rotation_axes() {
     for (x, y) in [
         ("rotateX(90deg)", "rotateY(90deg)"),
