@@ -409,3 +409,151 @@ fn combined_limits_on_the_normal_stack() {
     assert!(selector(&chain).matches(parent, &dom));
     invalid(&format!("div > {chain}"));
 }
+
+mod strict_list_context {
+    use super::*;
+
+    fn valid(css: &str) -> Vec<Selector> {
+        let parsed = parse_selector_from_str(css).unwrap_or_else(|()| panic!("{css}"));
+        let rule = crate::parse_single_rule(&format!("{css} {{ color:red }}")).unwrap();
+        assert_eq!(parsed, rule.selectors, "{css}");
+        assert_eq!(rule.selector_text, css);
+        parsed
+    }
+
+    #[test]
+    fn list_and_compound_grammar() {
+        for (name, expected) in [
+            ("nth-child", NthDirection::FromStart),
+            ("nth-last-child", NthDirection::FromEnd),
+        ] {
+            let parsed = valid(&format!(".a, :{name}(2 of .x, #y)::before"));
+            assert_eq!(parsed.len(), 2);
+            assert_eq!(parsed[0], selector(".a"));
+            assert_eq!(parsed[0].specificity, spec(0, 1, 0));
+            assert_eq!(parsed[1].specificity, spec(1, 1, 1));
+            assert_eq!(parsed[1].pseudo_element, Some(PseudoElement::Before));
+            let [SelectorComponent::NthChild {
+                direction,
+                formula,
+                filter: Some(list),
+            }] = parsed[1].components.as_slice()
+            else {
+                panic!("{parsed:?}");
+            };
+            assert_eq!(*direction, expected);
+            assert_eq!(*formula, AnPlusB { a: 0, b: 2 });
+            assert_eq!(list, &[selector(".x"), selector("#y")]);
+
+            let nested = valid(&format!(":not(:{name}(1 of div > :not(.x)))"));
+            assert_eq!(nested[0].specificity, spec(0, 2, 1));
+            for pseudo in ["::before", ":after", "slot::slotted(*)"] {
+                for prefix in ["", "div ", "div > "] {
+                    invalid(&format!(":{name}(1 of {prefix}{pseudo})"));
+                }
+                for wrapper in ["not", "host"] {
+                    invalid(&format!(":{wrapper}({pseudo})"));
+                }
+            }
+            for bad in [
+                "",
+                ".x:unknown",
+                ".x >",
+                "[a=b tail]",
+                ".x junk()",
+                "::slotted(*).tail",
+                ":host(.x .y)",
+                ":nth-of-type(2 of .x)",
+                ":x-unknown(.hit)",
+            ] {
+                for css in [
+                    format!("{bad},.a"),
+                    format!(".a,{bad},.b"),
+                    format!(".a,{bad}"),
+                ] {
+                    invalid(&css);
+                    invalid(&format!(":{name}(1 of {css})"));
+                }
+            }
+        }
+        let leaf = valid("::slotted(:not(.x))::after");
+        assert_eq!(leaf[0].specificity, spec(0, 1, 2));
+        assert_eq!(leaf[0].pseudo_element, Some(PseudoElement::After));
+        assert_eq!(valid("::before, :after, slot::slotted(*)").len(), 3);
+        invalid(":not(:not(.x))");
+    }
+
+    #[test]
+    fn charge_boundaries() {
+        let full = ".x".repeat(511);
+        assert_eq!(valid(&format!("{full},{full}")).len(), 2);
+        invalid(&format!("{full}.x,{full}"));
+        invalid(&format!("{full},{full}.x"));
+        for (n, suffix) in [
+            (509, " div"),
+            (509, ">div"),
+            (509, "::slotted(*)::before"),
+            (510, "::before"),
+        ] {
+            let css = format!("{}{suffix}", ".x".repeat(n));
+            valid(&css);
+            invalid(&format!(".x{css}"));
+        }
+        for name in NAMES {
+            let branches = vec!["*"; 510].join(",");
+            let css = format!(":{name}(1 of {branches})");
+            assert_eq!(valid(&format!("{css},{css}")).len(), 2);
+            invalid(&format!(".x{css}"));
+            invalid(&format!(":{name}(1 of {branches},*)"));
+        }
+    }
+
+    fn hosts(depth: usize) -> String {
+        format!("{}.x{}", ":host(".repeat(depth), ")".repeat(depth))
+    }
+
+    #[test]
+    fn sibling_paths() {
+        valid(&hosts(16).repeat(2));
+        for name in NAMES {
+            let pair = |a: &str, b: &str| format!(":{name}(1 of {a},{b})");
+            let good = hosts(15);
+            let bad = hosts(16);
+            valid(&pair(&good, &good));
+            invalid(&pair(&good, &bad));
+            invalid(&pair(&bad, &good));
+            let left = ":nth-child(1 of :nth-child(1))";
+            let right = ":nth-last-child(1 of .x)";
+            valid(&pair(left, right));
+            let extra = ":nth-child(1 of :not(:nth-child(1 of .x)))";
+            invalid(&pair(extra, right));
+            invalid(&pair(left, extra));
+        }
+    }
+
+    #[test]
+    fn rule_recovery() {
+        let sheet = |middle: &str| {
+            crate::parse_stylesheet(
+                &format!(".first {{color:red}}  {middle}  {{color:blue}} .last {{color:green}}"),
+                crate::Origin::Author,
+            )
+        };
+        let reference = sheet(".middle");
+        assert_eq!(reference.rules.len(), 3);
+        let good = ".a, :nth-child(2 of .x, #y)::before";
+        let kept = sheet(good);
+        assert_eq!(kept.rules.len(), 3);
+        assert_eq!(kept.rules[1].selector_text, good);
+        assert_eq!(kept.rules[1].selectors, valid(good));
+        for bad in [".x,:unknown".to_owned(), hosts(17), ".x".repeat(512)] {
+            let parsed = sheet(&bad);
+            assert_eq!(parsed.rules.len(), 2, "{bad}");
+            for (rule, index) in parsed.rules.iter().zip([0, 2]) {
+                let control = &reference.rules[index];
+                assert_eq!(rule.selector_text, control.selector_text);
+                assert_eq!(rule.declarations, control.declarations);
+            }
+        }
+    }
+}
