@@ -49,11 +49,10 @@ use super::test_support::{
 /// Resolution A: a same-turn `history.back(); location.assign(...)` lands on the
 /// **back target**, the navigation drain-and-DISCARDED. The reverse cross-channel
 /// order lands the same way: the VM stages traversals and `location.*` on two
-/// separate channels, so their relative issue order is not observable to the drain,
-/// and **the traversal wins in both orders under the spec too** (§7.4.2.2 step 20's
-/// "aborting other ongoing navigations" aborts *navigations*, not the traversal).
+/// separate channels, so their relative issue order is not observable to the drain.
+/// Under HTML, the queue order below determines which entry the traversal reaches.
 ///
-/// ⚠ *Wins the landing*, but elidex still **loses an entry the spec keeps — in BOTH
+/// ⚠ elidex **loses an entry the spec keeps — in BOTH
 /// orders.** (Corrected 2026-07-26; an earlier revision of this note claimed the
 /// fragment entry is appended *synchronously* and that order 1 yields 2 entries. Both
 /// were wrong, and the first contradicted the §7.4.1.3 quote on the

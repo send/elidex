@@ -10,9 +10,9 @@ use super::InteractiveState;
 /// primitive, parameterized over the two consumers (a fresh fragment navigation
 /// vs a same-document traversal); NOT a fork.
 enum AppSameDocStep {
-    /// A fresh fragment navigation (WHATWG HTML §7.4.2.3.3): push/replace per the
-    /// nav-type (or replace for a URL equal to the active entry's, §7.4.2.2 step
-    /// 14.1); popstate `state = null`; scroll resolved from the target fragment.
+    /// A fresh fragment navigation (HTML §7.4.2.3.3). App mode replaces an
+    /// identical URL and otherwise follows the navigation type. The target
+    /// fragment determines the scroll position and popstate carries null state.
     FragmentNav(NavigationType),
     /// A same-document traversal (§7.4.6.2 step 7.4): commit the cursor to the
     /// peeked target; popstate `state` = the target entry's serialized state (the
@@ -137,12 +137,13 @@ impl App {
             .pipeline
             .runtime
             .set_current_url(Some(target.clone()));
-        // Move the session-history cursor. A FRESH fragment nav to the URL the
-        // active entry ALREADY has (incl. fragment) REPLACES it regardless of
-        // nav-type — §7.4.2.2 step 14.1 resolves `historyHandling` to "replace" for
-        // an equal URL here (so re-navigating to the current `#id` does not grow
-        // `history.length`); otherwise honor push-vs-replace (`Reload` is excluded
-        // by the caller — fail loud). A TRAVERSAL commits the peeked target entry.
+        // For fresh fragment navigations, app mode replaces on URL equality
+        // (including the fragment) regardless of nav_type. Otherwise it follows
+        // nav_type. A traversal commits the peeked entry.
+        // HTML §7.4.2.2 step 14.1 applies only to automatic history handling.
+        // It requires a match with the active document's URL plus either
+        // browser UI involvement or an initiator of the same origin as that
+        // document. An explicit push skips step 14.
         match &step {
             AppSameDocStep::FragmentNav(nav_type) => {
                 // A fragment navigation stays in the CURRENT document → inherit its

@@ -389,8 +389,8 @@ pub(super) fn handle_navigate(
 /// source. One primitive, incrementally parameterized — NOT a fork
 /// (One-issue-one-way).
 enum SameDocStep {
-    /// A fresh fragment navigation: push the entry (or replace it for a URL equal
-    /// to the active entry's, §7.4.2.2 step 14.1); popstate `state = null`
+    /// For a fresh fragment navigation, content mode replaces an identical
+    /// URL and otherwise pushes. Popstate carries null state
     /// (§7.4.2.3.3 step 12.1 for push); scroll resolved from the target fragment against
     /// the live (un-rebuilt) layout (§7.4.6.4).
     FragmentNav,
@@ -431,12 +431,12 @@ fn same_document_step(
     // `document.URL`). No `load_document`, no pipeline rebuild.
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
-    // Move the session-history cursor. A FRESH fragment nav to the URL the active
-    // entry ALREADY has (including the fragment) REPLACES it — §7.4.2.2 step 14.1
-    // resolves `historyHandling` to "replace" for an equal URL here, so
-    // `location.href = location.href` / re-clicking the current `#id` does not
-    // grow `history.length`; a changed/added fragment pushes. A TRAVERSAL commits
-    // the already-existing peeked target entry (`commit_index`) — no push/replace.
+    // For fresh fragment navigations, content mode replaces on URL equality
+    // (including the fragment) and otherwise pushes. A traversal commits the
+    // peeked entry. HTML §7.4.2.2 step 14.1 applies only to automatic history
+    // handling. It requires a match with the active document's URL plus either
+    // browser UI involvement or an initiator of the same origin as that
+    // document. An explicit push skips step 14.
     match &step {
         SameDocStep::FragmentNav => {
             // A fragment navigation stays in the CURRENT document, so it inherits
