@@ -1,0 +1,233 @@
+"""Tests for review_context_check.py (runs in the `tools` job). Offline: every repo is a temp git repo built here
+(the "origin" is a local bare repo), and the PM's slot tool is a scripted stand-in. Kept: per check, a positive
+control (the thing is listed) and a negative control (the near miss is not), and exit 2 when a check cannot run.
+Tier (PM 1771 d): (2) -- the tool only pre-counts for a reviewer; a wrong answer cannot hide an engine defect.
+"""
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("rcc_under_test", os.path.join(HERE, "review_context_check.py"))
+R = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(R)
+
+SLOT_TOOL = """\
+import sys
+print("# added slot IDs in x: 1 (open 1, closed 0, pointer 0, unhomed 0)")
+print("#11-fake-slot\\topen\\tsrc/a.rs:1")
+sys.exit(int(open(sys.argv[0] + ".exit").read()))
+"""
+
+
+def lines(n, tag="x"):
+    return "".join(f"{tag}{i}\n" for i in range(n))
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.origin = os.path.join(self.tmp.name, "origin.git")
+        self.repo = os.path.join(self.tmp.name, "repo")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
+        self.g("remote", "add", "origin", self.origin)
+        self.put("src/big.rs", lines(1000))
+        self.put("src/small.rs", lines(10))
+        self.put("src/other.rs", lines(10))
+        self.put("bin.dat", b"\0\1\2\3")
+        self.commit("base")
+        self.g("push", "-q", "origin", "main")
+        self.g("fetch", "-q", "origin")
+        self.g("checkout", "-q", "-b", "work")
+        self.slot_tool = os.path.join(self.tmp.name, "slot.py")
+        with open(self.slot_tool, "w") as f:
+            f.write(SLOT_TOOL)
+        self.set_slot_exit(0)
+
+    def set_slot_exit(self, n):
+        with open(self.slot_tool + ".exit", "w") as f:
+            f.write(str(n))
+
+    def g(self, *a):
+        return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                              check=True, capture_output=True, text=True).stdout
+
+    def put(self, path, data):
+        p = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb" if isinstance(data, bytes) else "w") as f:
+            f.write(data)
+
+    def commit(self, msg):
+        self.g("add", "-A")
+        self.g("commit", "-qm", msg)
+
+    def run_tool(self, *extra):
+        p = subprocess.run([sys.executable, os.path.join(HERE, "review_context_check.py"), "--repo", self.repo,
+                            "--slot-tool", self.slot_tool, *extra], capture_output=True, text=True)
+        return p.returncode, p.stdout
+
+
+class Big(Repo):
+    def test_grown_and_debt_listed_small_and_binary_not(self):
+        self.put("src/big.rs", lines(1000) + lines(60, "y"))  # already >=1000, +60
+        self.put("src/small.rs", lines(1005))                 # crosses 1000
+        self.put("src/other.rs", lines(30))                   # grows, stays small
+        self.put("bin.dat", b"\0\1\2\3\4")
+        self.commit("grow")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
+        self.assertIn("`src/big.rs`: 1000 -> 1060", sec)
+        self.assertIn("`src/small.rs`: 10 -> 1005", sec)
+        self.assertNotIn("other.rs", sec)
+        self.assertNotIn("bin.dat", sec)
+        self.assertIn("already >=1000 lines and net growth >50: 1", sec)
+        self.assertEqual(sec.count("`src/big.rs`"), 2)  # in both lists
+
+    def test_small_growth_of_big_file_and_shrink_not_in_debt(self):
+        self.put("src/big.rs", lines(1000) + lines(50, "y"))  # +50 is not >50
+        self.commit("grow50")
+        _, out = self.run_tool()
+        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
+        self.assertIn("and grew: 1", sec)  # still listed as >=1000 that grew
+        self.assertIn("net growth >50: 0", sec)
+
+    def test_rename_uses_old_path_at_merge_base(self):
+        self.g("mv", "src/big.rs", "src/big2.rs")
+        self.commit("rename only")
+        _, out = self.run_tool()
+        sec = out.split("## 1000-line files")[1].split("## TODO")[0]
+        self.assertIn("and grew: 0", sec)
+
+
+class Todo(Repo):
+    def test_receivers(self):
+        self.put("src/a.rs", textwrap.dedent("""\
+            fn a() {
+                // TODO: bare todo
+                let x = 1;
+                // FIXME handled by #11-some-slot
+                let y = 2;
+                // TODO later
+                // see docs/plans/p.md:42
+                let q = 0;
+                let z = todo!();
+                unimplemented!(); // #11-other-slot
+                let w = 3;
+                // TODOS are not a marker, nor is todo_list
+            }
+            """))
+        self.commit("todos")
+        code, out = self.run_tool()
+        sec = out.split("## TODO")[1].split("## Slot IDs")[0]
+        self.assertIn("`src/a.rs:2`", sec)       # positive: no receiver
+        self.assertNotIn("`src/a.rs:4`", sec)    # negative: same-line slot
+        self.assertNotIn("`src/a.rs:6`", sec)    # negative: adjacent comment line has path:line
+        self.assertIn("`src/a.rs:9`", sec)       # todo! with no receiver (line above is code)
+        self.assertNotIn("`src/a.rs:10`", sec)   # negative: same-line slot
+        self.assertNotIn("`src/a.rs:12`", sec)   # negative: not a marker word
+        self.assertIn("2 added line(s)", sec)
+
+    def test_preexisting_todo_not_listed(self):
+        self.put("src/a.rs", "// TODO old\n")
+        self.commit("old")
+        self.g("push", "-q", "origin", "work:main")
+        self.g("fetch", "-q", "origin")
+        self.put("src/a.rs", "// TODO old\nfn f() {}\n")
+        self.commit("touch")
+        _, out = self.run_tool()
+        self.assertIn("0 added line(s)", out)
+
+
+class Slots(Repo):
+    def setUp(self):
+        super().setUp()
+        self.put("src/a.rs", "// #11-fake-slot\n")
+        self.commit("slot")
+
+    def test_tool_output_included(self):
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertIn("#11-fake-slot\topen\tsrc/a.rs:1", out)
+
+    def test_unhomed_exit_1_is_still_checked(self):
+        self.set_slot_exit(1)
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+
+    def test_missing_tool_is_unchecked_exit_2(self):
+        os.remove(self.slot_tool)
+        code, out = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn("UNCHECKED: slot tool not readable", out)
+        self.assertIn("- slot IDs", out.split("## Unchecked")[1])
+
+    def test_tool_ledger_error_is_unchecked_exit_2(self):
+        self.set_slot_exit(2)
+        code, out = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn("UNCHECKED: slot tool exit 2", out)
+
+
+class Branches(Repo):
+    def other_branch(self, name, path, base="origin/main"):
+        self.g("checkout", "-q", "-b", name, base)
+        self.put(path, "changed\n")
+        self.commit(name)
+        self.g("push", "-q", "origin", name)
+        self.g("checkout", "-q", "work")
+        self.g("branch", "-q", "-D", name)
+
+    def test_overlap_listed_disjoint_and_self_excluded(self):
+        self.other_branch("same-file", "src/small.rs")
+        self.other_branch("elsewhere", "docs/x.md")
+        self.put("src/small.rs", lines(11))
+        self.commit("mine")
+        self.g("push", "-q", "origin", "work")  # own remote branch touches the file too
+        self.g("fetch", "-q", "origin")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        sec = out.split("## Remote branches")[1]
+        self.assertIn("`origin/same-file`: `src/small.rs`", sec)
+        self.assertNotIn("elsewhere", sec)
+        self.assertNotIn("origin/work", sec)
+        self.assertNotIn("origin/main`", sec)
+
+    def test_unrelated_history_branch_is_unchecked(self):
+        self.put("src/small.rs", lines(11))
+        self.commit("mine")
+        self.g("checkout", "-q", "--orphan", "orph")
+        self.g("rm", "-rqf", ".")
+        self.put("src/small.rs", "o\n")
+        self.commit("orph")
+        self.g("push", "-q", "origin", "orph")
+        self.g("checkout", "-q", "work")
+        self.g("fetch", "-q", "origin")
+        code, out = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn("`origin/orph`", out.split("UNCHECKED")[1])
+
+
+class Failure(Repo):
+    def test_bad_base_is_exit_2_never_clean(self):
+        code, out = self.run_tool("--base", "origin/nope")
+        self.assertEqual(code, 2)
+        self.assertIn("## Unchecked", out)
+
+    def test_clean_run_exit_0(self):
+        self.put("src/other.rs", lines(11))
+        self.commit("small")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("UNCHECKED", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
