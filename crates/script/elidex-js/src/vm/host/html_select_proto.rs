@@ -19,8 +19,8 @@
 //! - `type` returns `"select-multiple"` if `multiple` else
 //!   `"select-one"` (HTML §4.10.7).
 //! - `form` resolves via `find_form_ancestor`.
-//! - `labels` empty NodeList stub (label collection algorithm
-//!   pending elidex-form `collect_labels_for` exposure).
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //! - `options` returns an `HTMLCollection` filtered by
 //!   `CollectionFilter::Options` (live across DOM mutation).
 //! - `length` mirrors `options.length`.

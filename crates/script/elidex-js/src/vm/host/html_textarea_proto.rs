@@ -32,7 +32,8 @@
 //! Read-only:
 //! - `type` returns the constant `"textarea"`.
 //! - `form` walks via `find_form_ancestor`.
-//! - `labels` empty NodeList stub (same as `<button>`).
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //!
 //! Selection API mixin (HTML §4.10.20): `selectionStart`,
 //! `selectionEnd`, `selectionDirection`, `select()`,

@@ -91,6 +91,7 @@ fn label_control_returns_null_when_no_for_or_descendant() {
 
 #[test]
 fn label_control_resolves_via_for_attr() {
+    // The first matching ID belongs to a labelable input (HTML §4.10.4).
     let out = run("var l = document.createElement('label'); \
          var i = document.createElement('input'); \
          i.setAttribute('id', 'tg1'); \
@@ -103,6 +104,8 @@ fn label_control_resolves_via_for_attr() {
 
 #[test]
 fn label_control_resolves_via_descendant() {
+    // With no for attribute, HTML §4.10.4 selects the first labelable
+    // descendant. This case does not exercise an unresolved explicit for.
     let out = run("var l = document.createElement('label'); \
          var i = document.createElement('input'); \
          l.appendChild(i); \
@@ -121,6 +124,8 @@ fn label_form_returns_null_without_form_ancestor() {
 
 #[test]
 fn label_form_resolves_via_form_ancestor() {
+    // This form-associated input has no explicit owner, so its nearest
+    // form ancestor is also its form owner (HTML §4.10.4, form getter).
     let out = run("var f = document.createElement('form'); \
          var l = document.createElement('label'); \
          var i = document.createElement('input'); \

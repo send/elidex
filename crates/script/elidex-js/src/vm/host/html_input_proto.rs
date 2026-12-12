@@ -911,6 +911,10 @@ fn native_input_get_form(
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 
+/// HTML §4.10.4 returns null in the Hidden state. A previously returned
+/// list stays live and becomes empty. Leaving Hidden exposes the same
+/// list again. This getter always returns a fresh empty snapshot
+/// (`#11-form-labels-walker`).
 fn native_input_get_labels(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

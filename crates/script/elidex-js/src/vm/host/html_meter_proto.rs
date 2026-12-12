@@ -7,7 +7,8 @@
 //!   `double` IDL.  Defaults: min=0, max=1, value=0.  low / high /
 //!   optimum default to the appropriate clamp (low ≥ min, high ≤ max,
 //!   optimum in \[min,max\]).
-//! - `labels` — empty `NodeList` stub.
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //!
 //! Setters use [`super::idl_coerce::coerce_double_idl_arg`] for WebIDL
 //! §3.2.7 `double` conversion. ToNumber can invoke user code on objects.
