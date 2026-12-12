@@ -497,12 +497,19 @@ pub(crate) fn aligned_above(value: f64, base: f64, step: f64) -> f64 {
 /// or floating-point parsing (numeric states).
 ///
 /// `direction` is `+1.0` for `stepUp` and `-1.0` for `stepDown`.
-/// Returns:
-/// * `Err(StepError::NotSupported)` — step 1 (kind does not apply);
-/// * `Err(StepError::NoAllowedValueStep)` — step 2 (`step="any"`);
-/// * `Ok(())` with the value unchanged — the no-op returns
-///   (steps 3, 4, 10);
-/// * `Ok(())` with the value updated — steps 11–12.
+/// * `Err(StepError::NotSupported)` if the methods do not apply to this
+///   input state (step 1).
+/// * `Err(StepError::NoAllowedValueStep)` if there is no allowed value
+///   step (step 2, e.g. `step="any"`).
+/// * `Ok(())` without assignment if both bounds exist and the minimum
+///   exceeds the maximum (step 3) or their inclusive interval contains
+///   no step-aligned value (step 4). Step 10 also returns without assignment
+///   if the result exceeds the pre-step number for `stepDown` or falls
+///   below it for `stepUp`.
+/// * Two elidex-defined guards also return `Ok(())` without assignment
+///   for a non-finite result or failed date/time serialization.
+/// * Otherwise, steps 11–12 convert the number to a string and assign it.
+///   This returns `Ok(())` even if the string equals the previous value.
 pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Result<(), StepError> {
     // Step 1: stepUp()/stepDown() must apply to the type.  The
     // step-supporting states are the two numeric states plus the five
@@ -569,20 +576,15 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
         return Ok(());
     }
 
-    // The spec works in exact real arithmetic; with `f64` an extreme
-    // `step × n` can overflow to a non-finite value (only reachable for
-    // a pathologically large `step` with an unbounded maximum).  Every
-    // step-supporting value must serialize to a valid string, so never
-    // write a non-finite value — leave the value unchanged.
+    // elidex-defined guard before step 11: skip serialization if the
+    // result is still non-finite after applying the bounds.
     if !value.is_finite() {
         return Ok(());
     }
 
-    // Steps 11–12: convert the number to a string and set the value,
-    // using the type's "convert a number to a string".  For a date/time
-    // type whose number has no valid string representation (a year < 1,
-    // reached by stepping below 0001-…), there is nothing valid to
-    // write, so the step is a no-op.
+    // Step 11 uses the input state's number-to-string conversion.
+    // The elidex-defined return on None skips the step 12 assignment
+    // when the date/time adapter cannot represent the result.
     let serialized = if datetime::is_date_time_kind(state.kind) {
         match datetime::convert_number_to_string(state.kind, value) {
             Some(s) => s,
