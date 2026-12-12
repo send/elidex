@@ -7,6 +7,9 @@ use indexmap::IndexMap;
 
 use elidex_plugin::{DomString, Size, Vector};
 
+mod attribute_key;
+pub use attribute_key::AttributeKey;
+
 /// The HTML tag name of an element (e.g., "div", "span", "a").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagType(pub String);

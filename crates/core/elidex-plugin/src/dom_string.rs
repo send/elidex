@@ -1,19 +1,35 @@
 //! Web IDL DOMString values shared by engine-independent bindings and ECS.
 
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 /// A sequence of UTF-16 code units, including isolated surrogates.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DomString(Storage);
 
 // Every well-formed sequence uses Scalar, including the empty string.
-// Keeping this invariant makes derived equality and hashing independent of
+// Keeping this invariant makes equality and hashing independent of
 // the input path and lets scalar consumers borrow ordinary document text.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Storage {
     Scalar(String),
     Unpaired(Vec<u16>),
+}
+
+// Scalar keys must hash exactly like borrowed str queries. An isolated
+// surrogate has no str representation, so hash its original units instead.
+impl Hash for DomString {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match &self.0 {
+            Storage::Scalar(text) => text.hash(state),
+            Storage::Unpaired(units) => {
+                // Neither a UTF-8 lead byte nor the str hash terminator.
+                state.write_u8(0xfe);
+                units.hash(state);
+            }
+        }
+    }
 }
 
 impl DomString {
