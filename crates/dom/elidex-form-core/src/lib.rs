@@ -346,7 +346,8 @@ pub struct SelectOption {
     pub text: String,
     /// The value attribute or HTML-aware text without image alternatives (§4.10.10).
     pub value: elidex_plugin::DomString,
-    /// Whether the option is disabled.
+    /// Disabledness at initialization, including the parent optgroup's
+    /// disabled attribute (HTML §4.10.10).
     pub disabled: bool,
     /// Snapshot of the optgroup's label attribute, if present. This can
     /// differ from the group name when a legend comes first (HTML §4.10.9).

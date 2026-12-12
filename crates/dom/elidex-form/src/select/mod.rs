@@ -254,6 +254,10 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
             while let Some(oc) = opt_child {
                 if dom.has_tag(oc, "option") {
                     let mut opt = parse_option(dom, oc, group_label.clone());
+                    // HTML §4.10.10 step 2.2: a disabled parent optgroup
+                    // disables this option without setting its attribute.
+                    // The tag checks here omit the HTML namespace check
+                    // made by is_option_disabled (#11-select-value-split-sot).
                     if group_disabled {
                         opt.disabled = true;
                     }
@@ -454,7 +458,9 @@ pub fn navigate_select(state: &mut FormControlState, forward: bool) -> bool {
     let mut idx = current as usize;
     let len = state.options.len();
 
-    // Find next non-disabled option without wrapping.
+    // Skip disabled entries without wrapping. This snapshot can be stale
+    // after an option or optgroup disabled attribute changes, unlike the
+    // live is_option_disabled check (#11-select-value-split-sot).
     loop {
         if forward {
             if idx + 1 >= len {
