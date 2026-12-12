@@ -219,9 +219,10 @@ fn form_check_validity_returns_false_when_a_control_is_invalid() {
 
 #[test]
 fn form_check_validity_fires_invalid_on_each_invalid_control() {
-    // R2 F2 regression — per-control `invalid` event fires for
-    // every invalid candidate, even after the first failure
-    // (HTML §4.10.21.2, static validation step 6).
+    // HTML §4.10.21.2 static steps 3 and 6 collect failures before
+    // firing invalid in tree order. The shared counter checks only the
+    // total. Neither listener changes the other control, so the test
+    // misses #11-form-validation-snapshot-before-invalid-events.
     let out = run("var f = document.createElement('form'); \
          var i1 = document.createElement('input'); i1.required = true; \
          var i2 = document.createElement('input'); i2.required = true; \
@@ -236,6 +237,9 @@ fn form_check_validity_fires_invalid_on_each_invalid_control() {
 
 #[test]
 fn form_report_validity_aliases_check_validity_in_headless_mode() {
+    // HTML §§4.10.3 and 4.10.21.2: interactive and static validation
+    // both fail here. The assertion checks only the booleans and cannot
+    // detect missing interactive reporting (#11-validation-ui).
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); i.required = true; \
          f.appendChild(i); \

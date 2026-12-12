@@ -461,11 +461,9 @@ fn native_check_validity(
             elidex_form::validate_control(&state).is_valid()
         });
     if !valid {
-        // HTML §4.10.21.3 (check validity step 1.1): fire a
-        // synthetic `invalid` event at the element
-        // (cancelable=true, bubbles=false).
-        // Canceling this event has no effect on `checkValidity()`,
-        // which returns false for the failing control.
+        // HTML §4.10.21.3, check validity steps 1.1–1.2: fire a
+        // cancelable invalid event and return false even if canceled.
+        // checkValidity() has no user reporting step.
         let invalid_sid = ctx.vm.well_known.invalid_event;
         let _ = super::event_target_dispatch::dispatch_simple_event(
             ctx,
@@ -483,8 +481,10 @@ fn native_report_validity(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Headless mode — no UA validation popup.  Returns
-    // checkValidity's result (HTML §4.10.21.3).
+    // HTML §4.10.21.3, report validity steps 1.1–1.3: a failing
+    // candidate returns false either way. Only an uncanceled invalid
+    // event requires reporting the problem to the user. Delegation
+    // discards cancellation and skips reporting (#11-validation-ui).
     native_check_validity(ctx, this, args)
 }
 
