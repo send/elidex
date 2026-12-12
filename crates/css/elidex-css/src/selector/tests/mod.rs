@@ -7,6 +7,7 @@ use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
 mod matching;
 mod parse;
 mod specificity;
+mod typed;
 
 fn parse_sel(css: &str) -> Result<Selector, ()> {
     let mut input = ParserInput::new(css);

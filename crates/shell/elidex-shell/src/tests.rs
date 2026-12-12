@@ -724,3 +724,55 @@ fn pipeline_construction_installs_web_storage_manager() {
         "the un-installed build must not have mutated the real manager"
     );
 }
+
+#[test]
+fn pseudo_class_admission_on_initial_style_resolution() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+    let result = build_pipeline_interactive(
+        "<div><span id='probe'>x</span></div>",
+        "* { background-color: white }
+            span:first-child, :x-unknown { background-color: red }
+            span:first-child:not(:x-unknown) { background-color: red }
+            span:first-child { color: blue }",
+    );
+    let span = find_by_id(&result, "span", "probe").unwrap();
+    let style = result.dom.world().get::<&ComputedStyle>(span).unwrap();
+    assert_eq!(style.background_color, CssColor::WHITE);
+    assert_eq!(style.color, CssColor::BLUE);
+}
+
+#[test]
+fn typed_endpoints_keep_parser_local_names_and_namespaces() {
+    use elidex_ecs::Namespace;
+    use elidex_html_parser::{parse_html, parse_strict};
+    let input = "<!doctype html><html><head><title>types</title></head><body><a id='html'></a><section><DIV></DIV><div></div></section><svg><x:a/><a/><x:a/></svg></body></html>";
+    let selectors = [":first-of-type", ":last-of-type", ":only-of-type"]
+        .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
+    for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
+        let dom = &parsed.dom;
+        let html = dom.find_by_id(parsed.document, "html").unwrap();
+        assert_eq!(dom.namespace_of(html), Namespace::Html);
+        assert!(dom.has_tag(html, "a"));
+        let pair = dom.children(dom.query_by_tag("section")[0]);
+        assert_eq!(pair.len(), 2);
+        for (node, expected) in pair
+            .into_iter()
+            .zip([[true, false, false], [false, true, false]])
+        {
+            assert!(dom.has_tag(node, "div"));
+            assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
+        }
+        let svg = dom.query_by_tag("svg")[0];
+        let children = dom.children(svg);
+        assert_eq!(children.len(), 3);
+        for (node, (name, expected)) in children.into_iter().zip([
+            ("x:a", [true, false, false]),
+            ("a", [true, true, true]),
+            ("x:a", [false, true, false]),
+        ]) {
+            assert_eq!(dom.namespace_of(node), Namespace::Svg);
+            assert!(dom.has_tag(node, name));
+            assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
+        }
+    }
+}

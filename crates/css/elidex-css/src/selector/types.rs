@@ -10,6 +10,37 @@ pub enum PseudoElement {
     After,
 }
 
+/// Supported identifier pseudo-classes. Shadow selectors and functional
+/// pseudo-classes have dedicated [`SelectorComponent`] variants.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum PseudoClass {
+    Root,
+    FirstChild,
+    LastChild,
+    OnlyChild,
+    FirstOfType,
+    LastOfType,
+    OnlyOfType,
+    Empty,
+    Hover,
+    Focus,
+    Active,
+    Link,
+    Visited,
+    Disabled,
+    Enabled,
+    Indeterminate,
+    Valid,
+    Invalid,
+    Checked,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
+    Defined,
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -33,7 +64,7 @@ pub enum SelectorComponent {
     /// General sibling combinator (`~`).
     GeneralSibling,
     /// A pseudo-class selector (e.g. `:root`, `:first-child`).
-    PseudoClass(String),
+    PseudoClass(PseudoClass),
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
         name: String,

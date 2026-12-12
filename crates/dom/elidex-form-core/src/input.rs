@@ -143,33 +143,18 @@ pub enum StepError {
     NoAllowedValueStep,
 }
 
-/// Multiplier (in `f64::EPSILON` units) for the "integral multiple of
-/// the allowed value step" test (HTML §4.10.5.4 step 7).  The spec uses
-/// exact real arithmetic; we approximate with `f64` and treat a value as
-/// step-aligned when `(value − base) / step` is within a tolerance of an
-/// integer.
-///
-/// The tolerance must bound the *actual* `f64` error in computing that
-/// ratio, which is dominated by **catastrophic cancellation** in
-/// `value − base` when `|base|` ≫ `|value − base|` (a realistic input:
-/// `min=16 step=0.001 value=16.001` loses ~5500 ULP).  That error scales
-/// with `(|value| + |base|) / |step|`, NOT with `|ratio|` — a tolerance
-/// proportional to `|ratio|` alone (any fixed ULP multiple) wrongly
-/// rejects such aligned values, making `stepUp()` a no-op.  See
-/// [`is_step_aligned`].
+/// Scale the error estimate in [`align_tolerance`] by four machine
+/// epsilons. A small difference between large operands can magnify
+/// their representation errors relative to the step size. For example,
+/// `(16.001 - 16) / 0.001` in binary64 is slightly greater than one.
 const STEP_ALIGN_TOLERANCE_ULPS: f64 = 4.0 * f64::EPSILON;
 
-/// Hard cap (in step units) on the alignment tolerance, strictly below
-/// ½ a step, so a value ≈½ step off the grid always snaps regardless of
-/// magnitude.
-///
-/// At astronomical magnitudes the cancellation-aware tolerance exceeds a
-/// representable fractional offset (e.g. `step=1 value=2.8e14+0.125`),
-/// so f64 cannot decide alignment as exactly as the spec's real
-/// arithmetic — fully resolving that needs decimal arithmetic (à la
+/// Cap the tolerance in step units. A computed half-step offset always
+/// fails the alignment test. A quarter-step offset can pass when the
+/// tolerance reaches this cap, violating HTML §4.10.5.3.8.
+/// Further work on exact arithmetic (the original comparison was to
 /// Blink's `Decimal`), tracked at defer slot
-/// `#11-input-number-decimal-precision`.  The cap keeps the failure mode
-/// bounded (never accept a ≈½-step-off value) rather than unbounded.
+/// `#11-input-number-decimal-precision`, covers this defect.
 const STEP_ALIGN_MAX_TOLERANCE: f64 = 0.25;
 
 /// HTML "rules for parsing floating-point number values"
@@ -358,20 +343,12 @@ fn convert_attr_to_number(kind: FormControlKind, s: &str) -> Option<f64> {
     }
 }
 
-/// HTML "allowed value step" (§4.10.5.3.8 "The `step` attribute") =
-/// the `step` attribute value (or the type's default step) multiplied
-/// by the type's step scale factor (§4.10.5.1.x).
-///
-/// The `step` attribute is **always** a valid floating-point number —
-/// even for the date/time states, where it counts days / months /
-/// weeks / seconds — so it is parsed with the floating-point rules and
-/// then scaled into the type's number space (ms, or month counts).
-///
-/// Returns `None` when there is **no** allowed value step (the
-/// `step="any"` case, HTML §4.10.5.4 step 2 → `InvalidStateError`).
-/// Absent / unparseable / zero / negative all fall back to the type's
-/// default step.  (For number/range the scale is `1` and the default
-/// step is `1`, so this reduces to the historical behavior.)
+/// HTML §4.10.5.3.8 allowed value step for states where `step` applies.
+/// An ASCII case-insensitive match for `any` gives no allowed step
+/// (`None`). Otherwise use the parsed positive number, falling back to
+/// the state's default step if the attribute is absent, parsing fails
+/// or the result is nonpositive. Multiply either choice by the state's
+/// step scale factor.
 pub(crate) fn allowed_value_step(state: &FormControlState) -> Option<f64> {
     let scale = datetime::step_scale_factor(state.kind);
     let default = datetime::type_default_step(state.kind) * scale;
@@ -480,12 +457,14 @@ fn grid_index(value: f64, base: f64, step: f64) -> f64 {
     }
 }
 
-/// Largest step-aligned value `≤ value`.
+/// Floor the possibly rounded [`grid_index`]. Its precision defect can
+/// put the result above `value` (#11-input-number-decimal-precision).
 pub(crate) fn aligned_below(value: f64, base: f64, step: f64) -> f64 {
     base + grid_index(value, base, step).floor() * step
 }
 
-/// Smallest step-aligned value `≥ value`.
+/// Take the ceiling of the possibly rounded [`grid_index`]. Its precision
+/// defect can put the result below `value` (#11-input-number-decimal-precision).
 pub(crate) fn aligned_above(value: f64, base: f64, step: f64) -> f64 {
     base + grid_index(value, base, step).ceil() * step
 }

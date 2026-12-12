@@ -436,6 +436,8 @@ fn is_submittable_kinds() {
     assert!(FormControlKind::TextInput.is_submittable());
     assert!(FormControlKind::Hidden.is_submittable());
     assert!(FormControlKind::Select.is_submittable());
+    // These three exclusions record the current filter. HTML §4.10.2
+    // includes buttons (#11-constraint-validation-candidate-coverage).
     assert!(!FormControlKind::SubmitButton.is_submittable());
     assert!(!FormControlKind::ResetButton.is_submittable());
     assert!(!FormControlKind::Button.is_submittable());

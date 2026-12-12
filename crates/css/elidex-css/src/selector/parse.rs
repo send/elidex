@@ -2,7 +2,7 @@
 
 use cssparser::{Parser, Token};
 
-use super::types::{AttributeMatcher, PseudoElement, SelectorComponent, Specificity};
+use super::types::{AttributeMatcher, PseudoClass, PseudoElement, SelectorComponent, Specificity};
 use super::Selector;
 
 /// Maximum number of components in a single selector to prevent abuse via
@@ -254,6 +254,38 @@ fn adjacent_ident<'a>(input: &'a mut Parser) -> Result<&'a str, ()> {
     }
 }
 
+// Selectors 4 §3.9: unsupported names invalidate the selector list.
+// Reject them here so neither a sibling selector nor negation can hide one.
+fn parse_pseudo_class(lower_name: &str) -> Result<PseudoClass, ()> {
+    match lower_name {
+        "root" => Ok(PseudoClass::Root),
+        "first-child" => Ok(PseudoClass::FirstChild),
+        "last-child" => Ok(PseudoClass::LastChild),
+        "only-child" => Ok(PseudoClass::OnlyChild),
+        "first-of-type" => Ok(PseudoClass::FirstOfType),
+        "last-of-type" => Ok(PseudoClass::LastOfType),
+        "only-of-type" => Ok(PseudoClass::OnlyOfType),
+        "empty" => Ok(PseudoClass::Empty),
+        "hover" => Ok(PseudoClass::Hover),
+        "focus" => Ok(PseudoClass::Focus),
+        "active" => Ok(PseudoClass::Active),
+        "link" => Ok(PseudoClass::Link),
+        "visited" => Ok(PseudoClass::Visited),
+        "disabled" => Ok(PseudoClass::Disabled),
+        "enabled" => Ok(PseudoClass::Enabled),
+        "indeterminate" => Ok(PseudoClass::Indeterminate),
+        "valid" => Ok(PseudoClass::Valid),
+        "invalid" => Ok(PseudoClass::Invalid),
+        "checked" => Ok(PseudoClass::Checked),
+        "required" => Ok(PseudoClass::Required),
+        "optional" => Ok(PseudoClass::Optional),
+        "read-only" => Ok(PseudoClass::ReadOnly),
+        "read-write" => Ok(PseudoClass::ReadWrite),
+        "defined" => Ok(PseudoClass::Defined),
+        _ => Err(()),
+    }
+}
+
 /// Parse a pseudo-class, functional pseudo-class (`:not()`), or pseudo-element.
 ///
 /// Slotted leaf compounds accept ordinary negation. Inner compounds exclude pseudo-elements.
@@ -410,7 +442,8 @@ fn parse_pseudo(
             }
         }
 
-        components.push(SelectorComponent::PseudoClass(pseudo_name));
+        let pseudo = parse_pseudo_class(&pseudo_name)?;
+        components.push(SelectorComponent::PseudoClass(pseudo));
         specificity.class = specificity.class.saturating_add(1);
     }
     Ok(())

@@ -422,6 +422,48 @@ mod tests {
     }
 
     #[test]
+    fn pseudo_class_admission_precedes_dom_traversal() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let span = query_selector_all(doc, "span", &dom).unwrap()[0];
+        assert_eq!(
+            query_selector_all(doc, "span:first-child:not(.absent)", &dom).unwrap(),
+            [span]
+        );
+        assert!(query_selector_all(doc, "span:first-child:not(span)", &dom)
+            .unwrap()
+            .is_empty());
+        let mut session = SessionCore::new();
+        for selector in [
+            "span:first-child, :x-unknown",
+            "span:first-child:not(:x-unknown)",
+            ":x-unknown, span:first-child",
+            "span.probe:x-unknown",
+        ] {
+            let args = [JsValue::String(selector.into())];
+            for result in [
+                Matches.invoke(span, &args, &mut session, &mut dom),
+                Closest.invoke(span, &args, &mut session, &mut dom),
+                QuerySelector.invoke(doc, &args, &mut session, &mut dom),
+                QuerySelector.invoke(span, &args, &mut session, &mut dom),
+            ] {
+                assert_eq!(
+                    result.unwrap_err().kind,
+                    DomApiErrorKind::SyntaxError,
+                    "{selector}"
+                );
+            }
+            for root in [doc, span] {
+                assert_eq!(
+                    query_selector_all(root, selector, &dom).unwrap_err().kind,
+                    DomApiErrorKind::SyntaxError,
+                    "{selector}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn query_selector_by_tag() {
         let (mut dom, doc) = setup_dom();
         let mut session = SessionCore::new();

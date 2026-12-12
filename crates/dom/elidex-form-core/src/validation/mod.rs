@@ -9,14 +9,12 @@ use crate::input::{
 };
 use crate::{FormControlKind, FormControlState};
 
-/// HTML §4.10.21.1 "candidate for constraint validation" predicate
-/// — a form control is considered a candidate when it is
-/// submittable, not disabled, not `<input type=hidden>`, not
-/// readonly (when `readonly` applies to the control kind), and not
-/// a descendant of a disabled `<fieldset>`.  Used by ValidityState
-/// accessors and `checkValidity()` to bypass the validation
-/// algorithm for barred controls (whose stored bits stay at their
-/// initialised all-false values per the spec).
+/// HTML §4.10.21.1 makes submittable elements candidates unless barred.
+/// This predicate drives willValidate and the checks in §§4.10.21.2–3.
+/// It excludes submit buttons and misses the datalist ancestor rule
+/// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
+/// A disabled control can still have a custom error. Using this gate for
+/// ValidityState getters hides it (#11-validity-state-barred-controls-report-defaults).
 #[must_use]
 pub fn is_constraint_validation_candidate(
     state: &FormControlState,
@@ -104,7 +102,7 @@ impl ValidityState {
 pub fn validate_control(state: &FormControlState) -> ValidityState {
     let mut validity = ValidityState::default();
 
-    // Buttons don't have validation constraints.
+    // Check kind-specific constraints before the shared custom error check.
     match state.kind {
         FormControlKind::TextInput
         | FormControlKind::Password
@@ -124,19 +122,11 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_text_constraints(&mut validity, state);
             check_url_type(&mut validity, state);
         }
-        // The numeric Number state and the five date/time value-mode states
-        // (date, datetime-local, time, week, month) share ONE
-        // constraint-validation algorithm — they differ only in the per-type
-        // "convert a string to a number" hidden inside the canonical helpers,
-        // so they converge onto a single arm (One-issue-one-way) rather than
-        // two arms kept in sync.  Each check reads the value through the
-        // canonical `convert_value_to_number` / `minimum` / `maximum` /
-        // `allowed_value_step` / `step_base` / `is_step_aligned` helpers —
-        // the same grid `apply_step` (§4.10.5.4) snaps to, so a value
-        // `stepUp` produces can never report `stepMismatch` (one tolerance,
-        // one grid).  Bits: `valueMissing` §4.10.5.3.4, `badInput`
-        // §4.10.21.1, `rangeUnderflow`/`rangeOverflow` §4.10.5.3.7,
-        // `stepMismatch` §4.10.5.3.8.
+        // Number and the five date/time states use the same checks with
+        // type-specific numeric conversions. Validation tests the stored
+        // value. It shares the step base and alignment predicate with
+        // apply_step, including the precision defect described in check_step
+        // (#11-input-number-decimal-precision).
         FormControlKind::Number
         | FormControlKind::Date
         | FormControlKind::DatetimeLocal
@@ -152,28 +142,14 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_required_checked(&mut validity, state);
         }
         FormControlKind::Range => {
-            // Range has no `required` (it always has a value, defaulting to the
-            // midpoint) and no `badInput` (its slider UI cannot describe a
-            // non-float — HTML §4.10.5.1.13).  But `rangeUnderflow` /
-            // `rangeOverflow` / `stepMismatch` ARE evaluated on the stored
-            // value: the spec's structural conformance for range comes from the
-            // UA *correcting* the value (clamp to [min,max], snap to step) via
-            // value sanitization, now wired at the write layer
-            // ([`crate::input::sanitize_value`]).  Validity is still computed
-            // *honestly on the actual stored value* rather than assuming the
-            // clamp — a stored out-of-range value no longer occurs through the
-            // sanitized write paths, but assuming it can't (reporting `valid`
-            // for a hypothetical stored `value=150`) would be a read of
-            // unmodelled lifecycle state, and inconsistent with how the numeric
-            // and date/time states surface a non-conforming value.
+            // Range writes attempt to correct underflow, overflow and step
+            // mismatch (HTML §4.10.5.1.13). Check the stored value against
+            // the bounds and step grid without repeating those corrections.
             check_range(&mut validity, state);
             check_step(&mut validity, state);
         }
-        // Kinds with no value-based constraint validation (only a central
-        // `customError` can apply): Color always has a value (default
-        // #000000) → never value-missing; File's required check is over
-        // selected files, not the value string (deferred); the buttons /
-        // Output / Meter / Progress / Hidden have no validity.
+        // No value checks here. File's required check depends on selected
+        // files and is deferred. The custom message check below still runs.
         FormControlKind::SubmitButton
         | FormControlKind::ResetButton
         | FormControlKind::Button
@@ -185,7 +161,7 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
         | FormControlKind::Progress => {}
     }
 
-    // HTML §4.10.21.3: a nonempty custom validity message sets customError.
+    // HTML §§4.10.21.1 and 4.10.21.3: a nonempty message sets customError.
     // valid is true only when all ten error flags are false. Clearing the
     // message therefore leaves the control invalid if another flag is set.
     if let Some(msg) = state.custom_validity_message.as_deref() {
@@ -209,6 +185,9 @@ fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState
 }
 
 fn check_required(validity: &mut ValidityState, state: &FormControlState) {
+    // For inputs in value mode, HTML §4.10.5.3.4 also requires mutability.
+    // Disabled inputs are immutable (§4.10.5). This check alone would report
+    // them missing (#11-validity-state-barred-controls-report-defaults).
     if state.required && state.value.is_empty() {
         tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;

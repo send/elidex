@@ -4,12 +4,9 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Date/time constraint validation (`#11-input-date-validity`): the five
-// date/time value-mode states converge onto the SAME kind-agnostic
-// `check_bad_input` / `check_range` / `check_step` helpers as number/range,
-// reading the value through the canonical `convert_value_to_number` /
-// `minimum` / `maximum` / `allowed_value_step` / `step_base` /
-// `is_step_aligned` (HTML §4.10.21 constraint validation).
+// Date/time constraint validation (`#11-input-date-validity`). These states
+// share range and step checks with Number and Range. The step check reads
+// the stored value and uses the step base from HTML §4.10.5.3.8.
 // ---------------------------------------------------------------------------
 
 /// Build a date/time `<input>` state directly (bypassing element parsing)
@@ -194,11 +191,11 @@ fn far_future_date_step_no_false_mismatch() {
 
 #[test]
 fn step_up_result_never_step_mismatch() {
-    // The convergence guard (plan §7): a value produced by `apply_step`
-    // (§4.10.5.4) is NEVER `stepMismatch`, because validation snaps to the
-    // SAME grid with the SAME cancellation-aware tolerance.  Exercise a few
-    // types/steps/start values, including off-grid starts (which `apply_step`
-    // snaps onto the grid).
+    // In these seven cases, one stepUp() should leave no step mismatch.
+    // For stepUp(), HTML §4.10.5.4 step 7 moves an off-grid value to the next higher
+    // grid point. Validation (§4.10.5.3.8) checks the resulting value
+    // without moving it. Both paths use is_step_aligned, whose tolerance
+    // can hide a mismatch (#11-input-number-decimal-precision).
     let cases: &[(FormControlKind, &str, Option<&str>, Option<&str>)] = &[
         (FormControlKind::Number, "7", None, Some("5")),
         (
@@ -220,7 +217,6 @@ fn step_up_result_never_step_mismatch() {
     ];
     for &(kind, value, min, step) in cases {
         let mut state = datetime_state(kind, value, min, None, step);
-        // Step up once; the result must validate without a step mismatch.
         crate::apply_step(&mut state, 1.0, 1.0).expect("step applies to these kinds");
         let v = validate_control(&state);
         assert!(
@@ -248,16 +244,9 @@ fn number_step_cancellation_not_mismatch() {
 
 #[test]
 fn range_validation_on_unsanitized_value() {
-    // Range has no `required`/`badInput`, but `rangeUnderflow`/`Overflow`/
-    // `stepMismatch` ARE evaluated on the stored value.  Validity is computed
-    // honestly on the actual stored value rather than assuming a clamp.  The
-    // §4.10.5.1.13 value-sanitization clamp/snap is now wired at the write
-    // layer (`input::sanitize_value`), so an out-of-range / off-step stored
-    // value no longer *occurs* in practice — every value-establishment site
-    // sanitizes first.  These cases construct `FormControlState` by direct
-    // field literal (bypassing the setters) precisely to exercise
-    // `validate_control` in isolation on a value the write-chokepoint would
-    // otherwise prevent; the validity logic stays honest regardless.
+    // Construct Range states directly to bypass the write-time corrections
+    // in HTML §4.10.5.1.13. Validation checks the stored value against the
+    // bounds and step grid without clamping or rounding it.
     let range = |value: &str, min: Option<&str>, max: Option<&str>, step: Option<&str>| {
         validate_control(&FormControlState {
             kind: FormControlKind::Range,

@@ -639,11 +639,10 @@ fn input_step_up_non_finite_n_is_treated_as_zero() {
 
 #[test]
 fn input_step_up_uses_fresh_value_attribute_as_step_base_when_dirty() {
-    // HTML §4.10.5.3.8 step base = the `value` content attribute (when
-    // no `min`).  After the input is dirty, a later `setAttribute(value)`
-    // must still update the step base: value 5 on a base-2 / step-10 grid
-    // ({2,12,22,…}) snaps up to 12, not 10 (which a stale base-0 grid
-    // would give).  Regression for Codex PR#344 P2.
+    // HTML §4.10.5.3.8: with no min here, the convertible value
+    // attribute supplies the base even though the live value is dirty.
+    // The new base 2 puts the next point above 5 at 12. A stale
+    // base of zero would give 10.
     let out = run("var i = document.createElement('input'); \
          i.type = 'number'; \
          i.value = '5'; \

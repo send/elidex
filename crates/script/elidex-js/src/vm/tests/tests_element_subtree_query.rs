@@ -212,3 +212,61 @@ fn element_query_selector_relative_combinator_syntax() {
     }
     vm.unbind();
 }
+
+#[test]
+fn pseudo_class_admission_through_script() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    build_fixture(&mut vm);
+    vm.eval("span.setAttribute('class', 'probe'); document.appendChild(section);")
+        .unwrap();
+    for selector in [
+        "span:first-child, :x-unknown",
+        "span:first-child:not(:x-unknown)",
+        ":x-unknown, span:first-child",
+        "span.probe:x-unknown",
+        "span:only-of-type, :x-unknown",
+        "span:only-of-type:not(:x-unknown)",
+    ] {
+        for method in [
+            "span.matches",
+            "span.closest",
+            "document.querySelector",
+            "document.querySelectorAll",
+            "span.querySelector",
+            "span.querySelectorAll",
+        ] {
+            let script = format!(
+                "(() => {{
+                try {{ return String({method}('{selector}')); }}
+                catch (e) {{ return e instanceof DOMException ? e.name : 'wrong exception'; }}
+            }})()"
+            );
+            let actual = eval_str(&mut vm, &script);
+            assert_eq!(actual, "SyntaxError", "{method}({selector})");
+        }
+    }
+    for (selector, matches) in [
+        ("span:first-child", true),
+        ("span:only-of-type", true),
+        ("span:only-of-type:not(.absent)", true),
+        ("span:first-child:not(.absent)", true),
+        ("span:first-child:not(.probe)", false),
+    ] {
+        let script = format!(
+            "(() => {{
+            const s = '{selector}';
+            const expected = {matches} ? span : null;
+            const list = document.querySelectorAll(s);
+            return String(span.matches(s) === {matches} && span.closest(s) === expected &&
+                document.querySelector(s) === expected &&
+                list.length === ({matches} ? 1 : 0) && (!{matches} || list[0] === span));
+        }})()"
+        );
+        assert_eq!(eval_str(&mut vm, &script), "true", "{selector}");
+    }
+    vm.unbind();
+}

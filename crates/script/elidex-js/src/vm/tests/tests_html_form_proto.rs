@@ -245,10 +245,9 @@ fn form_report_validity_aliases_check_validity_in_headless_mode() {
 
 #[test]
 fn form_check_validity_skips_controls_in_disabled_fieldset() {
-    // R7 F2 regression — controls inside a disabled `<fieldset>`
-    // are barred from constraint validation per HTML §4.10.19.5.
-    // The form-level checkValidity must skip them: `invalid` event
-    // does not fire and the form aggregates as valid.
+    // This input is outside the disabled fieldset's first legend
+    // exemption (HTML §4.10.19.5). Static validation skips it at
+    // §4.10.21.2 step 3.1, so no invalid event fires.
     let out = run("var f = document.createElement('form'); \
          var fs = document.createElement('fieldset'); fs.disabled = true; \
          var i = document.createElement('input'); i.required = true; \

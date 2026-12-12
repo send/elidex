@@ -3,13 +3,10 @@
 //! [`FormControlState::value`] into the shape the spec requires
 //! (strip-newlines / trim / clamp / snap / empty-on-invalid).
 //!
-//! Split out of `input.rs` to keep that module under the 1000-line
-//! convention.  The step-grid primitives (`minimum`/`maximum`/`step_base`
-//! /`allowed_value_step`/`is_step_aligned`/`aligned_below`/`aligned_above`
-//! and `parse_valid_floating_point`) live in [`crate::input`] and are
-//! shared with [`crate::input::apply_step`] so sanitization,
-//! stepUp/stepDown, and constraint validation agree (the #344
-//! cancellation-aware tolerance).
+//! Range correction, stepping and validation share the alignment
+//! predicate in [`crate::input`]. Its tolerance can hide a mismatch
+//! (#11-input-number-decimal-precision). Only the first two can change
+//! the value.
 
 use elidex_plugin::{CssColor, DomString};
 
@@ -60,27 +57,19 @@ fn sanitize_email_list(s: &DomString) -> DomString {
     DomString::from_units(result)
 }
 
-/// §4.10.5.1.13 Range-state value sanitization.  Returns the new value
-/// string, or `None` when the value is already a valid, in-range,
-/// step-aligned floating-point number (kept verbatim — the spec only
-/// rewrites the value when a sanitization rule fires).
+/// HTML §4.10.5.1.13 Range sanitization and correction. Replace invalid
+/// input with the default (the midpoint, or the minimum for reversed
+/// bounds). Correct underflow and, for ordered bounds, overflow.
 ///
-/// An invalid value becomes the best representation of the default value
-/// (the midpoint of `[min, max]`, or `min` when `max < min`).  A valid
-/// value is then clamped into `[min, max]` and, on a step mismatch,
-/// rounded to the nearest in-range step (ties round toward positive
-/// infinity per the spec).  The step grid math is shared with
-/// [`crate::input::apply_step`] (the #344 cancellation-aware tolerance)
-/// so sanitization, stepUp/stepDown, and constraint validation agree.
+/// On a mismatch, choose the nearest aligned value at or above the
+/// minimum and, for ordered bounds, at or below the maximum, if one
+/// exists. Break ties upward. Return `None` when the computed number
+/// equals the parsed input, even if the tolerance hid a mismatch.
 fn sanitize_range(state: &FormControlState) -> Option<String> {
     let min = minimum(state).unwrap_or(0.0);
     let max = maximum(state).unwrap_or(100.0);
-    // Value sanitization step 1: an invalid float becomes the best
-    // representation of the default value (midpoint of [min, max], or min
-    // when max < min).  The underflow/overflow/step-mismatch rules below
-    // then apply to the resulting value REGARDLESS of how it arrived — the
-    // default itself can be off-step and must snap (spec worked example:
-    // min=0 max=100 step=20 value=abc → default 50 → step-mismatch → 60).
+    // Apply the bounds and step rules to the default too. For example,
+    // with min=0, max=100 and step=20, the midpoint 50 rounds up to 60.
     // A grammar-valid value (HTML §2.3.4.3) is interpreted as a number even
     // if its magnitude overflows `f64` (`"1e309"` → +∞, which clamps to max
     // below) — validity is the GRAMMAR, not numeric representability.  A
@@ -125,8 +114,8 @@ fn sanitize_range(state: &FormControlState) -> Option<String> {
                 }
                 (true, false) => below,
                 (false, true) => above,
-                // No in-range step exists (step wider than the range) —
-                // leave the clamped value as-is.
+                // Neither computed candidate passed the bounds check.
+                // Keep the clamped value.
                 (false, false) => value,
             };
         }
