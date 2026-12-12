@@ -136,7 +136,7 @@ pub struct AdoptedContents {
 /// - [`Self::NormalizeMerge`] — fired by `EcsDom::fire_normalize_merge`
 ///   AFTER `prev` has absorbed `merged_child`'s data but BEFORE
 ///   `merged_child` is detached. Source spec: **WHATWG DOM §4.4**
-///   Interface Node `normalize()` steps 6.1–6.4. Firing before detach lets
+///   Interface Node `normalize()` steps 6–9. Firing before detach lets
 ///   consumers migrate boundaries on `merged_child` to
 ///   `(prev, prev_old_len + off)` instead of collapsing via the
 ///   subsequent [`Self::Remove`].
@@ -313,7 +313,7 @@ pub enum MutationEvent<'a> {
     },
 
     /// BEFORE the remove-merged-child step of `Node.normalize()`
-    /// (WHATWG DOM §4.4 Interface Node `normalize()` steps 6.1–6.4) on
+    /// (WHATWG DOM §4.4 Interface Node `normalize()` steps 6–9) on
     /// adjacent Text-node merge.
     ///
     /// **Ordering invariant**: fired AFTER `prev` has absorbed
@@ -322,7 +322,8 @@ pub enum MutationEvent<'a> {
     /// the migration without the subsequent [`Self::Remove`]
     /// collapsing the boundary to `(parent, child_idx)` instead.
     ///
-    /// - `merged_child`: empty/redundant Text node about to be removed.
+    /// - `merged_child`: nonempty Text node about to be removed.
+    ///   Empty Text follows step 1 and fires only `Remove`.
     /// - `prev`: Text node that absorbed `merged_child`'s data
     ///   (`prev`'s `TextContent` already reflects the merged string).
     /// - `prev_old_len_utf16`: UTF-16 length of `prev`'s data BEFORE
@@ -332,7 +333,7 @@ pub enum MutationEvent<'a> {
     /// - `merged_child_index`: pre-removal index of `merged_child` in
     ///   `parent`'s child list, or `None` matched with `parent: None`.
     ///
-    /// Range live-tracking boundary adjustment per §4.4 `normalize()` steps 6.1–6.4:
+    /// Range live-tracking boundary adjustment per §4.4 `normalize()` steps 6–9:
     /// - Boundary on `merged_child` at `off` →
     ///   migrate to `(prev, prev_old_len + off)`.
     /// - Boundary on `parent` at exactly `child_idx` of `merged_child`

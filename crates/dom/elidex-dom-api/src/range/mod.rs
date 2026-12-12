@@ -296,7 +296,7 @@ pub(crate) fn adjust_ranges_for_split_text(
 }
 
 /// Adjust all live ranges when `Node.normalize()` merges `merged_child`
-/// into `prev` (DOM §4.4 normalize() steps 6.1–6.4).
+/// into `prev` (DOM §4.4 normalize() steps 6–9).
 ///
 /// **Ordering invariant** (mirrors
 /// [`MutationEvent::NormalizeMerge`](elidex_ecs::MutationEvent::NormalizeMerge)

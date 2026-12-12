@@ -343,7 +343,7 @@ impl EcsDom {
     }
 
     /// Fire [`MutationEvent::NormalizeMerge`] from a caller in another
-    /// crate.  WHATWG DOM §4.4 Interface Node `normalize()` steps 6.1–6.4.
+    /// crate.  WHATWG DOM §4.4 Interface Node `normalize()` steps 6–9.
     ///
     /// **Caller ordering contract**: MUST be invoked AFTER `prev` has
     /// absorbed `merged_child`'s data but BEFORE `merged_child` is

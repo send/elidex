@@ -474,6 +474,101 @@ mod prefix_trace {
     use elidex_plugin::DomString;
     use std::sync::{Arc, Mutex};
 
+    // DOM §4.4 normalize() step 1 removes an empty Text and continues.
+    // §4.2.3 remove step 3 invokes §5.6 live range pre-remove steps 4–7.
+    // Only a later nonempty follower can then migrate the parent boundary
+    // to the survivor (§4.4 steps 8–9).
+    #[test]
+    fn normalize_empty_text_boundaries_follow_removal_then_optional_merge() {
+        type Points = Vec<((Entity, usize), (Entity, usize))>;
+        type Snapshots = Arc<Mutex<Vec<(Entity, Points)>>>;
+        struct RemovalTrace {
+            bridge: LiveRangeBridge,
+            registry: LiveRangeRegistry,
+            ids: [RangeId; 5],
+            snapshots: Snapshots,
+        }
+        impl MutationDispatcher for RemovalTrace {
+            fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+                self.bridge.handle(event, dom);
+                if let MutationEvent::Remove { node, .. } = *event {
+                    let points = self
+                        .ids
+                        .iter()
+                        .map(|&id| {
+                            self.registry
+                                .with_range(id, dom, |r, _| {
+                                    (
+                                        (r.start_container, r.start_offset),
+                                        (r.end_container, r.end_offset),
+                                    )
+                                })
+                                .unwrap()
+                        })
+                        .collect();
+                    self.snapshots.lock().unwrap().push((node, points));
+                }
+            }
+        }
+
+        for merge in [false, true] {
+            let (mut dom, mut session) = setup();
+            let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+            let first = dom.create_text_ownerless_fixture("A");
+            let empty = dom.create_text_ownerless_fixture("");
+            let next = if merge {
+                dom.create_text_ownerless_fixture("B")
+            } else {
+                dom.create_comment_ownerless_fixture("stop")
+            };
+            for child in [first, empty, next] {
+                assert!(dom.append_child(parent, child));
+            }
+
+            let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+            let ids = [(empty, 0), (parent, 1), (parent, 2), (next, 1), (parent, 3)].map(
+                |(node, offset)| {
+                    registry.register(Range {
+                        start_offset: offset,
+                        end_offset: offset,
+                        ..Range::new(node)
+                    })
+                },
+            );
+            let snapshots = Arc::new(Mutex::new(Vec::new()));
+            dom.set_mutation_dispatcher(Box::new(RemovalTrace {
+                bridge,
+                registry,
+                ids,
+                snapshots: Arc::clone(&snapshots),
+            }));
+            Normalize
+                .invoke(parent, &[], &mut session, &mut dom)
+                .unwrap();
+
+            let collapsed = |points: [(Entity, usize); 5]| -> Points {
+                points.into_iter().map(|point| (point, point)).collect()
+            };
+            let mut expected = vec![(
+                empty,
+                collapsed([
+                    (parent, 1),
+                    (parent, 1),
+                    (parent, 1),
+                    (next, 1),
+                    (parent, 2),
+                ]),
+            )];
+            if merge {
+                expected.push((
+                    next,
+                    collapsed([(first, 1), (first, 1), (first, 1), (first, 2), (parent, 1)]),
+                ));
+            }
+            assert_eq!(*snapshots.lock().unwrap(), expected);
+        }
+    }
+
     type Events = Arc<Mutex<Vec<(&'static str, Entity, DomString)>>>;
     struct Trace {
         bridge: LiveRangeBridge,
