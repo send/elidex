@@ -780,8 +780,8 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) custom_element_registry_prototype: Option<ObjectId>,
-    /// Cached `CustomElementRegistry` singleton wrapper exposed as
-    /// `window.customElements` (per-VM identity per HTML §4.13.4).
+    /// Per-VM wrapper for `window.customElements`. HTML §4.13.4 defines
+    /// the getter in terms of the Window's associated Document.
     /// Eager-initialised at `register_custom_element_registry_global()`.
     /// **Realm-structural** (wrapper-lifetime taxonomy class 1, see
     /// `Vm::unbind`): reachable via the install-once `globalThis.customElements`

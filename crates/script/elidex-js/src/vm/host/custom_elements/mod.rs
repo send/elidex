@@ -84,6 +84,9 @@ impl VmInner {
         });
 
         let wk = &self.well_known;
+        // The remaining HTML §4.13.4 methods are `getName`
+        // (`#11-ce-registry-get-name`) and `initialize`
+        // (`#11-shadow-scoped-custom-element-registry`).
         let methods: [(_, NativeFn); 4] = [
             (wk.ce_define, define::native_ce_define as NativeFn),
             (wk.get, lookup::native_ce_get),
@@ -96,13 +99,10 @@ impl VmInner {
 
         self.custom_element_registry_prototype = Some(proto_id);
 
-        // `CustomElementRegistry` declares no constructor operation, so
-        // both call and construct throw "Illegal constructor" at the gate
-        // (WebIDL §3.7.1 (Interface object) creation algorithm step 1.1;
-        // HTML §4.13.4 declares CustomElementRegistry with no exposed ctor). The
-        // identifier still needs a global binding so `customElements
-        // instanceof CustomElementRegistry` and `CustomElementRegistry
-        // .prototype` parity work.
+        // HTML §4.13.4 defines `new CustomElementRegistry()` to create a
+        // scoped registry (`#11-shadow-scoped-custom-element-registry`).
+        // The VM still rejects construction. The global binding provides
+        // `CustomElementRegistry.prototype` and supports `instanceof`.
         let ctor = self.create_illegal_constructor_function(
             "CustomElementRegistry",
             super::super::value::native_illegal_constructor_unreachable,
@@ -124,9 +124,10 @@ impl VmInner {
         let ctor_name_sid = self.well_known.custom_element_registry_global;
         self.globals.insert(ctor_name_sid, JsValue::Object(ctor));
 
-        // `globalThis.customElements` — install eagerly as a data
-        // property, mirroring `globalThis.crypto`. Identity is stable
-        // across reads via `custom_element_registry_instance`.
+        // The Window getter returns the associated Document's registry
+        // (HTML §4.13.4). The VM installs the cached wrapper as a data
+        // property here. Web IDL §3.7.6 requires a readonly accessor
+        // (`#11-window-platform-object-rigor-engine-wide`).
         let instance_id = self.alloc_or_cached_custom_element_registry();
         let cer_key = PropertyKey::String(self.well_known.custom_elements_accessor);
         self.define_shaped_property(
@@ -205,12 +206,10 @@ pub(super) enum RegistryMember {
     /// (`globalThis.customElements`).
     Document,
     /// A genuine `CustomElementRegistry` object that is NOT the
-    /// document's singleton. Effectively unreachable today — the
-    /// interface has no exposed constructor, so a second live registry
-    /// cannot be minted, and the document's singleton wrapper now
-    /// survives a `Vm::unbind`/rebind cycle (`custom_element_registry_
-    /// instance` is document-lifetime, Codex #459 R3-1), so a retained
-    /// `customElements` reference always re-classifies as `Document`.
+    /// document's singleton. The VM cannot yet construct scoped registries
+    /// (HTML §4.13.4). Its cached wrapper survives unbind and document
+    /// teardown, so a retained `customElements` reference still classifies
+    /// as `Document` after a rebind.
     /// Kept for spec-completeness of the `CustomElementRegistry?` member.
     Foreign,
 }
