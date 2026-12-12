@@ -190,7 +190,7 @@ def check_todos(adds, blobs):
         if not DEFER_RE.search(text):
             continue
         near = [text]
-        lines = blobs[path].decode("utf-8", errors="replace").splitlines()
+        lines = blobs[path].decode("utf-8", errors="replace").split("\n")  # \n only, like parse_added (splitlines() also splits on U+2028, \x0c..)
         for j in (n - 2, n):  # the lines directly above and below (0-based index of n is n-1)
             if 0 <= j < len(lines) and COMMENT_RE.match(lines[j]):
                 near.append(lines[j])
@@ -210,7 +210,7 @@ def check_slots(repo, base, tool, ledger):
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode not in (0, 1):
         raise Unchecked(f"slot tool exit {p.returncode}: {p.stderr.strip()}")
-    return [l for l in p.stdout.splitlines() if l.strip()]
+    return [l for l in p.stdout.split("\n") if l.strip()]
 
 
 def touched_paths(repo, base):
@@ -235,23 +235,23 @@ def check_branches(repo, base, touched):
             name = ref[len("refs/remotes/"):]
             if cur and name.split("/", 1)[-1] == cur:
                 continue
-            cand.append(("remote", name))
+            cand.append(("remote", name, ref))
         else:
             name = ref[len("refs/heads/"):]
             if name == cur or (up and tips.get(up) == tips[ref]):
                 continue  # the current branch, or a local branch the remote ref already covers
-            cand.append(("local", name))
+            cand.append(("local", name, ref))
     hits, skipped = [], []
-    for label, ref in cand:
+    for label, ref, full in cand:  # git gets the fully qualified ref (a same-named tag must not win); ref is display only
         try:
-            names = set(git(repo, "diff", "--name-only", "-z", "--no-renames", f"{base}...{ref}").split("\0")) - {""}
+            names = set(git(repo, "diff", "--name-only", "-z", "--no-renames", f"{base}...{full}").split("\0")) - {""}
         except Unchecked:  # no merge-base / unreadable
             skipped.append(f"{label} {ref}")
             continue
         both = sorted(names & touched)
         if both:
             hits.append((label, ref, both))
-    n_local = sum(1 for l, _ in cand if l == "local")
+    n_local = sum(1 for l, _, _ in cand if l == "local")
     return hits, skipped, n_local, len(cand) - n_local
 
 

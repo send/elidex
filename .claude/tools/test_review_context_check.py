@@ -133,6 +133,18 @@ class Big(Repo):
         self.assertIn("crossed >1000 lines (<=1000 at the merge-base): 0", sec)
         self.assertIn("and >50 lines added: 0", sec)
 
+    def test_same_named_tag_does_not_shadow_branch(self):
+        self.g("tag", "other", "origin/main")  # a tag at BASE named like the branch
+        self.g("checkout", "-q", "-b", "other", "origin/main")
+        self.put("src/small.rs", lines(12))
+        self.commit("branch other")
+        self.g("checkout", "-q", "work")
+        self.put("src/small.rs", lines(11))
+        self.commit("mine")
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertIn("local `other`: `src/small.rs`", out.split("## Branches")[1])
+
 
 class Todo(Repo):
     def test_receivers(self):
@@ -174,6 +186,13 @@ class Todo(Repo):
         self.commit("touch")
         _, out = self.run_tool()
         self.assertIn("0 added line(s)", out)
+
+    def test_u2028_in_earlier_line_does_not_shift_receiver_lookup(self):
+        self.put("src/u.rs", "// \u2028 sep\n// #11-some-slot\nlet a = 1;\n// TODO bare\n")
+        self.commit("u2028")
+        _, out = self.run_tool()
+        sec = out.split("## TODO")[1].split("## Slot IDs")[0]
+        self.assertIn("`src/u.rs:4`", sec)  # the slot on line 2 is not adjacent to line 4
 
 
 class Slots(Repo):
