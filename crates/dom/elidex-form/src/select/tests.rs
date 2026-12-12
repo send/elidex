@@ -363,9 +363,8 @@ fn find_option_select_via_optgroup() {
 
 #[test]
 fn find_option_select_through_arbitrary_wrapper() {
-    // JS-driven `<select><div><option>...` — JS DOM mutation can
-    // introduce wrappers between option and select; the walker
-    // climbs through them.
+    // A div permits the walk to continue (HTML §4.10.10, nearest
+    // ancestor select step 2). This fixture covers only that wrapper.
     let mut dom = EcsDom::new();
     let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
     let wrapper = dom.create_element_ownerless_fixture("div", Attributes::default());

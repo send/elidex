@@ -165,18 +165,13 @@ pub fn select_set_selected_index(dom: &mut EcsDom, select: Entity, n: i32) {
     }
 }
 
-/// Find the nearest `<select>` ancestor of `option` (HTML §4.10.10).
+/// Walk up to `MAX_ANCESTOR_DEPTH` parents for the first ASCII
+/// case-insensitive `select` tag, returning `None` if none is found.
 ///
-/// Used by `option.form` (HTML §4.10.10 — the form owner of an
-/// option is the form owner of its enclosing `<select>`, walking
-/// past any `<optgroup>` or other wrapper element JS DOM mutation
-/// can introduce). Bounded by `MAX_ANCESTOR_DEPTH` so a buggy
-/// `appendChild` cycle-check regression cannot wedge this accessor
-/// in an infinite loop. Returns `None` for detached options or
-/// options whose ancestor chain doesn't reach a `<select>`.
-///
-/// Tag matching is ASCII case-insensitive so JS-driven creation
-/// (`document.createElement("SELECT")`) is tolerated.
+/// HTML §4.10.10, nearest ancestor select steps 2.1–2.2, also requires
+/// stopping with null at a `datalist`, `hr`, `option`, `selectedcontent`
+/// or a second `optgroup`. This walk skips those checks and can supply
+/// an unrelated select to `option.form` (#11-option-nearest-ancestor-select).
 #[must_use]
 pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(option);

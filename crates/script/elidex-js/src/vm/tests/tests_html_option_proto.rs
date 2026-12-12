@@ -236,6 +236,8 @@ fn option_form_null_when_no_select_ancestor() {
 
 #[test]
 fn option_form_resolves_via_select_ancestor() {
+    // HTML §4.10.10 form getter steps 1–3: the direct parent is the
+    // nearest ancestor select and its form owner here is f (§4.10.18.3).
     let out = run("var f = document.createElement('form'); \
          var s = document.createElement('select'); \
          var o = document.createElement('option'); \
