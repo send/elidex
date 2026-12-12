@@ -178,19 +178,13 @@ fn resolve_range_value(value: &RangeValue, env: &MediaEnvironment) -> (f64, bool
         RangeValue::Length { value, unit } => (resolve_px(*value, *unit, env), false),
         RangeValue::Calc(expr) => {
             let v = resolve_calc(expr, env);
-            // css-values-4 §10.9.2 + §10.12: a top-level calc() result has its
-            // special values censored, then is clamped to the target context's
-            // allowed range. NaN (e.g. `calc(0px / 0)`, or a `<percentage>` the
-            // parser excludes) is censored to 0 (§10.9.2: "NaN … is censored
-            // into a zero value"); negatives clamp to the non-negative range of
-            // width/height (the only calc-bearing features — "width is false in
-            // the negative range", MQ4 §4.1), so `(width: calc(-100px))` and
-            // `(width: calc(0px / 0))` both resolve to `0px`. (A literal negative
-            // length is NOT clamped — it stays "false in the negative range",
-            // the css-values "-5px ≠ calc(-5px)" rule.) +∞ is left as-is so an
-            // `(min-width: calc(infinity * 1px))` comparison stays false.
-            let clamped = if v.is_nan() { 0.0 } else { v.max(0.0) };
-            (clamped, uses_converted_length(expr))
+            // MQ4 §§2.4.3, 4.1–4.2 allow signed comparison operands even
+            // though the viewport dimensions themselves are nonnegative.
+            // Preserve the existing nonfinite policy (NaN and −∞ to zero,
+            // +∞ unchanged). N owns the finite limits for infinities in
+            // docs/plans/2026-11-css-numeric-evaluation.md (Media inputs).
+            let threshold = if v.is_finite() { v } else { v.max(0.0) };
+            (threshold, uses_converted_length(expr))
         }
         RangeValue::Ratio { num, den } => (num / den, false),
         RangeValue::Dppx(d) => (*d, false),
