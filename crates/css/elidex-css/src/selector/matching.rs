@@ -179,16 +179,15 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
 fn match_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
     match name {
         "root" => is_root_element(entity, dom),
-        "first-child" => dom
-            .get_parent(entity)
-            .is_some_and(|parent| dom.first_element_child(parent) == Some(entity)),
-        "last-child" => dom
-            .get_parent(entity)
-            .is_some_and(|parent| dom.last_element_child(parent) == Some(entity)),
-        "only-child" => dom.get_parent(entity).is_some_and(|parent| {
-            dom.first_element_child(parent) == Some(entity)
-                && dom.last_element_child(parent) == Some(entity)
-        }),
+        // Selectors 4 §13.3 counts inclusive siblings. A parentless element
+        // is first, last and only, while a non-element never qualifies.
+        "first-child" => dom.is_element(entity) && dom.prev_element_sibling(entity).is_none(),
+        "last-child" => dom.is_element(entity) && dom.next_element_sibling(entity).is_none(),
+        "only-child" => {
+            dom.is_element(entity)
+                && dom.prev_element_sibling(entity).is_none()
+                && dom.next_element_sibling(entity).is_none()
+        }
         "empty" => matches_empty(entity, dom),
         "hover" | "focus" | "active" | "link" | "visited" => {
             let state = dom

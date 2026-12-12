@@ -377,17 +377,17 @@ fn check_required_select(validity: &mut ValidityState, state: &FormControlState)
     }
 }
 
-/// Check the `step` constraint (HTML §4.10.5.3.8), kind-agnostic across
-/// number/range/date/time.
+/// HTML §4.10.5.3.8: a step mismatch requires an allowed value step
+/// and a live value that converts to a number. A mismatch occurs if
+/// the offset from the step base is not an integral multiple of that step.
 ///
-/// The value suffers from a step mismatch when, having an allowed value
-/// step, it is not an integral number of steps from the step base.  This
-/// reuses the canonical `allowed_value_step` (which folds in `step="any"`
-/// → no allowed value step → never a mismatch, the per-type step scale,
-/// and the default step), `step_base` (min → `value` attr → type default
-/// → 0), and the cancellation-aware `is_step_aligned` tolerance — the
-/// SAME grid `apply_step` (§4.10.5.4) snaps to, so a value `stepUp`
-/// produces can never report `stepMismatch`.
+/// `step_base` uses the first content attribute that converts to a number,
+/// trying `min` before `value`. If neither converts, it uses the input
+/// state's default step base if defined, or zero otherwise.
+///
+/// Validation and `apply_step` share `is_step_aligned`. Its floating-point
+/// tolerance can hide a real step mismatch, a conformance defect tracked
+/// by #11-input-number-decimal-precision.
 fn check_step(validity: &mut ValidityState, state: &FormControlState) {
     // No allowed value step (`step="any"`) → never a step mismatch.
     let Some(step) = allowed_value_step(state) else {

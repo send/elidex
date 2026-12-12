@@ -247,6 +247,71 @@ fn match_attr_substring() {
 
 // --- M3-3: Structural pseudo-class matching tests ---
 
+fn child_index_matcher() -> impl Fn(Entity, &EcsDom) -> [bool; 3] {
+    let selectors =
+        [":first-child", ":last-child", ":only-child"].map(|name| parse_sel(name).unwrap());
+    move |node, dom| selectors.each_ref().map(|sel| sel.matches(node, dom))
+}
+
+#[test]
+fn child_index_across_attachment_and_removal() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let target = elem(&mut dom, "span");
+    let other = elem(&mut dom, "em");
+    let text = dom.create_text_ownerless_fixture("text");
+    let comment = dom.create_comment_ownerless_fixture("comment");
+    let indices = child_index_matcher();
+
+    assert_eq!(
+        indices(target, &dom),
+        [true; 3],
+        "parentless: first, last, only"
+    );
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, text));
+    assert!(dom.append_child(parent, target));
+    assert!(dom.append_child(parent, comment));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, other));
+    assert_eq!(indices(target, &dom), [true, false, false]);
+    assert_eq!(indices(other, &dom), [false, true, false]);
+    assert!(dom.remove_child(parent, target));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(other, &dom), [true; 3]);
+}
+
+#[test]
+fn child_index_under_non_element_parents() {
+    let mut dom = EcsDom::new();
+    let indices = child_index_matcher();
+    let document = dom.create_document_root();
+    let comment = dom.create_comment_ownerless_fixture("comment");
+    let html = elem(&mut dom, "html");
+    assert!(dom.append_child(document, comment));
+    assert!(dom.append_child(document, html));
+    assert_eq!(indices(html, &dom), [true; 3]);
+
+    let fragment = dom.create_document_fragment_ownerless_fixture();
+    let host = elem(&mut dom, "div");
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    for parent in [fragment, shadow] {
+        let first = elem(&mut dom, "span");
+        let last = elem(&mut dom, "em");
+        assert!(dom.append_child(parent, first));
+        assert!(dom.append_child(parent, last));
+        assert_eq!(indices(first, &dom), [true, false, false]);
+        assert_eq!(indices(last, &dom), [false, true, false]);
+    }
+}
+
 #[test]
 fn match_first_child() {
     let mut dom = EcsDom::new();
