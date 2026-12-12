@@ -68,7 +68,7 @@ run = "cargo fmt --all"
 description = "Build documentation for changed crates only (fast path; full check via doc-full)."
 env = { RUSTDOCFLAGS = "-D warnings" }
 # rustdoc on the full workspace (`cargo doc --workspace --no-deps
-# --all-features`) is the slowest job in our CI flow by an order of
+# --document-private-items --all-features`) is the slowest job in our CI flow by an order of
 # magnitude — touching a single mid-graph crate (elidex-script-session)
 # triggers a 200-220s rebuild because every downstream crate's doc has
 # to be regenerated to re-resolve intra-doc links. For local pre-push
@@ -91,7 +91,7 @@ env = { RUSTDOCFLAGS = "-D warnings" }
 # contributors get a clear "bash: command not found" message if bash
 # is missing instead of a confusing partial-execute failure. Install
 # Git Bash / MSYS2 on Windows, or run the equivalent
-# `cargo doc -p <changed-crate>` manually. The script also needs the
+# `cargo doc --no-deps --document-private-items --all-features -p <changed-crate>` manually. The script also needs the
 # interpreter that runs `scripts/ci_change_set.py` (the change set) on PATH
 # (the tracked-tool-config guard keeps its name out of this file); without
 # it the script stops with a `[doc] ... not found` message and does not
@@ -101,7 +101,7 @@ run = "bash scripts/doc-changed.sh"
 [tasks.doc-full]
 description = "Build documentation for ALL workspace crates (slow; --all-features)."
 env = { RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc --workspace --no-deps --all-features"
+run = "cargo doc --workspace --no-deps --document-private-items --all-features"
 
 [tasks.fixture-boundary]
 description = "Check that elidex-ecs's `fixtures` feature is enabled from dev-dependencies only"
