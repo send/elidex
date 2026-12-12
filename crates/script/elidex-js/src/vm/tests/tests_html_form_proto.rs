@@ -145,6 +145,8 @@ fn form_elements_is_same_object() {
 
 #[test]
 fn form_reset_returns_undefined_no_op_when_empty() {
+    // This checks only the method's return value. Even an empty form
+    // fires reset when the method is unlocked (HTML §§4.10.3 and 4.10.23).
     let out = run("var f = document.createElement('form'); \
          var r = f.reset(); \
          (r === undefined) ? 'undef' : 'other';");
@@ -153,6 +155,8 @@ fn form_reset_returns_undefined_no_op_when_empty() {
 
 #[test]
 fn form_reset_dispatches_reset_event_and_resets_state() {
+    // HTML §4.10.23: the event bubbles and is cancelable. This listener
+    // lets reset proceed, so the text input regains its default (§4.10.5).
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); \
          f.appendChild(i); \
@@ -169,10 +173,9 @@ fn form_reset_dispatches_reset_event_and_resets_state() {
 
 #[test]
 fn form_reset_event_is_trusted() {
-    // R13 F1 regression — UA-fired synthetic events from
-    // form.reset() must have `isTrusted=true` per HTML §10
-    // (events created by the user agent are trusted; only
-    // `new Event()` constructions yield isTrusted=false).
+    // HTML §4.10.23 fires reset even when script invokes the method.
+    // DOM §2.10 step 3 creates the event. The create an event algorithm
+    // initializes isTrusted to true (DOM §2.5 step 4).
     let out = run("var f = document.createElement('form'); \
          var trusted = null; \
          f.addEventListener('reset', function(e) { trusted = e.isTrusted; }); \
@@ -183,6 +186,7 @@ fn form_reset_event_is_trusted() {
 
 #[test]
 fn form_reset_event_cancellable_via_prevent_default() {
+    // Canceling reset skips HTML §4.10.23 step 2, leaving the edited value.
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); \
          f.appendChild(i); \
