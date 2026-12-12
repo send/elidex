@@ -95,6 +95,8 @@ pub enum SelectorComponent {
         name: String,
         matcher: Option<AttributeMatcher>,
     },
+    /// Retained complex selectors of `:is()`, in source order.
+    Is(Vec<super::Selector>),
     /// Negation pseudo-class `:not(selector)`.
     ///
     /// Contains a single compound selector (CSS Selectors Level 3).

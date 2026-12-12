@@ -3,7 +3,7 @@
 //! catch up only when demanded, using their own population predicate.
 
 mod sibling;
-use super::matching::member;
+use super::matching::{member, Host};
 use super::{AnPlusB, NthDirection, PseudoClass, Selector, SelectorComponent as C};
 use elidex_ecs::{EcsDom, Entity, Namespace};
 use std::collections::HashMap;
@@ -49,6 +49,7 @@ fn depends(components: &[C]) -> bool {
             } => *formula != AnPlusB::IDENTITY || filter.as_deref().is_some_and(nested),
             C::NthOfType { formula, .. } => *formula != AnPlusB::IDENTITY,
             C::PseudoClass(p) => typed_endpoint(*p),
+            C::Is(list) => nested(list),
             C::Not(inner) | C::HostFunction(inner) => depends(inner),
             _ => false,
         })
@@ -110,7 +111,7 @@ pub(super) fn root<'s>(
     list: Option<&'s [Selector]>,
     subject: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
 ) -> bool {
     let C::NthChild {
         direction, formula, ..
@@ -213,7 +214,7 @@ impl<'s> Pass<'s> {
         node: Entity,
         index: usize,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         member(list, node, dom, host, &mut Mode::Stream(self, owner, index))
             .expect("stream membership")
@@ -224,7 +225,7 @@ impl<'s> Pass<'s> {
         owner: &'s C,
         list: Option<&'s [Selector]>,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> usize {
         if let Some((_, n)) = self
             .totals
@@ -255,7 +256,7 @@ impl<'s> Pass<'s> {
         node: Entity,
         index: usize,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         let C::NthChild {
             direction, formula, ..

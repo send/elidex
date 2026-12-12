@@ -1,14 +1,14 @@
 //! Sibling combinators in one rank pass. The suffix has its own physical
 //! subject, so its ranks advance independently of the requesting stream.
 
-use super::super::matching::{local, shift};
+use super::super::matching::{local, shift, Host};
 use super::{Mode, NthDirection, Pass, Totals, C};
 use elidex_ecs::{EcsDom, Entity};
 
 pub(super) struct ParentResult<'s> {
     occurrence: &'s C,
     parent: Entity,
-    host: Option<Entity>,
+    host: Option<Host>,
     matched: bool,
 }
 
@@ -29,7 +29,7 @@ impl<'s> Mode<'_, 's> {
         components: &'s [C],
         node: Entity,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> Option<bool> {
         Some(match self {
             Self::Probe => return None,
@@ -66,7 +66,7 @@ impl<'s> Pass<'s> {
         node: Entity,
         index: usize,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         let occurrence = &components[0];
         if matches!(occurrence, C::Child | C::Descendant) {
@@ -152,7 +152,7 @@ impl<'s> Sibling<'s> {
         node: Entity,
         i: usize,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         #[cfg(test)]
         {
@@ -180,7 +180,7 @@ impl<'s> Sibling<'s> {
         suffix: &'s [C],
         right: Entity,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         if self.matched {
             return true;
@@ -206,7 +206,7 @@ impl<'s> Sibling<'s> {
         suffix: &'s [C],
         right: Entity,
         dom: &EcsDom,
-        host: Option<Entity>,
+        host: Option<Host>,
     ) -> bool {
         if let Some(index) = self.witness {
             if index == 0 {
