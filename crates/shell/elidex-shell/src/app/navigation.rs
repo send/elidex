@@ -44,7 +44,7 @@ impl App {
         // `back()` to it restores the scroll.
         self.capture_scroll_on_leave();
         // --- Same-document (fragment) navigation (WHATWG HTML §7.4.2.2 navigate
-        // step 15) --- App-mode is GET-only (no `documentResource` — that step-15
+        // step 16) --- App-mode is GET-only (no `documentResource` — that step-16
         // conjunct is vacuous) and honors the nav-type directly, so the fresh-nav
         // conjunct is `nav_type != Reload` (a `Reload` rebuilds with no cursor move,
         // §7.4.3 `isSameDocument = false`; the enum distinguishes it from a same-page

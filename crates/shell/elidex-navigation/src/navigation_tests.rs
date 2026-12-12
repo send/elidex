@@ -228,9 +228,9 @@ fn push_evicts_preserves_back_navigation() {
     );
 }
 
-// --- Same-document classifier (WHATWG HTML §7.4.2.2 navigate step 15) ---
+// --- Same-document classifier (WHATWG HTML §7.4.2.2 navigate step 16) ---
 
-/// Pin url 2.x's `fragment()` distinction that the classifier's step-15
+/// Pin url 2.x's `fragment()` distinction that the classifier's step-16
 /// "url's fragment is non-null" conjunct rests on: a *removed* fragment is
 /// `None` (⇒ CrossDocument), an *emptied* `#` fragment is `Some("")`
 /// (⇒ SameDocument), and a present fragment is `Some("x")`. If a url-crate
@@ -253,7 +253,7 @@ fn url_crate_fragment_semantics_pinned() {
 
 /// The full same-document classification truth table (plan §4.2 / §9).
 /// SameDocument IFF the URLs are equal excluding fragments AND the target
-/// fragment is non-null (navigate step 15 conjuncts 3-4). The **removal**
+/// fragment is non-null (navigate step 16 conjuncts 3-4). The **removal**
 /// (`/a#x → /a`) and **query-differ** (`/a?q=1 → /a?q=2#x`) rows are exactly
 /// the ones a naive "fragments differ" predicate gets wrong, so they are
 /// pinned here alongside every other case.

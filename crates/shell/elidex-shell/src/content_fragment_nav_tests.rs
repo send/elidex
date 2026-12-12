@@ -296,7 +296,7 @@ fn fragment_nav_sandboxed_opaque_origin_unchanged() {
 }
 
 /// A fragment **removal** (`/a#x → /a`, target fragment null) is cross-document
-/// per navigate step 15 and still REBUILDS (the corrected-classifier regression
+/// per navigate step 16 and still REBUILDS (the corrected-classifier regression
 /// pin) — over the disconnected network the rebuild fails.
 #[test]
 fn fragment_removal_rebuilds() {

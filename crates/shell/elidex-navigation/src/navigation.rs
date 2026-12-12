@@ -506,7 +506,7 @@ pub enum TraversalKind {
 }
 
 /// The same-document determination for a navigation (WHATWG HTML §7.4.2.2
-/// "Beginning navigation", the *navigate* algorithm step 15).
+/// "Beginning navigation", the *navigate* algorithm step 16).
 ///
 /// Distinguishes a **fragment** navigation — which updates the active
 /// document's URL, session-history entry, and scroll position *in place* (no
@@ -515,7 +515,7 @@ pub enum TraversalKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavClass {
     /// The two URLs are equal excluding fragments AND the target's fragment is
-    /// non-null: a fragment navigation (navigate step 15 → *navigate to a
+    /// non-null: a fragment navigation (navigate step 16 → *navigate to a
     /// fragment*). Handled in place, without rebuilding the document.
     SameDocument,
     /// Every other navigation — a genuine cross-document load, a same-URL
@@ -525,26 +525,26 @@ pub enum NavClass {
 }
 
 /// Classify a navigation as same-document (fragment) or cross-document (WHATWG
-/// HTML §7.4.2.2 *navigate* step 15).
+/// HTML §7.4.2.2 *navigate* step 16).
 ///
 /// `current` is the active document's URL; `target` is the requested URL.
 /// Returns [`NavClass::SameDocument`] **iff** the two URLs are equal excluding
-/// their fragments AND `target`'s fragment is non-null (step 15 conjuncts 3-4);
+/// their fragments AND `target`'s fragment is non-null (step 16 conjuncts 3-4);
 /// otherwise [`NavClass::CrossDocument`] — which covers a true cross-document
 /// load, a same-URL reload, AND a fragment removal.
 ///
 /// The predicate is deliberately **URL-pure** so it can live in this
-/// engine-independent crate: step 15's other two conjuncts (`documentResource
+/// engine-independent crate: step 16's other two conjuncts (`documentResource
 /// is null`, `response is null`) are not URL facts and are gated by the shell
 /// caller.
 ///
 /// The fragment-**removal** case (`http://x/a#x` → `http://x/a`) is
-/// `CrossDocument`: the target's fragment is null, so step 15's fourth conjunct
+/// `CrossDocument`: the target's fragment is null, so step 16's fourth conjunct
 /// fails and the navigation is a full reload. A naive
 /// "fragments differ" predicate would wrongly treat removal as same-document
 /// (pinned in the truth-table test).
 pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {
-    // navigate step 15 conjunct 3 ("url equals … with exclude fragments set to
+    // navigate step 16 conjunct 3 ("url equals … with exclude fragments set to
     // true") and conjunct 4 ("url's fragment is non-null").
     if url_equals_excluding_fragments(current, target) && target.fragment().is_some() {
         NavClass::SameDocument
@@ -553,7 +553,7 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {
     }
 }
 
-/// Compare two URLs ignoring their fragments — navigate step 15's "url equals
+/// Compare two URLs ignoring their fragments — navigate step 16's "url equals
 /// navigable's active session history entry's URL with exclude fragments set to
 /// true".
 ///

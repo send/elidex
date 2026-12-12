@@ -60,7 +60,7 @@ use super::test_support::{
 /// [`DrainHost::classify_traversal`] contract.)
 ///
 /// `location.assign('#b')` is a **fragment** navigation: §7.4.2.2 *Beginning
-/// navigation* **step 15** dispatches *navigate to a fragment* (§7.4.2.3.3 *Fragment
+/// navigation* **step 16** dispatches *navigate to a fragment* (§7.4.2.3.3 *Fragment
 /// navigations*), whose **step 13** synchronously sets only the *active session
 /// history entry*, while **step 17** *appends* the session history synchronous
 /// navigation steps — so the entries-list append (*finalize a same-document
@@ -89,7 +89,7 @@ use super::test_support::{
 /// set only by the §7.4.6.1 step-8.4 APPLY, so a `location.*` issued while the
 /// traversal is merely QUEUED never meets it. **A second, independent reason step 19
 /// is the wrong citation for THIS pin**: `location.assign('#b')` is a fragment
-/// navigation, and §7.4.2.2 **step 15** dispatches *Navigate to a fragment* and
+/// navigation, and §7.4.2.2 **step 16** dispatches *Navigate to a fragment* and
 /// **Returns** before step 19 is ever reached — so step 19 could not gate it even
 /// with *ongoing navigation* == "traversal". elidex suppresses from enqueue time, a
 /// strict superset of the spec's window (under today's synchronous, non-yielding
@@ -211,7 +211,7 @@ fn app_full_fifo_survives_an_applied_traversal_mid_stream() {
 /// navigation* == "traversal" (§7.4.2.5 *Aborting navigation*), which only §7.4.6.1
 /// *Updating the traversable* step 8.4 sets, inside the APPLY — §7.4.3's enqueue sets
 /// nothing. And independently of that, the `location.assign('#b')` this pin uses is a
-/// **fragment** navigation, which §7.4.2.2 **step 15** dispatches and `Return`s from
+/// **fragment** navigation, which §7.4.2.2 **step 16** dispatches and `Return`s from
 /// **before step 19 is reached** — so step 19 never gated this scenario on either
 /// count. App-mode's Phase 2 runs in the same turn, so
 /// `App::process_pending_navigation` reinstates a suppression the turn refuted,

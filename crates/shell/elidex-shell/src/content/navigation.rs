@@ -65,7 +65,7 @@ pub(super) fn handle_navigate(
 
     // The no-rebuild same-document path, split by `cursor_op`:
     //   - `Push` (a FRESH navigation) → the URL-based fragment classifier
-    //     (`classify_navigation`, navigate step 15): a `/a` → `/a#x` fragment nav.
+    //     (`classify_navigation`, navigate step 16): a `/a` → `/a#x` fragment nav.
     //     `request.is_none()` = `documentResource is null` (a POST body ⇒ rebuild).
     //   - `Commit` (a TRAVERSAL) → the DOCUMENT-IDENTITY classifier
     //     (`resolve_traversal`, §7.4.6.1 step 14.10 — NOT URL): a same-document
