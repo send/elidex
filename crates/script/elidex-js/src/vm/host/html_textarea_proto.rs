@@ -328,6 +328,9 @@ ta_string_attr!(
     "wrap",
     "wrap"
 );
+// HTML §4.10.11: dirName reflects dirname. A textarea is an auto-directionality
+// form-associated element (§3.2.6.4) even when dir is absent. A nonempty
+// dirname names the extra direction entry (§4.10.19.2).
 ta_string_attr!(
     native_textarea_get_dir_name,
     native_textarea_set_dir_name,

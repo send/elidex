@@ -181,6 +181,9 @@ pub fn build_form_submission(
                     name: fcs.name.clone(),
                     value,
                 });
+                // For an input submitter with a nonempty dirname, this
+                // separate append also misses the direction entry (HTML
+                // §4.10.22.4 step 5.11, #11-form-entry-dirname).
             }
         }
     }
@@ -364,6 +367,12 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
 /// field with a datalist ancestor in either case. This check is missing
 /// (#11-form-entry-datalist-ancestor). An input's list attribute alone
 /// does not imply ancestry (§4.10.8).
+///
+/// HTML §4.10.22.4 step 5.11 applies after the field's own entry. For an
+/// auto-directionality form-associated element (§3.2.6.4) with a nonempty
+/// dirname, append an entry named by that attribute with the element's
+/// directionality ("ltr" or "rtl"). This collector omits that entry
+/// (#11-form-entry-dirname).
 fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDataEntry>) {
     let Ok(fcs) = dom.world().get::<&FormControlState>(entity) else {
         return;

@@ -477,6 +477,9 @@ input_string_attr!(
     "autocomplete",
     "autocomplete"
 );
+// HTML §4.10.5: dirName reflects dirname. The input state determines
+// eligibility for the separate direction entry (§§3.2.6.4 and 4.10.22.4,
+// step 5.11). Reflection alone does not create that entry.
 input_string_attr!(
     native_input_get_dir_name,
     native_input_set_dir_name,
