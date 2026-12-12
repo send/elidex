@@ -26,6 +26,15 @@ impl DomString {
         }
     }
 
+    /// Borrow the scalar representation only when no code units would be lost.
+    #[must_use]
+    pub fn as_scalar(&self) -> Option<&str> {
+        match &self.0 {
+            Storage::Scalar(text) => Some(text),
+            Storage::Unpaired(_) => None,
+        }
+    }
+
     /// Length in UTF-16 code units.
     #[must_use]
     pub fn len(&self) -> usize {

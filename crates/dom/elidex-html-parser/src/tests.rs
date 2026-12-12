@@ -45,7 +45,12 @@ fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
 /// (tag / text / comment / doctype + attributes) and child order, walked
 /// recursively. Proves the strict (Tier-1) parser yields the same tree as
 /// the tolerant html5ever (Tier-2) backend for conforming HTML5.
-fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, path: &str) {
+pub(super) fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, path: &str) {
+    assert_eq!(
+        a.namespace_of(an),
+        b.namespace_of(bn),
+        "namespace mismatch at {path}"
+    );
     assert_eq!(node_sig(a, an), node_sig(b, bn), "node mismatch at {path}");
     let ac: Vec<Entity> = a.children_iter(an).collect();
     let bc: Vec<Entity> = b.children_iter(bn).collect();
@@ -223,7 +228,7 @@ fn strict_and_tolerant_agree_on_conforming_html5() {
         // they agree on which framing whitespace survives.
         "<!DOCTYPE html>\n<html>\n<head>\n<title>T</title>\n</head>\n<body><p>x</p></body>\n</html>",
     ];
-    for (i, html) in cases.iter().enumerate() {
+    for (i, &html) in cases.iter().enumerate() {
         let strict =
             parse_strict(html).unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
         assert_eq!(strict.tier, ParseTier::Clean, "case {i}");
@@ -949,7 +954,13 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
     )
     .one("<summary></summary><span></span><summary></summary>");
     let container = rc.document.children.borrow()[0].clone();
-    convert::convert_children(&container, host, &mut dom, ParseFragmentOptions::default());
+    convert::convert_children(
+        &container,
+        host,
+        &mut dom,
+        ParseFragmentOptions::default(),
+        Transport::Scalar,
+    );
     let children = dom.children(host);
     assert_eq!(children.len(), 3);
     assert_eq!(dom.assigned_nodes(primary, false), vec![children[0]]);

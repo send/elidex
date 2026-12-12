@@ -1,0 +1,346 @@
+use super::*;
+use crate::test_helpers::find_tag;
+use crate::tests::assert_subtree_eq;
+use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, Namespace, TextContent};
+use elidex_plugin::DomString;
+
+// Use @ for an isolated high unit and ~ for a low unit.
+fn markup(source: &str) -> DomString {
+    DomString::from_units(
+        source
+            .encode_utf16()
+            .map(|u| match u {
+                64 => 0xd800,
+                126 => 0xdc00,
+                _ => u,
+            })
+            .collect(),
+    )
+}
+
+fn data(dom: &EcsDom, e: Entity) -> Vec<u16> {
+    dom.world()
+        .get::<&TextContent>(e)
+        .unwrap()
+        .0
+        .units()
+        .collect()
+}
+
+fn fragment(s: &str) -> (EcsDom, Vec<Entity>) {
+    let mut dom = EcsDom::new();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let nodes =
+        parse_fragment_progressive(&markup(s), ctx, &mut dom, ParseFragmentOptions::default());
+    (dom, nodes)
+}
+
+#[test]
+fn strict_reports_source_offsets_and_discards_prefix() {
+    let mut dom = EcsDom::new();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let opts = ParseFragmentOptions::default();
+    let count = dom.world().len();
+    for (s, error, offset) in [
+        ("<b>ok</b>@", "surrogate", 9),
+        ("<b>ok</b>😀\r\n@", "surrogate", 13),
+        ("<b>ok</b>😀\r\n\u{80}", "control-character", 13),
+    ] {
+        let err = parse_fragment_strict(&markup(s), ctx, &mut dom, opts).unwrap_err();
+        assert_eq!(
+            err.errors,
+            [format!("{error}-in-input-stream (input position {offset})")]
+        );
+        assert_eq!(dom.world().len(), count);
+        assert!(dom.children(ctx).is_empty());
+    }
+    let roots = parse_fragment_progressive(&markup("<b>ok</b>@"), ctx, &mut dom, opts);
+    assert_eq!(roots.len(), 2);
+    assert!(dom.has_tag(roots[0], "b"));
+    assert_eq!(data(&dom, roots[1]), [0xd800]);
+}
+
+#[test]
+fn document_decodes_completed_fields_independently() {
+    let result = parse_progressive_dom(&markup("<!DOCTYPE html PUBLIC 'a@' 'b~'><body>@<!--~-->"));
+    assert_eq!(result.tier, ParseTier::Recovered);
+    assert!(result
+        .errors
+        .iter()
+        .all(|e| !e.contains(['\u{80}', '\u{e000}', '\u{e400}'])));
+    let dom = &result.dom;
+    let dt = dom
+        .world()
+        .get::<&DocTypeData>(dom.children(result.document)[0])
+        .unwrap();
+    assert_eq!(dt.public_id, "a�");
+    assert_eq!(dt.system_id, "b�");
+    let body = find_tag(dom, result.document, "body").unwrap();
+    let children = dom.children(body);
+    assert_eq!(data(dom, children[0]), [0xd800]);
+    assert_eq!(
+        dom.world()
+            .get::<&CommentData>(children[1])
+            .unwrap()
+            .0
+            .units()
+            .collect::<Vec<_>>(),
+        [0xdc00]
+    );
+}
+
+#[test]
+fn reference_tables_cannot_synthesize_marker() {
+    use html5ever::data::{C1_REPLACEMENTS, NAMED_ENTITIES};
+    assert_eq!(C1_REPLACEMENTS[0], Some('€'));
+    assert!(!C1_REPLACEMENTS.contains(&Some('\u{80}')));
+    assert!(NAMED_ENTITIES.values().all(|&(a, b)| a != 128 && b != 128));
+}
+
+#[test]
+fn escaped_and_scalar_text_survive_preprocessing() {
+    for (source, expected) in [
+        ("\u{feff}@", vec![0xfeff, 0xd800]),
+        ("\u{feff}", vec![0xfeff]),
+        ("a\u{feff}@", vec![97, 0xfeff, 0xd800]),
+        ("\u{80}\u{e000}", vec![128, 0xe000]),
+        (
+            "\u{80}&#128;\u{e000}&#xE800;�@-~😀",
+            vec![
+                128, 0x20ac, 0xe000, 0xe800, 0xfffd, 0xd800, 45, 0xdc00, 0xd83d, 0xde00,
+            ],
+        ),
+    ] {
+        let (dom, roots) = fragment(source);
+        assert_eq!(roots.len(), 1);
+        assert_eq!(data(&dom, roots[0]), expected);
+        let result = parse_progressive_dom(&markup(source));
+        let body = find_tag(&result.dom, result.document, "body").unwrap();
+        let children = result.dom.children(body);
+        assert_eq!(children.len(), 1);
+        assert_eq!(data(&result.dom, children[0]), expected);
+    }
+}
+
+#[test]
+fn projected_names_compare_after_tree_construction() {
+    // PM 1396: first exact spelling wins at the scalar attribute boundary.
+    let (dom, roots) = fragment("<i a@=1 a�=2 title='@\u{80}\u{e000}'>");
+    let attrs = dom.world().get::<&Attributes>(roots[0]).unwrap();
+    assert_eq!(attrs.iter().next(), Some(("a�", "1")));
+    assert_eq!(attrs.get("title"), Some("�\u{80}\u{e000}"));
+    let (dom, roots) = fragment("<x-@></x-�><b>");
+    assert_eq!(roots.len(), 1);
+    assert!(dom.has_tag(roots[0], "x-�"));
+    assert!(dom.has_tag(dom.children(roots[0])[0], "b"));
+    for (source, expected) in [
+        ("<svg><a href='1' xlink:href='2'>@</a></svg>", "2"),
+        ("<svg><a xlink:href='2' href='1'>@</a></svg>", "1"),
+    ] {
+        let (dom, roots) = fragment(source);
+        let link = dom.children(roots[0])[0];
+        assert_eq!(
+            dom.world().get::<&Attributes>(link).unwrap().get("href"),
+            Some(expected)
+        );
+        assert_eq!(data(&dom, dom.children(link)[0]), [0xd800]);
+    }
+    // #11-html-processing-instruction-states owns the backend node kind.
+    let (dom, roots) = fragment("<?p @?>");
+    assert!(dom
+        .world()
+        .get::<&CommentData>(roots[0])
+        .unwrap()
+        .0
+        .units()
+        .any(|u| u == 0xd800));
+}
+
+#[test]
+fn form_pointer_depends_on_current_ancestors() {
+    for inside in [false, true] {
+        let mut dom = EcsDom::new();
+        let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+        if inside {
+            let form = dom.create_element_ownerless_fixture("form", Attributes::default());
+            assert!(dom.append_child(form, ctx));
+        }
+        let nodes = parse_fragment_progressive(
+            &markup("@<form><b></b></form>"),
+            ctx,
+            &mut dom,
+            ParseFragmentOptions::default(),
+        );
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(data(&dom, nodes[0]), [0xd800]);
+        if inside {
+            assert!(dom.has_tag(nodes[1], "b"));
+        } else {
+            assert!(dom.has_tag(nodes[1], "form"));
+            assert!(dom.has_tag(dom.children(nodes[1])[0], "b"));
+        }
+    }
+}
+
+#[test]
+fn annotation_context_tracks_current_encoding() {
+    for encoding in ["text/html", "ApPlIcAtIoN/XhTmL+XmL"] {
+        for initial in [true, false] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let ctx = dom.create_element_ns(
+                "annotation-xml",
+                Namespace::MathMl,
+                Attributes::default(),
+                dom.node_document_for_new_nodes(doc),
+            );
+            for enabled in [initial, !initial] {
+                if enabled {
+                    let _ = dom.set_attribute(ctx, "encoding", encoding);
+                } else {
+                    let _ = dom.remove_attribute(ctx, "encoding");
+                }
+                for (source, unit) in [("<x>a</x>", 97), ("<x>@</x>", 0xd800)] {
+                    let input = markup(source);
+                    let opts = ParseFragmentOptions::default();
+                    let nodes = if unit == 97 {
+                        parse_fragment_strict(&input, ctx, &mut dom, opts).unwrap()
+                    } else {
+                        parse_fragment_progressive(&input, ctx, &mut dom, opts)
+                    };
+                    assert_eq!(
+                        dom.namespace_of(nodes[0]),
+                        if enabled {
+                            Namespace::Html
+                        } else {
+                            Namespace::MathMl
+                        }
+                    );
+                    assert_eq!(data(&dom, dom.children(nodes[0])[0]), [unit]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn completed_tree_is_independent_of_backend_feed_boundaries() {
+    for fixture in [
+        "a\u{feff}@",
+        "a\u{feff}@😀~",
+        "<script><!--a-@--></script><!--~-->",
+        "<table> @<tr><td>~</td></tr></table>",
+        "<p><b>a</p>@-~<i title='@\u{80}'>b</i>",
+        "<svg><title>@</title><text>~</text></svg>",
+        "<frameset>@<frame></frameset>",
+        "\u{80}&#128;\u{e000}&#xE800;�@-~😀",
+    ] {
+        let input = markup(fixture);
+        let (mode, encoded) = Transport::prepare((&input).into());
+        for is_fragment in [true, false] {
+            let mut parser = if is_fragment {
+                html5ever::parse_fragment(
+                    RcDom::default(),
+                    decoded_options(true),
+                    html5ever::QualName::new(None, html5ever::ns!(html), "div".into()),
+                    Vec::new(),
+                    true,
+                )
+            } else {
+                parse_document(RcDom::default(), decoded_options(true))
+            };
+            for c in encoded.chars() {
+                parser.process(c.to_string().into());
+            }
+            let rc = parser.finish();
+            if is_fragment {
+                let mut dom = EcsDom::new();
+                let root = dom.create_element_ownerless_fixture("html", Attributes::default());
+                convert::convert_fragment_top_level(
+                    &rc.document.children.borrow()[0],
+                    root,
+                    &mut dom,
+                    ParseFragmentOptions::default(),
+                    mode,
+                );
+                let (whole, roots) = fragment(fixture);
+                let children = dom.children(root);
+                assert_eq!(children.len(), roots.len(), "{fixture}");
+                for (one, chunked) in roots.into_iter().zip(children) {
+                    assert_subtree_eq(&whole, one, &dom, chunked, fixture);
+                }
+            } else {
+                let result = convert_document(rc, mode);
+                let whole = parse_progressive_dom(&input);
+                assert_subtree_eq(
+                    &whole.dom,
+                    whole.document,
+                    &result.dom,
+                    result.document,
+                    fixture,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_network_and_frameset_controls() {
+    let source = "<!DOCTYPE html><html><head><title>x</title></head><body>😀</body></html>";
+    let result = parse_progressive(source.as_bytes(), Some("UTF-8"));
+    assert_eq!(result.tier, ParseTier::Clean);
+    let body = find_tag(&result.dom, result.document, "body").unwrap();
+    assert_eq!(
+        data(&result.dom, result.dom.children(body)[0]),
+        [0xd83d, 0xde00]
+    );
+
+    let result = parse_progressive_dom(&markup("<frameset>@<frame></frameset>"));
+    let frameset = find_tag(&result.dom, result.document, "frameset").unwrap();
+    let children = result.dom.children(frameset);
+    assert_eq!(children.len(), 1);
+    assert!(result.dom.has_tag(children[0], "frame"));
+}
+
+#[test]
+fn replay_preserves_text_at_tree_builder_destinations() {
+    let (dom, nodes) = fragment("<table> @<tr><td>~</td></tr></table>");
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(data(&dom, nodes[0]), [32, 0xd800]);
+    assert!(dom.has_tag(nodes[1], "table"));
+    let cell = find_tag(&dom, nodes[1], "td").unwrap();
+    assert_eq!(data(&dom, dom.children(cell)[0]), [0xdc00]);
+
+    let (dom, nodes) = fragment("<p><b>a</p>@-~");
+    assert_eq!(nodes.len(), 2);
+    assert!(dom.has_tag(nodes[1], "b"));
+    assert_eq!(data(&dom, dom.children(nodes[1])[0]), [0xd800, 45, 0xdc00]);
+
+    let (dom, nodes) = fragment("<script><!--a-@--></script><!--~-->");
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(
+        data(&dom, dom.children(nodes[0])[0]),
+        markup("<!--a-@-->").units().collect::<Vec<_>>()
+    );
+    assert!(dom
+        .world()
+        .get::<&CommentData>(nodes[1])
+        .unwrap()
+        .0
+        .units()
+        .eq([0xdc00]));
+}
+
+#[test]
+fn earlier_syntax_errors_win_over_later_input_errors() {
+    let mut dom = EcsDom::new();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let err = parse_fragment_strict(
+        &markup("<i a=>@"),
+        ctx,
+        &mut dom,
+        ParseFragmentOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.errors[0].starts_with("missing-attribute-value"));
+}

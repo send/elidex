@@ -522,13 +522,7 @@ fn dom_parser_noscript_parsed_as_elements_scripting_disabled() {
     // is RAWTEXT and the `<p>` does not exist — DOMParser must create it.
     // The `<noscript>` is placed inside an explicit `<body>` so the "in body"
     // noscript arm (`modes/in_body.rs`) routes it to "any other start tag"
-    // when scripting is disabled, parsing `<p>` as its real child. (A BARE
-    // leading `<noscript>` routes via the implied `<head>` into "in head
-    // noscript", where the `<p>` is a strict parse error AND html5ever's
-    // fragment fallback ignores the scripting flag for noscript — so the bare
-    // case stays rawtext today: documented at
-    // `dom_parser_bare_noscript_stays_rawtext_fragment_mode_boundary` and the
-    // parse site, slot `#11-domparser-full-document-parse-fidelity`.)
+    // when scripting is disabled, parsing `<p>` as its real child.
     assert_true(
         &mut vm,
         r"
@@ -543,49 +537,16 @@ fn dom_parser_noscript_parsed_as_elements_scripting_disabled() {
 }
 
 #[test]
-fn dom_parser_bare_noscript_stays_rawtext_fragment_mode_boundary() {
+fn dom_parser_bare_noscript_reprocesses_flow_content_in_body() {
     let (mut vm, _s, _d) = bound_vm();
-    // Codex F3 EXACT repro — PINS THE CURRENT (documented) BEHAVIOR at a
-    // genuine fragment-mode boundary, NOT the ideal. A BARE leading
-    // `<noscript>` (no explicit `<body>`/`<head>` wrapper) does NOT yet parse
-    // its content as elements: `querySelector('#x')` is `null` because the
-    // `<p>` survives as RAW TEXT inside `<noscript>`. The ideal DOMParser
-    // (inert, scripting disabled) would create the `<p>` — that requires a true
-    // full-document parse and is deferred to
-    // `#11-domparser-full-document-parse-fidelity`.
-    //
-    // Why the scripting-flag forwarding does NOT fix this case (empirically
-    // verified, both backends, in the parser crate):
-    //   * DOMParser fragment-parses in `<html>` context. §13.2.4.1 reset →
-    //     "before head"; `<noscript>` → "anything else" → implied `<head>`,
-    //     reprocess in "in head"; scripting disabled → insert `<noscript>` and
-    //     switch to "in head noscript", where the `<p>` start tag is a strict
-    //     parse error — strict deliberately omits the spec's "pop noscript and
-    //     reprocess" recovery (`modes/in_head_noscript.rs`). Strict therefore
-    //     Errs → §11.3 tolerant html5ever fallback.
-    //   * html5ever's `parse_fragment` IGNORES its `scripting_enabled` argument
-    //     for `<noscript>`: with scripting=false it STILL emits
-    //     `<noscript>#text "<p id=x></p>"` — byte-identical to scripting=true.
-    //     (html5ever honors the flag only in `parse_document`, where the bare
-    //     case correctly hoists the `<p>` into `<body>`. The fix is a true
-    //     document parse, not the fragment parse this PR uses.)
-    // So the bare case stays rawtext. The earlier edge-note claiming "tolerant
-    // does not honor the scripting flag" is CORRECT for fragment mode; the
-    // claim that html5ever "SHOULD honor it" holds only for document mode.
-    //
-    // The WRAPPED forms DO work today and are covered by
-    // `dom_parser_noscript_parsed_as_elements_scripting_disabled` (`<body>`
-    // context → strict "in body" noscript→any-other-start-tag) and
-    // `dom_parser_head_noscript_parsed_as_elements_scripting_disabled`
-    // (`<head>` context → strict "in head noscript"). It is only the BARE
-    // implied-head routing that hits the boundary.
+    // The implied head rejects flow content in noscript. Recovery with
+    // scripting disabled reprocesses the paragraph outside noscript.
     assert_true(
         &mut vm,
         r"
         var parser = new DOMParser();
         var doc = parser.parseFromString('<noscript><p id=x></p></noscript>', 'text/html');
-        // Current behavior: <p> is raw text, so #x does not exist as an element.
-        doc.querySelector('#x') === null;
+        doc.querySelector('#x').parentNode.tagName === 'BODY';
     ",
     );
     vm.unbind();
@@ -823,13 +784,13 @@ fn xml_serializer_rejects_canvas_2d_context_as_non_node() {
 }
 
 #[test]
-fn markup_ingress_replaces_isolated_unit() {
+fn markup_ingress_preserves_isolated_unit() {
     let (mut vm, _session, _dom) = bound_vm();
     assert_true(
         &mut vm,
         r"var host = document.createElement('div');
         host.innerHTML = '\uD800\uD83D\uDE00';
-        host.firstChild.data === '\uFFFD\uD83D\uDE00'",
+        host.firstChild.data === '\uD800\uD83D\uDE00'",
     );
     vm.unbind();
 }
@@ -980,6 +941,43 @@ fn option_fallbacks_compare_exact_units() {
         a.setAttribute('value', 'explicit');
         absent && second && selected && a.label === '' && a.text === v &&
         a.value === 'explicit' && select.value === 'explicit'",
+    );
+    vm.unbind();
+}
+
+#[test]
+fn script_markup_preserves_text_and_comment_units() {
+    let (mut vm, _s, _d) = bound_vm();
+    assert_true(
+        &mut vm,
+        r"
+        function checkMarkup(root, unit, ref) {
+            var p = root.querySelector('p');
+            return p.firstChild.data === unit + '\uFFFD\uFFFD' &&
+                   p.lastChild.data === unit + ref;
+        }
+        function exercise(unit, ref) {
+            var source = '<p>' + unit + '\uFFFD' + ref + '<!--' + unit + ref + '--></p>';
+            var div = document.createElement('div');
+            div.innerHTML = source;
+            if (!checkMarkup(div, unit, ref)) return false;
+            div.setHTMLUnsafe(source);
+            if (!checkMarkup(div, unit, ref)) return false;
+            div.firstChild.outerHTML = source;
+            if (!checkMarkup(div, unit, ref)) return false;
+            var shadow = div.attachShadow({mode:'open'});
+            shadow.innerHTML = source;
+            if (!checkMarkup(shadow, unit, ref)) return false;
+            shadow.setHTMLUnsafe(source);
+            if (!checkMarkup(shadow, unit, ref)) return false;
+            var doc = new DOMParser().parseFromString('<body>' + source +
+                '<noscript><b>' + unit + '</b></noscript></body>', 'text/html');
+            var b = doc.querySelector('noscript').firstChild;
+            return checkMarkup(doc, unit, ref) && b.tagName === 'B' &&
+                b.firstChild.data.length === 1 && b.firstChild.data.charCodeAt(0) === unit.charCodeAt(0);
+        }
+        exercise('\uD800', '&#xD800;') && exercise('\uDC00', '&#xDC00;');
+    ",
     );
     vm.unbind();
 }

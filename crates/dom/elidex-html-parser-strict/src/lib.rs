@@ -30,7 +30,7 @@
 //!
 //! Per the Layering mandate (`CLAUDE.md` "Layering check —
 //! Engine-indep API mapping" section of the Phase A plan), this crate
-//! depends only on [`elidex_ecs`]. No VM / script-session / DOM-API
+//! uses elidex-ecs and elidex-plugin for tree and string types. No VM / script-session / DOM-API
 //! coupling. The tree builder calls `EcsDom::create_element_with_owner`,
 //! `EcsDom::create_text_with_owner`, `EcsDom::create_comment_with_owner`,
 //! `EcsDom::create_document_root`, `EcsDom::append_child`, and
@@ -45,6 +45,31 @@ mod tree_builder;
 pub use error::StrictParseError;
 pub use result::{ParseFragmentOptions, ParseResult, ParseTier};
 
+/// Borrow decoded markup without replacing isolated UTF-16 units.
+#[derive(Clone, Copy)]
+pub enum Markup<'a> {
+    Scalar(&'a str),
+    Units(&'a elidex_plugin::DomString),
+}
+
+impl<'a> From<&'a str> for Markup<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::Scalar(text)
+    }
+}
+
+impl<'a> From<&'a String> for Markup<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::Scalar(text)
+    }
+}
+
+impl<'a> From<&'a elidex_plugin::DomString> for Markup<'a> {
+    fn from(text: &'a elidex_plugin::DomString) -> Self {
+        text.as_scalar().map_or(Self::Units(text), Self::Scalar)
+    }
+}
+
 /// Parse an HTML5 document in strict mode.
 ///
 /// Returns `Ok(ParseResult)` if the input is fully-conforming HTML5 (no
@@ -55,7 +80,7 @@ pub use result::{ParseFragmentOptions, ParseResult, ParseTier};
 ///
 /// The returned [`ParseResult`] owns the populated `EcsDom` and the
 /// document root entity. `errors` is always empty on the `Ok` path and
-/// `encoding` is always `None` (strict mode takes `&str` input — no
+/// `encoding` is always `None` (strict mode takes decoded input — no
 /// charset detection).
 ///
 /// # Spec reference
@@ -63,7 +88,7 @@ pub use result::{ParseFragmentOptions, ParseResult, ParseTier};
 /// WHATWG HTML §13.2 "Parsing HTML documents": §13.2.5 tokenization →
 /// §13.2.6 tree construction → §13.2.7 "The end" (stop parsing). See the
 /// crate-level docstring for the full per-section coverage map.
-pub fn parse_strict(html: &str) -> Result<ParseResult, StrictParseError> {
+pub fn parse_strict<'a>(html: impl Into<Markup<'a>>) -> Result<ParseResult, StrictParseError> {
     tree_builder::TreeBuilder::build(html)
 }
 
@@ -90,8 +115,8 @@ pub fn parse_strict(html: &str) -> Result<ParseResult, StrictParseError> {
 /// error recovery) and the partial subtree is torn down, leaving `dom`
 /// pristine — so a strict-first dispatcher can fall back to the tolerant
 /// backend over an uncontaminated dom.
-pub fn parse_fragment_strict(
-    html: &str,
+pub fn parse_fragment_strict<'a>(
+    html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
@@ -112,13 +137,13 @@ pub enum FragmentBuildError {
 }
 
 /// Parse a fragment, preserving whether the throwaway tree could be retired.
-pub fn parse_fragment_strict_checked(
-    html: &str,
+pub fn parse_fragment_strict_checked<'a>(
+    html: impl Into<Markup<'a>>,
     context: elidex_ecs::Entity,
     dom: &mut elidex_ecs::EcsDom,
     opts: ParseFragmentOptions,
 ) -> Result<Vec<elidex_ecs::Entity>, FragmentBuildError> {
-    tree_builder::TreeBuilder::build_fragment(html, dom, context, opts)
+    tree_builder::TreeBuilder::build_fragment(html.into(), dom, context, opts)
 }
 
 /// HTML §13.4 initializes the fragment's form pointer from its ordinary ancestors.

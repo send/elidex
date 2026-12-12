@@ -253,7 +253,7 @@ fn serialize_emits_is_equal_to_local_name() {
 }
 
 #[test]
-fn markup_ingress_replaces_isolated_unit() {
+fn markup_ingress_preserves_isolated_unit() {
     let (mut dom, parent, _, mut session) = setup();
     let input = elidex_plugin::DomString::from_units(vec![0xd800, 0xd83d, 0xde00]);
     SetInnerHtml
@@ -261,5 +261,57 @@ fn markup_ingress_replaces_isolated_unit() {
         .unwrap();
     session.flush(&mut dom);
     let text = collect_text_content(parent, &dom);
-    assert_eq!(text.units().collect::<Vec<_>>(), [0xfffd, 0xd83d, 0xde00]);
+    assert_eq!(text.units().collect::<Vec<_>>(), [0xd800, 0xd83d, 0xde00]);
+}
+
+#[test]
+fn adjacent_markup_replays_once_at_requested_position() {
+    for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
+        let (mut dom, parent, old, mut session) = setup();
+        assert!(dom.append_child(parent, old));
+        let input = format!("<b>ok</b>@�{reference}<!--@{reference}-->")
+            .encode_utf16()
+            .map(|u| if u == 64 { unit } else { u })
+            .collect();
+        InsertAdjacentHtml
+            .invoke(
+                parent,
+                &[
+                    JsValue::String("afterbegin".into()),
+                    JsValue::String(elidex_plugin::DomString::from_units(input)),
+                ],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        assert_eq!(dom.children(parent), [old]);
+        let records = session.flush(&mut dom);
+        assert_eq!(records.len(), 1);
+        let children = dom.children(parent);
+        assert_eq!(children.len(), 4);
+        assert_eq!(records[0].added_nodes, children[..3]);
+        assert!(dom.has_tag(children[0], "b"));
+        assert_eq!(children[3], old);
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_ecs::TextContent>(children[1])
+                .unwrap()
+                .0
+                .units()
+                .collect::<Vec<_>>(),
+            [unit, 0xfffd, 0xfffd]
+        );
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_ecs::CommentData>(children[2])
+                .unwrap()
+                .0
+                .units()
+                .collect::<Vec<_>>(),
+            std::iter::once(unit)
+                .chain(reference.encode_utf16())
+                .collect::<Vec<_>>()
+        );
+        assert!(session.flush(&mut dom).is_empty());
+    }
 }

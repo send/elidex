@@ -96,7 +96,7 @@ pub enum Mutation {
         /// Target entity.
         entity: Entity,
         /// HTML string to parse and insert.
-        html: String,
+        html: DomString,
     },
     /// Insert parsed HTML at a position relative to an element.
     ///
@@ -107,7 +107,7 @@ pub enum Mutation {
         /// Insertion position.
         position: String,
         /// HTML string to parse and insert.
-        html: String,
+        html: DomString,
     },
     /// Insert a CSS rule into a stylesheet (legacy variant, CSSOM uses bridge).
     InsertCssRule {
