@@ -28,9 +28,8 @@ pub use layout_query::{
     GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, ScrollIntoView,
 };
 pub use markup::{
-    parser_markup_input, serialize_inner_html, serialize_inner_html_with_options,
-    serialize_node_to_string, serialize_outer_html, GetInnerHtml, InsertAdjacentHtml,
-    SerializeOptions, SetInnerHtml,
+    serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,
+    serialize_outer_html, GetInnerHtml, InsertAdjacentHtml, SerializeOptions, SetInnerHtml,
 };
 pub use option_disabled::is_option_disabled;
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};

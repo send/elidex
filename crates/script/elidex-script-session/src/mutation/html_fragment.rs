@@ -67,10 +67,10 @@ pub struct SetInnerHtmlOptions {
 /// `vm/host/`); the [`Mutation::SetInnerHtml`](super::Mutation::SetInnerHtml)
 /// queue path also routes through here for boa-compat (defaulted opts).
 #[allow(clippy::unnecessary_wraps)] // Signature matches apply_mutation's Option<> convention.
-pub fn apply_set_inner_html(
+pub fn apply_set_inner_html<'a>(
     dom: &mut EcsDom,
     entity: Entity,
-    html: &str,
+    html: impl Into<elidex_html_parser::Markup<'a>>,
     opts: SetInnerHtmlOptions,
 ) -> Option<MutationRecord> {
     // HTML fragment parsing algorithm ("Let context be target if target is an
@@ -141,10 +141,10 @@ pub enum OuterHtmlError {
 /// `DocumentFragment` has no tag, so `parse_fragment_progressive`'s "div"
 /// fallback applies — observationally equivalent (both parse in the "in body"
 /// insertion mode), so the resulting tree matches.
-pub fn apply_set_outer_html(
+pub fn apply_set_outer_html<'a>(
     dom: &mut EcsDom,
     entity: Entity,
-    html: &str,
+    html: impl Into<elidex_html_parser::Markup<'a>>,
 ) -> Result<MutationRecord, OuterHtmlError> {
     let parent = dom
         .get_parent(entity)
@@ -197,7 +197,7 @@ pub(super) fn apply_insert_adjacent_html(
     dom: &mut EcsDom,
     entity: Entity,
     position: &str,
-    html: &str,
+    html: &elidex_plugin::DomString,
 ) -> Option<MutationRecord> {
     // insertAdjacentHTML does not honour declarative shadow root markup
     // per HTML §8.5.6 — only setHTMLUnsafe / innerHTML w/ that opt-in do.
@@ -282,6 +282,9 @@ pub(super) fn apply_insert_adjacent_html(
 }
 
 #[cfg(test)]
+mod tests_context;
+
+#[cfg(test)]
 #[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values
 mod tests {
     use super::*;
@@ -292,6 +295,40 @@ mod tests {
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
+    }
+
+    #[test]
+    fn direct_adjacent_replay_uses_parent_context_and_original_units() {
+        let mut dom = EcsDom::new();
+        let parent = elem(&mut dom, "div");
+        let anchor = elem(&mut dom, "script");
+        assert!(dom.append_child(parent, anchor));
+        for (unit, reference) in [(0xd800, "&#xD800;"), (0xdc00, "&#xDC00;")] {
+            let source = format!("@�{reference}<!--@{reference}-->");
+            let input = elidex_plugin::DomString::from_units(
+                source
+                    .encode_utf16()
+                    .map(|u| if u == 64 { unit } else { u })
+                    .collect(),
+            );
+            let record = apply_insert_adjacent_html(&mut dom, anchor, "afterend", &input).unwrap();
+            assert_eq!(record.target, parent);
+            assert_eq!(record.added_nodes.len(), 2);
+            assert_eq!(dom.children(parent)[1..3], record.added_nodes);
+            let text = dom
+                .world()
+                .get::<&elidex_ecs::TextContent>(record.added_nodes[0])
+                .unwrap();
+            assert_eq!(text.0.units().collect::<Vec<_>>(), [unit, 0xfffd, 0xfffd]);
+            let comment = dom
+                .world()
+                .get::<&elidex_ecs::CommentData>(record.added_nodes[1])
+                .unwrap();
+            assert!(comment
+                .0
+                .units()
+                .eq(std::iter::once(unit).chain(reference.encode_utf16())));
+        }
     }
 
     #[test]

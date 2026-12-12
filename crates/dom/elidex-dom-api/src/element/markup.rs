@@ -23,14 +23,6 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "script", "style", "xmp", "iframe", "noembed", "noframes", "noscript",
 ];
 
-/// Shared script markup ingress. The isolated-surrogate markup facet of
-/// `#11-dom-text-code-unit-fidelity` closes in umbrella PR 4, which will
-/// pass a code point sequence into the parser here (PM 1633).
-#[must_use]
-pub fn parser_markup_input(markup: &elidex_plugin::DomString) -> std::borrow::Cow<'_, str> {
-    markup.to_scalar()
-}
-
 /// `element.innerHTML` setter — replaces children with parsed HTML.
 ///
 /// Records a `Mutation::SetInnerHtml` which is applied during
@@ -58,8 +50,8 @@ impl DomApiHandler for SetInnerHtml {
         _dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let html = match args.first() {
-            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
-            _ => String::new(),
+            Some(JsValue::String(s)) => s.clone(),
+            _ => DomString::default(),
         };
         session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
         Ok(JsValue::Undefined)
@@ -96,8 +88,8 @@ impl DomApiHandler for InsertAdjacentHtml {
             }
         };
         let html = match args.get(1) {
-            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
-            _ => String::new(),
+            Some(JsValue::String(s)) => s.clone(),
+            _ => DomString::default(),
         };
 
         // Validate position and parent requirement before recording.

@@ -13,8 +13,9 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use elidex_html_parser_strict::{ParseFragmentOptions, ParseResult, ParseTier};
 
 use crate::element_init::attach_derived;
+use crate::Transport;
 
-pub(crate) fn convert_document(rc_dom: RcDom) -> ParseResult {
+pub(crate) fn convert_document(rc_dom: RcDom, mode: Transport) -> ParseResult {
     let mut dom = EcsDom::new();
     let document = dom.create_document_root();
     convert_children(
@@ -22,6 +23,7 @@ pub(crate) fn convert_document(rc_dom: RcDom) -> ParseResult {
         document,
         &mut dom,
         ParseFragmentOptions::default(),
+        mode,
     );
     let errors = rc_dom
         .errors
@@ -61,16 +63,18 @@ pub(crate) fn convert_children(
     parent: Entity,
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
+    transport: Transport,
 ) {
     let owner = dom.node_document_for_new_nodes(parent);
     for child in &*rc_handle.children.borrow() {
-        if opts.allow_declarative_shadow && try_attach_declarative_shadow(child, parent, dom, opts)
+        if opts.allow_declarative_shadow
+            && try_attach_declarative_shadow(child, parent, dom, opts, transport)
         {
             // Template was consumed as declarative shadow root markup;
             // the host entity already received the new shadow tree.
             continue;
         }
-        if let Some(entity) = convert_node(child, owner, dom, opts) {
+        if let Some(entity) = convert_node(child, owner, dom, opts, transport) {
             let ok = dom.append_child(parent, entity);
             debug_assert!(ok, "append_child failed during RcDom conversion");
         }
@@ -96,10 +100,11 @@ pub(crate) fn convert_fragment_top_level(
     root: Entity,
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
+    transport: Transport,
 ) {
     let owner = dom.node_document_for_new_nodes(root);
     for child in &*rc_handle.children.borrow() {
-        if let Some(entity) = convert_node(child, owner, dom, opts) {
+        if let Some(entity) = convert_node(child, owner, dom, opts, transport) {
             let ok = dom.append_child(root, entity);
             debug_assert!(ok, "append_child failed during RcDom conversion");
         }
@@ -121,6 +126,7 @@ fn try_attach_declarative_shadow(
     parent: Entity,
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
+    transport: Transport,
 ) -> bool {
     let NodeData::Element {
         name,
@@ -194,7 +200,7 @@ fn try_attach_declarative_shadow(
     // DocumentFragment-like handle), not its direct `children`, per
     // html5ever's RcDom representation.
     if let Some(contents) = template_contents.borrow().clone() {
-        convert_children(&contents, shadow_root, dom, opts);
+        convert_children(&contents, shadow_root, dom, opts, transport);
     }
     true
 }
@@ -212,11 +218,14 @@ fn try_attach_declarative_shadow(
 /// `element_init::attach_derived`, invoked per-node from
 /// [`convert_node`] at creation time (shared with the strict Tier-1 backend's
 /// derivation logic).
-fn build_element_data(handle: &Handle) -> Option<(String, Namespace, Attributes)> {
+fn build_element_data(
+    handle: &Handle,
+    transport: Transport,
+) -> Option<(String, Namespace, Attributes)> {
     let NodeData::Element { name, attrs, .. } = &handle.data else {
         return None;
     };
-    let tag = String::from(name.local.as_str());
+    let tag = transport.project(name.local.as_str()).into_owned();
     let namespace = if name.ns == ns!(svg) {
         Namespace::Svg
     } else if name.ns == ns!(mathml) {
@@ -226,8 +235,23 @@ fn build_element_data(handle: &Handle) -> Option<(String, Namespace, Attributes)
         Namespace::Html
     };
     let mut attributes = Attributes::default();
-    for attr in attrs.borrow().iter() {
-        attributes.set(attr.name.local.as_str(), &*attr.value);
+    let attrs = attrs.borrow();
+    let mut spellings = std::collections::HashMap::new();
+    for attr in attrs.iter() {
+        let local = transport.project(attr.name.local.as_str());
+        if transport == Transport::Escaped {
+            // PM 1396 scalar fallback: keep the first spelling per projected
+            // qualified name before the existing local-only last-write step.
+            let key = (&attr.name.ns, &attr.name.prefix, local.clone());
+            let first = spellings.entry(key).or_insert(&attr.name.local);
+            if *first != &attr.name.local {
+                continue;
+            }
+        }
+        attributes.set(
+            local.into_owned(),
+            transport.project(&attr.value).into_owned(),
+        );
     }
     Some((tag, namespace, attributes))
 }
@@ -246,12 +270,13 @@ fn convert_node(
     owner: NewNodeOwner,
     dom: &mut EcsDom,
     opts: ParseFragmentOptions,
+    transport: Transport,
 ) -> Option<Entity> {
     match &handle.data {
         NodeData::Element {
             template_contents, ..
         } => {
-            let (tag, namespace, attributes) = build_element_data(handle)?;
+            let (tag, namespace, attributes) = build_element_data(handle, transport)?;
             // `create_element_ns` attaches a `Namespace` component only for
             // non-HTML namespaces (HTML stays component-free), so the foreign
             // guard in `attach_derived` sees the real namespace.
@@ -291,15 +316,15 @@ fn convert_node(
                 let contents_owner = dom.node_document_for_new_nodes(entity);
                 let fragment = dom.attach_template_contents(entity, contents_owner);
                 if let Some(contents) = template_contents.borrow().clone() {
-                    convert_children(&contents, fragment, dom, opts);
+                    convert_children(&contents, fragment, dom, opts, transport);
                 }
             } else {
-                convert_children(handle, entity, dom, opts);
+                convert_children(handle, entity, dom, opts, transport);
             }
             Some(entity)
         }
         NodeData::Text { contents } => {
-            let text = contents.borrow().to_string();
+            let text = transport.text(&contents.borrow());
             // Preserve whitespace-only text nodes: html5ever already places inter-element
             // whitespace per WHATWG HTML §13.2.6 (framing whitespace it drops itself).
             // Dropping whitespace-only nodes here was an elidex-specific over-deletion that
@@ -313,7 +338,7 @@ fn convert_node(
             Some(dom.create_text_with_owner(text, owner))
         }
         NodeData::Comment { contents } => {
-            let data = contents.to_string();
+            let data = transport.text(contents);
             Some(dom.create_comment_with_owner(data, owner))
         }
         NodeData::Doctype {
@@ -322,9 +347,9 @@ fn convert_node(
             system_id,
         } => {
             let entity = dom.create_document_type(
-                name.to_string(),
-                public_id.to_string(),
-                system_id.to_string(),
+                transport.project(name).into_owned(),
+                transport.project(public_id).into_owned(),
+                transport.project(system_id).into_owned(),
                 owner,
             );
             Some(entity)
