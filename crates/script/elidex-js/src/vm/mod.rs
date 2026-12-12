@@ -1239,7 +1239,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) worker_scope_prototype: Option<ObjectId>,
     /// `Worker.prototype` — the main-side `Worker` object's prototype
-    /// (WHATWG HTML §10.2.6), chained to `EventTarget.prototype`. `None` in a
+    /// (WHATWG HTML §10.2.6.3), chained to `EventTarget.prototype`. `None` in a
     /// worker VM; set by `register_worker_global()` during the Window fork of
     /// `register_globals()`.
     #[cfg(feature = "engine")]
@@ -2713,7 +2713,7 @@ pub(crate) struct VmInner {
     /// Main-side registry of spawned dedicated workers
     /// ([`WorkerId`](elidex_api_workers::WorkerId) → transport handle), keyed
     /// the same as each `Worker` object's `WorkerRef` ECS component (WHATWG
-    /// HTML §10.2.6). Empty in a worker VM (workers do not currently spawn
+    /// HTML §10.2.6.3). Empty in a worker VM (workers do not currently spawn
     /// nested workers). Holds only cross-thread channel handles + `JoinHandle`s
     /// — listener state lives in the `EventListeners` ECS component on the
     /// `Worker` entity, not here.
