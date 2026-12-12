@@ -27,8 +27,7 @@
 //!   `elidex-form::OptionState`).
 //! - `index` — read-only position in the select element’s list of options,
 //!   or zero if this option belongs to no such list.
-//! - `form` — read-only walks up via the parent `<select>` and
-//!   uses `elidex_form::find_form_ancestor`.
+//! - `form` — read-only, via the nearest ancestor select (HTML §4.10.10).
 
 #![cfg(feature = "engine")]
 
@@ -355,16 +354,15 @@ fn native_option_get_form(
     let Some(entity) = require_option_receiver(ctx, this, "form")? else {
         return Ok(JsValue::Null);
     };
-    // HTML §4.10.10: option.form returns the form owner of the
-    // option's enclosing `<select>`, walking through `<optgroup>` /
-    // wrapper elements.  The select-ancestor walk is hoisted to
-    // `elidex_form::find_option_select` per the Layering mandate
-    // (slot `#11-tags-T1-v2-drift-hoist` D-1); the form-ancestor
-    // step (`find_form_ancestor`) was already in `elidex_form`.
+    // HTML §4.10.10 form getter steps 1–2: return null if there is
+    // no nearest ancestor select. The helper misses the intervening
+    // ancestor checks (#11-option-nearest-ancestor-select).
     let dom = ctx.host().dom();
     let Some(select_entity) = elidex_form::find_option_select(dom, entity) else {
         return Ok(JsValue::Null);
     };
+    // Step 3 returns the select's form owner. This ancestor walk ignores
+    // its form attribute (HTML §4.10.18.3, #11-form-owner-ecs-component).
     let form = elidex_form::find_form_ancestor(dom, select_entity);
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }

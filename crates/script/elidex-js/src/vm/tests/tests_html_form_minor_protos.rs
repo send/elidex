@@ -8,8 +8,8 @@
 //! - Reflected attribute getter/setter round-trip.
 //! - Brand check (calling on non-brand receiver throws TypeError).
 //! - `label.control` walks via `elidex_form::find_label_target`.
-//! - `label.form` / `legend.form` resolve through
-//!   `elidex_form::find_form_ancestor`.
+//! - `label.form` and `legend.form` in fixtures without explicit form
+//!   associations (HTML §§4.10.4 and 4.10.16).
 
 #![cfg(feature = "engine")]
 
@@ -228,6 +228,8 @@ fn legend_form_returns_null_when_fieldset_has_no_form_ancestor() {
 
 #[test]
 fn legend_form_resolves_via_fieldset_to_form_ancestor() {
+    // HTML §4.10.16 delegates to the parent fieldset's form getter.
+    // Here the fieldset's form owner is its ancestor form (§4.10.18.3).
     let out = run("var f = document.createElement('form'); \
          var fs = document.createElement('fieldset'); \
          var l = document.createElement('legend'); \
