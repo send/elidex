@@ -7,7 +7,7 @@ agent (is there a cohesion seam, is the named receiver a real one, is it convent
   python3 .claude/tools/review_context_check.py [--base BASE] [--slot-tool PATH] [--slot-ledger PATH]
 
 Run it inside the checkout under review. BASE defaults to `origin/main`. Offline: git only, plus the
-PM's slot tool when that file exists. Prints Markdown, one section per check:
+PM's slot tool (`--slot-tool` or $ELIDEX_SLOT_TOOL; unset => the slot section is unchecked). Prints Markdown, one section per check:
 
   1. 1000-line files. For A/M/R tracked text files (binary skipped): the merge-base and HEAD line
      counts and the added-line count. Listed: files with >=1000 lines at HEAD that grew (HEAD lines
@@ -17,8 +17,8 @@ PM's slot tool when that file exists. Prints Markdown, one section per check:
      or a `<path>:<line>` memo pointer, on the same line or on the comment line directly above or
      below it in the HEAD file (`CLAUDE.md` "TODO 先送り禁止").
   3. Slot IDs on added lines, from the PM's `slot_homing_check.py --added` (open / closed / pointer /
-     unhomed). The tool lives outside the repo (per-user ledger); absent or unreadable => unchecked.
-  4. Remote branches (`git branch -r`) whose merge-base..branch diff touches a file this diff
+     unhomed). The tool lives outside the repo (per-user ledger); unset, absent or unreadable => unchecked.
+  4. Remote branches (`refs/remotes`) whose `BASE...branch` diff touches a file this diff
      touches. The current branch and BASE are excluded.
 
 Exit: 0 every check ran; 2 some check could not run (the section says which, and a final
@@ -30,17 +30,24 @@ import re
 import subprocess
 import sys
 
-DEFAULT_SLOT_TOOL = "/Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/slot_homing_check.py"
+SLOT_TOOL_ENV = "ELIDEX_SLOT_TOOL"
 BIG = 1000
 GROW = 50
 DEFER_RE = re.compile(r"\b(?:TODO|FIXME)\b|\b(?:todo|unimplemented)!")
-SLOT_RE = re.compile(r"#11-[a-z0-9][a-z0-9-]*[a-z0-9]")
+SLOT_RE = re.compile(r"#11-[a-z0-9][a-z0-9-]*[a-z0-9](-\*)?")
 POINTER_RE = re.compile(r"[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+")
 COMMENT_RE = re.compile(r"^\s*(?://|#|/\*|\*|--|<!--)")
 
 
 class Unchecked(Exception):
     pass
+
+
+def is_slot(token):
+    """Twin of `_is_slot` in the PM's slot_homing_check.py: keep the two in step. A `#11-family-*` glob is a
+    family, not a slot; a slot body has a dash and starts with a letter."""
+    body = token[4:]
+    return not token.endswith("-*") and "-" in body and body[0].isalpha()
 
 
 def git(repo, *args, raw=False):
@@ -54,43 +61,48 @@ def count_lines(data):
     return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
-def blob_lines(repo, rev, path):
-    return count_lines(git(repo, "show", f"{rev}:{path}", raw=True))
-
-
 def changed_files(repo, base):
-    """[(status, old, new, added)] for A/M/R text files in base...HEAD; binary files skipped."""
-    ns = git(repo, "diff", "--name-status", "-z", "-M", "--diff-filter=AMR", f"{base}...HEAD").split("\0")
-    nu = git(repo, "diff", "--numstat", "-z", "-M", "--diff-filter=AMR", f"{base}...HEAD").split("\0")
-    ents, i = [], 0
-    while i < len(ns) and ns[i]:
-        st = ns[i][0]
-        if st == "R":
-            ents.append((st, ns[i + 1], ns[i + 2]))
-            i += 3
-        else:
-            ents.append((st, ns[i + 1], ns[i + 1]))
-            i += 2
-    nums, i = [], 0
-    while i < len(nu) and nu[i]:
-        a, _, _ = nu[i].split("\t", 2)
-        rest = nu[i].split("\t", 2)[2]
+    """[(old, new, added, deleted)] for A/M/R text files in base...HEAD (one numstat); binary skipped."""
+    tok = git(repo, "diff", "--numstat", "-z", "-M", "--diff-filter=AMR", f"{base}...HEAD").split("\0")
+    files, i = [], 0
+    while i < len(tok) and tok[i]:
+        a, d, rest = tok[i].split("\t", 2)
         if rest == "":  # rename: "a\td\t" then old, new
-            i += 3
+            old, new, i = tok[i + 1], tok[i + 2], i + 3
         else:
+            old = new = rest
             i += 1
-        nums.append(a)
-    if len(nums) != len(ents):
-        raise Unchecked(f"name-status ({len(ents)}) and numstat ({len(nums)}) disagree")
-    return [(s, o, n, int(a)) for (s, o, n), a in zip(ents, nums) if a != "-"]
+        if a != "-":
+            files.append((old, new, int(a), int(d)))
+    return files
 
 
-def check_big(repo, base, files):
-    mb = git(repo, "merge-base", base, "HEAD").strip()
+def head_blobs(repo, paths):
+    """{path: bytes} of the HEAD blobs, in one `git cat-file --batch`."""
+    paths = sorted(set(paths))
+    if not paths:
+        return {}
+    p = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="".join(f"HEAD:{x}\n" for x in paths).encode(),
+                       capture_output=True)
+    if p.returncode != 0:
+        raise Unchecked(f"git cat-file --batch: {p.stderr.decode(errors='replace').strip() or p.returncode}")
+    out, pos, res = p.stdout, 0, {}
+    for path in paths:
+        nl = out.index(b"\n", pos)
+        hdr = out[pos:nl].decode(errors="replace").split()
+        if len(hdr) != 3 or hdr[1] != "blob":
+            raise Unchecked(f"HEAD:{path}: {' '.join(hdr[1:]) or 'unreadable'}")
+        size = int(hdr[2])
+        res[path] = out[nl + 1:nl + 1 + size]
+        pos = nl + 1 + size + 1
+    return res
+
+
+def check_big(files, blobs):
     grew, debt = [], []
-    for st, old, new, added in files:
-        head = blob_lines(repo, "HEAD", new)
-        before = 0 if st == "A" else blob_lines(repo, mb, old)
+    for _, new, added, deleted in files:
+        head = count_lines(blobs[new])
+        before = head - added + deleted  # 0 for an added file
         if head >= BIG and head > before:
             grew.append((new, before, head, added))
         if before >= BIG and head - before > GROW:
@@ -114,24 +126,28 @@ def added_lines(repo, base):
     return res
 
 
-def check_todos(repo, adds):
-    cache, bad = {}, []
+def has_receiver(text):
+    return any(is_slot(m.group(0)) for m in SLOT_RE.finditer(text)) or bool(POINTER_RE.search(text))
+
+
+def check_todos(adds, blobs):
+    bad = []
     for path, n, text in adds:
         if not DEFER_RE.search(text):
             continue
         near = [text]
-        if path not in cache:
-            cache[path] = git(repo, "show", f"HEAD:{path}").splitlines()
-        lines = cache[path]
+        lines = blobs[path].decode("utf-8", errors="replace").splitlines()
         for j in (n - 2, n):  # the lines directly above and below (0-based index of n is n-1)
             if 0 <= j < len(lines) and COMMENT_RE.match(lines[j]):
                 near.append(lines[j])
-        if not any(SLOT_RE.search(t) or POINTER_RE.search(t) for t in near):
+        if not any(has_receiver(t) for t in near):
             bad.append((path, n, text.strip()))
     return bad
 
 
 def check_slots(repo, base, tool, ledger):
+    if not tool:
+        raise Unchecked(f"slot tool not set: set {SLOT_TOOL_ENV} or pass --slot-tool")
     if not (os.path.isfile(tool) and os.access(tool, os.R_OK)):
         raise Unchecked(f"slot tool not readable: {tool}")
     cmd = [sys.executable, tool, "--repo", repo, "--added", f"{base}...HEAD"]
@@ -145,20 +161,16 @@ def check_slots(repo, base, tool, ledger):
 
 def check_branches(repo, base, touched):
     cur = git(repo, "branch", "--show-current").strip()
-    refs = git(repo, "branch", "-r", "--format=%(refname:short)").split()
+    # full refname, not :short -- the short form of refs/remotes/origin/HEAD is "origin"
+    refs = [r[len("refs/remotes/"):] for r in git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+            if not r.endswith("/HEAD")]
     hits, skipped = [], []
-    base_sha = git(repo, "rev-parse", "--verify", base + "^{commit}").strip()
     for ref in refs:
-        if ref.endswith("/HEAD") or "->" in ref:
-            continue
         if cur and ref.split("/", 1)[-1] == cur:
             continue
         try:
-            if git(repo, "rev-parse", "--verify", ref + "^{commit}").strip() == base_sha:
-                continue
-            mb = git(repo, "merge-base", base, ref).strip()
-            names = set(git(repo, "diff", "--name-only", "-z", f"{mb}..{ref}").split("\0")) - {""}
-        except Unchecked:
+            names = set(git(repo, "diff", "--name-only", "-z", f"{base}...{ref}").split("\0")) - {""}
+        except Unchecked:  # no merge-base / unreadable
             skipped.append(ref)
             continue
         both = sorted(names & touched)
@@ -167,66 +179,75 @@ def check_branches(repo, base, touched):
     return hits, skipped
 
 
+def section_big(ctx):
+    grew, debt = check_big(ctx["files"], ctx["blobs"])
+    out = [f"{len(ctx['files'])} A/M/R text files in the diff.",
+           f"- >={BIG} lines at HEAD and grew: {len(grew)}"]
+    out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in grew]
+    out.append(f"- already >={BIG} lines and net growth >{GROW}: {len(debt)}")
+    out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in debt]
+    return out, []
+
+
+def section_todos(ctx):
+    bad = check_todos(ctx["adds"], ctx["blobs"])
+    out = [f"{len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line."]
+    return out + [f"- `{p}:{n}`: `{t[:120]}`" for p, n, t in bad], []
+
+
+def section_slots(ctx):
+    return check_slots(ctx["repo"], ctx["base"], ctx["slot_tool"], ctx["slot_ledger"]) or ["(none)"], []
+
+
+def section_branches(ctx):
+    hits, skipped = check_branches(ctx["repo"], ctx["base"], ctx["touched"])
+    out = [f"{len(hits)} branch(es) (current branch and base excluded)."]
+    out += [f"- `{r}`: " + ", ".join(f"`{f}`" for f in fs[:8]) + (f" (+{len(fs) - 8} more)" if len(fs) > 8 else "")
+            for r, fs in hits]
+    extra = []
+    if skipped:
+        extra.append(f"{len(skipped)} remote branch(es) with no merge-base")
+        out.append("UNCHECKED: no merge-base / unreadable: " + ", ".join(f"`{r}`" for r in skipped))
+    return out, extra
+
+
+# (title, label in the Unchecked list, fn(ctx) -> (lines, extra unchecked labels))
+SECTIONS = [
+    ("1000-line files", "1000-line files", section_big),
+    ("TODO / FIXME / todo! / unimplemented! without a receiver", "TODO receivers", section_todos),
+    ("Slot IDs on added lines", "slot IDs", section_slots),
+    ("Remote branches touching the same files", "remote branches", section_branches),
+]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="origin/main")
-    ap.add_argument("--slot-tool", default=DEFAULT_SLOT_TOOL)
+    ap.add_argument("--slot-tool", default=os.environ.get(SLOT_TOOL_ENV, ""))
     ap.add_argument("--slot-ledger", default="")
     ap.add_argument("--repo", default=".")
     a = ap.parse_args(argv)
     repo, base = a.repo, a.base
-    unchecked, out = [], [f"# context-check: {base}...HEAD", ""]
+    header = f"# context-check: {base}...HEAD"
     try:
         files = changed_files(repo, base)
         adds = added_lines(repo, base)
+        blobs = head_blobs(repo, [f[1] for f in files])
     except Unchecked as e:
-        print(f"# context-check: {base}...HEAD\n\n## Unchecked\n- all checks: {e}")
+        print(f"{header}\n\n## Unchecked\n- all checks: {e}")
         return 2
-    touched = set()
-    for _, o, n, _ in files:
-        touched.update((o, n))
-
-    out.append("## 1000-line files")
-    try:
-        grew, debt = check_big(repo, base, files)
-        out.append(f"{len(files)} A/M/R text files in the diff.")
-        out.append(f"- >={BIG} lines at HEAD and grew: {len(grew)}")
-        out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in grew]
-        out.append(f"- already >={BIG} lines and net growth >{GROW}: {len(debt)}")
-        out += [f"  - `{p}`: {b} -> {h} lines (+{ad} added)" for p, b, h, ad in debt]
-    except Unchecked as e:
-        unchecked.append("1000-line files")
-        out.append(f"UNCHECKED: {e}")
-
-    out += ["", "## TODO / FIXME / todo! / unimplemented! without a receiver"]
-    try:
-        bad = check_todos(repo, adds)
-        out.append(f"{len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line.")
-        out += [f"- `{p}:{n}`: `{t[:120]}`" for p, n, t in bad]
-    except Unchecked as e:
-        unchecked.append("TODO receivers")
-        out.append(f"UNCHECKED: {e}")
-
-    out += ["", "## Slot IDs on added lines"]
-    try:
-        out += check_slots(repo, base, a.slot_tool, a.slot_ledger) or ["(none)"]
-    except Unchecked as e:
-        unchecked.append("slot IDs")
-        out.append(f"UNCHECKED: {e}")
-
-    out += ["", "## Remote branches touching the same files"]
-    try:
-        hits, skipped = check_branches(repo, base, touched)
-        out.append(f"{len(hits)} branch(es) (current branch and base excluded).")
-        out += [f"- `{r}`: " + ", ".join(f"`{f}`" for f in fs[:8]) + (f" (+{len(fs) - 8} more)" if len(fs) > 8 else "")
-                for r, fs in hits]
-        if skipped:
-            unchecked.append(f"{len(skipped)} remote branch(es) with no merge-base")
-            out.append("UNCHECKED: no merge-base / unreadable: " + ", ".join(f"`{r}`" for r in skipped))
-    except Unchecked as e:
-        unchecked.append("remote branches")
-        out.append(f"UNCHECKED: {e}")
-
+    ctx = {"repo": repo, "base": base, "files": files, "adds": adds, "blobs": blobs,
+           "touched": {p for f in files for p in f[:2]}, "slot_tool": a.slot_tool, "slot_ledger": a.slot_ledger}
+    unchecked, out = [], [header]
+    for title, label, fn in SECTIONS:
+        out += ["", f"## {title}"]
+        try:
+            lines, extra = fn(ctx)
+            out += lines
+            unchecked += extra
+        except Unchecked as e:
+            unchecked.append(label)
+            out.append(f"UNCHECKED: {e}")
     if unchecked:
         out += ["", "## Unchecked (exit 2: the agent does these by hand; this is not clean)"]
         out += [f"- {u}" for u in unchecked]

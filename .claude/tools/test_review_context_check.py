@@ -122,6 +122,7 @@ class Todo(Repo):
                 unimplemented!(); // #11-other-slot
                 let w = 3;
                 // TODOS are not a marker, nor is todo_list
+                // TODO see #11-def-*
             }
             """))
         self.commit("todos")
@@ -133,7 +134,8 @@ class Todo(Repo):
         self.assertIn("`src/a.rs:9`", sec)       # todo! with no receiver (line above is code)
         self.assertNotIn("`src/a.rs:10`", sec)   # negative: same-line slot
         self.assertNotIn("`src/a.rs:12`", sec)   # negative: not a marker word
-        self.assertIn("2 added line(s)", sec)
+        self.assertIn("`src/a.rs:13`", sec)      # a `#11-family-*` glob is not a slot receiver
+        self.assertIn("3 added line(s)", sec)
 
     def test_preexisting_todo_not_listed(self):
         self.put("src/a.rs", "// TODO old\n")
@@ -168,6 +170,20 @@ class Slots(Repo):
         self.assertEqual(code, 2)
         self.assertIn("UNCHECKED: slot tool not readable", out)
         self.assertIn("- slot IDs", out.split("## Unchecked")[1])
+
+    def test_unset_env_is_unchecked_exit_2(self):
+        env = {k: v for k, v in os.environ.items() if k != "ELIDEX_SLOT_TOOL"}
+        p = subprocess.run([sys.executable, os.path.join(HERE, "review_context_check.py"), "--repo", self.repo],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("UNCHECKED: slot tool not set: set ELIDEX_SLOT_TOOL", p.stdout)
+
+    def test_env_names_the_tool(self):
+        env = {**os.environ, "ELIDEX_SLOT_TOOL": self.slot_tool}
+        p = subprocess.run([sys.executable, os.path.join(HERE, "review_context_check.py"), "--repo", self.repo],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("#11-fake-slot\topen", p.stdout)
 
     def test_tool_ledger_error_is_unchecked_exit_2(self):
         self.set_slot_exit(2)
