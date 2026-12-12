@@ -12,7 +12,9 @@ R1.4 は R1.3 (`85997af2`) に、PM 1767 の 2 つの決定 ((A) D15 は `fe1` �
 R1.5 は R1.4 (`c072579a`) に、PM 1824 の 3 つの決定 (問1: D15 は `fe1` を出て自分の slice `fe7` になる。問2: D16 と
 selectedness setting algorithm の step 5.1.1 は `fe1` を出て select の作業の単位に移る。H11 の数え方を 1 つにする)、R1.4 の
 Step 4.5 (Axes 2 / 3 / 5) の指摘 A2-1 から A5-7、base の移動 (`5e9ec0d7` → `4e4fe923`、merge は `9879592a`) を入れた。
-slice が 1 つ増え (9 → 10)、`fe1` の範囲が狭まった: 構造を変える改訂である。改訂の履歴は §10)。
+slice が 1 つ増え (9 → 10)、`fe1` の範囲が狭まった: 構造を変える改訂である。R1.5a は R1.5 (`ecc46843`) に、L3 の driver の
+判断 (PM 1824 問2 の理由の当てはめ。新しい PM の決定番号は無い) を入れた: `fe1` は base の select の扱いを single と multiple の
+両方とも写し、select の読みの変更 (multiple の option の disabled の読み) は select の作業の単位に移る。改訂の履歴は §10)。
 Owner: L3 DOM/form。Base: origin/main `4e4fe923` (code の参照はすべてこの commit の file + symbol + 行。R1.3 で
 `c6050081` から `87e08848` に、R1.4 で `5e9ec0d7` に、R1.5 で `4e4fe923` に移し、間の commit が触った code の cite を
 引き直した: §8 M35、M41、M44)。
@@ -194,23 +196,21 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
   **[原則: ECS-native first (derived は query で導く) / One issue, one way (1 つの送信で disabled の読みは 1 つ。
   既存の umbrella の正準形に乗る。述語を作る PR も、読み手 2 つを替える PR も 1 つ: Slice 1)]** **[契約: reconciliation の
   umbrella §4.1 の spec-critical な束ね。順序の辺は Slice 1 → `fe1`]** **[決定: PM 1767 (B)]** **[測定: M15、M16、M40、M43]**
-- **決定 Q1-h (R1.5 で狭めた。PM 1824 問2)**: step 5.6 (select) について `fe1` が行うのは、置き換えと、option の disabled の
-  読みの 2 つだけである。**`fe1` は single の select の観測できる挙動を変えない。**
-  - **置き換え**: `collect_entry_list` の select の所は、base の `collect_control_entry` の 2 つの腕の読みをそのまま写す。
-    single の select は base の既定の腕 (`submit.rs:433-461`) と同じく `fcs.api_value()` を値とする entry を 1 つ作り、
-    multiple の select は base の `Select if fcs.multiple` の腕 (`:399`) と同じく `fcs.options[]` の `selected` を読む。
-    single の枝には slot ID `#11-select-single-entry-list` の comment を運ぶ (base の `:435` の comment と同じ ID。#1017 の
-    後、欠けの位置に ID が在る)。step 5.6 を single / multiple を分けない 1 つの枝にすること (D16) は `fe1` では行わない。
-  - **option の disabled の読み** (multiple の枝)。「disabled でない option」は HTML §4.10.10 *The option element* の option の
-    disabled の定義 (`#concept-option-disabled`) で、自分の `disabled` 属性だけでなく祖先の optgroup の `disabled` も見る。
-    読むのは既存の述語 `is_option_disabled` (`elidex-dom-api` `element/option_disabled.rs`) で、init の時に写した
-    `fcs.options[].disabled` ではない (後から optgroup を disabled にした場合を落とさない)。base の multiple の腕は写しを
-    読む (`:405` の `!opt.disabled`。comment `:400-403` が `#11-select-value-split-sot` を引く: PM 1805 の facet のうち送信の
-    経路の分)。`fe1` が新しく書く正準の関数に、述語が在るのに保存した写しの読みを書かない (Q1-g と同じ考え方、§4 の lens)。
-    これで変わるのは multiple の select だけで、仕様どおりの向きである (§3.1)。`SelectOption` は option の entity を持つ
-    (`elidex-form-core` `lib.rs:344`) ので、述語は list の各 option にそのまま当てられる。
-  - **`fe1` が持たないもの** (R1.5): step 5.6 を 1 つの枝にすること、single の select の「selectedness が true の option は
-    高々 1 つ」を立てる selectedness の書き手、selectedness の出所、display size の読み。受け手は select の作業の単位
+- **決定 Q1-h (R1.5 で狭め、R1.5a でさらに狭めた。PM 1824 問2 とその理由の当てはめ)**: step 5.6 (select) について `fe1` が
+  行うのは置き換えだけである。**`fe1` は select の観測できる挙動を変えない** (single も multiple も)。
+  - **置き換え**: `collect_entry_list` の select の所は、base の `collect_control_entry` の select の扱いを、single と
+    multiple の両方の枝とも読みを変えずにそのまま写す。single の select は base の既定の腕 (`submit.rs:433-461`) と同じく
+    `fcs.api_value()` を値とする entry を 1 つ作り、multiple の select は base の `Select if fcs.multiple` の腕 (`:399-410`) と
+    同じく `fcs.options[]` の `selected` と `disabled` (init の時の写し) を読む (`:405` の `opt.selected && !opt.disabled`)。
+    どちらの枝も base の slot ID の comment を運ぶ: single の枝は `#11-select-single-entry-list` (base の `:435`。#1017 の後、
+    欠けの位置に ID が在る)、multiple の枝は `#11-select-value-split-sot` (base の `:400-403`。写しの selectedness と
+    disabledness が古くなり得ることを書いている)。step 5.6 を single / multiple を分けない 1 つの枝にすること (D16) も、
+    multiple の枝の option の disabled の読みを述語に替えることも、`fe1` では行わない。
+  - **`fe1` が持たないもの** (R1.5、R1.5a): step 5.6 を 1 つの枝にすること、select の読みの変更の全部 (option の disabled を
+    既存の述語 `is_option_disabled` (`elidex-dom-api` `element/option_disabled.rs`。HTML §4.10.10 の option の disabled の
+    定義 `#concept-option-disabled`: 自分の `disabled` 属性と祖先の optgroup の `disabled`) で読むこと。PM 1805 の facet の
+    うち送信の経路の分)、single の select の「selectedness が true の option は高々 1 つ」を立てる selectedness の書き手、
+    selectedness の出所、display size の読み。受け手は select の作業の単位
     (`#11-select-value-split-sot` の単位。PM 1774: 本 umbrella と reconciliation の Slice 1 の後。`#11-select-single-entry-list`
     の受け手もこの単位になった: PM 1824 問2)。R1.4 は「`fe1` が step 5.6 を 1 つの枝にし、`init_select_options` に
     selectedness setting algorithm の step 5.1.1 を足す」としていた。その形は、1 つの枝が読む不変条件を立てる書き手のうち
@@ -228,11 +228,18 @@ step 7 で script が走ること (EVENT)、flag の置き場所 (FLAG)、発火
       (無い)、display size の導出 (2 か所で規則が違う: 台帳の `#11-select-value-split-sot` の PM 1774 の facet)。
 
     1 つの枝の読みと、その不変条件を立てる書き手の全部は、同じ単位で入れる。本 umbrella がその単位に渡す入力 (上の 2 つの
-    場合、R1.4 の `fe1` の cell のうち single の分、step 5.1.1 を書き手の側に置くという R1.4 の lens の結論) は §7.4 の
-    「select の作業の単位」の項に書く。
+    場合、R1.4 の `fe1` の cell のうち single の分、step 5.1.1 を書き手の側に置くという R1.4 の lens の結論、R1.5 が `fe1` に
+    置いていた multiple の option の disabled の読みと cell `fe1-select-optgroup-disabled-dynamic`) は §7.4 の「select の作業の
+    単位」の項に書く。
+    - **multiple の option の disabled の読みも select の単位** (R1.5a。R1.5 は `fe1` に残していた: §4 の lens)。述語の読みは
+      option の list が古くない時にだけ正しい。list は init の時の写しで (§7.2 H6)、述語の読みを `fe1` が先に入れると、
+      disabled な optgroup の中で selected だった option を init の後に select から外した場合、base は写しの disabled で entry を
+      作らないのに、`fe1` の後は entry を作る。`fe1` が select に新しい観測できる誤りを入れることになり、PM 1824 問2 の理由
+      (base に無い誤った送信を `fe1` が出さない) に当たる。list の出所を直す単位が、同じ単位で読みを替える。
   **[仕様: step 5.6、§4.10.10 の option の disabled。§4.10.7 の selectedness setting algorithm / reset algorithm / attribute
-  change steps は select の単位のもの]** **[原則: ECS-native first (述語が在る派生値は読む時に導く) / One issue, one way
-  (1 つの枝の読みと書き手を 2 つの単位に分けない)]** **[決定: PM 1824 問2]** **[測定: M42、M48]**
+  change steps は select の単位のもの]** **[原則: One issue, one way (select の entry の読みと書き手の持ち主を 1 つに) /
+  本番で黙って誤る slot を 0 に (`fe1` が select に新しい誤りを入れない)]** **[決定: PM 1824 問2、R1.5a は L3 の driver の
+  判断 (同じ理由の当てはめ)]** **[測定: M42、M48]**
 - **決定 Q1-i (R1.4: submitter の entry と datalist 祖先 — step 5.1 は field ごとに 1 回、submitter にも同じく)**:
   - **submitter の entry を作る場所は step 5 の中の 1 か所**。base は 2 つの経路が step 5 の外で submitter を扱い、
     逆向きに誤る: VM の経路 (`requestSubmit` → `build_form_data_from_form` → `collect_form_data`) は submitter を
@@ -676,7 +683,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 | `#11-input-image-state` | **接点** | step 5.2 (image button の座標の entry) と step 11.4 は、Image Button の kind (`#11-input-type-keyword-state-mapping`: 今は `image` が TextInput に落ちる) と selected coordinate (描画と pointer の位置) が前提。entry list の軸ではなく input の状態の program。`fe1` は step 5.2 の位置に slot ID 付きの comment を置き、分岐は足さない。今の誤り (`type=image` が text として entry を作る) はその 2 slot が受ける |
 | `#11-input-file-shell-staging` | **接点** | 選ばれた file の list が無い。`fe1` の `EntryValue::File` が step 5.8.2 の受け口になる (Q1-d) |
 | `#11-element-internals` | **接点** | step 5.3 (form-associated custom element) は `ElementInternals` が無いので到達しない (§8 M7)。`collect_entry_list` の step 5.3 の位置に slot ID を書く |
-| `#11-select-value-split-sot` | **接点** | step 5.6 の selectedness の出所と書き手 (Q1-h)。`fe1` は select の書き手 (`select/mod.rs`) に触れない (R1.5、PM 1824 問2: R1.4 が `fe1` に入れていた selectedness setting algorithm の step 5.1.1 は、この slot の作業の単位が自分で入れる)。`fe1` が触れるのは送信の読みの 1 点だけ: multiple の枝の option の disabled を `is_option_disabled` で読む (PM 1805 の facet のうち送信の経路の分が閉じる、§7.4)。この slot の作業は本 umbrella と reconciliation の Slice 1 の後 (PM 1774) |
+| `#11-select-value-split-sot` | **接点** | step 5.6 の selectedness の出所と書き手 (Q1-h)。`fe1` は select の書き手 (`select/mod.rs`) に触れない (R1.5、PM 1824 問2: R1.4 が `fe1` に入れていた selectedness setting algorithm の step 5.1.1 は、この slot の作業の単位が自分で入れる)。`fe1` は select の読みも変えない: single と multiple の 2 つの枝を base のまま写し、slot ID の comment を運ぶ (R1.5a。R1.5 は multiple の枝の option の disabled を `is_option_disabled` で読むとしていた。その読みと PM 1805 の facet のうち送信の経路の分は、この slot の作業の単位に移った、§7.4)。この slot の作業は本 umbrella と reconciliation の Slice 1 の後 (PM 1774) |
 | `#11-select-required-placeholder-validity`、select の display size の facet (R1.4) | **触れない** | PM 1774: `#11-select-value-split-sot` の作業の単位に束ね、本 umbrella と reconciliation の Slice 1 の後に置く。`fe1` / `fe3` は select の missing の判定にも display size の解析にも触れない |
 | `#11-input-type-change-value-attribute-record`、`#11-input-type-change-checkable-state-preservation` (R1.4) | **触れない** | PM 1778 / 1780。input の type の変更の手順で、entry list は読まない |
 | `#11-constraint-validation-candidate-coverage` (PM 1787、Owner L3。R1.4) | **接点** | 3 つの点で触れる。(1) base の `FormControlKind` の `is_submittable` は entry の構築と候補の判定が共有する filter で、button の kind を全部落とす (`collect_control_entry` の `:371`、`is_constraint_validation_candidate` の `validation/mod.rs:24`)。`fe1` はこの関数を HTML §4.10.2 の submittable (button を含む) の唯一の判定にし、button の除外を候補の判定の中の明示の条件に出す (Q1-j。R1.5、A2-2: R1.4 は `collect_entry_list` が自分で判定するとしていた)。候補の判定の答えは変わらない。slot の本文が求める「直す時に送信側の挙動を分ける」は `fe1` で済む (§7.4 の `fe1` の APPEND)。(2) datalist の祖先の事実は `has_datalist_ancestor` (NEW) の 1 つ (Q1-i)。(3) 候補の判定の中身は、disabled の読み (reconciliation の Slice 1) のほかは本 umbrella では変えない: `fe3` の cell は、submit button と datalist の中の control の候補の判定に依らない形で書く (`fe1` の後、datalist の中の `required` で空の control は entry を作らないが候補のままで、`invalid` が飛んで送信は止まる。base と同じ向きの誤りで、validation を通らずに送信される向きではない: §2) |
@@ -829,7 +836,7 @@ umbrella の外との交点。順序の辺は 1 つだけ置く (R1.3、L1): rec
 | X35 の PR-2 / X36 の slice 2 (`dependency-order.md`、`docs/plans/2026-12-webcrypto-in-parallel-umbrella.md`、`docs/plans/2026-12-nested-document-visibility-changes.md`) | 文書ごとの task の持ち方 (`pending_tasks` の variant、破棄で document の task を捨てる) | Q4-c の 4。`fe4b` は variant を 1 つ足すだけで、queue も破棄の処理も足さない。X36 の slice 1 は #954 で着地済み: 文書の entity の component (`DocumentVisibility`、`NavigableDocument`) は `fe4a` の `is_fully_active` の置き場の第一候補 (Q4-h、§6 F5) |
 | VM stack safety guard (`#11-vm-call-depth-guard`、`docs/plans/2026-11-vm-stack-safety-guard.md`) | listener から同じ algorithm に再入する経路の深さ | §3.1。flag が閉じない再入は guard が受ける。sink 経由の新しい native → JS の入口が guard の check 点 CP-1 (`VmInner::with_call_mode`) を通ることは `fe2` / `fe2r` / `fe3` / `fe4a` の plan の確認事項 (§6 F9) |
 | `#11-constraint-validation-candidate-coverage` (PM 1787、L3。R1.4) | `FormControlKind` の `is_submittable` (entry の構築と候補の判定が共有する filter)、datalist の祖先の事実 | §1.6 の行、Q1-j。`fe1` の後、`is_submittable` は §4.10.2 の category の判定 (button を含む) で、entry の構築の step 3 と候補の判定の両方が読む。button の除外は候補の判定の中の明示の 1 行 (slot ID 付き) になり、候補の判定の答えは変わらない。datalist の祖先の関数は 1 つ (`has_datalist_ancestor` (NEW))。候補の判定の中身 (submit button、datalist) を直すのはその slot |
-| select の作業の単位 (`#11-select-value-split-sot` の単位。`#11-select-single-entry-list`、`#11-select-required-placeholder-validity` を束ねる。PM 1774、PM 1824 問2。plan はまだ無い) | step 5.6 の読み。`fe1` は `collect_entry_list` に select の枝を 2 つ置く: single は base の読みの写し (slot ID の comment)、multiple は `fcs.options[]` の `selected` と `is_option_disabled` | Q1-h。辺は足さない: その単位は PM 1774 で本 umbrella と reconciliation の Slice 1 の後に置かれている。その単位が step 5.6 を 1 つの枝にする時、書き換える場所は `collect_entry_list` の select の 1 か所で、selectedness の書き手 (init の step 5.1.1、reset algorithm、`size` / `multiple` の attribute change steps、`select_option`、display size の導出) を同じ単位で入れる。本 umbrella の cell は single の select について「仕様と base が一致する場合」だけを pin し (`fe1-select-single-preserved`)、base の欠陥 (D16) を期待値に固定しない: その単位が 1 つの枝にした時に、本 umbrella の cell の期待値は変わらない。渡す入力は §7.4 |
+| select の作業の単位 (`#11-select-value-split-sot` の単位。`#11-select-single-entry-list`、`#11-select-required-placeholder-validity` を束ねる。PM 1774、PM 1824 問2。plan はまだ無い) | step 5.6 の読み。`fe1` は `collect_entry_list` に select の枝を 2 つ置き、どちらも base の読みの写しである (slot ID の comment を運ぶ): single は `fcs.api_value()` の entry を 1 つ、multiple は `fcs.options[]` の `selected` と `disabled` (init の時の写し)。R1.5a: R1.5 は multiple の枝が `is_option_disabled` を読むとしていた | Q1-h。辺は足さない: その単位は PM 1774 で本 umbrella と reconciliation の Slice 1 の後に置かれている。その単位が step 5.6 を 1 つの枝にする時、書き換える場所は `collect_entry_list` の select の 1 か所で、selectedness の書き手 (init の step 5.1.1、reset algorithm、`size` / `multiple` の attribute change steps、`select_option`、display size の導出) を同じ単位で入れる。本 umbrella の cell は select について「仕様と base が一致する場合」だけを pin し (`fe1-select-single-preserved`、`fe1-select-multiple-entries`、`fe1-select-disabled-option`、`fe1-select-optgroup-disabled`)、base の欠陥 (D16、写しの古さ) を期待値に固定しない: その単位が 1 つの枝にし、option の disabled の読みを述語に替えた時に、本 umbrella の cell の期待値は変わらない。渡す入力は §7.4 |
 
 **reconciliation の Slice 1 との交点** (R1.4、PM 1767 (B)。R1.5 で 2 行足した)。Slice 1 が替えるもの 3 つ (`:disabled` / `:enabled`、step 5.1 の
 読み手、候補の判定) と、本 umbrella の slice が置き換える / 移す / 足すものとの組。Slice 1 は本 umbrella の slice では
@@ -861,7 +868,7 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.2 | Image Button | 分岐を足さない (`#11-input-image-state`) | ✗ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.3 | form-associated custom element | 到達しない (`#11-element-internals`) | ✗ | no |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.4-5.5 | name が無い・空 → continue | `collect_entry_list` (`fe1`) | ✓ | yes |
-| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.6 | select: selected で disabled でない option ごと (disabled は §4.10.10 の定義、下の行)。single / multiple を分けない | `collect_entry_list` (`fe1`): multiple の select は option ごと (disabled は `is_option_disabled`)。single の select は base の読みの写し (`fcs.api_value()` の entry を 1 つ。slot ID `#11-select-single-entry-list` の comment)。1 つの枝にするのは select の作業の単位 (Q1-h、PM 1824 問2) | ✗ | yes |
+| WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.6 | select: selected で disabled でない option ごと (disabled は §4.10.10 の定義、下の行)。single / multiple を分けない | `collect_entry_list` (`fe1`): select の 2 つの枝は base の読みの写し。multiple の select は option ごと (disabled は init の時の写し `fcs.options[].disabled`。slot ID `#11-select-value-split-sot` の comment)。single の select は `fcs.api_value()` の entry を 1 つ (slot ID `#11-select-single-entry-list` の comment)。1 つの枝にすること、disabled を述語で読むことは select の作業の単位 (Q1-h、PM 1824 問2、R1.5a) | ✗ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.7 | checkbox / radio: value 属性、無ければ "on" | `collect_entry_list` (既存の挙動を保つ) | ✓ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.8 | file: 5.8.1 空の File / 5.8.2 選ばれた file | 5.8.1 は `EntryValue::File` (NEW) (`fe1`)、5.8.2 は `#11-input-file-shell-staging` | ✗ | yes |
 | WHATWG HTML §4.10.22.4 Constructing the entry list | step 5.9 | hidden で name が `_charset_` (ASCII case-insensitive) | `collect_entry_list` (`fe1`) | ✓ | yes |
@@ -895,7 +902,7 @@ spec の step の対応を §3 の Touch の列に書き、同じ対応を関数
 | WHATWG HTML §4.10.22.2 Implicit submission | default button / blocking field の数 | default button が disabled でない → click / submit button なし・blocking ≤1 → form 自身から / それ以外は何もしない | `default_button` (NEW)、`blocks_implicit_submission` (NEW)、`implicit_submission` (NEW) (elidex-form)。shell の Enter の腕はその結果を実行する (`fe5`) | ✓ | yes |
 | WHATWG HTML §4.10.6 The button element | submit button の定義、type getter step 1-5、activation behavior step 1-3 | Submit 状態 / Auto で command・commandfor なし・親が select でない / それ以外 | `is_submit_button`、`native_button_get_type` (`fe0`)、`form_button_activation` (NEW、step 1-3) を shell の 1 か所が呼ぶ (`fe5`)。step 4-6 (command、popover) は範囲外 (§1.5) | ✗ | yes |
 | WHATWG DOM §2.9 Dispatching events | dispatch step 6.4-6.5 (target)、6.9.6.1 / 6.9.8.2 (祖先)、12.1 | click で activationTarget を決め、cancel されなければ activation behavior を走らせる | 触らない。機構は `#11-element-lifecycle-hooks` (P1) に hand-off (Q4-g)。`fe5` は shell の 1 か所から同じ関数を呼ぶ | ✗ | yes |
-| WHATWG HTML §4.10.10 The option element | option の disabled | 自分の `disabled` 属性 / 祖先の optgroup の `disabled` | 既存の `is_option_disabled` を step 5.6 が読む (`fe1`) | ✓ | yes |
+| WHATWG HTML §4.10.10 The option element | option の disabled | 自分の `disabled` 属性 / 祖先の optgroup の `disabled` | 既存の `is_option_disabled` (`elidex-dom-api`)。step 5.6 がこれを読むのは select の作業の単位 (R1.5a。`fe1` は base の写しの読みを保つ、Q1-h) | ✓ | yes |
 | WHATWG HTML §4.10.21.3 The constraint validation API | check validity steps、report validity steps | 候補でない → true / 満たす → true / 満たさない → `invalid` を発火して false (report は cancel されなければ報告) | `check_validity` (NEW)、`report_validity` (NEW) (elidex-form、`fe3`)。報告は `#11-validation-ui` | ✗ | yes |
 | WHATWG HTML §4.10.2 Categories | listed elements | `form` 属性を持てる kind | `from_element` の `form_owner` の初期化 1 か所 (`fe1`) | ✓ | no |
 | WHATWG HTML §4.10.2 Categories | submittable elements | button / input / select / textarea → submittable。それ以外 (output、meter 等) → 違う | `FormControlKind` の `is_submittable` を唯一の判定にし、button の kind を含める (`fe1`、Q1-j)。form-associated custom element は `#11-element-internals` | ✗ | no |
@@ -969,15 +976,11 @@ page の script と利用者の操作が直接届く site:
   - navigation の経路の submitter (R1.4): `fe1` で `build_form_submission` の末尾追加が消え、名前のある disabled な
     submit button を submitter にした送信の entries から、その button の entry が消える (仕様どおりの挙動の変化、D17、
     `fe1-nav-disabled-submitter-no-entry`)。
-  - select (R1.5 で書き直した、PM 1824 問2): **single の select の送信は `fe1` で変わらない** (base の読みの写し、Q1-h。
-    R1.4 が書いていた「選択の無い select が entry を作らなくなる」「値が最初から最後に変わる」は select の作業の単位に
-    移った)。multiple の select は、option の disabled の読みが述語に替わる: init の後で optgroup を disabled にした時、
-    その中の selected な option の entry が消え、disabled を外すと戻る (仕様どおりの挙動の変化、
-    `fe1-select-optgroup-disabled-dynamic`)。option の list そのものは init の時の写しのまま (§7.2 H6) なので、init の後に
-    select から外した option の entry が残る誤りは base と同じく残る。その中で 1 つだけ答えが変わる: disabled な optgroup の
-    中で selected だった option を select から外した場合、base は写しの disabled で entry を作らず (結果だけ正しい)、`fe1` の
-    後は述語が「disabled でない」と答えて entry を作る (外した option の entry が残る、という H6 の同じ誤りの側に揃う)。
-    受け手は list の出所を直す `#11-select-value-split-sot` (§7.4 の `fe1` の APPEND に書く)。
+  - select (R1.5 で書き直し、R1.5a で狭めた。PM 1824 問2): **select の送信は `fe1` で変わらない** (single も multiple も
+    base の読みの写し、Q1-h)。R1.4 が書いていた「選択の無い select が entry を作らなくなる」「値が最初から最後に変わる」と、
+    R1.5 が書いていた multiple の select の露出 (init の後で optgroup の disabled を付け外した時の entry の変化、
+    `fe1-select-optgroup-disabled-dynamic`。list が古い時に答えが 1 つ変わる件) は、どちらも select の作業の単位の着地の
+    露出に移った (§7.4 の「select の作業の単位」の項)。
   - textarea (R1.5): `wrap` が Hard の textarea の送信の値が、`fe7` で LF を含むものに変わる (仕様どおりの挙動の変化、D15、
     `fe7-textarea-wrap-hard`)。`value` の getter は変わらない。
   - shell の click / Enter: `fe5` で validation が入り、今は送信できる invalid な form が送信されなくなる
@@ -1155,7 +1158,7 @@ selectedness を変える変更を「読むだけ」の規則に入れるのは�
 | slice | 初めて入れる形 (軸) | 数えないもの (instance / 読むだけ / 条件つき) | 数 | 判定 |
 |---|---|---|---|---|
 | `fe0` | PRED: 「保存せず、定義 1 つから読む時に導く述語」(`is_submit_button`) | 意味の読み手の付け替え、button の `type` getter | 1 | 割らない。terminal |
-| `fe1` | CONTENT: 正準の純関数 `collect_entry_list` と `EntryValue`。PRED: tree order の列挙 `form_owned_controls` (`fe0` の述語と別の形: 逆向きの関係を walk で導く) | 4 つの呼び出しの付け替えと ctor の引数の検査 (PATH の既存の入口で、入口も層も増えない)、`is_effectively_disabled` と `is_option_disabled` の読み、`form_owner` の初期化の直し、`is_submittable` を category の定義に合わせる直し (規則 3)、datalist の条件と `has_datalist_ancestor` (D5、規則 2 の述語の instance)、末尾追加の削除 (D17、削除だけ)。R1.5 で出たもの: textarea の wrapping transformation (D15 → `fe7`。規則 5 の algorithm)、step 5.6 を 1 つの枝にすることと `init_select_options` の step 5.1.1 (D16 → select の単位) | 2 | 割らない。terminal。R1.5: D15 を `fe1` に残すと、境界を 1 つにした規則では CONTENT + PRED + 軸の外 = 3 になり、本節の基準で割る対象だった (A3-1)。PM 1824 問1 が D15 を出し、2 に戻った |
+| `fe1` | CONTENT: 正準の純関数 `collect_entry_list` と `EntryValue`。PRED: tree order の列挙 `form_owned_controls` (`fe0` の述語と別の形: 逆向きの関係を walk で導く) | 4 つの呼び出しの付け替えと ctor の引数の検査 (PATH の既存の入口で、入口も層も増えない)、`is_effectively_disabled` の読み、`form_owner` の初期化の直し、`is_submittable` を category の定義に合わせる直し (規則 3)、datalist の条件と `has_datalist_ancestor` (D5、規則 2 の述語の instance)、末尾追加の削除 (D17、削除だけ)。R1.5 で出たもの: textarea の wrapping transformation (D15 → `fe7`。規則 5 の algorithm)、step 5.6 を 1 つの枝にすることと `init_select_options` の step 5.1.1 (D16 → select の単位)。R1.5a で出たもの: multiple の select の `is_option_disabled` の読み (→ select の単位。既存の述語の読みで、数には入っていなかった) | 2 | 割らない。terminal。R1.5: D15 を `fe1` に残すと、境界を 1 つにした規則では CONTENT + PRED + 軸の外 = 3 になり、本節の基準で割る対象だった (A3-1)。PM 1824 問1 が D15 を出し、2 に戻った |
 | `fe2` | FLAG: marker の形 (`ConstructingEntryList`)。EVENT: sink の形 (`FormEventSink` と VM の実装、effect の method `fire_formdata`) | CONTENT は `fe1` が確定したものを読むだけ、PATH は変えない | 2 | 割らない。terminal |
 | `fe2r` (R1.1) | なし | `LockedForReset` (marker の instance)、`fire_reset` (effect の method の instance)。`form_reset_method` / `run_form_reset` は「順序を持つ engine-independent な関数 + sink」で、`fe2` の `construct_entry_list` と同じ形 (§2 の reset との交点) | 0 | 割らない。terminal |
 | `fe3` | 軸の外: validation の algorithm の移設 (form の 2 関数と要素の 2 関数を elidex-form へ。集めてから発火する順) | `fire_invalid` (effect の method の instance。R1.2 の表は EVENT と数えていた: 規則 2 で直した)。候補の判定の述語の読みは `fe3` のものでなくなった (R1.4、PM 1767 (B): reconciliation の Slice 1 が替える) | 1 | 割らない。terminal |
@@ -1301,21 +1304,23 @@ step 5.6 を 1 つの枝にし、`init_select_options` に selectedness setting 
 (a) / (b) を選ぶ行は無い。**(c)** (Q1-h)。R1.4 の lens の結論のうち「不変条件は読み手で補わず、書き手の側に置く」((b) の棄却) は
 変わらず、select の単位への入力として渡す (§7.4)。
 
-**multiple の select の option の disabled の読みを `fe1` に残すか (R1.5。上の決定で `fe1` から select の書き手が出た後に残る
-問い。R1.4 の Step 4.5 の A5-5 が、この読みで PM 1805 の facet の送信の経路の分が閉じると指摘した)**: 案 (a) = `fe1` の
-multiple の枝は `is_option_disabled` を読む / 案 (b) = multiple の枝も base の読み (`opt.disabled` の写し) をそのまま写し、
-select の単位が替える。
+**multiple の select の option の disabled の読みを `fe1` に残すか (R1.5 で (a) とした。R1.5a で L3 の driver が (b) に
+覆した: PM 1824 問2 の理由の当てはめで、新しい PM の決定番号は無い。R1.4 の Step 4.5 の A5-5 が、この読みで PM 1805 の facet
+の送信の経路の分が閉じると指摘していた)**: 案 (a) = `fe1` の multiple の枝は `is_option_disabled` を読む (R1.5) / 案 (b) =
+`fe1` は multiple の枝も base の読み (`opt.disabled` の写し) をそのまま写し、slot ID の comment を運ぶ。読みを述語に替えるのは
+select の作業の単位。
 
 | 原則 | 選ぶ / 棄却 |
 |---|---|
-| ECS-native first (述語が在る派生値は読む時に導く) | (a)。option の disabled は属性と祖先から導く派生値で、述語は既に在る。`fe1` が新しく書く正準の関数に、写しの読みを新しく書かない (step 5.1 の disabled を `fcs.disabled` で読まない Q1-g と同じ) |
-| One issue, one way | (a)。`collect_entry_list` の中の disabled の読みは step 5.1 も 5.6 も述語になる。逆向きの読み方 (step 5.6 の持ち主が 2 つの単位に分かれる) は当たらない: 分かれるのは「selectedness とその書き手」(select の単位) と「option の disabled の読み」(既存の述語を読むだけ) で、後者は selectedness の model に依らない |
-| 本番で黙って誤る slot を 0 に | (a)。変わるのは multiple の select だけで、仕様どおりの向き。list が古い場合 (§7.2 H6) の露出が 1 つ変わる (§3.1 に書いた: 新しい種類の誤りではなく、H6 の同じ誤りの側に揃う) |
-| TODO 先送り禁止 | (a)。実装できない理由が無い (`SelectOption` は option の entity を持つ) |
-| Edge-dense work | 中立。既存の述語の読み (H11 の規則 3) |
+| 本番で黙って誤る slot を 0 に (PM 1824 問2 の理由: `fe1` は select に新しい観測できる誤りを入れない) | **(b)**。(a) は、述語の読みが古い option の list (§7.2 H6) の上で、disabled な optgroup の中で selected だった option を init の後に select から外した場合に entry を作る。base は写しの disabled で entry を作らない。R1.5 の §3.1 自身がこの変化を書いていた。(a) は base に無い誤った送信を `fe1` が出す形で、PM 1824 問2 が single について棄却したものと同じ形 |
+| One issue, one way | **(b)**。select の entry の読みと selectedness の書き手の持ち主を、select の作業の単位の 1 つにする。(a) は step 5.6 の読みの変更を 2 つの単位 (`fe1` が disabled の読み、select の単位が 1 つの枝と出所) に分け、「この select の読みはどちらが替えるか」を PR ごとに問うことになる。R1.5 の lens が書いていた「分かれるのは selectedness と disabled の読みで、後者は selectedness の model に依らない」は、list の出所 (H6) を見ていなかった: disabled の読みも同じ list を読む |
+| 仕様 (§4.10.22.4 step 5.6、§4.10.10 の option の disabled) | (b)。述語の読みが仕様どおりになるのは、述語を当てる option の list が仕様の list (select の子孫の option) である時だけである。list を直すのは select の単位で、読みを替えるのも同じ単位でよい。最終形は (a) と同じ |
+| ECS-native first (述語が在る派生値は読む時に導く) | 中立。最終形はどちらも述語を読む。(b) は `fe1` の中で写しの読みを新しく書くのではなく、base の読みを slot ID の comment ごと運ぶ (Q1-g の disabled の読みは、述語を作る reconciliation の Slice 1 が先に替える: 読みを替える単位が別に在る点で同じ形) |
+| TODO 先送り禁止 | (b) は先送りだが、受け手が在る: `#11-select-value-split-sot` (PM 1805 の facet、PM 1774 の順: 本 umbrella と Slice 1 の後)。`fe1` は multiple の枝に slot ID の comment を運ぶ |
+| Edge-dense work | 中立。どちらも既存の述語の読み (H11 の規則 3) で、`fe1` の数は 2 のまま |
 
-(b) を選ぶ行は無い。**(a)** (Q1-h)。上の決定 (PM 1824 問2) が `fe1` から出したのは single の読みと selectedness の書き手で、
-この読みはその範囲に入らない。構造の review で見てもらう点として §7.3 に挙げる。
+(a) を選ぶ行は無い。**(b)** (Q1-h)。読みの変更と cell `fe1-select-optgroup-disabled-dynamic` と PM 1805 の facet の閉じは、
+select の作業の単位への入力として §7.4 に書く。
 
 **submittable の category の判定をいくつ持つか (R1.5、A2-2)**: 案 (a) = `collect_entry_list` が step 3 の submittable を自分で
 判定し、`is_submittable` は候補の判定だけが読む (R1.4) / 案 (b) = `is_submittable` を HTML §4.10.2 の category の唯一の判定に
@@ -1346,7 +1351,7 @@ R1 で変えたのは 1 か所: R0 の `fe4` を `fe4a` と `fe4b` に割った 
 | slice | 範囲 | 閉じる slot / 欠陥 | 依存 | DOM-Codex に渡せるか |
 |---|---|---|---|---|
 | `fe0` (PR-0) | submit button の述語 (§1.5)。`is_submit_button` を唯一の定義にし、意味の読み手を収束。button の `type` getter | `#11-button-type-auto-state` (D13) | なし | **可** (per-PR plan が variant の形と読み手の一覧を確定した後) |
-| `fe1` (PR-1) | entry list の中身: `form_owned_controls`、`collect_entry_list`、`EntryValue`、step 3 の submittable (`is_submittable` を §4.10.2 の唯一の判定に。button の除外は候補の判定の明示の条件に: Q1-j)、step 5.1 (datalist は `has_datalist_ancestor` (NEW)、disabled は `is_effectively_disabled`。submitter にも掛かる)、5.6 (single の select は base の読みの写し + slot ID の comment。multiple は option の disabled を `is_option_disabled` で読む: Q1-h)、5.8.1、5.9、5.10 (textarea は base と同じ API value。transformation は `fe7`)、submitter の位置。4 つの呼び出しの置き換え (shell の `handle_form_submit` は `collect_entry_list` を呼ぶ。`build_form_submission` の末尾追加は削除)。ctor の引数の検査。`reset_form` の列挙。`form_owner` の初期化を listed な kind の 1 か所に (select / textarea / output) | `#11-form-entry-hidden-charset` (D1)、`#11-form-requestsubmit-submitter-entry` (D3)、`#11-form-entry-datalist-ancestor` (D5)、`#11-form-disabled-submitter-entry` (D17)、D6、D8、D9。R1.5 で外れたもの: `#11-select-single-entry-list` (D16 → select の単位)、D15 (→ `fe7`) | `fe0`、reconciliation の umbrella の Slice 1 (Q1-g。R1.3 の L1。R1.4: Slice 1 は候補の判定の切り替えを含む、PM 1767 (B)) | **可** (per-PR plan が §6 の F14 / F16 / F18 の形を確定した後。Q3 に触れない。R1.5、A3-4: R1.4 は条件なしの「可」だった) |
+| `fe1` (PR-1) | entry list の中身: `form_owned_controls`、`collect_entry_list`、`EntryValue`、step 3 の submittable (`is_submittable` を §4.10.2 の唯一の判定に。button の除外は候補の判定の明示の条件に: Q1-j)、step 5.1 (datalist は `has_datalist_ancestor` (NEW)、disabled は `is_effectively_disabled`。submitter にも掛かる)、5.6 (single も multiple も base の select の扱いの写し + slot ID の comment。読みの変更は select の単位: Q1-h)、5.8.1、5.9、5.10 (textarea は base と同じ API value。transformation は `fe7`)、submitter の位置。4 つの呼び出しの置き換え (shell の `handle_form_submit` は `collect_entry_list` を呼ぶ。`build_form_submission` の末尾追加は削除)。ctor の引数の検査。`reset_form` の列挙。`form_owner` の初期化を listed な kind の 1 か所に (select / textarea / output) | `#11-form-entry-hidden-charset` (D1)、`#11-form-requestsubmit-submitter-entry` (D3)、`#11-form-entry-datalist-ancestor` (D5)、`#11-form-disabled-submitter-entry` (D17)、D6、D8、D9。R1.5 で外れたもの: `#11-select-single-entry-list` (D16 → select の単位)、D15 (→ `fe7`) | `fe0`、reconciliation の umbrella の Slice 1 (Q1-g。R1.3 の L1。R1.4: Slice 1 は候補の判定の切り替えを含む、PM 1767 (B)) | **可** (per-PR plan が §6 の F14 / F16 / F18 の形を確定した後。Q3 に触れない。R1.5、A3-4: R1.4 は条件なしの「可」だった) |
 | `fe2` (PR-2) | `FormEventSink` と `construct_entry_list`、marker `ConstructingEntryList`、ctor の formdata と InvalidStateError、requestSubmit の構築を同じ関数へ (戻り値が `None` なら `formdata` を発火せずに戻る。requestSubmit の step 2 は `fe4a`: R1.2、J1) | `#11-formdata-constructor-formdata-event` (D2)、D10 のうち constructing の marker と構築の再入 | `fe1` | **不可** (L3。GC の rooting、再入、identity) |
 | `fe2r` (R1.1) | `reset()` の locked for reset (Q2-e から Q2-i): marker `LockedForReset`、`form_reset_method` (`reset()` の step 1-4)、`run_form_reset` (§4.10.23 の reset step 1-2)、sink の `fire_reset` (NEW)。`native_form_reset` を `form_reset_method` の呼び出しだけにする。shell の `handle_form_reset` には触れない (`fe5`) | D14 のうち flag (script の経路の再帰)。slot は無い (PM 1751) | `fe2` (sink。`reset_form` の列挙を入れる `fe1` は `fe2` 経由) | **可** (`fe2` の着地の後。marker・全出口で下ろす・sink の method の形は `fe2` の写しで、per-PR plan が `fire_reset` の signature を確定した後) |
 | `fe3` | validation を elidex-form へ: `statically_validate_constraints` / `interactively_validate_constraints`、要素単位の `check_validity` / `report_validity`、sink の `fire_invalid` (NEW)。form と要素の `checkValidity` / `reportValidity`、requestSubmit が同じ関数を呼ぶ。`run_form_check_validity` と host の要素単位の発火の組み立てを削除。候補の判定 (`is_constraint_validation_candidate`) はそのまま呼ぶ: disabled の読みの切り替えは `fe3` の範囲から外れた (R1.4、PM 1767 (B)。reconciliation の Slice 1 で済んでいる、Q1-g) | `#11-form-validation-snapshot-before-invalid-events` | `fe2` (sink) | **可** (per-PR plan が sink の method と戻り値の型を確定した後。移設と順序の変更で、判断は plan に書ききれる) |
@@ -1455,7 +1460,7 @@ step 2 の判定の関数を先に作る案は採らない: `fe4a` の driver �
 | 層 | 置くもの |
 |---|---|
 | elidex-form-core | `FormControlKind` の分類 (`fe0`)、`form_owner` の初期化と `is_submittable` (category の唯一の判定、Q1-j) と `has_datalist_ancestor` / `is_html_datalist` (`fe1`)、textarea の value (wrapping transformation、`fe7`)。`is_effectively_disabled` は reconciliation の Slice 1 がここに作り、候補の判定 (`is_constraint_validation_candidate`) の disabled の読みも Slice 1 が替える: 本 umbrella は読むだけ (Q1-g)。候補の判定に `fe1` が足すのは button の明示の条件の 1 行だけ (Q1-j) |
-| elidex-dom-api | `directionality` (`fe6`)。既存の `close_the_dialog`、`is_option_disabled` |
+| elidex-dom-api | `directionality` (`fe6`)。既存の `close_the_dialog` (`is_option_disabled` を step 5.6 が読むのは select の作業の単位、R1.5a) |
 | engine-independent な crate (名指しは `fe4a` の plan、Q4-h。第一候補は #954 が文書の component を置いた `elidex-ecs` の `dom/`、§6 F5) | `is_fully_active` |
 | elidex-form | `is_submit_button`、`form_owned_controls`、`collect_entry_list`、`EntryValue`、`construct_entry_list`、`FormEventSink`、送信の marker 2 つ、`LockedForReset` と `form_reset_method` / `run_form_reset` (`fe2r`)、validation の 4 関数 (form 2 つ、要素 2 つ)、`submit_form`、`cannot_navigate`、step 10-13 の解決、`PlannedNavigation` と `take_planned_navigation`、`form_button_activation`、`default_button`、`blocks_implicit_submission`、`implicit_submission` |
 | elidex-script-session | `HostDriver::submit_form`、`HostDriver::reset_form` (`fe5`)、`NavigationRequest` の型の拡張 (口は既存の `take_pending_navigation` のまま) |
@@ -1509,9 +1514,8 @@ PM 1755: memo は分けずに進める。§5.3 の cell は、per-PR plan を書
 | `fe1-own-disabled-attr-dynamic` | control 自身に disabled を付け、その後外す | 付けた後は入らず、外した後は入る |
 | `fe1-disabled-pseudo-entry-agree` | (1) init の時に disabled な fieldset の直下の `<input name=a required>` (空)。その後 fieldset の disabled を外す。(2) init の後で fieldset に disabled を付ける。それぞれで `control.matches(":disabled")`、`new FormData(form)` の entry、`control.willValidate` を読み、(1) では続けて `form.requestSubmit()` を呼ぶ | (1) `:disabled` に match せず、entry が入り (a,"")、`willValidate === true`。`requestSubmit()` は `invalid` をその control に 1 回発火し、`submit` は発火しない。(2) `:disabled` に match し、entry が入らず、`willValidate === false`。`:disabled`・送信・候補の判定の 3 つの答えが割れない (reconciliation の umbrella §4.1 の束ねと PM 1767 (B)。HTML §4.10.19.5 の disabled は 1 つの概念)。R1.3、L1。R1.5 (A3-2): `willValidate` と `invalid` を足した — 候補の判定の collapse を含まない Slice 1 の上では (1) が red になり (`willValidate` が false、`invalid` が飛ばず `submit` が発火する)、`fe1` が「validation を通らずに送信される窓」の上に着地できない |
 | `fe1-select-multiple-entries` | multiple の select (R1.5 で `fe1-select-no-options` を置き換えた)。(1) option の無い `<select multiple name=s>`。(2) `<select multiple name=s><option value=a selected><option value=b><option value=c selected></select>` | (1) entry なし。(2) [(s,a), (s,c)] (step 5.6: selected な option ごとに tree order で)。pin: base と同じ答えで、置き換えの前後で保つ |
-| `fe1-select-disabled-option` | multiple の select の、selected で disabled な option | entry なし (pin) |
-| `fe1-select-optgroup-disabled` | multiple の select の `<optgroup disabled>` の中の selected な option (自分に disabled は無い) | entry なし (§4.10.10 の option の disabled は祖先の optgroup を見る。pin) |
-| `fe1-select-optgroup-disabled-dynamic` | multiple の select。init の後で optgroup に disabled を付ける / 外す | 付けた後は entry なし、外した後は entry あり (init の時の写しを読まない)。先に red: base は写しを読む |
+| `fe1-select-disabled-option` | multiple の select の、selected で disabled な option | entry なし (pin。base と同じ答えで、置き換えの前後で保つ) |
+| `fe1-select-optgroup-disabled` | multiple の select の `<optgroup disabled>` の中の selected な option (自分に disabled は無い。optgroup の disabled は parse の時から在る) | entry なし (§4.10.10 の option の disabled は祖先の optgroup を見る。pin: base の init が optgroup の disabled を写しに入れる (`select/mod.rs:260-265`) ので base と同じ答えで、置き換えの前後で保つ。init の後の付け外しの cell は select の作業の単位のもの (R1.5a、§7.4)) |
 | `fe1-select-single-preserved` | single の select (R1.5、PM 1824 問2)。(1) `<select name=s><option value=a><option value=b selected></select>`。(2) `<select name=s><option value=a><option value=b></select>` (display size 1 の既定の選択) | (1) [(s,b)]。(2) [(s,a)]。pin: 仕様と base が一致する場合だけを書く。構造: `collect_entry_list` の single の select の枝が slot ID `#11-select-single-entry-list` の comment を持つ (`git grep -n '#11-select-single-entry-list' -- crates/dom/elidex-form/src` が entry list の module に一致する。対照: base では同じ式が `submit.rs:435` に一致する)。base の欠陥が出る場合 (選択の無い `size=4`、選ばれた option が disabled だけ、`selected` 属性が 2 つ、option が無い、reset の後、`multiple` を外した後) は `fe1` の cell にしない: 期待値を base の挙動から取らないためで、それらの cell は select の作業の単位が持つ (§7.4) |
 | `fe1-file-empty` | `<input type=file name=f>` | entry は 1 つで、値は File (name ""、type `application/octet-stream`、size 0)。VM では `fd.get("f") instanceof File` |
 | `fe1-ctor-submitter-not-submit-button` | `new FormData(form, textInput)` | TypeError |
@@ -1535,6 +1539,8 @@ PM 1755: memo は分けずに進める。§5.3 の cell は、per-PR plan を書
 `collect_entry_list` に置き換えても保つことの pin として `fe1` が持つ。Slice 1 の test と fixture が重なる cell は、
 `fe1` の plan が Slice 1 の test への参照に替えてよい (期待値は同じ)。select の pin (`fe1-select-multiple-entries`、
 `fe1-select-disabled-option`、`fe1-select-optgroup-disabled`、`fe1-select-single-preserved`) も base で既に緑の見込みである (R1.5)。
+`fe1` の select の cell は全部、置き換えの前後で保つことの pin で、「先に red」は無い (R1.5a: R1.5 の
+`fe1-select-optgroup-disabled-dynamic` は select の作業の単位への入力に移した、§7.4)。
 R1.4 で足した cell のうち `fe1` に残るもの (`fe1-nav-disabled-submitter-no-entry`、`fe1-no-submitter-append-outside-step5`、
 `fe1-datalist-ancestor` の (2)-(4)) と、R1.5 で足した `fe1-submittable-is-category` は「先に red」である。
 `fe1-datalist-ancestor` の対照 B と (5) は base で既に緑の見込みの pin (除外を足す時に、`list` 属性の control を巻き込まない
@@ -1542,7 +1548,8 @@ R1.4 で足した cell のうち `fe1` に残るもの (`fe1-nav-disabled-submit
 fieldset の場合は、Slice 1 の後でも `fe1` の前は red (VM の経路は submitter の entry を作らないので、対照の
 「disabled でない submitter の entry が在る」が `fe1` まで成り立たない: 対照を同じ cell の中で読む)。
 R1.4 の `fe1-select-single-entry`、`fe1-select-single-two-selected-attrs` は `fe1` から外し (PM 1824 問2: select の作業の単位への
-入力、§7.4)、`fe1-textarea-wrap-hard` は `fe7` に移した (PM 1824 問1)。
+入力、§7.4)、`fe1-textarea-wrap-hard` は `fe7` に移した (PM 1824 問1)。R1.5 の `fe1-select-optgroup-disabled-dynamic` も `fe1` から
+外した (R1.5a: select の作業の単位への入力、§7.4)。
 
 **`fe2`** (§4.10.22.4 step 1-2、6-9、XHR §4 ctor step 1.2-1.4)
 
@@ -1770,7 +1777,7 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 | H3 | step 6 (encoding の選択、`accept-charset`)、multipart / text/plain、target / noopener / navigable の選択と別の navigable 宛ての口の枠、scheme の表、historyHandling、plan to navigate の step 1-2 (referrerPolicy)、action の解析と serialize の時点 | `#11-form-navigation` (本文の書き換えは §7.4。PM 1746 が狭める案と step 6 の追記を認めた) |
 | H4 | step 5.3 (form-associated custom element) | `#11-element-internals` |
 | H5 | §4.10.22.3 step 5.3 (user validity を true に)。user validity の state が無い (§8 M8)。**理由**: user validity は form control ごとの状態 (HTML §4.10.18.1) で、writer が複数ある (送信の step 5.3、利用者が変更を commit した時、focus の変化、reset algorithm)。`:user-invalid` / `:user-valid` の読み手と一緒に 1 つの状態として入れる必要があり、driver の 1 行だけ先に書くと writer の 1 つだけが在る状態になる。**trigger**: `:user-invalid` / `:user-valid` の実装、または form control の状態の component を足す次の PR。**再評価日**: 2027-01-15 | `#11-focus-change-user-validity` (PM 1746: 範囲を「user validity の state と、その writer の全部」に広げ、Owner を L3 にする。PM 1754 で本文が登録済み。文案は上の file の項 2)。`fe4a` は step 5.3 の位置に slot ID 付きの comment を置き、分岐は足さない |
-| H6 | select の selectedness の出所。selectedness だけでなく **option の list そのもの**も init の時の写しである (R1.2、J16): `fcs.options[]` を作る `init_select_options` を production で呼ぶのは init の 1 か所で、init の後に挿入・削除した option は list に反映されない。step 5.6 はその list を読むので、同じ欠けを持つ。R1.5 (PM 1824 問2): single の select の entry (D16、`#11-select-single-entry-list`) と、selectedness の書き手の全部 (init の時の selectedness setting algorithm の step 5.1.1、reset algorithm、`size` / `multiple` の attribute change steps、`select_option`、display size の導出) も同じ受け手に渡す: `fe1` は single の読みを base のまま写し、select の書き手に触れない (Q1-h。R1.4 は step 5.1.1 だけを `fe1` に入れていた)。select の required の missing の判定 (`#11-select-required-placeholder-validity`) と display size の facet も同じ作業の単位で、本 umbrella は触れない (PM 1774)。**理由**: 1 つの枝の読みは「single は高々 1 つ」の不変条件を前提にし、それを立てる書き手を一部だけ直すと base に無い誤った送信を作る (Q1-h の 2 つの場合)。**trigger**: select の作業の単位の着手 (PM 1774: 本 umbrella と reconciliation の Slice 1 の後)。**再評価日**: 2027-01-15 (台帳の `#11-select-single-entry-list` の行の日付) | select の作業の単位: `#11-select-value-split-sot`、`#11-select-single-entry-list` (§7.4 の `fe1` の APPEND と「select の作業の単位」の項に、list の件と入力を入れる) |
+| H6 | select の selectedness の出所。selectedness だけでなく **option の list そのもの**も init の時の写しである (R1.2、J16): `fcs.options[]` を作る `init_select_options` を production で呼ぶのは init の 1 か所で、init の後に挿入・削除した option は list に反映されない。step 5.6 はその list を読むので、同じ欠けを持つ。R1.5 (PM 1824 問2): single の select の entry (D16、`#11-select-single-entry-list`) と、selectedness の書き手の全部 (init の時の selectedness setting algorithm の step 5.1.1、reset algorithm、`size` / `multiple` の attribute change steps、`select_option`、display size の導出) も同じ受け手に渡す: `fe1` は single の読みを base のまま写し、select の書き手に触れない (Q1-h。R1.4 は step 5.1.1 だけを `fe1` に入れていた)。R1.5a: multiple の枝の option の disabled の読みを `is_option_disabled` に替えることも同じ受け手に渡す。述語の読みは list が古くない時にだけ正しいので、list の出所と同じ単位で替える (`fe1` は multiple の枝も base のまま写す)。select の required の missing の判定 (`#11-select-required-placeholder-validity`) と display size の facet も同じ作業の単位で、本 umbrella は触れない (PM 1774)。**理由**: 1 つの枝の読みは「single は高々 1 つ」の不変条件を前提にし、それを立てる書き手を一部だけ直すと base に無い誤った送信を作る (Q1-h の 2 つの場合)。**trigger**: select の作業の単位の着手 (PM 1774: 本 umbrella と reconciliation の Slice 1 の後)。**再評価日**: 2027-01-15 (台帳の `#11-select-single-entry-list` の行の日付) | select の作業の単位: `#11-select-value-split-sot`、`#11-select-single-entry-list` (§7.4 の `fe1` の APPEND と「select の作業の単位」の項に、list の件と入力を入れる) |
 | H7 | **取り下げ (R1.1、PM 1751)。** `form.reset()` の「locked for reset」は hand-off にせず、本 umbrella に入れた: slice `fe2r` (Q2-e から Q2-i、§5.1)、shell の reset の経路は `fe5`。R1 の理由 (「6 つの軸のどれにも当たらない」) は軸の数え方としては今も成り立つ (§2: reset は軸にせず、交点を 6 行置いた) が、先送りの理由にはならない — script から届く release の abort で、直す形が Q2 と同じであり、新しい設計の決定が無い (TODO 先送り禁止、One issue, one way)。番号は他の節からの参照のために残す | — (slot は作らない) |
 | H8 | form owner の前向きの解決の欠陥 (§1.6 の表の 4 つの場合)、`form.elements` (`CollectionFilter::FormControls`) の列挙 | `#11-form-owner-ecs-component` |
 | H9 | interactive validation の step 3、report validity steps の 1.2 (利用者への報告) | `#11-validation-ui` (roadmap の行。台帳の本文は PM 1754 で登録済み、文案は上の file の項 5)。同じ slot の facet (R1.2、J13): `validationMessage` の getter が返す固定の文字列の stub (`validity_state.rs` の `native_get_validation_message`。slot ID が無かった)。`fe3` がその位置に slot ID を書き、landing で facet を追記する (§7.4) |
@@ -1880,6 +1887,10 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   `is_submittable` を category の唯一の判定にする (Q1-j)。(5) `has_datalist_ancestor` の climb を「shadow root で止まる」形に
   した: tree-model の `tf` の一覧に足すものは無くなった (R1.4 は「1 つ足される」と書いていた)。(6) reconciliation の memo に
   pointer を 3 行置いた (本文は書き換えていない)。
+- R1.5a で変わった点: `fe1` は multiple の select の枝も base の読みのまま写す (option の disabled は init の時の写し)。
+  読みを `is_option_disabled` に替えること、cell `fe1-select-optgroup-disabled-dynamic`、PM 1805 の facet のうち送信の経路の
+  分の閉じは select の作業の単位へ移った (L3 の driver の判断。PM 1824 問2 の理由の当てはめ: §4 の lens)。`fe1` は select の
+  観測できる挙動を single も multiple も変えない。slice、辺、軸、`fe1` の数 (2) は変わらない。
 - R1.3 で変わった、r1 の答えに触れる点: (1) 上の辺。(2) Q4-h と §6 F5: #954 の marker `NavigableDocument` を
   `is_fully_active` が読む事実の第一候補にした (注 2 の「document の entity の事実」に当たる。marker の意味を広げて
   よいかは `fe4a` の plan が確かめる)。(3) §4 の H11 の数え方の規則と、`fe4a` の数 (2、割らない)。
@@ -1888,11 +1899,9 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
 
 - `fe7` を slice にしたこと: 名前 (§4 の lens の末尾)、`fe1` と `fe7` の間の step 5.10 の状態 (base と同じ API value)、§2 の
   「`fe7` との交点」の 7 行、§5.3 の `fe7` の cell (位置でなく性質で書いた期待値)、§6 F15 に残した形の問い。
-- `fe1` と select の作業の単位の境界 (Q1-h): `fe1` が single の読みを base のまま写すこと、cell `fe1-select-single-preserved` が
-  仕様と base の一致する場合だけを pin すること、§7.4 の「select の作業の単位」の項に書いた入力の一覧に漏れが無いか。
-- **multiple の select の option の disabled の読みを `fe1` に残したこと** (§4 の lens、§3.1 の露出の 1 つ)。PM 1824 問2 が
-  出したのは single の読みと selectedness の書き手で、この読みは範囲に入らないと読んだ。逆 (select の読みを全部 base の
-  まま写す) が正しければ、`fe1-select-optgroup-disabled-dynamic` と §7.4 の `fe1` の PM 1805 の文が select の単位に移る。
+- `fe1` と select の作業の単位の境界 (Q1-h): `fe1` が select の 2 つの枝を base のまま写すこと (R1.5a で multiple の枝の
+  option の disabled の読みも写しに戻した: L3 の driver の判断、§4 の lens)、`fe1` の select の cell が仕様と base の一致する
+  場合だけを pin すること、§7.4 の「select の作業の単位」の項に書いた入力の一覧に漏れが無いか。
 - §4 の H11: 規則 2 と規則 5 の境界の文、全 slice の数え直し、R0 の `fe4` の数が 2 になった後も割ったままにする理由。
 - Q1-j: `is_submittable` を category の唯一の判定にすること。reconciliation の Slice 1 が同じ関数 (`is_constraint_validation_candidate`)
   を先に書き換えることとの関係。
@@ -2039,15 +2048,12 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   分岐はここに足す」。
   **APPEND** `#11-input-file-shell-staging`: 「step 5.8.2 の受け口は `EntryValue::File`。`collect_entry_list` の
   step 5.8 の 1 か所に足す」。
-  **APPEND** `#11-select-value-split-sot` (R1.5 で書き直した): 「`fe1` の後、送信が select を読むのは `collect_entry_list` の
-  select の所の 1 か所で、枝は base と同じく 2 つ (single は `fcs.api_value()`、multiple は `fcs.options[].selected`)。
-  出所を替える時、1 つの枝にする時はここ。list そのもの (option の挿入・削除) も init の時の写しで、同じ 1 か所が読む
-  (§7.2 H6)。**PM 1805 の facet のうち送信の経路の分は `fe1` で閉じた** (A5-5): multiple の枝は option の disabled を
-  `is_option_disabled` で読み、保存した `opt.disabled` を読まない。base の `submit.rs:400-403` の comment (『cached selectedness
-  and disabledness can lag』) は関数ごと消え、新しい枝の comment は selectedness の写しだけを名指す。facet の残り
-  (`navigate_select` が古い `disabled` を読む、`init_select_options` の tag の判定が namespace を見ない) はそのまま。list が
-  古い時の露出が 1 つ変わった: disabled な optgroup の中で selected だった option を init の後に select から外すと、`fe1` の
-  後は entry が残る (base は写しの disabled で落としていた。外した option の entry が残る、という list の古さの同じ誤り)」。
+  **APPEND** `#11-select-value-split-sot` (R1.5 で書き直し、R1.5a で書き直した): 「`fe1` の後、送信が select を読むのは
+  `collect_entry_list` の select の所の 1 か所で、枝は base と同じく 2 つ (single は `fcs.api_value()`、multiple は
+  `fcs.options[]` の `selected` と `disabled`、どちらも init の時の写し)。base の `submit.rs:400-403` の comment (『cached
+  selectedness and disabledness can lag』) は multiple の枝に移った。出所を替える時、1 つの枝にする時、option の disabled を
+  `is_option_disabled` で読む時はここ。list そのもの (option の挿入・削除) も init の時の写しで、同じ 1 か所が読む
+  (§7.2 H6)。PM 1805 の facet は `fe1` では閉じていない (送信の経路の分も含めて、この slot の作業の単位が閉じる)」。
   selectedness setting algorithm の step 5.1.1 は `fe1` では入れていない: この slot の作業の単位が自分で入れる (下の
   「select の作業の単位」の項。R1.4 の文は「`fe1` が `init_select_options` に足した」だった)。
   form derived-state reconciliation の umbrella (§4.1 の `collect_control_entry` の行): 「`fe1` で `collect_control_entry` は
@@ -2077,7 +2083,19 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   (4) **読み手への影響** (R1.4 の §6 F17): step 5.1.1 を入れると、`selected` 属性を 2 つ以上持つ single の select で
   `fcs.selected_index` / `fcs.value` / `fcs.options[].selected` が「最初」から「最後」に変わる。読み手の候補は描画の表示、
   shell の dropdown、a11y (`select_get_value` は属性を読むので別)。
-  (5) `fe1` が既に済ませた分: multiple の枝の option の disabled の読み (上の `#11-select-value-split-sot` の APPEND)。
+  (5) **multiple の枝の option の disabled の読み** (R1.5a で `fe1` から移した。R1.5 は「`fe1` が既に済ませた分」と書いていた):
+  `collect_entry_list` の multiple の枝 (1 つの枝にした後はその枝) が、init の時の写し `fcs.options[].disabled` でなく既存の
+  述語 `is_option_disabled` (HTML §4.10.10 の option の disabled: 自分の `disabled` 属性と祖先の optgroup の `disabled`) を読む。
+  `SelectOption` は option の entity を持つ (`elidex-form-core` `lib.rs:344`) ので、述語は list の各 option に当てられる。
+  読みを替えるのは option の list の出所 (H6) を直すのと同じ単位で: list が古いまま述語に替えると、disabled な optgroup の
+  中で selected だった option を init の後に select から外した場合に entry が残る (base は写しの disabled で落とす)。これで
+  PM 1805 の facet のうち送信の経路の分が閉じる (R1.4 の Step 4.5 の A5-5 が指摘した閉じ方。facet の残り: `navigate_select` が
+  古い `disabled` を読む、`init_select_options` の tag の判定が namespace を見ない)。cell の入力 (R1.5 の
+  `fe1-select-optgroup-disabled-dynamic`): multiple の select で、init の後で optgroup に disabled を付ける / 外す → 付けた後は
+  entry なし、外した後は entry あり (base は写しを読むので先に red)。加えて、disabled な optgroup の中で selected だった
+  option を init の後に select から外す → entry なし (list の出所を直した後の仕様の答え)。
+  **露出** (R1.5 の §3.1 から移した): multiple の select で、init の後に optgroup の disabled を付け外した時の entry が変わる
+  (仕様どおりの向き)。
 - `fe7` (R1.5): D15 (textarea の wrapping transformation) を閉じる。台帳に行は無い (PM 1767 (A): slot は作らない)。閉じる行も
   APPEND も無い。§6 F15 の (c) で `wrap` の状態を保存する形を選び `reconciler.rs` に触れた場合だけ、その腕が在ることを
   reconciliation の umbrella の持ち主 (同じ L3) の記録に残す。

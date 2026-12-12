@@ -277,3 +277,21 @@ cell は、仕様と base が一致する場合だけを期待値にした (base
 memo の行数は 1921 から 2198 になった (目安の 1800 を超えたまま。分割はしていない: PM 1755)。record は 223 行から 279 行。
 reconciliation の memo は 256 行から 261 行 (pointer 3 行と空行 2 行)。
 写し (改訂の前): `/private/tmp/claude-501/s/924450710969/scratchpad/memo.bak-r14`、同 `record.bak-r14`、同 `recon.bak-r14`。
+
+**R1.5 (`ecc46843`) → R1.5a** (2026-12-13)。入力: L3 の driver の判断 (PM 1824 問2 の理由の当てはめ。新しい PM の決定番号は
+無い。driver の lens は全行が同じ案)。R1.5 が「指示に無かった点 (1)」として `fe1` に残し、構造の review で見てもらう点に挙げた
+multiple の select の option の disabled の読みを覆す。**driver の判断**: `fe1` の `collect_entry_list` は base の select の扱い
+(single と multiple の両方の枝) を読みを変えずに写し、slot ID の comment を運ぶ。select の読みの変更 (option の disabled を
+述語で読む、PM 1805 の facet のうち送信の経路の分) と selectedness の書き手の全部は select の作業の単位
+(`#11-select-value-split-sot`) のもの。理由 (lens の行): (1) PM 1824 問2 の原則 — `fe1` は select に新しい観測できる誤りを
+入れない。R1.5 の §3.1 自身が、古い option の list の上で述語を読むと、disabled な optgroup から外した option の entry が残る
+(base は entry なし) と書いていた。(2) One issue, one way — select の entry の読みと書き手の持ち主を 1 つに。(3) 述語の読みが
+正しくなるのは、select の単位が古い list を直した後だけである。
+
+| 入力 | 変えた § | 内容 |
+|---|---|---|
+| driver の判断 (multiple の disabled の読みは select の単位) | Status、Q1-h (置き換えを 2 つの枝の写しに、「option の disabled の読み」の項を外し「`fe1` が持たないもの」に移した、理由の段落 (新)、根拠の段)、§1.6 (`#11-select-value-split-sot` の行)、§2 (外との交点の select の単位の行)、§3 (step 5.6 の行、§4.10.10 の行)、§3.1 (select の項)、§4 (H11 の `fe1` の行の「数えないもの」から `is_option_disabled` を外した。数は 2 のまま。multiple の disabled の読みの lens を (b) に書き直した)、§5.1 `fe1`、§5.2 (elidex-dom-api の行)、§5.3 (`fe1-select-optgroup-disabled-dynamic` を外した。`fe1-select-disabled-option` / `fe1-select-optgroup-disabled` は base == 仕様の pin として残し、そう書いた。表の後の段落 2 か所)、§7.2 H6、§7.3 (「判断を仰ぐ点」の項を外し、境界の項と R1.5a の変わった点 (新) を書いた)、§7.4 (`fe1` の `#11-select-value-split-sot` の APPEND を書き直し、「select の作業の単位」の項 (5) を書き直した: 読みの変更、PM 1805 の facet の閉じ、cell の入力、露出) | `fe1` は select の観測できる挙動を single も multiple も変えない。`fe1` の select の cell は全部 pin (先に red は無い)。移した cell: `fe1-select-optgroup-disabled-dynamic` (select の単位の項 (5) に入力として。list の出所を直した後の「外した option は entry なし」の cell を足した)。移した文: A5-5 / PM 1805 の facet の閉じ (`fe1` の APPEND → select の単位の項 (5))、§3.1 の露出の行 (→ 同 (5) の「露出」)。slice、辺、軸、§3 の M (57) は変わらない |
+
+R1.5 の「指示に無かった点」(1) はこの判断で閉じた (2) と (3) はそのまま。R1.5 の表の A5-5 の行 (「送信の経路の分が閉じる」)
+は R1.5a で select の単位に移った: 閉じるのはその単位の着地である。
+写し (改訂の前): `/private/tmp/claude-501/s/924450710969/scratchpad/memo.bak-r15`、同 `record.bak-r15`。
