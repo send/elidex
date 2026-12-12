@@ -202,15 +202,10 @@ pub(super) fn native_document_get_elements_by_class_name(
         return Ok(JsValue::Null);
     };
     let sid = coerce_first_arg_to_string_id(ctx, args)?;
-    let class_names = ctx
-        .vm
-        .strings
-        .dom_string(sid)
-        .ascii_whitespace_tokens()
-        .collect();
+    let filter = elidex_dom_api::CollectionFilter::by_class_names(&ctx.vm.strings.dom_string(sid));
     let id = ctx.vm.alloc_collection(elidex_dom_api::LiveCollection::new(
         doc,
-        elidex_dom_api::CollectionFilter::ByClassNames(class_names),
+        filter,
         elidex_dom_api::CollectionKind::HtmlCollection,
     ));
     Ok(JsValue::Object(id))

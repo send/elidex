@@ -70,6 +70,14 @@ pub enum CollectionFilter {
     TableRows,
 }
 
+impl CollectionFilter {
+    /// DOM §4.2.10.2: match every class in the ASCII whitespace-separated input.
+    #[must_use]
+    pub fn by_class_names(names: &DomString) -> Self {
+        Self::ByClassNames(names.ascii_whitespace_tokens().collect())
+    }
+}
+
 /// Whether the collection behaves as an `HTMLCollection` or a `NodeList`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectionKind {
