@@ -1,0 +1,140 @@
+# Child positions with a selector list
+
+PR 3 of [X39](2026-12-selector-indexed-and-typed-children-umbrella.md), PM 1783, #11-selector-indexed-and-typed-children. Base a2d5fc13 (#997, including #996). Complete the seven predicates by landing :nth-child() and :nth-last-child() together with optional of S. Consume [PR 0](2026-12-selector-pseudo-class-admission.md)'s identifier admission, [PR 1](2026-12-selector-typed-endpoints.md)'s population tests and [PR 2](2026-12-selector-typed-positions.md)'s arithmetic and traversal. This is the last implementation slice. Keep the slot open through the cross-reader verification.
+
+## §1. One selector for synchronous reads and style
+
+### Parsing and representation
+
+At this base crates/css/elidex-css/src/selector/parse.rs dispatches function tokens in parse_pseudo, under try_parse. Extend that dispatch to recognize the two decoded ASCII case-insensitive names. Keep the adjacency rule after a colon. Share the direction and formula reader with both typed functions. Add a child-position variant of SelectorComponent in selector/types.rs with NthDirection, AnPlusB and an optional nonempty list of Selector values. A vector provides the recursive indirection. Derive Hash for Selector alongside its existing equality so SelectorComponent retains its value semantics. Do not store a second formula parser, argument strings, or references into CSS source.
+
+1. On the nested block use AnPlusB::parse. It leaves tokens after the formula alone, including after the split-minus boundary correction. If exhausted, count all element siblings in any namespace. An explicit universal selector has identical membership. No namespace syntax extension.
+2. Only a child function may continue. Require a decoded ident matching of, then a nonempty complex real selector list. Token boundaries matter. Accept `2 of.hit`, `2 OF[hidden]`, `2 of/**/span`, escaped identifiers and comments separating tokens. Reject `2of .hit` (dimension), `n ofhit`, a second formula and any leftover delimiter. A tag named of or even in S is legal.
+3. Factor the list loop from selector/mod.rs into a shared parser with explicit context, used by parse_selector_list and the nested call. Each member goes through the same parse_one_selector logic, including whitespace descendants, explicit combinators, attribute blocks and nested functions. Each branch stores its own right-to-left components. Split only on commas at this list's level. Reject leading combinators and leading, trailing or consecutive commas. Keep S strict. Use the existing supported vocabulary, including :not() with one compound. Do not add :is(), :has(), :scope, relative selectors or general selector lists in :not().
+4. Keep real-selector mode independent of CompoundContext. Carry it across the first compound, both combinator paths, nested functions and nested lists. Forbid pseudo-elements anywhere in S, including :before, ::after and ::slotted(). Slotted is a component, so checking Selector.pseudo_element alone misses it. The outer selector can still end in ::before or ::after. Start an S branch as a new complex selector, without resetting inherited resource limits. Preserve current direct functional nesting restrictions, e.g. :not(:not(.x)) is unsupported. Test :not(:nth-child(2 of :not(.x))) and a typed argument inside S.
+5. Require exhaustion of each inner list, the nested block and the outer list. Use parse_nested_block with a local result and append the component and specificity only on success. A rejected suffix must remain visible to the caller even when try_parse resets to a valid prefix. Keep CSS tokenization and existing end-of-input block recovery. Check malformed attributes, dangling combinators and trailing tokens in both descendant and explicit paths. Do not leave mutations in vectors or specificity after a failed speculative parse.
+6. Specificity is one class unit plus the lexicographic maximum over the complete argument list, or zero extra for omission. Use Specificity's derived Ord and saturating_add. Pick one tuple before adding. Do not sum alternatives, take per-field maxima, or choose only matching branches. Keep the cascade's separate maximum over matching **outer** selectors. Test nested lists, negation and pseudo-element addition.
+
+### Membership and context
+
+In selector/matching.rs dispatch from match_simple. A candidate must satisfy EcsDom::is_element and the filter itself. Use any over S with the same host and the full complex matcher on that candidate, even when the outer subject is on a different compound. A candidate that passes two alternatives contributes once. Pass the same membership predicate into selector/traverse.rs matches_position for previous or next element siblings. Expose the helper to its sibling module. Share the step selection with typed positions. Keep the one-based count, early exit for position one and signed i128 calculation. No formula can make a failed subject match. For a detached element there are no other candidates. Preserve non-element parents, physical tree boundaries and existing untyped endpoint fast paths.
+
+Use direct element links in crates/core/elidex-ecs/src/dom/tree/navigation.rs. A slot assignment never changes a leaf's physical index. Complex selectors inside S start at each sibling, can inspect ancestors outside a query subtree, and keep the matching engine's shadow-root stop. Test child and descendant combinators against a Document and DocumentFragment as well. In particular `* > .hit` needs an element parent. At this base match_components passes non-shadow parents to match_simple and Universal unconditionally succeeds. Pin that case before implementing. Ensure combinator candidates are elements in the shared matcher so a universal or negation cannot qualify a non-element ancestor. Check shadow boundaries before walking farther. Preserve #996's DomString comparisons for ID, class tokens and attribute values, including isolated units distinct from U+FFFD. No lossy conversion or cache key.
+
+Separate these two consumers of the current shallow shadow checks.
+
+- DOM policy. In selector/mod.rs make has_shadow_pseudo a recursive occurrence check through Not, HostFunction, Slotted and all filter branches. A direct host, host function or slot already answers yes. In crates/dom/elidex-dom-api/src/document.rs reject_shadow_pseudos uses this check before traversal, as do Matches and Closest through child_node/selectors.rs. Check the complete list even if the first branch matches, including :not(:host) and a host hidden in an unused branch of a nested filter. This is the project's DOM admission policy. Verify the pre-existing direct negation gap separately.
+- Stylesheet routing. In crates/css/elidex-style/src/cascade/mod.rs the ordinary rule guard currently calls has_shadow_pseudo. Preserve its existing **outer** test there using has_host and has_slotted, which remain shallow. Preserve collect_shadow_contexts and the origin/leaf split in matches_slot_leaf. A filter mentioning :host does not turn its subject into a host. A plain stylesheet with `span:nth-child(1 of .hit, :host)` must still style a qualifying span. A host rule `:host(:nth-child(1 of :host))` must match only with the supplied host, even after an unrelated preceding sibling. Test `slot::slotted(span:nth-last-child(2 of .hit))` with a following unassigned hit and a slot in another root as a control. A nested ::slotted() in S always fails parsing. X10 retains the general shadow policy.
+
+### Bounds and work per read
+
+Use explicit parse-time limits. These are implementation limits on the supported subset. Never cut off a sibling scan, convert work exhaustion to a false predicate under negation, or return a partial query list.
+
+- Carry a decreasing function depth through every recursive compound and list path, including :host(), :not() and ::slotted(). Allow 16 simultaneous selector functions, reject the seventeenth before recursing. Carry a separate remaining filtered depth of two along each path. This admits a filter containing another filtered position, including mixed directions. Reject a third nested of S at parse time. Parallel branches at the same depth are independent. An unfiltered or typed formula ends a path. The second bound limits repeated scans, which a stack bound alone would allow to compound sixteen times. Cover 2 and 3 with nested of S and 16 and 17 with host functions, including an intervening negation. These finite limits are local admission policy and can reject otherwise valid CSS. Two filtered levels exercise nested lists and both scan directions while limiting the extra powers of m above the PR 2 baseline. Keep the depth for parse_nested_block callbacks separate from the DOM ancestor guard.
+- Extend the existing MAX_SELECTOR_COMPONENTS protection to the full subtree of each outer complex selector with a filter. Count simple components, combinators, nested compound components and all S branches together. Use the existing strict less-than-512 boundary. Check on each accepted append, including inside a long single compound. Each branch costs at least one component. Speculative parsing must restore its budget on rollback. Start a fresh allowance per outer selector, never per filter member. Preserve ordinary non-filter list capacity. Test a function with 510 universal branches (511 including the function) and 511 (512), an extra outer component, a long descendant path, many invalid alternatives, and a valid independent next selector. Check the deepest allowed combination on the normal test stack. If additive recursion through match_components is too deep, consume straight simple runs iteratively in the common matcher before proceeding.
+
+### Rank sharing and nested work
+
+The [PR 2 measurement](2026-12-selector-typed-positions.md) timed both directions over repeated spans. One unoptimized style pass at 256, 512 and 1,024 spans took 69.90, 200.35 and 773.72 ms. The two scans examine m(m−1) peers in total. These are observations on a different build profile from the optimized experiments below.
+
+For a single subject, the reference algorithm takes one membership test plus one per directional candidate, constant auxiliary space per active level and no sibling vector. The membership cost matters. For `:nth-child(odd of :nth-child(n of .hit))` with every sibling a hit, without shortcuts the inner filter visits j elements for candidate j. A pass over m subjects visits m(m+1)(m+2)/6 innermost candidates, including subjects. For an inner reverse scan the sum is over (m−j+1)² for j from 1 through m. With an additional unfiltered positional predicate in the innermost list, another factor of m is possible. A general sibling combinator can search multiple candidates too. The depth bound limits repeated scans from nested positions. Work still depends on list width and combinator paths. Test odd/even separately so an always-true n shortcut cannot mask rescans.
+
+Compare these approaches before closing the slice.
+
+- Keep the shared directional predicate as the correctness reference for a single lookup, for arbitrary complex branches and for nonsequential visits. After subject qualification, n can return true without a peer walk. For a constant positive target, a scan can stop when the count exceeds it. Neither shortcut solves repeated parity queries. Keep the existing first-peer visit tests and verify identical answers with shortcuts disabled in a test-only oracle.
+- For the experiment use two streaming passes over one physical parent during one immutable read. First collect totals, then maintain counts so far. For each qualifying element its forward rank is the new count and reverse rank is total minus count plus one. Count once per list, including overlaps. For typed ranks group by namespace and exact local name. For nested filters compute inner totals first, then outer totals using inner ranks, then emit the outer results. Reverse inner ranks require their own totals before the next pass. For a chain of d sibling-local predicates this costs at most d+1 linear passes with O(d²m) predicate work and O(d) counters for a single population per level. Distinct expanded types require extra counters proportional to distinct types. A predicate on a different parent or a combinator testing a different subject cannot reuse the current subject's rank.
+- Compare in a temporary test driver against the public matcher for every ID, including the reversed, sparse, overlapping and moved cases. Keep totals within the current walk and context. Discard on return. No per-entity match cache, observer, persistent table or new version. A streaming fold can benefit a full sibling walk. QuerySelector can stop at the first result, closest visits ancestors and a projected style walk may visit leaves in a different order from physical siblings. Neither a global cursor nor a count advanced only for elements reaching a particular cascade rule is correct. An order-independent fallback must remain exact.
+- For this slice use the common predicate without a new traversal protocol across CSS, style and DOM. Measure the potential gain of sharing separately. If nested work is impractical at the required widths, bring the measurements and a concrete walk-scoped proposal to PM before landing. If sharing needs new reader APIs or a follow-up, obtain a named owner and record it before closing PM 1783. Do not assume an absolute latency target from a debug sample.
+
+With the PM Cargo slot, record toolchain, profile, widths, command, head, expected and observed visits and elapsed times here and in the PR. In an optimized build run one warmup and report the median of three runs excluding fixture construction and assertions. Measure single lookups at the far end, all sibling lookups and resolve_styles separately. Use 256/512/1024 repeated spans for both typed and unfiltered odd/even and both directions of `odd of .hit`. Use 32/64/128 first for `even of :nth-child(even)`, `odd of :nth-last-child(odd of .hit)` and the all-hit control above. Repeat with alternating hits. Double widths only while feasible and report the last completed width and any incomplete trial. Count visits in a separate instrumented run to avoid timing the counters. Compare equivalent traversal work, keeping style time separate from the isolated fold. Remove instrumentation before commit.
+
+## §2. Acceptance matrix
+
+### Parsing, specificity and errors
+
+Before production edits add public tests on a2d5fc13. Record rejection of both unfiltered and filtered functions, DOM SyntaxError on a valid selector and the dropped style rule. Confirm :first-child and :nth-of-type(2) pass. Also pin the baseline behavior of :not(:host) in DOM reads. Run the same public filters on the implementation.
+
+For each direction replay PR 2's signed arithmetic, signed minima with all four minus spellings before of S, odd/even, zero, negative and large constants and nested commas. Compare parsed direction, pair, selector order, right-to-left combinators and specificity. Include `2 of [data-x="a,b"], .g > :nth-child(odd of .a,.b)`. Require a single component in the outer selector and two branches at both inner list levels. Exercise an outer comma as well.
+
+| Input in either function | Required result |
+|---|---|
+| 2, 2 of *, 2 of .hit, 2 of .hit.target | (0,1,0), (0,1,0), (0,2,0), (0,3,0) respectively |
+| 2 of .hit, #absent | (1,1,0) even when only .hit matches |
+| 2 of .hit.target, div#absent, .hit | (1,1,1) for every matching subject |
+| 2 of :nth-child(odd of #absent, .hit), .target | (1,2,0) |
+| empty, of .hit, 2of .hit, n + of .hit, 2 .hit, 2 of, 2 of .hit > | reject |
+| 2 of > span, 2 of .hit,,.x, 2 of .x followed by a trailing comma, 2 of .hit + | reject |
+| 2 of .hit, :x-unknown and the opposite list order | reject the entire list |
+| 2 of :not(:x-unknown), 2 of :nth-child(1 of .x, ::after), 2 of span:before, 2 of ::slotted(*) | reject |
+| 2 of :host, 2 of :not(:host(.x)), 2 of .hit, :nth-child(1 of :host) | parse for style, reject for DOM |
+
+With a matching span and a later blue declaration, require a bad selector to lose its complete rule and leave the white fallback. Check both outer list orders, bad arguments following a matching class and inside negation. Test parse_selector_from_str, parse_single_rule, qualified rule parsing and all four script methods including empty query roots. Require a SyntaxError DOMException, and false, null, null and an empty static list for valid misses. A valid `:nth-child(2 of .item)::before` retains its outer pseudo-element. Keep typed functions unable to accept of S.
+
+Test raw selector_text through crates/css/elidex-css/src/parser.rs parse_prelude, stylesheet serialization and reparse. Through style.sheet insertRule and cssRules check selectorText, cssText, reparsing and invalid insertion leaving the rule count unchanged. Include nested commas and quoted attribute text. Use a child test module of tests_cssom_sheet.rs to reuse run_with_css. Its base file has 986 lines. Preserve existing source capture and CSSOM error policy.
+
+### Independent population and cascade tests
+
+On four elements a.hit, b, c.hit.target, d.hit with interleaved text and comments, require unfiltered position 2 to select b and reverse 2 to select c. Forward and reverse 2 of .hit both select c. The selector `.hit:nth-child(2)` selects nothing. A filter `.hit, .target` still counts c once, so forward 3 selects d. Repeat with .group > .hit, a descendant, adjacent and general sibling selectors and attribute presence. Check `:nth-child(even of :nth-child(even))` against positions 4 and 8 on eight elements. Use a test-only vector of IDs with known membership and direct enumeration of n for independent expected results. Keep output in document order even when counting from the end.
+
+On c compare `:nth-child(2 of .hit, #absent)` against a later .hit.target. The earlier rule wins. Dropping the ID branch ties and the later rule wins. Reverse source order, reverse the direction, and verify an unrelated nonmatching high-specificity **outer** branch cannot raise a rule's specificity. Exercise a non-subject compound targeting an i inside c.
+
+Compare unfiltered position one to first-child and last-child, and their conjunction to only-child. Include detached matching and nonmatching singletons, text and comments, fragments, a document element, physical shadow children, reassigned light children, mixed namespaces and 10,002 siblings with a late hit. Verify that `:nth-child(1 of .hit)` fails for a non-hit even if no earlier hit exists. Use Matches, Closest from a descendant, QuerySelector through SessionCore and query_selector_all in document order. Preserve the existing element-only traversal and session boundary.
+
+### Mutation and ordinary shell turns
+
+Extend the existing shell turn fixtures in crates/shell/elidex-shell/src/content/event_loop/tests/typed.rs or a sibling test module. Put the four spans above under p.group, e.hit and f.hit under q.group, and a singleton g.hit under an untouched third .group. Keep all IDs distinct. Add text and comments. Use a fresh document per direction and filter, and check all connected participants, including non-hits. The columns are the second hit in document order within each parent, returned across the document. F and R use .hit. GF and GR use .group > .hit. The control uses span:first-child.
+
+| Sequential edit | F | R | GF | GR | Control |
+|---|---|---|---|---|---|
+| Initial | cf | ce | cf | ce | aeg |
+| Set class hit on b | bf | ce | bf | ce | aeg |
+| Remove class on d | bf | be | bf | be | aeg |
+| Remove class on p | bf | be | f | e | aeg |
+| Restore group on p | bf | be | bf | be | aeg |
+| Move c before f in q | bc | ac | bc | ac | aeg |
+| Remove a | c | c | c | c | beg |
+| Insert a before b in p | bc | ac | bc | ac | aeg |
+| Return c before d in p | bf | be | bf | be | aeg |
+| Remove hit on b | cf | ae | cf | ae | aeg |
+| Restore hit on d | cf | ce | cf | ce | aeg |
+
+Check a second run with b's membership controlled by an attribute rather than class, including present empty versus absent. Mutate an ancestor without touching the target. Repeat membership changes with one existing state predicate such as :disabled on eligible controls. Use actual attribute writes and verify the state seen through the shared matcher. Include an isolated UTF-16 unit followed by a space and hit in a class value. The hit token must survive and a replacement character selector must not match the isolated unit. Preserve the original units on readback.
+
+Within one eval_script capture the old querySelectorAll entries, mutate, assert old length, identity and order, then check fresh queries, first result or null, matches and closest for every item. Use a new snapshot for the next edit. Include a query restricted to a parent with a qualifying ancestor outside it. A detached a keeps singleton position one but fails position two. Confirm no links changed on the class-only edits. Compare both parents and the document versions on moves, and the document version on every effective edit. Attribute writes pass through advance_attribute_version in crates/core/elidex-ecs/src/dom/attribute.rs and advance_descendants_version in dom/mod.rs. Class edits use rev_version_preserving_assignment. The ordinary turn in crates/shell/elidex-shell/src/content/event_loop.rs compares inclusive_descendants_version with last_render_dom_version. Check PRE_VERSION_RENDER is false, no timer, animation, scroll or dirty canvas, one display-list delivery, green versus white backgrounds, independent first-child text color, caught-up version and zero deliveries on the next idle turn. No geometry reads, manual invalidation or forced style pass. Trace any stale reads against the shared paths before proposing a change to their owner.
+
+## §3. Spec coverage map
+
+| Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
+|---|---|---|---|---|---|
+| CSS Selectors L4 §13 | [elements](https://drafts.csswg.org/selectors-4/#structural-pseudos) | non-elements | match_simple | element and other nodes | physical DOM |
+| CSS Selectors L4 §13.3 | [inclusive siblings](https://drafts.csswg.org/selectors-4/#child-index) | detached and attached | matches_position | first, last and only controls | tree changes |
+| CSS Selectors L4 §13.3.1 | [forward](https://drafts.csswg.org/selectors-4/#the-nth-child-pseudo) | subject then predecessors | match_simple | absent, single, list and nested S | selector to rank |
+| CSS Selectors L4 §13.3.2 | [reverse](https://drafts.csswg.org/selectors-4/#the-nth-last-child-pseudo) | subject then successors | match_simple | same populations | selector to rank |
+| CSS Syntax 3 §6 | [formula](https://drafts.csswg.org/css-syntax-3/#anb-microsyntax) | prefix and nonnegative n | AnPlusB | zero, either sign and limits | formula to predicate |
+| CSS Selectors L4 §16 | [complex real lists](https://drafts.csswg.org/selectors-4/#grammar) | nested list boundaries | parse_selector_list | all supported combinators, no pseudo-elements | tokens to branches |
+| CSS Selectors L4 §3.9 | [invalid selectors](https://drafts.csswg.org/selectors-4/#invalid) | any invalid alternative | parse_pseudo | inner and outer lists | rule discard |
+| CSS Selectors L4 §17.1 | [parse steps 1–3](https://drafts.csswg.org/selectors-4/#parse-selector) | full input | parse_selector_from_str | return or fail | DOM and CSS |
+| CSS Selectors L4 §17.3 | [right-to-left matching](https://drafts.csswg.org/selectors-4/#match-against-element) | each candidate | match_components | child, descendant and siblings | context to membership |
+| CSS Selectors L4 §15 | [maximum](https://drafts.csswg.org/selectors-4/#specificity-rules) | pseudo plus maximum | parse_pseudo | omitted and nonmatching maximum | parsed tuple to cascade |
+| WHATWG DOM §4.9 | [matches](https://dom.spec.whatwg.org/#dom-element-matches) and [closest](https://dom.spec.whatwg.org/#dom-element-closest) | parse failure and success | Matches and Closest | self and ancestor | JS to session |
+| WHATWG DOM §1.3 | [scope-match steps 1–2](https://dom.spec.whatwg.org/#scope-match-a-selectors-string) | syntax failure | QuerySelector and query_selector_all | populated and empty | query text |
+| WHATWG DOM §4.2.6 | [static result](https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall) | old and new list | query_selector_all_snapshot | before and after edit | script-visible order |
+
+## §4. Verification and landing
+
+Base module sizes in selector are parse.rs 561, mod.rs 144, types.rs 152, matching.rs 659 and traverse.rs 87 lines. Cascade mod.rs has 489, style selectors_pseudo.rs 592, DOM document.rs 831, JS subtree query tests 282 and shell typed.rs 214. Add focused selector, style and shell test modules as needed. Keep DOM algorithms and formula handling out of the VM. No production CSSOM, style scheduling or attribute representation change is planned. Recount files before editing.
+
+Use the same public command before and after implementation. Name every new public test with the child_positions filter or use the listed existing fixtures.
+
+```sh
+cargo test -p elidex-css -p elidex-dom-api -p elidex-style -p elidex-js -p elidex-shell --all-features -j 2 --no-fail-fast -- child_positions typed_positions typed_endpoints pseudo_class_admission
+```
+
+Run all five crates unfiltered, all-target Clippy with warnings denied and formatting. Run the measurements with the PM slot, remove probes, record results and run Stage 2. Present the seven-function matrix, shell evidence, plan delta and performance decision at landing. A missing scheduling path or a new owner requires PM coordination before closing the slot.
+
+[WPT source sample](https://github.com/web-platform-tests/wpt/tree/8d34b5f8e6cf9ec426ecb24594a29bbdf17d7378/css/selectors) maps to local assertions. The runner does not execute upstream testharness.js or compare pixels.
+
+- nth-of-invalid.html and nth-child-of-no-space-after-of.html cover invalid formula/list boundaries, a valid tag named even, comments and adjacent class or attribute syntax.
+- nth-child-of-complex-selector.html and nth-child-of-attribute.html exercise complex alternatives, sibling combinators, negation and attribute populations. Reproduce a 4n match with the first paragraph excluded by p+p and a 3n−1 match at qualifying positions 2, 5 and 8.
+- nth-child-of-nth-child.html and nth-last-child-of-nesting.html exercise every fourth element and reverse 2n−2 among targets selected by an inner n of .target. Test explicit expected IDs.
+- nth-child-specificity-2.html and nth-of-selector-before.html exercise an ID alternative and a pseudo-element **after** the function. Verify cascade values and parsed outer pseudo-element placement independently.
