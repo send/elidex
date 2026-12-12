@@ -89,7 +89,10 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
 
 /// Resolve `<select>.value` (HTML §4.10.7, The select element).
 ///
-/// HTML reads live selectedness and returns the empty string if none is selected.
+/// HTML reads the first selected option's value, or the empty string if
+/// none is selected. An empty value can also come from a selected option.
+/// Entry construction separately checks selectedness and disabledness
+/// (§4.10.22.4 step 5.6, `#11-select-single-entry-list` for the missing check).
 /// This getter checks attributes and can return the first enabled option's value
 /// after clearing the selection (`#11-select-value-split-sot`).
 #[must_use]
