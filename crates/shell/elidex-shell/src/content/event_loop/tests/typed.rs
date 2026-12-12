@@ -13,14 +13,64 @@ const HTML: &str = "<div id='p'><span class='item' id='a'></span>text<em class='
 
 const REMOVE: &str = "p.removeChild(a)";
 
-// Query results are in document order. The last column is the untyped control.
-const STEPS: [(&str, [&str; 3], &str); 6] = [
-    ("", ["abde", "bcde", "bde"], "ade"),
-    (REMOVE, ["bcde", "bcde", "bcde"], "bde"),
-    ("p.appendChild(a)", ["bcde", "bade", "bde"], "bde"),
-    ("q.insertBefore(a,d)", ["bcae", "bcde", "bce"], "bae"),
-    ("p.insertBefore(a,b)", ["abde", "bcde", "bde"], "ade"),
-    ("p.appendChild(d)", ["abe", "bde", "be"], "ae"),
+// Query results in document order: first, last, only (all .item types),
+// then forward 2, reverse 2 and reverse 1 (span only). The last column
+// is the independent :first-child control.
+const STEPS: [(&str, [&str; 6], &str); 12] = [
+    ("", ["abde", "bcde", "bde", "c", "a", "cde"], "ade"),
+    (REMOVE, ["bcde", "bcde", "bcde", "", "", "cde"], "bde"),
+    (
+        "p.appendChild(a)",
+        ["bcde", "bade", "bde", "a", "c", "ade"],
+        "bde",
+    ),
+    (
+        "q.insertBefore(a,d)",
+        ["bcae", "bcde", "bce", "d", "a", "cde"],
+        "bae",
+    ),
+    (
+        "p.insertBefore(a,b)",
+        ["abde", "bcde", "bde", "c", "a", "cde"],
+        "ade",
+    ),
+    (
+        "p.appendChild(d)",
+        ["abe", "bde", "be", "c", "c", "de"],
+        "ae",
+    ),
+    // A trailing em leaves the second span from the end unchanged.
+    (
+        "p.appendChild(b)",
+        ["abe", "dbe", "be", "c", "c", "de"],
+        "ae",
+    ),
+    (
+        "q.appendChild(d)",
+        ["abde", "cbde", "bde", "c", "a", "cde"],
+        "ade",
+    ),
+    // Prepend a span, then an em. Only the span changes the forward position.
+    (
+        "p.insertBefore(d,a)",
+        ["dbe", "cbe", "be", "a", "a", "ce"],
+        "de",
+    ),
+    (
+        "p.insertBefore(b,d)",
+        ["bde", "bce", "be", "a", "a", "ce"],
+        "be",
+    ),
+    (
+        "q.appendChild(d)",
+        ["bade", "bcde", "bde", "c", "a", "cde"],
+        "bde",
+    ),
+    (
+        "p.insertBefore(b,c)",
+        ["abde", "bcde", "bde", "c", "a", "cde"],
+        "ade",
+    ),
 ];
 
 fn script(state: &mut ContentState, source: &str) {
@@ -76,14 +126,21 @@ fn check_styles(
 
 #[test]
 fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
-    for (index, name) in ["first-of-type", "last-of-type", "only-of-type"]
-        .into_iter()
-        .enumerate()
+    for (index, (selector, detached_hit)) in [
+        (".item:first-of-type", true),
+        (".item:last-of-type", true),
+        (".item:only-of-type", true),
+        ("span.item:nth-of-type(2)", false),
+        ("span.item:nth-last-of-type(2)", false),
+        ("span.item:nth-last-of-type(1)", true),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let css = format!(
             "
             .item {{ background-color: white; color: red }}
-            .item:{name} {{ background-color: green }}
+            {selector} {{ background-color: green }}
             .item:first-child {{ color: blue }}
             #inner {{ background-color: white }}
             .item:not(:last-of-type) > #inner {{ background-color: red }}
@@ -106,16 +163,22 @@ fn typed_endpoints_are_synchronous_and_redraw_on_tree_changes() {
             let source = format!("
                 (() => {{
                     const query = '#p > span:first-of-type';
+                    const s = '{selector}';
+                    const previous = document.querySelectorAll(s);
+                    const oldNodes = [];
+                    for (let i=0; i<previous.length; ++i) oldNodes.push(previous[i]);
                     const snapshot = document.querySelectorAll(query);
                     const oldFirst = document.querySelector(query);
                     {edit};
-                    const s = '.item:{name}';
+                    if (previous.length !== oldNodes.length) throw Error('snapshot length');
+                    for (let i=0; i<previous.length; ++i)
+                        if (previous[i] !== oldNodes[i]) throw Error('snapshot identity');
                     const list = document.querySelectorAll(s);
                     let ids = '';
                     for (let i=0; i<list.length; ++i) ids += list[i].id;
-                    if (ids !== '{expected}' || document.querySelector(s) !== list[0]) throw Error(ids);
+                    if (ids !== '{expected}' || document.querySelector(s) !== (list.length ? list[0] : null)) throw Error(ids);
                     for (const node of [a,b,c,d,e]) {{
-                        const hit = node.parentNode === null || ids.includes(node.id);
+                        const hit = node.parentNode === null ? {detached_hit} : ids.includes(node.id);
                         if (node.matches(s) !== hit || node.closest(s) !== (hit ? node : null)) throw Error(node.id);
                     }}
                     if (snapshot.length !== 1 || snapshot[0] !== oldFirst) throw Error('snapshot');

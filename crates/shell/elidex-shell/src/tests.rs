@@ -748,6 +748,12 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
     let input = "<!doctype html><html><head><title>types</title></head><body><a id='html'></a><section><DIV></DIV><div></div></section><svg><x:a/><a/><x:a/></svg></body></html>";
     let selectors = [":first-of-type", ":last-of-type", ":only-of-type"]
         .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
+    let positions = [
+        ":nth-of-type(1)",
+        ":nth-last-of-type(1)",
+        ":nth-of-type(1):nth-last-of-type(1)",
+    ]
+    .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
     for parsed in [parse_strict(input).unwrap(), parse_html(input)] {
         let dom = &parsed.dom;
         let html = dom.find_by_id(parsed.document, "html").unwrap();
@@ -761,6 +767,7 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
         {
             assert!(dom.has_tag(node, "div"));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
+            assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }
         let svg = dom.query_by_tag("svg")[0];
         let children = dom.children(svg);
@@ -773,6 +780,7 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
             assert_eq!(dom.namespace_of(node), Namespace::Svg);
             assert!(dom.has_tag(node, name));
             assert_eq!(selectors.each_ref().map(|s| s.matches(node, dom)), expected);
+            assert_eq!(positions.each_ref().map(|s| s.matches(node, dom)), expected);
         }
     }
 }

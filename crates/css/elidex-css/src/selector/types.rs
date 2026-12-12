@@ -41,6 +41,20 @@ pub enum PseudoClass {
     Defined,
 }
 
+/// Coefficients of An+B (CSS Syntax 3 §6), saturated to the i32 range.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AnPlusB {
+    pub a: i32,
+    pub b: i32,
+}
+
+/// Which end of the sibling population has position one.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum NthDirection {
+    FromStart,
+    FromEnd,
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -65,6 +79,11 @@ pub enum SelectorComponent {
     GeneralSibling,
     /// A pseudo-class selector (e.g. `:root`, `:first-child`).
     PseudoClass(PseudoClass),
+    /// `:nth-of-type()` or `:nth-last-of-type()`.
+    NthOfType {
+        direction: NthDirection,
+        formula: AnPlusB,
+    },
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
         name: String,

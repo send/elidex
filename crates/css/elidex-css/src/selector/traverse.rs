@@ -5,6 +5,7 @@
 //! `next_element_sibling`) — this module keeps only the CSS-specific
 //! predicates that the generic DOM layer would not know about.
 
+use super::AnPlusB;
 use elidex_ecs::{EcsDom, Entity, TagType};
 
 /// Return the previous sibling that is an element (has `TagType`).
@@ -30,13 +31,22 @@ pub(super) fn is_root_element(entity: Entity, dom: &EcsDom) -> bool {
             .is_some_and(|p| dom.world().get::<&TagType>(p).is_err())
 }
 
-/// Selectors 4 §13.4 compares elements by namespace and local name.
-/// Walk physical siblings strictly before or after the subject. Keep the
-/// stored spelling intact, including case and colons in foreign names.
 pub(super) fn is_type_endpoint(
     dom: &EcsDom,
     entity: Entity,
-    mut step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
+    step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
+) -> bool {
+    matches_type_position(dom, entity, step, AnPlusB::FIRST)
+}
+
+/// Selectors 4 §13.4 compares elements by namespace and local name.
+/// Walk physical siblings strictly before or after the subject. Keep the
+/// stored spelling intact, including case and colons in foreign names.
+pub(super) fn matches_type_position(
+    dom: &EcsDom,
+    entity: Entity,
+    step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
+    formula: AnPlusB,
 ) -> bool {
     if !dom.is_element(entity) {
         return false;
@@ -44,13 +54,34 @@ pub(super) fn is_type_endpoint(
     dom.with_tag_name(entity, |name| {
         let Some(name) = name else { return false };
         let namespace = dom.namespace_of(entity);
-        let mut current = entity;
-        while let Some(sibling) = step(dom, current) {
-            if dom.namespace_of(sibling) == namespace && dom.has_tag(sibling, name) {
+        matches_position(
+            dom,
+            entity,
+            step,
+            |sibling| dom.namespace_of(sibling) == namespace && dom.has_tag(sibling, name),
+            formula,
+        )
+    })
+}
+
+// The subject is already a member. Stop at the first peer for endpoints.
+fn matches_position(
+    dom: &EcsDom,
+    entity: Entity,
+    mut step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
+    qualifies: impl Fn(Entity) -> bool,
+    formula: AnPlusB,
+) -> bool {
+    let mut current = entity;
+    let mut position = 1;
+    while let Some(sibling) = step(dom, current) {
+        if qualifies(sibling) {
+            if formula == AnPlusB::FIRST {
                 return false;
             }
-            current = sibling;
+            position += 1;
         }
-        true
-    })
+        current = sibling;
+    }
+    formula.matches(position)
 }

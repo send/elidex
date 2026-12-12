@@ -420,6 +420,27 @@ fn pseudo_class_admission_discards_only_the_invalid_rule() {
         ("span.probe:x-unknown", 2, CssColor::WHITE),
         ("span:only-of-type, :x-unknown", 2, CssColor::WHITE),
         ("span:only-of-type:not(:x-unknown)", 2, CssColor::WHITE),
+        (
+            "span:first-child, span:nth-of-type(2 of .x)",
+            2,
+            CssColor::WHITE,
+        ),
+        (
+            "span:nth-last-of-type(n+), span:first-child",
+            2,
+            CssColor::WHITE,
+        ),
+        ("span.probe:nth-of-type(1 extra)", 2, CssColor::WHITE),
+        ("span:not(:nth-last-of-type(2 of span))", 2, CssColor::WHITE),
+        ("span:nth-of-type(1), :x-unknown", 2, CssColor::WHITE),
+        (
+            "span:nth-last-of-type(1):not(:x-unknown)",
+            2,
+            CssColor::WHITE,
+        ),
+        ("span:nth-of-type(1)", 3, CssColor::RED),
+        ("span:nth-last-of-type(odd)", 3, CssColor::RED),
+        ("span:nth-of-type(0)", 3, CssColor::WHITE),
         ("span:only-of-type", 3, CssColor::RED),
         ("span:only-of-type:not(.absent)", 3, CssColor::RED),
         ("span:first-child", 3, CssColor::RED),
@@ -481,5 +502,91 @@ fn typed_endpoints_cascade_and_non_subject_compounds() {
         if first == left {
             assert!(dom.insert_before(body, other, span));
         }
+    }
+}
+
+#[test]
+fn typed_positions_cascade_in_both_directions() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let mut attrs = Attributes::default();
+    attrs.set("class", "x");
+    let span = dom.create_element_ownerless_fixture("span", attrs);
+    let inner = dom.create_element_ownerless_fixture("i", Attributes::default());
+    assert!(dom.append_child(body, span));
+    assert!(dom.append_child(span, inner));
+    for name in ["nth-of-type", "nth-last-of-type"] {
+        let typed = format!("span:{name}(1) {{color:red}}");
+        let class = "span.x {color:blue}";
+        let stronger = "span:nth-of-type(1):nth-last-of-type(1) {color:red}";
+        for (rules, expected) in [
+            (format!("{typed} {class}"), CssColor::BLUE),
+            (format!("{class} {typed}"), CssColor::RED),
+            (format!("{stronger} {class}"), CssColor::RED),
+        ] {
+            let css = format!("{rules} span:{name}(1) > i {{background-color:blue}}");
+            let sheet = parse_stylesheet(&css, Origin::Author);
+            resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+            assert_eq!(get_style(&dom, span).color, expected, "{css}");
+            assert_eq!(
+                get_style(&dom, inner).background_color,
+                CssColor::BLUE,
+                "{css}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_positions_use_independent_namespace_populations() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let (mut dom, _, _, body) = build_simple_dom();
+    let mut create = |name: &str, ns| {
+        let node = dom.create_element_ns(
+            name,
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        assert!(dom.append_child(body, node));
+        node
+    };
+    let mut boundaries = Vec::new();
+    for ns in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
+        let first = create("span", ns);
+        for _ in 0..98 {
+            create("span", ns);
+        }
+        boundaries.push((first, create("span", ns)));
+    }
+    for _ in 0..40 {
+        create("div", Namespace::Svg);
+        create("item", Namespace::MathMl);
+    }
+    let isolated = [
+        create("div", Namespace::Html),
+        create("item", Namespace::Svg),
+    ];
+    let sheet = parse_stylesheet(
+        ":nth-of-type(100) {color:green}
+         :nth-last-of-type(100) {background-color:blue}
+         :nth-of-type(1):nth-last-of-type(1) {color:red}",
+        Origin::Author,
+    );
+    resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+    let [forward, reverse, single] = [
+        ":nth-of-type(100)",
+        ":nth-last-of-type(100)",
+        ":nth-of-type(1):nth-last-of-type(1)",
+    ]
+    .map(|s| elidex_css::parse_selector_from_str(s).unwrap().remove(0));
+    for (first, last) in boundaries {
+        assert!(forward.matches(last, &dom));
+        assert!(reverse.matches(first, &dom));
+        assert_eq!(get_style(&dom, last).color, CssColor::new(0, 128, 0, 255));
+        assert_eq!(get_style(&dom, first).background_color, CssColor::BLUE);
+    }
+    for node in isolated {
+        assert!(single.matches(node, &dom));
+        assert_eq!(get_style(&dom, node).color, CssColor::RED);
     }
 }

@@ -4,8 +4,10 @@ use elidex_ecs::{
     Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
-use super::traverse::{is_root_element, is_type_endpoint, prev_element_sibling};
-use super::types::{AttributeMatcher, PseudoClass, SelectorComponent};
+use super::traverse::{
+    is_root_element, is_type_endpoint, matches_type_position, prev_element_sibling,
+};
+use super::types::{AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
 
 /// Recursive right-to-left selector matching.
 pub(super) fn match_components(
@@ -99,6 +101,13 @@ fn match_simple(
             .get::<&Attributes>(entity)
             .is_ok_and(|attrs| attrs.get("id") == Some(id.as_str())),
         SelectorComponent::PseudoClass(pseudo) => match_pseudo_class(*pseudo, entity, dom),
+        SelectorComponent::NthOfType { direction, formula } => {
+            let step = match direction {
+                NthDirection::FromStart => EcsDom::prev_element_sibling,
+                NthDirection::FromEnd => EcsDom::next_element_sibling,
+            };
+            matches_type_position(dom, entity, step, *formula)
+        }
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)
         }

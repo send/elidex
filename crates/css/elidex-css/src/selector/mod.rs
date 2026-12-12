@@ -3,11 +3,12 @@
 //! Supports: universal (`*`), tag, class, id, descendant (space), child (`>`),
 //! adjacent sibling (`+`), general sibling (`~`), attribute selectors,
 //! pseudo-classes (`:root`, `:first-child`, `:last-child`, `:only-child`,
-//! `:first-of-type`, `:last-of-type`, `:only-of-type`,
+//! `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()`,
 //! `:empty`, `:hover`, `:focus`, `:active`, `:link`, `:visited`),
 //! and negation (`:not()`).
 
 mod matching;
+mod nth;
 pub(crate) mod parse;
 mod traverse;
 mod types;
