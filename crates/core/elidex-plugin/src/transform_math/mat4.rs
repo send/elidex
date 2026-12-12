@@ -255,19 +255,29 @@ pub(super) fn rotate_y_4x4(deg: f32) -> [f64; 16] {
     ]
 }
 
+/// Unit direction for CSS Transforms 2 §12.2 rotate3d(). A null or
+/// nonfinite direction has no rotation. Scaling first keeps the norm
+/// representable for every finite, nonzero input.
+#[must_use]
+pub fn normalized_rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
+    if !axis.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let scale = axis.into_iter().map(f64::abs).fold(0., f64::max);
+    if scale == 0. {
+        return None;
+    }
+    let scaled = axis.map(|v| v / scale);
+    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+    Some(scaled.map(|v| v / length))
+}
+
 /// Rodrigues' rotation formula for arbitrary axis.
 #[must_use]
 pub(super) fn rotate_3d_4x4(x: f64, y: f64, z: f64, deg: f32) -> [f64; 16] {
-    // Guard against NaN in axis components — NaN propagates through sqrt and
-    // normalized values, corrupting the entire matrix.
-    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+    let Some([x, y, z]) = normalized_rotation_axis([x, y, z]) else {
         return IDENTITY_4X4;
-    }
-    let len = (x * x + y * y + z * z).sqrt();
-    if len < ZERO_EPSILON {
-        return IDENTITY_4X4;
-    }
-    let (x, y, z) = (x / len, y / len, z / len);
+    };
     let (sin, cos) = deg_to_rad(deg).sin_cos();
     let t = 1.0 - cos;
     [

@@ -338,6 +338,17 @@ mod tests {
     }
 
     #[test]
+    fn rotate3d_extreme_proportional_axes_preserve_the_basis() {
+        // A half turn about (1,1,0) maps X to Y and Z to -Z.
+        for scale in [f64::from_bits(1), 1e-12, 1., f64::MAX] {
+            let m = rotate_3d_4x4(scale, scale, 0., 180.);
+            assert!(m[0].abs() < 1e-12 && (m[1] - 1.).abs() < 1e-12);
+            assert!((m[10] + 1.).abs() < 1e-12);
+        }
+        assert_eq!(rotate_3d_4x4(0., 0., 0., 90.), IDENTITY_4X4);
+    }
+
+    #[test]
     fn rotate3d_nan_axis_returns_identity() {
         let m = rotate_3d_4x4(f64::NAN, 0.0, 1.0, 45.0);
         assert_eq!(m, IDENTITY_4X4, "NaN axis should produce identity");
