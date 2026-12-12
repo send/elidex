@@ -2219,7 +2219,9 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   **PM に知らせる** (R1.7。判断は求めない): step 14 の解析の base と encoding の受け手を `#11-document-base-url` (Owner
   Layout) と書いた (Q4-d の 4、§7.2 H18)。R1.6 までは「action の解析の時点と base」を `#11-form-navigation` に残していた:
   時点は `fe4b` で閉じ、base は既存の slot の population に当たるのでそちらに寄せた。`#11-form-navigation` の本文の書き換え
-  (§7.4 の `fe4b`) から「base」が外れ、`#11-document-base-url` に APPEND が 1 つ増える。持ち主の lane をまたぐので知らせる。
+  (§7.4 の `fe4b`) から「base」が外れ、`#11-document-base-url` に APPEND が 1 つ増える。**PM 1847 で認められた**: APPEND に
+  「この slot が直った時に form の action の解析も `DocumentBaseUrl` を読む形に替える」義務を入れる (§7.4)。Layout への
+  知らせは着地の時に PM が行う。
 
   その下の 1-3 は R1.3 で出したもの:
   1. **決着 (PM 1767 (A)、PM 1824 問1)**: D15 (textarea の wrapping transformation) は、PM 1739 の範囲への追加として本
@@ -2606,8 +2608,9 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   項 3 は R1.5a の時点の文なので、着地の時にこの文に合わせる)。
   **APPEND** `#11-document-base-url` (R1.7、G1): 「form の送信の step 14 (action の解析) は、`fe4b` の後、elidex-form の
   driver が文書の URL を base にして行う (`<base>` を読まず、encoding は UTF-8。base の `form_input.rs` の
-  `resolve_nav_url(pipeline.url, action)` が移ったもの)。解析の位置にこの slot の ID の comment が在る。canonical な
-  document base URL の読みが入る時に、driver の base をそれに替える」。
+  `resolve_nav_url(pipeline.url, action)` が移ったもの)。解析の位置にこの slot の ID の comment が在る。**この slot が
+  直った時の義務** (PM 1847): form の action の解析も `DocumentBaseUrl` (canonical な document base URL の読み) と文書の
+  encoding を読む形に替え、その時に driver の引数の base と解析の位置の ID の comment を除く」。
   **APPEND** `#11-browsing-context-state-ecs-components` (R1.7、G1): 「`elidex_form::submit_form` は文書の URL を引数で
   受ける (VM の `current_url`)。文書の URL が document の entity の component になった時に、引数を component の読みに替える
   (欠陥ではなく port の差し替え)」。
