@@ -708,20 +708,11 @@ impl FormControlState {
     /// CURRENT `value` content attribute (`content`) read straight from
     /// `Attributes`.
     ///
-    /// Both the live `value` and the `default_value` mirror are set from the
-    /// single `content` read, so `value == default_value == the value content
-    /// attribute` holds **by construction** after this call.  Setting only
-    /// `value` (reading the mirror would have been the alternative) would let
-    /// the two diverge whenever the mirror is stale — a non-dispatching
-    /// buffered `SetAttribute` flush (`SessionCore::flush` →
-    /// `apply_set_attribute`) writes `Attributes` without running the
-    /// `FormControlReconciler` `value`-arm that maintains the mirror — and a
-    /// later [`reset_value`](Self::reset_value) or step-base calculation
-    /// (which read `default_value`) would then resurrect the stale value.
-    /// Re-deriving the mirror here is convergent (in the common, dispatched
-    /// case it already equals `content`, so this is a no-op), not a competing
-    /// maintainer: the reconciler maintains the mirror on `value`-attribute
-    /// changes, while this re-establishes it on the value-MODE change.
+    /// The reconciler maintains `default_value` on attribute changes.
+    /// On entering value mode, refresh that mirror from the same `content`
+    /// as the live value so [`reset_value`](Self::reset_value) and step-base
+    /// calculations use the current content attribute even if the mirror
+    /// was stale.
     ///
     /// **No sanitize / cursor move here** — the type-change algorithm
     /// sanitizes at step 6
