@@ -260,8 +260,8 @@ pub(super) fn handle_navigate(
                 HistoryCursorOp::Keep => state.nav_controller.current_serialized_state(),
                 HistoryCursorOp::Push => None,
             };
-            // Persisted scroll to restore AFTER the rebuild is laid out (§7.4.6.1
-            // "restore persisted state"; scrollRestoration=auto). `capture_scroll_on_leave`
+            // Restore persisted scroll after layout of the new document
+            // (HTML §7.4.6.2 step 7.5.2, scrollRestoration=auto). `capture_scroll_on_leave`
             // stored it on the departing entry; the return trip reapplies it — for a
             // cross-document Commit traversal (the PEEKED TARGET entry — DR-1) and a
             // reload (the current entry). A fresh navigation (`Push`) lands at the top
@@ -533,8 +533,8 @@ fn same_document_step(
 }
 
 /// Capture the current viewport scroll offset onto the entry being LEFT, BEFORE a
-/// traversal moves the cursor or rebuilds (WHATWG HTML §7.4.6.2 step 7.4.4
-/// "restore persisted state" reads it on the return trip). Called in
+/// traversal moves the cursor or rebuilds. HTML §7.4.6.2 restores persisted
+/// state at step 7.4.4 for an existing document or 7.5.2 for a new one. Called in
 /// `handle_history_action` BEFORE `handle_navigate` (DR-4), whose cross-document
 /// rebuild resets `viewport_scroll` to `(0,0)` (the per-pipeline reset, ABOVE the
 /// `commit_index`) — so a capture placed after that reset would persist the top of

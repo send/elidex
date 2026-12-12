@@ -466,7 +466,7 @@ pub trait HostDriver {
     /// session-history entry's serialized state (WHATWG HTML §7.4.6.2 step 7.3
     /// "restore the history object state" — via `StructuredDeserialize`). This is
     /// **restore-WITHOUT-fire**: step 7.3 runs regardless of `documentIsNew`, and
-    /// precedes step 8.4 "scripts may run", so a **cross-document traversal** to a
+    /// precedes step 9.4 "scripts may run", so a **cross-document traversal** to a
     /// pushState'd entry rebuilds the pipeline (a fresh engine) whose *initial*
     /// scripts must read the restored `history.state` — but fires **no** popstate
     /// (step 7.4 is gated on `documentIsNew=false`; a fresh document is

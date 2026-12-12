@@ -458,8 +458,8 @@ impl NavigationController {
     }
 
     /// Capture the current viewport scroll offset onto the **current** entry
-    /// **before** a traversal moves the cursor (WHATWG HTML §7.4.6.2 step 7.4.4
-    /// "restore persisted state" reads what leave captured). `Auto` mode only
+    /// **before** a traversal moves the cursor. HTML §7.4.6.2 restores persisted
+    /// state at step 7.4.4 for an existing document or 7.5.2 for a new one. `Auto` mode only
     /// (the `Manual`-mode suppression is `#11-history-scroll-restoration-manual-mode`).
     pub fn set_current_scroll(&mut self, pos: (f64, f64)) {
         if let Some(idx) = self.index {

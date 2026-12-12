@@ -312,7 +312,7 @@ fn prepare_script_runtime(
 
     // Seed `history.state` from the session-history entry BEFORE the initial
     // scripts run (WHATWG HTML §7.4.6.2 step 7.3 "restore the history object
-    // state", which precedes step 8.4 "scripts may run" — J5): a CROSS-document
+    // state", which precedes step 9.4 "scripts may run" — J5): a CROSS-document
     // traversal's rebuilt document reads the restored `history.state`, not `null`.
     // This is the restore-WITHOUT-fire seed (NO popstate — the fresh document is
     // `documentIsNew=true`, so §7.4.6.2 step 7.4 is skipped — J6), distinct from
