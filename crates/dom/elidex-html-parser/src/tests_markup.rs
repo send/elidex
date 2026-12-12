@@ -305,6 +305,23 @@ fn annotation_context_tracks_current_encoding() {
     }
 }
 
+const ATTRIBUTE_FEED: &str = "<i a@=~ title='@\u{80}\u{e000}&#128;~😀'></i>";
+
+fn assert_feed_attributes(dom: &EcsDom, i: Entity) {
+    assert!(dom.has_tag(i, "i"));
+    let attrs = dom.world().get::<&Attributes>(i).unwrap();
+    let mut pairs = attrs.iter();
+    let (name, value) = pairs.next().unwrap();
+    assert!(name.units().eq([0x61, 0xd800]));
+    assert!(value.units().eq([0xdc00]));
+    let (name, value) = pairs.next().unwrap();
+    assert!(name.units().eq("title".encode_utf16()));
+    assert!(value
+        .units()
+        .eq([0xd800, 0x80, 0xe000, 0x20ac, 0xdc00, 0xd83d, 0xde00]));
+    assert!(pairs.next().is_none());
+}
+
 #[test]
 fn completed_tree_is_independent_of_backend_feed_boundaries() {
     for fixture in [
@@ -314,7 +331,7 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
         "<table> @<tr><td>~</td></tr></table>",
         "<p><b>a</p>@-~<i title='@\u{80}'>b</i>",
         "<svg><title>@</title><text>~</text></svg>",
-        "<i a@=~ title='@\u{80}\u{e000}&#128;~😀'></i>",
+        ATTRIBUTE_FEED,
         "<frameset>@<frame></frameset>",
         "\u{80}&#128;\u{e000}&#xE800;�@-~😀",
     ] {
@@ -349,12 +366,22 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
                 let (whole, roots) = fragment(fixture);
                 let children = dom.children(root);
                 assert_eq!(children.len(), roots.len(), "{fixture}");
+                if fixture == ATTRIBUTE_FEED {
+                    assert_feed_attributes(&whole, roots[0]);
+                    assert_feed_attributes(&dom, children[0]);
+                }
                 for (one, chunked) in roots.into_iter().zip(children) {
                     assert_subtree_eq(&whole, one, &dom, chunked, fixture);
                 }
             } else {
                 let result = convert_document(rc, mode);
                 let whole = parse_progressive_dom(&input);
+                if fixture == ATTRIBUTE_FEED {
+                    for parsed in [&whole, &result] {
+                        let i = find_tag(&parsed.dom, parsed.document, "i").unwrap();
+                        assert_feed_attributes(&parsed.dom, i);
+                    }
+                }
                 assert_subtree_eq(
                     &whole.dom,
                     whole.document,
