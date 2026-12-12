@@ -123,12 +123,61 @@ fn escaped_and_scalar_text_survive_preprocessing() {
 }
 
 #[test]
-fn projected_names_compare_after_tree_construction() {
-    // PM 1396: first exact spelling wins at the scalar attribute boundary.
-    let (dom, roots) = fragment("<i a@=1 a�=2 title='@\u{80}\u{e000}'>");
-    let attrs = dom.world().get::<&Attributes>(roots[0]).unwrap();
-    assert_eq!(attrs.iter().next(), Some((&"a�".into(), &"1".into())));
-    assert_eq!(attrs.get("title"), Some(&"�\u{80}\u{e000}".into()));
+fn recovered_attribute_names_preserve_distinct_spellings() {
+    let cases = [
+        ("a@=~ a~=@", vec![("a@", "~"), ("a~", "@")]),
+        ("a@=1 a�=2", vec![("a@", "1"), ("a�", "2")]),
+        (
+            "a�=1 a~=2 a@=3",
+            vec![("a�", "1"), ("a~", "2"), ("a@", "3")],
+        ),
+        ("A@=1 a@=2 b=3", vec![("a@", "1"), ("b", "3")]),
+        ("a=1 A=2 b=@", vec![("a", "1"), ("b", "@")]),
+    ];
+    for (fields, expected) in cases {
+        let source = format!("<i {fields}></i>");
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(k, v)| (markup(k), markup(v)))
+            .collect();
+        let check = |dom: &EcsDom, el| {
+            let attrs = dom.world().get::<&Attributes>(el).unwrap();
+            let actual: Vec<_> = attrs.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            assert_eq!(actual, expected, "{source}");
+        };
+        let (dom, roots) = fragment(&source);
+        check(&dom, roots[0]);
+        let result = parse_progressive_dom(&markup(&source));
+        assert_eq!(result.tier, ParseTier::Recovered);
+        check(
+            &result.dom,
+            find_tag(&result.dom, result.document, "i").unwrap(),
+        );
+    }
+}
+
+#[test]
+fn recovered_attribute_value_preserves_isolated_units() {
+    let (dom, roots) = fragment("<i title='@\u{80}\u{e000}'>");
+    assert_eq!(
+        dom.get_attribute(roots[0], "title"),
+        Some(markup("@\u{80}\u{e000}"))
+    );
+}
+
+#[test]
+fn recovered_attribute_creation_is_retains_exact_units() {
+    use elidex_custom_elements::{CEState, CustomElementState};
+    for value in ["x-�", "x-@", "x-~", ""] {
+        let (dom, roots) = fragment(&format!("<button is='{value}'></button>"));
+        let state = dom.world().get::<&CustomElementState>(roots[0]).unwrap();
+        assert_eq!(state.state, CEState::Undefined);
+        assert_eq!(state.is_value(), Some(&markup(value)));
+    }
+}
+
+#[test]
+fn tag_names_and_foreign_adjustments_keep_existing_behavior() {
     let (dom, roots) = fragment("<x-@></x-�><b>");
     assert_eq!(roots.len(), 1);
     assert!(dom.has_tag(roots[0], "x-�"));
@@ -138,6 +187,9 @@ fn projected_names_compare_after_tree_construction() {
         ("<svg><a xlink:href='2' href='1'>@</a></svg>", "1"),
     ] {
         let (dom, roots) = fragment(source);
+        let result = parse_progressive_dom(&markup(source));
+        let a = find_tag(&result.dom, result.document, "a").unwrap();
+        assert_eq!(result.dom.get_attribute(a, "href"), Some(expected.into()));
         let link = dom.children(roots[0])[0];
         assert_eq!(
             dom.world().get::<&Attributes>(link).unwrap().get("href"),
@@ -262,6 +314,7 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
         "<table> @<tr><td>~</td></tr></table>",
         "<p><b>a</p>@-~<i title='@\u{80}'>b</i>",
         "<svg><title>@</title><text>~</text></svg>",
+        "<i a@=~ title='@\u{80}\u{e000}&#128;~😀'></i>",
         "<frameset>@<frame></frameset>",
         "\u{80}&#128;\u{e000}&#xE800;�@-~😀",
     ] {
@@ -411,4 +464,121 @@ fn scalar_recovery_escapes_markers_when_only_context_key_has_unpaired_units() {
         text.encode_utf16().collect::<Vec<_>>()
     );
     assert_eq!(dom.get_attribute(ctx, &key), Some("scalar".into()));
+}
+
+#[test]
+fn recovered_attribute_registry_matches_only_scalar_is() {
+    use elidex_custom_elements::{
+        prepare_upgrade, CustomElementDefinition, CustomElementRegistry, CustomElementState,
+        UpgradeResolution,
+    };
+    let (dom, buttons) = fragment(
+        "<button is=x-@></button><button is=x-�></button><button></button><button is=''></button>",
+    );
+    assert_eq!(buttons.len(), 4);
+    assert!(dom.world().get::<&CustomElementState>(buttons[2]).is_err());
+    let mut registry = CustomElementRegistry::new();
+    registry
+        .define(CustomElementDefinition::new(
+            "x-�".into(),
+            1,
+            vec![],
+            Some("button".into()),
+        ))
+        .unwrap();
+    for (i, button) in buttons.into_iter().enumerate() {
+        assert_eq!(
+            matches!(
+                prepare_upgrade(&dom, &registry, button),
+                UpgradeResolution::Proceed { .. }
+            ),
+            i == 1
+        );
+    }
+}
+
+#[test]
+fn recovered_attribute_value_states_and_references() {
+    let value = "@~"; // adjacent units form a valid pair
+    for quote in ["", "'", "\""] {
+        let source = format!("<i title={quote}@-~�&#xD800;&#xDC00;\u{80}&#128;\u{e000}&#xE000;\u{e800}&#xE800;😀{value}{quote}></i>");
+        let check = |dom: &EcsDom, node| {
+            let attr = dom.get_attribute(node, "title").unwrap();
+            assert!(attr.units().eq([
+                0xd800, 45, 0xdc00, 0xfffd, 0xfffd, 0xfffd, 128, 0x20ac, 0xe000, 0xe000, 0xe800,
+                0xe800, 0xd83d, 0xde00, 0xd800, 0xdc00
+            ]));
+        };
+        let (dom, nodes) = fragment(&source);
+        check(&dom, nodes[0]);
+        let parsed = parse_progressive_dom(&markup(&source));
+        check(
+            &parsed.dom,
+            find_tag(&parsed.dom, parsed.document, "i").unwrap(),
+        );
+    }
+}
+
+#[test]
+fn recovered_attribute_derived_data_and_nested_destinations() {
+    let (dom, roots) = fragment("<iframe loading=lazy srcdoc='@'></iframe><template><i title=~></i></template><p><b title=@>a</p>b");
+    let frame = dom
+        .world()
+        .get::<&elidex_ecs::IframeData>(roots[0])
+        .unwrap();
+    assert_eq!(frame.srcdoc, Some(markup("@")));
+    assert_eq!(frame.loading, elidex_ecs::LoadingAttribute::Lazy);
+    let contents = dom.template_contents_fragment(roots[1]).unwrap();
+    assert_eq!(
+        dom.get_attribute(dom.children(contents)[0], "title"),
+        Some(markup("~"))
+    );
+    assert!(dom.has_tag(roots[3], "b"));
+    assert_eq!(dom.get_attribute(roots[3], "title"), Some(markup("@")));
+    for mode in ["open", "open@"] {
+        let mut dom = EcsDom::new();
+        let ctx = dom.create_element_ownerless_fixture("body", Attributes::default());
+        let _ = dom.create_document_root();
+        let source =
+            format!("<div><template shadowrootmode='{mode}'><i title=@></i></template></div>");
+        let roots = parse_fragment_progressive(
+            &markup(&source),
+            ctx,
+            &mut dom,
+            ParseFragmentOptions {
+                allow_declarative_shadow: true,
+                scripting_disabled: false,
+            },
+        );
+        let shadow = dom.get_shadow_root(roots[0]);
+        assert_eq!(shadow.is_some(), mode == "open");
+        let contents = shadow.unwrap_or_else(|| {
+            dom.template_contents_fragment(dom.children(roots[0])[0])
+                .unwrap()
+        });
+        assert_eq!(
+            dom.get_attribute(dom.children(contents)[0], "title"),
+            Some(markup("@"))
+        );
+    }
+}
+
+#[test]
+fn recovered_attribute_replay_after_strict_prefix() {
+    let mut dom = EcsDom::new();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let opts = ParseFragmentOptions::default();
+    let prefix = "<i title='😀'></i>";
+    let strict = parse_fragment_strict(prefix, ctx, &mut dom, opts).unwrap();
+    assert_eq!(dom.get_attribute(strict[0], "title"), Some("😀".into()));
+    for value in ["@", "\u{80}\u{e000}"] {
+        let count = dom.world().len();
+        let source = markup(&format!("{prefix}<b title='{value}'></b>"));
+        assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
+        assert_eq!(dom.world().len(), count);
+        let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(dom.get_attribute(nodes[0], "title"), Some("😀".into()));
+        assert_eq!(dom.get_attribute(nodes[1], "title"), Some(markup(value)));
+    }
 }

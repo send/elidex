@@ -454,7 +454,9 @@ fn try_to_upgrade_target(
             // executor's `prepare_upgrade` would skip anyway; gating
             // here avoids enqueueing dead reactions).
             if matches!(state.registry, crate::RegistryAssociation::Document)
-                && defined.contains(&state.definition_name)
+                && state
+                    .registry_key()
+                    .is_some_and(|key| defined.contains(key))
             {
                 UpgradeTarget::Upgrade
             } else {
@@ -470,7 +472,7 @@ fn try_to_upgrade_target(
 fn custom_definition_name(entity: Entity, dom: &EcsDom) -> Option<String> {
     let state = dom.world().get::<&CustomElementState>(entity).ok()?;
     if matches!(state.state, CEState::Custom) {
-        Some(state.definition_name.clone())
+        state.registry_key().map(str::to_owned)
     } else {
         None
     }

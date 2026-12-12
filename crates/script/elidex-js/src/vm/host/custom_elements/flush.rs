@@ -178,7 +178,10 @@ fn invoke_callback(
             .ce_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match registry.get(&definition_name) {
+        match definition_name
+            .as_scalar()
+            .and_then(|key| registry.get(key))
+        {
             Some(def) => def.constructor_id,
             None => return,
         }

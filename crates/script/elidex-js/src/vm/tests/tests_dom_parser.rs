@@ -15,6 +15,8 @@ use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
 
+mod attribute_units;
+
 /// Build a bound VM over a minimal page document (so the DOMParser /
 /// XMLSerializer natives have an `EcsDom` to spawn the throwaway
 /// document into / read nodes from). Returns the owned `(vm, session,
