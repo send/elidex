@@ -3,7 +3,8 @@ docs/plans/2026-12-doc-changed-ci-scope-change-set.md, 4.6 and 5.1). `mise --ver
 top-level `min_version` of `mise.toml`; a differing release is one note line after the decision line, and
 the exit status and the decision are what they are without it. A fake `mise` and `git` on a PATH of its own,
 scratch repositories from `scripts/test_ci_scope.py`. A separate file because `test_ci_scope.py` is near
-1000 lines. Only the timeout control waits on a clock (a lowered `MISE_VERSION_TIMEOUT`).
+1000 lines. Only the timeout control waits on a clock (a lowered `MISE_VERSION_TIMEOUT`); every other test
+runs under a long one (`NO_CLOCK_TIMEOUT`), so a slow start of the fake `mise` is not a note.
 """
 
 import contextlib
@@ -19,6 +20,10 @@ from test_ci_scope import FILTER_PATH, FILTER, REPO, Runner, Tmp, fake_tool
 
 MEASURED = "2026.12.5"
 MISE_TOML = 'min_version = "%s"\n\n[tasks.x]\nrun = "y"\nmin_version = "9.9.9"\n' % MEASURED
+
+
+# Seconds the tests other than the timeout control give the fake `mise` (the script's own 5 is a clock).
+NO_CLOCK_TIMEOUT = 120
 
 
 class TestS16MiseVersionNote(Tmp):
@@ -41,10 +46,13 @@ class TestS16MiseVersionNote(Tmp):
             fake_tool(d, "mise", status=9, version=version_output, version_status=version_status)
         return d
 
-    def run_main(self, r, bindir, extra=()):
+    def run_main(self, r, bindir, extra=(), timeout=NO_CLOCK_TIMEOUT):
+        """`timeout` replaces `MISE_VERSION_TIMEOUT` for the run. Only the timeout control passes a small one;
+        every other test waits long enough that a loaded machine starting the fake `mise` slowly cannot turn
+        its answer into "unknown" (a false red seen under a parallel `mise install`)."""
         env = dict(r.env, PATH=bindir)
         runner, err = Runner(), io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with contextlib.redirect_stderr(err), mock.patch.object(ci_scope, "MISE_VERSION_TIMEOUT", timeout):
             status = ci_scope.main(["--root", r.root] + list(extra), env, runner)
         return status, [ln for ln in err.getvalue().split("\n") if ln], runner
 
@@ -90,8 +98,7 @@ class TestS16MiseVersionNote(Tmp):
             # It answers with the measured release, but late: only the timeout can make the note say unknown.
             f.write("#!%s\nimport time\ntime.sleep(3)\nprint(%r)\n" % (sys.executable, MEASURED))
         os.chmod(path, 0o755)
-        with mock.patch.object(ci_scope, "MISE_VERSION_TIMEOUT", 0.3):
-            status, lines, _ = self.run_main(r, d)
+        status, lines, _ = self.run_main(r, d, timeout=0.3)
         self.assertEqual(status, 0)
         self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, lines)
         self.assertTrue(lines[0].startswith("ci-scope: rust=false config=false"), lines)
