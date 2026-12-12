@@ -127,6 +127,8 @@ fn element_steps_apply_at_active_start_after_backwards_fill() {
 
 #[path = "matrix_endpoint_tests.rs"]
 mod matrix_endpoint_tests;
+#[path = "primitive_pairing_tests.rs"]
+mod primitive_pairing_tests;
 
 #[test]
 fn integer_transport_adjacent_transitions() {

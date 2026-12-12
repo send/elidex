@@ -197,9 +197,9 @@ pub(super) fn apply_around_origin(
     origin: Vec3,
     inner: impl FnOnce(&mut [f64; 16]),
 ) {
-    *mat = mul_4x4(mat, &translate_4x4(origin));
+    *mat = mul_4x4(&translate_4x4(origin), mat);
     inner(mat);
-    *mat = mul_4x4(mat, &translate_4x4(origin.neg()));
+    *mat = mul_4x4(&translate_4x4(origin.neg()), mat);
 }
 
 #[must_use]

@@ -127,6 +127,18 @@ pub fn function_to_4x4_no_resolve(func: &TransformFunction) -> [f64; 16] {
     function_to_4x4(func, 0.0, 0.0)
 }
 
+/// CSS Transforms 1 §2: post-multiply the functions in authored order.
+/// CSS stores columns consecutively, so the stored product is transposed.
+#[must_use]
+pub fn function_list_product(functions: &[TransformFunction], ref_size: Size) -> [f64; 16] {
+    functions.iter().fold(IDENTITY_4X4, |acc, function| {
+        mul_4x4(
+            &function_to_4x4(function, ref_size.width, ref_size.height),
+            &acc,
+        )
+    })
+}
+
 /// Compute the final 2D affine transform for a CSS element.
 ///
 /// Implements CSS Transforms L1 S3 / L2 S3:
@@ -158,7 +170,7 @@ pub(super) fn compute_transform(
                     0.0,
                 ),
                 |m| {
-                    *m = mul_4x4(m, &perspective_4x4(f64::from(d)));
+                    *m = mul_4x4(&perspective_4x4(f64::from(d)), m);
                 },
             );
         }
@@ -167,10 +179,7 @@ pub(super) fn compute_transform(
     // 2–4. Transform functions around transform-origin
     if !functions.is_empty() {
         apply_around_origin(&mut mat, origin, |m| {
-            for f in functions {
-                let fm = function_to_4x4(f, ref_size.width, ref_size.height);
-                *m = mul_4x4(m, &fm);
-            }
+            *m = mul_4x4(&function_list_product(functions, ref_size), m);
         });
     }
 

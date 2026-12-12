@@ -3,10 +3,10 @@
 //! Implements interpolation between CSS computed values for animatable
 //! properties (CSS Transitions Level 1 §4).
 
-use elidex_plugin::transform_math::{
-    decompose_2d, interpolate_decomposed, project_to_2d, recompose_2d, MatrixPair, IDENTITY_4X4,
-};
+use elidex_plugin::transform_math::MatrixPair;
+mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
+pub(crate) use transform_lists::transform_transitionable;
 
 /// Interpolate between two CSS values at progress `t` (0.0..=1.0).
 ///
@@ -65,17 +65,8 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
         // Time ↔ Time
         (CssValue::Time(a), CssValue::Time(b)) => Some(CssValue::Time(lerp(*a, *b, t))),
 
-        // TransformList ↔ TransformList (CSS Transforms L1 §9)
-        (CssValue::TransformList(a), CssValue::TransformList(b)) => {
-            interpolate_transform_lists(a, b, t)
-        }
-
-        // transform: none ↔ TransformList — treat none as empty list
-        (CssValue::Keyword(k), CssValue::TransformList(b)) if k == "none" => {
-            interpolate_transform_lists(&[], b, t)
-        }
-        (CssValue::TransformList(a), CssValue::Keyword(k)) if k == "none" => {
-            interpolate_transform_lists(a, &[], t)
+        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => {
+            Some(transform_lists::sample(from, to, t))
         }
 
         // Discrete interpolation for non-animatable types (auto, keywords,
@@ -248,106 +239,6 @@ pub fn is_animatable(property: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Transform list interpolation (CSS Transforms L1 §9)
 // ---------------------------------------------------------------------------
-
-/// Interpolate two transform function lists.
-///
-/// CSS Transforms 2 §14 combines explicit matrix functions through matrix
-/// decomposition. A non-invertible endpoint makes the property pair discrete
-/// (CSS Transforms 1 §11). Other matching functions interpolate by parameter.
-/// Incompatible lists currently use whole-list 2D projection. The list-pairing
-/// plan (PR 3) owns §9's compatible prefix and unprojected matrix suffix.
-fn interpolate_transform_lists(
-    from: &[TransformFunction],
-    to: &[TransformFunction],
-    t: f64,
-) -> Option<CssValue> {
-    // Try per-function interpolation if lists match
-    if from.len() == to.len() && functions_match(from, to) {
-        let mut result = Vec::with_capacity(from.len());
-        for (a, b) in from.iter().zip(to.iter()) {
-            if explicit_matrix(a) && explicit_matrix(b) {
-                let Some(pair) = MatrixPair::new(a, b) else {
-                    return Some(CssValue::TransformList(
-                        if t < 0.5 { from } else { to }.to_vec(),
-                    ));
-                };
-                result.push(if t == 0.0 {
-                    a.clone()
-                } else if t == 1.0 {
-                    b.clone()
-                } else {
-                    pair.sample(t)
-                });
-            } else {
-                result.push(interpolate_function(a, b, t));
-            }
-        }
-        return Some(CssValue::TransformList(result));
-    }
-
-    // Fallback: matrix decomposition interpolation
-    let from_affine = functions_to_affine(from);
-    let to_affine = functions_to_affine(to);
-    let from_d = decompose_2d(from_affine)?;
-    let to_d = decompose_2d(to_affine)?;
-    // Preserve authored endpoints. In this matrix fallback, an empty list
-    // contributes the identity matrix throughout the active interpolation.
-    if t == 0.0 && !from.is_empty() {
-        return Some(CssValue::TransformList(from.to_vec()));
-    }
-    if t == 1.0 && !to.is_empty() {
-        return Some(CssValue::TransformList(to.to_vec()));
-    }
-    let mid = interpolate_decomposed(&from_d, &to_d, t);
-    let m = recompose_2d(&mid);
-    Some(CssValue::TransformList(vec![TransformFunction::Matrix(m)]))
-}
-
-/// Check if two transform lists have matching function types (same variant in same order).
-fn functions_match(a: &[TransformFunction], b: &[TransformFunction]) -> bool {
-    a.iter().zip(b.iter()).all(|(fa, fb)| {
-        std::mem::discriminant(fa) == std::mem::discriminant(fb)
-            || (explicit_matrix(fa) && explicit_matrix(fb))
-            || (rotation(fa).is_some() && rotation(fb).is_some())
-    })
-}
-
-fn explicit_matrix(f: &TransformFunction) -> bool {
-    matches!(
-        f,
-        TransformFunction::Matrix(_) | TransformFunction::Matrix3d(_)
-    )
-}
-
-pub(crate) fn transform_transitionable(before: &CssValue, after: &CssValue) -> bool {
-    let (CssValue::TransformList(a), CssValue::TransformList(b)) = (before, after) else {
-        return true;
-    };
-    a.len() != b.len()
-        || !functions_match(a, b)
-        || a.iter()
-            .zip(b)
-            .all(|(x, y)| !explicit_matrix(x) || MatrixPair::new(x, y).is_some())
-}
-
-/// Convert a transform function list to a 2D affine matrix.
-///
-/// **Known limitation:** Percentage values in `translate()` / `translate3d()` are
-/// evaluated against a reference size of 0 (treated as 0px) because the element's
-/// layout box dimensions are not available at interpolation time. This only affects
-/// the matrix decomposition fallback path (mismatched function lists). Per-function
-/// interpolation of matching lists preserves percentage values correctly.
-fn functions_to_affine(funcs: &[TransformFunction]) -> [f64; 6] {
-    if funcs.is_empty() {
-        return elidex_plugin::transform_math::IDENTITY;
-    }
-    let mut mat = IDENTITY_4X4;
-    for f in funcs {
-        let fm = elidex_plugin::transform_math::function_to_4x4_no_resolve(f);
-        mat = elidex_plugin::transform_math::mul_4x4(&mat, &fm);
-    }
-    project_to_2d(&mat)
-}
 
 /// CSS Transforms 2 §§12.2–12.3: express rotation derivatives as rotate3d.
 fn rotation(function: &TransformFunction) -> Option<([f64; 3], f32)> {
@@ -623,7 +514,12 @@ mod tests {
             let end = translation(2.0_f64.powi(-54));
             let expected = translation(3.0 * 2.0_f64.powi(-54));
             assert_eq!(
-                interpolate_transform_lists(&[start], &[end], 1.0_f64.next_down()),
+                interpolate(
+                    &CssValue::TransformList(vec![start]),
+                    &CssValue::TransformList(vec![end]),
+                    1.0_f64.next_down(),
+                    "transform"
+                ),
                 Some(CssValue::TransformList(vec![expected]))
             );
         };
@@ -633,7 +529,7 @@ mod tests {
             TransformFunction::Matrix(m)
         });
         check(|x| {
-            let mut m = IDENTITY_4X4;
+            let mut m = elidex_plugin::transform_math::IDENTITY_4X4;
             m[12] = x;
             TransformFunction::Matrix3d(m)
         });
@@ -846,6 +742,55 @@ mod tests {
     }
 
     #[test]
+    fn primitive_pairing_preserves_percentage_translation_and_later_spin() {
+        use TransformFunction::{Rotate, Translate, TranslateX, TranslateY};
+        let from = CssValue::TransformList(vec![TranslateX(CssValue::Percentage(80.)), Rotate(0.)]);
+        let to = CssValue::TransformList(vec![TranslateY(CssValue::Percentage(40.)), Rotate(720.)]);
+        for (a, b) in [(&from, &to), (&to, &from)] {
+            assert_eq!(
+                interpolate(a, b, 0.5, "transform"),
+                Some(CssValue::TransformList(vec![
+                    Translate(CssValue::Percentage(40.), CssValue::Percentage(20.)),
+                    Rotate(360.)
+                ]))
+            );
+        }
+    }
+
+    #[test]
+    fn primitive_pairing_pads_each_function_after_the_end_of_a_list() {
+        use TransformFunction::{PerspectiveFunc, Rotate};
+        let none = CssValue::Keyword("none".into());
+        let target = CssValue::TransformList(vec![PerspectiveFunc(200.), Rotate(720.)]);
+        for (from, to, t) in [(&none, &target, 0.25), (&target, &none, 0.75)] {
+            let Some(CssValue::TransformList(sample)) = interpolate(from, to, t, "transform")
+            else {
+                panic!("missing transform list")
+            };
+            assert_eq!(sample.len(), 2);
+            assert_eq!(sample[1], Rotate(180.));
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            assert!((matrix[11] + 0.25 / 200.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn primitive_pairing_rejects_singular_matrix_padded_from_none() {
+        let none = CssValue::Keyword("none".into());
+        let singular =
+            CssValue::TransformList(vec![TransformFunction::Matrix([1., 2., 1., 2., 0., 0.])]);
+        for (a, b) in [(&none, &singular), (&singular, &none)] {
+            assert!(!transform_transitionable(a, b));
+            for t in [0.49, 0.5, 0.51] {
+                assert_eq!(
+                    interpolate(a, b, t, "transform").as_ref(),
+                    Some(if t < 0.5 { a } else { b })
+                );
+            }
+        }
+    }
+
+    #[test]
     fn interpolate_matching_translate() {
         let from = CssValue::TransformList(vec![TransformFunction::Translate(
             CssValue::Length(0.0, LengthUnit::Px),
@@ -955,10 +900,9 @@ mod tests {
         let from = CssValue::Keyword("none".into());
         let to = CssValue::TransformList(vec![TransformFunction::Rotate(90.0)]);
         let result = interpolate(&from, &to, 0.5, "transform").unwrap();
-        // Uses decomposition since lists don't match (empty vs rotate)
+        // The empty list is padded with the identity rotation.
         if let CssValue::TransformList(funcs) = &result {
-            assert_eq!(funcs.len(), 1);
-            assert!(matches!(&funcs[0], TransformFunction::Matrix(_)));
+            assert_eq!(funcs, &[TransformFunction::Rotate(45.)]);
         } else {
             panic!("expected TransformList");
         }
