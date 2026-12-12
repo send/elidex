@@ -73,37 +73,15 @@ pub struct MutationRecord {
 
 /// A single registered observer on a node (WHATWG DOM §4.3 "registered observer").
 ///
-/// A **transient registered observer** (`transient == true`) is appended to a
-/// node when it is removed from a subtree observed by an ancestor's
-/// `subtree:true` observer (WHATWG DOM §4.2.3 "remove" step 15), so mutations in
-/// the now-detached subtree keep reaching that observer until the next microtask
-/// delivery clears it (§4.3 "notify mutation observers" step 6.3).
-///
-/// Each registration carries a stable identity `reg_id` (the spec's
-/// registered-observer object identity). The spec's `source` (the *originating*
-/// registered observer of a transient, WHATWG DOM §4.2.3 "remove" step 15) is
-/// `source: Some(src_reg_id)` — the `reg_id` of the ancestor registration that
-/// spawned it (`None` for a permanent registration). The two clearings key
-/// differently, matching the spec: notify step 6.3 removes transients **by
-/// observer** ("observer is mo"), while observe() step 7.1 removes them **by
-/// source** ("source is registered") — once per registration of this observer on
-/// the re-observed node (§4.3.1 step 7 matches every registration for `this`,
-/// transient or permanent). Keying `source` on the registration `reg_id` (not the
-/// ancestor entity) correctly distinguishes multiple registrations of the same
-/// observer on one node (a permanent + a chained transient).
+/// DOM §4.3 add transient registered observers steps 1.3–1.5 keep
+/// the original permanent registration as source across detachments.
 #[derive(Debug, Clone)]
 struct MutationObservation {
     observer: MutationObserverId,
     init: MutationObserverInit,
-    /// `true` for a transient registered observer (cleared every microtask
-    /// delivery); `false` for a permanent registration created by `observe()`.
-    transient: bool,
-    /// For a transient observer, the `reg_id` of the registered observer that
-    /// spawned it (WHATWG DOM §4.2.3 "remove" step 15 `source`); `None` for a
-    /// permanent registration.
+    /// None for a permanent entry, otherwise the permanent source's reg_id.
     source: Option<u64>,
-    /// Stable identity of this registration (the spec's registered-observer
-    /// object identity), allocated from `MutationObserverRegistry::next_reg_id`.
+    /// Stable registration identity within this registry.
     reg_id: u64,
 }
 
@@ -124,19 +102,10 @@ pub struct MutationObserverRegistry {
     /// Monotonic allocator for `MutationObservation::reg_id` (registered-observer
     /// identity), used as the transient `source` key.
     next_reg_id: u64,
-    /// Per-observer pending-record queues, keyed by observer id (a lookup map;
-    /// delivery order is the spec's append-ordered `pending` set below, not this
-    /// map's key order).
+    /// Per-observer record queues in mutation order.
     records: std::collections::BTreeMap<MutationObserverId, Vec<MutationRecord>>,
-    /// The agent's **pending mutation observers** (WHATWG DOM §4.3.2 "queue a
-    /// mutation record" step 4.3 appends here; §4.3 "notify mutation observers"
-    /// step 2 clones it as `notifySet`, step 3 empties it). A WHATWG **ordered
-    /// set** — stored as an append-ordered `Vec` (dedup on insert) so callback
-    /// delivery and the interleaved step-6.3 transient clearing run in spec
-    /// append order (the order each observer first received a record this cycle),
-    /// not observer-id order. **Distinct from `records`**: `takeRecords()` empties
-    /// an observer's record queue but does **not** remove it here, so a microtask
-    /// still runs step 6.3 for it.
+    /// DOM §4.3 pending mutation observers. A transient alone requires
+    /// cleanup, even if no record matched or takeRecords drained the queue.
     pending: Vec<MutationObserverId>,
 }
 
@@ -162,35 +131,23 @@ impl MutationObserverRegistry {
         reg_id
     }
 
-    /// Append transient registered observers to the removed nodes (WHATWG DOM
-    /// §4.2.3 "remove" step 15).
-    ///
-    /// For each inclusive ancestor of `parent` and each `subtree:true` registered
-    /// observer on it (permanent **or** transient — the spec walks the full
-    /// registered observer list, so chained transients propagate), append a
-    /// transient copy to each removed node's registered observer list, tagged with
-    /// `source = Some(<that registration's reg_id>)` (the spec's step-15 `source`)
-    /// and a fresh `reg_id` of its own. A coalesced removal (replace / replace-all)
-    /// carries its removed set on a single `ChildList` record, so the caller drives
-    /// this once per such record. Not gated by `suppressObservers` (only the
-    /// removal *record* is — step 16).
-    ///
-    /// A registry method (not a free fn) because it allocates fresh `reg_id`s from
-    /// `next_reg_id`; the per-node registered observer lists still live entirely on
-    /// the `MutationObservedBy` components (ECS-native).
-    ///
-    /// Appends one transient per matching ancestor registration without dedup
-    /// (spec "append a new transient registered observer"); any same-observer
-    /// duplicates this produces on a node collapse to a single record in
-    /// [`Self::notify`] (§4.3.2 interestedObservers map).
+    fn mark_pending(&mut self, id: MutationObserverId) {
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+        }
+    }
+
+    /// DOM §4.2.3 remove step 15 and §4.3 add transient registered
+    /// observers. Return true when installation requires a checkpoint,
+    /// even if the removal itself matches no childList registration.
     pub fn add_transient_observers(
         &mut self,
         dom: &mut EcsDom,
         parent: Entity,
         removed: &[Entity],
-    ) {
+    ) -> bool {
         if removed.is_empty() {
-            return;
+            return false;
         }
         // Phase 1 (immutable reads): collect (observer, options, source reg_id)
         // from the `subtree:true` registered observers on `parent`'s inclusive
@@ -207,52 +164,60 @@ impl MutationObserverRegistry {
             depth += 1;
             if let Ok(comp) = dom.world().get::<&MutationObservedBy>(n) {
                 for obs in &comp.0 {
-                    if obs.init.subtree {
-                        sources.push((obs.observer, obs.init.clone(), obs.reg_id));
+                    if obs.init.subtree && self.records.contains_key(&obs.observer) {
+                        // Step 1.3. Re-observing a source removes its transients
+                        // before changing options, so their copies are current.
+                        sources.push((
+                            obs.observer,
+                            obs.init.clone(),
+                            obs.source.unwrap_or(obs.reg_id),
+                        ));
                     }
                 }
             }
             node = dom.get_parent(n);
         }
         if sources.is_empty() {
-            return;
+            return false;
         }
-        // Phase 2 (`&mut` appends): append a transient (with a fresh `reg_id` and
-        // `source` = the originating registration's reg_id) to each removed node's
-        // registered observer list, inserting the component when absent.
-        for &rn in removed {
-            if !dom.contains(rn) {
+
+        let mut installed = false;
+        for &node in removed {
+            if !dom.contains(node) {
                 continue;
             }
-            let new_entries: Vec<MutationObservation> = sources
-                .iter()
-                .map(|(observer, init, src_reg)| MutationObservation {
-                    observer: *observer,
-                    init: init.clone(),
-                    transient: true,
-                    source: Some(*src_reg),
-                    reg_id: self.alloc_reg_id(),
-                })
-                .collect();
-            // Split the existence check from the mutation so the `Ok`-arm's borrow
-            // does not extend into the insert arm (NLL temporary lifetime).
-            let has_comp = dom.world().get::<&MutationObservedBy>(rn).is_ok();
-            if has_comp {
-                if let Ok(mut comp) = dom.world_mut().get::<&mut MutationObservedBy>(rn) {
-                    comp.0.extend(new_entries);
-                }
-            } else {
+            if dom.world().get::<&MutationObservedBy>(node).is_err() {
                 let _ = dom
                     .world_mut()
-                    .insert_one(rn, MutationObservedBy(new_entries));
+                    .insert_one(node, MutationObservedBy::default());
+            }
+            let Ok(mut entries) = dom.world_mut().get::<&mut MutationObservedBy>(node) else {
+                continue;
+            };
+            for &(observer, ref init, source) in &sources {
+                // Steps 1.4–1.6. The ECS component also provides transient
+                // membership without retaining detached nodes.
+                if entries.0.iter().any(|entry| entry.source == Some(source)) {
+                    continue;
+                }
+                entries.0.push(MutationObservation {
+                    observer,
+                    init: init.clone(),
+                    source: Some(source),
+                    reg_id: self.alloc_reg_id(),
+                });
+                // Steps 1.7–1.8. The VM owns the shared microtask flag.
+                self.mark_pending(observer);
+                installed = true;
             }
         }
+        installed
     }
 
     /// Start observing a target with the given options.
     ///
     /// Re-observing the same target replaces that observer's options (WHATWG DOM
-    /// §4.3.1 `observe()` step 7.2: existing registered observer is updated).
+    /// §4.3.1 `observe()` step 8.2: existing registered observer is updated).
     pub fn observe(
         &mut self,
         dom: &mut EcsDom,
@@ -267,36 +232,33 @@ impl MutationObserverRegistry {
         if !self.records.contains_key(&id) {
             return;
         }
-        // §4.3.1 `observe()` step 7: "for each registered of target's registered
-        // observer list, if registered's observer is this" — a **transient**
-        // registered observer is a registered observer, so step 7 matches it too
-        // (not just a permanent one). Collect every matching registration's
-        // `reg_id` on `target` (immutable read first). Step 8 ("Otherwise") adds a
-        // new permanent registration **only if NONE matched** — so observing a node
-        // that already carries a (transient or permanent) registration for this
-        // observer updates that registration in place and does NOT add a spurious
-        // permanent (which would otherwise outlive the next microtask's step-6.3
-        // clear of the transient).
-        let matched_reg_ids: Vec<u64> = dom
+        // DOM §4.3.1 observe steps 7–8. Ignore inherited entries on target.
+        let permanent = dom
             .world()
             .get::<&MutationObservedBy>(target)
-            .map(|c| {
-                c.0.iter()
-                    .filter(|o| o.observer == id)
+            .ok()
+            .and_then(|entries| {
+                entries
+                    .0
+                    .iter()
+                    .find(|o| o.observer == id && o.source.is_none())
                     .map(|o| o.reg_id)
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        if matched_reg_ids.is_empty() {
-            // step 8: add a new permanent registration. Split the existence check
+            });
+        if let Some(reg_id) = permanent {
+            clear_transient_observers_by_source(dom, reg_id);
+            if let Ok(mut entries) = dom.world_mut().get::<&mut MutationObservedBy>(target) {
+                if let Some(entry) = entries.0.iter_mut().find(|o| o.reg_id == reg_id) {
+                    entry.init = init;
+                }
+            }
+        } else {
+            // step 9: add a new permanent registration. Split the existence check
             // from the mutation so the `Ok`-arm borrow does not extend into the
             // insert arm (NLL temporary lifetime).
             let reg_id = self.alloc_reg_id();
             let entry = MutationObservation {
                 observer: id,
                 init,
-                transient: false,
                 source: None,
                 reg_id,
             };
@@ -309,26 +271,6 @@ impl MutationObserverRegistry {
                 let _ = dom
                     .world_mut()
                     .insert_one(target, MutationObservedBy(vec![entry]));
-            }
-            return;
-        }
-        // step 7.1: for each matched registration, remove the transient registered
-        // observers whose source is it (keyed on that registration's `reg_id`),
-        // tree-wide. (A matched permanent's reg_id sources the transients spawned
-        // from it; a matched transient's reg_id sources any chained transients.)
-        // The tree-wide sweep is equivalent to the spec's "for each node of this's
-        // node list" scope by construction: any node carrying a transient with
-        // `source == reg_id` necessarily carries a registration for this observer,
-        // so it is in the (query-derived) node list — the spec's notify step 6.3
-        // is node-list-scoped for the same reason.
-        for reg_id in &matched_reg_ids {
-            clear_transient_observers_by_source(dom, *reg_id);
-        }
-        // step 7.2: set each surviving matched registration's options to `init`
-        // (the matched registration keeps its `transient`-ness and `reg_id`).
-        if let Ok(mut comp) = dom.world_mut().get::<&mut MutationObservedBy>(target) {
-            for o in comp.0.iter_mut().filter(|o| o.observer == id) {
-                o.init = init.clone();
             }
         }
     }
@@ -420,18 +362,13 @@ impl MutationObserverRegistry {
     /// when the same observer matches more than once along the walk — a permanent
     /// registration plus a transient registered observer on a removed node
     /// (§4.2.3 "remove" step 15), or the same observer registered on two
-    /// inclusive ancestors — the matches **collapse to a single record** (step 4
+    /// inclusive ancestors — the matches **collapse to a single record** (step 5
     /// enqueues once per observer). The mapped value is the per-observer old
     /// value (step 3.2.3), set when any matching registration requested it for
-    /// this record's kind. The map is a WHATWG **ordered map** (insertion =
-    /// walk order: target first, then ancestors), so the per-record enqueue —
-    /// and thus the `pending` append order that drives §4.3 delivery — follows
-    /// the spec's order, not observer-id order.
+    /// this record's kind.
     ///
-    /// Returns `true` if at least one observer's record queue received a record
-    /// (so the caller knows whether to "queue a mutation observer microtask",
-    /// WHATWG DOM §4.3.2 step 5). `false` means no interested observer — the
-    /// caller can skip scheduling the (otherwise no-op) microtask.
+    /// Returns true for enqueued records (DOM §4.3.2 steps 5–6).
+    /// Transient installation may independently require a checkpoint.
     pub fn notify(&mut self, dom: &EcsDom, record: &elidex_script_session::MutationRecord) -> bool {
         use elidex_script_session::MutationKind;
 
@@ -537,9 +474,7 @@ impl MutationObserverRegistry {
             // kinds above (`CssRule` never sets `kind_matches`).
             _ => return false,
         };
-        // step 4: enqueue one record per interested observer, and append it to
-        // the agent's pending mutation observers (step 4.3) preserving append
-        // order (ordered set — push only if not already present).
+        // DOM §4.3.2 step 5 queues one record per interested observer.
         let mut enqueued = false;
         for (observer, old_value) in interested {
             if let Some(queue) = self.records.get_mut(&observer) {
@@ -553,9 +488,7 @@ impl MutationObserverRegistry {
                     attribute_name: record.attribute_name.clone(),
                     old_value,
                 });
-                if !self.pending.contains(&observer) {
-                    self.pending.push(observer);
-                }
+                self.mark_pending(observer);
                 enqueued = true;
             }
         }
@@ -601,18 +534,13 @@ impl MutationObserverRegistry {
             .collect()
     }
 
-    /// Take the agent's **pending mutation observers** as `notifySet` (WHATWG DOM
-    /// §4.3 "notify mutation observers" step 2 clone + step 3 empty), in **append
-    /// order** (the ordered-set order each observer first received a record this
-    /// cycle), matching the spec's notifySet iteration — not observer-id order.
-    ///
-    /// This is the delivery-cycle's observer set, **not** derived from record-queue
-    /// non-emptiness: an observer whose queue the page drained via `takeRecords()`
-    /// is still returned here, so the microtask runs step 6.3 (transient clearing)
-    /// for it. Draining the set models steps 2–3 (clone then empty); records
-    /// queued during a callback re-populate it for the next microtask.
+    /// DOM §4.3 notify steps 2–3. Registration at construction allocates
+    /// monotonically increasing IDs (DOM §4.3.1 constructor steps 2–3).
+    /// Drain before callbacks so re-entry starts a fresh pending set.
     pub fn take_pending_observers(&mut self) -> Vec<MutationObserverId> {
-        std::mem::take(&mut self.pending)
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.sort_unstable();
+        pending
     }
 }
 
@@ -645,17 +573,17 @@ fn retain_observations(dom: &mut EcsDom, mut keep: impl FnMut(&MutationObservati
 /// transient entries and removes any component left empty. No observer→nodes
 /// reverse index is needed — the transients live on the nodes themselves.
 pub fn clear_transient_observers(dom: &mut EcsDom, observer: MutationObserverId) {
-    retain_observations(dom, |o| !(o.transient && o.observer == observer));
+    retain_observations(dom, |o| !(o.source.is_some() && o.observer == observer));
 }
 
 /// Remove the transient registered observers whose `source` is the registration
-/// identified by `source_reg_id` (WHATWG DOM §4.3.1 `observe()` step 7.1 —
+/// identified by `source_reg_id` (WHATWG DOM §4.3.1 `observe()` step 8.1 —
 /// "remove all transient registered observers whose source is registered").
 /// Keying on the registration `reg_id` (not the ancestor entity) distinguishes
 /// multiple registrations of the same observer on one node, so transients sourced
 /// from a *different* registration survive.
 pub fn clear_transient_observers_by_source(dom: &mut EcsDom, source_reg_id: u64) {
-    retain_observations(dom, |o| !(o.transient && o.source == Some(source_reg_id)));
+    retain_observations(dom, |o| o.source != Some(source_reg_id));
 }
 
 /// Remove **all** transient registered observers from every node, regardless of
@@ -665,7 +593,7 @@ pub fn clear_transient_observers_by_source(dom: &mut EcsDom, source_reg_id: u64)
 /// transient. Permanent registrations are untouched (they are despawned with the
 /// outgoing world, or legitimately persist for a same-DOM rebind).
 pub fn clear_all_transient_observers(dom: &mut EcsDom) {
-    retain_observations(dom, |o| !o.transient);
+    retain_observations(dom, |o| o.source.is_none());
 }
 
 /// The raw ids of the mutation observers that currently have ≥1 active
