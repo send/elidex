@@ -335,17 +335,22 @@ fn match_empty_with_text_child() {
 }
 
 #[test]
-fn match_empty_with_whitespace_only_text() {
-    // CSS Selectors L4 §13.2: an element whose only child is a document
-    // white-space text node IS :empty (changed from L2/L3). This is the
-    // common indentation case once inter-element whitespace is retained.
+fn match_empty_uses_document_white_space() {
+    // Insert DOM text directly so HTML input normalization cannot turn CR into LF.
     let mut dom = EcsDom::new();
-    let div = elem(&mut dom, "div");
-    let ws = dom.create_text_ownerless_fixture("\n  ");
-    dom.append_child(div, ws);
-
     let sel = parse_sel(":empty").unwrap();
-    assert!(sel.matches(div, &dom));
+    for (data, expected) in [
+        ("", true),
+        ("\n  \t", true),
+        ("\r", true),
+        ("\u{000C}", false),
+        (" \t\u{000C}\r\n", false),
+    ] {
+        let div = elem(&mut dom, "div");
+        let text = dom.create_text_ownerless_fixture(data);
+        dom.append_child(div, text);
+        assert_eq!(sel.matches(div, &dom), expected, "{data:?}");
+    }
 }
 
 #[test]

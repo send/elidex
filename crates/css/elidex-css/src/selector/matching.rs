@@ -133,11 +133,11 @@ fn is_requirable_element(entity: Entity, dom: &EcsDom) -> bool {
         .is_ok_and(|t| matches!(t.0.as_str(), "input" | "select" | "textarea"))
 }
 
-/// Selectors 4 §13.2 uses document white space for `:empty`. CSS Text 3 §4.1
-/// defines it as spaces, tabs and segment breaks. This helper currently uses
-/// the five selector-syntax whitespace characters from Selectors 4 §3.7.
+/// Selectors 4 §13.2 uses document white space for `:empty`. CSS Text 3 §§4–4.1
+/// include spaces, tabs and segment breaks (LF in the HTML DOM). A DOM CR
+/// counts as a space, while form feed is a control character outside this set.
 fn is_document_white_space(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{000C}')
+    matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
 /// CSS Selectors L4 §13.2 `:empty`: an element matches iff it has no children
