@@ -84,6 +84,12 @@ pub enum SelectorComponent {
         direction: NthDirection,
         formula: AnPlusB,
     },
+    /// Child position among all elements or the union of a nonempty real selector list.
+    NthChild {
+        direction: NthDirection,
+        formula: AnPlusB,
+        filter: Option<Vec<super::Selector>>,
+    },
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
         name: String,

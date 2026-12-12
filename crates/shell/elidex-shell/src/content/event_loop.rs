@@ -541,6 +541,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
 #[cfg(test)]
 mod tests {
+    mod child_positions;
     mod typed;
 
     use elidex_script_session::HostDriver;

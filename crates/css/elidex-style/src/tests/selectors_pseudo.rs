@@ -438,6 +438,20 @@ fn pseudo_class_admission_discards_only_the_invalid_rule() {
             2,
             CssColor::WHITE,
         ),
+        (
+            "span, :nth-child(2 of .probe, :x-unknown)",
+            2,
+            CssColor::WHITE,
+        ),
+        (
+            ":nth-last-child(2 of :x-unknown, .probe), span",
+            2,
+            CssColor::WHITE,
+        ),
+        ("span.probe:nth-child(1 of .probe,)", 2, CssColor::WHITE),
+        ("span:not(:nth-child(1 of ::after))", 2, CssColor::WHITE),
+        ("span:nth-child(1 of .probe, :host)", 3, CssColor::RED),
+        ("span:nth-last-child(1 of .probe)", 3, CssColor::RED),
         ("span:nth-of-type(1)", 3, CssColor::RED),
         ("span:nth-last-of-type(odd)", 3, CssColor::RED),
         ("span:nth-of-type(0)", 3, CssColor::WHITE),
@@ -588,5 +602,43 @@ fn typed_positions_use_independent_namespace_populations() {
     for node in isolated {
         assert!(single.matches(node, &dom));
         assert_eq!(get_style(&dom, node).color, CssColor::RED);
+    }
+}
+
+#[test]
+fn child_positions_use_maximum_filter_specificity_once() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let [_, target, _] = ["hit", "hit target", "hit"].map(|class| {
+        let mut attrs = Attributes::default();
+        attrs.set("class", class);
+        let child = dom.create_element_ownerless_fixture("span", attrs);
+        assert!(dom.append_child(body, child));
+        child
+    });
+    let inner = dom.create_element_ownerless_fixture("i", Attributes::default());
+    assert!(dom.append_child(target, inner));
+    for name in ["nth-child", "nth-last-child"] {
+        let class = ".hit.target {color:blue}";
+        let simple = format!(":{name}(2 of .hit)");
+        let strong = format!(":{name}(2 of .hit, #absent)");
+        for (rules, expected) in [
+            (format!("{strong} {{color:red}} {class}"), CssColor::RED),
+            (format!("{simple} {{color:red}} {class}"), CssColor::BLUE),
+            (format!("{class} {simple} {{color:red}}"), CssColor::RED),
+            (
+                format!("{simple}, #absent {{color:red}} {class}"),
+                CssColor::BLUE,
+            ),
+        ] {
+            let css = format!("{rules} {simple} > i {{background-color:blue}}");
+            let sheet = parse_stylesheet(&css, Origin::Author);
+            resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+            assert_eq!(get_style(&dom, target).color, expected, "{css}");
+            assert_eq!(
+                get_style(&dom, inner).background_color,
+                CssColor::BLUE,
+                "{css}"
+            );
+        }
     }
 }

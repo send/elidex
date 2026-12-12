@@ -65,13 +65,16 @@ pub(super) fn matches_type_position(
 }
 
 // The subject is already a member. Stop at the first peer for endpoints.
-fn matches_position(
+pub(super) fn matches_position(
     dom: &EcsDom,
     entity: Entity,
     mut step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
     qualifies: impl Fn(Entity) -> bool,
     formula: AnPlusB,
 ) -> bool {
+    if formula == (AnPlusB { a: 1, b: 0 }) {
+        return true;
+    }
     let mut current = entity;
     let mut position = 1;
     while let Some(sibling) = step(dom, current) {

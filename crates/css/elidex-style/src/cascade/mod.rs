@@ -321,7 +321,9 @@ fn collect_matching_rules<'a>(
                 .iter()
                 .filter(|sel| {
                     sel.pseudo_element.as_ref() == pseudo
-                        && !sel.has_shadow_pseudo()
+                        // Nested filter branches do not change the outer subject's scope.
+                        && !sel.has_host()
+                        && !sel.has_slotted()
                         && sel.matches_in_context(entity, dom, host)
                 })
                 .map(|sel| sel.specificity)

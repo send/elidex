@@ -439,6 +439,14 @@ mod tests {
             "span:first-child:not(:x-unknown)",
             ":x-unknown, span:first-child",
             "span.probe:x-unknown",
+            "span:first-child, span:nth-child(1 of .probe, :x-unknown)",
+            "span:nth-last-child(1 of :x-unknown, .probe), span",
+            "span.probe:nth-child(2 of .probe,)",
+            "span:not(:nth-last-child(1 of ::after))",
+            "span, :not(:host)",
+            "span:nth-child(1 of .probe, :host)",
+            "span:nth-last-child(1 of :not(:host(.x)))",
+            "span:nth-child(1 of .probe, :nth-child(2 of :host))",
         ] {
             let args = [JsValue::String(selector.into())];
             for result in [
@@ -461,6 +469,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn child_positions_filter_against_ancestors_outside_query_root() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let parent = query_selector_all(doc, "#target", &dom).unwrap()[0];
+        let second = dom.create_element_ownerless_fixture("span", Attributes::default());
+        let inner = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(parent, second));
+        assert!(dom.append_child(second, inner));
+        let css = "span:nth-child(2 of body .box > span, #missing)";
+        let args = [JsValue::String(css.into())];
+        let mut session = SessionCore::new();
+        let wrapper = session.get_or_create_wrapper(second, ComponentKind::Element);
+        let expected = JsValue::ObjectRef(wrapper.to_raw());
+        assert_eq!(query_selector_all(parent, css, &dom).unwrap(), [second]);
+        assert_eq!(
+            QuerySelector
+                .invoke(parent, &args, &mut session, &mut dom)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            Matches
+                .invoke(second, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        assert_eq!(
+            Closest
+                .invoke(inner, &args, &mut session, &mut dom)
+                .unwrap(),
+            expected
+        );
     }
 
     #[test]

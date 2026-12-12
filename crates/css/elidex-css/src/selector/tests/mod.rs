@@ -4,6 +4,7 @@ use super::*;
 use cssparser::ParserInput;
 use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
 
+mod child_positions;
 mod matching;
 mod parse;
 mod positions;

@@ -7,7 +7,8 @@ use elidex_ecs::{
 use elidex_plugin::DomString;
 
 use super::traverse::{
-    is_root_element, is_type_endpoint, matches_type_position, prev_element_sibling,
+    is_root_element, is_type_endpoint, matches_position, matches_type_position,
+    prev_element_sibling,
 };
 use super::types::{AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
 
@@ -38,7 +39,9 @@ pub(super) fn match_components(
                 if dom.world().get::<&ShadowRoot>(ancestor).is_ok() {
                     return false;
                 }
-                if match_components(components, idx + 1, ancestor, dom, host) {
+                if dom.is_element(ancestor)
+                    && match_components(components, idx + 1, ancestor, dom, host)
+                {
                     return true;
                 }
                 current = dom.get_parent(ancestor);
@@ -50,7 +53,7 @@ pub(super) fn match_components(
                 return false;
             };
             // Stop at shadow boundary.
-            if dom.world().get::<&ShadowRoot>(parent).is_ok() {
+            if !dom.is_element(parent) {
                 return false;
             }
             match_components(components, idx + 1, parent, dom, host)
@@ -73,6 +76,15 @@ pub(super) fn match_components(
         other => {
             match_simple(other, entity, dom, host)
                 && match_components(components, idx + 1, entity, dom, host)
+        }
+    }
+}
+
+impl NthDirection {
+    fn step(self) -> fn(&EcsDom, Entity) -> Option<Entity> {
+        match self {
+            Self::FromStart => EcsDom::prev_element_sibling,
+            Self::FromEnd => EcsDom::next_element_sibling,
         }
     }
 }
@@ -101,11 +113,23 @@ fn match_simple(
             .is_ok_and(|attrs| attrs.get("id").is_some_and(|v| v == id.as_str())),
         SelectorComponent::PseudoClass(pseudo) => match_pseudo_class(*pseudo, entity, dom),
         SelectorComponent::NthOfType { direction, formula } => {
-            let step = match direction {
-                NthDirection::FromStart => EcsDom::prev_element_sibling,
-                NthDirection::FromEnd => EcsDom::next_element_sibling,
+            matches_type_position(dom, entity, direction.step(), *formula)
+        }
+        SelectorComponent::NthChild {
+            direction,
+            formula,
+            filter,
+        } => {
+            // Selectors 4 §13.3.1–2: filter inclusive siblings before counting.
+            let qualifies = |node| {
+                filter.as_ref().is_none_or(|list| {
+                    list.iter()
+                        .any(|branch| branch.matches_in_context(node, dom, host))
+                })
             };
-            matches_type_position(dom, entity, step, *formula)
+            dom.is_element(entity)
+                && qualifies(entity)
+                && matches_position(dom, entity, direction.step(), qualifies, *formula)
         }
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)
