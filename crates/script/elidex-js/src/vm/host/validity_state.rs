@@ -148,18 +148,11 @@ fn require_validity_receiver(
         .ok_or_else(|| VmError::type_error("ValidityState: invalid entity"))
 }
 
-/// Run `validate_control` on the owner's `FormControlState` and pass
-/// the validity to `f`.  Per HTML §4.10.20.3 the constraint-
-/// validation algorithm is skipped on controls that are barred from
-/// validation (no FormControlState, `!is_submittable()`, `disabled`,
-/// `<input type=hidden>`, descendant of disabled `<fieldset>`).
-/// For barred controls the spec leaves the stored ValidityState
-/// bits at their initialised values (all false), so this getter
-/// returns `default_when_no_state` — `false` for the anchor flags
-/// (`valueMissing` / `tooLong` / …) and `true` for the aggregate
-/// `valid` getter — without running `validate_control`.  Browsers
-/// behave the same way: `disabled.validity.valueMissing` is `false`
-/// even when `required=true`.
+/// HTML §§4.10.21.1 and 4.10.21.3 require live flags even when the owner
+/// is barred from validation. A disabled input with a nonempty custom
+/// message has customError=true and valid=false even though checkValidity()
+/// returns true. This helper instead returns the no-state defaults for
+/// every non-candidate (#11-validity-state-barred-controls-report-defaults).
 fn with_validity<F: FnOnce(&elidex_form::ValidityState) -> bool>(
     ctx: &mut NativeContext<'_>,
     method: &str,
@@ -269,8 +262,8 @@ fn native_validity_valid(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // No FormControlState → not a candidate → spec-equivalent to
-    // `valid = true` (matches `checkValidity()`'s default).
+    // HTML §4.10.21.3 lets checkValidity() succeed for non-candidates.
+    // The fallback here also assumes they satisfy all constraints.
     with_validity(
         ctx,
         "valid",
@@ -403,11 +396,10 @@ fn native_get_validation_message(
         .ok()
         .filter(|state| elidex_form::is_constraint_validation_candidate(state, entity, dom))
         .map_or_else(String::new, |state| {
-            // HTML §4.10.21.3: `validationMessage` is empty for
-            // controls barred from constraint validation. Custom
-            // error wins; otherwise produce a stub diagnostic from
-            // the failed flag.  Browser-quality localised messages
-            // are deferred to the UA shell.
+            // HTML §4.10.21.3, validationMessage step 1: non-candidates
+            // and controls satisfying their constraints return "". For
+            // failing candidates we return the custom message or a fixed
+            // fallback (#11-validation-message-per-flag-wording).
             let v = elidex_form::validate_control(&state);
             if v.custom_error {
                 v.custom_error_message
@@ -508,6 +500,9 @@ fn native_set_custom_validity(
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
     let s = ctx.vm.strings.get_utf8(sid);
     let dom = ctx.host().dom();
+    // HTML §4.10.21.3, setCustomValidity step 2 also applies to fieldset
+    // (§4.10.15). Without FormControlState its message is lost here
+    // (#11-fieldset-custom-validity-message).
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         state.custom_validity_message = if s.is_empty() { None } else { Some(s) };
     }

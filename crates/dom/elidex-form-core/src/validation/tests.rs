@@ -742,8 +742,9 @@ fn candidate_readonly_range_still_candidate() {
 
 #[test]
 fn candidate_button_not_submittable() {
-    // Button kinds are not submittable, so they're never candidates
-    // regardless of readonly state.
+    // This parentless Auto button has neither command nor commandfor,
+    // so it is a submit button (HTML §4.10.6) and a candidate (§4.10.21.1).
+    // The assertion records #11-constraint-validation-candidate-coverage.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("button", Attributes::default());
     let attrs = Attributes::default();

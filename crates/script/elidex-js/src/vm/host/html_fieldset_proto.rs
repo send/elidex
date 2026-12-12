@@ -25,7 +25,9 @@
 //!   `VmInner::install_constraint_validation_mixin` from Phase 9.
 //!   A fieldset exposes the API and is not submittable (HTML §4.10.15).
 //!   In elidex it has no `FormControlState`: the no-state path returns
-//!   false for `willValidate` and true for both validity checks.
+//!   false for `willValidate` and true for both validity checks. It also
+//!   loses custom errors (#11-fieldset-custom-validity-message), which
+//!   should remain visible via `validity` (HTML §§4.10.21.1 and 4.10.21.3).
 
 #![cfg(feature = "engine")]
 
