@@ -795,9 +795,10 @@ pub(super) fn dispatch_submit_event(
     result.map(|not_default_prevented| !not_default_prevented)
 }
 
-/// Dispatch a `formdata` `FormDataEvent` at `target_entity` (the
-/// `<form>`) from the UA — used by `form.requestSubmit()` per WHATWG
-/// HTML §4.10.22.4 step 7 after a non-cancelled `submit` event.
+/// Dispatch the `formdata` event during entry-list construction (HTML
+/// §4.10.22.4 step 7). For `requestSubmit()`, §4.10.22.3 steps 5.8–5.9
+/// require an uncanceled `submit` and a form that can still navigate.
+/// The caller checks only cancellation (`#11-form-navigation`).
 ///
 /// Per spec the `formdata` event is `bubbles=true`, `cancelable=false`
 /// (listeners receive a chance to mutate the carried `FormData` but
