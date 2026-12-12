@@ -357,10 +357,8 @@ fn rotation(function: &TransformFunction) -> Option<([f64; 3], f32)> {
         Rotate(a) | RotateZ(a) => (z_axis, a),
         RotateX(a) => ([1., 0., 0.], a),
         RotateY(a) => ([0., 1., 0.], a),
-        Rotate3d(x, y, z, a) => {
-            elidex_plugin::transform_math::mat4::scaled_rotation_axis([x, y, z])
-                .map_or((z_axis, 0.), |axis| (axis, a))
-        }
+        Rotate3d(x, y, z, a) => elidex_plugin::transform_math::mat4::rotation_axis([x, y, z])
+            .map_or((z_axis, 0.), |axis| (axis, a)),
         _ => return None,
     })
 }
@@ -445,7 +443,9 @@ fn interpolate_rotation(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         [0., 0., 1.]
     } else if angle_a == 0. {
         axis_b
-    } else if angle_b == 0. || axis_a == axis_b {
+    } else if angle_b == 0.
+        || elidex_plugin::transform_math::mat4::same_rotation_direction(axis_a, axis_b)
+    {
         axis_a
     } else {
         if t == 0. {
@@ -535,6 +535,43 @@ mod tests {
                 assert!(
                     (m[5] - (1. - expected_z)).abs() < 1e-12 && (m[6] - expected_z).abs() < 1e-12,
                     "{size}, {t}: {m:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_rotation_axes_with_equal_rounded_ratios_use_matrix_interpolation() {
+        // The exact XY determinant is n*(n+2) - (n+1)^2 = -1.
+        let n = 100_000_220.;
+        let from = CssValue::TransformList(vec![TransformFunction::Rotate3d(n, n + 1., 0., 90.)]);
+        let to =
+            CssValue::TransformList(vec![TransformFunction::Rotate3d(n + 1., n + 2., 0., 450.)]);
+        for (a, b) in [(&from, &to), (&to, &from)] {
+            let Some(CssValue::TransformList(sample)) = interpolate(a, b, 0.5, "transform") else {
+                panic!("expected a transform list");
+            };
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            // Both endpoints send X toward negative Z at an almost identical angle.
+            let expected_z = -(n + 1.) / n.hypot(n + 1.);
+            assert!((matrix[2] - expected_z).abs() < 1e-12, "{matrix:?}");
+        }
+    }
+
+    #[test]
+    fn proportional_rotation_axes_preserve_turns_across_binary64_scales() {
+        // A shared power-of-two scale preserves every ratio exactly.
+        let small = f64::from_bits(1);
+        let large = 2_f64.powi(1019);
+        for axis in [[0., -2., 3.], [3., 0., -2.], [-2., 3., 0.]] {
+            let rotation = |scale, angle| {
+                let [x, y, z] = axis.map(|v| v * scale);
+                TransformFunction::Rotate3d(x, y, z, angle)
+            };
+            for (start, end) in [(small, large), (large, small)] {
+                assert_eq!(
+                    interpolate_function(&rotation(start, 90.), &rotation(end, 450.), 0.5),
+                    rotation(start, 270.)
                 );
             }
         }

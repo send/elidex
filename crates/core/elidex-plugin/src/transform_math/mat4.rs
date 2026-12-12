@@ -255,31 +255,56 @@ pub(super) fn rotate_y_4x4(deg: f32) -> [f64; 16] {
     ]
 }
 
-/// Direction of a CSS Transforms 2 §12.2 rotate3d() axis, scaled so its
-/// largest absolute component is one. Rescaling a sampled direction returns
-/// the same components, including when a transition is retargeted (§14).
+/// Preserve the direction of a CSS Transforms 2 §12.2 rotate3d() axis
+/// across sampling and retargeting. A coordinate axis has an exact unit
+/// representation; retain the original component ratios for other axes.
 #[must_use]
-pub fn scaled_rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
+pub fn rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
     if !axis.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let scale = axis.into_iter().map(f64::abs).fold(0., f64::max);
-    if scale == 0. {
-        return None;
+    let mut nonzero = axis.iter().enumerate().filter(|(_, v)| **v != 0.);
+    let (index, component) = nonzero.next()?;
+    if nonzero.next().is_none() {
+        let mut unit = [0.; 3];
+        unit[index] = component.signum();
+        return Some(unit);
     }
-    Some(axis.map(|v| v / scale))
+    Some(axis)
+}
+
+/// CSS Transforms 2 §14 compares oriented directions. For finite, nonzero
+/// axes the pivot components must agree in sign and all pivot minors vanish.
+#[must_use]
+pub fn same_rotation_direction(a: [f64; 3], b: [f64; 3]) -> bool {
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return false;
+    }
+    let Some(pivot) = a.iter().position(|v| *v != 0.) else {
+        return false;
+    };
+    if a == b {
+        return true;
+    }
+    b[pivot] != 0.
+        && a[pivot].is_sign_negative() == b[pivot].is_sign_negative()
+        && (0..3).all(|i| {
+            i == pivot || super::rank::affine_sign([[a[pivot], a[i]], [b[pivot], b[i]]]).is_eq()
+        })
 }
 
 /// Rodrigues' rotation formula for arbitrary axis.
 #[must_use]
 pub(super) fn rotate_3d_4x4(x: f64, y: f64, z: f64, deg: f32) -> [f64; 16] {
-    let Some(scaled) = scaled_rotation_axis([x, y, z]) else {
+    let Some(axis) = rotation_axis([x, y, z]) else {
         return IDENTITY_4X4;
     };
     if x == 0. && y == 0. {
         // Keep the planar matrix's fixed entries exact for §11.2 decomposition.
         return rotate_z_4x4(if z < 0. { -deg } else { deg });
     }
+    let scale = axis.into_iter().map(f64::abs).fold(0., f64::max);
+    let scaled = axis.map(|v| v / scale);
     let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
     let [x, y, z] = scaled.map(|v| v / length);
     let (sin, cos) = deg_to_rad(deg).sin_cos();
