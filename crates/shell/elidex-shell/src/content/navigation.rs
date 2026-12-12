@@ -68,7 +68,7 @@ pub(super) fn handle_navigate(
     //     (`classify_navigation`, navigate step 16): a `/a` → `/a#x` fragment nav.
     //     `request.is_none()` = `documentResource is null` (a POST body ⇒ rebuild).
     //   - `Commit` (a TRAVERSAL) → the DOCUMENT-IDENTITY classifier
-    //     (`resolve_traversal`, §7.4.6.1 step 14.10 — NOT URL): a same-document
+    //     (`resolve_traversal`, §7.4.6.1 step 14.11 — NOT URL): a same-document
     //     traversal (incl. `pushState` routing across different URLs) restores
     //     state + scroll and fires popstate in place; a cross-document traversal
     //     OR a `go(0)` reload falls through to the rebuild + seed.
@@ -384,7 +384,7 @@ pub(super) fn handle_navigate(
 /// Which same-document history-step application [`same_document_step`] is applying
 /// — the two consumers of the shared no-rebuild primitive. Each parameterizes the
 /// three facets that differ between a fresh fragment navigation (WHATWG HTML
-/// §7.4.2.3.3) and a same-document traversal (§7.4.6.2 step 6.4): the
+/// §7.4.2.3.3) and a same-document traversal (§7.4.6.2 step 7.4): the
 /// session-history cursor move, the popstate `history.state`, and the scroll
 /// source. One primitive, incrementally parameterized — NOT a fork
 /// (One-issue-one-way).
@@ -396,9 +396,9 @@ enum SameDocStep {
     FragmentNav,
     /// A same-document traversal (`back`/`forward`/`go`): commit the cursor to the
     /// peeked target index; popstate `state` = the target entry's serialized state
-    /// (§7.4.6.2 step 6.3 → 6.4.3, the general form — a `None`-state entry ⇒
+    /// (§7.4.6.2 step 7.3 → 7.4.3, the general form — a `None`-state entry ⇒
     /// popstate fires with `null`); scroll = the target entry's persisted
-    /// `scroll_position` (step 6.4.4 "restore persisted state").
+    /// `scroll_position` (step 7.4.4 "restore persisted state").
     Traversal {
         target_index: usize,
         popstate_state: Option<Vec<u8>>,
@@ -471,7 +471,7 @@ fn same_document_step(
     // current (no rebuild). Applied AFTER popstate via the post-layout `re_render`
     // seam. A FRAGMENT nav resolves the offset from the target fragment against
     // the current layout (§7.4.6.4); a TRAVERSAL restores the target entry's
-    // persisted `scroll_position` (§7.4.6.2 step 6.4.4).
+    // persisted `scroll_position` (§7.4.6.2 step 7.4.4).
     let offset = match &step {
         SameDocStep::FragmentNav => super::scroll::scroll_offset_for_fragment(
             &state.pipeline.dom,
@@ -484,7 +484,7 @@ fn same_document_step(
             scroll_position, ..
         } => scroll_position.map(super::scroll::scroll_offset_from_position),
     };
-    // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 15): restore `history.state`
+    // §7.4.6.2 step 7.3 + 7.4.3 (also §7.4.2.3.3 step 15): restore `history.state`
     // then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a synchronous popstate
     // handler must observe the PRE-scroll scroll position (`window.scrollY`).
     // popstate is state-AGNOSTIC (fires whenever the entry changed, §4.5): a
@@ -504,7 +504,7 @@ fn same_document_step(
             popstate_state: Some(popstate_state),
             hashchange: None,
         });
-    // scroll (§7.4.6.2 step 6.4.4 / §7.4.2.3.3 step 16) through the post-layout
+    // scroll (§7.4.6.2 step 7.4.4 / §7.4.2.3.3 step 16) through the post-layout
     // `re_render` seam — set the resolved offset on `viewport_scroll`, then
     // `re_render` applies + clamps it against the content size, echoes
     // `scrollX`/`scrollY` + the document-root `ScrollState`, flushes any popstate
@@ -517,10 +517,8 @@ fn same_document_step(
     // Ship the scrolled frame + the new title / URL / nav-state (mirrors the
     // normal `Push` path's `notify_navigation`, MINUS the rebuild).
     state.notify_navigation(target);
-    // §7.4.6.2 step 6.4.5: the hashchange task, queued at the fire above, runs as
-    // a LATER task — after the synchronous scroll — iff the fragment differs.
-    // Delivering it in a second call keeps the spec order popstate → scroll →
-    // hashchange (and popstate strictly-before-hashchange).
+    // HTML §7.4.6.2 step 7.4.5 queues hashchange if the fragments differ.
+    // The second delivery call below queues it after the synchronous scroll.
     if let Some(hashchange) =
         (current.fragment() != target.fragment()).then(|| (current.to_string(), target.to_string()))
     {
@@ -535,7 +533,7 @@ fn same_document_step(
 }
 
 /// Capture the current viewport scroll offset onto the entry being LEFT, BEFORE a
-/// traversal moves the cursor or rebuilds (WHATWG HTML §7.4.6.2 step 6.4.4
+/// traversal moves the cursor or rebuilds (WHATWG HTML §7.4.6.2 step 7.4.4
 /// "restore persisted state" reads it on the return trip). Called in
 /// `handle_history_action` BEFORE `handle_navigate` (DR-4), whose cross-document
 /// rebuild resets `viewport_scroll` to `(0,0)` (the per-pipeline reset, ABOVE the

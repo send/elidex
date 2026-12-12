@@ -119,12 +119,12 @@ pub type SerializedState = Vec<u8>;
 
 /// The popstate / hashchange to fire for a same-document history-step
 /// application (WHATWG HTML §7.4.6.2 "update document for history step
-/// application" step 6.4). The **shell** decides which fire from its
+/// application" step 7.4). The **shell** decides which fire from its
 /// session-history entry model (the engine-independent decision); the **engine**
 /// reconstructs `history.state` and fires at the `Window`.
 ///
-/// popstate fires **synchronously** (§7.4.6.2 step 6.4.3 "fire an event");
-/// hashchange is **enqueued** as a task (step 6.4.5 "queue a global task on the
+/// popstate fires **synchronously** (§7.4.6.2 step 7.4.3 "fire an event");
+/// hashchange is **enqueued** as a task (step 7.4.5 "queue a global task on the
 /// DOM manipulation task source"), so popstate is observed strictly before
 /// hashchange.
 #[derive(Clone, Debug, Default)]
@@ -132,7 +132,7 @@ pub struct HistoryStepEvents {
     /// The outer option controls popstate delivery. When it fires, absent bytes
     /// yield null; present bytes are decoded to restore the event's state.
     pub popstate_state: Option<Option<SerializedState>>,
-    /// `Some((oldURL, newURL))` iff the fragment differs (§7.4.6.2 step 6.4.5);
+    /// `Some((oldURL, newURL))` iff the fragment differs (§7.4.6.2 step 7.4.5);
     /// `None` = do not fire hashchange.
     pub hashchange: Option<(String, String)>,
 }

@@ -16,9 +16,9 @@
 //!
 //! ## Timing (load-bearing — §7.4.6.2)
 //!
-//! - **popstate = SYNCHRONOUS** (step 6.4.3 "fire an event") with the
+//! - **popstate = SYNCHRONOUS** (step 7.4.3 "fire an event") with the
 //!   reconstructed `history.state`.
-//! - **hashchange = ENQUEUED** (step 6.4.5 "queue a global task on the DOM
+//! - **hashchange = ENQUEUED** (step 7.4.5 "queue a global task on the DOM
 //!   manipulation task source"), so popstate is observed **strictly before**
 //!   hashchange. It rides the shared same-window task queue
 //!   ([`PendingTask::HashChange`]).
@@ -79,11 +79,11 @@ impl VmInner {
         };
 
         // 1. Restore history.state, then fire popstate — SYNCHRONOUS (§7.4.6.2
-        //    step 6.3 "restore the history object's state", then step 6.4.3
+        //    step 7.3 "restore the history object's state", then step 7.4.3
         //    "fire an event").
         if let Some(state_opt) = popstate_state {
             let state = reconstruct_history_state(self, state_opt);
-            // Step 6.3: restore `history.state` to the reconstructed value
+            // Step 7.3: restore `history.state` to the reconstructed value
             // BEFORE firing popstate — a fragment nav resets it to null
             // (§7.4.2.3.3 step 12.1 for push: "Set history's state to null"), so a
             // synchronous popstate handler reads a `history.state` consistent
@@ -98,7 +98,7 @@ impl VmInner {
             self.drain_microtasks();
         }
 
-        // 2. hashchange — ENQUEUED (§7.4.6.2 step 6.4.5 "queue a global task on
+        // 2. hashchange — ENQUEUED (§7.4.6.2 step 7.4.5 "queue a global task on
         //    the DOM manipulation task source"). Enqueue then settle it within
         //    this turn, AFTER the synchronous popstate. `drain_tasks` runs a
         //    microtask checkpoint after the task and is reentrancy-guarded +
@@ -115,7 +115,7 @@ impl VmInner {
     }
 
     /// Build + synchronously dispatch a trusted `PopStateEvent` (with `state`
-    /// initialized to `state`) at the Window (§7.4.6.2 step 6.4.3).
+    /// initialized to `state`) at the Window (§7.4.6.2 step 7.4.3).
     fn fire_popstate(&mut self, window_entity: Entity, state: JsValue) {
         // Read the (immutable) fire inputs into locals first, so the subsequent
         // `&mut self` fire borrow does not overlap the field reads.
@@ -190,7 +190,7 @@ impl VmInner {
 }
 
 /// Reconstruct the `history.state` JS value a popstate fires with (the *restore
-/// the history object state* step, WHATWG HTML §7.4.6.2 step 6.3 → its step 2
+/// the history object state* step, WHATWG HTML §7.4.6.2 step 7.3 → its step 2
 /// `StructuredDeserialize`).
 ///
 /// - `None` means there are no restorable state bytes, so `history.state` is null.
@@ -204,7 +204,7 @@ fn reconstruct_history_state(vm: &mut VmInner, state: Option<Vec<u8>>) -> JsValu
     }
 }
 
-/// Drain step for [`PendingTask::HashChange`] (§7.4.6.2 step 6.4.5): build a
+/// Drain step for [`PendingTask::HashChange`] (§7.4.6.2 step 7.4.5): build a
 /// trusted `HashChangeEvent { oldURL, newURL }` and fire it at the Window. Runs
 /// on the same-window task queue, so it is observed strictly after the
 /// synchronously-fired popstate. Re-resolves the Window entity at drain time

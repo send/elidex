@@ -378,7 +378,7 @@ fn push_starts_state_and_scroll_at_none() {
 #[test]
 fn resolve_traversal_classifies_by_document_identity_not_url() {
     // The one engine-independent traversal decision, by DOCUMENT IDENTITY
-    // (§7.4.6.1 step 14.10), NOT URL: `pushState` routing gives same-document
+    // (§7.4.6.1 step 14.11), NOT URL: `pushState` routing gives same-document
     // entries different URLs (must be SameDocument), and a fresh nav to an
     // existing URL gives a different document the same URL (must be Rebuild).
     let mut nav = NavigationController::new();

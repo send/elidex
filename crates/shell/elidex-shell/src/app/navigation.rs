@@ -14,10 +14,10 @@ enum AppSameDocStep {
     /// nav-type (or replace for a URL equal to the active entry's, §7.4.2.2 step
     /// 14.1); popstate `state = null`; scroll resolved from the target fragment.
     FragmentNav(NavigationType),
-    /// A same-document traversal (§7.4.6.2 step 6.4): commit the cursor to the
+    /// A same-document traversal (§7.4.6.2 step 7.4): commit the cursor to the
     /// peeked target; popstate `state` = the target entry's serialized state (the
     /// general form — a `None`-state entry ⇒ `null`); scroll = the target entry's
-    /// persisted `scroll_position` (step 6.4.4).
+    /// persisted `scroll_position` (step 7.4.4).
     Traversal {
         target_index: usize,
         popstate_state: Option<Vec<u8>>,
@@ -194,7 +194,7 @@ impl App {
         // 5c one. A FRAGMENT nav resolves from the target fragment (§7.4.6.4, the
         // shared engine-independent helper — One-issue-one-way with the content
         // thread); a TRAVERSAL restores the target entry's persisted scroll
-        // (§7.4.6.2 step 6.4.4).
+        // (§7.4.6.2 step 7.4.4).
         let offset = match &step {
             AppSameDocStep::FragmentNav(_) => crate::content::scroll::scroll_offset_for_fragment(
                 &interactive.pipeline.dom,
@@ -207,7 +207,7 @@ impl App {
                 scroll_position, ..
             } => scroll_position.map(crate::content::scroll::scroll_offset_from_position),
         };
-        // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 15): restore
+        // §7.4.6.2 step 7.3 + 7.4.3 (also §7.4.2.3.3 step 15): restore
         // `history.state` then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a
         // synchronous popstate handler observes the PRE-scroll position. popstate
         // is state-AGNOSTIC (fires whenever the entry changed): a fragment nav
@@ -226,15 +226,13 @@ impl App {
                 popstate_state: Some(popstate_state),
                 hashchange: None,
             });
-        // step 6.4.4 / §7.4.2.3.3 step 16: scroll.
+        // step 7.4.4 / §7.4.2.3.3 step 16: scroll.
         if let Some(offset) = offset {
             interactive.pipeline.scroll_offset = offset;
         }
         crate::re_render(&mut interactive.pipeline);
-        // §7.4.6.2 step 6.4.5: the hashchange task, queued at the fire above, runs
-        // as a LATER task — after the synchronous scroll — iff the fragment
-        // differs. Delivering it in a second call keeps the spec order
-        // popstate → scroll → hashchange (and popstate strictly-before-hashchange).
+        // HTML §7.4.6.2 step 7.4.5 queues hashchange if the fragments differ.
+        // The second delivery call below queues it after the synchronous scroll.
         if let Some(hashchange) = (current.fragment() != target.fragment())
             .then(|| (current.to_string(), target.to_string()))
         {
@@ -396,7 +394,7 @@ impl App {
     /// + clone, so that prologue is triplicated until Slice 4 restructures them.
     pub(super) fn traverse_to(&mut self, target_index: usize, target: &url::Url) -> bool {
         // Scoped borrow: capture scroll-on-leave, then classify the traversal by
-        // DOCUMENT IDENTITY (`resolve_traversal`, §7.4.6.1 step 14.10 — NOT URL, so
+        // DOCUMENT IDENTITY (`resolve_traversal`, §7.4.6.1 step 14.11 — NOT URL, so
         // `pushState` routing across different URLs is same-document, and a `go(0)`
         // reload is `Rebuild`). Drop the borrow before the `&mut self`
         // restore/rebuild below.

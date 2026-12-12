@@ -46,7 +46,7 @@ pub struct HistoryEntry {
     /// id; `pushState` / `replaceState` / a fragment navigation **inherit** the
     /// current document's id. A traversal is same-document (restore + fire popstate
     /// in place, no rebuild) iff the target entry's `document_sequence` equals the
-    /// current entry's (WHATWG HTML §7.4.6.1 *apply the history step* step 14.10 —
+    /// current entry's (WHATWG HTML §7.4.6.1 *apply the history step* step 14.11 —
     /// "targetEntry's document is displayedDocument"), NOT a URL comparison.
     pub document_sequence: u64,
 }
@@ -362,8 +362,8 @@ impl NavigationController {
 
     /// Classify a traversal to the peeked `target_index` by **document identity**
     /// (WHATWG HTML §7.4.6.1 *apply the history step* — same-document ⇔ the target
-    /// entry's document is the current document, step 14.10), returning either the
-    /// same-document restore payload (serialized `history.state` from step 6.3 +
+    /// entry's document is the current document, step 14.11), returning either the
+    /// same-document restore payload (serialized `history.state` from step 7.3 +
     /// persisted scroll) or [`TraversalKind::Rebuild`]. Reads the **peeked target**
     /// entry (`entries[target_index]`), never the current entry — the cursor has
     /// not committed yet under peek-then-commit (both shells share this one
@@ -458,7 +458,7 @@ impl NavigationController {
     }
 
     /// Capture the current viewport scroll offset onto the **current** entry
-    /// **before** a traversal moves the cursor (WHATWG HTML §7.4.6.2 step 6.4.4
+    /// **before** a traversal moves the cursor (WHATWG HTML §7.4.6.2 step 7.4.4
     /// "restore persisted state" reads what leave captured). `Auto` mode only
     /// (the `Manual`-mode suppression is `#11-history-scroll-restoration-manual-mode`).
     pub fn set_current_scroll(&mut self, pos: (f64, f64)) {
@@ -490,8 +490,8 @@ impl Default for NavigationController {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TraversalKind {
     /// A **same-document** traversal (the target entry is in the current
-    /// document): restore its serialized `history.state` (step 6.3, `state`) and
-    /// persisted scroll (step 6.4.4, `scroll`) and fire popstate in place — no
+    /// document): restore its serialized `history.state` (step 7.3, `state`) and
+    /// persisted scroll (step 7.4.4, `scroll`) and fire popstate in place — no
     /// rebuild. State bytes and saved scroll position are independently optional.
     SameDocument {
         /// `StructuredSerializeForStorage` bytes to restore, or `None` for null.

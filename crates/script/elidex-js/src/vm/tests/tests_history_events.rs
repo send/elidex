@@ -1,8 +1,8 @@
 //! `deliver_history_step_events` — the VM history-step UA event fire path
 //! (WHATWG HTML §7.4.6.2 "update document for history step application").
 //!
-//! popstate fires **synchronously** (step 6.4.3 "fire an event"); hashchange is
-//! **enqueued** as a task (step 6.4.5 "queue a global task on the DOM
+//! popstate fires **synchronously** (step 7.4.3 "fire an event"); hashchange is
+//! **enqueued** as a task (step 7.4.5 "queue a global task on the DOM
 //! manipulation task source"), so popstate is observed strictly before
 //! hashchange.
 //!
@@ -84,7 +84,7 @@ fn popstate_sync_then_hashchange_enqueued_in_order() {
     );
 
     // popstate fires SYNC and its microtask checkpoint completes strictly BEFORE
-    // the ENQUEUED hashchange task runs (§7.4.6.2 step 6.4.3 fire vs 6.4.5
+    // the ENQUEUED hashchange task runs (§7.4.6.2 step 7.4.3 fire vs 7.4.5
     // queue-a-task).
     assert_eq!(
         eval_string(&mut vm, "globalThis.order.join(',')"),
@@ -167,7 +167,7 @@ fn popstate_fires_without_hashchange_when_fragment_unchanged() {
 
     // Identical-via-href (`location.href = currentURL`): oldFrag == newFrag, so
     // the shell passes `hashchange: None` — popstate STILL fires (state=null),
-    // hashchange does NOT (§7.4.6.2 step 6.4.5 gates on the fragment differing).
+    // hashchange does NOT (§7.4.6.2 step 7.4.5 gates on the fragment differing).
     vm.inner.deliver_history_step_events(Some(None), None);
 
     assert_eq!(
@@ -215,7 +215,7 @@ fn traversal_popstate_fires_with_restored_state() {
     // 5c same-document TRAVERSAL to a pushState'd entry: the shell delivers the
     // entry's `StructuredSerializeForStorage` bytes (JSON-shortcut interim) as
     // `Some(Some(bytes))`. popstate fires with `StructuredDeserialize(bytes)`, and
-    // `history.state` is restored to it BEFORE the fire (§7.4.6.2 step 6.3 → 6.4.3)
+    // `history.state` is restored to it BEFORE the fire (§7.4.6.2 step 7.3 → 7.4.3)
     // — so a synchronous handler reads `history.state === popstate.state`.
     setup_bound_vm!(vm, session, dom, doc);
     vm.eval(
@@ -341,8 +341,8 @@ fn traversal_restores_pushed_state_round_trip() {
 #[test]
 fn fragment_nav_popstate_resets_history_state_to_null() {
     // A fragment nav fires popstate with state=null AND must reset the persistent
-    // `history.state` getter to null (§7.4.6.2 step 6.3 "restore the history
-    // object's state" before step 6.4.3 fire; §7.4.2.3.3 step 12.1 for push: "Set history's
+    // `history.state` getter to null (§7.4.6.2 step 7.3 "restore the history
+    // object's state" before step 7.4.3 fire; §7.4.2.3.3 step 12.1 for push: "Set history's
     // state to null"). Regression pin: without the restore, popstate.state is null
     // but `history.state` keeps the stale pre-nav `pushState` value.
     setup_bound_vm!(vm, session, dom, doc);
@@ -384,7 +384,7 @@ fn fragment_nav_popstate_resets_history_state_to_null() {
 fn seed_history_state_restores_without_firing_popstate() {
     // The CROSS-document-traversal seed (J5/J6): `seed_history_state` restores
     // `history.state` from the target entry's bytes WITHOUT firing popstate (the
-    // rebuilt document is `documentIsNew=true`, so §7.4.6.2 step 6.4 is skipped) —
+    // rebuilt document is `documentIsNew=true`, so §7.4.6.2 step 7.4 is skipped) —
     // distinct from `deliver_history_step_events`, which fires. A fresh document's
     // initial script reads the restored state; no popstate handler runs.
     setup_bound_vm!(vm, session, dom, doc);

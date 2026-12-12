@@ -226,7 +226,7 @@ pub trait DrainHost {
     /// moment `navigate` runs**, and the ONLY thing that sets that value is §7.4.6.1
     /// *Updating the traversable* **step 8.4** (*"Set the ongoing navigation for
     /// navigable to "traversal"."*), inside the APPLY; three sites reset it to null
-    /// (the same-document branch — *apply the history step* step 14.10.1, inside the
+    /// (the same-document branch — *apply the history step* step 14.11.1, inside the
     /// step-14 *"While completedChangeJobs does not equal totalChangeJobs"* loop; the
     /// pageswap/unload branch — *deactivate a document for a cross-document
     /// navigation* step 5.2, which **precedes** the `pageswap` fire because 5.1 only
@@ -237,7 +237,7 @@ pub trait DrainHost {
     /// §7.4.3's **enqueue** sets nothing. So the spec's blocking window is strictly
     /// *during the apply*: a `location.*` issued BEFORE it —
     /// `history.back(); location.assign('/b')` in one handler — never meets step
-    /// 19's condition, **whether or not the queued traversal later applies**. elidex
+    /// 20's condition, **whether or not the queued traversal later applies**. elidex
     /// suppresses from **enqueue** time instead, a strict superset of the spec's
     /// window.
     ///
@@ -247,7 +247,7 @@ pub trait DrainHost {
     /// unbroken from enqueue through the apply, so it contains the spec's
     /// during-the-apply window. Under the planned task-queued apply
     /// (`#11-session-history-task-queue-model`) the apply may yield — a nav issued
-    /// *during* a yielded apply would be step-20-ignored by the spec while elidex,
+    /// during a yield could reach step 20 while the traversal flag is set. elidex,
     /// which re-derives `suppress` per drain from
     /// [`has_pending_traversal`](TraversalQueue::has_pending_traversal) `||`
     /// [`is_applying`](TraversalQueue::is_applying), may or may not still be
