@@ -103,12 +103,7 @@ pub(crate) fn attach_derived(dom: &mut EcsDom, entity: Entity) {
             return; // not an element
         };
         let attrs = world.get::<&Attributes>(entity);
-        // Both parser producers still supply scalar attribute values.
-        let is_value = attrs
-            .as_ref()
-            .ok()
-            .and_then(|a| a.get("is"))
-            .and_then(elidex_plugin::DomString::as_scalar);
+        let is_value = attrs.as_ref().ok().and_then(|a| a.get("is"));
         let empty = Attributes::default();
         let attrs_ref = attrs.as_deref().unwrap_or(&empty);
         elidex_custom_elements::derive_created_element_components(

@@ -379,3 +379,22 @@ fn attribute_handler_prebind_and_dynamic_sources_preserve_units() {
     assert_eq!(entry(&dom, button, "click"), Entry::NoSource);
     assert_eq!(dom.get_attribute(button, "onclick"), None);
 }
+
+#[test]
+fn recovered_attribute_handler_retains_pending_source() {
+    use elidex_plugin::DomString;
+    let (mut dom, host, _) = live_page(compat());
+    let html = DomString::from_units(
+        "<button onclick=\"'"
+            .encode_utf16()
+            .chain([0xd800])
+            .chain("'\"></button>".encode_utf16())
+            .collect(),
+    );
+    crate::apply_set_inner_html(&mut dom, host, &html, crate::SetInnerHtmlOptions::default())
+        .unwrap();
+    let button = dom.children(host)[0];
+    let source = DomString::from_units(vec![39, 0xd800, 39]);
+    assert_eq!(entry(&dom, button, "click"), Entry::Raw(source.clone()));
+    assert_eq!(dom.get_attribute(button, "onclick"), Some(source));
+}

@@ -187,7 +187,7 @@ impl DomApiHandler for CreateElement {
         // null` (mutually exclusive with `is` by the flatten step
         // 3.2.1 conflict, so one positional slot carries both).
         let is_value = match args.get(1) {
-            Some(JsValue::String(s)) => Some(s.to_scalar()),
+            Some(JsValue::String(s)) => Some(s),
             _ => None,
         };
         let null_registry = matches!(args.get(1), Some(JsValue::Null));
@@ -221,7 +221,7 @@ impl DomApiHandler for CreateElement {
         let components = elidex_custom_elements::derive_created_element_components(
             &local_name,
             elidex_ecs::Namespace::Html,
-            is_value.as_deref(),
+            is_value,
             &Attributes::default(),
         );
         let mut ce_state = components.custom_element_state;

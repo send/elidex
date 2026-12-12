@@ -3,6 +3,7 @@
 //! "create an element" step 6.3).
 
 use elidex_ecs::Namespace;
+use elidex_plugin::DomString;
 
 use crate::validation::is_valid_custom_element_name;
 
@@ -33,7 +34,7 @@ pub struct CustomElementState {
     /// The custom element definition name the upgrade machinery keys
     /// on: the local name for autonomous custom elements, the *is*
     /// value for customized built-ins.
-    pub definition_name: String,
+    pub definition_name: DomString,
     /// The element's *is value* slot (DOM §4.9 "create an element" —
     /// set from `ElementCreationOptions.is` / the parse-time `is`
     /// content attribute, immutable thereafter). Kept SEPARATE from
@@ -42,7 +43,7 @@ pub struct CustomElementState {
     /// definition on the tag, but HTML §13.3 serialization must still
     /// emit the is value), and an is value equal to the local name is
     /// still non-null and must serialize.
-    pub is_value: Option<String>,
+    pub is_value: Option<DomString>,
     /// The element's custom element registry association. `Null`
     /// excludes the element from every upgrade path; clones propagate
     /// it (DOM §4.4 "clone a single node" passes the source's
@@ -80,7 +81,7 @@ pub enum RegistryAssociation {
 impl CustomElementState {
     /// Create a new state in `Undefined` (awaiting upgrade).
     #[must_use]
-    pub fn undefined(name: impl Into<String>) -> Self {
+    pub fn undefined(name: impl Into<DomString>) -> Self {
         Self {
             state: CEState::Undefined,
             definition_name: name.into(),
@@ -91,7 +92,7 @@ impl CustomElementState {
 
     /// Create a new state in `Custom` (fully upgraded).
     #[must_use]
-    pub fn custom(name: impl Into<String>) -> Self {
+    pub fn custom(name: impl Into<DomString>) -> Self {
         Self {
             state: CEState::Custom,
             definition_name: name.into(),
@@ -106,8 +107,15 @@ impl CustomElementState {
     /// or coexists with a valid autonomous tag (the slot is
     /// independent of which name keys the upgrade).
     #[must_use]
-    pub fn is_value(&self) -> Option<&str> {
-        self.is_value.as_deref()
+    pub fn is_value(&self) -> Option<&DomString> {
+        self.is_value.as_ref()
+    }
+
+    /// Registry keys are scalar. A non-scalar candidate still has a
+    /// creation-time is value, but cannot match a definition.
+    #[must_use]
+    pub fn registry_key(&self) -> Option<&str> {
+        self.definition_name.as_scalar()
     }
 
     /// The canonical creation-time custom-element-state derivation,
@@ -142,7 +150,7 @@ impl CustomElementState {
     #[must_use]
     pub fn for_created_element(
         local_name: &str,
-        is_value: Option<&str>,
+        is_value: Option<&DomString>,
         namespace: Namespace,
     ) -> Option<Self> {
         if namespace != Namespace::Html {
@@ -154,15 +162,15 @@ impl CustomElementState {
             // it independently; HTML §13.3 serializes it).
             return Some(Self {
                 state: CEState::Undefined,
-                definition_name: local_name.to_string(),
-                is_value: is_value.map(str::to_string),
+                definition_name: local_name.into(),
+                is_value: is_value.cloned(),
                 registry: RegistryAssociation::Document,
             });
         }
         is_value.map(|is| Self {
             state: CEState::Undefined,
-            definition_name: is.to_string(),
-            is_value: Some(is.to_string()),
+            definition_name: is.clone(),
+            is_value: Some(is.clone()),
             registry: RegistryAssociation::Document,
         })
     }
@@ -182,8 +190,12 @@ mod tests {
 
     #[test]
     fn for_created_element_customized_builtin_valid_is() {
-        let ce = CustomElementState::for_created_element("button", Some("my-btn"), Namespace::Html)
-            .expect("non-null is marks Undefined");
+        let ce = CustomElementState::for_created_element(
+            "button",
+            Some(&"my-btn".into()),
+            Namespace::Html,
+        )
+        .expect("non-null is marks Undefined");
         assert_eq!(ce.definition_name, "my-btn");
     }
 
@@ -192,9 +204,12 @@ mod tests {
         // DOM §4.9 "create an element" step 6.3 requires only that
         // `is` be non-null — validity is NOT a condition. The element
         // simply never upgrades (define() rejects invalid names).
-        let ce =
-            CustomElementState::for_created_element("button", Some("notvalid"), Namespace::Html)
-                .expect("invalid but non-null is still marks Undefined");
+        let ce = CustomElementState::for_created_element(
+            "button",
+            Some(&"notvalid".into()),
+            Namespace::Html,
+        )
+        .expect("invalid but non-null is still marks Undefined");
         assert_eq!(ce.state, CEState::Undefined);
         assert_eq!(ce.definition_name, "notvalid");
     }
@@ -205,10 +220,12 @@ mod tests {
             CustomElementState::for_created_element("my-foo", None, Namespace::Svg).is_none(),
             "custom element names are HTML-namespace-scoped"
         );
-        assert!(
-            CustomElementState::for_created_element("circle", Some("my-x"), Namespace::Svg)
-                .is_none()
-        );
+        assert!(CustomElementState::for_created_element(
+            "circle",
+            Some(&"my-x".into()),
+            Namespace::Svg
+        )
+        .is_none());
     }
 
     #[test]
@@ -221,11 +238,14 @@ mod tests {
         // Autonomous branch keys the definition on the tag itself,
         // while the non-null is value is retained in its own slot
         // (DOM §4.9 sets the is value independently of step 6.3).
-        let ce =
-            CustomElementState::for_created_element("my-el", Some("my-other"), Namespace::Html)
-                .expect("valid local name marks autonomous");
+        let ce = CustomElementState::for_created_element(
+            "my-el",
+            Some(&"my-other".into()),
+            Namespace::Html,
+        )
+        .expect("valid local name marks autonomous");
         assert_eq!(ce.definition_name, "my-el");
-        assert_eq!(ce.is_value(), Some("my-other"));
+        assert_eq!(ce.is_value(), Some(&"my-other".into()));
     }
 
     #[test]
@@ -233,8 +253,12 @@ mod tests {
         // `createElement("button", {is: "button"})`: the is value is
         // non-null regardless of equality with the local name — HTML
         // §13.3 must serialize it, so the slot must record it.
-        let ce = CustomElementState::for_created_element("button", Some("button"), Namespace::Html)
-            .expect("non-null is marks Undefined");
-        assert_eq!(ce.is_value(), Some("button"));
+        let ce = CustomElementState::for_created_element(
+            "button",
+            Some(&"button".into()),
+            Namespace::Html,
+        )
+        .expect("non-null is marks Undefined");
+        assert_eq!(ce.is_value(), Some(&"button".into()));
     }
 }

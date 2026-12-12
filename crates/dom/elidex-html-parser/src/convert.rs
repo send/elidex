@@ -236,21 +236,12 @@ fn build_element_data(
     };
     let mut attributes = Attributes::default();
     let attrs = attrs.borrow();
-    let mut spellings = std::collections::HashMap::new();
+    // Decode each completed field after tokenizer duplicate removal and
+    // foreign adjustment. The ECS still stores only the local name.
     for attr in attrs.iter() {
-        let local = transport.project(attr.name.local.as_str());
-        if transport == Transport::Escaped {
-            // PM 1396 scalar fallback: keep the first spelling per projected
-            // qualified name before the existing local-only last-write step.
-            let key = (&attr.name.ns, &attr.name.prefix, local.clone());
-            let first = spellings.entry(key).or_insert(&attr.name.local);
-            if *first != &attr.name.local {
-                continue;
-            }
-        }
         attributes.set(
-            local.into_owned(),
-            transport.project(&attr.value).into_owned(),
+            transport.text(attr.name.local.as_str()),
+            transport.text(&attr.value),
         );
     }
     Some((tag, namespace, attributes))

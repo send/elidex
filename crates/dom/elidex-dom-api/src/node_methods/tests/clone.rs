@@ -540,7 +540,7 @@ fn clone_node_resets_failed_state_to_undefined() {
             el,
             CustomElementState {
                 state: CEState::Failed,
-                definition_name: "my-x".to_string(),
+                definition_name: "my-x".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Document,
             },
@@ -642,7 +642,7 @@ fn clone_propagates_null_registry_association() {
             el,
             CustomElementState {
                 state: CEState::Undefined,
-                definition_name: "x-nullclone".to_string(),
+                definition_name: "x-nullclone".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Null,
             },

@@ -58,12 +58,10 @@ pub fn prepare_upgrade(
     registry: &CustomElementRegistry,
     entity: Entity,
 ) -> UpgradeResolution {
-    let (definition_name, current_state, registry_assoc) =
-        match dom.world().get::<&CustomElementState>(entity) {
-            Ok(state) => (state.definition_name.clone(), state.state, state.registry),
-            Err(_) => return UpgradeResolution::Skip,
-        };
-    if matches!(current_state, CEState::Custom | CEState::Failed) {
+    let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
+        return UpgradeResolution::Skip;
+    };
+    if matches!(state.state, CEState::Custom | CEState::Failed) {
         return UpgradeResolution::Skip;
     }
     // A null-registry element is outside every registry — DOM §4.9:
@@ -72,10 +70,10 @@ pub fn prepare_upgrade(
     // customElements.upgrade(), clone) may resolve a definition for
     // it. Gated here defensively so every caller of the upgrade
     // machinery inherits the rule.
-    if matches!(registry_assoc, crate::RegistryAssociation::Null) {
+    if matches!(state.registry, crate::RegistryAssociation::Null) {
         return UpgradeResolution::Skip;
     }
-    let Some(def) = registry.get(&definition_name) else {
+    let Some(def) = state.registry_key().and_then(|key| registry.get(key)) else {
         return UpgradeResolution::Skip;
     };
     // Reject a mismatched `is=` candidate the parser legitimately marked
@@ -149,7 +147,9 @@ pub(crate) fn apply_clone_creation_ce_semantics(
             let Ok(tag) = dom.world().get::<&TagType>(entity) else {
                 continue;
             };
-            crate::sync_autonomous_definition_matches(registry, &state.definition_name, &tag.0)
+            state
+                .registry_key()
+                .is_some_and(|key| crate::sync_autonomous_definition_matches(registry, key, &tag.0))
         };
         if autonomous {
             if let Ok(mut state) = dom.world_mut().get::<&mut CustomElementState>(entity) {
@@ -332,8 +332,12 @@ mod clone_creation_pass_tests {
         dom.world_mut()
             .insert_one(
                 el,
-                CustomElementState::for_created_element(tag, is, elidex_ecs::Namespace::Html)
-                    .unwrap(),
+                CustomElementState::for_created_element(
+                    tag,
+                    is.map(DomString::from).as_ref(),
+                    elidex_ecs::Namespace::Html,
+                )
+                .unwrap(),
             )
             .unwrap();
         el
@@ -356,7 +360,7 @@ mod clone_creation_pass_tests {
             apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
         assert!(candidates.is_empty());
         let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(state.is_value(), Some("other-el"));
+        assert_eq!(state.is_value(), Some(&"other-el".into()));
     }
 
     #[test]
@@ -469,7 +473,11 @@ mod clone_creation_pass_tests {
             apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
         assert_eq!(candidates, vec![el]);
         let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(state.is_value(), Some("my-btn"), "built-in branch keeps is");
+        assert_eq!(
+            state.is_value(),
+            Some(&"my-btn".into()),
+            "built-in branch keeps is"
+        );
     }
 
     #[test]
@@ -481,7 +489,7 @@ mod clone_creation_pass_tests {
             apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
         assert!(candidates.is_empty(), "no definition → no reaction");
         let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(state.is_value(), Some("other-el"));
+        assert_eq!(state.is_value(), Some(&"other-el".into()));
     }
 
     #[test]
@@ -507,6 +515,6 @@ mod clone_creation_pass_tests {
             apply_clone_creation_ce_semantics(&mut dom, &registry, el, CloneScope::Subtree);
         assert!(candidates.is_empty());
         let state = dom.world().get::<&CustomElementState>(el).unwrap();
-        assert_eq!(state.is_value(), Some("other-el"));
+        assert_eq!(state.is_value(), Some(&"other-el".into()));
     }
 }

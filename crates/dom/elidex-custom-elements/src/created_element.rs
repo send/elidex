@@ -56,7 +56,7 @@ pub struct CreatedElementComponents {
 pub fn derive_created_element_components(
     local_name: &str,
     namespace: Namespace,
-    is_value: Option<&str>,
+    is_value: Option<&elidex_plugin::DomString>,
     attrs: &Attributes,
 ) -> CreatedElementComponents {
     // Both components are HTML-namespace-scoped; bail early for foreign
@@ -113,7 +113,7 @@ mod tests {
         let c = derive_created_element_components(
             "p",
             Namespace::Html,
-            Some("my-p"),
+            Some(&"my-p".into()),
             &Attributes::default(),
         );
         assert!(

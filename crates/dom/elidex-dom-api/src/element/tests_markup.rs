@@ -134,7 +134,7 @@ fn serialize_emits_is_for_customized_builtin_without_attr() {
             button,
             elidex_custom_elements::CustomElementState::for_created_element(
                 "button",
-                Some("my-btn"),
+                Some(&"my-btn".into()),
                 elidex_ecs::Namespace::Html,
             )
             .unwrap(),
@@ -192,7 +192,7 @@ fn serialize_escapes_synthetic_is_value() {
             button,
             elidex_custom_elements::CustomElementState::for_created_element(
                 "button",
-                Some(r#"x" onclick="evil"#),
+                Some(&r#"x" onclick="evil"#.into()),
                 elidex_ecs::Namespace::Html,
             )
             .unwrap(),
@@ -219,7 +219,7 @@ fn serialize_emits_is_for_autonomous_element_with_is_value() {
             el,
             elidex_custom_elements::CustomElementState::for_created_element(
                 "my-el",
-                Some("my-other"),
+                Some(&"my-other".into()),
                 elidex_ecs::Namespace::Html,
             )
             .unwrap(),
@@ -241,7 +241,7 @@ fn serialize_emits_is_equal_to_local_name() {
             el,
             elidex_custom_elements::CustomElementState::for_created_element(
                 "button",
-                Some("button"),
+                Some(&"button".into()),
                 elidex_ecs::Namespace::Html,
             )
             .unwrap(),

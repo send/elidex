@@ -432,7 +432,7 @@ fn serialize_node(
             if let Some(is_value) = ce.is_value() {
                 if !dom.has_attribute(entity, "is") {
                     html.extend(" is=\"".encode_utf16());
-                    escape_attr(html, is_value.encode_utf16());
+                    escape_attr(html, is_value.units());
                     html.push(u16::from(b'"'));
                 }
             }

@@ -162,23 +162,22 @@ fn invoke_callback(
     let Some(host) = ctx.host_if_bound() else {
         return;
     };
-    let (definition_name, is_custom) =
-        match host.dom_shared().world().get::<&CustomElementState>(entity) {
-            Ok(state) => (
-                state.definition_name.clone(),
-                matches!(state.state, elidex_custom_elements::CEState::Custom),
-            ),
-            Err(_) => return,
-        };
-    if !is_custom {
-        return;
-    }
     let constructor_id_u64 = {
+        let dom = host.dom_shared();
+        let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
+            return;
+        };
+        if !matches!(state.state, elidex_custom_elements::CEState::Custom) {
+            return;
+        }
+        let Some(key) = state.registry_key() else {
+            return;
+        };
         let registry = host
             .ce_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match registry.get(&definition_name) {
+        match registry.get(key) {
             Some(def) => def.constructor_id,
             None => return,
         }
