@@ -33,14 +33,17 @@ impl VmInner {
 ///
 /// Binding-level checks: missing `value` → sync `TypeError`,
 /// non-empty `options.transfer` → sync `DataCloneError`
-/// (transferable objects are deferred to Phase 3; a non-empty list
-/// is therefore never satisfiable).
+/// (the VM supports no transferable — a VM-defined restriction against
+/// HTML §2.7.8 StructuredSerializeWithTransfer step 2, which admits a
+/// non-empty list; receivers `#11-messageport-transfer` and
+/// `#11-offscreen-canvas-worker-transfer`; a non-empty list is therefore
+/// never satisfiable).
 ///
 /// All post-binding failures (unsupported `ObjectKind` inside
 /// `value`) throw `DOMException("DataCloneError")` synchronously —
 /// structuredClone is itself synchronous (no Promise wrapping), so
 /// the error surface is the standard throw path.
-pub(super) fn native_structured_clone(
+fn native_structured_clone(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
@@ -52,9 +55,9 @@ pub(super) fn native_structured_clone(
     };
 
     // `options.transfer` validation — `undefined` / missing is the
-    // only pass through path in Phase 2.  Empty array is also OK.
-    // Any other truthy object triggers DataCloneError (transferable
-    // semantics not yet wired).
+    // only pass through path (VM-defined: no transferable is supported).
+    // Empty array is also OK.  Any other truthy object triggers
+    // DataCloneError.
     let options = args.get(1).copied().unwrap_or(JsValue::Undefined);
     validate_transfer(ctx, options)?;
 
@@ -86,8 +89,9 @@ fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<()
 /// Validate a transfer-list argument as a WebIDL
 /// `sequence<object>` that resolves to an empty list.
 ///
-/// Phase 2 restriction: real transferable objects are not yet
-/// supported, so a non-empty list throws `DataCloneError`.  A
+/// VM-defined restriction: the VM supports no transferable (receivers
+/// `#11-messageport-transfer`, `#11-offscreen-canvas-worker-transfer`), so
+/// a non-empty list throws `DataCloneError`.  A
 /// non-iterable Object (e.g. a plain `{}`, or an Object whose
 /// `@@iterator` is undefined) throws `TypeError` per WebIDL §3.2.21
 /// step 3, mirroring the TypeError thrown for non-Object
@@ -133,8 +137,8 @@ pub(super) fn ensure_empty_transfer_list(
                 }
             };
             // Invoke the iterator and probe just the first `next()`.
-            // Empty iterable → OK; non-empty → DataCloneError (Phase
-            // 2 does not support transferables).
+            // Empty iterable → OK; non-empty → DataCloneError (VM-defined:
+            // no transferable is supported).
             let iter = ctx.vm.call_value(iter_fn, transfer, &[])?;
             if !matches!(iter, JsValue::Object(_)) {
                 return Err(VmError::type_error(format!(
@@ -157,7 +161,7 @@ pub(super) fn ensure_empty_transfer_list(
                 // Non-empty iteration is an abrupt completion
                 // from OUR loop body (not the iterator
                 // itself), so `IteratorClose` must run before
-                // surfacing the Phase 2 limitation (§7.4.11
+                // surfacing the no-transferable restriction (§7.4.11
                 // IteratorClose).  A `.return()` throw takes
                 // precedence over the triggering abrupt.
                 if let Some(close_err) = ctx.vm.iter_close(iter).err() {

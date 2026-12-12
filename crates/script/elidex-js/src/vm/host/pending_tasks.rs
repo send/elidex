@@ -5,7 +5,7 @@
 //! the single JavaScript realm that Phase 2 supports.  The only
 //! producer currently implemented is `Window::postMessage`; future
 //! producers include `Worker.postMessage`, `MessageChannel` /
-//! `MessagePort`, `BroadcastChannel`, and `fetch()` once the async
+//! `MessagePort` (`#11-messageport-transfer`), `BroadcastChannel`, and `fetch()` once the async
 //! refactor lands.  A task is drained at the end of every top-level
 //! [`super::super::VmInner::eval`] — after the script's stack
 //! unwinds, after all microtasks have been flushed, matching the
@@ -420,7 +420,7 @@ fn dispatch_post_message(
     // step 8.7 sets the message event's source to it. The same-window producer
     // supplies its window here. A missing source ID yields null (VM-defined).
     // `ports` is a fresh empty
-    // Array until MessagePort lands (plan §Deferred #16);
+    // Array until MessagePort lands (`#11-messageport-transfer`);
     // allocating per dispatch keeps identity fresh per event,
     // since each MessageEvent has its own ports FrozenArray.  Allocate the Array BEFORE
     // `define_with_precomputed_shape` so the slot vec already has

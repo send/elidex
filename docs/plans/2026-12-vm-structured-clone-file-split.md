@@ -397,7 +397,7 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   step 1 throws a TypeError for every non-Object, `null` included, and §3.2.17 step 4.1.4 hands a `null` member to
   it; `ensure_empty_transfer_list` (base `:970`) returns `Ok(())` for `null`, so `structuredClone(1, {transfer: null})`
   returns 1 and `postMessage`'s `null` transfer (via `pending_tasks.rs:661`) is accepted. Not Pc's (Pc removes the
-  `IteratorClose`, not a conversion branch) and not S1's (S1 is comments and visibility). Owner VM P4; Trigger: F's
+  `IteratorClose`, not a conversion branch) and not S1's (S1 is comments and visibility). Owner VM P4; Re-eval-date 2027-01-15 (PM 1818); Trigger: F's
   landing (the site is then `B`); a red test on both entry points comes first. Registered by the PM (Q9).
 
 ## §8. PM answers (PM 1765, 2026-12-12), and round-2 questions

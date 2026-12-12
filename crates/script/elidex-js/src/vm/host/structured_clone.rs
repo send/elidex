@@ -1,12 +1,14 @@
-//! HTML §2.7.11 `structuredClone(value, options?)`. For an empty transfer list,
-//! the VM combines StructuredSerialize (§2.7.5) and StructuredDeserialize
-//! (§2.7.7) in a single recursive pass.
+//! The structured clone algorithm. For an empty transfer list, the VM fuses
+//! HTML §2.7.5 StructuredSerialize (which runs §2.7.4
+//! StructuredSerializeInternal) and §2.7.7 StructuredDeserialize into a single
+//! recursive pass ([`clone_value`]). The `structuredClone(value, options?)`
+//! global (HTML §2.7.11) and its WebIDL binding live in
+//! `super::structured_clone_binding`.
 //!
-//! Phase 2 is *same-realm* only — every produced object's prototype
-//! is the target realm's corresponding intrinsic (which here equals
-//! the source realm's, since there is exactly one realm).  Cross-
-//! realm / worker clone lands with the cross-window postMessage
-//! tranche (plan §Deferred #15 / PR5d).
+//! The clone is *same-realm* only (VM-defined) — every produced object's
+//! prototype is the target realm's corresponding intrinsic (which here equals
+//! the source realm's, since there is exactly one realm).  Cross-realm /
+//! worker clone is owned by `#11-history-state-structured-serialize-fidelity`.
 //!
 //! ## Algorithm
 //!
@@ -26,19 +28,30 @@
 //! (`vm.gc_enabled == false`) — intermediate allocations cannot be
 //! swept mid-clone and therefore do not need temp-root protection.
 //! A `debug_assert!` captures the precondition; when the GC safety
-//! token refactor lands (see `project_gc_safety_token.md`), the
+//! token refactor lands (`#11-vm-gc-safety-token`), the
 //! assert becomes a type-level proof.
 //!
 //! ## Deferred types
 //!
-//! - Date / Map / Set — VM not yet implemented (§Deferred #10).
-//! - TypedArray / DataView — PR5-typed-array (§Deferred #11).
-//! - File / FileList — §Deferred #12.
-//! - ImageData / ImageBitmap — §Deferred #13.
-//! - Transferable objects (MessagePort / OffscreenCanvas) — §Deferred
-//!   #14.  The `options.transfer` slot is therefore restricted to
-//!   `undefined` / `[]`; a non-empty transfer list throws
-//!   `DataCloneError` until the Phase 3 wiring lands.
+//! `Date` and `TypedArray` / `DataView` are implemented (see `classify`).
+//!
+//! - Map / Set — the VM has no `Map` / `Set`; receiver
+//!   `#11-vm-map-set-collections`.
+//! - File / FileList — defect: they are `[Serializable]` (File API §4 / §5;
+//!   HTML §2.7.1 Serializable objects) but `classify` maps them to
+//!   `Unclonable`; receiver `#11-file-filelist-serializable`.
+//! - ImageData — defect: it is `[Serializable]` (HTML §2.7.1 Serializable
+//!   objects) but the VM builds it as `ObjectKind::Ordinary`
+//!   (`canvas/image_data.rs`), so `structuredClone(imageData)` silently
+//!   yields a plain object; receiver `#11-imagedata-serializable`.
+//!   ImageBitmap: the VM has no ImageBitmap.
+//! - Transferable objects (HTML §2.7.2 Transferable objects) — MessagePort:
+//!   `#11-messageport-transfer`; OffscreenCanvas:
+//!   `#11-offscreen-canvas-worker-transfer`.  The VM supports no transferable
+//!   (VM-defined restriction against §2.7.8 StructuredSerializeWithTransfer
+//!   step 2, which admits a non-empty transfer list), so
+//!   `options.transfer` is restricted to `undefined` / `[]` and a non-empty
+//!   list throws `DataCloneError`.
 
 #![cfg(feature = "engine")]
 
@@ -67,7 +80,7 @@ use super::blob::BlobData;
 /// Panics if `vm.gc_enabled` is `true` — clone allocates without
 /// temp-rooting intermediates, which is safe only while the GC is
 /// disabled (the guarantee held by every native-function entry).
-pub(crate) fn clone_value(vm: &mut VmInner, input: JsValue) -> Result<JsValue, VmError> {
+pub(super) fn clone_value(vm: &mut VmInner, input: JsValue) -> Result<JsValue, VmError> {
     debug_assert!(
         !vm.gc_enabled,
         "clone_value requires gc_enabled == false (native-call invariant); allocations here are not temp-rooted",
@@ -383,11 +396,10 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::TreeWalker { .. } => CloneKind::Unclonable("TreeWalker"),
         ObjectKind::NodeIterator { .. } => CloneKind::Unclonable("NodeIterator"),
         ObjectKind::Selection => CloneKind::Unclonable("Selection"),
-        // D-14 `#11-file-api` — File API objects do not implement
-        // structured clone per spec.  FileReader is an EventTarget;
-        // File/FileList carry references to live Blob bytes that
-        // cross-realm clone would need to handle separately (defer
-        // to a future PR if cross-Worker File transfer surfaces).
+        // D-14 `#11-file-api` — File / FileList are `[Serializable]`
+        // (File API §4 / §5), so classifying them `Unclonable` is a defect
+        // against the spec; slot `#11-file-filelist-serializable`.
+        // FileReader is an EventTarget and is not serializable.
         ObjectKind::File => CloneKind::Unclonable("File"),
         ObjectKind::FileList => CloneKind::Unclonable("FileList"),
         ObjectKind::FileReader => CloneKind::Unclonable("FileReader"),
