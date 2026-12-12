@@ -115,15 +115,17 @@ fn form_rel_round_trip() {
 
 #[test]
 fn form_length_zero_when_no_listed_descendants() {
-    // Phase 7 made `form.length` live (mirrors `form.elements.length`
-    // backed by `CollectionFilter::FormControls`); a fresh form
-    // with no listed-element descendants reports 0.
+    // HTML §4.10.3 counts the members of form.elements. This fresh
+    // form has no associated controls. A zero count alone cannot
+    // establish that later mutations update the collection.
     let out = run("var f = document.createElement('form'); '' + f.length;");
     assert_eq!(out, "0");
 }
 
 #[test]
 fn form_elements_returns_collection() {
+    // A numeric length does not distinguish HTMLCollection from the
+    // required HTMLFormControlsCollection (§4.10.3, #11-tags-radionodelist).
     let out = run("var f = document.createElement('form'); \
          (f.elements != null && typeof f.elements.length === 'number') ? 'ok' : 'bad';");
     assert_eq!(out, "ok");
@@ -131,8 +133,7 @@ fn form_elements_returns_collection() {
 
 #[test]
 fn form_elements_is_same_object() {
-    // F5 regression — WebIDL `[SameObject]`: successive reads of
-    // `form.elements` return the same wrapper id.
+    // HTML §4.10.3 marks elements [SameObject]. This checks identity.
     let out = run("var f = document.createElement('form'); \
          (f.elements === f.elements) ? 'same' : 'diff';");
     assert_eq!(out, "same");
