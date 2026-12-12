@@ -316,26 +316,7 @@ impl<'d> TreeBuilder<'d> {
     /// §13.4 "the form element pointer": set the form element pointer to the nearest `form`
     /// element on the context element's inclusive ancestor chain, if any.
     fn set_fragment_form_pointer(&mut self, context: Entity) {
-        let mut node = Some(context);
-        while let Some(entity) = node {
-            // Form association is tree-scoped: do not cross a shadow boundary.
-            // `get_parent` returns a `ShadowRoot`'s host (shadow-inclusive
-            // ancestry, §13.4's form-pointer walk is the DOM ancestor chain), so
-            // stop at the shadow root — otherwise an outer light-DOM `<form>`
-            // would seed the pointer for a shadow-tree context and make an
-            // otherwise-valid `<form>` in the shadow fragment strict-reject.
-            if self.dom.is_shadow_root(entity) {
-                return;
-            }
-            // §13.4's form-pointer `form` reference is HTML-namespace-only, so a
-            // foreign element whose local name is `form` is not a form ancestor.
-            if self.dom.namespace_of(entity) == Namespace::Html && self.dom.has_tag(entity, "form")
-            {
-                self.state.form_pointer = Some(entity);
-                return;
-            }
-            node = self.dom.get_parent(entity);
-        }
+        self.state.form_pointer = crate::fragment_form_ancestor(self.dom, context);
     }
 
     /// Whether this parse was created for the §13.4 HTML fragment parsing

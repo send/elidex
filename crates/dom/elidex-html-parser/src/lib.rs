@@ -46,8 +46,16 @@ use markup5ever_rcdom::RcDom;
 /// Parse warnings are collected in [`ParseResult::errors`].
 #[must_use]
 pub fn parse_html(html: &str) -> ParseResult {
-    let rc_dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
+    let rc_dom = parse_document(RcDom::default(), decoded_options(true)).one(html);
     convert_document(rc_dom)
+}
+
+fn decoded_options(scripting_enabled: bool) -> ParseOpts {
+    let mut opts = ParseOpts::default();
+    // Byte-stream BOM handling precedes this entry. FEFF in decoded markup is data.
+    opts.tokenizer.discard_bom = false;
+    opts.tree_builder.scripting_enabled = scripting_enabled;
+    opts
 }
 
 /// Parse a conforming HTML5 document with the strict (Tier-1) backend.
@@ -116,15 +124,41 @@ pub fn parse_html_fragment_checked(
         elidex_ecs::Namespace::Html => ns!(html),
     };
     let context_name = QualName::new(None, context_ns, LocalName::from(local.as_str()));
-    let rc_dom = html5ever::parse_fragment(
-        RcDom::default(),
-        ParseOpts::default(),
-        context_name,
-        Vec::new(),
-        // §13.2.4.5 scripting flag: enabled by default (scriptingMode ≠
-        // Disabled), DISABLED for an inert parse (`DOMParser`) so `<noscript>`
-        // content parses as ordinary elements.
-        !opts.scripting_disabled,
+    let sink = RcDom::default();
+    let attrs = dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(context)
+        .map_or_else(
+            |_| Vec::new(),
+            |attrs| {
+                attrs
+                    .iter()
+                    .map(|(name, value)| html5ever::Attribute {
+                        name: QualName::new(None, ns!(), LocalName::from(name)),
+                        value: value.into(),
+                    })
+                    .collect()
+            },
+        );
+    let element = html5ever::tree_builder::create_element(&sink, context_name, attrs);
+    let form = elidex_html_parser_strict::fragment_form_ancestor(dom, context).map(|ancestor| {
+        if ancestor == context {
+            element.clone()
+        } else {
+            html5ever::tree_builder::create_element(
+                &sink,
+                QualName::new(None, ns!(html), LocalName::from("form")),
+                Vec::new(),
+            )
+        }
+    });
+    let scripting = !opts.scripting_disabled;
+    let rc_dom = html5ever::driver::parse_fragment_for_element(
+        sink,
+        decoded_options(scripting),
+        element,
+        scripting,
+        form,
     )
     .one(html);
 

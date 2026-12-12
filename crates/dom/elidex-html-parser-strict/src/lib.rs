@@ -121,6 +121,25 @@ pub fn parse_fragment_strict_checked(
     tree_builder::TreeBuilder::build_fragment(html, dom, context, opts)
 }
 
+/// HTML §13.4 initializes the fragment's form pointer from its ordinary ancestors.
+#[must_use]
+pub fn fragment_form_ancestor(
+    dom: &elidex_ecs::EcsDom,
+    context: elidex_ecs::Entity,
+) -> Option<elidex_ecs::Entity> {
+    let mut node = Some(context);
+    while let Some(entity) = node {
+        if dom.is_shadow_root(entity) {
+            break;
+        }
+        if dom.namespace_of(entity) == elidex_ecs::Namespace::Html && dom.has_tag(entity, "form") {
+            return Some(entity);
+        }
+        node = dom.get_parent(entity);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
