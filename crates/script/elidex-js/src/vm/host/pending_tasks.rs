@@ -658,7 +658,7 @@ fn coerce_to_string_or_default(
 }
 
 fn validate_transfer(ctx: &mut NativeContext<'_>, transfer: JsValue) -> Result<(), VmError> {
-    super::structured_clone::ensure_empty_transfer_list(
+    super::structured_clone_binding::ensure_empty_transfer_list(
         ctx,
         transfer,
         "Failed to execute 'postMessage' on 'Window'",
