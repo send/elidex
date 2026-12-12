@@ -1,5 +1,5 @@
 //! Explicit matrix interpolation (CSS Transforms 1 §11 and Transforms 2 §13).
-use super::mat4::lift;
+use super::mat4::{as_affine_2d, lift};
 use super::{
     decompose_2d, interpolate_decomposed, mul_4x4, recompose_2d, Decomposed2d, IDENTITY_4X4,
 };
@@ -19,11 +19,7 @@ impl MatrixPair {
     pub fn new(a: &TransformFunction, b: &TransformFunction) -> Option<Self> {
         let ma = matrix(a)?;
         let mb = matrix(b)?;
-        let affine = |m: &[f64; 16]| {
-            let v = [m[0], m[1], m[4], m[5], m[12], m[13]];
-            (lift(v) == *m).then_some(v)
-        };
-        if let (Some(x), Some(y)) = (affine(&ma), affine(&mb)) {
+        if let (Some(x), Some(y)) = (as_affine_2d(&ma), as_affine_2d(&mb)) {
             let output_3d = matches!(a, TransformFunction::Matrix3d(_))
                 || matches!(b, TransformFunction::Matrix3d(_));
             return Some(Self(Factors::Affine(

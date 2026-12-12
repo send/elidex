@@ -92,6 +92,81 @@ fn keyframes_rotation_axes_quarter_progress_and_endpoints() {
 }
 
 #[test]
+fn primitive_pairing_keeps_the_prefix_and_converts_only_the_suffix() {
+    use elidex_plugin::{transform_math::function_list_product, Size};
+    for (a, b) in [
+        ("translateX(0px)", "translateY(0px)"),
+        ("scaleX(1)", "scaleY(1)"),
+        ("scaleX(1)", "scaleZ(1)"),
+        ("translateZ(0px)", "translateY(0px)"),
+    ] {
+        let rule = format!("from {{transform:{a} rotate(0deg) scale(1)}} to {{transform:{b} rotate(720deg) skewX(0deg)}}");
+        let style = sample(&rule, 0.25);
+        assert_eq!(style.transform.len(), 3);
+        let matrix = function_list_product(&style.transform, Size::ZERO);
+        assert!((matrix[0] + 1.).abs() < 1e-12);
+    }
+    for (axis, expected_z) in [("1e-12", 1.), ("0", 0.)] {
+        let rotation = format!("rotate3d({axis},0,0,90deg)");
+        let rule = format!(
+            "from {{transform:translateX(0px) {rotation}}} to {{transform:scale(1) {rotation}}}"
+        );
+        for t in [0., 0.5, 1.] {
+            let style = sample_on(&rule, t, "animation-fill-mode:both");
+            let matrix = function_list_product(&style.transform, Size::ZERO);
+            assert!(
+                (matrix[6] - expected_z).abs() < 1e-12
+                    && (matrix[5] - (1. - expected_z)).abs() < 1e-12,
+                "{axis}, {t}: {matrix:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn primitive_pairing_percentages_resolve_against_the_reference_box() {
+    use elidex_plugin::{transform_math::function_list_product, Size};
+    for (a, b) in [
+        ("translateX(80%)", "translateY(40%)"),
+        ("translateY(40%)", "translateX(80%)"),
+    ] {
+        let style = sample(&format!("from {{transform:{a}}} to {{transform:{b}}}"), 0.5);
+        let matrix = function_list_product(&style.transform, Size::new(200., 100.));
+        assert_eq!([matrix[12], matrix[13]], [80., 20.]);
+    }
+}
+
+#[test]
+fn primitive_pairing_singular_keyframes_switch_the_whole_property() {
+    let singular = singular_matrices()[0].0;
+    let prefixed = format!("rotate(90deg) {singular}");
+    for (one, two) in [
+        ("none", singular),
+        ("rotate(0deg) scale(1)", prefixed.as_str()),
+    ] {
+        for (from, to) in [(one, two), (two, one)] {
+            let rule = format!("from {{transform:{from}}} to {{transform:{to}}}");
+            for (t, expected) in [(0.499, from), (0.5, to), (0.501, to)] {
+                let direct = build_pipeline_interactive(
+                    "<div></div>",
+                    &format!("div {{transform:{expected}}}"),
+                );
+                let id = direct.dom.query_by_tag("div")[0];
+                assert_eq!(
+                    sample(&rule, t).transform,
+                    direct
+                        .dom
+                        .world()
+                        .get::<&ComputedStyle>(id)
+                        .unwrap()
+                        .transform
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn singular_matrix_keyframes_switch_the_complete_value() {
     for (singular, coefficients) in singular_matrices() {
         let identity = "matrix(1,0,0,1,0,0)";
