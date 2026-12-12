@@ -418,6 +418,10 @@ fn pseudo_class_admission_discards_only_the_invalid_rule() {
         ("span:first-child:not(:x-unknown)", 2, CssColor::WHITE),
         (":x-unknown, span:first-child", 2, CssColor::WHITE),
         ("span.probe:x-unknown", 2, CssColor::WHITE),
+        ("span:only-of-type, :x-unknown", 2, CssColor::WHITE),
+        ("span:only-of-type:not(:x-unknown)", 2, CssColor::WHITE),
+        ("span:only-of-type", 3, CssColor::RED),
+        ("span:only-of-type:not(.absent)", 3, CssColor::RED),
         ("span:first-child", 3, CssColor::RED),
         ("span:first-child:not(.absent)", 3, CssColor::RED),
         ("span:first-child:not(.probe)", 3, CssColor::WHITE),
@@ -437,5 +441,45 @@ fn pseudo_class_admission_discards_only_the_invalid_rule() {
         assert_eq!(ss.rules.last().unwrap().selector_text.trim(), "span");
         assert_eq!(style.color, CssColor::BLUE, "{selector}");
         assert_eq!(style.background_color, background, "{selector}");
+    }
+}
+
+#[test]
+fn typed_endpoints_cascade_and_non_subject_compounds() {
+    let (mut dom, _root, _html, body) = build_simple_dom();
+    let mut attrs = Attributes::default();
+    attrs.set("class", "x");
+    let span = dom.create_element_ownerless_fixture("span", attrs);
+    assert!(dom.append_child(body, span));
+    let typed = "span:only-of-type {color:red}";
+    let class = "span.x {color:blue}";
+    let both = "span:first-of-type:last-of-type {color:red}";
+    for (css, expected) in [
+        (format!("{typed} {class}"), CssColor::BLUE),
+        (format!("{class} {typed}"), CssColor::RED),
+        (format!("{both} {typed} {class}"), CssColor::RED),
+    ] {
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+        assert_eq!(get_style(&dom, span).color, expected, "{css}");
+    }
+    let other = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let [left, right] = [span, other].map(|parent| {
+        let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(parent, child));
+        child
+    });
+    assert!(dom.append_child(body, other));
+    let sheet = parse_stylesheet(
+        "span:first-of-type > i { color: red } span:not(:first-of-type) > i { color: blue }",
+        Origin::Author,
+    );
+    for (first, last) in [(left, right), (right, left)] {
+        resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+        assert_eq!(get_style(&dom, first).color, CssColor::RED);
+        assert_eq!(get_style(&dom, last).color, CssColor::BLUE);
+        if first == left {
+            assert!(dom.insert_before(body, other, span));
+        }
     }
 }

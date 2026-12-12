@@ -228,6 +228,8 @@ fn pseudo_class_admission_through_script() {
         "span:first-child:not(:x-unknown)",
         ":x-unknown, span:first-child",
         "span.probe:x-unknown",
+        "span:only-of-type, :x-unknown",
+        "span:only-of-type:not(:x-unknown)",
     ] {
         for method in [
             "span.matches",
@@ -249,6 +251,8 @@ fn pseudo_class_admission_through_script() {
     }
     for (selector, matches) in [
         ("span:first-child", true),
+        ("span:only-of-type", true),
+        ("span:only-of-type:not(.absent)", true),
         ("span:first-child:not(.absent)", true),
         ("span:first-child:not(.probe)", false),
     ] {

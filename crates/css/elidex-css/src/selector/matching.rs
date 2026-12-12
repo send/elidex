@@ -4,7 +4,7 @@ use elidex_ecs::{
     Attributes, EcsDom, ElementState, Entity, NodeKind, ShadowRoot, TagType, TextContent,
 };
 
-use super::traverse::{is_root_element, prev_element_sibling};
+use super::traverse::{is_root_element, is_type_endpoint, prev_element_sibling};
 use super::types::{AttributeMatcher, PseudoClass, SelectorComponent};
 
 /// Recursive right-to-left selector matching.
@@ -195,6 +195,12 @@ fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool
             dom.is_element(entity)
                 && dom.prev_element_sibling(entity).is_none()
                 && dom.next_element_sibling(entity).is_none()
+        }
+        PseudoClass::FirstOfType => is_type_endpoint(dom, entity, EcsDom::prev_element_sibling),
+        PseudoClass::LastOfType => is_type_endpoint(dom, entity, EcsDom::next_element_sibling),
+        PseudoClass::OnlyOfType => {
+            is_type_endpoint(dom, entity, EcsDom::prev_element_sibling)
+                && is_type_endpoint(dom, entity, EcsDom::next_element_sibling)
         }
         PseudoClass::Empty => matches_empty(entity, dom),
         PseudoClass::Hover => has_state(ElementState::HOVER),

@@ -29,3 +29,28 @@ pub(super) fn is_root_element(entity: Entity, dom: &EcsDom) -> bool {
             .get_parent(entity)
             .is_some_and(|p| dom.world().get::<&TagType>(p).is_err())
 }
+
+/// Selectors 4 §13.4 compares elements by namespace and local name.
+/// Walk physical siblings strictly before or after the subject. Keep the
+/// stored spelling intact, including case and colons in foreign names.
+pub(super) fn is_type_endpoint(
+    dom: &EcsDom,
+    entity: Entity,
+    mut step: impl FnMut(&EcsDom, Entity) -> Option<Entity>,
+) -> bool {
+    if !dom.is_element(entity) {
+        return false;
+    }
+    dom.with_tag_name(entity, |name| {
+        let Some(name) = name else { return false };
+        let namespace = dom.namespace_of(entity);
+        let mut current = entity;
+        while let Some(sibling) = step(dom, current) {
+            if dom.namespace_of(sibling) == namespace && dom.has_tag(sibling, name) {
+                return false;
+            }
+            current = sibling;
+        }
+        true
+    })
+}
