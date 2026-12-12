@@ -49,6 +49,7 @@ pub use value_mode::{ValueMode, ValueSetAction};
 // root so unqualified and `crate::compile_pattern_regex` paths keep resolving
 // after the `reflect` split.
 pub(crate) use reflect::compile_pattern_regex;
+use reflect::integer_input;
 
 use elidex_ecs::Attributes;
 use elidex_plugin::DomString;
@@ -502,12 +503,6 @@ impl Default for FormControlState {
     }
 }
 
-// An isolated unit cannot match any of these keywords or integers.
-// Only use where missing and invalid input select the same default.
-fn grammar_input<'a>(attrs: &'a Attributes, key: &str) -> Option<&'a str> {
-    attrs.get(key)?.as_scalar()
-}
-
 impl FormControlState {
     /// Update the cached `char_count` from the current value.
     pub fn update_char_count(&mut self) {
@@ -872,8 +867,11 @@ impl FormControlState {
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr("input", grammar_input(attrs, "type"))
-            .unwrap_or(FormControlKind::TextInput);
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "input",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::TextInput);
         let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
         // The regex backend accepts scalar text. Keep this projection local
@@ -889,7 +887,7 @@ impl FormControlState {
             value,
             checked,
             default_checked: checked,
-            size: input_visible_size(grammar_input(attrs, "size")),
+            size: input_visible_size(integer_input(attrs, "size").as_deref()),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
             placeholder: attrs
@@ -898,8 +896,8 @@ impl FormControlState {
                 .unwrap_or_default(),
             name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(grammar_input(attrs, "minlength")),
-            maxlength: parse_nonnegative_integer(grammar_input(attrs, "maxlength")),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
             pattern,
             form_owner: attrs.get("form").cloned(),
@@ -937,8 +935,11 @@ impl FormControlState {
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr("button", grammar_input(attrs, "type"))
-            .unwrap_or(FormControlKind::SubmitButton);
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "button",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::SubmitButton);
         Self {
             kind,
             value: attrs.get("value").cloned().unwrap_or_default(),
@@ -960,12 +961,12 @@ impl FormControlState {
                 .get("placeholder")
                 .map(|v| v.to_scalar().into_owned())
                 .unwrap_or_default(),
-            rows: parse_positive_with_fallback(grammar_input(attrs, "rows"), 2),
-            cols: parse_positive_with_fallback(grammar_input(attrs, "cols"), 20),
+            rows: parse_positive_with_fallback(integer_input(attrs, "rows").as_deref(), 2),
+            cols: parse_positive_with_fallback(integer_input(attrs, "cols").as_deref(), 20),
             name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(grammar_input(attrs, "minlength")),
-            maxlength: parse_nonnegative_integer(grammar_input(attrs, "maxlength")),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             ..Self::default()
         }
     }
@@ -974,8 +975,7 @@ impl FormControlState {
     fn from_select_element(attrs: &Attributes) -> Self {
         let multiple = attrs.contains("multiple");
         // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
-        // display size defaults to 4 with multiple and 1 otherwise. Rust parsing
-        // below also rejects " 3" (#11-form-numeric-attr-html-integer-parsing).
+        // display size defaults to 4 with multiple and 1 otherwise.
         let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
@@ -983,8 +983,9 @@ impl FormControlState {
             name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
             multiple,
-            size: grammar_input(attrs, "size")
-                .and_then(|v| v.parse().ok())
+            size: integer_input(attrs, "size")
+                .as_deref()
+                .and_then(elidex_plugin::html_integer::parse_html_u32)
                 .unwrap_or(default_size),
             ..Self::default()
         }

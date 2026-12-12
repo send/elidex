@@ -509,7 +509,8 @@ fn positive_long_get(
     let v = parse_positive_with_fallback(
         attr_value
             .as_ref()
-            .and_then(elidex_plugin::DomString::as_scalar),
+            .map(elidex_plugin::DomString::to_scalar)
+            .as_deref(),
         default,
     );
     Ok(JsValue::Number(f64::from(v)))

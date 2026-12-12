@@ -672,7 +672,7 @@ fn long_get_with_default(
         .host()
         .dom()
         .get_attribute(entity, attr)
-        .and_then(|s| s.as_scalar()?.parse::<i32>().ok())
+        .map(|s| elidex_form::reflected_nonnegative(Some(&s.to_scalar()), default))
         .unwrap_or(default);
     Ok(JsValue::Number(f64::from(v)))
 }
@@ -782,7 +782,9 @@ fn native_input_get_size(
     let raw = ctx.host().dom().get_attribute(entity, "size");
     Ok(JsValue::Number(f64::from(
         elidex_form::parse_positive_with_fallback(
-            raw.as_ref().and_then(elidex_plugin::DomString::as_scalar),
+            raw.as_ref()
+                .map(elidex_plugin::DomString::to_scalar)
+                .as_deref(),
             20,
         ),
     )))

@@ -744,3 +744,29 @@ fn attribute_usv_reflection_converts_both_directions_only_at_idl_boundary() {
     ",
     );
 }
+
+#[test]
+fn attribute_integer_reflection_uses_the_digits_before_an_isolated_unit() {
+    for (tag, property) in [
+        ("input", "size"),
+        ("input", "width"),
+        ("input", "height"),
+        ("input", "maxLength"),
+        ("input", "minLength"),
+        ("textarea", "rows"),
+        ("textarea", "cols"),
+        ("textarea", "maxLength"),
+        ("textarea", "minLength"),
+        ("select", "size"),
+    ] {
+        let attr = property.to_ascii_lowercase();
+        check_attribute_script(&format!(
+            r"
+            var el = document.createElement('{tag}');
+            var raw = '7' + String.fromCharCode(0xd800) + '8';
+            el.setAttribute('{attr}', raw);
+            el.{property} === 7 && el.getAttribute('{attr}') === raw
+        "
+        ));
+    }
+}

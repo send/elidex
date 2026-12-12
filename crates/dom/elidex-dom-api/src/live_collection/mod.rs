@@ -351,7 +351,7 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
     }
     // HTML §4.10.7, selectedness setting algorithm: step 1 excludes multiple
     // selects. Step 6 selects the first enabled option when none is selected
-    // and display size is 1. HTML parses "0" as 0 and " 3" as 3. Both become 1
+    // and display size is 1. HTML parses "0" as 0. It becomes 1
     // here, incorrectly enabling the fallback (#11-form-numeric-attr-html-integer-parsing).
     let multiple = dom
         .world()
@@ -366,7 +366,7 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         .ok()
         .and_then(|a| {
             a.get("size")
-                .and_then(|s| s.as_scalar()?.parse::<u32>().ok())
+                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
         })
         .filter(|&n| n > 0)
         .unwrap_or(1);

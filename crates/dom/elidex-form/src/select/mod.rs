@@ -14,7 +14,7 @@ pub use elidex_dom_api::element::is_option_disabled;
 /// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
 /// Step 1 excludes multiple selects. Step 6 requires display size 1.
-/// HTML parses "0" as 0 and " 3" as 3. Both become 1 here, incorrectly
+/// HTML parses "0" as 0. It becomes 1 here, incorrectly
 /// enabling the fallback (`#11-form-numeric-attr-html-integer-parsing`).
 #[must_use]
 pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
@@ -31,8 +31,7 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
         .ok()
         .and_then(|a| {
             a.get("size")
-                .and_then(elidex_plugin::DomString::as_scalar)
-                .and_then(|s| s.parse::<u32>().ok())
+                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
         })
         .filter(|&n| n > 0)
         .unwrap_or(1);

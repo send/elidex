@@ -144,7 +144,7 @@ fn handle_attribute_change(
     new_value: Option<&elidex_plugin::DomString>,
     dom: &mut EcsDom,
 ) {
-    // Missing and invalid input use the same default for these type and size grammars.
+    // Missing and invalid input use the same default for the type keyword grammar.
     let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
     let scalar = || new_value.map(elidex_plugin::DomString::to_scalar);
     if matches!(name, "label" | "alt") {
@@ -309,13 +309,18 @@ fn handle_attribute_change(
         }
 
         // HTML §4.10.19.3–4: missing or unparseable lengths impose no constraint.
-        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(keyword),
-        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(keyword),
+        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(scalar().as_deref()),
+        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(scalar().as_deref()),
 
         "size" if dom.has_tag(node, "input") => {
-            fcs.size = elidex_form_core::input_visible_size(keyword);
+            fcs.size = elidex_form_core::input_visible_size(scalar().as_deref());
         }
-        "size" => fcs.size = keyword.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
+        "size" => {
+            fcs.size = scalar()
+                .as_deref()
+                .and_then(elidex_plugin::html_integer::parse_html_u32)
+                .unwrap_or(0);
+        }
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".
         "placeholder" => fcs.placeholder = scalar().unwrap_or_default().into_owned(),
@@ -337,8 +342,8 @@ fn handle_attribute_change(
         // HTML §4.10.11 `#attr-textarea-rows` / `#attr-textarea-cols`; reflection
         // rule §2.6.1 (non-negative, > 0, with fallback). `ReflectDefault` 2 / 20.
         // Shared `parse_positive_with_fallback` = same maintainer as init.
-        "rows" => fcs.rows = parse_positive_with_fallback(keyword, 2),
-        "cols" => fcs.cols = parse_positive_with_fallback(keyword, 20),
+        "rows" => fcs.rows = parse_positive_with_fallback(scalar().as_deref(), 2),
+        "cols" => fcs.cols = parse_positive_with_fallback(scalar().as_deref(), 20),
 
         // Attribute not in FormControlState — ignore.
         _ => {}
