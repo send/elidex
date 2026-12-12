@@ -38,7 +38,7 @@ changes.
 §1.1).
 **Slice F** (VM P4, `#11-vm-structured-clone-file-split`) — the split of `vm/host/structured_clone.rs` (1077
 lines at `f9cf8c40`, touched here; CLAUDE.md "1000-line debt"); its seam, its process and E1's order after it
-(after F's plan-review and any layering-seam child that review orders first) are umbrella §1.2's. Every
+(after the layering-seam derivation's ordering output (PM 1765 Q3)) are umbrella §1.2's. Every
 structured-clone site E1 touches (`clone_recursive`, `classify`, `clone_ordinary`, `clone_error`,
 `is_error_like_proto`) is in F's clone-algorithm half. E1 rebases onto both.
 

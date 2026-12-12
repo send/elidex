@@ -160,7 +160,7 @@ outside `vm/host/` yet are engine-bound):
   inserted §2.7.3 "Restricting to the same agent cluster" (`webref heading html 2.7`); the docstring's own numbers are drifted the same way*
   (§2.7.8 StructuredSerializeWithTransfer for the transfer-list path where the `iter_close` at
   `:1062` sat — `:1064` at `658cc302`. ⚠ **Codex R1 corrected the attribution of that site**: it is
-  inside `ensure_empty_transfer_list`, whose own docstring calls it a WebIDL `sequence<object>`
+  inside `ensure_empty_transfer_list` (after Slice F: `vm/host/structured_clone_binding.rs`), whose own docstring calls it a WebIDL `sequence<object>`
   conversion throwing per **WebIDL §3.2.21 step 3**, and its `iter_close` runs while consuming the
   iterable — *before* HTML StructuredSerializeWithTransfer ever receives the list. So the **site
   stays in the WebIDL half of [§6.2a-3](2026-07-vm-p4-slice-1a-1b-call-spread-detail.md)'s 7/5 partition**, and it is the *outer native* that is separately

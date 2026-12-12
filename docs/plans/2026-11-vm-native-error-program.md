@@ -185,8 +185,8 @@ refers here. This memo draws no seam and states no acceptance of its own for the
 "plan-review not required" are withdrawn); what follows only points at what F's row already says
 (`git grep -n '^| \*\*F\*\* |' -- docs/plans/2026-07-vm-p4-slice-plan.md`), plus E1's place after it:
 
-- **E1's order (PM 374)**: E1 comes after F's plan-review and after any `#11-vm-structured-clone-layering-seam`
-  child that review orders before F's consumers; E1's cites follow wherever the clone-algorithm half lands.
+- **E1's order (PM 374)**: E1 comes after the layering-seam derivation's ordering output (PM 1765 Q3;
+  `#11-vm-structured-clone-layering-seam`); E1's cites follow wherever the clone-algorithm half lands.
   The PM recorded the edge F → E1 on both rows of the live ledger
   (`/Users/kazuaki/.claude/projects/-Users-kazuaki-repos-send-sh-elidex/memory/project_open-defer-slots.md`,
   the pointer rows of `#11-vm-structured-clone-file-split` and `#11-vm-structured-clone-layering-seam`).
