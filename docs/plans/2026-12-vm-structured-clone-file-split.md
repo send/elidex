@@ -393,12 +393,12 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   2027-01-31; Trigger: the layering derivation's output naming the clone algorithm's home (§2.3); landing file per the layering derivation. Ledger audit: `/usr/bin/grep -n -i 'filelist\|serializ'`
   on the PM ledger finds no such slot (controls: `#11-file-api` closed `:963`; `#11-filelist-indexed-exotic` `:835`).
 
-- **S3 (proposed, Q9)** `#11-webidl-sequence-null-transfer` — **Defect** (against the spec): Web IDL §3.2.21
+- **S3 (registered, Q9)** `#11-webidl-sequence-null-transfer` — **Defect** (against the spec): Web IDL §3.2.21
   step 1 throws a TypeError for every non-Object, `null` included, and §3.2.17 step 4.1.4 hands a `null` member to
   it; `ensure_empty_transfer_list` (base `:970`) returns `Ok(())` for `null`, so `structuredClone(1, {transfer: null})`
   returns 1 and `postMessage`'s `null` transfer (via `pending_tasks.rs:661`) is accepted. Not Pc's (Pc removes the
   `IteratorClose`, not a conversion branch) and not S1's (S1 is comments and visibility). Owner VM P4; Trigger: F's
-  landing (the site is then `B`); a red test on both entry points comes first. Name and registration are the PM's.
+  landing (the site is then `B`); a red test on both entry points comes first. Registered by the PM (Q9).
 
 ## §8. PM answers (PM 1765, 2026-12-12), and round-2 questions
 
@@ -414,10 +414,11 @@ Round 2 (R2-A5-IMP), **answered as proposed** (PM 1765 補正, 2026-12-12):
   repo texts to "after the layering-seam derivation's ordering output (PM 1765 Q3)"; the PM ledger line is the PM's.
   **Answer**: as proposed — F's PR rewrites the two repo texts; the PMO fixes the PM ledger `:1361`.
 
-Step 4.5 (round 2 fix-delta re-check, 2026-12-13), **open**:
+Step 4.5 (round 2 fix-delta re-check, 2026-12-13), **answered as proposed**:
 
 - **Q9.** Register S3 (§7) for the `null` transfer acceptance (name proposed `#11-webidl-sequence-null-transfer`)?
-  F stays a pure move either way.
+  F stays a pure move either way. **Answer**: registered as proposed; not a facet of
+  `#11-webidl-sequence-dense-array-fast-path` (a different entry: the type check, not the iterator steps).
 
 Answered (PM 1765):
 
