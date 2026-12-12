@@ -7,7 +7,7 @@ agent (is there a cohesion seam, is the named receiver a real one, is it convent
   python3 .claude/tools/review_context_check.py [--base BASE] [--slot-tool PATH] [--slot-ledger PATH]
 
 Run it inside the checkout under review. BASE defaults to `origin/main`. Offline: git only, plus the
-PM's slot tool (`--slot-tool` or $ELIDEX_SLOT_TOOL; unset => the slot section is unchecked). Prints Markdown, one section per check:
+PM's slot tool (`--slot-tool` only, no environment variable; unset => the slot section is unchecked). Prints Markdown, one section per check:
 
   1. 1000-line files (`CLAUDE.md` "1000-line debt" is >1000; `axes.md` Axis 5 a substantive add is >50).
      For A/M/R tracked text files (binary skipped), merge-base / HEAD line counts and the added-line
@@ -39,7 +39,6 @@ import re
 import subprocess
 import sys
 
-SLOT_TOOL_ENV = "ELIDEX_SLOT_TOOL"
 BIG = 1000  # a file is "big" when it has MORE than this many lines
 GROW = 50   # a substantive add is MORE than this many added lines
 DEFER_RE = re.compile(r"\b(?:TODO|FIXME)\b|\b(?:todo|unimplemented)!")
@@ -201,7 +200,7 @@ def check_todos(adds, blobs):
 
 def check_slots(repo, base, tool, ledger):
     if not tool:
-        raise Unchecked(f"slot tool not set: set {SLOT_TOOL_ENV} or pass --slot-tool")
+        raise Unchecked("slot tool not set: pass --slot-tool")
     if not (os.path.isfile(tool) and os.access(tool, os.R_OK)):
         raise Unchecked(f"slot tool not readable: {tool}")
     cmd = [sys.executable, tool, "--repo", repo, "--added", f"{base}...HEAD"]
@@ -303,7 +302,7 @@ SECTIONS = [
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="origin/main")
-    ap.add_argument("--slot-tool", default=os.environ.get(SLOT_TOOL_ENV, ""))
+    ap.add_argument("--slot-tool", default="")
     ap.add_argument("--slot-ledger", default="")
     ap.add_argument("--repo", default=".")
     a = ap.parse_args(argv)
