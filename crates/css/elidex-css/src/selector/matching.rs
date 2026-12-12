@@ -6,10 +6,13 @@ use elidex_ecs::{
 
 use elidex_plugin::DomString;
 
+use super::rank::{self, Mode};
 use super::traverse::{
-    is_root_element, is_type_endpoint, matches_type_position, prev_element_sibling,
+    is_root_element, is_type_endpoint, matches_position, matches_type_position,
+    prev_element_sibling,
 };
 use super::types::{AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
+use super::{AnPlusB, Selector};
 
 /// Recursive right-to-left selector matching.
 pub(super) fn match_components(
@@ -19,11 +22,55 @@ pub(super) fn match_components(
     dom: &EcsDom,
     host: Option<Entity>,
 ) -> bool {
-    if idx >= components.len() {
-        return true;
-    }
+    local(&components[idx..], entity, dom, host, &mut Mode::Direct).expect("direct match")
+}
 
-    match &components[idx] {
+// None means that a membership probe needs traversal. Do not evaluate a
+// later test or alternative until that decision is known.
+pub(super) fn local<'s>(
+    components: &'s [SelectorComponent],
+    entity: Entity,
+    dom: &EcsDom,
+    host: Option<Entity>,
+    mode: &mut Mode<'_, 's>,
+) -> Option<bool> {
+    for (idx, component) in components.iter().enumerate() {
+        if rank::shifts_subject(component) {
+            return mode.shift(&components[idx..], entity, dom, host);
+        }
+        if !match_simple(component, entity, dom, host, mode)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+// Combinators always enter the left side with a fresh subject.
+pub(super) fn shift(
+    components: &[SelectorComponent],
+    entity: Entity,
+    dom: &EcsDom,
+    host: Option<Entity>,
+    ancestor: bool,
+) -> bool {
+    let left = |node| {
+        #[cfg(test)]
+        if ancestor
+            && matches!(
+                components[0],
+                SelectorComponent::Child | SelectorComponent::Descendant
+            )
+        {
+            rank::stats::record(|s| s.ancestors += 1);
+        }
+        let mut mode = if ancestor {
+            Mode::Ancestor
+        } else {
+            Mode::Direct
+        };
+        local(&components[1..], node, dom, host, &mut mode).expect("shifted subject")
+    };
+    match &components[0] {
         // Combinators -- navigate the tree, then continue matching.
         SelectorComponent::Descendant => {
             use elidex_ecs::MAX_ANCESTOR_DEPTH;
@@ -38,7 +85,7 @@ pub(super) fn match_components(
                 if dom.world().get::<&ShadowRoot>(ancestor).is_ok() {
                     return false;
                 }
-                if match_components(components, idx + 1, ancestor, dom, host) {
+                if dom.is_element(ancestor) && left(ancestor) {
                     return true;
                 }
                 current = dom.get_parent(ancestor);
@@ -50,42 +97,74 @@ pub(super) fn match_components(
                 return false;
             };
             // Stop at shadow boundary.
-            if dom.world().get::<&ShadowRoot>(parent).is_ok() {
+            if !dom.is_element(parent) {
                 return false;
             }
-            match_components(components, idx + 1, parent, dom, host)
+            left(parent)
         }
-        SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity)
-            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host)),
+        SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity).is_some_and(left),
         SelectorComponent::GeneralSibling => {
             let mut current = prev_element_sibling(dom, entity);
             while let Some(sib) = current {
-                if match_components(components, idx + 1, sib, dom, host) {
+                if left(sib) {
                     return true;
                 }
                 current = prev_element_sibling(dom, sib);
             }
             false
         }
-        // A slotted selector requires a specific origin from the style walk.
-        SelectorComponent::Slotted(_) => false,
-        // Simple selectors -- delegate to shared helper.
-        other => {
-            match_simple(other, entity, dom, host)
-                && match_components(components, idx + 1, entity, dom, host)
+        _ => unreachable!("only combinators shift the subject"),
+    }
+}
+
+pub(super) fn member<'s>(
+    list: Option<&'s [Selector]>,
+    entity: Entity,
+    dom: &EcsDom,
+    host: Option<Entity>,
+    mode: &mut Mode<'_, 's>,
+) -> Option<bool> {
+    let Some(list) = list else { return Some(true) };
+    for branch in list {
+        #[cfg(test)]
+        if !matches!(mode, Mode::Probe)
+            && list
+                .get(1)
+                .is_some_and(|second| std::ptr::eq(second, branch))
+        {
+            rank::stats::record(|s| s.second += 1);
+        }
+        let matched = if branch.components.is_empty() {
+            branch.pseudo_element.is_some()
+        } else {
+            local(&branch.components, entity, dom, host, mode)?
+        };
+        if matched {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+impl NthDirection {
+    fn step(self) -> fn(&EcsDom, Entity) -> Option<Entity> {
+        match self {
+            Self::FromStart => EcsDom::prev_element_sibling,
+            Self::FromEnd => EcsDom::next_element_sibling,
         }
     }
 }
 
 /// Match a single simple selector (non-combinator) against an entity.
-fn match_simple(
-    component: &SelectorComponent,
+fn match_simple<'s>(
+    component: &'s SelectorComponent,
     entity: Entity,
     dom: &EcsDom,
     host: Option<Entity>,
-) -> bool {
-    match component {
-        SelectorComponent::Not(inner) => !match_compound_forward(inner, entity, dom, host),
+    mode: &mut Mode<'_, 's>,
+) -> Option<bool> {
+    Some(match component {
+        SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
         SelectorComponent::Tag(tag) => dom
             .world()
@@ -99,13 +178,61 @@ fn match_simple(
             .world()
             .get::<&Attributes>(entity)
             .is_ok_and(|attrs| attrs.get("id").is_some_and(|v| v == id.as_str())),
+        SelectorComponent::PseudoClass(
+            PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::OnlyChild,
+        ) if matches!(mode, Mode::Probe) => return None,
+        SelectorComponent::PseudoClass(pseudo) if rank::typed_endpoint(*pseudo) => {
+            return mode.typed(component, entity, dom, || {
+                match_pseudo_class(*pseudo, entity, dom)
+            });
+        }
         SelectorComponent::PseudoClass(pseudo) => match_pseudo_class(*pseudo, entity, dom),
         SelectorComponent::NthOfType { direction, formula } => {
-            let step = match direction {
-                NthDirection::FromStart => EcsDom::prev_element_sibling,
-                NthDirection::FromEnd => EcsDom::next_element_sibling,
-            };
-            matches_type_position(dom, entity, step, *formula)
+            return mode.typed(component, entity, dom, || {
+                matches_type_position(dom, entity, direction.step(), *formula)
+            });
+        }
+        SelectorComponent::NthChild {
+            direction,
+            formula,
+            filter,
+        } => {
+            // Selectors 4 §13.3.1–2: filter inclusive siblings before counting.
+            if !dom.is_element(entity) {
+                return Some(false);
+            }
+            let list = filter.as_deref();
+            if *formula == AnPlusB::IDENTITY {
+                #[cfg(test)]
+                if !matches!(mode, Mode::Probe) {
+                    rank::stats::record(|s| s.identity += 1);
+                }
+                return member(list, entity, dom, host, mode);
+            }
+            match mode {
+                Mode::Probe => {
+                    return if member(list, entity, dom, host, mode)? {
+                        None
+                    } else {
+                        Some(false)
+                    }
+                }
+                Mode::Stream(pass, _, i) => pass.child(component, list, entity, *i, dom, host),
+                Mode::Direct | Mode::Ancestor if list.is_some_and(rank::nested) => {
+                    rank::root(component, list, entity, dom, host)
+                }
+                Mode::Direct | Mode::Ancestor => {
+                    let qualifies = |node| {
+                        #[cfg(test)]
+                        if list.is_some() {
+                            rank::stats::record(|s| s.filtered += 1);
+                        }
+                        member(list, node, dom, host, &mut Mode::Direct).expect("direct membership")
+                    };
+                    qualifies(entity)
+                        && matches_position(dom, entity, direction.step(), qualifies, *formula)
+                }
+            }
         }
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)
@@ -114,14 +241,14 @@ fn match_simple(
             host == Some(entity)
                 && match component {
                     SelectorComponent::HostFunction(inner) => {
-                        match_compound_forward(inner, entity, dom, host)
+                        local(inner, entity, dom, host, mode)?
                     }
                     _ => true,
                 }
         }
         // match_components handles combinators; ::slotted() needs its originating slot.
         _ => false,
-    }
+    })
 }
 
 /// Get `ElementState` for a form element, or `None` if not a form element
@@ -339,9 +466,7 @@ pub(super) fn match_compound_forward(
     dom: &EcsDom,
     host: Option<Entity>,
 ) -> bool {
-    components
-        .iter()
-        .all(|c| match_simple(c, entity, dom, host))
+    local(components, entity, dom, host, &mut Mode::Direct).expect("direct compound")
 }
 
 /// Check if an entity is a form element that can be disabled/enabled.
