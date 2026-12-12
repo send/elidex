@@ -24,7 +24,7 @@ pub use types::*;
 use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
-use matching::{match_components, match_compound_forward};
+use matching::{match_components, Host};
 
 /// A parsed CSS selector with its computed specificity.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -55,7 +55,7 @@ impl Selector {
             // is equivalent to `*::before` -- matches any element.
             return self.pseudo_element.is_some();
         }
-        match_components(&self.components, 0, entity, dom, host)
+        match_components(&self.components, entity, dom, host.map(Host::Shadow))
     }
 
     /// CSS Shadow 1 §3.2.4: the caller establishes flattened membership in this slot;
@@ -75,8 +75,8 @@ impl Selector {
             return false;
         };
         dom.is_element(entity)
-            && match_compound_forward(argument, entity, dom, Some(host))
-            && match_components(origin_selector, 0, slot, dom, Some(host))
+            && match_components(argument, entity, dom, Some(Host::Slotted(host)))
+            && match_components(origin_selector, slot, dom, Some(Host::Shadow(host)))
     }
 
     /// Check if this selector contains `:host` or `:host()`.

@@ -14,15 +14,23 @@ use super::traverse::{
 use super::types::{AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
 use super::{AnPlusB, Selector};
 
+// CSS Shadow 1 §3.2.2, §3.2.4: only the shadow tree sees its host as
+// featureless. A ::slotted() argument walks the assigned element's physical
+// tree while retaining the stylesheet's host identity for :host.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Host {
+    Shadow(Entity),
+    Slotted(Entity),
+}
+
 /// Recursive right-to-left selector matching.
 pub(super) fn match_components(
     components: &[SelectorComponent],
-    idx: usize,
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
 ) -> bool {
-    local(&components[idx..], entity, dom, host, &mut Mode::Direct).expect("direct match")
+    local(components, entity, dom, host, &mut Mode::Direct).expect("direct match")
 }
 
 // None means that a membership probe needs traversal. Do not evaluate a
@@ -31,14 +39,14 @@ pub(super) fn local<'s>(
     components: &'s [SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     for (idx, component) in components.iter().enumerate() {
         if rank::shifts_subject(component) {
             // CSS Shadow 1 §3.2.2–3: in its own shadow tree the host
             // replaces the root. :host() arguments use the containing tree.
-            if host == Some(entity) {
+            if host == Some(Host::Shadow(entity)) {
                 return Some(false);
             }
             return mode.shift(&components[idx..], entity, dom, host);
@@ -55,7 +63,7 @@ pub(super) fn shift(
     components: &[SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
     ancestor: bool,
 ) -> bool {
     let left = |node| {
@@ -126,7 +134,7 @@ pub(super) fn member<'s>(
     list: Option<&'s [Selector]>,
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     let Some(list) = list else { return Some(true) };
@@ -137,7 +145,7 @@ fn alternatives<'s>(
     list: &'s [Selector],
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
     mode: &mut Mode<'_, 's>,
     featureless: bool,
 ) -> Option<bool> {
@@ -179,12 +187,19 @@ fn match_simple<'s>(
     component: &'s SelectorComponent,
     entity: Entity,
     dom: &EcsDom,
-    host: Option<Entity>,
+    host: Option<Host>,
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     Some(match component {
         SelectorComponent::Is(list) => {
-            return alternatives(list, entity, dom, host, mode, host == Some(entity))
+            return alternatives(
+                list,
+                entity,
+                dom,
+                host,
+                mode,
+                host == Some(Host::Shadow(entity)),
+            )
         }
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
@@ -260,7 +275,7 @@ fn match_simple<'s>(
             match_attr(name, matcher.as_ref(), entity, dom)
         }
         SelectorComponent::Host | SelectorComponent::HostFunction(_) => {
-            host == Some(entity)
+            matches!(host, Some(Host::Shadow(id) | Host::Slotted(id)) if id == entity)
                 && match component {
                     SelectorComponent::HostFunction(inner) => {
                         // CSS Shadow 1 §3.2.3: the argument sees the host's
@@ -269,7 +284,7 @@ fn match_simple<'s>(
                         let outer = dom.shadow_host(root).filter(|&candidate| {
                             dom.checked_shadow_root(candidate) == Ok(Some(root))
                         });
-                        local(inner, entity, dom, outer, mode)?
+                        local(inner, entity, dom, outer.map(Host::Shadow), mode)?
                     }
                     _ => true,
                 }
@@ -482,19 +497,6 @@ fn match_attr(
             None => attrs.get(name).is_some(),
             Some(m) => attrs.get(name).is_some_and(|v| match_attribute(m, v)),
         })
-}
-
-/// Match a compound selector in forward (parse) order.
-///
-/// Used for `:not()` inner selectors, which contain only simple selectors
-/// (no combinators) stored in parse order.
-pub(super) fn match_compound_forward(
-    components: &[SelectorComponent],
-    entity: Entity,
-    dom: &EcsDom,
-    host: Option<Entity>,
-) -> bool {
-    local(components, entity, dom, host, &mut Mode::Direct).expect("direct compound")
 }
 
 /// Check if an entity is a form element that can be disabled/enabled.

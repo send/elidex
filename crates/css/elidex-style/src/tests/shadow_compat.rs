@@ -890,6 +890,45 @@ fn selector_is_shadow_host_stops_combinators() {
 }
 
 #[test]
+fn selector_is_slotted_parent_uses_light_tree() {
+    for selector in [
+        ".h > span",
+        ":is(.h) > span",
+        "body > :is(.h) > span",
+        "span:nth-last-child(1 of :is(.h) > span)",
+    ] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let mut attrs = Attributes::default();
+        attrs.set("class", "h");
+        let host = dom.create_element_ownerless_fixture("div", attrs);
+        assert!(dom.append_child(body, host));
+        let root = setup_shadow_with_style(
+            &mut dom,
+            host,
+            &format!("slot::slotted(:is({selector})) {{background-color:red}}"),
+        );
+        let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
+        assert!(dom.append_child(root, slot));
+        let leaf = dom.create_element_ownerless_fixture("span", Attributes::default());
+        assert!(dom.append_child(host, leaf));
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert_eq!(dom.assigned_nodes(slot, false), [leaf]);
+        assert_eq!(
+            get_style(&dom, leaf).background_color,
+            CssColor::RED,
+            "{selector}"
+        );
+        dom.set_attribute(host, "class", "other");
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        assert_ne!(
+            get_style(&dom, leaf).background_color,
+            CssColor::RED,
+            "{selector}"
+        );
+    }
+}
+
+#[test]
 fn selector_is_slot_origin_and_assignment() {
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("div", Attributes::default());
