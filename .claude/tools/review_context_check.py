@@ -13,9 +13,12 @@ PM's slot tool (`--slot-tool` only, no environment variable; unset => the slot s
      For A/M/R tracked text files (binary skipped), merge-base / HEAD line counts and the added-line
      count. Listed: (a) crossed: >1000 lines at HEAD, <=1000 at the merge-base (a new file counts);
      (b) added: already >1000 at the merge-base and more than 50 lines added (added, not net).
-  2. TODO / FIXME / `todo!` / `unimplemented!` on added lines with no receiver: a `#11-...` slot ID
-     or a `<path>:<line>` memo pointer, on the same line or on the comment line directly above or
-     below it in the HEAD file (`CLAUDE.md` "TODO 先送り禁止").
+  2. TODO / FIXME / `todo!` / `unimplemented!` on added lines, in two groups. A receiver is a `#11-...`
+     slot ID or a `<path>:<line>` memo pointer, on the same line or on the comment line directly above or
+     below it in the HEAD file (`CLAUDE.md` "TODO 先送り禁止"). (a) no receiver: a deferral-rule violation.
+     (b) names a receiver: listed with what was found; a memo pointer is checked mechanically against HEAD
+     (OK / MISSING = no such file / SHORT = fewer lines than the pointer says); a slot ID is judged by
+     section 3. A syntactically valid receiver is not thereby a real one: the agent judges every (b) line.
   3. Slot IDs on added lines, from the PM's `slot_homing_check.py --added` (open / closed / pointer /
      unhomed). The tool lives outside the repo (per-user ledger); unset, absent or unreadable => unchecked.
   4. Branches (local `refs/heads` and remote `refs/remotes`, each labelled) whose `BASE...branch` diff
@@ -183,8 +186,24 @@ def has_receiver(text):
     return any(is_slot(m.group(0)) for m in SLOT_RE.finditer(text)) or bool(POINTER_RE.search(text))
 
 
-def check_todos(adds, blobs):
-    bad = []
+def pointer_status(repo, blobs, ptr):
+    """OK / MISSING (no such file at HEAD) / SHORT (fewer lines than the pointer's line number) for `path:line`."""
+    path, _, num = ptr.rpartition(":")
+    path = path[2:] if path.startswith("./") else path
+    data = blobs.get(path)
+    if data is None:
+        p = subprocess.run(["git", "-C", repo, "cat-file", "blob", f"HEAD:{path}"], capture_output=True)
+        if p.returncode != 0:
+            return "MISSING"
+        data = p.stdout
+    return "OK" if int(num) <= count_lines(data) else f"SHORT ({count_lines(data)} lines)"
+
+
+def check_todos(adds, blobs, repo="."):
+    """(no_receiver, with_receiver): [(path, n, text)] and [(path, n, text, [receiver description])].
+    A syntactically valid receiver is not a real one: a memo pointer is checked against HEAD; a slot ID is covered by
+    the slot section."""
+    bad, named = [], []
     for path, n, text in adds:
         if not DEFER_RE.search(text):
             continue
@@ -193,9 +212,15 @@ def check_todos(adds, blobs):
         for j in (n - 2, n):  # the lines directly above and below (0-based index of n is n-1)
             if 0 <= j < len(lines) and COMMENT_RE.match(lines[j]):
                 near.append(lines[j])
-        if not any(has_receiver(t) for t in near):
+        recv = []
+        for t in near:
+            recv += [f"slot `{m.group(0)}` (see the slot section)" for m in SLOT_RE.finditer(t) if is_slot(m.group(0))]
+            recv += [f"pointer `{m.group(0)}`: {pointer_status(repo, blobs, m.group(0))}" for m in POINTER_RE.finditer(t)]
+        if recv:
+            named.append((path, n, text.strip(), list(dict.fromkeys(recv))))
+        else:
             bad.append((path, n, text.strip()))
-    return bad
+    return bad, named
 
 
 def check_slots(repo, base, tool, ledger):
@@ -265,10 +290,13 @@ def section_big(ctx):
 
 
 def section_todos(ctx):
-    bad = check_todos(ctx["adds"], ctx["blobs"])
+    bad, named = check_todos(ctx["adds"], ctx["blobs"], ctx["repo"])
     out = [f"Scanned {len(ctx['adds'])} added lines in {len({a[0] for a in ctx['adds']})} files.",
-           f"{len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line."]
-    return out + [f"- `{p}:{n}`: `{t[:120]}`" for p, n, t in bad], []
+           f"(a) {len(bad)} added line(s) with no `#11-...` slot or `path:line` pointer on the line or an adjacent comment line:"]
+    out += [f"- `{p}:{n}`: `{t[:120]}`" for p, n, t in bad]
+    out.append(f"(b) {len(named)} added line(s) naming a receiver (pointer status is checked against HEAD; slot IDs are judged by the slot section):")
+    out += [f"- `{p}:{n}`: `{t[:120]}` -> " + "; ".join(r) for p, n, t, r in named]
+    return out, []
 
 
 def section_slots(ctx):
@@ -293,7 +321,7 @@ def section_branches(ctx):
 # (title, label in the Unchecked list, fn(ctx) -> (lines, extra unchecked labels))
 SECTIONS = [
     ("1000-line files", "1000-line files", section_big),
-    ("TODO / FIXME / todo! / unimplemented! without a receiver", "TODO receivers", section_todos),
+    ("TODO / FIXME / todo! / unimplemented! and their receivers", "TODO receivers", section_todos),
     ("Slot IDs on added lines", "slot IDs", section_slots),
     ("Branches touching the same files", "branches", section_branches),
 ]
