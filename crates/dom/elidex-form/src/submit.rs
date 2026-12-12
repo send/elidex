@@ -391,10 +391,10 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             }
         }
         FormControlKind::Select if fcs.multiple => {
-            // HTML §4.10.22.4 step 5.6 includes only selected options that
-            // are currently enabled. This multiple-select branch reads cached
-            // flags that can lag disabled attribute changes on an option or
-            // its optgroup (#11-select-value-split-sot).
+            // HTML §4.10.22.4 step 5.6 applies to every select. Only
+            // multiple selects reach this loop. Its cached selectedness
+            // and disabledness can lag changes to options or optgroups
+            // (#11-select-value-split-sot).
             for opt in &fcs.options {
                 if opt.selected && !opt.disabled {
                     entries.push(FormDataEntry {
@@ -425,6 +425,13 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             });
         }
         _ => {
+            // Single selects incorrectly reach this branch and always add
+            // one entry (#11-select-single-entry-list). HTML §4.10.22.4
+            // step 5.6 requires one entry per selected, enabled option.
+            // No selection or a sole disabled selection yields no entry.
+            // An enabled selection with value="" yields one empty value.
+            // Even an up-to-date field value cannot make this distinction.
+            //
             // HTML §4.10.22.4 step 5.10 uses the field's value for remaining
             // controls, including text inputs. Spec defect: for a hidden input
             // whose name matches "_charset_" ASCII case-insensitively, step 5.9
