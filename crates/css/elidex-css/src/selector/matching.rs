@@ -125,7 +125,21 @@ pub(super) fn member<'s>(
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     let Some(list) = list else { return Some(true) };
+    alternatives(list, entity, dom, host, mode, false)
+}
+
+fn alternatives<'s>(
+    list: &'s [Selector],
+    entity: Entity,
+    dom: &EcsDom,
+    host: Option<Entity>,
+    mode: &mut Mode<'_, 's>,
+    featureless: bool,
+) -> Option<bool> {
     for branch in list {
+        if featureless && !branch.allows_shadow_host() {
+            continue;
+        }
         #[cfg(test)]
         if !matches!(mode, Mode::Probe)
             && list
@@ -164,6 +178,9 @@ fn match_simple<'s>(
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     Some(match component {
+        SelectorComponent::Is(list) => {
+            return alternatives(list, entity, dom, host, mode, host == Some(entity))
+        }
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
         SelectorComponent::Tag(tag) => dom
@@ -241,7 +258,13 @@ fn match_simple<'s>(
             host == Some(entity)
                 && match component {
                     SelectorComponent::HostFunction(inner) => {
-                        local(inner, entity, dom, host, mode)?
+                        // CSS Shadow 1 §3.2.3: the argument sees the host's
+                        // containing tree, never the root it exposes.
+                        let root = dom.find_tree_root(entity);
+                        let outer = dom.shadow_host(root).filter(|&candidate| {
+                            dom.checked_shadow_root(candidate) == Ok(Some(root))
+                        });
+                        local(inner, entity, dom, outer, mode)?
                     }
                     _ => true,
                 }

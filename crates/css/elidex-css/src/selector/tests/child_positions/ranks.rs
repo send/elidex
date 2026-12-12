@@ -91,6 +91,12 @@ fn mixed_direction_counts() {
     for m in [32usize, 64, 128, 256] {
         for (case, css) in RANK_INPUTS {
             let (dom, _, nodes) = rank_input(case, m);
+            let filter = css
+                .strip_prefix(":nth-child(odd of ")
+                .unwrap()
+                .strip_suffix(')')
+                .unwrap();
+            let wrapped = selector(&format!(":nth-child(odd of :is({filter}))"));
             let key = rank_input_key(case, css, &dom, &nodes);
             let sel = selector(css);
             let mut matched = Vec::new();
@@ -107,6 +113,11 @@ fn mixed_direction_counts() {
                     ..Counts::default()
                 };
                 assert_eq!(c, expected, "{key} subject {i}");
+                assert_eq!(
+                    measure(false, || wrapped.matches(node, &dom)),
+                    (hit, c),
+                    "{key} wrapped subject {i}"
+                );
                 roots += c.root;
                 totals += c.total;
                 if hit {
@@ -464,8 +475,10 @@ fn expanded_names_detachment_and_fresh_reads() {
             ":nth-child(odd of :nth-of-type(odd)):last-of-type,:nth-last-of-type(even)",
         ] {
             let css = format!(":nth-last-child(odd of {list})");
-            let (_, c) = compare(&dom, &nodes, &css);
+            let (hits, c) = compare(&dom, &nodes, &css);
             assert_eq!(c.independent, 0);
+            let wrapped = format!(":nth-last-child(odd of :is({list}))");
+            assert_eq!(compare(&dom, &nodes, &wrapped), (hits, c));
             let mut reversed = nodes;
             reversed.reverse();
             compare(&dom, &reversed, &css);
@@ -652,6 +665,12 @@ fn completed_parent_search_is_shared_only_within_one_read() {
                 let css = format!(":nth-child(odd of :nth-child({left}) ~ div {axis} span + span)");
                 let sel = selector(&css);
                 let (actual, c) = measure(false, || ids(&dom, &nodes, &sel));
+                let wrapped = selector(&format!(
+                    ":nth-child(odd of :is(:nth-child({left}) ~ div {axis} span + span))"
+                ));
+                let (via_is, work) = measure(false, || ids(&dom, &nodes, &wrapped));
+                assert_eq!(via_is, actual);
+                assert_eq!(work, c);
                 let expected: Vec<_> = if left == 257 {
                     Vec::new()
                 } else {
@@ -730,4 +749,73 @@ fn long_sibling_chain_on_normal_stack() {
     let (dom, nodes) = siblings(255, |i| i != 255);
     let css = format!(":nth-child(odd of .hit,{}span)", "span + ".repeat(254));
     assert!(selector(&css).matches(nodes[254], &dom));
+    let wrapped = format!(":nth-child(odd of :is(.hit,{}span))", "span + ".repeat(253));
+    assert!(selector(&wrapped).matches(nodes[254], &dom));
+}
+
+#[test]
+fn selector_is_preserves_shifted_population_work() {
+    for m in [32, 64, 128, 256] {
+        let t = m / 2 + 1;
+        for gaps in [false, true] {
+            let (dom, nodes) = siblings(m, |i| !gaps || !(t..=t + 1).contains(&i));
+            let expensive = ":nth-child(even of :nth-child(4) ~ span)";
+            for list in [format!(".hit,{expensive}"), format!("{expensive},.hit")] {
+                for name in NAMES {
+                    let direct = selector(&format!(":{name}(odd of {list})"));
+                    let wrapped = selector(&format!(":{name}(odd of :is({list}))"));
+                    let baseline = measure(false, || ids(&dom, &nodes, &direct));
+                    let candidate = measure(false, || ids(&dom, &nodes, &wrapped));
+                    assert_eq!(candidate, baseline, "{m} {gaps} {name} {list}");
+                    println!(
+                        "IS_COUNTS {name} m={m} gaps={gaps} list={list} counts={:?} ids={:?}",
+                        candidate.1, candidate.0
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn selector_is_rank_membership() {
+    let (mut dom, nodes) = siblings(12, |i| i % 2 == 1);
+    for (css, expected) in [
+        (":nth-child(2 of :is(.hit,span))", vec![2]),
+        (":nth-last-child(2 of :is(.hit,span))", vec![11]),
+        (
+            ":nth-child(n of :is(.hit,:nth-child(4)))",
+            vec![1, 3, 4, 5, 7, 9, 11],
+        ),
+        (
+            ":nth-child(odd of :is(:nth-child(even),.hit))",
+            vec![1, 3, 5, 7, 9, 11],
+        ),
+        (
+            ":nth-child(odd of :not(:is(:nth-child(even),.hit)))",
+            vec![],
+        ),
+        (":nth-child(odd of :is(.hit) + :is(span))", vec![2, 6, 10]),
+        (
+            ":nth-child(odd of :is(div) > :is(span))",
+            vec![1, 3, 5, 7, 9, 11],
+        ),
+        (
+            ":nth-child(odd of :is(div) :is(span))",
+            vec![1, 3, 5, 7, 9, 11],
+        ),
+        (
+            ":nth-child(odd of :is(:nth-child(4)) ~ :is(span))",
+            vec![5, 7, 9, 11],
+        ),
+    ] {
+        assert_eq!(compare(&dom, &nodes, css).0, expected, "{css}");
+    }
+    let parent = dom.get_parent(nodes[0]).unwrap();
+    assert!(dom.remove_child(parent, nodes[0]));
+    assert!(selector(":is(:nth-child(1),.absent)").matches(nodes[0], &dom));
+    let guard = selector(":nth-child(odd of :is(.absent,:nth-child(even of .absent)))");
+    let (hit, c) = measure(false, || guard.matches(nodes[10], &dom));
+    assert!(!hit);
+    assert_eq!(visits(c), 0);
 }

@@ -644,7 +644,15 @@ fn child_positions_use_maximum_filter_specificity_once() {
 }
 #[test]
 fn child_positions_parent_search_positive_control() {
-    let css = ":nth-child(odd of :nth-child(257) ~ div > span + span)";
+    parent_search_control(":nth-child(odd of :nth-child(257) ~ div > span + span)");
+}
+
+#[test]
+fn selector_is_parent_search_positive_control() {
+    parent_search_control(":nth-child(odd of :is(:nth-child(257) ~ div > span + span))");
+}
+
+fn parent_search_control(css: &str) {
     for width in [32usize, 64, 128, 256] {
         let (mut dom, _, _, body) = build_simple_dom();
         let mut parent = body;
@@ -711,4 +719,59 @@ fn child_positions_parent_search_positive_control() {
             red(&restored)
         );
     }
+}
+
+#[test]
+fn selector_is_maximum_and_outer_lists() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let [_, target, _] = ["hit", "hit target", "hit"].map(|class| {
+        let mut attrs = Attributes::default();
+        attrs.set("class", class);
+        let child = dom.create_element_ownerless_fixture("span", attrs);
+        assert!(dom.append_child(body, child));
+        child
+    });
+    for (s, expected) in [
+        (":is(.hit,#absent)", CssColor::RED),
+        (":is(.hit,#bad:unknown)", CssColor::BLUE),
+        (".hit,#absent", CssColor::BLUE),
+        (":is(.hit,.target)", CssColor::BLUE),
+        (":nth-child(2 of :is(.hit,.target,#absent))", CssColor::RED),
+        (
+            ":nth-last-child(2 of :is(.hit,.target,#absent))",
+            CssColor::RED,
+        ),
+    ] {
+        let css = format!("{s} {{color:red}} .hit {{color:blue}}");
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+        assert_eq!(get_style(&dom, target).color, expected, "{css}");
+    }
+}
+
+#[test]
+fn selector_is_outer_pseudo_and_document_host_alternative() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let mut attrs = Attributes::default();
+    attrs.set("class", "hit other");
+    let node = dom.create_element_ownerless_fixture("span", attrs);
+    assert!(dom.append_child(body, node));
+    let sheet = parse_stylesheet(
+        r#"
+       :is(:host,.hit) {background-color:red}
+       .hit.other {color:blue}
+       :is(.hit,.other) {color:red}
+       :is(.hit,::slotted(*))::before {content:"ok"}
+    "#,
+        Origin::Author,
+    );
+    resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+    assert_eq!(get_style(&dom, node).background_color, CssColor::RED);
+    assert_eq!(get_style(&dom, node).color, CssColor::BLUE);
+    let children: Vec<_> = dom.children_iter(node).collect();
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        dom.world().get::<&TextContent>(children[0]).unwrap().0,
+        "ok"
+    );
 }

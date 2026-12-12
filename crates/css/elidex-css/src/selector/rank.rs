@@ -49,6 +49,7 @@ fn depends(components: &[C]) -> bool {
             } => *formula != AnPlusB::IDENTITY || filter.as_deref().is_some_and(nested),
             C::NthOfType { formula, .. } => *formula != AnPlusB::IDENTITY,
             C::PseudoClass(p) => typed_endpoint(*p),
+            C::Is(list) => nested(list),
             C::Not(inner) | C::HostFunction(inner) => depends(inner),
             _ => false,
         })

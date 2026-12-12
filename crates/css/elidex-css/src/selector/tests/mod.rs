@@ -8,6 +8,7 @@ mod child_positions;
 mod matching;
 mod parse;
 mod positions;
+mod selector_is;
 mod specificity;
 mod typed;
 

@@ -6,7 +6,7 @@
 //! `:nth-child()`, `:nth-last-child()`,
 //! `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()`,
 //! `:empty`, `:hover`, `:focus`, `:active`, `:link`, `:visited`),
-//! and negation (`:not()`).
+//! matches-any (`:is()`), and negation (`:not()`).
 
 mod matching;
 mod nth;
@@ -90,6 +90,27 @@ impl Selector {
         })
     }
 
+    /// Selectors 4 §3.2.1: every simple selector of the subject compound
+    /// must be eligible to match a featureless shadow host.
+    #[must_use]
+    pub fn allows_shadow_host(&self) -> bool {
+        fn eligible(compound: &[SelectorComponent]) -> bool {
+            !compound.is_empty()
+                && compound
+                    .iter()
+                    .take_while(|c| !rank::shifts_subject(c))
+                    .all(|c| match c {
+                        SelectorComponent::Host | SelectorComponent::HostFunction(_) => true,
+                        SelectorComponent::Not(inner) => eligible(inner),
+                        SelectorComponent::Is(list) => {
+                            list.iter().any(Selector::allows_shadow_host)
+                        }
+                        _ => false,
+                    })
+        }
+        eligible(&self.components)
+    }
+
     /// Check if this selector contains `::slotted()`.
     #[must_use]
     pub fn has_slotted(&self) -> bool {
@@ -108,7 +129,8 @@ impl Selector {
                 | SelectorComponent::HostFunction(_)
                 | SelectorComponent::Slotted(_) => true,
                 SelectorComponent::Not(inner) => inner.iter().any(contains_shadow),
-                SelectorComponent::NthChild {
+                SelectorComponent::Is(list)
+                | SelectorComponent::NthChild {
                     filter: Some(list), ..
                 } => list.iter().any(Selector::has_shadow_pseudo),
                 _ => false,
