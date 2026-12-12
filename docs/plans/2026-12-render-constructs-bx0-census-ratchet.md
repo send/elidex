@@ -1,6 +1,7 @@
 # BX-0 — census ratchet, executed effects, contract cells (per-PR plan-memo)
 
-Revision 1, 2026-12-13. Base `origin/main` `2271f123`; every count and every file:line below is read at that commit
+Revision 2, 2026-12-13 (rev 1's two open questions decided by PM 1833: the cell form, §4.6; the K-row freeze,
+§4.1). Base `origin/main` `2271f123`; every count and every file:line below is read at that commit
 unless it names another one. Umbrella: `2026-12-render-constructs-out-of-dom-tree.md` (rev 2.4.10, landed as #960
 `340f8ffe`), its row **BX-0** in §5. Owner Layout (ratchet, measurements); L3 owns the form of the contract cells
 (the umbrella's row). This is a terminal per-PR slice under an approved umbrella
@@ -13,19 +14,21 @@ Rust line it adds sits inside a `#[cfg(test)]` item (J-neutral, §2).
 of §1.5 and the hypotheses of §9 on a bound DOM with a dispatcher-entry counter and a positive control. Run the
 reader census of §5.3, both directions, with the counting rule of §1, and record the population as BX-2's input.
 Land the §6 cells in the form L3 uses for 'passes once fixed' cells that reference the slot. No behaviour change."
-Removes nothing; freezes W1–W15, E1–E5.
+Removes nothing; freezes W1–W15, E1–E5. PM 1833 widens the freeze to the compensating readers K1–K8 (§1.3, §4.1).
 
 **Four deliverables, one PR.**
 
-1. *The ratchet* (§4.1, §4.2): a checker in the CI `tools` job, an allowlist of the 24 production lines that W1–W15
-   and E1–E5 consist of at the base, and its control and mutant tests.
+1. *The ratchet* (§4.1, §4.2): a checker in the CI `tools` job, an allowlist in two sections, and its control and
+   mutant tests. Section `produce` holds the 24 production lines that W1–W15 and E1–E5 consist of at the base;
+   section `read` holds the 16 production marker-read lines, K1–K8's 12 among them (PM 1833). The checker also lints
+   the `#[ignore]` form of the red cells (PM 1833).
 2. *Executed effects* (§4.3, §4.4): every row of the umbrella's §1.5 and every hypothesis its §9 / §9.1 / §5.3 /
    §7 proposal 1 / §5 "Routed" (c) hands to BX-0, run as a test on a bound DOM, with a dispatcher-entry counter
    and a positive control. The tests assert their controls only; render-side counts are recorded, not asserted.
 3. *The reader census* (§4.5): the population of umbrella §5.3, both directions, by the counting rule, committed as
    a TSV that BX-2's memo reads.
-4. *The contract cells* (§4.6): the umbrella's §6 cells that are expressible on today's public surface, in the form
-   the PM confirms (§6 OQ-1).
+4. *The contract cells* (§4.6): the umbrella's §6 cells that are expressible on today's public surface. A cell
+   that is red today carries the `#[ignore]` form PM 1833 decided.
 
 **Which routed items bind BX-0.** Of the umbrella's §5 "Routed" rows (a)–(k), only one sentence of (c) binds BX-0:
 "Whether layout lays out a replaced element's children today is checked by BX-0's census; if it does, that is a
@@ -90,19 +93,27 @@ production (E5).
 24 lines, 20 IDs. W14 and W15 have the same text (`let _ = dom.append_child(entity, pe_entity);`), so the ratchet
 compares a multiset (§4.1).
 
-### §1.3 Compensating readers (umbrella §1.3) — 12 lines at the base
+### §1.3 Compensating readers (umbrella §1.3) — 12 lines at the base, frozen by PM 1833
 
 `git grep -n -E 'AnonymousTableMarker|PseudoElementMarker' 2271f123 -- 'crates/**/src/**'` → 82 raw, 36 production
-(declarations, re-exports, producer lines and doc text among them); the compensating readers (verified 2026-12-13):
-K1 `elidex-ecs/src/dom/tree/mutation.rs:225`; K2 `dom/slot/mod.rs:60`, `:254`, `:294`; K3 `dom/slot/mutation.rs:156`,
-`:207`; **K4 moved** to `elidex-ecs/src/dom/text_data.rs:20` (`EcsDom::child_text_content`'s walk; it was
-`elidex-dom-api/src/char_data/document_props.rs:257` at `78c34407`; moved by #948 `87e08848`); K5
-`elidex-style/src/walk.rs:75`; K6 `elidex-layout-block/src/inline/collect.rs:293`,
-`elidex-render/src/builder/inline.rs:205`; K7 `dom/slot/evidence.rs:150`; **K8 (new)**
-`elidex-form/src/select/mod.rs:390` (`html_aware_text`, the option-text walk; added by #948 `87e08848`, found with
-`git log -G'PseudoElementMarker' 78c34407..2271f123 -- crates`). By umbrella §1.3's rule ("each is deleted by the
-slice that removes its producer"), K8 and the moved K4 go with BX-3. BX-3's Removes column names "K1–K5 and K7".
-Its memo reads that as K1–K8, and so does any revision of the column (§6 OQ-2 asks whether the ratchet freezes them).
+(declarations, re-exports, producer lines and doc text among them). The compensating readers (verified 2026-12-13)
+are below. Their IDs are the umbrella's §1.3 IDs and are also the `read` section's IDs (§4.1). Each line reads
+`PseudoElementMarker`; none reads `AnonymousTableMarker`, as umbrella §1.3 says for the DOM layer (:134).
+
+| ID | Site at `2271f123` | Lines | Deleting slice, and why |
+|---|---|---|---|
+| K1 | `elidex-ecs/src/dom/tree/mutation.rs:225` | 1 | BX-3: in its Removes column |
+| K2 | `elidex-ecs/src/dom/slot/mod.rs:60`, `:254`, `:294` | 3 | BX-3: in its Removes column |
+| K3 | `elidex-ecs/src/dom/slot/mutation.rs:156`, `:207` | 2 | BX-3: in its Removes column |
+| K4 | `elidex-ecs/src/dom/text_data.rs:20`, `EcsDom::child_text_content`'s walk (**moved**: `elidex-dom-api/src/char_data/document_props.rs:257` at `78c34407`; moved by #948 `87e08848`) | 1 | BX-3: in its Removes column; the move does not change the producer |
+| K5 | `elidex-style/src/walk.rs:75` | 1 | BX-3: in its Removes column |
+| K6 | `elidex-layout-block/src/inline/collect.rs:293`, `elidex-render/src/builder/inline.rs:205` | 2 | BX-3. Not named in its Removes column: umbrella §1.3 says these readers "move to the provenance of §4", and BX-3's row moves inline collection and inline paint onto provenance and removes `PseudoElementMarker`, so neither line survives BX-3 |
+| K7 | `elidex-ecs/src/dom/slot/evidence.rs:150` | 1 | BX-3: in its Removes column |
+| K8 (**new**) | `elidex-form/src/select/mod.rs:390` (`html_aware_text`, the option-text walk; added by #948 `87e08848`, found with `git log -G'PseudoElementMarker' 78c34407..2271f123 -- crates`) | 1 | BX-3. Not in the column, which predates it: by umbrella §1.3's rule ("each is deleted by the slice that removes its producer") and BX-3's removal of `PseudoElementMarker` |
+
+All twelve lines go with BX-3; BX-4 deletes no K row. BX-3's Removes column names "K1–K5 and K7"; its memo reads
+that as K1–K8, and so does any revision of the column. The `read` section's other four rows are producer-side reads
+(§4.1); two of them are BX-4's.
 
 ### §1.4 Reader census (umbrella §5.3) — raw and production
 
@@ -169,16 +180,17 @@ longer exist. At the base the remaining three have 42 production calls (`compose
 Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
 
 - **J-pop** — the ratchet's population is defined by property: production lines, by the counting rule, in the five
-  rendering paths, that match the writer, creator, marker or content expressions. It is not defined by file names.
-- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W15, E1…E5}. The live
-  multiset equals the allowlist's, in both directions. There is no command that appends rows.
+  rendering paths, that match the writer, creator, marker or content expressions (section `produce`), and in
+  `crates/**/src/**`, that match the marker-read expression (section `read`, §4.1). It is not defined by file names.
+- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W15, E1…E5, K1…K8}. In
+  each section the live multiset equals the allowlist's, in both directions. There is no command that appends rows.
 - **J-neutral** — BX-0 adds no production line. The same counting rule, applied to BX-0's diff, finds every added
   `.rs` line in a test item.
 - **J-measure** — an execution of a §1.5 row or a hypothesis asserts only its positive control and the facts that keep
   the measurement meaningful (the producer ran; the observer was live). The render-side count is recorded, never
   asserted, so no test pins today's wrong value (umbrella §6 first sentence).
 - **J-cell** — a §6 cell asserts the observable the umbrella's §6 requires, never today's value. A cell that is red
-  today is carried in the form of §6 OQ-1; a cell that is green today runs as a regression test.
+  today carries the `#[ignore]` form of §4.6 (PM 1833); a cell that is green today runs as a regression test.
 - **J-regime** — every execution names its dispatcher regime (§4.3). An effect that needs a dispatcher, measured with
   none installed, is no evidence of its absence.
 
@@ -250,10 +262,24 @@ breaks, the error class §1.1's first probe run showed. The precedent for a shri
 - `.claude/tools/render-constructs-allowlist.tsv`.
 - `.claude/tools/test_render_constructs_ratchet.py`.
 
-**Population (J-pop).** The paths are the five of §1.2, fixed in the checker. The expressions are the four of §1.2:
-writer (19 verbs), creator, marker (`AnonymousTableMarker` / `PseudoElementMarker` inside `insert` / `insert_one`)
-and content (`TextContent(` inside `insert_one`, `set_text_data(`, `replace_text_data(`). Classification follows
-§1.1's rule, with these conservative choices:
+**Population (J-pop).** Two sections, each defined by property.
+- `produce`: the five paths of §1.2, fixed in the checker, and the four expressions of §1.2: writer (19 verbs),
+  creator, marker (`AnonymousTableMarker` / `PseudoElementMarker` inside `insert` / `insert_one`) and content
+  (`TextContent(` inside `insert_one`, `set_text_data(`, `replace_text_data(`).
+- `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths, and the
+  marker-read expression
+  `(get|satisfies|has)::<&?\s*((crate|elidex_ecs)::)?(PseudoElementMarker|AnonymousTableMarker)>` or
+  `With<&?…Marker>`. At `2271f123` it gives 48 raw lines and 16 production lines (verified 2026-12-13 by
+  `git grep`, the hits outside `tests/` directories and `tests.rs` files each read at their line): the 12 of
+  K1–K8 and four producer-side reads, `elidex-style/src/pseudo.rs:17` (W12's own line, the marker test before its
+  `destroy_entity`), `generated_content.rs:159` (the marker test before E5, which BX-3's Removes column names),
+  `elidex-layout-table/src/grid.rs:411` (in `find_or_create_anonymous`, E2's creator) and `:449` (in
+  `collect_anonymous_pool`, which feeds E3's `take_or_create_anonymous`). The four are not compensating readers:
+  they belong to producers already frozen. They carry their producer's ID (W12, E5, E2, E3) with kind `read`, so
+  they add no ID, and they go with their producer. Leaving them out by path would define the section by file, not
+  by property.
+
+Classification follows §1.1's rule in both sections, with these conservative choices:
 - `#[cfg(any(test, …))]` and `#[cfg(not(test))]` items are production. The hazardous direction for a ratchet is
   taking a production write for a test, so an unrecognised `cfg` form counts as production.
 - A `mod x;` that resolves to no tracked file is an error (exit 2), not a skip.
@@ -261,24 +287,42 @@ and content (`TextContent(` inside `insert_one`, `set_text_data(`, `replace_text
 Comment-only lines are dropped, as in `layout-box-reader-trip-wire.sh`'s `strip_comments`.
 
 **Allowlist format.** It follows the ECS-mission precedent, a header of `#` lines and TAB-separated rows:
-`id kind path normalised_text`. `id` ∈ the frozen set; `kind` ∈ {`write`, `create`, `mark`, `content`};
-`normalised_text` is the line with whitespace runs collapsed. There are 24 rows at the base (§1.2 table). E1–E4
-have one `create` and one `mark` row each; W14 and W15 have equal text. The header says: edited by hand only to
-delete rows; a deletion lands in the commit that deletes the producer line; BX-5 empties the file.
+`section id kind path normalised_text`. `section` ∈ {`produce`, `read`}; `id` ∈ the frozen set; `kind` ∈ {`write`,
+`create`, `mark`, `content`} in `produce` and `read` in `read`; `normalised_text` is the line with whitespace runs
+collapsed. There are 40 rows at the base: 24 in `produce` (§1.2 table; E1–E4 have one `create` and one `mark` row
+each; W14 and W15 have equal text) and 16 in `read` (§1.3 table's 12 and the four producer-side reads; K2's
+`:254` and `:294` have equal text, which the multiset allows). The header says: edited by hand only to delete
+rows; a deletion lands in the commit that deletes or rewrites the line; BX-5 empties the file. Freezing K1–K8 widens
+the umbrella's ruling, whose ratchet covers W1–W15 and E1–E5 only (umbrella §5 BX-0 row), by PM 1833. It is the
+umbrella's mechanism on a second population: #948 added K8 and moved K4 after the umbrella's census, and no check
+caught either.
 
-**Check (both directions, J-shrink).** It exits 0 only when all four hold:
-1. The live multiset of (kind, path, normalised_text) equals the allowlist's.
-   - A live line without a row fails as "new render-phase tree write / creation", naming file:line and the umbrella's §0 exit criterion.
+**Check (both directions, J-shrink).** It exits 0 only when all five hold:
+1. In each section, the live multiset of (kind, path, normalised_text) equals the allowlist's.
+   - A live line without a row fails, naming file:line and the umbrella's §0 exit criterion: "new render-phase
+     tree write / creation" in `produce`, "new compensating reader of a render-only marker" in `read`.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN_IDS` (NEW), the twenty IDs.
-3. No (id, kind) pair repeats, except that W14 and W15 share their text.
+2. Every `id` is in `FROZEN` (NEW), a map from each of the 28 IDs to its section, kinds and row count at the base.
+3. No ID has more rows of a kind than `FROZEN` gives it. This replaces a uniqueness rule, which K2, K3 and K6 (several
+   lines under one ID) and W14 / W15 (equal text under two IDs) would break.
 4. The population's paths exist.
+5. The cell lint below finds nothing.
 
-Exit 1 means findings. Exit 2 means it could not scan (a parse error, or an unresolved `mod`). That is the same
+**Cell lint (PM 1833).** Over the same tree and the same classifier, every `#[ignore = "…"]` whose reason begins
+with `#11-render-constructs-in-dom-tree` must read `#11-render-constructs-in-dom-tree <cell>: passes once <slice>
+lands`, where `<cell>` is a name in the first column of umbrella §6's table and `<slice>` is one of BX-1…BX-5. The
+cell names are read from the umbrella at run time, rows beginning `| C-` between its `## §6.` and `## §7.`
+headings (49 names at `b0a270cd`), so a revision of §6 needs no checker change. A malformed reason, an unknown cell
+or a slice outside BX-1…BX-5 is a finding. An `#[ignore]` naming another slot is outside the lint.
+
+Exit 1 means findings. Exit 2 means it could not scan (a parse error, an unresolved `mod`, or no cell row found in
+umbrella §6). That is the same
 "2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
 
-**How producer slices delete rows.** BX-3 deletes W12–W15, E4 and E5 (eleven rows, counting E4's two). BX-4 deletes W1–W11 and
-E1–E3 (seventeen rows). BX-2 deletes none: it moves the invocation of W1–W11, not the lines. If BX-2's hoist moves a
+**How producer slices delete rows.** BX-3 deletes, in `produce`, W12–W15, E4 and E5 (seven rows, counting E4's two;
+rev 1 said eleven, a miscount) and, in `read`, K1–K8 and the W12 and E5 reads (fourteen rows): 21 in all. BX-4
+deletes, in `produce`, W1–W11 and E1–E3 (seventeen rows) and, in `read`, the E2 and E3 reads (two rows): 19 in all.
+21 + 19 = 40. BX-2 deletes none: it moves the invocation of W1–W11, not the lines. If BX-2's hoist moves a
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). BX-5 lands the file empty. The umbrella's
 "empty and absolute" is BX-5's, and `FROZEN_IDS` goes with it.
@@ -309,9 +353,17 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 - C-any: inside `#[cfg(any(test, feature = "x"))]` → production.
 - C-lex: braces inside `"{"`, `r#"}"#`, `'{'`, a nested `/* { */` and a lifetime `'a` do not move an extent.
 - C-verb: one fixture line per verb and per creator / marker / content form → each is live.
-- C-repo: on the repository at HEAD, exit 0, and the live set equals the 24 rows; known contents are present (W1's
-  `dom.insert_before(parent, c, anon)`, E5's `TextContent(text.into())`).
-- T-move: a row whose path changed together with its live line → exit 0. A row whose text changed → exit 1.
+- C-read: `dom.world().get::<&PseudoElementMarker>(c)` and `get::<&crate::AnonymousTableMarker>` in the fixture
+  repository's `crates/core/x/src/lib.rs` (NEW), outside the five paths → live in `read`, absent from `produce`.
+- C-repo: on the repository at HEAD, exit 0; `produce` equals its 24 rows and `read` its 16; known contents are
+  present in each (W1's `dom.insert_before(parent, c, anon)`, E5's `TextContent(text.into())`, K8's
+  `PseudoElementMarker` line in `elidex-form/src/select/mod.rs`).
+- C-cell: `#[ignore = "#11-render-constructs-in-dom-tree C-gen: passes once BX-3 lands"]` against a fixture
+  umbrella whose §6 table has a `| C-gen |` row → no finding. An `#[ignore = "measure"]` → outside the lint.
+- C-cell-repo: on the repository at HEAD, the cell names read from the real umbrella are 49 and include C-title and
+  C-anim-sample-none once each.
+- T-move: a row whose path changed together with its live line → exit 0, in each section. A row whose text
+  changed → exit 1.
 
 *Mutants* (each must turn a named control red). The tests monkeypatch the module's functions, as
 `test_ecs_mission_ratchet.py` does with `mock`:
@@ -321,9 +373,16 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 - M-name: exclude files by `*test*` → C-name goes red.
 - M-any: treat `any(test, …)` as test → C-any goes red.
 - M-verb: drop each verb from the expression in turn → its C-verb case goes red.
-- M-stale: add a row → stale finding. M-new: delete a row → new-write finding.
-- M-frozen: add `W16` → frozen-ID finding.
-- M-exit2: an unresolved `mod` → exit 2, not 0.
+- M-stale: add a row → stale finding. M-new: delete a row → new-write finding. Each runs once per section (a
+  `produce` row and a `read` row), so both sections are checked in both directions.
+- M-section: move a K row into `produce` → a new-reader finding in `read` and a stale finding in `produce`.
+- M-frozen: add `W16`, then `K9` → frozen-ID finding. M-count: add a fourth K2 row with K2's `:254` text → a
+  count finding (rule 3) beside the stale finding; with rule 3 removed, only the stale finding remains.
+- M-read-scope: restrict `read` to the five paths → C-read and C-repo go red (K1–K5, K7 and K8 are outside them).
+- M-cell: three fixtures, each a finding: an unknown cell (`C-nope`), a slice outside the range (`BX-6`), and a
+  reason without `passes once` (`#11-render-constructs-in-dom-tree C-gen`). Dropping the cell-name check turns the
+  first green; the test asserts it is red.
+- M-exit2: an unresolved `mod` → exit 2, not 0. A fixture umbrella with no `| C-` row in §6 → exit 2, not 0.
 
 ### §4.3 Executed effects of umbrella §1.5
 
@@ -419,8 +478,8 @@ child direction or the parent direction of the tree. BX-0 runs both:
 **What BX-0 does not do.** It does not judge "moves onto the entry" against "stays DOM-keyed": that is BX-2's memo's
 (umbrella §5.3). Nor does it apply the two by-rule classes (the style phase; accessibility's document semantics):
 BX-2 marks them. The TSV is a measurement at BX-0's head, and BX-2's memo re-runs the mode at its own base
-(umbrella §9.1 #5). It is not ratcheted: freezing BX-2's input would make BX-2 edit a file it does not own (§6 OQ-2
-asks only about the K-rows).
+(umbrella §9.1 #5). It is not ratcheted: freezing BX-2's input would make BX-2 edit a file it does not own. PM
+1833 froze the K rows only (§4.1).
 
 **Census controls.** The umbrella's 18 known members (§5.3) and `tree.rs:49` and `names.rs:126` each appear once
 in the TSV at their base lines. The 10 widening lines of §1.4 appear. No line of a `#[cfg(test)]` item appears;
@@ -445,17 +504,28 @@ touches its own file, and none of them approaches 1000 lines. A cell owned by tw
 test per slice part, in each slice's file. A two-slice cell under one name is the half-and-half state umbrella §5
 forbids.
 
-**Form.** Every cell asserts the umbrella's required observable (J-cell). C-mo is BX-0's own (§6 row: "BX-0
-(probe), BX-5 (standing)"): its record half runs now, and its dispatcher-entry half takes the "passes once fixed"
-form with BX-5 as receiver. Every landed cell runs once at BX-0's head, ignored ones included ("red-first"; the
-precedent is the base run that `tests_insertion_adoption.rs:356-361` records). Green cells are regression tests and
-run normally; C-a11y-contents and C-a11y-section are expected green. Red cells take L3's "passes once fixed" form.
-The repository has no such form for a test referencing a slot, which is §6 OQ-1:
-- `git grep -n -P '#\[ignore\s*=\s*"[^"]*#11-' 2271f123 -- crates` → 0 lines;
-- control: `#[ignore` alone → 14 lines, all in `elidex-api-crypto/src/tests/rsa/measure.rs`, the measurement
-  harness.
+**Form (PM 1833, rev 1's OQ-1 decided as (a)).** Every cell asserts the umbrella's required observable (J-cell),
+never today's value. A cell that is green today is a regression test and runs normally; C-a11y-contents and
+C-a11y-section are expected green. A cell, or a slice part of a cell, that is red today is the same test carrying
+`#[ignore = "#11-render-constructs-in-dom-tree <cell>: passes once <slice> lands"]`, where `<cell>` is its umbrella
+§6 name and `<slice>` the slice that makes it pass (BX-1…BX-5). The checker lints the attribute (§4.1, "Cell lint";
+its tests §4.2, C-cell and M-cell). The producer slice removes the `#[ignore]` in its cutover commit, the commit
+that deletes its W/E/K rows (J-shrink × J-cell). C-mo is BX-0's own (§6 row: "BX-0 (probe), BX-5 (standing)"): its
+record half runs now, and its dispatcher-entry half carries the attribute with BX-5.
 
-Until the PM answers OQ-1, the PR stops before writing the red cells (§5).
+- *Red-first.* Every landed cell is run once at BX-0's head, ignored ones included (`-- --include-ignored`; the
+  precedent is the base run that `tests_insertion_adoption.rs:356-361` records), and its result is recorded in §8.
+  An ignored cell must be red there. One found green is green today: the PR removes its `#[ignore]`, runs it as a
+  regression test and records that in §8.
+- *Why not PM 604's form.* PM 604's form, the cell kept in the slot's record and not as a test
+  (`docs/plans/2026-10-eh-attrs-c1-template-owner-document.md:1864-1869`), is the precedent for a receiver with no
+  plan; here the cells are already in umbrella §6, so it is not taken.
+- *Scope.* The form is limited to this umbrella's cells. Extending it to other programs is a separate decision.
+- *Before BX-0* the repository had no `#[ignore]` naming a slot: `git grep -n -P '#\[ignore\s*=\s*"[^"]*#11-'
+  2271f123 -- crates` → 0 lines; control: `#[ignore` alone → 14 lines, all in
+  `elidex-api-crypto/src/tests/rsa/measure.rs`, the measurement harness. Rev 1's other candidate, the known-defect
+  pin (`elidex-js/src/vm/tests/tests_insertion_adoption.rs:506-522`), asserts today's wrong value, which umbrella
+  §6 excludes ("No cell pins a value that is wrong today").
 
 ## §5. Test plan, acceptance, rollback
 
@@ -463,19 +533,20 @@ Until the PM answers OQ-1, the PR stops before writing the red cells (§5).
 - `python3 .claude/tools/test_render_constructs_ratchet.py`, then `bash scripts/python-suites.sh` (the `tools` job's script);
 - `cargo test -p elidex-shell --all-features render_constructs -- --nocapture --test-threads=2`, whose output is
   copied into §8;
-- `cargo test -p elidex-shell --all-features render_constructs_cells -- --ignored` (the red-first run);
+- `cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored` (the red-first run, §4.6);
 - `mise run ci` before push.
 
 **Acceptance.**
-- A-1. The ratchet exits 0 on the head with 24 rows. Every control and mutant of §4.2 behaves as stated, and the
-  `tools` job is green.
+- A-1. The ratchet exits 0 on the head with 40 rows (24 in `produce`, 16 in `read`) and no cell-lint finding.
+  Every control and mutant of §4.2 behaves as stated, and the `tools` job is green.
 - A-2. Each §4.3 row and §4.4 hypothesis has run in each regime that applies to it, its producer and control
   assertions passed, and its recorded value is in §8 with the head sha.
 - A-3 (J-neutral). The checker's classifier, run over `git diff origin/main...HEAD -- '*.rs'`, finds no added line
   outside a test item. Every added `.rs` file is reached only through a `#[cfg(test)]` declaration.
 - A-4. Every contradiction of §4.4 is named in the PR body with its receiver; no slice text is changed by BX-0.
 - A-5. The TSV of §4.5 exists, its controls pass, and its header carries the head sha.
-- A-6. Groups A and B are written in the form OQ-1 settles. The red-first run's per-cell result (red / green) is in §8.
+- A-6. Groups A and B are written; each red cell carries the `#[ignore]` form of §4.6 and passes the cell lint.
+  The red-first run's per-cell result (red / green) is in §8, and no cell that carries the attribute was green.
 
 **Rollback.** BX-0 is test tooling and tests: reverting its PR restores the base, with no production state to
 migrate. If the ratchet misfires on `main` after landing, revert the checker and its allowlist together. Patching
@@ -487,41 +558,15 @@ land first, because the cells' red-first run cites the effects' fixtures.
 
 ## §6. Open questions for the PM
 
-- **OQ-1 — the form of a "passes once fixed" cell that references a slot** (the umbrella's row: "the form L3 uses";
-  L3 owns it). The repository has none (§4.6, verified with a control). Two nearby forms exist, and neither is it:
-  - a *known-defect pin*, which asserts today's wrong value and names the slot that will change it
-    (`elidex-js/src/vm/tests/tests_insertion_adoption.rs:506-522`, `t15r_null_registry_element_known_defect_extra_adopted`);
-  - a cell that lives in the slot's record and not as a test, ratified by PM 604 in
-    `docs/plans/2026-10-eh-attrs-c1-template-owner-document.md:1864-1869`, which rejects the pin because it "fixes a
-    spec-wrong value as a test expectation, a control blessing the defect".
-
-  Options:
-  - (a) A test asserting the spec observable, under `#[ignore = "#11-render-constructs-in-dom-tree <cell>: passes once
-    <slice> lands"]`. The checker also lints that each such attribute names a cell of umbrella §6 and a slice of
-    §5. The producer slice deletes the attribute in its cutover (J-shrink × J-cell). The red-first run shows each
-    is red.
-  - (b) PM 604's form: the cell text in the slot's record, and the test written by the producer slice.
-  - (c) The known-defect pin. Umbrella §6 excludes it ("No cell pins a value that is wrong today"); it is listed
-    for completeness.
-
-  Recommendation: (a). The body is reviewed once against the umbrella before any producer slice can bend it. The
-  red-first run makes "red today" a measured fact. The attribute is the repository's existing skip form (the
-  `measure.rs` harness). (b) leaves each slice writing its own acceptance in the PR that must pass it.
-- **OQ-2 — freeze the compensating readers too?** The umbrella's ratchet covers W1–W15 and E1–E5 only. Since its
-  census, #948 has added a compensating reader (K8, `elidex-form/src/select/mod.rs:390`) and moved K4 (§1.3), and
-  no check caught it. Options:
-  - (a) A second section of the same allowlist with the 12 K-lines as frozen rows (`K1`…`K8`), deleted by BX-3 /
-    BX-4 with their producers.
-  - (b) Keep the umbrella's scope and record K-deltas at each slice's census.
-
-  Recommendation: (a). It is the same mechanism and adds no new decision surface. It widens a ruling's scope (the
-  umbrella's "allowlist of W1–W15 and E1–E5"), so it is the PM's to decide.
+None. Rev 1's two were decided by PM 1833: OQ-1 as (a), the `#[ignore]` cell form (§4.6, §4.1 "Cell lint");
+OQ-2 as (a), the `read` section freezing K1–K8 (§4.1, §1.3). Every K row's deleting slice is derived from the
+umbrella (§1.3 table), so none is left open.
 
 ## §7. Not verified in this draft
 
-- Nothing was executed except `git grep`, the probe of §1.1 and webref. Every count in §1 is a static measurement at
-  `2271f123`. The §4.3 / §4.4 outcomes are the umbrella's readings and this memo's H-bound reading, all hypotheses
-  until the PR runs them.
+- Nothing was executed except `git grep`, the probe of §1.1, webref and the umbrella checker (last bullet). Every
+  count in §1 is a static measurement at `2271f123`. The §4.3 / §4.4 outcomes are the umbrella's readings and this
+  memo's H-bound reading, all hypotheses until the PR runs them.
 - The probe of §1.1 is not the checker. Its known limits are no `cfg_attr` handling and inline `mod` with `#[path]`
   not resolved relative to the inline module. The checker's mutants (§4.2) are where those are pinned.
 - Group membership in §4.6 is a reading of the umbrella's §6 wording, not a per-API check. C-tbl-walk's group
@@ -529,6 +574,13 @@ land first, because the cells' red-first run cites the effects' fixtures.
 - Whether `PipelineResult::eval_script`'s bracket covers an animation frame or the content loop's render was not
   traced beyond `lib.rs:323-328`. H-bound measures it.
 - `summary_evaluations_fixture` (M8) is a public fixture in `elidex-ecs`. Its fitness as M8's observer was not read.
+- **No mechanical check of this memo's tables.** This memo is not in the family of
+  `.claude/tools/plan-memo-umbrella-check.py`: its header ("WHERE THIS RUNS", `:76-81` at `b0a270cd`) says `SCHEMAS`
+  matches one document family's exact header rows and any other plan memo exits 2. On this memo it exits 2 with
+  `no table matched schema` for `citation`, `stub`, `slice` and `slot` (run 2026-12-13 at `b0a270cd`), which means
+  **unscanned, not clean**. The umbrella records the same of itself (§9, `:990-992`), and its §7 row (`:872`)
+  routes the gap to the CI / tools lane. That row is this memo's receiver too; until it is closed, plan-review reads
+  the rows.
 
 ## §8. Results (filled in by the BX-0 PR at its head)
 
