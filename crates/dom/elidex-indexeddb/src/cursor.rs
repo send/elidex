@@ -126,80 +126,36 @@ impl IdbCursorState {
     }
 }
 
-/// Open a cursor on an object store.
-///
-/// If `query` is an `IdbKey`, it is converted to `IdbKeyRange::only(key)`.
-pub fn open_store_cursor(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    range: Option<IdbKeyRange>,
-    direction: CursorDirection,
-    key_only: bool,
-) -> Result<IdbCursorState, BackendError> {
-    let source = CursorSource::ObjectStore {
-        db_name: db_name.to_owned(),
-        store_name: store_name.to_owned(),
-    };
+impl IdbCursorState {
+    /// Build an unpositioned cursor over `source` (W3C `IndexedDB` 3.0 §6.7
+    /// "open a cursor" steps 1-6: the cursor's source, range, direction and
+    /// key-only flag).  The cursor holds no record until
+    /// [`Self::position_first`] runs (the position is a backend read).
+    #[must_use]
+    pub fn new(
+        source: CursorSource,
+        range: Option<IdbKeyRange>,
+        direction: CursorDirection,
+        key_only: bool,
+    ) -> Self {
+        Self {
+            source,
+            direction,
+            range,
+            key_only,
+            current: None,
+            got_deleted: false,
+        }
+    }
 
-    let first = fetch_store_rows(
-        backend,
-        db_name,
-        store_name,
-        range.as_ref(),
-        direction,
-        1,
-        None,
-    )?;
-    let current = first.into_iter().next();
-
-    Ok(IdbCursorState {
-        source,
-        direction,
-        range,
-        key_only,
-        current,
-        got_deleted: false,
-    })
-}
-
-/// Open a cursor on an index.
-pub fn open_index_cursor(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    index_name: &str,
-    range: Option<IdbKeyRange>,
-    direction: CursorDirection,
-    key_only: bool,
-) -> Result<IdbCursorState, BackendError> {
-    let source = CursorSource::Index {
-        db_name: db_name.to_owned(),
-        store_name: store_name.to_owned(),
-        index_name: index_name.to_owned(),
-    };
-
-    let first = fetch_index_rows(
-        backend,
-        db_name,
-        store_name,
-        index_name,
-        range.as_ref(),
-        direction,
-        1,
-        None,
-        None,
-    )?;
-    let current = first.into_iter().next();
-
-    Ok(IdbCursorState {
-        source,
-        direction,
-        range,
-        key_only,
-        current,
-        got_deleted: false,
-    })
+    /// Position the cursor on its first record in range and direction order
+    /// (or leave it exhausted when there is none) — the backend read of
+    /// "open a cursor".  Both store and index cursors share the row fetch of
+    /// [`advance_one`] from "no current record".
+    pub fn position_first(&mut self, backend: &IdbBackend) -> Result<(), BackendError> {
+        self.current = None;
+        advance_one(backend, self, None)
+    }
 }
 
 /// Advance the cursor by `count` positions.
@@ -730,6 +686,23 @@ mod tests {
     use crate::index;
     use crate::ops;
 
+    fn open_store_cursor(
+        b: &IdbBackend,
+        db: &str,
+        store: &str,
+        range: Option<IdbKeyRange>,
+        direction: CursorDirection,
+        key_only: bool,
+    ) -> Result<IdbCursorState, BackendError> {
+        let source = CursorSource::ObjectStore {
+            db_name: db.to_owned(),
+            store_name: store.to_owned(),
+        };
+        let mut c = IdbCursorState::new(source, range, direction, key_only);
+        c.position_first(b)?;
+        Ok(c)
+    }
+
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
         b.set_version("db", 1).unwrap();
@@ -941,16 +914,21 @@ mod tests {
             index::update_indexes_for_put(&b, "db", "users", &key, &val).unwrap();
         }
 
-        let mut cur = open_index_cursor(
-            &b,
-            "db",
-            "users",
-            "by_age",
+        let mut cur = IdbCursorState::new(
+            CursorSource::Index {
+                db_name: "db".into(),
+                store_name: "users".into(),
+                index_name: "by_age".into(),
+            },
             None,
             CursorDirection::Next,
             false,
-        )
-        .unwrap();
+        );
+        assert!(
+            cur.current().is_none(),
+            "unpositioned before position_first"
+        );
+        cur.position_first(&b).unwrap();
 
         let mut ages = Vec::new();
         while let Some(entry) = cur.current() {

@@ -51,9 +51,76 @@ fn set_path(val: &mut serde_json::Value, path: &str, new_val: serde_json::Value)
     Some(())
 }
 
+/// W3C `IndexedDB` 3.0 §4.5 "add or put" steps 6-7: the key / key-generator
+/// `DataError`s that need neither the value nor the backend.  `key_path` and
+/// `auto_increment` are the store's metadata (read at the call site);
+/// `has_key` is whether the call supplied an explicit key.
+///
+/// The caller runs this BEFORE cloning the value, so a rejected `add()` /
+/// `put()` never runs the value's `toJSON` / getters.
+///
+/// # Errors
+///
+/// `DataError` for step 6 (a key was given to an in-line-key store) or step 7
+/// (no key given to an out-of-line-key store without a generator).
+pub fn check_put_key_pre(
+    key_path: Option<&str>,
+    auto_increment: bool,
+    has_key: bool,
+) -> Result<(), BackendError> {
+    if has_key && key_path.is_some() {
+        return Err(BackendError::DataError(
+            "an explicit key cannot be supplied to an object store using in-line keys".into(),
+        ));
+    }
+    if !has_key && key_path.is_none() && !auto_increment {
+        return Err(BackendError::DataError(
+            "a key is required for an object store using out-of-line keys without a key generator"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// §4.5 "add or put" step 11.4.1: an in-line-key store without a generator
+/// whose key path yields no key from the value is a `DataError`.
+///
+/// `value` is the JSON storage form of the cloned value; the key path is
+/// evaluated on it with [`extract_key_from_value`] (the same evaluation
+/// [`resolve_key`] runs).  The caller runs this after the clone and the
+/// post-clone active re-check, before the request is created, so the error is
+/// thrown synchronously.  Backend-free; steps 11.2 / 11.4.2 are not covered
+/// here.
+///
+/// # Errors
+///
+/// `DataError` when `key_path` is set, there is no explicit key, the store has
+/// no generator, and the key path does not resolve to a valid key.
+pub fn check_put_key_post(
+    key_path: Option<&str>,
+    auto_increment: bool,
+    has_key: bool,
+    value: &str,
+) -> Result<(), BackendError> {
+    if has_key || auto_increment {
+        return Ok(());
+    }
+    match key_path {
+        Some(kp) if extract_key_from_value(value, kp).is_none() => Err(BackendError::DataError(
+            "no key provided and store has no keyPath or autoIncrement".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Resolve the effective key for a put/add operation.
 ///
 /// Priority: explicit key > key extracted from value via `key_path` > auto-increment.
+///
+/// The `DataError` checks of §4.5 steps 6-7 and 11.4.1 are not made here: the
+/// caller runs [`check_put_key_pre`] / [`check_put_key_post`] first (they are
+/// synchronous throws, decided before the request exists).  A call that skips
+/// them and reaches the end without a key gets an `Internal` error.
 pub fn resolve_key(
     backend: &IdbBackend,
     db_name: &str,
@@ -65,12 +132,6 @@ pub fn resolve_key(
 
     // 1. Explicit key provided
     if let Some(key) = explicit_key {
-        // W3C §4.5: If store uses in-line keys and key was given, throw DataError.
-        if key_path.is_some() {
-            return Err(BackendError::DataError(
-                "explicit key not allowed for stores with keyPath".into(),
-            ));
-        }
         // If auto-increment, bump the counter
         if auto_increment {
             backend.maybe_bump_auto_key(db_name, store_name, &key)?;
@@ -102,8 +163,8 @@ pub fn resolve_key(
         return Ok((key, None));
     }
 
-    Err(BackendError::DataError(
-        "no key provided and store has no keyPath or autoIncrement".into(),
+    Err(BackendError::Internal(
+        "no key resolved: check_put_key_pre / check_put_key_post were not run".into(),
     ))
 }
 
@@ -421,6 +482,7 @@ pub fn count(
 }
 
 /// Target for a delete operation: a single key or a key range.
+#[derive(Debug, Clone)]
 pub enum DeleteTarget {
     Key(IdbKey),
     Range(IdbKeyRange),
@@ -445,6 +507,68 @@ mod tests {
         let b = IdbBackend::open_in_memory().unwrap();
         b.set_version("db", 1).unwrap();
         b
+    }
+
+    #[test]
+    fn check_put_key_pre_table() {
+        // (key_path, auto_increment, has_key) -> is_err
+        let cases: [(Option<&str>, bool, bool, bool); 8] = [
+            (None, false, true, false),        // out-of-line, key given
+            (None, false, false, true),        // step 7: no key, no generator
+            (None, true, false, false),        // generator supplies the key
+            (None, true, true, false),         // key given, generator present
+            (Some("id"), false, false, false), // in-line, key from the value
+            (Some("id"), false, true, true),   // step 6: key to in-line store
+            (Some("id"), true, false, false),
+            (Some("id"), true, true, true), // step 6 even with a generator
+        ];
+        for (kp, auto, has_key, is_err) in cases {
+            let r = check_put_key_pre(kp, auto, has_key);
+            assert_eq!(r.is_err(), is_err, "pre({kp:?}, {auto}, {has_key})");
+            if let Err(e) = r {
+                assert!(matches!(e, BackendError::DataError(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn check_put_key_post_table() {
+        // (key_path, auto_increment, has_key, value) -> is_err
+        let cases: [(Option<&str>, bool, bool, &str, bool); 8] = [
+            (Some("id"), false, false, r#"{"id":1}"#, false),
+            (Some("id"), false, false, r#"{"x":1}"#, true), // 11.4.1
+            (Some("id"), false, false, r#"{"id":{}}"#, true), // base: invalid == failure
+            (Some("id"), false, false, r#"{"id":null}"#, true),
+            (Some("id"), true, false, r#"{"x":1}"#, false), // generator injects
+            (None, false, false, r#"{"x":1}"#, false),      // pre owns this case
+            (None, false, true, r#"{"x":1}"#, false),
+            (Some("a.b"), false, false, r#"{"a":{"b":"k"}}"#, false),
+        ];
+        for (kp, auto, has_key, value, is_err) in cases {
+            let r = check_put_key_post(kp, auto, has_key, value);
+            assert_eq!(
+                r.is_err(),
+                is_err,
+                "post({kp:?}, {auto}, {has_key}, {value})"
+            );
+            if let Err(e) = r {
+                assert!(matches!(e, BackendError::DataError(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn check_put_key_post_agrees_with_resolve_key() {
+        // The extraction `check_put_key_post` runs is the one `resolve_key`
+        // runs: whenever post passes with no generator, the put resolves.
+        let b = setup();
+        b.create_object_store("db", "s", Some("id"), false).unwrap();
+        for value in [r#"{"id":7}"#, r#"{"id":"k"}"#] {
+            assert!(check_put_key_post(Some("id"), false, false, value).is_ok());
+            assert!(resolve_key(&b, "db", "s", None, value).is_ok());
+        }
+        let missing = r#"{"x":1}"#;
+        assert!(check_put_key_post(Some("id"), false, false, missing).is_err());
     }
 
     #[test]

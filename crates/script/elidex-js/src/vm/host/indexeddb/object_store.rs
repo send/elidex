@@ -2,8 +2,8 @@
 //!
 //! Each method brand-checks the receiver, validates the owning
 //! transaction's state (§2.7.1 `TransactionInactiveError` /
-//! `ReadOnlyError`), marshals the key / value, runs the synchronous
-//! backend operation, and hands the outcome to `request::async_execute`
+//! `ReadOnlyError`), marshals the key / value, builds the backend operation
+//! as an owned `RequestOperation`, and hands it to `request::async_execute`
 //! (§5.6) — the result is delivered via a database task, never inline.
 //!
 //! `createIndex` / `deleteIndex` / `index` (→ [`super::index`]) and
@@ -18,7 +18,9 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::value::{self, Query};
-use super::{cursor, index, request, txn, DeferredOutcome, IdbTxnState};
+use super::{cursor, index, request, txn, IdbTxnState};
+use elidex_indexeddb::cursor::CursorSource;
+use elidex_indexeddb::RequestOperation;
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
 pub(crate) fn create_object_store_wrapper(
@@ -252,8 +254,9 @@ pub(crate) fn native_os_get_transaction(
     Ok(txn.map_or(JsValue::Null, JsValue::Object))
 }
 
-/// Shared `add` / `put` (§6.1).  `is_add` rejects duplicate keys with
-/// `ConstraintError`; `put` overwrites.
+/// Shared `add` / `put` (§4.5 add or put; the record itself is stored by §6.1
+/// store a record).  `is_add` rejects duplicate keys with `ConstraintError`;
+/// `put` overwrites.
 fn add_or_put(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -276,59 +279,50 @@ fn add_or_put(
         None | Some(JsValue::Undefined) => None,
         Some(k) => Some(value::js_to_idb_key(ctx, k)?),
     };
-    // §10.2.4 steps 5-6: the deterministic key / key-path `DataError`s that do
-    // NOT need the value are thrown BEFORE the clone, so a rejected add()/put()
-    // never runs the value's `toJSON` / getters (the clone's observable side
-    // effects).  The value-dependent in-line key-path extraction failure stays
-    // in the backend op (it inherently needs the cloned value).
+    // §4.5 add or put steps 6-7: the deterministic key / key-path `DataError`s
+    // that do NOT need the value are thrown BEFORE the clone, so a rejected
+    // add()/put() never runs the value's `toJSON` / getters (the clone's
+    // observable side effects).
     let backend = ctx.vm.require_idb_backend()?;
     let (key_path, auto_increment) = backend
         .get_store_meta(&db, &store)
         .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    if key.is_some() && key_path.is_some() {
-        return Err(value::dom_exc(
-            ctx,
-            "DataError",
-            "an explicit key cannot be supplied to an object store using in-line keys",
-        ));
-    }
-    if key.is_none() && key_path.is_none() && !auto_increment {
-        return Err(value::dom_exc(
-            ctx,
-            "DataError",
-            "a key is required for an object store using out-of-line keys without a key generator",
-        ));
-    }
+    elidex_indexeddb::ops::check_put_key_pre(key_path.as_deref(), auto_increment, key.is_some())
+        .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
     // §4.5 step 10: clone the value (txn inactive during the clone, §5.11).
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
     let json = clone_value_guarded(ctx, txn, value)?;
     // The clone may have run user JS that aborted / finished the txn; the
     // transaction must still be active to take the write.
     require_active(ctx, txn, method)?;
-    let result = if is_add {
-        elidex_indexeddb::ops::add(&backend, &db, &store, key, &json)
-    } else {
-        elidex_indexeddb::ops::put(&backend, &db, &store, key, &json)
-    };
-    let outcome = match result {
-        Ok(k) => DeferredOutcome::Success(value::idb_key_to_js(ctx.vm, &k)),
-        // §10.2.4: a deterministic key-validation failure (`DataError` — e.g.
-        // an explicit key on an inline-key store, or a value the key path
-        // cannot extract a key from) is thrown SYNCHRONOUSLY, before the
-        // request is queued.  Only operational failures (`ConstraintError`
-        // duplicate key, backend errors) are delivered through the request.
-        Err(e @ elidex_indexeddb::BackendError::DataError(_)) => {
-            return Err(value::backend_error_as_throw(ctx, &e));
+    // §4.5 step 11 (11.4.1): the in-line key the value cannot supply is a
+    // DataError thrown SYNCHRONOUSLY, before the request exists.  Only
+    // operational failures (`ConstraintError` duplicate key, backend errors)
+    // are delivered through the request.
+    elidex_indexeddb::ops::check_put_key_post(
+        key_path.as_deref(),
+        auto_increment,
+        key.is_some(),
+        &json,
+    )
+    .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    let op = if is_add {
+        RequestOperation::Add {
+            db_name: db,
+            store_name: store,
+            key,
+            value: json,
         }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+    } else {
+        RequestOperation::Put {
+            db_name: db,
+            store_name: store,
+            key,
+            value: json,
+        }
     };
-    Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
-        Some(store_id),
-        Some(txn),
-        outcome,
-        None,
-    )))
+    let req = request::async_execute(ctx, Some(store_id), Some(txn), &op, None, None)?;
+    Ok(JsValue::Object(req))
 }
 
 pub(crate) fn native_os_add(
@@ -359,31 +353,19 @@ pub(crate) fn native_os_get(
     require_active(ctx, txn, "get")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "get", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match query {
-        Query::Key(k) => match elidex_indexeddb::ops::get(&backend, &db, &store, &k) {
-            Ok(Some(json)) => DeferredOutcome::Success(value::json_to_js(ctx.vm, &json)),
-            Ok(None) => DeferredOutcome::Success(JsValue::Undefined),
-            Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-        },
-        Query::Range(r) => {
-            match elidex_indexeddb::ops::get_all(&backend, &db, &store, Some(&r), Some(1)) {
-                Ok(rows) => DeferredOutcome::Success(
-                    rows.first().map_or(JsValue::Undefined, |(_, json)| {
-                        value::json_to_js(ctx.vm, json)
-                    }),
-                ),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
+    let op = RequestOperation::Get {
+        db_name: db,
+        store_name: store,
+        query,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 /// `getKey(query)` (§6.2): the primary key of the first matching record.
@@ -397,30 +379,19 @@ pub(crate) fn native_os_get_key(
     require_active(ctx, txn, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match query {
-        Query::Key(k) => match elidex_indexeddb::ops::get_key(&backend, &db, &store, &k) {
-            Ok(Some(found)) => DeferredOutcome::Success(value::idb_key_to_js(ctx.vm, &found)),
-            Ok(None) => DeferredOutcome::Success(JsValue::Undefined),
-            Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-        },
-        Query::Range(r) => {
-            match elidex_indexeddb::ops::get_all_keys(&backend, &db, &store, Some(&r), Some(1)) {
-                Ok(keys) => DeferredOutcome::Success(
-                    keys.first()
-                        .map_or(JsValue::Undefined, |k| value::idb_key_to_js(ctx.vm, k)),
-                ),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
+    let op = RequestOperation::GetKey {
+        db_name: db,
+        store_name: store,
+        query,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 /// Optional range argument for `getAll` / `getAllKeys` / `count`.
@@ -468,25 +439,20 @@ pub(crate) fn native_os_get_all(
     require_active(ctx, txn, "getAll")?;
     let range = optional_range(ctx, args.first().copied())?;
     let count = optional_count(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::ops::get_all(&backend, &db, &store, range.as_ref(), count)
-    {
-        Ok(rows) => {
-            let vals: Vec<JsValue> = rows
-                .iter()
-                .map(|(_, json)| value::json_to_js(ctx.vm, json))
-                .collect();
-            DeferredOutcome::Success(JsValue::Object(ctx.vm.create_array_object(vals)))
-        }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+    let op = RequestOperation::GetAll {
+        db_name: db,
+        store_name: store,
+        range,
+        count,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 pub(crate) fn native_os_get_all_keys(
@@ -499,25 +465,20 @@ pub(crate) fn native_os_get_all_keys(
     require_active(ctx, txn, "getAllKeys")?;
     let range = optional_range(ctx, args.first().copied())?;
     let count = optional_count(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome =
-        match elidex_indexeddb::ops::get_all_keys(&backend, &db, &store, range.as_ref(), count) {
-            Ok(keys) => {
-                let vals: Vec<JsValue> = keys
-                    .iter()
-                    .map(|k| value::idb_key_to_js(ctx.vm, k))
-                    .collect();
-                DeferredOutcome::Success(JsValue::Object(ctx.vm.create_array_object(vals)))
-            }
-            Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-        };
+    let op = RequestOperation::GetAllKeys {
+        db_name: db,
+        store_name: store,
+        range,
+        count,
+    };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 /// `delete(query)` (§6.4): key or range.
@@ -535,18 +496,19 @@ pub(crate) fn native_os_delete(
         Query::Key(k) => elidex_indexeddb::DeleteTarget::Key(k),
         Query::Range(r) => elidex_indexeddb::DeleteTarget::Range(r),
     };
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::ops::delete(&backend, &db, &store, &target) {
-        Ok(()) => DeferredOutcome::Success(JsValue::Undefined),
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+    let op = RequestOperation::Delete {
+        db_name: db,
+        store_name: store,
+        target,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 /// `clear()` (§6.6).
@@ -559,18 +521,18 @@ pub(crate) fn native_os_clear(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "clear")?;
     require_writable(ctx, txn, "clear")?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::ops::clear(&backend, &db, &store) {
-        Ok(()) => DeferredOutcome::Success(JsValue::Undefined),
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+    let op = RequestOperation::Clear {
+        db_name: db,
+        store_name: store,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 /// `count(query?)` (§6.5).
@@ -583,19 +545,19 @@ pub(crate) fn native_os_count(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "count")?;
     let range = optional_range(ctx, args.first().copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::ops::count(&backend, &db, &store, range.as_ref()) {
-        #[allow(clippy::cast_precision_loss)]
-        Ok(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+    let op = RequestOperation::Count {
+        db_name: db,
+        store_name: store,
+        range,
     };
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(store_id),
         Some(txn),
-        outcome,
+        &op,
         None,
-    )))
+        None,
+    )?))
 }
 
 // ---------------------------------------------------------------------------
@@ -642,22 +604,16 @@ fn open_cursor(
     require_store_live(ctx, &db, &store, method)?;
     let range = optional_range(ctx, args.first().copied())?;
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    match elidex_indexeddb::cursor::open_store_cursor(
-        &backend, &db, &store, range, direction, key_only,
-    ) {
-        Ok(state) => Ok(cursor::create_cursor(ctx, store_id, txn, state, key_only)),
-        Err(e) => {
-            let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            Ok(JsValue::Object(request::async_execute(
-                ctx.vm,
-                Some(store_id),
-                Some(txn),
-                DeferredOutcome::Error(exc),
-                None,
-            )))
-        }
-    }
+    let state = elidex_indexeddb::cursor::IdbCursorState::new(
+        CursorSource::ObjectStore {
+            db_name: db,
+            store_name: store,
+        },
+        range,
+        direction,
+        key_only,
+    );
+    cursor::create_cursor(ctx, store_id, txn, state, key_only)
 }
 
 /// `store.openCursor(query?, direction?)` → `IDBRequest` (§4.5).

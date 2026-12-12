@@ -3,9 +3,9 @@
 //! An index is a secondary access path into an object store.  Its retrieval
 //! operations (`get` / `getKey` / `getAll` / `getAllKeys` / `count`) and
 //! cursor openers mirror the `IDBObjectStore` one-shot pattern (brand-check →
-//! `require_active` → range/key marshal → synchronous backend call →
-//! `request::async_execute`), differing only in routing through the backend
-//! `index::*` / `cursor::open_index_cursor` algorithms.
+//! `require_active` → range/key marshal → an owned `RequestOperation` →
+//! `request::async_execute`), differing only in the index operation variants
+//! and the index cursor source.
 //!
 //! Handle identity (§4.5 `index()` NOTE — `store.index("x") ===
 //! store.index("x")`, and `=== createIndex("x",…)`) is provided by the
@@ -19,8 +19,10 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, Query};
-use super::{cursor, object_store, request, DeferredOutcome, IdbIndexState};
+use super::value;
+use super::{cursor, object_store, request, IdbIndexState};
+use elidex_indexeddb::cursor::CursorSource;
+use elidex_indexeddb::RequestOperation;
 
 /// Allocate a bare `IDBIndex` wrapper + side-store state (no caching).  Used
 /// directly by the `createIndex` async-abort path (DR-4): the index was rolled
@@ -239,34 +241,13 @@ pub(crate) fn native_index_get(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "get")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "get", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match query {
-        Query::Key(k) => {
-            match elidex_indexeddb::index::index_get(&backend, &db, &store, &index, &k) {
-                Ok(Some(json)) => DeferredOutcome::Success(value::json_to_js(ctx.vm, &json)),
-                Ok(None) => DeferredOutcome::Success(JsValue::Undefined),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
-        Query::Range(r) => {
-            match elidex_indexeddb::index::index_get_all(
-                &backend,
-                &db,
-                &store,
-                &index,
-                Some(&r),
-                Some(1),
-            ) {
-                Ok(rows) => DeferredOutcome::Success(
-                    rows.first().map_or(JsValue::Undefined, |(_, json)| {
-                        value::json_to_js(ctx.vm, json)
-                    }),
-                ),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
+    let op = RequestOperation::IndexGet {
+        db_name: db,
+        store_name: store,
+        index_name: index,
+        query,
     };
-    issue(ctx, index_id, txn, outcome)
+    issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getKey(query)` (§6.3): primary key of the first matching record.
@@ -279,33 +260,13 @@ pub(crate) fn native_index_get_key(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "getKey", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match query {
-        Query::Key(k) => {
-            match elidex_indexeddb::index::index_get_key(&backend, &db, &store, &index, &k) {
-                Ok(Some(pk)) => DeferredOutcome::Success(value::idb_key_to_js(ctx.vm, &pk)),
-                Ok(None) => DeferredOutcome::Success(JsValue::Undefined),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
-        Query::Range(r) => {
-            match elidex_indexeddb::index::index_get_all_keys(
-                &backend,
-                &db,
-                &store,
-                &index,
-                Some(&r),
-                Some(1),
-            ) {
-                Ok(keys) => DeferredOutcome::Success(
-                    keys.first()
-                        .map_or(JsValue::Undefined, |k| value::idb_key_to_js(ctx.vm, k)),
-                ),
-                Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-            }
-        }
+    let op = RequestOperation::IndexGetKey {
+        db_name: db,
+        store_name: store,
+        index_name: index,
+        query,
     };
-    issue(ctx, index_id, txn, outcome)
+    issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getAll(query?, count?)` (§6.3).
@@ -318,25 +279,14 @@ pub(crate) fn native_index_get_all(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAll")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::index::index_get_all(
-        &backend,
-        &db,
-        &store,
-        &index,
-        range.as_ref(),
+    let op = RequestOperation::IndexGetAll {
+        db_name: db,
+        store_name: store,
+        index_name: index,
+        range,
         count,
-    ) {
-        Ok(rows) => {
-            let vals: Vec<JsValue> = rows
-                .iter()
-                .map(|(_, json)| value::json_to_js(ctx.vm, json))
-                .collect();
-            DeferredOutcome::Success(JsValue::Object(ctx.vm.create_array_object(vals)))
-        }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
     };
-    issue(ctx, index_id, txn, outcome)
+    issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getAllKeys(query?, count?)` (§6.3).
@@ -349,25 +299,14 @@ pub(crate) fn native_index_get_all_keys(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAllKeys")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome = match elidex_indexeddb::index::index_get_all_keys(
-        &backend,
-        &db,
-        &store,
-        &index,
-        range.as_ref(),
+    let op = RequestOperation::IndexGetAllKeys {
+        db_name: db,
+        store_name: store,
+        index_name: index,
+        range,
         count,
-    ) {
-        Ok(keys) => {
-            let vals: Vec<JsValue> = keys
-                .iter()
-                .map(|k| value::idb_key_to_js(ctx.vm, k))
-                .collect();
-            DeferredOutcome::Success(JsValue::Object(ctx.vm.create_array_object(vals)))
-        }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
     };
-    issue(ctx, index_id, txn, outcome)
+    issue(ctx, index_id, txn, &op)
 }
 
 /// `index.count(query?)` (§6.3).
@@ -379,14 +318,13 @@ pub(crate) fn native_index_count(
     let index_id = require_index_this(ctx, this, "count")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "count")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let outcome =
-        match elidex_indexeddb::index::index_count(&backend, &db, &store, &index, range.as_ref()) {
-            #[allow(clippy::cast_precision_loss)]
-            Ok(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),
-            Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-        };
-    issue(ctx, index_id, txn, outcome)
+    let op = RequestOperation::IndexCount {
+        db_name: db,
+        store_name: store,
+        index_name: index,
+        range,
+    };
+    issue(ctx, index_id, txn, &op)
 }
 
 // ---------------------------------------------------------------------------
@@ -409,16 +347,17 @@ fn open_cursor(
     let (db, store, index, txn) = op_ctx(ctx, index_id, method)?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
-    let backend = ctx.vm.require_idb_backend()?;
-    match elidex_indexeddb::cursor::open_index_cursor(
-        &backend, &db, &store, &index, range, direction, key_only,
-    ) {
-        Ok(state) => Ok(cursor::create_cursor(ctx, index_id, txn, state, key_only)),
-        Err(e) => {
-            let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            issue(ctx, index_id, txn, DeferredOutcome::Error(exc))
-        }
-    }
+    let state = elidex_indexeddb::cursor::IdbCursorState::new(
+        CursorSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
+        range,
+        direction,
+        key_only,
+    );
+    cursor::create_cursor(ctx, index_id, txn, state, key_only)
 }
 
 /// `index.openCursor(query?, direction?)` (§4.6).
@@ -444,13 +383,14 @@ fn issue(
     ctx: &mut NativeContext<'_>,
     index_id: ObjectId,
     txn: ObjectId,
-    outcome: DeferredOutcome,
+    op: &RequestOperation,
 ) -> Result<JsValue, VmError> {
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(index_id),
         Some(txn),
-        outcome,
+        op,
         None,
-    )))
+        None,
+    )?))
 }
