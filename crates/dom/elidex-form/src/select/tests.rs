@@ -174,6 +174,8 @@ fn optgroup_options() {
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, sel, &mut state);
     assert_eq!(state.options.len(), 1);
+    // The first element child is an option, so the label attribute
+    // supplies the group name (HTML §4.10.9, step 2).
     assert_eq!(state.options[0].group.as_deref(), Some("Fruits"));
 }
 

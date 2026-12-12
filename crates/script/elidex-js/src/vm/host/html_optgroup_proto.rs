@@ -5,9 +5,9 @@
 //!
 //! Per CLAUDE.md "Layering mandate", this file contains only the
 //! engine-bound responsibilities: prototype install, brand check,
-//! and reflected-attribute getter/setter shaping.  No algorithm
-//! lives here — `<optgroup>` has no behaviour beyond reflecting
-//! `disabled` (boolean) and `label` (DOMString) per HTML §4.10.9.
+//! and reflected-attribute getter/setter shaping. HTML §4.10.9
+//! defines `disabled` and `label` as reflected IDL attributes.
+//! The separate algorithm for the group name can use a child legend.
 //!
 //! ## Chain
 //!
@@ -48,7 +48,8 @@ impl VmInner {
             Some(native_optgroup_set_disabled),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        // `label` DOMString reflect.
+        // HTMLOptGroupElement.label reflects the label attribute even
+        // when the first element child is a legend (HTML §4.10.9).
         self.install_accessor_pair(
             proto_id,
             self.well_known.label_attr,
