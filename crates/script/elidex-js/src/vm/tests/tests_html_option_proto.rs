@@ -149,6 +149,10 @@ fn option_default_selected_round_trip() {
 
 #[test]
 fn option_selected_aliased_to_default() {
+    // Known defect (#11-select-value-split-sot): this pins the current
+    // alias. HTML §4.10.10 selected setter steps 1–4 set selectedness
+    // and dirtiness on this parentless option, leaving the attribute
+    // absent and defaultSelected false. The required output is false/false.
     let out = run("var o = document.createElement('option'); \
          o.selected = true; \
          '' + o.hasAttribute('selected') + '/' + o.defaultSelected;");
