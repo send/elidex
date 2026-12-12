@@ -319,7 +319,7 @@ cites "CSS 2.1 §17.2" for the table as a containing block: a different claim, n
 
 Author-controlled inputs that reach a box rule: `display` on any element (including `head`, `title`, slot and host
 elements), `content`, `counter-*`, `slot` / `name` attributes, shadow mode, and every tree mutation. Adjacent
-pre-existing surface whose exposure changes: `Node.parentNode`, `childNodes`, `textContent`, `getElementsByTagName`,
+pre-existing surface whose exposure changes: `Node.parentNode`, `childNodes`, `textContent`, `Text.wholeText`, `getElementsByTagName`,
 `querySelector*`, `matches(':empty')`, `Range`, `Selection`, `NodeIterator`, `document.activeElement`, hit-test
 targets, hover and wheel-scroll targets. All of them stop observing render constructs; none gains a new input. The
 accessible name and the accessibility tree are the exception in the other direction: they keep generated text
