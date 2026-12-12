@@ -1,7 +1,11 @@
 # BX-0 — census ratchet, executed effects, contract cells (per-PR plan-memo)
 
-Revision 2, 2026-12-13 (rev 1's two open questions decided by PM 1833: the cell form, §4.6; the K-row freeze,
-§4.1). Base `origin/main` `2271f123`; every count and every file:line below is read at that commit
+Revision 3, 2026-12-13: plan-review R1 on `876e5579` (CRIT 0 / IMP 9 / MIN 23 / FP 2) applied, one row per
+finding in §9. Revision 2 recorded PM 1833 (the cell form, §4.6; the K-row freeze, §4.1).
+**Tooling tier** (PM 1662, on trial): the ratchet, its name bans and the cell lint are tier (1), because a miss lets
+a render-phase tree write or a stale red cell through unseen, so each rule has a control and a mutant. The census mode
+(§4.5) is a measurement, not a gate: it has controls and no mutant matrix.
+Base `origin/main` `2271f123`; every count and every file:line below is read at that commit
 unless it names another one. Umbrella: `2026-12-render-constructs-out-of-dom-tree.md` (rev 2.4.10, landed as #960
 `340f8ffe`), its row **BX-0** in §5. Owner Layout (ratchet, measurements); L3 owns the form of the contract cells
 (the umbrella's row). This is a terminal per-PR slice under an approved umbrella
@@ -22,7 +26,7 @@ Removes nothing; freezes W1–W15, E1–E5. PM 1833 widens the freeze to the com
    mutant tests. Section `produce` holds the 24 production lines that W1–W15 and E1–E5 consist of at the base;
    section `read` holds the 16 production marker-read lines, K1–K8's 12 among them (PM 1833). The checker also lints
    the `#[ignore]` form of the red cells (PM 1833).
-2. *Executed effects* (§4.3, §4.4): every row of the umbrella's §1.5 and every hypothesis its §9 / §9.1 / §5.3 /
+2. *Executed effects* (§4.3, §4.4): every row of the umbrella's §1.5 and every hypothesis its §9 / record §9.1 / §5.3 /
    §7 proposal 1 / §5 "Routed" (c) hands to BX-0, run as a test on a bound DOM, with a dispatcher-entry counter
    and a positive control. The tests assert their controls only; render-side counts are recorded, not asserted.
 3. *The reader census* (§4.5): the population of umbrella §5.3, both directions, by the counting rule, committed as
@@ -39,7 +43,7 @@ None of them is BX-0's.
 **Not in BX-0.** BX-0 implements no box relation, predicate, provenance, node predicate, public-target query or
 hoist of fixup. It removes no W-row, no E-row and no compensating reader, and changes no production behaviour. It does not
 decide the form of BX-2's single entry, the answer type (L3, PM 1406) or any per-reader rule. It does not
-re-classify BX-1's enumeration population (umbrella §9.1 #2: "to be recut for BX-1's memo").
+re-classify BX-1's enumeration population (umbrella record §9.1 #2: "to be recut for BX-1's memo").
 
 ## §1. Census at `2271f123`
 
@@ -72,7 +76,11 @@ invalidates projections and links nothing, so it is not a writer. Paths: the fiv
 `git grep -n -E '\.(append_child|insert_before|insert_children_before|insert_fragment_children|insert_fragment_phases|remove_child|remove_children_reversed|replace_child|replace_child_phases|adopt|destroy_entity|despawn_subtree|begin_detached_fragment|finish_detached_fragment|attach_shadow|attach_shadow_with_init|clone_subtree|clone_node_shallow|attach_template_contents)\(' 2271f123 -- crates/layout crates/css crates/core/elidex-render crates/shell crates/dom/elidex-a11y`
 → 1314 lines in 130 files raw. **Production: 15 lines in 4 files**, exactly W1–W15 (verified 2026-12-13, probe of
 §1.1). Creators: the umbrella's §1.2 expression over the same paths → 1351 raw, production 5. Four are E1–E4; the
-fifth is `vello_backend.rs:159` `create_texture`, dropped as the umbrella drops it. Markers: 4 production writes.
+fifth is `vello_backend.rs:159` `create_texture`, which the umbrella drops by hand. BX-0 drops it by property: a
+creator name is a family name followed by the end of the name or a `_` suffix,
+`(create_(element|text|comment|document)|spawn_node)(_[a-z_]*)?\(|\.spawn\(`. That expression gives 1350 raw lines;
+the one line it loses against the umbrella's is `create_texture`, and production is 4, exactly E1–E4 (verified
+2026-12-13). Markers: 4 production writes.
 Content: `git grep -n -E 'insert_one\([^,]*, *TextContent|set_text_data\(|replace_text_data\(' 2271f123 -- <the five paths>` → 4 raw, 1
 production (E5).
 
@@ -181,7 +189,8 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
 
 - **J-pop** — the ratchet's population is defined by property: production lines, by the counting rule, in the five
   rendering paths, that match the writer, creator, marker or content expressions (section `produce`), and in
-  `crates/**/src/**`, that match the marker-read expression (section `read`, §4.1). It is not defined by file names.
+  `crates/**/src/**`, every production use of a marker type's name that is not its declaration, an import or a
+  producer (section `read`, §4.1). It is not defined by file names.
 - **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W15, E1…E5, K1…K8}. In
   each section the live multiset equals the allowlist's, in both directions. There is no command that appends rows.
 - **J-neutral** — BX-0 adds no production line. The same counting rule, applied to BX-0's diff, finds every added
@@ -197,20 +206,24 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
 | Pair | Joint obligation |
 |---|---|
 | J-pop × J-shrink | The allowlist is keyed by content (path, normalised text), so a moved line does not churn it and an edited line forces a row change. Because the population is defined by property, a producer slice that renames a file or moves a write into a test helper still fails the check unless the write leaves production. |
-| J-pop × J-neutral | The checker that classifies the tree is also the one that shows BX-0's own diff adds no production line (§5, A-3). One classifier, two uses: a defect in it shows in both. |
+| J-pop × J-neutral | The checker that classifies the tree is also the one that shows BX-0's own diff adds no production line (§5, A-3) and the one that writes the reader census (§4.5). One classifier, three uses: a defect in it shows in all three. |
 | J-pop × J-measure | The executed effects use the producers J-pop names (fixtures that run W1–W11 in layout, W12–W15 / E4 / E5 in style). A fixture that reached no W-row would measure nothing; each execution asserts that its producer ran. |
 | J-pop × J-cell | The cells' fixtures are the umbrella's, which exercise the same W/E rows. When a producer slice deletes its rows, its cells' form changes in the same commit (§4.6). |
 | J-pop × J-regime | Whether a W-row runs does not depend on the regime; what it triggers does. The ratchet counts sites, not effects, so it needs no regime. |
 | J-shrink × J-neutral | Landing the allowlist is a test-tooling change, so it has no production effect. Deleting a row is legal only in the commit that deletes the producer line. |
 | J-shrink × J-measure | A measurement never adds an allowlist row. Its fixture calls the producers through the pipeline, not by a new production call. |
-| J-shrink × J-cell | A cell turns from "passes once fixed" to running in the same commit in which its slice deletes its W/E rows. The ratchet and the cell change together, or the PR is red on one of them. |
+| J-shrink × J-cell | A cell turns from "passes once fixed" to running in the same commit in which its slice deletes its W/E/K rows. The ratchet and the cell change together, or the PR is red on one of them: the cell lint flags an `#[ignore]` naming a slice whose rows are gone (§4.1, rule L3). The lint reads umbrella §6 at run time, so an umbrella revision that renames or drops a cell makes a landed `#[ignore]` a finding in that revision's PR, which edits the attribute in the same commit. |
 | J-shrink × J-regime | none: the ratchet is static. Stated so that a reader does not look for one. |
 | J-neutral × J-measure | The counter and the fixtures live in a `#[cfg(test)]` module; the counter wraps the bound VM's dispatcher through the existing public take / set API (`EcsDom::take_mutation_dispatcher`, `EcsDom::set_mutation_dispatcher`, `elidex-ecs/src/dom/mod.rs:260`, `:235`) and adds no production hook. |
 | J-neutral × J-cell | Cells use public surfaces only (script, DOM API, display list, hit result, accessibility tree, geometry seam). A cell that needs a type no slice has landed is not written now (group C, §4.6). |
 | J-neutral × J-regime | The bound regime uses the test bracket the shell's tests already use (`runtime.with_bound`, `elidex-shell/src/animation/frame_tests.rs:607`), not a production entry point. |
 | J-measure × J-cell | A row's measurement and its §6 cell are separate tests. The measurement records what happens today; the cell states what must hold. A cell never reads the measurement's number. |
-| J-measure × J-regime | Each row is measured in both regimes, with one positive control per regime. The control shows the observer is live in that regime: a script edit made inside the bracket produces the effect. |
+| J-measure × J-regime | Each row is measured in both regimes. The positive control is always a script edit, and script runs only inside a bind bracket (`lib.rs:323-328`), so every control runs bound. In R-bound it shows the observer is live in the regime the pass runs in. In R-frame it shows the observer is live, not that an unbound pass could produce the effect; that question is H-bound's (§4.4). |
 | J-cell × J-regime | A cell that needs a dispatcher (C-range, C-ce, C-iter, C-mo) runs in the bound regime. In the frame regime it would pass vacuously if no dispatcher is installed. |
+
+**ECS-native derivation.** None is needed: BX-0 adds no component, system, query or registry to production. Its one
+new type, `EntryCounter` (§4.3), is a test-only decorator over the existing `MutationDispatcher` trait (precedent
+`CountHook`).
 
 ## §3. Spec coverage map
 
@@ -219,18 +232,25 @@ live. The §6 cells keep the umbrella's §3 rows; BX-0 adds no row for them.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| WHATWG DOM §4.2.3 Mutation algorithms | insert, steps 5, 7.4–7.7 | live range offsets; named slot assignment; slot change; connected reactions | M1, M6, M7, M3 (§4.3), controls by script insert | ✓ | yes |
+| WHATWG DOM §4.2.3 Mutation algorithms | insert, steps 5, 7.4–7.7 | live range offsets; named slot assignment; slot change; connected reactions | M1, M7, M3 (§4.3), controls by script insert | ✓ | yes |
 | WHATWG DOM §4.2.3 Mutation algorithms | remove, steps 3–4, 8–14, 16 | live range pre-remove; NodeIterator pre-remove; slot reassignment; disconnected reactions; removing steps; tree mutation record | M1, M2, M7, M3, M5, M9 (§4.3) | ✓ | yes |
 | WHATWG DOM §4.3.2 Queuing a mutation record | queue a tree mutation record | childList record per insert / remove | M9, H2; control: script edit yields ≥ 1 record | ✓ | yes |
 | WHATWG DOM §5.6 Interface Range | live range pre-remove steps | boundary in the removed node / after it | M1 | ✓ | yes |
 | WHATWG DOM §6.1 Interface NodeIterator | NodeIterator pre-remove steps | reference inside the removed node | M2 | ✓ | yes |
 | WHATWG HTML §4.13.7 Custom element reactions | enqueue a custom element callback reaction | connectedCallback; disconnectedCallback | M3 | ✓ | yes |
 | WHATWG HTML §2.1.4 DOM trees | removing steps for the HTML Standard, step 2 | focused area is the removed node | M5 | ✓ | yes |
+| WHATWG HTML §4.10.10 The option element | `label` IDL attribute (`#dom-option-label`): the `label` attribute, else the option's text | a child inserted / removed under an option | M4 (the cached label, §4.3) | ✓ | yes |
+| WHATWG HTML §4.2.3 The base element | frozen base URL (`#frozen-base-url`) | a `base` inserted / moved | M4 (base consumer, via M0) | ✓ | yes |
+| WHATWG HTML §4.10.18.3 Association of controls and forms | reset the form owner (`#reset-the-form-owner`) | a form-associated element inserted | M4 (form-control consumer, via M0) | ✓ | yes |
+| WHATWG HTML §4.11.2 The summary element | summary for its parent details (`#summary-for-its-parent-details`) | first `summary` child of a `details` | M8 | ✓ | yes |
 
-**Breadth**: K = 2 specs, M = 7 entries (verified 2026-12-13 by `preflight.py`). **Split decision**: single PR. BX-0 is a terminal slice of the umbrella's
+M6 (`inclusive_descendants_version`) has no row: the counter is elidex-defined, no specification step.
+
+**Breadth**: K = 2 specs, M = 11 entries (verified 2026-12-13 by `preflight.py`). **Split decision**: single PR. BX-0 is a terminal slice of the umbrella's
 split, and the umbrella's §3 carries the program's breadth. Number ↔ title pairs were looked up 2026-12-13 with
-`.claude/tools/webref heading dom 4.2.3 / 4.3.2 / 5.6 / 6.1` and `heading html 4.13.7 / 2.1.4`. Step numbers come
-from `body dom concept-node-insert`, `body dom concept-node-remove` and `body html dom-trees`.
+`.claude/tools/webref heading dom 4.2.3 / 4.3.2 / 5.6 / 6.1` and `heading html 4.13.7 / 2.1.4 / 4.10.10 / 4.2.3 /
+4.10.18.3 / 4.11.2`. Step numbers come from `body dom concept-node-insert`, `body dom concept-node-remove` and
+`body html dom-trees`. The anchors of the four rev 3 rows come from `webref dfn` (2026-12-13).
 
 ### §3.1 User-input touch audit
 
@@ -255,23 +275,65 @@ breaks, the error class §1.1's first probe run showed. The precedent for a shri
 (`ci.yml:320`). The `tools` job is ungated, so an edit to the allowlist alone still runs it (`ci.yml:247-252`).
 `scripts/python-suites.sh:27` finds the member by `git ls-files ':(glob)**/test_*.py'`, so no list changes.
 
-**Files (all NEW).**
-- `.claude/tools/render_constructs_ratchet.py`: the checker, a module with a `main`. The
-  `test_render_constructs_ratchet.py` member below calls it, through the wrapper contract of
-  `scripts/python-suites.sh`'s header (`:192-197`).
-- `.claude/tools/render-constructs-allowlist.tsv`.
-- `.claude/tools/test_render_constructs_ratchet.py`.
+**Files.**
+- `.claude/tools/render_constructs_ratchet.py` (NEW): the checker, a module with a `main`.
+- `.claude/tools/render-constructs-allowlist.tsv` (NEW).
+- `.claude/tools/test_render_constructs_ratchet.py` (NEW): a unittest module that loads the checker by path with
+  `importlib.util` and runs it in process, as `test_ecs_mission_ratchet.py:19-20` does. It is not a
+  command-shaped self-test.
+- `scripts/rust_lex.py` (NEW): the one Rust scanner (below).
 
-**Population (J-pop).** Two sections, each defined by property.
-- `produce`: the five paths of §1.2, fixed in the checker, and the four expressions of §1.2: writer (19 verbs),
-  creator, marker (`AnonymousTableMarker` / `PseudoElementMarker` inside `insert` / `insert_one`) and content
-  (`TextContent(` inside `insert_one`, `set_text_data(`, `replace_text_data(`).
-- `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths, and the
-  marker-read expression
-  `(get|satisfies|has)::<&?\s*((crate|elidex_ecs)::)?(PseudoElementMarker|AnonymousTableMarker)>` or
-  `With<&?…Marker>`. At `2271f123` it gives 48 raw lines and 16 production lines (verified 2026-12-13 by
-  `git grep`, the hits outside `tests/` directories and `tests.rs` files each read at their line): the 12 of
-  K1–K8 and four producer-side reads, `elidex-style/src/pseudo.rs:17` (W12's own line, the marker test before its
+**One lexer.** `scripts/test_ci_paths_complement.py:399-445` already scans Rust source. `_RS_TOKEN`, `_RS_STRING`,
+`_RS_CHAR` and the nested block-comment loop sit inside `rust_literals`. BX-0 moves that scan into
+`scripts/rust_lex.py` as `rust_spans(text)`, which yields every comment, string literal (plain, byte, C, raw) and
+char literal as a `(kind, start, end)` span; a lifetime is none. `rust_literals` becomes a filter over it, with its
+behaviour unchanged: the existing tests in `test_ci_paths_complement.py` pin that behaviour. The checker masks the same
+spans. Both load the module by path. A second lexer would give two answers to "where does this literal end" (One
+issue, one way). The moved code belongs to the CI / tools lane, and the PR body names the move to that lane.
+The layout-box gate stays apart. `layout-box-reader-trip-wire.sh` runs in `trip-wires`, which declares no
+interpreter (`ci.yml:257-265`), and its test rule is by name (`test_path_re`, `:106-108`). The two rules can disagree
+only on a file the name rule excludes but the counting rule classifies as production. Control C-lbx (§4.2) requires
+every tracked `.rs` file that `test_path_re` matches and that has a `LayoutBox` / `BoxModel` token to classify as
+test. There are 62 such files at the base (verified 2026-12-13). The four basename matches (`elidex-render/src/builder/paint/tests.rs`,
+`elidex-shell/src/content_tests.rs`, `content_fragment_nav_tests.rs`, `content_focus_fixup_tests.rs`) were read, and
+each is reached through `#[cfg(test)]`. A divergence would therefore turn the `tools` job red rather than hide.
+
+**Population (J-pop).** Two sections, each defined by property. Matching runs on the masked token stream, not per
+line, so a call that spans lines is one match.
+- `produce`: the five paths of §1.2, fixed in the checker, and four expressions:
+  - writer: `.` verb `(` for the 19 verbs of §1.2, with whitespace or newlines allowed between the tokens;
+  - creator: the property-based expression of §1.2;
+  - marker: an `insert` / `insert_one` call whose balanced argument list contains `AnonymousTableMarker` or
+    `PseudoElementMarker`;
+  - content: an `insert_one` call whose argument list contains `TextContent(`, and `set_text_data(` /
+    `replace_text_data(`.
+
+  A match's key text is every line its call spans, from the line of the verb token to the line of the closing
+  parenthesis, with whitespace runs collapsed. At the base each of the 24 calls spans one line (each read
+  2026-12-13), so every key is the line, as in rev 2.
+- `read` (PM 1833): `crates/**/src/**`, because K1–K5, K7 and K8 sit outside the rendering paths. Every production
+  occurrence of the token `PseudoElementMarker` or `AnonymousTableMarker` is classified by its site:
+  - its `struct` declaration;
+  - a `use` item (an import or a re-export);
+  - a `produce` marker match;
+  - anything else.
+
+  Anything else is a read. That covers `get::<&M>`, `satisfies`, `has`, a tuple `get::<(&A, &M)>`,
+  `query::<(…, &M)>`, `query_one`, `With<&M>` / `Without<&M>`, `.with::<&M>()`, a generic argument and a `spawn`
+  bundle, with no list of forms to keep current. A `spawn` bundle is a creator that `produce` does not match, so it
+  fails as a new `read` row, which is the safe direction. At `2271f123` the site rule gives the same 16 production
+  lines as rev 2's expression. Every production occurrence it leaves out is a declaration (2), a `use` line (11) or a
+  marker insert (4). Query-shaped reads of a marker number 0
+  (`git grep -E '(query|query_one|query_mut|view)(::<|\()[^;]*(<marker>)|Without<…|\.with::<…'`; control: the query
+  shape alone hits 64 files).
+  The 16 were re-verified by the counting rule, not by file name:
+  - In the 12 hit files (verified 2026-12-13), the `#[cfg(test)]` items were read by extent: `slot/mod.rs:28`, `:30` and `:165` are two
+    statics and a statement; `walk.rs:44` is `mod source_tests;`; the others open after the hit.
+  - The 32 test lines are in files reached from `#[cfg(test)] mod tests;`: `elidex-style/src/lib.rs:27-28`,
+    `elidex-dom-api/src/char_data/mod.rs:30-32`, `elidex-form/src/select/mod.rs:489-490` and
+    `elidex-layout-table/src/lib.rs:25-27`.
+
+  The 16 lines are the 12 of K1–K8 and four producer-side reads, `elidex-style/src/pseudo.rs:17` (W12's own line, the marker test before its
   `destroy_entity`), `generated_content.rs:159` (the marker test before E5, which BX-3's Removes column names),
   `elidex-layout-table/src/grid.rs:411` (in `find_or_create_anonymous`, E2's creator) and `:449` (in
   `collect_anonymous_pool`, which feeds E3's `take_or_create_anonymous`). The four are not compensating readers:
@@ -288,8 +350,8 @@ Comment-only lines are dropped, as in `layout-box-reader-trip-wire.sh`'s `strip_
 
 **Allowlist format.** It follows the ECS-mission precedent, a header of `#` lines and TAB-separated rows:
 `section id kind path normalised_text`. `section` ∈ {`produce`, `read`}; `id` ∈ the frozen set; `kind` ∈ {`write`,
-`create`, `mark`, `content`} in `produce` and `read` in `read`; `normalised_text` is the line with whitespace runs
-collapsed. There are 40 rows at the base: 24 in `produce` (§1.2 table; E1–E4 have one `create` and one `mark` row
+`create`, `mark`, `content`} in `produce` and `read` in `read`; `normalised_text` is the key text: the call's
+lines in `produce` (Population above), the token's line in `read`, with whitespace runs collapsed. There are 40 rows at the base: 24 in `produce` (§1.2 table; E1–E4 have one `create` and one `mark` row
 each; W14 and W15 have equal text) and 16 in `read` (§1.3 table's 12 and the four producer-side reads; K2's
 `:254` and `:294` have equal text, which the multiset allows). The header says: edited by hand only to delete
 rows; a deletion lands in the commit that deletes or rewrites the line; BX-5 empties the file. Freezing K1–K8 widens
@@ -297,27 +359,67 @@ the umbrella's ruling, whose ratchet covers W1–W15 and E1–E5 only (umbrella 
 umbrella's mechanism on a second population: #948 added K8 and moved K4 after the umbrella's census, and no check
 caught either.
 
-**Check (both directions, J-shrink).** It exits 0 only when all five hold:
-1. In each section, the live multiset of (kind, path, normalised_text) equals the allowlist's.
-   - A live line without a row fails, naming file:line and the umbrella's §0 exit criterion: "new render-phase
-     tree write / creation" in `produce`, "new compensating reader of a render-only marker" in `read`.
+**Check (both directions, J-shrink).** It exits 0 only when all six hold:
+1. In each section, the live multiset of (kind, path, key text) equals the allowlist's.
+   - A live match without a row fails, naming file:line, the section and the umbrella's "Exit criterion (ruling,
+     adopted)" (§0, umbrella `:41` at `b0a270cd`); the rest of the message is the checker's own wording.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN` (NEW), a map from each of the 28 IDs to its section, kinds and row count at the base.
+2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 28 IDs to its section, its kinds, its row count at
+   the base and the slice that deletes it: BX-3 for W12–W15, E4, E5 and K1–K8, BX-4 for W1–W11 and E1–E3 (§1.3,
+   "How producer slices delete rows" below). `FROZEN` is where the corrected BX-3 Removes column lives (K1–K8, not
+   "K1–K5 and K7"). The umbrella's column is not edited, because the umbrella is at 999 lines.
 3. No ID has more rows of a kind than `FROZEN` gives it. This replaces a uniqueness rule, which K2, K3 and K6 (several
-   lines under one ID) and W14 / W15 (equal text under two IDs) would break.
+   lines under one ID) and W14 / W15 (equal text under two IDs) would break. `FROZEN` itself cannot grow: test
+   T-frozen holds the base map as a literal and requires `FROZEN` to be a subset of it, ID by ID and count by count.
 4. The population's paths exist.
 5. The cell lint below finds nothing.
+6. The name bans find nothing:
+   - N1, in the five paths' production: a writer-verb or creator-family token not in call form. A verb not
+     preceded by `.` or not followed by `(` fails, and so does a creator name not followed by `(`. This catches
+     `use …::append_child as w`, `EcsDom::append_child` as a value or a UFCS call, a local `fn append_child`, and
+     a verb passed to a macro.
+   - N2, in `crates/**/src/**` production: `use …Marker as X` and `type X = …Marker`.
+   - N3, in the five paths' production: an invocation of `paste!` or `concat_idents!`, the macros that can assemble a
+     writer's name from pieces.
 
-**Cell lint (PM 1833).** Over the same tree and the same classifier, every `#[ignore = "…"]` whose reason begins
-with `#11-render-constructs-in-dom-tree` must read `#11-render-constructs-in-dom-tree <cell>: passes once <slice>
-lands`, where `<cell>` is a name in the first column of umbrella §6's table and `<slice>` is one of BX-1…BX-5. The
-cell names are read from the umbrella at run time, rows beginning `| C-` between its `## §6.` and `## §7.`
-headings (49 names at `b0a270cd`), so a revision of §6 needs no checker change. A malformed reason, an unknown cell
-or a slice outside BX-1…BX-5 is a finding. An `#[ignore]` naming another slot is outside the lint.
+   At `2271f123` all three find 0. For N1, the five word hits of the verbs outside call form are all inside string
+   literals (for example `elidex-shell/src/content/focus.rs:301` `.expect("attach_shadow on <div>")`), and the
+   creator names have 0 such hits out of 1349 word hits. N2 has 0 hits; its control is the same search, which finds
+   `use elidex_css::SubstitutionWriter as Writer;` (`elidex-style/src/resolve/var_resolution/substitute.rs:4`).
+   N3 has 0 hits. A `macro_rules!` body inside the five paths carries its writer token, so the writer
+   expression already counts its line. This is the name-introduction ban of `layout-box-reader-trip-wire.sh`'s wire
+   #2 (`:15-26`), applied here.
 
-Exit 1 means findings. Exit 2 means it could not scan (a parse error, an unresolved `mod`, or no cell row found in
-umbrella §6). That is the same
-"2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
+**Cell lint (PM 1833 form, receiver field widened (plan-review R1 A3-1), PM informed).** Over the same tree and the
+same classifier, every `#[ignore = "…"]` whose reason begins with `#11-render-constructs-in-dom-tree` must pass three
+rules:
+- L1, the form: `#11-render-constructs-in-dom-tree <cell>: passes once <receiver> lands`. `<cell>` is a cell name of
+  umbrella §6, that is, the leading `C-[a-z0-9-]+` token of a row's first column. Rows that share a name are one cell
+  (`C-anim-sample-none` and its "reverse crossing (N12-1)" row), so 50 rows give 49 names at `b0a270cd`.
+- L2, the receiver's kind:
+  - `BX-1`…`BX-5`, named in the cell's §6 row;
+  - a `#11-` slot ID that occurs in the cell's §6 row. Examples: C-roots' removed-element sub-case names
+    `#11-layout-box-retained-after-display-none`, and C-replaced-gen and C-idem's replaced sub-case name
+    `#11-pseudo-generation-on-replaced-originating-element`;
+  - `plan:<stem>`, where `docs/plans/<stem>.md` is a tracked file. Example: C-a11y-gen's `button` sub-case names
+    `plan:2026-09-inline-box-predicate`, IBP's plan (umbrella `:342`).
+
+  Any other receiver is a finding.
+- L3, landed slices: a receiver `BX-n` that has landed is a finding ("BX-n has landed: run the cell and remove the
+  `#[ignore]`"). Whether a slice has landed is derived from the allowlist and `FROZEN`:
+  - BX-3 (or BX-4) has landed when no row carries an ID whose `FROZEN` slice is BX-3 (or BX-4);
+  - BX-5 has landed when the file has no row;
+  - BX-1 and BX-2 have landed once BX-3 or BX-4 has (umbrella §5 "Depends on": BX-3 and BX-4 depend on BX-2, and
+    BX-2 on BX-1).
+
+The lint reads the umbrella file, a constant in the checker, and finds the cell table by its header row,
+`| Cell | Setup | Required observable | Owner | Slice |`, not by its heading. If it finds no such table, or two,
+it exits 2. A touch-time split of the umbrella that moves §6 therefore turns the `tools` job red until the same
+commit updates the constant. An `#[ignore]` whose reason does not begin with `#11-render-constructs-in-dom-tree` is
+outside the lint.
+
+Exit 1 means findings. Exit 2 means it could not scan: a parse error, an unresolved `mod`, or zero or two cell tables.
+That is the same "2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
 
 **How producer slices delete rows.** BX-3 deletes, in `produce`, W12–W15, E4 and E5 (seven rows, counting E4's two;
 rev 1 said eleven, a miscount) and, in `read`, K1–K8 and the W12 and E5 reads (fourteen rows): 21 in all. BX-4
@@ -325,13 +427,22 @@ deletes, in `produce`, W1–W11 and E1–E3 (seventeen rows) and, in `read`, the
 21 + 19 = 40. BX-2 deletes none: it moves the invocation of W1–W11, not the lines. If BX-2's hoist moves a
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). BX-5 lands the file empty. The umbrella's
-"empty and absolute" is BX-5's, and `FROZEN_IDS` goes with it.
+"empty and absolute" is BX-5's, and `FROZEN` goes with it. In the commit that deletes its rows, a slice also
+removes each `#[ignore]` that names it, or rule L3 fails.
 
 **What it cannot see**, stated so that nobody claims more for it (the bound pattern of
-`layout-box-reader-trip-wire.sh:12-46`):
-- a writer reached through an alias (`use … as`, a function pointer, a trait method on a wrapper);
-- a macro that expands to a writer without its token;
-- a write made through `world_mut()` on `TreeRelation` directly. That is a type-level hole, and the slot
+`layout-box-reader-trip-wire.sh:12-46`). An alias, a function pointer and a pasted macro name are banned (N1–N3)
+rather than unseen. What remains, each with its receiver:
+- A tree write inside a function, trait method or macro defined outside the five paths and called from a rendering
+  path under its own name. A callee ban would collide with common names (`remove`, `insert`). The receiver is a new
+  slot, drafted for the PM in §6 (OQ-1).
+- A new caller of a reader that is already frozen (for example K4's `child_text_content`). The reader's line is
+  frozen; BX-3 deletes it (§1.3), and its callers get whatever replaces it. The receiver is BX-3.
+- An `#[ignore]` naming BX-1 or BX-2 in the window between that slice's landing and the first landing of BX-3 or
+  BX-4. Rule L3 closes it at that landing, and no other receiver is needed. An `#[ignore]` naming a slot or a plan
+  after the slot closes or the plan lands: the lint cannot read the ledger. The receiver is that slot or plan, whose
+  acceptance is the cell (umbrella §6 row).
+- A write made through `world_mut()` on `TreeRelation` directly. That is a type-level hole, and the slot
   `#11-ecs-component-write-capability` (X32) owns it, as umbrella §4 "Structural enforcement" says.
 
 The checker reports, as information, the production lines of the population's paths that name `TreeRelation`.
@@ -355,13 +466,27 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 - C-verb: one fixture line per verb and per creator / marker / content form → each is live.
 - C-read: `dom.world().get::<&PseudoElementMarker>(c)` and `get::<&crate::AnonymousTableMarker>` in the fixture
   repository's `crates/core/x/src/lib.rs` (NEW), outside the five paths → live in `read`, absent from `produce`.
-- C-repo: on the repository at HEAD, exit 0; `produce` equals its 24 rows and `read` its 16; known contents are
-  present in each (W1's `dom.insert_before(parent, c, anon)`, E5's `TextContent(text.into())`, K8's
-  `PseudoElementMarker` line in `elidex-form/src/select/mod.rs`).
-- C-cell: `#[ignore = "#11-render-constructs-in-dom-tree C-gen: passes once BX-3 lands"]` against a fixture
-  umbrella whose §6 table has a `| C-gen |` row → no finding. An `#[ignore = "measure"]` → outside the lint.
-- C-cell-repo: on the repository at HEAD, the cell names read from the real umbrella are 49 and include C-title and
-  C-anim-sample-none once each.
+- C-query: in the same file, each of `query::<(Entity, &PseudoElementMarker)>()` split over three lines,
+  `query_one::<&M>(e)`, `query::<&X>().with::<&M>()`, `Without<&M>` and `get::<(&A, &M)>` → one live `read` match
+  each. `use crate::PseudoElementMarker;` and `pub struct PseudoElementMarker;` → none.
+- C-stmt: `dom.world_mut()\n    .insert_one(\n        e,\n        PseudoElementMarker,\n    );` → one `mark` match
+  whose key text spans its lines. `.\nappend_child(` → one writer match.
+- C-texture: `device.create_texture(&d)` → not a creator; `dom.create_text_with_owner(s, o)` → a creator.
+- C-ban: in a production file of the five paths, `use elidex_ecs::EcsDom as D;` passes, while
+  `use x::append_child as w;`, `let f = EcsDom::append_child;`, `EcsDom::append_child(&mut d, a, b)` and
+  `paste::paste! { … }` → one finding each. `"append_child"` inside a string → none. Outside the five paths,
+  `use elidex_ecs::PseudoElementMarker as P;` → an N2 finding.
+- C-lbx: on the repository at HEAD, every tracked `.rs` file that `layout-box-reader-trip-wire.sh`'s
+  `test_path_re` matches and that has a `LayoutBox` / `BoxModel` token classifies as test (62 files at the base, verified 2026-12-13).
+- C-repo: on the repository at HEAD, exit 0. No count is hard-coded: for each section, the live multiset equals the
+  allowlist's, and for each ID the allowlist holds, at least one of its rows matches a live line. Producer slices
+  therefore never edit this test. If the allowlist has no row, the test asserts that instead.
+- C-cell: against a fixture umbrella whose cell table has `| C-gen |` and `| C-roots |` rows (the latter naming
+  `#11-layout-box-retained-after-display-none`), with fixture allowlist rows for BX-3 and BX-4:
+  `passes once BX-3 lands` on C-gen, `passes once #11-layout-box-retained-after-display-none lands` on C-roots, and
+  `passes once plan:<a tracked fixture plan> lands` → no finding. An `#[ignore = "measure"]` → outside the lint.
+- C-cell-repo: on the repository at HEAD, the cell names read from the real umbrella are 49 from 50 rows and include
+  C-title and C-anim-sample-none once each.
 - T-move: a row whose path changed together with its live line → exit 0, in each section. A row whose text
   changed → exit 1.
 
@@ -382,17 +507,35 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 - M-cell: three fixtures, each a finding: an unknown cell (`C-nope`), a slice outside the range (`BX-6`), and a
   reason without `passes once` (`#11-render-constructs-in-dom-tree C-gen`). Dropping the cell-name check turns the
   first green; the test asserts it is red.
-- M-exit2: an unresolved `mod` → exit 2, not 0. A fixture umbrella with no `| C-` row in §6 → exit 2, not 0.
+- M-recv: `#11-nope` (a slot not in the row), `plan:2026-99-missing` (no such file) and `BX-2` on C-gen (a slice not
+  in the row) → one finding each. Dropping the receiver-kind check turns them green; the test asserts red.
+- M-landed: with the fixture allowlist's BX-3 rows deleted, the C-gen `#[ignore]` naming BX-3 → a finding, and one
+  naming BX-1 → a finding (derived). With BX-4's rows deleted instead, a BX-4 `#[ignore]` → a finding. Without
+  rule L3, the test asserts these are red.
+- M-query: restrict `read` to rev 2's `get|satisfies|has|With` expression → C-query goes red.
+- M-stmt: match per line → C-stmt goes red.
+- M-texture: revert to the umbrella's `[_a-z]*` suffix → C-texture goes red.
+- M-ban: drop N1, N2 or N3 in turn → its C-ban case goes red. Drop string masking from N1 → C-ban's string case
+  goes red, and so does C-repo (the five string hits).
+- T-frozen: add an ID, or raise a count, in `FROZEN` → T-frozen goes red.
+- M-exit2: an unresolved `mod` → exit 2, not 0. A fixture umbrella with no cell table, or with two → exit 2, not 0.
 
 ### §4.3 Executed effects of umbrella §1.5
 
-**Harness** (`crates/shell/elidex-shell/src/render_constructs_effects_tests.rs` (NEW), declared
-`#[cfg(test)] mod render_constructs_effects_tests;` in `elidex-shell/src/lib.rs`, 748 lines at the base).
+**Harness.** The harness is a directory, `crates/shell/elidex-shell/src/render_constructs_effects/` (NEW), declared as
+`#[cfg(test)] mod render_constructs_effects;` in `elidex-shell/src/lib.rs` (748 lines at the base). It holds three
+files, each estimated well under 1000 lines:
+- `mod.rs`: `EntryCounter`, the two regimes, the fixtures, the result line; about 250 lines;
+- `rows.rs`: M0–M9; about 450 lines;
+- `hypotheses.rs`: H-bound–H7; about 350 lines.
+
+If a file passes 800 lines in the PR, it is split by row group before review.
 `elidex-shell` is the one crate that holds the pipeline (`build_pipeline_interactive`, `pipeline.rs:566`),
 `re_render` (`lib.rs:601`), the hit boundary (`PipelineResult::hit_test`, `lib.rs:282`), script (`eval_script`,
 `lib.rs:323`) and `elidex-a11y` (`Cargo.toml:35`).
 
-- `EntryCounter` (NEW, test-only) implements `MutationDispatcher` (`elidex-ecs/src/dom/mutation_event.rs:451`). It
+- `EntryCounter` (NEW, test-only) implements `MutationDispatcher` (the trait at
+  `elidex-ecs/src/dom/mutation_event.rs:433`, its `dispatch` at `:451`). It
   counts each `dispatch` by event variant and forwards to the dispatcher it wraps. Installing it: inside a bind
   bracket, `take_mutation_dispatcher` returns the VM's `ConsumerDispatcher` (installed by `Vm::bind`,
   `elidex-js/src/vm/vm_api.rs:325`). The test wraps it and puts it back with `set_mutation_dispatcher`. Unbind clears
@@ -410,8 +553,9 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
   (G) `p::before { content: "x" }` with and without a child, which runs W12–W15, E4 and E5 in the style pass. Each
   execution first asserts that its producer ran: a wrapper `tr` / `table` exists under the author parent, or `p`
   has a marked child.
-- **Positive control.** The same tree operation done by script inside the bracket: append the orphan cell under a
-  new `tr`, or insert a Text before `p`'s first child. It must produce the effect in the same regime.
+- **Positive control.** The same tree operation done by script: append the orphan cell under a new `tr`, or insert a
+  Text before `p`'s first child. Script runs only inside a bind bracket, so every control runs bound (§2, J-measure ×
+  J-regime). Under R-frame the control shows that the observer is live, not that an unbound pass reaches it.
 
 | # | Umbrella §1.5 row | Observer set up before the pass | Measured (recorded) | Control asserted |
 |---|---|---|---|---|
@@ -419,31 +563,57 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 | M1 | live range boundaries | a Range at (table, 1) around the wrapped cells; a Range at (`p`, 1) | boundary before / after | script insert before the boundary → offset + 1 |
 | M2 | NodeIterator reference | iterator whose reference is a wrapped cell | reference and pointer flag before / after | script removal of the reference's parent → reference moves |
 | M3 | custom element reactions | connected custom element inside the orphan cell, logging | reactions enqueued by the pass | script move → one disconnected + one connected |
-| M4 | `<base>`, form-control, handler-attribute and canvas consumers | `<input>` and `<base href>` inside the wrapped run; an `onclick` attribute | consumer-visible state before / after (`FormControlState` present, document base URL, handler processed) | script move of the same nodes → the consumer's state changes |
+| M4 | `<base>`, form-control, handler-attribute and canvas consumers | form control: a `select` whose `option` has `option::before { content: "x" }` (fixture (G)); the test writes a sentinel string into that option's cached label, `FormControlState.options[i].text` on the `select` (a test-only write) | whether the sentinel survives the pass. The field is re-derived on every Insert or Remove under an option: `FormControlReconciler::handle`'s Insert / Remove arms (`elidex-form/src/reconciler.rs:43-47`) → `sync_child_text` (`:71-72`) → `refresh_ancestor_labels` → `refresh_display_label` (`select/mod.rs:348-372`). Base and handler consumers: via M0 (below) | form control: script inserts a Text under the option → the sentinel is replaced. Base, handler: M0's control |
 | M5 | focus cleared without a dispatcher | focused `input` inside the orphan cell | `document.activeElement` before / after | script removal of the focused input → focus reset (HTML §2.1.4 step 2) |
 | M6 | `inclusive_descendants_version` on both parents | versions of the author parent and the wrapper | advances during the pass | script edit → advance |
 | M7 | slot re-derivation; a slotted light child moved under a wrapper | host with a `display: table-cell` light child assigned to a slot | `assignedNodes()`, the child's DOM parent, slot-change signals | script move of the child → assignment changes |
-| M8 | UA summary-slot evaluation | `details` / `summary` inside the run | summary-slot evaluations (`summary_evaluations_fixture`) | script insert of a `summary` → evaluation |
+| M8 | UA summary-slot evaluation | (p) production shape: a parsed `<details open>` that is the parent of an orphan cell; (f) fixture: the same, with the test building `details`' shadow root and two slots and calling `set_summary_slots` (a test-only call) | `summary_evaluations_fixture(details)` delta during the pass (`elidex-ecs/src/dom/slot/mutation.rs:20`; `fixtures` feature on in `elidex-shell`'s dev-dependencies, `Cargo.toml:56`) | (p): none; unreachable, see below. (f): script inserts a `summary` → +1 |
 | M9 | MutationObserver records: none | subtree observer over the table and over `p` | records after a microtask checkpoint | script edit → ≥ 1 record |
 
-Each row runs in both regimes, on both fixtures where the row applies (M4 and M8 on (T); M1 and M6 on both). The
+Each row runs in both regimes, on each fixture where the row applies: M4 on (G); M8 on (T); M1 and M6 on both. The
 test prints one line per (row, regime, fixture): `BX0 <row> <regime> <fixture> <count>`. The umbrella's static
 reading is the hypothesis, not the assertion:
 - M1–M4 and M0 > 0 under R-bound, and 0 under R-frame if H-bound holds;
 - M5–M8 > 0 in both regimes;
 - M9 = 0 in both regimes.
 
-### §4.4 Hypotheses handed to BX-0, as executed tests (same file)
+**M4's other consumers.** `BaseUrlMaintainer` and `EventHandlerAttributeConsumer` hold state that is initialised before
+the pass, so a pass that runs their arms need not change it. Their observable is the dispatcher entry that reaches them:
+the umbrella's §1.5 row runs them only on a dispatcher entry ("Needs a dispatcher: yes"). M0's per-variant entry count,
+with its live control, is therefore their measurement. §8 records them as `via M0`.
+
+**M8 (p) is unreachable at the base.** `SummarySlots` has no production writer: its one writer, `set_summary_slots`
+(`elidex-ecs/src/dom/slot/mutation.rs:214`), is called only from tests (`git grep -n -w set_summary_slots 2271f123 --
+crates`: the definition and test files only; the driver confirmed every caller is a test, plan-review A2-1). A parsed `details` therefore holds no `SummarySlots`, and its
+evaluation count cannot move. (p) asserts that the count stays 0 across the pass and the control, and records
+`unreachable: no SummarySlots writer`. The receiver is CV-details (`docs/plans/2026-10-content-visibility.md`: U2,
+"CV-details builds the shadow surfaces it needs", `:335`; the first-summary slot facts, `:271`). When CV-details lands
+a production writer, (p)'s assertion goes red, and the row is measured again. (f) is the live measurement. On (G),
+`details::before` is skipped by K3 (`slot/mutation.rs:207`), so (f) is run on (T) only, and (G)'s zero is recorded as
+compensation, not as absence.
+
+**A control that cannot pass (generic branch).** Sometimes, on the PR's head, a row's producer does not run on its
+fixture (the producer-ran assertion fails), or its control cannot pass because the observer has no live write path.
+In that case the test does not pass vacuously and is not deleted:
+- it asserts the fact that makes the row unmeasurable, as M8 (p) does;
+- §8 records `no-control: <fact>`;
+- the PR body names the row with a receiver.
+
+The receiver is the plan that owns the missing write path, where one is named (M8: CV-details). Otherwise it is the
+slice that deletes the row's producer: BX-3 for (G), BX-4 for (T), since its cutover claims the effect is gone
+(umbrella §1.5, last sentence). A row with no control is never reported as `0`.
+
+### §4.4 Hypotheses handed to BX-0, as executed tests (`hypotheses.rs`)
 
 | # | Source in the umbrella | Test | Recorded | Control asserted |
 |---|---|---|---|---|
 | H-bound | §1.5 "Needs a dispatcher" column (this memo's reading of `vm_api.rs:325`, `lifecycle.rs:37`, `lib.rs:323-328`) | at the start of a production `re_render`, is a dispatcher installed? | yes / no | inside an `eval_script` bracket: yes |
 | H2 | §9 "The MutationObserver record path was not traced" | M9, with the observer registered by script and records read after the checkpoint | records from the pass | script edit → records |
-| H3 | §5.3 "Hit results" last sentence; §9.1 #3 | `PipelineResult::hit_test` at a point inside generated text and inside an anonymous cell's padding | whether the hit entity carries `PseudoElementMarker` / `AnonymousTableMarker`; the hover chain's first entity | a point in author text → its Text / element |
-| H4 | §9.1 #6 (the C-version base reading) | version before / after `re_render` on (G), twice with no DOM change; the content state's `last_render_dom_version` comparison (`content/event_loop.rs:445`) | advances per pass; whether the next tick compares equal | a script edit → the comparison is unequal |
+| H3 | §5.3 "Hit results" last sentence; record §9.1 #3 | `PipelineResult::hit_test` at a point inside generated text and inside an anonymous cell's padding | whether the hit entity carries `PseudoElementMarker` / `AnonymousTableMarker`; the hover chain's first entity | a point in author text → its Text / element |
+| H4 | record §9.1 #6 (the C-version base reading) | version before / after `re_render` on (G), twice with no DOM change; the content state's `last_render_dom_version` comparison (`content/event_loop.rs:445`) | advances per pass; whether the next tick compares equal | a script edit → the comparison is unequal |
 | H5 | §5 "Routed" (c): "Whether layout lays out a replaced element's children today" | `<img>`, `<input>` and `<video>`, each given a child element by script, then laid out | whether the child holds `LayoutBox` or a fragment (geometry seam) | the same child under a `div` → laid out |
-| H6 | §7 proposal 1 facets | (i) W2's pool: after a run is removed and the table is laid out again, a parentless wrapper element exists, and whether `root_entities()` yields it; (ii) `cell.parentNode.tagName` after layout of (T); (iii) `p.matches(':empty')` after a style pass on (G); (iv) the accessibility tree has a `TextRun` "x" under `p`, and the name of `<span role=button>` with `::before` "x" / `::after` "z" around "y" | each value | (ii) / (iii) before any pass; (iv) a real child "x" |
-| H7 | §3.1 adjacent surface (PM 12-12: `Text.wholeText` is in the list) | `<p>y</p>` with `p::before { content: "x" }`; `p.lastChild.wholeText` before and after a style pass (`GetWholeText`, `elidex-dom-api/src/char_data/char_data_handlers.rs:58`) | the string | two author Text siblings → joined |
+| H6 | §7 proposal 1 facets | (i) W2's pool: after a run is removed and the table is laid out again, a parentless wrapper element exists, and whether `root_entities()` yields it; (ii) `cell.parentNode.tagName` after layout of (T); (iii) `p.matches(':empty')` (Selectors 4 §13.2 `:empty` pseudo-class) after a style pass on (G); (iv) the accessibility tree has a `TextRun` "x" under `p`, and the name of `<span role=button>` with `::before` "x" / `::after` "z" around "y" (ACCNAME 1.2 §4.3.2 Computation steps, the umbrella's §3 row) | each value | (ii) / (iii) before any pass; (iv) a real child "x" |
+| H7 | §3.1 adjacent surface (PM 12-12: `Text.wholeText` is in the list) | `<p>y</p>` with `p::before { content: "x" }`; `p.lastChild.wholeText` (DOM §4.11 Interface Text, `#dom-text-wholetext`) before and after a style pass (`GetWholeText`, `elidex-dom-api/src/char_data/char_data_handlers.rs:58`) | the string | two author Text siblings → joined |
 
 **Disposition of results (acceptance A-4, §5).** A result that agrees with the umbrella's reading is recorded in
 §8 of this memo, added in the BX-0 PR at its head. A result that contradicts the reading is also recorded there,
@@ -478,10 +648,11 @@ child direction or the parent direction of the tree. BX-0 runs both:
 **What BX-0 does not do.** It does not judge "moves onto the entry" against "stays DOM-keyed": that is BX-2's memo's
 (umbrella §5.3). Nor does it apply the two by-rule classes (the style phase; accessibility's document semantics):
 BX-2 marks them. The TSV is a measurement at BX-0's head, and BX-2's memo re-runs the mode at its own base
-(umbrella §9.1 #5). It is not ratcheted: freezing BX-2's input would make BX-2 edit a file it does not own. PM
+(umbrella record §9.1 #5). It is not ratcheted: freezing BX-2's input would make BX-2 edit a file it does not own. PM
 1833 froze the K rows only (§4.1).
 
-**Census controls.** The umbrella's 18 known members (§5.3) and `tree.rs:49` and `names.rs:126` each appear once
+**Census controls.** The umbrella's 18 known members (§5.3) and `elidex-a11y/src/tree.rs:49` and `names.rs:128`
+(`composed_children`; it is `:126` at the umbrella's `78c34407`, which rev 2 copied) each appear once
 in the TSV at their base lines. The 10 widening lines of §1.4 appear. No line of a `#[cfg(test)]` item appears;
 `hit_test.rs`'s test module is the named case.
 
@@ -490,11 +661,12 @@ in the TSV at their base lines. The 10 widening lines of §1.4 appear. No line o
 **Which cells BX-0 can write.** Classified by whether the umbrella's required observable is expressible on today's
 public surface (script, DOM API, display list, hit result, accessibility tree, geometry seam, entity counts) or
 needs a type a slice has not landed. This is a reading of the umbrella's §6 wording; the PR confirms each when it
-writes it, and a cell found not expressible moves to group C with its slice as receiver, recorded in §8.
+writes it. A cell found not expressible moves to group C with its slice as receiver; that is recorded in §8 and
+named in the PR body.
 
 | Group | Cells | BX-0 lands |
 |---|---|---|
-| A — whole observable expressible today (25) | C-title, C-rows, C-gen, C-range, C-ce, C-mo, C-focus, C-version, C-iter, C-reach-script, C-hit, C-hit-stale, C-host-gen, C-order-res, C-scroll-gen, C-empty-cell, C-root, C-abs-gen, C-a11y-gen, C-a11y-anon, C-a11y-contents, C-a11y-section, C-a11y-labelledby-hidden, C-roots, C-tbl-walk (if `cellpadding`'s presentational padding is read on `main` at BX-0's head; §7) | the whole cell |
+| A — whole observable expressible today (25) | C-title, C-rows, C-gen, C-range, C-ce, C-mo, C-focus, C-version, C-iter, C-reach-script, C-hit, C-hit-stale, C-host-gen, C-order-res, C-scroll-gen, C-empty-cell, C-root, C-abs-gen, C-a11y-gen, C-a11y-anon, C-a11y-contents, C-a11y-section, C-a11y-labelledby-hidden, C-roots, C-tbl-walk (the hint is on `main`: `get_cellpadding_hints`, `elidex-dom-compat/src/presentational.rs:648`, called at `:188`, walks `get_parent` from the cell up to four levels, `:650-675`; red today while an anonymous `tr` sits on the walk, receiver BX-4) | the whole cell |
 | B — part expressible today (13) | C-reach, C-xy, C-slot (DOM parents, public answers, slot facts); C-attr, C-slot-gen, C-fallback-gen, C-counter-nobox, C-none-self (rendered text / display-list parts); C-idem (entity-creation count); C-replaced-gen (accessibility part); C-unassigned-gen (DOM parent); C-teardown (reads with held IDs); C-probe (tree-write part, by `EntryCounter` and version) | the expressible part; the rest is written by the cell's slice |
 | C — needs a type no slice has landed (12) | C-cold, C-frag, C-neutral, C-authority, C-none, C-window, C-reprepare, C-copy-writer, C-anim-target, C-anim-sample-none (both rows), C-gcs-pseudo (its read is the slot `#11-get-computed-style-pseudo-element`'s) | nothing; the slice's memo writes it |
 
@@ -507,10 +679,13 @@ forbids.
 **Form (PM 1833, rev 1's OQ-1 decided as (a)).** Every cell asserts the umbrella's required observable (J-cell),
 never today's value. A cell that is green today is a regression test and runs normally; C-a11y-contents and
 C-a11y-section are expected green. A cell, or a slice part of a cell, that is red today is the same test carrying
-`#[ignore = "#11-render-constructs-in-dom-tree <cell>: passes once <slice> lands"]`, where `<cell>` is its umbrella
-§6 name and `<slice>` the slice that makes it pass (BX-1…BX-5). The checker lints the attribute (§4.1, "Cell lint";
-its tests §4.2, C-cell and M-cell). The producer slice removes the `#[ignore]` in its cutover commit, the commit
-that deletes its W/E/K rows (J-shrink × J-cell). C-mo is BX-0's own (§6 row: "BX-0 (probe), BX-5 (standing)"): its
+`#[ignore = "#11-render-constructs-in-dom-tree <cell>: passes once <receiver> lands"]`, where `<cell>` is its
+umbrella §6 name and `<receiver>` is what makes it pass. That is a slice (BX-1…BX-5), a `#11-` slot ID that the cell's
+§6 row names, or `plan:<stem>` (PM 1833 form, receiver field widened, plan-review R1 A3-1, PM informed). The
+checker lints the attribute (§4.1, "Cell lint", rules L1–L3; its tests §4.2, C-cell, M-cell, M-recv and M-landed). The
+producer slice removes the `#[ignore]` in its cutover commit, the commit that deletes its W/E/K rows (J-shrink ×
+J-cell). Rule L3 makes that removal mechanical: once a slice's rows are gone, an `#[ignore]` naming it is a
+finding. C-mo is BX-0's own (§6 row: "BX-0 (probe), BX-5 (standing)"): its
 record half runs now, and its dispatcher-entry half carries the attribute with BX-5.
 
 - *Red-first.* Every landed cell is run once at BX-0's head, ignored ones included (`-- --include-ignored`; the
@@ -522,8 +697,8 @@ record half runs now, and its dispatcher-entry half carries the attribute with B
   plan; here the cells are already in umbrella §6, so it is not taken.
 - *Scope.* The form is limited to this umbrella's cells. Extending it to other programs is a separate decision.
 - *Before BX-0* the repository had no `#[ignore]` naming a slot: `git grep -n -P '#\[ignore\s*=\s*"[^"]*#11-'
-  2271f123 -- crates` → 0 lines; control: `#[ignore` alone → 14 lines, all in
-  `elidex-api-crypto/src/tests/rsa/measure.rs`, the measurement harness. Rev 1's other candidate, the known-defect
+  2271f123 -- crates` → 0 lines; control: `#[ignore` alone → 15 lines, 14 in
+  `elidex-api-crypto/src/tests/rsa/measure.rs` (the measurement harness) and 1 in a doc line of `rsa/mod.rs:18`. Rev 1's other candidate, the known-defect
   pin (`elidex-js/src/vm/tests/tests_insertion_adoption.rs:506-522`), asserts today's wrong value, which umbrella
   §6 excludes ("No cell pins a value that is wrong today").
 
@@ -537,7 +712,8 @@ record half runs now, and its dispatcher-entry half carries the attribute with B
 - `mise run ci` before push.
 
 **Acceptance.**
-- A-1. The ratchet exits 0 on the head with 40 rows (24 in `produce`, 16 in `read`) and no cell-lint finding.
+- A-1. The ratchet exits 0 on the head with 40 rows (24 in `produce`, 16 in `read`), no cell-lint finding and no
+  name-ban finding (N1–N3).
   Every control and mutant of §4.2 behaves as stated, and the `tools` job is green.
 - A-2. Each §4.3 row and §4.4 hypothesis has run in each regime that applies to it, its producer and control
   assertions passed, and its recorded value is in §8 with the head sha.
@@ -550,7 +726,9 @@ record half runs now, and its dispatcher-entry half carries the attribute with B
 
 **Rollback.** BX-0 is test tooling and tests: reverting its PR restores the base, with no production state to
 migrate. If the ratchet misfires on `main` after landing, revert the checker and its allowlist together. Patching
-the allowlist would break J-shrink.
+the allowlist would break J-shrink. Re-landing: the Layout lane opens a new PR under the same umbrella row, with
+the fix and a delta to this memo that names the misfire, and the delta takes a Step 4.5 focused re-review. Until
+it lands, the producer slices do not start their cutovers (they delete rows of a file that is absent).
 
 **Breadth and split.** One PR: four deliverables of one row, no production code, and K = 2. If the cells' diff makes
 the PR exceed review size, the cells (§4.6) may land as a second PR of the same row. The ratchet and the effects
@@ -558,9 +736,33 @@ land first, because the cells' red-first run cites the effects' fixtures.
 
 ## §6. Open questions for the PM
 
-None. Rev 1's two were decided by PM 1833: OQ-1 as (a), the `#[ignore]` cell form (§4.6, §4.1 "Cell lint");
-OQ-2 as (a), the `read` section freezing K1–K8 (§4.1, §1.3). Every K row's deleting slice is derived from the
-umbrella (§1.3 table), so none is left open.
+Rev 1's two were decided by PM 1833: the `#[ignore]` cell form (§4.6, §4.1 "Cell lint") and the `read` section
+freezing K1–K8 (§4.1, §1.3). Every K row's deleting slice is derived from the umbrella (§1.3 table), and is in
+`FROZEN`.
+
+**For information (A3-1).** The PM 1833 cell form's receiver field is widened. It now takes a BX slice, a `#11-` slot
+ID or a named plan, and the lint validates which kind it is (§4.1 rule L2). The cause: umbrella §6 gives some
+sub-cases a receiver that is not a slice (C-roots, C-replaced-gen, C-idem, C-a11y-gen's `button`).
+
+**OQ-1, a slot to register (A5-1).** One blind spot of the ratchet cannot be banned mechanically (§4.1, "What it
+cannot see"). Draft text:
+- *ID (proposed)*: `#11-render-tree-write-through-out-of-path-callee`.
+- *Defect*: the render-constructs ratchet (`.claude/tools/render_constructs_ratchet.py`, section `produce`, NEW in
+  BX-0) sees a render-phase tree write only where a writer token stands in the five rendering paths. Consider a
+  function, trait method or `macro_rules!` defined outside them that calls a tree writer (`EcsDom::append_child` in
+  `crates/core/elidex-ecs/src/dom/tree/mutation.rs`, or another verb of the ratchet's writer expression), called from
+  a rendering path under its own name. It passes the ratchet green. At BX-5 the allowlist would then be "empty and
+  absolute" while the write exists. BX-0 has not searched for such callees at the base; that census is part of this
+  slot.
+- *Partial cover today*: BX-0's M0 and BX-5's standing check (umbrella §5 BX-5 row: zero dispatcher-entry events and
+  no `inclusive_descendants_version` advance per render pass), on the fixtures they run. There is no static cover.
+- *Close condition, for the owner to settle*: a static guarantee that a render phase cannot reach a tree writer. One
+  form is render phases running on a DOM view with no tree writer; another is a callee check over the call graph.
+- *Not covered by existing slots*: `#11-ecsdom-raw-mutation-primitive-encapsulation` covers public primitives that
+  accept links contrary to ownership (gate-b1280bb9 IMP 2–3, PM 1450). `#11-ecs-component-write-capability` covers
+  component storage writes, `TreeRelation` included, by type; the writer verbs are the semantic operations it keeps
+  public.
+- *Owner (proposed)*: Layout, which owns the ratchet and BX-5. *Re-eval-date (proposed)*: 2026-12-31.
 
 ## §7. Not verified in this draft
 
@@ -569,11 +771,15 @@ umbrella (§1.3 table), so none is left open.
   memo's H-bound reading, all hypotheses until the PR runs them.
 - The probe of §1.1 is not the checker. Its known limits are no `cfg_attr` handling and inline `mod` with `#[path]`
   not resolved relative to the inline module. The checker's mutants (§4.2) are where those are pinned.
-- Group membership in §4.6 is a reading of the umbrella's §6 wording, not a per-API check. C-tbl-walk's group
-  depends on whether F-4's `cellpadding` hint is on `main`, which was not read.
+- Group membership in §4.6 is a reading of the umbrella's §6 wording, not a per-API check.
 - Whether `PipelineResult::eval_script`'s bracket covers an animation frame or the content loop's render was not
   traced beyond `lib.rs:323-328`. H-bound measures it.
-- `summary_evaluations_fixture` (M8) is a public fixture in `elidex-ecs`. Its fitness as M8's observer was not read.
+- Not read: whether layout reaches an orphan cell under `<details open>` (M8) and whether the style pass generates
+  `option::before` inside a `select` (M4). Each row's producer-ran assertion decides that, under the generic branch
+  of §4.3.
+- Not checked: that `scripts/rust_lex.py` loads by path from both `scripts/` and `.claude/tools/` under
+  `python-suites.sh`'s offline regime. It is the precedent's mechanism (`test_ecs_mission_ratchet.py:19-20`) and is
+  checked in the PR.
 - **No mechanical check of this memo's tables.** This memo is not in the family of
   `.claude/tools/plan-memo-umbrella-check.py`: its header ("WHERE THIS RUNS", `:76-81` at `b0a270cd`) says `SCHEMAS`
   matches one document family's exact header rows and any other plan memo exits 2. On this memo it exits 2 with
@@ -586,3 +792,48 @@ umbrella (§1.3 table), so none is left open.
 
 Empty in this draft. The PR adds the head sha, the §4.3 table's recorded values per (row, regime, fixture), the
 §4.4 results, the red-first result per §6 cell and the TSV's counts.
+
+## §9. Plan-review R1 dispositions (`876e5579`; record `handoff/layout/rc-bx0-planreview-876e5579.md`)
+
+Axis 3's MINs carry no IDs in the record, so they are numbered here as A3-m1 to A3-m8 in the record's order. The
+record counts seven of them; it lists eight items. A4-x1 and A4-x2 are Axis 4's out-of-axis notes.
+
+| ID | Disposition | Where |
+|---|---|---|
+| A1 FP (Layering mapping table) | rejected: BX-0 adds no host or production code, so the table would be empty | — |
+| A2-1 | fixed: M8 (p) asserts unreachable (no `SummarySlots` writer), receiver CV-details; (f) sets the slots and makes `details` a W-row's parent | §4.3 M8 row, "M8 (p)" |
+| A2-2 | fixed: a sentinel in the cached option label, re-derived per Insert / Remove; base and handler consumers via M0 | §4.3 M4 row, "M4's other consumers" |
+| A2-3 | fixed: `read` classifies each marker token by site, so query-shaped reads are in; C-query, M-query | §4.1 Population, §4.2 |
+| A2-4 | fixed: matching on the token stream, key text over the call's lines; C-stmt, M-stmt | §4.1 Population, §4.2 |
+| A2-5 | fixed: every control runs bound; what it shows under R-frame | §2 J-measure × J-regime, §4.3 |
+| A2-6 | fixed: one statement | §2 "ECS-native derivation" |
+| A2 FP (`EntryCounter` as a decorator) | rejected: a test-only decorator over an existing trait, precedent `CountHook` | — |
+| A3-1 | fixed: receiver field widened, rule L2; PM informed | §4.1 Cell lint, §4.6, §6 |
+| A3-2 | fixed: rule L3, landing derived from the allowlist and `FROZEN`; M-landed | §4.1, §4.2, §2 |
+| A3-3 | fixed: the generic branch for a producer that does not run or a control that cannot pass | §4.3 |
+| A3-4 | fixed: the creator expression excludes `create_texture` by property; C-texture, M-texture | §1.2, §4.2 |
+| A3-m1 | fixed: a move to group C is named in the PR body | §4.6 |
+| A3-m2 | fixed: C-tbl-walk is in group A (hint on `main`), red, receiver BX-4 | §4.6, §7 |
+| A3-m3 | fixed: a re-landing route | §5 Rollback |
+| A3-m4 | fixed: the census as the classifier's third use; the lint reading umbrella §6 | §2 |
+| A3-m5 | fixed: listed with a receiver (OQ-1) | §4.1 "What it cannot see", §6 |
+| A3-m6 | fixed: T-frozen | §4.1 rule 3, §4.2 |
+| A3-m7 | rejected: K = 2 specs (preflight); a terminal slice whose program breadth is in the umbrella's §3 | §3 |
+| A3-m8 | rejected: the umbrella's §7 row (`:872`) routes the checker gap to the CI / tools lane with "no new slot", a program decision this memo follows | §7 |
+| A4-1 | fixed: `names.rs:128` | §4.5 |
+| A4-2 | fixed: M6 is off the spec row (elidex-defined); rows added for M4 and M8 | §3 |
+| A4-3 | fixed: DOM §4.11, Selectors 4 §13.2, ACCNAME 1.2 §4.3.2 | §4.4 H6, H7 |
+| A4-4 | fixed: "umbrella record §9.1" | §0, §4.4, §4.5 |
+| A4-5 | fixed: 15 lines | §4.6 |
+| A4-6 | fixed: the message names the umbrella's "Exit criterion" heading; the rest is the checker's wording | §4.1 rule 1 |
+| A4-7 | fixed: an `importlib` unittest module, precedent `test_ecs_mission_ratchet.py` | §4.1 Files |
+| A4-8 | fixed, not a false positive: the trait at `:433`, `dispatch` at `:451` | §4.3 |
+| A4-x1 | fixed: the 16 `read` lines re-verified by item extent and by `#[cfg(test)] mod` declarations | §4.1 Population |
+| A4-x2 | fixed: a cell name is the leading `C-` token; 49 names from 50 rows | §4.1 rule L1, §4.2 |
+| A5-1 | fixed: bans N1–N3 for aliases, pointers and pasted names; an out-of-path callee goes to the OQ-1 slot draft | §4.1, §6 |
+| A5-2 | fixed: one lexer (`scripts/rust_lex.py`); the layout-box gate stays apart, held by C-lbx | §4.1 |
+| A5-3 | fixed: the harness is a directory of three files | §4.3 |
+| A5-4 | fixed: the table is found by its header row (exit 2 otherwise); BX-3's column is corrected in `FROZEN` | §4.1 |
+| A5-5 | fixed: C-repo derives its expectations from the allowlist | §4.2 |
+| A5-6 | fixed (as A3-m2) | §4.6 |
+| A5-7 | fixed: the tier line | header |
