@@ -57,6 +57,14 @@ Cross-check small signed coefficients and offsets from -5 through 5 for indices 
 
 Extend the PR 1 typed.rs fixtures to compare forward 1, reverse 1 and their conjunction with first, last and only across every move. Require index 2 in neither direction on a singleton. Repeat the comparisons on detached elements, non-elements, fragment and shadow populations, reassigned slots, HTML/SVG/MathML siblings and case-distinct foreign names. Repeat with the parsed SVG x:a and a fixture on both HTML parser paths. With 10,002 same-type children, evaluate the last in forward order and the first in reverse at 10,002 and 10,003. Retain PR 1's immediate-hit, far-hit and no-hit visit counts. Measure a full style walk at doubled widths with both directions on one repeated type, separately from single lookups. Record build mode, widths, observed times and expected candidate counts. Without caching, each full-direction pass over m peers can examine m(m−1)/2 candidates. PR 3 owns the nested-filter measurement.
 
+**Full style walk measured for PR 2.** A temporary elidex-style test timed one `resolve_styles` call per width on the implementation in `98ca8c84` (rustc 1.99.1, unoptimized test profile). A single div contained m span children. The rules `div > span:nth-of-type(n)` and `div > span:nth-last-of-type(n)` set color and background color respectively. Tree construction, stylesheet parsing and checks of both properties on every span were outside the timed interval. The expected candidate counts are derived from m(m−1) across both directions.
+
+| Span children | Expected candidates | Elapsed time |
+|---:|---:|---:|
+| 256 | 65,280 | 69.90 ms |
+| 512 | 261,632 | 200.35 ms |
+| 1,024 | 1,047,552 | 773.72 ms |
+
 ### DOM, cascade and the ordinary shell turn
 
 In elidex-dom-api exercise Matches and Closest on a span and a descendant, QuerySelector through SessionCore and the standalone query_selector_all function. In elidex-js verify the four public APIs including exception identity. Use an old static query result, mutate and compare a fresh result within the same eval_script call. Check the selected node's identity and the list order. Separate script invocations for later edits must perform fresh queries.
