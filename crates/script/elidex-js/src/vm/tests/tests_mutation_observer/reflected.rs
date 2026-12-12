@@ -770,3 +770,62 @@ fn attribute_integer_reflection_uses_the_digits_before_an_isolated_unit() {
         ));
     }
 }
+
+#[test]
+fn attribute_class_name_survives_token_updates_and_collection_matching() {
+    check_attribute_script(
+        r"
+        var high = String.fromCharCode(0xd800);
+        var el = document.createElement('span');
+        root.appendChild(el);
+        el.className = high;
+        el.classList.add('other');
+        el.className === high + ' other' && el.getAttribute('class') === el.className &&
+        root.getElementsByClassName(high + ' other').length === 1 &&
+        document.getElementsByClassName(high).length === 1 &&
+        root.getElementsByClassName(String.fromCharCode(0xfffd)).length === 0
+    ",
+    );
+}
+
+#[test]
+fn attribute_handler_compilation_keeps_original_source_units() {
+    check_attribute_script(
+        r#"
+        var raw = String.fromCharCode(0xd800, 0xd83d, 0xde00);
+        var source = "globalThis.hit = '" + raw + "';";
+        root.setAttribute('onclick', source);
+        var before = root.getAttribute('onclick');
+        root.dispatchEvent(new Event('click'));
+        before === source && root.getAttribute('onclick') === source &&
+            globalThis.hit === String.fromCharCode(0xfffd, 0xd83d, 0xde00)
+    "#,
+    );
+}
+
+#[test]
+fn attribute_option_fallback_and_select_match_exact_units() {
+    check_attribute_script(
+        r"
+        var high = String.fromCharCode(0xd800);
+        var low = String.fromCharCode(0xdc00);
+        var replacement = String.fromCharCode(0xfffd);
+        var select = document.createElement('select');
+        var a = document.createElement('option');
+        var b = document.createElement('option');
+        a.value = replacement;
+        b.textContent = low;
+        var fallback = b.value === low && b.label === low;
+        b.value = high;
+        b.label = high;
+        var explicit = b.value === high && b.label === high &&
+            b.getAttribute('value') === high && b.getAttribute('label') === high;
+        select.appendChild(a);
+        select.appendChild(b);
+        select.value = high;
+        var second = select.selectedIndex === 1 && select.value === high;
+        select.value = replacement;
+        fallback && explicit && second && select.selectedIndex === 0 && select.value === replacement
+    ",
+    );
+}
