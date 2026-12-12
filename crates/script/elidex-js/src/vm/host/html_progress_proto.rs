@@ -10,7 +10,8 @@
 //! - `position` — `double` readonly.  Returns `-1` (indeterminate) if
 //!   no `value` content attribute is present, otherwise
 //!   `clamp(value, 0, max) / max`.
-//! - `labels` — empty `NodeList` stub.
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //!
 //! Setters use [`super::idl_coerce::coerce_double_idl_arg`] for WebIDL
 //! §3.2.7 `double` conversion. ToNumber can invoke user code on objects.

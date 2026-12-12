@@ -387,8 +387,8 @@ fn native_button_get_form(
     Ok(super::dom_bridge::wrap_entity_or_null(ctx.vm, form))
 }
 
-/// HTML §4.10.6 requires the labels associated with this button. This stub
-/// always allocates an empty snapshot (`#11-form-labels-walker`).
+/// HTML §4.10.4 requires the same live list on each read, even when
+/// empty. This getter allocates a new snapshot (`#11-form-labels-walker`).
 fn native_button_get_labels(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

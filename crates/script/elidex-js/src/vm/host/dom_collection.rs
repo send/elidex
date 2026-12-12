@@ -296,11 +296,11 @@ impl FormCollectionCache {
     }
 }
 
-/// Allocate an empty `NodeList` snapshot for `.labels` stub accessors
-/// shared by `<input>` / `<textarea>` / `<select>` / `<button>`.
-///
-/// These accessors allocate a snapshot without collecting associated labels
-/// (`#11-form-labels-walker`).
+/// HTML §4.10.4 gives each button, input, meter, output, progress,
+/// select and textarea a live NodeList of its associated labels in tree
+/// order. Repeated reads must return that same list, except that a Hidden
+/// input returns null. These getters allocate a fresh empty snapshot on
+/// every read (`#11-form-labels-walker`).
 pub(super) fn empty_labels_collection(vm: &mut VmInner) -> ObjectId {
     vm.alloc_collection(LiveCollection::new_snapshot(
         Vec::new(),
