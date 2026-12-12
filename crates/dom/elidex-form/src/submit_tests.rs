@@ -72,6 +72,8 @@ fn collect_form_data_basic() {
     let mut dom = EcsDom::new();
     let (form, _) = make_form_with_input(&mut dom, "q", "hello");
     let data = collect_form_data(&dom, form);
+    // This text input has no dirname. HTML §4.10.22.4 step 5.11 would
+    // require a second entry immediately after q for a nonempty dirname.
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "q");
     assert_eq!(data[0].value, "hello");
