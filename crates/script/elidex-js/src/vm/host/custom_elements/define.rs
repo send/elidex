@@ -248,7 +248,7 @@ fn read_extends_option(
     }
 }
 
-/// HTML §4.13.4 converts observedAttributes to sequence<DOMString>.
+/// HTML §4.13.4 converts observedAttributes to `sequence<DOMString>`.
 /// Preserve case and code units, including when deduplicating names.
 fn read_observed_attributes(
     ctx: &mut NativeContext<'_>,
