@@ -209,11 +209,10 @@ fn request_submit_non_submit_button_throws_type_error() {
     assert_eq!(out, "ok");
 }
 
-// E-9 — Interactive validation arm: a form with `<input required>`
-// empty must NOT fire `submit` / `formdata`, and must fire `invalid`
-// on the failing control.  Per HTML §4.10.22.3 the "interactively
-// validate the constraints" substep runs before `submit` and aborts
-// on failure.
+// E-9 — HTML §4.10.22.3 step 5.4 aborts submission on a negative
+// validation result. This trace checks invalid fires before the return
+// and neither submit nor formdata fires. It does not observe reporting
+// for the uncanceled event (§4.10.21.2, #11-validation-ui).
 #[test]
 fn request_submit_invalid_form_skips_submit_and_fires_invalid() {
     let out = run("var f = document.createElement('form'); \

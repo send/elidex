@@ -278,6 +278,8 @@ fn input_check_validity_returns_false_when_required_empty() {
 
 #[test]
 fn input_report_validity_aliases_check_validity() {
+    // HTML §4.10.21.3: this checks only the false result. The uncanceled
+    // invalid event also calls for user reporting (#11-validation-ui).
     let out = run("var i = document.createElement('input'); \
          i.required = true; \
          '' + i.reportValidity();");
@@ -345,8 +347,8 @@ fn check_validity_returns_false_even_when_invalid_event_is_default_prevented() {
          i.required = true; \
          i.addEventListener('invalid', function(e) { e.preventDefault(); }); \
          '' + i.checkValidity();");
-    // checkValidity always returns the validity result; preventDefault
-    // only suppresses the UA's reporting, not the boolean return.
+    // HTML §4.10.21.3, check validity step 1: canceling invalid has
+    // no effect here. Only reportValidity() has a reporting step.
     assert_eq!(out, "false");
 }
 
