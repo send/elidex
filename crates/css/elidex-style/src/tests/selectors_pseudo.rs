@@ -652,6 +652,11 @@ fn selector_is_parent_search_positive_control() {
     parent_search_control(":nth-child(odd of :is(:nth-child(257) ~ div > span + span))");
 }
 
+#[test]
+fn selector_where_parent_search_positive_control() {
+    parent_search_control(":nth-child(odd of :where(:nth-child(257) ~ div > span + span))");
+}
+
 fn parent_search_control(css: &str) {
     for width in [32usize, 64, 128, 256] {
         let (mut dom, _, _, body) = build_simple_dom();
@@ -722,6 +727,60 @@ fn parent_search_control(css: &str) {
 }
 
 #[test]
+fn selector_where_cascade_and_outer_list() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let mut attrs = Attributes::default();
+    attrs.set("class", "hit");
+    let node = dom.create_element_ownerless_fixture("span", attrs);
+    assert!(dom.append_child(body, node));
+    for (selector, competitor, green_first, wins) in [
+        (":where(.hit,#absent)", ".hit", false, false),
+        (":is(.hit,#absent)", ".hit", true, true),
+        (":is(:where(#absent,.hit),span)", ".hit", false, false),
+        (":where(:is(#absent,.hit))", "*", true, false),
+        (":where(:is(#absent,.hit))", "*", false, true),
+        (".hit:where(#absent,span)", ".hit", false, true),
+        (".hit:where(#absent,span)", ".hit", true, false),
+        (":nth-child(1 of :where(#absent,.hit))", ".hit", true, false),
+        (
+            ":nth-last-child(1 of :is(#absent,.hit))",
+            ".hit",
+            true,
+            true,
+        ),
+        (":is(:where(.hit),#id:unknown)", ".hit", false, false),
+        (":where(.hit),#absent", ".hit", false, false),
+    ] {
+        let green = format!("{selector} {{background-color:green}}");
+        let red = format!("{competitor} {{background-color:red}}");
+        let css = if green_first {
+            format!("{green} {red}")
+        } else {
+            format!("{red} {green}")
+        };
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        for present in [false, true] {
+            if present {
+                dom.set_attribute(node, "id", "absent");
+            } else {
+                dom.remove_attribute(node, "id");
+            }
+            resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+            let expected = if wins || (present && selector == ":where(.hit),#absent") {
+                CssColor::new(0, 128, 0, 255)
+            } else {
+                CssColor::RED
+            };
+            assert_eq!(
+                get_style(&dom, node).background_color,
+                expected,
+                "{css} {present}"
+            );
+        }
+    }
+}
+
+#[test]
 fn selector_is_maximum_and_outer_lists() {
     let (mut dom, _, _, body) = build_simple_dom();
     let [_, target, _] = ["hit", "hit target", "hit"].map(|class| {
@@ -750,28 +809,31 @@ fn selector_is_maximum_and_outer_lists() {
 }
 
 #[test]
-fn selector_is_outer_pseudo_and_document_host_alternative() {
-    let (mut dom, _, _, body) = build_simple_dom();
-    let mut attrs = Attributes::default();
-    attrs.set("class", "hit other");
-    let node = dom.create_element_ownerless_fixture("span", attrs);
-    assert!(dom.append_child(body, node));
-    let sheet = parse_stylesheet(
-        r#"
+fn selector_is_and_selector_where_outer_pseudo_and_document_host_alternative() {
+    for function in [":is(", ":where("] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let mut attrs = Attributes::default();
+        attrs.set("class", "hit other");
+        let node = dom.create_element_ownerless_fixture("span", attrs);
+        assert!(dom.append_child(body, node));
+        let sheet = parse_stylesheet(
+            &r#"
        :is(:host,.hit) {background-color:red}
        .hit.other {color:blue}
        :is(.hit,.other) {color:red}
        :is(.hit,::slotted(*))::before {content:"ok"}
-    "#,
-        Origin::Author,
-    );
-    resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
-    assert_eq!(get_style(&dom, node).background_color, CssColor::RED);
-    assert_eq!(get_style(&dom, node).color, CssColor::BLUE);
-    let children: Vec<_> = dom.children_iter(node).collect();
-    assert_eq!(children.len(), 1);
-    assert_eq!(
-        dom.world().get::<&TextContent>(children[0]).unwrap().0,
-        "ok"
-    );
+    "#
+            .replace(":is(", function),
+            Origin::Author,
+        );
+        resolve_styles(&mut dom, &[&sheet], Size::new(800.0, 600.0));
+        assert_eq!(get_style(&dom, node).background_color, CssColor::RED);
+        assert_eq!(get_style(&dom, node).color, CssColor::BLUE);
+        let children: Vec<_> = dom.children_iter(node).collect();
+        assert_eq!(children.len(), 1);
+        assert_eq!(
+            dom.world().get::<&TextContent>(children[0]).unwrap().0,
+            "ok"
+        );
+    }
 }
