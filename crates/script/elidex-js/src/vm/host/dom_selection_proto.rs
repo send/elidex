@@ -1,10 +1,9 @@
-//! `Selection` interface (Selection API Living Standard §3) — VM thin
+//! `Selection` interface (Selection API §3) — VM thin
 //! binding to the engine-independent [`elidex_dom_api::SelectionState`].
 //!
-//! Distinct from sibling [`super::selection_api`], which owns the
-//! HTMLInputElement / HTMLTextAreaElement form-field selection per
-//! HTML §4.10.5 — this file owns the WHATWG Selection API per
-//! `window.getSelection()` / `document.getSelection()`.
+//! Selection API §§4.1–4.2 define `document.getSelection()` and
+//! `window.getSelection()`. For text selection in input and textarea
+//! controls, see [`super::selection_api`] (HTML §4.10.20).
 //!
 //! ## Layering
 //!

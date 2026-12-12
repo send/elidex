@@ -1,5 +1,5 @@
 //! Engine-independent `Selection` state machine
-//! (Selection API Living Standard §3, formerly WHATWG HTML §7.5.5).
+//! (Selection API §3, Selection interface).
 //!
 //! The VM-side `dom_selection_proto.rs` is a thin marshalling layer over
 //! this state machine — all spec algorithms (direction derivation, anchor /
