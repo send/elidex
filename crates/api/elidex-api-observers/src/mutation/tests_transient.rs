@@ -494,7 +494,7 @@ fn reobserve_clears_outstanding_transients() {
     reg.add_transient_observers(&mut dom, parent, &[mid]);
     assert_eq!(count_entries(&dom, mid, id, true), 1);
 
-    // Re-observe (any target carrying a registration for `id` triggers 8.1).
+    // DOM §4.3.1 observe step 8.1 applies because parent has a permanent registration for `id`.
     reg.observe(&mut dom, id, parent, init);
     assert_eq!(
         count_entries(&dom, mid, id, true),

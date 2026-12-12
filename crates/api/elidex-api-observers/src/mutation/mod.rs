@@ -376,9 +376,9 @@ impl MutationObserverRegistry {
             return false;
         }
 
-        // §4.3.2 step 1: interestedObservers — an insertion-ordered map
-        // (observer → mapped old value), preserving walk order for spec-faithful
-        // delivery order. Linear search dedups (per-record observer count is tiny).
+        // DOM §4.3.2 steps 1–5 preserve ancestor walk order for enqueueing
+        // one record per observer. DOM §4.3 notify step 2 orders callbacks
+        // by observer creation index.
         let mut interested: Vec<(MutationObserverId, Option<elidex_plugin::DomString>)> =
             Vec::new();
         let mut node = Some(record.target);
