@@ -1,5 +1,7 @@
 use super::*;
 
+mod ranks;
+
 const NAMES: [&str; 2] = ["nth-child", "nth-last-child"];
 
 fn selector(css: &str) -> Selector {

@@ -11,6 +11,7 @@
 mod matching;
 mod nth;
 pub(crate) mod parse;
+mod rank;
 mod traverse;
 mod types;
 

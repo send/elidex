@@ -72,12 +72,19 @@ pub(super) fn matches_position(
     qualifies: impl Fn(Entity) -> bool,
     formula: AnPlusB,
 ) -> bool {
-    if formula == (AnPlusB { a: 1, b: 0 }) {
+    if formula == AnPlusB::IDENTITY {
         return true;
     }
+    #[cfg(test)]
+    super::rank::stats::record(|s| {
+        s.starts += 1;
+        s.independent += 1;
+    });
     let mut current = entity;
     let mut position = 1;
     while let Some(sibling) = step(dom, current) {
+        #[cfg(test)]
+        super::rank::stats::record(|s| s.independent += 1);
         if qualifies(sibling) {
             if formula == AnPlusB::FIRST {
                 return false;

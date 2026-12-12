@@ -5,6 +5,7 @@ use cssparser::{Parser, ParserInput, Token};
 use super::AnPlusB;
 
 impl AnPlusB {
+    pub(super) const IDENTITY: Self = Self { a: 1, b: 0 };
     pub(super) const FIRST: Self = Self { a: 0, b: 1 };
 
     /// The caller owns any remaining tokens, including argument exhaustion.
