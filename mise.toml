@@ -101,7 +101,7 @@ run = "bash scripts/doc-changed.sh"
 [tasks.doc-full]
 description = "Build documentation for ALL workspace crates (slow; --all-features)."
 env = { RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc --workspace --no-deps --all-features"
+run = "cargo doc --workspace --no-deps --document-private-items --all-features"
 
 [tasks.fixture-boundary]
 description = "Check that elidex-ecs's `fixtures` feature is enabled from dev-dependencies only"

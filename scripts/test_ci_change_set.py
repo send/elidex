@@ -43,7 +43,7 @@ GO_FULL = (
 NOT_MISE_CONFIG = ("mise.toml.bak", "mise/mise.toml", ".mise/mise.toml", "mise.dev.toml", ".config/mise/conf.d/a/b.toml")
 # The lines of the tracked `.gitignore` that matter to the scratch repository's change set.
 GITIGNORE_LINES = (".cargo/config.toml", "__pycache__/")
-WORKSPACE = "doc --workspace --no-deps --all-features"
+WORKSPACE = "doc --workspace --no-deps --document-private-items --all-features"
 
 
 def live(rel):
@@ -171,14 +171,14 @@ class TestS14DocChanged(Tmp):
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         self.assertEqual(r.out("status", "--porcelain"), "")
         status, out, err, calls = self.run_doc(r)
-        self.assertEqual((status, calls), (0, ["doc --no-deps --all-features -p " + CRATE_NAME]), err)
+        self.assertEqual((status, calls), (0, ["doc --no-deps --document-private-items --all-features -p " + CRATE_NAME]), err)
         self.assertIn("[doc] documenting changed crates: -p " + CRATE_NAME, out)
 
     def test_two_crates_are_two_packages(self):
         r = self.repo()
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         r.write("crates/grp/other/src/lib.rs", "1\n")
-        self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME + " -p other-crate"])
+        self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --document-private-items --all-features -p " + CRATE_NAME + " -p other-crate"])
 
     def test_full_setting_documents_the_workspace_and_says_why(self):
         r = self.repo()
@@ -235,7 +235,7 @@ class TestS14DocChanged(Tmp):
             with self.subTest(name):
                 r = self.repo()
                 r.commit("c", {CRATE + "/src/lib.rs": "1\n", name: "1\n"})
-                self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME], name)
+                self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --document-private-items --all-features -p " + CRATE_NAME], name)
 
     def test_an_ignored_local_cargo_config_is_out_of_reach(self):
         # The tracked `.gitignore` ignores it, so the change set never lists it (documented in the script).
@@ -243,7 +243,7 @@ class TestS14DocChanged(Tmp):
         r.commit("c", {CRATE + "/src/lib.rs": "1\n"})
         r.write(".cargo/config.toml", "[build]\n")
         self.assertEqual(r.out("status", "--porcelain", "--", ".cargo"), "")
-        self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --all-features -p " + CRATE_NAME])
+        self.assertEqual(self.run_doc(r)[3], ["doc --no-deps --document-private-items --all-features -p " + CRATE_NAME])
 
     def test_an_untracked_legacy_cargo_config_documents_the_workspace(self):
         # `.cargo/config` (no extension) is not ignored and cargo still reads it, so it reaches the set.

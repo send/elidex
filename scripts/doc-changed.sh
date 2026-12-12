@@ -27,6 +27,10 @@
 # before cargo starts. Needs `python3` (the change set is `ci_change_set.py`);
 # without it the script stops, it does not fall back to a full doc.
 #
+# `--document-private-items` on both cargo calls: the CI `feature-profiles`
+# job documents private items (`crates/tools/elidex-feature-profiles`), so
+# a private item's broken doc link must be red here too, not first in CI.
+#
 # Out of reach: `.cargo/config.toml` is in the tracked `.gitignore`, so the
 # change set (git's: commits, index, working tree, untracked-but-not-ignored
 # files) never lists it, and an edit to it cannot widen the doc, like any
@@ -50,7 +54,7 @@ fi
 
 full() {
   echo "[doc] ${1:+$1 -- }running full workspace doc"
-  exec cargo doc --workspace --no-deps --all-features
+  exec cargo doc --workspace --no-deps --document-private-items --all-features
 }
 
 # The subshell re-exits with the CLI's own status (`tr` would hide it);
@@ -96,4 +100,4 @@ if [ -z "$PKGS" ]; then
 fi
 
 echo "[doc] documenting changed crates:$PKGS"
-exec cargo doc --no-deps --all-features $PKGS
+exec cargo doc --no-deps --document-private-items --all-features $PKGS
