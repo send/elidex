@@ -489,6 +489,35 @@ The tests in `selector/tests/child_positions/ranks.rs` exercise the actual publi
 
 All final thresholds passed. At 256 the general case fell from 10,061.94 to 3.65 ms full and 8,779.94 to 4.79 ms style. For the six shifted cases, all-hit control and parent regression, the largest full and style medians were 4.20 and 5.89 ms. The largest corresponding growth factors were 4.55 and 3.55. The isolated extension rerun (`cargo test -p elidex-style --all-features --release -j 2 position_time_probe_more -- --show-output --test-threads=1`) also met its limits. Typed and names measured 15.125 and 16.859 ms full there. These measurements cover fixed selectors and widths, with no general bound on arbitrary selector complexity.
 
+### Verification after review of 29cdfae0
+
+At eea6d267 the production matcher is unchanged. These rows supersede the four corresponding series above. The CSS counting test and temporary style timing probe use identical definitions of RANK_INPUTS, rank_input and rank_input_key from selector/tests/child_positions/ranks.rs. Both check every actual tag before emitting the input key. I joined all 12 count and timing rows on case, width, full expression, tag order, span and b counts, and match count. The parent series uses the separate fixture from the preceding table.
+
+- `cargo test -p elidex-css --all-features --release -j 2 child_positions -- --show-output` validates every subject i against the IDs 4, 12, 20, … for mixed, typed and names. Each lookup visits i root elements and m terminal total elements. The middle total adds m visits once the first terminal match is reached, at 2 for mixed and typed or 3 for names. The test compares every counter, including zeros, for each read. Equal output IDs alone would miss a change from alternating names to one repeated name.
+- `cargo test -p elidex-style --all-features --release -j 2 child_positions_ -- --show-output --test-threads=1` times the last element, every element, and resolve_styles separately. Each warmup and each of three timed calls produces an answer checked after the timer stops. The full walk writes each answer to a preallocated buffer. Style checks all computed colors. The table reports medians in microseconds, then doubling ratios in column order. All limits passed.
+- For parent, each width starts with m divs and m spans in the last div. After timing the all-miss case the test inserts 258−m divs immediately before that parent. It reuses the parsed stylesheet, DOM and span identities. With the parent now at position 258, only even spans turn red. After removing those divs every original color returns. The three red counts were 0/16/0, 0/32/0, 0/64/0 and 0/128/0 respectively. The permanent test retains this control without timing.
+
+Root and total are physical visits across all m lookups. Replay and independent rank visits were zero throughout. Parent also incurs the adjacent and preceding div entries in the parent-search table above. In the tag column the two counts are span / b.
+
+| Case | Selector | m | Tags and counts | Hits | Root | Total | Single | Full | Style | Growth |
+|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| mixed | `:nth-child(odd of :nth-last-child(odd of :nth-last-child(odd)))` | 32 | `span*` 32 / 0 | 4 | 528 | 2016 | 3.21 | 76.96 | 178.58 | — |
+| mixed | `:nth-child(odd of :nth-last-child(odd of :nth-last-child(odd)))` | 64 | `span*` 64 / 0 | 8 | 2080 | 8128 | 6.92 | 309.13 | 499.54 | 2.16 / 4.02 / 2.80 |
+| mixed | `:nth-child(odd of :nth-last-child(odd of :nth-last-child(odd)))` | 128 | `span*` 128 / 0 | 16 | 8256 | 32640 | 12.96 | 1188.08 | 1550.17 | 1.87 / 3.84 / 3.10 |
+| mixed | `:nth-child(odd of :nth-last-child(odd of :nth-last-child(odd)))` | 256 | `span*` 256 / 0 | 32 | 32896 | 130816 | 26.25 | 4493.00 | 5459.96 | 2.03 / 3.78 / 3.52 |
+| names | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 32 | `(span,b)*` 16 / 16 | 4 | 528 | 1984 | 9.75 | 241.42 | 355.08 | — |
+| names | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 64 | `(span,b)*` 32 / 32 | 8 | 2080 | 8064 | 18.79 | 918.67 | 1124.67 | 1.93 / 3.81 / 3.17 |
+| names | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 128 | `(span,b)*` 64 / 64 | 16 | 8256 | 32512 | 35.79 | 3626.88 | 4080.54 | 1.90 / 3.95 / 3.63 |
+| names | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 256 | `(span,b)*` 128 / 128 | 32 | 32896 | 130560 | 72.13 | 14407.50 | 15171.13 | 2.02 / 3.97 / 3.72 |
+| parent | `:nth-child(odd of :nth-child(257) ~ div > span + span)` | 32 | `span*` 32 / 0 | 0 | 528 | 0 | 12.67 | 232.50 | 861.54 | — |
+| parent | `:nth-child(odd of :nth-child(257) ~ div > span + span)` | 64 | `span*` 64 / 0 | 0 | 2080 | 0 | 21.29 | 906.42 | 1506.96 | 1.68 / 3.90 / 1.75 |
+| parent | `:nth-child(odd of :nth-child(257) ~ div > span + span)` | 128 | `span*` 128 / 0 | 0 | 8256 | 0 | 12.08 | 1801.46 | 2944.83 | 0.57 / 1.99 / 1.95 |
+| parent | `:nth-child(odd of :nth-child(257) ~ div > span + span)` | 256 | `span*` 256 / 0 | 0 | 32896 | 0 | 27.50 | 3999.25 | 5223.04 | 2.28 / 2.22 / 1.77 |
+| typed | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 32 | `span*` 32 / 0 | 4 | 528 | 2016 | 9.96 | 243.71 | 340.96 | — |
+| typed | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 64 | `span*` 64 / 0 | 8 | 2080 | 8128 | 18.71 | 921.92 | 1094.71 | 1.88 / 3.78 / 3.21 |
+| typed | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 128 | `span*` 128 / 0 | 16 | 8256 | 32640 | 36.79 | 3582.63 | 3928.46 | 1.97 / 3.89 / 3.59 |
+| typed | `:nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))` | 256 | `span*` 256 / 0 | 32 | 32896 | 130816 | 82.79 | 15001.00 | 15348.83 | 2.25 / 4.19 / 3.91 |
+
 ## §2. Acceptance matrix
 
 ### Parsing, specificity and errors
