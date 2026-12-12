@@ -39,13 +39,13 @@ pub enum CollectionFilter {
     /// [`LiveCollection::new_snapshot`] and never refreshed, so no
     /// second buffer holds them.
     Snapshot,
-    /// Match descendant *listed* form-control elements (HTML
-    /// §4.10.2): `<button>`, `<fieldset>`, `<input>`, `<object>`,
-    /// `<output>`, `<select>`, `<textarea>`.  Backs
-    /// `HTMLFormElement.elements` / `HTMLFieldSetElement.elements`.
-    /// Cross-tree `form="<id>"` association is **not** modelled here
-    /// (deferred — would require a cross-tree walk, which the live
-    /// collection's "descendants of root" model is not designed for).
+    /// Descendant tag filter shared by the form and fieldset accessors.
+    /// HTML §4.10.15 scopes `fieldset.elements` to listed descendants.
+    /// HTML §4.10.3 roots `form.elements` at the form's tree root and filters
+    /// by form owner. This walk misses controls outside the form and can count
+    /// descendants owned elsewhere (`#11-form-elements-cross-tree`,
+    /// `#11-form-owner-ecs-component`). It also includes Image Button inputs
+    /// in `form.elements` (`#11-form-elements-image-exclusion`).
     FormControls,
     /// HTML §4.10.7: the select element's list of options.
     Options,
@@ -517,11 +517,10 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
     }
 }
 
-/// `FormControls` filter — tests `entity` against the HTML §4.10.2
-/// listed-elements set (`button` / `fieldset` / `input` / `object` /
-/// `output` / `select` / `textarea`) ASCII-case-insensitively.  Same
-/// rationale as [`matches_tag_ascii_ci`]: tags reach this matcher
-/// from non-parser paths that may not have lowercased them.
+/// Approximate the built-in listed elements in HTML §4.10.2 by tag name.
+/// This ASCII-insensitive comparison ignores namespace and exact local
+/// name (`#11-html-element-type-tests-without-namespace`). Form-associated
+/// custom elements are also listed (`#11-element-internals`).
 fn matches_tag_ascii_ci_listed(entity: Entity, dom: &EcsDom) -> bool {
     let Ok(tt) = dom.world().get::<&TagType>(entity) else {
         return false;

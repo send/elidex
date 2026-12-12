@@ -19,11 +19,10 @@
 //! Reflected boolean: `noValidate`.
 //!
 //! Read-only:
-//! - `elements` — `[SameObject]`-cached `HTMLFormControlsCollection`
-//!   over listed-element descendants (`CollectionFilter::FormControls`,
-//!   added in Phase 7).
-//! - `length` — number of listed-element descendants (mirrors
-//!   `elements.length`).
+//! - HTML §4.10.3 defines `elements` as a `[SameObject]`
+//!   `HTMLFormControlsCollection` and `length` as its count. The VM uses
+//!   an `HTMLCollection` over a descendant tag filter. See
+//!   `native_form_get_elements` for the membership differences.
 //!
 //! Methods:
 //! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
@@ -421,9 +420,8 @@ fn native_form_get_length(
     let Some(entity) = require_form_receiver(ctx, this, "length")? else {
         return Ok(JsValue::Number(0.0));
     };
-    // HTML §4.10.3: form.length returns the number of listed elements
-    // in form.elements.  Build a transient FormControls collection,
-    // count, and discard.
+    // HTML §4.10.3 counts the nodes in form.elements. This temporary
+    // collection repeats the getter's filter and its membership gaps.
     let mut coll = elidex_dom_api::LiveCollection::new(
         entity,
         elidex_dom_api::CollectionFilter::FormControls,
@@ -435,15 +433,20 @@ fn native_form_get_length(
     ))
 }
 
+/// HTML §4.10.3 selects listed elements owned by this form from its tree
+/// root, excluding inputs in the Image Button state. Starting at the form
+/// misses external controls (`#11-form-elements-cross-tree`). The shared
+/// filter checks neither owner (`#11-form-owner-ecs-component`) nor input
+/// type (`#11-form-elements-image-exclusion`).
 fn native_form_get_elements(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_form_receiver(ctx, this, "elements")?;
-    // `[SameObject]` per WebIDL — successive `form.elements` reads
-    // return the same wrapper id (HTML §4.10.3.1).  The cache is
-    // entity-keyed and pruned weak-through-owner in `gc/prune.rs`.
+    // HTML §4.10.3 requires the same object on repeated reads. The
+    // wrapper currently lacks the HTMLFormControlsCollection namedItem
+    // override (HTML §2.6.4.2, #11-tags-radionodelist).
     let id = super::dom_collection::cached_form_collection(
         ctx.vm,
         entity,

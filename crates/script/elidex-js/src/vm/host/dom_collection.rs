@@ -7,10 +7,9 @@
 //! with their filter state held in
 //! [`VmInner::live_collection_states`](super::super::VmInner::live_collection_states)
 //! as engine-independent
-//! [`elidex_dom_api::LiveCollection`] values. The single
-//! [`elidex_dom_api::CollectionKind`] discriminator drives prototype
-//! selection at wrapper construction; `namedItem` exposure follows
-//! the same `HtmlCollection` / `NodeList` split.
+//! [`elidex_dom_api::LiveCollection`] values. Form-related accessors use
+//! [`FormCollectionCache`] to select the wrapper prototype. The elements
+//! getters currently share the HTMLCollection implementation of `namedItem`.
 //!
 //! ## Liveness
 //!
@@ -278,9 +277,9 @@ impl VmInner {
 /// call site.
 #[derive(Clone, Copy)]
 pub(super) enum FormCollectionCache {
-    /// `form.elements` / `fieldset.elements` →
-    /// [`WrapperKind::FormControlsCollection`], keyed by the owner
-    /// `<form>` / `<fieldset>` entity.
+    /// The wrapper key combines [`WrapperKind::FormControlsCollection`]
+    /// with the form or fieldset entity. The key identifies the accessor's
+    /// receiver even when the collection's members have other form owners.
     FormControls,
     /// `select.options` → [`WrapperKind::OptionsCollection`], keyed by
     /// the owner `<select>` entity.
@@ -309,26 +308,14 @@ pub(super) fn empty_labels_collection(vm: &mut VmInner) -> ObjectId {
     ))
 }
 
-/// `[SameObject]`-cached HTMLCollection accessor for form-related
-/// surfaces.  Encapsulates the 3-step pattern shared by
-/// `form.elements`, `fieldset.elements`, and `select.options`:
+/// Reuse a bound receiver's wrapper for repeated reads of `form.elements`,
+/// `fieldset.elements` and `select.options`. An unbound call gets a fresh
+/// empty snapshot. Both paths choose the prototype through the cache kind.
 ///
-/// 1. unbound fallback (`entity = None`) → fresh empty
-///    `HtmlCollection` snapshot.  The wrapper's prototype is chosen
-///    by [`FormCollectionCache`] so it matches the bound-case
-///    prototype: `Options` → `HTMLOptionsCollection.prototype`,
-///    `FormControls` → `HTMLCollection.prototype` (no subclass
-///    shipped yet).  Consistent prototype shape means
-///    `Object.getPrototypeOf(select.options).add` is defined
-///    regardless of binding state.
-/// 2. cache hit → returned without re-allocating.
-/// 3. otherwise allocate a live `HtmlCollection` over `filter`, insert
-///    into the cache, return.  `alloc_collection` already routes
-///    `CollectionFilter::Options` to the OptionsCollection
-///    prototype, so the cache's bound and unbound paths agree.
-///
-/// The sweep tail in `gc/prune.rs` prunes cache entries whose
-/// `ObjectId` was collected, so callers do not manage cache eviction.
+/// Options use HTMLOptionsCollection. Both elements getters currently use
+/// HTMLCollection, as required for fieldset (HTML §4.10.15). A form needs
+/// HTMLFormControlsCollection (§§4.10.3 and 2.6.4.2), whose namedItem
+/// returns a RadioNodeList for multiple matches (`#11-tags-radionodelist`).
 pub(super) fn cached_form_collection(
     vm: &mut VmInner,
     entity: Option<Entity>,
