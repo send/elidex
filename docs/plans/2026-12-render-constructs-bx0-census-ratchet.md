@@ -1,6 +1,6 @@
 # BX-0 — census ratchet, executed effects, contract cells (per-PR plan-memo)
 
-Revision 4, 2026-12-13: the Step 4.5 re-review of `876e5579..fe606332` (IMP 2 / MIN 10) applied, and OQ-1 closed
+Revision 5, 2026-12-13: Step 4.5 #2 on `fe606332..86f68239` (IMP 2 / MIN 6) applied by the driver (§9 T-rows); revision 4: the Step 4.5 re-review of `876e5579..fe606332` (IMP 2 / MIN 10) applied, and OQ-1 closed
 by PM 1839 (§6); rows S1, S2, S-m1 … S-m10 in §9. Revision 3 applied plan-review R1 on `876e5579` (CRIT 0 / IMP 9 /
 MIN 23 / FP 2), one row per finding in §9. Revision 2 recorded PM 1833 (the cell form, §4.6; the K-row freeze, §4.1).
 **Tooling tier** (PM 1662, on trial): the ratchet, its name bans and the cell lint are tier (1), because a miss lets
@@ -294,8 +294,8 @@ spans. Both load the module by path. A second lexer would give two answers to "w
 issue, one way).
 - *Unterminated input.* Today `rust_literals` returns what it has when a plain or raw string has no end
   (`scripts/test_ci_paths_complement.py:434-445`), and an unclosed block comment runs to the end of the text
-  (`:422-424`). `rust_spans` raises `UnterminatedSpan(kind, line)` in all three cases. `rust_literals` catches it and
-  returns the literals found before it, so its behaviour stays as it is. The checker does not catch it: it reports
+  (`:422-424`). `rust_spans` raises `UnterminatedSpan(kind, line, spans)` in all three cases; the exception carries the spans
+  found before it. `rust_literals` catches it and returns the literals among those spans, so its behaviour stays as it is. The checker does not catch it: it reports
   the file and line and exits 2 (unscanned). Test T-lex-eof (§4.2) pins both callers.
 - *Lane boundary.* The moved code belongs to the CI / tools lane. The PM tells that lane of the move (PM 1839), and
   the PR body names it.
@@ -454,8 +454,8 @@ Each attribute in scope must pass three rules:
 The lint reads the umbrella file, a constant in the checker, and finds the cell table by its header row,
 `| Cell | Setup | Required observable | Owner | Slice |`, not by its heading. If it finds no such table, or two,
 it exits 2. A touch-time split of the umbrella that moves §6 therefore turns the `tools` job red until the same
-commit updates the constant. An `#[ignore]` whose reason does not begin with `#11-render-constructs-in-dom-tree` is
-outside the lint.
+commit updates the constant. Outside `render_constructs_cells/`, an `#[ignore]` whose reason contains neither
+`render-constructs` nor `render_constructs` is outside the lint (the scope above; Step 4.5 #2).
 
 Exit 1 means findings. Exit 2 means it could not scan: a parse error, an unterminated span (`UnterminatedSpan`), an unresolved `mod`, or
 zero or two cell tables.
@@ -468,7 +468,8 @@ deletes, in `produce`, W1–W11 and E1–E3 (seventeen rows) and, in `read`, the
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). After BX-3 and BX-4 the file is present
 and empty; BX-5 deletes it (rule L3), which is the umbrella's "empty and absolute". `FROZEN`, `PLAN_NAMES` and
-T-frozen stay unchanged; with the file absent the checker reads `FROZEN` for nothing. In the commit that carries
+T-frozen stay unchanged. With the file absent, `FROZEN` still has one use: if the file is re-created (a revert of
+BX-5, or a hand edit), rules 2–3 check it against `FROZEN` again, so a re-created allowlist cannot carry a new row. In the commit that carries
 its signal (rows deleted, or the file deleted), a slice also removes each `#[ignore]` that names it, or rule L3
 fails.
 
@@ -477,19 +478,23 @@ fails.
 rather than unseen. What remains, each with its receiver:
 - A tree write inside a function, trait method or macro defined outside the five paths and called from a rendering
   path under its own name. A callee ban would collide with common names (`remove`, `insert`). The receiver is
-  `#11-render-tree-write-through-out-of-path-callee` (registered by PM 1839; §6).
+  `#11-render-tree-write-through-out-of-path-callee` (registered by PM 1839; §6). The BX-0 PR cites it only after
+  its ledger row exists (the PMO writes it from PM 1839).
 - A new caller, in the five paths, of a function that contains a frozen W row (for example a second call of
   `ensure_table_wrappers`, `elidex-layout/src/layout/mod.rs:148`). The W line is frozen and counted once, however
   many callers reach it, so a new caller adds reach without adding a line. The receiver is the slice that deletes
   the row's producer: BX-4 for W1–W11, BX-3 for W12–W15, whose cutovers remove the function's writes for every
   caller.
+- The same for a creator: a new caller, in the five paths, of a function that contains a frozen E row (for example a
+  second call of E2's `find_or_create_anonymous`). The receiver is BX-4 for E1–E3 and BX-3 for E4–E5.
 - A new caller of a reader that is already frozen (for example K4's `child_text_content`). The reader's line is
   frozen; BX-3 deletes it (§1.3), and its callers get whatever replaces it. The receiver is BX-3.
 - An `#[ignore]` naming BX-1 or BX-2 in the window between that slice's landing and the first landing of BX-3 or
   BX-4. Rule L3 closes it at that landing, and no other receiver is needed.
 - A revert that restores a deleted ID whole, its production lines and its allowlist rows together: rules 1–3 then
   hold. The deleting slice's cells catch it, since rule L3 made them run un-ignored at that slice's landing and
-  the restored producer turns them red. An `#[ignore]` naming a slot or a plan
+  the restored producer turns them red.
+- An `#[ignore]` naming a slot or a plan
   after the slot closes or the plan lands: the lint cannot read the ledger. The receiver is that slot or plan, whose
   acceptance is the cell (umbrella §6 row).
 - A write made through `world_mut()` on `TreeRelation` directly. That is a type-level hole, and the slot
@@ -636,14 +641,14 @@ If a file passes 800 lines in the PR, it is split by row group before review.
 | M5 | focus cleared without a dispatcher | focused `input` inside the orphan cell | `document.activeElement` before / after | script removal of the focused input → focus reset (HTML §2.1.4 step 2) |
 | M6 | `inclusive_descendants_version` on both parents | versions of the author parent and the wrapper | advances during the pass | script edit → advance |
 | M7 | slot re-derivation; a slotted light child moved under a wrapper | host with a `display: table-cell` light child assigned to a slot | `assignedNodes()`, the child's DOM parent, slot-change signals | script move of the child → assignment changes |
-| M8 | UA summary-slot evaluation | (p) production shape: a parsed `<details open>` that is the parent of an orphan cell; (f) fixture: the same, with the test building `details`' shadow root and two slots and calling `set_summary_slots` (a test-only call) | `summary_evaluations_fixture(details)` delta during the pass (`elidex-ecs/src/dom/slot/mutation.rs:20`; `fixtures` feature on in `elidex-shell`'s dev-dependencies, `Cargo.toml:56`) | (p): none; unreachable, see below. (f): script inserts a `summary` → +1 |
+| M8 | UA summary-slot evaluation | (p) production shape: a parsed `<details open>` that is the parent of an orphan cell; (f) fixture: not buildable at the base (`details` is not a valid shadow host, see below) | `summary_evaluations_fixture(details)` delta during the pass (`elidex-ecs/src/dom/slot/mutation.rs:20`; `fixtures` feature on in `elidex-shell`'s dev-dependencies, `Cargo.toml:56`) | none at the base: (p) and (f) both take the generic branch, receiver CV-details |
 | M9 | MutationObserver records: none | subtree observer over the table and over `p` | records after a microtask checkpoint | script edit → ≥ 1 record |
 
 Each row runs in both regimes, on each fixture where the row applies: M4 on (G); M8 on (T); M1 and M6 on both. The
 test prints one line per (row, regime, fixture): `BX0 <row> <regime> <fixture> <count>`. The umbrella's static
 reading is the hypothesis, not the assertion:
 - M1–M4 and M0 > 0 under R-bound, and 0 under R-frame if H-bound holds;
-- M5–M8 > 0 in both regimes;
+- M5–M7 > 0 in both regimes (M8 is recorded unreachable at the base, below);
 - M9 = 0 in both regimes.
 
 **M4's other consumers.** `BaseUrlMaintainer` and `EventHandlerAttributeConsumer` hold state that is initialised before
@@ -657,22 +662,19 @@ crates`: the definition and test files only; the driver confirmed every caller i
 evaluation count cannot move. (p) asserts that the count stays 0 across the pass and the control, and records
 `unreachable: no SummarySlots writer`. The receiver is CV-details (`docs/plans/2026-10-content-visibility.md`: U2,
 "CV-details builds the shadow surfaces it needs", `:335`; the first-summary slot facts, `:271`). When CV-details lands
-a production writer, (p)'s assertion goes red, and the row is measured again. (f) is the live measurement. On (G),
-`details::before` is skipped by K3 (`slot/mutation.rs:207`), so (f) is run on (T) only, and (G)'s zero is recorded as
-compensation, not as absence.
+a production writer, (p)'s assertion goes red, and the row is measured again. On (G), `details::before` is skipped by K3 (`slot/mutation.rs:207`), so (G)'s zero
+is compensation, not absence.
 
-**M8 (f) reaches a W row (read at the base).** Fixture (f) gives `details` a shadow root, so its composed children
-are the shadow root's slots (`EcsDom::composed_children`, `elidex-ecs/src/dom/shadow.rs:361-364`).
-`ensure_table_wrappers(details)` (`anonymous_table.rs:34`, called for a block container at `layout/mod.rs:148`) reads
-`composed_children_flat` (`:44`, `:62`, `:84`), which flattens a `display: contents` child into its composed
-children (`elidex-layout-block/src/helpers.rs:360-363`, `:380-393`). The UA sheet gives `slot` `display: contents`
-(`elidex-style/src/ua.rs:109`), and a slot's composed children are its assigned nodes (`shadow.rs:365-369`), so the
-orphan cell, assigned to the second slot, is in the list. Its DOM parent is `details`, and `wrap_run_with_display`
-inserts the wrapper with `insert_before(parent, …, children[0])` (W3 / W4, `:157`, `:166`), so the wrapper becomes a
-light child of `details` and the second slot's assignment changes. (f)'s producer-ran assertion is therefore a `tr`
-whose DOM parent is `details`. It holds only if the style pass gives the fixture's slots a `ComputedStyle` and the
-slot projection is prepared before layout; if either fails on the head, (f) takes the generic branch below with
-receiver CV-details, like (p).
+**M8 (f) cannot be built at the base (Step 4.5 #2).** A fixture would need `details` as a shadow host with
+`SummarySlots`. `attach_shadow_with_init` returns `Err(InvalidTag)` for a tag outside `VALID_SHADOW_HOST_TAGS`
+(`elidex-ecs/src/dom/shadow.rs:178`; the list, `:69-88`, has no `details`), and the existing `set_summary_slots`
+fixtures use a `div` or `section` host, which would measure a host that no page can produce. (f) therefore asserts the
+refusal (`attach_shadow_with_init` on a `details` → `InvalidTag`) and records `no-control: details is not a shadow host
+at the base` under the generic branch below, receiver CV-details, like (p). When CV-details makes `details` a UA shadow
+host, (f)'s assertion goes red and the row is measured again. The path from a shadowed host to W3 / W4 is read at the
+base for that day: `composed_children` (`shadow.rs:361-364`), `slot { display: contents }` (`elidex-style/src/ua.rs:109`),
+`composed_children_flat` (`anonymous_table.rs:44`, `:62`, `:84`; `elidex-layout-block/src/helpers.rs:360-363`,
+`:380-393`), and the wrapper inserted under the host (`:157`, `:166`).
 
 **A control that cannot pass (generic branch).** Sometimes, on the PR's head, a row's producer does not run on its
 fixture (the producer-ran assertion fails), or its control cannot pass because the observer has no live write path.
@@ -749,7 +751,7 @@ named in the PR body.
 | Group | Cells | BX-0 lands |
 |---|---|---|
 | A — whole observable expressible today (25) | C-title, C-rows, C-gen, C-range, C-ce, C-mo, C-focus, C-version, C-iter, C-reach-script, C-hit, C-hit-stale, C-host-gen, C-order-res, C-scroll-gen, C-empty-cell, C-root, C-abs-gen, C-a11y-gen, C-a11y-anon, C-a11y-contents, C-a11y-section, C-a11y-labelledby-hidden, C-roots, C-tbl-walk (the hint is on `main`: `get_cellpadding_hints`, `elidex-dom-compat/src/presentational.rs:648`, called at `:189`, walks `get_parent` from the cell up to four levels, `:650-675`; red today while an anonymous `tr` sits on the walk, receiver BX-4) | the whole cell |
-| B — part expressible today (13) | C-reach, C-xy, C-slot (DOM parents, public answers, slot facts); C-attr, C-slot-gen, C-fallback-gen, C-counter-nobox, C-none-self (rendered text / display-list parts); C-idem (entity-creation count); C-replaced-gen (accessibility part); C-unassigned-gen (DOM parent); C-teardown (reads with held IDs); C-probe (tree-write part, by `EntryCounter` and version) | the expressible part; the rest is written by the cell's slice |
+| B — part expressible today (13) | C-reach, C-xy, C-slot (DOM parents, public answers, slot facts); C-attr, C-slot-gen, C-fallback-gen, C-counter-nobox, C-none-self (rendered text / display-list parts); C-idem (entity-creation count); C-replaced-gen (accessibility part, and its box part, which also carries C-idem's replaced sub-case: zero entity creation over style × 0/1/2 and layout × 1/2, none reclaimed, umbrella `:829`–`:830`); C-unassigned-gen (DOM parent); C-teardown (reads with held IDs); C-probe (tree-write part, by `EntryCounter` and version) | the expressible part; the rest is written by the cell's slice |
 | C — needs a type no slice has landed (12) | C-cold, C-frag, C-neutral, C-authority, C-none, C-window, C-reprepare, C-copy-writer, C-anim-target, C-anim-sample-none (both rows), C-gcs-pseudo (its read is the slot `#11-get-computed-style-pseudo-element`'s) | nothing; the slice's memo writes it |
 
 **Where.** `crates/shell/elidex-shell/src/render_constructs_cells/` (NEW): `mod.rs` with the umbrella's fixtures as
@@ -855,8 +857,8 @@ No question is open.
 - Group membership in §4.6 is a reading of the umbrella's §6 wording, not a per-API check.
 - Whether `PipelineResult::eval_script`'s bracket covers an animation frame or the content loop's render was not
   traced beyond `lib.rs:323-328`. H-bound measures it.
-- Not read: whether the style pass generates `option::before` inside a `select` (M4), and whether the fixture's
-  slots get a `ComputedStyle` and a prepared projection before layout (M8 (f); the path to the W row is read, §4.3). Each row's producer-ran assertion decides that, under the generic branch
+- Not read: whether the style pass generates `option::before` inside a `select` (M4), and, once CV-details makes `details` a shadow host,
+  whether its slots get a `ComputedStyle` and a prepared projection before layout (M8; the path to the W row is read, §4.3). Each row's producer-ran assertion decides that, under the generic branch
   of §4.3.
 - Not checked: that `scripts/rust_lex.py` loads by path from both `scripts/` and `.claude/tools/` under
   `python-suites.sh`'s offline regime. It is the precedent's mechanism (`test_ecs_mission_ratchet.py:19-20`) and is
@@ -874,7 +876,7 @@ No question is open.
 Empty in this draft. The PR adds the head sha, the §4.3 table's recorded values per (row, regime, fixture), the
 §4.4 results, the red-first result per §6 cell and the TSV's counts.
 
-## §9. Plan-review dispositions (R1 on `876e5579`, Step 4.5 on `876e5579..fe606332`; record `handoff/layout/rc-bx0-planreview-876e5579.md`)
+## §9. Plan-review dispositions (R1 on `876e5579`, Step 4.5 #1 on `876e5579..fe606332`, #2 on `fe606332..86f68239`; record `handoff/layout/rc-bx0-planreview-876e5579.md`)
 
 Axis 3's MINs carry no IDs in the record, so they are numbered here as A3-m1 to A3-m8 in the record's order. The
 record counts seven of them; it lists eight items. The Step 4.5 MINs are numbered S-m1 to S-m10 in the record's order. A4-x1 and A4-x2 are Axis 4's out-of-axis notes.
@@ -932,3 +934,11 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | S-m9 | fixed: rule 3 compares each present ID's (section, kind, text) multiset with `FROZEN`'s, whole or absent; T-frozen requires equality; M-readd | §4.1 rule 2–3, §4.2 |
 | S-m10 | fixed: the lint's scope is the cells directory (every `#[ignore]`) plus any `render-constructs` reason elsewhere; M-scope | §4.1 Cell lint, §4.2 |
 | OQ-1 | decided by PM 1839: slot `#11-render-tree-write-through-out-of-path-callee` registered, with the architect-first sentence | §6, §4.1 |
+| T1 (#2 IMP) | fixed: the stale prefix-scope sentence is restated as the scope rule outside `render_constructs_cells/` | §4.1 Cell lint |
+| T2 (#2 IMP) | fixed: M8 (f) cannot be built (`details` not in `VALID_SHADOW_HOST_TAGS`, `shadow.rs:69-88`, `:178`); (f) asserts the refusal and takes the generic branch, receiver CV-details; the W-row path is kept as the reading for that day | §4.3, §7 |
+| T-m1 | fixed: C-replaced-gen's box part (with C-idem's replaced sub-case and its conditions) is in group B | §4.6 |
+| T-m2 | fixed: the slot / plan blind spot is its own bullet | §4.1 |
+| T-m3 | fixed: `UnterminatedSpan` carries the spans found so far | §4.1 One lexer |
+| T-m4 | fixed: `FROZEN`'s use after BX-5 (a re-created allowlist is checked against it) | §4.1 |
+| T-m5 | fixed: new callers of a function holding a frozen E row, receivers BX-4 (E1–E3) / BX-3 (E4–E5) | §4.1 |
+| T-m6 | fixed: the PR cites the PM 1839 slot only after its ledger row exists | §4.1 |
