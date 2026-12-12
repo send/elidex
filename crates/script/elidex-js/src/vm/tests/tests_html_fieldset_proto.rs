@@ -83,6 +83,8 @@ fn fieldset_form_resolves_via_form_ancestor() {
 
 #[test]
 fn fieldset_elements_returns_collection() {
+    // HTML §4.10.15 specifies HTMLCollection. This checks only the
+    // presence of a collection with a numeric length.
     let out = run("var fs = document.createElement('fieldset'); \
          (fs.elements != null && typeof fs.elements.length === 'number') ? 'ok' : 'bad';");
     assert_eq!(out, "ok");
@@ -90,8 +92,7 @@ fn fieldset_elements_returns_collection() {
 
 #[test]
 fn fieldset_elements_is_same_object() {
-    // F5 regression — WebIDL `[SameObject]`: successive reads of
-    // `fieldset.elements` return the same wrapper id.
+    // HTML §4.10.15 marks elements [SameObject]. This checks identity.
     let out = run("var fs = document.createElement('fieldset'); \
          (fs.elements === fs.elements) ? 'same' : 'diff';");
     assert_eq!(out, "same");

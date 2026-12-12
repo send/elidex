@@ -466,12 +466,18 @@ fn walk_form_descendants(
     }
 }
 
-/// Reset all form controls within a form to their default values
-/// (HTML §4.10.23).
+/// HTML §4.10.23 step 2 calls each resettable element's own reset
+/// algorithm if this form is its owner. Callers handle the event first.
+/// This walk collects descendants with FormControlState, so it can miss
+/// external controls and include controls owned elsewhere
+/// (`#11-form-owner-ecs-component`). It also visits non-resettable kinds
+/// such as buttons (HTML §4.10.2).
 ///
-/// For an output in value mode, restore the saved default text. A pristine
-/// output retains its descendant text (HTML §4.10.12, reset algorithm for
-/// output elements). Slot `#11-tags-T2d-interactive`.
+/// Resetting the shared state leaves out the option selectedness and
+/// dirtiness updates for select (HTML §4.10.7, `#11-select-value-split-sot`).
+/// HTML §§4.10.5, 4.10.7 and 4.10.11 also require input, select and
+/// textarea to clear user validity, which is missing here
+/// (`#11-focus-change-user-validity`).
 pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     let controls: Vec<Entity> = collect_form_entities(dom, form_entity);
     for entity in controls {
@@ -494,13 +500,11 @@ pub fn reset_form(dom: &mut EcsDom, form_entity: Entity) {
     }
 }
 
-/// HTML §4.10.12, reset algorithm for output elements. Clears the value-mode
-/// override and re-renders the displayed text from the snapshotted
-/// `OutputDefaultValue`.  Pristine default-mode elements (no
-/// `OutputValueOverride` ever set) are left untouched: their
-/// descendant text content already IS the default per spec, and
-/// rewriting children unconditionally would wipe `<output>5</output>`
-/// to the empty string when no explicit snapshot exists.
+/// HTML §4.10.12 replaces all children with the default value, then
+/// clears the default value override. This helper removes the value-mode
+/// marker first and restores the saved text only if the marker was present.
+/// In default mode it preserves the text but skips the required child
+/// replacement (`#11-output-reset-default-mode-skips-replace-all`).
 fn reset_output_value_mode(dom: &mut EcsDom, entity: Entity) {
     let was_in_value_mode = dom
         .world_mut()

@@ -609,6 +609,9 @@ fn select_brand_check_throws_on_non_select_receiver() {
 
 #[test]
 fn form_elements_includes_listed_descendants() {
+    // These listed descendants all have this form as owner and none
+    // is an Image Button (HTML §§4.10.2 and 4.10.3). A descendant walk
+    // therefore gives the expected count for this fixture.
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); \
          var b = document.createElement('button'); \
@@ -631,6 +634,8 @@ fn form_elements_excludes_non_listed_descendants() {
 
 #[test]
 fn form_length_mirrors_elements_length() {
+    // HTML §4.10.3 defines length through form.elements. This assertion
+    // checks the expected count without reading the collection itself.
     let out = run("var f = document.createElement('form'); \
          f.appendChild(document.createElement('input')); \
          f.appendChild(document.createElement('select')); \
@@ -640,6 +645,7 @@ fn form_length_mirrors_elements_length() {
 
 #[test]
 fn fieldset_elements_includes_listed_descendants() {
+    // HTML §4.10.15 includes the listed input even without a form owner.
     let out = run("var fs = document.createElement('fieldset'); \
          var i = document.createElement('input'); \
          fs.appendChild(i); \

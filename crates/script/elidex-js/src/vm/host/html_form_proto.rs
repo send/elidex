@@ -19,11 +19,10 @@
 //! Reflected boolean: `noValidate`.
 //!
 //! Read-only:
-//! - `elements` — `[SameObject]`-cached `HTMLFormControlsCollection`
-//!   over listed-element descendants (`CollectionFilter::FormControls`,
-//!   added in Phase 7).
-//! - `length` — number of listed-element descendants (mirrors
-//!   `elements.length`).
+//! - HTML §4.10.3 defines `elements` as a `[SameObject]`
+//!   `HTMLFormControlsCollection` and `length` as its count. The VM uses
+//!   an `HTMLCollection` over a descendant tag filter. See
+//!   `native_form_get_elements` for the membership differences.
 //!
 //! Methods:
 //! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
@@ -34,10 +33,9 @@
 //!   §4.10.22.3 (`#11-form-navigation`), so even disconnected forms can
 //!   reach validation and event dispatch. See `native_form_request_submit`
 //!   for the separate gap in passing the submitter to entry-list construction.
-//! - `reset()` — dispatches a cancelable `reset` event then, if not
-//!   default-prevented, calls `elidex_form::reset_form` to roll
-//!   each form control back to its `default_value` /
-//!   `default_checked` (Group β F-7 + F-8 fold).
+//! - `reset()` fires a bubbling, cancelable `reset` event and delegates to
+//!   [`elidex_form::reset_form`] only if the event was not canceled
+//!   (HTML §4.10.23). See `native_form_reset` for the missing method lock.
 //! - HTML §4.10.3 calls for static validation in `checkValidity()` and
 //!   interactive validation in `reportValidity()`. Both currently use
 //!   [`run_form_check_validity`], which returns only the boolean outcome.
@@ -422,9 +420,8 @@ fn native_form_get_length(
     let Some(entity) = require_form_receiver(ctx, this, "length")? else {
         return Ok(JsValue::Number(0.0));
     };
-    // HTML §4.10.3: form.length returns the number of listed elements
-    // in form.elements.  Build a transient FormControls collection,
-    // count, and discard.
+    // HTML §4.10.3 counts the nodes in form.elements. This temporary
+    // collection repeats the getter's filter and its membership gaps.
     let mut coll = elidex_dom_api::LiveCollection::new(
         entity,
         elidex_dom_api::CollectionFilter::FormControls,
@@ -436,15 +433,20 @@ fn native_form_get_length(
     ))
 }
 
+/// HTML §4.10.3 selects listed elements owned by this form from its tree
+/// root, excluding inputs in the Image Button state. Starting at the form
+/// misses external controls (`#11-form-elements-cross-tree`). The shared
+/// filter checks neither owner (`#11-form-owner-ecs-component`) nor input
+/// type (`#11-form-elements-image-exclusion`).
 fn native_form_get_elements(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_form_receiver(ctx, this, "elements")?;
-    // `[SameObject]` per WebIDL — successive `form.elements` reads
-    // return the same wrapper id (HTML §4.10.3.1).  The cache is
-    // entity-keyed and pruned weak-through-owner in `gc/prune.rs`.
+    // HTML §4.10.3 requires the same object on repeated reads. The
+    // wrapper currently lacks the HTMLFormControlsCollection namedItem
+    // override (HTML §2.6.4.2, #11-tags-radionodelist).
     let id = super::dom_collection::cached_form_collection(
         ctx.vm,
         entity,
@@ -578,18 +580,13 @@ fn native_form_request_submit(
     Ok(JsValue::Undefined)
 }
 
-/// `form.reset()` — HTML §4.10.23.
+/// HTML §4.10.3 reset() steps 1–4 lock this form for the duration of
+/// reset. A nested call on the same form must return before dispatch.
+/// This method omits the lock (`#11-form-reset-reentrancy-lock`).
 ///
-/// Group β F-7 + F-8 fold:
-///
-/// 1. Construct a cancelable `reset` event (bubbles=true,
-///    cancelable=true) at the precomputed core-9 shape.
-/// 2. Dispatch through the script-event walk; if a listener calls
-///    `preventDefault()` the reset is cancelled per spec.
-/// 3. On non-cancelled dispatch call
-///    [`elidex_form::reset_form`] to roll each descendant
-///    form-control's `FormControlState` back to its
-///    `default_value` / `default_checked`.
+/// HTML §4.10.23 fires reset first. Cancellation skips the per-element
+/// reset algorithms. [`elidex_form::reset_form`] describes which controls
+/// the current walk reaches after an uncanceled event.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
