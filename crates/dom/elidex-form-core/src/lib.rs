@@ -674,26 +674,21 @@ impl FormControlState {
     /// Restores `default_value`, clears the dirty flag, and restores
     /// checked / indeterminate.
     ///
-    /// Per HTML §4.10.5 reset algorithm for `<input>`: set the dirty value
-    /// flag back to false, set the value to the `value` content attribute
-    /// (or empty), restore checkedness from the `checked` content
-    /// attribute, **empty the list of selected files**, set indeterminate
-    /// back to false, and invoke value sanitization.  The reset algorithm
-    /// carries **no** cursor-move policy, so the relevant-value-change rule
-    /// (HTML §4.10.20) applies: the cursor / selection are only CLAMPED into
-    /// the restored value (positions and selection direction otherwise
-    /// preserved), via `settle_value`.
+    /// HTML §4.10.5 resets an input's value and checkedness from its
+    /// attributes, clears the file list and runs any value sanitization.
+    /// It clears user validity (`#11-focus-change-user-validity`) and
+    /// both dirty flags. Only the dirty value flag is modeled here
+    /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
+    /// unchanged, but this helper clears it
+    /// (`#11-input-reset-preserve-indeterminate`).
     ///
-    /// The reset algorithm has **two distinct value steps**: restore the
-    /// value content attribute (value mode) AND empty the selected-files list
-    /// (filename mode).  For a file control the content attribute does not
-    /// apply, so reset empties the backing rather than restoring
-    /// `default_value` — otherwise a `default_value` left over from a value
-    /// content attribute present at creation, or from a non-dispatched write,
-    /// would resurrect a stale string the file setter / type change had
-    /// cleared.  The selected-files list is not yet modeled
-    /// (`#11-input-file-shell-staging`); its observable backing lives in
-    /// `value`, so "empty the list" maps to an empty `value`.
+    /// `settle_value` sanitizes the value and snaps the stored cursor and
+    /// selection byte offsets to character boundaries, preserving direction.
+    ///
+    /// For file inputs the backing value stands in for the selected files
+    /// (`#11-input-file-shell-staging`). Emptying it prevents a stale
+    /// `default_value` from restoring a string cleared by the file setter
+    /// or a type change.
     pub fn reset_value(&mut self) {
         if self.kind == FormControlKind::File {
             self.value = elidex_plugin::DomString::default();

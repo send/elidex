@@ -272,7 +272,8 @@ fn submit_button_submitter_submits_value_attribute_not_label() {
 fn reset_form_restores_defaults() {
     let mut dom = EcsDom::new();
     let (form, input) = make_form_with_input(&mut dom, "q", "original");
-    // Modify value.
+    // Exercise the state update directly, after the event step in HTML
+    // §4.10.23. This fixture covers the value and dirty value flag (§4.10.5).
     if let Ok(mut fcs) = dom.world_mut().get::<&mut FormControlState>(input) {
         fcs.value = "modified".into();
         fcs.dirty_value = true;
@@ -343,12 +344,13 @@ fn reset_restores_default_checked() {
     attrs.set("checked", "");
     let cb = dom.create_element_ownerless_fixture("input", attrs.clone());
     let mut fcs = FormControlState::from_element("input", &attrs).unwrap();
-    // Uncheck it (user action).
+    // Simulate unchecked state while the checked attribute remains present.
     fcs.checked = false;
     let _ = dom.world_mut().insert_one(cb, fcs);
     let _ = dom.append_child(form, cb);
     reset_form(&mut dom, form);
-    // Should restore to default_checked = true.
+    // HTML §4.10.5 restores checkedness from the attribute. This assertion
+    // cannot detect a change to the separate indeterminate flag.
     assert!(dom.world().get::<&FormControlState>(cb).unwrap().checked);
 }
 

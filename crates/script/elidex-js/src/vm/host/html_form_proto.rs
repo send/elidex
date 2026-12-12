@@ -34,10 +34,9 @@
 //!   §4.10.22.3 (`#11-form-navigation`), so even disconnected forms can
 //!   reach validation and event dispatch. See `native_form_request_submit`
 //!   for the separate gap in passing the submitter to entry-list construction.
-//! - `reset()` — dispatches a cancelable `reset` event then, if not
-//!   default-prevented, calls `elidex_form::reset_form` to roll
-//!   each form control back to its `default_value` /
-//!   `default_checked` (Group β F-7 + F-8 fold).
+//! - `reset()` fires a bubbling, cancelable `reset` event and delegates to
+//!   [`elidex_form::reset_form`] only if the event was not canceled
+//!   (HTML §4.10.23). See `native_form_reset` for the missing method lock.
 //! - HTML §4.10.3 calls for static validation in `checkValidity()` and
 //!   interactive validation in `reportValidity()`. Both currently use
 //!   [`run_form_check_validity`], which returns only the boolean outcome.
@@ -578,18 +577,13 @@ fn native_form_request_submit(
     Ok(JsValue::Undefined)
 }
 
-/// `form.reset()` — HTML §4.10.23.
+/// HTML §4.10.3 reset() steps 1–4 lock this form for the duration of
+/// reset. A nested call on the same form must return before dispatch.
+/// This method omits the lock (`#11-form-reset-reentrancy-lock`).
 ///
-/// Group β F-7 + F-8 fold:
-///
-/// 1. Construct a cancelable `reset` event (bubbles=true,
-///    cancelable=true) at the precomputed core-9 shape.
-/// 2. Dispatch through the script-event walk; if a listener calls
-///    `preventDefault()` the reset is cancelled per spec.
-/// 3. On non-cancelled dispatch call
-///    [`elidex_form::reset_form`] to roll each descendant
-///    form-control's `FormControlState` back to its
-///    `default_value` / `default_checked`.
+/// HTML §4.10.23 fires reset first. Cancellation skips the per-element
+/// reset algorithms. [`elidex_form::reset_form`] describes which controls
+/// the current walk reaches after an uncanceled event.
 fn native_form_reset(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
