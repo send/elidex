@@ -780,13 +780,13 @@ fn attribute_units_survive_named_map_dataset_clone_and_serialization() {
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
-    vm.eval(r#"
+    vm.eval(r"
         globalThis.el = document.createElement('span');
         globalThis.high = String.fromCharCode(0xd800);
         var tail = String.fromCharCode(0xdc00, 0xd83d, 0xde00, 0xfffd, 0);
         globalThis.values = ['', high, String.fromCharCode(0xfffd), high + String.fromCharCode(38,34,160) + tail];
         globalThis.escaped = ['', high, values[2], high + '&amp;&quot;&nbsp;' + tail];
-    "#).unwrap();
+    ").unwrap();
     for i in 0..4 {
         let result = vm
             .eval(&format!(

@@ -41,12 +41,11 @@ impl Transport {
     }
 
     pub(crate) fn context_value(self, value: &DomString) -> Cow<'_, str> {
-        match value.as_scalar() {
-            Some(s) => self.context(s),
-            None => {
-                debug_assert!(self == Self::Escaped);
-                Cow::Owned(encode(value.units()))
-            }
+        if let Some(s) = value.as_scalar() {
+            self.context(s)
+        } else {
+            debug_assert!(self == Self::Escaped);
+            Cow::Owned(encode(value.units()))
         }
     }
 

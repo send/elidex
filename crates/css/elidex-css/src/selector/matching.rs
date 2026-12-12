@@ -96,7 +96,7 @@ fn match_simple(
         SelectorComponent::Id(id) => dom
             .world()
             .get::<&Attributes>(entity)
-            .is_ok_and(|attrs| attrs.get("id").is_some_and(|v| v == &id.as_str())),
+            .is_ok_and(|attrs| attrs.get("id").is_some_and(|v| v == id.as_str())),
         SelectorComponent::PseudoClass(ref name) => match_pseudo_class(name, entity, dom),
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)

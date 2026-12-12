@@ -104,20 +104,23 @@ fn ecs_dom_set_attribute_on_destroyed_entity_returns_false() {
 
 #[test]
 fn ecs_dom_with_attribute_present_missing_and_no_component() {
+    fn copy_value(value: Option<&elidex_plugin::DomString>) -> Option<elidex_plugin::DomString> {
+        value.cloned()
+    }
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
     let text = dom.create_text_ownerless_fixture("hello");
     // Element with no attributes yet → None for any key.
-    assert_eq!(dom.with_attribute(el, "id", |v| v.cloned()), None);
+    assert_eq!(dom.with_attribute(el, "id", copy_value), None);
     // After set, with_attribute borrows the same value get_attribute clones.
     assert!(dom.set_attribute(el, "id", "main").did_set);
-    let viewed = dom.with_attribute(el, "id", |v| v.cloned());
+    let viewed = dom.with_attribute(el, "id", copy_value);
     assert_eq!(viewed, Some("main".into()));
     assert_eq!(viewed, dom.get_attribute(el, "id"));
     // Missing key on a component-bearing element → None.
-    assert_eq!(dom.with_attribute(el, "absent", |v| v.cloned()), None);
+    assert_eq!(dom.with_attribute(el, "absent", copy_value), None);
     // Entity without an Attributes component → None (text node).
-    assert_eq!(dom.with_attribute(text, "id", |v| v.cloned()), None);
+    assert_eq!(dom.with_attribute(text, "id", copy_value), None);
 }
 
 #[test]

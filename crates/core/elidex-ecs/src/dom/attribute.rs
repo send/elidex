@@ -112,7 +112,11 @@ impl EcsDom {
     /// clone.
     #[must_use]
     pub fn get_attribute(&self, entity: Entity, name: &str) -> Option<DomString> {
-        self.with_attribute(entity, name, |v| v.cloned())
+        self.world
+            .get::<&Attributes>(entity)
+            .ok()?
+            .get(name)
+            .cloned()
     }
 
     /// Borrow attribute `name` on `entity` and project through `f`.
@@ -265,16 +269,15 @@ impl EcsDom {
         if !matches!(self.node_kind(entity), Some(NodeKind::Element)) {
             return (false, None);
         }
-        let old_value = match self.world.query_one_mut::<&mut Attributes>(entity) {
-            Ok(attrs) => attrs.set(name, value.clone()),
-            Err(_) => {
-                let mut attrs = Attributes::default();
-                attrs.set(name, value.clone());
-                if self.world.insert_one(entity, attrs).is_err() {
-                    return (false, None);
-                }
-                None
+        let old_value = if let Ok(attrs) = self.world.query_one_mut::<&mut Attributes>(entity) {
+            attrs.set(name, value.clone())
+        } else {
+            let mut attrs = Attributes::default();
+            attrs.set(name, value.clone());
+            if self.world.insert_one(entity, attrs).is_err() {
+                return (false, None);
             }
+            None
         };
         self.reconcile_attribute_derived_components(entity, name);
         self.advance_attribute_version(entity, name, old_value.as_ref(), Some(value));

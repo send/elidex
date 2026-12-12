@@ -497,7 +497,7 @@ mod tests {
                         .as_scalar()
                         .expect("scalar fixture id")
                         .to_owned(),
-                )
+                );
             });
         }
         ANIMATION_VISITS.take();
@@ -584,7 +584,7 @@ mod tests {
             pipeline.dom.set_attribute(
                 target,
                 "style",
-                &format!("opacity:{opacity};transition:opacity 10s linear"),
+                format!("opacity:{opacity};transition:opacity 10s linear"),
             );
             crate::re_render(pipeline);
             pipeline

@@ -761,7 +761,7 @@ fn is_form_owner_cross_tree_empty_id_false() {
     btn_attrs.set("form", "");
     let btn = dom.create_element_ownerless_fixture("input", btn_attrs.clone());
     let mut fcs = FormControlState::from_element("input", &btn_attrs).unwrap();
-    fcs.form_owner = Some(Default::default());
+    fcs.form_owner = Some("".into());
     let _ = dom.world_mut().insert_one(btn, fcs);
     assert!(!is_form_owner(&dom, btn, form));
 }

@@ -173,7 +173,7 @@ pub fn build_form_submission(
                 // null"). The implementation-defined display label is independent
                 // of the submitted value.
                 let value = dom
-                    .with_attribute(submitter_entity, "value", |v| v.cloned())
+                    .get_attribute(submitter_entity, "value")
                     .unwrap_or_default();
                 data.push(FormDataEntry {
                     name: fcs.name.clone(),
@@ -209,7 +209,7 @@ fn submit_button_attr(
 ) -> Option<elidex_plugin::DomString> {
     submitter
         .filter(|&s| is_submit_button(dom, s))
-        .and_then(|s| dom.with_attribute(s, name, |v| v.cloned()))
+        .and_then(|s| dom.get_attribute(s, name))
 }
 
 /// Resolve a submitter's **method** per WHATWG HTML §attr-fs-method:
@@ -382,7 +382,7 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
                 // attribute — not the dirty-frozen live value — is the
                 // submission source, consistent with the IDL `value` getter.
                 let value = dom
-                    .with_attribute(entity, "value", |v| v.cloned())
+                    .get_attribute(entity, "value")
                     .unwrap_or_else(|| "on".into());
                 entries.push(FormDataEntry {
                     name: fcs.name.clone(),

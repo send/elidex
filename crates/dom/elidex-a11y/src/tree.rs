@@ -280,7 +280,7 @@ fn has_accessible_name(dom: &EcsDom, entity: Entity) -> bool {
 /// Check if an element should be hidden from the accessibility tree.
 fn is_hidden(dom: &EcsDom, entity: Entity) -> bool {
     if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-        if attrs.get("aria-hidden").is_some_and(|v| v == &"true") {
+        if attrs.get("aria-hidden").is_some_and(|v| v == "true") {
             return true;
         }
         // HTML `hidden` attribute makes element not rendered and thus hidden.

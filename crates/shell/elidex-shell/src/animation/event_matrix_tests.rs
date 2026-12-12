@@ -734,9 +734,9 @@ fn adopted_transition_restarts_from_connected_before_and_after_styles_in_its_new
         let origin = clock(&mut pipeline);
         let first = pipeline.document;
         let target = pipeline.dom.query_by_tag("div")[0];
-        pipeline.dom.set_attribute(target, "style", &style("1"));
+        pipeline.dom.set_attribute(target, "style", style("1"));
         re_render(&mut pipeline);
-        pipeline.dom.set_attribute(target, "style", &style("0"));
+        pipeline.dom.set_attribute(target, "style", style("0"));
         re_render(&mut pipeline);
         let transition = |p: &PipelineResult| {
             p.dom
@@ -772,9 +772,9 @@ fn adopted_transition_restarts_from_connected_before_and_after_styles_in_its_new
             .is_err());
         pipeline.advance_animation_frame(origin + Duration::from_secs(10));
         assert!(frames(&pipeline).is_empty());
-        pipeline.dom.set_attribute(target, "style", &style("0.5"));
+        pipeline.dom.set_attribute(target, "style", style("0.5"));
         re_render(&mut pipeline);
-        pipeline.dom.set_attribute(target, "style", &style("0.8"));
+        pipeline.dom.set_attribute(target, "style", style("0.8"));
         re_render(&mut pipeline);
         let replacement = transition(&pipeline);
         assert_ne!(original.id, replacement.id);
