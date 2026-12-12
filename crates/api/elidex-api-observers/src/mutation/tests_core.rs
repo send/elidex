@@ -270,7 +270,7 @@ fn observe_unregistered_id_is_noop() {
 }
 
 #[test]
-fn take_pending_observers_drains_in_append_order() {
+fn take_pending_observers_drains_in_creation_order() {
     let mut dom = EcsDom::new();
     let el = elem(&mut dom, "div");
 
@@ -299,22 +299,19 @@ fn take_pending_observers_drains_in_append_order() {
     };
     reg.notify(&dom, &record);
 
-    // One record on one target enqueues all four in registered-observer-list
-    // (= walk = registration) order; here that is also `ids`. The id-vs-append
-    // *divergence* is covered by `pending_observers_preserve_append_order_not_id_order`.
     let got: Vec<u64> = reg
         .take_pending_observers()
         .into_iter()
         .map(MutationObserverId::raw)
         .collect();
-    assert_eq!(got, ids, "delivery follows append (registration) order");
-    // Draining the notifySet leaves it empty (step 3 "empty pending").
+    assert_eq!(got, ids, "delivery follows creation order");
+    // Draining the notifyList leaves it empty (step 3 "empty pending").
     assert!(reg.take_pending_observers().is_empty());
 }
 
-/// Codex R1 (P2): the §4.3 notifySet is the pending-mutation-observers set,
+/// Codex R1 (P2): the §4.3 notifyList is built from pending observers,
 /// NOT derived from record-queue contents — so `takeRecords()` draining an
-/// observer's queue before the microtask must NOT drop it from `notifySet`
+/// observer's queue before the microtask must NOT drop it from `notifyList`
 /// (else its step-6.3 transient clear is skipped and the transient leaks).
 #[test]
 fn pending_observer_survives_take_records() {
@@ -337,13 +334,13 @@ fn pending_observer_survives_take_records() {
     reg.notify(&dom, &record);
 
     // The page calls takeRecords() before the microtask — empties the queue
-    // but must not remove the observer from the pending notifySet.
+    // but must not remove the observer from the pending set.
     assert_eq!(reg.take_records(id).len(), 1);
     assert!(!reg.has_pending_records(), "record queue drained");
     assert_eq!(
         reg.take_pending_observers(),
         vec![id],
-        "observer is still in the notifySet after takeRecords()"
+        "observer is still in the notifyList after takeRecords()"
     );
 }
 
@@ -375,19 +372,19 @@ fn observers_with_pending_records_tracks_nonempty_queue() {
     assert_eq!(pending.len(), 1);
 
     // Drain the queue (models `takeRecords()`): the record is gone → not pending,
-    // even though the observer stays in the `pending` notifySet (keyed on
+    // even though the observer stays in the pending set (keyed on
     // NON-EMPTY `records`, not `pending` membership).
     assert_eq!(reg.take_records(id).len(), 1);
     assert!(
         reg.observers_with_pending_records().is_empty(),
         "after take_records the queue is empty ⇒ no longer pending (not over-kept on stale `pending`)"
     );
-    // The observer IS still in the pending notifySet (takeRecords doesn't remove
+    // The observer IS still in the pending set (takeRecords doesn't remove
     // it) — proving the two signals are distinct.
     assert_eq!(
         reg.take_pending_observers(),
         vec![id],
-        "takeRecords leaves the observer in the pending notifySet"
+        "takeRecords leaves the observer in the pending set"
     );
 }
 
@@ -423,7 +420,7 @@ fn retire_collected_drops_records_row() {
     assert_ne!(id2.raw(), id.raw(), "next_id stays monotonic across retire");
 }
 
-/// `retire_collected` also clears a stale `pending` (notifySet) membership for
+/// `retire_collected` also clears a stale pending membership for
 /// the collected observer, so a later delivery cycle cannot iterate a retired id.
 #[test]
 fn retire_collected_clears_pending_membership() {
@@ -434,13 +431,13 @@ fn retire_collected_clears_pending_membership() {
     reg.observe(&mut dom, id, el, child_list_init());
     let child = elem(&mut dom, "span");
     reg.notify(&dom, &child_list_added(el, vec![child]));
-    // Drain the record queue but leave the observer in the pending notifySet
+    // Drain the record queue but leave the observer in the pending set
     // (models takeRecords()), then retire it.
     let _ = reg.take_records(id);
     reg.retire_collected(id);
     assert!(
         reg.take_pending_observers().is_empty(),
-        "retire_collected removes the observer from the pending notifySet"
+        "retire_collected removes the observer from the pending set"
     );
     assert_eq!(reg.records_len(), 0);
 }
@@ -564,7 +561,10 @@ fn observing_ids_include_transient_membership() {
             .world()
             .get::<&MutationObservedBy>(removed)
             .expect("removed carries a transient registration");
-        assert!(comp.0.iter().all(|o| o.transient && o.observer == id));
+        assert!(comp
+            .0
+            .iter()
+            .all(|o| o.source.is_some() && o.observer == id));
     }
 
     let ids = observing_observer_ids(&dom);

@@ -5,11 +5,8 @@ use elidex_script_session::{MutationKind, MutationRecord as SessionRecord};
 fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
     dom.create_element_ownerless_fixture(tag, Attributes::default())
 }
-/// Codex R1 (P2) + R8-L1: observing a node that holds ONLY a transient
-/// registration matches it in §4.3.1 step 7 (a transient IS a registered
-/// observer), so step 8 does NOT add a spurious permanent — the transient is
-/// updated in place and lapses on the next microtask. The step-7.1 clear is
-/// source-keyed, so an unrelated removed subtree's transient is NOT cleared.
+
+/// DOM §4.3.1 observe steps 7–9 ignore transient entries.
 #[test]
 fn observe_on_transient_only_node_keeps_other_transients() {
     let mut dom = EcsDom::new();
@@ -49,24 +46,16 @@ fn observe_on_transient_only_node_keeps_other_transients() {
             ..Default::default()
         },
     );
-    // §4.3.1 step 7 matches `a`'s transient → step 8 does NOT add a permanent;
-    // `a` stays transient (and lapses next microtask). `b`'s unrelated transient
-    // (different source) is NOT cleared.
-    assert_eq!(
-        count_entries(&dom, a, id, false),
-        0,
-        "no spurious permanent added (step 7 matched the transient)"
-    );
-    assert_eq!(
-        count_entries(&dom, a, id, true),
-        1,
-        "a's transient updated in place"
-    );
-    assert_eq!(
-        count_entries(&dom, b, id, true),
-        1,
-        "b's transient survives"
-    );
+    assert_eq!(count_entries(&dom, a, id, false), 1);
+    assert_eq!(count_entries(&dom, a, id, true), 1);
+    assert_eq!(count_entries(&dom, b, id, true), 1);
+    let child = elem(&mut dom, "span");
+    assert!(dom.append_child(a, child));
+    let x = elem(&mut dom, "span");
+    assert!(reg.notify(&dom, &child_list_added(child, vec![x])));
+    clear_transient_observers(&mut dom, id);
+    assert!(!reg.notify(&dom, &child_list_added(child, vec![x])));
+    assert!(reg.notify(&dom, &child_list_added(a, vec![x])));
 }
 
 // ---- Transient registered observers (DOM §4.3 / §4.2.3 step 15) ----
@@ -96,7 +85,7 @@ fn count_entries(
 ) -> usize {
     dom.world().get::<&MutationObservedBy>(node).map_or(0, |c| {
         c.0.iter()
-            .filter(|o| o.observer == observer && o.transient == transient)
+            .filter(|o| o.observer == observer && o.source.is_some() == transient)
             .count()
     })
 }
@@ -139,7 +128,7 @@ fn transient_keeps_detached_subtree_observed_until_cleared() {
         let t = comp
             .0
             .iter()
-            .find(|o| o.observer == id && o.transient)
+            .find(|o| o.observer == id && o.source.is_some())
             .expect("transient entry for the ancestor observer");
         assert!(t.init.subtree, "transient carries original subtree:true");
         assert!(t.init.child_list);
@@ -484,7 +473,7 @@ fn notify_collapses_observer_on_two_ancestors() {
 }
 
 /// Re-observing a target clears that observer's outstanding transients
-/// (§4.3.1 observe step 7.1, source→observer-id collapse).
+/// (§4.3.1 observe step 8.1, clear by permanent source).
 #[test]
 fn reobserve_clears_outstanding_transients() {
     let mut dom = EcsDom::new();
@@ -505,7 +494,7 @@ fn reobserve_clears_outstanding_transients() {
     reg.add_transient_observers(&mut dom, parent, &[mid]);
     assert_eq!(count_entries(&dom, mid, id, true), 1);
 
-    // Re-observe (any target carrying a registration for `id` triggers 7.1).
+    // DOM §4.3.1 observe step 8.1 applies because parent has a permanent registration for `id`.
     reg.observe(&mut dom, id, parent, init);
     assert_eq!(
         count_entries(&dom, mid, id, true),
@@ -514,7 +503,7 @@ fn reobserve_clears_outstanding_transients() {
     );
 }
 
-/// Codex R3 (P2): observe() step 7.1 is **source-keyed**. When one observer
+/// Codex R3 (P2): observe() step 8.1 is **source-keyed**. When one observer
 /// holds permanent registrations on two inclusive ancestors, a removed node
 /// gets two transients with different sources; re-observing ONE ancestor must
 /// clear only that ancestor's transient and preserve the other-sourced one.
@@ -549,7 +538,7 @@ fn reobserve_preserves_other_source_transient() {
     assert_eq!(
         count_entries(&dom, mid, id, true),
         1,
-        "only the re-observed ancestor's transient is cleared (source-keyed §7.1)"
+        "only the re-observed ancestor's transient is cleared (source-keyed §8.1)"
     );
     // A mutation in the still-detached subtree still reaches `id` via the
     // surviving grandparent-sourced transient.
@@ -593,16 +582,10 @@ fn clear_all_transient_observers_scrubs_transients_keeps_permanent() {
     );
 }
 
-/// Codex R4-H1 + R8-L1: when one observer holds TWO registrations on a single
-/// node (a permanent + a chained transient, both subtree), the transients they
-/// spawn on a removed descendant carry distinct `source` reg-ids. Re-observing
-/// that node matches BOTH registrations (§4.3.1 step 7 — a transient is a
-/// registered observer), so step 7.1 clears the transients sourced from each →
-/// both chained child transients are cleared. (The reg-id source key is what
-/// makes per-registration step-7.1 possible at all; the ancestor-entity key
-/// could not distinguish the two child transients, both `source == mid`.)
+/// DOM §4.3 add transient registered observers step 1.3 inherits the
+/// original permanent source across successive detachments.
 #[test]
-fn reobserve_matching_both_registrations_clears_both_chained_sources() {
+fn reobserve_clears_only_the_matching_permanent_source_in_a_chain() {
     let mut dom = EcsDom::new();
     let grandparent = elem(&mut dom, "div");
     let parent = elem(&mut dom, "div");
@@ -628,39 +611,64 @@ fn reobserve_matching_both_registrations_clears_both_chained_sources() {
     assert!(dom.remove_child(parent, mid));
     reg.add_transient_observers(&mut dom, parent, &[mid]);
     // Remove child from the now-detached mid → child gets TWO transients: one
-    // sourced from mid's permanent registration, one from mid's transient.
+    // sourced from mid's permanent registration, one from grandparent via mid.
     assert!(dom.remove_child(mid, child));
     reg.add_transient_observers(&mut dom, mid, &[child]);
     assert_eq!(count_entries(&dom, child, id, true), 2);
 
-    // Re-observe mid → step 7 matches BOTH mid's permanent and mid's transient
-    // (both have observer == id); step 7.1 clears the child transients sourced
-    // from each → both cleared.
     reg.observe(
         &mut dom,
         id,
         mid,
         MutationObserverInit {
             child_list: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(count_entries(&dom, child, id, true), 1);
+    let x = elem(&mut dom, "span");
+    assert!(reg.notify(&dom, &child_list_added(child, vec![x])));
+    reg.observe(
+        &mut dom,
+        id,
+        grandparent,
+        MutationObserverInit {
+            child_list: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(count_entries(&dom, child, id, true), 0);
+    assert!(!reg.notify(&dom, &child_list_added(child, vec![x])));
+    assert_eq!(reg.take_records(id).len(), 1);
+}
+
+#[test]
+fn transient_alone_is_pending_once_and_deduplicated_by_source() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let child = elem(&mut dom, "div");
+    let mut reg = MutationObserverRegistry::new();
+    let id = reg.register();
+    reg.observe(
+        &mut dom,
+        id,
+        parent,
+        MutationObserverInit {
+            character_data: true,
             subtree: true,
             ..Default::default()
         },
     );
-    assert_eq!(
-        count_entries(&dom, child, id, true),
-        0,
-        "both child transients (sourced from mid's permanent + transient) cleared"
-    );
-    // The doubly-detached child no longer reaches the observer.
-    let x = elem(&mut dom, "span");
-    assert!(!reg.notify(&dom, &child_list_added(child, vec![x])));
+    assert!(reg.add_transient_observers(&mut dom, parent, &[child, child]));
+    assert!(!reg.add_transient_observers(&mut dom, parent, &[child]));
+    assert_eq!(count_entries(&dom, child, id, true), 1);
+    assert!(reg.take_records(id).is_empty());
+    assert_eq!(reg.take_pending_observers(), vec![id]);
+    assert!(reg.take_pending_observers().is_empty());
 }
 
-/// Codex R4 (P2, H2): the pending mutation observers set delivers in spec
-/// **append order** (the order each observer first received a record this
-/// cycle), NOT observer-id order — observable cross-observer callback ordering.
 #[test]
-fn pending_observers_preserve_append_order_not_id_order() {
+fn pending_observers_follow_creation_order_despite_reverse_enqueue() {
     let mut dom = EcsDom::new();
     let el_a = elem(&mut dom, "div");
     let el_b = elem(&mut dom, "div");
@@ -683,7 +691,7 @@ fn pending_observers_preserve_append_order_not_id_order() {
 
     assert_eq!(
         reg.take_pending_observers(),
-        vec![id_b, id_a],
-        "delivery follows append order (B then A), not id order (A then B)"
+        vec![id_a, id_b],
+        "DOM §4.3 notify step 2 sorts by creation index"
     );
 }
