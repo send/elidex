@@ -137,9 +137,9 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   non-empty submit-button `formaction`), and the normalized method.
 ///
 /// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
-/// Section 4.10.22.4 step 5 skips disabled controls and buttons other than
-/// the submitter. This navigation path separately appends the named submit
-/// button and can therefore include a disabled submitter.
+/// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
+/// Even the submitter must pass the disabledness and datalist ancestor
+/// checks. This navigation path appends the named submit button separately.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
@@ -162,7 +162,9 @@ pub fn build_form_submission(
     }
 
     let mut data = collect_form_data(dom, form_entity);
-    // This separate append checks the stored kind and name but omits disabledness.
+    // Checking only kind and name can include a disabled submitter
+    // (#11-form-disabled-submitter-entry) or one under a datalist
+    // (#11-form-entry-datalist-ancestor).
     if let Some(submitter_entity) = submitter {
         if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
             if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
@@ -357,7 +359,11 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
     entries
 }
 
-/// Collect a single control's form data entry.
+/// Collect entries for a control found by either the descendant walk
+/// or the form attribute lookup. HTML §4.10.22.4 step 5.1 excludes a
+/// field with a datalist ancestor in either case. This check is missing
+/// (#11-form-entry-datalist-ancestor). An input's list attribute alone
+/// does not imply ancestry (§4.10.8).
 fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDataEntry>) {
     let Ok(fcs) = dom.world().get::<&FormControlState>(entity) else {
         return;
