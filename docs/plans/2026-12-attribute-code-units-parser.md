@@ -34,17 +34,17 @@ A = tokenizer and tree-builder equality. B = decoded attribute identity. C = con
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| HTML §13.2.3.5 | input errors | surrogate, control, scalar | strict cursor and replay | yes | yes |
-| HTML §13.2.5.33 | name completion | fold, exact duplicate, distinct | tokenizer and build_element_data | yes | yes |
-| HTML §13.2.5.36 | double quoted value | literal or reference | recovery | yes | yes |
-| HTML §13.2.5.37 | single quoted value | literal or reference | recovery | yes | yes |
-| HTML §13.2.5.38 | unquoted value | delimiter or data | recovery | yes | yes |
-| HTML §13.2.5.84 | numeric reference | surrogate, marker, payload | transport tests | yes | yes |
-| HTML §13.2.6.5 | foreign content | adjusted attributes and integration | conversion | no | yes |
-| HTML §13.4 | fragment context | current attributes and mode | parse_html_fragment_checked | yes | yes |
-| HTML §13.3 | serialize | stable keys and escaped values | markup.rs | yes | yes |
-| DOM §4.9 | subsequent mutation | exact match and sibling | setters | yes | yes |
-| DOM §4.9.1 | list view | order, identity, retrieval | NamedNodeMap | no | yes |
+| HTML §13.2.3.5 Preprocessing the input stream | input errors | surrogate, control, scalar | strict cursor and replay | yes | yes |
+| HTML §13.2.5.33 Attribute name state | name completion | fold, exact duplicate, distinct | tokenizer and build_element_data | yes | yes |
+| HTML §13.2.5.36 Attribute value (double-quoted) state | double quoted value | literal or reference | recovery | yes | yes |
+| HTML §13.2.5.37 Attribute value (single-quoted) state | single quoted value | literal or reference | recovery | yes | yes |
+| HTML §13.2.5.38 Attribute value (unquoted) state | unquoted value | delimiter or data | recovery | yes | yes |
+| HTML §13.2.5.84 Numeric character reference end state | numeric reference | surrogate, marker, payload | transport tests | yes | yes |
+| HTML §13.2.6.5 The rules for parsing tokens in foreign content | foreign content | adjusted attributes and integration | conversion | no | yes |
+| HTML §13.4 Parsing HTML fragments | fragment context | current attributes and mode | parse_html_fragment_checked | yes | yes |
+| HTML §13.3 Serializing HTML fragments | serialize | stable keys and escaped values | markup.rs | yes | yes |
+| DOM §4.9 Interface Element | subsequent mutation | exact match and sibling | setters | yes | yes |
+| DOM §4.9.1 Interface NamedNodeMap | list view | order, identity, retrieval | NamedNodeMap | no | yes |
 
 ## §4. Acceptance and close
 
@@ -54,4 +54,4 @@ Test each quote mode with D800, DC00, FFFD, numeric references for surrogate val
 
 On a MathML annotation-xml target set an unpaired context attribute and use scalar malformed markup containing literal U+0080 followed by U+E000. Compare against an ordinary scalar recovery. Toggle encoding between text/html, application/xhtml+xml with mixed case, an unpaired near miss and absence. Check namespaces and exact attributes of the new children after each actual setter. Repeat with unpaired source and ordinary context. Assert encoded data reaches neither script nor diagnostics.
 
-Run Element and ShadowRoot setters, outerHTML, queued adjacent insertion and inert DOMParser. Check the retained Attr of one recovered spelling while modifying and removing its sibling. Verify order before serialization and compare by name after reparsing safely serializable fixtures. Inspect exact records and one child replacement. Exercise strict rollback after a valid prefix. Update the DOM and core architecture contracts and cite the new tests at landing. Request closure of `#11-dom-text-code-unit-fidelity` only once V, K and P acceptance passes. The namespace and DOMParser full-document slots stay open.
+For a recovered event handler value, verify exact pending and readback units through V's handler path. If X37 has landed, test exact VM source directly. Otherwise retain V's conversion only at the named compiler boundary. Run Element and ShadowRoot setters, outerHTML, queued adjacent insertion and inert DOMParser. Check the retained Attr of one recovered spelling while modifying and removing its sibling. Verify order before serialization and compare by name after reparsing safely serializable fixtures. Inspect exact records and one child replacement. Exercise strict rollback after a valid prefix. Update the DOM and core architecture contracts and cite the new tests at landing. Request closure of `#11-dom-text-code-unit-fidelity` only once V, K and P acceptance passes. The namespace and DOMParser full-document slots stay open.

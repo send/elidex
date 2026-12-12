@@ -13,6 +13,16 @@ Part of the [attribute program](2026-12-attribute-code-units-umbrella.md), after
 5. Enumerate stored names in insertion order through getAttributeNames and NamedNodeMap item, iterator and supported named access. For existing NUL-delimited name lists join and split on unit zero without a scalar intermediary. Valid attribute names cannot contain zero. Check the empty-list and dataset empty-key cases separately. A dataset property can have an empty name from `data-`. Carry a structured list or use the existing key iterator for that surface if a single empty key would otherwise equal an empty list. Preserve symbol fall-through and prototype shadowing. Convert dataset dash and ASCII case patterns directly on units.
 6. For serialization retain stable ordering. Compare names by decoded code points, assigning an isolated unit its numeric surrogate value in the ordering. This preserves scalar UTF-8 lexical order including supplementary characters and distinguishes isolated units. Write original units to the output. Port the current `is_safe_attr_name` guard to the same rejected ASCII set. Keep guard policy separate from DOM name validation. The guard does not exclude a surrogate.
 
+### Hash compatibility and impact check
+
+At `799f0c30` both `DomString` and its private storage enum derive Hash. K changes the outer implementation globally. The scalar query and an owned scalar key must feed the same hash input to the same builder. Keep canonical scalar construction from well-formed units and structural equality. A hash collision between different spellings never implies equality. Do not depend on fixed numeric hash outputs or iteration order of hash tables.
+
+Base check: `rg -U -n '(HashMap|HashSet|IndexMap|IndexSet)\s*<\s*(?:&\s*)?(?:elidex_plugin::)?DomString\b' crates -g '*.rs'` found no explicit direct keys. Replacing DomString with String in the search gives positive controls in `AttrEntityCache` and the custom-element registry. This search misses inferred types, aliases, nested keys and outer derived hashes. Repeat after V and inspect those uses plus any persisted hash, custom hasher and ordering assumptions before changing Hash. V's first-slot index is a concrete downstream user. Include the ordered Attributes map, AttrEntityCache and observed-name membership set introduced in K. Keep membership tests and insertion order independent of bucket placement.
+
+Test with the same build hasher for str, borrowed query and owned keys made from UTF-8 or units, including empty, ASCII, BMP and supplementary strings. Exercise insert, overwrite through equivalent construction, resize, lookup and removal in both IndexMap and HashMap. Include H, L, R and a pair split then rejoined, and a constant-hash test forcing all candidates into one bucket. Repeat the slot, registry and cache tests after the hash change. Compare stored pairs and results, never hash inequality.
+
+Before K, send the updated impact list to PM for scheduling. Recheck the oversized VM files identified in V at the new base, including `mod.rs`, `object_kind.rs` and `well_known.rs`. Expect existing wrapper fields and static IDs to suffice. If a touch is necessary, evaluate the split rule before changing that file. Add the exact-key versus UTF-8 lookup control from V to [Script architecture](../architecture/script.md) and the Wasm host tests. A UTF-8 FFFD request selects R only, even if H was inserted first.
+
 ### Namespace boundary
 
 The supported attribute map still stores one local spelling per entry. A direct literal colon stays literal. Use current behavior for supported NS entry points. Do not synthesize namespaces or new prefix state from a colon. Namespace identity and non-null writer dispatch belong to `#11-attribute-namespace-model`. P tests the existing local-only collision independently.
@@ -33,20 +43,20 @@ A = key validation and resolution. B = ordered identity and lifetime. C = filter
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| Web IDL §3.2.10 | convert key | exact sequence, exception | VM marshalling | yes | yes |
-| Web IDL §3.9 | named property exposure | string, index, prototype, symbol | named map and dataset | no | yes |
-| DOM §1.4 | valid attribute local name | empty, forbidden ASCII, allowed units | validate_attribute_name | yes | yes |
-| DOM §4.5 | createAttribute | validation and document case | constructor | yes | yes |
-| DOM §4.9 | resolve and mutate | HTML, foreign, missing, present | resolver and attributes | yes | yes |
-| DOM §4.9.1 | item and named access | ordered, out of bounds, replacement | named_node_map.rs | no | yes |
-| DOM §4.9.2 | live or detached Attr | owner, name and localName | AttrData and wrapper | yes | yes |
-| DOM §4.3.2 | filter | missing, empty, match, miss | observer registry | yes | yes |
-| DOM §4.3.3 | attributeName | exact or null | record materialization | yes | yes |
-| HTML §3.2.6.6 | dataset property mapping | empty suffix, ASCII and unpaired | element/attrs.rs | yes | yes |
-| HTML §4.13.4 | observedAttributes | registration | registry.rs | yes | yes |
-| HTML §4.13.5 | upgrade | previous names | upgrade.rs | yes | yes |
-| HTML §4.13.7 | enqueue reaction | membership match or miss | consumer.rs | yes | yes |
-| HTML §13.3 | emit attribute name | stable sort, safe-name guard | markup.rs | yes | yes |
+| Web IDL §3.2.10 DOMString | convert key | exact sequence, exception | VM marshalling | yes | yes |
+| Web IDL §3.9 Legacy platform objects | named property exposure | string, index, prototype, symbol | named map and dataset | no | yes |
+| DOM §1.4 Name validation | valid attribute local name | empty, forbidden ASCII, allowed units | validate_attribute_name | yes | yes |
+| DOM §4.5 Interface Document | createAttribute | validation and document case | constructor | yes | yes |
+| DOM §4.9 Interface Element | resolve and mutate | HTML, foreign, missing, present | resolver and attributes | yes | yes |
+| DOM §4.9.1 Interface NamedNodeMap | item and named access | ordered, out of bounds, replacement | named_node_map.rs | no | yes |
+| DOM §4.9.2 Interface Attr | live or detached Attr | owner, name and localName | AttrData and wrapper | yes | yes |
+| DOM §4.3.2 Queuing a mutation record | filter | missing, empty, match, miss | observer registry | yes | yes |
+| DOM §4.3.3 Interface MutationRecord | attributeName | exact or null | record materialization | yes | yes |
+| HTML §3.2.6.6 Embedding custom non-visible data with the data-* attributes | dataset property mapping | empty suffix, ASCII and unpaired | element/attrs.rs | yes | yes |
+| HTML §4.13.4 The CustomElementRegistry interface | observedAttributes | registration | registry.rs | yes | yes |
+| HTML §4.13.5 Upgrades | upgrade | previous names | upgrade.rs | yes | yes |
+| HTML §4.13.7 Custom element reactions | enqueue reaction | membership match or miss | consumer.rs | yes | yes |
+| HTML §13.3 Serializing HTML fragments | emit attribute name | stable sort, safe-name guard | markup.rs | yes | yes |
 
 ## §4. Acceptance
 

@@ -18,9 +18,9 @@ A = stable public path. B = same entity and owner. C = same resolver behavior.
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| DOM §4.5 | createAttribute | owner and empty initial value | create_attribute | yes | yes |
-| DOM §4.9 | get an attribute by name | HTML lowercase versus foreign case | resolve_attribute_qname | yes | yes |
-| DOM §4.9.2 | Attr owner | detached at creation | AttrData initialization | yes | yes |
+| DOM §4.5 Interface Document | createAttribute | owner and empty initial value | create_attribute | yes | yes |
+| DOM §4.9 Interface Element | get an attribute by name | HTML lowercase versus foreign case | resolve_attribute_qname | yes | yes |
+| DOM §4.9.2 Interface Attr | Attr owner | detached at creation | AttrData initialization | yes | yes |
 
 ## §4. Verification
 

@@ -4,7 +4,7 @@ Structural review draft at `799f0c30`. DOM-Codex owns the remaining attribute fa
 
 ## §1. Deliverables, ownership and order
 
-The experiment is whether one authoritative component can serve exact script reads, parser insertion, synchronous effects and scalar consumers without per-engine shadow state. This continues the current DOM conformance work before the agent-scoped World transition. It uses the existing World, lifetime rules and phase ownership. It requires neither B1 nor a new interface installer. EventTarget construction stays on the separate X05 path after R-NAT.
+The experiment is whether the element's single ordered `Attributes` component can remain authoritative for its attribute list and current values across exact script reads, parser insertion, synchronous effects and scalar consumers. This continues the current DOM conformance work before the agent-scoped World transition. It uses the existing World, lifetime rules and phase ownership. It requires neither B1 nor a new interface installer. EventTarget construction stays on the separate X05 path after R-NAT.
 
 | Order | Independently reviewable outcome | Merge prerequisite |
 |---|---|---|
@@ -55,15 +55,26 @@ PM 1773's first-spelling rule protects scalar storage after projection. Retire i
 
 A replacement-character map destroys identity. An entity-keyed table for exceptional inputs would duplicate clone, teardown, mutation and reconciliation rules. A VM pool handle on an element would bind ECS state to one runtime. The canonical `DomString` representation in elidex-plugin already covers both scalar and unpaired storage. Reuse it. Preserve the ScriptSession operation boundary in [chapter 13](../design/ja/13-script-session.md), the [parser tiers](../design/ja/11-parser-design.md), [DOM architecture](../architecture/dom.md) and [B1 ownership](2026-06-agent-scoped-ecsdom-world.md). Slot projection, custom-element reactions and existing form reconciliation keep their owners and scheduling. Coordinate changes to their algorithms beyond exact transport with PM.
 
+### Contracts with VM P4 and L3
+
+**Handler source (V → final X37 PR).** Both inline script and event handler content attributes feed VM source. V carries the handler value as `DomString` through pending listener state and reconciliation to the VM compiler boundary. There, `event_handler_source_for_vm` (NEW) is the sole named, lossy handler conversion alongside `ResolvedScript::source_for_vm` in `elidex-navigation/src/loader.rs` for inline scripts. Mark both exits with their receiver, VM P4's `#11-vm-source-text-code-points`. X37's final PR removes both conversions when the VM accepts exact source. Keep the existing string types. Neither registration nor reading back an attribute may use the compiler's scalar copy.
+
+**Attr identity.** The ECS path uses `AttrData` and `AttrEntityCache` to materialize entities. The VM path uses `AttrState` in `vm/host/attr_proto.rs` with owner, qualified name StringId and optional detached value StringId. V makes values exact in both models in the same PR. K does the same for keys. Sharing a snapshot conversion adds no identity state and leaves both lifetimes intact. L3 owns their eventual unification under `#11-dom-api-attr-entity-model-unification`, including the separate cross-element in-use and Attr clone questions. Tests here clone an element's attribute list.
+
+**Namespace handoff.** Combining namespaces and exact names would change the key type once and share the downstream update of mutation records, filters and wrappers. We decline that option because it couples independent questions of spelling and namespace identity, extends this work to namespace-specific lookup and dispatch, and would pull L3's program into the critical path. If K lands first, L3 inherits exact unit equality and hashing for name components and must keep projection out of comparisons. K leaves the namespace and prefix coordinates, local versus qualified name distinction and their lookup rules to `#11-attribute-namespace-model`. If L3 lands first, K preserves those coordinates and applies exact spelling to the resulting representation after coordination with PM. Neither direction requires the other program to land first.
+
+Before implementing V or K, notify PM of the current caller inventory and shared files so that PM can schedule the migration with Layout, L3, L1 and VM P4. The search counts are candidates, not a prediction of edits.
+
 ## §3. Spec coverage map
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| Web IDL §3.2.10 | DOMString conversion | scalar, pair, isolated unit | V and K bindings | yes | yes |
-| DOM §4.9 | attribute list | insertion, update, removal | V and K ECS writes | yes | yes |
-| DOM §4.3.2 | queue record | filter and old value | V and K observers | yes | yes |
-| HTML §13.2.5.33 | compare token names | exact duplicate versus projected collision | P recovery | yes | yes |
-| HTML §13.3 | attribute output | stable ordering and escape | V and K serializer | yes | yes |
+| Web IDL §3.2.10 DOMString | DOMString conversion | scalar, pair, isolated unit | V and K bindings | yes | yes |
+| DOM §4.9 Interface Element | attribute list | insertion, update, removal | V and K ECS writes | yes | yes |
+| DOM §4.3.2 Queuing a mutation record | queue record | filter and old value | V and K observers | yes | yes |
+| HTML §8.1.8.1 Event handlers | handler source | pending, suppressed, compiled | V listener and VM boundary | yes | yes |
+| HTML §13.2.5.33 Attribute name state | compare token names | exact duplicate versus projected collision | P recovery | yes | yes |
+| HTML §13.3 Serializing HTML fragments | attribute output | stable ordering and escape | V and K serializer | yes | yes |
 
 ## §4. Exit
 
