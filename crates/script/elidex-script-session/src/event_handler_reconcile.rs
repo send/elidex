@@ -188,9 +188,30 @@ mod tests {
         with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
         assert_eq!(
             run(&mut dom, el, id, false),
-            (HandlerReconcile::Compile("A".to_owned()), 1)
+            (HandlerReconcile::Compile("A".into()), 1)
         );
         assert_eq!(source_of(&dom, el, id), None);
+    }
+
+    #[test]
+    fn suppression_preserves_code_units_until_compilation() {
+        let (mut dom, el, id) = handler_fixture();
+        let source =
+            elidex_plugin::DomString::from_units(vec![39, 0xd800, 0xd83d, 0xde00, 0xdc00, 39]);
+        with_listeners(&mut dom, el, |l| l.set_uncompiled(id, source.clone()));
+        assert_eq!(
+            run(&mut dom, el, id, true),
+            (HandlerReconcile::Suppressed, 1)
+        );
+        assert_eq!(source_of(&dom, el, id), Some(source.clone()));
+        assert_eq!(
+            run(&mut dom, el, id, false),
+            (HandlerReconcile::Compile(source), 1)
+        );
+        assert_eq!(
+            run(&mut dom, el, id, false),
+            (HandlerReconcile::Unchanged, 0)
+        );
     }
 
     /// C8f (v): an entity with no `EventListeners` component.

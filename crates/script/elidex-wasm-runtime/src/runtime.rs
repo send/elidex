@@ -455,6 +455,59 @@ mod tests {
     }
 
     #[test]
+    fn attribute_abi_checks_input_and_projects_only_on_output() {
+        let mut env = TestEnv::new();
+        let instance = env.compile_and_instantiate(&format!(
+            r#"(module
+            (import "elidex" "create_element" (func $create (param i32 i32) (result i64)))
+            (import "elidex" "set_attribute" (func $set (param i64 i32 i32 i32 i32)))
+            (import "elidex" "get_attribute" (func $get (param i64 i32 i32) (result i64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "divid\f0\9f\98\80\ff")
+            {WAT_BUMP_ALLOC}
+            (func (export "create") (result i64) (call $create (i32.const 0) (i32.const 3)))
+            (func (export "valid") (param i64)
+                (call $set (local.get 0) (i32.const 3) (i32.const 2) (i32.const 5) (i32.const 4)))
+            (func (export "invalid") (param i64)
+                (call $set (local.get 0) (i32.const 3) (i32.const 2) (i32.const 9) (i32.const 1)))
+            (func (export "read") (param i64) (result i64)
+                (call $get (local.get 0) (i32.const 3) (i32.const 2)))
+        )"#
+        ));
+        let handle = env.call(&instance, "create", &[]).unwrap();
+        let bits = u64::from_ne_bytes(expect_i64(&handle[0]).to_ne_bytes());
+        let node = Entity::from_bits(bits).unwrap();
+        env.call(&instance, "valid", &handle).unwrap();
+        assert_eq!(env.dom.get_attribute(node, "id"), Some("😀".into()));
+        env.call(&instance, "invalid", &handle).unwrap();
+        assert_eq!(env.dom.get_attribute(node, "id"), Some("😀".into()));
+        let exact = elidex_plugin::DomString::from_units(vec![0xd800]);
+        let args = [
+            elidex_plugin::JsValue::String("id".into()),
+            elidex_plugin::JsValue::String(exact.clone()),
+        ];
+        env.runtime
+            .dom_registry
+            .resolve("setAttribute")
+            .unwrap()
+            .invoke(node, &args, &mut env.session, &mut env.dom)
+            .unwrap();
+        let read = env.call(&instance, "read", &handle).unwrap();
+        assert_eq!(
+            read_wasm_string(&instance, expect_i64(&read[0])),
+            "\u{fffd}"
+        );
+        let after = env
+            .runtime
+            .dom_registry
+            .resolve("getAttribute")
+            .unwrap()
+            .invoke(node, &args[..1], &mut env.session, &mut env.dom)
+            .unwrap();
+        assert_eq!(after, elidex_plugin::JsValue::String(exact));
+    }
+
+    #[test]
     fn set_and_get_text_content() {
         let mut env = TestEnv::new();
         let wat = format!(

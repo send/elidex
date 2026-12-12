@@ -318,7 +318,7 @@ pub(in crate::content) fn find_iframe_by_name(
                 .dom
                 .world()
                 .get::<&elidex_ecs::IframeData>(entity)
-                .is_ok_and(|data| data.name.as_deref() == Some(name))
+                .is_ok_and(|data| data.name.as_ref() == Some(name))
         })
 }
 

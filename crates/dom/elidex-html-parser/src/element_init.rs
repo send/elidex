@@ -103,7 +103,12 @@ pub(crate) fn attach_derived(dom: &mut EcsDom, entity: Entity) {
             return; // not an element
         };
         let attrs = world.get::<&Attributes>(entity);
-        let is_value = attrs.as_ref().ok().and_then(|a| a.get("is"));
+        // Both parser producers still supply scalar attribute values.
+        let is_value = attrs
+            .as_ref()
+            .ok()
+            .and_then(|a| a.get("is"))
+            .and_then(elidex_plugin::DomString::as_scalar);
         let empty = Attributes::default();
         let attrs_ref = attrs.as_deref().unwrap_or(&empty);
         elidex_custom_elements::derive_created_element_components(
@@ -198,7 +203,7 @@ mod tests {
             "InlineStyle must not be attached at parse time"
         );
         let attrs = dom.world().get::<&Attributes>(el).unwrap();
-        assert_eq!(attrs.get("style"), Some("color: red"));
+        assert_eq!(attrs.get("style"), Some(&"color: red".into()));
     }
 
     #[test]

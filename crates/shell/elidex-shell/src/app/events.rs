@@ -219,8 +219,8 @@ pub(crate) fn find_link_ancestor_with_target(
                 if let Ok(attrs) = dom.world().get::<&Attributes>(e) {
                     if let Some(href) = attrs.get("href") {
                         if !href.is_empty() {
-                            let target = attrs.get("target").map(String::from);
-                            return Some((href.to_string(), target));
+                            let target = attrs.get("target").cloned();
+                            return Some((href.to_scalar().into_owned(), target));
                         }
                     }
                 }

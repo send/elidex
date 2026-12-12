@@ -358,3 +358,24 @@ fn p2_classifier_derivation_and_fixed_ratchet() {
         );
     }
 }
+
+#[test]
+fn attribute_handler_prebind_and_dynamic_sources_preserve_units() {
+    let mut dom = EcsDom::new();
+    let (doc, body) = page(&mut dom);
+    let button = elem(&mut dom, "button", &[]);
+    let source = elidex_plugin::DomString::from_units(vec![39, 0xd800, 0xd83d, 0xde00, 39]);
+    dom.set_attribute(button, "onclick", source.clone());
+    append(&mut dom, body, button);
+    init_fresh(&mut dom, doc, compat());
+    assert_eq!(entry(&dom, button, "click"), Entry::Raw(source.clone()));
+    install(&mut dom, compat());
+    dom.set_attribute(button, "onclick", "replacement");
+    assert_eq!(entry(&dom, button, "click"), raw("replacement"));
+    dom.set_attribute(button, "onclick", source.clone());
+    assert_eq!(entry(&dom, button, "click"), Entry::Raw(source.clone()));
+    assert_eq!(dom.get_attribute(button, "onclick"), Some(source));
+    dom.remove_attribute(button, "onclick");
+    assert_eq!(entry(&dom, button, "click"), Entry::NoSource);
+    assert_eq!(dom.get_attribute(button, "onclick"), None);
+}

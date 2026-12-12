@@ -48,7 +48,11 @@ fn strip_referrer_url(url: &url::Url) -> String {
 /// field.
 pub(super) fn iframe_referrer_policy(iframe_data: &elidex_ecs::IframeData) -> &'static str {
     canonicalize_enumerated_attr(
-        iframe_data.referrer_policy.as_deref(),
+        iframe_data
+            .referrer_policy
+            .as_ref()
+            .map(elidex_plugin::DomString::to_scalar)
+            .as_deref(),
         REFERRER_POLICY_VALUES,
         REFERRER_POLICY_MISSING_DEFAULT,
         REFERRER_POLICY_INVALID_DEFAULT,

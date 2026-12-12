@@ -9,7 +9,9 @@ use elidex_script_session::{
     JsObjectRef, SessionCore,
 };
 
-use crate::util::{not_found_error, require_object_ref_arg, require_string_arg};
+use crate::util::{
+    not_found_error, require_dom_string_arg, require_object_ref_arg, require_string_arg,
+};
 
 // ---------------------------------------------------------------------------
 // querySelector
@@ -107,8 +109,8 @@ impl DomApiHandler for GetElementById {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let id = require_string_arg(args, 0)?;
-        match dom.find_by_id(this, &id) {
+        let id = require_dom_string_arg(args, 0)?;
+        match dom.find_by_id(this, id) {
             Some(entity) => {
                 let obj_ref = session.get_or_create_wrapper(entity, ComponentKind::Element);
                 Ok(JsValue::ObjectRef(obj_ref.to_raw()))

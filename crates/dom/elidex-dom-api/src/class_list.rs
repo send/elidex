@@ -1,6 +1,6 @@
 //! classList DOM API handlers: add, remove, toggle, contains.
 //!
-//! Class names are split via `split_ascii_whitespace()` and re-joined with
+//! Class names are split at ASCII whitespace code units and re-joined with
 //! single spaces.  This implicitly normalises the `class` attribute (tabs,
 //! newlines, and consecutive ASCII spaces become a single space) while
 //! treating non-ASCII whitespace (U+00A0 NBSP etc.) as ordinary token
@@ -8,12 +8,12 @@
 //! across `classList` / `relList` / `linkSizes`).
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_plugin::JsValue;
+use elidex_plugin::{DomString, JsValue};
 use elidex_script_session::{
     apply_set_attribute, DomApiError, DomApiErrorKind, DomApiHandler, SessionCore,
 };
 
-use crate::util::{not_found_error, require_live_element, require_string_arg};
+use crate::util::{not_found_error, require_dom_string_arg, require_live_element};
 
 /// Validate a token per the `DOMTokenList` spec.
 ///
@@ -25,14 +25,14 @@ use crate::util::{not_found_error, require_live_element, require_string_arg};
 /// DOMTokenList family (`classList` / `relList` / `linkSizes`), so the
 /// messages are kept generic ("token must …") rather than naming any
 /// specific attribute.
-fn validate_token(token: &str) -> Result<(), DomApiError> {
+fn validate_token(token: &DomString) -> Result<(), DomApiError> {
     if token.is_empty() {
         return Err(DomApiError {
             kind: DomApiErrorKind::SyntaxError,
             message: "token must not be empty".into(),
         });
     }
-    if token.bytes().any(|b| b.is_ascii_whitespace()) {
+    if token.units().any(is_ascii_whitespace) {
         return Err(DomApiError {
             kind: DomApiErrorKind::InvalidCharacterError,
             message: "token must not contain ASCII whitespace".into(),
@@ -43,9 +43,9 @@ fn validate_token(token: &str) -> Result<(), DomApiError> {
 
 /// Parse a class string as an ordered set: split on whitespace, deduplicate
 /// while preserving first-occurrence order.
-fn parse_ordered_set(class_str: &str) -> Vec<&str> {
+fn parse_ordered_set(class_str: &DomString) -> Vec<DomString> {
     let mut seen = Vec::new();
-    for token in class_str.split_ascii_whitespace() {
+    for token in class_str.ascii_whitespace_tokens() {
         if !seen.contains(&token) {
             seen.push(token);
         }
@@ -53,16 +53,24 @@ fn parse_ordered_set(class_str: &str) -> Vec<&str> {
     seen
 }
 
+fn is_ascii_whitespace(unit: u16) -> bool {
+    matches!(unit, 9 | 10 | 12 | 13 | 32)
+}
+
 /// Read the raw token string for a given attribute name (e.g. `"class"`,
 /// `"rel"`, `"sizes"`).  Generalised in slot `#11-tags-T2a-url-bearing` so
 /// the same DOMTokenList algorithms back `Element.classList`,
 /// `HTMLAnchorElement.relList`, `HTMLLinkElement.sizes`, etc.
-fn get_token_string(entity: Entity, dom: &EcsDom, attr_name: &str) -> Result<String, DomApiError> {
+fn get_token_string(
+    entity: Entity,
+    dom: &EcsDom,
+    attr_name: &str,
+) -> Result<DomString, DomApiError> {
     let attrs = dom
         .world()
         .get::<&Attributes>(entity)
         .map_err(|_| not_found_error("element not found"))?;
-    Ok(attrs.get(attr_name).unwrap_or("").to_string())
+    Ok(attrs.get(attr_name).cloned().unwrap_or_default())
 }
 
 fn set_token_string(
@@ -130,10 +138,10 @@ fn run_update_steps(
 
 /// Collect every positional argument of a variadic DOMTokenList method
 /// (`add`/`remove`) as a string, in order — coerced via the same
-/// [`require_string_arg`] path each single-token op already uses.
-fn collect_string_args(args: &[JsValue]) -> Result<Vec<String>, DomApiError> {
+/// [`require_dom_string_arg`] path each single-token op already uses.
+fn collect_string_args(args: &[JsValue]) -> Result<Vec<DomString>, DomApiError> {
     (0..args.len())
-        .map(|i| require_string_arg(args, i))
+        .map(|i| require_dom_string_arg(args, i))
         .collect()
 }
 
@@ -144,19 +152,23 @@ fn collect_string_args(args: &[JsValue]) -> Result<Vec<String>, DomApiError> {
 /// deduplication + the update-steps gate are correct by construction for every
 /// method (`add`/`remove`/`toggle`/`replace`) — no method manipulates the raw
 /// attribute string.
-fn token_set(entity: Entity, dom: &EcsDom, attr_name: &str) -> Result<Vec<String>, DomApiError> {
+fn token_set(entity: Entity, dom: &EcsDom, attr_name: &str) -> Result<Vec<DomString>, DomApiError> {
     let current = get_token_string(entity, dom, attr_name)?;
-    Ok(parse_ordered_set(&current)
-        .into_iter()
-        .map(str::to_string)
-        .collect())
+    Ok(parse_ordered_set(&current))
 }
 
 /// Serialize an ordered token set (DOM §7.1 ordered-set serializer — join with
 /// U+0020). The single canonical form every mutator writes through the update
 /// steps; the `value=` setter is the only path that writes a raw value.
-fn serialize_token_set(set: &[String]) -> String {
-    set.join(" ")
+fn serialize_token_set(set: &[DomString]) -> DomString {
+    let mut units = Vec::new();
+    for token in set {
+        if !units.is_empty() {
+            units.push(u16::from(b' '));
+        }
+        units.extend(token.units());
+    }
+    DomString::from_units(units)
 }
 
 /// `add(tokens…)` — append each token to the ordered set if absent, then run
@@ -167,7 +179,7 @@ fn serialize_token_set(set: &[String]) -> String {
 fn add_tokens(
     entity: Entity,
     attr_name: &str,
-    tokens: &[String],
+    tokens: &[DomString],
     dom: &mut EcsDom,
     session: &mut SessionCore,
 ) -> Result<(), DomApiError> {
@@ -177,7 +189,7 @@ fn add_tokens(
             set.push(token.clone());
         }
     }
-    run_update_steps(entity, dom, session, attr_name, &serialize_token_set(&set))
+    run_update_steps(entity, dom, session, attr_name, serialize_token_set(&set))
 }
 
 /// `remove(tokens…)` — drop every token in `tokens` from the ordered set, then
@@ -186,13 +198,13 @@ fn add_tokens(
 fn remove_tokens(
     entity: Entity,
     attr_name: &str,
-    tokens: &[String],
+    tokens: &[DomString],
     dom: &mut EcsDom,
     session: &mut SessionCore,
 ) -> Result<(), DomApiError> {
     let mut set = token_set(entity, dom, attr_name)?;
     set.retain(|t| !tokens.iter().any(|x| x == t));
-    run_update_steps(entity, dom, session, attr_name, &serialize_token_set(&set))
+    run_update_steps(entity, dom, session, attr_name, serialize_token_set(&set))
 }
 
 // ===========================================================================
@@ -328,14 +340,14 @@ impl DomApiHandler for TokenListHandler {
                 Ok(JsValue::Undefined)
             }
             TokenListOp::Toggle => {
-                let token = require_string_arg(args, 0)?;
+                let token = require_dom_string_arg(args, 0)?;
                 validate_token(&token)?;
                 let force = match args.get(1) {
                     Some(JsValue::Bool(b)) => Some(*b),
                     _ => None,
                 };
                 let current = get_token_string(this, dom, self.attr_name)?;
-                let has = current.split_ascii_whitespace().any(|c| c == token);
+                let has = current.contains_ascii_token(&token);
                 // `toggle` is single-token; reuse the variadic helpers with a
                 // one-element slice so the update steps still run once.
                 let one = std::slice::from_ref(&token);
@@ -365,14 +377,14 @@ impl DomApiHandler for TokenListHandler {
                 Ok(JsValue::Bool(result))
             }
             TokenListOp::Contains => {
-                let token = require_string_arg(args, 0)?;
+                let token = require_dom_string_arg(args, 0)?;
                 let current = get_token_string(this, dom, self.attr_name)?;
-                let has = current.split_ascii_whitespace().any(|c| c == token);
+                let has = current.contains_ascii_token(&token);
                 Ok(JsValue::Bool(has))
             }
             TokenListOp::Replace => {
-                let old_token = require_string_arg(args, 0)?;
-                let new_token = require_string_arg(args, 1)?;
+                let old_token = require_dom_string_arg(args, 0)?;
+                let new_token = require_dom_string_arg(args, 1)?;
                 validate_token(&old_token)?;
                 validate_token(&new_token)?;
                 let set = token_set(this, dom, self.attr_name)?;
@@ -386,7 +398,7 @@ impl DomApiHandler for TokenListHandler {
                 // « c b ». (Replacing only at `old`'s position diverges when
                 // `new` precedes `old`.)
                 let mut replaced = false;
-                let mut result: Vec<String> = Vec::with_capacity(set.len());
+                let mut result: Vec<DomString> = Vec::with_capacity(set.len());
                 for t in set {
                     if t == old_token || t == new_token {
                         if !replaced {
@@ -402,17 +414,17 @@ impl DomApiHandler for TokenListHandler {
                     dom,
                     session,
                     self.attr_name,
-                    &serialize_token_set(&result),
+                    serialize_token_set(&result),
                 )?;
                 Ok(JsValue::Bool(true))
             }
             TokenListOp::ValueGet => {
                 let s = get_token_string(this, dom, self.attr_name)?;
-                Ok(JsValue::String(s.into()))
+                Ok(JsValue::String(s))
             }
             TokenListOp::ValueSet => {
-                let value = require_string_arg(args, 0)?;
-                set_token_string(this, dom, session, self.attr_name, &value)?;
+                let value = require_dom_string_arg(args, 0)?;
+                set_token_string(this, dom, session, self.attr_name, value)?;
                 Ok(JsValue::Undefined)
             }
             TokenListOp::Length => {
@@ -434,7 +446,7 @@ impl DomApiHandler for TokenListHandler {
                 };
                 let s = get_token_string(this, dom, self.attr_name)?;
                 match parse_ordered_set(&s).get(index) {
-                    Some(token) => Ok(JsValue::String((*token).to_string().into())),
+                    Some(token) => Ok(JsValue::String(token.clone())),
                     None => Ok(JsValue::Null),
                 }
             }
@@ -443,11 +455,13 @@ impl DomApiHandler for TokenListHandler {
                 // steps*: if the backing attribute defines supported tokens,
                 // return whether `token` is one of them (ASCII case-insensitive,
                 // no token-syntax validation); otherwise throw a `TypeError`.
-                let token = require_string_arg(args, 0)?;
+                let token = require_dom_string_arg(args, 0)?;
                 match rel_supported_tokens(self.attr_name, this, dom) {
-                    Some(set) => Ok(JsValue::Bool(
-                        set.iter().any(|t| t.eq_ignore_ascii_case(&token)),
-                    )),
+                    Some(set) => {
+                        Ok(JsValue::Bool(token.as_scalar().is_some_and(|s| {
+                            set.iter().any(|t| t.eq_ignore_ascii_case(s))
+                        })))
+                    }
                     None => Err(DomApiError {
                         kind: DomApiErrorKind::TypeError,
                         message: format!(

@@ -936,3 +936,15 @@ fn indeterminate_matches_progress() {
     let sel = parse_sel(":indeterminate").unwrap();
     assert!(sel.matches(progress, &dom));
 }
+
+#[test]
+fn isolated_attribute_unit_does_not_match_replacement_character() {
+    let mut dom = EcsDom::new();
+    let e = elem(&mut dom, "div");
+    let value = elidex_plugin::DomString::from_units(vec![97, 32, 0xd800, 32, 98]);
+    dom.set_attribute(e, "class", value);
+    for selector in [".a", ".b", "[class^=a]", "[class$=b]", "[class~=b]"] {
+        assert!(parse_sel(selector).unwrap().matches(e, &dom), "{selector}");
+    }
+    assert!(!parse_sel("[class*=\"\u{fffd}\"]").unwrap().matches(e, &dom));
+}

@@ -970,3 +970,23 @@ fn variadic_add_remove_run_update_steps_once() {
         "an invalid token must abort the whole variadic add (no partial write)"
     );
 }
+
+#[test]
+fn adding_token_preserves_isolated_units_and_nbsp() {
+    let (mut dom, elem, mut session) = setup();
+    let original = DomString::from_units(vec![0xd800, 160, 0xdc00]);
+    dom.set_attribute(elem, "class", original.clone());
+    CLASS_LIST_ADD
+        .invoke(elem, &[JsValue::String("b".into())], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(
+        dom.get_attribute(elem, "class"),
+        Some(DomString::from_units(vec![0xd800, 160, 0xdc00, 32, 98]))
+    );
+    assert_eq!(
+        CLASS_LIST_CONTAINS
+            .invoke(elem, &[JsValue::String(original)], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::Bool(true)
+    );
+}

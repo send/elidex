@@ -265,42 +265,34 @@ impl EcsDom {
         if !matches!(self.node_kind(entity), Some(NodeKind::Element)) {
             return (false, None);
         }
-        // Single component lookup: capture old_value AND component
-        // presence from one borrow; if absent, insert a fresh
-        // Attributes default below.
-        let (old_value, has_component) = match self.world.get::<&Attributes>(entity) {
-            Ok(a) => (a.get(name).map(String::from), true),
-            Err(_) => (None, false),
-        };
-        let did_set = if has_component {
-            if let Ok(mut attrs) = self.world.get::<&mut Attributes>(entity) {
-                attrs.set(name, value);
-                true
-            } else {
-                false
+        let old_value = match self.world.query_one_mut::<&mut Attributes>(entity) {
+            Ok(attrs) => attrs.set(name, value.clone()),
+            Err(_) => {
+                let mut attrs = Attributes::default();
+                attrs.set(name, value.clone());
+                if self.world.insert_one(entity, attrs).is_err() {
+                    return (false, None);
+                }
+                None
             }
-        } else {
-            let mut attrs = Attributes::default();
-            attrs.set(name, value);
-            self.world.insert_one(entity, attrs).is_ok()
         };
-        if did_set {
-            self.reconcile_attribute_derived_components(entity, name);
-            self.advance_attribute_version(entity, name, old_value.as_deref(), Some(value));
-            self.sync_cached_attr_value(entity, name, value);
-            self.slot_attribute_changed(entity, name, old_value.as_deref(), Some(value));
-        }
-        (did_set, old_value)
+        self.reconcile_attribute_derived_components(entity, name);
+        self.advance_attribute_version(entity, name, old_value.as_ref(), Some(value));
+        self.sync_cached_attr_value(entity, name, value);
+        self.slot_attribute_changed(entity, name, old_value.as_ref(), Some(value));
+        (true, old_value)
     }
 
     fn advance_attribute_version(
         &mut self,
         entity: Entity,
         name: &str,
-        old: Option<&str>,
-        new: Option<&str>,
+        old: Option<&DomString>,
+        new: Option<&DomString>,
     ) {
-        if matches!(name, "slot" | "name") && old.unwrap_or_default() != new.unwrap_or_default() {
+        if matches!(name, "slot" | "name")
+            && old.filter(|v| !v.is_empty()) != new.filter(|v| !v.is_empty())
+        {
             self.rev_version(entity);
         } else {
             self.rev_version_preserving_assignment(entity);

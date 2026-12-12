@@ -36,7 +36,10 @@ pub(super) fn perform_link_default_navigation(
         {
             let resolved = resolve_nav_url(state.pipeline.url.as_ref(), &href);
             if let Some(target_url) = resolved {
-                match target_attr.as_deref() {
+                match target_attr
+                    .as_ref()
+                    .and_then(elidex_plugin::DomString::as_scalar)
+                {
                     Some("_blank") => {
                         // Sandbox allow-popups check (WHATWG HTML §7.1.5 Sandboxing,
                         // `allow-popups` keyword / sandboxed auxiliary navigation
@@ -75,9 +78,14 @@ pub(super) fn perform_link_default_navigation(
                         // Fall through to navigate current document
                         // (true parent/top navigation requires multi-process IPC).
                     }
-                    Some(name) if !name.is_empty() && !name.starts_with('_') => {
+                    _ if target_attr.as_ref().is_some_and(|name| {
+                        !name.is_empty() && name.units().next() != Some(u16::from(b'_'))
+                    }) =>
+                    {
                         // Named target: look for an iframe with matching name.
-                        if let Some(iframe_entity) = super::iframe::find_iframe_by_name(state, name)
+                        if let Some(iframe_entity) = target_attr
+                            .as_ref()
+                            .and_then(|name| super::iframe::find_iframe_by_name(state, name))
                         {
                             super::iframe::navigate_iframe(state, iframe_entity, &target_url);
                             state.re_render();

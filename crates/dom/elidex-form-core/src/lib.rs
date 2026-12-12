@@ -502,6 +502,12 @@ impl Default for FormControlState {
     }
 }
 
+// An isolated unit cannot match any of these keywords or integers.
+// Only use where missing and invalid input select the same default.
+fn grammar_input<'a>(attrs: &'a Attributes, key: &str) -> Option<&'a str> {
+    attrs.get(key)?.as_scalar()
+}
+
 impl FormControlState {
     /// Update the cached `char_count` from the current value.
     pub fn update_char_count(&mut self) {
@@ -866,43 +872,50 @@ impl FormControlState {
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
+        let kind = FormControlKind::from_tag_and_type_attr("input", grammar_input(attrs, "type"))
             .unwrap_or(FormControlKind::TextInput);
-        let value = attrs.get("value").unwrap_or_default().to_owned();
+        let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
-        let char_count = value.chars().count();
+        // The regex backend accepts scalar text. Keep this projection local
+        // to the constraint cache, never the reflected content attribute.
+        let pattern = attrs.get("pattern").map(|v| v.to_scalar().into_owned());
         let mut state = Self {
             kind,
             // HTML §4.10.20: "The initial state must consist of a text entry
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: value.clone().into(),
-            char_count,
-            value: value.into(),
+            default_value: value.clone(),
+            value,
             checked,
             default_checked: checked,
-            size: input_visible_size(attrs.get("size")),
+            size: input_visible_size(grammar_input(attrs, "size")),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
-            pattern: attrs.get("pattern").map(String::from),
-            cached_pattern_regex: attrs.get("pattern").map(compile_pattern_regex),
-            form_owner: attrs.get("form").map(String::from),
+            minlength: parse_nonnegative_integer(grammar_input(attrs, "minlength")),
+            maxlength: parse_nonnegative_integer(grammar_input(attrs, "maxlength")),
+            cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
+            pattern,
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
-            autocomplete: attrs.get("autocomplete").unwrap_or("").to_string(),
+            autocomplete: attrs
+                .get("autocomplete")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
             // `multiple` drives the Email-state value sanitization mode
             // (§4.10.5.1.5) as well as `<select multiple>`, so it must be
             // read at parse time for the sanitize call below to pick the
             // comma-list algorithm for `<input type=email multiple>`.
             multiple: attrs.contains("multiple"),
-            min: attrs.get("min").map(String::from),
-            max: attrs.get("max").map(String::from),
-            step: attrs.get("step").map(String::from),
+            min: attrs.get("min").map(|v| v.to_scalar().into_owned()),
+            max: attrs.get("max").map(|v| v.to_scalar().into_owned()),
+            step: attrs.get("step").map(|v| v.to_scalar().into_owned()),
             ..Self::default()
         };
         // HTML value sanitization (§4.10.5.1.x) at element creation: the
@@ -924,14 +937,14 @@ impl FormControlState {
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr("button", attrs.get("type"))
+        let kind = FormControlKind::from_tag_and_type_attr("button", grammar_input(attrs, "type"))
             .unwrap_or(FormControlKind::SubmitButton);
         Self {
             kind,
-            value: attrs.get("value").unwrap_or("").into(),
+            value: attrs.get("value").cloned().unwrap_or_default(),
             disabled,
-            name: attrs.get("name").unwrap_or("").to_string(),
-            form_owner: attrs.get("form").map(String::from),
+            name: attrs.get("name").cloned().unwrap_or_default(),
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }
@@ -943,13 +956,16 @@ impl FormControlState {
             kind: FormControlKind::TextArea,
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            rows: parse_positive_with_fallback(attrs.get("rows"), 2),
-            cols: parse_positive_with_fallback(attrs.get("cols"), 20),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            rows: parse_positive_with_fallback(grammar_input(attrs, "rows"), 2),
+            cols: parse_positive_with_fallback(grammar_input(attrs, "cols"), 20),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
+            minlength: parse_nonnegative_integer(grammar_input(attrs, "minlength")),
+            maxlength: parse_nonnegative_integer(grammar_input(attrs, "maxlength")),
             ..Self::default()
         }
     }
@@ -964,11 +980,10 @@ impl FormControlState {
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
             multiple,
-            size: attrs
-                .get("size")
+            size: grammar_input(attrs, "size")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(default_size),
             ..Self::default()

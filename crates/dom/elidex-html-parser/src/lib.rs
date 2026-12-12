@@ -120,7 +120,13 @@ pub fn parse_html_fragment_checked<'a>(
     opts: ParseFragmentOptions,
 ) -> Option<Vec<elidex_ecs::Entity>> {
     use html5ever::{ns, LocalName, QualName};
-    let (mode, html) = Transport::prepare(html.into());
+    // Source and context share one decoder. A non-scalar context also
+    // requires escaping literal markers in otherwise scalar markup.
+    let escape_context = dom
+        .world()
+        .get::<&elidex_ecs::Attributes>(context)
+        .is_ok_and(|attrs| attrs.iter().any(|(_, value)| value.as_scalar().is_none()));
+    let (mode, html) = Transport::prepare_with_context(html.into(), escape_context);
 
     // §13.4 (fragment context element): derive the context QualName (local name + namespace)
     // from the context entity. The unified detached-return signature carries
@@ -154,7 +160,7 @@ pub fn parse_html_fragment_checked<'a>(
                             ns!(),
                             LocalName::from(mode.context(name).as_ref()),
                         ),
-                        value: mode.context(value).as_ref().into(),
+                        value: mode.context_value(value).as_ref().into(),
                     })
                     .collect()
             },

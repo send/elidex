@@ -224,9 +224,9 @@ macro_rules! form_string_attr {
                 return Ok(JsValue::String(empty));
             };
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -242,8 +242,8 @@ macro_rules! form_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
@@ -292,8 +292,8 @@ fn form_set_method(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "method", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "method", s);
     Ok(JsValue::Undefined)
 }
 
@@ -329,8 +329,8 @@ fn form_set_enctype(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "enctype", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "enctype", s);
     Ok(JsValue::Undefined)
 }
 
@@ -366,8 +366,8 @@ fn form_set_autocomplete(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "autocomplete", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "autocomplete", s);
     Ok(JsValue::Undefined)
 }
 

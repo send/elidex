@@ -108,10 +108,11 @@ fn is_html_integration_point(tb: &TreeBuilder, entity: Entity) -> bool {
         Namespace::MathMl => {
             tb.dom.has_tag(entity, "annotation-xml")
                 && tb.dom.with_attribute(entity, "encoding", |enc| {
-                    enc.is_some_and(|e| {
-                        e.eq_ignore_ascii_case("text/html")
-                            || e.eq_ignore_ascii_case("application/xhtml+xml")
-                    })
+                    enc.and_then(elidex_plugin::DomString::as_scalar)
+                        .is_some_and(|e| {
+                            e.eq_ignore_ascii_case("text/html")
+                                || e.eq_ignore_ascii_case("application/xhtml+xml")
+                        })
                 })
         }
         Namespace::Svg => tb.dom.with_tag_name(entity, |t| {

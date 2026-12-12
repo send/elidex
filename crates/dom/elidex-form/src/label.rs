@@ -45,6 +45,7 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
         if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
             if attrs
                 .get("type")
+                .and_then(elidex_plugin::DomString::as_scalar)
                 .is_some_and(|v| v.eq_ignore_ascii_case("hidden"))
             {
                 return false;
@@ -63,7 +64,7 @@ pub fn is_labelable_element(dom: &EcsDom, entity: Entity) -> bool {
 /// `FormControlState`.
 #[must_use]
 pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
-    let for_id: String = {
+    let for_id = {
         let attrs = dom.world().get::<&Attributes>(label_entity).ok()?;
         let v = attrs.get("for")?;
         if v.is_empty() {
@@ -86,12 +87,12 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
     // detached labels also work.  `traverse_descendants` skips
     // `root` itself, so we check `root` explicitly before walking.
     let root = dom.find_tree_root(label_entity);
-    if matches_id_and_labelable(dom, root, for_id.as_str()) {
+    if matches_id_and_labelable(dom, root, &for_id) {
         return Some(root);
     }
     let mut candidate = None;
     dom.traverse_descendants(root, |entity| {
-        if matches_id_and_labelable(dom, entity, for_id.as_str()) {
+        if matches_id_and_labelable(dom, entity, &for_id) {
             candidate = Some(entity);
             return false;
         }
@@ -100,7 +101,7 @@ pub fn resolve_label_for(dom: &EcsDom, label_entity: Entity) -> Option<Entity> {
     candidate
 }
 
-fn matches_id_and_labelable(dom: &EcsDom, entity: Entity, id: &str) -> bool {
+fn matches_id_and_labelable(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
     dom.world()
         .get::<&Attributes>(entity)
         .is_ok_and(|a| a.get("id") == Some(id))

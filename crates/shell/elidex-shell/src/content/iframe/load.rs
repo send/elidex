@@ -26,16 +26,16 @@ impl<'a> IframeSource<'a> {
         data: &'a elidex_ecs::IframeData,
         parent: Option<&url::Url>,
     ) -> Self {
-        if let Some(html) = data.srcdoc.as_deref() {
+        if let Some(html) = data.srcdoc.as_ref() {
             return Self::Srcdoc(html);
         }
         let blank = elidex_ecs::about_blank_url();
         let base = parent.unwrap_or(&blank);
         let url = data
             .src
-            .as_deref()
+            .as_ref()
             .filter(|s| !s.is_empty())
-            .and_then(|s| base.join(s).ok())
+            .and_then(|s| base.join(&s.to_scalar()).ok())
             .unwrap_or(blank);
         Self::from_url(url)
     }
@@ -89,11 +89,13 @@ pub(super) fn load_iframe(
         IframeSource::Url(url) => {
             return load_iframe_from_url(&url, iframe_data, sandbox_flags, referrer_policy, ctx)
         }
-        IframeSource::Blank(url) => ("", Some(url)),
-        IframeSource::Srcdoc(html) => (html, ctx.parent_url.cloned()),
+        IframeSource::Blank(url) => (std::borrow::Cow::Borrowed(""), Some(url)),
+        // The iframe document loader accepts scalar HTML. Keep the exact
+        // srcdoc in the attribute and the navigation comparison cache.
+        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.cloned()),
     };
     let pipeline = build_iframe_pipeline(
-        content,
+        &content,
         document_url,
         ctx,
         pre_eval_state(
@@ -444,10 +446,12 @@ fn blank_entry(
 /// post-connection steps step 2). An absent `sandbox` attribute yields
 /// `SandboxingFlagSet::unsandboxed()` (removal empties the set).
 fn parse_sandbox(iframe_data: &elidex_ecs::IframeData) -> SandboxingFlagSet {
-    iframe_data.sandbox.as_deref().map_or(
-        SandboxingFlagSet::unsandboxed(),
-        elidex_plugin::parse_sandboxing_directive,
-    )
+    iframe_data
+        .sandbox
+        .as_ref()
+        .map_or(SandboxingFlagSet::unsandboxed(), |v| {
+            elidex_plugin::parse_sandboxing_directive(&v.to_scalar())
+        })
 }
 
 /// Bundle the security state an iframe build (in-process or OOP-thread)

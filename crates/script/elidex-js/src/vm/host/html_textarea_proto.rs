@@ -284,9 +284,9 @@ macro_rules! ta_string_attr {
                 return Ok(JsValue::String(empty));
             };
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -302,8 +302,8 @@ macro_rules! ta_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
@@ -487,7 +487,7 @@ fn long_set(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let n = super::super::coerce::to_int32(ctx.vm, val)?;
-    super::element_attrs::attr_set(ctx, entity, attr, &n.to_string());
+    super::element_attrs::attr_set(ctx, entity, attr, n.to_string());
     Ok(JsValue::Undefined)
 }
 
@@ -506,7 +506,12 @@ fn positive_long_get(
         return Ok(JsValue::Number(f64::from(default)));
     };
     let attr_value = ctx.host().dom().get_attribute(entity, attr);
-    let v = parse_positive_with_fallback(attr_value.as_deref(), default);
+    let v = parse_positive_with_fallback(
+        attr_value
+            .as_ref()
+            .and_then(elidex_plugin::DomString::as_scalar),
+        default,
+    );
     Ok(JsValue::Number(f64::from(v)))
 }
 

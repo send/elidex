@@ -233,7 +233,9 @@ pub(crate) fn click_source(vm: &mut Vm, entity: Entity) -> Option<String> {
     let id = listeners
         .find_event_handler("click")
         .expect("a click handler entry exists");
-    listeners.uncompiled_source(id).map(str::to_owned)
+    listeners
+        .uncompiled_source(id)
+        .map(|s| s.as_scalar().expect("scalar fixture").to_owned())
 }
 
 /// The `ObjectId` of the object a JS expression evaluates to (e.g. an

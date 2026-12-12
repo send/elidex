@@ -7,7 +7,9 @@ use elidex_script_session::{
 };
 
 use super::tree::validate_attribute_name;
-use crate::util::{require_attrs, require_live_element, require_string_arg};
+use crate::util::{
+    require_attrs, require_dom_string_arg, require_live_element, require_string_arg,
+};
 
 // ---------------------------------------------------------------------------
 // getAttribute
@@ -35,7 +37,7 @@ impl DomApiHandler for GetAttribute {
         let name = dom.resolve_attribute_qname(this, &raw);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(name.as_ref()) {
-            Some(val) => Ok(JsValue::String(val.to_string().into())),
+            Some(val) => Ok(JsValue::String(val.clone())),
             None => Ok(JsValue::Null),
         }
     }
@@ -65,7 +67,7 @@ impl DomApiHandler for SetAttribute {
         // DOM §4.9 setAttribute step 2: HTML-namespace-gated lowercase (the
         // single canonical resolver — SVG / MathML names case-preserved).
         let name = dom.resolve_attribute_qname(this, &raw_name);
-        let value = require_string_arg(args, 1)?;
+        let value = require_dom_string_arg(args, 1)?;
         // Lesson #181 / #341: the record-producing `apply_set_attribute` seam
         // routes through the canonical `EcsDom::set_attribute` chokepoint so
         // `MutationEvent::AttributeChange` fires + the attribute-mutation
@@ -76,7 +78,7 @@ impl DomApiHandler for SetAttribute {
         // surfaces the §4.9 "attributes" MutationObserver record (B2-Slice-1).
         // `None` = the receiver was destroyed / not an Element (the chokepoint
         // short-circuits) → NotFoundError, mirroring the pre-record contract.
-        match apply_set_attribute(dom, this, name.as_ref(), &value) {
+        match apply_set_attribute(dom, this, name.as_ref(), value) {
             Some(record) => session.push_notify_record(record),
             None => return Err(crate::util::not_found_error("element not found")),
         }

@@ -80,7 +80,7 @@ pub(crate) fn node_document_base_url(dom: &EcsDom, node: Entity) -> Url {
 /// template contents form a separate document and a `<base>` inside
 /// must not affect the host document's base URL.
 fn attach_frozen_urls_in_subtree(dom: &mut EcsDom, root: Entity, fallback: &Url) -> bool {
-    let mut targets: Vec<(Entity, String)> = Vec::new();
+    let mut targets: Vec<(Entity, elidex_plugin::DomString)> = Vec::new();
     walk_inclusive_filtered_until(
         dom,
         root,
@@ -96,7 +96,7 @@ fn attach_frozen_urls_in_subtree(dom: &mut EcsDom, root: Entity, fallback: &Url)
     );
     let any = !targets.is_empty();
     for (node, href) in targets {
-        let frozen = compute_frozen_url(&href, fallback);
+        let frozen = compute_frozen_url(&href.to_scalar(), fallback);
         let _ = dom.world_mut().insert_one(node, BaseFrozenUrl(frozen));
     }
     any
@@ -365,7 +365,7 @@ impl BaseUrlMaintainer {
                 let fallback = about_blank_url();
                 match dom.get_attribute(node, "href") {
                     Some(href) => {
-                        let frozen = compute_frozen_url(&href, &fallback);
+                        let frozen = compute_frozen_url(&href.to_scalar(), &fallback);
                         let _ = dom.world_mut().insert_one(node, BaseFrozenUrl(frozen));
                     }
                     None => {

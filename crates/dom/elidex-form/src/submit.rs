@@ -46,7 +46,7 @@ pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
         .map(|entry| {
             format!(
                 "{}={}",
-                percent_encode(&entry.name),
+                percent_encode(&entry.name.to_scalar()),
                 percent_encode(&entry.value.to_scalar())
             )
         })
@@ -103,10 +103,18 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
                 enctype: "application/x-www-form-urlencoded".to_string(),
             },
             |attrs| FormAttrs {
-                action: attrs.get("action").unwrap_or("").to_string(),
-                method: attrs.get("method").unwrap_or("get").to_ascii_lowercase(),
+                action: attrs
+                    .get("action")
+                    .map(|v| v.to_scalar().into_owned())
+                    .unwrap_or_default(),
+                method: attrs
+                    .get("method")
+                    .and_then(elidex_plugin::DomString::as_scalar)
+                    .unwrap_or("get")
+                    .to_ascii_lowercase(),
                 enctype: attrs
                     .get("enctype")
+                    .and_then(elidex_plugin::DomString::as_scalar)
                     .unwrap_or("application/x-www-form-urlencoded")
                     .to_string(),
             },
@@ -165,11 +173,11 @@ pub fn build_form_submission(
                 // null"). The implementation-defined display label is independent
                 // of the submitted value.
                 let value = dom
-                    .with_attribute(submitter_entity, "value", |v| v.map(str::to_owned))
+                    .with_attribute(submitter_entity, "value", |v| v.cloned())
                     .unwrap_or_default();
                 data.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value: value.into(),
+                    value,
                 });
             }
         }
@@ -180,7 +188,7 @@ pub fn build_form_submission(
     // wins over the form's `action`).
     let action = submit_button_attr(dom, submitter, "formaction")
         .filter(|fa| !fa.is_empty())
-        .unwrap_or(attrs.action);
+        .map_or(attrs.action, |v| v.to_scalar().into_owned());
 
     Some(FormSubmission::Navigate {
         action,
@@ -194,10 +202,14 @@ pub fn build_form_submission(
 /// button. Centralizes the `is_submit_button` gate shared by the
 /// §attr-fs-method `formmethod`, §4.10.22.3 `formaction`, and step-11.5
 /// optional-`value` reads.
-fn submit_button_attr(dom: &EcsDom, submitter: Option<Entity>, name: &str) -> Option<String> {
+fn submit_button_attr(
+    dom: &EcsDom,
+    submitter: Option<Entity>,
+    name: &str,
+) -> Option<elidex_plugin::DomString> {
     submitter
         .filter(|&s| is_submit_button(dom, s))
-        .and_then(|s| dom.with_attribute(s, name, |v| v.map(str::to_owned)))
+        .and_then(|s| dom.with_attribute(s, name, |v| v.cloned()))
 }
 
 /// Resolve a submitter's **method** per WHATWG HTML §attr-fs-method:
@@ -213,8 +225,10 @@ fn resolve_effective_method(
     form_method: &str,
     submitter: Option<Entity>,
 ) -> &'static str {
-    let raw =
-        submit_button_attr(dom, submitter, "formmethod").unwrap_or_else(|| form_method.to_string());
+    let raw = submit_button_attr(dom, submitter, "formmethod");
+    let raw = raw
+        .as_ref()
+        .map_or(form_method, |v| v.as_scalar().unwrap_or("get"));
     match raw.to_ascii_lowercase().as_str() {
         "post" => "post",
         "dialog" => "dialog",
@@ -326,14 +340,14 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
         .world()
         .get::<&elidex_ecs::Attributes>(form_entity)
         .ok()
-        .and_then(|a| a.get("id").map(String::from))
+        .and_then(|a| a.get("id").cloned())
         .filter(|s| !s.is_empty());
     if let Some(ref id) = form_id {
         let associated: Vec<Entity> = dom
             .world()
             .query::<(Entity, &FormControlState)>()
             .iter()
-            .filter(|(_, fcs)| fcs.form_owner.as_deref() == Some(id.as_str()))
+            .filter(|(_, fcs)| fcs.form_owner.as_ref() == Some(id))
             .map(|(e, _)| e)
             .collect();
         for entity in associated {
@@ -368,11 +382,11 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
                 // attribute — not the dirty-frozen live value — is the
                 // submission source, consistent with the IDL `value` getter.
                 let value = dom
-                    .with_attribute(entity, "value", |v| v.map(str::to_owned))
-                    .unwrap_or_else(|| "on".to_string());
+                    .with_attribute(entity, "value", |v| v.cloned())
+                    .unwrap_or_else(|| "on".into());
                 entries.push(FormDataEntry {
                     name: fcs.name.clone(),
-                    value: value.into(),
+                    value,
                 });
             }
         }

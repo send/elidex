@@ -11,7 +11,7 @@
 //! stepUp/stepDown, and constraint validation agree (the #344
 //! cancellation-aware tolerance).
 
-use elidex_plugin::CssColor;
+use elidex_plugin::{CssColor, DomString};
 
 use crate::input::{
     aligned_above, aligned_below, allowed_value_step, is_step_aligned,
@@ -22,8 +22,8 @@ use crate::{datetime, FormControlKind, FormControlState};
 /// HTML "strip newlines from a string" — remove every U+000A LF and
 /// U+000D CR.  Used by the text / search / telephone / password / URL /
 /// email value sanitization algorithms (§4.10.5.1.2–.6).
-fn strip_newlines(s: &str) -> String {
-    s.chars().filter(|&c| c != '\n' && c != '\r').collect()
+fn strip_newlines(s: &DomString) -> Vec<u16> {
+    s.units().filter(|&u| u != 10 && u != 13).collect()
 }
 
 /// HTML "normalize newlines in a string" — replace every U+000D U+000A
@@ -37,24 +37,27 @@ pub(crate) fn normalize_newlines(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// HTML "strip leading and trailing ASCII whitespace".  Rust's
-/// [`char::is_ascii_whitespace`] matches exactly the HTML ASCII
-/// whitespace set (U+0009 TAB, U+000A LF, U+000C FF, U+000D CR,
-/// U+0020 SPACE), so it is the faithful predicate here.
-fn strip_ascii_whitespace_ends(s: &str) -> String {
-    s.trim_matches(|c: char| c.is_ascii_whitespace())
-        .to_string()
+/// HTML "strip leading and trailing ASCII whitespace".
+fn trim_ascii(units: &[u16]) -> &[u16] {
+    let whitespace = |u: &u16| matches!(*u, 9 | 10 | 12 | 13 | 32);
+    let start = units.iter().take_while(|u| whitespace(u)).count();
+    let remaining = &units[start..];
+    let end = remaining.iter().rev().take_while(|u| whitespace(u)).count();
+    &remaining[..remaining.len() - end]
 }
 
-/// §4.10.5.1.5 Email-state value sanitization, `multiple` case: split
-/// the value on U+002C COMMA, strip leading and trailing ASCII
-/// whitespace from each resulting token, then concatenate the tokens
-/// separated by a single comma, preserving order.
-fn sanitize_email_list(s: &str) -> String {
-    s.split(',')
-        .map(|tok| tok.trim_matches(|c: char| c.is_ascii_whitespace()))
-        .collect::<Vec<_>>()
-        .join(",")
+/// HTML §4.10.5.1.5 multiple email addresses. Trim each comma-separated
+/// token independently, preserving empty tokens and non-ASCII units.
+fn sanitize_email_list(s: &DomString) -> DomString {
+    let units: Vec<_> = s.units().collect();
+    let mut result = Vec::with_capacity(units.len());
+    for (i, token) in units.split(|&u| u == 44).enumerate() {
+        if i != 0 {
+            result.push(44);
+        }
+        result.extend_from_slice(trim_ascii(token));
+    }
+    DomString::from_units(result)
 }
 
 /// §4.10.5.1.13 Range-state value sanitization.  Returns the new value
@@ -217,17 +220,22 @@ pub(crate) fn sanitize_value(state: &mut FormControlState) {
         FormControlKind::TextInput
         | FormControlKind::Search
         | FormControlKind::Tel
-        | FormControlKind::Password => Some(strip_newlines(&state.value())),
-        // §4.10.5.1.4 URL: strip newlines, then strip leading/trailing
-        // ASCII whitespace.
-        FormControlKind::Url => Some(strip_ascii_whitespace_ends(&strip_newlines(&state.value()))),
-        // §4.10.5.1.5 Email: single → strip newlines + trim; multiple →
-        // comma-split / trim each token / rejoin.
-        FormControlKind::Email => Some(if state.multiple {
-            sanitize_email_list(&state.value())
-        } else {
-            strip_ascii_whitespace_ends(&strip_newlines(&state.value()))
-        }),
+        | FormControlKind::Password => {
+            if state.value.units().any(|u| matches!(u, 10 | 13)) {
+                state.value = DomString::from_units(strip_newlines(&state.value));
+            }
+            return;
+        }
+        // §4.10.5.1.4 URL and §4.10.5.1.5 single email strip newlines
+        // before trimming. Multiple email addresses trim per token.
+        FormControlKind::Email if state.multiple => {
+            state.value = sanitize_email_list(&state.value);
+            return;
+        }
+        FormControlKind::Url | FormControlKind::Email => {
+            state.value = DomString::from_units(trim_ascii(&strip_newlines(&state.value)).to_vec());
+            return;
+        }
         // §4.10.5.1.12 Number: not a valid floating-point number → empty
         // (a valid number is kept verbatim, never reserialized).  Validity
         // is the GRAMMAR (§2.3.4.3), not f64 representability — a

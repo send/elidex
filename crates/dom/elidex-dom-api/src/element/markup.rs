@@ -424,13 +424,13 @@ fn serialize_node(
             if let Some(is_value) = ce.is_value() {
                 if !dom.has_attribute(entity, "is") {
                     html.extend(" is=\"".encode_utf16());
-                    html.extend(escape_attr(is_value).encode_utf16());
+                    escape_attr(html, is_value.encode_utf16());
                     html.push(u16::from(b'"'));
                 }
             }
         }
         if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-            let mut sorted: Vec<(&str, &str)> = attrs.iter().collect();
+            let mut sorted: Vec<_> = attrs.iter().collect();
             sorted.sort_by_key(|(name, _)| *name);
             for (name, value) in sorted {
                 if !is_safe_attr_name(name) {
@@ -439,7 +439,7 @@ fn serialize_node(
                 html.push(u16::from(b' '));
                 html.extend(name.encode_utf16());
                 html.extend("=\"".encode_utf16());
-                html.extend(escape_attr(value).encode_utf16());
+                escape_attr(html, value.units());
                 html.push(u16::from(b'"'));
             }
         }

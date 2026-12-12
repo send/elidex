@@ -151,18 +151,18 @@ fn details_set_open(
     //    during one sibling's ToggleEvent dispatch don't re-enter the
     //    outer loop.
     let siblings_to_close: Vec<Entity> = if new_open {
-        let owned_name: Option<String> = ctx
+        let owned_name = ctx
             .host()
             .dom()
             .world()
             .get::<&Attributes>(entity)
             .ok()
-            .and_then(|attrs| attrs.get("name").map(str::to_owned))
+            .and_then(|attrs| attrs.get("name").cloned())
             .filter(|n| !n.is_empty());
         if let Some(name) = owned_name {
             let dom = ctx.host().dom();
             let root = dom.find_tree_root(entity);
-            collect_open_details_by_name(dom, root, &name, entity)
+            collect_open_details_by_name(dom, root, name, entity)
         } else {
             Vec::new()
         }

@@ -450,3 +450,21 @@ fn color_idl_value_set_round_trips_valid_color() {
     s.set_value("oklch(0.5 0.1 200)".to_string()); // unsupported function form
     assert_eq!(s.value(), "#000000");
 }
+
+#[test]
+fn input_reset_preserves_isolated_units_around_ascii_sanitization() {
+    for kind in ["text", "url", "email"] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let original = DomString::from_units(vec![0xd800, 13, 10, 0x61, 0xdc00]);
+        attrs.set("value", original.clone());
+        let mut state = FormControlState::from_element("input", &attrs).unwrap();
+        let expected = DomString::from_units(vec![0xd800, 0x61, 0xdc00]);
+        assert_eq!(state.value, expected);
+        state.set_value("dirty".into());
+        state.reset_value();
+        assert_eq!(state.value, expected);
+        assert_eq!(state.default_value, original);
+        assert_eq!(attrs.get("value"), Some(&original));
+    }
+}

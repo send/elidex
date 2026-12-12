@@ -480,7 +480,7 @@ pub(crate) fn get_inline_declarations(entity: Entity, dom: &EcsDom) -> Vec<Decla
         return Vec::new();
     };
     elidex_css::parse_declaration_block_with_registry(
-        style_str,
+        &style_str.to_scalar(),
         Some(crate::default_css_property_registry()),
     )
 }

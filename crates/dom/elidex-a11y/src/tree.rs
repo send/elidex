@@ -152,7 +152,7 @@ fn determine_role(dom: &EcsDom, entity: Entity, tag: &str) -> Role {
     if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
         // Check for explicit ARIA role.
         if let Some(role_str) = attrs.get("role") {
-            if let Some(role) = aria_role_from_str(role_str) {
+            if let Some(role) = aria_role_from_str(&role_str.to_scalar()) {
                 return role;
             }
         }
@@ -259,7 +259,7 @@ fn is_sectioning_content_descendant(dom: &EcsDom, entity: Entity) -> bool {
 fn has_accessible_name(dom: &EcsDom, entity: Entity) -> bool {
     if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
         if let Some(label) = attrs.get("aria-label") {
-            if !label.trim().is_empty() {
+            if !label.to_scalar().trim().is_empty() {
                 return true;
             }
         }
@@ -269,7 +269,7 @@ fn has_accessible_name(dom: &EcsDom, entity: Entity) -> bool {
             }
         }
         if let Some(title) = attrs.get("title") {
-            if !title.trim().is_empty() {
+            if !title.to_scalar().trim().is_empty() {
                 return true;
             }
         }
@@ -280,7 +280,7 @@ fn has_accessible_name(dom: &EcsDom, entity: Entity) -> bool {
 /// Check if an element should be hidden from the accessibility tree.
 fn is_hidden(dom: &EcsDom, entity: Entity) -> bool {
     if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-        if attrs.get("aria-hidden") == Some("true") {
+        if attrs.get("aria-hidden").is_some_and(|v| v == &"true") {
             return true;
         }
         // HTML `hidden` attribute makes element not rendered and thus hidden.

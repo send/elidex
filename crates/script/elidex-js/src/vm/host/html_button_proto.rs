@@ -161,9 +161,9 @@ macro_rules! button_string_attr {
                 return Ok(JsValue::String(empty));
             };
             let sid = match ctx.dom_and_strings_if_bound() {
-                Some((dom, strings)) => {
-                    dom.with_attribute(entity, $attr, |v| v.map_or(empty, |s| strings.intern(s)))
-                }
+                Some((dom, strings)) => dom.with_attribute(entity, $attr, |v| {
+                    v.map_or(empty, |s| strings.intern_dom(s))
+                }),
                 None => empty,
             };
             Ok(JsValue::String(sid))
@@ -179,8 +179,8 @@ macro_rules! button_string_attr {
             };
             let val = args.first().copied().unwrap_or(JsValue::Undefined);
             let sid = super::super::coerce::to_string(ctx.vm, val)?;
-            let s = ctx.vm.strings.get_utf8(sid);
-            super::element_attrs::attr_set(ctx, entity, $attr, &s);
+            let s = ctx.vm.strings.dom_string(sid);
+            super::element_attrs::attr_set(ctx, entity, $attr, s);
             Ok(JsValue::Undefined)
         }
     };
@@ -217,7 +217,7 @@ fn native_button_get_form_enctype(
     Ok(JsValue::String(
         ctx.vm
             .strings
-            .intern(reflect_form_enctype_override(raw.as_deref())),
+            .intern(reflect_form_enctype_override(raw.as_ref())),
     ))
 }
 
@@ -231,8 +231,8 @@ fn native_button_set_form_enctype(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "formenctype", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "formenctype", s);
     Ok(JsValue::Undefined)
 }
 
@@ -249,7 +249,7 @@ fn native_button_get_form_method(
     Ok(JsValue::String(
         ctx.vm
             .strings
-            .intern(reflect_form_method_override(raw.as_deref())),
+            .intern(reflect_form_method_override(raw.as_ref())),
     ))
 }
 
@@ -263,8 +263,8 @@ fn native_button_set_form_method(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "formmethod", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "formmethod", s);
     Ok(JsValue::Undefined)
 }
 button_string_attr!(
@@ -307,8 +307,8 @@ fn native_button_set_type(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "type", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "type", s);
     Ok(JsValue::Undefined)
 }
 

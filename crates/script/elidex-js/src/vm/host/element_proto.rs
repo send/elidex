@@ -445,12 +445,12 @@ pub(super) fn native_element_get_elements_by_class_name(
     else {
         return Ok(wrap_entities_as_array(ctx.vm, &[]));
     };
-    let class_str = coerce_first_arg_to_string(ctx, args)?;
-    // ASCII whitespace per WHATWG DOM §4.2.6.2 — see the matching
-    // comment on `native_document_get_elements_by_class_name`.
-    let class_names: Vec<String> = class_str
-        .split_ascii_whitespace()
-        .map(str::to_owned)
+    let sid = coerce_first_arg_to_string_id(ctx, args)?;
+    let class_names = ctx
+        .vm
+        .strings
+        .dom_string(sid)
+        .ascii_whitespace_tokens()
         .collect();
     let id = ctx.vm.alloc_collection(elidex_dom_api::LiveCollection::new(
         root,

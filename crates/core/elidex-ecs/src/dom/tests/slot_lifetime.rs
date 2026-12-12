@@ -680,3 +680,29 @@ fn detached_clones_and_moved_first_slot_acquire_only_destination_members() {
     assert_eq!(dom.current_assigned_slot(x, false), Some(first));
     assert_eq!(dom.current_assigned_slot(y, false), Some(peer));
 }
+
+#[test]
+fn slot_names_and_ids_distinguish_isolated_units_from_replacement() {
+    let mut dom = EcsDom::new();
+    let host = elem(&mut dom, "section");
+    let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let replacement = elem(&mut dom, "slot");
+    let isolated = elem(&mut dom, "slot");
+    let member = elem(&mut dom, "b");
+    let high = elidex_plugin::DomString::from_units(vec![0xd800]);
+    for (slot, name) in [(replacement, "\u{fffd}".into()), (isolated, high.clone())] {
+        dom.set_attribute(slot, "name", name.clone());
+        dom.set_attribute(slot, "id", name);
+        assert!(dom.append_child(root, slot));
+    }
+    assert_eq!(dom.find_by_id(root, "\u{fffd}"), Some(replacement));
+    assert_eq!(dom.find_by_id(root, high.clone()), Some(isolated));
+    dom.set_attribute(member, "slot", "\u{fffd}");
+    assert!(dom.append_child(host, member));
+    assert_eq!(dom.current_assigned_slot(member, false), Some(replacement));
+    let write = dom.set_attribute(member, "slot", high.clone());
+    assert_eq!(write.old_value, Some("\u{fffd}".into()));
+    assert_eq!(dom.current_assigned_slot(member, false), Some(isolated));
+    assert_eq!(dom.remove_attribute(member, "slot"), Some(high));
+    assert_eq!(dom.current_assigned_slot(member, false), None);
+}

@@ -32,6 +32,30 @@ use super::{setup_with_root, setup_with_root_and_svg};
 // Record production (positive)
 // ===========================================================================
 
+#[test]
+fn attribute_value_preserves_code_units() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+    let result = vm
+        .eval(
+            r"root.setAttribute('data-x', 'initial');
+              var a = root.getAttributeNode('data-x');
+              var values = [0xd800, 0xfffd, 0xdc00];
+              var exact = true;
+              for (var i = 0; i < values.length; i++) {
+                  a.value = String.fromCharCode(values[i]);
+                  var stored = root.getAttribute('data-x');
+                  exact = exact && stored.length === 1 &&
+                      stored.charCodeAt(0) === values[i] && a.value === stored;
+              }
+              exact",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+}
+
 /// `attr = el.getAttributeNode('id'); attr.value = 'x'` (ATTACHED) fires one
 /// `attributes` record carrying the prior value as `oldValue`.
 #[test]
@@ -649,4 +673,214 @@ fn remove_then_readd_allocates_fresh_wrapper_and_records() {
         "a same-name re-add allocates a fresh canonical wrapper distinct from the held one"
     );
     vm.unbind();
+}
+
+#[test]
+fn attr_value_uses_attachment_after_conversion() {
+    for (setup, conversion, expected) in [
+        (
+            "",
+            "root.removeAttribute('x'); root.setAttribute('x', replacement); return high;",
+            "a.value === high && root.getAttribute('x') === replacement &&
+             r.length === 2 && r[0].oldValue === low && r[1].oldValue === null && !threw",
+        ),
+        (
+            "a.value = replacement; root.removeAttribute('x');",
+            "root.setAttributeNode(a); return high;",
+            "a.value === high && root.getAttribute('x') === high &&
+             r.length === 2 && r[0].oldValue === null && r[1].oldValue === replacement && !threw",
+        ),
+        (
+            "",
+            "root.setAttribute('x', replacement); return high;",
+            "a.value === high && root.getAttribute('x') === high &&
+             r.length === 2 && r[0].oldValue === low && r[1].oldValue === replacement && !threw",
+        ),
+        (
+            "",
+            "root.setAttribute('x', replacement); throw sentinel;",
+            "threw && a.value === replacement && root.getAttribute('x') === replacement &&
+             r.length === 1 && r[0].oldValue === low",
+        ),
+        (
+            "",
+            "throw sentinel;",
+            "threw && a.value === low && root.getAttribute('x') === low && r.length === 0",
+        ),
+    ] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+        let script = format!(
+            "var low = String.fromCharCode(0xdc00), high = String.fromCharCode(0xd800);
+             var replacement = String.fromCharCode(0xfffd), sentinel = {{}};
+             root.setAttribute('x', low);
+             var a = root.getAttributeNode('x');
+             {setup}
+             var mo = new MutationObserver(function() {{}});
+             mo.observe(root, {{attributes:true, attributeOldValue:true}});
+             var calls = 0, threw = false;
+             try {{
+                 a.value = {{toString: function() {{ calls++; {conversion} }} }};
+             }} catch (e) {{
+                 if (e !== sentinel) throw e;
+                 threw = true;
+             }}
+             var r = mo.takeRecords();
+             calls === 1 && ({expected})"
+        );
+        assert_eq!(
+            vm.eval(&script).unwrap(),
+            JsValue::Boolean(true),
+            "{conversion}"
+        );
+    }
+}
+
+#[test]
+fn attribute_observer_distinguishes_absence_and_repeated_units() {
+    for capture in [false, true] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+        let result = vm
+            .eval(&format!(
+                r"
+            var high = String.fromCharCode(0xd800);
+            var replacement = String.fromCharCode(0xfffd);
+            var mo = new MutationObserver(function() {{}});
+            mo.observe(root, {{attributes:true, attributeOldValue:{capture}}});
+            root.setAttribute('x',high);
+            root.setAttribute('x',high);
+            root.setAttribute('x',replacement);
+            root.removeAttribute('x');
+            root.removeAttribute('x');
+            var r = mo.takeRecords();
+            r.length === 4 && r[0].oldValue === null &&
+            r[1].oldValue === ({capture} ? high : null) &&
+            r[2].oldValue === ({capture} ? high : null) &&
+            r[3].oldValue === ({capture} ? replacement : null)
+        "
+            ))
+            .unwrap();
+        assert_eq!(
+            result,
+            JsValue::Boolean(true),
+            "old value capture {capture}"
+        );
+        vm.unbind();
+    }
+}
+
+#[test]
+fn attribute_units_survive_named_map_dataset_clone_and_serialization() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+    vm.eval(r#"
+        globalThis.el = document.createElement('span');
+        globalThis.high = String.fromCharCode(0xd800);
+        var tail = String.fromCharCode(0xdc00, 0xd83d, 0xde00, 0xfffd, 0);
+        globalThis.values = ['', high, String.fromCharCode(0xfffd), high + String.fromCharCode(38,34,160) + tail];
+        globalThis.escaped = ['', high, values[2], high + '&amp;&quot;&nbsp;' + tail];
+    "#).unwrap();
+    for i in 0..4 {
+        let result = vm
+            .eval(&format!(
+                r#"
+            var v = values[{i}];
+            var missing = el.getAttribute('data-x') === null;
+            el.dataset.x = v;
+            var a = el.attributes.getNamedItem('data-x');
+            var live = a.value === v && el.getAttribute('data-x') === v &&
+                el.dataset.x === v && el.cloneNode(false).getAttribute('data-x') === v &&
+                el.outerHTML === '<span data-x="' + escaped[{i}] + '"></span>';
+            el.attributes.removeNamedItem('data-x');
+            missing && live && a.value === v && el.getAttribute('data-x') === null
+        "#
+            ))
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true), "case {i}");
+    }
+    vm.unbind();
+}
+
+#[test]
+fn attribute_upgrade_and_changes_keep_callback_units() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+    vm.eval(
+        r"
+        globalThis.high = String.fromCharCode(0xd800);
+        globalThis.replacement = String.fromCharCode(0xfffd);
+        globalThis.log = [];
+        globalThis.el = document.createElement('unit-test');
+        el.setAttribute('x', high);
+        root.appendChild(el);
+        class UnitTest extends HTMLElement {
+            static get observedAttributes() { return ['x']; }
+            attributeChangedCallback(n, o, v) { log.push([n,o,v]); }
+        }
+        customElements.define('unit-test', UnitTest);
+    ",
+    )
+    .unwrap();
+    vm.eval(
+        "el.setAttribute('x', replacement); el.removeAttribute('x'); el.setAttribute('x',high);",
+    )
+    .unwrap();
+    let result = vm
+        .eval(
+            r"
+        log.length === 4 &&
+        log.every(function(t) { return t[0] === 'x'; }) &&
+        log[0][1] === null && log[0][2] === high &&
+        log[1][1] === high && log[1][2] === replacement &&
+        log[2][1] === replacement && log[2][2] === null &&
+        log[3][1] === null && log[3][2] === high
+    ",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    vm.unbind();
+}
+
+#[test]
+fn attribute_replacement_returns_exact_snapshot_once() {
+    for replace in [
+        "root.setAttributeNode(a)",
+        "root.attributes.setNamedItem(a)",
+    ] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let mut dom = EcsDom::new();
+        let (_doc, _root) = setup_with_root(&mut vm, &mut session, &mut dom);
+        let result = vm
+            .eval(&format!(
+                r"
+            var high = String.fromCharCode(0xd800);
+            var replacement = String.fromCharCode(0xfffd);
+            root.setAttribute('x', '');
+            var a = root.attributes.removeNamedItem('x');
+            root.setAttribute('x', high);
+            var mo = new MutationObserver(function() {{}});
+            mo.observe(root, {{attributes:true, attributeOldValue:true}});
+            a.value = replacement;
+            var detached = mo.takeRecords().length === 0;
+            var snapshot = {replace};
+            var r = mo.takeRecords();
+            {replace};
+            detached && snapshot.value === high && root.getAttribute('x') === replacement &&
+            r.length === 1 && r[0].oldValue === high && mo.takeRecords().length === 0
+        "
+            ))
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true), "{replace}");
+        vm.unbind();
+    }
 }

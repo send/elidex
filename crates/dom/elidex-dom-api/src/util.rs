@@ -170,16 +170,15 @@ pub fn escape_html(text: &elidex_plugin::DomString, out: &mut Vec<u16>) {
 }
 
 /// Escape an HTML attribute value for serialization.
-pub fn escape_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
+pub fn escape_attr(out: &mut Vec<u16>, units: impl Iterator<Item = u16>) {
+    for unit in units {
+        match unit {
+            38 => out.extend("&amp;".encode_utf16()),
+            34 => out.extend("&quot;".encode_utf16()),
+            160 => out.extend("&nbsp;".encode_utf16()),
+            _ => out.push(unit),
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -237,6 +236,13 @@ mod tests {
 
     #[test]
     fn escape_attr_chars() {
-        assert_eq!(escape_attr("a\"b&c"), "a&quot;b&amp;c");
+        let mut out = Vec::new();
+        escape_attr(&mut out, [0xd800, 34, 38, 160, 0xdc00].into_iter());
+        let expected: Vec<_> = [0xd800]
+            .into_iter()
+            .chain("&quot;&amp;&nbsp;".encode_utf16())
+            .chain([0xdc00])
+            .collect();
+        assert_eq!(out, expected);
     }
 }

@@ -56,17 +56,17 @@ pub(crate) fn apply_type_change_value_migration(
         let Ok(live) = dom
             .world()
             .get::<&FormControlState>(node)
-            .map(|s| s.value().into_owned())
+            .map(|s| s.value.clone())
         else {
             return;
         };
         if live.is_empty() {
             return; // step 1 requires a non-empty value
         }
-        dom.set_attribute_without_dispatch(node, "value", &live);
+        dom.set_attribute_without_dispatch(node, "value", live.clone());
         // Reproduce the suppressed value-arm `default_value` mirror.
         if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
-            state.default_value = live.into();
+            state.default_value = live;
         }
         return;
     }
@@ -79,7 +79,7 @@ pub(crate) fn apply_type_change_value_migration(
         // Even buffered SetAttribute writes go through EcsDom::set_attribute
         // and dispatch to the installed reconciler.
         let content = dom
-            .with_attribute(node, "value", |v| v.map(str::to_owned))
+            .with_attribute(node, "value", |v| v.cloned())
             .unwrap_or_default();
         if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) {
             state.set_value_from_content_attr(content);
@@ -148,8 +148,8 @@ mod tests {
         }
         assert!(dom.set_attribute(e, "type", "hidden").did_set); // → default mode
         assert_eq!(
-            dom.with_attribute(e, "value", |v| v.map(str::to_owned)),
-            Some("abc".to_string())
+            dom.with_attribute(e, "value", |v| v.cloned()),
+            Some("abc".into())
         );
         with_fcs(&dom, e, |s| {
             assert_eq!(s.kind, FormControlKind::Hidden);
@@ -164,10 +164,7 @@ mod tests {
     fn tc1_value_to_default_empty_value_is_noop() {
         let (mut dom, e) = setup(&[]); // text, empty value
         assert!(dom.set_attribute(e, "type", "hidden").did_set);
-        assert_eq!(
-            dom.with_attribute(e, "value", |v| v.map(str::to_owned)),
-            None
-        );
+        assert_eq!(dom.with_attribute(e, "value", |v| v.cloned()), None);
     }
 
     /// Step 2 (default → value): adopt the `value` content attribute as the

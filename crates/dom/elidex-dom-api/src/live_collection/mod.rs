@@ -110,7 +110,7 @@ impl LiveCollection {
             return None;
         }
         let matches =
-            |value: Option<&str>| value.is_some_and(|s| s.encode_utf16().eq(key.iter().copied()));
+            |value: Option<&DomString>| value.is_some_and(|s| s.units().eq(key.iter().copied()));
         self.snapshot(dom).iter().copied().find(|&element| {
             dom.with_attribute(element, "id", matches)
                 || (dom.is_html_namespace(element) && dom.with_attribute(element, "name", matches))
@@ -364,7 +364,10 @@ fn populate_selected_options(root: Entity, dom: &EcsDom, out: &mut Vec<Entity>) 
         .world()
         .get::<&Attributes>(root)
         .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
+        .and_then(|a| {
+            a.get("size")
+                .and_then(|s| s.as_scalar()?.parse::<u32>().ok())
+        })
         .filter(|&n| n > 0)
         .unwrap_or(1);
     if display_size > 1 {
@@ -451,15 +454,9 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                     let Some(class_str) = attrs.get("class") else {
                         return false;
                     };
-                    // Iterator-based containment check — re-splits
-                    // `class_str` per needle, but avoids the per-entity
-                    // `Vec<&str>` allocation a `.collect()` would pay
-                    // on every visited descendant.
-                    names.iter().all(|name| {
-                        class_str
-                            .split_ascii_whitespace()
-                            .any(|tok| tok == name.as_str())
-                    })
+                    names
+                        .iter()
+                        .all(|name| class_str.contains_ascii_token(name))
                 }
                 Err(_) => false,
             }
@@ -471,7 +468,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
                 return false;
             }
             match dom.world().get::<&Attributes>(entity) {
-                Ok(attrs) => attrs.get("name") == Some(name.as_str()),
+                Ok(attrs) => attrs.get("name") == Some(name),
                 Err(_) => false,
             }
         }
