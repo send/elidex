@@ -36,6 +36,11 @@ pub(super) fn local<'s>(
 ) -> Option<bool> {
     for (idx, component) in components.iter().enumerate() {
         if rank::shifts_subject(component) {
+            // CSS Shadow 1 §3.2.2–3: in its own shadow tree the host
+            // replaces the root. :host() arguments use the containing tree.
+            if host == Some(entity) {
+                return Some(false);
+            }
             return mode.shift(&components[idx..], entity, dom, host);
         }
         if !match_simple(component, entity, dom, host, mode)? {

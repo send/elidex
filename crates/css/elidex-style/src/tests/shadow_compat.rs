@@ -858,6 +858,38 @@ fn selector_is_shadow_subject_eligibility() {
 }
 
 #[test]
+fn selector_is_shadow_host_stops_combinators() {
+    let cases = [
+        (":is(body > :host)", false),
+        (":is(html :host)", false),
+        (":is(p + :host)", false),
+        (":is(p ~ :host)", false),
+        ("body > :not(:host(.x))", false),
+        (":not(:is(body > :host))", true),
+        (":host(:is(body > *))", true),
+        (":host(:is(p + *))", true),
+    ];
+    let mut mismatches = Vec::new();
+    for (selector, expected) in cases {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let previous = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(body, previous));
+        assert!(dom.append_child(body, host));
+        setup_shadow_with_style(
+            &mut dom,
+            host,
+            &format!("{selector} {{background-color:red}}"),
+        );
+        resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        if (get_style(&dom, host).background_color == CssColor::RED) != expected {
+            mismatches.push(selector);
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+#[test]
 fn selector_is_slot_origin_and_assignment() {
     let (mut dom, _, _, body) = build_simple_dom();
     let host = dom.create_element_ownerless_fixture("div", Attributes::default());
