@@ -35,6 +35,99 @@ fn visits(c: Counts) -> usize {
     c.root + c.total + c.replay + c.independent + c.adjacent + c.general
 }
 
+// The release timing probe uses this same fixture and logs its input key.
+const MIXED: &str = ":nth-child(odd of :nth-last-child(odd of :nth-last-child(odd)))";
+const TYPED: &str = ":nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))";
+const RANK_INPUTS: [(&str, &str); 3] = [("mixed", MIXED), ("typed", TYPED), ("names", TYPED)];
+
+fn rank_input(case: &str, width: usize) -> (EcsDom, Entity, Vec<Entity>) {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let mut parent = doc;
+    for tag in ["html", "body", "div"] {
+        let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        assert!(dom.append_child(parent, node));
+        parent = node;
+    }
+    let nodes: Vec<_> = (1..=width)
+        .map(|i| {
+            let tag = if case == "names" && i % 2 == 0 {
+                "b"
+            } else {
+                "span"
+            };
+            let mut attrs = Attributes::default();
+            attrs.set("class", "hit");
+            let child = dom.create_element_ownerless_fixture(tag, attrs);
+            assert!(dom.append_child(parent, child));
+            child
+        })
+        .collect();
+    (dom, parent, nodes)
+}
+
+fn rank_input_key(case: &str, css: &str, dom: &EcsDom, nodes: &[Entity]) -> String {
+    let m = nodes.len();
+    let mut spans = 0;
+    for (i, &node) in nodes.iter().enumerate() {
+        let span = dom.has_tag(node, "span");
+        assert_eq!(span, case != "names" || i % 2 == 0);
+        assert_eq!(dom.has_tag(node, "b"), !span);
+        spans += usize::from(span);
+    }
+    format!(
+        "{case} m={m} css={css} tags={} span={spans} b={}",
+        if case == "names" {
+            "(span,b)*"
+        } else {
+            "span*"
+        },
+        m - spans
+    )
+}
+
+#[test]
+fn mixed_direction_counts() {
+    for m in [32usize, 64, 128, 256] {
+        for (case, css) in RANK_INPUTS {
+            let (dom, _, nodes) = rank_input(case, m);
+            let key = rank_input_key(case, css, &dom, &nodes);
+            let sel = selector(css);
+            let mut matched = Vec::new();
+            let first = if case == "names" { 3 } else { 2 };
+            let mut roots = 0;
+            let mut totals = 0;
+            for (i, &node) in (1..=m).zip(&nodes) {
+                let (hit, c) = measure(false, || sel.matches(node, &dom));
+                // Each read needs the terminal reverse population. Only
+                // a successful terminal test requests the middle total.
+                let expected = Counts {
+                    root: i,
+                    total: if i < first { m } else { 2 * m },
+                    ..Counts::default()
+                };
+                assert_eq!(c, expected, "{key} subject {i}");
+                roots += c.root;
+                totals += c.total;
+                if hit {
+                    matched.push(i);
+                }
+            }
+            let expected: Vec<_> = (4..=m).step_by(8).collect();
+            assert_eq!(matched, expected, "{key}");
+            if m == 32 {
+                assert_eq!(measure(true, || ids(&dom, &nodes, &sel)).0, expected);
+            }
+            assert_eq!(roots, m * (m + 1) / 2);
+            assert_eq!(totals, m * (2 * m + 1 - first));
+            println!(
+                "COUNTS {key} hits={} root={roots} total={totals} replay=0 independent=0",
+                matched.len()
+            );
+        }
+    }
+}
+
 #[test]
 fn dense_chains() {
     for m in [32, 64, 128, 256] {
@@ -60,15 +153,18 @@ fn dense_chains() {
             let far = if name == NAMES[0] { m - 1 } else { 0 };
             assert_eq!(measure(false, || sel.matches(nodes[far], &dom)).1.root, m);
         }
-        for css in [
-            ":nth-child(odd of :nth-last-child(odd of :nth-last-of-type(odd)))",
-            ":nth-last-child(odd of :nth-child(even of :nth-of-type(odd)))",
-            ":nth-child(odd of :first-of-type)",
-            ":nth-child(odd of :last-of-type)",
-            ":nth-child(odd of :only-of-type)",
+        for (css, expected) in [
+            (
+                ":nth-last-child(odd of :nth-child(even of :nth-of-type(odd)))",
+                (7..=m).step_by(8).collect(),
+            ),
+            (":nth-child(odd of :first-of-type)", vec![1]),
+            (":nth-child(odd of :last-of-type)", vec![m]),
+            (":nth-child(odd of :only-of-type)", vec![]),
         ] {
             let sel = selector(css);
             let (actual, c) = measure(false, || ids(&dom, &nodes, &sel));
+            assert_eq!(actual, expected, "{css} at {m}");
             if m == 32 {
                 assert_eq!(actual, measure(true, || ids(&dom, &nodes, &sel)).0);
             }

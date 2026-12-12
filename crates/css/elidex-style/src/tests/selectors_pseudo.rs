@@ -642,3 +642,73 @@ fn child_positions_use_maximum_filter_specificity_once() {
         }
     }
 }
+#[test]
+fn child_positions_parent_search_positive_control() {
+    let css = ":nth-child(odd of :nth-child(257) ~ div > span + span)";
+    for width in [32usize, 64, 128, 256] {
+        let (mut dom, _, _, body) = build_simple_dom();
+        let mut parent = body;
+        for _ in 0..width {
+            parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.append_child(body, parent));
+        }
+        let nodes: Vec<_> = (0..width)
+            .map(|_| {
+                let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+                assert!(dom.append_child(parent, span));
+                span
+            })
+            .collect();
+        let sheet = parse_stylesheet(&format!("div > span{css} {{color:red}}"), Origin::Author);
+        let size = Size::new(800., 600.);
+        let colors = |dom: &EcsDom| {
+            nodes
+                .iter()
+                .map(|&node| get_style(dom, node).color)
+                .collect::<Vec<_>>()
+        };
+        resolve_styles(&mut dom, &[&sheet], size);
+        let initial = colors(&dom);
+        assert!(!initial.contains(&CssColor::RED));
+
+        // Keep the sheet and span identities. Make the parent the 258th
+        // element so that the 257th div precedes it.
+        let mut added = Vec::new();
+        for _ in width..258 {
+            let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+            assert!(dom.insert_before(body, div, parent));
+            added.push(div);
+        }
+        resolve_styles(&mut dom, &[&sheet], size);
+        let positive = colors(&dom);
+        for (i, &color) in positive.iter().enumerate() {
+            assert_eq!(
+                color,
+                if i % 2 == 1 {
+                    CssColor::RED
+                } else {
+                    initial[i]
+                },
+                "width {width} index {i}"
+            );
+        }
+        for div in added {
+            assert!(dom.remove_child(body, div));
+        }
+        resolve_styles(&mut dom, &[&sheet], size);
+        let restored = colors(&dom);
+        assert_eq!(restored, initial);
+        let red = |values: &[CssColor]| {
+            values
+                .iter()
+                .filter(|&&color| color == CssColor::RED)
+                .count()
+        };
+        println!(
+            "CONTROL m={width} css={css} spans={width} parent={width}/258/{width} red={}/{}/{}",
+            red(&initial),
+            red(&positive),
+            red(&restored)
+        );
+    }
+}
