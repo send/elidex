@@ -121,14 +121,11 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
 }
 
 /// HTML §4.10.5.1.13 continuous Range correction: when a **grid-affecting**
-/// attribute changes (`min`/`max`/`step`, or the `value` content attribute
-/// when it supplies the step base under HTML §4.10.5.3.8), a
-/// Range control "must" re-clamp/snap its value.  This is stated
-/// unconditionally (NOT part of the value-sanitization trigger set, and NOT
-/// gated on the dirty flag — a slider cannot represent an out-of-range /
-/// off-grid value).  A no-op for every other kind: number/date/time KEEP an
-/// out-of-range value for their constraint validation to report (number's
-/// step rounding is only a "may").
+/// Recheck Range bounds and step alignment when constraints or the
+/// step base change, even for a dirty value. HTML §4.10.5.1.13 requires
+/// correction on a step mismatch if an eligible aligned value exists.
+/// The shared tolerance can mask a mismatch (#11-input-number-decimal-precision).
+/// Other kinds retain their values for validation here.
 fn recorrect_range(fcs: &mut FormControlState) {
     if fcs.kind == FormControlKind::Range {
         fcs.settle_value();

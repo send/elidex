@@ -124,19 +124,11 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_text_constraints(&mut validity, state);
             check_url_type(&mut validity, state);
         }
-        // The numeric Number state and the five date/time value-mode states
-        // (date, datetime-local, time, week, month) share ONE
-        // constraint-validation algorithm — they differ only in the per-type
-        // "convert a string to a number" hidden inside the canonical helpers,
-        // so they converge onto a single arm (One-issue-one-way) rather than
-        // two arms kept in sync.  Each check reads the value through the
-        // canonical `convert_value_to_number` / `minimum` / `maximum` /
-        // `allowed_value_step` / `step_base` / `is_step_aligned` helpers —
-        // the same grid `apply_step` (§4.10.5.4) snaps to, so a value
-        // `stepUp` produces can never report `stepMismatch` (one tolerance,
-        // one grid).  Bits: `valueMissing` §4.10.5.3.4, `badInput`
-        // §4.10.21.1, `rangeUnderflow`/`rangeOverflow` §4.10.5.3.7,
-        // `stepMismatch` §4.10.5.3.8.
+        // Number and the five date/time states use the same checks with
+        // type-specific numeric conversions. Validation tests the stored
+        // value. It shares the step base and alignment predicate with
+        // apply_step, including the precision defect described in check_step
+        // (#11-input-number-decimal-precision).
         FormControlKind::Number
         | FormControlKind::Date
         | FormControlKind::DatetimeLocal
@@ -152,20 +144,9 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_required_checked(&mut validity, state);
         }
         FormControlKind::Range => {
-            // Range has no `required` (it always has a value, defaulting to the
-            // midpoint) and no `badInput` (its slider UI cannot describe a
-            // non-float — HTML §4.10.5.1.13).  But `rangeUnderflow` /
-            // `rangeOverflow` / `stepMismatch` ARE evaluated on the stored
-            // value: the spec's structural conformance for range comes from the
-            // UA *correcting* the value (clamp to [min,max], snap to step) via
-            // value sanitization, now wired at the write layer
-            // ([`crate::input::sanitize_value`]).  Validity is still computed
-            // *honestly on the actual stored value* rather than assuming the
-            // clamp — a stored out-of-range value no longer occurs through the
-            // sanitized write paths, but assuming it can't (reporting `valid`
-            // for a hypothetical stored `value=150`) would be a read of
-            // unmodelled lifecycle state, and inconsistent with how the numeric
-            // and date/time states surface a non-conforming value.
+            // Range writes attempt to correct underflow, overflow and step
+            // mismatch (HTML §4.10.5.1.13). Check the stored value against
+            // the bounds and step grid without repeating those corrections.
             check_range(&mut validity, state);
             check_step(&mut validity, state);
         }

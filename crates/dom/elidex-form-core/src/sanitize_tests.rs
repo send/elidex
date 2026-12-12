@@ -147,9 +147,9 @@ fn sanitize_time_keeps_valid_verbatim_no_normalization() {
 
 #[test]
 fn sanitize_range_invalid_default_then_snaps() {
-    // §4.10.5.1.13: an invalid value → default (midpoint), which itself
-    // is then subject to the step-mismatch rule.  Spec worked example:
-    // min=0 max=100 step=20 value=<invalid> → default 50 → snap → 60.
+    // Adapt the HTML §4.10.5.1.13 example by starting with invalid input.
+    // The default is 50, the same value the example supplies explicitly.
+    // Steps of 20 from zero put it halfway between 40 and 60.
     let mut s = FormControlState {
         kind: FormControlKind::Range,
         value: "abc".into(),
