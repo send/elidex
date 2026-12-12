@@ -258,7 +258,7 @@ fn adjust_ranges_for_split_text_migrates_past_offset() {
 
 #[test]
 fn adjust_ranges_for_normalize_merge_migrates_merged_child() {
-    // DOM §4.4 normalize() steps 6.1–6.2: a boundary on merged_child at off moves to
+    // DOM §4.4 normalize() steps 6–7: a boundary on merged_child at off moves to
     // (prev, prev_old_len + off). prev_old_len = 5 ("hello").
     let mut dom = EcsDom::new();
     let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
