@@ -248,6 +248,41 @@ fn match_attr_substring() {
 // --- M3-3: Structural pseudo-class matching tests ---
 
 #[test]
+fn child_index_across_attachment_and_removal() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let target = elem(&mut dom, "span");
+    let other = elem(&mut dom, "em");
+    let text = dom.create_text_ownerless_fixture("text");
+    let comment = dom.create_comment_ownerless_fixture("comment");
+    let selectors =
+        [":first-child", ":last-child", ":only-child"].map(|name| parse_sel(name).unwrap());
+    let indices = |node, dom: &EcsDom| selectors.each_ref().map(|sel| sel.matches(node, dom));
+
+    assert_eq!(
+        indices(target, &dom),
+        [true; 3],
+        "parentless: first, last, only"
+    );
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, text));
+    assert!(dom.append_child(parent, target));
+    assert!(dom.append_child(parent, comment));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, other));
+    assert_eq!(indices(target, &dom), [true, false, false]);
+    assert_eq!(indices(other, &dom), [false, true, false]);
+    assert!(dom.remove_child(parent, target));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(other, &dom), [true; 3]);
+}
+
+#[test]
 fn match_first_child() {
     let mut dom = EcsDom::new();
     let parent = elem(&mut dom, "ul");
