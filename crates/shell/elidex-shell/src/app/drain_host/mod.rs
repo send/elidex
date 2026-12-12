@@ -481,7 +481,7 @@ impl App {
     /// at `/b`, `history.back(); history.back();` whose first `popstate` sets
     /// `location.href` leaves for that URL resolved against `base`, and the
     /// resulting push truncates the forward entries. WHATWG HTML §7.4.2.2
-    /// *Beginning navigation* step 19 would drop it — the assign ran inside *apply
+    /// *Beginning navigation* step 20 would drop it — the assign ran inside *apply
     /// the history step*, where *ongoing navigation* is "traversal".
     ///
     /// This is the OTHER side of the same divergence the paragraph below states —
@@ -500,17 +500,17 @@ impl App {
         //
         // Phase 1c suppresses the own-context navigation whenever a `Traversal` step is
         // QUEUED. That is a deliberate **divergence** from WHATWG HTML §7.4.2.2
-        // *Beginning navigation* step 19, not an application of it (webref-verified
-        // 2026-07-26; slot `#11-nav-supersede-window-vs-ongoing-navigation`, and the
+        // *Beginning navigation* step 20, not an application of it (webref-verified
+        // 2026-12-13; slot `#11-nav-supersede-window-vs-ongoing-navigation`, and the
         // full statement lives on the `DrainHost::handle_navigation` contract in
-        // `elidex-navigation`). Step 19's gate — *ongoing navigation* == "traversal"
+        // `elidex-navigation`). Step 20's gate — *ongoing navigation* == "traversal"
         // (§7.4.2.5 *Aborting navigation*: "a navigation ID, "traversal", or null,
         // initially null") — is evaluated when `navigate` RUNS, and only §7.4.6.1
         // *Updating the traversable* step 8.4 ever sets that value, inside the APPLY
         // (three sites reset it to null, each noting "This allows new navigations of
         // navigable to start, whereas during the traversal they were blocked").
         // §7.4.3's enqueue sets nothing. So a `location.*` issued before the apply is
-        // NEVER step-19-ignored, however the queued traversal later resolves —
+        // NEVER step-20-ignored, however the queued traversal later resolves —
         // elidex's window is a strict superset of the spec's. (That containment is a
         // property of TODAY's synchronous, non-yielding apply and is not permanent —
         // see the `DrainHost::handle_navigation` contract for why the planned

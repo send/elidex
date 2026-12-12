@@ -112,7 +112,7 @@ pub enum HistoryAction {
 
 /// A minimal serialized `history.state` placeholder. 5b (synchronous fragment
 /// navigation) never carries a value — a fragment nav's popstate state is always
-/// `null` (WHATWG HTML §7.4.2.3.3 *navigate to a fragment* step 11.1 "Set
+/// `null` (WHATWG HTML §7.4.2.3.3 *navigate to a fragment* step 12.1 for push: "Set
 /// history's state to null"). S5-5c (traversal) fills in the real
 /// `StructuredSerializeForStorage` form the engine `StructuredDeserialize`s.
 pub type SerializedState = Vec<u8>;

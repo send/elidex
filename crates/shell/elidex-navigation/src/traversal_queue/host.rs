@@ -11,7 +11,7 @@
 //! [`DrainHost::classify_traversal`] (the §7.4.3 sub-steps 4.1–4.4 issue-time
 //! hoist, half of a coupled pair) and [`DrainHost::handle_navigation`]
 //! (suppression from *enqueue* time, a deliberate divergence from §7.4.2.2
-//! step 19). Both are engine-wide and pre-existing, so a reader reaches them from
+//! step 20). Both are engine-wide and pre-existing, so a reader reaches them from
 //! the contract, not from one shell's copy of the predicate.
 //!
 //! These are **not** the substrate's only divergences: a third is a property of the
@@ -218,11 +218,11 @@ pub trait DrainHost {
     /// deferred nav).
     ///
     /// **Spec basis — this is a deliberate DIVERGENCE, NOT an application of
-    /// §7.4.2.2 step 19** (webref-verified 2026-07-26; slot
+    /// §7.4.2.2 step 20** (webref-verified 2026-12-13; slot
     /// `#11-nav-supersede-window-vs-ongoing-navigation`). Earlier revisions of this
-    /// contract cited step 19's *"Any attempts to navigate a navigable that is
+    /// contract cited step 20's *"Any attempts to navigate a navigable that is
     /// currently traversing are ignored"* as the rule being implemented. It is not.
-    /// Step 19 gates on *ongoing navigation* == `"traversal"` **evaluated at the
+    /// Step 20 gates on *ongoing navigation* == `"traversal"` **evaluated at the
     /// moment `navigate` runs**, and the ONLY thing that sets that value is §7.4.6.1
     /// *Updating the traversable* **step 8.4** (*"Set the ongoing navigation for
     /// navigable to "traversal"."*), inside the APPLY; three sites reset it to null
@@ -247,7 +247,7 @@ pub trait DrainHost {
     /// unbroken from enqueue through the apply, so it contains the spec's
     /// during-the-apply window. Under the planned task-queued apply
     /// (`#11-session-history-task-queue-model`) the apply may yield — a nav issued
-    /// *during* a yielded apply would be step-19-ignored by the spec while elidex,
+    /// *during* a yielded apply would be step-20-ignored by the spec while elidex,
     /// which re-derives `suppress` per drain from
     /// [`has_pending_traversal`](TraversalQueue::has_pending_traversal) `||`
     /// [`is_applying`](TraversalQueue::is_applying), may or may not still be

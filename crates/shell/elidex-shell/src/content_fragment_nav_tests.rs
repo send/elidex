@@ -102,7 +102,7 @@ fn fragment_nav_no_refetch_pushes_one_entry() {
 }
 
 /// A same-document navigation to the URL the active entry ALREADY has (including
-/// the fragment) REPLACES rather than pushes (WHATWG HTML §7.4.2.2 step 13 auto
+/// the fragment) REPLACES rather than pushes (WHATWG HTML §7.4.2.2 step 14.1 auto
 /// history-handling / §7.4.2.3.3 step 7), so `location.href = location.href` or
 /// re-clicking the current `#id` does NOT grow `history.length`.
 #[test]

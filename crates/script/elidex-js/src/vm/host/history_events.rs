@@ -85,7 +85,7 @@ impl VmInner {
             let state = reconstruct_history_state(self, state_opt);
             // Step 6.3: restore `history.state` to the reconstructed value
             // BEFORE firing popstate — a fragment nav resets it to null
-            // (§7.4.2.3.3 step 11.1 "Set history's state to null"), so a
+            // (§7.4.2.3.3 step 12.1 for push: "Set history's state to null"), so a
             // synchronous popstate handler reads a `history.state` consistent
             // with the event's `state`. Without this, `history.state` keeps the
             // stale pre-nav `pushState` value while `popstate.state` is null.

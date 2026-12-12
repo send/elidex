@@ -98,16 +98,16 @@ fn phase_sep_pushstate_then_back_orders_across_task_boundary() {
 /// orders** under the spec too: `/b` is cross-document here, so it is still in
 /// flight when the queued traversal's apply sets *ongoing navigation* to
 /// "traversal" (§7.4.6.1 *Updating the traversable* step 8.4). The step that then
-/// abandons it is §7.4.2.2 **step 24.2** (*"if navigable's ongoing navigation is no
-/// longer navigationId … Abort these steps"*) — step 20's note *describes* that
+/// abandons it is §7.4.2.2 **step 25.2** (*"if navigable's ongoing navigation is no
+/// longer navigationId … Abort these steps"*) — step 21's note *describes* that
 /// effect but is not the operative step. Uses a same-document back() so Phase 2
 /// applies in the harness.
 ///
-/// **Not a §7.4.2.2 step-19 derivation** (webref-verified 2026-07-26; slot
-/// `#11-nav-supersede-window-vs-ongoing-navigation`). Step 19 gates on *ongoing
+/// **Not a §7.4.2.2 step-20 derivation** (webref-verified 2026-12-13; slot
+/// `#11-nav-supersede-window-vs-ongoing-navigation`). Step 20 gates on *ongoing
 /// navigation* == "traversal" **at the moment `navigate` runs**, and only the
 /// step-8.4 APPLY sets that — §7.4.3's enqueue sets nothing — so neither order's
-/// `location.*` is step-19-ignored. What elidex does differently is discard `/b`
+/// `location.*` is step-20-ignored. What elidex does differently is discard `/b`
 /// at Phase 1c so it never starts at all (no fetch, no flash), an enqueue-time
 /// window that is a strict superset of the spec's during-the-apply one.
 ///

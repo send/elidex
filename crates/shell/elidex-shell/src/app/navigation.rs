@@ -12,7 +12,7 @@ use super::InteractiveState;
 enum AppSameDocStep {
     /// A fresh fragment navigation (WHATWG HTML §7.4.2.3.3): push/replace per the
     /// nav-type (or replace for a URL equal to the active entry's, §7.4.2.2 step
-    /// 13); popstate `state = null`; scroll resolved from the target fragment.
+    /// 14.1); popstate `state = null`; scroll resolved from the target fragment.
     FragmentNav(NavigationType),
     /// A same-document traversal (§7.4.6.2 step 6.4): commit the cursor to the
     /// peeked target; popstate `state` = the target entry's serialized state (the
@@ -139,8 +139,8 @@ impl App {
             .set_current_url(Some(target.clone()));
         // Move the session-history cursor. A FRESH fragment nav to the URL the
         // active entry ALREADY has (incl. fragment) REPLACES it regardless of
-        // nav-type — §7.4.2.2 step 13 resolves `historyHandling` to "replace" for
-        // an equal URL (so re-navigating to the current `#id` does not grow
+        // nav-type — §7.4.2.2 step 14.1 resolves `historyHandling` to "replace" for
+        // an equal URL here (so re-navigating to the current `#id` does not grow
         // `history.length`); otherwise honor push-vs-replace (`Reload` is excluded
         // by the caller — fail loud). A TRAVERSAL commits the peeked target entry.
         match &step {
@@ -170,8 +170,8 @@ impl App {
                         }
                     }
                 }
-                // A fragment navigation sets `history.state` to null (§7.4.2.3.3 step
-                // 11.1 — the popstate below fires `Some(None)`); a same-URL replace
+                // A fragment push sets `history.state` to null (§7.4.2.3.3 step
+                // 12.1 — the popstate below fires `Some(None)`); a same-URL replace
                 // would keep the prior `pushState`'d state, so clear it (F4).
                 interactive.nav_controller.set_current_state(None);
             }
@@ -207,7 +207,7 @@ impl App {
                 scroll_position, ..
             } => scroll_position.map(crate::content::scroll::scroll_offset_from_position),
         };
-        // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 14): restore
+        // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 15): restore
         // `history.state` then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a
         // synchronous popstate handler observes the PRE-scroll position. popstate
         // is state-AGNOSTIC (fires whenever the entry changed): a fragment nav
@@ -226,7 +226,7 @@ impl App {
                 popstate_state: Some(popstate_state),
                 hashchange: None,
             });
-        // step 6.4.4 / §7.4.2.3.3 step 15: scroll.
+        // step 6.4.4 / §7.4.2.3.3 step 16: scroll.
         if let Some(offset) = offset {
             interactive.pipeline.scroll_offset = offset;
         }

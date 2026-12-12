@@ -390,8 +390,8 @@ pub(super) fn handle_navigate(
 /// (One-issue-one-way).
 enum SameDocStep {
     /// A fresh fragment navigation: push the entry (or replace it for a URL equal
-    /// to the active entry's, §7.4.2.2 step 13); popstate `state = null`
-    /// (§7.4.2.3.3 step 11.1); scroll resolved from the target fragment against
+    /// to the active entry's, §7.4.2.2 step 14.1); popstate `state = null`
+    /// (§7.4.2.3.3 step 12.1 for push); scroll resolved from the target fragment against
     /// the live (un-rebuilt) layout (§7.4.6.4).
     FragmentNav,
     /// A same-document traversal (`back`/`forward`/`go`): commit the cursor to the
@@ -432,8 +432,8 @@ fn same_document_step(
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
     // Move the session-history cursor. A FRESH fragment nav to the URL the active
-    // entry ALREADY has (including the fragment) REPLACES it — §7.4.2.2 step 13
-    // resolves `historyHandling` to "replace" for an equal URL, so
+    // entry ALREADY has (including the fragment) REPLACES it — §7.4.2.2 step 14.1
+    // resolves `historyHandling` to "replace" for an equal URL here, so
     // `location.href = location.href` / re-clicking the current `#id` does not
     // grow `history.length`; a changed/added fragment pushes. A TRAVERSAL commits
     // the already-existing peeked target entry (`commit_index`) — no push/replace.
@@ -447,8 +447,8 @@ fn same_document_step(
             } else {
                 state.nav_controller.push_same_document(target.clone());
             }
-            // A fragment navigation sets `history.state` to null (§7.4.2.3.3 step
-            // 11.1 — the popstate below fires `Some(None)`), so the entry must carry
+            // A fragment push sets `history.state` to null (§7.4.2.3.3 step
+            // 12.1 — the popstate below fires `Some(None)`), so the entry must carry
             // NO classic state. A push already reset it, but a replace (a same-URL
             // re-nav) would keep the prior `pushState`'d entry's state — clear it so
             // a later reload/traversal restores null, not the stale value (F4).
@@ -484,7 +484,7 @@ fn same_document_step(
             scroll_position, ..
         } => scroll_position.map(super::scroll::scroll_offset_from_position),
     };
-    // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 14): restore `history.state`
+    // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 15): restore `history.state`
     // then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a synchronous popstate
     // handler must observe the PRE-scroll scroll position (`window.scrollY`).
     // popstate is state-AGNOSTIC (fires whenever the entry changed, §4.5): a
@@ -504,7 +504,7 @@ fn same_document_step(
             popstate_state: Some(popstate_state),
             hashchange: None,
         });
-    // scroll (§7.4.6.2 step 6.4.4 / §7.4.2.3.3 step 15) through the post-layout
+    // scroll (§7.4.6.2 step 6.4.4 / §7.4.2.3.3 step 16) through the post-layout
     // `re_render` seam — set the resolved offset on `viewport_scroll`, then
     // `re_render` applies + clamps it against the content size, echoes
     // `scrollX`/`scrollY` + the document-root `ScrollState`, flushes any popstate

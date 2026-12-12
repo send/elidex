@@ -342,7 +342,7 @@ fn traversal_restores_pushed_state_round_trip() {
 fn fragment_nav_popstate_resets_history_state_to_null() {
     // A fragment nav fires popstate with state=null AND must reset the persistent
     // `history.state` getter to null (§7.4.6.2 step 6.3 "restore the history
-    // object's state" before step 6.4.3 fire; §7.4.2.3.3 step 11.1 "Set history's
+    // object's state" before step 6.4.3 fire; §7.4.2.3.3 step 12.1 for push: "Set history's
     // state to null"). Regression pin: without the restore, popstate.state is null
     // but `history.state` keeps the stale pre-nav `pushState` value.
     setup_bound_vm!(vm, session, dom, doc);
