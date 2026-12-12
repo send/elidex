@@ -125,6 +125,9 @@ fn element_steps_apply_at_active_start_after_backwards_fill() {
     }
 }
 
+#[path = "matrix_endpoint_tests.rs"]
+mod matrix_endpoint_tests;
+
 #[test]
 fn integer_transport_adjacent_transitions() {
     let mut p = build_pipeline_interactive("<div></div>", "div {order:16777216;z-index:16777216;transition:all 1s linear} .to {order:16777217;z-index:16777217}");

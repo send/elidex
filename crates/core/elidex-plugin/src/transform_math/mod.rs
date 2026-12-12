@@ -7,6 +7,9 @@
 pub mod affine;
 pub mod decompose;
 pub mod mat4;
+mod matrix_pair;
+mod rank;
+pub use matrix_pair::MatrixPair;
 
 mod tests;
 

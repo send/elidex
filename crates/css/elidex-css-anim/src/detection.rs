@@ -27,6 +27,9 @@ pub struct DetectedTransition {
 
 /// CSS Transitions 1 §3: normal transitions require a transitionable pair.
 pub(crate) fn transitionable_pair(property: &str, before: &CssValue, after: &CssValue) -> bool {
+    if property == "transform" {
+        return crate::interpolate::transform_transitionable(before, after);
+    }
     property != "z-index"
         || matches!(
             (before, after),

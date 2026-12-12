@@ -4,7 +4,7 @@
 //! properties (CSS Transitions Level 1 §4).
 
 use elidex_plugin::transform_math::{
-    decompose_2d, interpolate_decomposed, project_to_2d, recompose_2d, IDENTITY_4X4,
+    decompose_2d, interpolate_decomposed, project_to_2d, recompose_2d, MatrixPair, IDENTITY_4X4,
 };
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
 
@@ -251,11 +251,11 @@ pub fn is_animatable(property: &str) -> bool {
 
 /// Interpolate two transform function lists.
 ///
-/// CSS Transforms L1 §9:
-/// 1. If both lists have the same length and matching function types,
-///    interpolate each function's numeric parameters individually.
-/// 2. Otherwise, convert both to 2D matrices, decompose, interpolate
-///    decomposed values, and recompose.
+/// CSS Transforms 2 §14 combines explicit matrix functions through matrix
+/// decomposition. A non-invertible endpoint makes the property pair discrete
+/// (CSS Transforms 1 §11). Other matching functions interpolate by parameter.
+/// Incompatible lists currently use whole-list 2D projection. The list-pairing
+/// plan (PR 3) owns §9's compatible prefix and unprojected matrix suffix.
 fn interpolate_transform_lists(
     from: &[TransformFunction],
     to: &[TransformFunction],
@@ -265,7 +265,22 @@ fn interpolate_transform_lists(
     if from.len() == to.len() && functions_match(from, to) {
         let mut result = Vec::with_capacity(from.len());
         for (a, b) in from.iter().zip(to.iter()) {
-            result.push(interpolate_function(a, b, t));
+            if explicit_matrix(a) && explicit_matrix(b) {
+                let Some(pair) = MatrixPair::new(a, b) else {
+                    return Some(CssValue::TransformList(
+                        if t < 0.5 { from } else { to }.to_vec(),
+                    ));
+                };
+                result.push(if t == 0.0 {
+                    a.clone()
+                } else if t == 1.0 {
+                    b.clone()
+                } else {
+                    pair.sample(t)
+                });
+            } else {
+                result.push(interpolate_function(a, b, t));
+            }
         }
         return Some(CssValue::TransformList(result));
     }
@@ -275,6 +290,14 @@ fn interpolate_transform_lists(
     let to_affine = functions_to_affine(to);
     let from_d = decompose_2d(from_affine)?;
     let to_d = decompose_2d(to_affine)?;
+    // Preserve authored endpoints. In this matrix fallback, an empty list
+    // contributes the identity matrix throughout the active interpolation.
+    if t == 0.0 && !from.is_empty() {
+        return Some(CssValue::TransformList(from.to_vec()));
+    }
+    if t == 1.0 && !to.is_empty() {
+        return Some(CssValue::TransformList(to.to_vec()));
+    }
     let mid = interpolate_decomposed(&from_d, &to_d, t);
     let m = recompose_2d(&mid);
     Some(CssValue::TransformList(vec![TransformFunction::Matrix(m)]))
@@ -282,9 +305,28 @@ fn interpolate_transform_lists(
 
 /// Check if two transform lists have matching function types (same variant in same order).
 fn functions_match(a: &[TransformFunction], b: &[TransformFunction]) -> bool {
-    a.iter()
-        .zip(b.iter())
-        .all(|(fa, fb)| std::mem::discriminant(fa) == std::mem::discriminant(fb))
+    a.iter().zip(b.iter()).all(|(fa, fb)| {
+        std::mem::discriminant(fa) == std::mem::discriminant(fb)
+            || (explicit_matrix(fa) && explicit_matrix(fb))
+    })
+}
+
+fn explicit_matrix(f: &TransformFunction) -> bool {
+    matches!(
+        f,
+        TransformFunction::Matrix(_) | TransformFunction::Matrix3d(_)
+    )
+}
+
+pub(crate) fn transform_transitionable(before: &CssValue, after: &CssValue) -> bool {
+    let (CssValue::TransformList(a), CssValue::TransformList(b)) = (before, after) else {
+        return true;
+    };
+    a.len() != b.len()
+        || !functions_match(a, b)
+        || a.iter()
+            .zip(b)
+            .all(|(x, y)| !explicit_matrix(x) || MatrixPair::new(x, y).is_some())
 }
 
 /// Convert a transform function list to a 2D affine matrix.
@@ -381,24 +423,6 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
         }
-        // CSS Transforms 2 §14 routes both matrix() and matrix3d() through
-        // matrix decomposition, interpolation and recomposition. The two loops
-        // below blend coefficients directly, which can shrink a rotating basis.
-        // #11-css-transform-matrix-rotation-interpolation tracks both cases.
-        (TransformFunction::Matrix(am), TransformFunction::Matrix(bm)) => {
-            let mut m = [0.0; 6];
-            for i in 0..6 {
-                m[i] = weighted_sum(am[i], bm[i], t);
-            }
-            TransformFunction::Matrix(m)
-        }
-        (TransformFunction::Matrix3d(am), TransformFunction::Matrix3d(bm)) => {
-            let mut m = [0.0; 16];
-            for i in 0..16 {
-                m[i] = weighted_sum(am[i], bm[i], t);
-            }
-            TransformFunction::Matrix3d(m)
-        }
         (TransformFunction::PerspectiveFunc(ad), TransformFunction::PerspectiveFunc(bd)) => {
             TransformFunction::PerspectiveFunc(lerp(*ad, *bd, t))
         }
@@ -447,6 +471,24 @@ mod tests {
     use elidex_plugin::LengthUnit;
 
     #[test]
+    fn explicit_matrix_quarter_turn_preserves_unit_length_at_midpoint() {
+        let start = CssValue::TransformList(vec![TransformFunction::Matrix(
+            elidex_plugin::transform_math::IDENTITY,
+        )]);
+        let end = CssValue::TransformList(vec![TransformFunction::Matrix([
+            0.0, 1.0, -1.0, 0.0, 0.0, 0.0,
+        ])]);
+        let Some(CssValue::TransformList(sample)) = interpolate(&start, &end, 0.5, "transform")
+        else {
+            panic!("expected a transform list");
+        };
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+        let expected = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((matrix[0] - expected).abs() < 1e-12);
+        assert!((matrix[1] - expected).abs() < 1e-12);
+    }
+
+    #[test]
     fn weighted_angle_in_matching_rotate3d() {
         let rotation = |angle| TransformFunction::Rotate3d(0.0, 0.0, 1.0, angle);
         let TransformFunction::Rotate3d(x, y, z, angle) = interpolate_function(
@@ -467,8 +509,8 @@ mod tests {
             let end = translation(2.0_f64.powi(-54));
             let expected = translation(3.0 * 2.0_f64.powi(-54));
             assert_eq!(
-                interpolate_function(&start, &end, 1.0_f64.next_down()),
-                expected
+                interpolate_transform_lists(&[start], &[end], 1.0_f64.next_down()),
+                Some(CssValue::TransformList(vec![expected]))
             );
         };
         check(|x| {

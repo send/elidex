@@ -2207,6 +2207,7 @@ dependencies = [
  "bitflags 2.13.2",
  "crossbeam-channel",
  "cssparser",
+ "num-bigint",
  "url",
 ]
 
