@@ -86,6 +86,8 @@ fn customelements_global_installed() {
     assert_eq!(out, "yes");
 }
 
+// Current VM limitation. HTML §4.13.4 requires a new scoped registry
+// (`#11-shadow-scoped-custom-element-registry`).
 #[test]
 fn customelements_registry_constructor_throws() {
     let err = run_throws("new CustomElementRegistry();");
