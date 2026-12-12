@@ -263,8 +263,13 @@ fn typed_positions_count_beyond_ten_thousand() {
         let child = elem(&mut dom, "span");
         assert!(dom.append_child(parent, child));
     }
+    // Exercise both position families on the same wide list.
     let first = dom.first_element_child(parent).unwrap();
     let last = dom.last_element_child(parent).unwrap();
+    for (name, node) in [("nth-child", last), ("nth-last-child", first)] {
+        assert!(selector(&format!(":{name}(10002 of span)")).matches(node, &dom));
+        assert!(!selector(&format!(":{name}(10003)")).matches(node, &dom));
+    }
     for (name, node) in FUNCTIONS.into_iter().zip([last, first]) {
         assert!(selector(&format!(":{name}(10002)")).matches(node, &dom));
         assert!(!selector(&format!(":{name}(10003)")).matches(node, &dom));

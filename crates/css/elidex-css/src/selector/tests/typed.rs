@@ -26,7 +26,25 @@ fn check(dom: &EcsDom, selectors: &[Selector; 3], cases: &[(Entity, [bool; 3])])
     .map(|css| parse_selector_from_str(css).unwrap().remove(0));
     let seconds = [":nth-of-type(2)", ":nth-last-of-type(2)"]
         .map(|css| parse_selector_from_str(css).unwrap().remove(0));
+    let child_pairs = [
+        (":first-child", ":nth-child(1)"),
+        (":last-child", ":nth-last-child(1)"),
+        (":only-child", ":nth-child(1):nth-last-child(1)"),
+    ]
+    .map(|(endpoint, position)| {
+        (
+            parse_list(endpoint).unwrap().remove(0),
+            parse_list(position).unwrap().remove(0),
+        )
+    });
     for &(node, expected) in cases {
+        for (endpoint, position) in &child_pairs {
+            assert_eq!(
+                endpoint.matches(node, dom),
+                position.matches(node, dom),
+                "{node:?} {position:?}"
+            );
+        }
         let actual = selectors.each_ref().map(|s| s.matches(node, dom));
         assert_eq!(actual, expected, "{node:?} {ENDPOINTS:?}");
         assert_eq!(

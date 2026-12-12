@@ -15,6 +15,8 @@
 
 #![cfg(feature = "engine")]
 
+mod child_positions;
+
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
 use elidex_script_session::SessionCore;
 
