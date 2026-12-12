@@ -1437,8 +1437,8 @@ pub enum ObjectKind {
     ///
     /// GC contract: payload-free. The singleton is rooted via
     /// `VmInner::custom_element_registry_instance` (mark-roots step).
-    /// The wrapper survives both unbind and document teardown because
-    /// the global data property retains it. Custom element
+    /// The VM keeps this root across unbind and document teardown,
+    /// even if script deletes `globalThis.customElements`. Custom element
     /// constructor + `whenDefined` resolver `ObjectId`s live on
     /// `HostData` and are rooted separately via that path.
     #[cfg(feature = "engine")]
