@@ -6,6 +6,7 @@ use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
 
 mod matching;
 mod parse;
+mod positions;
 mod specificity;
 mod typed;
 

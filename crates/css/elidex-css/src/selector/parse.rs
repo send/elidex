@@ -2,7 +2,10 @@
 
 use cssparser::{Parser, Token};
 
-use super::types::{AttributeMatcher, PseudoClass, PseudoElement, SelectorComponent, Specificity};
+use super::types::{
+    AnPlusB, AttributeMatcher, NthDirection, PseudoClass, PseudoElement, SelectorComponent,
+    Specificity,
+};
 use super::Selector;
 
 /// Maximum number of components in a single selector to prevent abuse via
@@ -380,7 +383,7 @@ fn parse_pseudo(
         return Ok(());
     }
 
-    // Try functional pseudo-classes: `:not()`, `:host()`.
+    // Try functional pseudo-classes.
     // :not() cannot be nested (CSS Selectors L3 §4.3.6), but :host() is
     // allowed inside :not() (CSS Selectors L4 §4.3).
     let parsed_functional = input
@@ -417,6 +420,20 @@ fn parse_pseudo(
                         )
                     })
                     .map_err(|_: cssparser::ParseError<'_, ()>| ()),
+                Token::Function(ref name) => {
+                    let direction = if name.eq_ignore_ascii_case("nth-of-type") {
+                        NthDirection::FromStart
+                    } else if name.eq_ignore_ascii_case("nth-last-of-type") {
+                        NthDirection::FromEnd
+                    } else {
+                        return Err(());
+                    };
+                    // Typed positions require the formula to exhaust the block.
+                    let formula = inner.parse_nested_block(AnPlusB::parse).map_err(|_| ())?;
+                    components.push(SelectorComponent::NthOfType { direction, formula });
+                    specificity.class = specificity.class.saturating_add(1);
+                    Ok(())
+                }
                 _ => Err(()),
             }
         })

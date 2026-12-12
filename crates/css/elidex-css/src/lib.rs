@@ -34,8 +34,8 @@ pub use parser::{
     parse_stylesheet_with_registry, CssRule, Stylesheet,
 };
 pub use selector::{
-    parse_selector_from_str, parse_selector_list, AttributeMatcher, PseudoClass, PseudoElement,
-    Selector, SelectorComponent, Specificity,
+    parse_selector_from_str, parse_selector_list, AnPlusB, AttributeMatcher, NthDirection,
+    PseudoClass, PseudoElement, Selector, SelectorComponent, Specificity,
 };
 // Shorthand *serialization* (the read-side twin of the parser's shorthand
 // expansion) lives in `elidex-style`: it dispatches the per-family collapse to

@@ -230,6 +230,12 @@ fn pseudo_class_admission_through_script() {
         "span.probe:x-unknown",
         "span:only-of-type, :x-unknown",
         "span:only-of-type:not(:x-unknown)",
+        "span:first-child, span:nth-of-type(2 of .x)",
+        "span:nth-last-of-type(n+), span:first-child",
+        "span.probe:nth-of-type(1 extra)",
+        "span:not(:nth-last-of-type(2 of span))",
+        "span:nth-of-type(1), :x-unknown",
+        "span:nth-last-of-type(1):not(:x-unknown)",
     ] {
         for method in [
             "span.matches",
@@ -252,6 +258,10 @@ fn pseudo_class_admission_through_script() {
     for (selector, matches) in [
         ("span:first-child", true),
         ("span:only-of-type", true),
+        ("span:nth-of-type(odd)", true),
+        ("span:nth-last-of-type(1)", true),
+        ("span:nth-of-type(2)", false),
+        ("span:nth-last-of-type(-n)", false),
         ("span:only-of-type:not(.absent)", true),
         ("span:first-child:not(.absent)", true),
         ("span:first-child:not(.probe)", false),

@@ -18,9 +18,25 @@ fn endpoints() -> [Selector; 3] {
 }
 
 fn check(dom: &EcsDom, selectors: &[Selector; 3], cases: &[(Entity, [bool; 3])]) {
+    let positions = [
+        ":nth-of-type(1)",
+        ":nth-last-of-type(1)",
+        ":nth-of-type(1):nth-last-of-type(1)",
+    ]
+    .map(|css| parse_selector_from_str(css).unwrap().remove(0));
+    let seconds = [":nth-of-type(2)", ":nth-last-of-type(2)"]
+        .map(|css| parse_selector_from_str(css).unwrap().remove(0));
     for &(node, expected) in cases {
         let actual = selectors.each_ref().map(|s| s.matches(node, dom));
         assert_eq!(actual, expected, "{node:?} {ENDPOINTS:?}");
+        assert_eq!(
+            positions.each_ref().map(|s| s.matches(node, dom)),
+            expected,
+            "{node:?}"
+        );
+        if expected == ONLY {
+            assert!(seconds.iter().all(|s| !s.matches(node, dom)));
+        }
     }
 }
 

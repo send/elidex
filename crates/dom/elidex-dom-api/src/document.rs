@@ -464,6 +464,58 @@ mod tests {
     }
 
     #[test]
+    fn typed_positions_query_current_prefix_and_return_static_results() {
+        use crate::child_node::{Closest, Matches};
+        let (mut dom, doc) = setup_dom();
+        let mut session = SessionCore::new();
+        let parent = query_selector_all(doc, "#target", &dom).unwrap()[0];
+        let first = query_selector_all(doc, "span", &dom).unwrap()[0];
+        let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+        assert!(dom.append_child(first, child));
+        let args = [JsValue::String("span:nth-last-of-type(1)".into())];
+        let snapshot = query_selector_all(parent, "span:nth-last-of-type(1)", &dom).unwrap();
+        let other = dom.create_element_ownerless_fixture("span", Attributes::default());
+        for last in [first, other] {
+            if last == other {
+                assert!(dom.append_child(parent, other));
+            }
+            let wrapper = session.get_or_create_wrapper(last, ComponentKind::Element);
+            let expected = JsValue::ObjectRef(wrapper.to_raw());
+            assert_eq!(
+                QuerySelector
+                    .invoke(parent, &args, &mut session, &mut dom)
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                query_selector_all(parent, "span:nth-last-of-type(1)", &dom).unwrap(),
+                [last]
+            );
+            assert_eq!(
+                Matches
+                    .invoke(first, &args, &mut session, &mut dom)
+                    .unwrap(),
+                JsValue::Bool(first == last)
+            );
+            assert_eq!(
+                Closest
+                    .invoke(child, &args, &mut session, &mut dom)
+                    .unwrap(),
+                if first == last {
+                    expected
+                } else {
+                    JsValue::Null
+                }
+            );
+            assert_eq!(snapshot, [first]);
+        }
+        assert_eq!(
+            query_selector_all(doc, "span:nth-of-type(2)", &dom).unwrap(),
+            [other]
+        );
+    }
+
+    #[test]
     fn query_selector_by_tag() {
         let (mut dom, doc) = setup_dom();
         let mut session = SessionCore::new();
