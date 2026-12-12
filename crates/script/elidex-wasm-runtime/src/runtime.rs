@@ -480,7 +480,22 @@ mod tests {
         let bits = u64::from_ne_bytes(expect_i64(&handle[0]).to_ne_bytes());
         let node = Entity::from_bits(bits).unwrap();
         let high = elidex_plugin::DomString::from_units(vec![0x61, 0xd800]);
-        env.dom.set_attribute(node, &high, "isolated");
+        let high_args = [
+            elidex_plugin::JsValue::String(high),
+            elidex_plugin::JsValue::String("isolated".into()),
+        ];
+        env.runtime
+            .dom_registry
+            .resolve("setAttribute")
+            .unwrap()
+            .invoke(node, &high_args, &mut env.session, &mut env.dom)
+            .unwrap();
+        let missing = env.call(&instance, "read_key", &handle).unwrap();
+        assert_eq!(
+            expect_i64(&missing[0]),
+            0,
+            "U+FFFD must not select an isolated surrogate"
+        );
         env.dom.set_attribute(node, "a\u{fffd}", "replacement");
         let key_read = env.call(&instance, "read_key", &handle).unwrap();
         assert_eq!(

@@ -767,3 +767,118 @@ fn attribute_key_dataset_round_trip() {
     expected.push(DomString::default());
     assert_eq!(keys(&mut dom, &mut session), expected);
 }
+
+#[test]
+fn attribute_key_cache_and_removal_by_name() {
+    use elidex_ecs::{AttrData, AttrEntityCache};
+    use elidex_plugin::DomString;
+    use elidex_script_session::JsObjectRef;
+    let (mut dom, el, _, mut session) = setup();
+    let key = |prefix, suffix| JsValue::String(DomString::from_units(vec![prefix, suffix]));
+    let high = key(0x61, 0xd800);
+    let upper = key(0x41, 0xd800);
+    let replacement = key(0x61, 0xfffd);
+    let set = |dom: &mut EcsDom, session: &mut SessionCore, name: &JsValue, value: &str| {
+        SetAttribute
+            .invoke(
+                el,
+                &[name.clone(), JsValue::String(value.into())],
+                session,
+                dom,
+            )
+            .unwrap();
+    };
+    let node = |dom: &mut EcsDom, session: &mut SessionCore, name: &JsValue| {
+        crate::GetAttributeNode
+            .invoke(el, std::slice::from_ref(name), session, dom)
+            .unwrap()
+    };
+    set(&mut dom, &mut session, &high, "before");
+    set(&mut dom, &mut session, &replacement, "sibling");
+    let h = node(&mut dom, &mut session, &high);
+    let r = node(&mut dom, &mut session, &replacement);
+    assert_ne!(h, r);
+    assert_eq!(node(&mut dom, &mut session, &upper), h);
+    set(&mut dom, &mut session, &upper, "after");
+    // Inspect the cached entities before another lookup can refresh their values.
+    for (attr, expected) in [(&h, "after"), (&r, "sibling")] {
+        let JsValue::ObjectRef(id) = attr else {
+            panic!()
+        };
+        let (entity, _) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(*id))
+            .unwrap();
+        assert_eq!(
+            dom.world().get::<&AttrData>(entity).unwrap().value,
+            expected
+        );
+    }
+    assert_eq!(node(&mut dom, &mut session, &high), h);
+    RemoveAttribute
+        .invoke(el, &[upper], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(node(&mut dom, &mut session, &high), JsValue::Null);
+    assert_eq!(
+        dom.world()
+            .get::<&AttrEntityCache>(el)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert_eq!(node(&mut dom, &mut session, &replacement), r);
+    assert_eq!(dom.get_attribute(el, "a\u{fffd}"), Some("sibling".into()));
+}
+
+#[test]
+fn attribute_key_foreign_removals_and_dataset_exclusion() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    use elidex_plugin::DomString;
+    for ns in [Namespace::Svg, Namespace::MathMl] {
+        let (mut dom, _, _, mut session) = setup();
+        let el = dom.create_element_ns(
+            "x",
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        let mut call = |handler: &dyn DomApiHandler, args: &[JsValue]| {
+            handler.invoke(el, args, &mut session, &mut dom).unwrap()
+        };
+        let [upper, lower] =
+            [0x41, 0x61].map(|prefix| JsValue::String(DomString::from_units(vec![prefix, 0xd800])));
+        let sibling = JsValue::String("lower".into());
+        call(&SetAttribute, &[lower.clone(), sibling.clone()]);
+        let retained = call(&crate::GetAttributeNode, std::slice::from_ref(&lower));
+        for by_node in [false, true] {
+            call(
+                &SetAttribute,
+                &[upper.clone(), JsValue::String("upper".into())],
+            );
+            let selected = call(&crate::GetAttributeNode, std::slice::from_ref(&upper));
+            assert_ne!(selected, retained);
+            if by_node {
+                call(&crate::RemoveAttributeNode, &[selected]);
+            } else {
+                call(&RemoveAttribute, std::slice::from_ref(&upper));
+            }
+            assert_eq!(
+                call(&GetAttribute, std::slice::from_ref(&upper)),
+                JsValue::Null
+            );
+            assert_eq!(call(&GetAttribute, std::slice::from_ref(&lower)), sibling);
+            assert_eq!(
+                call(&crate::GetAttributeNode, std::slice::from_ref(&lower)),
+                retained
+            );
+        }
+        let name = JsValue::String("data-X".into());
+        let value = JsValue::String("visible".into());
+        call(&SetAttribute, &[name.clone(), value.clone()]);
+        assert_eq!(call(&GetAttribute, &[name]), value);
+        assert_eq!(call(&DatasetKeys, &[]), JsValue::String("".into()));
+        assert_eq!(dom.get_attribute(el, "data-X"), Some("visible".into()));
+        assert!(!dom.has_attribute(el, "data-x"));
+    }
+}
