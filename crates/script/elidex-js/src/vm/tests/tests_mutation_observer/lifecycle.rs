@@ -135,7 +135,7 @@ fn mutation_observer_unbind_drains_pending_records() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };

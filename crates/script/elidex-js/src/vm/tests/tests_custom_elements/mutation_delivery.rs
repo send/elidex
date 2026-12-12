@@ -76,7 +76,7 @@ fn no_double_fire_vm_native_and_external_record_same_turn() {
         removed_nodes: Vec::new(),
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("data-ext".to_string()),
+        attribute_name: Some("data-ext".into()),
         old_value: None,
         parent_was_connected: false,
     };

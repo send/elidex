@@ -443,7 +443,7 @@ fn notify_collapse_old_value_union_is_order_independent() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: Some("old".into()),
     };
     assert!(reg.notify(&dom, &record));
