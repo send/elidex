@@ -415,3 +415,65 @@ fn host_and_slot_keep_separate_populations() {
         assert!(dom.insert_before(host, leaves[1], leaves[0]));
     }
 }
+#[test]
+fn shifted_walk_costs() {
+    for m in [32usize, 64, 128, 256] {
+        if cfg!(debug_assertions) && m > 32 {
+            continue;
+        }
+        let (dom, nodes) = siblings(m, |_| true);
+        for (axis, css) in [
+            ("adjacent", ":nth-child(2 of :nth-child(even) + span)"),
+            ("general", ":nth-last-child(2 of :nth-child(4) ~ span)"),
+            (
+                "nested",
+                ":nth-child(odd of :nth-child(even of :nth-child(even)) + span)",
+            ),
+        ] {
+            let sel = selector(css);
+            let (actual, c) = measure(false, || ids(&dom, &nodes, &sel));
+            let expected = match axis {
+                "adjacent" => vec![5],
+                "general" => vec![m - 1],
+                _ => (5..=m).step_by(8).collect(),
+            };
+            assert_eq!(actual, expected);
+            let mut outer = 0;
+            let mut starts = 0;
+            let mut inner = 0;
+            for i in 1..=m {
+                let range = match axis {
+                    "adjacent" if i >= 3 && i % 2 == 1 => 1..=i,
+                    "general" if i >= 5 => i..=m,
+                    "nested" if i >= 5 && i % 4 == 1 => 1..=i,
+                    _ => i..=i,
+                };
+                for j in range {
+                    outer += 1;
+                    if axis == "general" {
+                        let (calls, cost) = shifted_cost(j);
+                        starts += calls;
+                        inner += cost;
+                    } else if j > 1 {
+                        starts += 1;
+                        inner += j - 1;
+                    }
+                }
+            }
+            assert_eq!(c.filtered, outer);
+            let accepted = match axis {
+                "adjacent" => m / 2 - 1,
+                "general" => m - 4,
+                _ => m / 4 - 1,
+            };
+            if axis == "nested" {
+                assert_eq!((c.starts, c.root), (accepted, inner));
+            } else {
+                assert_eq!(
+                    (c.starts, c.independent - outer + m - accepted),
+                    (starts + accepted, inner)
+                );
+            }
+        }
+    }
+}

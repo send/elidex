@@ -189,6 +189,130 @@ Count an element once on entry to each physical rank pass, including the subject
 
 Cross-check the production results against direct enumeration and the pre-amendment algorithm on small lists in both directions. Include zero and negative steps, signed extremes, a failed subject under negation, all/none/alternating hits, repeated tests in one compound, short-circuited alternatives, mixed namespaces and foreign case, missing names, detached nodes, fragments, repeated reads in a different order and unchanged siblings after mutations. Require identical IDs and specificity, the original four API error cases and unchanged computed styles. Run the five-crate checks and Stage 2 again at the new head. No implementation until independent plan approval and PM go.
 
+### PM 1795 measurements at 4400af89
+
+Single, full and style are release medians in microseconds. Growth compares each to half the width in the same order. Same protocol and machine as the 766b9b0d baseline. The style test links the production CSS matcher with test counters absent. Each timed column has its own warmup. Independent ID and computed color checks run outside the timers.
+
+- `cargo test -p elidex-css --all-features --release -j 2 child_positions -- --show-output` checks counts. Both dense quartic directions took 32,896 visits over 256 reads, with no replay or total. Late reverse demand at 256 took 256 + 199 + 512 = 967 visits. The guard misses took zero and the identity case only needed the original 252 shifted starts and 32,634 shifted visits. The four widths reproduced the independent alternative counts above.
+- `cargo test -p elidex-style --all-features --release -j 2 position_time_probe -- --show-output --test-threads=1` ran the original 45 rows successfully. In the separate extension the first harness incorrectly expected ID 7 for every width of general, the answer for eight children. Correcting only the harness to expect m−1 and running `cargo test -p elidex-style --all-features --release -j 2 position_time_probe_more -- --show-output --test-threads=1` produced the extension below.
+- Mirror reverses all three quartic directions. Mixed uses forward odd over reverse odd over reverse odd. Typed uses the same expression with a terminal reverse odd of type. Names alternates span and b in that test. Endpoint filters forward odd by last of type. Late is the sparse reverse type regression above. For these cases the single read tests the last element except the first for mirror.
+- Adj, general and nestedadj use the three shifted expressions in the verification section in order. Their single reads use m−1, 5 and m−3 respectively to exercise the long walk with a qualifying subject. All and gaps use the cheap alternative first, first and firstgaps the expensive alternative first, with the latter of each pair missing the two hits. These four test the last span. The extension uses a div child rule with a universal subject so the mixed names participate.
+
+| Case | m | Single | Full | Style | Growth |
+|---|---:|---:|---:|---:|---:|
+| type+ | 256 | 25.38 | 3397.13 | 1904.58 | — |
+| type+ | 512 | 14.00 | 3581.88 | 5580.25 | 0.55 / 1.05 / 2.93 |
+| type+ | 1024 | 29.71 | 15024.54 | 19461.17 | 2.12 / 4.19 / 3.49 |
+| type- | 256 | 7.71 | 985.79 | 2111.92 | — |
+| type- | 512 | 15.92 | 4058.88 | 6256.17 | 2.06 / 4.12 / 2.96 |
+| type- | 1024 | 30.46 | 15425.00 | 21549.42 | 1.91 / 3.80 / 3.44 |
+| all+ | 256 | 4.50 | 578.17 | 1608.71 | — |
+| all+ | 512 | 8.13 | 2202.13 | 4237.08 | 1.81 / 3.81 / 2.63 |
+| all+ | 1024 | 15.71 | 8952.63 | 13534.21 | 1.93 / 4.07 / 3.19 |
+| all- | 256 | 4.38 | 553.29 | 1573.79 | — |
+| all- | 512 | 8.08 | 2142.25 | 4425.75 | 1.85 / 3.87 / 2.81 |
+| all- | 1024 | 17.21 | 8457.33 | 12809.88 | 2.13 / 3.95 / 2.89 |
+| hit+ | 256 | 9.50 | 1274.58 | 2446.92 | — |
+| hit+ alt | 256 | 0.08 | 617.08 | 1661.79 | — |
+| hit+ | 512 | 19.83 | 5103.63 | 8693.75 | 2.09 / 4.00 / 3.55 |
+| hit+ alt | 512 | 0.08 | 2357.96 | 4746.00 | 0.99 / 3.82 / 2.86 |
+| hit+ | 1024 | 39.50 | 21338.83 | 26999.92 | 1.99 / 4.18 / 3.11 |
+| hit+ alt | 1024 | 0.13 | 10649.29 | 14022.21 | 1.51 / 4.52 / 2.95 |
+| hit- | 256 | 9.67 | 1223.17 | 2501.21 | — |
+| hit- alt | 256 | 9.67 | 613.79 | 1639.08 | — |
+| hit- | 512 | 20.42 | 5165.13 | 7624.92 | 2.11 / 4.22 / 3.05 |
+| hit- alt | 512 | 17.08 | 2214.21 | 5508.96 | 1.77 / 3.61 / 3.36 |
+| hit- | 1024 | 40.75 | 26017.79 | 29244.79 | 2.00 / 5.04 / 3.84 |
+| hit- alt | 1024 | 45.50 | 11476.67 | 14709.25 | 2.66 / 5.18 / 2.67 |
+| even | 32 | 1.33 | 22.08 | 166.00 | — |
+| even | 64 | 2.38 | 84.79 | 347.75 | 1.78 / 3.84 / 2.09 |
+| even | 128 | 4.83 | 331.17 | 875.58 | 2.03 / 3.91 / 2.52 |
+| reverse | 32 | 3.58 | 83.00 | 239.00 | — |
+| reverse alt | 32 | 0.08 | 44.00 | 185.17 | — |
+| reverse | 64 | 6.54 | 300.29 | 683.92 | 1.83 / 3.62 / 2.86 |
+| reverse alt | 64 | 0.08 | 166.04 | 428.71 | 1.01 / 3.77 / 2.32 |
+| reverse | 128 | 13.54 | 1220.21 | 1679.33 | 2.07 / 4.06 / 2.46 |
+| reverse alt | 128 | 0.08 | 694.75 | 1187.00 | 0.99 / 4.18 / 2.77 |
+| identity | 32 | 1.71 | 28.50 | 182.29 | — |
+| identity alt | 32 | 0.04 | 15.33 | 156.25 | — |
+| identity | 64 | 3.38 | 110.58 | 409.92 | 1.98 / 3.88 / 2.25 |
+| identity alt | 64 | 0.08 | 59.29 | 322.75 | 1.98 / 3.87 / 2.07 |
+| identity | 128 | 7.08 | 454.08 | 1049.13 | 2.10 / 4.11 / 2.56 |
+| identity alt | 128 | 0.13 | 232.17 | 737.38 | 1.51 / 3.92 / 2.28 |
+| quartic | 32 | 2.38 | 41.63 | 188.46 | — |
+| quartic | 64 | 4.88 | 157.25 | 417.33 | 2.05 / 3.78 / 2.21 |
+| quartic | 128 | 9.75 | 614.83 | 1127.63 | 2.00 / 3.91 / 2.70 |
+| quartic | 256 | 19.33 | 2846.13 | 3779.17 | 1.98 / 4.63 / 3.35 |
+| overlap | 128 | 5.71 | 373.71 | 1018.71 | — |
+| overlap alt | 128 | 0.13 | 217.33 | 797.75 | — |
+| mirror | 32 | 6.71 | 113.50 | 405.25 | — |
+| mirror | 64 | 12.96 | 431.58 | 929.33 | 1.93 / 3.80 / 2.29 |
+| mirror | 128 | 25.00 | 1702.83 | 862.13 | 1.93 / 3.95 / 0.93 |
+| mirror | 256 | 13.96 | 1868.33 | 2662.96 | 0.56 / 1.10 / 3.09 |
+| mixed | 32 | 3.83 | 89.67 | 211.83 | — |
+| mixed | 64 | 7.46 | 355.46 | 570.17 | 1.95 / 3.96 / 2.69 |
+| mixed | 128 | 14.83 | 1450.71 | 2020.46 | 1.99 / 4.08 / 3.54 |
+| mixed | 256 | 29.29 | 4716.63 | 5700.38 | 1.97 / 3.25 / 2.82 |
+| typed | 32 | 12.33 | 293.50 | 411.33 | — |
+| typed | 64 | 24.25 | 1134.33 | 1345.33 | 1.97 / 3.86 / 3.27 |
+| typed | 128 | 47.42 | 4495.71 | 5021.96 | 1.96 / 3.96 / 3.73 |
+| typed | 256 | 95.71 | 18091.25 | 19199.75 | 2.02 / 4.02 / 3.82 |
+| names | 32 | 11.96 | 282.29 | 413.25 | — |
+| names | 64 | 23.38 | 1135.21 | 1419.29 | 1.95 / 4.02 / 3.43 |
+| names | 128 | 45.04 | 4525.96 | 5070.17 | 1.93 / 3.99 / 3.57 |
+| names | 256 | 93.42 | 17959.13 | 19580.21 | 2.07 / 3.97 / 3.86 |
+| endpoint | 32 | 5.75 | 118.67 | 215.63 | — |
+| endpoint | 64 | 11.29 | 465.50 | 651.17 | 1.96 / 3.92 / 3.02 |
+| endpoint | 128 | 21.79 | 1810.25 | 2203.38 | 1.93 / 3.89 / 3.38 |
+| endpoint | 256 | 43.00 | 7123.17 | 8527.88 | 1.97 / 3.93 / 3.87 |
+| late | 32 | 12.71 | 100.42 | 216.50 | — |
+| late | 64 | 24.79 | 398.13 | 608.63 | 1.95 / 3.96 / 2.81 |
+| late | 128 | 48.96 | 1480.21 | 1946.42 | 1.97 / 3.72 / 3.20 |
+| late | 256 | 109.04 | 5946.17 | 6879.00 | 2.23 / 4.02 / 3.53 |
+| adj | 32 | 8.63 | 56.54 | 167.58 | — |
+| adj | 64 | 33.17 | 387.25 | 567.75 | 3.85 / 6.85 / 3.39 |
+| adj | 128 | 123.92 | 2716.83 | 3262.96 | 3.74 / 7.02 / 5.75 |
+| adj | 256 | 460.54 | 20107.71 | 22033.92 | 3.72 / 7.40 / 6.75 |
+| general | 32 | 88.92 | 1842.46 | 1976.75 | — |
+| general | 64 | 659.83 | 31081.58 | 30954.29 | 7.42 / 16.87 / 15.66 |
+| general | 128 | 5020.33 | 618212.46 | 645687.21 | 7.61 / 19.89 / 20.86 |
+| general | 256 | 51456.50 | 10061942.92 | 8779940.29 | 10.25 / 16.28 / 13.60 |
+| nestedadj | 32 | 18.54 | 75.88 | 225.79 | — |
+| nestedadj | 64 | 80.58 | 534.67 | 829.08 | 4.35 / 7.05 / 3.67 |
+| nestedadj | 128 | 299.63 | 3556.50 | 4219.75 | 3.72 / 6.65 / 5.09 |
+| nestedadj | 256 | 1154.50 | 31038.75 | 29050.00 | 3.85 / 8.73 / 6.88 |
+| all | 32 | 1.58 | 22.54 | 175.29 | — |
+| all | 64 | 2.50 | 84.79 | 374.92 | 1.58 / 3.76 / 2.14 |
+| all | 128 | 5.00 | 324.63 | 915.08 | 2.00 / 3.83 / 2.44 |
+| all | 256 | 10.25 | 1325.92 | 2637.54 | 2.05 / 4.08 / 2.88 |
+| gaps | 32 | 20.04 | 322.58 | 621.54 | — |
+| gaps | 64 | 132.79 | 4248.67 | 4927.58 | 6.63 / 13.17 / 7.93 |
+| gaps | 128 | 1083.21 | 63795.92 | 62282.33 | 8.16 / 15.02 / 12.64 |
+| gaps | 256 | 6007.21 | 741210.58 | 712987.17 | 5.55 / 11.62 / 11.45 |
+| first | 32 | 103.54 | 873.17 | 1175.17 | — |
+| first | 64 | 846.42 | 17278.54 | 16163.33 | 8.17 / 19.79 / 13.75 |
+| first | 128 | 7044.04 | 209577.25 | 203960.71 | 8.32 / 12.13 / 12.62 |
+| first | 256 | 47816.04 | 2701072.92 | 2909990.00 | 6.79 / 12.89 / 14.27 |
+| firstgaps | 32 | 93.88 | 815.46 | 1019.83 | — |
+| firstgaps | 64 | 753.58 | 12406.83 | 11140.46 | 8.03 / 15.21 / 10.92 |
+| firstgaps | 128 | 5332.17 | 200991.21 | 208831.00 | 7.08 / 16.20 / 18.75 |
+| firstgaps | 256 | 47955.92 | 2998448.92 | 2700926.58 | 8.99 / 14.92 / 12.93 |
+
+The original quartic case improved from 434.932 to 2.846 ms full and 369.152 to 3.779 ms style. Both directions met their limits. In the interrupted first extension, typed full took 25.298 ms and names style 37.473 ms at 256. The complete rerun measured 18.091 and 19.580 ms respectively. The variation warrants another isolated check before landing.
+
+**Stop for PM review.** Adj exceeds 6× growth despite the second 256 medians falling below 25 ms. Its first run took 29.846 / 31.022 ms full / style. General, nestedadj, gaps, first and firstgaps exceed both the time and growth limits. The 256 full runs perform the following shifted work, excluding outer population tests.
+
+| Case | Shifted starts | Inner visits |
+|---|---:|---:|
+| adj | 16,384 | 1,406,272 |
+| general | 5,366,136 | 526,884,907 |
+| nestedadj | 8,256 | 711,360 |
+| all | 0 | 0 |
+| gaps | 1,024,770 | 46,761,413 |
+| first and firstgaps, each | 2,700,526 | 180,161,052 |
+
+For adjacent tests count the predecessor's full prefix at each qualifying subject and each earlier candidate reached, including one subject check on a miss. For general count each predecessor down to 4 or exhaustion for the subject and, on a hit, each later candidate. The terminal position runs independently after every shift. The local rank fold therefore helps nestedadj but cannot remove repeated left-side walks. A possible next step is a separate, demand-driven stream per sibling combinator occurrence within the read. It would compute predecessor ranks on their own subjects and accumulate whether any earlier left side matched for general siblings. Reverse demand needs a separate proof of how to preserve short-circuiting and handle gaps. Keep changes behind PM review.
+
 ## §2. Acceptance matrix
 
 ### Parsing, specificity and errors
