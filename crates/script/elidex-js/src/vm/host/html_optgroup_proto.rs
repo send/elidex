@@ -40,7 +40,9 @@ impl VmInner {
         });
         self.html_optgroup_prototype = Some(proto_id);
 
-        // `disabled` boolean reflect.
+        // HTML §4.10.9: reflect this group's own disabled attribute.
+        // Options can be disabled by this group without acquiring an
+        // attribute of their own (§4.10.10, disabledness step 2.2).
         self.install_accessor_pair(
             proto_id,
             self.well_known.disabled,

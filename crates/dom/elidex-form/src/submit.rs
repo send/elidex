@@ -391,7 +391,10 @@ fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDat
             }
         }
         FormControlKind::Select if fcs.multiple => {
-            // HTML spec: for <select multiple>, submit all selected options.
+            // HTML §4.10.22.4 step 5.6 includes only selected options that
+            // are currently enabled. This multiple-select branch reads cached
+            // flags that can lag disabled attribute changes on an option or
+            // its optgroup (#11-select-value-split-sot).
             for opt in &fcs.options {
                 if opt.selected && !opt.disabled {
                     entries.push(FormDataEntry {

@@ -462,6 +462,8 @@ fn hidden_input_is_submittable() {
 
 #[test]
 fn select_multiple_submits_all_selected() {
+    // All options in this fixture are enabled. It checks selectedness
+    // alone, without exercising the disabled filter in HTML §4.10.22.4.
     let mut dom = EcsDom::new();
     let mut state = FormControlState::default();
     state.kind = FormControlKind::Select;

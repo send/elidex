@@ -190,6 +190,8 @@ fn optgroup_disabled_setter_clear_removes_attribute() {
 
 #[test]
 fn optgroup_disabled_attribute_presence_to_idl() {
+    // HTML §4.10.9: boolean reflection tests presence regardless of
+    // the attribute string. This checks only the group's IDL property.
     let out = run("var g = document.createElement('optgroup'); \
          g.setAttribute('disabled', 'whatever'); \
          '' + g.disabled;");

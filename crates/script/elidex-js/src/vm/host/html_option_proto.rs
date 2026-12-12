@@ -11,7 +11,8 @@
 //!
 //! ## Members installed
 //!
-//! - `disabled` — boolean reflect of the `disabled` content attribute.
+//! - `disabled` — reflects this option's own attribute. A disabled optgroup
+//!   can disable the option while this property remains false (HTML §4.10.10).
 //! - `label` — returns the attribute even when empty. Only a missing
 //!   attribute falls back to the same text as `option.text`.
 //! - `value` — DOMString reflect; falls back to `text` when absent.
@@ -51,7 +52,8 @@ impl VmInner {
 
         let attrs = shape::PropertyAttrs::WEBIDL_RO_ACCESSOR;
 
-        // disabled — boolean reflect.
+        // Bind the boolean reflector here. The ancestor check belongs
+        // to the separate option disabledness algorithm (HTML §4.10.10).
         self.install_accessor_pair(
             proto_id,
             self.well_known.disabled,

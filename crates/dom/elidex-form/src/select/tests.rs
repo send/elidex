@@ -284,6 +284,8 @@ fn disabled_optgroup_disables_children() {
 
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, sel, &mut state);
+    // This snapshot includes the group's disabledness (HTML §4.10.10,
+    // step 2.2). The option itself still lacks a disabled attribute.
     assert!(state.options[0].disabled);
 }
 
@@ -330,10 +332,9 @@ fn is_option_disabled_returns_false_for_non_option_tag() {
 
 #[test]
 fn is_option_disabled_stops_at_select() {
-    // The select itself being disabled is a fieldset-style
-    // concern; this helper is purely about option / optgroup
-    // disable propagation, so a `disabled` attribute on the
-    // enclosing select must NOT make every option disabled.
+    // HTML §4.10.10, disabledness step 2.1: a select ancestor ends
+    // the search with false, as do hr, datalist and option. Whether
+    // the select itself is disabled does not affect that decision.
     let mut dom = EcsDom::new();
     let mut sel_attrs = Attributes::default();
     sel_attrs.set("disabled", "");

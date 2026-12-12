@@ -38,7 +38,8 @@ fn run(script: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// disabled (boolean reflect)
+// HTML §4.10.10: these fixtures check the option's own disabled
+// attribute. Neither fixture has an optgroup ancestor.
 // ---------------------------------------------------------------------------
 
 #[test]
