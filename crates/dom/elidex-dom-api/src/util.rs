@@ -175,6 +175,8 @@ pub fn escape_attr(out: &mut Vec<u16>, units: impl Iterator<Item = u16>) {
         match unit {
             38 => out.extend("&amp;".encode_utf16()),
             34 => out.extend("&quot;".encode_utf16()),
+            60 => out.extend("&lt;".encode_utf16()),
+            62 => out.extend("&gt;".encode_utf16()),
             160 => out.extend("&nbsp;".encode_utf16()),
             _ => out.push(unit),
         }
@@ -237,10 +239,10 @@ mod tests {
     #[test]
     fn escape_attr_chars() {
         let mut out = Vec::new();
-        escape_attr(&mut out, [0xd800, 34, 38, 160, 0xdc00].into_iter());
+        escape_attr(&mut out, [0xd800, 34, 38, 160, 60, 62, 0xdc00].into_iter());
         let expected: Vec<_> = [0xd800]
             .into_iter()
-            .chain("&quot;&amp;&nbsp;".encode_utf16())
+            .chain("&quot;&amp;&nbsp;&lt;&gt;".encode_utf16())
             .chain([0xdc00])
             .collect();
         assert_eq!(out, expected);

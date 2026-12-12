@@ -784,8 +784,8 @@ fn attribute_units_survive_named_map_dataset_clone_and_serialization() {
         globalThis.el = document.createElement('span');
         globalThis.high = String.fromCharCode(0xd800);
         var tail = String.fromCharCode(0xdc00, 0xd83d, 0xde00, 0xfffd, 0);
-        globalThis.values = ['', high, String.fromCharCode(0xfffd), high + String.fromCharCode(38,34,160) + tail];
-        globalThis.escaped = ['', high, values[2], high + '&amp;&quot;&nbsp;' + tail];
+        globalThis.values = ['', high, String.fromCharCode(0xfffd), high + String.fromCharCode(38,34,160,60,62) + tail];
+        globalThis.escaped = ['', high, values[2], high + '&amp;&quot;&nbsp;&lt;&gt;' + tail];
     ").unwrap();
     for i in 0..4 {
         let result = vm
