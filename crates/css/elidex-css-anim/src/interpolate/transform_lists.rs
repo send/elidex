@@ -111,12 +111,7 @@ fn visit_pairs(a: &CssValue, b: &CssValue, mut visit: impl FnMut(Pair<'_>)) -> b
 
 fn suffix(items: &[F]) -> F {
     let m = function_list_product(items, Size::ZERO);
-    let affine = [m[0], m[1], m[4], m[5], m[12], m[13]];
-    if elidex_plugin::transform_math::function_to_4x4_no_resolve(&F::Matrix(affine)) == m {
-        F::Matrix(affine)
-    } else {
-        F::Matrix3d(m)
-    }
+    elidex_plugin::transform_math::mat4::as_affine_2d(&m).map_or_else(|| F::Matrix3d(m), F::Matrix)
 }
 
 fn is_matrix(f: &F) -> bool {

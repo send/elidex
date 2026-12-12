@@ -135,6 +135,13 @@ pub(super) fn lift([a, b, c, d, tx, ty]: [f64; 6]) -> [f64; 16] {
     [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.]
 }
 
+/// Extract the six affine coefficients only when they represent the full matrix.
+#[must_use]
+pub fn as_affine_2d(m: &[f64; 16]) -> Option<[f64; 6]> {
+    let affine = [m[0], m[1], m[4], m[5], m[12], m[13]];
+    (lift(affine) == *m).then_some(affine)
+}
+
 /// Convert a single `TransformFunction` to a 4x4 matrix.
 #[allow(clippy::many_single_char_names)]
 pub(super) fn function_to_4x4(

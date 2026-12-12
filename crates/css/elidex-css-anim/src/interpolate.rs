@@ -360,7 +360,7 @@ fn interpolate_rotation(a: &TransformFunction, b: &TransformFunction, t: f64) ->
 
 /// Lerp a `CssValue` that is a Length or Percentage (for translate args).
 ///
-/// **Known limitation (M3):** Mismatched Length↔Percentage interpolation uses a
+/// **Known limitation (M3):** A nonzero length paired with a nonzero percentage uses a
 /// discrete flip at t=0.5 (each side lerps toward 0, then switches). The CSS spec
 /// says this should produce `calc(lerp(length) + lerp(percentage))` intermediate
 /// values, but `CssValue` does not support `calc()` expressions. This causes a
@@ -373,7 +373,17 @@ fn lerp_css_value(a: &CssValue, b: &CssValue, t: f64) -> CssValue {
         (CssValue::Percentage(av), CssValue::Percentage(bv)) => {
             CssValue::Percentage(lerp(*av, *bv, t))
         }
-        // Mismatched units: discrete flip at 50% (see doc comment above).
+        // A zero coordinate (including an omitted translate Y parsed as 0px)
+        // contributes nothing in either unit. Keep the other term throughout.
+        (CssValue::Length(0., _), CssValue::Percentage(v)) => CssValue::Percentage(lerp(0., *v, t)),
+        (CssValue::Percentage(v), CssValue::Length(0., _)) => CssValue::Percentage(lerp(*v, 0., t)),
+        (CssValue::Percentage(0.), CssValue::Length(v, unit)) => {
+            CssValue::Length(lerp(0., *v, t), *unit)
+        }
+        (CssValue::Length(v, unit), CssValue::Percentage(0.)) => {
+            CssValue::Length(lerp(*v, 0., t), *unit)
+        }
+        // Two nonzero terms with mixed units still require calc().
         (CssValue::Length(av, au), CssValue::Percentage(bv)) => {
             if t < 0.5 {
                 CssValue::Length(lerp(*av, 0.0, t), *au)
