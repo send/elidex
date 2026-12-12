@@ -221,21 +221,21 @@ fn id_get_set() {
 
 #[test]
 fn data_attr_to_camel_basic() {
-    assert_eq!(data_attr_to_camel("data-foo-bar"), "fooBar");
-    assert_eq!(data_attr_to_camel("data-x"), "x");
-    assert_eq!(data_attr_to_camel("data-foo-bar-baz"), "fooBarBaz");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar".into()), "fooBar");
+    assert_eq!(data_attr_to_camel(&"data-x".into()), "x");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar-baz".into()), "fooBarBaz");
 }
 
 #[test]
 fn camel_to_data_attr_basic() {
-    assert_eq!(camel_to_data_attr("fooBar"), "data-foo-bar");
-    assert_eq!(camel_to_data_attr("x"), "data-x");
-    assert_eq!(camel_to_data_attr("fooBarBaz"), "data-foo-bar-baz");
+    assert_eq!(camel_to_data_attr(&"fooBar".into()), "data-foo-bar");
+    assert_eq!(camel_to_data_attr(&"x".into()), "data-x");
+    assert_eq!(camel_to_data_attr(&"fooBarBaz".into()), "data-foo-bar-baz");
 }
 
 #[test]
 fn data_attr_roundtrip() {
-    let camel = data_attr_to_camel("data-my-value");
+    let camel = data_attr_to_camel(&"data-my-value".into());
     let attr = camel_to_data_attr(&camel);
     assert_eq!(attr, "data-my-value");
 }
@@ -320,7 +320,7 @@ fn dataset_keys() {
         .unwrap();
     if let JsValue::String(s) = result {
         let s = s.to_scalar();
-        let keys: Vec<&str> = s.split('\0').collect();
+        let keys: Vec<&str> = s.split_terminator('\0').collect();
         assert_eq!(keys.len(), 2);
         assert!(keys.contains(&"x"));
         assert!(keys.contains(&"fooBar"));
@@ -347,7 +347,7 @@ fn dataset_keys_excludes_uppercase_remainder() {
         panic!("expected string");
     };
     let s = s.to_scalar();
-    let keys: Vec<&str> = s.split('\0').collect();
+    let keys: Vec<&str> = s.split_terminator('\0').collect();
     assert_eq!(keys, vec!["fooBar"]);
 }
 
@@ -541,11 +541,11 @@ fn dataset_delete_rev_version() {
 #[test]
 fn data_attr_to_camel_non_lowercase() {
     // Dash followed by non-lowercase should preserve dash + char.
-    assert_eq!(data_attr_to_camel("data-foo-Bar"), "foo-Bar");
-    assert_eq!(data_attr_to_camel("data-foo-1"), "foo-1");
-    assert_eq!(data_attr_to_camel("data-foo-bar"), "fooBar");
+    assert_eq!(data_attr_to_camel(&"data-foo-Bar".into()), "foo-Bar");
+    assert_eq!(data_attr_to_camel(&"data-foo-1".into()), "foo-1");
+    assert_eq!(data_attr_to_camel(&"data-foo-bar".into()), "fooBar");
     // Trailing dash should be preserved.
-    assert_eq!(data_attr_to_camel("data-foo-"), "foo-");
+    assert_eq!(data_attr_to_camel(&"data-foo-".into()), "foo-");
 }
 
 // -----------------------------------------------------------------------
@@ -729,4 +729,156 @@ fn classname_id_dataset_setters_dispatch_mutation_event() {
         4,
         "present dataset.delete fires one record; absent dataset.delete fires none"
     );
+}
+
+#[test]
+fn attribute_key_dataset_round_trip() {
+    use elidex_plugin::DomString;
+    let (mut dom, el, _, mut session) = setup();
+    let keys = |dom: &mut EcsDom, session: &mut SessionCore| {
+        let JsValue::String(list) = DatasetKeys.invoke(el, &[], session, dom).unwrap() else {
+            panic!()
+        };
+        decode_dataset_keys(&list).collect::<Vec<_>>()
+    };
+    assert!(keys(&mut dom, &mut session).is_empty());
+    dom.set_attribute(el, "data-", "empty");
+    assert_eq!(keys(&mut dom, &mut session), [DomString::default()]);
+    let mut expected = vec![DomString::default()];
+    for unit in [0xd800, 0xfffd] {
+        let suffix = |s: &str| DomString::from_units(s.encode_utf16().chain([unit]).collect());
+        for (attr, key) in [("data-x--foo", "x-Foo"), ("data-x-foo", "xFoo")] {
+            dom.set_attribute(el, &suffix(attr), expected.len().to_string());
+            expected.push(suffix(key));
+        }
+    }
+    assert_eq!(keys(&mut dom, &mut session), expected);
+    dom.remove_attribute(el, "data-");
+    expected.remove(0);
+    let actual = keys(&mut dom, &mut session);
+    assert_eq!(actual, expected);
+    for (i, key) in actual.into_iter().enumerate() {
+        let value = DatasetGet
+            .invoke(el, &[JsValue::String(key)], &mut session, &mut dom)
+            .unwrap();
+        assert_eq!(value, JsValue::String((i + 1).to_string().into()));
+    }
+    dom.set_attribute(el, "data-", "last");
+    expected.push(DomString::default());
+    assert_eq!(keys(&mut dom, &mut session), expected);
+}
+
+#[test]
+fn attribute_key_cache_and_removal_by_name() {
+    use elidex_ecs::{AttrData, AttrEntityCache};
+    use elidex_plugin::DomString;
+    use elidex_script_session::JsObjectRef;
+    let (mut dom, el, _, mut session) = setup();
+    let key = |prefix, suffix| JsValue::String(DomString::from_units(vec![prefix, suffix]));
+    let high = key(0x61, 0xd800);
+    let upper = key(0x41, 0xd800);
+    let replacement = key(0x61, 0xfffd);
+    let set = |dom: &mut EcsDom, session: &mut SessionCore, name: &JsValue, value: &str| {
+        SetAttribute
+            .invoke(
+                el,
+                &[name.clone(), JsValue::String(value.into())],
+                session,
+                dom,
+            )
+            .unwrap();
+    };
+    let node = |dom: &mut EcsDom, session: &mut SessionCore, name: &JsValue| {
+        crate::GetAttributeNode
+            .invoke(el, std::slice::from_ref(name), session, dom)
+            .unwrap()
+    };
+    set(&mut dom, &mut session, &high, "before");
+    set(&mut dom, &mut session, &replacement, "sibling");
+    let h = node(&mut dom, &mut session, &high);
+    let r = node(&mut dom, &mut session, &replacement);
+    assert_ne!(h, r);
+    assert_eq!(node(&mut dom, &mut session, &upper), h);
+    set(&mut dom, &mut session, &upper, "after");
+    // Inspect the cached entities before another lookup can refresh their values.
+    for (attr, expected) in [(&h, "after"), (&r, "sibling")] {
+        let JsValue::ObjectRef(id) = attr else {
+            panic!()
+        };
+        let (entity, _) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(*id))
+            .unwrap();
+        assert_eq!(
+            dom.world().get::<&AttrData>(entity).unwrap().value,
+            expected
+        );
+    }
+    assert_eq!(node(&mut dom, &mut session, &high), h);
+    RemoveAttribute
+        .invoke(el, &[upper], &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(node(&mut dom, &mut session, &high), JsValue::Null);
+    assert_eq!(
+        dom.world()
+            .get::<&AttrEntityCache>(el)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    assert_eq!(node(&mut dom, &mut session, &replacement), r);
+    assert_eq!(dom.get_attribute(el, "a\u{fffd}"), Some("sibling".into()));
+}
+
+#[test]
+fn attribute_key_foreign_removals_and_dataset_exclusion() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    use elidex_plugin::DomString;
+    for ns in [Namespace::Svg, Namespace::MathMl] {
+        let (mut dom, _, _, mut session) = setup();
+        let el = dom.create_element_ns(
+            "x",
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        let mut call = |handler: &dyn DomApiHandler, args: &[JsValue]| {
+            handler.invoke(el, args, &mut session, &mut dom).unwrap()
+        };
+        let [upper, lower] =
+            [0x41, 0x61].map(|prefix| JsValue::String(DomString::from_units(vec![prefix, 0xd800])));
+        let sibling = JsValue::String("lower".into());
+        call(&SetAttribute, &[lower.clone(), sibling.clone()]);
+        let retained = call(&crate::GetAttributeNode, std::slice::from_ref(&lower));
+        for by_node in [false, true] {
+            call(
+                &SetAttribute,
+                &[upper.clone(), JsValue::String("upper".into())],
+            );
+            let selected = call(&crate::GetAttributeNode, std::slice::from_ref(&upper));
+            assert_ne!(selected, retained);
+            if by_node {
+                call(&crate::RemoveAttributeNode, &[selected]);
+            } else {
+                call(&RemoveAttribute, std::slice::from_ref(&upper));
+            }
+            assert_eq!(
+                call(&GetAttribute, std::slice::from_ref(&upper)),
+                JsValue::Null
+            );
+            assert_eq!(call(&GetAttribute, std::slice::from_ref(&lower)), sibling);
+            assert_eq!(
+                call(&crate::GetAttributeNode, std::slice::from_ref(&lower)),
+                retained
+            );
+        }
+        let name = JsValue::String("data-X".into());
+        let value = JsValue::String("visible".into());
+        call(&SetAttribute, &[name.clone(), value.clone()]);
+        assert_eq!(call(&GetAttribute, &[name]), value);
+        assert_eq!(call(&DatasetKeys, &[]), JsValue::String("".into()));
+        assert_eq!(dom.get_attribute(el, "data-X"), Some("visible".into()));
+        assert!(!dom.has_attribute(el, "data-x"));
+    }
 }

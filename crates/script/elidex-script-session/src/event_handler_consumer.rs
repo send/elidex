@@ -387,7 +387,12 @@ impl EventHandlerAttributeConsumer {
                 name,
                 old_value,
                 new_value,
-            } => handle_attribute_change(self.policy, node, name, old_value, new_value, dom),
+            } => {
+                // Only scalar names can match the HTML event handler table.
+                if let Some(name) = name.as_scalar() {
+                    handle_attribute_change(self.policy, node, name, old_value, new_value, dom);
+                }
+            }
             MutationEvent::Insert { node, .. } => handle_insert(self.policy, node, dom),
             _ => {}
         }
@@ -531,7 +536,7 @@ mod spec_level_tests {
             consumer.handle(
                 &MutationEvent::AttributeChange {
                     node: el,
-                    name: "onstorage",
+                    name: &"onstorage".into(),
                     old_value: None,
                     new_value: Some(&"globalThis.hit = 1".into()),
                 },

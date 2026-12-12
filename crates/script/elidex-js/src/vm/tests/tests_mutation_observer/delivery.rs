@@ -86,7 +86,7 @@ fn mutation_observer_delivers_attribute_record_with_old_value() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: Some("old-class".into()),
         parent_was_connected: false,
     };
@@ -133,7 +133,7 @@ fn mutation_observer_record_properties_are_readonly() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -186,7 +186,7 @@ fn mutation_observer_attribute_filter_excludes_unmatched() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("id".to_string()),
+        attribute_name: Some("id".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -221,7 +221,7 @@ fn mutation_observer_subtree_observes_descendant() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -255,7 +255,7 @@ fn mutation_observer_subtree_off_skips_descendant() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -286,7 +286,7 @@ fn mutation_observer_take_records_drains_pending() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -550,7 +550,7 @@ fn mutation_observer_callback_can_re_observe_other_target() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -647,7 +647,7 @@ fn mutation_observer_observe_replaces_existing_options_for_same_target() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
         parent_was_connected: false,
     };
@@ -698,7 +698,7 @@ fn mutation_observer_observes_multiple_distinct_targets() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("data-x".to_string()),
+        attribute_name: Some("data-x".into()),
         old_value: None,
         parent_was_connected: false,
     }]);

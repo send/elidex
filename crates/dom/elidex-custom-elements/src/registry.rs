@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use elidex_ecs::{EcsDom, Entity, TagType};
+use elidex_plugin::DomString;
 
 use crate::construction_stack::ConstructionStackEntry;
 use crate::state::{CEState, CustomElementState};
@@ -19,7 +20,7 @@ use crate::validation::is_valid_custom_element_name;
 /// The observed-attribute Vec and its parallel `HashSet` are BOTH
 /// private — that is the only seal that holds the Vec/Set invariant.
 /// Read access is exposed via [`Self::observed_attributes`] (returns
-/// `&[String]` so callers cannot mutate the Vec) and
+/// `&[DomString]` so callers cannot mutate the Vec) and
 /// [`Self::observes`] (O(1) membership via the parallel `HashSet`).
 /// The fields are derived from the constructor argument and are
 /// effectively immutable post-`new`; making them `pub` would expose a
@@ -41,10 +42,10 @@ pub struct CustomElementDefinition {
     /// the upgrade-time initial enqueue walks the element's own
     /// attribute list and filters by membership, so enqueue order is
     /// element-attribute-insertion order, NOT this Vec's order.
-    observed_attributes: Vec<String>,
+    observed_attributes: Vec<DomString>,
     /// Parallel `HashSet` over `observed_attributes` for O(1) hot-path
     /// membership tests. Private — read via [`Self::observes`].
-    observed_set: HashSet<String>,
+    observed_set: HashSet<DomString>,
     /// Per-definition construction stack (\[C2\] WHATWG HTML §4.13.3).
     /// Pushed by the upgrade algorithm (\[C4\] step 6), drained by the
     /// HTMLElement constructor's upgrade branch (\[C1\] step 15:
@@ -83,10 +84,10 @@ impl CustomElementDefinition {
     pub fn new(
         name: String,
         constructor_id: u64,
-        observed_attributes: Vec<String>,
+        observed_attributes: Vec<DomString>,
         extends: Option<String>,
     ) -> Self {
-        let observed_set: HashSet<String> = observed_attributes.iter().cloned().collect();
+        let observed_set: HashSet<DomString> = observed_attributes.iter().cloned().collect();
         Self {
             name,
             constructor_id,
@@ -125,17 +126,17 @@ impl CustomElementDefinition {
     /// hot path. Delegates to the private parallel `HashSet` so callers
     /// cannot read the set directly and accidentally drift it.
     #[must_use]
-    pub fn observes(&self, name: &str) -> bool {
+    pub fn observes(&self, name: &DomString) -> bool {
         self.observed_set.contains(name)
     }
 
     /// Read-only view of the developer-declared `observedAttributes`
-    /// name list (preserved in declaration order). Returns `&[String]`
+    /// name list (preserved in declaration order). Returns `&[DomString]`
     /// so callers cannot mutate the backing Vec — combined with the
     /// private struct field, this is the seal that keeps the Vec/Set
     /// pair from desyncing.
     #[must_use]
-    pub fn observed_attributes(&self) -> &[String] {
+    pub fn observed_attributes(&self) -> &[DomString] {
         &self.observed_attributes
     }
 }

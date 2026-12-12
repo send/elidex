@@ -127,7 +127,7 @@ fn projected_names_compare_after_tree_construction() {
     // PM 1396: first exact spelling wins at the scalar attribute boundary.
     let (dom, roots) = fragment("<i a@=1 a�=2 title='@\u{80}\u{e000}'>");
     let attrs = dom.world().get::<&Attributes>(roots[0]).unwrap();
-    assert_eq!(attrs.iter().next(), Some(("a�", &"1".into())));
+    assert_eq!(attrs.iter().next(), Some((&"a�".into(), &"1".into())));
     assert_eq!(attrs.get("title"), Some(&"�\u{80}\u{e000}".into()));
     let (dom, roots) = fragment("<x-@></x-�><b>");
     assert_eq!(roots.len(), 1);
@@ -189,6 +189,7 @@ fn recovery_reads_current_fragment_context_encoding() {
     dom.world_mut()
         .insert_one(context, Namespace::MathMl)
         .unwrap();
+    dom.set_attribute(context, &markup("encoding@"), "text/html");
     for (encoding, expected) in [
         (None, Namespace::MathMl),
         (Some("text/html"), Namespace::Html),
@@ -391,4 +392,23 @@ fn scalar_recovery_escapes_markers_when_only_context_has_unpaired_units() {
         text.encode_utf16().collect::<Vec<_>>()
     );
     assert_eq!(dom.get_attribute(ctx, "data-x"), Some(value));
+}
+
+#[test]
+fn scalar_recovery_escapes_markers_when_only_context_key_has_unpaired_units() {
+    let mut dom = EcsDom::new();
+    let ctx = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let key = markup("data-@");
+    dom.set_attribute(ctx, &key, "scalar");
+    let text = "\u{80}\u{e000}\u{80}\u{e800}";
+    let source = format!("</bogus>{text}");
+    let opts = ParseFragmentOptions::default();
+    assert!(parse_fragment_strict(&source, ctx, &mut dom, opts).is_err());
+    let nodes = parse_fragment_progressive(&source, ctx, &mut dom, opts);
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(
+        data(&dom, nodes[0]),
+        text.encode_utf16().collect::<Vec<_>>()
+    );
+    assert_eq!(dom.get_attribute(ctx, &key), Some("scalar".into()));
 }

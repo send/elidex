@@ -557,3 +557,53 @@ fn attribute_node_preserves_units_on_replace_and_detach() {
         JsValue::String(value)
     );
 }
+
+#[test]
+fn attribute_key_detached_edit_and_reattachment() {
+    use elidex_plugin::DomString;
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let el = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let mut session = SessionCore::new();
+    let upper = DomString::from_units(vec![0x41, 0xd800]);
+    let high = DomString::from_units(vec![0x61, 0xd800]);
+    let replacement = "a\u{fffd}";
+    dom.set_attribute(el, replacement, "sibling");
+    let attr = CreateAttribute
+        .invoke(doc, &[JsValue::String(upper)], &mut session, &mut dom)
+        .unwrap();
+    let JsValue::ObjectRef(id) = attr else {
+        panic!()
+    };
+    let (node, _) = session
+        .identity_map()
+        .get(JsObjectRef::from_raw(id))
+        .unwrap();
+    assert_eq!(dom.world().get::<&AttrData>(node).unwrap().local_name, high);
+    let args = [attr];
+    SetAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert!(dom.has_attribute(el, &high));
+    RemoveAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(
+        dom.world().get::<&AttrData>(node).unwrap().owner_element,
+        None
+    );
+    SetAttrValue
+        .invoke(
+            node,
+            &[JsValue::String("edited".into())],
+            &mut session,
+            &mut dom,
+        )
+        .unwrap();
+    assert!(!dom.has_attribute(el, &high));
+    SetAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(dom.get_attribute(el, &high), Some("edited".into()));
+    assert_eq!(dom.get_attribute(el, replacement), Some("sibling".into()));
+}

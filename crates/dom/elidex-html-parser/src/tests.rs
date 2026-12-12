@@ -11,7 +11,11 @@ use std::collections::BTreeMap;
 fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<String, elidex_plugin::DomString> {
     dom.world()
         .get::<&Attributes>(e)
-        .map(|a| a.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+        .map(|a| {
+            a.iter()
+                .map(|(k, v)| (k.as_scalar().expect("scalar fixture").to_owned(), v.clone()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 

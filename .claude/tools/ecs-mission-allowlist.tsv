@@ -48,7 +48,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// detached view, divergent from browser behaviour (Chrome /
 N	-	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// (Chrome accepts non-object loosely; spec-strict rejects.)
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// match Chrome / Firefox arg-count wording.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	/// ASCII-case-folds to lowercase (matches Chrome / Firefox + the
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/flush.rs	// drain, observably one tick late vs Chrome.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs	// a TypeError matching Chrome / Firefox wording.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/custom_elements/lookup.rs	// the subtree (matches Blink's batch-upgrade isolation).

@@ -39,6 +39,29 @@ fn element_tag_name_is_upper_case() {
 }
 
 #[test]
+fn attribute_key_preserves_isolated_surrogate() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, ..) = build_element_fixture(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let out = vm
+        .eval(
+            r"var el = document.getElementById('root');
+              el.setAttribute('a\uD800', 'isolated');
+              el.setAttribute('a\uFFFD', 'replacement');
+              el.getAttribute('a\uD800') + ',' + el.getAttribute('a\uFFFD');",
+        )
+        .unwrap();
+    let JsValue::String(sid) = out else { panic!() };
+    assert_eq!(vm.get_string(sid), "isolated,replacement");
+    vm.unbind();
+}
+
+#[test]
 fn element_get_attribute_present_and_missing() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -559,5 +582,55 @@ fn element_id_on_text_node_is_undefined() {
     let JsValue::String(sid) = t else { panic!() };
     assert_eq!(vm.get_string(sid), "undefined");
 
+    vm.unbind();
+}
+
+#[test]
+fn attribute_key_removal_preserves_sibling_identity() {
+    use elidex_ecs::{Attributes, Namespace};
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, ..) = build_element_fixture(&mut dom);
+    let foreign = [Namespace::Svg, Namespace::MathMl].map(|ns| {
+        dom.create_element_ns(
+            "x",
+            ns,
+            Attributes::default(),
+            dom.node_document_for_new_nodes(doc),
+        )
+    });
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    for (name, el) in ["svg", "math"].into_iter().zip(foreign) {
+        let wrapper = vm.inner.create_element_wrapper(el);
+        vm.set_global(name, JsValue::Object(wrapper));
+    }
+    let result = vm.eval(r"
+        var h = 'a\uD800', upper = 'A\uD800', r = 'a\uFFFD';
+        var el = document.createElement('div');
+        el.setAttribute(h, 'before');
+        el.setAttribute(r, 'sibling');
+        var a = el.getAttributeNode(h), b = el.getAttributeNode(r);
+        el.setAttribute(upper, 'after');
+        var live = a !== b && el.getAttributeNode(upper) === a &&
+                   a.value === 'after' && b.value === 'sibling';
+        el.removeAttribute(upper);
+        function foreignRemoval(x) {
+            x.setAttribute(h, 'lower');
+            var lower = x.getAttributeNode(h);
+            x.setAttribute(upper, 'upper');
+            x.removeAttribute(upper);
+            if (x.hasAttribute(upper) || x.getAttributeNode(h) !== lower) return false;
+            x.setAttribute(upper, 'upper');
+            x.removeAttributeNode(x.getAttributeNode(upper));
+            return !x.hasAttribute(upper) && x.getAttributeNode(h) === lower && lower.value === 'lower';
+        }
+        live && !el.hasAttribute(h) && el.getAttributeNode(r) === b &&
+            el.getAttribute(r) === 'sibling' && foreignRemoval(svg) && foreignRemoval(math);
+    ").unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
     vm.unbind();
 }

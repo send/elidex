@@ -19,7 +19,7 @@ use hecs::Entity;
 use std::borrow::Cow;
 
 use super::{EcsDom, MutationEvent, NewNodeOwner};
-use crate::components::{AttrData, AttrEntityCache, Attributes, NodeKind};
+use crate::components::{AttrData, AttrEntityCache, AttributeKey, Attributes, NodeKind};
 
 /// Outcome of an [`EcsDom::set_attribute`] chokepoint write, surfacing the
 /// data the MutationObserver "attributes" record needs — WHATWG DOM §4.9
@@ -46,7 +46,7 @@ impl EcsDom {
     /// attribute given this").
     pub fn create_attribute(
         &mut self,
-        local_name: impl Into<String>,
+        local_name: impl Into<DomString>,
         owner: NewNodeOwner,
     ) -> Entity {
         let data = AttrData {
@@ -86,7 +86,11 @@ impl EcsDom {
     /// conjunct is a one-line localized change here (there is exactly ONE
     /// resolver), so no re-sweep is owed.
     #[must_use]
-    pub fn resolve_attribute_qname<'a>(&self, entity: Entity, qname: &'a str) -> Cow<'a, str> {
+    pub fn resolve_attribute_qname<'a>(
+        &self,
+        entity: Entity,
+        qname: &'a DomString,
+    ) -> Cow<'a, DomString> {
         if self.is_html_namespace(entity) {
             Cow::Owned(qname.to_ascii_lowercase())
         } else {
@@ -111,7 +115,11 @@ impl EcsDom {
     /// keeps the value as `Option<&DomString>` and skips the value
     /// clone.
     #[must_use]
-    pub fn get_attribute(&self, entity: Entity, name: &str) -> Option<DomString> {
+    pub fn get_attribute<'a>(
+        &self,
+        entity: Entity,
+        name: impl Into<AttributeKey<'a>>,
+    ) -> Option<DomString> {
         self.world
             .get::<&Attributes>(entity)
             .ok()?
@@ -139,10 +147,10 @@ impl EcsDom {
     /// supports interior-mutable borrows via `&World`, so leaking the
     /// `&DomString` past the internal `Ref<'_, Attributes>` guard could
     /// allow a later `&mut Attributes` borrow to alias it.
-    pub fn with_attribute<R>(
+    pub fn with_attribute<'a, R>(
         &self,
         entity: Entity,
-        name: &str,
+        name: impl Into<AttributeKey<'a>>,
         f: impl for<'b> FnOnce(Option<&'b DomString>) -> R,
     ) -> R {
         match self.world.get::<&Attributes>(entity) {
@@ -156,7 +164,7 @@ impl EcsDom {
     /// `self.get_attribute(entity, name).is_some()` but skips the
     /// value clone.
     #[must_use]
-    pub fn has_attribute(&self, entity: Entity, name: &str) -> bool {
+    pub fn has_attribute<'a>(&self, entity: Entity, name: impl Into<AttributeKey<'a>>) -> bool {
         self.world
             .get::<&Attributes>(entity)
             .is_ok_and(|attrs| attrs.contains(name))
@@ -180,12 +188,14 @@ impl EcsDom {
     /// newly-added attribute). The `old_value` lets the record-producing
     /// `ScriptSession` seam build the §4.9 "attributes" record without
     /// re-reading the `Attributes` component.
-    pub fn set_attribute(
+    pub fn set_attribute<'a>(
         &mut self,
         entity: Entity,
-        name: &str,
+        name: impl Into<AttributeKey<'a>>,
         value: impl Into<DomString>,
     ) -> AttributeWrite {
+        let resolved = name.into().into_dom();
+        let name = resolved.as_ref();
         let value = value.into();
         let (did_set, old_value) = self.write_attribute_no_dispatch(entity, name, &value);
         if !did_set {
@@ -234,12 +244,14 @@ impl EcsDom {
     ///
     /// Returns `false` if the entity has been destroyed or is not an
     /// Element (same contract as [`set_attribute`](Self::set_attribute)).
-    pub fn set_attribute_without_dispatch(
+    pub fn set_attribute_without_dispatch<'a>(
         &mut self,
         entity: Entity,
-        name: &str,
+        name: impl Into<AttributeKey<'a>>,
         value: impl Into<DomString>,
     ) -> bool {
+        let resolved = name.into().into_dom();
+        let name = resolved.as_ref();
         self.write_attribute_no_dispatch(entity, name, &value.into())
             .0
     }
@@ -254,7 +266,7 @@ impl EcsDom {
     fn write_attribute_no_dispatch(
         &mut self,
         entity: Entity,
-        name: &str,
+        name: &DomString,
         value: &DomString,
     ) -> (bool, Option<DomString>) {
         if !self.contains(entity) {
@@ -289,11 +301,11 @@ impl EcsDom {
     fn advance_attribute_version(
         &mut self,
         entity: Entity,
-        name: &str,
+        name: &DomString,
         old: Option<&DomString>,
         new: Option<&DomString>,
     ) {
-        if matches!(name, "slot" | "name")
+        if matches!(name.as_scalar(), Some("slot" | "name"))
             && old.filter(|v| !v.is_empty()) != new.filter(|v| !v.is_empty())
         {
             self.rev_version(entity);
@@ -314,7 +326,7 @@ impl EcsDom {
     /// parser, and the reconciler's non-dispatching writes — keeps cached
     /// Attr nodes consistent.  A no-op when no Attr node was materialized for
     /// `name` (the common case).
-    fn sync_cached_attr_value(&mut self, entity: Entity, name: &str, value: &DomString) {
+    fn sync_cached_attr_value(&mut self, entity: Entity, name: &DomString, value: &DomString) {
         let cached_attr = self
             .world
             .get::<&AttrEntityCache>(entity)
@@ -360,7 +372,13 @@ impl EcsDom {
     /// this `Some`/`None` to gate the §4.9 "attributes" record: `None` ⇒ no
     /// record (`removeAttribute("missing")` queues nothing), `Some(old)` ⇒
     /// record with `oldValue = old`.
-    pub fn remove_attribute(&mut self, entity: Entity, name: &str) -> Option<DomString> {
+    pub fn remove_attribute<'a>(
+        &mut self,
+        entity: Entity,
+        name: impl Into<AttributeKey<'a>>,
+    ) -> Option<DomString> {
+        let resolved = name.into().into_dom();
+        let name = resolved.as_ref();
         if !self.contains(entity) {
             return None;
         }

@@ -23,13 +23,8 @@
 //! `(owner Element entity, qualified-name StringId)`, so repeated
 //! `getAttributeNode('id')` returns the same `ObjectId` (DOM returns
 //! the attribute node itself, §4.9).  The qualified-name `StringId` is
-//! always `intern(get_utf8(...))` — the UTF-8 form the DOM itself
-//! stores via [`elidex_ecs::EcsDom::set_attribute`].  Every hit
-//! site (`getAttributeNode`, `nnm.{item, getNamedItem,
-//! [Symbol.iterator]}`, `nnm[k]`) and every invalidation site
-//! agrees on this key shape, so identity holds across all paths
-//! even for inputs containing lone surrogates (which collapse to
-//! the same UTF-8 representation the DOM stored).
+//! interned from the exact resolved name at every lookup and removal,
+//! including isolated surrogates shared with NamedNodeMap snapshots.
 //!
 //! The cache is invalidated on the wrapper-aware removal paths
 //! (`removeAttribute`, `removeAttributeNode`, `toggleAttribute(off)`,
@@ -330,7 +325,7 @@ fn native_attr_get_owner_element(
     let owner = state.owner;
     let qname = state.qualified_name;
     // Resolve the attribute name outside the ECS borrow.
-    let name_str = ctx.vm.strings.get_utf8(qname);
+    let name_str = ctx.vm.strings.dom_string(qname);
     // Post-unbind: treat as detached — return `null` rather than
     // panicking via `HostData::dom()` is_bound assert.
     let still_attached = ctx
@@ -365,7 +360,7 @@ fn native_attr_get_value(
     // would allocate.
     let sid = match ctx.dom_and_strings_if_bound() {
         Some((dom, strings)) => {
-            let name_str = strings.get_utf8(qname);
+            let name_str = strings.dom_string(qname);
             dom.with_attribute(owner, &name_str, |v| match v {
                 None => empty,
                 Some(s) => strings.intern_or_alias(empty, s),
@@ -403,7 +398,7 @@ fn native_attr_set_value(
         return Ok(JsValue::Undefined);
     }
     let owner = state.owner;
-    let name_str = ctx.vm.strings.get_utf8(state.qualified_name);
+    let name_str = ctx.vm.strings.dom_string(state.qualified_name);
     // Post-unbind live Attr: setter is a no-op — matches the
     // detached-Attr doc ("setter does not reach the former
     // owner") and avoids panicking via `HostData::dom()`.

@@ -8,7 +8,6 @@ use elidex_script_session::{
 
 use crate::util::{
     not_found_error, require_dom_string_arg, require_live_element, require_object_ref_arg,
-    require_string_arg,
 };
 
 // ===========================================================================
@@ -30,7 +29,7 @@ impl DomApiHandler for CreateAttribute {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let raw_name = require_string_arg(args, 0)?;
+        let raw_name = require_dom_string_arg(args, 0)?;
         crate::element::validate_attribute_name(&raw_name)?;
         let name = raw_name.to_ascii_lowercase();
         // DOM §4.5 `createAttribute`: "creating an attribute given this".
@@ -62,7 +61,7 @@ impl DomApiHandler for GetAttributeNode {
         // is not left a future strangler — §4.1 dual-model note). The ONE
         // resolved binding keys BOTH the `Attributes` lookup AND the
         // `AttrEntityCache` get/insert (§8 I-CACHE-KEY).
-        let raw = require_string_arg(args, 0)?;
+        let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw).into_owned();
         let attrs = dom
             .world()
@@ -269,7 +268,7 @@ impl DomApiHandler for GetAttrName {
             .world()
             .get::<&AttrData>(this)
             .map_err(|_| not_found_error("not an Attr node"))?;
-        Ok(JsValue::String(ad.local_name.clone().into()))
+        Ok(JsValue::String(ad.local_name.clone()))
     }
 }
 

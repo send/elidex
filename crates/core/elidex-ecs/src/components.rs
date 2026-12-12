@@ -7,6 +7,9 @@ use indexmap::IndexMap;
 
 use elidex_plugin::{DomString, Size, Vector};
 
+mod attribute_key;
+pub use attribute_key::AttributeKey;
+
 /// The HTML tag name of an element (e.g., "div", "span", "a").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagType(pub String);
@@ -51,39 +54,39 @@ impl Namespace {
 /// requirement that `getAttributeNames()` returns attributes in insertion order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attributes {
-    map: IndexMap<String, DomString>,
+    map: IndexMap<DomString, DomString>,
 }
 
 impl Attributes {
     /// Borrow the exact attribute value, including isolated UTF-16 units.
     #[must_use]
-    pub fn get(&self, name: &str) -> Option<&DomString> {
-        self.map.get(name)
+    pub fn get<'a>(&self, name: impl Into<AttributeKey<'a>>) -> Option<&DomString> {
+        self.map.get(&name.into())
     }
 
     /// Set an attribute, returning the previous value if present.
     pub fn set(
         &mut self,
-        name: impl Into<String>,
+        name: impl Into<DomString>,
         value: impl Into<DomString>,
     ) -> Option<DomString> {
         self.map.insert(name.into(), value.into())
     }
 
     /// Remove an attribute without reordering the remaining entries.
-    pub fn remove(&mut self, name: &str) -> Option<DomString> {
-        self.map.shift_remove(name)
+    pub fn remove<'a>(&mut self, name: impl Into<AttributeKey<'a>>) -> Option<DomString> {
+        self.map.shift_remove(&name.into())
     }
 
     /// Whether the attribute exists, including present-empty values.
     #[must_use]
-    pub fn contains(&self, name: &str) -> bool {
-        self.map.contains_key(name)
+    pub fn contains<'a>(&self, name: impl Into<AttributeKey<'a>>) -> bool {
+        self.map.contains_key(&name.into())
     }
 
     /// Iterate over names and exact values in insertion order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &DomString)> {
-        self.map.iter().map(|(k, v)| (k.as_str(), v))
+    pub fn iter(&self) -> impl Iterator<Item = (&DomString, &DomString)> {
+        self.map.iter()
     }
 
     /// Returns the number of attributes.
@@ -100,8 +103,8 @@ impl Attributes {
 
     /// Returns attribute names in insertion order.
     #[must_use]
-    pub fn keys(&self) -> Vec<&str> {
-        self.map.keys().map(String::as_str).collect()
+    pub fn keys(&self) -> Vec<&DomString> {
+        self.map.keys().collect()
     }
 }
 
@@ -674,7 +677,7 @@ pub struct AnonymousTableMarker;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttrData {
     /// The attribute's local name.
-    pub local_name: String,
+    pub local_name: DomString,
     /// The attribute's value.
     pub value: DomString,
     /// The element that owns this attribute, if any.
@@ -689,7 +692,7 @@ pub struct AttrData {
 pub struct AttrEntityCache {
     /// Maps the resolved attribute name (HTML-namespace-gated lowercase;
     /// SVG/MathML case-preserved — `EcsDom::resolve_attribute_qname`) to the `Attr` entity.
-    pub entries: std::collections::HashMap<String, Entity>,
+    pub entries: std::collections::HashMap<DomString, Entity>,
 }
 
 /// Lazy loading attribute states used by `<iframe>` and `<img>` (HTML §2.5.7).

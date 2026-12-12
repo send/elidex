@@ -7,9 +7,7 @@ use elidex_script_session::{
 };
 
 use super::tree::validate_attribute_name;
-use crate::util::{
-    require_attrs, require_dom_string_arg, require_live_element, require_string_arg,
-};
+use crate::util::{require_attrs, require_dom_string_arg, require_live_element};
 
 // ---------------------------------------------------------------------------
 // getAttribute
@@ -33,7 +31,7 @@ impl DomApiHandler for GetAttribute {
         // DOM §4.9 get-an-attribute-by-name step 1: HTML-namespace-gated
         // lowercase (SVG / MathML local names stay case-preserved). The single
         // canonical `EcsDom::resolve_attribute_qname` resolver (B2-Slice-3).
-        let raw = require_string_arg(args, 0)?;
+        let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(name.as_ref()) {
@@ -62,7 +60,7 @@ impl DomApiHandler for SetAttribute {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let raw_name = require_string_arg(args, 0)?;
+        let raw_name = require_dom_string_arg(args, 0)?;
         validate_attribute_name(&raw_name)?;
         // DOM §4.9 setAttribute step 2: HTML-namespace-gated lowercase (the
         // single canonical resolver — SVG / MathML names case-preserved).
@@ -118,7 +116,7 @@ impl DomApiHandler for RemoveAttribute {
         // The ONE resolved binding feeds BOTH the chokepoint remove key AND the
         // `AttrEntityCache` evict key (§8 I-CACHE-KEY: resolved-vs-raw mismatch
         // would leak a stale cached Attr).
-        let raw = require_string_arg(args, 0)?;
+        let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw).into_owned();
         // Uniform with the rest of the Element attribute surface
         // (setAttribute / toggleAttribute / *AttributeNode): a stale /

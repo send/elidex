@@ -49,8 +49,12 @@ impl EcsDom {
     ///   IframeData half of the same slot: a generic `setAttribute("src", …)`
     ///   now keeps `IframeData` consistent with its attributes (the prior path
     ///   left the component stale, so the next load used the old URL).
-    pub fn reconcile_attribute_derived_components(&mut self, entity: Entity, name: &str) {
-        if name == "style" {
+    pub fn reconcile_attribute_derived_components<'a>(
+        &mut self,
+        entity: Entity,
+        name: impl Into<crate::AttributeKey<'a>>,
+    ) {
+        if name.into().into_dom().as_scalar() == Some("style") {
             let _ = self.world.remove_one::<InlineStyle>(entity);
         }
         // Presence-gated: `IframeData` exists ⇔ the entity is an `<iframe>`

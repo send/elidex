@@ -463,9 +463,11 @@ mod tests {
             (import "elidex" "set_attribute" (func $set (param i64 i32 i32 i32 i32)))
             (import "elidex" "get_attribute" (func $get (param i64 i32 i32) (result i64)))
             (memory (export "memory") 1)
-            (data (i32.const 0) "divid\f0\9f\98\80\ff")
+            (data (i32.const 0) "divid\f0\9f\98\80\ffa\ef\bf\bd")
             {WAT_BUMP_ALLOC}
             (func (export "create") (result i64) (call $create (i32.const 0) (i32.const 3)))
+            (func (export "read_key") (param i64) (result i64)
+                (call $get (local.get 0) (i32.const 10) (i32.const 4)))
             (func (export "valid") (param i64)
                 (call $set (local.get 0) (i32.const 3) (i32.const 2) (i32.const 5) (i32.const 4)))
             (func (export "invalid") (param i64)
@@ -477,6 +479,29 @@ mod tests {
         let handle = env.call(&instance, "create", &[]).unwrap();
         let bits = u64::from_ne_bytes(expect_i64(&handle[0]).to_ne_bytes());
         let node = Entity::from_bits(bits).unwrap();
+        let high = elidex_plugin::DomString::from_units(vec![0x61, 0xd800]);
+        let high_args = [
+            elidex_plugin::JsValue::String(high),
+            elidex_plugin::JsValue::String("isolated".into()),
+        ];
+        env.runtime
+            .dom_registry
+            .resolve("setAttribute")
+            .unwrap()
+            .invoke(node, &high_args, &mut env.session, &mut env.dom)
+            .unwrap();
+        let missing = env.call(&instance, "read_key", &handle).unwrap();
+        assert_eq!(
+            expect_i64(&missing[0]),
+            0,
+            "U+FFFD must not select an isolated surrogate"
+        );
+        env.dom.set_attribute(node, "a\u{fffd}", "replacement");
+        let key_read = env.call(&instance, "read_key", &handle).unwrap();
+        assert_eq!(
+            read_wasm_string(&instance, expect_i64(&key_read[0])),
+            "replacement"
+        );
         env.call(&instance, "valid", &handle).unwrap();
         assert_eq!(env.dom.get_attribute(node, "id"), Some("😀".into()));
         env.call(&instance, "invalid", &handle).unwrap();

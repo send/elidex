@@ -780,3 +780,30 @@ fn replace_child_fires_disconnected_for_replaced_element() {
 
 mod html_element;
 mod mutation_delivery;
+
+#[test]
+fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {
+    let out = run_then_read(
+        r"
+        globalThis.log = [];
+        var h = 'a\uD800', r = 'a\uFFFD';
+        var el = document.createElement('x-keys');
+        el.setAttribute(r, 'ignore');
+        el.setAttribute(h, 'before');
+        el.setAttribute('b\uD800', 'case');
+        document.body.appendChild(el);
+        class Keys extends HTMLElement {
+            static get observedAttributes() { return [h, 'B\uD800']; }
+            attributeChangedCallback(n, old, value) {
+                log.push((n === h) + ':' + old + ':' + value);
+            }
+        }
+        customElements.define('x-keys', Keys);
+        el.setAttribute(r, 'other');
+        el.removeAttribute(h);
+        el.setAttribute(h, 'after');
+    ",
+        "log.join(',')",
+    );
+    assert_eq!(out, "true:null:before,true:before:null,true:null:after");
+}

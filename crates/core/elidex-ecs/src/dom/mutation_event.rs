@@ -375,7 +375,7 @@ pub enum MutationEvent<'a> {
     /// own `handle` body, NOT at the engine fire path.
     AttributeChange {
         node: Entity,
-        name: &'a str,
+        name: &'a DomString,
         old_value: Option<&'a DomString>,
         new_value: Option<&'a DomString>,
     },

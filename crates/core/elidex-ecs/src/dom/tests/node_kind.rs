@@ -166,9 +166,9 @@ fn attributes_keys_order() {
     attrs.set("m", "2");
     attrs.set("a", "3");
     let pairs: Vec<_> = attrs.iter().collect();
-    assert_eq!(pairs[0], ("z", &"1".into()));
-    assert_eq!(pairs[1], ("m", &"2".into()));
-    assert_eq!(pairs[2], ("a", &"3".into()));
+    assert_eq!(pairs[0], (&"z".into(), &"1".into()));
+    assert_eq!(pairs[1], (&"m".into(), &"2".into()));
+    assert_eq!(pairs[2], (&"a".into(), &"3".into()));
 }
 
 #[test]

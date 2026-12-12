@@ -58,7 +58,7 @@ fn notify_attribute_with_filter() {
         el,
         MutationObserverInit {
             attributes: true,
-            attribute_filter: Some(vec!["class".to_string()]),
+            attribute_filter: Some(vec!["class".into()]),
             attribute_old_value: true,
             ..Default::default()
         },
@@ -73,7 +73,7 @@ fn notify_attribute_with_filter() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: Some("old".into()),
     };
     reg.notify(&dom, &record_class);
@@ -87,14 +87,14 @@ fn notify_attribute_with_filter() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("id".to_string()),
+        attribute_name: Some("id".into()),
         old_value: Some("test".into()),
     };
     reg.notify(&dom, &record_id);
 
     let records = reg.take_records(id);
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].attribute_name, Some("class".to_string()));
+    assert_eq!(records[0].attribute_name, Some("class".into()));
     assert_eq!(records[0].old_value, Some("old".into()));
 }
 
@@ -203,7 +203,7 @@ fn subtree_observer() {
         removed_nodes: vec![],
         previous_sibling: None,
         next_sibling: None,
-        attribute_name: Some("class".to_string()),
+        attribute_name: Some("class".into()),
         old_value: None,
     };
     reg.notify(&dom, &record);

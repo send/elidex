@@ -17,9 +17,7 @@
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, StringId, VmError};
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
-use super::dom_bridge::{
-    coerce_first_arg_to_string, coerce_first_arg_to_string_id, invoke_dom_api,
-};
+use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
 use super::event_target::entity_from_this;
 
 use elidex_ecs::Entity;
@@ -122,8 +120,9 @@ fn coerce_resolved_attr_name(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     args: &[JsValue],
-) -> Result<String, VmError> {
-    let raw = coerce_first_arg_to_string(ctx, args)?;
+) -> Result<elidex_plugin::DomString, VmError> {
+    let sid = coerce_first_arg_to_string_id(ctx, args)?;
+    let raw = ctx.vm.strings.dom_string(sid);
     Ok(ctx
         .host()
         .dom()
@@ -157,10 +156,10 @@ pub(super) fn enumerated_attr_reflect(
 /// `EcsDom::set_attribute` chokepoint (full fan-out preserved) and builds the
 /// step-1 record from the surfaced pre-write `oldValue`. Returns `false` when
 /// the entity has been destroyed / the host is unbound (no write landed).
-pub(super) fn attr_set(
+pub(super) fn attr_set<'a>(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    name: &str,
+    name: impl Into<elidex_ecs::AttributeKey<'a>>,
     value: impl Into<elidex_plugin::DomString>,
 ) -> bool {
     let record = ctx
@@ -182,7 +181,7 @@ pub(super) fn attr_set(
 /// do — it has no access to the per-VM JS wrapper cache / `attr_states`.
 struct AttrWrapperSnapshot {
     /// `intern(name)` — the wrapper-cache key (`getAttributeNode`,
-    /// `nnm.{item,getNamedItem,…}` all cache under `intern(utf8)`, so this
+    /// `nnm.{item,getNamedItem,…}` all cache under `intern_dom(name)`, so this
     /// re-intern lands on the same `StringId` and the invalidation is observed).
     qname_sid: StringId,
     /// The JS-held `Attr` wrapper for `(entity, qname_sid)`, if any.
@@ -198,10 +197,10 @@ struct AttrWrapperSnapshot {
 /// DOM/strings split borrow (intern lands on the borrowed `&str`, no
 /// `String::from` clone) and probes the wrapper cache — `.copied()` drops the
 /// `&ObjectId` so a later `attr_states.get_mut` is conflict-free.
-fn snapshot_attr_wrapper(
+fn snapshot_attr_wrapper<'a>(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    name: &str,
+    name: impl Into<elidex_ecs::AttributeKey<'a>>,
     qname_sid: StringId,
 ) -> AttrWrapperSnapshot {
     let empty = ctx.vm.well_known.empty;
@@ -303,7 +302,7 @@ pub(super) enum DetachReturn {
 pub(super) fn remove_attribute_via_node(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    name: &str,
+    name: &elidex_plugin::DomString,
     qname_sid: StringId,
     prev_sid: StringId,
     ret: DetachReturn,
@@ -399,7 +398,7 @@ pub(super) fn native_element_remove_attribute(
     // here — the engine-independent handler cannot touch the per-VM
     // `attr_states` / wrapper cache (#399: identity bookkeeping is VM-side
     // marshalling): snapshot before, freeze after.
-    let qname_sid = ctx.vm.strings.intern(&name);
+    let qname_sid = ctx.vm.strings.intern_dom(&name);
     let snap = snapshot_attr_wrapper(ctx, entity, &name, qname_sid);
     invoke_dom_api(
         ctx,
@@ -440,7 +439,7 @@ pub(super) fn native_element_get_attribute_names(
         // an empty Array when the receiver has no bound entity (VM-defined).
         return Ok(JsValue::Object(ctx.vm.create_array_object(Vec::new())));
     };
-    let names: Vec<String> = {
+    let names: Vec<elidex_plugin::DomString> = {
         let dom = ctx.host().dom();
         dom.world()
             .get::<&elidex_ecs::Attributes>(entity)
@@ -451,7 +450,7 @@ pub(super) fn native_element_get_attribute_names(
     let values: Vec<JsValue> = names
         .into_iter()
         .map(|n| {
-            let sid = ctx.vm.strings.intern(&n);
+            let sid = ctx.vm.strings.intern_dom(&n);
             JsValue::String(sid)
         })
         .collect();
@@ -519,9 +518,8 @@ pub(super) fn native_element_get_attribute_node(
     // Cache key is `intern(resolved)` — the same resolved form the storage
     // lookup uses, and what `nnm.item` / `[Symbol.iterator]` derive from the
     // DOM-stored (already-resolved) attribute names — so identity holds across
-    // all paths even for lone-surrogate inputs (the DOM stores UTF-8 verbatim,
-    // so the original UCS-2 `StringId` would diverge from snapshot-derived keys).
-    let qname_sid = ctx.vm.strings.intern(&name);
+    // all paths even for isolated surrogates.
+    let qname_sid = ctx.vm.strings.intern_dom(&name);
     let attr_id = ctx.vm.cached_or_alloc_attr_live(entity, qname_sid);
     Ok(JsValue::Object(attr_id))
 }
@@ -568,7 +566,7 @@ pub(super) fn native_element_set_attribute_node(
     // `&str` (no `String::from` clone).
     let (name_str, new_value, prev_sid) = match ctx.dom_and_strings_if_bound() {
         Some((dom, strings)) => {
-            let name_str = strings.get_utf8(qname_sid);
+            let name_str = strings.dom_string(qname_sid);
             let new_value = if let Some(snapshot_sid) = source_detached {
                 strings.dom_string(snapshot_sid)
             } else {
@@ -695,14 +693,15 @@ pub(super) fn native_element_remove_attribute_node(
     // element.  Without the owner check, passing an Attr from a
     // different Element that happens to share a qualified name
     // would remove the wrong attribute.
-    let name_str = ctx.vm.strings.get_utf8(qname_sid);
+    let name_str = ctx.vm.strings.dom_string(qname_sid);
     if attr_owner != entity {
         let not_found = ctx.vm.well_known.dom_exc_not_found_error;
         return Err(VmError::dom_exception(
             not_found,
             format!(
                 "Failed to execute 'removeAttributeNode' on 'Element': \
-                 '{name_str}' is not an attribute of this element"
+                 '{}' is not an attribute of this element",
+                name_str.to_scalar()
             ),
         ));
     }
@@ -721,7 +720,10 @@ pub(super) fn native_element_remove_attribute_node(
         let not_found = ctx.vm.well_known.dom_exc_not_found_error;
         return Err(VmError::dom_exception(
             not_found,
-            format!("Failed to execute 'removeAttributeNode' on 'Element': '{name_str}' not found"),
+            format!(
+                "Failed to execute 'removeAttributeNode' on 'Element': '{}' not found",
+                name_str.to_scalar()
+            ),
         ));
     };
     // Guard the unbound case BEFORE the shared detach — if the host happens
@@ -733,7 +735,10 @@ pub(super) fn native_element_remove_attribute_node(
         let not_found = ctx.vm.well_known.dom_exc_not_found_error;
         return Err(VmError::dom_exception(
             not_found,
-            format!("Failed to execute 'removeAttributeNode' on 'Element': '{name_str}' not found"),
+            format!(
+                "Failed to execute 'removeAttributeNode' on 'Element': '{}' not found",
+                name_str.to_scalar()
+            ),
         ));
     }
     // B2-Slice-3 / §4.3: converge onto the shared
@@ -783,7 +788,7 @@ pub(super) fn native_element_toggle_attribute(
             .is_ok_and(|attrs| attrs.contains(&name))
     };
 
-    let qname_sid = ctx.vm.strings.intern(&name);
+    let qname_sid = ctx.vm.strings.intern_dom(&name);
     // If this toggle may REMOVE the attribute (present + not a force-add),
     // snapshot the JS-held Attr wrapper BEFORE the handler removes it — the
     // VM-local marshalling the engine-independent handler cannot do (mirrors

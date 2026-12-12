@@ -119,7 +119,7 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             old_value,
             new_value,
         } => {
-            let name_sid = ctx.vm.strings.intern(&name);
+            let name_sid = ctx.vm.strings.intern_dom(&name);
             let old_val = old_value.as_ref().map_or(JsValue::Null, |v| {
                 JsValue::String(ctx.vm.strings.intern_dom(v))
             });

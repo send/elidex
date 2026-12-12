@@ -155,7 +155,7 @@ fn u19_fixture(f1_owner: Option<usize>, f2_owner: usize) -> (U19, [Entity; 3]) {
     let o2 = new_owner(&mut dom, Some(f2_owner));
     let a = dom.create_attribute("id", o2);
     let mut cache = AttrEntityCache::default();
-    cache.entries.insert("id".to_string(), a);
+    cache.entries.insert("id".into(), a);
     assert!(dom.world_mut().insert_one(e, cache).is_ok());
     (
         U19 {

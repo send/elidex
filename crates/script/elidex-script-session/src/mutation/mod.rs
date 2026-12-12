@@ -68,7 +68,7 @@ pub enum Mutation {
         /// Target entity.
         entity: Entity,
         /// Attribute name.
-        name: String,
+        name: DomString,
         /// Attribute value.
         value: DomString,
     },
@@ -77,7 +77,7 @@ pub enum Mutation {
         /// Target entity.
         entity: Entity,
         /// Attribute name to remove.
-        name: String,
+        name: DomString,
     },
     /// Set the text content of a text node.
     ///
@@ -157,7 +157,7 @@ pub struct MutationRecord {
     /// The next sibling of the mutation site.
     pub next_sibling: Option<Entity>,
     /// The attribute name (for `Attribute` mutations).
-    pub attribute_name: Option<String>,
+    pub attribute_name: Option<DomString>,
     /// The old value (for `Attribute` or `CharacterData` mutations when requested).
     pub old_value: Option<DomString>,
     /// The record `target` (the mutation parent)'s connectedness captured
@@ -274,7 +274,7 @@ pub fn character_data_record(target: Entity, old_value: DomString) -> MutationRe
 /// records the namespace-less shape.
 pub fn attribute_record(
     target: Entity,
-    name: String,
+    name: DomString,
     old_value: Option<DomString>,
 ) -> MutationRecord {
     MutationRecord {
@@ -315,17 +315,18 @@ pub(super) fn empty_record(kind: MutationKind, target: Entity) -> MutationRecord
 /// land (destroyed / non-Element receiver); a successful write ALWAYS records,
 /// including a same-value write (§4.9 "change an attribute" queues a record
 /// unconditionally — invariant I4).
-pub fn apply_set_attribute(
+pub fn apply_set_attribute<'a>(
     dom: &mut EcsDom,
     entity: Entity,
-    name: &str,
+    name: impl Into<elidex_ecs::AttributeKey<'a>>,
     value: impl Into<DomString>,
 ) -> Option<MutationRecord> {
-    let write = dom.set_attribute(entity, name, value);
+    let name = name.into().into_dom();
+    let write = dom.set_attribute(entity, name.as_ref(), value);
     if !write.did_set {
         return None;
     }
-    Some(attribute_record(entity, name.to_owned(), write.old_value))
+    Some(attribute_record(entity, name.into_owned(), write.old_value))
 }
 
 /// DOM §4.9 "remove an attribute by name" — record-producing primitive.
@@ -338,13 +339,14 @@ pub fn apply_set_attribute(
 /// mutation per §4.9 "remove an attribute by name", so observers see no
 /// phantom removal — invariant I4). `name` is the resolved local name (not
 /// re-cased here).
-pub fn apply_remove_attribute(
+pub fn apply_remove_attribute<'a>(
     dom: &mut EcsDom,
     entity: Entity,
-    name: &str,
+    name: impl Into<elidex_ecs::AttributeKey<'a>>,
 ) -> Option<MutationRecord> {
-    dom.remove_attribute(entity, name)
-        .map(|old_value| attribute_record(entity, name.to_owned(), Some(old_value)))
+    let name = name.into().into_dom();
+    dom.remove_attribute(entity, name.as_ref())
+        .map(|old_value| attribute_record(entity, name.into_owned(), Some(old_value)))
 }
 
 fn apply_set_text(dom: &mut EcsDom, entity: Entity, text: &DomString) -> Option<MutationRecord> {

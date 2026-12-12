@@ -380,7 +380,7 @@ mod tests {
                     a.iter()
                         .map(|(k, v)| {
                             (
-                                k.to_string(),
+                                k.as_scalar().expect("scalar fixture").to_owned(),
                                 v.as_scalar().expect("scalar fixture").to_owned(),
                             )
                         })

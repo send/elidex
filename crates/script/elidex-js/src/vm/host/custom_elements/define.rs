@@ -248,16 +248,12 @@ fn read_extends_option(
     }
 }
 
-/// Read the static `constructor.observedAttributes` accessor and
-/// coerce its result into a `Vec<String>` per WebIDL
-/// `Sequence<DOMString>` (§3.2.21). Preserves order, deduplicates,
-/// ASCII-case-folds to lowercase (matches Chrome / Firefox + the
-/// boa-side baseline). Errors inside the getter / iterator protocol
-/// propagate out of `define()` per HTML §4.13.4.
+/// HTML §4.13.4 converts observedAttributes to `sequence<DOMString>`.
+/// Preserve case and code units, including when deduplicating names.
 fn read_observed_attributes(
     ctx: &mut NativeContext<'_>,
     ctor_id: ObjectId,
-) -> Result<Vec<String>, VmError> {
+) -> Result<Vec<elidex_plugin::DomString>, VmError> {
     let observed_key =
         super::super::super::value::PropertyKey::String(ctx.vm.well_known.observed_attributes);
     let observed_val = ctx.vm.get_property_value(ctor_id, observed_key)?;
@@ -277,12 +273,15 @@ fn read_observed_attributes(
         observed_val,
         MAX_OBSERVED_ATTRIBUTES,
         &msgs,
-        |ctx, _idx, value| coerce_to_string(ctx, value).map(|s| s.to_ascii_lowercase()),
+        |ctx, _idx, value| {
+            let sid = ctx.to_string_val(value)?;
+            Ok(ctx.vm.strings.dom_string(sid))
+        },
     )?;
     // HashSet for O(N) dedup while preserving first-seen ordering.
-    let mut seen: std::collections::HashSet<String> =
+    let mut seen: std::collections::HashSet<elidex_plugin::DomString> =
         std::collections::HashSet::with_capacity(items.len());
-    let mut deduped: Vec<String> = Vec::with_capacity(items.len());
+    let mut deduped: Vec<elidex_plugin::DomString> = Vec::with_capacity(items.len());
     for s in items {
         if seen.insert(s.clone()) {
             deduped.push(s);
