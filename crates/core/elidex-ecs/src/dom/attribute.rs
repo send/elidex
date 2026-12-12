@@ -15,8 +15,9 @@
 //! split across files in the same module.
 
 use hecs::Entity;
+use std::borrow::Cow;
 
-use super::{EcsDom, MutationEvent};
+use super::{EcsDom, MutationEvent, NewNodeOwner};
 use crate::components::{AttrData, AttrEntityCache, Attributes, NodeKind};
 
 /// Outcome of an [`EcsDom::set_attribute`] chokepoint write, surfacing the
@@ -39,6 +40,59 @@ pub struct AttributeWrite {
 }
 
 impl EcsDom {
+    /// Create an attribute node whose node document is `owner` (WHATWG DOM
+    /// §4.5 `createAttribute`, `#dom-document-createattribute`: "creating an
+    /// attribute given this").
+    pub fn create_attribute(
+        &mut self,
+        local_name: impl Into<String>,
+        owner: NewNodeOwner,
+    ) -> Entity {
+        let data = AttrData {
+            local_name: local_name.into(),
+            value: String::new(),
+            owner_element: None,
+        };
+        self.spawn_node(NodeKind::Attribute, (data,), owner)
+    }
+
+    /// WHATWG DOM §4.9 — the HTML-namespace-gated ASCII-lowercase applied by
+    /// get-an-attribute-by-name step 1 / setAttribute() step 2 / hasAttribute()
+    /// step 1 (and transitively remove-an-attribute-by-name) — the single
+    /// canonical attribute-name caser for **every** name-based lookup
+    /// (One-issue-one-way).
+    ///
+    /// ASCII-lowercase `qname` iff `entity` is an HTML-namespace element
+    /// (returning an owned `Cow`); otherwise return the borrowed `qname`
+    /// **case-preserved** — so SVG / MathML local names (`viewBox`,
+    /// `gradientUnits`, …) survive verbatim. [`Self::is_html_namespace`] gates non-
+    /// elements (and foreign elements) to `false`, so they take the
+    /// case-preserving `Cow::Borrowed` arm too.
+    ///
+    /// The `Cow` borrows the **argument** `qname`, never `&self`, so a caller
+    /// can hand the result straight to a later `&mut self` write
+    /// (`apply_set_attribute(dom, …, resolved, …)`) without a borrow conflict.
+    ///
+    /// ## Gate completeness (spec note)
+    ///
+    /// DOM gates the lowercase on *"the element is in the HTML namespace AND
+    /// its node document is an HTML document"*. elidex has **no** node-document-
+    /// type predicate at the ECS layer and the [`crate::Namespace`] enum is
+    /// `{Html, Svg, MathMl}`, so "an HTML-namespace element inside an XML
+    /// document" is not a representable state — [`Self::is_html_namespace`] is the
+    /// **complete** available gate and resolves the only representable concern
+    /// (SVG / MathML case-preservation). Folding a future `is_html_document`
+    /// conjunct is a one-line localized change here (there is exactly ONE
+    /// resolver), so no re-sweep is owed.
+    #[must_use]
+    pub fn resolve_attribute_qname<'a>(&self, entity: Entity, qname: &'a str) -> Cow<'a, str> {
+        if self.is_html_namespace(entity) {
+            Cow::Owned(qname.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(qname)
+        }
+    }
+
     // ---- Attribute accessors ----
 
     /// Read attribute `name` on `entity`.
