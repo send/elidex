@@ -237,11 +237,11 @@ fn nested_positions_in_document_order() {
 }
 
 #[test]
-fn physical_tree_and_shadow_context() {
+fn selector_is_physical_tree_and_shadow_context() {
     let mut dom = EcsDom::new();
     let parent = elem(&mut dom, "main");
     let previous = elem(&mut dom, "div");
-    let host = elem(&mut dom, "div");
+    let host = elem_with_class(&mut dom, "div", "target");
     assert!(dom.append_child(parent, previous));
     assert!(dom.append_child(parent, host));
     let root = dom
@@ -257,9 +257,25 @@ fn physical_tree_and_shadow_context() {
     assert!(dom.append_child(host, leaf));
     assert!(dom.append_child(host, other));
     assert_eq!(dom.assigned_nodes(slot, false), [leaf]);
-    let sel = selector(":host(:nth-child(1 of :host))");
-    assert!(sel.matches_in_context(host, &dom, Some(host)));
-    assert!(!sel.matches_in_context(host, &dom, Some(previous)));
+    // CSS Shadow 1 §3.2.3: the argument is evaluated in the normal tree.
+    for (css, expected) in [
+        (":host(:nth-child(1 of :host))", false),
+        (":host(:nth-child(1 of .target))", true),
+    ] {
+        for text in [css.to_owned(), format!(":is({css})")] {
+            let sel = selector(&text);
+            assert_eq!(
+                sel.matches_in_context(host, &dom, Some(host)),
+                expected,
+                "{text}"
+            );
+            assert!(
+                !sel.matches_in_context(host, &dom, Some(previous)),
+                "{text}"
+            );
+            assert!(!sel.matches(host, &dom), "{text}");
+        }
+    }
     let slotted = selector("slot::slotted(span:nth-last-child(2 of .hit))");
     assert!(slotted.matches_slot_leaf(leaf, &dom, host, slot));
     assert!(selector(":nth-child(1 of slot)").matches(slot, &dom));
@@ -388,7 +404,7 @@ fn complex_branches_keep_direction_and_order() {
 }
 
 #[test]
-fn combined_limits_on_the_normal_stack() {
+fn selector_is_combined_limits_on_the_normal_stack() {
     let mut dom = EcsDom::new();
     let node = elem_with_class(&mut dom, "div", "x");
     let css = format!(
@@ -397,8 +413,26 @@ fn combined_limits_on_the_normal_stack() {
         ".x".repeat(495),
         ")".repeat(14)
     );
-    assert!(selector(&css).matches_in_context(node, &dom, Some(node)));
+    assert!(!selector(&css).matches_in_context(node, &dom, Some(node)));
     invalid(&format!(".x{css}"));
+    let deep = |n, classes| {
+        format!(
+            ":host({}:nth-child(1 of :nth-child(1 of {})){})",
+            ":is(".repeat(n),
+            ".x".repeat(classes),
+            ")".repeat(n)
+        )
+    };
+    let valid = deep(13, 495);
+    assert!(selector(&valid).matches_in_context(node, &dom, Some(node)));
+    invalid(&deep(13, 496));
+    invalid(&deep(14, 494));
+    invalid(&format!(
+        "{}:nth-child(1 of :nth-child(1 of {})){}",
+        ":host(".repeat(15),
+        ".x".repeat(494),
+        ")".repeat(15)
+    ));
     let chain = format!(":nth-child(1 of {}div)", "div > ".repeat(254));
     let mut parent = node;
     for _ in 0..254 {

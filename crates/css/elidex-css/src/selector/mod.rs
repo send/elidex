@@ -6,7 +6,7 @@
 //! `:nth-child()`, `:nth-last-child()`,
 //! `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()`,
 //! `:empty`, `:hover`, `:focus`, `:active`, `:link`, `:visited`),
-//! and negation (`:not()`).
+//! matches-any (`:is()`), and negation (`:not()`).
 
 mod matching;
 mod nth;
@@ -24,7 +24,7 @@ pub use types::*;
 use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
-use matching::{match_components, match_compound_forward};
+use matching::{match_components, Host};
 
 /// A parsed CSS selector with its computed specificity.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -55,7 +55,7 @@ impl Selector {
             // is equivalent to `*::before` -- matches any element.
             return self.pseudo_element.is_some();
         }
-        match_components(&self.components, 0, entity, dom, host)
+        match_components(&self.components, entity, dom, host.map(Host::Shadow))
     }
 
     /// CSS Shadow 1 §3.2.4: the caller establishes flattened membership in this slot;
@@ -75,8 +75,8 @@ impl Selector {
             return false;
         };
         dom.is_element(entity)
-            && match_compound_forward(argument, entity, dom, Some(host))
-            && match_components(origin_selector, 0, slot, dom, Some(host))
+            && match_components(argument, entity, dom, Some(Host::Slotted(host)))
+            && match_components(origin_selector, slot, dom, Some(Host::Shadow(host)))
     }
 
     /// Check if this selector contains `:host` or `:host()`.
@@ -88,6 +88,27 @@ impl Selector {
                 SelectorComponent::Host | SelectorComponent::HostFunction(_)
             )
         })
+    }
+
+    /// Selectors 4 §3.2.1: every simple selector of the subject compound
+    /// must be eligible to match a featureless shadow host.
+    #[must_use]
+    pub fn allows_shadow_host(&self) -> bool {
+        fn eligible(compound: &[SelectorComponent]) -> bool {
+            !compound.is_empty()
+                && compound
+                    .iter()
+                    .take_while(|c| !rank::shifts_subject(c))
+                    .all(|c| match c {
+                        SelectorComponent::Host | SelectorComponent::HostFunction(_) => true,
+                        SelectorComponent::Not(inner) => eligible(inner),
+                        SelectorComponent::Is(list) => {
+                            list.iter().any(Selector::allows_shadow_host)
+                        }
+                        _ => false,
+                    })
+        }
+        eligible(&self.components)
     }
 
     /// Check if this selector contains `::slotted()`.
@@ -108,7 +129,8 @@ impl Selector {
                 | SelectorComponent::HostFunction(_)
                 | SelectorComponent::Slotted(_) => true,
                 SelectorComponent::Not(inner) => inner.iter().any(contains_shadow),
-                SelectorComponent::NthChild {
+                SelectorComponent::Is(list)
+                | SelectorComponent::NthChild {
                     filter: Some(list), ..
                 } => list.iter().any(Selector::has_shadow_pseudo),
                 _ => false,

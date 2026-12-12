@@ -214,9 +214,10 @@ fn native_form_data_constructor(
 /// Populate the `FormData` instance at `id` by walking `form_entity`'s
 /// submittable controls per WHATWG HTML §4.10.22.4.
 ///
-/// Delegates the form-walk to [`elidex_form::collect_form_data`] (which
-/// handles tree descendants + cross-tree `form` IDREF association) and
-/// interns each entry's name/value into the VM string pool.  All entries
+/// Both callers use [`elidex_form::collect_form_data`], which currently
+/// includes otherwise eligible fields under a datalist despite step 5.1
+/// (`#11-form-entry-datalist-ancestor`). The VM interns each returned
+/// name and value in its string pool. All entries
 /// are installed as [`FormDataValue::String`] — file inputs would
 /// produce `Blob` entries, but elidex's File-input → Blob bridge is
 /// part of slot `#11-form-navigation` (D-33 paired sweep).

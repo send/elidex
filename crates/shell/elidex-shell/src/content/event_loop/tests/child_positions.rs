@@ -248,3 +248,122 @@ fn option_membership() {
         );
     }
 }
+
+#[test]
+fn selector_is_membership_and_moves() {
+    for (i, (name, filter)) in [
+        ("nth-child", ".hit"),
+        ("nth-last-child", ".hit"),
+        ("nth-child", ".group > .hit"),
+        ("nth-last-child", ".group > .hit"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for selector in [
+            format!(":{name}(2 of :is({filter},:unknown))"),
+            format!(":is(:{name}(2 of {filter}),:unknown)"),
+        ] {
+            exercise(
+                SPANS,
+                "span",
+                "abcdefg",
+                &selector,
+                EDITS.map(|(edit, result, first)| (edit, result[i], first)),
+            );
+        }
+    }
+}
+
+#[test]
+fn selector_is_live_edits_and_static_results() {
+    let (mut state, browser) = build_test_content_state(
+        "<div id=p class=group><span id=a class=hit></span><span id=b></span><span id=c></span></div>",
+        "span {background-color:white} span:is(.group > .hit,#chosen,:unknown) {background-color:green} span.hit {background-color:red}",
+    );
+    count_display_lists(&browser);
+    let doc = state.pipeline.document;
+    let [a, b, c] = ["a", "b", "c"].map(|id| state.pipeline.dom.find_by_id(doc, id).unwrap());
+    eval(
+        &mut state,
+        "for (const id of ['a','b','c','p']) window[id]=document.getElementById(id);",
+    );
+    let mut frame = std::time::Instant::now();
+    for (edit, hits, red) in [
+        ("", "a", false),
+        ("b.setAttribute('id','chosen')", "ab", false),
+        ("p.insertBefore(b,a)", "ba", false),
+        ("p.removeAttribute('class')", "b", true),
+        ("p.setAttribute('class','group')", "ba", false),
+        ("p.insertBefore(b,c)", "ab", false),
+        ("b.setAttribute('id','b')", "a", false),
+        ("a.removeAttribute('class')", "", false),
+        ("a.setAttribute('class','hit')", "a", false),
+    ] {
+        let before = state.pipeline.dom.inclusive_descendants_version(doc);
+        eval(
+            &mut state,
+            &format!(
+                r"
+            (() => {{
+                const s='span:is(.group > .hit,#chosen,:unknown)';
+                const saved=document.querySelectorAll(s);
+                const old=[];
+                for (let i=0;i<saved.length;i++) old.push(saved[i]);
+                const order=()=>{{
+                    const nodes=document.querySelectorAll('span');
+                    const result=[];
+                    for (let i=0;i<nodes.length;i++) result.push(nodes[i]);
+                    return result;
+                }};
+                const prior=order();
+                {edit};
+                const after=order();
+                if ({attr} && prior.some((x,i)=>after[i]!==x)) throw Error('order');
+                if (saved.length!==old.length || old.some((x,i)=>saved[i]!==x)) throw Error('static');
+                const expected='{hits}'.split('').map(id=>window[id]);
+                const list=document.querySelectorAll(s);
+                if (list.length!==expected.length || expected.some((x,i)=>list[i]!==x)) throw Error('list');
+                if (document.querySelector(s)!==(expected[0] || null)) throw Error('first');
+                for (const x of [a,b,c]) {{
+                    const hit=expected.includes(x);
+                    if (x.matches(s)!==hit || x.closest(s)!==(hit?x:null)) throw Error('match');
+                }}
+            }})();
+        ",
+                attr = edit.contains("Attribute")
+            ),
+        );
+        let after = state.pipeline.dom.inclusive_descendants_version(doc);
+        if !edit.is_empty() {
+            assert_ne!(before, after);
+            PRE_VERSION_RENDER.with(|v| v.set(None));
+            assert!(pump_turn(&mut state, &mut frame).is_continue());
+            assert_eq!(PRE_VERSION_RENDER.with(std::cell::Cell::get), Some(false));
+            assert_eq!(count_display_lists(&browser), 1);
+        }
+        assert_eq!(state.last_render_dom_version, after);
+        for (id, node) in [('a', a), ('b', b), ('c', c)] {
+            let expected = if hits.contains(id) {
+                CssColor::new(0, 128, 0, 255)
+            } else if id == 'a' && red {
+                CssColor::RED
+            } else {
+                CssColor::WHITE
+            };
+            assert_eq!(
+                state
+                    .pipeline
+                    .dom
+                    .world()
+                    .get::<&ComputedStyle>(node)
+                    .unwrap()
+                    .background_color,
+                expected,
+                "{edit} {id}"
+            );
+        }
+        assert!(pump_turn(&mut state, &mut frame).is_continue());
+        assert_eq!(count_display_lists(&browser), 0);
+    }
+}
