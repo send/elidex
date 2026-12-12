@@ -787,9 +787,13 @@ fn native_window_get_session_storage(
 /// returns its result. Under §4.1, a document with a browsing context returns
 /// its selection; a document without one returns `null`.
 ///
-/// The single-document VM omits the lookup on the receiver's document.
-/// A bound host returns the VM's lazily cached selection wrapper.
-/// An unbound host raises elidex's `InvalidStateError`.
+/// Two observable defects are tracked by `#11-vm-host-receiver-brand-check-unification`:
+/// - The VM skips the Window receiver check. With a bound host,
+///   `window.getSelection.call({})` returns the VM's selection wrapper.
+///   Web IDL §3.7.7 requires a `TypeError` for that receiver.
+/// - After host unbind, script calling `window.getSelection()` gets a VM-defined
+///   `InvalidStateError`. Calling `getSelection()` on the retained document
+///   returns `null`, which §4.2 requires the Window method to return as well.
 pub(super) fn native_window_get_selection(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
