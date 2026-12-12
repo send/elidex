@@ -363,6 +363,8 @@ fn expanded_names_detachment_and_fresh_reads() {
             ":nth-last-of-type(even)",
             ":only-of-type",
             ":first-of-type,:last-of-type",
+            ":nth-last-of-type(odd) + *",
+            ":nth-of-type(even) ~ *",
             ":nth-child(odd of :nth-of-type(odd)):last-of-type,:nth-last-of-type(even)",
         ] {
             let css = format!(":nth-last-child(odd of {list})");
@@ -404,10 +406,16 @@ fn host_and_slot_keep_separate_populations() {
         assert_eq!(c.root, if hit { 2 } else { 0 });
     }
     let sel=selector("slot:nth-child(1 of :not(:nth-child(even)))::slotted(span:nth-last-child(1 of :not(:nth-child(odd))))");
+    let shifted = selector("slot::slotted(span:nth-last-child(1 of :host > span + span))");
     for expected in [leaves[1], leaves[0]] {
         for leaf in leaves {
             let (hit, c) = measure(false, || sel.matches_slot_leaf(leaf, &dom, host, slot));
             assert_eq!(hit, leaf == expected);
+            assert_eq!(
+                shifted.matches_slot_leaf(leaf, &dom, host, slot),
+                leaf == expected
+            );
+            assert!(!shifted.matches_slot_leaf(leaf, &dom, hosts[0], slot));
             assert!(c.root > 0);
         }
         assert!(dom.insert_before(host, leaves[1], leaves[0]));

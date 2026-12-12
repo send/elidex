@@ -66,18 +66,20 @@ struct Cursor {
 struct Names(HashMap<Namespace, HashMap<String, usize>>);
 
 impl Names {
-    fn advance(&mut self, dom: &EcsDom, node: Entity) {
+    fn advance(&mut self, dom: &EcsDom, node: Entity) -> Option<usize> {
         dom.with_tag_name(node, |name| {
-            if let Some(name) = name {
-                let names = self.0.entry(dom.namespace_of(node)).or_default();
-                if let Some(n) = names.get_mut(name) {
-                    *n += 1;
-                } else {
-                    names.insert(name.to_owned(), 1);
-                }
+            let name = name?;
+            let names = self.0.entry(dom.namespace_of(node)).or_default();
+            if let Some(n) = names.get_mut(name) {
+                *n += 1;
+                Some(*n)
+            } else {
+                names.insert(name.to_owned(), 1);
+                Some(1)
             }
-        });
+        })
     }
+
     fn count(&self, dom: &EcsDom, node: Entity) -> Option<usize> {
         dom.with_tag_name(node, |name| {
             self.0.get(&dom.namespace_of(node))?.get(name?).copied()
@@ -314,11 +316,14 @@ impl<'s> Pass<'s> {
         let (_, cursor, names) = &mut self.types[slot];
         while cursor.index < index {
             let current = cursor.advance(self.first, self.direction, dom, node, index);
-            names.advance(dom, current);
+            // All type tests at this index use the same expanded name.
+            // Keep the updated count instead of looking it up a second time.
+            cursor.count = names.advance(dom, current).unwrap_or(0);
         }
-        let Some(seen) = names.count(dom, node) else {
+        let seen = cursor.count;
+        if seen == 0 {
             return false;
-        };
+        }
         if self.direction == direction {
             return formula.matches(seen);
         }
@@ -327,7 +332,7 @@ impl<'s> Pass<'s> {
             for current in stream(dom, self.first, self.direction) {
                 #[cfg(test)]
                 stats::record(|s| s.total += 1);
-                result.advance(dom, current);
+                let _ = result.advance(dom, current);
             }
             result
         });

@@ -187,6 +187,27 @@ fn membership_and_moves() {
 }
 
 #[test]
+fn sibling_filters_after_cross_parent_moves() {
+    for (selector, before, moved) in [
+        (":nth-child(odd of :nth-child(even) + span)", "c", "df"),
+        (":nth-last-child(1 of :nth-child(2) ~ span)", "d", "df"),
+        (":nth-child(odd of #p ~ div > span + span)", "f", "c"),
+    ] {
+        exercise(
+            SPANS,
+            "span",
+            "abcdefg",
+            selector,
+            [
+                ("", before, "aeg"),
+                ("q.insertBefore(c,f)", moved, "aeg"),
+                ("p.insertBefore(c,d)", before, "aeg"),
+            ],
+        );
+    }
+}
+
+#[test]
 fn attribute_presence_and_class_units() {
     exercise(
         SPANS,
