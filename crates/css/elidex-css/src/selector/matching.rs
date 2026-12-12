@@ -5,7 +5,7 @@ use elidex_ecs::{
 };
 
 use super::traverse::{is_root_element, prev_element_sibling};
-use super::types::{AttributeMatcher, SelectorComponent};
+use super::types::{AttributeMatcher, PseudoClass, SelectorComponent};
 
 /// Recursive right-to-left selector matching.
 pub(super) fn match_components(
@@ -98,7 +98,7 @@ fn match_simple(
             .world()
             .get::<&Attributes>(entity)
             .is_ok_and(|attrs| attrs.get("id") == Some(id.as_str())),
-        SelectorComponent::PseudoClass(ref name) => match_pseudo_class(name, entity, dom),
+        SelectorComponent::PseudoClass(pseudo) => match_pseudo_class(*pseudo, entity, dom),
         SelectorComponent::Attribute { name, matcher } => {
             match_attr(name, matcher.as_ref(), entity, dom)
         }
@@ -175,36 +175,38 @@ fn matches_empty(entity: Entity, dom: &EcsDom) -> bool {
     true
 }
 
-/// Match a pseudo-class by name against an entity.
-fn match_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
-    match name {
-        "root" => is_root_element(entity, dom),
+fn match_pseudo_class(pseudo: PseudoClass, entity: Entity, dom: &EcsDom) -> bool {
+    let has_state = |flag| {
+        dom.world()
+            .get::<&ElementState>(entity)
+            .is_ok_and(|s| s.contains(flag))
+    };
+    match pseudo {
+        PseudoClass::Root => is_root_element(entity, dom),
         // Selectors 4 §13.3 counts inclusive siblings. A parentless element
         // is first, last and only, while a non-element never qualifies.
-        "first-child" => dom.is_element(entity) && dom.prev_element_sibling(entity).is_none(),
-        "last-child" => dom.is_element(entity) && dom.next_element_sibling(entity).is_none(),
-        "only-child" => {
+        PseudoClass::FirstChild => {
+            dom.is_element(entity) && dom.prev_element_sibling(entity).is_none()
+        }
+        PseudoClass::LastChild => {
+            dom.is_element(entity) && dom.next_element_sibling(entity).is_none()
+        }
+        PseudoClass::OnlyChild => {
             dom.is_element(entity)
                 && dom.prev_element_sibling(entity).is_none()
                 && dom.next_element_sibling(entity).is_none()
         }
-        "empty" => matches_empty(entity, dom),
-        "hover" | "focus" | "active" | "link" | "visited" => {
-            let state = dom
-                .world()
-                .get::<&ElementState>(entity)
-                .ok()
-                .map_or(ElementState::default(), |s| *s);
-            state_flag_for_pseudo(name).is_some_and(|flag| state.contains(flag))
-        }
-        // Form-related pseudo-classes delegated to a separate function.
-        "disabled" | "enabled" | "indeterminate" | "valid" | "invalid" | "checked" | "required"
-        | "optional" | "read-only" | "read-write" => match_form_pseudo_class(name, entity, dom),
+        PseudoClass::Empty => matches_empty(entity, dom),
+        PseudoClass::Hover => has_state(ElementState::HOVER),
+        PseudoClass::Focus => has_state(ElementState::FOCUS),
+        PseudoClass::Active => has_state(ElementState::ACTIVE),
+        PseudoClass::Link => has_state(ElementState::LINK),
+        PseudoClass::Visited => has_state(ElementState::VISITED),
         // Selectors Level 4 §5.4 delegates :defined to the host language.
         // HTML §4.16.3 uses DOM §4.9’s defined states: uncustomized and custom.
         // This matcher treats a missing component as a built-in and otherwise
         // matches only CEState::Custom.
-        "defined" => {
+        PseudoClass::Defined => {
             match dom
                 .world()
                 .get::<&elidex_custom_elements::CustomElementState>(entity)
@@ -213,42 +215,23 @@ fn match_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
                 Err(_) => true,
             }
         }
-        _ => false,
-    }
-}
-
-/// Match form-related pseudo-classes against an entity.
-fn match_form_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
-    match name {
         // HTML §4.16.3 matches actually disabled elements. The tag filter below
         // currently covers button, input, select and textarea.
-        "disabled" => {
+        PseudoClass::Disabled => {
             is_disableable_element(entity, dom)
                 && form_element_state(entity, dom)
                     .is_some_and(|s| s.contains(ElementState::DISABLED))
         }
         // HTML §4.16.3 defines the checkbox, radio group and progress cases.
-        "indeterminate" => {
+        PseudoClass::Indeterminate => {
             is_indeterminate_candidate(entity, dom)
                 && form_element_state(entity, dom)
                     .is_some_and(|s| s.contains(ElementState::INDETERMINATE))
         }
-        // HTML §4.16.3 defines the candidates for :valid and :invalid.
-        "valid" | "invalid" => {
-            if let Some(s) = form_element_state(entity, dom) {
-                state_flag_for_pseudo(name).is_some_and(|f| s.contains(f))
-            } else {
-                // The matcher currently treats output as valid. HTML §4.10.2
-                // excludes it from the submittable elements considered by §4.10.21.1.
-                name == "valid"
-                    && dom
-                        .world()
-                        .get::<&TagType>(entity)
-                        .is_ok_and(|t| t.0 == "output")
-            }
-        }
+        PseudoClass::Valid => matches_validity(entity, dom, ElementState::VALID),
+        PseudoClass::Invalid => matches_validity(entity, dom, ElementState::INVALID),
         // :checked matches <input type=checkbox|radio> AND <option selected>.
-        "checked" => {
+        PseudoClass::Checked => {
             if is_checkable_element(entity, dom) {
                 form_element_state(entity, dom).is_some_and(|s| s.contains(ElementState::CHECKED))
             } else {
@@ -262,12 +245,12 @@ fn match_form_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
             }
         }
         // :required only matches input/select/textarea (HTML §4.16.3 Pseudo-classes).
-        "required" => {
+        PseudoClass::Required => {
             is_requirable_element(entity, dom)
                 && form_element_state(entity, dom)
                     .is_some_and(|s| s.contains(ElementState::REQUIRED))
         }
-        "enabled" => {
+        PseudoClass::Enabled => {
             // HTML §4.16.3 also includes optgroup, option, fieldset and
             // form-associated custom elements among the candidates for :enabled.
             is_disableable_element(entity, dom)
@@ -275,26 +258,40 @@ fn match_form_pseudo_class(name: &str, entity: Entity, dom: &EcsDom) -> bool {
                     .is_some_and(|s| !s.contains(ElementState::DISABLED))
         }
         // :optional only matches input/select/textarea (same constraint as :required).
-        "optional" => {
+        PseudoClass::Optional => {
             is_requirable_element(entity, dom)
                 && form_element_state(entity, dom)
                     .is_some_and(|s| !s.contains(ElementState::REQUIRED))
         }
-        "read-only" => {
+        PseudoClass::ReadOnly => {
             if let Some(s) = form_element_state(entity, dom) {
                 s.contains(ElementState::READ_ONLY) || s.contains(ElementState::DISABLED)
             } else {
                 dom.world().get::<&TagType>(entity).is_ok() && !dom.is_contenteditable(entity)
             }
         }
-        "read-write" => {
+        PseudoClass::ReadWrite => {
             if let Some(s) = form_element_state(entity, dom) {
                 !s.contains(ElementState::READ_ONLY) && !s.contains(ElementState::DISABLED)
             } else {
                 dom.is_contenteditable(entity)
             }
         }
-        _ => false,
+    }
+}
+
+// HTML §4.16.3 defines the candidates for :valid and :invalid.
+fn matches_validity(entity: Entity, dom: &EcsDom, flag: u16) -> bool {
+    if let Some(state) = form_element_state(entity, dom) {
+        state.contains(flag)
+    } else {
+        // The matcher currently treats output as valid. HTML §4.10.2
+        // excludes it from the submittable elements considered by §4.10.21.1.
+        flag == ElementState::VALID
+            && dom
+                .world()
+                .get::<&TagType>(entity)
+                .is_ok_and(|t| t.0 == "output")
     }
 }
 
@@ -331,24 +328,6 @@ pub(super) fn match_compound_forward(
     components
         .iter()
         .all(|c| match_simple(c, entity, dom, host))
-}
-
-/// Map a dynamic pseudo-class name to its `ElementState` flag bit.
-fn state_flag_for_pseudo(name: &str) -> Option<u16> {
-    match name {
-        "hover" => Some(ElementState::HOVER),
-        "focus" => Some(ElementState::FOCUS),
-        "active" => Some(ElementState::ACTIVE),
-        "link" => Some(ElementState::LINK),
-        "visited" => Some(ElementState::VISITED),
-        "disabled" => Some(ElementState::DISABLED),
-        "checked" => Some(ElementState::CHECKED),
-        "required" => Some(ElementState::REQUIRED),
-        "indeterminate" => Some(ElementState::INDETERMINATE),
-        "valid" => Some(ElementState::VALID),
-        "invalid" => Some(ElementState::INVALID),
-        _ => None,
-    }
 }
 
 /// Check if an entity is a form element that can be disabled/enabled.
@@ -435,7 +414,7 @@ mod tests {
         es.insert(ElementState::DISABLED);
         let _ = dom.world_mut().insert_one(div, es);
 
-        assert!(!match_pseudo_class("disabled", div, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Disabled, div, &dom));
     }
 
     #[test]
@@ -446,7 +425,7 @@ mod tests {
         es.insert(ElementState::CHECKED);
         let _ = dom.world_mut().insert_one(div, es);
 
-        assert!(!match_pseudo_class("checked", div, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Checked, div, &dom));
     }
 
     #[test]
@@ -457,7 +436,7 @@ mod tests {
         es.insert(ElementState::DISABLED);
         let _ = dom.world_mut().insert_one(input, es);
 
-        assert!(match_pseudo_class("disabled", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Disabled, input, &dom));
     }
 
     #[test]
@@ -466,7 +445,7 @@ mod tests {
         let input = dom.create_element_ownerless_fixture("input", Attributes::default());
         let _ = dom.world_mut().insert_one(input, ElementState::default());
 
-        assert!(match_pseudo_class("enabled", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Enabled, input, &dom));
     }
 
     #[test]
@@ -475,7 +454,7 @@ mod tests {
         let div = dom.create_element_ownerless_fixture("div", Attributes::default());
         let _ = dom.world_mut().insert_one(div, ElementState::default());
 
-        assert!(!match_pseudo_class("enabled", div, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Enabled, div, &dom));
     }
 
     #[test]
@@ -485,7 +464,7 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::REQUIRED);
         let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class("required", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Required, input, &dom));
     }
 
     #[test]
@@ -493,7 +472,7 @@ mod tests {
         let mut dom = EcsDom::new();
         let input = dom.create_element_ownerless_fixture("input", Attributes::default());
         let _ = dom.world_mut().insert_one(input, ElementState::default());
-        assert!(match_pseudo_class("optional", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Optional, input, &dom));
     }
 
     #[test]
@@ -503,8 +482,8 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::VALID);
         let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class("valid", input, &dom));
-        assert!(!match_pseudo_class("invalid", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Valid, input, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Invalid, input, &dom));
     }
 
     #[test]
@@ -514,8 +493,8 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::READ_ONLY);
         let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class("read-only", input, &dom));
-        assert!(!match_pseudo_class("read-write", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::ReadOnly, input, &dom));
+        assert!(!match_pseudo_class(PseudoClass::ReadWrite, input, &dom));
     }
 
     #[test]
@@ -526,8 +505,8 @@ mod tests {
         es.insert(ElementState::DISABLED);
         let _ = dom.world_mut().insert_one(input, es);
         // Disabled elements are :read-only and not :read-write per HTML spec.
-        assert!(match_pseudo_class("read-only", input, &dom));
-        assert!(!match_pseudo_class("read-write", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::ReadOnly, input, &dom));
+        assert!(!match_pseudo_class(PseudoClass::ReadWrite, input, &dom));
     }
 
     #[test]
@@ -539,7 +518,7 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::INDETERMINATE);
         let _ = dom.world_mut().insert_one(input, es);
-        assert!(match_pseudo_class("indeterminate", input, &dom));
+        assert!(match_pseudo_class(PseudoClass::Indeterminate, input, &dom));
     }
 
     #[test]
@@ -550,8 +529,8 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::DISABLED);
         let _ = dom.world_mut().insert_one(fs, es);
-        assert!(!match_pseudo_class("disabled", fs, &dom));
-        assert!(!match_pseudo_class("enabled", fs, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Disabled, fs, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Enabled, fs, &dom));
     }
 
     #[test]
@@ -561,7 +540,7 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::REQUIRED);
         let _ = dom.world_mut().insert_one(div, es);
-        assert!(!match_pseudo_class("required", div, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Required, div, &dom));
     }
 
     #[test]
@@ -571,7 +550,7 @@ mod tests {
         let mut es = ElementState::default();
         es.insert(ElementState::REQUIRED);
         let _ = dom.world_mut().insert_one(fs, es);
-        assert!(!match_pseudo_class("required", fs, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Required, fs, &dom));
     }
 
     #[test]
@@ -580,21 +559,21 @@ mod tests {
         let mut attrs = Attributes::default();
         attrs.set("selected", "");
         let option = dom.create_element_ownerless_fixture("option", attrs);
-        assert!(match_pseudo_class("checked", option, &dom));
+        assert!(match_pseudo_class(PseudoClass::Checked, option, &dom));
     }
 
     #[test]
     fn checked_does_not_match_option_without_selected() {
         let mut dom = EcsDom::new();
         let option = dom.create_element_ownerless_fixture("option", Attributes::default());
-        assert!(!match_pseudo_class("checked", option, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Checked, option, &dom));
     }
 
     #[test]
     fn read_only_matches_non_form_without_contenteditable() {
         let mut dom = EcsDom::new();
         let div = dom.create_element_ownerless_fixture("div", Attributes::default());
-        assert!(match_pseudo_class("read-only", div, &dom));
+        assert!(match_pseudo_class(PseudoClass::ReadOnly, div, &dom));
     }
 
     #[test]
@@ -603,8 +582,8 @@ mod tests {
         let mut attrs = Attributes::default();
         attrs.set("contenteditable", "true");
         let div = dom.create_element_ownerless_fixture("div", attrs);
-        assert!(match_pseudo_class("read-write", div, &dom));
-        assert!(!match_pseudo_class("read-only", div, &dom));
+        assert!(match_pseudo_class(PseudoClass::ReadWrite, div, &dom));
+        assert!(!match_pseudo_class(PseudoClass::ReadOnly, div, &dom));
     }
 
     #[test]
@@ -615,7 +594,7 @@ mod tests {
         let mut attrs = Attributes::default();
         attrs.set("href", "https://example.com");
         let a = dom.create_element_ownerless_fixture("a", attrs);
-        assert!(!match_pseudo_class("enabled", a, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Enabled, a, &dom));
     }
 
     #[test]
@@ -624,8 +603,8 @@ mod tests {
         let mut dom = EcsDom::new();
         let btn = dom.create_element_ownerless_fixture("button", Attributes::default());
         let _ = dom.world_mut().insert_one(btn, ElementState::default());
-        assert!(match_pseudo_class("enabled", btn, &dom));
-        assert!(!match_pseudo_class("disabled", btn, &dom));
+        assert!(match_pseudo_class(PseudoClass::Enabled, btn, &dom));
+        assert!(!match_pseudo_class(PseudoClass::Disabled, btn, &dom));
     }
 
     #[test]
@@ -635,6 +614,6 @@ mod tests {
         let mut attrs = Attributes::default();
         attrs.set("contenteditable", "");
         let div = dom.create_element_ownerless_fixture("div", attrs);
-        assert!(match_pseudo_class("read-write", div, &dom));
+        assert!(match_pseudo_class(PseudoClass::ReadWrite, div, &dom));
     }
 }

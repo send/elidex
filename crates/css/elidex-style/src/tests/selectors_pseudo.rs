@@ -410,3 +410,32 @@ fn hover_pseudo_element_combined() {
     let pe_style = get_style(&dom, *pe_children[0]);
     assert_eq!(pe_style.color, CssColor::new(0, 128, 0, 255));
 }
+
+#[test]
+fn pseudo_class_admission_discards_only_the_invalid_rule() {
+    for (selector, count, background) in [
+        ("span:first-child, :x-unknown", 2, CssColor::WHITE),
+        ("span:first-child:not(:x-unknown)", 2, CssColor::WHITE),
+        (":x-unknown, span:first-child", 2, CssColor::WHITE),
+        ("span.probe:x-unknown", 2, CssColor::WHITE),
+        ("span:first-child", 3, CssColor::RED),
+        ("span:first-child:not(.absent)", 3, CssColor::RED),
+        ("span:first-child:not(.probe)", 3, CssColor::WHITE),
+    ] {
+        let (mut dom, _root, _html, body) = build_simple_dom();
+        let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut attrs = Attributes::default();
+        attrs.set("class", "probe");
+        let span = dom.create_element_ownerless_fixture("span", attrs);
+        dom.append_child(body, div);
+        dom.append_child(div, span);
+        let css = format!("* {{ background-color: white }} {selector} {{ background-color: red }} span {{ color: blue }}");
+        let ss = parse_stylesheet(&css, Origin::Author);
+        resolve_styles(&mut dom, &[&ss], Size::new(800.0, 600.0));
+        let style = get_style(&dom, span);
+        assert_eq!(ss.rules.len(), count, "{selector}");
+        assert_eq!(ss.rules.last().unwrap().selector_text.trim(), "span");
+        assert_eq!(style.color, CssColor::BLUE, "{selector}");
+        assert_eq!(style.background_color, background, "{selector}");
+    }
+}
