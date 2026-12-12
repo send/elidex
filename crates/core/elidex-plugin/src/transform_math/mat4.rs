@@ -255,19 +255,58 @@ pub(super) fn rotate_y_4x4(deg: f32) -> [f64; 16] {
     ]
 }
 
+/// Preserve the direction of a CSS Transforms 2 §12.2 rotate3d() axis
+/// across sampling and retargeting. A coordinate axis has an exact unit
+/// representation; retain the original component ratios for other axes.
+#[must_use]
+pub fn rotation_axis(axis: [f64; 3]) -> Option<[f64; 3]> {
+    if !axis.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut nonzero = axis.iter().enumerate().filter(|(_, v)| **v != 0.);
+    let (index, component) = nonzero.next()?;
+    if nonzero.next().is_none() {
+        let mut unit = [0.; 3];
+        unit[index] = component.signum();
+        return Some(unit);
+    }
+    Some(axis)
+}
+
+/// CSS Transforms 2 §14 compares oriented directions. For finite, nonzero
+/// axes the pivot components must agree in sign and all pivot minors vanish.
+#[must_use]
+pub fn same_rotation_direction(a: [f64; 3], b: [f64; 3]) -> bool {
+    if !a.iter().chain(&b).all(|v| v.is_finite()) {
+        return false;
+    }
+    let Some(pivot) = a.iter().position(|v| *v != 0.) else {
+        return false;
+    };
+    if a == b {
+        return true;
+    }
+    b[pivot] != 0.
+        && a[pivot].is_sign_negative() == b[pivot].is_sign_negative()
+        && (0..3).all(|i| {
+            i == pivot || super::rank::affine_sign([[a[pivot], a[i]], [b[pivot], b[i]]]).is_eq()
+        })
+}
+
 /// Rodrigues' rotation formula for arbitrary axis.
 #[must_use]
 pub(super) fn rotate_3d_4x4(x: f64, y: f64, z: f64, deg: f32) -> [f64; 16] {
-    // Guard against NaN in axis components — NaN propagates through sqrt and
-    // normalized values, corrupting the entire matrix.
-    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+    let Some(axis) = rotation_axis([x, y, z]) else {
         return IDENTITY_4X4;
+    };
+    if x == 0. && y == 0. {
+        // Keep the planar matrix's fixed entries exact for §11.2 decomposition.
+        return rotate_z_4x4(if z < 0. { -deg } else { deg });
     }
-    let len = (x * x + y * y + z * z).sqrt();
-    if len < ZERO_EPSILON {
-        return IDENTITY_4X4;
-    }
-    let (x, y, z) = (x / len, y / len, z / len);
+    let scale = axis.into_iter().map(f64::abs).fold(0., f64::max);
+    let scaled = axis.map(|v| v / scale);
+    let length = scaled.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let [x, y, z] = scaled.map(|v| v / length);
     let (sin, cos) = deg_to_rad(deg).sin_cos();
     let t = 1.0 - cos;
     [

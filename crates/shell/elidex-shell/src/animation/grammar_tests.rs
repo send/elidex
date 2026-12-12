@@ -24,6 +24,74 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
 }
 
 #[test]
+fn rotation_axis_regression_opposite_z_uses_planar_interpolation() {
+    for (from, to) in [(1, -1), (-1, 1)] {
+        let rule = format!("from {{transform:rotate3d(0,0,{from},91deg)}} to {{transform:rotate3d(0,0,{to},91deg)}}");
+        let style = sample(&rule, 0.5);
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+        // The shorter planar arc crosses 180 degrees, mapping X to -X.
+        assert!(
+            (matrix[0] + 1.).abs() < 1e-12 && matrix[1].abs() < 1e-12,
+            "{matrix:?}"
+        );
+    }
+}
+
+#[test]
+fn keyframes_interpolate_distinct_rotation_axes() {
+    for (x, y) in [
+        ("rotateX(90deg)", "rotateY(90deg)"),
+        ("rotate3d(1,0,0,90deg)", "rotate3d(0,1,0,90deg)"),
+    ] {
+        for (from, to) in [(x, y), (y, x)] {
+            let rule = format!("from {{transform:{from}}} to {{transform:{to}}}");
+            let style = sample(&rule, 0.5);
+            let actual =
+                elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+            // Midpoint quaternion (1,1,0,2)/sqrt(6), applied to X, Y and Z.
+            for (column, expected) in [[2., 1., -2.], [1., 2., 2.], [2., -2., 1.]]
+                .iter()
+                .enumerate()
+            {
+                for (row, value) in expected.iter().enumerate() {
+                    assert!(
+                        (actual[4 * column + row] - value / 3.).abs() < 1e-12,
+                        "{from} to {to}: {actual:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn keyframes_rotation_axes_quarter_progress_and_endpoints() {
+    // X90 and Y90 are separated by pi/3 on the unit quaternion sphere.
+    // Spherical weights give q=(x,y,0,x+y); its first column is the image of X.
+    for reverse in [false, true] {
+        let (from, to) = if reverse { ("Y", "X") } else { ("X", "Y") };
+        let rule =
+            format!("from {{transform:rotate{from}(90deg)}} to {{transform:rotate{to}(90deg)}}");
+        for progress in [0., 0.25, 1.] {
+            let t = if reverse { 1. - progress } else { progress };
+            let angle = std::f64::consts::FRAC_PI_3;
+            let weight = std::f64::consts::FRAC_1_SQRT_2 / angle.sin();
+            let x = ((1. - t) * angle).sin() * weight;
+            let y = (t * angle).sin() * weight;
+            let expected = [1. - 2. * y * y, 2. * x * y, -2. * y * (x + y)];
+            let style = sample_on(&rule, progress, "animation-fill-mode:both");
+            let m = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+            for (actual, oracle) in m.iter().zip(expected) {
+                assert!(
+                    (actual - oracle).abs() < 1e-12,
+                    "{from} to {to} at {progress}: {m:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn singular_matrix_keyframes_switch_the_complete_value() {
     for (singular, coefficients) in singular_matrices() {
         let identity = "matrix(1,0,0,1,0,0)";

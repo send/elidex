@@ -308,6 +308,7 @@ fn functions_match(a: &[TransformFunction], b: &[TransformFunction]) -> bool {
     a.iter().zip(b.iter()).all(|(fa, fb)| {
         std::mem::discriminant(fa) == std::mem::discriminant(fb)
             || (explicit_matrix(fa) && explicit_matrix(fb))
+            || (rotation(fa).is_some() && rotation(fb).is_some())
     })
 }
 
@@ -348,6 +349,20 @@ fn functions_to_affine(funcs: &[TransformFunction]) -> [f64; 6] {
     project_to_2d(&mat)
 }
 
+/// CSS Transforms 2 §§12.2–12.3: express rotation derivatives as rotate3d.
+fn rotation(function: &TransformFunction) -> Option<([f64; 3], f32)> {
+    use TransformFunction::{Rotate, Rotate3d, RotateX, RotateY, RotateZ};
+    let z_axis = [0., 0., 1.];
+    Some(match *function {
+        Rotate(a) | RotateZ(a) => (z_axis, a),
+        RotateX(a) => ([1., 0., 0.], a),
+        RotateY(a) => ([0., 1., 0.], a),
+        Rotate3d(x, y, z, a) => elidex_plugin::transform_math::mat4::rotation_axis([x, y, z])
+            .map_or((z_axis, 0.), |axis| (axis, a)),
+        _ => return None,
+    })
+}
+
 /// Interpolate a single pair of matching transform functions.
 fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) -> TransformFunction {
     match (a, b) {
@@ -383,18 +398,6 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::RotateZ(ad), TransformFunction::RotateZ(bd)) => {
             TransformFunction::RotateZ(lerp(*ad, *bd, t))
         }
-        (
-            TransformFunction::Rotate3d(ax, ay, az, ad),
-            TransformFunction::Rotate3d(bx, by, bz, bd),
-        ) => {
-            // CSS Transforms 2 §14 compares normalized axes. Distinct axes with
-            // two nonzero angles require matrix interpolation. Otherwise interpolate
-            // the angle on the nonzero-angle axis (Z when both angles are zero).
-            // Blending raw axes here is a known deviation tracked by
-            // #11-css-transform-matrix-rotation-interpolation.
-            let lf = |a, b| weighted_sum(a, b, t);
-            TransformFunction::Rotate3d(lf(*ax, *bx), lf(*ay, *by), lf(*az, *bz), lerp(*ad, *bd, t))
-        }
         (TransformFunction::Scale(asx, asy), TransformFunction::Scale(bsx, bsy)) => {
             TransformFunction::Scale(lerp(*asx, *bsx, t), lerp(*asy, *bsy, t))
         }
@@ -426,9 +429,42 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::PerspectiveFunc(ad), TransformFunction::PerspectiveFunc(bd)) => {
             TransformFunction::PerspectiveFunc(lerp(*ad, *bd, t))
         }
-        // Should not happen (functions_match ensures same discriminant), but fallback
-        _ => a.clone(),
+        _ => interpolate_rotation(a, b, t),
     }
+}
+
+fn interpolate_rotation(a: &TransformFunction, b: &TransformFunction, t: f64) -> TransformFunction {
+    let (Some((axis_a, angle_a)), Some((axis_b, angle_b))) = (rotation(a), rotation(b)) else {
+        return a.clone();
+    };
+    // CSS Transforms 2 §14: a zero angle adopts the other direction;
+    // distinct axes with two nonzero angles interpolate as matrices.
+    let axis = if angle_a == 0. && angle_b == 0. {
+        [0., 0., 1.]
+    } else if angle_a == 0. {
+        axis_b
+    } else if angle_b == 0.
+        || elidex_plugin::transform_math::mat4::same_rotation_direction(axis_a, axis_b)
+    {
+        axis_a
+    } else {
+        if t == 0. {
+            return a.clone();
+        }
+        if t == 1. {
+            return b.clone();
+        }
+        let matrix = |f| {
+            TransformFunction::Matrix3d(elidex_plugin::transform_math::function_to_4x4_no_resolve(
+                f,
+            ))
+        };
+        return MatrixPair::new(&matrix(a), &matrix(b)).map_or_else(
+            || if t < 0.5 { a.clone() } else { b.clone() },
+            |pair| pair.sample(t),
+        );
+    };
+    TransformFunction::Rotate3d(axis[0], axis[1], axis[2], lerp(angle_a, angle_b, t))
 }
 
 /// Lerp a `CssValue` that is a Length or Percentage (for translate args).
@@ -486,6 +522,84 @@ mod tests {
         let expected = std::f64::consts::FRAC_1_SQRT_2;
         assert!((matrix[0] - expected).abs() < 1e-12);
         assert!((matrix[1] - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rotation_axes_preserve_extreme_directions_and_null_identity() {
+        for (size, expected_z) in [(1e-12, 1.), (1e-300, 1.), (1e300, 1.), (0., 0.)] {
+            let f = TransformFunction::Rotate3d(size, 0., 0., 90.);
+            for t in [0., 0.5, 1.] {
+                let sample = interpolate_function(&f, &f, t);
+                assert!(matches!(sample, TransformFunction::Rotate3d(..)));
+                let m = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample);
+                assert!(
+                    (m[5] - (1. - expected_z)).abs() < 1e-12 && (m[6] - expected_z).abs() < 1e-12,
+                    "{size}, {t}: {m:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_rotation_axes_with_equal_rounded_ratios_use_matrix_interpolation() {
+        // The exact XY determinant is n*(n+2) - (n+1)^2 = -1.
+        let n = 100_000_220.;
+        let from = CssValue::TransformList(vec![TransformFunction::Rotate3d(n, n + 1., 0., 90.)]);
+        let to =
+            CssValue::TransformList(vec![TransformFunction::Rotate3d(n + 1., n + 2., 0., 450.)]);
+        for (a, b) in [(&from, &to), (&to, &from)] {
+            let Some(CssValue::TransformList(sample)) = interpolate(a, b, 0.5, "transform") else {
+                panic!("expected a transform list");
+            };
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            // Both endpoints send X toward negative Z at an almost identical angle.
+            let expected_z = -(n + 1.) / n.hypot(n + 1.);
+            assert!((matrix[2] - expected_z).abs() < 1e-12, "{matrix:?}");
+        }
+    }
+
+    #[test]
+    fn proportional_rotation_axes_preserve_turns_across_binary64_scales() {
+        // A shared power-of-two scale preserves every ratio exactly.
+        let small = f64::from_bits(1);
+        let large = 2_f64.powi(1019);
+        for axis in [[0., -2., 3.], [3., 0., -2.], [-2., 3., 0.]] {
+            let rotation = |scale, angle| {
+                let [x, y, z] = axis.map(|v| v * scale);
+                TransformFunction::Rotate3d(x, y, z, angle)
+            };
+            for (start, end) in [(small, large), (large, small)] {
+                assert_eq!(
+                    interpolate_function(&rotation(start, 90.), &rotation(end, 450.), 0.5),
+                    rotation(start, 270.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rotation_axes_select_direction_before_interpolating_angles() {
+        use TransformFunction::{Rotate3d, RotateX, RotateY};
+        let x = Rotate3d(1e-300, 0., 0., 720.);
+        let zero = RotateY(0.);
+        for (a, b) in [(&x, &zero), (&zero, &x), (&x, &Rotate3d(1e300, 0., 0., 0.))] {
+            assert_eq!(
+                interpolate_function(a, b, 0.25),
+                Rotate3d(1., 0., 0., if *a == x { 540. } else { 180. })
+            );
+        }
+        assert_eq!(
+            interpolate_function(&RotateX(0.), &zero, 0.5),
+            Rotate3d(0., 0., 1., 0.)
+        );
+        assert_eq!(
+            interpolate_function(&x, &Rotate3d(1e300, 0., 0., 360.), 0.5),
+            Rotate3d(1., 0., 0., 540.)
+        );
+        assert!(matches!(
+            interpolate_function(&x, &Rotate3d(-1., 0., 0., 90.), 0.5),
+            TransformFunction::Matrix3d(_)
+        ));
     }
 
     #[test]
