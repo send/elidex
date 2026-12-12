@@ -884,7 +884,7 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | ID | Disposition | Where |
 |---|---|---|
 | A1 FP (Layering mapping table) | rejected: BX-0 adds no host or production code, so the table would be empty | — |
-| A2-1 | fixed: M8 (p) asserts unreachable (no `SummarySlots` writer), receiver CV-details; (f) sets the slots and makes `details` a W-row's parent | §4.3 M8 row, "M8 (p)" |
+| A2-1 | fixed (the (f) part superseded by T2): M8 (p) asserts unreachable (no `SummarySlots` writer), receiver CV-details; (f) sets the slots and makes `details` a W-row's parent | §4.3 M8 row, "M8 (p)" |
 | A2-2 | fixed: a sentinel in the cached option label, re-derived per Insert / Remove; base and handler consumers via M0 | §4.3 M4 row, "M4's other consumers" |
 | A2-3 | fixed: `read` classifies each marker token by site, so query-shaped reads are in; C-query, M-query | §4.1 Population, §4.2 |
 | A2-4 | fixed: matching on the token stream, key text over the call's lines; C-stmt, M-stmt | §4.1 Population, §4.2 |
@@ -928,7 +928,7 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | S-m3 | fixed: `rust_spans` raises `UnterminatedSpan` (string, raw string, block comment); `rust_literals` keeps today's return; the checker exits 2; T-lex-eof | §4.1 One lexer, §4.2 |
 | S-m4 | fixed: `:189` | §4.6 |
 | S-m5 | fixed: M4 → HTML §15.5.16 (`SelectOption.text`, `elidex-form-core/src/lib.rs:345`), M8 → HTML §15.5.5, both looked up with webref | §3 |
-| S-m6 | fixed: the path from a shadowed `details` to W3 / W4 read at the base; (f)'s producer-ran assertion is a `tr` under `details`, generic branch otherwise | §4.3 "M8 (f) reaches a W row", §7 |
+| S-m6 | fixed (the (f) part superseded by T2): the path from a shadowed `details` to W3 / W4 read at the base; (f)'s producer-ran assertion is a `tr` under `details`, generic branch otherwise | §4.3 "M8 (f) reaches a W row", §7 |
 | S-m7 | fixed: a new caller of a function holding a frozen W row, receiver BX-4 / BX-3; also a whole-ID revert, caught by the un-ignored cells | §4.1 "What it cannot see" |
 | S-m8 | fixed: the PM tells the CI / tools lane of the lexer move (PM 1839) | §4.1 One lexer |
 | S-m9 | fixed: rule 3 compares each present ID's (section, kind, text) multiset with `FROZEN`'s, whole or absent; T-frozen requires equality; M-readd | §4.1 rule 2–3, §4.2 |
