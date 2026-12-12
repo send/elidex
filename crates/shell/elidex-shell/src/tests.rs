@@ -724,3 +724,19 @@ fn pipeline_construction_installs_web_storage_manager() {
         "the un-installed build must not have mutated the real manager"
     );
 }
+
+#[test]
+fn pseudo_class_admission_on_initial_style_resolution() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+    let result = build_pipeline_interactive(
+        "<div><span id='probe'>x</span></div>",
+        "* { background-color: white }
+            span:first-child, :x-unknown { background-color: red }
+            span:first-child:not(:x-unknown) { background-color: red }
+            span:first-child { color: blue }",
+    );
+    let span = find_by_id(&result, "span", "probe").unwrap();
+    let style = result.dom.world().get::<&ComputedStyle>(span).unwrap();
+    assert_eq!(style.background_color, CssColor::WHITE);
+    assert_eq!(style.color, CssColor::BLUE);
+}
