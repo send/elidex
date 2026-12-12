@@ -2,8 +2,7 @@
 //! `HTMLOptGroupElement.prototype` / `HTMLLegendElement.prototype`
 //! coverage.
 //!
-//! Each prototype is a thin binding over `elidex-form` (label
-//! association / form ancestor walks).  Tests cover:
+//! Tests cover:
 //!
 //! - Reflected attribute getter/setter round-trip.
 //! - Brand check (calling on non-brand receiver throws TypeError).
@@ -158,6 +157,8 @@ fn optgroup_label_default_empty() {
 
 #[test]
 fn optgroup_label_round_trip() {
+    // HTML §4.10.9: the IDL property and getAttribute read the same
+    // attribute. This fixture does not exercise the UI group name.
     let out = run("var g = document.createElement('optgroup'); \
          g.label = 'Group 1'; \
          g.label + '/' + g.getAttribute('label');");

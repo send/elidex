@@ -348,7 +348,8 @@ pub struct SelectOption {
     pub value: elidex_plugin::DomString,
     /// Whether the option is disabled.
     pub disabled: bool,
-    /// The optgroup label, if this option belongs to an optgroup.
+    /// Snapshot of the optgroup's label attribute, if present. This can
+    /// differ from the group name when a legend comes first (HTML §4.10.9).
     pub group: Option<String>,
     /// Whether this option is currently selected (for `<select multiple>`).
     pub selected: bool,

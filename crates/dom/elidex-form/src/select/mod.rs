@@ -234,7 +234,11 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
             options.push(opt);
             try_mark_selected(&options, &mut selected_index);
         } else if dom.has_tag(c, "optgroup") {
-            // Read attributes once per optgroup (L5).
+            // HTML §4.10.9 group name steps 1–3: if the first element child
+            // is a legend, use its HTML-aware text including image alternatives
+            // (§4.10.10). Otherwise use the label attribute or the empty string.
+            // This snapshot reads only the attribute and misses the legend
+            // (#11-optgroup-display-label).
             let (group_label, group_disabled) =
                 dom.world()
                     .get::<&Attributes>(c)
