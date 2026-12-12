@@ -109,7 +109,17 @@ Extend the existing shell turn fixtures in crates/shell/elidex-shell/src/content
 | Remove hit on b | cf | ae | cf | ae | aeg |
 | Restore hit on d | cf | ce | cf | ce | aeg |
 
-Check a second run with b's membership controlled by an attribute rather than class, including present empty versus absent. Mutate an ancestor without touching the target. Repeat membership changes with one existing state predicate such as :disabled on eligible controls. Use actual attribute writes and verify the state seen through the shared matcher. Include an isolated UTF-16 unit followed by a space and hit in a class value. The hit token must survive and a replacement character selector must not match the isolated unit. Preserve the original units on readback.
+Check a second run with b's membership controlled by an attribute rather than class, including present empty versus absent. Mutate an ancestor without touching the target. Include an isolated UTF-16 unit followed by a space and hit in a class value. The hit token must survive and a replacement character selector must not match the isolated unit. Preserve the original units on readback.
+
+In a separate select with the multiple attribute, use three option children a, b and c in order. Initially only a and c have the selected attribute. Set an empty selected attribute on b, then remove it from b. The option branch of :checked reads attribute presence directly in crates/css/elidex-css/src/selector/matching.rs. With no changes to sibling links, require the following IDs in synchronous queries and in matching styles after the ordinary turn. Use a separate style run for each direction.
+
+| Step | option:checked | option:nth-child(2 of :checked) | option:nth-last-child(2 of :checked) |
+|---|---|---|---|
+| Initial | ac | c | a |
+| Add selected to b | abc | b | b |
+| Remove selected from b | ac | c | a |
+
+Dynamic :disabled synchronization is outside PR 3's acceptance criteria. At this base the disabled attribute arm in crates/dom/elidex-form/src/reconciler.rs updates FormControlState.disabled but leaves ElementState::DISABLED stale. The :disabled matcher reads that bit. This existing defect belongs to #11-form-control-state-at-every-cascade-entry ([form state audit, B18](2026-11-ua-defaults-in-html-element-handlers.md)). Keep its repair with that owner.
 
 Within one eval_script capture the old querySelectorAll entries, mutate, assert old length, identity and order, then check fresh queries, first result or null, matches and closest for every item. Use a new snapshot for the next edit. Include a query restricted to a parent with a qualifying ancestor outside it. A detached a keeps singleton position one but fails position two. Confirm no links changed on the class-only edits. Compare both parents and the document versions on moves, and the document version on every effective edit. Attribute writes pass through advance_attribute_version in crates/core/elidex-ecs/src/dom/attribute.rs and advance_descendants_version in dom/mod.rs. Class edits use rev_version_preserving_assignment. The ordinary turn in crates/shell/elidex-shell/src/content/event_loop.rs compares inclusive_descendants_version with last_render_dom_version. Check PRE_VERSION_RENDER is false, no timer, animation, scroll or dirty canvas, one display-list delivery, green versus white backgrounds, independent first-child text color, caught-up version and zero deliveries on the next idle turn. No geometry reads, manual invalidation or forced style pass. Trace any stale reads against the shared paths before proposing a change to their owner.
 
