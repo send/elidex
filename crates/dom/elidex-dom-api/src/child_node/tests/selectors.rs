@@ -229,3 +229,105 @@ fn closest_stops_at_non_element_parent() {
         .unwrap();
     assert_eq!(cross_boundary, JsValue::Null);
 }
+
+#[test]
+fn typed_endpoints_follow_removal_in_matches_and_closest() {
+    let (mut dom, body, _, first, _, mut session) = setup();
+    let second = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let child = dom.create_element_ownerless_fixture("i", Attributes::default());
+    assert!(dom.append_child(body, second));
+    assert!(dom.append_child(second, child));
+    let args = [JsValue::String("span:first-of-type".into())];
+    let wrapper =
+        session.get_or_create_wrapper(second, elidex_script_session::ComponentKind::Element);
+    for expected in [false, true] {
+        if expected {
+            assert!(dom.remove_child(body, first));
+        }
+        assert_eq!(
+            Matches
+                .invoke(second, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(expected)
+        );
+        assert_eq!(
+            Closest
+                .invoke(child, &args, &mut session, &mut dom)
+                .unwrap(),
+            if expected {
+                JsValue::ObjectRef(wrapper.to_raw())
+            } else {
+                JsValue::Null
+            }
+        );
+    }
+    for name in [":first-of-type", ":last-of-type", ":only-of-type"] {
+        let args = [JsValue::String(name.into())];
+        assert_eq!(
+            Matches
+                .invoke(first, &args, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::Bool(true)
+        );
+        let result = Closest
+            .invoke(first, &args, &mut session, &mut dom)
+            .unwrap();
+        let wrapper =
+            session.get_or_create_wrapper(first, elidex_script_session::ComponentKind::Element);
+        assert_eq!(result, JsValue::ObjectRef(wrapper.to_raw()));
+    }
+}
+
+#[test]
+fn selector_is_retained_branches_and_closest() {
+    let (mut dom, body, _, span, _, mut session) = setup();
+    for (css, hit) in [
+        (":is(span,:unknown)", true),
+        (":is()", false),
+        (":is(span,::slotted(*))", true),
+        (":is(span,:host junk())", true),
+        (":is(::slotted(*))", false),
+    ] {
+        let args = [JsValue::String(css.into())];
+        assert_eq!(
+            Matches.invoke(span, &args, &mut session, &mut dom).unwrap(),
+            JsValue::Bool(hit),
+            "{css}"
+        );
+        let closest = Closest.invoke(span, &args, &mut session, &mut dom).unwrap();
+        if hit {
+            let JsValue::ObjectRef(id) = closest else {
+                panic!("{css}")
+            };
+            assert_eq!(
+                session
+                    .identity_map()
+                    .get(JsObjectRef::from_raw(id))
+                    .unwrap()
+                    .0,
+                span
+            );
+        } else {
+            assert_eq!(closest, JsValue::Null);
+        }
+    }
+    let result = Closest
+        .invoke(
+            span,
+            &[JsValue::String(":is(body,:unknown)".into())],
+            &mut session,
+            &mut dom,
+        )
+        .unwrap();
+    let JsValue::ObjectRef(id) = result else {
+        panic!("expected ancestor")
+    };
+    assert_eq!(
+        session
+            .identity_map()
+            .get(JsObjectRef::from_raw(id))
+            .unwrap()
+            .0,
+        body
+    );
+}

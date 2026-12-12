@@ -10,6 +10,51 @@ pub enum PseudoElement {
     After,
 }
 
+/// Supported identifier pseudo-classes. Shadow selectors and functional
+/// pseudo-classes have dedicated [`SelectorComponent`] variants.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum PseudoClass {
+    Root,
+    FirstChild,
+    LastChild,
+    OnlyChild,
+    FirstOfType,
+    LastOfType,
+    OnlyOfType,
+    Empty,
+    Hover,
+    Focus,
+    Active,
+    Link,
+    Visited,
+    Disabled,
+    Enabled,
+    Indeterminate,
+    Valid,
+    Invalid,
+    Checked,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
+    Defined,
+}
+
+/// Coefficients of An+B (CSS Syntax 3 §6), saturated to the i32 range.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct AnPlusB {
+    pub a: i32,
+    pub b: i32,
+}
+
+/// Which end of the sibling population has position one.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum NthDirection {
+    FromStart,
+    FromEnd,
+}
+
 /// A single component of a CSS selector.
 ///
 /// Components are stored right-to-left for efficient matching.
@@ -33,12 +78,25 @@ pub enum SelectorComponent {
     /// General sibling combinator (`~`).
     GeneralSibling,
     /// A pseudo-class selector (e.g. `:root`, `:first-child`).
-    PseudoClass(String),
+    PseudoClass(PseudoClass),
+    /// `:nth-of-type()` or `:nth-last-of-type()`.
+    NthOfType {
+        direction: NthDirection,
+        formula: AnPlusB,
+    },
+    /// Child position among all elements or the union of a nonempty real selector list.
+    NthChild {
+        direction: NthDirection,
+        formula: AnPlusB,
+        filter: Option<Vec<super::Selector>>,
+    },
     /// Attribute selector (e.g. `[href]`, `[type="text"]`).
     Attribute {
         name: String,
         matcher: Option<AttributeMatcher>,
     },
+    /// Retained complex selectors of `:is()`, in source order.
+    Is(Vec<super::Selector>),
     /// Negation pseudo-class `:not(selector)`.
     ///
     /// Contains a single compound selector (CSS Selectors Level 3).

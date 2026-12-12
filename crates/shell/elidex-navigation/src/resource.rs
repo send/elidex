@@ -63,14 +63,17 @@ fn collect_styles(dom: &EcsDom, entity: Entity, sources: &mut Vec<StyleSource>) 
             "link" => {
                 if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
                     let is_stylesheet = attrs.get("rel").is_some_and(|r| {
-                        r.split_ascii_whitespace()
-                            .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+                        r.ascii_whitespace_tokens().any(|token| {
+                            token
+                                .as_scalar()
+                                .is_some_and(|s| s.eq_ignore_ascii_case("stylesheet"))
+                        })
                     });
                     if is_stylesheet {
                         if let Some(href) = attrs.get("href") {
                             if !href.is_empty() {
                                 sources.push(StyleSource::External {
-                                    href: href.to_string(),
+                                    href: href.to_scalar().into_owned(),
                                     entity,
                                 });
                             }
@@ -143,12 +146,13 @@ fn collect_scripts(dom: &EcsDom, entity: Entity, sources: &mut Vec<ScriptSource>
             // Skip scripts whose `type` is not a classic-JavaScript type
             // (HTML §4.12.1; an absent attribute is classic).
             if let Some(type_val) = attrs_ref.as_ref().and_then(|a| a.get("type")) {
-                if !is_classic_script_type(type_val) {
+                if !type_val.as_scalar().is_some_and(is_classic_script_type) {
                     return;
                 }
             }
 
-            let has_src = attrs_ref.and_then(|attrs| attrs.get("src").map(ToString::to_string));
+            let has_src = attrs_ref
+                .and_then(|attrs| attrs.get("src").map(|src| src.to_scalar().into_owned()));
 
             if let Some(src) = has_src {
                 if !src.is_empty() {
@@ -196,7 +200,7 @@ fn collect_images(dom: &EcsDom, entity: Entity, sources: &mut Vec<ImageSource>) 
                 if let Some(src) = attrs.get("src") {
                     if !src.is_empty() {
                         sources.push(ImageSource {
-                            src: src.to_string(),
+                            src: src.to_scalar().into_owned(),
                             entity,
                         });
                     }

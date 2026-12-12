@@ -125,6 +125,80 @@ fn element_steps_apply_at_active_start_after_backwards_fill() {
     }
 }
 
+#[path = "matrix_endpoint_tests.rs"]
+mod matrix_endpoint_tests;
+#[path = "primitive_pairing_tests.rs"]
+mod primitive_pairing_tests;
+
+#[test]
+fn integer_transport_adjacent_transitions() {
+    let mut p = build_pipeline_interactive("<div></div>", "div {order:16777216;z-index:16777216;transition:all 1s linear} .to {order:16777217;z-index:16777217}");
+    let origin = clock(&mut p);
+    let x = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(x, "class", "to");
+    re_render(&mut p);
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&ActiveAnimations>(x)
+            .unwrap()
+            .active_transitions()
+            .len(),
+        2
+    );
+    p.advance_animation_frame(origin + Duration::from_millis(500));
+    apply_active_animations(&mut p);
+    let style = p.dom.world().get::<&ComputedStyle>(x).unwrap();
+    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+}
+
+#[test]
+fn integer_transport_auto_transition_eligibility() {
+    use elidex_css_anim::engine::TransitionEventKind::Cancel;
+    for (before, after, expected) in [("auto", "7", Some(7)), ("7", "auto", None)] {
+        let mut p = build_pipeline_interactive(
+            "<div></div>",
+            &format!(
+                "div {{z-index:{before};transition:z-index 1s linear}} .to {{z-index:{after}}}"
+            ),
+        );
+        let origin = clock(&mut p);
+        let x = p.dom.query_by_tag("div")[0];
+        p.dom.set_attribute(x, "class", "to");
+        re_render(&mut p);
+        assert_eq!(
+            p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
+            expected
+        );
+        assert!(p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(x)
+            .map_or(true, |a| a.active_transitions().is_empty()));
+        p.advance_animation_frame(origin + Duration::from_millis(1));
+        assert!(frames(&p).is_empty());
+    }
+    let mut p = build_pipeline_interactive(
+        "<div></div>",
+        "div {z-index:0;transition:z-index 1s linear} .run {z-index:8} .stop {z-index:auto}",
+    );
+    let origin = clock(&mut p);
+    let x = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(x, "class", "run");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(250));
+    p.dom.set_attribute(x, "class", "stop");
+    re_render(&mut p);
+    assert_eq!(
+        p.dom.world().get::<&ComputedStyle>(x).unwrap().z_index,
+        None
+    );
+    p.advance_animation_frame(origin + Duration::from_millis(251));
+    assert!(
+        matches!(frames(&p).as_slice(), [(_, AnimationEvent::Transition(e))] if e.kind == Cancel)
+    );
+}
+
 #[test]
 fn element_transition_samples_all_four_cubic_arguments() {
     let mut p = build_pipeline_interactive(
@@ -182,10 +256,7 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
     assert!(p.advance_animation_frame(origin + Duration::from_millis(3500)));
     assert!(p.advance_animation_frame(frame));
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='si') throw Error(trace); new MutationObserver(records=>{document.body.setAttribute('operations',records.map(r=>r.attributeName).join(','))}).observe(t,{attributes:true,attributeFilter:['data-first','title']}); t.setAttribute('data-first','1'); t.setAttribute('title','sample'); if(t.getAttribute('title')!=='sample') throw Error('not synchronous');");
-    assert_eq!(
-        p.dom.get_attribute(target, "title").as_deref(),
-        Some("sample")
-    );
+    assert_eq!(p.dom.get_attribute(target, "title"), Some("sample".into()));
     re_render(&mut p);
     let instance = p
         .dom
@@ -494,7 +565,7 @@ fn detached_transition_cancels_once_and_reinsertion_retains_the_full_id() {
     assert!(p.dom.world().get::<&ActiveAnimations>(x).is_err());
     p.advance_animation_frame(origin + Duration::from_secs(2));
     assert_eq!(frames(&p).len(), 1);
-    assert_eq!(p.dom.get_attribute(x, "cancel").as_deref(), Some("0.5"));
+    assert_eq!(p.dom.get_attribute(x, "cancel"), Some("0.5".into()));
     assert!(p.dom.append_child(parent, x));
     assert!(p.dom.destroy_entity(x));
     p.advance_animation_frame(origin + Duration::from_secs(3));
@@ -559,7 +630,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
         "checkpoint cancellation and end reach the frame consumer"
     );
     let t = p.dom.query_by_tag("main")[0];
-    assert_eq!(p.dom.get_attribute(t, "ended").as_deref(), Some("1"));
+    assert_eq!(p.dom.get_attribute(t, "ended"), Some("1".into()));
     assert!(!p.advance_animation_frame(end));
     assert!(p.advance_animation_frame(end + Duration::from_millis(10)));
     let next = frames(&p);

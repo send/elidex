@@ -112,6 +112,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 - 欠陥・受け入れ条件・テスト期待値をブラウザの振る舞いで定義した行は push 前に直す (根拠の順位は repo
   `CLAUDE.md`)。タグの使い方の妥当性は `/elidex-review` の Axis 2 sub-check 2d が見る。PR body の
   ブラウザ名の分類表は書かない (ratchet が CI で止める、PM 497)。
+- **plan**: an implementation PR names the plan memo(s) it implements and the sha at which each passed `/elidex-plan-review` (`/elidex-review` plan-drift mode reads it).
 
 ## 5. Review loop と比例性
 

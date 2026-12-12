@@ -38,7 +38,8 @@ fn run(script: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// disabled (boolean reflect)
+// HTML §4.10.10: these fixtures check the option's own disabled
+// attribute. Neither fixture has an optgroup ancestor.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -61,6 +62,8 @@ fn option_disabled_setter_round_trip() {
 
 #[test]
 fn option_label_default_empty() {
+    // The attribute is missing and the fallback text is empty. This
+    // fixture does not exercise a present label="" (HTML §4.10.10).
     let out = run("var o = document.createElement('option'); o.label;");
     assert_eq!(out, "");
 }
@@ -75,6 +78,8 @@ fn option_label_attr_round_trip() {
 
 #[test]
 fn option_label_falls_back_to_text() {
+    // HTML §4.10.10 label getter step 2 uses includeAltText = false
+    // because the label attribute is absent.
     let out = run("var o = document.createElement('option'); \
          o.text = 'Hello'; \
          o.label;");
@@ -149,6 +154,10 @@ fn option_default_selected_round_trip() {
 
 #[test]
 fn option_selected_aliased_to_default() {
+    // Known defect (#11-select-value-split-sot): this pins the current
+    // alias. HTML §4.10.10 selected setter steps 1–4 set selectedness
+    // and dirtiness on this parentless option, leaving the attribute
+    // absent and defaultSelected false. The required output is false/false.
     let out = run("var o = document.createElement('option'); \
          o.selected = true; \
          '' + o.hasAttribute('selected') + '/' + o.defaultSelected;");
@@ -236,6 +245,8 @@ fn option_form_null_when_no_select_ancestor() {
 
 #[test]
 fn option_form_resolves_via_select_ancestor() {
+    // HTML §4.10.10 form getter steps 1–3: the direct parent is the
+    // nearest ancestor select and its form owner here is f (§4.10.18.3).
     let out = run("var f = document.createElement('form'); \
          var s = document.createElement('select'); \
          var o = document.createElement('option'); \

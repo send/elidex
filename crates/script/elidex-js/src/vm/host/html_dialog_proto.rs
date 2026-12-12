@@ -192,7 +192,7 @@ fn dialog_get_return_value(
         .get::<&DialogReturnValue>(entity)
         .map(|drv| drv.0.clone())
         .unwrap_or_default();
-    let sid = ctx.vm.strings.intern(value.as_str());
+    let sid = ctx.vm.strings.intern_dom(&value);
     Ok(JsValue::String(sid))
 }
 
@@ -209,12 +209,16 @@ fn dialog_set_return_value(
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::Undefined);
     }
-    let owned = ctx.vm.strings.get_utf8(new_value_sid);
+    let owned = ctx.vm.strings.dom_string(new_value_sid);
     write_return_value(ctx, entity, owned);
     Ok(JsValue::Undefined)
 }
 
-fn write_return_value(ctx: &mut NativeContext<'_>, entity: Entity, value: String) {
+fn write_return_value(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    value: elidex_plugin::DomString,
+) {
     let world = ctx.host().dom().world_mut();
     if let Ok(mut existing) = world.get::<&mut DialogReturnValue>(entity) {
         existing.0 = value;
@@ -318,10 +322,10 @@ fn dialog_close(
     // open-check inside `close_the_dialog`, so a `valueOf`/`toString`
     // side effect runs even when the dialog is already closed — matching
     // the IDL coercion-before-algorithm ordering.
-    let result: Option<String> = match args.first().copied() {
+    let result: Option<elidex_plugin::DomString> = match args.first().copied() {
         Some(arg) if !matches!(arg, JsValue::Undefined) => {
             let new_value_sid = super::super::coerce::to_string(ctx.vm, arg)?;
-            Some(ctx.vm.strings.get_utf8(new_value_sid))
+            Some(ctx.vm.strings.dom_string(new_value_sid))
         }
         _ => None,
     };
@@ -330,7 +334,7 @@ fn dialog_close(
     // remove `open` via the chokepoint). Returns whether the dialog was
     // open; we fire `close` (step 13) here iff it was, mirroring the
     // `reset_form` precedent (caller fires the DOM event).
-    let closed = elidex_dom_api::close_the_dialog(ctx.host().dom(), entity, result.as_deref());
+    let closed = elidex_dom_api::close_the_dialog(ctx.host().dom(), entity, result.as_ref());
     if closed {
         let close_sid = ctx.vm.well_known.close;
         let _ = super::event_target_dispatch::dispatch_simple_event(

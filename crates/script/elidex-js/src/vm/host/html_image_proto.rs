@@ -255,10 +255,20 @@ macro_rules! reflect_setter {
 
 reflect_getter!(image_get_alt, "alt", "alt");
 reflect_setter!(image_set_alt, "alt", "alt");
-reflect_getter!(image_get_src, "src", "src");
-reflect_setter!(image_set_src, "src", "src");
-reflect_getter!(image_get_srcset, "srcset", "srcset");
-reflect_setter!(image_set_srcset, "srcset", "srcset");
+super::element_attrs::usv_string_attr!(
+    require_image_receiver,
+    image_get_src,
+    image_set_src,
+    "src",
+    "src"
+);
+super::element_attrs::usv_string_attr!(
+    require_image_receiver,
+    image_get_srcset,
+    image_set_srcset,
+    "srcset",
+    "srcset"
+);
 reflect_getter!(image_get_sizes, "sizes", "sizes");
 reflect_setter!(image_set_sizes, "sizes", "sizes");
 reflect_getter!(image_get_use_map, "usemap", "useMap");

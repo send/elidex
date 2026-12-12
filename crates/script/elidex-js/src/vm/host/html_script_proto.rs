@@ -212,8 +212,13 @@ macro_rules! reflect_setter {
     };
 }
 
-reflect_getter!(script_get_src, "src", "src");
-reflect_setter!(script_set_src, "src", "src");
+super::element_attrs::usv_string_attr!(
+    require_script_receiver,
+    script_get_src,
+    script_set_src,
+    "src",
+    "src"
+);
 reflect_getter!(script_get_type_, "type", "type");
 reflect_setter!(script_set_type_, "type", "type");
 reflect_getter!(script_get_integrity, "integrity", "integrity");

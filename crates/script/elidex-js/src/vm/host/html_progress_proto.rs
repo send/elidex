@@ -10,7 +10,8 @@
 //! - `position` — `double` readonly.  Returns `-1` (indeterminate) if
 //!   no `value` content attribute is present, otherwise
 //!   `clamp(value, 0, max) / max`.
-//! - `labels` — empty `NodeList` stub.
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //!
 //! Setters use [`super::idl_coerce::coerce_double_idl_arg`] for WebIDL
 //! §3.2.7 `double` conversion. ToNumber can invoke user code on objects.
@@ -96,7 +97,7 @@ fn read_attr_raw(ctx: &mut NativeContext<'_>, entity: Entity, name: &str) -> Opt
         .world()
         .get::<&Attributes>(entity)
         .ok()
-        .and_then(|a| a.get(name).map(str::to_owned))
+        .and_then(|a| a.get(name).map(|v| v.to_scalar().into_owned()))
 }
 
 /// Parse `<progress>.max` per the spec actual-max algorithm

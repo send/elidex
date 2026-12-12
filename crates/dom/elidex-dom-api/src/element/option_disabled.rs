@@ -2,8 +2,11 @@
 
 use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 
-/// An option's own disabled attribute takes precedence. Otherwise the first
-/// HTML optgroup decides, unless a select, hr, datalist or option intervenes.
+/// HTML §4.10.10: an option's own disabled attribute wins. Otherwise,
+/// the first HTML optgroup decides even if enabled. An intervening HTML
+/// select, hr, datalist or option ends the search with false.
+/// The depth cap can miss a more distant disabled optgroup
+/// (`#11-capped-walker-deep-element-processing`).
 #[must_use]
 pub fn is_option_disabled(dom: &EcsDom, entity: Entity) -> bool {
     if !dom.has_tag(entity, "option") || !dom.is_html_namespace(entity) {

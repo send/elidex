@@ -616,7 +616,9 @@ pub(crate) fn route_window_opens(
                 }
             }
             WindowOpenIntent::NamedFrame(nav) => {
-                if let Some(iframe_entity) = super::iframe::find_iframe_by_name(state, &nav.name) {
+                if let Some(iframe_entity) =
+                    super::iframe::find_iframe_by_name(state, &nav.name.as_str().into())
+                {
                     // HIT — existing navigable: navigate only for a non-null
                     // urlRecord (§7.2.2.1 step 16.1); an empty-url open is a no-op.
                     if let Some(url) = nav

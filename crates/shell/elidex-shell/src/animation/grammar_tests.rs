@@ -24,6 +24,195 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
 }
 
 #[test]
+fn rotation_axis_regression_opposite_z_uses_planar_interpolation() {
+    for (from, to) in [(1, -1), (-1, 1)] {
+        let rule = format!("from {{transform:rotate3d(0,0,{from},91deg)}} to {{transform:rotate3d(0,0,{to},91deg)}}");
+        let style = sample(&rule, 0.5);
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+        // The shorter planar arc crosses 180 degrees, mapping X to -X.
+        assert!(
+            (matrix[0] + 1.).abs() < 1e-12 && matrix[1].abs() < 1e-12,
+            "{matrix:?}"
+        );
+    }
+}
+
+#[test]
+fn keyframes_interpolate_distinct_rotation_axes() {
+    for (x, y) in [
+        ("rotateX(90deg)", "rotateY(90deg)"),
+        ("rotate3d(1,0,0,90deg)", "rotate3d(0,1,0,90deg)"),
+    ] {
+        for (from, to) in [(x, y), (y, x)] {
+            let rule = format!("from {{transform:{from}}} to {{transform:{to}}}");
+            let style = sample(&rule, 0.5);
+            let actual =
+                elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+            // Midpoint quaternion (1,1,0,2)/sqrt(6), applied to X, Y and Z.
+            for (column, expected) in [[2., 1., -2.], [1., 2., 2.], [2., -2., 1.]]
+                .iter()
+                .enumerate()
+            {
+                for (row, value) in expected.iter().enumerate() {
+                    assert!(
+                        (actual[4 * column + row] - value / 3.).abs() < 1e-12,
+                        "{from} to {to}: {actual:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn keyframes_rotation_axes_quarter_progress_and_endpoints() {
+    // X90 and Y90 are separated by pi/3 on the unit quaternion sphere.
+    // Spherical weights give q=(x,y,0,x+y); its first column is the image of X.
+    for reverse in [false, true] {
+        let (from, to) = if reverse { ("Y", "X") } else { ("X", "Y") };
+        let rule =
+            format!("from {{transform:rotate{from}(90deg)}} to {{transform:rotate{to}(90deg)}}");
+        for progress in [0., 0.25, 1.] {
+            let t = if reverse { 1. - progress } else { progress };
+            let angle = std::f64::consts::FRAC_PI_3;
+            let weight = std::f64::consts::FRAC_1_SQRT_2 / angle.sin();
+            let x = ((1. - t) * angle).sin() * weight;
+            let y = (t * angle).sin() * weight;
+            let expected = [1. - 2. * y * y, 2. * x * y, -2. * y * (x + y)];
+            let style = sample_on(&rule, progress, "animation-fill-mode:both");
+            let m = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+            for (actual, oracle) in m.iter().zip(expected) {
+                assert!(
+                    (actual - oracle).abs() < 1e-12,
+                    "{from} to {to} at {progress}: {m:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn primitive_pairing_keeps_the_prefix_and_converts_only_the_suffix() {
+    use elidex_plugin::{transform_math::function_list_product, Size};
+    for (a, b) in [
+        ("translateX(0px)", "translateY(0px)"),
+        ("scaleX(1)", "scaleY(1)"),
+        ("scaleX(1)", "scaleZ(1)"),
+        ("translateZ(0px)", "translateY(0px)"),
+    ] {
+        let rule = format!("from {{transform:{a} rotate(0deg) scale(1)}} to {{transform:{b} rotate(720deg) skewX(0deg)}}");
+        let style = sample(&rule, 0.25);
+        assert_eq!(style.transform.len(), 3);
+        let matrix = function_list_product(&style.transform, Size::ZERO);
+        assert!((matrix[0] + 1.).abs() < 1e-12);
+    }
+    for (axis, expected_z) in [("1e-12", 1.), ("0", 0.)] {
+        let rotation = format!("rotate3d({axis},0,0,90deg)");
+        let rule = format!(
+            "from {{transform:translateX(0px) {rotation}}} to {{transform:scale(1) {rotation}}}"
+        );
+        for t in [0., 0.5, 1.] {
+            let style = sample_on(&rule, t, "animation-fill-mode:both");
+            let matrix = function_list_product(&style.transform, Size::ZERO);
+            assert!(
+                (matrix[6] - expected_z).abs() < 1e-12
+                    && (matrix[5] - (1. - expected_z)).abs() < 1e-12,
+                "{axis}, {t}: {matrix:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn primitive_pairing_percentages_resolve_against_the_reference_box() {
+    use elidex_plugin::{transform_math::function_list_product, Size};
+    for (a, b) in [
+        ("translateX(80%)", "translateY(40%)"),
+        ("translateY(40%)", "translateX(80%)"),
+    ] {
+        let style = sample(&format!("from {{transform:{a}}} to {{transform:{b}}}"), 0.5);
+        let matrix = function_list_product(&style.transform, Size::new(200., 100.));
+        assert_eq!([matrix[12], matrix[13]], [80., 20.]);
+    }
+}
+
+#[test]
+fn primitive_pairing_singular_keyframes_switch_the_whole_property() {
+    let singular = singular_matrices()[0].0;
+    let prefixed = format!("rotate(90deg) {singular}");
+    for (one, two) in [
+        ("none", singular),
+        ("rotate(0deg) scale(1)", prefixed.as_str()),
+    ] {
+        for (from, to) in [(one, two), (two, one)] {
+            let rule = format!("from {{transform:{from}}} to {{transform:{to}}}");
+            for (t, expected) in [(0.499, from), (0.5, to), (0.501, to)] {
+                let direct = build_pipeline_interactive(
+                    "<div></div>",
+                    &format!("div {{transform:{expected}}}"),
+                );
+                let id = direct.dom.query_by_tag("div")[0];
+                assert_eq!(
+                    sample(&rule, t).transform,
+                    direct
+                        .dom
+                        .world()
+                        .get::<&ComputedStyle>(id)
+                        .unwrap()
+                        .transform
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn singular_matrix_keyframes_switch_the_complete_value() {
+    for (singular, coefficients) in singular_matrices() {
+        let identity = "matrix(1,0,0,1,0,0)";
+        for (a, b) in [(singular, identity), (identity, singular)] {
+            let rule = format!("from {{transform:{a}}} to {{transform:{b}}}");
+            for (t, expected) in [(0.499, a), (0.5, b)] {
+                let result = sample(&rule, t).transform;
+                assert_eq!(result.len(), 1);
+                let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&result[0]);
+                let reference = if expected == singular {
+                    coefficients
+                } else {
+                    elidex_plugin::transform_math::IDENTITY_4X4
+                };
+                assert_eq!(matrix, reference);
+            }
+        }
+    }
+}
+
+pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 4] {
+    let mut duplicate = elidex_plugin::transform_math::IDENTITY_4X4;
+    duplicate[3] = 1.;
+    duplicate[12] = 1.;
+    let mut proportional = duplicate;
+    proportional[12] = 49.;
+    proportional[15] = 49.;
+    let mut affine = elidex_plugin::transform_math::IDENTITY_4X4;
+    affine[1] = 3.;
+    affine[4] = 7.;
+    affine[5] = 21.;
+    [
+        ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,1,0,0,1)", duplicate),
+        ("matrix(1,3,7,21,0,0)", affine),
+        ("matrix3d(1,0,0,1,0,1,0,0,0,0,1,0,49,0,0,49)", proportional),
+        // The full determinant is 49. Removing perspective makes columns 1 and 2 proportional.
+        (
+            "matrix3d(1,1,0,1,49,49,0,0,0,0,1,0,0,1,0,1)",
+            [
+                1., 1., 0., 1., 49., 49., 0., 0., 0., 0., 1., 0., 0., 1., 0., 1.,
+            ],
+        ),
+    ]
+}
+
+#[test]
 fn property_offsets_ignore_unrelated_or_invalid_declarations() {
     for interior in ["opacity:.5", "margin-left:invalid"] {
         let frames = format!("from {{ flex:0 4 auto; margin-left:0px }} 50% {{ {interior}; animation-timing-function:steps(1, end) }} to {{ flex:calc(1 + 1) calc(-1) auto; margin-left:100px }}");
@@ -145,7 +334,7 @@ fn two_targets_share_declared_keyframes_and_keep_distinct_underlying_values() {
             .world()
             .get::<&elidex_ecs::Attributes>(entity)
             .unwrap();
-        let expected = if attributes.get("id") == Some("first") {
+        let expected = if attributes.get("id").is_some_and(|v| v == "first") {
             3.
         } else {
             5.
@@ -168,6 +357,59 @@ fn css_wide_flex_endpoints_resolve_before_interpolation() {
             );
         }
     }
+}
+
+#[test]
+fn integer_transport_explicit_keyframe_midpoint() {
+    let style = sample_on(
+        "from {order:16777216;z-index:16777216} to {order:16777218;z-index:16777218}",
+        0.5,
+        "order:0;z-index:0",
+    );
+    assert_eq!((style.order, style.z_index), (16_777_217, Some(16_777_217)));
+}
+
+#[test]
+fn integer_transport_implicit_keyframe_endpoint() {
+    for (time, expected) in [(0.375, 16_777_218), (0.0, 16_777_217)] {
+        let style = sample_on(
+            "to {order:16777219;z-index:16777219}",
+            time,
+            "order:16777217;z-index:16777217",
+        );
+        assert_eq!(
+            (style.order, style.z_index),
+            (expected, Some(expected)),
+            "at {time}"
+        );
+    }
+}
+
+#[test]
+fn integer_transport_auto_keyframe_switch() {
+    for (from, to, first, last) in [
+        ("auto", "16777217", None, Some(16_777_217)),
+        ("16777217", "auto", Some(16_777_217), None),
+    ] {
+        let frames = format!("from {{z-index:{from}}} to {{z-index:{to}}}");
+        for (time, expected) in [(0.5_f64.next_down(), first), (0.5, last)] {
+            assert_eq!(sample(&frames, time).z_index, expected);
+        }
+    }
+}
+
+#[test]
+fn integer_transport_inherited_and_substituted_declarations() {
+    let p = build_pipeline_interactive(
+        "<main><div></div></main>",
+        "main {order:-16777217;--z:16777217} div {order:inherit;z-index:var(--z)}",
+    );
+    let target = p.dom.query_by_tag("div")[0];
+    let style = p.dom.world().get::<&ComputedStyle>(target).unwrap();
+    assert_eq!(
+        (style.order, style.z_index),
+        (-16_777_217, Some(16_777_217))
+    );
 }
 
 #[test]
@@ -281,7 +523,7 @@ fn stylesheet_versions_replace_only_changed_keyframe_indices() {
     assert_ne!(change, std::ptr::from_ref(changed));
     assert_eq!(
         changed.keyframes.last().unwrap().declarations[0].value,
-        elidex_plugin::CssValue::Number(2.)
+        elidex_plugin::CssValue::Integer(2)
     );
     assert!(result.dom.remove_child(doc, style));
     re_render(&mut result);

@@ -14,7 +14,7 @@ pub use elidex_dom_api::element::is_option_disabled;
 /// Engine predicate for the HTML §4.10.7 selectedness setting algorithm’s fallback.
 ///
 /// Step 1 excludes multiple selects. Step 6 requires display size 1.
-/// HTML parses "0" as 0 and " 3" as 3. Both become 1 here, incorrectly
+/// HTML parses "0" as 0. It becomes 1 here, incorrectly
 /// enabling the fallback (`#11-form-numeric-attr-html-integer-parsing`).
 #[must_use]
 pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
@@ -29,7 +29,10 @@ pub fn select_uses_implicit_default(dom: &EcsDom, select: Entity) -> bool {
         .world()
         .get::<&Attributes>(select)
         .ok()
-        .and_then(|a| a.get("size").and_then(|s| s.parse::<u32>().ok()))
+        .and_then(|a| {
+            a.get("size")
+                .and_then(|s| elidex_plugin::html_integer::parse_html_u32(&s.to_scalar()))
+        })
         .filter(|&n| n > 0)
         .unwrap_or(1);
     display_size <= 1
@@ -78,7 +81,7 @@ pub fn select_selected_index(dom: &EcsDom, select: Entity) -> f64 {
 pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
     if let Ok(attrs) = dom.world().get::<&Attributes>(option) {
         if let Some(v) = attrs.get("value") {
-            return v.into();
+            return v.clone();
         }
     }
     option_text(dom, option)
@@ -86,7 +89,10 @@ pub fn option_value_string(dom: &EcsDom, option: Entity) -> DomString {
 
 /// Resolve `<select>.value` (HTML §4.10.7, The select element).
 ///
-/// HTML reads live selectedness and returns the empty string if none is selected.
+/// HTML reads the first selected option's value, or the empty string if
+/// none is selected. An empty value can also come from a selected option.
+/// Entry construction separately checks selectedness and disabledness
+/// (§4.10.22.4 step 5.6, `#11-select-single-entry-list` for the missing check).
 /// This getter checks attributes and can return the first enabled option's value
 /// after clearing the selection (`#11-select-value-split-sot`).
 #[must_use]
@@ -162,18 +168,13 @@ pub fn select_set_selected_index(dom: &mut EcsDom, select: Entity, n: i32) {
     }
 }
 
-/// Find the nearest `<select>` ancestor of `option` (HTML §4.10.10).
+/// Walk up to `MAX_ANCESTOR_DEPTH` parents for the first ASCII
+/// case-insensitive `select` tag, returning `None` if none is found.
 ///
-/// Used by `option.form` (HTML §4.10.10 — the form owner of an
-/// option is the form owner of its enclosing `<select>`, walking
-/// past any `<optgroup>` or other wrapper element JS DOM mutation
-/// can introduce). Bounded by `MAX_ANCESTOR_DEPTH` so a buggy
-/// `appendChild` cycle-check regression cannot wedge this accessor
-/// in an infinite loop. Returns `None` for detached options or
-/// options whose ancestor chain doesn't reach a `<select>`.
-///
-/// Tag matching is ASCII case-insensitive so JS-driven creation
-/// (`document.createElement("SELECT")`) is tolerated.
+/// HTML §4.10.10, nearest ancestor select steps 2.1–2.2, also requires
+/// stopping with null at a `datalist`, `hr`, `option`, `selectedcontent`
+/// or a second `optgroup`. This walk skips those checks and can supply
+/// an unrelated select to `option.form` (#11-option-nearest-ancestor-select).
 #[must_use]
 pub fn find_option_select(dom: &EcsDom, option: Entity) -> Option<Entity> {
     let mut current = dom.get_parent(option);
@@ -236,19 +237,30 @@ pub fn init_select_options(dom: &EcsDom, entity: Entity, state: &mut FormControl
             options.push(opt);
             try_mark_selected(&options, &mut selected_index);
         } else if dom.has_tag(c, "optgroup") {
-            // Read attributes once per optgroup (L5).
-            let (group_label, group_disabled) = dom
-                .world()
-                .get::<&Attributes>(c)
-                .ok()
-                .map_or((None, false), |a| {
-                    (a.get("label").map(String::from), a.contains("disabled"))
-                });
+            // HTML §4.10.9 group name steps 1–3: if the first element child
+            // is a legend, use its HTML-aware text including image alternatives
+            // (§4.10.10). Otherwise use the label attribute or the empty string.
+            // This snapshot reads only the attribute and misses the legend
+            // (#11-optgroup-display-label).
+            let (group_label, group_disabled) =
+                dom.world()
+                    .get::<&Attributes>(c)
+                    .ok()
+                    .map_or((None, false), |a| {
+                        (
+                            a.get("label").map(|v| v.to_scalar().into_owned()),
+                            a.contains("disabled"),
+                        )
+                    });
 
             let mut opt_child = dom.get_first_child(c);
             while let Some(oc) = opt_child {
                 if dom.has_tag(oc, "option") {
                     let mut opt = parse_option(dom, oc, group_label.clone());
+                    // HTML §4.10.10 step 2.2: a disabled parent optgroup
+                    // disables this option without setting its attribute.
+                    // The tag checks here omit the HTML namespace check
+                    // made by is_option_disabled (#11-select-value-split-sot).
                     if group_disabled {
                         opt.disabled = true;
                     }
@@ -309,11 +321,17 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
     }
 }
 
-/// HTML §15.5.16 uses image alternatives when rendering the fallback label.
+/// HTML §15.5.16: an option with a nearest ancestor select and without
+/// base appearance uses the label algorithm with includeAltText = true.
+/// Under §4.10.10, a missing or empty label falls back to HTML-aware
+/// text including image alternatives. The IDL label getter preserves
+/// an empty attribute and excludes image alternatives on fallback.
 fn display_label(dom: &EcsDom, option: Entity) -> String {
     dom.get_attribute(option, "label")
         .filter(|label| !label.is_empty())
-        .unwrap_or_else(|| html_aware_text(dom, option, true).to_scalar().into_owned())
+        .unwrap_or_else(|| html_aware_text(dom, option, true))
+        .to_scalar()
+        .into_owned()
 }
 
 /// Attribute inputs of display_label and the HTML-aware text traversal below.
@@ -386,7 +404,9 @@ fn html_aware_text(dom: &EcsDom, entity: Entity, include_alt: bool) -> DomString
             Some("img") if dom.is_html_namespace(node) => {
                 if include_alt {
                     if let Ok(attrs) = dom.world().get::<&Attributes>(node) {
-                        units.extend(attrs.get("alt").unwrap_or_default().encode_utf16());
+                        if let Some(alt) = attrs.get("alt") {
+                            units.extend(alt.units());
+                        }
                     }
                 }
                 true
@@ -441,7 +461,9 @@ pub fn navigate_select(state: &mut FormControlState, forward: bool) -> bool {
     let mut idx = current as usize;
     let len = state.options.len();
 
-    // Find next non-disabled option without wrapping.
+    // Skip disabled entries without wrapping. This snapshot can be stale
+    // after an option or optgroup disabled attribute changes, unlike the
+    // live is_option_disabled check (#11-select-value-split-sot).
     loop {
         if forward {
             if idx + 1 >= len {

@@ -23,14 +23,6 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
     "script", "style", "xmp", "iframe", "noembed", "noframes", "noscript",
 ];
 
-/// Shared script markup ingress. The isolated-surrogate markup facet of
-/// `#11-dom-text-code-unit-fidelity` closes in umbrella PR 4, which will
-/// pass a code point sequence into the parser here (PM 1633).
-#[must_use]
-pub fn parser_markup_input(markup: &elidex_plugin::DomString) -> std::borrow::Cow<'_, str> {
-    markup.to_scalar()
-}
-
 /// `element.innerHTML` setter — replaces children with parsed HTML.
 ///
 /// Records a `Mutation::SetInnerHtml` which is applied during
@@ -58,8 +50,8 @@ impl DomApiHandler for SetInnerHtml {
         _dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let html = match args.first() {
-            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
-            _ => String::new(),
+            Some(JsValue::String(s)) => s.clone(),
+            _ => DomString::default(),
         };
         session.record_mutation(Mutation::SetInnerHtml { entity: this, html });
         Ok(JsValue::Undefined)
@@ -96,8 +88,8 @@ impl DomApiHandler for InsertAdjacentHtml {
             }
         };
         let html = match args.get(1) {
-            Some(JsValue::String(s)) => parser_markup_input(s).into_owned(),
-            _ => String::new(),
+            Some(JsValue::String(s)) => s.clone(),
+            _ => DomString::default(),
         };
 
         // Validate position and parent requirement before recording.
@@ -273,13 +265,21 @@ const VOID_ELEMENTS: &[&str] = &[
     "track", "wbr",
 ];
 
-/// Returns `true` if the attribute name contains characters that would break
-/// HTML serialization.
-fn is_safe_attr_name(name: &str) -> bool {
+/// Retain the HTML serialization guard independently of DOM name validation.
+fn is_safe_attr_name(name: &DomString) -> bool {
     !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b != b'"' && b != b'>' && b != b'<' && b != b'=' && !b.is_ascii_whitespace())
+        && !name.units().any(|unit| {
+            u8::try_from(unit).is_ok_and(|byte| {
+                byte.is_ascii_whitespace() || matches!(byte, b'"' | b'<' | b'>' | b'=')
+            })
+        })
+}
+
+/// Preserve scalar lexical order and compare unpaired units by their own
+/// numeric value, without collapsing them into the replacement character.
+fn name_code_points(name: &DomString) -> impl Iterator<Item = u32> + '_ {
+    char::decode_utf16(name.units())
+        .map(|point| point.map_or_else(|err| u32::from(err.unpaired_surrogate()), u32::from))
 }
 
 /// Decide whether to emit a given shadow root as a declarative template.
@@ -432,22 +432,22 @@ fn serialize_node(
             if let Some(is_value) = ce.is_value() {
                 if !dom.has_attribute(entity, "is") {
                     html.extend(" is=\"".encode_utf16());
-                    html.extend(escape_attr(is_value).encode_utf16());
+                    escape_attr(html, is_value.units());
                     html.push(u16::from(b'"'));
                 }
             }
         }
         if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-            let mut sorted: Vec<(&str, &str)> = attrs.iter().collect();
-            sorted.sort_by_key(|(name, _)| *name);
+            let mut sorted: Vec<_> = attrs.iter().collect();
+            sorted.sort_by(|(a, _), (b, _)| name_code_points(a).cmp(name_code_points(b)));
             for (name, value) in sorted {
                 if !is_safe_attr_name(name) {
                     continue;
                 }
                 html.push(u16::from(b' '));
-                html.extend(name.encode_utf16());
+                html.extend(name.units());
                 html.extend("=\"".encode_utf16());
-                html.extend(escape_attr(value).encode_utf16());
+                escape_attr(html, value.units());
                 html.push(u16::from(b'"'));
             }
         }

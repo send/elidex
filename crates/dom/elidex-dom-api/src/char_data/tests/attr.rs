@@ -117,7 +117,7 @@ fn set_attribute_node() {
         .unwrap();
 
     let attrs = dom.world().get::<&Attributes>(div).unwrap();
-    assert_eq!(attrs.get("data-x"), Some("42"));
+    assert_eq!(attrs.get("data-x"), Some(&"42".into()));
 
     let ad = dom.world().get::<&AttrData>(attr).unwrap();
     assert_eq!(ad.owner_element, Some(div));
@@ -284,7 +284,7 @@ fn attr_value_syncs_to_owner() {
         .unwrap();
 
     let el_attrs = dom.world().get::<&Attributes>(div).unwrap();
-    assert_eq!(el_attrs.get("class"), Some("new"));
+    assert_eq!(el_attrs.get("class"), Some(&"new".into()));
 }
 
 #[test]
@@ -495,4 +495,115 @@ fn u16_attr_entity_node_document_follows_creation_and_adoption() {
         [Some(x), Some(x), Some(d)],
         "CreateAttribute on X; GetAttributeNode on an element of X; the element appended under D"
     );
+}
+
+#[test]
+fn attribute_node_preserves_units_on_replace_and_detach() {
+    let mut dom = EcsDom::new();
+    let elem = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let mut session = SessionCore::new();
+    let attr = dom.create_attribute("x", elidex_ecs::NewNodeOwner::ownerless_fixture());
+    let args = [JsValue::ObjectRef(
+        session
+            .get_or_create_wrapper(attr, ComponentKind::Element)
+            .to_raw(),
+    )];
+    dom.set_attribute(
+        elem,
+        "x",
+        elidex_plugin::DomString::from_units(vec![0xd800]),
+    );
+    SetAttrValue
+        .invoke(
+            attr,
+            &[JsValue::String("\u{fffd}".into())],
+            &mut session,
+            &mut dom,
+        )
+        .unwrap();
+    assert_eq!(
+        SetAttributeNode
+            .invoke(elem, &args, &mut session, &mut dom)
+            .unwrap(),
+        JsValue::Null
+    );
+    assert_eq!(dom.get_attribute(elem, "x"), Some("\u{fffd}".into()));
+    let value = elidex_plugin::DomString::from_units(vec![
+        0xd800, 38, 34, 160, 0xdc00, 0xd83d, 0xde00, 0xfffd, 0,
+    ]);
+    SetAttrValue
+        .invoke(
+            attr,
+            &[JsValue::String(value.clone())],
+            &mut session,
+            &mut dom,
+        )
+        .unwrap();
+    assert_eq!(dom.get_attribute(elem, "x"), Some(value.clone()));
+    assert_eq!(
+        GetAttrValue
+            .invoke(attr, &[], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String(value.clone())
+    );
+    RemoveAttributeNode
+        .invoke(elem, &args, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(dom.get_attribute(elem, "x"), None);
+    assert_eq!(
+        GetAttrValue
+            .invoke(attr, &[], &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String(value)
+    );
+}
+
+#[test]
+fn attribute_key_detached_edit_and_reattachment() {
+    use elidex_plugin::DomString;
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let el = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let mut session = SessionCore::new();
+    let upper = DomString::from_units(vec![0x41, 0xd800]);
+    let high = DomString::from_units(vec![0x61, 0xd800]);
+    let replacement = "a\u{fffd}";
+    dom.set_attribute(el, replacement, "sibling");
+    let attr = CreateAttribute
+        .invoke(doc, &[JsValue::String(upper)], &mut session, &mut dom)
+        .unwrap();
+    let JsValue::ObjectRef(id) = attr else {
+        panic!()
+    };
+    let (node, _) = session
+        .identity_map()
+        .get(JsObjectRef::from_raw(id))
+        .unwrap();
+    assert_eq!(dom.world().get::<&AttrData>(node).unwrap().local_name, high);
+    let args = [attr];
+    SetAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert!(dom.has_attribute(el, &high));
+    RemoveAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(
+        dom.world().get::<&AttrData>(node).unwrap().owner_element,
+        None
+    );
+    SetAttrValue
+        .invoke(
+            node,
+            &[JsValue::String("edited".into())],
+            &mut session,
+            &mut dom,
+        )
+        .unwrap();
+    assert!(!dom.has_attribute(el, &high));
+    SetAttributeNode
+        .invoke(el, &args, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(dom.get_attribute(el, &high), Some("edited".into()));
+    assert_eq!(dom.get_attribute(el, replacement), Some("sibling".into()));
 }

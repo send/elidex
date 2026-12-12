@@ -1,4 +1,4 @@
-//! Form validation (HTML §4.10.15).
+//! Form validation (HTML §4.10.21, Constraints).
 
 use std::sync::OnceLock;
 
@@ -9,14 +9,12 @@ use crate::input::{
 };
 use crate::{FormControlKind, FormControlState};
 
-/// HTML §4.10.21.1 "candidate for constraint validation" predicate
-/// — a form control is considered a candidate when it is
-/// submittable, not disabled, not `<input type=hidden>`, not
-/// readonly (when `readonly` applies to the control kind), and not
-/// a descendant of a disabled `<fieldset>`.  Used by ValidityState
-/// accessors and `checkValidity()` to bypass the validation
-/// algorithm for barred controls (whose stored bits stay at their
-/// initialised all-false values per the spec).
+/// HTML §4.10.21.1 makes submittable elements candidates unless barred.
+/// This predicate drives willValidate and the checks in §§4.10.21.2–3.
+/// It excludes submit buttons and misses the datalist ancestor rule
+/// (§§4.10.2, 4.10.6, 4.10.8, #11-constraint-validation-candidate-coverage).
+/// A disabled control can still have a custom error. Using this gate for
+/// ValidityState getters hides it (#11-validity-state-barred-controls-report-defaults).
 #[must_use]
 pub fn is_constraint_validation_candidate(
     state: &FormControlState,
@@ -54,7 +52,7 @@ fn email_regex() -> &'static regex::Regex {
     })
 }
 
-/// Validity state for a form control (HTML §4.10.14.2).
+/// Validity state for a form control (HTML §4.10.21.3, The constraint validation API).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // HTML spec defines validity as individual boolean constraints.
 pub struct ValidityState {
@@ -104,7 +102,7 @@ impl ValidityState {
 pub fn validate_control(state: &FormControlState) -> ValidityState {
     let mut validity = ValidityState::default();
 
-    // Buttons don't have validation constraints.
+    // Check kind-specific constraints before the shared custom error check.
     match state.kind {
         FormControlKind::TextInput
         | FormControlKind::Password
@@ -124,19 +122,11 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_text_constraints(&mut validity, state);
             check_url_type(&mut validity, state);
         }
-        // The numeric Number state and the five date/time value-mode states
-        // (date, datetime-local, time, week, month) share ONE
-        // constraint-validation algorithm — they differ only in the per-type
-        // "convert a string to a number" hidden inside the canonical helpers,
-        // so they converge onto a single arm (One-issue-one-way) rather than
-        // two arms kept in sync.  Each check reads the value through the
-        // canonical `convert_value_to_number` / `minimum` / `maximum` /
-        // `allowed_value_step` / `step_base` / `is_step_aligned` helpers —
-        // the same grid `apply_step` (§4.10.5.4) snaps to, so a value
-        // `stepUp` produces can never report `stepMismatch` (one tolerance,
-        // one grid).  Bits: `valueMissing` §4.10.5.3.4, `badInput`
-        // §4.10.21.1, `rangeUnderflow`/`rangeOverflow` §4.10.5.3.7,
-        // `stepMismatch` §4.10.5.3.8.
+        // Number and the five date/time states use the same checks with
+        // type-specific numeric conversions. Validation tests the stored
+        // value. It shares the step base and alignment predicate with
+        // apply_step, including the precision defect described in check_step
+        // (#11-input-number-decimal-precision).
         FormControlKind::Number
         | FormControlKind::Date
         | FormControlKind::DatetimeLocal
@@ -152,28 +142,14 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
             check_required_checked(&mut validity, state);
         }
         FormControlKind::Range => {
-            // Range has no `required` (it always has a value, defaulting to the
-            // midpoint) and no `badInput` (its slider UI cannot describe a
-            // non-float — HTML §4.10.5.1.13).  But `rangeUnderflow` /
-            // `rangeOverflow` / `stepMismatch` ARE evaluated on the stored
-            // value: the spec's structural conformance for range comes from the
-            // UA *correcting* the value (clamp to [min,max], snap to step) via
-            // value sanitization, now wired at the write layer
-            // ([`crate::input::sanitize_value`]).  Validity is still computed
-            // *honestly on the actual stored value* rather than assuming the
-            // clamp — a stored out-of-range value no longer occurs through the
-            // sanitized write paths, but assuming it can't (reporting `valid`
-            // for a hypothetical stored `value=150`) would be a read of
-            // unmodelled lifecycle state, and inconsistent with how the numeric
-            // and date/time states surface a non-conforming value.
+            // Range writes attempt to correct underflow, overflow and step
+            // mismatch (HTML §4.10.5.1.13). Check the stored value against
+            // the bounds and step grid without repeating those corrections.
             check_range(&mut validity, state);
             check_step(&mut validity, state);
         }
-        // Kinds with no value-based constraint validation (only a central
-        // `customError` can apply): Color always has a value (default
-        // #000000) → never value-missing; File's required check is over
-        // selected files, not the value string (deferred); the buttons /
-        // Output / Meter / Progress / Hidden have no validity.
+        // No value checks here. File's required check depends on selected
+        // files and is deferred. The custom message check below still runs.
         FormControlKind::SubmitButton
         | FormControlKind::ResetButton
         | FormControlKind::Button
@@ -185,14 +161,9 @@ pub fn validate_control(state: &FormControlState) -> ValidityState {
         | FormControlKind::Progress => {}
     }
 
-    // Custom validity, per HTML §4.10.21.3 (the constraint validation
-    // API): when
-    // `setCustomValidity()` was called with a non-empty string, the
-    // `customError` bit is set and the message becomes the
-    // `validationMessage`.  `customError` does NOT replace the other
-    // anchor bits — `valid` is the OR over all 10 flags, so any
-    // anchor (`valueMissing`, `tooLong`, …) keeps the control invalid
-    // even if the custom message is cleared.
+    // HTML §§4.10.21.1 and 4.10.21.3: a nonempty message sets customError.
+    // valid is true only when all ten error flags are false. Clearing the
+    // message therefore leaves the control invalid if another flag is set.
     if let Some(msg) = state.custom_validity_message.as_deref() {
         if !msg.is_empty() {
             validity.custom_error = true;
@@ -214,8 +185,11 @@ fn check_text_constraints(validity: &mut ValidityState, state: &FormControlState
 }
 
 fn check_required(validity: &mut ValidityState, state: &FormControlState) {
+    // For inputs in value mode, HTML §4.10.5.3.4 also requires mutability.
+    // Disabled inputs are immutable (§4.10.5). This check alone would report
+    // them missing (#11-validity-state-barred-controls-report-defaults).
     if state.required && state.value.is_empty() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: value_missing (required)");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: value_missing (required)");
         validity.value_missing = true;
     }
 }
@@ -228,7 +202,7 @@ fn check_length(validity: &mut ValidityState, state: &FormControlState) {
         // HTML §4.10.19.4 requires a dirty, nonempty value last edited by the user.
         // A script assignment can also set dirty_value (#11-form-length-user-edit).
         if state.dirty_value && !state.value.is_empty() && char_count < min {
-            tracing::debug!(kind = ?state.kind, name = %state.name, minlength = min, char_count, "validation: too_short");
+            tracing::debug!(kind = ?state.kind, name = ?state.name, minlength = min, char_count, "validation: too_short");
             validity.too_short = true;
         }
     }
@@ -255,7 +229,7 @@ fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
         // Valid cached regex.
         Some(Some(re)) => {
             if !re.is_match(&state.value()) {
-                tracing::debug!(kind = ?state.kind, name = %state.name, pattern = ?state.pattern, value_len = state.value().len(), "validation: pattern_mismatch");
+                tracing::debug!(kind = ?state.kind, name = ?state.name, pattern = ?state.pattern, value_len = state.value().len(), "validation: pattern_mismatch");
                 validity.pattern_mismatch = true;
             }
         }
@@ -272,7 +246,7 @@ fn check_pattern(validity: &mut ValidityState, state: &FormControlState) {
 /// the error case).  An empty value is never bad input.
 fn check_bad_input(validity: &mut ValidityState, state: &FormControlState) {
     if !state.value.is_empty() && convert_value_to_number(state).is_none() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: bad_input");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: bad_input");
         validity.bad_input = true;
     }
 }
@@ -285,7 +259,7 @@ fn check_email_type(validity: &mut ValidityState, state: &FormControlState) {
         return;
     }
     if !email_regex().is_match(&state.value()) {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: email type_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: email type_mismatch");
         validity.type_mismatch = true;
     }
 }
@@ -300,12 +274,12 @@ fn check_url_type(validity: &mut ValidityState, state: &FormControlState) {
         return;
     }
     if state.value().len() > MAX_URL_INPUT_LENGTH {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch (too long)");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: url type_mismatch (too long)");
         validity.type_mismatch = true;
         return;
     }
     if url::Url::parse(&state.value()).is_err() {
-        tracing::debug!(kind = ?state.kind, name = %state.name, value_len = state.value().len(), "validation: url type_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, value_len = state.value().len(), "validation: url type_mismatch");
         validity.type_mismatch = true;
     }
 }
@@ -356,10 +330,13 @@ fn check_range(validity: &mut ValidityState, state: &FormControlState) {
     }
 }
 
-/// Check required for `<select>`: considers placeholder option rule.
+/// Check whether a required select is missing a selection.
 ///
-/// HTML §4.10.5.3.11: A select is `value_missing` if required and the value
-/// is empty, or the first option is a placeholder (value="") and is selected.
+/// HTML §4.10.7: a required select is missing if no option is selected or
+/// its only selected option is the placeholder label option. That placeholder
+/// is the first option, with an empty value, at display size 1 and with no
+/// intervening optgroup. This check also flags a selected non-placeholder
+/// option when the control's value is empty.
 fn check_required_select(validity: &mut ValidityState, state: &FormControlState) {
     if !state.required {
         return;
@@ -368,7 +345,8 @@ fn check_required_select(validity: &mut ValidityState, state: &FormControlState)
         validity.value_missing = true;
         return;
     }
-    // Placeholder option rule: if the first option has value="" and is selected.
+    // This first-option check omits display size, optgroup ancestry, and
+    // whether another option is also selected.
     if state.selected_index == 0 {
         if let Some(first) = state.options.first() {
             if first.value.is_empty() {
@@ -378,17 +356,17 @@ fn check_required_select(validity: &mut ValidityState, state: &FormControlState)
     }
 }
 
-/// Check the `step` constraint (HTML §4.10.5.3.8), kind-agnostic across
-/// number/range/date/time.
+/// HTML §4.10.5.3.8: a step mismatch requires an allowed value step
+/// and a live value that converts to a number. A mismatch occurs if
+/// the offset from the step base is not an integral multiple of that step.
 ///
-/// The value suffers from a step mismatch when, having an allowed value
-/// step, it is not an integral number of steps from the step base.  This
-/// reuses the canonical `allowed_value_step` (which folds in `step="any"`
-/// → no allowed value step → never a mismatch, the per-type step scale,
-/// and the default step), `step_base` (min → `value` attr → type default
-/// → 0), and the cancellation-aware `is_step_aligned` tolerance — the
-/// SAME grid `apply_step` (§4.10.5.4) snaps to, so a value `stepUp`
-/// produces can never report `stepMismatch`.
+/// `step_base` uses the first content attribute that converts to a number,
+/// trying `min` before `value`. If neither converts, it uses the input
+/// state's default step base if defined, or zero otherwise.
+///
+/// Validation and `apply_step` share `is_step_aligned`. Its floating-point
+/// tolerance can hide a real step mismatch, a conformance defect tracked
+/// by #11-input-number-decimal-precision.
 fn check_step(validity: &mut ValidityState, state: &FormControlState) {
     // No allowed value step (`step="any"`) → never a step mismatch.
     let Some(step) = allowed_value_step(state) else {
@@ -400,7 +378,7 @@ fn check_step(validity: &mut ValidityState, state: &FormControlState) {
         return;
     };
     if !is_step_aligned(val, step_base(state), step) {
-        tracing::debug!(kind = ?state.kind, name = %state.name, "validation: step_mismatch");
+        tracing::debug!(kind = ?state.kind, name = ?state.name, "validation: step_mismatch");
         validity.step_mismatch = true;
     }
 }

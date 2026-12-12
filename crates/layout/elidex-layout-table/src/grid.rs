@@ -358,14 +358,20 @@ fn read_span_attributes(dom: &EcsDom, entity: Entity) -> (u32, u32) {
 
     let (mut colspan, mut rowspan) = (1u32, 1u32);
     if let Ok(attrs) = dom.world().get::<&Attributes>(entity) {
-        if let Some(val) = attrs.get("colspan") {
+        if let Some(val) = attrs
+            .get("colspan")
+            .and_then(elidex_plugin::DomString::as_scalar)
+        {
             if let Ok(n) = val.parse::<u32>() {
                 if n >= 1 {
                     colspan = n.min(MAX_COLSPAN);
                 }
             }
         }
-        if let Some(val) = attrs.get("rowspan") {
+        if let Some(val) = attrs
+            .get("rowspan")
+            .and_then(elidex_plugin::DomString::as_scalar)
+        {
             if let Ok(n) = val.parse::<u32>() {
                 // rowspan=0 means "span remaining rows in the row group".
                 // We keep 0 as a sentinel; build_cell_grid() resolves it.

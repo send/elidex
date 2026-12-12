@@ -268,7 +268,10 @@ impl ActiveAnimations {
             return None;
         }
         let current = transition.current_value().unwrap_or(before);
-        if matches && &current != after {
+        if matches
+            && &current != after
+            && crate::detection::transitionable_pair(property, &current, after)
+        {
             return Some(current);
         }
         let outgoing = self.transitions.remove(index);

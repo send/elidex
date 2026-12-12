@@ -182,7 +182,8 @@ fn minlength_violation() {
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let mut state = FormControlState::from_element("input", &attrs).unwrap();
-    state.dirty_value = true; // minlength only applies to user-edited values
+    // Exercise the dirty-value check with a nonempty value shorter than the minimum.
+    state.dirty_value = true;
     let v = validate_control(&state);
     assert!(v.too_short);
 }
@@ -280,7 +281,8 @@ fn pattern_regex_anchored() {
 
 #[test]
 fn pattern_invalid_regex_ignored() {
-    // HTML spec: invalid pattern is ignored (no mismatch).
+    // HTML §4.10.5.3.6: step 4 leaves an invalid pattern uncompiled.
+    // A pattern mismatch requires a compiled pattern.
     let mut attrs = Attributes::default();
     attrs.set("pattern", "[invalid(");
     attrs.set("value", "anything");
@@ -309,16 +311,15 @@ fn type_mismatch_makes_invalid() {
 
 #[test]
 fn minlength_requires_dirty_value() {
-    // minlength should only trigger when the user has edited the value.
+    // HTML §4.10.19.4 requires both a dirty value and a last change by a user edit.
+    // This test varies only the dirty flag (#11-form-length-user-edit).
     let mut attrs = Attributes::default();
     attrs.set("minlength", "5");
     attrs.set("value", "abc");
     let state = FormControlState::from_element("input", &attrs).unwrap();
-    // Not dirty — minlength should not fire.
     let v = validate_control(&state);
     assert!(!v.too_short);
 
-    // Mark as dirty — now minlength should fire.
     let mut dirty_state = state;
     dirty_state.dirty_value = true;
     let v = validate_control(&dirty_state);
@@ -510,7 +511,10 @@ fn url_too_long_is_type_mismatch() {
 
 #[test]
 fn step_mismatch_number() {
-    // <input type="number" step="5" value="12"> — 12 is not a multiple of 5.
+    // Only the live value is set. With no convertible min or value
+    // attribute, the Number step base is zero (HTML §4.10.5.3.8).
+    // The live value 12 is off that grid. A value attribute of 12
+    // would instead make 12 the base.
     let state = FormControlState {
         kind: FormControlKind::Number,
         value: "12".into(),
@@ -523,7 +527,7 @@ fn step_mismatch_number() {
 
 #[test]
 fn step_mismatch_number_valid() {
-    // <input type="number" step="5" value="10"> — valid.
+    // The live value 10 is two steps of 5 from the default base zero.
     let state = FormControlState {
         kind: FormControlKind::Number,
         value: "10".into(),
@@ -548,7 +552,7 @@ fn step_any_disables_constraint() {
 
 #[test]
 fn step_with_min_base() {
-    // <input type="number" min="3" step="5" value="8"> — (8-3)%5 = 0, valid.
+    // The minimum 3 supplies the base. The live value 8 is one step above it.
     let state = FormControlState {
         kind: FormControlKind::Number,
         value: "8".into(),
@@ -559,7 +563,7 @@ fn step_with_min_base() {
     let v = validate_control(&state);
     assert!(!v.step_mismatch);
 
-    // value="9" — (9-3)%5 = 1, mismatch.
+    // The live value 9 is six units from the same base, off the grid.
     let state2 = FormControlState {
         value: "9".into(),
         ..state.clone()
@@ -570,7 +574,7 @@ fn step_with_min_base() {
 
 #[test]
 fn step_decimal() {
-    // <input type="number" step="0.1" value="0.3"> — should be valid.
+    // The live value 0.3 is three decimal steps of 0.1 from base zero.
     let state = FormControlState {
         kind: FormControlKind::Number,
         value: "0.3".into(),
@@ -738,8 +742,9 @@ fn candidate_readonly_range_still_candidate() {
 
 #[test]
 fn candidate_button_not_submittable() {
-    // Button kinds are not submittable, so they're never candidates
-    // regardless of readonly state.
+    // This parentless Auto button has neither command nor commandfor,
+    // so it is a submit button (HTML §4.10.6) and a candidate (§4.10.21.1).
+    // The assertion records #11-constraint-validation-candidate-coverage.
     let mut dom = elidex_ecs::EcsDom::new();
     let entity = dom.create_element_ownerless_fixture("button", Attributes::default());
     let attrs = Attributes::default();

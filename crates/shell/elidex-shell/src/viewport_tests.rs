@@ -662,7 +662,12 @@ fn placement_builder_is_sole_caller_of_geometry_primitives() {
         }
     }
 
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Resolved at run time, not with `env!`: a shared target dir reuses another worktree's test binary, whose baked-in path would scan that tree.
+    let src = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo / nextest set CARGO_MANIFEST_DIR at run time"),
+    )
+    .join("src");
     let mut lines = Vec::new();
     scan(&src, &mut lines);
     let callers = |needle: &str| -> Vec<String> {

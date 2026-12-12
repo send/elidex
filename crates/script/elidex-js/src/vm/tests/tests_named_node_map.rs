@@ -879,3 +879,54 @@ fn t2a_token_list_wrapper_caches_cleared_on_unbind() {
         "LinkSizes wrappers must be cleared after unbind"
     );
 }
+
+#[test]
+fn attribute_key_identity_order_and_reattachment() {
+    let out = run(r"
+        var el = document.createElement('div');
+        var h = 'a\uD800', r = 'a\uFFFD', l = 'a\uDC00', p = 'a\uD83D\uDE00';
+        var keys = [h, r, l, p], upper = 'A\uD800';
+        keys.forEach(function(k, i) { el.setAttribute(k, i); });
+        var m = el.attributes, a = el.getAttributeNode(h), b = el.getAttributeNode(r);
+        el.setAttribute(upper, 'new');
+        var checks = [
+            el.getAttributeNames().join(',') === keys.join(','),
+            m.length === 4 && m.item(4) === null,
+            a !== b && m[0] === a && m[h] === a && m[r] === b,
+            m[upper] === undefined && m.getNamedItem(upper) === a,
+            m.getNamedItemNS(null, upper) === null,
+            a.name === h && a.value === 'new' && b.value === '1',
+            el.getAttribute(l) === '2' && el.getAttribute(p) === '3',
+            el.cloneNode(false).getAttributeNames().join(',') === keys.join(',')
+        ];
+        var seen = [];
+        for (var attr of m) seen.push(attr.name);
+        checks.push(seen.join(',') === keys.join(','));
+        checks.push(el.removeAttributeNode(a) === a && a.ownerElement === null);
+        a.value = 'edited';
+        checks.push(!el.hasAttribute(h) && el.getAttribute(h) === null && m[r] === b);
+        el.setAttributeNode(a);
+        checks.push(el.getAttribute(h) === 'edited' && m.item(3) === a);
+        checks.push(el.toggleAttribute(h, true) && !el.toggleAttribute(h));
+        checks.push(el.toggleAttribute(h) && !el.toggleAttribute(h, false) && m[r] === b);
+        el.setAttribute(h, 'named');
+        var removed = m.removeNamedItem(upper);
+        checks.push(removed.name === h && removed.value === 'named' &&
+                    removed.ownerElement === null && !el.hasAttribute(h) && m[r] === b);
+        checks.join(',');
+    ");
+    assert_eq!(out, ["true"; 15].join(","));
+}
+
+#[test]
+fn attribute_key_argument_order_precedes_validation() {
+    let out = run(r"
+        var el = document.createElement('div'), log = [];
+        var name = {toString: function() { log.push('name'); return 'a\uD800/'; }};
+        var value = {toString: function() { log.push('value'); throw 'stop'; }};
+        try { el.setAttribute(name, value); } catch (e) { log.push(e); }
+        log.push(el.attributes.length);
+        log.join(',');
+    ");
+    assert_eq!(out, "name,value,stop,0");
+}

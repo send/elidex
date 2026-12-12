@@ -147,9 +147,9 @@ fn sanitize_time_keeps_valid_verbatim_no_normalization() {
 
 #[test]
 fn sanitize_range_invalid_default_then_snaps() {
-    // §4.10.5.1.13: an invalid value → default (midpoint), which itself
-    // is then subject to the step-mismatch rule.  Spec worked example:
-    // min=0 max=100 step=20 value=<invalid> → default 50 → snap → 60.
+    // Adapt the HTML §4.10.5.1.13 example by starting with invalid input.
+    // The default is 50, the same value the example supplies explicitly.
+    // Steps of 20 from zero put it halfway between 40 and 60.
     let mut s = FormControlState {
         kind: FormControlKind::Range,
         value: "abc".into(),
@@ -449,4 +449,22 @@ fn color_idl_value_set_round_trips_valid_color() {
     assert_eq!(s.value(), "#ff0000");
     s.set_value("oklch(0.5 0.1 200)".to_string()); // unsupported function form
     assert_eq!(s.value(), "#000000");
+}
+
+#[test]
+fn input_reset_preserves_isolated_units_around_ascii_sanitization() {
+    for kind in ["text", "url", "email"] {
+        let mut attrs = Attributes::default();
+        attrs.set("type", kind);
+        let original = DomString::from_units(vec![0xd800, 13, 10, 0x61, 0xdc00]);
+        attrs.set("value", original.clone());
+        let mut state = FormControlState::from_element("input", &attrs).unwrap();
+        let expected = DomString::from_units(vec![0xd800, 0x61, 0xdc00]);
+        assert_eq!(state.value, expected);
+        state.set_value("dirty".into());
+        state.reset_value();
+        assert_eq!(state.value, expected);
+        assert_eq!(state.default_value, original);
+        assert_eq!(attrs.get("value"), Some(&original));
+    }
 }

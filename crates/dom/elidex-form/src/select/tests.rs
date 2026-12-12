@@ -55,6 +55,8 @@ fn display_fallback_includes_image_alt_only_for_rendering() {
     assert!(dom.append_child(option, img));
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, select, &mut state);
+    // The display label includes the image alternative (§15.5.16).
+    // HTML §4.10.10 uses includeAltText = false for text and fallback value.
     assert_eq!(state.options[0].text, "Red image");
     assert_eq!(option_text(&dom, option), "Red");
     assert_eq!(option_value_string(&dom, option), "Red");
@@ -172,6 +174,8 @@ fn optgroup_options() {
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, sel, &mut state);
     assert_eq!(state.options.len(), 1);
+    // The first element child is an option, so the label attribute
+    // supplies the group name (HTML §4.10.9, step 2).
     assert_eq!(state.options[0].group.as_deref(), Some("Fruits"));
 }
 
@@ -280,6 +284,8 @@ fn disabled_optgroup_disables_children() {
 
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, sel, &mut state);
+    // This snapshot includes the group's disabledness (HTML §4.10.10,
+    // step 2.2). The option itself still lacks a disabled attribute.
     assert!(state.options[0].disabled);
 }
 
@@ -326,10 +332,9 @@ fn is_option_disabled_returns_false_for_non_option_tag() {
 
 #[test]
 fn is_option_disabled_stops_at_select() {
-    // The select itself being disabled is a fieldset-style
-    // concern; this helper is purely about option / optgroup
-    // disable propagation, so a `disabled` attribute on the
-    // enclosing select must NOT make every option disabled.
+    // HTML §4.10.10, disabledness step 2.1: a select ancestor ends
+    // the search with false, as do hr, datalist and option. Whether
+    // the select itself is disabled does not affect that decision.
     let mut dom = EcsDom::new();
     let mut sel_attrs = Attributes::default();
     sel_attrs.set("disabled", "");
@@ -363,9 +368,8 @@ fn find_option_select_via_optgroup() {
 
 #[test]
 fn find_option_select_through_arbitrary_wrapper() {
-    // JS-driven `<select><div><option>...` — JS DOM mutation can
-    // introduce wrappers between option and select; the walker
-    // climbs through them.
+    // A div permits the walk to continue (HTML §4.10.10, nearest
+    // ancestor select step 2). This fixture covers only that wrapper.
     let mut dom = EcsDom::new();
     let sel = dom.create_element_ownerless_fixture("select", Attributes::default());
     let wrapper = dom.create_element_ownerless_fixture("div", Attributes::default());
@@ -636,6 +640,10 @@ fn select_get_value_implicit_default_first_non_disabled() {
 
 #[test]
 fn select_get_value_returns_empty_string_when_listbox_with_no_selection() {
+    // Size 5 avoids automatic selection of the first enabled option
+    // (HTML §4.10.7, selectedness setting algorithm step 6). This checks
+    // the empty getter result only. With no selection, §4.10.22.4 step 5.6
+    // requires zero entries (#11-select-single-entry-list).
     let mut attrs = Attributes::default();
     attrs.set("size", "5");
     let (dom, sel) = build_select(attrs, &[TestOpt::valued("a")]);

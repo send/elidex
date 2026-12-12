@@ -3,11 +3,15 @@
 //! Supports: universal (`*`), tag, class, id, descendant (space), child (`>`),
 //! adjacent sibling (`+`), general sibling (`~`), attribute selectors,
 //! pseudo-classes (`:root`, `:first-child`, `:last-child`, `:only-child`,
+//! `:nth-child()`, `:nth-last-child()`,
+//! `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-of-type()`, `:nth-last-of-type()`,
 //! `:empty`, `:hover`, `:focus`, `:active`, `:link`, `:visited`),
-//! and negation (`:not()`).
+//! matches-any (`:is()`), and negation (`:not()`).
 
 mod matching;
+mod nth;
 pub(crate) mod parse;
+mod rank;
 mod traverse;
 mod types;
 
@@ -20,11 +24,10 @@ pub use types::*;
 use cssparser::{Parser, ParserInput};
 use elidex_ecs::{EcsDom, Entity};
 
-use matching::{match_components, match_compound_forward};
-use parse::parse_one_selector;
+use matching::{match_components, Host};
 
 /// A parsed CSS selector with its computed specificity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Selector {
     /// Components stored right-to-left for efficient matching.
     pub components: Vec<SelectorComponent>,
@@ -52,7 +55,7 @@ impl Selector {
             // is equivalent to `*::before` -- matches any element.
             return self.pseudo_element.is_some();
         }
-        match_components(&self.components, 0, entity, dom, host)
+        match_components(&self.components, entity, dom, host.map(Host::Shadow))
     }
 
     /// CSS Shadow 1 §3.2.4: the caller establishes flattened membership in this slot;
@@ -72,8 +75,8 @@ impl Selector {
             return false;
         };
         dom.is_element(entity)
-            && match_compound_forward(argument, entity, dom, Some(host))
-            && match_components(origin_selector, 0, slot, dom, Some(host))
+            && match_components(argument, entity, dom, Some(Host::Slotted(host)))
+            && match_components(origin_selector, slot, dom, Some(Host::Shadow(host)))
     }
 
     /// Check if this selector contains `:host` or `:host()`.
@@ -87,6 +90,27 @@ impl Selector {
         })
     }
 
+    /// Selectors 4 §3.2.1: every simple selector of the subject compound
+    /// must be eligible to match a featureless shadow host.
+    #[must_use]
+    pub fn allows_shadow_host(&self) -> bool {
+        fn eligible(compound: &[SelectorComponent]) -> bool {
+            !compound.is_empty()
+                && compound
+                    .iter()
+                    .take_while(|c| !rank::shifts_subject(c))
+                    .all(|c| match c {
+                        SelectorComponent::Host | SelectorComponent::HostFunction(_) => true,
+                        SelectorComponent::Not(inner) => eligible(inner),
+                        SelectorComponent::Is(list) => {
+                            list.iter().any(Selector::allows_shadow_host)
+                        }
+                        _ => false,
+                    })
+        }
+        eligible(&self.components)
+    }
+
     /// Check if this selector contains `::slotted()`.
     #[must_use]
     pub fn has_slotted(&self) -> bool {
@@ -95,21 +119,24 @@ impl Selector {
             .any(|c| matches!(c, SelectorComponent::Slotted(_)))
     }
 
-    /// Check if this selector contains any shadow-tree-scoped pseudo
-    /// (`:host`, `:host()`, or `::slotted()`).
-    ///
-    /// Such selectors are invalid in `querySelector`/`querySelectorAll`
-    /// (CSS Scoping §3: they must only match within shadow tree context).
+    /// DOM selector admission checks all branches, even inside negations and filters.
+    /// Stylesheet routing uses the outer host and slot predicates instead.
     #[must_use]
     pub fn has_shadow_pseudo(&self) -> bool {
-        self.components.iter().any(|c| {
-            matches!(
-                c,
+        fn contains_shadow(component: &SelectorComponent) -> bool {
+            match component {
                 SelectorComponent::Host
-                    | SelectorComponent::HostFunction(_)
-                    | SelectorComponent::Slotted(_)
-            )
-        })
+                | SelectorComponent::HostFunction(_)
+                | SelectorComponent::Slotted(_) => true,
+                SelectorComponent::Not(inner) => inner.iter().any(contains_shadow),
+                SelectorComponent::Is(list)
+                | SelectorComponent::NthChild {
+                    filter: Some(list), ..
+                } => list.iter().any(Selector::has_shadow_pseudo),
+                _ => false,
+            }
+        }
+        self.components.iter().any(contains_shadow)
     }
 }
 
@@ -117,15 +144,7 @@ impl Selector {
 #[must_use = "parsing result should be used"]
 #[allow(clippy::result_unit_err)] // cssparser convention: Parser methods return Result<T, ()>.
 pub fn parse_selector_list(input: &mut Parser) -> Result<Vec<Selector>, ()> {
-    let mut selectors = vec![parse_one_selector(input)?];
-    while input
-        .try_parse(|i| i.expect_comma().map_err(|_| ()))
-        .is_ok()
-    {
-        selectors.push(parse_one_selector(input)?);
-    }
-    input.expect_exhausted().map_err(|_| ())?;
-    Ok(selectors)
+    parse::parse_list(input)
 }
 
 /// Parse a comma-separated list of selectors from a string.

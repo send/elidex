@@ -8,12 +8,12 @@ use elidex_ecs::{Attributes, CommentData, DocTypeData, EcsDom, Entity, TagType, 
 use std::collections::BTreeMap;
 
 /// Collect an element's attributes as an order-independent name→value map.
-fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<String, String> {
+fn attr_map(dom: &EcsDom, e: Entity) -> BTreeMap<Vec<u16>, elidex_plugin::DomString> {
     dom.world()
         .get::<&Attributes>(e)
         .map(|a| {
             a.iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .map(|(k, v)| (k.units().collect(), v.clone()))
                 .collect()
         })
         .unwrap_or_default()
@@ -27,7 +27,7 @@ type NodeSig = (
     Option<Vec<u16>>,    // TextContent
     Option<Vec<u16>>,    // CommentData
     Option<DocTypeData>, // DocTypeData
-    BTreeMap<String, String>,
+    BTreeMap<Vec<u16>, elidex_plugin::DomString>,
 );
 
 fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
@@ -45,7 +45,12 @@ fn node_sig(dom: &EcsDom, e: Entity) -> NodeSig {
 /// (tag / text / comment / doctype + attributes) and child order, walked
 /// recursively. Proves the strict (Tier-1) parser yields the same tree as
 /// the tolerant html5ever (Tier-2) backend for conforming HTML5.
-fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, path: &str) {
+pub(super) fn assert_subtree_eq(a: &EcsDom, an: Entity, b: &EcsDom, bn: Entity, path: &str) {
+    assert_eq!(
+        a.namespace_of(an),
+        b.namespace_of(bn),
+        "namespace mismatch at {path}"
+    );
     assert_eq!(node_sig(a, an), node_sig(b, bn), "node mismatch at {path}");
     let ac: Vec<Entity> = a.children_iter(an).collect();
     let bc: Vec<Entity> = b.children_iter(bn).collect();
@@ -223,7 +228,7 @@ fn strict_and_tolerant_agree_on_conforming_html5() {
         // they agree on which framing whitespace survives.
         "<!DOCTYPE html>\n<html>\n<head>\n<title>T</title>\n</head>\n<body><p>x</p></body>\n</html>",
     ];
-    for (i, html) in cases.iter().enumerate() {
+    for (i, &html) in cases.iter().enumerate() {
         let strict =
             parse_strict(html).unwrap_or_else(|e| panic!("case {i} should be valid HTML5: {e}"));
         assert_eq!(strict.tier, ParseTier::Clean, "case {i}");
@@ -745,7 +750,7 @@ fn fragment_declarative_shadow_content_gets_derived_components() {
         "InlineStyle is not parser-derived (lazy CSSOM materialization)"
     );
     let attrs = dom.world().get::<&Attributes>(my_el).unwrap();
-    assert_eq!(attrs.get("style"), Some("color: red"));
+    assert_eq!(attrs.get("style"), Some(&"color: red".into()));
 }
 
 #[test]
@@ -919,7 +924,13 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
     )
     .one("<summary></summary><span></span><summary></summary>");
     let container = rc.document.children.borrow()[0].clone();
-    convert::convert_children(&container, host, &mut dom, ParseFragmentOptions::default());
+    convert::convert_children(
+        &container,
+        host,
+        &mut dom,
+        ParseFragmentOptions::default(),
+        Transport::Scalar,
+    );
     let children = dom.children(host);
     assert_eq!(children.len(), 3);
     assert_eq!(dom.assigned_nodes(primary, false), vec![children[0]]);

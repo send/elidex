@@ -26,14 +26,24 @@ fn set_attribute_rederives_iframe_data_src() {
     let mut dom = EcsDom::new();
     let el = iframe_with_data(&mut dom);
     assert_eq!(
-        dom.world().get::<&IframeData>(el).unwrap().src.as_deref(),
+        dom.world()
+            .get::<&IframeData>(el)
+            .unwrap()
+            .src
+            .as_ref()
+            .and_then(elidex_plugin::DomString::as_scalar),
         Some("https://a.example/")
     );
     // Generic setAttribute("src", …) now re-derives IframeData via the
     // chokepoint reconcile seam (was stale before the fix).
     dom.set_attribute(el, "src", "https://b.example/");
     assert_eq!(
-        dom.world().get::<&IframeData>(el).unwrap().src.as_deref(),
+        dom.world()
+            .get::<&IframeData>(el)
+            .unwrap()
+            .src
+            .as_ref()
+            .and_then(elidex_plugin::DomString::as_scalar),
         Some("https://b.example/")
     );
 }
@@ -51,14 +61,14 @@ fn set_attribute_syncs_cached_attr_node_value() {
     // Materialize the `Attr` node as `getAttributeNode("value")` would: an
     // `AttrData` entity + an `AttrEntityCache` mapping on the element.
     let attr_entity = dom.world_mut().spawn((AttrData {
-        local_name: "value".to_string(),
-        value: "old".to_string(),
+        local_name: "value".into(),
+        value: "old".into(),
         owner_element: Some(el),
     },));
     let mut cache = AttrEntityCache {
         entries: HashMap::new(),
     };
-    cache.entries.insert("value".to_string(), attr_entity);
+    cache.entries.insert("value".into(), attr_entity);
     dom.world_mut().insert_one(el, cache).unwrap();
 
     // A chokepoint write (ANY caller — a reflected IDL setter such as
@@ -88,9 +98,16 @@ fn non_src_iframe_attr_write_rederives_whole_struct() {
     // a single field), so `name` updates while `src` is preserved.
     dom.set_attribute(el, "name", "myframe");
     let ifd = dom.world().get::<&IframeData>(el).unwrap();
-    assert_eq!(ifd.name.as_deref(), Some("myframe"));
     assert_eq!(
-        ifd.src.as_deref(),
+        ifd.name
+            .as_ref()
+            .and_then(elidex_plugin::DomString::as_scalar),
+        Some("myframe")
+    );
+    assert_eq!(
+        ifd.src
+            .as_ref()
+            .and_then(elidex_plugin::DomString::as_scalar),
         Some("https://a.example/"),
         "src must be preserved when an unrelated iframe attr changes"
     );

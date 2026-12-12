@@ -480,8 +480,8 @@ mod slot_tests {
             for i in 0..n {
                 let slot = element(&mut dom, "slot");
                 let child = element(&mut dom, "span");
-                dom.set_attribute(slot, "name", &i.to_string());
-                dom.set_attribute(child, "slot", &i.to_string());
+                dom.set_attribute(slot, "name", i.to_string());
+                dom.set_attribute(child, "slot", i.to_string());
                 dom.world_mut()
                     .insert_one(
                         slot,

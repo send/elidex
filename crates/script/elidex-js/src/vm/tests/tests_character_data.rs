@@ -362,6 +362,228 @@ fn text_is_instance_of_character_data_prototype() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn text_split_text_validates_receiver_arity_and_bounds() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "var p = document.createElement('p'), t = document.createTextNode('ab');
+        p.appendChild(t); var r = document.createRange(); r.setStart(t, 1); r.collapse(true);
+        var counter = {calls:0, records:0}, offset = {valueOf(){counter.calls++;return 1;}};
+        var mo = new MutationObserver(records => { counter.records += records.length; });
+        mo.observe(p, {childList:true,characterData:true,subtree:true});
+        globalThis.caught = function(f) { try { f(); } catch(e) { return e; } return null; };
+        Object.assign(globalThis,{p,t,r,mo,counter,offset});",
+    )
+    .unwrap();
+    for check in [
+        "caught(()=>t.splitText.call({},offset)) instanceof TypeError && counter.calls === 0",
+        "caught(()=>t.splitText()) instanceof TypeError",
+        "[3,-1].every(n=>{var e=caught(()=>t.splitText(n));return e instanceof DOMException && e.name==='IndexSizeError';})",
+        "p.childNodes.length===1 && p.firstChild===t && t.data==='ab' && r.startContainer===t && r.startOffset===1 && r.endContainer===t && r.endOffset===1",
+        "counter.records===0 && mo.takeRecords().length===0",
+        "(()=>{var empty=document.createTextNode(''), tail=empty.splitText(0); return empty!==tail && empty.data==='' && tail.data==='';})()",
+        "[undefined,NaN,Infinity,-Infinity,-0,2**32].every(n=>document.createTextNode('ab').splitText(n).data==='ab')",
+        "t.splitText(1.9,offset).data==='b' && counter.calls===0",
+    ] {
+        assert_eq!(vm.eval(check).unwrap(), JsValue::Boolean(true), "{check}");
+    }
+    vm.unbind();
+}
+
+#[test]
+fn text_split_text_records_follow_reentrant_conversion() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let result = vm.eval(r"
+        var a=document.createElement('a'), b=document.createElement('b');
+        var t=document.createTextNode('\uD800A\uDC00'); a.appendChild(t);
+        var o=new MutationObserver(function(){}), opts={childList:true,subtree:true,characterData:true,characterDataOldValue:true};
+        o.observe(a,opts); o.observe(b,opts); Object.assign(globalThis,{a,b,t,o,opts});
+        var tail=t.splitText({valueOf(){b.appendChild(t);return 1;}}), rec=o.takeRecords();
+        rec.length===4 && rec[0].target===a && rec[0].removedNodes[0]===t &&
+            rec[1].target===b && rec[1].addedNodes[0]===t &&
+            rec[2].type==='childList' && rec[2].target===b && rec[2].addedNodes[0]===tail &&
+            tail===t.nextSibling && tail.parentNode===b &&
+            rec[3].type==='characterData' && rec[3].target===t &&
+            rec[3].oldValue.length===3 && rec[3].oldValue.charCodeAt(0)===0xd800 &&
+            rec[3].oldValue.charCodeAt(1)===65 && rec[3].oldValue.charCodeAt(2)===0xdc00
+    ").unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    let thrown = vm.eval("var token={}, caught;
+        try {t.splitText({valueOf(){a.appendChild(t);throw token;}});}catch(e){caught=e;}
+        var move=o.takeRecords();
+        caught===token && t.parentNode===a && move.length===2 && move[0].removedNodes[0]===t && move[1].addedNodes[0]===t").unwrap();
+    assert_eq!(thrown, JsValue::Boolean(true));
+    let shortened = vm
+        .eval(
+            "var err; try { t.splitText({valueOf(){t.data='';return 1;}}); } catch(e){err=e;}
+        var changes=o.takeRecords(); err instanceof DOMException && err.name==='IndexSizeError' &&
+        t.data==='' && changes.length===1 && changes[0].type==='characterData'",
+        )
+        .unwrap();
+    assert_eq!(shortened, JsValue::Boolean(true));
+    let orphan = vm.eval(r"var detached=document.createTextNode('\uD800A\uDC00');
+        o.observe(detached,opts); var suffix=detached.splitText(3); var changes=o.takeRecords();
+        var old=changes[0].oldValue;
+        changes.length===1 && changes[0].type==='characterData' && changes[0].target===detached &&
+        old.length===3 && old.charCodeAt(0)===0xd800 && old.charCodeAt(1)===65 && old.charCodeAt(2)===0xdc00 &&
+        suffix!==detached && suffix.data==='' && suffix.parentNode===null").unwrap();
+    assert_eq!(orphan, JsValue::Boolean(true));
+    vm.unbind();
+}
+
+#[test]
+fn text_interface_whole_text_and_character_data() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let cdata = dom.create_text_with_owner("B", dom.node_document_for_new_nodes(doc));
+    let pi = dom.create_document_fragment_ownerless_fixture();
+    dom.world_mut()
+        .insert_one(pi, elidex_ecs::NodeKind::ProcessingInstruction)
+        .unwrap();
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(cdata);
+    vm.set_global("cdata", JsValue::Object(wrapper));
+    let pi_wrapper = vm.inner.create_element_wrapper(pi);
+    vm.set_global("pi", JsValue::Object(pi_wrapper));
+    let result = vm.eval(r"
+        var p=document.createElement('div'), t=document.createTextNode('A'),
+            tail=document.createTextNode('C'), empty=document.createTextNode('');
+        globalThis.throwsType = f => { try { f(); } catch(e) { return e instanceof TypeError; } return false; };
+        var proto=Object.getPrototypeOf(t), tag=Object.getOwnPropertyDescriptor(proto,Symbol.toStringTag);
+        var prop=Object.getOwnPropertyDescriptor(proto,'wholeText');
+        var detached=cdata.wholeText==='B';
+        [t,cdata,empty,tail].forEach(n=>p.appendChild(n));
+        var obs=new MutationObserver(function(){});
+        obs.observe(p,{subtree:true,characterData:true,characterDataOldValue:true});
+        detached && Object.prototype.toString.call(cdata)==='[object CDATASection]' &&
+          tag.value==='Text' && !tag.writable && !tag.enumerable && tag.configurable &&
+          prop.set===undefined && prop.get.call(t)==='ABC' &&
+          [t,cdata,empty,tail].every(n=>n.wholeText==='ABC') &&
+          throwsType(()=>prop.get.call(document.createComment('x'))) && obs.takeRecords().length===0
+    ").unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    let boundaries = vm.eval(r"
+        var host=document.createElement('div'), left=document.createTextNode('A'), right=document.createTextNode('B');
+        host.appendChild(left); var root=host.attachShadow({mode:'open'});
+        var inside=document.createTextNode('shadow'), slot=document.createElement('slot');
+        root.appendChild(inside); root.appendChild(slot); host.appendChild(right);
+        var light=left.wholeText==='AB' && right.wholeText==='AB' && inside.wholeText==='shadow';
+        var stops=[document.createComment('ignored'),document.createElement('i'),pi].every(barrier=>{
+            host.insertBefore(barrier,right); var ok=left.wholeText==='A' && right.wholeText==='B';
+            host.removeChild(barrier); return ok;
+        });
+        host.insertBefore(pi,right);
+        var obs=new MutationObserver(function(){}); obs.observe(host,{childList:true,subtree:true,characterData:true});
+        var missing=false; try { pi.appendData('z'); } catch(e) { missing=e.name==='InvalidStateError'; }
+        light && stops && missing && pi.previousSibling===left && pi.nextSibling===right &&
+          obs.takeRecords().length===0
+    ").unwrap();
+    assert_eq!(boundaries, JsValue::Boolean(true));
+    let borrowed = vm
+        .eval(
+            r"
+        var canvas=document.createElement('canvas'), context=canvas.getContext('2d');
+        var receiverCheck=throwsType(()=>cdata.appendData.call(context,'x'));
+        var head=document.createTextNode('\uD83D'), pair=document.createElement('p');
+        cdata.data='\uDE00'; pair.appendChild(head); pair.appendChild(cdata);
+        var joined=cdata.wholeText;
+        cdata.data='B';
+        context!==null && receiverCheck && joined.length===2 &&
+          joined.charCodeAt(0)===0xd83d && joined.charCodeAt(1)===0xde00
+    ",
+        )
+        .unwrap();
+    assert_eq!(borrowed, JsValue::Boolean(true));
+    let result = vm.eval(r"
+        var count=0, offset={valueOf(){count++;return 0;}};
+        var obs=new MutationObserver(function(){});
+        obs.observe(cdata,{characterData:true,characterDataOldValue:true});
+        var rejected=[()=>cdata.appendData(),()=>cdata.insertData(offset),
+          ()=>cdata.deleteData(offset),()=>cdata.substringData(offset),
+          ()=>cdata.replaceData(offset,1),()=>cdata.insertData.call({},offset,'x')].every(throwsType);
+        var clean=obs.takeRecords().length===0 && count===0 && cdata.data==='B';
+        cdata.appendData(undefined); cdata.insertData(undefined,'x');
+        cdata.deleteData(0,undefined); cdata.replaceData(undefined,1,'y');
+        var before=cdata.data, part=cdata.substringData(0,undefined), len=cdata.length;
+        cdata.data=null;
+        var rec=obs.takeRecords();
+        rejected && clean && before==='yBundefined' && part==='' && len===11 && cdata.data==='' &&
+          rec.length===5 && rec.every(r=>r.target===cdata && r.type==='characterData') &&
+          rec.map(r=>r.oldValue).join('|')===['B','Bundefined','xBundefined','xBundefined',before].join('|')
+    ").unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    vm.unbind();
+    let retained = vm.eval(r"
+        var n=0, arg={valueOf(){n++;return 1;},toString(){n++;return 'x';}};
+        cdata.data=arg;
+        cdata.data==='' && cdata.length===0 && cdata.substringData(arg,arg)==='' &&
+          cdata.appendData(arg)===undefined && cdata.insertData(arg,arg)===undefined &&
+          cdata.deleteData(arg,arg)===undefined && cdata.replaceData(arg,arg,arg)===undefined && n===0
+    ").unwrap();
+    assert_eq!(retained, JsValue::Boolean(true));
+}
+
+#[test]
+fn unbound_character_data_rejects_retained_element() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let cdata = dom.create_text_with_owner("x", dom.node_document_for_new_nodes(doc));
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(cdata);
+    vm.set_global("cdata", JsValue::Object(wrapper));
+    vm.eval("globalThis.div=document.createElement('div'); globalThis.read=cdata.substringData;")
+        .unwrap();
+    vm.unbind();
+    assert_eq!(eval_str(&mut vm, "read.call(cdata,0,1)"), "");
+    let rejected = vm
+        .eval("var error; try {read.call(div,0,1);} catch(e){error=e;} error instanceof TypeError")
+        .unwrap();
+    assert_eq!(rejected, JsValue::Boolean(true));
+}
+
+#[test]
+fn text_split_text_cdata_returns_fresh_text_in_same_document() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    let cdata = dom.create_text_with_owner("😀", dom.node_document_for_new_nodes(doc));
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let wrapper = vm.inner.create_element_wrapper(cdata);
+    vm.set_global("cdata", JsValue::Object(wrapper));
+    let result = vm
+        .eval(
+            "var p=document.createElement('p'); p.appendChild(cdata); var tail=cdata.splitText(1);
+        cdata.textContent.length===1 && cdata.textContent.charCodeAt(0)===0xd83d &&
+        tail.data.length===1 && tail.data.charCodeAt(0)===0xde00 && tail!==cdata &&
+        tail.nodeType===3 && tail.ownerDocument===cdata.ownerDocument && tail===p.childNodes[1]",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    vm.unbind();
+}
+
+#[test]
 fn text_split_text_mid_offset_returns_tail() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
@@ -388,11 +610,13 @@ fn text_split_text_at_zero_leaves_original_empty() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("globalThis.t = document.createTextNode('abc');")
+    vm.eval("globalThis.t = document.createTextNode('😀');")
         .unwrap();
     vm.eval("globalThis.r = t.splitText(0);").unwrap();
     assert_eq!(eval_str(&mut vm, "t.data;"), "");
-    assert_eq!(eval_str(&mut vm, "r.data;"), "abc");
+    assert_eq!(eval_num(&mut vm, "r.data.length"), 2.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(0)"), 55357.0);
+    assert_eq!(eval_num(&mut vm, "r.data.charCodeAt(1)"), 56832.0);
     vm.unbind();
 }
 
@@ -403,10 +627,12 @@ fn text_split_text_at_length_returns_empty() {
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
     }
-    vm.eval("globalThis.t = document.createTextNode('abc');")
+    vm.eval("globalThis.t = document.createTextNode('😀');")
         .unwrap();
-    vm.eval("globalThis.r = t.splitText(3);").unwrap();
-    assert_eq!(eval_str(&mut vm, "t.data;"), "abc");
+    vm.eval("globalThis.r = t.splitText(2);").unwrap();
+    assert_eq!(eval_num(&mut vm, "t.data.length"), 2.0);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(0)"), 55357.0);
+    assert_eq!(eval_num(&mut vm, "t.data.charCodeAt(1)"), 56832.0);
     assert_eq!(eval_str(&mut vm, "r.data;"), "");
     vm.unbind();
 }

@@ -140,7 +140,11 @@ pub(crate) fn emit_form_control(
             if ctx.dom.has_tag(entity, "input") {
                 ctx.dom.with_attribute(entity, "value", |value| {
                     let live = fcs.value();
-                    let label = fcs.kind.input_button_label(value).unwrap_or(&live);
+                    let display = value.map(elidex_plugin::DomString::to_scalar);
+                    let label = fcs
+                        .kind
+                        .input_button_label(display.as_deref())
+                        .unwrap_or(&live);
                     emit_button(lb, label, style, fonts, dl);
                 });
             } else {
@@ -451,7 +455,11 @@ fn emit_select(
     let baseline_y = content.origin.y + ascent;
     let color = apply_opacity(style.color, style.opacity);
 
-    // Display selected option text.
+    // HTML §15.5.16: the closed drop-down typically shows the selected
+    // option's label. Group headings belong to the option list, where an
+    // optgroup with a nearest ancestor select and without base appearance
+    // displays its group name and children. This path draws no headings
+    // (#11-optgroup-display-label).
     #[allow(clippy::cast_sign_loss)]
     let selected_text = if fcs.selected_index >= 0 {
         fcs.options

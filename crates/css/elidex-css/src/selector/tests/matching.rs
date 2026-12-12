@@ -247,6 +247,71 @@ fn match_attr_substring() {
 
 // --- M3-3: Structural pseudo-class matching tests ---
 
+fn child_index_matcher() -> impl Fn(Entity, &EcsDom) -> [bool; 3] {
+    let selectors =
+        [":first-child", ":last-child", ":only-child"].map(|name| parse_sel(name).unwrap());
+    move |node, dom| selectors.each_ref().map(|sel| sel.matches(node, dom))
+}
+
+#[test]
+fn child_index_across_attachment_and_removal() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let target = elem(&mut dom, "span");
+    let other = elem(&mut dom, "em");
+    let text = dom.create_text_ownerless_fixture("text");
+    let comment = dom.create_comment_ownerless_fixture("comment");
+    let indices = child_index_matcher();
+
+    assert_eq!(
+        indices(target, &dom),
+        [true; 3],
+        "parentless: first, last, only"
+    );
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, text));
+    assert!(dom.append_child(parent, target));
+    assert!(dom.append_child(parent, comment));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(text, &dom), [false; 3]);
+    assert_eq!(indices(comment, &dom), [false; 3]);
+
+    assert!(dom.append_child(parent, other));
+    assert_eq!(indices(target, &dom), [true, false, false]);
+    assert_eq!(indices(other, &dom), [false, true, false]);
+    assert!(dom.remove_child(parent, target));
+    assert_eq!(indices(target, &dom), [true; 3]);
+    assert_eq!(indices(other, &dom), [true; 3]);
+}
+
+#[test]
+fn child_index_under_non_element_parents() {
+    let mut dom = EcsDom::new();
+    let indices = child_index_matcher();
+    let document = dom.create_document_root();
+    let comment = dom.create_comment_ownerless_fixture("comment");
+    let html = elem(&mut dom, "html");
+    assert!(dom.append_child(document, comment));
+    assert!(dom.append_child(document, html));
+    assert_eq!(indices(html, &dom), [true; 3]);
+
+    let fragment = dom.create_document_fragment_ownerless_fixture();
+    let host = elem(&mut dom, "div");
+    let shadow = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    for parent in [fragment, shadow] {
+        let first = elem(&mut dom, "span");
+        let last = elem(&mut dom, "em");
+        assert!(dom.append_child(parent, first));
+        assert!(dom.append_child(parent, last));
+        assert_eq!(indices(first, &dom), [true, false, false]);
+        assert_eq!(indices(last, &dom), [false, true, false]);
+    }
+}
+
 #[test]
 fn match_first_child() {
     let mut dom = EcsDom::new();
@@ -335,17 +400,22 @@ fn match_empty_with_text_child() {
 }
 
 #[test]
-fn match_empty_with_whitespace_only_text() {
-    // CSS Selectors L4 §13.2: an element whose only child is a document
-    // white-space text node IS :empty (changed from L2/L3). This is the
-    // common indentation case once inter-element whitespace is retained.
+fn match_empty_uses_document_white_space() {
+    // Insert DOM text directly so HTML input normalization cannot turn CR into LF.
     let mut dom = EcsDom::new();
-    let div = elem(&mut dom, "div");
-    let ws = dom.create_text_ownerless_fixture("\n  ");
-    dom.append_child(div, ws);
-
     let sel = parse_sel(":empty").unwrap();
-    assert!(sel.matches(div, &dom));
+    for (data, expected) in [
+        ("", true),
+        ("\n  \t", true),
+        ("\r", true),
+        ("\u{000C}", false),
+        (" \t\u{000C}\r\n", false),
+    ] {
+        let div = elem(&mut dom, "div");
+        let text = dom.create_text_ownerless_fixture(data);
+        dom.append_child(div, text);
+        assert_eq!(sel.matches(div, &dom), expected, "{data:?}");
+    }
 }
 
 #[test]
@@ -865,4 +935,16 @@ fn indeterminate_matches_progress() {
     let _ = dom.world_mut().insert_one(progress, es);
     let sel = parse_sel(":indeterminate").unwrap();
     assert!(sel.matches(progress, &dom));
+}
+
+#[test]
+fn isolated_attribute_unit_does_not_match_replacement_character() {
+    let mut dom = EcsDom::new();
+    let e = elem(&mut dom, "div");
+    let value = elidex_plugin::DomString::from_units(vec![97, 32, 0xd800, 32, 98]);
+    dom.set_attribute(e, "class", value);
+    for selector in [".a", ".b", "[class^=a]", "[class$=b]", "[class~=b]"] {
+        assert!(parse_sel(selector).unwrap().matches(e, &dom), "{selector}");
+    }
+    assert!(!parse_sel("[class*=\"\u{fffd}\"]").unwrap().matches(e, &dom));
 }

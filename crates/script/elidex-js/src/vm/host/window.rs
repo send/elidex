@@ -637,11 +637,8 @@ const WINDOW_METHODS: &[(&str, super::super::NativeFn)] = &[
         "getComputedStyle",
         super::css_style_declaration::native_window_get_computed_style,
     ),
-    // Selection API §2: `getSelection()` returns the per-document
-    // Selection singleton; gated to `InvalidStateError` if host is unbound.
-    // `Document.prototype.getSelection` is a separate native
-    // (`native_document_get_selection`: brand check, `null` without a
-    // browsing context).
+    // Selection API §4.2 defines this method in terms of
+    // Window.document.getSelection() (§4.1).
     ("getSelection", native_window_get_selection),
     // CSSOM-View §4 "Extensions to the Window Interface": `matchMedia(query)`
     // returns a live `MediaQueryList` (CSSOM-View §4.2).
@@ -786,17 +783,17 @@ fn native_window_get_session_storage(
     Ok(JsValue::Object(id))
 }
 
-/// `window.getSelection()` (Selection API §2): returns the
-/// per-document Selection singleton.  `Document.prototype.getSelection`
-/// is a separate native (`native_document_get_selection`: brand check,
-/// `null` when the Document has no browsing context) that returns the
-/// same `[SameObject]` wrapper held in
-/// `HostData::selection_instance`.  Lazily materialises the wrapper
-/// on first call; subsequent calls return the same `ObjectId`
-/// (identity preserved per spec).  In the current single-document
-/// VM this never returns null; the spec "fully-active document" gate
-/// becomes a real check only once multi-document arrives (D-15 /
-/// iframe).
+/// Selection API §4.2 calls `getSelection()` on the receiver's document and
+/// returns its result. Under §4.1, a document with a browsing context returns
+/// its selection; a document without one returns `null`.
+///
+/// Two observable defects are tracked by `#11-vm-host-receiver-brand-check-unification`:
+/// - The VM skips the Window receiver check. With a bound host,
+///   `window.getSelection.call({})` returns the VM's selection wrapper.
+///   Web IDL §3.7.7 requires a `TypeError` for that receiver.
+/// - After host unbind, script calling `window.getSelection()` gets a VM-defined
+///   `InvalidStateError`. Calling `getSelection()` on the retained document
+///   returns `null`, which §4.2 requires the Window method to return as well.
 pub(super) fn native_window_get_selection(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,

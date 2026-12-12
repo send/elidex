@@ -49,8 +49,10 @@ pub use value_mode::{ValueMode, ValueSetAction};
 // root so unqualified and `crate::compile_pattern_regex` paths keep resolving
 // after the `reflect` split.
 pub(crate) use reflect::compile_pattern_regex;
+use reflect::integer_input;
 
 use elidex_ecs::Attributes;
+use elidex_plugin::DomString;
 use std::sync::Arc;
 
 /// The kind of form control represented by an element.
@@ -198,8 +200,10 @@ impl FormControlKind {
         )
     }
 
-    /// Returns `true` if this kind participates in form submission
-    /// (submittable element — HTML §4.10.2 Categories).
+    /// Filter shared by entry construction and constraint validation.
+    /// HTML §4.10.2 includes button and input elements in the submittable
+    /// category. Excluding all button kinds here also drops submit buttons
+    /// from validation (#11-constraint-validation-candidate-coverage).
     #[must_use]
     pub fn is_submittable(self) -> bool {
         matches!(
@@ -338,13 +342,15 @@ impl FormControlKind {
 pub struct SelectOption {
     /// The option element represented by this entry in the select state.
     pub entity: elidex_ecs::Entity,
-    /// The display text for this option.
+    /// Display label, including image alternatives on fallback (HTML §15.5.16).
     pub text: String,
-    /// The value attribute (defaults to text if not set).
+    /// The value attribute or HTML-aware text without image alternatives (§4.10.10).
     pub value: elidex_plugin::DomString,
-    /// Whether the option is disabled.
+    /// Disabledness at initialization, including the parent optgroup's
+    /// disabled attribute (HTML §4.10.10).
     pub disabled: bool,
-    /// The optgroup label, if this option belongs to an optgroup.
+    /// Snapshot of the optgroup's label attribute, if present. This can
+    /// differ from the group name when a legend comes first (HTML §4.10.9).
     pub group: Option<String>,
     /// Whether this option is currently selected (for `<select multiple>`).
     pub selected: bool,
@@ -389,7 +395,7 @@ pub struct FormControlState {
     /// Number of visible columns (textarea only, default 20 per HTML spec §4.10.11).
     pub cols: u32,
     /// The `name` attribute value (used for radio group association and form data).
-    pub name: String,
+    pub name: DomString,
     /// Default value (for form reset).
     pub default_value: elidex_plugin::DomString,
     /// Whether the user has modified the value (dirty flag).
@@ -405,7 +411,7 @@ pub struct FormControlState {
     /// Pattern constraint (`pattern` attribute, regex string).
     pub pattern: Option<String>,
     /// The `form` attribute value (associates control with a form by ID).
-    pub form_owner: Option<String>,
+    pub form_owner: Option<DomString>,
     /// Whether the control has the `autofocus` attribute.
     pub autofocus: bool,
     /// Horizontal scroll offset for text controls (pixels).
@@ -469,7 +475,7 @@ impl Default for FormControlState {
             readonly: false,
             rows: 0,
             cols: 0,
-            name: String::new(),
+            name: DomString::default(),
             default_value: elidex_plugin::DomString::default(),
             dirty_value: false,
             default_checked: false,
@@ -670,26 +676,21 @@ impl FormControlState {
     /// Restores `default_value`, clears the dirty flag, and restores
     /// checked / indeterminate.
     ///
-    /// Per HTML §4.10.5 reset algorithm for `<input>`: set the dirty value
-    /// flag back to false, set the value to the `value` content attribute
-    /// (or empty), restore checkedness from the `checked` content
-    /// attribute, **empty the list of selected files**, set indeterminate
-    /// back to false, and invoke value sanitization.  The reset algorithm
-    /// carries **no** cursor-move policy, so the relevant-value-change rule
-    /// (HTML §4.10.20) applies: the cursor / selection are only CLAMPED into
-    /// the restored value (positions and selection direction otherwise
-    /// preserved), via `settle_value`.
+    /// HTML §4.10.5 resets an input's value and checkedness from its
+    /// attributes, clears the file list and runs any value sanitization.
+    /// It clears user validity (`#11-focus-change-user-validity`) and
+    /// both dirty flags. Only the dirty value flag is modeled here
+    /// (`#11-input-dirty-checkedness-flag`). Reset leaves indeterminateness
+    /// unchanged, but this helper clears it
+    /// (`#11-input-reset-preserve-indeterminate`).
     ///
-    /// The reset algorithm has **two distinct value steps**: restore the
-    /// value content attribute (value mode) AND empty the selected-files list
-    /// (filename mode).  For a file control the content attribute does not
-    /// apply, so reset empties the backing rather than restoring
-    /// `default_value` — otherwise a `default_value` left over from a value
-    /// content attribute present at creation, or from a non-dispatched write,
-    /// would resurrect a stale string the file setter / type change had
-    /// cleared.  The selected-files list is not yet modeled
-    /// (`#11-input-file-shell-staging`); its observable backing lives in
-    /// `value`, so "empty the list" maps to an empty `value`.
+    /// `settle_value` sanitizes the value and snaps the stored cursor and
+    /// selection byte offsets to character boundaries, preserving direction.
+    ///
+    /// For file inputs the backing value stands in for the selected files
+    /// (`#11-input-file-shell-staging`). Emptying it prevents a stale
+    /// `default_value` from restoring a string cleared by the file setter
+    /// or a type change.
     pub fn reset_value(&mut self) {
         if self.kind == FormControlKind::File {
             self.value = elidex_plugin::DomString::default();
@@ -708,26 +709,17 @@ impl FormControlState {
     /// CURRENT `value` content attribute (`content`) read straight from
     /// `Attributes`.
     ///
-    /// Both the live `value` and the `default_value` mirror are set from the
-    /// single `content` read, so `value == default_value == the value content
-    /// attribute` holds **by construction** after this call.  Setting only
-    /// `value` (reading the mirror would have been the alternative) would let
-    /// the two diverge whenever the mirror is stale — a non-dispatching
-    /// buffered `SetAttribute` flush (`SessionCore::flush` →
-    /// `apply_set_attribute`) writes `Attributes` without running the
-    /// `FormControlReconciler` `value`-arm that maintains the mirror — and a
-    /// later [`reset_value`](Self::reset_value) or step-base calculation
-    /// (which read `default_value`) would then resurrect the stale value.
-    /// Re-deriving the mirror here is convergent (in the common, dispatched
-    /// case it already equals `content`, so this is a no-op), not a competing
-    /// maintainer: the reconciler maintains the mirror on `value`-attribute
-    /// changes, while this re-establishes it on the value-MODE change.
+    /// The reconciler maintains `default_value` on attribute changes.
+    /// On entering value mode, refresh that mirror from the same `content`
+    /// as the live value so [`reset_value`](Self::reset_value) and step-base
+    /// calculations use the current content attribute even if the mirror
+    /// was stale.
     ///
     /// **No sanitize / cursor move here** — the type-change algorithm
     /// sanitizes at step 6
     /// ([`sanitize_for_type_change`], which
     /// settles under the new kind), so this sets the raw value only.
-    pub fn set_value_from_content_attr(&mut self, content: String) {
+    pub fn set_value_from_content_attr(&mut self, content: impl Into<DomString>) {
         let content = content.into();
         self.default_value.clone_from(&content);
         self.value = content;
@@ -856,7 +848,7 @@ impl FormControlState {
             "select" => Some(Self::from_select_element(attrs)),
             "output" => Some(Self {
                 kind: FormControlKind::Output,
-                name: attrs.get("name").unwrap_or("").to_string(),
+                name: attrs.get("name").cloned().unwrap_or_default(),
                 ..Self::default()
             }),
             "meter" => Some(Self {
@@ -874,43 +866,53 @@ impl FormControlState {
     /// Parse `<input>` element attributes into form control state.
     fn from_input_element(attrs: &Attributes) -> Self {
         // HTML §2.3.3 matches enumerated attribute keywords ASCII case-insensitively.
-        let kind = FormControlKind::from_tag_and_type_attr("input", attrs.get("type"))
-            .unwrap_or(FormControlKind::TextInput);
-        let value = attrs.get("value").unwrap_or_default().to_owned();
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "input",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::TextInput);
+        let value = attrs.get("value").cloned().unwrap_or_default();
         let checked = attrs.contains("checked");
-        let char_count = value.chars().count();
+        // The regex backend accepts scalar text. Keep this projection local
+        // to the constraint cache, never the reflected content attribute.
+        let pattern = attrs.get("pattern").map(|v| v.to_scalar().into_owned());
         let mut state = Self {
             kind,
             // HTML §4.10.20: "The initial state must consist of a text entry
             // cursor at the beginning of the control." `cursor_pos` therefore
             // defaults to 0 (not the value length) at element creation;
             // `settle_value` below clamps it (a no-op at 0).
-            default_value: value.clone().into(),
-            char_count,
-            value: value.into(),
+            default_value: value.clone(),
+            value,
             checked,
             default_checked: checked,
-            size: input_visible_size(attrs.get("size")),
+            size: input_visible_size(integer_input(attrs, "size").as_deref()),
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
-            pattern: attrs.get("pattern").map(String::from),
-            cached_pattern_regex: attrs.get("pattern").map(compile_pattern_regex),
-            form_owner: attrs.get("form").map(String::from),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
+            cached_pattern_regex: pattern.as_deref().map(compile_pattern_regex),
+            pattern,
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
-            autocomplete: attrs.get("autocomplete").unwrap_or("").to_string(),
+            autocomplete: attrs
+                .get("autocomplete")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
             // `multiple` drives the Email-state value sanitization mode
             // (§4.10.5.1.5) as well as `<select multiple>`, so it must be
             // read at parse time for the sanitize call below to pick the
             // comma-list algorithm for `<input type=email multiple>`.
             multiple: attrs.contains("multiple"),
-            min: attrs.get("min").map(String::from),
-            max: attrs.get("max").map(String::from),
-            step: attrs.get("step").map(String::from),
+            min: attrs.get("min").map(|v| v.to_scalar().into_owned()),
+            max: attrs.get("max").map(|v| v.to_scalar().into_owned()),
+            step: attrs.get("step").map(|v| v.to_scalar().into_owned()),
             ..Self::default()
         };
         // HTML value sanitization (§4.10.5.1.x) at element creation: the
@@ -932,14 +934,17 @@ impl FormControlState {
     /// and buttons with an absent or empty name when constructing the entry list.
     fn from_button_element(attrs: &Attributes) -> Self {
         let disabled = attrs.contains("disabled");
-        let kind = FormControlKind::from_tag_and_type_attr("button", attrs.get("type"))
-            .unwrap_or(FormControlKind::SubmitButton);
+        let kind = FormControlKind::from_tag_and_type_attr(
+            "button",
+            attrs.get("type").and_then(DomString::as_scalar),
+        )
+        .unwrap_or(FormControlKind::SubmitButton);
         Self {
             kind,
-            value: attrs.get("value").unwrap_or("").into(),
+            value: attrs.get("value").cloned().unwrap_or_default(),
             disabled,
-            name: attrs.get("name").unwrap_or("").to_string(),
-            form_owner: attrs.get("form").map(String::from),
+            name: attrs.get("name").cloned().unwrap_or_default(),
+            form_owner: attrs.get("form").cloned(),
             autofocus: attrs.contains("autofocus"),
             ..Self::default()
         }
@@ -951,13 +956,16 @@ impl FormControlState {
             kind: FormControlKind::TextArea,
             disabled: attrs.contains("disabled"),
             readonly: attrs.contains("readonly"),
-            placeholder: attrs.get("placeholder").unwrap_or("").to_string(),
-            rows: parse_positive_with_fallback(attrs.get("rows"), 2),
-            cols: parse_positive_with_fallback(attrs.get("cols"), 20),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            placeholder: attrs
+                .get("placeholder")
+                .map(|v| v.to_scalar().into_owned())
+                .unwrap_or_default(),
+            rows: parse_positive_with_fallback(integer_input(attrs, "rows").as_deref(), 2),
+            cols: parse_positive_with_fallback(integer_input(attrs, "cols").as_deref(), 20),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
-            minlength: parse_nonnegative_integer(attrs.get("minlength")),
-            maxlength: parse_nonnegative_integer(attrs.get("maxlength")),
+            minlength: parse_nonnegative_integer(integer_input(attrs, "minlength").as_deref()),
+            maxlength: parse_nonnegative_integer(integer_input(attrs, "maxlength").as_deref()),
             ..Self::default()
         }
     }
@@ -965,17 +973,18 @@ impl FormControlState {
     /// Parse `<select>` element attributes.
     fn from_select_element(attrs: &Attributes) -> Self {
         let multiple = attrs.contains("multiple");
-        // HTML spec §4.10.5: default size is 4 for multiple, 1 for single.
+        // HTML §4.10.7: when size is absent or fails non-negative integer parsing,
+        // display size defaults to 4 with multiple and 1 otherwise.
         let default_size = if multiple { 4 } else { 1 };
         Self {
             kind: FormControlKind::Select,
             disabled: attrs.contains("disabled"),
-            name: attrs.get("name").unwrap_or("").to_string(),
+            name: attrs.get("name").cloned().unwrap_or_default(),
             required: attrs.contains("required"),
             multiple,
-            size: attrs
-                .get("size")
-                .and_then(|v| v.parse().ok())
+            size: integer_input(attrs, "size")
+                .as_deref()
+                .and_then(elidex_plugin::html_integer::parse_html_u32)
                 .unwrap_or(default_size),
             ..Self::default()
         }

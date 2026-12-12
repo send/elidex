@@ -7,7 +7,7 @@ use elidex_script_session::{
 };
 
 use crate::util::{
-    not_found_error, require_live_element, require_object_ref_arg, require_string_arg,
+    not_found_error, require_dom_string_arg, require_live_element, require_object_ref_arg,
 };
 
 // ===========================================================================
@@ -29,7 +29,7 @@ impl DomApiHandler for CreateAttribute {
         session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let raw_name = require_string_arg(args, 0)?;
+        let raw_name = require_dom_string_arg(args, 0)?;
         crate::element::validate_attribute_name(&raw_name)?;
         let name = raw_name.to_ascii_lowercase();
         // DOM §4.5 `createAttribute`: "creating an attribute given this".
@@ -61,14 +61,14 @@ impl DomApiHandler for GetAttributeNode {
         // is not left a future strangler — §4.1 dual-model note). The ONE
         // resolved binding keys BOTH the `Attributes` lookup AND the
         // `AttrEntityCache` get/insert (§8 I-CACHE-KEY).
-        let raw = require_string_arg(args, 0)?;
+        let raw = require_dom_string_arg(args, 0)?;
         let name = dom.resolve_attribute_qname(this, &raw).into_owned();
         let attrs = dom
             .world()
             .get::<&Attributes>(this)
             .map_err(|_| not_found_error("element not found"))?;
         let value = match attrs.get(&name) {
-            Some(v) => v.to_string(),
+            Some(v) => v.clone(),
             None => return Ok(JsValue::Null),
         };
         drop(attrs);
@@ -173,7 +173,7 @@ impl DomApiHandler for SetAttributeNode {
         // path is dormant (VM uses inline natives; boa does not drain
         // notify_records), so record production is deferred to
         // `#11-dom-api-attr-entity-model-unification` (plan §4.1).
-        dom.set_attribute(this, &name, &value);
+        dom.set_attribute(this, &name, value);
 
         // Update owner.
         {
@@ -268,7 +268,7 @@ impl DomApiHandler for GetAttrName {
             .world()
             .get::<&AttrData>(this)
             .map_err(|_| not_found_error("not an Attr node"))?;
-        Ok(JsValue::String(ad.local_name.clone().into()))
+        Ok(JsValue::String(ad.local_name.clone()))
     }
 }
 
@@ -291,7 +291,7 @@ impl DomApiHandler for GetAttrValue {
             .world()
             .get::<&AttrData>(this)
             .map_err(|_| not_found_error("not an Attr node"))?;
-        Ok(JsValue::String(ad.value.clone().into()))
+        Ok(JsValue::String(ad.value.clone()))
     }
 }
 
@@ -310,7 +310,7 @@ impl DomApiHandler for SetAttrValue {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let value = require_string_arg(args, 0)?;
+        let value = require_dom_string_arg(args, 0)?;
 
         let owner = {
             let mut ad = dom
@@ -334,7 +334,7 @@ impl DomApiHandler for SetAttrValue {
                 .get::<&AttrData>(this)
                 .map(|ad| ad.local_name.clone())
                 .unwrap_or_default();
-            dom.set_attribute(owner, &name, &value);
+            dom.set_attribute(owner, &name, value);
         }
 
         Ok(JsValue::Undefined)

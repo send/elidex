@@ -2,14 +2,13 @@
 //! `HTMLOptGroupElement.prototype` / `HTMLLegendElement.prototype`
 //! coverage.
 //!
-//! Each prototype is a thin binding over `elidex-form` (label
-//! association / form ancestor walks).  Tests cover:
+//! Tests cover:
 //!
 //! - Reflected attribute getter/setter round-trip.
 //! - Brand check (calling on non-brand receiver throws TypeError).
 //! - `label.control` walks via `elidex_form::find_label_target`.
-//! - `label.form` / `legend.form` resolve through
-//!   `elidex_form::find_form_ancestor`.
+//! - `label.form` and `legend.form` in fixtures without explicit form
+//!   associations (HTML §§4.10.4 and 4.10.16).
 
 #![cfg(feature = "engine")]
 
@@ -91,6 +90,7 @@ fn label_control_returns_null_when_no_for_or_descendant() {
 
 #[test]
 fn label_control_resolves_via_for_attr() {
+    // The first matching ID belongs to a labelable input (HTML §4.10.4).
     let out = run("var l = document.createElement('label'); \
          var i = document.createElement('input'); \
          i.setAttribute('id', 'tg1'); \
@@ -103,6 +103,8 @@ fn label_control_resolves_via_for_attr() {
 
 #[test]
 fn label_control_resolves_via_descendant() {
+    // With no for attribute, HTML §4.10.4 selects the first labelable
+    // descendant. This case does not exercise an unresolved explicit for.
     let out = run("var l = document.createElement('label'); \
          var i = document.createElement('input'); \
          l.appendChild(i); \
@@ -121,6 +123,8 @@ fn label_form_returns_null_without_form_ancestor() {
 
 #[test]
 fn label_form_resolves_via_form_ancestor() {
+    // This form-associated input has no explicit owner, so its nearest
+    // form ancestor is also its form owner (HTML §4.10.4, form getter).
     let out = run("var f = document.createElement('form'); \
          var l = document.createElement('label'); \
          var i = document.createElement('input'); \
@@ -153,6 +157,8 @@ fn optgroup_label_default_empty() {
 
 #[test]
 fn optgroup_label_round_trip() {
+    // HTML §4.10.9: the IDL property and getAttribute read the same
+    // attribute. This fixture does not exercise the UI group name.
     let out = run("var g = document.createElement('optgroup'); \
          g.label = 'Group 1'; \
          g.label + '/' + g.getAttribute('label');");
@@ -184,6 +190,8 @@ fn optgroup_disabled_setter_clear_removes_attribute() {
 
 #[test]
 fn optgroup_disabled_attribute_presence_to_idl() {
+    // HTML §4.10.9: boolean reflection tests presence regardless of
+    // the attribute string. This checks only the group's IDL property.
     let out = run("var g = document.createElement('optgroup'); \
          g.setAttribute('disabled', 'whatever'); \
          '' + g.disabled;");
@@ -223,6 +231,8 @@ fn legend_form_returns_null_when_fieldset_has_no_form_ancestor() {
 
 #[test]
 fn legend_form_resolves_via_fieldset_to_form_ancestor() {
+    // HTML §4.10.16 delegates to the parent fieldset's form getter.
+    // Here the fieldset's form owner is its ancestor form (§4.10.18.3).
     let out = run("var f = document.createElement('form'); \
          var fs = document.createElement('fieldset'); \
          var l = document.createElement('legend'); \

@@ -119,13 +119,13 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             old_value,
             new_value,
         } => {
-            let name_sid = ctx.vm.strings.intern(&name);
-            let old_val = old_value
-                .as_deref()
-                .map_or(JsValue::Null, |v| JsValue::String(ctx.vm.strings.intern(v)));
-            let new_val = new_value
-                .as_deref()
-                .map_or(JsValue::Null, |v| JsValue::String(ctx.vm.strings.intern(v)));
+            let name_sid = ctx.vm.strings.intern_dom(&name);
+            let old_val = old_value.as_ref().map_or(JsValue::Null, |v| {
+                JsValue::String(ctx.vm.strings.intern_dom(v))
+            });
+            let new_val = new_value.as_ref().map_or(JsValue::Null, |v| {
+                JsValue::String(ctx.vm.strings.intern_dom(v))
+            });
             let args = [JsValue::String(name_sid), old_val, new_val, JsValue::Null];
             let cb_sid = ctx.vm.well_known.attribute_changed_callback;
             invoke_callback(&mut ctx, entity, cb_sid, &args);
@@ -162,23 +162,22 @@ fn invoke_callback(
     let Some(host) = ctx.host_if_bound() else {
         return;
     };
-    let (definition_name, is_custom) =
-        match host.dom_shared().world().get::<&CustomElementState>(entity) {
-            Ok(state) => (
-                state.definition_name.clone(),
-                matches!(state.state, elidex_custom_elements::CEState::Custom),
-            ),
-            Err(_) => return,
-        };
-    if !is_custom {
-        return;
-    }
     let constructor_id_u64 = {
+        let dom = host.dom_shared();
+        let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
+            return;
+        };
+        if !matches!(state.state, elidex_custom_elements::CEState::Custom) {
+            return;
+        }
+        let Some(key) = state.registry_key() else {
+            return;
+        };
         let registry = host
             .ce_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match registry.get(&definition_name) {
+        match registry.get(key) {
             Some(def) => def.constructor_id,
             None => return,
         }

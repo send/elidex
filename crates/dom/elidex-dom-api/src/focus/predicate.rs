@@ -85,16 +85,18 @@ pub fn tab_index_default_for(dom: &EcsDom, entity: Entity) -> i32 {
             // `<input type="hidden">` is unfocusable; everything else
             // participates in sequential focus navigation.
             !dom.with_attribute(entity, "type", |t| {
-                t.is_some_and(|s| s.eq_ignore_ascii_case("hidden"))
+                t.and_then(elidex_plugin::DomString::as_scalar)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("hidden"))
             })
         }
         Some(TagDefault::Summary) => is_first_summary_of_details(dom, entity),
         Some(TagDefault::Generic) => dom.with_attribute(entity, "contenteditable", |v| {
-            v.is_some_and(|s| {
-                s.is_empty()
-                    || s.eq_ignore_ascii_case("true")
-                    || s.eq_ignore_ascii_case("plaintext-only")
-            })
+            v.and_then(elidex_plugin::DomString::as_scalar)
+                .is_some_and(|s| {
+                    s.is_empty()
+                        || s.eq_ignore_ascii_case("true")
+                        || s.eq_ignore_ascii_case("plaintext-only")
+                })
         }),
     };
     if focusable {
@@ -225,7 +227,8 @@ pub fn is_focusable(dom: &EcsDom, entity: Entity) -> bool {
     // an invalid value (`tabindex="foo"`) yields a null tabindex and falls
     // through to the per-element default — matching the `tabIndex` IDL getter.
     dom.with_attribute(entity, "tabindex", |v| {
-        v.and_then(parse_tab_index_value).is_some()
+        v.and_then(|s| parse_tab_index_value(&s.to_scalar()))
+            .is_some()
     }) || tab_index_default_for(dom, entity) >= 0
 }
 
@@ -283,7 +286,8 @@ fn is_hidden_input(dom: &EcsDom, entity: Entity) -> bool {
             t.is_some_and(|s| s.eq_ignore_ascii_case("input"))
         })
         && dom.with_attribute(entity, "type", |v| {
-            v.is_some_and(|s| s.eq_ignore_ascii_case("hidden"))
+            v.and_then(elidex_plugin::DomString::as_scalar)
+                .is_some_and(|s| s.eq_ignore_ascii_case("hidden"))
         })
 }
 

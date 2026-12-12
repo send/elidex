@@ -403,3 +403,41 @@ fn set_attribute_record_path_preserves_id_index() {
     );
     vm.unbind();
 }
+
+#[test]
+fn attribute_key_filter_and_records_preserve_code_units() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    setup_with_root(&mut vm, &mut session, &mut dom);
+    vm.eval(
+        r"
+        var h = 'a\uD800', r = 'a\uFFFD';
+        globalThis.delivered = [];
+        var mo = new MutationObserver(function(records) { globalThis.delivered = records; });
+        var sync = new MutationObserver(function() {});
+        var upper = new MutationObserver(function() {});
+        var opts = {attributeFilter: [h], attributeOldValue: true};
+        mo.observe(root, opts);
+        sync.observe(root, opts);
+        upper.observe(root, {attributeFilter: ['A\uD800']});
+        root.setAttribute(r, 'ignore');
+        root.setAttribute(h, 'old');
+        root.removeAttribute(h);
+        globalThis.taken = sync.takeRecords();
+        globalThis.count = upper.takeRecords().length;
+        globalThis.exact = function(records) {
+            return records.length === 2 && records[0].attributeName === h &&
+                records[1].attributeName === h && records[0].oldValue === null &&
+                records[1].oldValue === 'old';
+        }
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval("exact(delivered) && exact(taken) && count === 0")
+            .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+}

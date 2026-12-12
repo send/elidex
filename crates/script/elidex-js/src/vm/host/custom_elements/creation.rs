@@ -181,9 +181,12 @@ pub(in crate::vm) fn route_custom_element_upgrade(
             {
                 return;
             }
-            Ok(state) => state.definition_name.clone(),
+            Ok(state) => state.registry_key().map(str::to_owned),
             Err(_) => return,
         }
+    };
+    let Some(name) = name else {
+        return;
     };
     let is_defined = ctx
         .host()
@@ -200,26 +203,18 @@ pub(in crate::vm) fn route_custom_element_upgrade(
             // the decision itself is the engine-indep
             // `sync_autonomous_definition_matches`.
             let host = ctx.host();
-            let names = {
-                let dom = host.dom();
-                let local = dom
-                    .world()
-                    .get::<&elidex_ecs::TagType>(entity)
-                    .ok()
-                    .map(|t| t.0.clone());
-                let def = dom
-                    .world()
-                    .get::<&elidex_custom_elements::CustomElementState>(entity)
-                    .ok()
-                    .map(|s| s.definition_name.clone());
-                local.zip(def)
-            };
-            if let Some((local_name, def_name)) = names {
+            let local = host
+                .dom()
+                .world()
+                .get::<&elidex_ecs::TagType>(entity)
+                .ok()
+                .map(|tag| tag.0.clone());
+            if let Some(local_name) = local {
                 let matches = {
                     let registry = host.ce_registry.lock().expect("CE registry mutex poisoned");
                     elidex_custom_elements::sync_autonomous_definition_matches(
                         &registry,
-                        &def_name,
+                        &name,
                         &local_name,
                     )
                 };

@@ -16,7 +16,7 @@ pub(crate) mod select;
 pub mod table_mutation;
 pub(crate) mod tree;
 
-pub use attrs::{camel_to_data_attr, data_attr_to_camel};
+pub use attrs::{camel_to_data_attr, data_attr_to_camel, decode_dataset_keys};
 pub use attrs::{
     DatasetDelete, DatasetGet, DatasetKeys, DatasetSet, GetAttributeNames, GetClassName, GetId,
     HasAttribute, SetClassName, SetId, ToggleAttribute,
@@ -28,9 +28,8 @@ pub use layout_query::{
     GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, ScrollIntoView,
 };
 pub use markup::{
-    parser_markup_input, serialize_inner_html, serialize_inner_html_with_options,
-    serialize_node_to_string, serialize_outer_html, GetInnerHtml, InsertAdjacentHtml,
-    SerializeOptions, SetInnerHtml,
+    serialize_inner_html, serialize_inner_html_with_options, serialize_node_to_string,
+    serialize_outer_html, GetInnerHtml, InsertAdjacentHtml, SerializeOptions, SetInnerHtml,
 };
 pub use option_disabled::is_option_disabled;
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};

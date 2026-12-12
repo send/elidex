@@ -1,6 +1,7 @@
 //! DOM §§4.2.2.1–4, 4.2.3: direct-list publication at mutation boundaries.
 use super::{AssignedSlotHistory, EcsDom, ManualNodes, ManualSlot, SlotAssignment, SlotProjection};
 use crate::{Entity, PseudoElementMarker, ShadowRoot, SlotAssignmentMode};
+use elidex_plugin::DomString;
 
 /// HTML §15.5.5: declared slots for the first summary and remaining light children.
 #[derive(Clone, Copy)]
@@ -122,11 +123,11 @@ impl EcsDom {
     pub(in crate::dom) fn slot_attribute_changed(
         &mut self,
         node: Entity,
-        name: &str,
-        old: Option<&str>,
-        new: Option<&str>,
+        name: &DomString,
+        old: Option<&DomString>,
+        new: Option<&DomString>,
     ) {
-        if old.unwrap_or_default() == new.unwrap_or_default() {
+        if old.filter(|v| !v.is_empty()) == new.filter(|v| !v.is_empty()) {
             return;
         }
         // DOM §§4.2.2.1–2. Attribute names at this chokepoint have null namespace.

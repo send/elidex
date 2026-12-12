@@ -338,13 +338,14 @@ fn extract_manifest_url(dom: &EcsDom, document: Entity, base_url: &url::Url) -> 
         let Ok(attrs) = world.get::<&Attributes>(entity) else {
             continue;
         };
-        let rel = attrs.get("rel").unwrap_or_default();
-        if rel
-            .split_whitespace()
-            .any(|r| r.eq_ignore_ascii_case("manifest"))
-        {
+        if attrs.get("rel").is_some_and(|rel| {
+            rel.ascii_whitespace_tokens().any(|r| {
+                r.as_scalar()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("manifest"))
+            })
+        }) {
             if let Some(href) = attrs.get("href") {
-                if let Ok(url) = base_url.join(href) {
+                if let Ok(url) = base_url.join(&href.to_scalar()) {
                     return Some(url);
                 }
             }

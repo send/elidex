@@ -27,7 +27,7 @@ fn clone_node_shallow() {
         // Attributes preserved.
         assert_eq!(
             dom.world().get::<&Attributes>(cloned).unwrap().get("class"),
-            Some("test")
+            Some(&"test".into())
         );
         // No children (shallow).
         assert!(dom.children(cloned).is_empty());
@@ -540,7 +540,7 @@ fn clone_node_resets_failed_state_to_undefined() {
             el,
             CustomElementState {
                 state: CEState::Failed,
-                definition_name: "my-x".to_string(),
+                definition_name: "my-x".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Document,
             },
@@ -626,7 +626,7 @@ fn clone_node_copies_iframe_data() {
         .world()
         .get::<&elidex_ecs::IframeData>(cloned)
         .expect("IframeData copied to clone");
-    assert_eq!(data.src.as_deref(), Some("x"));
+    assert_eq!(data.src.as_ref().and_then(|s| s.as_scalar()), Some("x"));
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn clone_propagates_null_registry_association() {
             el,
             CustomElementState {
                 state: CEState::Undefined,
-                definition_name: "x-nullclone".to_string(),
+                definition_name: "x-nullclone".into(),
                 is_value: None,
                 registry: elidex_custom_elements::RegistryAssociation::Null,
             },
@@ -726,7 +726,7 @@ fn clone_node_rederives_iframe_data_from_cloned_attributes() {
         .get::<&elidex_ecs::IframeData>(cloned)
         .expect("IframeData present on clone");
     assert_eq!(
-        data.src.as_deref(),
+        data.src.as_ref().and_then(|s| s.as_scalar()),
         Some("new.html"),
         "clone must derive IframeData from its cloned attributes, not copy the stale component"
     );

@@ -28,7 +28,9 @@ fn submit_button_default_label() {
     assert_eq!(state.kind, FormControlKind::SubmitButton);
     assert_eq!(state.value(), "");
     assert_eq!(
-        state.kind.input_button_label(attrs.get("value")),
+        state
+            .kind
+            .input_button_label(attrs.get("value").map(|s| s.to_scalar()).as_deref()),
         Some("Submit")
     );
 }
@@ -116,7 +118,9 @@ fn reset_button_default_label() {
     assert_eq!(state.kind, FormControlKind::ResetButton);
     assert_eq!(state.value(), "");
     assert_eq!(
-        state.kind.input_button_label(attrs.get("value")),
+        state
+            .kind
+            .input_button_label(attrs.get("value").map(|s| s.to_scalar()).as_deref()),
         Some("Reset")
     );
 }
@@ -432,6 +436,8 @@ fn is_submittable_kinds() {
     assert!(FormControlKind::TextInput.is_submittable());
     assert!(FormControlKind::Hidden.is_submittable());
     assert!(FormControlKind::Select.is_submittable());
+    // These three exclusions record the current filter. HTML §4.10.2
+    // includes buttons (#11-constraint-validation-candidate-coverage).
     assert!(!FormControlKind::SubmitButton.is_submittable());
     assert!(!FormControlKind::ResetButton.is_submittable());
     assert!(!FormControlKind::Button.is_submittable());

@@ -143,33 +143,18 @@ pub enum StepError {
     NoAllowedValueStep,
 }
 
-/// Multiplier (in `f64::EPSILON` units) for the "integral multiple of
-/// the allowed value step" test (HTML §4.10.5.4 step 7).  The spec uses
-/// exact real arithmetic; we approximate with `f64` and treat a value as
-/// step-aligned when `(value − base) / step` is within a tolerance of an
-/// integer.
-///
-/// The tolerance must bound the *actual* `f64` error in computing that
-/// ratio, which is dominated by **catastrophic cancellation** in
-/// `value − base` when `|base|` ≫ `|value − base|` (a realistic input:
-/// `min=16 step=0.001 value=16.001` loses ~5500 ULP).  That error scales
-/// with `(|value| + |base|) / |step|`, NOT with `|ratio|` — a tolerance
-/// proportional to `|ratio|` alone (any fixed ULP multiple) wrongly
-/// rejects such aligned values, making `stepUp()` a no-op.  See
-/// [`is_step_aligned`].
+/// Scale the error estimate in [`align_tolerance`] by four machine
+/// epsilons. A small difference between large operands can magnify
+/// their representation errors relative to the step size. For example,
+/// `(16.001 - 16) / 0.001` in binary64 is slightly greater than one.
 const STEP_ALIGN_TOLERANCE_ULPS: f64 = 4.0 * f64::EPSILON;
 
-/// Hard cap (in step units) on the alignment tolerance, strictly below
-/// ½ a step, so a value ≈½ step off the grid always snaps regardless of
-/// magnitude.
-///
-/// At astronomical magnitudes the cancellation-aware tolerance exceeds a
-/// representable fractional offset (e.g. `step=1 value=2.8e14+0.125`),
-/// so f64 cannot decide alignment as exactly as the spec's real
-/// arithmetic — fully resolving that needs decimal arithmetic (à la
+/// Cap the tolerance in step units. A computed half-step offset always
+/// fails the alignment test. A quarter-step offset can pass when the
+/// tolerance reaches this cap, violating HTML §4.10.5.3.8.
+/// Further work on exact arithmetic (the original comparison was to
 /// Blink's `Decimal`), tracked at defer slot
-/// `#11-input-number-decimal-precision`.  The cap keeps the failure mode
-/// bounded (never accept a ≈½-step-off value) rather than unbounded.
+/// `#11-input-number-decimal-precision`, covers this defect.
 const STEP_ALIGN_MAX_TOLERANCE: f64 = 0.25;
 
 /// HTML "rules for parsing floating-point number values"
@@ -346,7 +331,7 @@ pub(crate) fn convert_value_to_number(state: &FormControlState) -> Option<f64> {
 }
 
 /// "Convert a string to a number" for the `min` / `max` content
-/// attributes and the value-derived step base (HTML §4.10.5.3.7).  The
+/// attributes (HTML §4.10.5.3.7) and the step base (§4.10.5.3.8). The
 /// numeric states use the permissive floating-point rules the spec
 /// specifies for those attributes; the date/time states use the
 /// per-type microsyntax conversion.
@@ -358,20 +343,12 @@ fn convert_attr_to_number(kind: FormControlKind, s: &str) -> Option<f64> {
     }
 }
 
-/// HTML "allowed value step" (§4.10.5.3.8 "The `step` attribute") =
-/// the `step` attribute value (or the type's default step) multiplied
-/// by the type's step scale factor (§4.10.5.1.x).
-///
-/// The `step` attribute is **always** a valid floating-point number —
-/// even for the date/time states, where it counts days / months /
-/// weeks / seconds — so it is parsed with the floating-point rules and
-/// then scaled into the type's number space (ms, or month counts).
-///
-/// Returns `None` when there is **no** allowed value step (the
-/// `step="any"` case, HTML §4.10.5.4 step 2 → `InvalidStateError`).
-/// Absent / unparseable / zero / negative all fall back to the type's
-/// default step.  (For number/range the scale is `1` and the default
-/// step is `1`, so this reduces to the historical behavior.)
+/// HTML §4.10.5.3.8 allowed value step for states where `step` applies.
+/// An ASCII case-insensitive match for `any` gives no allowed step
+/// (`None`). Otherwise use the parsed positive number, falling back to
+/// the state's default step if the attribute is absent, parsing fails
+/// or the result is nonpositive. Multiply either choice by the state's
+/// step scale factor.
 pub(crate) fn allowed_value_step(state: &FormControlState) -> Option<f64> {
     let scale = datetime::step_scale_factor(state.kind);
     let default = datetime::type_default_step(state.kind) * scale;
@@ -386,9 +363,9 @@ pub(crate) fn allowed_value_step(state: &FormControlState) -> Option<f64> {
     }
 }
 
-/// HTML "step base" (§4.10.5.3.7 "The `min` and `max` attributes"):
-/// `min` content attribute → `value` content attribute
-/// (`default_value`) → the type's default step base → `0`.
+/// HTML §4.10.5.3.8, "The `step` attribute": use the first convertible
+/// content attribute in the order `min`, then `value` (`default_value`).
+/// Otherwise use the type's default step base, or zero if none is defined.
 ///
 /// Only the week state defines a non-zero default step base
 /// (−259 200 000 ms, the Monday starting 1970-W01); every other state
@@ -439,34 +416,37 @@ fn step_ratio(value: f64, base: f64, step: f64) -> f64 {
     (value - base) / step
 }
 
-/// Tolerance for the step-alignment test (HTML §4.10.5.4 step 7),
-/// bounding the `f64` error in `ratio = (value − base) / step`: the
-/// cancellation in `value − base` contributes `≈ ε·(|value| + |base|) /
-/// |step|` and the division/rounding add `≈ ε·|ratio|`.  Bounding only
-/// by `|ratio|` would reject aligned values that suffered cancellation
-/// (e.g. `min=16 step=0.001 value=16.001`).  Capped by
-/// [`STEP_ALIGN_MAX_TOLERANCE`] below ½ step.  `step` is always positive
-/// here (the no-allowed-value-step / non-positive cases are handled by
-/// [`allowed_value_step`]).
+/// Estimate rounding error in step units. The operand magnitudes account
+/// for cancellation when subtracting a nearby base (e.g. `min=16`,
+/// `step=0.001`, `value=16.001`). The ratio term accounts for division.
+/// Even with the cap of 0.25 step, accepting a real fractional offset
+/// violates HTML's integral-multiple requirement
+/// (#11-input-number-decimal-precision). See [`is_step_aligned`].
 fn align_tolerance(value: f64, base: f64, step: f64) -> f64 {
     let ratio = step_ratio(value, base, step);
     let error_magnitude = (value.abs() + base.abs()) / step.abs() + ratio.abs();
     (STEP_ALIGN_TOLERANCE_ULPS * error_magnitude).min(STEP_ALIGN_MAX_TOLERANCE)
 }
 
-/// Whether `value`, when subtracted from `base`, is an integral
-/// multiple of `step` (HTML §4.10.5.4 step 7), within [`align_tolerance`].
+/// HTML §4.10.5.4 step 7 of `stepUp`/`stepDown` tests whether the offset
+/// from the step base is an integral multiple of the allowed value step.
+/// Under §4.10.5.3.8, a convertible value with an allowed step suffers
+/// a step mismatch if that test fails.
+///
+/// HTML conformance defect (#11-input-number-decimal-precision): for a
+/// number input with `min=0` and `step=1`, [`align_tolerance`] admits the exactly
+/// representable `281474976710656.25` as aligned. This hides the mismatch
+/// and makes `stepUp()` add one instead of snapping to `281474976710657`.
 pub(crate) fn is_step_aligned(value: f64, base: f64, step: f64) -> bool {
     let ratio = step_ratio(value, base, step);
     (ratio - ratio.round()).abs() <= align_tolerance(value, base, step)
 }
 
-/// The step grid index of `value`, snapped to the nearest integer when
-/// `value` is itself on the grid (its ratio is within [`align_tolerance`]
-/// of an integer) so that float noise — e.g. a `max` that lies exactly
-/// on the grid but whose ratio computes as `0.9999…` — does not push
-/// `floor`/`ceil` a whole step the wrong way.  For a genuinely off-grid
-/// `value` the ratio is returned unsnapped for the caller to floor/ceil.
+/// Round ratios within [`align_tolerance`] of an integer before callers
+/// apply `floor` or `ceil`. Otherwise return the original ratio.
+/// The same precision defect (#11-input-number-decimal-precision) can
+/// round a genuinely off-grid maximum up, so [`aligned_below`] can exceed
+/// that maximum in violation of HTML §4.10.5.4 step 9.
 fn grid_index(value: f64, base: f64, step: f64) -> f64 {
     let ratio = step_ratio(value, base, step);
     let nearest = ratio.round();
@@ -477,12 +457,14 @@ fn grid_index(value: f64, base: f64, step: f64) -> f64 {
     }
 }
 
-/// Largest step-aligned value `≤ value`.
+/// Floor the possibly rounded [`grid_index`]. Its precision defect can
+/// put the result above `value` (#11-input-number-decimal-precision).
 pub(crate) fn aligned_below(value: f64, base: f64, step: f64) -> f64 {
     base + grid_index(value, base, step).floor() * step
 }
 
-/// Smallest step-aligned value `≥ value`.
+/// Take the ceiling of the possibly rounded [`grid_index`]. Its precision
+/// defect can put the result below `value` (#11-input-number-decimal-precision).
 pub(crate) fn aligned_above(value: f64, base: f64, step: f64) -> f64 {
     base + grid_index(value, base, step).ceil() * step
 }
@@ -497,12 +479,19 @@ pub(crate) fn aligned_above(value: f64, base: f64, step: f64) -> f64 {
 /// or floating-point parsing (numeric states).
 ///
 /// `direction` is `+1.0` for `stepUp` and `-1.0` for `stepDown`.
-/// Returns:
-/// * `Err(StepError::NotSupported)` — step 1 (kind does not apply);
-/// * `Err(StepError::NoAllowedValueStep)` — step 2 (`step="any"`);
-/// * `Ok(())` with the value unchanged — the no-op returns
-///   (steps 3, 4, 10);
-/// * `Ok(())` with the value updated — steps 11–12.
+/// * `Err(StepError::NotSupported)` if the methods do not apply to this
+///   input state (step 1).
+/// * `Err(StepError::NoAllowedValueStep)` if there is no allowed value
+///   step (step 2, e.g. `step="any"`).
+/// * `Ok(())` without assignment if both bounds exist and the minimum
+///   exceeds the maximum (step 3) or their inclusive interval contains
+///   no step-aligned value (step 4). Step 10 also returns without assignment
+///   if the result exceeds the pre-step number for `stepDown` or falls
+///   below it for `stepUp`.
+/// * Two elidex-defined guards also return `Ok(())` without assignment
+///   for a non-finite result or failed date/time serialization.
+/// * Otherwise, steps 11–12 convert the number to a string and assign it.
+///   This returns `Ok(())` even if the string equals the previous value.
 pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Result<(), StepError> {
     // Step 1: stepUp()/stepDown() must apply to the type.  The
     // step-supporting states are the two numeric states plus the five
@@ -569,20 +558,15 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
         return Ok(());
     }
 
-    // The spec works in exact real arithmetic; with `f64` an extreme
-    // `step × n` can overflow to a non-finite value (only reachable for
-    // a pathologically large `step` with an unbounded maximum).  Every
-    // step-supporting value must serialize to a valid string, so never
-    // write a non-finite value — leave the value unchanged.
+    // elidex-defined guard before step 11: skip serialization if the
+    // result is still non-finite after applying the bounds.
     if !value.is_finite() {
         return Ok(());
     }
 
-    // Steps 11–12: convert the number to a string and set the value,
-    // using the type's "convert a number to a string".  For a date/time
-    // type whose number has no valid string representation (a year < 1,
-    // reached by stepping below 0001-…), there is nothing valid to
-    // write, so the step is a no-op.
+    // Step 11 uses the input state's number-to-string conversion.
+    // The elidex-defined return on None skips the step 12 assignment
+    // when the date/time adapter cannot represent the result.
     let serialized = if datetime::is_date_time_kind(state.kind) {
         match datetime::convert_number_to_string(state.kind, value) {
             Some(s) => s,
@@ -601,12 +585,11 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
 /// new value, to bring `FormControlState` back into a consistent
 /// shape per the new type's invariants:
 ///
-/// 1. **Checkable-state cleanup** (elidex normalization, beyond the
-///    spec): if the old kind was `Checkbox` or `Radio` and the new
-///    kind is neither, clear `checked` and `indeterminate`.  The HTML
-///    §4.10.5 type-change steps leave checkedness and indeterminateness
-///    inert on non-checkable types rather than clearing them; elidex
-///    clears them so `FormControlState` carries no stale checkable bits.
+/// 1. **Known defect** (#11-input-type-change-checkable-state-preservation):
+///    when a checkbox or radio becomes a non-checkable input, this function
+///    incorrectly clears `checked` and `indeterminate`. HTML §4.10.5 preserves
+///    both states across that transition. Scripts can still read them via
+///    `checked` (§4.10.5.4) and `indeterminate` (§4.10.5).
 /// 2. **Value sanitization** (type-change step 6): settle the value under
 ///    the new kind (HTML §4.10.5.1.x) via `settle_value` — the policy-free
 ///    value-establishment primitive (sanitize + bounds clamp), NOT
@@ -751,7 +734,7 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
     if !input_list_applies_to_type(dom, input_entity) {
         return None;
     }
-    let list_id: String = {
+    let list_id = {
         let attrs = dom.world().get::<&Attributes>(input_entity).ok()?;
         let v = attrs.get("list")?;
         if v.is_empty() {
@@ -762,12 +745,12 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
 
     // `traverse_descendants` skips `root` itself; check explicitly.
     let root = dom.find_tree_root(input_entity);
-    if matches_datalist_with_id(dom, root, list_id.as_str()) {
+    if matches_datalist_with_id(dom, root, &list_id) {
         return Some(root);
     }
     let mut candidate = None;
     dom.traverse_descendants(root, |entity| {
-        if matches_datalist_with_id(dom, entity, list_id.as_str()) {
+        if matches_datalist_with_id(dom, entity, &list_id) {
             candidate = Some(entity);
             return false;
         }
@@ -776,7 +759,7 @@ pub fn resolve_input_list(dom: &EcsDom, input_entity: Entity) -> Option<Entity> 
     candidate
 }
 
-fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &str) -> bool {
+fn matches_datalist_with_id(dom: &EcsDom, entity: Entity, id: &elidex_plugin::DomString) -> bool {
     // Tag name is the cheapest discriminator (this runs on every descendant
     // of the tree walk), so check it first and reject non-`<datalist>` nodes
     // before the namespace lookup.
@@ -814,7 +797,10 @@ fn input_list_applies_to_type(dom: &EcsDom, input_entity: Entity) -> bool {
     let Ok(attrs) = dom.world().get::<&Attributes>(input_entity) else {
         return true;
     };
-    let type_str = attrs.get("type").unwrap_or("text");
+    let type_str = attrs
+        .get("type")
+        .and_then(elidex_plugin::DomString::as_scalar)
+        .unwrap_or("text");
     !matches!(
         type_str.to_ascii_lowercase().as_str(),
         "hidden"

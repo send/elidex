@@ -221,7 +221,7 @@ mod tests {
         assert_near(d.rotate, 0.0, "rotate");
         assert_near(d.scale_x, 1.0, "sx");
         assert_near(d.scale_y, 1.0, "sy");
-        assert_near(d.skew, 0.0, "skew");
+        assert_eq!(d.residual, [1.0, 0.0, 0.0, 1.0]);
     }
 
     #[test]
@@ -257,7 +257,8 @@ mod tests {
     #[test]
     fn decompose_recompose_roundtrip() {
         // A complex transform: translate + rotate + scale + skew
-        let m = [1.5, 0.3, -0.2, 2.0, 15.0, 25.0];
+        // Check the linear block independently of residual × translation.
+        let m = [1.5, 0.3, -0.2, 2.0, 0.0, 0.0];
         let d = decompose_2d(m).unwrap();
         let r = recompose_2d(&d);
         for i in 0..6 {
@@ -273,7 +274,7 @@ mod tests {
             rotate: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
-            skew: 0.0,
+            residual: [1.0, 0.0, 0.0, 1.0],
         };
         let b = Decomposed2d {
             translate_x: 100.0,
@@ -281,15 +282,15 @@ mod tests {
             rotate: std::f64::consts::PI,
             scale_x: 2.0,
             scale_y: 3.0,
-            skew: 0.5,
+            residual: [1.0, 0.0, 0.5, 1.0],
         };
         let mid = interpolate_decomposed(&a, &b, 0.5);
         assert_near(mid.translate_x, 50.0, "tx");
         assert_near(mid.translate_y, 100.0, "ty");
-        assert_near(mid.rotate, std::f64::consts::FRAC_PI_2, "rotate");
+        assert_near(mid.rotate, 3.0 * std::f64::consts::FRAC_PI_2, "rotate");
         assert_near(mid.scale_x, 1.5, "sx");
         assert_near(mid.scale_y, 2.0, "sy");
-        assert_near(mid.skew, 0.25, "skew");
+        assert_near(mid.residual[2], 0.25, "residual");
     }
 
     #[test]
@@ -303,7 +304,7 @@ mod tests {
                 rotate: 0.0,
                 scale_x: 1.0,
                 scale_y: 1.0,
-                skew: 0.0,
+                residual: [1.0, 0.0, 0.0, 1.0],
             }
         };
         let b = Decomposed2d {
@@ -334,6 +335,17 @@ mod tests {
                 "skew(90deg) matrix[{i}] must be finite, got {val}"
             );
         }
+    }
+
+    #[test]
+    fn rotate3d_extreme_proportional_axes_preserve_the_basis() {
+        // A half turn about (1,1,0) maps X to Y and Z to -Z.
+        for scale in [f64::from_bits(1), 1e-12, 1., f64::MAX] {
+            let m = rotate_3d_4x4(scale, scale, 0., 180.);
+            assert!(m[0].abs() < 1e-12 && (m[1] - 1.).abs() < 1e-12);
+            assert!((m[10] + 1.).abs() < 1e-12);
+        }
+        assert_eq!(rotate_3d_4x4(0., 0., 0., 90.), IDENTITY_4X4);
     }
 
     #[test]

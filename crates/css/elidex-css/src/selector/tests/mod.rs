@@ -4,9 +4,13 @@ use super::*;
 use cssparser::ParserInput;
 use elidex_ecs::{Attributes, EcsDom, ElementState, Entity};
 
+mod child_positions;
 mod matching;
 mod parse;
+mod positions;
+mod selector_is;
 mod specificity;
+mod typed;
 
 fn parse_sel(css: &str) -> Result<Selector, ()> {
     let mut input = ParserInput::new(css);

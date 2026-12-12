@@ -313,6 +313,7 @@ pub fn apply_implicit_list_counters(
                     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
                     let start_value = attrs
                         .get("start")
+                        .and_then(elidex_plugin::DomString::as_scalar)
                         .and_then(|s| s.parse::<i32>().ok())
                         .unwrap_or(li_count.min(i32::MAX as usize) as i32)
                         .saturating_add(1);
@@ -323,6 +324,7 @@ pub fn apply_implicit_list_counters(
                     // Normal counter: first <li> increments to `start` (default 1).
                     let start_value = attrs
                         .get("start")
+                        .and_then(elidex_plugin::DomString::as_scalar)
                         .and_then(|s| s.parse::<i32>().ok())
                         .map_or(0, |s| s - 1);
                     style
@@ -345,7 +347,10 @@ pub fn apply_implicit_list_counters(
                 .iter()
                 .any(|(n, _)| n == "list-item");
             if !already_has {
-                let inc = attrs.get("value").and_then(|s| s.parse::<i32>().ok());
+                let inc = attrs
+                    .get("value")
+                    .and_then(elidex_plugin::DomString::as_scalar)
+                    .and_then(|s| s.parse::<i32>().ok());
                 if let Some(v) = inc {
                     let already_set = style.counter_set.iter().any(|(n, _)| n == "list-item");
                     if !already_set {

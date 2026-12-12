@@ -350,13 +350,8 @@ pub(super) fn resolve_position_offsets(
     resolve_prop("right", winners, parent_style, &dim, |d| style.right = d);
     resolve_prop("bottom", winners, parent_style, &dim, |d| style.bottom = d);
     resolve_prop("left", winners, parent_style, &dim, |d| style.left = d);
-    if let Some(CssValue::Number(n)) = get_resolved_winner("z-index", winners, parent_style) {
-        if n.is_finite() {
-            #[allow(clippy::cast_possible_truncation)]
-            {
-                style.z_index = Some(n as i32);
-            }
-        }
+    if let Some(CssValue::Integer(n)) = get_resolved_winner("z-index", winners, parent_style) {
+        style.z_index = Some(n);
     }
 }
 

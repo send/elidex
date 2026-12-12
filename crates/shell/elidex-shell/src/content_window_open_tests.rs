@@ -67,7 +67,10 @@ fn iframe_src(state: &ContentState) -> Option<String> {
         .world()
         .get::<&elidex_ecs::Attributes>(entity)
         .ok()
-        .and_then(|a| a.get("src").map(str::to_owned))
+        .and_then(|a| {
+            a.get("src")
+                .map(|v| v.as_scalar().expect("scalar attribute fixture").to_owned())
+        })
 }
 
 /// UNsandboxed `window.open(url, "_blank")` in an initial script → the drain

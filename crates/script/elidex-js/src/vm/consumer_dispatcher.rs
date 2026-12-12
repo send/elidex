@@ -40,7 +40,7 @@ pub struct ConsumerDispatcher {
     /// point adjustment lives in the mutation algorithms themselves
     /// (DOM §4.2.3 remove, §4.10 CharacterData "replace data",
     /// §4.11 Text "split a Text node" step 7, §4.4 Node `normalize()`
-    /// steps 6.1–6.4).
+    /// steps 6–9).
     live_range: LiveRangeBridge,
     /// NodeIterator pre-remove steps (WHATWG DOM §6.1).
     node_iter: NodeIteratorAdjuster,

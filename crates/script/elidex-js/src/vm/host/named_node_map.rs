@@ -160,11 +160,11 @@ fn require_named_node_map_receiver(
 /// insertion order.  The Vec is short-lived; HTML documents
 /// typically carry a handful of attributes per element, so the
 /// per-access clone is negligible.
-fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<String> {
+fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<elidex_plugin::DomString> {
     dom.world()
         .get::<&Attributes>(owner)
         .ok()
-        .map(|attrs| attrs.iter().map(|(k, _)| k.to_string()).collect())
+        .map(|attrs| attrs.iter().map(|(k, _)| k.clone()).collect())
         .unwrap_or_default()
 }
 
@@ -173,7 +173,10 @@ fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<String> {
 /// natives invoked on NamedNodeMap wrappers retained across
 /// `Vm::unbind()` — `HostData::dom()` would otherwise assert
 /// `is_bound()` and panic.
-fn attribute_names_snapshot_if_bound(ctx: &mut NativeContext<'_>, owner: Entity) -> Vec<String> {
+fn attribute_names_snapshot_if_bound(
+    ctx: &mut NativeContext<'_>,
+    owner: Entity,
+) -> Vec<elidex_plugin::DomString> {
     let Some(host) = ctx.host_if_bound() else {
         return Vec::new();
     };
@@ -233,7 +236,7 @@ fn native_nnm_item(
     let Some(name) = names.get(index).cloned() else {
         return Ok(JsValue::Null);
     };
-    let qname_sid = ctx.vm.strings.intern(&name);
+    let qname_sid = ctx.vm.strings.intern_dom(&name);
     let attr_id = ctx.vm.cached_or_alloc_attr_live(owner, qname_sid);
     Ok(JsValue::Object(attr_id))
 }
@@ -274,7 +277,7 @@ fn get_named_item_impl(
     lookup: NameLookup,
 ) -> Result<JsValue, VmError> {
     let key_sid = super::super::coerce::to_string(ctx.vm, key_value)?;
-    let raw = ctx.vm.strings.get_utf8(key_sid);
+    let raw = ctx.vm.strings.dom_string(key_sid);
     // `Resolve` keys BOTH the `has_attribute` probe AND the wrapper cache via
     // the ONE resolved binding (§8 I-CACHE-KEY) — `getNamedItem('ID')` on an
     // HTML element finds `id`. Post-unbind: case-preserve via the non-element
@@ -298,7 +301,7 @@ fn get_named_item_impl(
     // uses, matching `nnm.item` / `[Symbol.iterator]` (which derive it from
     // the DOM-stored, already-resolved names) — the only form shared by every
     // hit / invalidation site.
-    let qname_sid = ctx.vm.strings.intern(&key);
+    let qname_sid = ctx.vm.strings.intern_dom(&key);
     let attr_id = ctx.vm.cached_or_alloc_attr_live(owner, qname_sid);
     Ok(JsValue::Object(attr_id))
 }
@@ -352,13 +355,11 @@ fn native_nnm_set_named_item(
     // receivers can't write, so return Null without mutating.
     let outcome = match ctx.dom_and_strings_if_bound() {
         Some((dom, strings)) => {
-            let name_str = strings.get_utf8(qname);
+            let name_str = strings.dom_string(qname);
             let value = if let Some(snapshot_sid) = source_detached {
-                strings.get_utf8(snapshot_sid)
+                strings.dom_string(snapshot_sid)
             } else {
-                dom.with_attribute(source_owner, &name_str, |v| {
-                    v.map(str::to_owned).unwrap_or_default()
-                })
+                dom.with_attribute(source_owner, &name_str, |v| v.cloned().unwrap_or_default())
             };
             let prev_sid = dom.with_attribute(owner, &name_str, |v| {
                 v.map(|s| strings.intern_or_alias(empty, s))
@@ -402,7 +403,7 @@ fn native_nnm_set_named_item(
     // record / append = ONE record), mirroring `attr_set`. The Attr's
     // verbatim qualified name is used (NO resolver — node-identity op, §4.2).
     // `commit_notify_records` binds the push to its drain (I9).
-    let record = apply_set_attribute(host.dom(), owner, &name_str, &value);
+    let record = apply_set_attribute(host.dom(), owner, &name_str, value);
     ctx.vm.commit_notify_records(record.into_iter().collect());
     // Mirrors `Element.setAttributeNode`: same-element source
     // (whether live or detached via a prior
@@ -467,7 +468,7 @@ fn remove_named_item_impl(
     lookup: NameLookup,
 ) -> Result<JsValue, VmError> {
     let key_sid = super::super::coerce::to_string(ctx.vm, key_value)?;
-    let raw = ctx.vm.strings.get_utf8(key_sid);
+    let raw = ctx.vm.strings.dom_string(key_sid);
     // §4.2 + §8 I-CACHE-KEY: the ONE resolved binding feeds the get-by-name
     // match (`with_attribute`), the wrapper-snapshot key, AND the
     // `apply_remove_attribute` removal key below. `Resolve` =
@@ -499,17 +500,14 @@ fn remove_named_item_impl(
         let not_found = ctx.vm.well_known.dom_exc_not_found_error;
         return Err(VmError::dom_exception(
             not_found,
-            format!("Failed to execute '{method}' on 'NamedNodeMap': '{key}' not found"),
+            format!(
+                "Failed to execute '{method}' on 'NamedNodeMap': '{}' not found",
+                key.to_scalar()
+            ),
         ));
     };
-    // Cache key uses `intern(resolved)`, matching every hit site
-    // (`getNamedItem` / `getAttributeNode` / `nnm.item` /
-    // `[Symbol.iterator]`).  The DOM stores attribute names in their
-    // resolved UTF-8 form, so `intern(&key)` is the only form every path can
-    // derive consistently — a raw UCS-2 `key_sid` would diverge from
-    // snapshot-derived keys for lone-surrogate inputs and leak entries through
-    // the invalidation.
-    let qname_sid = ctx.vm.strings.intern(&key);
+    // Match the exact resolved name used by getNamedItem and item.
+    let qname_sid = ctx.vm.strings.intern_dom(&key);
     // Guard the unbound case BEFORE the shared detach — treat post-snapshot
     // unbind as the absent path (raise `NotFoundError`) rather than panicking,
     // matching how the rest of this codepath surfaces post-unbind state.
@@ -517,7 +515,10 @@ fn remove_named_item_impl(
         let not_found = ctx.vm.well_known.dom_exc_not_found_error;
         return Err(VmError::dom_exception(
             not_found,
-            format!("Failed to execute '{method}' on 'NamedNodeMap': '{key}' not found"),
+            format!(
+                "Failed to execute '{method}' on 'NamedNodeMap': '{}' not found",
+                key.to_scalar()
+            ),
         ));
     }
     // B2-Slice-3 / §4.3: converge onto the SAME shared
@@ -551,10 +552,10 @@ fn remove_named_item_impl(
 fn is_null_namespace(ctx: &mut NativeContext<'_>, ns: JsValue) -> Result<bool, VmError> {
     match ns {
         JsValue::Null | JsValue::Undefined => Ok(true),
-        JsValue::String(sid) => Ok(ctx.vm.strings.get_utf8(sid).is_empty()),
+        JsValue::String(sid) => Ok(ctx.vm.strings.dom_string(sid).is_empty()),
         other => {
             let sid = super::super::coerce::to_string(ctx.vm, other)?;
-            Ok(ctx.vm.strings.get_utf8(sid).is_empty())
+            Ok(ctx.vm.strings.dom_string(sid).is_empty())
         }
     }
 }
@@ -622,7 +623,7 @@ fn native_nnm_symbol_iterator(
     let names = attribute_names_snapshot_if_bound(ctx, owner);
     let mut values = Vec::with_capacity(names.len());
     for name in names {
-        let qname_sid = ctx.vm.strings.intern(&name);
+        let qname_sid = ctx.vm.strings.intern_dom(&name);
         let attr_id = ctx.vm.cached_or_alloc_attr_live(owner, qname_sid);
         values.push(JsValue::Object(attr_id));
     }
@@ -676,7 +677,7 @@ pub(crate) fn try_indexed_get(
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let idx = trunc as usize;
             let name = names.get(idx)?;
-            let qname_sid = vm.strings.intern(name);
+            let qname_sid = vm.strings.intern_dom(name);
             Some((owner, qname_sid))
         }
         JsValue::String(sid) => {
@@ -689,24 +690,12 @@ pub(crate) fn try_indexed_get(
             if let Some(idx_u32) = super::super::coerce_format::parse_array_index_u32(key_units) {
                 let idx = idx_u32 as usize;
                 let name = names.get(idx)?;
-                let qname_sid = vm.strings.intern(name);
+                let qname_sid = vm.strings.intern_dom(name);
                 return Some((owner, qname_sid));
             }
-            let key_str = vm.strings.get_utf8(sid);
-            // Match by exact attribute name — `EcsDom::set_attribute`
-            // stores names verbatim, so equality on the UTF-8 form
-            // is the spec-aligned comparison.
-            if !names.iter().any(|n| n == key_str.as_str()) {
-                return None;
-            }
-            // Cache key is `intern(utf8)`, matching `getAttributeNode`
-            // / `getNamedItem` / `nnm.item` / `[Symbol.iterator]`
-            // — the only form every path can derive consistently
-            // (the DOM stores UTF-8, so the original UCS-2 sid
-            // would diverge from snapshot-derived keys for
-            // lone-surrogate inputs).
-            let qname_sid = vm.strings.intern(&key_str);
-            Some((owner, qname_sid))
+            let key_str = vm.strings.dom_string(sid);
+            // Bracket access uses the original ID without HTML case folding.
+            names.contains(&key_str).then_some((owner, sid))
         }
         _ => None,
     }

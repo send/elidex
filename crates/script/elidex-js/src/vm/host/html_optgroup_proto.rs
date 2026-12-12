@@ -5,9 +5,9 @@
 //!
 //! Per CLAUDE.md "Layering mandate", this file contains only the
 //! engine-bound responsibilities: prototype install, brand check,
-//! and reflected-attribute getter/setter shaping.  No algorithm
-//! lives here — `<optgroup>` has no behaviour beyond reflecting
-//! `disabled` (boolean) and `label` (DOMString) per HTML §4.10.9.
+//! and reflected-attribute getter/setter shaping. HTML §4.10.9
+//! defines `disabled` and `label` as reflected IDL attributes.
+//! The separate algorithm for the group name can use a child legend.
 //!
 //! ## Chain
 //!
@@ -40,7 +40,9 @@ impl VmInner {
         });
         self.html_optgroup_prototype = Some(proto_id);
 
-        // `disabled` boolean reflect.
+        // HTML §4.10.9: reflect this group's own disabled attribute.
+        // Options can be disabled by this group without acquiring an
+        // attribute of their own (§4.10.10, disabledness step 2.2).
         self.install_accessor_pair(
             proto_id,
             self.well_known.disabled,
@@ -48,7 +50,8 @@ impl VmInner {
             Some(native_optgroup_set_disabled),
             shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
         );
-        // `label` DOMString reflect.
+        // HTMLOptGroupElement.label reflects the label attribute even
+        // when the first element child is a legend (HTML §4.10.9).
         self.install_accessor_pair(
             proto_id,
             self.well_known.label_attr,
@@ -120,9 +123,9 @@ fn native_optgroup_get_label(
         return Ok(JsValue::String(empty));
     };
     let sid = match ctx.dom_and_strings_if_bound() {
-        Some((dom, strings)) => {
-            dom.with_attribute(entity, "label", |v| v.map_or(empty, |s| strings.intern(s)))
-        }
+        Some((dom, strings)) => dom.with_attribute(entity, "label", |v| {
+            v.map_or(empty, |s| strings.intern_dom(s))
+        }),
         None => empty,
     };
     Ok(JsValue::String(sid))
@@ -138,7 +141,7 @@ fn native_optgroup_set_label(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "label", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "label", s);
     Ok(JsValue::Undefined)
 }

@@ -23,13 +23,8 @@
 //! `(owner Element entity, qualified-name StringId)`, so repeated
 //! `getAttributeNode('id')` returns the same `ObjectId` (DOM returns
 //! the attribute node itself, §4.9).  The qualified-name `StringId` is
-//! always `intern(get_utf8(...))` — the UTF-8 form the DOM itself
-//! stores via [`elidex_ecs::EcsDom::set_attribute`].  Every hit
-//! site (`getAttributeNode`, `nnm.{item, getNamedItem,
-//! [Symbol.iterator]}`, `nnm[k]`) and every invalidation site
-//! agrees on this key shape, so identity holds across all paths
-//! even for inputs containing lone surrogates (which collapse to
-//! the same UTF-8 representation the DOM stored).
+//! interned from the exact resolved name at every lookup and removal,
+//! including isolated surrogates shared with NamedNodeMap snapshots.
 //!
 //! The cache is invalidated on the wrapper-aware removal paths
 //! (`removeAttribute`, `removeAttributeNode`, `toggleAttribute(off)`,
@@ -330,7 +325,7 @@ fn native_attr_get_owner_element(
     let owner = state.owner;
     let qname = state.qualified_name;
     // Resolve the attribute name outside the ECS borrow.
-    let name_str = ctx.vm.strings.get_utf8(qname);
+    let name_str = ctx.vm.strings.dom_string(qname);
     // Post-unbind: treat as detached — return `null` rather than
     // panicking via `HostData::dom()` is_bound assert.
     let still_attached = ctx
@@ -365,10 +360,10 @@ fn native_attr_get_value(
     // would allocate.
     let sid = match ctx.dom_and_strings_if_bound() {
         Some((dom, strings)) => {
-            let name_str = strings.get_utf8(qname);
+            let name_str = strings.dom_string(qname);
             dom.with_attribute(owner, &name_str, |v| match v {
-                Some("") | None => empty,
-                Some(s) => strings.intern(s),
+                None => empty,
+                Some(s) => strings.intern_or_alias(empty, s),
             })
         }
         None => empty,
@@ -381,12 +376,14 @@ fn native_attr_set_value(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let (attr_id, state) = require_attr_receiver(ctx, this, "value")?;
-    let owner = state.owner;
-    let qname = state.qualified_name;
-    let is_detached = state.detached_value.is_some();
+    let (attr_id, _) = require_attr_receiver(ctx, this, "value")?;
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
+    // Web IDL §3.2.10 ToString can remove or reattach this Attr. DOM
+    // §4.9.2 reads attachment only after that conversion succeeds.
     let value_sid = super::super::coerce::to_string(ctx.vm, val)?;
+    let Some(state) = ctx.vm.attr_states.get_mut(&attr_id) else {
+        return Ok(JsValue::Undefined);
+    };
     // Detached wrappers update the snapshot in place (WHATWG §4.9.2
     // "set an existing attribute value" step 1: element == null →
     // mutate the Attr's value but DON'T reach a former owner). This is
@@ -396,13 +393,12 @@ fn native_attr_set_value(
     // write through to the owner's `Attributes` component (step 5).
     // Live wrappers whose attribute was already removed are ignored —
     // this avoids silently re-attaching a removed attr.
-    if is_detached {
-        if let Some(state_mut) = ctx.vm.attr_states.get_mut(&attr_id) {
-            state_mut.detached_value = Some(value_sid);
-        }
+    if state.detached_value.is_some() {
+        state.detached_value = Some(value_sid);
         return Ok(JsValue::Undefined);
     }
-    let name_str = ctx.vm.strings.get_utf8(qname);
+    let owner = state.owner;
+    let name_str = ctx.vm.strings.dom_string(state.qualified_name);
     // Post-unbind live Attr: setter is a no-op — matches the
     // detached-Attr doc ("setter does not reach the former
     // owner") and avoids panicking via `HostData::dom()`.
@@ -411,7 +407,7 @@ fn native_attr_set_value(
     };
     let attached = host.dom().has_attribute(owner, &name_str);
     if attached {
-        let new_value = ctx.vm.strings.get_utf8(value_sid);
+        let new_value = ctx.vm.strings.dom_string(value_sid);
         // One-issue-one-way (B2-Slice-3): the attached `attr.value = …` write is
         // the SAME record-producing shim as the reflected IDL setters —
         // `apply_set_attribute` (the `EcsDom::set_attribute` chokepoint + the
@@ -420,7 +416,7 @@ fn native_attr_set_value(
         // `attr_set` rather than re-inline it. The Attr's verbatim qualified name
         // is the key (NO resolver — node-identity op, §4.2); `attr_set` returns a
         // `bool` `did_set` this site ignores.
-        super::element_attrs::attr_set(ctx, owner, &name_str, &new_value);
+        super::element_attrs::attr_set(ctx, owner, &name_str, new_value);
     }
     Ok(JsValue::Undefined)
 }

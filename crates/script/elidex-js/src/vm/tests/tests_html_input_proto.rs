@@ -639,11 +639,10 @@ fn input_step_up_non_finite_n_is_treated_as_zero() {
 
 #[test]
 fn input_step_up_uses_fresh_value_attribute_as_step_base_when_dirty() {
-    // HTML §4.10.5.3.8 step base = the `value` content attribute (when
-    // no `min`).  After the input is dirty, a later `setAttribute(value)`
-    // must still update the step base: value 5 on a base-2 / step-10 grid
-    // ({2,12,22,…}) snaps up to 12, not 10 (which a stale base-0 grid
-    // would give).  Regression for Codex PR#344 P2.
+    // HTML §4.10.5.3.8: with no min here, the convertible value
+    // attribute supplies the base even though the live value is dirty.
+    // The new base 2 puts the next point above 5 at 12. A stale
+    // base of zero would give 10.
     let out = run("var i = document.createElement('input'); \
          i.type = 'number'; \
          i.value = '5'; \
@@ -917,12 +916,10 @@ fn input_form_enctype_invalid_reflects_urlencoded() {
     assert_eq!(out, "application/x-www-form-urlencoded");
 }
 
-// type-change cleanup (B-7).  `clears_non_numeric_value` follows the HTML
-// §4.10.5 type-change steps (value sanitization); the checkbox/radio
-// `clears_checked` / `clears_indeterminate` cases are an elidex normalization
-// beyond those steps (the spec leaves checkedness/indeterminateness inert,
-// not cleared, on non-checkable types).  Concrete failures reported in the
-// followup-cleanup handoff that justify the slot.
+// The next three tests expose #11-input-type-change-checkable-state-preservation.
+// Changing a checkbox or radio to Text preserves both states (HTML §4.10.5).
+// The checked (§4.10.5.4) and indeterminate (§4.10.5) getters should still
+// return true in these cases. The false results below capture the defect.
 #[test]
 fn input_type_change_from_checkbox_to_text_clears_checked() {
     let out = run("var i = document.createElement('input'); \

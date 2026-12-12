@@ -552,7 +552,9 @@ impl VmInner {
             });
         match action {
             HandlerReconcile::Compile(source) => {
-                if let Some(callable) = self.lazy_compile_handler(&source) {
+                if let Some(callable) =
+                    self.lazy_compile_handler(&event_handler_source_for_vm(&source))
+                {
                     self.set_handler_callable(id, callable);
                 } else {
                     self.remove_listener_and_prune_back_ref(id);
@@ -686,4 +688,19 @@ impl VmInner {
             _ => None,
         }
     }
+}
+
+/// The VM compiler currently accepts scalar source. The final X37 PR
+/// (#11-vm-source-text-code-points) removes this lossy boundary alongside
+/// the inline script conversion in elidex-navigation.
+fn event_handler_source_for_vm(source: &elidex_plugin::DomString) -> std::borrow::Cow<'_, str> {
+    source.to_scalar()
+}
+
+#[test]
+fn attribute_handler_source_projects_only_at_vm_input() {
+    let units = vec![39, 0xd800, 0xd83d, 0xde00, 39];
+    let source = elidex_plugin::DomString::from_units(units.clone());
+    assert_eq!(event_handler_source_for_vm(&source), "'\u{fffd}\u{1f600}'");
+    assert!(source.units().eq(units));
 }

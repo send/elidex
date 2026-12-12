@@ -33,11 +33,15 @@ use crate::tokenizer::token::{DoctypeToken, TagToken, Token};
 use crate::StrictParseError;
 use std::collections::VecDeque;
 
+pub(super) use input::is_noncharacter;
+use input::{preprocess, Input};
+
 mod attribute;
 mod cdata;
 mod comment;
 mod data;
 mod doctype;
+mod input;
 mod tag;
 
 /// States used by the strict tokenizer (HTML §13.2.5).
@@ -225,7 +229,7 @@ pub(crate) enum State {
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Tokenizer {
     /// Preprocessed input (newlines normalized per §13.2.3.5).
-    input: Vec<char>,
+    input: Input,
     /// Index of the next character to consume.
     pos: usize,
     /// Current tokenizer state.
@@ -273,8 +277,8 @@ pub(crate) struct Tokenizer {
     /// Name of the last start tag emitted (appropriate-end-tag check).
     last_start_tag: Option<String>,
     /// First §13.2.3.5 input-stream parse error seen while consuming
-    /// (control-character / noncharacter), recorded for strict reject.
-    pending_input_error: Option<&'static str>,
+    /// (surrogate / control-character / noncharacter), recorded for strict reject.
+    pending_input_error: Option<StrictParseError>,
     /// The terminal parse error, set the moment tokenization aborts. Once
     /// set, every [`Tokenizer::next_token`] call re-returns it and never
     /// yields another token (strict abort is permanent by construction).
@@ -286,9 +290,9 @@ impl Tokenizer {
     /// "Preprocessing the input stream" newline normalization (CRLF and
     /// lone CR both collapse to LF). The tokenizer starts in the Data
     /// state; the tree builder may switch it via [`Tokenizer::set_state`].
-    pub(crate) fn new(html: &str) -> Self {
+    pub(crate) fn new<'a>(html: impl Into<crate::Markup<'a>>) -> Self {
         Tokenizer {
-            input: preprocess(html),
+            input: preprocess(html.into()),
             pos: 0,
             state: State::Data,
             return_state: State::Data,
@@ -366,13 +370,12 @@ impl Tokenizer {
                 return Ok(Token::EndOfFile);
             }
             let step_result = self.step();
-            // §13.2.3.5: a control / noncharacter in the input stream is a
+            // §13.2.3.5: a surrogate / control / noncharacter in the input stream is a
             // parse error raised as the character enters the stream — i.e.
             // *before* any state-level error raised while processing that
             // same character — so it takes priority over `step_result`'s
             // error. Strict rejects at the point it is consumed.
-            if let Some(name) = self.pending_input_error.take() {
-                let err = self.parse_error(name);
+            if let Some(err) = self.pending_input_error.take() {
                 return Err(self.abort(err));
             }
             if let Err(err) = step_result {
@@ -507,13 +510,14 @@ impl Tokenizer {
     /// caller gates it behind a successful [`Self::matches_ahead`] that
     /// proves the characters exist, so it never advances past the end.)
     pub(super) fn consume(&mut self) -> Option<char> {
-        let c = self.input.get(self.pos).copied();
-        if self.pos <= self.input.len() {
+        let c = self.input.chars.get(self.pos).copied();
+        if self.pos <= self.input.chars.len() {
             self.pos += 1;
         }
-        if self.pending_input_error.is_none() {
-            if let Some(name) = c.and_then(input_stream_error) {
-                self.pending_input_error = Some(name);
+        if let Some((index, name)) = self.input.first_error {
+            if self.pos == index + 1 {
+                self.pending_input_error = Some(self.parse_error(name));
+                self.input.first_error = None;
             }
         }
         c
@@ -544,7 +548,7 @@ impl Tokenizer {
     /// character without rewinding the cursor (§13.2.5.56).
     pub(super) fn matches_ahead_at(&self, start: usize, s: &str, ci: bool) -> bool {
         for (offset, want) in s.chars().enumerate() {
-            match self.input.get(start + offset) {
+            match self.input.chars.get(start + offset) {
                 Some(&got) => {
                     let eq = if ci {
                         got.eq_ignore_ascii_case(&want)
@@ -599,9 +603,9 @@ impl Tokenizer {
     /// the common consume-then-reject sites it sits one past the offending
     /// character; reporting `pos - 1` points at the character the error
     /// concerns and is consistent across sites. At EOF the cursor is the
-    /// `len + 1` sentinel, so this reports `len` (just past the input).
+    /// `len + 1` sentinel, so this reports the original UTF-16 length.
     pub(super) fn parse_error(&self, name: &str) -> StrictParseError {
-        let offset = self.pos.saturating_sub(1);
+        let offset = self.input.offset(self.pos.saturating_sub(1));
         StrictParseError {
             errors: vec![format!("{name} (input position {offset})")],
         }
@@ -858,50 +862,23 @@ impl Tokenizer {
 
     /// Length of the preprocessed input in characters.
     pub(super) fn input_len(&self) -> usize {
-        self.input.len()
+        self.input.chars.len()
     }
 
     /// The character at index `i` (caller guarantees `i < input_len()`).
     pub(super) fn input_at(&self, i: usize) -> char {
-        self.input[i]
+        self.input.chars[i]
     }
 
     /// Peek the character at index `i`, or `None` past the end.
     pub(super) fn peek_at(&self, i: usize) -> Option<char> {
-        self.input.get(i).copied()
+        self.input.chars.get(i).copied()
     }
 
     /// The index of the next character to consume.
     pub(super) fn pos(&self) -> usize {
         self.pos
     }
-}
-
-/// Classify a §13.2.3.5 input-stream parse error for `c`, if any.
-///
-/// Controls other than ASCII whitespace and U+0000 NULL are
-/// `control-character-in-input-stream` errors; noncharacters are
-/// `noncharacter-in-input-stream` errors. (U+0000 is reported per-state as
-/// `unexpected-null-character`; U+000D is normalized away in
-/// preprocessing; surrogates cannot occur in a Rust `&str`.)
-fn input_stream_error(c: char) -> Option<&'static str> {
-    let code = c as u32;
-    let is_control = code <= 0x1F || (0x7F..=0x9F).contains(&code);
-    let is_exempt = matches!(code, 0x00 | 0x09 | 0x0A | 0x0C | 0x0D | 0x20);
-    if is_control && !is_exempt {
-        return Some("control-character-in-input-stream");
-    }
-    if is_noncharacter(code) {
-        return Some("noncharacter-in-input-stream");
-    }
-    None
-}
-
-/// WHATWG "noncharacter" test (used by §13.2.3.5 input-stream errors and
-/// the §13.2.5.84 numeric character reference end state): the
-/// U+FDD0–U+FDEF block and the last two code points of every plane.
-pub(super) fn is_noncharacter(code: u32) -> bool {
-    (0xFDD0..=0xFDEF).contains(&code) || (code & 0xFFFE) == 0xFFFE
 }
 
 /// The four ASCII whitespace characters the tokenizer treats specially
@@ -911,26 +888,6 @@ pub(super) fn is_whitespace(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\u{000C}' | ' ')
 }
 
-/// WHATWG HTML §13.2.3.5 "Preprocessing the input stream": normalize
-/// newlines so that every U+000D CARRIAGE RETURN, whether or not followed
-/// by U+000A LINE FEED, becomes a single U+000A. Charset decoding
-/// (§13.2.3.1–4) is out of scope — strict mode takes `&str` input.
-fn preprocess(html: &str) -> Vec<char> {
-    let mut out = Vec::with_capacity(html.len());
-    let mut chars = html.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            out.push('\n');
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -938,7 +895,7 @@ mod tests {
     #[test]
     fn preprocess_normalizes_crlf_and_lone_cr() {
         assert_eq!(
-            preprocess("a\r\nb\rc\nd"),
+            preprocess("a\r\nb\rc\nd".into()).chars,
             vec!['a', '\n', 'b', '\n', 'c', '\n', 'd']
         );
     }

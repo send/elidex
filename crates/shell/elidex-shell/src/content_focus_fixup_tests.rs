@@ -89,7 +89,7 @@ fn control_session_buffered_hidden_runs_focus_fixup() {
         .record_mutation(elidex_script_session::Mutation::SetAttribute {
             entity: d,
             name: "hidden".into(),
-            value: String::new(),
+            value: "".into(),
         });
     crate::re_render(p);
     assert_eq!(

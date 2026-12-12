@@ -55,7 +55,11 @@ impl FormControlReconciler {
                 name,
                 new_value,
                 ..
-            } => handle_attribute_change(node, name, new_value, dom),
+            } => {
+                if let Some(name) = name.as_scalar() {
+                    handle_attribute_change(node, name, new_value, dom);
+                }
+            }
             MutationEvent::CloneCreated { root, scope } => {
                 crate::clone::apply_clone_form_state(dom, root, scope);
             }
@@ -121,14 +125,11 @@ fn handle_insert(node: Entity, dom: &mut EcsDom) {
 }
 
 /// HTML §4.10.5.1.13 continuous Range correction: when a **grid-affecting**
-/// attribute changes (`min`/`max`/`step`, or the `value` content attribute
-/// that serves as the step base when `min` is absent — §4.10.5.3.7), a
-/// Range control "must" re-clamp/snap its value.  This is stated
-/// unconditionally (NOT part of the value-sanitization trigger set, and NOT
-/// gated on the dirty flag — a slider cannot represent an out-of-range /
-/// off-grid value).  A no-op for every other kind: number/date/time KEEP an
-/// out-of-range value for their constraint validation to report (number's
-/// step rounding is only a "may").
+/// Recheck Range bounds and step alignment when constraints or the
+/// step base change, even for a dirty value. HTML §4.10.5.1.13 requires
+/// correction on a step mismatch if an eligible aligned value exists.
+/// The shared tolerance can mask a mismatch (#11-input-number-decimal-precision).
+/// Other kinds retain their values for validation here.
 fn recorrect_range(fcs: &mut FormControlState) {
     if fcs.kind == FormControlKind::Range {
         fcs.settle_value();
@@ -138,42 +139,19 @@ fn recorrect_range(fcs: &mut FormControlState) {
 /// WHATWG DOM §4.9 attribute change steps — partial re-derivation of
 /// [`FormControlState`] fields based on attribute name.  `new_value`
 /// `None` = removed (reset to default); `Some(v)` = set to `v`.
-fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, dom: &mut EcsDom) {
+fn handle_attribute_change(
+    node: Entity,
+    name: &str,
+    new_value: Option<&elidex_plugin::DomString>,
+    dom: &mut EcsDom,
+) {
+    let scalar = || new_value.map(elidex_plugin::DomString::to_scalar);
     if matches!(name, "label" | "alt") {
         crate::select::refresh_label_for_attribute(dom, node, name);
         return;
     }
-    // HTML §4.10.5 input type changes update the existing control state in place.
-    // The same branch reclassifies button types under §4.10.6.
     if name == "type" {
-        let new_kind = match dom.world().get::<&TagType>(node) {
-            Ok(tag) => match FormControlKind::from_tag_and_type_attr(&tag.0, new_value) {
-                Some(k) => k,
-                None => return,
-            },
-            Err(_) => return,
-        };
-        // Read the old kind before any mutation (short borrow, dropped
-        // before the migration's `&mut EcsDom` calls).
-        let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
-            return;
-        };
-        // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
-        // Run migration before replacing the kind and settling the new value.
-        // Step 1 writes the `value` content attribute via the
-        // non-dispatching primitive (re-entry contract — see fn docs).
-        apply_type_change_value_migration(old_kind, new_kind, dom, node);
-        // Set the kind (step 4), settle the value (step 6), and move the cursor
-        // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
-        // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
-        // Only this control is updated here (#11-input-type-change-radio-group).
-        {
-            let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
-                return;
-            };
-            state.kind = new_kind;
-            sanitize_for_type_change(&mut state, old_kind);
-        }
+        reconcile_type_change(dom, node, new_value);
         return;
     }
 
@@ -192,14 +170,14 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         if fcs.kind == FormControlKind::TextArea {
             return;
         }
-        let raw = new_value.unwrap_or("");
+        let raw = new_value.cloned().unwrap_or_default();
         // For `<input>`, `defaultValue` reflects the `value` content
         // attribute (HTML §4.10.5.4 — the IDL attribute "must reflect
         // the value content attribute"), so `default_value` must track
         // every `value` attribute mutation INCLUDING while the dirty
         // value flag suppresses the IDL `value` update — otherwise
         // anything reading the step base off this field (`input.rs`
-        // `step_base`, §4.10.5.3.7) sees a stale base for a dirty input
+        // `step_base`, §4.10.5.3.8) sees a stale base for a dirty input
         // whose `value` attribute was later changed.  `<textarea>` /
         // `<select>` / `<output>` take their default value from child
         // text content, NOT a `value` attribute, so their
@@ -215,12 +193,13 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
                     | FormControlKind::Progress
             )
         {
-            fcs.default_value = raw.into();
+            fcs.default_value.clone_from(&raw);
         }
         if fcs.dirty_value {
             // Dirty: the live value is suppressed (dirty-value-flag), but
-            // for a Range control the `value` content attribute is the step
-            // base when `min` is absent (§4.10.5.3.7) — so changing it can
+            // for a Range control a convertible `value` content attribute
+            // supplies the step base if `min` is missing or fails conversion
+            // (§4.10.5.3.8). Changing the attribute can therefore
             // shift the step grid under the dirty value and leave it off-grid.
             // Range must continuously correct that (§4.10.5.1.13).
             recorrect_range(&mut fcs);
@@ -237,21 +216,22 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
             // selection direction otherwise preserved — which is exactly
             // `settle_value`.  Inside `!dirty_value`: a `value`-attribute
             // change never re-sanitizes a dirty live value (R2).
-            fcs.value = raw.into();
+            fcs.value = raw;
             fcs.settle_value();
         }
         return;
     }
     if name == "pattern" {
-        if new_value != fcs.pattern.as_deref() {
-            fcs.update_pattern(new_value);
+        let pattern = scalar();
+        if pattern.as_deref() != fcs.pattern.as_deref() {
+            fcs.update_pattern(pattern.as_deref());
         }
         return;
     }
 
     match name {
         // HTML §4.10.19.1 "Naming form controls: the `name` attribute".
-        "name" => fcs.name = new_value.unwrap_or("").to_string(),
+        "name" => fcs.name = new_value.cloned().unwrap_or_default(),
 
         // HTML §4.10.18.3 "Association of controls and forms".
         // Preserve `from_input_element` / `from_button_element`
@@ -260,7 +240,7 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         // `radio::find_form_by_id` treats `Some("")` as a no-match
         // (no form has `id=""`), so empty-string vs `None` are
         // functionally equivalent for form association.
-        "form" => fcs.form_owner = new_value.map(str::to_string),
+        "form" => fcs.form_owner = new_value.cloned(),
 
         // Boolean attributes (HTML §2.3.2 — presence ⇒ true).
         // HTML §4.10.19.5 disabled / §4.10.5.3.4 required /
@@ -299,23 +279,28 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         }
 
         // HTML §4.10.19.3–4: missing or unparseable lengths impose no constraint.
-        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(new_value),
-        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(new_value),
+        "maxlength" => fcs.maxlength = crate::parse_nonnegative_integer(scalar().as_deref()),
+        "minlength" => fcs.minlength = crate::parse_nonnegative_integer(scalar().as_deref()),
 
         "size" if dom.has_tag(node, "input") => {
-            fcs.size = elidex_form_core::input_visible_size(new_value);
+            fcs.size = elidex_form_core::input_visible_size(scalar().as_deref());
         }
-        "size" => fcs.size = new_value.and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
+        "size" => {
+            fcs.size = scalar()
+                .as_deref()
+                .and_then(elidex_plugin::html_integer::parse_html_u32)
+                .unwrap_or(0);
+        }
 
         // HTML §4.10.5.3.10 "The `placeholder` attribute".
-        "placeholder" => fcs.placeholder = new_value.unwrap_or("").to_string(),
+        "placeholder" => fcs.placeholder = scalar().unwrap_or_default().into_owned(),
 
         // HTML §4.10.19.7 "Autofill".
-        "autocomplete" => fcs.autocomplete = new_value.unwrap_or("").to_string(),
+        "autocomplete" => fcs.autocomplete = scalar().unwrap_or_default().into_owned(),
 
         // HTML §4.10.5.3.7 min/max / §4.10.5.3.8 step.
         "min" | "max" | "step" => {
-            let v = new_value.map(str::to_string);
+            let v = scalar().map(std::borrow::Cow::into_owned);
             match name {
                 "min" => fcs.min = v,
                 "max" => fcs.max = v,
@@ -327,11 +312,51 @@ fn handle_attribute_change(node: Entity, name: &str, new_value: Option<&str>, do
         // HTML §4.10.11 `#attr-textarea-rows` / `#attr-textarea-cols`; reflection
         // rule §2.6.1 (non-negative, > 0, with fallback). `ReflectDefault` 2 / 20.
         // Shared `parse_positive_with_fallback` = same maintainer as init.
-        "rows" => fcs.rows = parse_positive_with_fallback(new_value, 2),
-        "cols" => fcs.cols = parse_positive_with_fallback(new_value, 20),
+        "rows" => fcs.rows = parse_positive_with_fallback(scalar().as_deref(), 2),
+        "cols" => fcs.cols = parse_positive_with_fallback(scalar().as_deref(), 20),
 
         // Attribute not in FormControlState — ignore.
         _ => {}
+    }
+}
+
+// HTML §4.10.5 input type changes update the existing control state in place.
+// The same branch reclassifies button types under §4.10.6.
+fn reconcile_type_change(
+    dom: &mut EcsDom,
+    node: Entity,
+    new_value: Option<&elidex_plugin::DomString>,
+) {
+    // Missing and invalid input use the same default for the type keyword grammar.
+    let keyword = new_value.and_then(elidex_plugin::DomString::as_scalar);
+    let Some(new_kind) = dom
+        .world()
+        .get::<&TagType>(node)
+        .ok()
+        .and_then(|tag| FormControlKind::from_tag_and_type_attr(&tag.0, keyword))
+    else {
+        return;
+    };
+    // Read the old kind before any mutation (short borrow, dropped
+    // before the migration's `&mut EcsDom` calls).
+    let Ok(old_kind) = dom.world().get::<&FormControlState>(node).map(|s| s.kind) else {
+        return;
+    };
+    // HTML §4.10.5 type-change steps 1–3: value-mode value migration.
+    // Run migration before replacing the kind and settling the new value.
+    // Step 1 writes the `value` content attribute via the
+    // non-dispatching primitive (re-entry contract — see fn docs).
+    apply_type_change_value_migration(old_kind, new_kind, dom, node);
+    // Set the kind (step 4), settle the value (step 6), and move the cursor
+    // when the input becomes selectable (steps 7–9). Step 5 is incomplete:
+    // a checked input becoming a radio must uncheck its peers (§4.10.5.1.16).
+    // Only this control is updated here (#11-input-type-change-radio-group).
+    {
+        let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(node) else {
+            return;
+        };
+        state.kind = new_kind;
+        sanitize_for_type_change(&mut state, old_kind);
     }
 }
 

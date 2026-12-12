@@ -7,7 +7,8 @@
 //!   `double` IDL.  Defaults: min=0, max=1, value=0.  low / high /
 //!   optimum default to the appropriate clamp (low ≥ min, high ≤ max,
 //!   optimum in \[min,max\]).
-//! - `labels` — empty `NodeList` stub.
+//! - `labels` returns a fresh empty snapshot. HTML §4.10.4 requires the
+//!   same live NodeList of associated labels (`#11-form-labels-walker`).
 //!
 //! Setters use [`super::idl_coerce::coerce_double_idl_arg`] for WebIDL
 //! §3.2.7 `double` conversion. ToNumber can invoke user code on objects.
@@ -90,7 +91,7 @@ fn read_attr_raw(ctx: &mut NativeContext<'_>, entity: Entity, name: &str) -> Opt
         .world()
         .get::<&Attributes>(entity)
         .ok()
-        .and_then(|a| a.get(name).map(str::to_owned))
+        .and_then(|a| a.get(name).map(|v| v.to_scalar().into_owned()))
 }
 
 /// Compute the actual min / max pair per HTML §4.10.15:

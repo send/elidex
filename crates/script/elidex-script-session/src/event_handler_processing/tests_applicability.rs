@@ -97,9 +97,9 @@ fn attribute_change(
     EventHandlerAttributeConsumer::with_policy(policy).handle(
         &MutationEvent::AttributeChange {
             node,
-            name,
-            old_value,
-            new_value,
+            name: &name.into(),
+            old_value: old_value.map(elidex_plugin::DomString::from).as_ref(),
+            new_value: new_value.map(elidex_plugin::DomString::from).as_ref(),
         },
         dom,
     );
@@ -159,7 +159,7 @@ fn u_t8_applicability_table_is_complete_and_applied_by_every_reader() {
                 let (mut dom, _) = bare_dom();
                 let el = make(&mut dom, kind, &[]);
                 let target = resolve_handler_target(el, scope, &dom);
-                set_inline_handler(target, event_type, "X", &mut dom);
+                set_inline_handler(target, event_type, "X".into(), &mut dom);
                 assert_eq!(
                     entry(&dom, target, event_type),
                     raw("X"),

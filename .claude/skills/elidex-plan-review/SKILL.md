@@ -18,7 +18,7 @@ user-invocable: true
 - Plan-memo writeup 直後 / user approval 前 — `/elidex-review` 対象 PR は plan-memo 必須、両 gate 連続適用
 - **umbrella plan の前段**: umbrella plan (と承認済 umbrella の構造を変える改訂) は着手前に `/drive` §2 の umbrella の入口条件を確かめる (ここに書き写さない)
 - Scope creep risk (新 ECS infra / 既存 system 変更 / cross-crate coordination / 複雑 test plan) 時は特に推奨
-- `/elidex-review` の rehearsal ではなく **independent gate** — implementation 段階の細部は plan に無いため両方必要
+- Not a rehearsal of `/elidex-review` but an **independent gate**: implementation detail is not in the plan, so both run. On the implementation PR, `/elidex-review` runs in plan-drift mode against the memo this review passed (`elidex-review/SKILL.md` "Plan-drift mode"); record the reviewed sha so that mode can find it.
 - **MANDATORY (judgment でなく rule)**: work-item が (a) **≥3 intersecting invariant axes を束ねる**、または (b) **正準アルゴリズムが無い subsystem を触る** → 実装前 plan-review **必須** + 単一 PR に束ねず **umbrella plan + per-PR plan に分割**し各 PR を個別 full review。**Base case (再帰の終端)**: 承認済 umbrella 配下で plan-review を通った narrowly-scoped per-PR slice は **terminal 単位** = 許容される単一 PR — per-PR slice が同 subsystem を触ること自体は再分割 trigger にしない (さもなくば「各 slice もまた単一 PR 禁止」と無限後退する)。#339 (S2) が 1-PR-bundle + plan-review skip で実装 ~1 commit に対し review tail 30+ commit を払った incident 由来 → `memory/feedback_edge-dense-mandatory-plan-review-and-split.md`
 
 ## Skip OK
@@ -196,7 +196,7 @@ Step 4 通過後 (lens 収束 → そのまま進行 / genuinely user-owned な 
 3. 変更タイプによる分岐:
    - **clerical のみ** (citation / wording / scope-doc) → re-review skip 可、implementation 着手 OR prereq PR carve-out
    - **design-affecting (localized)** → Step 4.5 focused 再レビュー (clean まで Step 3.5/4 を回す) → 着手
-   - **structural (plan §section 構造変化)** → **full re-review 必須**: 修正 plan-memo で Step 1 から再走
+   - **structural (plan §section 構造変化)** → **full re-review 必須**: 修正 plan-memo で Step 1 から再走 (読む範囲は `workflow.md` Step 4.5 の structural の行)
 4. Prerequisite PR carve-out 決定なら別 plan-memo 立てて `/elidex-plan-review`、元 plan は prereq merge 後再 invoke
 
 ⚠️ Step 5 の re-review skip (clerical 以外) は **anti-pattern** (`workflow.md` § "Step 4.5" / "Anti-patterns"、D-29 trial precedent)。

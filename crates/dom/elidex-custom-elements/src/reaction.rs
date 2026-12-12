@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 
 use elidex_ecs::Entity;
+use elidex_plugin::DomString;
 
 /// A custom element lifecycle reaction to be processed at the next checkpoint.
 ///
@@ -26,9 +27,9 @@ pub enum CustomElementReaction {
     /// An observed attribute was changed (`attributeChangedCallback`).
     AttributeChanged {
         entity: Entity,
-        name: String,
-        old_value: Option<String>,
-        new_value: Option<String>,
+        name: DomString,
+        old_value: Option<DomString>,
+        new_value: Option<DomString>,
     },
     /// Element should be upgraded (constructor invocation).
     Upgrade(Entity),

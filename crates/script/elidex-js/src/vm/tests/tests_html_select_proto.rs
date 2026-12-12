@@ -257,18 +257,12 @@ fn select_add_with_out_of_range_numeric_before_appends() {
 
 #[test]
 fn select_selected_options_is_live_across_mutation() {
-    // R16 F2 regression — `selectedOptions` is spec'd as a live
-    // HTMLCollection (HTML §4.10.7); a snapshot would surface
-    // stale data when a caller mutates `option.selected` after
-    // reading the collection.  R26 update — pre-R26, removing the
-    // last `selected` attribute from a single-option select made
-    // `selectedOptions.length` drop to 0; with the implicit-default
-    // rule the surviving option becomes the implicit default and
-    // length stays 1, but the *element identity* changes when a
-    // different option is mutated, which still demonstrates
-    // liveness.  Use a 2-option select with `multiple` so the
-    // implicit-default rule cannot mask a real liveness regression
-    // (multi-selects never auto-promote a non-selected option).
+    // HTML §4.10.7: selectedOptions filters by current selectedness.
+    // Neither option is dirty, so removing the selected attribute clears
+    // o1's selectedness (§4.10.10, attribute change steps 4–7). With
+    // multiple, the retained collection's length falls from one to zero.
+    // This exercises attribute removal, without calling the option.selected
+    // setter whose aliasing is tracked by #11-select-value-split-sot.
     let out = run("var s = document.createElement('select'); \
          s.setAttribute('multiple', ''); \
          var o1 = document.createElement('option'); \
@@ -609,6 +603,9 @@ fn select_brand_check_throws_on_non_select_receiver() {
 
 #[test]
 fn form_elements_includes_listed_descendants() {
+    // These listed descendants all have this form as owner and none
+    // is an Image Button (HTML §§4.10.2 and 4.10.3). A descendant walk
+    // therefore gives the expected count for this fixture.
     let out = run("var f = document.createElement('form'); \
          var i = document.createElement('input'); \
          var b = document.createElement('button'); \
@@ -631,6 +628,8 @@ fn form_elements_excludes_non_listed_descendants() {
 
 #[test]
 fn form_length_mirrors_elements_length() {
+    // HTML §4.10.3 defines length through form.elements. This assertion
+    // checks the expected count without reading the collection itself.
     let out = run("var f = document.createElement('form'); \
          f.appendChild(document.createElement('input')); \
          f.appendChild(document.createElement('select')); \
@@ -640,6 +639,7 @@ fn form_length_mirrors_elements_length() {
 
 #[test]
 fn fieldset_elements_includes_listed_descendants() {
+    // HTML §4.10.15 includes the listed input even without a form owner.
     let out = run("var fs = document.createElement('fieldset'); \
          var i = document.createElement('input'); \
          fs.appendChild(i); \

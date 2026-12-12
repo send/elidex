@@ -1,5 +1,6 @@
 use super::{EcsDom, ManualNodes, ManualSlot, SlotAssignmentMode, StructuralStop};
 use crate::{Entity, ShadowRoot};
+use elidex_plugin::DomString;
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 
@@ -214,7 +215,7 @@ impl EcsDom {
         root: Entity,
         manual: bool,
         projection: &mut SlotProjection,
-    ) -> HashMap<String, Entity> {
+    ) -> HashMap<DomString, Entity> {
         // Stack entries for outgoing errors run after the already-verified sibling prefix.
         let mut stack = vec![Ok(root)];
         let mut visited = HashSet::new();

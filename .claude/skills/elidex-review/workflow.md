@@ -67,7 +67,7 @@ Each SKILL.md supplies five variables before dispatching the agents (substitute 
 
 **Concurrency isolation (both skills)**: `$RUN_DIR` is a per-session scratch dir (`/tmp/<skill>.${CLAUDE_CODE_SESSION_ID:-$$}`) created + echoed by each SKILL.md Step 1, so `/elidex-review` (or `/elidex-plan-review`) running in **parallel sessions** never clobber each other's `diff` / `stat` / `dry-run.md` (fixed `/tmp/elidex-*.diff` paths silently cross-corrupted before — a later session's `git diff` overwrote an earlier session's, and the Step-1 stale-clear `rm` could delete another session's in-flight file). Substitute the resolved absolute literal into every agent prompt (agents Read the path; they do NOT recompute `$RUN_DIR` — like `${REPO_ROOT}`).
 
-Shared prompt template (one Agent tool call per axis, all 5 in a single message):
+Shared prompt template (one Agent tool call per axis, all of the mode's agents in a single message):
 
 ```
 Agent <N> — Axis <name> review.
@@ -92,9 +92,11 @@ Axis ↔ agent mapping (stable, both skills):
 | 4 | Axis 4 — Spec citation |
 | 5 | Axis 5 — Project-context |
 
+Plan-drift mode uses its own three-agent mapping (`elidex-review/SKILL.md`); plan-review always uses this one.
+
 ## Step 3 — Aggregate
 
-After 5 agents return, emit the summary in this exact format:
+After the mode's agents return (five; three in plan-drift mode), emit the summary in this exact format:
 
 ```markdown
 ## <skill-name> summary
@@ -196,9 +198,9 @@ Classify each applied fix (grey cases → resolve to the *higher* tier; a false-
 |---|---|---|
 | **clerical** | citation / wording / section-number / comment / cfg-gate / scope-doc — no behavior or design change | apply, no re-review |
 | **design-affecting** | touches a **type / data structure / invariant / algorithm / control-flow / scope (defer・prereq) / premise** — localized | **focused re-check** |
-| **structural** | changes the input *shape* — plan §section restructure / diff-wide restructure | **full re-review from Step 1** (existing anti-pattern rule) |
+| **structural** | changes the input *shape* — plan §section restructure / diff-wide restructure | **re-run all five axes from Step 1**, each agent scoped to the changed sections, the sections they reference or are referenced by, the prior findings, and a Step 1.5 dry-run of the changed scenarios; whole-input scope only when a slice boundary, an owner or the final form changes (the same changes that re-open the architect's structural review, `/architect` §4) |
 
-**Focused re-check** (cheap, independent — precedent: wrapper-identity-seam "focused Axis 2 re-review = 0/0/0"): only the axis the fix touches × only the changed hunk, a *fresh* sub-agent that did not author the fix, detect-only.  Question: *"is this fix clean on its axis?"*  Zooms **in**.
+**Focused re-check** (cheap, independent — precedent: wrapper-identity-seam "focused Axis 2 re-review = 0/0/0"): one *fresh* sub-agent per pass, which did not author the fix, covering every axis the applied fixes touch, over the changed hunks and the prior findings they answer — not one agent per axis.  Detect-only.  Question: *"is this fix clean on the axes it touches?"*  Zooms **in**.
 
 ### Trigger B — symptom-shaped finding (framing of the finding) ⚠ catches the surface-fix-to-design-matter case
 
@@ -220,12 +222,12 @@ When every fix is clerical under A **and** none answered a symptom-shaped findin
 
 ## Anti-patterns (common to both skills)
 
-- **5-agent 同時起動必須**: sequential = ~5x slow.  All 5 Agent tool calls in a single message.
+- **All agents of the mode in one message**: five in full mode, three in plan-drift mode (`SKILL.md` "Plan-drift mode"); sequential = ~Nx slow.
 - **Self-review ≠ multi-agent review**: 1 agent / inline self-evaluation skips parallel independent perspectives → single-perspective blind spot remains (2026-05-19 D-29 trial precedent: self-review missed Axis 2 sub-check 2b → 場当たり cascade).
 - **Step 1.5 mental dry-run skip NG**: Sub-check 2b uniquely depends on it.
 - **Auto-fix NG (正しい射程)**: (a) review agent 自身に編集させない、(b) agent の raw suggestion を Step 3.5 philosophy alignment 抜きで適用しない — の 2 点のみ。lens 収束済み disposition の実行まで user 承認に回す license ではない (Step 4)。
 - **Step 3.5 user-visible mandatory**: blocks cannot live as internal reasoning — Step 4 references IDs.
-- **Skip post-Step-3.5 re-review when root fix changes input shape NG**: root fix で input (plan-memo の §section 構造 / diff の大幅 restructure) が変わったら再 review 必須。D-29 plan-review trial precedent — F3 root fix accepted, plan structure shifted, no re-review → Sub-check 2b data-flow gap still missed (両 skill 適用、diff review でも root fix 適用後の diff 変化を再 scan)。
+- **Skip post-Step-3.5 re-review when root fix changes input shape NG**: root fix で input (plan-memo の §section 構造 / diff の大幅 restructure) が変わったら再 review 必須。D-29 plan-review trial precedent — F3 root fix accepted, plan structure shifted, no re-review → Sub-check 2b data-flow gap still missed (両 skill 適用、diff review でも root fix 適用後の diff 変化を再 scan)。The re-review keeps all five axes and the Step 1.5 dry-run; only its reading scope follows the structural-tier row in Step 4.5.
 - **/code-review と相補、重複は避ける**: cover axis 異なる (`/code-review` の汎用観点 vs elidex 専門 axis = design/project-context)。重複指摘は context-aware な本 skill finding 優先。
 
 History → `git log -- .claude/skills/`。Past-incident lessons (philosophy / calibration) は `memory/feedback_*.md` 参照。

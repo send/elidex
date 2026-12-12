@@ -212,3 +212,146 @@ fn element_query_selector_relative_combinator_syntax() {
     }
     vm.unbind();
 }
+
+#[test]
+fn pseudo_class_admission_through_script() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    build_fixture(&mut vm);
+    vm.eval("span.setAttribute('class', 'probe'); document.appendChild(section);")
+        .unwrap();
+    for selector in [
+        "span:first-child, :x-unknown",
+        "span:first-child:not(:x-unknown)",
+        ":x-unknown, span:first-child",
+        "span.probe:x-unknown",
+        "span:first-child, span:nth-child(1 of .probe, :x-unknown)",
+        "span:nth-last-child(1 of :x-unknown, .probe), span",
+        "span.probe:nth-child(2 of .probe,)",
+        "span:not(:nth-last-child(1 of ::after))",
+        "span, :not(:host)",
+        "span:nth-child(1 of .probe, :host)",
+        "span:nth-last-child(1 of :not(:host(.x)))",
+        "span:nth-child(1 of .probe, :nth-child(2 of :host))",
+        "span:only-of-type, :x-unknown",
+        "span:only-of-type:not(:x-unknown)",
+        "span:first-child, span:nth-of-type(2 of .x)",
+        "span:nth-last-of-type(n+), span:first-child",
+        "span.probe:nth-of-type(1 extra)",
+        "span:not(:nth-last-of-type(2 of span))",
+        "span:nth-of-type(1), :x-unknown",
+        "span:nth-last-of-type(1):not(:x-unknown)",
+    ] {
+        for method in [
+            "span.matches",
+            "span.closest",
+            "document.querySelector",
+            "document.querySelectorAll",
+            "span.querySelector",
+            "span.querySelectorAll",
+        ] {
+            let script = format!(
+                "(() => {{
+                try {{ return String({method}('{selector}')); }}
+                catch (e) {{ return e instanceof DOMException ? e.name : 'wrong exception'; }}
+            }})()"
+            );
+            let actual = eval_str(&mut vm, &script);
+            assert_eq!(actual, "SyntaxError", "{method}({selector})");
+        }
+    }
+    for (selector, matches) in [
+        ("span:first-child", true),
+        ("span:nth-child(1)", true),
+        ("span:nth-last-child(odd of .probe)", true),
+        ("span:nth-child(2 of .probe)", false),
+        ("span:nth-last-child(1 of .other)", false),
+        ("span:only-of-type", true),
+        ("span:nth-of-type(odd)", true),
+        ("span:nth-last-of-type(1)", true),
+        ("span:nth-of-type(2)", false),
+        ("span:nth-last-of-type(-n)", false),
+        ("span:only-of-type:not(.absent)", true),
+        ("span:first-child:not(.absent)", true),
+        ("span:first-child:not(.probe)", false),
+    ] {
+        let script = format!(
+            "(() => {{
+            const s = '{selector}';
+            const expected = {matches} ? span : null;
+            const list = document.querySelectorAll(s);
+            return String(span.matches(s) === {matches} && span.closest(s) === expected &&
+                document.querySelector(s) === expected &&
+                list.length === ({matches} ? 1 : 0) && (!{matches} || list[0] === span));
+        }})()"
+        );
+        assert_eq!(eval_str(&mut vm, &script), "true", "{selector}");
+    }
+    vm.unbind();
+}
+
+#[test]
+fn selector_is_admission_through_script() {
+    let (mut vm, mut session, mut dom, doc) = setup();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    build_fixture(&mut vm);
+    vm.eval("span.setAttribute('class','hit'); document.appendChild(section);")
+        .unwrap();
+    for selector in [
+        ":is(.hit,:host)",
+        ":is(:host,.hit)",
+        ":not(:is(:host))",
+        ":nth-child(1 of :is(.hit,:host))",
+        ":is(:nth-child(1 of :host))",
+        ":is(.hit),:unknown",
+        ":is(.hit,:unknown(]))",
+    ] {
+        for method in [
+            "span.matches",
+            "span.closest",
+            "document.querySelector",
+            "document.querySelectorAll",
+            "span.querySelector",
+            "span.querySelectorAll",
+        ] {
+            let script = format!("(() => {{ try {{ {method}('{selector}'); return 'accepted'; }} catch(e) {{ return e instanceof DOMException ? e.name : 'other'; }} }})()");
+            assert_eq!(
+                eval_str(&mut vm, &script),
+                "SyntaxError",
+                "{method}({selector})"
+            );
+        }
+    }
+    for (selector, hit) in [
+        (":is(.hit,:unknown)", true),
+        (":is()", false),
+        (":is(.hit,::slotted(*))", true),
+        (":is(::slotted(*))", false),
+        (":is(.hit,:host junk())", true),
+        (":is(.other,:where(.hit))", false),
+        (":is(.target > .hit)", true),
+    ] {
+        let script = format!(
+            "(() => {{
+            const s = '{selector}';
+            const expected = {hit} ? span : null;
+            const list = document.querySelectorAll(s);
+            return String(span.matches(s) === {hit} && span.closest(s) === expected &&
+              document.querySelector(s) === expected && list.length === ({hit} ? 1 : 0)
+              && (!{hit} || list[0] === span));
+        }})()"
+        );
+        assert_eq!(eval_str(&mut vm, &script), "true", "{selector}");
+    }
+    assert_eq!(
+        eval_str(&mut vm, "String(span.closest(':is(.target)') === div)"),
+        "true"
+    );
+    vm.unbind();
+}

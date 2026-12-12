@@ -134,7 +134,7 @@ fn apply_step_unaligned_snaps_down() {
     assert_eq!(s.value(), "0");
 }
 
-// -- §4.10.5.4 step 7 step base sourcing -----------------------
+// -- HTML §4.10.5.3.8 step base used by §4.10.5.4 step 7 --
 
 #[test]
 fn apply_step_step_base_from_min_attr() {
@@ -189,7 +189,7 @@ fn apply_step_clamps_down_to_maximum() {
     assert_eq!(s.value(), "90");
 }
 
-// -- §4.10.5.4 step 3/4/10: no-op returns ----------------------
+// -- §4.10.5.4 steps 3 and 10: early returns -------------------
 
 #[test]
 fn apply_step_min_greater_than_max_is_noop() {
@@ -207,8 +207,9 @@ fn apply_step_min_greater_than_max_is_noop() {
 
 #[test]
 fn apply_step_no_aligned_value_in_range_is_noop() {
-    // Step 4: base=0, step=10, min=1, max=9 → no multiple of 10 in
-    // [1,9] → return, value unchanged.
+    // The minimum 1 is the step base, so 1 lies in [1, 9] and step 4
+    // does not return. Step 7 moves 3 up to 11, step 9 clamps to 1,
+    // and step 10 rejects that decrease, leaving 3 unchanged.
     let mut s = make_state_mm(
         FormControlKind::Number,
         "3",
@@ -260,10 +261,8 @@ fn apply_step_number_has_no_default_min_max() {
 
 #[test]
 fn apply_step_large_magnitude_unaligned_still_snaps() {
-    // The step-alignment tolerance must stay far below ½ a step even
-    // for large ratios: `value=5e8+0.5` on a step-1 grid is off-grid and
-    // stepUp must snap to 500000001, not add a full step to 500000001.5.
-    // (Regression for an unbounded relative tolerance — Codex PR#344.)
+    // With base zero and step one, the half-step offset is off-grid.
+    // HTML §4.10.5.4 step 7 moves the value up to 500000001.
     let mut s = make_state(FormControlKind::Number, "500000000.5", Some("1"));
     assert!(apply_step(&mut s, 1.0, 1.0).is_ok());
     assert_eq!(s.value(), "500000001");
@@ -271,10 +270,9 @@ fn apply_step_large_magnitude_unaligned_still_snaps() {
 
 #[test]
 fn apply_step_very_large_magnitude_unaligned_still_snaps() {
-    // The alignment tolerance is capped below ½ a step, so even at a
-    // magnitude where the relative term would exceed ½ (here ~1e14, still
-    // f64-representable with a 0.5 fractional offset) an off-grid value
-    // snaps instead of gaining a full step.  (Codex PR#344 round 3.)
+    // The half-step offset survives binary64 conversion at this magnitude.
+    // The computed tolerance is below 0.25 here, so the case exercises
+    // snapping without reaching the cap.
     let mut s = make_state(FormControlKind::Number, "100000000000000.5", Some("1"));
     assert!(apply_step(&mut s, 1.0, 1.0).is_ok());
     assert_eq!(s.value(), "100000000000001");
@@ -282,14 +280,9 @@ fn apply_step_very_large_magnitude_unaligned_still_snaps() {
 
 #[test]
 fn apply_step_aligned_value_with_min_and_small_step_cancellation() {
-    // Catastrophic cancellation in `value - base` must NOT make an
-    // aligned value look off-grid: `min=4 step=0.1 value=4.1` is on the
-    // grid, so stepUp ADVANCES one step (~4.2) — a ratio-only tolerance
-    // wrongly treated it as unaligned and snapped back to 4.1 (no-op).
-    // The serialized string carries f64 noise (`4.1 + 0.1` is not exactly
-    // 4.2); exact decimal output is the deferred number-to-string concern
-    // (slot `#11-input-number-decimal-precision`), so assert the numeric
-    // advance, not the exact string.
+    // The decimal offset 4.1 − 4 equals one step of 0.1. Binary64 puts
+    // the ratio just below one. Check that stepping advances to about
+    // 4.2 despite the rounding error (#11-input-number-decimal-precision).
     let mut s = make_state_mm(FormControlKind::Number, "4.1", Some("0.1"), Some("4"), None);
     assert!(apply_step(&mut s, 1.0, 1.0).is_ok());
     let got: f64 = s.value().parse().unwrap();
@@ -298,8 +291,8 @@ fn apply_step_aligned_value_with_min_and_small_step_cancellation() {
 
 #[test]
 fn apply_step_aligned_value_with_large_base_small_step() {
-    // Worse cancellation (~5500 ULP): `min=16 step=0.001 value=16.001`
-    // is aligned, so stepUp advances ~one step to ~16.002 (not a no-op).
+    // The decimal offset is one step. The binary64 ratio is just above
+    // one. This checks the resulting value, not which step 7 branch ran.
     let mut s = make_state_mm(
         FormControlKind::Number,
         "16.001",
@@ -330,10 +323,9 @@ fn apply_step_invalid_value_string_treated_as_empty() {
 
 #[test]
 fn apply_step_clamps_to_on_grid_max_under_float_noise() {
-    // The max clamp (step 9) must round to a `max` that is on the grid
-    // even when its f64 ratio computes as `0.9999…`: `min=0.2 max=0.3
-    // step=0.1`, a stepUp overshooting max clamps to 0.3, not 0.2 (a raw
-    // `floor()` under-clamped a whole step).  (Codex PR#344 round 6.)
+    // Step 9 targets the aligned maximum 0.3. The computed ratio is
+    // just below one, so flooring it directly would give 0.2. Check the
+    // result within the assertion's tolerance (#11-input-number-decimal-precision).
     let mut s = make_state_mm(
         FormControlKind::Number,
         "0.2",
@@ -419,9 +411,9 @@ fn parse_valid_floating_point_strict_production() {
 
 // -- date/time stepUp/stepDown (HTML §4.10.5.1.7–.11) -----------------
 //
-// Serialization is string-exact (integer ms / month-count → civil →
-// string), so these assert the literal output with no float-noise
-// tolerance — the round-trip that the numeric states cannot give.
+// These date/time cases compare the serialized strings directly.
+// They do not establish exact round trips for arbitrary magnitudes
+// (#11-input-number-decimal-precision).
 
 #[test]
 fn apply_step_date_up_one_day() {
