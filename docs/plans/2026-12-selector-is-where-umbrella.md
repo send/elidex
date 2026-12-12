@@ -1,6 +1,6 @@
 # Forgiving selector lists in :is() and :where()
 
-L1 · PM 1799 · proposed slot #11-selector-is-where · planning base cfa91455 (#1004)
+L1 · PM 1799 · slot #11-selector-is-where · planning base cfa91455 (#1004)
 
 ## §1. Purpose and order
 
@@ -28,7 +28,7 @@ PR 0 removes the existing coupling using only live callers. PR 1 introduces forg
 | Pair | Required intersection |
 |---|---|
 | A × B | Reject a whole failed branch including any parsed ID prefix. Empty and all-invalid lists contribute zero. |
-| A × C | Discard contextually invalid alternatives at their nearest forgiving boundary. Keep an ordinary valid nonmatch for negation and cascade. |
+| A × C | Discard grammar-invalid alternatives at their nearest forgiving boundary. Retain valid nonmatches, including :host. Apply the existing DOM restriction only after parsing. |
 | A × D | A failed parse can rewind tokens and discard its AST. It cannot refund work or hide an exceeded limit. |
 | B × C | A nonmatching valid ID can determine the winning :is() rule. Two matching branches still contribute one match and one filtered sibling. |
 | B × D | Fold maxima over retained children and saturating sums over compounds without expanding the selector into products. |
@@ -41,7 +41,7 @@ Use cssparser blocks and top-level comma delimiters within each block. Parse a w
 1. PR 0 makes the outer list and strict real list explicit in parse_list_inner and parse_position. Only an outer member resets accounting. Only an outer selector in the permitted compound position may carry a pseudo-element. Preserve the existing functional compound restrictions, including those in parse_functional_inner.
 2. PR 1 validates the complete function argument against [CSS Syntax 3 §7.2](https://drafts.csswg.org/css-syntax-3/#any-value), including tails skipped after a selector error. Bad strings, bad URLs and unmatched closers invalidate the containing function. A semicolon or exclamation mark alone does not fail this token check. Bound traversal of skipped nested blocks without unbounded Rust recursion. Test the tokenizer's EOF behavior separately.
 3. Within a valid argument, discard invalid, empty, relative, pseudo-element and partially consumed members independently. Keep a valid empty list distinct from an omitted filter. A strict list fails on any bad member. If that list is inside a forgiving branch, discard that branch. A nested valid empty function remains a real selector, even inside negation.
-4. Keep the existing rejection at component charge 512, at a seventeenth function and at a third nested of S on a path. Carry hard failure through speculative parsing and nested blocks up to the outer parse result. Preserve spent charges on failure. PR 1 also bounds attempted forgiving members, including empty and malformed ones, with a separate shared counter rejecting attempt 512 per outer selector. Pin exact boundaries and direct versus nested exhaustion in the child plan. These limits are engine policy.
+4. Keep the existing rejection at component charge 512, at a seventeenth function and at a third nested of S on a path. Carry hard failure through speculative parsing and nested blocks up to the outer parse result. Preserve spent charges on failure. The PR 1 plan gate must decide the work limit for attempted forgiving members, including empty and malformed ones. Evaluate a separate shared counter rejecting attempt 512 per outer selector, with no refunds, against direct and nested exhaustion and valid wide lists. Record the rationale and exact boundaries there. These limits are engine policy.
 
 ### One tree for weights and matching
 
@@ -51,7 +51,12 @@ In selector/matching.rs reuse the complex-list membership evaluation in member f
 
 ### Context and reader ownership
 
-- DOM has an existing project restriction on shadow pseudos in document.rs (reject_shadow_pseudos) and child_node/selectors.rs. Apply it while admitting branches through one DOM parse entry in elidex-css. Replace the post-parse-only decision for all four readers together. Keep strict errors outside forgiving lists. Discard a forbidden branch inside one, including a forbidden selector buried in its strict filter. Do not drop an enclosing branch when a nearer forgiving call already handled the error. Audit Selector::has_shadow_pseudo and remove superseded checks. This restriction is local policy, distinct from ordinary failure to match.
+**DOM (PM 1800, existing defect #11-dom-selector-api-rejects-shadow-pseudos, L3, PM 794).** Keep the shared parser independent of DOM policy. Extend Selector::has_shadow_pseudo through every retained alternative just as for :not() and of S in #1004. Keep document.rs reject_shadow_pseudos after parsing for querySelector and querySelectorAll and the same check in child_node/selectors.rs for matches and closest. A retained shadow pseudo anywhere rejects the entire input even if an earlier branch would match. Discarding :host during parsing would silently lose potential matches in a shadow tree and add a second place for L3 to change when lifting the restriction.
+
+Ask PM to record :is(:host, .hit) and :where(:host, .hit) throwing SyntaxError as new manifestations of that slot. Both parse successfully. [DOM §1.3](https://dom.spec.whatwg.org/#scope-match-a-selectors-string) throws on parse failure, and a valid :host outside a shadow tree simply fails to match. Keep this divergence visible until L3 removes the restriction. If that change lands first, use its result and never reintroduce the check.
+
+**Stylesheets (PM 1800, #11-shadow-tree-style-isolation).** This program owns routing and featureless-subject eligibility for alternatives of the two new functions, including the evaluation context passed into a host argument. The existing isolation owner retains the current stop at the shadow root during parent traversal, any change to how traversal reaches the host, and the underlying :host predicate that tests only the correct host entity. Neither program requires the other to land first. The later change adapts to the landed routing and traversal interfaces and reruns mixed-list and direct-host controls. Keep the existing owners.
+
 - Stylesheets retain valid host selectors. In crates/css/elidex-style/src/cascade/mod.rs, collect_matching_rules and collect_shadow_contexts must allow the ordinary and host alternatives of a mixed list to participate in their respective contexts. A recursive search for any host token cannot decide subject eligibility. A host token inside a position filter does not route the outer rule to a host.
 - Apply [Selectors 4 §3.2.1](https://drafts.csswg.org/selectors-4/#featureless-elements) at the subject compound. All simple selectors must be eligible, a list needs an eligible branch and negation must check eligibility before inversion. For :is(:host(.x), .hit), an ordinary child may match .hit. A featureless host lacking .x cannot win via .hit. Test the inner .x in the host's normal context per [CSS Shadow 1 §3.2.3](https://drafts.csswg.org/css-shadow-1/#host-selector). Keep the host's identity separate from that evaluation context.
 - Preserve [CSS Shadow 1 §3.2.4](https://drafts.csswg.org/css-shadow-1/#slotted-pseudo) routing through matches_slot_leaf. Test a logical function in the slot origin and in the leaf compound. A slotted pseudo-element inside an argument is invalid. Retain existing slot membership, tree boundaries and host traversal ownership.
@@ -83,7 +88,7 @@ Run the PR 1 rows for both names in PR 2 with the specified weight difference. P
 | Recovery | :is(, .hit, :unknown, ) selects .hit. :is() and :is(::before, ::slotted(*)) are valid misses. :not(:is()) succeeds on ordinary elements. :is(.hit)::before remains an outer pseudo-element. |
 | Strictness | .hit,:unknown fails. :nth-child(2 of :is(.hit),:unknown) fails. :nth-child(2 of :is(.hit,:unknown)) counts .hit. :is(.hit,:nth-child(2 of .hit,:unknown)) keeps only .hit. Repeat in reverse. |
 | Weight | :is(.hit,#absent) beats a later .hit. :where(.hit,#absent) loses to an earlier .hit. A discarded #id:unknown adds nothing. Check both nesting orders, compound sums, ties and filtered positions numerically and by computed color. |
-| Context | Pair DOM errors and recovered alternatives with document, shadow child, featureless host and assigned leaf style cases. Include :not(:is(.hit)), host arguments, pseudo-element targets and non-subject host occurrences. |
+| Context | While the L3 restriction remains, all four DOM readers throw on :is(.hit,:host), including through :not() and of S, but accept :is(.hit,::slotted(*)) after grammar recovery. Pair with document, shadow child, featureless host and assigned leaf style cases. Include :not(:is(.hit)), host arguments, pseudo-element targets and non-subject host occurrences. |
 | Rank | Compare exact ordered IDs with a direct small-tree oracle for both directions, multiple matching branches, non-elements, detached subjects, typed selectors, and alternative lists on either side of combinators. |
 | Work | In :nth-child(odd of :is(.hit,:nth-child(even of :nth-child(4) ~ span))) an all-hit population visits the second branch zero times. Count sparse misses, repeated probes, sibling and ancestor walks at increasing sizes. Repeat with reversed order and with :where(). |
 | Mutation | Through ScriptSession change class, ID, ancestor and sibling position. Check matches, closest, querySelector and querySelectorAll immediately, keep an earlier static result, then verify computed winners after the normal shell turn using the same sheet. Undo changes and repeat. |
