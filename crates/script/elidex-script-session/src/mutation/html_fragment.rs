@@ -282,6 +282,9 @@ pub(super) fn apply_insert_adjacent_html(
 }
 
 #[cfg(test)]
+mod tests_context;
+
+#[cfg(test)]
 #[allow(unused_must_use)] // Test setup calls dom.append_child() etc. without checking return values
 mod tests {
     use super::*;

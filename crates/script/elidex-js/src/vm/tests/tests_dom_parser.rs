@@ -951,29 +951,33 @@ fn script_markup_preserves_text_and_comment_units() {
     assert_true(
         &mut vm,
         r"
-        function checkMarkup(root, unit, ref) {
+        function checkMarkup(root, unit, ref, mark) {
             var p = root.querySelector('p');
-            return p.firstChild.data === unit + '\uFFFD\uFFFD' &&
-                   p.lastChild.data === unit + ref;
+            return p !== null && p.firstChild.data === mark + unit + '\uFFFD\uFFFD' &&
+                   p.lastChild.data === mark + unit + ref;
         }
         function exercise(unit, ref) {
-            var source = '<p>' + unit + '\uFFFD' + ref + '<!--' + unit + ref + '--></p>';
+            function source(mark) {
+                return '<p>' + mark + unit + '\uFFFD' + ref + '<!--' + mark + unit + ref + '--></p>';
+            }
             var div = document.createElement('div');
-            div.innerHTML = source;
-            if (!checkMarkup(div, unit, ref)) return false;
-            div.setHTMLUnsafe(source);
-            if (!checkMarkup(div, unit, ref)) return false;
-            div.firstChild.outerHTML = source;
-            if (!checkMarkup(div, unit, ref)) return false;
+            div.innerHTML = source('inner');
+            if (!checkMarkup(div, unit, ref, 'inner')) return false;
+            div.setHTMLUnsafe(source('unsafe'));
+            if (!checkMarkup(div, unit, ref, 'unsafe')) return false;
+            var old = div.firstChild;
+            old.outerHTML = source('outer');
+            if (old === div.firstChild || old.parentNode !== null ||
+                !checkMarkup(div, unit, ref, 'outer')) return false;
             var shadow = div.attachShadow({mode:'open'});
-            shadow.innerHTML = source;
-            if (!checkMarkup(shadow, unit, ref)) return false;
-            shadow.setHTMLUnsafe(source);
-            if (!checkMarkup(shadow, unit, ref)) return false;
-            var doc = new DOMParser().parseFromString('<body>' + source +
+            shadow.innerHTML = source('shadow');
+            if (!checkMarkup(shadow, unit, ref, 'shadow')) return false;
+            shadow.setHTMLUnsafe(source('shadowUnsafe'));
+            if (!checkMarkup(shadow, unit, ref, 'shadowUnsafe')) return false;
+            var doc = new DOMParser().parseFromString('<body>' + source('inert') +
                 '<noscript><b>' + unit + '</b></noscript></body>', 'text/html');
             var b = doc.querySelector('noscript').firstChild;
-            return checkMarkup(doc, unit, ref) && b.tagName === 'B' &&
+            return checkMarkup(doc, unit, ref, 'inert') && b.tagName === 'B' &&
                 b.firstChild.data.length === 1 && b.firstChild.data.charCodeAt(0) === unit.charCodeAt(0);
         }
         exercise('\uD800', '&#xD800;') && exercise('\uDC00', '&#xDC00;');

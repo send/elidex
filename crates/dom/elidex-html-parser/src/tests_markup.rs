@@ -183,6 +183,35 @@ fn form_pointer_depends_on_current_ancestors() {
 }
 
 #[test]
+fn recovery_reads_current_fragment_context_encoding() {
+    let mut dom = EcsDom::new();
+    let context = dom.create_element_ownerless_fixture("annotation-xml", Attributes::default());
+    dom.world_mut()
+        .insert_one(context, Namespace::MathMl)
+        .unwrap();
+    for (encoding, expected) in [
+        (None, Namespace::MathMl),
+        (Some("text/html"), Namespace::Html),
+        (None, Namespace::MathMl),
+        (Some("APPLICATION/XHTML+XML"), Namespace::Html),
+    ] {
+        if let Some(value) = encoding {
+            dom.set_attribute(context, "encoding", value);
+        } else {
+            dom.remove_attribute(context, "encoding");
+        }
+        let nodes = parse_html_fragment(
+            "<x></x>",
+            context,
+            &mut dom,
+            ParseFragmentOptions::default(),
+        );
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(dom.namespace_of(nodes[0]), expected);
+    }
+}
+
+#[test]
 fn annotation_context_tracks_current_encoding() {
     for encoding in ["text/html", "ApPlIcAtIoN/XhTmL+XmL"] {
         for initial in [true, false] {
