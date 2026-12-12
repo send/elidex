@@ -1,5 +1,12 @@
 # S5-5b — synchronous fragment navigation + the shared same-document primitive
 
+**Citation update (2026-12-13).** The classifier uses the last two conditions of
+[HTML §7.4.2.2 *navigate* step 16](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate).
+The full branch also requires a null document resource and a null response. It navigates to the
+fragment and returns. In [§7.4.2.3.3 *navigate to a fragment*](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid),
+step 15 updates the document, step 16 scrolls and step 18 queues finalization. The July excerpt
+and historical trace retain their original numbers. The design decisions are unchanged.
+
 Per-PR plan-memo (impl-PR-同梱) for the **S5-5b** slice of the S5-5 navigation/history cluster.
 
 - **Cluster SoT** (decomposition §0, spec substrate §2, edge matrix §6, deferred carves §8):
@@ -70,7 +77,7 @@ fragment nav as its first live consumer (5c reuses it for traversal — cluster 
 load-bearing **pairwise intersection** (the cross-cut a prose "既存 seam を再利用" one-liner would drop):
 
 **Invariants**
-- **I1 same-document determination** — Fragment ⟺ navigate §7.4.2.2 step 15's four conjuncts hold:
+- **I1 same-document determination** — Fragment ⟺ navigate §7.4.2.2 step 16's four conjuncts hold:
   `documentResource null AND response null` (bodyless/responseless — a **call-site** guard, §6.3) AND
   `equals-excluding-fragments(cur, tgt) AND tgt.fragment ≠ null` (the **URL-pure** classifier); else
   CrossDocument (E2, §4).
@@ -119,9 +126,9 @@ load-bearing **pairwise intersection** (the cross-cut a prose "既存 seam を�
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| HTML §7.4.2.2 Beginning navigation | navigate step 15 (fragment-nav trigger — 4 conjuncts) | `equals-excl-frag AND tgt-frag-non-null` (classifier) ⊕ `request.is_none()` (documentResource) ⊕ vacuous (response) ⊕ `cursor_op==Push` (fresh; excl reload/traversal) ⇒ Fragment; else CrossDocument | `classify_navigation` (NEW, URL pair) + 3 Fragment-branch guards INSIDE `handle_navigate` (§6.3) | ✓ (all 4 conjuncts, factored classifier + 3 guards) | yes (url + POST body → CrossDocument) |
-| HTML §7.4.2.3.3 Fragment navigations | navigate-to-a-fragment 11.1 state=null / 12 set-url / 14 hub / 15 scroll / 17 finalize | push (replace deferred §10-D6) | Fragment branch: thread-mode inside `handle_navigate`, app-mode inside `navigate` (`content/navigation.rs` + `app/navigation.rs`) | ✗ (fragment subset; Navigation API non-goal; replace §10-D6; iframe §10-D7) | yes (url / `location.href=` / `<a href>`) |
-| HTML §7.4.3 Reloading and traversing | reload = distinct nav-type (not navigate step 15) | `location.reload()` ⇒ `NavigationType::Reload` → drain `Keep` → rebuild | `NavigationType {Push,Replace,Reload}` (NEW enum, replaces `NavigationRequest.replace`) + drain Reload→`Keep` (§6.3) | ✓ (reload excluded from fragment path; href-identical still popstate; app-mode collision resolved) | yes (`location.reload()`) |
+| HTML §7.4.2.2 Beginning navigation | navigate step 16 (fragment-nav trigger — 4 conjuncts) | `equals-excl-frag AND tgt-frag-non-null` (classifier) ⊕ `request.is_none()` (documentResource) ⊕ vacuous (response) ⊕ `cursor_op==Push` (fresh; excl reload/traversal) ⇒ Fragment; else CrossDocument | `classify_navigation` (NEW, URL pair) + 3 Fragment-branch guards INSIDE `handle_navigate` (§6.3) | ✓ (all 4 conjuncts, factored classifier + 3 guards) | yes (url + POST body → CrossDocument) |
+| HTML §7.4.2.3.3 Fragment navigations | navigate-to-a-fragment 12.1 clear state on push / 13 set URL / 15 update document / 16 scroll / 18 queue finalization | push (replace deferred §10-D6) | Fragment branch: thread-mode inside `handle_navigate`, app-mode inside `navigate` (`content/navigation.rs` + `app/navigation.rs`) | ✗ (fragment subset; Navigation API non-goal; replace §10-D6; iframe §10-D7) | yes (url / `location.href=` / `<a href>`) |
+| HTML §7.4.3 Reloading and traversing | reload = distinct nav-type (not navigate step 16) | `location.reload()` ⇒ `NavigationType::Reload` → drain `Keep` → rebuild | `NavigationType {Push,Replace,Reload}` (NEW enum, replaces `NavigationRequest.replace`) + drain Reload→`Keep` (§6.3) | ✓ (reload excluded from fragment path; href-identical still popstate; app-mode collision resolved) | yes (`location.reload()`) |
 | HTML §7.4.6.2 Updating the document | update-document 6.4.3 popstate / 6.4.5 hashchange / 6.3 restore-state | fragment-nav (state=null) — 5b; traversal (restored) — 5c | `deliver_history_step_events` (NEW) hub | ✓ (fragment-nav fire matrix) | yes (state — null in 5b) |
 | HTML §7.4.6.4 Scrolling to a fragment | indicated part → scroll (focus-move deferred D2) | id-match / name-match / top-of-document (empty `#`) | scroll-to-fragment via `re_render` post-layout seam | ✗ (scroll delivered; focusing-step §10-D2) | yes (fragment string) |
 | HTML §7.1.1 Origins | document origin stable across same-document nav | override preserved / same-URL-tuple derivation | `document_origin()` unchanged (by-construction) | ✓ (URL-fragment change ≠ origin change) | — |
@@ -155,7 +162,7 @@ Every input rides an EXISTING validated seam — **no new trust boundary is open
 Cluster §4.2/§5.2.2/§7 define the classifier as **`equals-excluding-fragments AND fragments-DIFFER`** and
 assert the existing `is_fragment_only` "misses `/a#x → /a` (removal) and `/a#x → /a#` (emptied)" and "must
 be generalized". **Both claims are wrong.** The spec's fragment-navigation trigger is the **navigate**
-algorithm (§7.4.2.2) **step 15**, verbatim:
+algorithm (§7.4.2.2) **step 16**. The July excerpt below retains its original numbering:
 
 ```
 15. If all of the following are true:
@@ -170,11 +177,11 @@ The predicate is **`equals-excluding-fragments AND target-URL-fragment-is-NON-NU
 `fragments-differ`. Divergence in two cases:
 
 1. **Fragment removal `/a#x → /a`** (target fragment = **null**): the cluster predicate (frags differ)
-   classifies it **Fragment** + fires hashchange. The **spec** (target fragment null ⇒ step 15 fails)
+   classifies it **Fragment** + fires hashchange. The **spec** (target fragment null ⇒ step 16 fails)
    classifies it **CrossDocument** — a full reload.
    Implementing the cluster predicate turns a reload into a silent no-rebuild + a spurious hashchange.
 2. **Identical-including-fragment `/a#x → /a#x`** via `location.href` (target fragment `x`, non-null): the
-   cluster predicate (frags equal) → **Reload/CrossDocument**. The **spec** (step 15 satisfied) →
+   cluster predicate (frags equal) → **Reload/CrossDocument**. The **spec** (step 16 satisfied) →
    **Fragment** (popstate state=null, **no** hashchange since `x==x`, re-scroll). Rare, but still wrong.
 
 ### §4.2 The existing `is_fragment_only` predicate is already spec-correct
@@ -186,11 +193,11 @@ current.as_str().split('#').next() == url.as_str().split('#').next()
     && url.fragment().is_some()
 ```
 
-`url.fragment().is_some()` **is exactly step 15's "url's fragment is non-null"**. Empirically (url 2.x,
+`url.fragment().is_some()` **is exactly step 16's "url's fragment is non-null"**. Empirically (url 2.x,
 2026-07-05): `Url::parse("http://x/a").fragment() == None`; `…"/a#").fragment() == Some("")`;
 `…"#x").fragment() == Some("x")`. So the existing predicate classifies:
 
-| current | target | tgt fragment | existing `is_fragment_only` | spec step 15 |
+| current | target | tgt fragment | existing `is_fragment_only` | spec step 16 |
 |---|---|---|---|---|
 | `/a` → `/a#x` (add) | | `Some("x")` | **true** (Fragment) | Fragment ✓ |
 | `/a#x` → `/a#y` (change) | | `Some("y")` | **true** (Fragment) | Fragment ✓ |
@@ -209,7 +216,7 @@ The existing predicate is **spec-correct on every case the cluster memo claims i
 The real defect (§5.1): `is_fragment_only` is computed correctly but its **only consumer is the SW-skip
 gate** (`if !is_fragment_only { …SW… }`) — `load_document` + rebuild run **regardless**. So 5b:
 
-1. **Preserves** the `fragment().is_some()` (= step-15 non-null) clause; does **not** add "fragments-differ"
+1. **Preserves** the `fragment().is_some()` (= step-16 non-null) clause; does **not** add "fragments-differ"
    or drop the non-null clause.
 2. **Promotes** the bool into a two-way classifier (`SameDocument` / `CrossDocument`) and **upgrades** the
    crude `split('#').next()` string compare to the `url` crate's `equals(exclude fragments)` — a
@@ -219,7 +226,7 @@ gate** (`if !is_fragment_only { …SW… }`) — `load_document` + rebuild run *
 4. hashchange-yes/no is **not** a classifier output — the event **hub** decides it (update-document step
    6.4.5: fire iff `oldURL.fragment ≠ newURL.fragment`), so `/a#x → /a#x` fires popstate but not hashchange,
    falling out of the clean predicate.
-5. **Gates the non-URL conjuncts at the call site** — step 15's `documentResource is null` (via
+5. **Gates the non-URL conjuncts at the call site** — step 16's `documentResource is null` (via
    `request.is_none()`), `response is null` (**vacuous** — `handle_navigate` has no `response` param), and
    the fresh-nav distinction (`cursor_op == Push`, excluding reload/traversal) are **not** URL facts, so the
    URL-pure classifier does not encode them; the Fragment branch (§6.3) does. The `request.is_none()` guard
@@ -236,7 +243,7 @@ gate** (`if !is_fragment_only { …SW… }`) — `load_document` + rebuild run *
 | **Fragment nav** (add / change / emptied / identical-via-href) | **YES**, state = **null** | **YES** iff `oldFrag ≠ newFrag` | null | scroll-to-fragment |
 | pushState / replaceState | NO | NO | serializedData (5c) | unchanged |
 
-Trace (webref 2026-07-05): *navigate to a fragment* step 11.1 "Set history's state to null" + step-6 note
+**Historical trace (webref 2026-07-05, July numbering).** *navigate to a fragment* step 11.1 "Set history's state to null" + step-6 note
 "The classic history API state is never carried over" ⇒ state=null; step 12 sets the active document URL;
 step 14 → *update document for history step application* (the hub); step 15 *scroll to the fragment*; step
 17 *finalize a same-document navigation* (shared commit). Hub: documentsEntryChanged=(latest entry ≠ new
@@ -249,7 +256,7 @@ event"; hashchange = ENQUEUED "queue a global task … to fire" ⇒ **popstate s
 
 ### §4.5 Cluster-memo reconciliation (One-issue-one-way)
 
-The corrected predicate has ONE home. **The 5b landing edits the cluster memo** (§4.2 predicate → step-15
+The corrected predicate has ONE home. **The 5b landing edits the cluster memo** (§4.2 predicate → step-16
 non-null; §5.2.2 removes "remove ⇒ Fragment/hashchange" + corrects identical-incl-fragment; §7 truth table
 `remove ⇒ CrossDocument`) so the SoT is right. **Plan-review ratifies the correction BEFORE the
 cluster-memo edit** (§11 Q-CLASSIFIER).
@@ -383,11 +390,11 @@ A pure fn, home in `elidex-navigation` alongside the `NavigationController` (mir
 `window_open_disposition`'s home next to its channels):
 
 ```rust
-// elidex-navigation — the same-document determination (WHATWG HTML navigate §7.4.2.2 step 15)
+// elidex-navigation — the same-document determination (WHATWG HTML navigate §7.4.2.2 step 16)
 pub enum NavClass { SameDocument, CrossDocument }               // (NEW)
 
 /// `current` = active document URL; `target` = requested URL.
-/// SameDocument IFF URLs equal excluding fragments AND target fragment is non-null (navigate step 15).
+/// SameDocument IFF URLs equal excluding fragments AND target fragment is non-null (navigate step 16).
 /// CrossDocument otherwise (rebuild — covers true cross-doc AND same-URL reload).
 pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {   // (NEW)
     if url_equals_excluding_fragments(current, target) && target.fragment().is_some() {  // (NEW helper)
@@ -402,10 +409,10 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass { 
   cleared (robust vs the crude `split('#')`). Push-vs-replace is **not** a classifier output; today the
   thread-mode drain drops `NavigationRequest.replace` so the fragment commit pushes (§6.3 step 3 / §5.2(b),
   the deferred §10-D6 concern), not a classifier matter (I7).
-- The classifier is deliberately **URL-pure** (engine-indep, no request access): navigate step 15's other
+- The classifier is deliberately **URL-pure** (engine-indep, no request access): navigate step 16's other
   three conjuncts are gated OUTSIDE the classifier — `documentResource is null` via the `request.is_none()`
   call-site guard (§6.3), `response is null` **vacuously** (no `response` param on `handle_navigate`), and
-  the fresh-vs-reload/traversal distinction via `cursor_op == Push` (§6.3). So the full 4-conjunct step-15
+  the fresh-vs-reload/traversal distinction via `cursor_op == Push` (§6.3). So the full 4-conjunct step-16
   gate holds by-construction across `classify_navigation`-result + the three branch guards, keeping the
   classifier engine-indep.
 - **Replaces** the inline `is_fragment_only` bool at `content/navigation.rs:54-63` (thread-mode); app-mode
@@ -418,7 +425,7 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass { 
 
 The classification + Fragment branch live **INSIDE `handle_navigate`** (§5.2 — where `is_fragment_only`
 :54-63 lives, where `request` is evaluable, and where the SW-skip gate :69 is preserved), NOT at the drain.
-The branch is entered iff **all three** hold (navigate step 15, the full 4-conjunct gate factored across
+The branch is entered iff **all three** hold (navigate step 16, the full 4-conjunct gate factored across
 the URL classifier + two call-site guards):
 
 - `classify_navigation(cur, tgt) == SameDocument` — the URL conjuncts (equals-excl-frag + target-frag-non-null);
@@ -558,7 +565,7 @@ never a new channel:
   script scrolls after layout is refreshed" precedent). Scroll-to-fragment is strictly harder than
   `scrollTo` — it RESOLVES an element — so it inherits the seam's post-layout offset application and routes
   element-resolution through it too.
-- Empty fragment (`#`) → top-of-document. Focus-move deferred (D2). §7.4.2.3.3 step 15's async-scroll
+- Empty fragment (`#`) → top-of-document. Focus-move deferred (D2). §7.4.2.3.3 step 16's async-scroll
   fallback (id not yet parsed on a *new* document) is a cross-doc concern; for 5b the document is EXISTING
   (id parsed), scroll succeeds synchronously.
 
@@ -601,7 +608,7 @@ Not an active mechanism — closes by construction; 5b proves + tests the invari
 
 | Decision | Resolution proposed | Basis |
 |---|---|---|
-| **Q-CLASSIFIER** (§4) | predicate = **equals-excluding-fragments AND target-fragment-non-null** (navigate step 15); **removal ⇒ CrossDocument**; PRESERVE the existing `fragment().is_some()` clause; correct cluster §4.2/§5.2.2/§7 | §4 spec trace + empirical url-check |
+| **Q-CLASSIFIER** (§4) | predicate = **equals-excluding-fragments AND target-fragment-non-null** (navigate step 16); **removal ⇒ CrossDocument**; PRESERVE the existing `fragment().is_some()` clause; correct cluster §4.2/§5.2.2/§7 | §4 spec trace + empirical url-check |
 | **Q4** engine-agnostic-now vs flip-inert | shell same-document **path** engine-agnostic-now (observable in live boa shell); event **firing** flip-inert (VM-fired, boa no-op stub, live at S5-6). Non-regression | §6.3 |
 | **Q5** origin-resync | close by-construction (invariant + test); no defensive `set_origin` (dead until cross-doc same-VM nav = S5-8/B1) | §6.5 |
 | **Q6** fragment-nav popstate matrix | fresh fragment nav fires popstate(null) + hashchange; pushState/replaceState fire neither | §4.4 |
@@ -672,7 +679,7 @@ Boa stays the live shell engine; oracles = engine-level VM tests + targeted shel
   binding model). A pre-flip fix is impossible: the shell→VM bind wiring is itself built at S5-6. **Fold
   into that deliverable the scroll-vs-popstate-handler
   ordering** (flip-inert today — boa stubs the events, so no popstate handler runs): the *navigate to a
-  fragment* step-15 fragment scroll must WIN over a popstate handler's own `scrollTo` (the handler's
+  fragment* step-16 fragment scroll must WIN over a popstate handler's own `scrollTo` (the handler's
   queued scroll is applied by `re_render`'s `take_pending_scroll` after the directly-set fragment offset,
   so today it would override — spec-wrong once popstate fires live), and the fragment offset is resolved
   against pre-popstate layout (§6.4 — a handler mutating layout above the target would stale it). Both are
@@ -687,14 +694,14 @@ Boa stays the live shell engine; oracles = engine-level VM tests + targeted shel
   (popstate SYNC, hashchange task) but does its single `re_render` + `notify_navigation` BEFORE/without a
   post-handler pass, so every event-handler *effect* is unrendered/undrained. Facets, all flip-inert
   (boa stubs the events): the **indicated-part resolution** must be recomputed after popstate (a handler
-  that adds/moves/removes the target changes step-15 geometry — Codex R3 §271, sharper than the offset-only
+  that adds/moves/removes the target changes step-16 geometry — Codex R3 §271, sharper than the offset-only
   note above); a **hashchange handler's** DOM mutations / pending scrolls need a `re_render` + notify after
   the hashchange task fires (Codex R3 §310). D5's task-queued event-loop model renders + drains after the
   handlers run in ONE place — do NOT patch each facet ad-hoc pre-flip (the fixes are untestable while boa
   stubs the events, and a per-facet extra `re_render` on the common no-handler path is the ad-hoc edifice
   the model replaces). **Codex R4** surfaced the VM-side half of the same root, also flip-inert:
   `deliver_history_step_events` runs a microtask checkpoint immediately after the synchronous popstate
-  (before the shell's step-15 scroll — §98) and **self-drains** the enqueued hashchange with `drain_tasks`
+  (before the shell's step-16 scroll — §98) and **self-drains** the enqueued hashchange with `drain_tasks`
   inline instead of leaving it for the event-loop pump (§7.4.6.2 step 6.4.5 "queue a global task" — §113),
   which can also pull unrelated already-queued tasks into the nav. Both are the inline-drain approximation
   the memo's own §6.3 flagged; the D5 event-loop model fires popstate SYNC, lets the loop's render step
@@ -767,10 +774,10 @@ if a cluster forms (§6.3); `content/navigation.rs` (563 + the bounded Fragment 
 ## §11 Open questions for `/elidex-plan-review`
 
 - **Q-CLASSIFIER (§4 — headline)**: ratify the spec correction — the URL predicate is
-  `equals-excluding-fragments AND target-fragment-non-null` (navigate step 15 conjuncts 3-4), NOT the
+  `equals-excluding-fragments AND target-fragment-non-null` (navigate step 16 conjuncts 3-4), NOT the
   cluster memo's `fragments-differ`; **removal ⇒ CrossDocument/reload** (real-browser); the existing
   `fragment().is_some()` clause is spec-correct and is **preserved** (5b fixes wiring, not the predicate).
-  The full step-15 gate is factored (§6.3): 2 URL conjuncts (classifier) + `documentResource is null`
+  The full step-16 gate is factored (§6.3): 2 URL conjuncts (classifier) + `documentResource is null`
   (`request.is_none()` defensive guard) + `response is null` (vacuous — no `response` param) + fresh-nav
   (`cursor_op == Push`, excluding reload/traversal). Ratify the **cluster-memo edit** (§4.5) as part of the
   5b landing.
