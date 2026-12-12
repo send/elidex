@@ -20,6 +20,7 @@
 use std::collections::VecDeque;
 
 use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity, TagType};
+use elidex_plugin::DomString;
 
 use crate::reaction::{scrub_entity_reactions, CustomElementReaction};
 use crate::registry::CustomElementRegistry;
@@ -183,11 +184,11 @@ pub fn finalize_success(
         // × observed) nested linear search.
         let observed_set: std::collections::HashSet<&str> =
             observed_attributes.iter().map(String::as_str).collect();
-        let to_enqueue: Vec<(String, String)> = match dom.world().get::<&Attributes>(entity) {
+        let to_enqueue: Vec<(String, DomString)> = match dom.world().get::<&Attributes>(entity) {
             Ok(attrs) => attrs
                 .iter()
                 .filter(|(name, _)| observed_set.contains(*name))
-                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .map(|(name, value)| (name.to_string(), value.clone()))
                 .collect(),
             Err(_) => Vec::new(),
         };

@@ -61,9 +61,10 @@ use crate::subtree_walk::walk_inclusive;
 pub fn collect_open_details_by_name(
     dom: &EcsDom,
     root: Entity,
-    name: &str,
+    name: impl Into<elidex_plugin::DomString>,
     exclude: Entity,
 ) -> Vec<Entity> {
+    let name = name.into();
     if name.is_empty() {
         return Vec::new();
     }
@@ -89,7 +90,7 @@ pub fn collect_open_details_by_name(
         }
         // Byte-for-byte name comparison (NOT ASCII-CI / NOT
         // case-folded).  `name=g` and `name=G` are distinct groups.
-        if attrs.get("name") != Some(name) {
+        if attrs.get("name") != Some(&name) {
             return;
         }
         result.push(entity);

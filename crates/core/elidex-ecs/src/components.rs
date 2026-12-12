@@ -7,42 +7,6 @@ use indexmap::IndexMap;
 
 use elidex_plugin::{DomString, Size, Vector};
 
-/// Generate string-keyed map accessor methods for a struct wrapping an `IndexMap<String, String>`.
-macro_rules! impl_string_map {
-    ($type:ty, $field:ident, $key_label:literal) => {
-        impl $type {
-            #[doc = concat!("Get a ", $key_label, " value by name.")]
-            pub fn get(&self, name: &str) -> Option<&str> {
-                self.$field.get(name).map(String::as_str)
-            }
-
-            #[doc = concat!("Set a ", $key_label, " value. Returns the previous value if present.")]
-            pub fn set(
-                &mut self,
-                name: impl Into<String>,
-                value: impl Into<String>,
-            ) -> Option<String> {
-                self.$field.insert(name.into(), value.into())
-            }
-
-            #[doc = concat!("Remove a ", $key_label, " by name. Returns the removed value if present.")]
-            pub fn remove(&mut self, name: &str) -> Option<String> {
-                self.$field.shift_remove(name)
-            }
-
-            #[doc = concat!("Returns `true` if the ", $key_label, " exists.")]
-            pub fn contains(&self, name: &str) -> bool {
-                self.$field.contains_key(name)
-            }
-
-            #[doc = concat!("Iterate over all ", $key_label, " name-value pairs.")]
-            pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-                self.$field.iter().map(|(k, v)| (k.as_str(), v.as_str()))
-            }
-        }
-    };
-}
-
 /// The HTML tag name of an element (e.g., "div", "span", "a").
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagType(pub String);
@@ -87,12 +51,41 @@ impl Namespace {
 /// requirement that `getAttributeNames()` returns attributes in insertion order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Attributes {
-    map: IndexMap<String, String>,
+    map: IndexMap<String, DomString>,
 }
 
-impl_string_map!(Attributes, map, "attribute");
-
 impl Attributes {
+    /// Borrow the exact attribute value, including isolated UTF-16 units.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&DomString> {
+        self.map.get(name)
+    }
+
+    /// Set an attribute, returning the previous value if present.
+    pub fn set(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<DomString>,
+    ) -> Option<DomString> {
+        self.map.insert(name.into(), value.into())
+    }
+
+    /// Remove an attribute without reordering the remaining entries.
+    pub fn remove(&mut self, name: &str) -> Option<DomString> {
+        self.map.shift_remove(name)
+    }
+
+    /// Whether the attribute exists, including present-empty values.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.map.contains_key(name)
+    }
+
+    /// Iterate over names and exact values in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &DomString)> {
+        self.map.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// Returns the number of attributes.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -393,7 +386,7 @@ pub struct IsModalDialog;
 /// optional argument to `dialog.close(returnValue?)`.  Slot
 /// `#11-tags-T2d-interactive`.
 #[derive(Clone, Debug, Default)]
-pub struct DialogReturnValue(pub String);
+pub struct DialogReturnValue(pub DomString);
 
 /// Per-`<output>` default-value state (HTML §4.10.12).  Stored separately
 /// from the rendered text so that form reset can restore the displayed
@@ -683,7 +676,7 @@ pub struct AttrData {
     /// The attribute's local name.
     pub local_name: String,
     /// The attribute's value.
-    pub value: String,
+    pub value: DomString,
     /// The element that owns this attribute, if any.
     pub owner_element: Option<Entity>,
 }
@@ -718,25 +711,25 @@ pub enum LoadingAttribute {
 #[allow(clippy::struct_excessive_bools)]
 pub struct IframeData {
     /// URL to load (`src` attribute).
-    pub src: Option<String>,
+    pub src: Option<DomString>,
     /// Inline HTML content (`srcdoc` attribute).
-    pub srcdoc: Option<String>,
+    pub srcdoc: Option<DomString>,
     /// Raw sandbox attribute value.
-    pub sandbox: Option<String>,
+    pub sandbox: Option<DomString>,
     /// Iframe width in CSS pixels (HTML attribute, default 300).
     pub width: u32,
     /// Iframe height in CSS pixels (HTML attribute, default 150).
     pub height: u32,
     /// Frame name for targeting (`name` attribute).
-    pub name: Option<String>,
+    pub name: Option<DomString>,
     /// Loading strategy.
     pub loading: LoadingAttribute,
     /// Whether fullscreen is allowed (`allowfullscreen` attribute).
     pub allow_fullscreen: bool,
     /// Referrer policy (`referrerpolicy` attribute).
-    pub referrer_policy: Option<String>,
+    pub referrer_policy: Option<DomString>,
     /// Permissions policy (`allow` attribute).
-    pub allow: Option<String>,
+    pub allow: Option<DomString>,
     /// Whether credentials are suppressed (`credentialless` attribute).
     pub credentialless: bool,
 }
@@ -761,20 +754,23 @@ impl IframeData {
     #[must_use]
     pub fn from_attributes(attrs: &Attributes) -> Self {
         Self {
-            src: attrs.get("src").map(String::from),
-            srcdoc: attrs.get("srcdoc").map(String::from),
-            sandbox: attrs.get("sandbox").map(String::from),
+            src: attrs.get("src").cloned(),
+            srcdoc: attrs.get("srcdoc").cloned(),
+            sandbox: attrs.get("sandbox").cloned(),
             width: attrs
                 .get("width")
+                .and_then(DomString::as_scalar)
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(300),
             height: attrs
                 .get("height")
+                .and_then(DomString::as_scalar)
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(150),
-            name: attrs.get("name").map(String::from),
+            name: attrs.get("name").cloned(),
             loading: if attrs
                 .get("loading")
+                .and_then(DomString::as_scalar)
                 .is_some_and(|v| v.eq_ignore_ascii_case("lazy"))
             {
                 LoadingAttribute::Lazy
@@ -782,8 +778,8 @@ impl IframeData {
                 LoadingAttribute::Eager
             },
             allow_fullscreen: attrs.contains("allowfullscreen"),
-            referrer_policy: attrs.get("referrerpolicy").map(String::from),
-            allow: attrs.get("allow").map(String::from),
+            referrer_policy: attrs.get("referrerpolicy").cloned(),
+            allow: attrs.get("allow").cloned(),
             credentialless: attrs.contains("credentialless"),
         }
     }

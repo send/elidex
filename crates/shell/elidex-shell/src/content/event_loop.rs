@@ -775,8 +775,8 @@ fn duplicate_visibility_input_fires_only_on_change() {
     let dom = &state.pipeline.dom;
     let log = dom.find_by_id(state.pipeline.document, "log").unwrap();
     assert_eq!(
-        dom.get_attribute(log, "events").as_deref(),
-        Some("hiddenvisible")
+        dom.get_attribute(log, "events"),
+        Some("hiddenvisible".into())
     );
 }
 
@@ -803,7 +803,7 @@ fn hidden_document_does_not_drain_events() {
         .unwrap();
     assert!(pump_turn(&mut state, &mut frame).is_continue());
     assert_eq!(
-        state.pipeline.dom.get_attribute(x, "delivery").as_deref(),
-        Some("visible")
+        state.pipeline.dom.get_attribute(x, "delivery"),
+        Some("visible".into())
     );
 }

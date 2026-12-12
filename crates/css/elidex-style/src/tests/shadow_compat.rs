@@ -649,8 +649,8 @@ fn generated_slot_content_preserves_prepared_assignment_between_style_reads() {
         for i in 0..n {
             let slot = dom.create_element_ownerless_fixture("slot", Attributes::default());
             let member = dom.create_element_ownerless_fixture("p", Attributes::default());
-            dom.set_attribute(slot, "name", &i.to_string());
-            dom.set_attribute(member, "slot", &i.to_string());
+            dom.set_attribute(slot, "name", i.to_string());
+            dom.set_attribute(member, "slot", i.to_string());
             assert!(dom.append_child(root, slot));
             assert!(dom.append_child(host, member));
             members.push((slot, member));

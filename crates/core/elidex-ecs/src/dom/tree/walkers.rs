@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use super::super::{CloneScope, EcsDom, MAX_ANCESTOR_DEPTH};
 use crate::components::{Attributes, NodeKind, ShadowRoot};
+use elidex_plugin::DomString;
 use hecs::Entity;
 
 /// Whether [`EcsDom::for_each_uncapped_shadow_inclusive`] enters a
@@ -495,11 +496,12 @@ impl EcsDom {
     /// `id`.  Searches in document order (pre-order DFS) and returns on
     /// first match — WHATWG DOM §4.2.4.
     #[must_use]
-    pub fn find_by_id(&self, root: Entity, id: &str) -> Option<Entity> {
+    pub fn find_by_id(&self, root: Entity, id: impl Into<DomString>) -> Option<Entity> {
+        let id = id.into();
         let mut result = None;
         self.traverse_descendants(root, |entity| {
             if let Ok(attrs) = self.world().get::<&Attributes>(entity) {
-                if attrs.get("id") == Some(id) {
+                if attrs.get("id") == Some(&id) {
                     result = Some(entity);
                     return false;
                 }

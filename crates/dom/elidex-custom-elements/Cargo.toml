@@ -12,6 +12,7 @@ categories = ["web-programming"]
 
 [dependencies]
 elidex-ecs.workspace = true
+elidex-plugin.workspace = true
 # `collect_upgrade_candidates` queries the hecs world directly so the
 # define()-time candidate walk covers detached entities — the per-entity
 # `CustomElementState` component is the only "awaiting upgrade" record.

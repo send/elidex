@@ -239,7 +239,7 @@ pub(super) fn populate_form_data_from_form(
     let fd_entries: Vec<FormDataEntry> = raw_entries
         .into_iter()
         .map(|e| FormDataEntry {
-            name: ctx.vm.strings.intern(&e.name),
+            name: ctx.vm.strings.intern(&e.name.to_scalar()),
             value: FormDataValue::String(ctx.vm.strings.intern(&e.value.to_scalar())),
             filename: None,
         })

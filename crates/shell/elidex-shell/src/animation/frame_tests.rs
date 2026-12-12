@@ -256,10 +256,7 @@ fn idle_time_midpoint_publication_and_reentry_share_the_document_clock() {
     assert!(p.advance_animation_frame(origin + Duration::from_millis(3500)));
     assert!(p.advance_animation_frame(frame));
     eval(&mut p, "var t=document.getElementById('t'); var trace=t.getAttribute('trace'); if(trace!=='si') throw Error(trace); new MutationObserver(records=>{document.body.setAttribute('operations',records.map(r=>r.attributeName).join(','))}).observe(t,{attributes:true,attributeFilter:['data-first','title']}); t.setAttribute('data-first','1'); t.setAttribute('title','sample'); if(t.getAttribute('title')!=='sample') throw Error('not synchronous');");
-    assert_eq!(
-        p.dom.get_attribute(target, "title").as_deref(),
-        Some("sample")
-    );
+    assert_eq!(p.dom.get_attribute(target, "title"), Some("sample".into()));
     re_render(&mut p);
     let instance = p
         .dom
@@ -568,7 +565,7 @@ fn detached_transition_cancels_once_and_reinsertion_retains_the_full_id() {
     assert!(p.dom.world().get::<&ActiveAnimations>(x).is_err());
     p.advance_animation_frame(origin + Duration::from_secs(2));
     assert_eq!(frames(&p).len(), 1);
-    assert_eq!(p.dom.get_attribute(x, "cancel").as_deref(), Some("0.5"));
+    assert_eq!(p.dom.get_attribute(x, "cancel"), Some("0.5".into()));
     assert!(p.dom.append_child(parent, x));
     assert!(p.dom.destroy_entity(x));
     p.advance_animation_frame(origin + Duration::from_secs(3));
@@ -633,7 +630,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
         "checkpoint cancellation and end reach the frame consumer"
     );
     let t = p.dom.query_by_tag("main")[0];
-    assert_eq!(p.dom.get_attribute(t, "ended").as_deref(), Some("1"));
+    assert_eq!(p.dom.get_attribute(t, "ended"), Some("1".into()));
     assert!(!p.advance_animation_frame(end));
     assert!(p.advance_animation_frame(end + Duration::from_millis(10)));
     let next = frames(&p);

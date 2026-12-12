@@ -120,12 +120,12 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             new_value,
         } => {
             let name_sid = ctx.vm.strings.intern(&name);
-            let old_val = old_value
-                .as_deref()
-                .map_or(JsValue::Null, |v| JsValue::String(ctx.vm.strings.intern(v)));
-            let new_val = new_value
-                .as_deref()
-                .map_or(JsValue::Null, |v| JsValue::String(ctx.vm.strings.intern(v)));
+            let old_val = old_value.as_ref().map_or(JsValue::Null, |v| {
+                JsValue::String(ctx.vm.strings.intern_dom(v))
+            });
+            let new_val = new_value.as_ref().map_or(JsValue::Null, |v| {
+                JsValue::String(ctx.vm.strings.intern_dom(v))
+            });
             let args = [JsValue::String(name_sid), old_val, new_val, JsValue::Null];
             let cb_sid = ctx.vm.well_known.attribute_changed_callback;
             invoke_callback(&mut ctx, entity, cb_sid, &args);

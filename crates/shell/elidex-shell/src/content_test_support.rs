@@ -295,7 +295,7 @@ pub(super) fn probe_attr(pipeline: &crate::PipelineResult, id: &str, attr: &str)
             .dom
             .world()
             .get::<&elidex_ecs::Attributes>(e)
-            .is_ok_and(|a| a.get("id") == Some(id))
+            .is_ok_and(|a| a.get("id").is_some_and(|v| v == id))
     })?;
     read_attr(pipeline, entity, attr)
 }
@@ -311,7 +311,10 @@ fn read_attr(
         .world()
         .get::<&elidex_ecs::Attributes>(entity)
         .ok()
-        .and_then(|a| a.get(attr).map(str::to_owned))
+        .and_then(|a| {
+            a.get(attr)
+                .map(|v| v.as_scalar().expect("scalar attribute fixture").to_owned())
+        })
 }
 
 /// The loaded entry for the single iframe, which must be in-process.

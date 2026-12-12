@@ -190,7 +190,8 @@ fn resolve_pseudo_content(dom: &EcsDom, entity: Entity, state: &CounterState) ->
                 if let Some(orig) = originating {
                     if let Ok(attrs) = dom.world().get::<&Attributes>(orig) {
                         if let Some(val) = attrs.get(name) {
-                            result.push_str(val);
+                            // Generated display text is a scalar rendering boundary.
+                            result.push_str(&val.to_scalar());
                         }
                     }
                 }

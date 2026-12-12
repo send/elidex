@@ -319,8 +319,8 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
     // single-derivation-chain routing held, the engine's bound-pointer mutations
     // landed in THIS `dom`.
     assert_eq!(
-        dom.get_attribute(target, "data-fired").as_deref(),
-        Some("yes"),
+        dom.get_attribute(target, "data-fired"),
+        Some("yes".into()),
         "listener's setAttribute must be visible in the shared EcsDom"
     );
     assert_eq!(

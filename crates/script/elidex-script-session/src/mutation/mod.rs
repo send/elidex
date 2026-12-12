@@ -70,7 +70,7 @@ pub enum Mutation {
         /// Attribute name.
         name: String,
         /// Attribute value.
-        value: String,
+        value: DomString,
     },
     /// Remove an attribute from an element.
     RemoveAttribute {
@@ -216,7 +216,7 @@ pub fn apply_mutation(mutation: &Mutation, dom: &mut EcsDom) -> Vec<MutationReco
             entity,
             name,
             value,
-        } => apply_set_attribute(dom, *entity, name, value)
+        } => apply_set_attribute(dom, *entity, name, value.clone())
             .into_iter()
             .collect(),
         Mutation::RemoveAttribute { entity, name } => apply_remove_attribute(dom, *entity, name)
@@ -272,10 +272,14 @@ pub fn character_data_record(target: Entity, old_value: DomString) -> MutationRe
 /// §4.3.2 exposes only to observers with `attributeOldValue:true`.
 /// `attributeNamespace` is parked (`#11-mutation-observer-extras`): this slice
 /// records the namespace-less shape.
-pub fn attribute_record(target: Entity, name: String, old_value: Option<String>) -> MutationRecord {
+pub fn attribute_record(
+    target: Entity,
+    name: String,
+    old_value: Option<DomString>,
+) -> MutationRecord {
     MutationRecord {
         attribute_name: Some(name),
-        old_value: old_value.map(DomString::from),
+        old_value,
         ..empty_record(MutationKind::Attribute, target)
     }
 }
@@ -315,7 +319,7 @@ pub fn apply_set_attribute(
     dom: &mut EcsDom,
     entity: Entity,
     name: &str,
-    value: &str,
+    value: impl Into<DomString>,
 ) -> Option<MutationRecord> {
     let write = dom.set_attribute(entity, name, value);
     if !write.did_set {

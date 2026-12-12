@@ -18,7 +18,15 @@ pub(crate) enum Transport {
 
 impl Transport {
     pub(crate) fn prepare(input: Markup<'_>) -> (Self, Cow<'_, str>) {
+        Self::prepare_with_context(input, false)
+    }
+
+    pub(crate) fn prepare_with_context(
+        input: Markup<'_>,
+        escape_context: bool,
+    ) -> (Self, Cow<'_, str>) {
         match input {
+            Markup::Scalar(s) if escape_context => (Self::Escaped, Self::Escaped.context(s)),
             Markup::Scalar(s) => (Self::Scalar, Cow::Borrowed(s)),
             Markup::Units(s) => (Self::Escaped, Cow::Owned(encode(s.units()))),
         }
@@ -29,6 +37,15 @@ impl Transport {
             Cow::Owned(encode(s.encode_utf16()))
         } else {
             Cow::Borrowed(s)
+        }
+    }
+
+    pub(crate) fn context_value(self, value: &DomString) -> Cow<'_, str> {
+        if let Some(s) = value.as_scalar() {
+            self.context(s)
+        } else {
+            debug_assert!(self == Self::Escaped);
+            Cow::Owned(encode(value.units()))
         }
     }
 

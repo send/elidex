@@ -74,6 +74,41 @@ fn get_set_attribute() {
 }
 
 #[test]
+fn attribute_value_preserves_code_units() {
+    let (mut dom, parent, _, mut session) = setup();
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for units in [
+        vec![0xd800],
+        vec![0xfffd],
+        vec![0xdc00],
+        vec![0xd800, 0x26, 0x22, 0xa0, 0xdc00, 0xd83d, 0xde00, 0xfffd, 0],
+    ] {
+        let value = JsValue::String(elidex_plugin::DomString::from_units(units));
+        SetAttribute
+            .invoke(
+                parent,
+                &[JsValue::String("data-x".into()), value.clone()],
+                &mut session,
+                &mut dom,
+            )
+            .unwrap();
+        expected.push(value);
+        actual.push(
+            GetAttribute
+                .invoke(
+                    parent,
+                    &[JsValue::String("data-x".into())],
+                    &mut session,
+                    &mut dom,
+                )
+                .unwrap(),
+        );
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn get_attribute_missing() {
     let (mut dom, parent, _, mut session) = setup();
     let handler = GetAttribute;

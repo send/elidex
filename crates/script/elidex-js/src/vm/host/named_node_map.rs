@@ -354,11 +354,9 @@ fn native_nnm_set_named_item(
         Some((dom, strings)) => {
             let name_str = strings.get_utf8(qname);
             let value = if let Some(snapshot_sid) = source_detached {
-                strings.get_utf8(snapshot_sid)
+                strings.dom_string(snapshot_sid)
             } else {
-                dom.with_attribute(source_owner, &name_str, |v| {
-                    v.map(str::to_owned).unwrap_or_default()
-                })
+                dom.with_attribute(source_owner, &name_str, |v| v.cloned().unwrap_or_default())
             };
             let prev_sid = dom.with_attribute(owner, &name_str, |v| {
                 v.map(|s| strings.intern_or_alias(empty, s))
@@ -402,7 +400,7 @@ fn native_nnm_set_named_item(
     // record / append = ONE record), mirroring `attr_set`. The Attr's
     // verbatim qualified name is used (NO resolver — node-identity op, §4.2).
     // `commit_notify_records` binds the push to its drain (I9).
-    let record = apply_set_attribute(host.dom(), owner, &name_str, &value);
+    let record = apply_set_attribute(host.dom(), owner, &name_str, value);
     ctx.vm.commit_notify_records(record.into_iter().collect());
     // Mirrors `Element.setAttributeNode`: same-element source
     // (whether live or detached via a prior

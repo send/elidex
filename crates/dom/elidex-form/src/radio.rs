@@ -39,7 +39,7 @@ pub(crate) fn resolve_form_owner(dom: &EcsDom, entity: Entity) -> Option<Entity>
 /// content attribute.
 ///
 /// Tree order / same-tree scoping → `#11-form-owner-ecs-component`.
-fn find_form_by_id(dom: &EcsDom, id: &str) -> Option<Entity> {
+fn find_form_by_id(dom: &EcsDom, id: &elidex_plugin::DomString) -> Option<Entity> {
     if id.is_empty() {
         return None;
     }
@@ -301,7 +301,7 @@ mod tests {
         let mut state = FormControlState::default();
         state.kind = FormControlKind::Radio;
         state.checked = checked;
-        state.name = "g".to_string();
+        state.name = "g".into();
         state
     }
 

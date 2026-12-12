@@ -230,9 +230,9 @@ fn native_option_get_label(
     let attr_present = ctx.host().dom().has_attribute(entity, "label");
     if attr_present {
         let sid = match ctx.dom_and_strings_if_bound() {
-            Some((dom, strings)) => {
-                dom.with_attribute(entity, "label", |v| v.map_or(empty, |s| strings.intern(s)))
-            }
+            Some((dom, strings)) => dom.with_attribute(entity, "label", |v| {
+                v.map_or(empty, |s| strings.intern_dom(s))
+            }),
             None => empty,
         };
         return Ok(JsValue::String(sid));
@@ -251,8 +251,8 @@ fn native_option_set_label(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "label", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "label", s);
     Ok(JsValue::Undefined)
 }
 
@@ -268,9 +268,9 @@ fn native_option_get_value(
     let attr_present = ctx.host().dom().has_attribute(entity, "value");
     if attr_present {
         let sid = match ctx.dom_and_strings_if_bound() {
-            Some((dom, strings)) => {
-                dom.with_attribute(entity, "value", |v| v.map_or(empty, |s| strings.intern(s)))
-            }
+            Some((dom, strings)) => dom.with_attribute(entity, "value", |v| {
+                v.map_or(empty, |s| strings.intern_dom(s))
+            }),
             None => empty,
         };
         return Ok(JsValue::String(sid));
@@ -289,8 +289,8 @@ fn native_option_set_value(
     };
     let val = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    super::element_attrs::attr_set(ctx, entity, "value", &s);
+    let s = ctx.vm.strings.dom_string(sid);
+    super::element_attrs::attr_set(ctx, entity, "value", s);
     Ok(JsValue::Undefined)
 }
 

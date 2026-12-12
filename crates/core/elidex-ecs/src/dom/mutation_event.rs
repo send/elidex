@@ -40,6 +40,7 @@
 //! past the dispatch call. Borrows are released when
 //! the chokepoint that fired the event returns.
 
+use elidex_plugin::DomString;
 use hecs::Entity;
 
 use crate::EcsDom;
@@ -375,8 +376,8 @@ pub enum MutationEvent<'a> {
     AttributeChange {
         node: Entity,
         name: &'a str,
-        old_value: Option<&'a str>,
-        new_value: Option<&'a str>,
+        old_value: Option<&'a DomString>,
+        new_value: Option<&'a DomString>,
     },
 
     /// A "clone a node" call completed: `root` and its `scope` were created.

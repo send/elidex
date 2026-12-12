@@ -54,12 +54,55 @@ pub(super) fn native_element_get_tag_name(
     }
 }
 
+/// HTML §2.6.1 and Web IDL §3.2.12. Only USVString reflectors replace
+/// isolated surrogates, on the IDL side of both reads and writes. Ordinary
+/// getAttribute/setAttribute and DOMString reflectors retain every unit.
+macro_rules! usv_string_attr {
+    ($receiver:ident, $get:ident, $set:ident, $attr:literal, $label:literal) => {
+        fn $get(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, super::super::value::VmError> {
+            let empty = ctx.vm.well_known.empty;
+            let Some(entity) = $receiver(ctx, this, $label)? else {
+                return Ok(JsValue::String(empty));
+            };
+            let Some((dom, strings)) = ctx.dom_and_strings_if_bound() else {
+                return Ok(JsValue::String(empty));
+            };
+            let sid = dom.with_attribute(entity, $attr, |v| {
+                v.map_or(empty, |s| strings.intern(&s.to_scalar()))
+            });
+            Ok(JsValue::String(sid))
+        }
+
+        fn $set(
+            ctx: &mut NativeContext<'_>,
+            this: JsValue,
+            args: &[JsValue],
+        ) -> Result<JsValue, super::super::value::VmError> {
+            let Some(entity) = $receiver(ctx, this, $label)? else {
+                return Ok(JsValue::Undefined);
+            };
+            let value = super::dom_bridge::coerce_first_arg_to_string(ctx, args)?;
+            super::element_attrs::attr_set(ctx, entity, $attr, value);
+            Ok(JsValue::Undefined)
+        }
+    };
+}
+pub(super) use usv_string_attr;
+
 /// Read attribute `name` on `entity` as a String, or `None` if absent.
 ///
 /// Thin shim around [`elidex_ecs::EcsDom::get_attribute`]; retained here
 /// to keep call sites terse and to enforce the `NativeContext` borrow
 /// discipline.
-pub(super) fn attr_get(ctx: &mut NativeContext<'_>, entity: Entity, name: &str) -> Option<String> {
+pub(super) fn attr_get(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    name: &str,
+) -> Option<elidex_plugin::DomString> {
     ctx.host().dom().get_attribute(entity, name)
 }
 
@@ -98,7 +141,7 @@ pub(super) fn enumerated_attr_reflect(
 ) -> super::super::value::StringId {
     let raw = attr_get(ctx, entity, attr);
     let canonical = elidex_dom_api::element::enumerated_reflect::canonicalize_enumerated_attr(
-        raw.as_deref(),
+        raw.as_ref().and_then(elidex_plugin::DomString::as_scalar),
         valid,
         default,
         default,
@@ -118,7 +161,7 @@ pub(super) fn attr_set(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     name: &str,
-    value: &str,
+    value: impl Into<elidex_plugin::DomString>,
 ) -> bool {
     let record = ctx
         .host_if_bound()
@@ -527,11 +570,9 @@ pub(super) fn native_element_set_attribute_node(
         Some((dom, strings)) => {
             let name_str = strings.get_utf8(qname_sid);
             let new_value = if let Some(snapshot_sid) = source_detached {
-                strings.get_utf8(snapshot_sid)
+                strings.dom_string(snapshot_sid)
             } else {
-                dom.with_attribute(source_owner, &name_str, |v| {
-                    v.map(str::to_owned).unwrap_or_default()
-                })
+                dom.with_attribute(source_owner, &name_str, |v| v.cloned().unwrap_or_default())
             };
             let prev_sid = dom.with_attribute(entity, &name_str, |v| {
                 v.map(|s| strings.intern_or_alias(empty, s))
@@ -575,7 +616,7 @@ pub(super) fn native_element_set_attribute_node(
     // mirroring `attr_set`. The Attr's verbatim qualified name is used (NO
     // resolver — node-identity op, §4.2). `commit_notify_records` binds the
     // push to its drain (I9).
-    let record = apply_set_attribute(host.dom(), entity, &name_str, &new_value);
+    let record = apply_set_attribute(host.dom(), entity, &name_str, new_value);
     ctx.vm.commit_notify_records(record.into_iter().collect());
     // Sync the identity cache for `(entity, qname_sid)`:
     // - Same-element source (`source_owner == entity`), whether live
@@ -790,7 +831,7 @@ pub(super) fn reflected_string_get(
     if val.is_empty() {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
-    let sid = ctx.vm.strings.intern(&val);
+    let sid = ctx.vm.strings.intern_dom(&val);
     Ok(JsValue::String(sid))
 }
 
@@ -804,8 +845,9 @@ pub(super) fn reflected_string_set(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
-    let value = coerce_first_arg_to_string(ctx, args)?;
-    attr_set(ctx, entity, attr_name, &value);
+    let sid = coerce_first_arg_to_string_id(ctx, args)?;
+    let value = ctx.vm.strings.dom_string(sid);
+    attr_set(ctx, entity, attr_name, value);
     Ok(JsValue::Undefined)
 }
 

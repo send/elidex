@@ -12,8 +12,8 @@ fn shallow_clone_has_an_independent_attribute_list() {
         .clone_node_shallow(src, dom.node_document_for_new_nodes(src))
         .unwrap();
     assert!(dom.set_attribute(src, "id", "changed").did_set);
-    assert_eq!(dom.get_attribute(dst, "id"), Some("hero".to_owned()));
-    assert_eq!(dom.get_attribute(dst, "class"), Some("big".to_owned()));
+    assert_eq!(dom.get_attribute(dst, "id"), Some("hero".into()));
+    assert_eq!(dom.get_attribute(dst, "class"), Some("big".into()));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn clone_subtree_deep_copies_children_order() {
         .expect("clone_subtree");
     let kids = dom.children(clone);
     assert_eq!(kids.len(), 3);
-    let values: Vec<String> = kids
+    let values: Vec<_> = kids
         .iter()
         .map(|&e| dom.get_attribute(e, "data").expect("cloned attr"))
         .collect();

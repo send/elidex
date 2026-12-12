@@ -110,17 +110,9 @@ fn base_set_href(
     let Some(entity) = require_base_receiver(ctx, this, "href")? else {
         return Ok(JsValue::Undefined);
     };
-    let value_sid = coerce_first_arg_to_string_id(ctx, args)?;
-    if ctx.host_if_bound().is_none() {
-        return Ok(JsValue::Undefined);
-    }
-    let attr_sid = ctx.vm.strings.intern("href");
-    invoke_dom_api(
-        ctx,
-        "setAttribute",
-        entity,
-        &[JsValue::String(attr_sid), JsValue::String(value_sid)],
-    )
+    let value = super::dom_bridge::coerce_first_arg_to_string(ctx, args)?;
+    super::element_attrs::attr_set(ctx, entity, "href", value);
+    Ok(JsValue::Undefined)
 }
 
 fn base_get_target(

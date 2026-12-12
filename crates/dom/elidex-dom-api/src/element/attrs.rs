@@ -9,7 +9,9 @@ use elidex_script_session::{
 };
 
 use super::tree::validate_attribute_name;
-use crate::util::{require_attrs, require_live_element, require_string_arg};
+use crate::util::{
+    require_attrs, require_dom_string_arg, require_live_element, require_string_arg,
+};
 
 // hasAttribute (§7i)
 // ---------------------------------------------------------------------------
@@ -175,7 +177,7 @@ impl DomApiHandler for GetClassName {
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
         Ok(JsValue::String(
-            attrs.get("class").unwrap_or("").to_string().into(),
+            attrs.get("class").cloned().unwrap_or_default(),
         ))
     }
 }
@@ -195,7 +197,7 @@ impl DomApiHandler for SetClassName {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let value = require_string_arg(args, 0)?;
+        let value = require_dom_string_arg(args, 0)?;
         // Route through the canonical `EcsDom::set_attribute` chokepoint (not a
         // direct `Attributes` write) so the write bumps `rev_version` AND
         // dispatches `MutationEvent::AttributeChange` (DOM §4.9 "handle
@@ -205,7 +207,7 @@ impl DomApiHandler for SetClassName {
         // the chokepoint's silent-`false` return would otherwise drop (mirrors
         // `ToggleAttribute`).
         require_live_element(dom, this)?;
-        dom.set_attribute(this, "class", &value);
+        dom.set_attribute(this, "class", value);
         Ok(JsValue::Undefined)
     }
 }
@@ -231,7 +233,7 @@ impl DomApiHandler for GetId {
     ) -> Result<JsValue, DomApiError> {
         let attrs = require_attrs(this, dom)?;
         Ok(JsValue::String(
-            attrs.get("id").unwrap_or("").to_string().into(),
+            attrs.get("id").cloned().unwrap_or_default(),
         ))
     }
 }
@@ -251,11 +253,11 @@ impl DomApiHandler for SetId {
         _session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
-        let value = require_string_arg(args, 0)?;
+        let value = require_dom_string_arg(args, 0)?;
         // Chokepoint-route (see `SetClassName`): fires `MutationEvent` + bumps
         // `rev_version`; `require_live_element` keeps the dead-receiver error.
         require_live_element(dom, this)?;
-        dom.set_attribute(this, "id", &value);
+        dom.set_attribute(this, "id", value);
         Ok(JsValue::Undefined)
     }
 }
@@ -364,7 +366,7 @@ impl DomApiHandler for DatasetGet {
         let attr_name = camel_to_data_attr(&key);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(&attr_name) {
-            Some(val) => Ok(JsValue::String(val.to_string().into())),
+            Some(val) => Ok(JsValue::String(val.clone())),
             None => Ok(JsValue::Undefined),
         }
     }
@@ -386,7 +388,7 @@ impl DomApiHandler for DatasetSet {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let key = require_string_arg(args, 0)?;
-        let value = require_string_arg(args, 1)?;
+        let value = require_dom_string_arg(args, 1)?;
         // HTML §3.2.6.6 DOMStringMap setter step 1: a `-` followed by an
         // ASCII lower alpha in the property name is a `SyntaxError` (no
         // valid round-tripping `data-*` form exists).
@@ -417,7 +419,7 @@ impl DomApiHandler for DatasetSet {
         // records on a landed write; push only — `invoke_dom_api` drains
         // (Phase 2.5).
         require_live_element(dom, this)?;
-        if let Some(record) = apply_set_attribute(dom, this, &attr_name, &value) {
+        if let Some(record) = apply_set_attribute(dom, this, &attr_name, value) {
             session.push_notify_record(record);
         }
         Ok(JsValue::Undefined)
