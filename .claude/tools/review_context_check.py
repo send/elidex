@@ -24,7 +24,7 @@ PM's slot tool (`--slot-tool` or $ELIDEX_SLOT_TOOL; unset => the slot section is
 
 Every section prints what it examined, so an empty run is distinguishable from a clean one.
 
-AI-guard: from <incidents: review-dedup proposal d-1 (PM 1771 d / PM 1777)>; review on 2027-03-09.
+AI-guard: from <incidents: none — a token-cost aid, not a guard against a recorded mistake (PM 1771: each review agent re-did Axis 5's mechanical counts; d-1 of PM 1771 d / PM 1777)>; review on 2027-03-09.
 Tier (PM 1662/1665): (3) -- an AI-side review aid; a wrong answer cannot hide an engine defect, and exit 2
 sends the check back to the agent.
 Stated limit: `is_slot` / `parse_added` mirror $PMD/tools/slot_homing_check.py and CI cannot see the PM

@@ -2,7 +2,7 @@
 (the "origin" is a local bare repo), and the PM's slot tool is a scripted stand-in. Kept: per check, a positive
 control (the thing is listed) and a negative control (the near miss is not), and exit 2 when a check cannot run.
 Tier (PM 1662/1665): (3) -- an AI-side review aid; a wrong answer cannot hide an engine defect (exit 2 sends the check back to the agent).
-AI-guard: from <incidents: review-dedup proposal d-1 (PM 1771 d / PM 1777)>; review on 2027-03-09.
+AI-guard: from <incidents: none — a token-cost aid, not a guard against a recorded mistake (PM 1771: each review agent re-did Axis 5's mechanical counts; d-1 of PM 1771 d / PM 1777)>; review on 2027-03-09.
 """
 import importlib.util
 import os
