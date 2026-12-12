@@ -1,4 +1,4 @@
-//! HTML §4.10.5 "When an input element's type attribute changes state"
+//! HTML §4.10.5 "update an input element's type"
 //! **steps 1–3** — the value-mode value migration driven from the
 //! reconciler `type`-arm.
 //!
@@ -11,7 +11,7 @@ use elidex_ecs::{EcsDom, Entity};
 
 use crate::{FormControlKind, FormControlState, ValueMode};
 
-/// HTML §4.10.5 "When an input element's type attribute changes state"
+/// HTML §4.10.5 "update an input element's type"
 /// **steps 1–3** migrate the value between modes. Step 6 invokes the new
 /// state's value sanitization algorithm if it defines one. Steps 7–9 handle
 /// the cursor and selection direction when `setRangeText()` becomes applicable
@@ -75,9 +75,9 @@ pub(crate) fn apply_type_change_value_migration(
     // + the step-1 branch above exclude `old_mode == Value` here, so the
     // spec's "previous … in any mode other than the value mode" holds.)
     if new_mode == ValueMode::Value {
-        // §4.10.5 step 2: "set the value of the element to the value of the
-        // value content attribute, if there is one, or the empty string
-        // otherwise."  Read the ACTUAL `value` content attribute straight
+        // HTML §4.10.5 step 2 takes the new value from the `value` content
+        // attribute, using the empty string when absent, and clears the dirty
+        // value flag. Read the ACTUAL `value` content attribute straight
         // from `Attributes` — NOT `FormControlState::default_value`.  The
         // mirror is maintained by the `FormControlReconciler` `value`-arm,
         // but the buffered-mutation flush path (`SessionCore::flush` →
