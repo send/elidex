@@ -113,7 +113,8 @@ address-bar focus guard.
   Pre-existing (today's single drain + reinstatement tail
   exhibits the identical drop); this plan does not change the behavior. Owner: the umbrella
   `#11-session-history-task-queue-model`'s queue substrate (traversable-scoping).
-- The §7.4.2.2-step-19 suppression divergence (`#11-nav-supersede-window-vs-ongoing-navigation`) and the
+- The enqueue-time suppression divergence (§7.4.2.2 step 20, corrected 2026-12-13 in §4.6,
+  `#11-nav-supersede-window-vs-ongoing-navigation`) and the
   applied/shipped conflation (`#11-nav-applied-shipped-decouple`) — both pre-existing, both untouched.
 - **Non-drain cursor-mover routing.** Whether chrome Back/Forward, Alt+←/→, the address bar, and Reload
   should route through the coordinator (or drain staged residue before moving the cursor) is the umbrella's
@@ -282,7 +283,7 @@ the tool: `#event-loop-processing-model`, `#navigate-non-frag-sync`, `#reloading
 | WHATWG HTML §7.4.1.3 Centralized modifications of session history | *append session history synchronous navigation steps* (+ its note: sync-nav steps are **tagged** in the algorithm set so they can conditionally "jump the queue") | the definitional home of both the append §7.4.4 step 13 performs and the tagging the fenced slot is named for | **FENCED OUT** for the tagging — `#11-sync-navigation-steps-queue-tagging`; the append itself is what §7.4.4 step 13 does, consumed by Phase 1b | ✗ (deliberate — tagging fenced) | yes |
 | WHATWG HTML §7.4.2.3.3 Fragment navigations | *finalize a same-document navigation* step 5.1 ("Clear the forward session history of traversable") | the spec image of `push_entry`'s `entries.truncate(current_index + 1)` — the §1 severity claim and the §6 `[base, /a, /from-popstate]` flip | `NavigationController::push` / `push_same_document` | ✓ | yes (`pushState`, fragment nav) |
 | WHATWG HTML §7.4.2.3.3 Fragment navigations | *finalize a same-document navigation* step 2 ("If targetNavigable's active session history entry is not targetEntry, then return") | the race guard a late-running staged step hits — quoted by §4.5 (c) for the dropped-residue argument and by §4.6 for the cross-iteration cancel question | no in-tree image (elidex's FIFO is runtime-scoped) — part of the queue-substrate fence | ✗ (deliberate) | yes |
-| WHATWG HTML §7.4.2.2 Beginning navigation | *navigate* step 19 (ongoing navigation == "traversal") | **FENCED OUT** — enqueue-time suppression divergence | `#11-nav-supersede-window-vs-ongoing-navigation` | ✗ (pre-existing) | yes (`location.*`) |
+| WHATWG HTML §7.4.2.2 Beginning navigation | *navigate* step 20 checks whether ongoing navigation is "traversal" (see §4.6 correction) | **FENCED OUT** — enqueue-time suppression divergence | `#11-nav-supersede-window-vs-ongoing-navigation` | ✗ (pre-existing) | yes (`location.*`) |
 
 **Breadth**: K=1 spec; tool section count = 7; **M = 16 manually-expanded data rows** (the table directly
 above) → single-PR scope (below the K≥4 / M≥20 split-recommended threshold; the tool's own verdict on the
@@ -709,18 +710,25 @@ arrives at iteration N+1's Phase 1c with an empty queue: never suppressed, never
 never reachable by either cancel. It applies against the cursor the turn's later traversals moved to.
 Concretely: `[base, /a, /b]` at `/b`, handler runs `history.back(); history.back();`, the first
 `popstate` sets `location.href = '/checkout'` — the navigation fires, resolved against `base`, and its
-push truncates the forward entries. §7.4.2.2 *Beginning navigation* step 19 would drop it (the assign ran
-inside *apply the history step*, where *ongoing navigation* is "traversal").
+push truncates the forward entries.
 
-**Disposition: fenced, not fixed here.** It is the mirror image of the divergence
-`#11-nav-supersede-window-vs-ongoing-navigation` already owns — elidex's window is a strict SUPERSET of
-the spec's for a navigation issued *before* the apply (which is why the reinstatement tail exists) and a
-strict SUBSET for one issued *during* it. Closing the subset side needs a turn-scoped "a traversal
-applied this turn" fact, i.e. exactly the drive-schedule state §4.3/R4 deliberately does not mint, so it
-is that slot's, not this slice's. **What this slice does change is the timing**: `origin/main`'s later
-drive applies the same request against the same moved cursor, so the outcome is pre-existing — but the
-loop makes it land promptly and predictably rather than whenever a drive is next reached. Recorded on
-`reinstate_deferred_navigation`'s contract in-tree, and added to the slot's body at landing.
+**Correction (2026-12-13, after #1023).** The original v3 analysis assumed the first
+same-document traversal would block the handler's assignment. HTML §7.4.6.1
+[*apply the history step*](https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step)
+sets ongoing navigation to "traversal" at step 8.4. On the same-document path, step 14.11.1
+clears it **before** step 14.11.2 queues the task that updates the document (steps 14.13.3–4).
+When §7.4.6.2 [step 7.4.3](https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-document-for-history-step-application)
+fires `popstate`, that traversal no longer blocks the assignment under §7.4.2.2
+[*navigate* step 20](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate).
+This example establishes neither a shorter suppression window in elidex nor a need to remember
+every traversal for the rest of the turn. It does not predict the final outcome of the second back.
+
+**Disposition.** The separate enqueue-time issue remains open under
+`#11-nav-supersede-window-vs-ongoing-navigation`. Phase 1c can suppress a request while a
+traversal is still queued, before step 8.4 sets the flag. The timing observation for #504
+still holds. Before the change, the staged request depended on a later drive. The loop
+processes it in the next iteration of the same turn in this example. See
+`reinstate_deferred_navigation` in `crates/shell/elidex-shell/src/app/drain_host/mod.rs`.
 
 ### 4.7 Premise 5, restated for a site-driven loop
 
@@ -1020,11 +1028,10 @@ those turns — the early returns delay *draining*, which v3 does not bound at a
   introduces nor changes it" premise **does not hold**: on `origin/main` that navigation fires only if
   a drive is ever reached (R1/R2 guarantee nothing), whereas this slice makes it land deterministically
   inside the turn. The outcome is pre-existing; the **determinism is new**, and that is a real delta the
-  ship/hold decision below has to carry. It is owned by the existing
-  `#11-nav-supersede-window-vs-ongoing-navigation` (closing it needs the turn-scoped suppression state
-  §4.3/R4 declines to mint) and is deliberately **not pinned** — pinning it would characterize a
-  divergence the very next slice on that slot is expected to change. That is a decision this section
-  takes, not one the "unchanged pre-existing behavior" rule takes for it.
+  ship/hold decision below has to carry. The v3 review deliberately left this outcome **unpinned**.
+  The §4.6 correction (2026-12-13) withdraws the inference that the handler's assignment requires
+  turn-wide suppression. The separate enqueue-time issue remains tracked by
+  `#11-nav-supersede-window-vs-ongoing-navigation`.
 
   **⚠ Do not argue this from "ordinary case" or from "nothing regresses" — both are struck.** v3 first
   argued (i) on the grounds that quiescent turns are "the ordinary case" and that the residues are
