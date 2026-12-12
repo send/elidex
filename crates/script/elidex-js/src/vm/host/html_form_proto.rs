@@ -28,11 +28,11 @@
 //! - `submit()` — currently a no-op. HTML §4.10.22.3 skips validation and the
 //!   `submit` event for this method, then constructs the entry list if submission
 //!   proceeds. See `native_form_submit` for the current gap.
-//! - `requestSubmit(submitter?)` checks the submit button and its form owner.
-//!   Failed interactive validation aborts before either event. Otherwise the
-//!   VM fires `submit` and, if uncancelled, `formdata`. Spec defect: the VM
-//!   omits the submitter from entry-list construction (HTML §4.10.22.3 step 7).
-//!   Navigation is deferred to slot `#11-form-navigation`.
+//! - `requestSubmit(submitter?)` checks an explicit submit button and its
+//!   form owner (HTML §4.10.3). The VM omits the navigation checks in
+//!   §4.10.22.3 (`#11-form-navigation`), so even disconnected forms can
+//!   reach validation and event dispatch. See `native_form_request_submit`
+//!   for the separate gap in passing the submitter to entry-list construction.
 //! - `reset()` — dispatches a cancelable `reset` event then, if not
 //!   default-prevented, calls `elidex_form::reset_form` to roll
 //!   each form control back to its `default_value` /
@@ -468,7 +468,11 @@ fn native_form_submit(
 /// `form.requestSubmit(submitter?)` — HTML §4.10.3 (submitter checks), §4.10.22.3
 /// (submission) and §4.10.22.4 (entry-list construction).
 ///
-/// Algorithm:
+/// VM sequence. After the argument checks, HTML §4.10.3 step 3 starts
+/// submission. A disconnected form cannot navigate (§4.6.5), so §4.10.22.3
+/// step 1 should return before validation or events. The VM skips this
+/// check and the rechecks after dispatch (steps 5.9 and 9, `#11-form-navigation`).
+///
 /// 1. Brand check (require form receiver).
 /// 2. If `submitter` argument is provided (non-null, non-undefined):
 ///    - HTML §4.10.3 step 1.1: must be a submit button (`is_submit_button`) →
@@ -490,9 +494,8 @@ fn native_form_submit(
 ///    `#11-form-requestsubmit-submitter-entry`
 /// 6. Dispatch non-cancelable `formdata` event with the FormData.
 ///
-/// Navigation / network submission deferred to slot
-/// `#11-form-navigation` (D-33 paired sweep) — `submit` + `formdata`
-/// events are observable; UA submission post-event is no-op.
+/// The VM stops after event dispatch. Navigation remains deferred
+/// (`#11-form-navigation`).
 fn native_form_request_submit(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -548,7 +551,8 @@ fn native_form_request_submit(
         }
     }
 
-    // Step 4: dispatch submit event.
+    // VM step 4. HTML §4.10.22.3 steps 5.5–5.6 expose null on the
+    // event when the form itself is the submitter, otherwise the button.
     let submitter_value = submitter_entity.map_or(JsValue::Null, |e| {
         JsValue::Object(ctx.vm.create_element_wrapper(e))
     });
@@ -558,8 +562,9 @@ fn native_form_request_submit(
         return Ok(JsValue::Undefined);
     }
 
-    // Step 5 + 6: build FormData from form controls + dispatch
-    // formdata event.
+    // VM steps 5–6. HTML §4.10.22.3 step 5.9 would return here if a
+    // submit listener disconnected the form. The VM goes straight to
+    // entry-list construction at step 7 (#11-form-navigation).
     let form_data_id = super::form_data::build_form_data_from_form(ctx, form_entity);
     let _ = super::event_target_dispatch::dispatch_formdata_event(ctx, form_entity, form_data_id)?;
 
