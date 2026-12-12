@@ -12,8 +12,10 @@ use elidex_ecs::{EcsDom, Entity};
 use crate::{FormControlKind, FormControlState, ValueMode};
 
 /// HTML §4.10.5 "When an input element's type attribute changes state"
-/// **steps 1–3** — the value-mode value migration that precedes value
-/// sanitization (steps 6–9, [`sanitize_for_type_change`](crate::sanitize_for_type_change)).
+/// **steps 1–3** migrate the value between modes. Step 6 invokes the new
+/// state's value sanitization algorithm if it defines one. Steps 7–9 handle
+/// the cursor and selection direction when `setRangeText()` becomes applicable
+/// (see [`sanitize_for_type_change`](crate::sanitize_for_type_change)).
 /// A mutually-exclusive if / else-if / else-if chain on the previous vs
 /// new [`ValueMode`] (the spec's "Otherwise, if …" structure).
 ///
