@@ -55,6 +55,8 @@ fn display_fallback_includes_image_alt_only_for_rendering() {
     assert!(dom.append_child(option, img));
     let mut state = FormControlState::from_element("select", &Attributes::default()).unwrap();
     init_select_options(&dom, select, &mut state);
+    // The display label includes the image alternative (§15.5.16).
+    // HTML §4.10.10 uses includeAltText = false for text and fallback value.
     assert_eq!(state.options[0].text, "Red image");
     assert_eq!(option_text(&dom, option), "Red");
     assert_eq!(option_value_string(&dom, option), "Red");

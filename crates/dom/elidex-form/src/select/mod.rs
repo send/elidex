@@ -310,7 +310,11 @@ fn parse_option(dom: &EcsDom, entity: Entity, group: Option<String>) -> SelectOp
     }
 }
 
-/// HTML §15.5.16 uses image alternatives when rendering the fallback label.
+/// HTML §15.5.16: an option with a nearest ancestor select and without
+/// base appearance uses the label algorithm with includeAltText = true.
+/// Under §4.10.10, a missing or empty label falls back to HTML-aware
+/// text including image alternatives. The IDL label getter preserves
+/// an empty attribute and excludes image alternatives on fallback.
 fn display_label(dom: &EcsDom, option: Entity) -> String {
     dom.get_attribute(option, "label")
         .filter(|label| !label.is_empty())
