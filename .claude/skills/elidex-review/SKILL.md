@@ -34,6 +34,35 @@ The decision is a **per-PR judgment per axis ("could this change plausibly trip 
 
 **The one non-obvious case**: an edit that changes *review/enforcement behavior itself* — a detect entry, workflow step, gate, skip rule, axis definition, or the gate tooling (`.claude/skills/**`, `.claude/tools/**` e.g. `webref`, `.claude/hooks/**`) — **cannot honestly show yield 0** (it alters how the gates behave despite touching no Rust), so it is never skippable — run the **full** `/pre-push` gate, not a per-stage subset. This matters most for executable gate code (`.py` / `.sh` / `webref`): `mise run ci` runs the trip-wires and the Python suites (`tools-test`), and the cargo tasks only when the change hits `.github/ci-paths.yml` (a `ci-scope:` line says which ran); these check only what the gate code's own tests assert, so the correctness/quality stages remain its only *review* coverage. Genuinely skippable = pure inert doc/comment text (typo / wording / formatting) tripping none of the rows above.
 
+## Plan-drift mode (implementation PR whose plan passed plan-review)
+
+When the PR implements a plan memo that passed `/elidex-plan-review`, the design questions the `[both]` entries ask were
+answered on the memo. This gate then checks that the code is what the memo promised, and runs in full on what the memo
+could not see. It is a mode, not a skip: the yield-0 table above still governs skipping an axis outright.
+
+**Enter only when all hold** (otherwise full mode, five agents):
+1. The driver names the memo(s) this PR implements: a per-PR plan, or the per-PR section of an umbrella that describes
+   this PR's code. An umbrella alone does not qualify.
+2. The memo passed `/elidex-plan-review` at a recorded sha (gate file, or the review summary in the plan PR), and
+   `git diff <reviewed-sha> "$BASE" -- <memo>` holds only clerical edits (`workflow.md` Step 4.5 Trigger A).
+3. The PR is not a review/enforcement-tooling edit (the non-obvious case above runs full mode).
+
+**Drift**: (a) the code uses a different type, owner, component, crate boundary, data flow, write path or algorithm than
+the memo names; (b) something the memo promises (a reconciliation hook, a crate-API route, a slot, a test) is missing
+from the diff; (c) the diff holds code the memo does not describe (a new type, a new `vm/host/` fn, a new component
+read or write, a new crate dependency). (a) and (b) are findings at the severity the axis gives the departure. (c) is
+not a finding by itself: the axis runs in full on that code.
+
+| Agent | In plan-drift mode |
+|---|---|
+| 1 | Axis 1: `[both]` entries as drift (a)(b) against the memo's layering / crate-API mapping; full on (c) code. |
+| 2 | Axis 2: as Agent 1, plus 2d in full on added lines and Step 1.5 over the diff in full (the plan's dry-run checked the planned write paths; this one checks they are wired). |
+| 3 | Axis 3 entries tagged `[diff]` in full and its `[both]` entries as drift; Axis 4 judgment entries on added comment lines and on every new citation-required surface in the diff (native / `DomApiHandler` / engine-independent algorithm), whether or not a comment was added (the memo's citation table cannot show the code carries them); Axis 5 judgment entries over the diff. The edge-dense `[diff]` entry does not fire on code the memo describes (condition 2 is its base case) but runs on (c) code, since scope beyond the memo can make the diff edge-dense. |
+
+Each agent receives the memo path(s) at `$BASE` and the reviewed sha with the diff. If drift (a) yields an IMP or CRIT
+on Axis 1 or 2, the memo's premise no longer holds for that axis: re-run that axis in full mode over the whole diff
+before Step 3.5. The Step 3 summary's first line is `mode: plan-drift (<memo>@<reviewed-sha>)` or `mode: full (<reason>)`.
+
 ## Workflow
 
 ### Step 1 — Collect diff + resolve repo root
@@ -86,7 +115,7 @@ Diff size > 5000 行なら user 確認 (5-agent token cost 過大)。
 
 `workflow.md` § "Step 1.6" を適用。diff が symbol rename / file move / citation renumber / terminology reframe を含む時のみ — old-form を repo 全体 grep + sibling 近傍 scan して un-propagated site を Step 3 findings に。token shift が無ければ skip。
 
-### Step 2 — Launch 5 agents in parallel
+### Step 2 — Launch the mode's agents in parallel (five in full mode, three in plan-drift mode)
 
 `workflow.md` § "Step 2" の prompt template + variable table を使う。本 skill の変数:
 

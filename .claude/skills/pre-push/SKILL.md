@@ -50,7 +50,7 @@ Apply the fixes worth taking.
 ⚠ **Folding the old Stage 5 in here dropped a sample, and nothing here replaces it.** `/review` and `/code-review` are one command, so the fold lost no distinct reviewer — but the old Stage 5 also ran *after* Stage 4's fixes, so the diff was sampled twice, and this project has measured byte-identical re-runs producing findings the first pass missed (#515). What should stand in its place — a two-pass floor, where a re-run sits relative to the commit, how the loop terminates, whether the effort level carries across a model-issued re-invocation — is a gate design decision of its own and is open: `#11-pre-push-second-sample`.
 
 ### Stage 5 — `/elidex-review`
-Invoke the `elidex-review` skill. The project-specific 5-axis design review (Layering / ECS-native / pragmatic / spec / project-context). This is the final design gate. The post-push non-Claude pass defaults to a single-shot second opinion (`/external-review`, currently Codex); `/external-converge` (multi-round to real-gap exhaustion) is opt-in for high-stakes PRs, not an implicit safety net — so this gate plus Stage 4's tiered effort carry the bulk of the design review.
+Invoke the `elidex-review` skill. The project-specific 5-axis design review (Layering / ECS-native / pragmatic / spec / project-context). This is the final design gate. The post-push non-Claude pass defaults to a single-shot second opinion (`/external-review`, currently Codex); `/external-converge` (multi-round to real-gap exhaustion) is opt-in for high-stakes PRs, not an implicit safety net — so this gate plus Stage 4's tiered effort carry the bulk of the design review. `/elidex-review` chooses full or plan-drift mode itself; that is not a pre-push skip.
 
 ## On completion
 
