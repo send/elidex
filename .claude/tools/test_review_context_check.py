@@ -168,13 +168,15 @@ class Todo(Repo):
         code, out = self.run_tool()
         sec = out.split("## TODO")[1].split("## Slot IDs")[0]
         self.assertIn("`src/a.rs:2`", sec)       # positive: no receiver
-        self.assertNotIn("`src/a.rs:4`", sec)    # negative: same-line slot
-        self.assertNotIn("`src/a.rs:6`", sec)    # negative: adjacent comment line has path:line
+        a_sec = sec.split("(b)")[0]
+        self.assertNotIn("`src/a.rs:4`", a_sec)    # negative: same-line slot (group b)
+        self.assertNotIn("`src/a.rs:6`", a_sec)    # negative: adjacent comment line has path:line
         self.assertIn("`src/a.rs:9`", sec)       # todo! with no receiver (line above is code)
-        self.assertNotIn("`src/a.rs:10`", sec)   # negative: same-line slot
+        self.assertNotIn("`src/a.rs:10`", a_sec)   # negative: same-line slot
         self.assertNotIn("`src/a.rs:12`", sec)   # negative: not a marker word
-        self.assertIn("`src/a.rs:13`", sec)      # a `#11-family-*` glob is not a slot receiver
-        self.assertIn("3 added line(s)", sec)
+        self.assertIn("`src/a.rs:13`", a_sec)      # a `#11-family-*` glob is not a slot receiver
+        self.assertIn("(a) 3 added line(s)", sec)
+        self.assertIn("(b) 3 added line(s)", sec)
         self.assertIn("Scanned 14 added lines in 1 files", sec)
 
     def test_preexisting_todo_not_listed(self):
@@ -185,7 +187,27 @@ class Todo(Repo):
         self.put("src/a.rs", "// TODO old\nfn f() {}\n")
         self.commit("touch")
         _, out = self.run_tool()
-        self.assertIn("0 added line(s)", out)
+        self.assertIn("(a) 0 added line(s)", out)
+        self.assertIn("(b) 0 added line(s)", out)
+
+    def test_memo_pointer_is_checked_against_head(self):
+        self.put("docs/plans/real.md", lines(10))
+        self.put("src/p.rs", "// TODO: later; receiver docs/no-such-memo.md:123\n"
+                             "// TODO: ok; receiver docs/plans/real.md:5\n"
+                             "// TODO: short; receiver docs/plans/real.md:99\n"
+                             "let a = 1;\n"
+                             "// TODO: nothing\n")
+        self.commit("pointers")
+        _, out = self.run_tool()
+        sec = out.split("## TODO")[1].split("## Slot IDs")[0]
+        a_sec, b_sec = sec.split("(b)")
+        self.assertIn("`src/p.rs:1`", b_sec)
+        self.assertIn("`docs/no-such-memo.md:123`: MISSING", b_sec)  # valid syntax, nonexistent file
+        self.assertIn("`docs/plans/real.md:5`: OK", b_sec)
+        self.assertIn("`docs/plans/real.md:99`: SHORT", b_sec)
+        self.assertIn("`src/p.rs:5`", a_sec)                          # no receiver stays in (a)
+        self.assertNotIn("`src/p.rs:1`", a_sec)
+        self.assertNotIn("`src/p.rs:5`", b_sec)
 
     def test_u2028_in_earlier_line_does_not_shift_receiver_lookup(self):
         self.put("src/u.rs", "// \u2028 sep\n// #11-some-slot\nlet a = 1;\n// TODO bare\n")
@@ -218,19 +240,12 @@ class Slots(Repo):
         self.assertIn("UNCHECKED: slot tool not readable", out)
         self.assertIn("- slot IDs", out.split("## Unchecked")[1])
 
-    def test_unset_env_is_unchecked_exit_2(self):
-        env = {k: v for k, v in os.environ.items() if k != "ELIDEX_SLOT_TOOL"}
+    def test_unset_flag_is_unchecked_exit_2_and_env_is_ignored(self):
+        env = {**os.environ, "ELIDEX_SLOT_TOOL": self.slot_tool}  # no environment fallback: only --slot-tool counts
         p = subprocess.run([sys.executable, os.path.join(HERE, "review_context_check.py"), "--repo", self.repo],
                            capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 2)
-        self.assertIn("UNCHECKED: slot tool not set: set ELIDEX_SLOT_TOOL", p.stdout)
-
-    def test_env_names_the_tool(self):
-        env = {**os.environ, "ELIDEX_SLOT_TOOL": self.slot_tool}
-        p = subprocess.run([sys.executable, os.path.join(HERE, "review_context_check.py"), "--repo", self.repo],
-                           capture_output=True, text=True, env=env)
-        self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertIn("#11-fake-slot\topen", p.stdout)
+        self.assertIn("UNCHECKED: slot tool not set: pass --slot-tool", p.stdout)
 
     def test_tool_ledger_error_is_unchecked_exit_2(self):
         self.set_slot_exit(2)
