@@ -409,7 +409,7 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass { 
   cleared (robust vs the crude `split('#')`). Push-vs-replace is **not** a classifier output; today the
   thread-mode drain drops `NavigationRequest.replace` so the fragment commit pushes (§6.3 step 3 / §5.2(b),
   the deferred §10-D6 concern), not a classifier matter (I7).
-- The classifier is deliberately **URL-pure** (engine-indep, no request access): navigate step 16's other
+- The caller handles two non-URL conditions from navigate step 16 and elidex's extra `Push` guard. All
   three conjuncts are gated OUTSIDE the classifier — `documentResource is null` via the `request.is_none()`
   call-site guard (§6.3), `response is null` **vacuously** (no `response` param on `handle_navigate`), and
   the fresh-vs-reload/traversal distinction via `cursor_op == Push` (§6.3). So the full 4-conjunct step-16
