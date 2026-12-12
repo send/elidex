@@ -2650,15 +2650,14 @@ pub(crate) struct VmInner {
     /// Phase 2 defaults; shell pushes real values in PR6.
     #[cfg(feature = "engine")]
     pub(crate) viewport: host::window::ViewportState,
-    /// Backing storage for `window.name` (WHATWG HTML §7.3) — held
-    /// as a `StringId` so the getter is a single field read and the
-    /// setter stores `coerce::to_string`'s result directly without
-    /// the round-trip through `String`.  Initialised to the
-    /// well-known empty-string id per spec.  The §7.10.4 step 7
-    /// cross-document navigation reset is **not** currently applied
-    /// to this field (only init and the setter write to it); a
-    /// future navigation-pipeline change must clear this slot when
-    /// that step lands.
+    /// VM-local `window.name` (HTML §7.2.2), initialized to the empty
+    /// string for each VM. HTML §7.4.2.2 step 25.4 copies the navigable's
+    /// target name into the new document state. In the usual cross-document
+    /// case, §7.4.2.3.1 step 4 clears it if the navigable has no parent,
+    /// the new document's browsing context is not an auxiliary context with
+    /// a non-null opener, and the documents differ in origin. This field
+    /// alone cannot implement that lifecycle
+    /// (#11-browsing-context-model-window-open-postmessage).
     #[cfg(feature = "engine")]
     pub(crate) window_name: StringId,
     /// Which global scope this VM realizes (WHATWG HTML §10.2.1.1).
