@@ -2,6 +2,7 @@
 //! streams in the root direction. Positions skipped by short-circuiting
 //! catch up only when demanded, using their own population predicate.
 
+mod sibling;
 use super::matching::member;
 use super::{AnPlusB, NthDirection, PseudoClass, Selector, SelectorComponent as C};
 use elidex_ecs::{EcsDom, Entity, Namespace};
@@ -9,6 +10,7 @@ use std::collections::HashMap;
 
 pub(super) enum Mode<'a, 's> {
     Direct,
+    Ancestor,
     Probe,
     // The owner identifies the stream, including during gap replay.
     Stream(&'a mut Pass<'s>, &'s C, usize),
@@ -39,8 +41,9 @@ pub(super) fn nested(list: &[Selector]) -> bool {
 fn depends(components: &[C]) -> bool {
     components
         .iter()
-        .take_while(|c| !shifts_subject(c))
+        .take_while(|c| !matches!(c, C::Child | C::Descendant))
         .any(|c| match c {
+            C::AdjacentSibling | C::GeneralSibling => true,
             C::NthChild {
                 formula, filter, ..
             } => *formula != AnPlusB::IDENTITY || filter.as_deref().is_some_and(nested),
@@ -86,6 +89,7 @@ impl Names {
 struct Totals<'s> {
     populations: Vec<(&'s C, usize)>,
     names: Option<Names>,
+    parents: Vec<sibling::ParentResult<'s>>,
 }
 
 pub(super) struct Pass<'s> {
@@ -96,6 +100,7 @@ pub(super) struct Pass<'s> {
     // enclosing filter may still have to replay an earlier interval.
     types: Vec<(&'s C, Cursor, Names)>,
     totals: Totals<'s>,
+    siblings: Vec<sibling::Sibling<'s>>,
 }
 
 pub(super) fn root<'s>(
@@ -195,6 +200,7 @@ impl<'s> Pass<'s> {
             populations: Vec::new(),
             types: Vec::new(),
             totals,
+            siblings: Vec::new(),
         }
     }
 
@@ -340,7 +346,7 @@ impl Mode<'_, '_> {
         direct: impl FnOnce() -> bool,
     ) -> Option<bool> {
         use NthDirection::{FromEnd, FromStart};
-        if matches!(self, Self::Direct) {
+        if matches!(self, Self::Direct | Self::Ancestor) {
             return Some(direct());
         }
         if !dom.is_element(node) || !dom.with_tag_name(node, |name| name.is_some()) {
@@ -385,10 +391,27 @@ pub(super) mod stats {
         pub second: usize,
         pub identity: usize,
         pub filtered: usize,
+        pub adjacent: usize,
+        pub general: usize,
+        pub parents: usize,
+        pub ancestors: usize,
     }
     thread_local! {
+        static TRACE: std::cell::RefCell<Option<Vec<usize>>> = const {std::cell::RefCell::new(None)};
         static COUNTS: Cell<Counts> = Cell::default();
         static ORACLE: Cell<bool> = const {Cell::new(false)};
+    }
+    pub(crate) fn trace(f: impl FnOnce()) -> Vec<usize> {
+        TRACE.set(Some(Vec::new()));
+        f();
+        TRACE.take().unwrap()
+    }
+    pub(crate) fn entry(i: usize) {
+        TRACE.with_borrow_mut(|trace| {
+            if let Some(entries) = trace {
+                entries.push(i);
+            }
+        });
     }
     pub(crate) fn record(f: impl FnOnce(&mut Counts)) {
         COUNTS.with(|cell| {

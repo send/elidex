@@ -27,7 +27,7 @@ pub(super) fn match_components(
 
 // None means that a membership probe needs traversal. Do not evaluate a
 // later test or alternative until that decision is known.
-fn local<'s>(
+pub(super) fn local<'s>(
     components: &'s [SelectorComponent],
     entity: Entity,
     dom: &EcsDom,
@@ -36,10 +36,7 @@ fn local<'s>(
 ) -> Option<bool> {
     for (idx, component) in components.iter().enumerate() {
         if rank::shifts_subject(component) {
-            if matches!(mode, Mode::Probe) {
-                return None;
-            }
-            return Some(shift(components, idx, entity, dom, host));
+            return mode.shift(&components[idx..], entity, dom, host);
         }
         if !match_simple(component, entity, dom, host, mode)? {
             return Some(false);
@@ -49,14 +46,31 @@ fn local<'s>(
 }
 
 // Combinators always enter the left side with a fresh subject.
-fn shift(
+pub(super) fn shift(
     components: &[SelectorComponent],
-    idx: usize,
     entity: Entity,
     dom: &EcsDom,
     host: Option<Entity>,
+    ancestor: bool,
 ) -> bool {
-    match &components[idx] {
+    let left = |node| {
+        #[cfg(test)]
+        if ancestor
+            && matches!(
+                components[0],
+                SelectorComponent::Child | SelectorComponent::Descendant
+            )
+        {
+            rank::stats::record(|s| s.ancestors += 1);
+        }
+        let mut mode = if ancestor {
+            Mode::Ancestor
+        } else {
+            Mode::Direct
+        };
+        local(&components[1..], node, dom, host, &mut mode).expect("shifted subject")
+    };
+    match &components[0] {
         // Combinators -- navigate the tree, then continue matching.
         SelectorComponent::Descendant => {
             use elidex_ecs::MAX_ANCESTOR_DEPTH;
@@ -71,9 +85,7 @@ fn shift(
                 if dom.world().get::<&ShadowRoot>(ancestor).is_ok() {
                     return false;
                 }
-                if dom.is_element(ancestor)
-                    && match_components(components, idx + 1, ancestor, dom, host)
-                {
+                if dom.is_element(ancestor) && left(ancestor) {
                     return true;
                 }
                 current = dom.get_parent(ancestor);
@@ -88,14 +100,13 @@ fn shift(
             if !dom.is_element(parent) {
                 return false;
             }
-            match_components(components, idx + 1, parent, dom, host)
+            left(parent)
         }
-        SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity)
-            .is_some_and(|prev| match_components(components, idx + 1, prev, dom, host)),
+        SelectorComponent::AdjacentSibling => prev_element_sibling(dom, entity).is_some_and(left),
         SelectorComponent::GeneralSibling => {
             let mut current = prev_element_sibling(dom, entity);
             while let Some(sib) = current {
-                if match_components(components, idx + 1, sib, dom, host) {
+                if left(sib) {
                     return true;
                 }
                 current = prev_element_sibling(dom, sib);
@@ -123,11 +134,12 @@ pub(super) fn member<'s>(
         {
             rank::stats::record(|s| s.second += 1);
         }
-        if if branch.components.is_empty() {
+        let matched = if branch.components.is_empty() {
             branch.pseudo_element.is_some()
         } else {
             local(&branch.components, entity, dom, host, mode)?
-        } {
+        };
+        if matched {
             return Some(true);
         }
     }
@@ -206,10 +218,10 @@ fn match_simple<'s>(
                     }
                 }
                 Mode::Stream(pass, _, i) => pass.child(component, list, entity, *i, dom, host),
-                Mode::Direct if list.is_some_and(rank::nested) => {
+                Mode::Direct | Mode::Ancestor if list.is_some_and(rank::nested) => {
                     rank::root(component, list, entity, dom, host)
                 }
-                Mode::Direct => {
+                Mode::Direct | Mode::Ancestor => {
                     let qualifies = |node| {
                         #[cfg(test)]
                         if list.is_some() {

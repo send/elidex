@@ -32,7 +32,7 @@ fn compare(dom: &EcsDom, nodes: &[Entity], css: &str) -> (Vec<usize>, Counts) {
 }
 
 fn visits(c: Counts) -> usize {
-    c.root + c.total + c.replay + c.independent
+    c.root + c.total + c.replay + c.independent + c.adjacent + c.general
 }
 
 #[test]
@@ -119,14 +119,13 @@ fn identity_needs_only_membership() {
             let sel = selector(&css);
             let (hit, c) = measure(false, || sel.matches(nodes[255], &dom));
             assert_eq!(hit, want, "{css}");
-            assert_eq!(
-                (c.identity, c.filtered, c.root, c.replay, c.total),
-                (1, outer, 0, 0, 0)
-            );
-            assert_eq!(
-                (c.starts - usize::from(outer != 0), c.independent - outer),
-                (252, 32634)
-            );
+            assert_eq!((c.identity, c.root, c.filtered), (1, outer, 0));
+            let counts = (c.starts, c.independent, c.general, c.replay, c.total);
+            match outer {
+                0 => assert_eq!(counts, (252, 32634, 0, 0, 0)),
+                1 => assert_eq!(counts, (0, 0, 252, 1, 256)),
+                _ => assert_eq!(counts, (0, 0, 4, 0, 0)),
+            }
         }
         let (hit, c) = measure(false, || selector(&inner).matches(nodes[3], &dom));
         assert!(!hit);
@@ -161,22 +160,13 @@ fn subject_guard_rejects_before_any_walk() {
     }
 }
 
-fn shifted_cost(j: usize) -> (usize, usize) {
-    let lo = if j <= 4 { 1 } else { 4 };
-    (j - lo, (lo..j).sum())
-}
-
 #[test]
 fn shifted_alternative_counts() {
-    // Keep the full high-cost matrix in the release verification.
     for m in [32, 64, 128, 256] {
         let t = m / 2 + 1;
         for gaps in [false, true] {
             let (dom, nodes) = siblings(m, |i| !gaps || !(t..=t + 1).contains(&i));
             for expensive_first in [false, true] {
-                if cfg!(debug_assertions) && m > 32 && (gaps || expensive_first) {
-                    continue;
-                }
                 let expensive = ":nth-child(even of :nth-child(4) ~ span)";
                 let list = if expensive_first {
                     format!("{expensive}, .hit")
@@ -187,7 +177,7 @@ fn shifted_alternative_counts() {
                 let (actual, c) = measure(false, || ids(&dom, &nodes, &sel));
                 let expected: Vec<_> = (1..=m).filter(|&i| !gaps || i != t).step_by(2).collect();
                 assert_eq!(actual, expected);
-                let (mut starts, mut visits, mut second) = (0, 0, 0);
+                let (mut entries, mut second) = (0, 0);
                 for i in 1..=m {
                     let h = if expensive_first {
                         i
@@ -196,10 +186,8 @@ fn shifted_alternative_counts() {
                     } else {
                         0
                     };
+                    entries += h.saturating_sub(1).min(4);
                     for j in 1..=h {
-                        let (calls, cost) = shifted_cost(j);
-                        starts += calls;
-                        visits += cost;
                         second += usize::from(if expensive_first {
                             j <= 4 || j % 2 == 1
                         } else {
@@ -208,10 +196,20 @@ fn shifted_alternative_counts() {
                     }
                 }
                 assert_eq!(
-                    (c.starts, c.independent, c.second),
-                    (starts, visits, second),
+                    (c.starts, c.independent, c.second, c.general),
+                    (0, 0, second, entries),
                     "{m} {list}"
                 );
+                assert_eq!(c.root, m * (m + 1) / 2);
+                assert_eq!(
+                    c.replay,
+                    if !expensive_first && gaps {
+                        (t - 1) * (m - t + 1)
+                    } else {
+                        0
+                    }
+                );
+                assert!(visits(c) <= 4 * m * m);
                 if !expensive_first && !gaps {
                     assert_eq!((c.replay, c.total), (0, 0));
                 }
@@ -418,9 +416,6 @@ fn host_and_slot_keep_separate_populations() {
 #[test]
 fn shifted_walk_costs() {
     for m in [32usize, 64, 128, 256] {
-        if cfg!(debug_assertions) && m > 32 {
-            continue;
-        }
         let (dom, nodes) = siblings(m, |_| true);
         for (axis, css) in [
             ("adjacent", ":nth-child(2 of :nth-child(even) + span)"),
@@ -438,42 +433,197 @@ fn shifted_walk_costs() {
                 _ => (5..=m).step_by(8).collect(),
             };
             assert_eq!(actual, expected);
-            let mut outer = 0;
-            let mut starts = 0;
-            let mut inner = 0;
-            for i in 1..=m {
-                let range = match axis {
-                    "adjacent" if i >= 3 && i % 2 == 1 => 1..=i,
-                    "general" if i >= 5 => i..=m,
-                    "nested" if i >= 5 && i % 4 == 1 => 1..=i,
-                    _ => i..=i,
-                };
-                for j in range {
-                    outer += 1;
-                    if axis == "general" {
-                        let (calls, cost) = shifted_cost(j);
-                        starts += calls;
-                        inner += cost;
-                    } else if j > 1 {
-                        starts += 1;
-                        inner += j - 1;
-                    }
-                }
-            }
-            assert_eq!(c.filtered, outer);
-            let accepted = match axis {
-                "adjacent" => m / 2 - 1,
-                "general" => m - 4,
-                _ => m / 4 - 1,
-            };
-            if axis == "nested" {
-                assert_eq!((c.starts, c.root), (accepted, inner));
+            assert_eq!(c.root, m * (m + 1) / 2);
+            assert_eq!((c.starts, c.independent), (0, 0));
+            if axis == "general" {
+                assert_eq!((c.general, c.replay, c.total), (m * (m - 4) + 12, m, m * m));
             } else {
-                assert_eq!(
-                    (c.starts, c.independent - outer + m - accepted),
-                    (starts + accepted, inner)
-                );
+                assert_eq!((c.adjacent, c.replay, c.total), (m * (m - 1) / 2, 0, 0));
+            }
+            assert!(visits(c) <= 4 * m * m);
+            if m == 32 {
+                assert_eq!(measure(true, || ids(&dom, &nodes, &sel)).0, expected);
             }
         }
     }
+}
+#[test]
+fn sibling_demand_intervals() {
+    use crate::selector::rank::stats::trace;
+    for (name, demands, expected) in [
+        ("nth-child", &[1usize, 2, 5, 12][..], vec![1, 2]),
+        (
+            "nth-last-child",
+            &[12, 10, 9, 4, 2, 1][..],
+            vec![11, 10, 9, 8, 7, 6, 5, 3, 2, 1],
+        ),
+    ] {
+        let (dom, nodes) = siblings(12, |i| !demands.contains(&i));
+        let css = format!(":{name}(odd of .hit,:nth-child(2) ~ span)");
+        let sel = selector(&css);
+        let subject = if name == NAMES[0] {
+            nodes[11]
+        } else {
+            nodes[0]
+        };
+        // Use a separate fixture with three witnesses, including gaps
+        // that cross one witness without requesting the skipped candidates.
+        let mut witnesses = EcsDom::new();
+        let parent = elem(&mut witnesses, "div");
+        let mut peers = Vec::new();
+        for i in 1..=12 {
+            let class = match (demands.contains(&i), [2, 5, 9].contains(&i)) {
+                (true, true) => "w",
+                (true, false) => "",
+                (false, true) => "w hit",
+                (false, false) => "hit",
+            };
+            let node = elem_with_class(&mut witnesses, "span", class);
+            assert!(witnesses.append_child(parent, node));
+            peers.push(node);
+        }
+        let with_witness = selector(&format!(":{name}(odd of .hit,.w ~ span)"));
+        let peer = if name == NAMES[0] {
+            peers[11]
+        } else {
+            peers[0]
+        };
+        let actual = trace(|| {
+            let _ = with_witness.matches(peer, &witnesses);
+        });
+        let doc: Vec<_> = actual
+            .iter()
+            .map(|&i| if name == NAMES[0] { i } else { 13 - i })
+            .collect();
+        assert_eq!(doc, expected);
+        assert_eq!(
+            measure(false, || ids(&witnesses, &peers, &with_witness)).0,
+            measure(true, || ids(&witnesses, &peers, &with_witness)).0
+        );
+        assert_eq!(
+            measure(false, || sel.matches(subject, &dom)).0,
+            measure(true, || sel.matches(subject, &dom)).0
+        );
+    }
+    let (dom, nodes) = siblings(12, |i| i != 12);
+    for left in [":nth-child(11)", ".absent"] {
+        let sel = selector(&format!(":nth-child(odd of .hit,{left} ~ span)"));
+        assert_eq!(
+            trace(|| {
+                let _ = sel.matches(nodes[11], &dom);
+            }),
+            (1..12).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn completed_parent_search_is_shared_only_within_one_read() {
+    for m in [32usize, 64, 128, 256] {
+        let mut dom = EcsDom::new();
+        let container = elem(&mut dom, "main");
+        let divs: Vec<_> = (0..m)
+            .map(|_| {
+                let div = elem(&mut dom, "div");
+                assert!(dom.append_child(container, div));
+                div
+            })
+            .collect();
+        let nodes: Vec<_> = (0..m)
+            .map(|_| {
+                let child = elem_with_class(&mut dom, "span", "hit");
+                assert!(dom.append_child(divs[m - 1], child));
+                child
+            })
+            .collect();
+        for axis in [">", ""] {
+            if axis.is_empty() {
+                let wrapper = elem(&mut dom, "section");
+                assert!(dom.append_child(divs[m - 1], wrapper));
+                for &node in &nodes {
+                    assert!(dom.append_child(wrapper, node));
+                }
+            }
+            for left in [257, 4] {
+                let css = format!(":nth-child(odd of :nth-child({left}) ~ div {axis} span + span)");
+                let sel = selector(&css);
+                let (actual, c) = measure(false, || ids(&dom, &nodes, &sel));
+                let expected: Vec<_> = if left == 257 {
+                    Vec::new()
+                } else {
+                    (2..=m).step_by(2).collect()
+                };
+                assert_eq!(actual, expected);
+                assert_eq!(
+                    (c.parents, c.root, c.adjacent),
+                    (m - 1, m * (m + 1) / 2, m * (m - 1) / 2)
+                );
+                assert_eq!(
+                    c.general,
+                    if left == 257 {
+                        (m - 1) * (m - 1)
+                    } else {
+                        4 * (m - 1)
+                    }
+                );
+                assert_eq!(
+                    c.ancestors,
+                    (m - 1)
+                        * if axis.is_empty() {
+                            if left == 257 {
+                                3
+                            } else {
+                                2
+                            }
+                        } else {
+                            1
+                        }
+                );
+                assert_eq!((c.starts, c.independent, c.total, c.replay), (0, 0, 0, 0));
+                if m == 32 {
+                    assert_eq!(measure(true, || ids(&dom, &nodes, &sel)).0, expected);
+                }
+            }
+        }
+        let skipped = selector(":nth-child(odd of .hit,:nth-child(257) ~ div span + span)");
+        let (_, c) = measure(false, || ids(&dom, &nodes, &skipped));
+        assert_eq!((c.parents, c.adjacent, c.general), (0, 0, 0));
+        let sel =
+            selector(":nth-child(odd of :nth-last-child(odd of :nth-child(4) ~ div span + span))");
+        let (_, c) = measure(false, || sel.matches(nodes[m - 1], &dom));
+        assert_eq!((c.parents, c.total, c.general), (1, m, 4));
+        assert!(dom.append_child(divs[0], nodes[m - 2]));
+        assert!(dom.append_child(divs[0], nodes[m - 1]));
+        assert!(!sel.matches(nodes[m - 1], &dom));
+    }
+}
+
+#[test]
+fn chained_sibling_streams_and_parent_occurrences() {
+    let (dom, nodes) = siblings(12, |i| i % 3 == 0);
+    for axis in NAMES {
+        for list in [
+            ":nth-child(2) ~ span + span",
+            ":nth-last-of-type(odd) + span ~ span",
+            ":nth-child(3) ~ span ~ span",
+            "div > span + span, section > span + span",
+            "section > span + span, div > span + span",
+            ":nth-child(odd of :nth-last-of-type(even) ~ .hit) + span",
+            ":nth-child(odd of .hit, .absent + span) ~ span",
+            ":not(:nth-last-child(2)) + span",
+        ] {
+            let (_, c) = compare(&dom, &nodes, &format!(":{axis}(odd of {list})"));
+            assert_eq!(c.independent, 0, "{list}");
+        }
+    }
+    let mut isolated = EcsDom::new();
+    let single = elem(&mut isolated, "span");
+    assert!(!selector(":nth-child(1 of * ~ span)").matches(single, &isolated));
+    assert!(!selector(":nth-child(1 of * + span)").matches(single, &isolated));
+}
+#[test]
+fn long_sibling_chain_on_normal_stack() {
+    let (dom, nodes) = siblings(255, |i| i != 255);
+    let css = format!(":nth-child(odd of .hit,{}span)", "span + ".repeat(254));
+    assert!(selector(&css).matches(nodes[254], &dom));
 }
