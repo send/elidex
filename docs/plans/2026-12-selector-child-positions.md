@@ -59,6 +59,65 @@ For the ordinary full-list scan, count every innermost element visit including t
 | 128 | 1,694,608 |
 | 256 | 24,691,488 |
 
+### Measurement record at 766b9b0d
+
+Temporary probes on the implementation above used rustc 1.99.1. I removed the counters before timing and removed both probes before Stage 2.
+
+- `cargo test -p elidex-css --all-features -j 2 ordinary_walk_probe -- --show-output` counted innermost visits, including subject checks. An independent prefix sum of costs in each direction checked every count. Start at one per element. At each level keep the subject cost on a miss, otherwise replace it by the cumulative cost through that subject. An identity n keeps only the subject cost. Compute membership in the next population by parity of the qualifying rank. All 45 counts and ordered ID lists agreed, including the four quartic predictions.
+- `cargo test -p elidex-style --all-features --release -j 2 position_time_probe -- --show-output` used the release profile, one warmup and the median of three timed calls per column. One div contained m spans. Single tests the last element for forward scans and the first for reverse scans. In alternating rows the last element fails the class filter immediately. Ordinary and fold both walked the physical elements and consumed each entity and result. Style timed a separate resolve_styles call with the ordinary matcher, a child combinator and a red text declaration. Construction, parsing and result checks were outside the timers. Every result matched the fold, including after moving the last child to the front. The style check compared every child's color before that move.
+- The isolated streaming fold used fixed populations and parity operations for these expressions, one total pass per level plus one output pass. Fold visits include all passes, counted separately. The type experiment had one expanded name. It did not measure a general name table, arbitrary selector compilation or integrating the fold into style. Ratios describe this experiment only. The first type+ sample was noisy and small samples are timer-sensitive.
+- Type and all use forward odd (+) and reverse even (−) over same-type and all siblings respectively. Hit uses odd of .hit from each end. Even is even of :nth-child(even), reverse is odd of :nth-last-child(odd of .hit), identity is odd of :nth-child(n of .hit), quartic is the three-position case above and overlap is odd of .hit,.also. Hits carry both classes. Alt marks only odd-numbered elements as hits. All time columns are in microseconds. Gain divides ordinary by fold. Growth gives the respective time ratios against half the width.
+
+| Case | m | Ordinary visits | Fold visits | Single | Ordinary | Fold | Style | Gain | Growth ordinary / fold |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| type+ | 256 | 32896 | 512 | 24.42 | 3163.17 | 47.38 | 1690.67 | 66.8 | — |
+| type+ | 512 | 131328 | 1024 | 12.46 | 3236.21 | 27.08 | 5081.75 | 119.5 | 1.02 / 0.57 |
+| type+ | 1024 | 524800 | 2048 | 25.17 | 13538.83 | 56.67 | 18757.21 | 238.9 | 4.18 / 2.09 |
+| type- | 256 | 32896 | 512 | 6.17 | 873.33 | 13.92 | 1669.75 | 62.8 | — |
+| type- | 512 | 131328 | 1024 | 12.42 | 3580.13 | 27.92 | 5378.92 | 128.2 | 4.10 / 2.01 |
+| type- | 1024 | 524800 | 2048 | 25.38 | 14710.83 | 58.25 | 19183.83 | 252.5 | 4.11 / 2.09 |
+| all+ | 256 | 32896 | 512 | 3.33 | 456.21 | 7.83 | 1402.75 | 58.2 | — |
+| all+ | 512 | 131328 | 1024 | 7.08 | 1799.25 | 16.21 | 3864.21 | 111.0 | 3.94 / 2.07 |
+| all+ | 1024 | 524800 | 2048 | 15.50 | 7517.08 | 32.67 | 11481.79 | 230.1 | 4.18 / 2.02 |
+| all- | 256 | 32896 | 512 | 3.92 | 526.88 | 8.21 | 1378.00 | 64.2 | — |
+| all- | 512 | 131328 | 1024 | 7.79 | 2046.79 | 16.21 | 3691.83 | 126.3 | 3.88 / 1.97 |
+| all- | 1024 | 524800 | 2048 | 15.88 | 7194.42 | 32.46 | 11147.00 | 221.6 | 3.51 / 2.00 |
+| hit+ | 256 | 32896 | 512 | 8.17 | 1042.42 | 17.38 | 2241.29 | 60.0 | — |
+| hit+ alt | 256 | 16512 | 512 | 0.08 | 671.83 | 18.58 | 1837.96 | 36.2 | — |
+| hit+ | 512 | 131328 | 1024 | 20.38 | 5208.08 | 46.42 | 8368.92 | 112.2 | 5.00 / 2.67 |
+| hit+ alt | 512 | 65792 | 1024 | 0.08 | 2618.46 | 39.75 | 5075.38 | 65.9 | 3.90 / 2.14 |
+| hit+ | 1024 | 524800 | 2048 | 37.75 | 20794.29 | 79.13 | 24883.54 | 262.8 | 3.99 / 1.70 |
+| hit+ alt | 1024 | 262656 | 2048 | 0.04 | 9367.88 | 73.42 | 20723.79 | 127.6 | 3.58 / 1.85 |
+| hit- | 256 | 32896 | 512 | 9.58 | 1465.17 | 18.88 | 3686.88 | 77.6 | — |
+| hit- alt | 256 | 16640 | 512 | 9.29 | 597.21 | 18.00 | 1924.88 | 33.2 | — |
+| hit- | 512 | 131328 | 1024 | 19.75 | 5253.63 | 42.21 | 7751.58 | 124.5 | 3.59 / 2.24 |
+| hit- alt | 512 | 66048 | 1024 | 17.00 | 2488.38 | 40.71 | 4741.21 | 61.1 | 4.17 / 2.26 |
+| hit- | 1024 | 524800 | 2048 | 35.79 | 19272.25 | 77.08 | 27550.42 | 250.0 | 3.67 / 1.83 |
+| hit- alt | 1024 | 263168 | 2048 | 37.33 | 9490.42 | 80.33 | 15162.46 | 118.1 | 3.81 / 1.97 |
+| even | 32 | 3384 | 96 | 9.75 | 65.58 | 1.96 | 208.04 | 33.5 | — |
+| even | 64 | 24432 | 192 | 36.08 | 432.29 | 4.08 | 703.33 | 105.9 | 6.59 / 2.08 |
+| even | 128 | 185056 | 384 | 136.42 | 3132.75 | 7.25 | 3729.63 | 432.1 | 7.25 / 1.78 |
+| reverse | 32 | 6120 | 96 | 20.42 | 248.50 | 4.08 | 419.96 | 60.8 | — |
+| reverse alt | 32 | 1784 | 96 | 0.08 | 67.96 | 3.71 | 210.17 | 18.3 | — |
+| reverse | 64 | 46288 | 192 | 74.00 | 1717.83 | 7.08 | 2450.17 | 242.5 | 6.91 / 1.73 |
+| reverse alt | 64 | 12528 | 192 | 0.08 | 452.83 | 6.88 | 796.96 | 65.9 | 6.66 / 1.85 |
+| reverse | 128 | 359840 | 384 | 316.54 | 13757.13 | 14.67 | 16432.46 | 938.0 | 8.01 / 2.07 |
+| reverse alt | 128 | 93664 | 384 | 0.08 | 3985.83 | 17.33 | 4864.83 | 230.0 | 8.80 / 2.52 |
+| identity | 32 | 528 | 96 | 1.54 | 26.54 | 3.75 | 172.00 | 7.1 | — |
+| identity alt | 32 | 272 | 96 | 0.08 | 14.58 | 3.75 | 152.92 | 3.9 | — |
+| identity | 64 | 2080 | 192 | 2.96 | 106.33 | 7.42 | 376.29 | 14.3 | 4.01 / 1.98 |
+| identity alt | 64 | 1056 | 192 | 0.04 | 53.63 | 7.21 | 306.42 | 7.4 | 3.68 / 1.92 |
+| identity | 128 | 8256 | 384 | 6.54 | 433.42 | 15.54 | 952.04 | 27.9 | 4.08 / 2.10 |
+| identity alt | 128 | 4160 | 384 | 0.08 | 220.29 | 15.71 | 693.50 | 14.0 | 4.11 / 2.18 |
+| quartic | 32 | 10692 | 128 | 68.92 | 220.79 | 2.58 | 332.58 | 85.4 | — |
+| quartic | 64 | 126024 | 256 | 461.33 | 2637.08 | 5.54 | 2457.96 | 475.9 | 11.94 / 2.14 |
+| quartic | 128 | 1694608 | 512 | 3023.13 | 28818.25 | 10.13 | 28757.58 | 2846.2 | 10.93 / 1.83 |
+| quartic | 256 | 24691488 | 1024 | 23807.00 | 434932.00 | 20.04 | 369151.75 | 21702.1 | 15.09 / 1.98 |
+| overlap | 128 | 8256 | 256 | 4.33 | 286.58 | 8.67 | 838.21 | 33.1 | — |
+| overlap alt | 128 | 4160 | 256 | 0.08 | 178.29 | 11.04 | 651.04 | 16.1 | — |
+
+**Landing decision for PM.** Independent rescans are impractical for the quartic case. At 256 siblings one far-end lookup took 23.807 ms and style took 369.152 ms. Doubling from 128 raised full matching time 15.09 times while the fold grew 1.98 times. The two-filter admission limit alone does not solve this. Retain the ordinary matcher as the reference. Evaluate a sibling-local rank calculation inside the common CSS matcher before expanding the reader API. For a nested chain whose rank inputs all use the same physical parent, compute the inner totals and advance counters in document order under the same host. A single lookup can run that fold through the requested subject. A complete sequential read can consume all outputs while the same parent and context are active. In either case discard counters at the end of the read. Complex branches that change subject require an independent correctness check before sharing. The fold experiment establishes no timing for those branches. Resolve the implementation boundary and ownership with PM before landing.
+
 ## §2. Acceptance matrix
 
 ### Parsing, specificity and errors
