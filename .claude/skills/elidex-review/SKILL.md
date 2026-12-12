@@ -57,7 +57,7 @@ not a finding by itself: the axis runs in full on that code.
 |---|---|
 | 1 | Axis 1: `[both]` entries as drift (a)(b) against the memo's layering / crate-API mapping; full on (c) code. |
 | 2 | Axis 2: as Agent 1, plus 2d in full on added lines and Step 1.5 over the diff in full (the plan's dry-run checked the planned write paths; this one checks they are wired). |
-| 3 | Axis 3 entries tagged `[diff]` in full and its `[both]` entries as drift; Axis 4 judgment entries on added comment lines; Axis 5 judgment entries over the diff. The edge-dense `[diff]` entry does not fire: condition 2 is its base case. |
+| 3 | Axis 3 entries tagged `[diff]` in full and its `[both]` entries as drift; Axis 4 judgment entries on added comment lines and on every new citation-required surface in the diff (native / `DomApiHandler` / engine-independent algorithm), whether or not a comment was added (the memo's citation table cannot show the code carries them); Axis 5 judgment entries over the diff. The edge-dense `[diff]` entry does not fire on code the memo describes (condition 2 is its base case) but runs on (c) code, since scope beyond the memo can make the diff edge-dense. |
 
 Each agent receives the memo path(s) at `$BASE` and the reviewed sha with the diff. If drift (a) yields an IMP or CRIT
 on Axis 1 or 2, the memo's premise no longer holds for that axis: re-run that axis in full mode over the whole diff
