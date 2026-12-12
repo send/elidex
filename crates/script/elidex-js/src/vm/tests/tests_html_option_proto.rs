@@ -61,6 +61,8 @@ fn option_disabled_setter_round_trip() {
 
 #[test]
 fn option_label_default_empty() {
+    // The attribute is missing and the fallback text is empty. This
+    // fixture does not exercise a present label="" (HTML §4.10.10).
     let out = run("var o = document.createElement('option'); o.label;");
     assert_eq!(out, "");
 }
@@ -75,6 +77,8 @@ fn option_label_attr_round_trip() {
 
 #[test]
 fn option_label_falls_back_to_text() {
+    // HTML §4.10.10 label getter step 2 uses includeAltText = false
+    // because the label attribute is absent.
     let out = run("var o = document.createElement('option'); \
          o.text = 'Hello'; \
          o.label;");

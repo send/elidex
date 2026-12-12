@@ -342,9 +342,9 @@ impl FormControlKind {
 pub struct SelectOption {
     /// The option element represented by this entry in the select state.
     pub entity: elidex_ecs::Entity,
-    /// The display text for this option.
+    /// Display label, including image alternatives on fallback (HTML §15.5.16).
     pub text: String,
-    /// The value attribute (defaults to text if not set).
+    /// The value attribute or HTML-aware text without image alternatives (§4.10.10).
     pub value: elidex_plugin::DomString,
     /// Whether the option is disabled.
     pub disabled: bool,

@@ -12,7 +12,8 @@
 //! ## Members installed
 //!
 //! - `disabled` — boolean reflect of the `disabled` content attribute.
-//! - `label` — DOMString reflect; falls back to `text` when absent.
+//! - `label` — returns the attribute even when empty. Only a missing
+//!   attribute falls back to the same text as `option.text`.
 //! - `value` — DOMString reflect; falls back to `text` when absent.
 //! - `text` — the getter collects HTML-aware text under HTML §4.10.10,
 //!   collapsing ASCII whitespace (`#11-option-text-algorithm`).
@@ -58,7 +59,7 @@ impl VmInner {
             Some(native_option_set_disabled),
             attrs,
         );
-        // label — DOMString reflect (falls back to text when absent).
+        // HTML §4.10.10: the label getter preserves an empty attribute.
         self.install_accessor_pair(
             proto_id,
             self.well_known.label_attr,
@@ -74,7 +75,7 @@ impl VmInner {
             Some(native_option_set_value),
             attrs,
         );
-        // text — derived from textContent.
+        // HTML §4.10.10 text getter uses HTML-aware text without image alt.
         self.install_accessor_pair(
             proto_id,
             self.well_known.text,
@@ -234,7 +235,9 @@ fn native_option_get_label(
         };
         return Ok(JsValue::String(sid));
     }
-    // With no label attribute, use HTML-aware text (§4.10.10, #11-option-text-algorithm).
+    // HTML §4.10.10 label getter steps 1–3: only a missing attribute
+    // reaches the label algorithm with includeAltText = false. An empty
+    // label already returned above, unlike the display fallback (§15.5.16).
     option_text_value(ctx, entity)
 }
 
