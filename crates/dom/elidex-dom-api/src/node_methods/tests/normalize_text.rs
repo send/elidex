@@ -430,3 +430,178 @@ fn set_node_value_text_node_direct() {
     let tc = dom.world().get::<&TextContent>(text).unwrap();
     assert_eq!(tc.0, "new");
 }
+
+#[test]
+fn normalize_preserves_exclusive_text_boundaries_and_detached_units() {
+    use elidex_ecs::NodeKind;
+    use elidex_plugin::DomString;
+    let (mut dom, mut session) = setup();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let comment = dom.create_comment_ownerless_fixture("stop");
+    let cdata = dom.create_text_ownerless_fixture("cdata");
+    dom.world_mut()
+        .insert_one(cdata, NodeKind::CdataSection)
+        .unwrap();
+    let high = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xd83d]));
+    let low = dom.create_text_ownerless_fixture(DomString::from_units(vec![0xde00]));
+    let empty = std::array::from_fn::<_, 3, _>(|_| dom.create_text_ownerless_fixture(""));
+    let x = dom.create_text_ownerless_fixture("x");
+    let y = dom.create_text_ownerless_fixture("y");
+    for child in [
+        empty[0], high, empty[1], low, empty[2], comment, x, cdata, y,
+    ] {
+        assert!(dom.append_child(root, child));
+    }
+    Normalize.invoke(root, &[], &mut session, &mut dom).unwrap();
+    assert_eq!(dom.children(root), [high, comment, x, cdata, y]);
+    assert_eq!(dom.world().get::<&TextContent>(high).unwrap().0, "😀");
+    assert!(dom
+        .world()
+        .get::<&TextContent>(low)
+        .unwrap()
+        .0
+        .units()
+        .eq([0xde00]));
+    for removed in empty.into_iter().chain([low]) {
+        assert_eq!(dom.get_parent(removed), None);
+    }
+}
+
+mod prefix_trace {
+    use super::*;
+    use crate::range::{LiveRangeBridge, LiveRangeRegistry, Range, RangeId};
+    use elidex_ecs::{MutationDispatcher, MutationEvent};
+    use elidex_plugin::DomString;
+    use std::sync::{Arc, Mutex};
+
+    type Events = Arc<Mutex<Vec<(&'static str, Entity, DomString)>>>;
+    struct Trace {
+        bridge: LiveRangeBridge,
+        registry: LiveRangeRegistry,
+        endpoints: Vec<(RangeId, RangeId)>,
+        after: RangeId,
+        parent: Entity,
+        first: Entity,
+        events: Events,
+    }
+    impl MutationDispatcher for Trace {
+        fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+            self.bridge.handle(event, dom);
+            let (kind, child) = match *event {
+                MutationEvent::TextChange {
+                    node,
+                    new_utf16_len,
+                } => {
+                    assert_eq!(node, self.first);
+                    assert_eq!(
+                        new_utf16_len,
+                        dom.world().get::<&TextContent>(node).unwrap().0.len()
+                    );
+                    ("write", dom.get_next_sibling(node).unwrap())
+                }
+                MutationEvent::NormalizeMerge {
+                    merged_child,
+                    prev,
+                    prev_old_len_utf16,
+                    parent,
+                    merged_child_index,
+                } => {
+                    assert_eq!(prev, self.first);
+                    assert_eq!(parent, Some(self.parent));
+                    assert_eq!(merged_child_index, Some(1));
+                    assert_eq!(dom.get_parent(merged_child), parent);
+                    let offset = prev_old_len_utf16;
+                    let (inside, at_index) = self.endpoints[offset - 1];
+                    for (id, end) in [(inside, offset + 1), (at_index, offset)] {
+                        self.registry
+                            .with_range(id, dom, |r, _| {
+                                assert_eq!((r.start_container, r.start_offset), (prev, offset));
+                                assert_eq!((r.end_container, r.end_offset), (prev, end));
+                            })
+                            .unwrap();
+                    }
+                    ("merge", merged_child)
+                }
+                MutationEvent::Remove {
+                    node,
+                    removed_index,
+                    ..
+                } => {
+                    assert_eq!(removed_index, 1);
+                    assert_eq!(dom.get_parent(node), None);
+                    let end = dom.children(self.parent).len();
+                    self.registry
+                        .with_range(self.after, dom, |r, _| {
+                            assert_eq!((r.start_container, r.start_offset), (self.parent, end));
+                            assert_eq!((r.end_container, r.end_offset), (self.parent, end));
+                        })
+                        .unwrap();
+                    ("remove", node)
+                }
+                _ => panic!("unexpected event during normalize"),
+            };
+            let value = dom
+                .world()
+                .get::<&TextContent>(self.first)
+                .unwrap()
+                .0
+                .clone();
+            self.events.lock().unwrap().push((kind, child, value));
+        }
+    }
+
+    #[test]
+    fn normalize_migrates_each_prefix_before_removal() {
+        let (mut dom, mut session) = setup();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let units = [65, 0xd83d, 0xde00, 66];
+        let nodes =
+            units.map(|u| dom.create_text_ownerless_fixture(DomString::from_units(vec![u])));
+        let outside = dom.create_comment_ownerless_fixture("stop");
+        for node in nodes.into_iter().chain([outside]) {
+            assert!(dom.append_child(parent, node));
+        }
+        let (mut registry, bridge) = LiveRangeRegistry::new_pair();
+        let mut endpoints = Vec::new();
+        for (index, &node) in nodes.iter().enumerate().skip(1) {
+            let inside = registry.register(Range {
+                end_offset: 1,
+                ..Range::new(node)
+            });
+            let at_index = registry.register(Range {
+                start_offset: index,
+                end_offset: index,
+                ..Range::new(parent)
+            });
+            endpoints.push((inside, at_index));
+        }
+        let after = registry.register(Range {
+            start_offset: 5,
+            end_offset: 5,
+            ..Range::new(parent)
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        dom.set_mutation_dispatcher(Box::new(Trace {
+            bridge,
+            registry,
+            endpoints,
+            after,
+            parent,
+            first: nodes[0],
+            events: Arc::clone(&events),
+        }));
+        Normalize
+            .invoke(parent, &[], &mut session, &mut dom)
+            .unwrap();
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 9);
+        for (i, group) in events.as_chunks::<3>().0.iter().enumerate() {
+            for ((phase, node, value), expected) in group.iter().zip(["write", "merge", "remove"]) {
+                assert_eq!(*phase, expected);
+                assert_eq!(*node, nodes[i + 1]);
+                assert!(value.units().eq(units[..i + 2].iter().copied()));
+            }
+        }
+        assert_eq!(dom.children(parent), [nodes[0], outside]);
+    }
+}

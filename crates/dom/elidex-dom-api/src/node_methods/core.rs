@@ -88,76 +88,93 @@ pub struct Normalize;
 impl Normalize {
     pub(crate) fn normalize_entity(entity: Entity, dom: &mut EcsDom) {
         let mut current = dom.get_first_child(entity);
-        let mut prev_text: Option<Entity> = None;
-
         while let Some(child) = current {
-            let next = dom.get_next_sibling(child);
-            let is_text = dom.node_kind(child) == Some(NodeKind::Text);
-
-            if is_text {
-                let text = dom
-                    .world()
-                    .get::<&TextContent>(child)
-                    .map(|t| t.0.clone())
-                    .unwrap_or_default();
-
-                if text.is_empty() {
-                    let ok = dom.remove_child(entity, child);
-                    debug_assert!(ok, "remove_child: child from get_first_child walk");
-                    dom.rev_version_preserving_assignment(entity);
-                    current = next;
-                    continue;
-                }
-
-                if let Some(prev) = prev_text {
-                    let mut prev_text_val = dom
+            current = dom.get_next_sibling(child);
+            match dom.node_kind(child) {
+                Some(NodeKind::Text) => {
+                    if dom
                         .world()
-                        .get::<&TextContent>(prev)
-                        .map(|t| t.0.clone())
-                        .unwrap_or_default();
-                    // For this nonempty Text sibling, DOM §4.4 normalize() steps 6.1–6.2
-                    // migrate endpoints from the merged Text. The engine skips that migration
-                    // and steps 6.3–6.4 for an empty next sibling after nonempty Text
-                    // (`#11-normalize-empty-text-boundary-migration`). Capture
-                    // prev_text_val's UTF-16 length BEFORE the merge so
-                    // Range live-tracking can migrate boundaries on
-                    // `child` to `(prev, prev_old_len + off)`. Fire the
-                    // hook BEFORE remove_child so the boundary migration
-                    // runs before the subsequent `after_remove`
-                    // collapse would redirect them to `(entity,
-                    // child_idx)`.
-                    let prev_old_len = prev_text_val.len();
-                    // DOM §4.4 normalize() steps 6.3–6.4 move the parent-side
-                    // boundary at `child`'s index to migrate to
-                    // `(prev, prev_old_len)`. Capture the index BEFORE
-                    // remove_child fires its `after_remove` collapse
-                    // rule (which leaves `off == idx` unchanged) — the
-                    // Bridge consumes the index to apply the equality
-                    // migration, then `remove_child`'s `after_remove`
-                    // handles the `off > idx → -=1` case.
-                    let child_idx = dom.index_in_parent(child);
-                    prev_text_val.push(&text);
-                    let _ = dom.set_text_data(prev, prev_text_val);
-                    dom.fire_normalize_merge(child, prev, prev_old_len, Some(entity), child_idx);
-                    let ok = dom.remove_child(entity, child);
-                    debug_assert!(ok, "remove_child: child from get_first_child walk");
-                    dom.rev_version_preserving_assignment(entity);
-                    current = next;
-                    continue;
+                        .get::<&TextContent>(child)
+                        .is_ok_and(|t| !t.0.is_empty())
+                    {
+                        current = Self::merge_followers(dom, entity, child, current);
+                    } else {
+                        Self::remove_text(dom, entity, child);
+                    }
                 }
-
-                prev_text = Some(child);
-            } else {
-                prev_text = None;
-                if dom.node_kind(child) == Some(NodeKind::Element)
-                    || dom.node_kind(child) == Some(NodeKind::DocumentFragment)
-                {
+                Some(NodeKind::Element | NodeKind::DocumentFragment) => {
                     Self::normalize_entity(child, dom);
                 }
+                _ => {}
             }
-
-            current = next;
         }
+    }
+
+    // DOM §4.4 normalize() steps 2–5. Gather one exclusive Text run
+    // without publishing future siblings to synchronous consumers.
+    fn merge_followers(
+        dom: &mut EcsDom,
+        parent: Entity,
+        first: Entity,
+        mut current: Option<Entity>,
+    ) -> Option<Entity> {
+        let mut followers = Vec::new();
+        let mut units = Vec::new();
+        let mut cuts = Vec::new();
+        while let Some(child) = current {
+            if dom.node_kind(child) != Some(NodeKind::Text) {
+                break;
+            }
+            current = dom.get_next_sibling(child);
+            let text = dom.world().get::<&TextContent>(child).ok();
+            let old_len = text.filter(|t| !t.0.is_empty()).map(|t| {
+                if units.is_empty() {
+                    // Avoid copying a lone survivor, even with empty followers.
+                    units.extend(dom.world().get::<&TextContent>(first).unwrap().0.units());
+                } else {
+                    cuts.push(units.len());
+                }
+                let length = units.len();
+                units.extend(t.0.units());
+                length
+            });
+            if old_len.is_none() && followers.is_empty() {
+                // No pending append precedes this empty sibling. Remove it
+                // now so an empty tail needs no staging buffer.
+                Self::remove_text(dom, parent, child);
+            } else {
+                followers.push((child, old_len));
+            }
+        }
+
+        let mut prefixes = if units.is_empty() {
+            Vec::new()
+        } else {
+            elidex_plugin::DomString::prefixes(units, &cuts)
+                .expect("each nonempty append advances the cut")
+        }
+        .into_iter();
+        for (child, old_len) in followers {
+            if let Some(length) = old_len {
+                let index = dom.index_in_parent(child);
+                let prefix = prefixes.next().expect("one prefix per nonempty follower");
+                // Step 5. The survivor still holds the previous value here
+                // for future observer capture (#11-normalize-mutation-records).
+                let _ = dom.set_text_data(first, prefix);
+                // Steps 6–9 migrate both endpoints before step 10 detaches
+                // the child. Removal adjusts later parent offsets once.
+                dom.fire_normalize_merge(child, first, length, Some(parent), index);
+            }
+            // Preserve the current empty Text path (step 1).
+            Self::remove_text(dom, parent, child);
+        }
+        current
+    }
+
+    fn remove_text(dom: &mut EcsDom, parent: Entity, child: Entity) {
+        let ok = dom.remove_child(parent, child);
+        debug_assert!(ok, "remove_child: child from get_first_child walk");
+        dom.rev_version_preserving_assignment(parent);
     }
 }
 
