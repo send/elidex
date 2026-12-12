@@ -601,12 +601,11 @@ pub fn apply_step(state: &mut FormControlState, n: f64, direction: f64) -> Resul
 /// new value, to bring `FormControlState` back into a consistent
 /// shape per the new type's invariants:
 ///
-/// 1. **Checkable-state cleanup** (elidex normalization, beyond the
-///    spec): if the old kind was `Checkbox` or `Radio` and the new
-///    kind is neither, clear `checked` and `indeterminate`.  The HTML
-///    §4.10.5 type-change steps leave checkedness and indeterminateness
-///    inert on non-checkable types rather than clearing them; elidex
-///    clears them so `FormControlState` carries no stale checkable bits.
+/// 1. **Known defect** (#11-input-type-change-checkable-state-preservation):
+///    when a checkbox or radio becomes a non-checkable input, this function
+///    incorrectly clears `checked` and `indeterminate`. HTML §4.10.5 preserves
+///    both states across that transition. Scripts can still read them via
+///    `checked` (§4.10.5.4) and `indeterminate` (§4.10.5).
 /// 2. **Value sanitization** (type-change step 6): settle the value under
 ///    the new kind (HTML §4.10.5.1.x) via `settle_value` — the policy-free
 ///    value-establishment primitive (sanitize + bounds clamp), NOT

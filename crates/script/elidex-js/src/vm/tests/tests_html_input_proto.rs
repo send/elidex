@@ -917,12 +917,10 @@ fn input_form_enctype_invalid_reflects_urlencoded() {
     assert_eq!(out, "application/x-www-form-urlencoded");
 }
 
-// type-change cleanup (B-7).  `clears_non_numeric_value` follows the HTML
-// §4.10.5 type-change steps (value sanitization); the checkbox/radio
-// `clears_checked` / `clears_indeterminate` cases are an elidex normalization
-// beyond those steps (the spec leaves checkedness/indeterminateness inert,
-// not cleared, on non-checkable types).  Concrete failures reported in the
-// followup-cleanup handoff that justify the slot.
+// The next three tests expose #11-input-type-change-checkable-state-preservation.
+// Changing a checkbox or radio to Text preserves both states (HTML §4.10.5).
+// The checked (§4.10.5.4) and indeterminate (§4.10.5) getters should still
+// return true in these cases. The false results below capture the defect.
 #[test]
 fn input_type_change_from_checkbox_to_text_clears_checked() {
     let out = run("var i = document.createElement('input'); \
