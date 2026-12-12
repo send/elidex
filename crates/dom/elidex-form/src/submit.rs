@@ -128,10 +128,10 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   collected entry list, the submitter's `formaction` override (if a
 ///   non-empty submit-button `formaction`), and the normalized method.
 ///
-/// The submitter's name/value is appended to the entry list for the
-/// navigate case per HTML §4.10.22.3 step 7 → §4.10.22.4 "Constructing
-/// the entry list" step 5 (a submit button is included iff it is the
-/// submitter).
+/// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
+/// Section 4.10.22.4 step 5 skips disabled controls and buttons other than
+/// the submitter. This navigation path separately appends the named submit
+/// button and can therefore include a disabled submitter.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
@@ -154,7 +154,7 @@ pub fn build_form_submission(
     }
 
     let mut data = collect_form_data(dom, form_entity);
-    // Add the submitter's name/value if it's a submit button with a name.
+    // This separate append checks the stored kind and name but omits disabledness.
     if let Some(submitter_entity) = submitter {
         if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
             if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
@@ -270,9 +270,11 @@ pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
 }
 
 /// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.1:
-/// a non-null submitter must be a submit button — `<button type=submit>`,
-/// `<input type=submit>`, or `<input type=image>` (all classified as
-/// `FormControlKind::SubmitButton` by `from_element`).
+/// a non-null submitter must be a submit button. Submit and image inputs
+/// qualify. Under HTML §4.10.6 a button qualifies in the Submit Button state,
+/// or in Auto with neither command attribute (`command`, `commandfor`) and
+/// no `select` parent (including no parent at all). The stored kind also accepts Auto buttons
+/// outside those conditions (`#11-button-type-auto-state`).
 ///
 /// Caller maps `false` to `TypeError` per spec.
 #[must_use]
