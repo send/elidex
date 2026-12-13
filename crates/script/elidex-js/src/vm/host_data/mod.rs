@@ -493,7 +493,7 @@ mod engine_feature {
         /// EcsDom, docs/plans/2026-06-agent-scoped-ecsdom-world.md §5).
         pub(crate) ce_registry:
             std::sync::Arc<std::sync::Mutex<elidex_custom_elements::CustomElementRegistry>>,
-        /// Per-VM reaction queue (HTML §4.13.6) — pushed to by the
+        /// Per-VM reaction queue (HTML §4.13.7) — pushed to by the
         /// `CustomElementReactionConsumer` on Insert / Remove /
         /// AttributeChange, drained at script-execution / event-
         /// dispatch / microtask checkpoints by `flush_ce_reactions`.

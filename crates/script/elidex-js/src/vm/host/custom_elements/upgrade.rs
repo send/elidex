@@ -2,17 +2,11 @@
 //! engine-indep state machine in [`elidex_custom_elements::upgrade`](elidex_custom_elements)
 //! (HTML §4.13.5 "upgrade an element").
 //!
-//! `invoke_upgrade` returns `Result<(), VmError>` so each caller picks
-//! its own error policy:
-//!
-//! - The reaction-queue drain in [`super::flush`] catches `Err` and
-//!   reports it to `Window.onerror` per HTML §4.13.6 "Invoke custom
-//!   element reactions" (errors observable, not thrown).
-//! - The sync `customElements.upgrade(root)` walker in
-//!   [`super::lookup::native_ce_upgrade`] catches `Err` per candidate
-//!   and `eprintln!`s it (matches Blink's batch isolation — one bad
-//!   constructor doesn't abort the remaining candidates in the
-//!   subtree, and the API does not throw to the JS caller).
+//! HTML §4.13.7 “invoke custom element reactions” catches and reports
+//! upgrade exceptions. The VM callers of `invoke_upgrade` log errors to
+//! stderr (`#11-html-report-an-exception`). Both the reaction drain and
+//! the synchronous `customElements.upgrade(root)` walk continue after
+//! a failed candidate.
 
 #![cfg(feature = "engine")]
 
@@ -112,9 +106,7 @@ enum Phase1Outcome {
 ///   `CEState::Custom`), with `attributeChangedCallback` /
 ///   `connectedCallback` reactions appended to the queue for the
 ///   element's existing observed attributes + connectedness.
-/// - `Err(VmError)` on a constructor throw — caller decides whether to
-///   rethrow (sync `customElements.upgrade(root)` path) or report to
-///   Window.onerror (reaction-queue flush path).
+/// - `Err(VmError)` on a constructor throw. The caller logs the error.
 ///
 /// The state machine itself (resolve definition → enter Precustomized
 /// → mark Custom/Failed → enqueue Connected/AttributeChanged) lives in

@@ -1,4 +1,4 @@
-//! Custom element reaction queue (WHATWG HTML §4.13.6).
+//! Custom element reaction queue (WHATWG HTML §4.13.7).
 //!
 //! Reactions are batched and processed at specific checkpoints
 //! (after script execution, event dispatch, and DOM mutation flush).
@@ -10,8 +10,8 @@ use elidex_plugin::DomString;
 
 /// A custom element lifecycle reaction to be processed at the next checkpoint.
 ///
-/// Reactions are queued during DOM operations and drained by the JS runtime
-/// at specific checkpoints per WHATWG HTML §4.13.6.
+/// The runtime drains this queue at engine checkpoints. HTML §4.13.7
+/// specifies per-element queues (`#11-ce-element-queue-grouping`).
 #[derive(Clone, Debug)]
 pub enum CustomElementReaction {
     /// Element was inserted into a connected tree (`connectedCallback`).

@@ -1,4 +1,4 @@
-//! Custom element reaction queue drain — HTML §4.13.6 "Invoke custom
+//! Custom element reaction queue drain — HTML §4.13.7 "Invoke custom
 //! element reactions".
 //!
 //! Invoked from `VmInner::flush_ce_reactions` at script-execution /
@@ -6,13 +6,11 @@
 //! empty (callbacks may enqueue more reactions); bounded by
 //! [`MAX_CE_DRAIN_ITERATIONS`] to defend against pathological cycles.
 //!
-//! Exception policy (HTML §4.13.6 "invoke custom element reactions"
-//! step 4): each callback runs inside its own try/catch — a throw is
-//! reported via `eprintln!` (the VM-side analog of `Window.onerror`)
-//! and the drain continues. The
-//! one exception is `Upgrade` reactions, where a constructor throw
-//! also sets the entity's state to `CEState::Failed` (handled inside
-//! [`super::upgrade::invoke_upgrade`]).
+//! HTML §4.13.7 “invoke custom element reactions” catches and reports
+//! upgrade exceptions and invokes callbacks with exception behavior
+//! "report". The VM logs errors to stderr and continues draining
+//! (`#11-html-report-an-exception`). A throwing constructor also leaves
+//! the element in `CEState::Failed` (see [`super::upgrade::invoke_upgrade`]).
 
 #![cfg(feature = "engine")]
 
@@ -138,7 +136,8 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             old_document,
             new_document,
         } => {
-            // HTML §4.13.6: `adoptedCallback` « oldDocument, document ».
+            // DOM §4.5 “adopt” step 3.3.3 supplies the two documents.
+            // HTML §4.13.7 invokes the callback with those arguments.
             // Each Document resolves to its wrapper as `ownerDocument`
             // does (the identity cache), so `n === node.ownerDocument`.
             // `invoke_callback` reads `adoptedCallback` at reaction time, not
@@ -153,9 +152,9 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
 }
 
 /// Look up the named callback on `entity`'s constructor prototype and
-/// invoke it with `args` (this = the element wrapper). Errors are
-/// reported but not propagated — HTML §4.13.6 "Invoke custom element
-/// reactions" routes them to Window.onerror.
+/// invoke it with `args` (this = the element wrapper). The VM logs
+/// errors to stderr and continues the drain. HTML §4.13.7 invokes the
+/// stored callback with exception behavior "report".
 fn invoke_callback(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
@@ -194,17 +193,14 @@ fn invoke_callback(
     let proto_value = match ctx.vm.get_property_value(constructor, proto_key) {
         Ok(v) => v,
         Err(err) => {
-            // Throwing prototype accessor / proxy `get` trap — report
-            // via the same eprintln/Window.onerror path as runtime
-            // callback throws below.
+            // Log lookup failures to stderr just like callback exceptions.
             eprintln!("[CE Callback Error] {}", err.message);
             return;
         }
     };
     let JsValue::Object(proto_obj) = proto_value else {
-        // Non-Object constructor.prototype — TypeError per
-        // HTML §4.13.5 (upgrade requires constructor.prototype to be
-        // an object). Lifecycle dispatch can't proceed.
+        // HTML §4.13.4 `define` step 14.2 checks the prototype at
+        // definition time. The VM checks it again during dispatch.
         eprintln!("[CE Callback Error] constructor.prototype is not an object");
         return;
     };
@@ -218,22 +214,17 @@ fn invoke_callback(
             return;
         }
     };
-    // Absent lifecycle property (undefined / null) — silent no-op
-    // per HTML §4.13.6 "invoke custom element callback" step 2
-    // ("If callback is null, then return"). Optional lifecycle hooks
-    // (e.g. a class that only defines `connectedCallback`) MUST NOT
-    // log a TypeError for the missing siblings; that's the common
-    // case, not an error.
+    // HTML §4.13.7 “enqueue a custom element callback reaction” step 4
+    // skips a null callback in the definition. The VM reads the property
+    // at dispatch and skips both undefined and null here
+    // (`#11-ce-lifecycle-callbacks-read-once-at-define`).
     if matches!(cb_value, JsValue::Undefined | JsValue::Null) {
         return;
     }
     let JsValue::Object(cb_id) = cb_value else {
-        // Present-but-non-object lifecycle property (e.g.
-        // `connectedCallback = 1` / a primitive) — TypeError per
-        // HTML §4.13.6 "invoke a custom element callback". Reported
-        // via the same stderr / Window.onerror path as runtime
-        // callback throws; not propagated because the reactions-
-        // stack frame swallows individual errors.
+        // HTML §4.13.4 `define` step 14.4.2 converts values other than
+        // undefined to Function. Web IDL §3.2.19 step 1 rejects non-callable
+        // values with TypeError. Here the VM logs a diagnostic at dispatch.
         eprintln!("[CE Callback Error] non-callable lifecycle property");
         return;
     };
