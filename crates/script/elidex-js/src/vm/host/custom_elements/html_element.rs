@@ -95,9 +95,8 @@ impl VmInner {
         let global_name = self.well_known.html_element_global;
         self.globals.insert(global_name, JsValue::Object(ctor_id));
 
-        // Stash the ObjectId for the \[C1\] step 1 illegal-ctor check
-        // + the §3.2.3 HTMLConstructor chain check in
-        // `customElements.define`.
+        // Save the ObjectId for the HTML §3.2.3 step 1 NewTarget check
+        // and the VM-defined chain check in `customElements.define`.
         self.html_element_constructor = Some(ctor_id);
     }
 }
@@ -287,11 +286,11 @@ pub(crate) fn resolve_validated_prototype(
     Ok(proto_id)
 }
 
-/// Verify that `ctor_id`'s `[[Prototype]]` chain reaches
-/// `vm.html_element_constructor` — the HTMLConstructor brand-check
-/// semantics per \[C1\] §3.2.3 invoked from \[C3\] §4.13.4 `define`
-/// algorithm (HTML §4.13.4 step 10 verifies the constructor extends
-/// HTMLElement).
+/// VM-defined restriction on `customElements.define`: reject `HTMLElement`
+/// itself and require the constructor's `[[Prototype]]` chain to reach
+/// the cached `HTMLElement` constructor. HTML §4.13.4 does not require
+/// this walk (`#11-ce-define-no-htmlelement-chain-check`). HTML §3.2.3
+/// governs construction, including the direct `new HTMLElement()` check.
 ///
 /// Bounded by the VM-wide [`PROTO_CHAIN_LIMIT`](crate::vm::coerce::PROTO_CHAIN_LIMIT) — the same
 /// cap used by property lookup, `instanceof`, and the canvas
