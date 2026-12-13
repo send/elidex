@@ -783,12 +783,10 @@ pub(crate) struct VmInner {
     /// Per-VM wrapper for `window.customElements`. HTML §4.13.4 defines
     /// the getter in terms of the Window's associated Document.
     /// Eager-initialised at `register_custom_element_registry_global()`.
-    /// **Realm-structural** (wrapper-lifetime taxonomy class 1, see
-    /// `Vm::unbind`): reachable via the install-once `globalThis.customElements`
-    /// data property, so it is NEVER cleared — not on the per-turn `Vm::unbind`
-    /// NOR at `Vm::teardown_document`. Only its backing `ce_registry` DATA is
-    /// document-lifetime. Clearing this slot would desync it from the data
-    /// property and re-mint a `Foreign` duplicate (Codex #459 R3-1 + R4).
+    /// This realm-structural slot (class 1 in `Vm::unbind`) is a GC root
+    /// independent of the configurable `globalThis.customElements` property.
+    /// Both unbind and document teardown preserve the cached ID. Teardown
+    /// clears the backing `ce_registry` data (Codex #459 R3-1 + R4).
     #[cfg(feature = "engine")]
     pub(crate) custom_element_registry_instance: Option<ObjectId>,
     /// `HTMLIFrameElement.prototype` — tag-specific intermediate

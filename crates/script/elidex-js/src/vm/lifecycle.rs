@@ -410,16 +410,13 @@ impl Vm {
             // docs/plans/2026-06-agent-scoped-ecsdom-world.md §6.2.
             // ── Wrapper-lifetime taxonomy (Codex #459 R1–R4; the SoT so each
             // field's class is not re-litigated per review round) ──
-            //  1. REALM-STRUCTURAL singleton — identity owned by an install-
-            //     once, never-re-installed `globalThis` data property (or a
-            //     realm prototype): `customElements`, `sw_container`,
-            //     `navigator`, `crypto`, the prototypes. Only its mutable
-            //     BACKING DATA is document-scoped. The cache slot MUST NOT be
-            //     cleared where re-minting can DIVERGE from the property — the
-            //     `alloc_or_cached_*` + identity-compare case (`customElements`
-            //     via `convert_custom_element_registry_member`): splitting slot
-            //     from property yields two sources of truth for one identity and
-            //     a `Foreign` misclassification. Where there is NO such compare
+            //  1. REALM-STRUCTURAL singleton — the wrapper belongs to the
+            //     realm even when its backing data is document-scoped.
+            //     For `customElements`, the GC marks the cached wrapper
+            //     directly, even after deletion of the global property.
+            //     Preserve the cache whenever the VM compares wrapper IDs
+            //     (see `convert_custom_element_registry_member` below).
+            //     Where there is NO such compare
             //     (`crypto`), a per-turn slot-clear is redundant-but-benign (the
             //     property keeps the wrapper rooted; no divergence observable) —
             //     `sw_container` / `navigator` / prototypes are simply never
@@ -433,20 +430,14 @@ impl Vm {
             //     (Node getter wrappers, validity/touch/IDB caches, the CE
             //     reaction queue).
             //
-            // D-17 `#11-custom-elements-vm` — the cached `customElements`
-            // singleton wrapper is CLASS 1 (realm-structural), so it SURVIVES
-            // the per-turn unbind AND `teardown_document` (Codex #459 R3-1 +
-            // R4). `globalThis.customElements` is installed ONCE as an eager
-            // data property (`register_globals` at `Vm::new`, never re-run per
-            // bind), so it permanently points at the original wrapper; dropping
-            // the `custom_element_registry_instance` slot (at unbind OR
-            // teardown) would let `alloc_or_cached_custom_element_registry` mint
-            // a SECOND wrapper, and `convert_custom_element_registry_member`
-            // would then classify the page's own `customElements` as `Foreign`
-            // and reject it (`createElement(x, { customElementRegistry:
-            // customElements })` throwing NotSupportedError). Only the
-            // `ce_registry` DATA is document-lifetime (cleared at teardown); the
-            // wrapper reads it, so after teardown it presents an empty registry.
+            // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
+            // `custom_element_registry_instance` GC root across unbind and
+            // document teardown (Codex #459 R3-1 + R4). Script can delete
+            // `globalThis.customElements` and still hold the original wrapper.
+            // Clearing the cache would let `alloc_or_cached_custom_element_registry`
+            // mint a second wrapper on its next call. The ID comparison in
+            // `convert_custom_element_registry_member` would then classify the
+            // original wrapper as `Foreign`.
             // See `HostData::session_storage` for the backing-store lifetime defect.
             // `fallback_local_storage` is also cleared (it's the
             // in-memory stand-in for localStorage when no backend
@@ -595,20 +586,10 @@ impl Vm {
             hd.ce_when_defined_promises.clear();
             hd.ce_next_constructor_id = 0;
         }
-        // The CE registry WRAPPER (`custom_element_registry_instance`) is NOT
-        // cleared here — it is **realm-structural**, not document-lifetime
-        // (Codex #459 R4, correcting R3-1's teardown over-reach). Only its
-        // BACKING DATA (`ce_registry` etc., cleared above) is document-scoped;
-        // the wrapper itself is an install-once `globalThis.customElements`
-        // singleton (class 1 in the wrapper-lifetime taxonomy at `unbind`) that
-        // lives as long as the realm global, exactly like `sw_container` /
-        // `navigator` / the prototypes. Nulling the slot would free NOTHING
-        // (the `globalThis.customElements` data property keeps the wrapper
-        // rooted) while DESYNCing the cached id from that property — so a
-        // teardown-then-rebind of the same `Vm` would re-mint a second wrapper
-        // and classify the page's own `customElements` as `Foreign`. After
-        // teardown the surviving wrapper simply reads the now-empty
-        // `ce_registry` = an empty registry, which is correct.
+        // Teardown clears the document's `ce_registry` data above. Keep
+        // `custom_element_registry_instance` rooted so retained references
+        // still identify the same wrapper and see an empty registry, even
+        // if script deleted `globalThis.customElements` (Codex #459 R4).
         self.inner.pending_registration_promises.clear();
         self.inner.pending_unregister_promises.clear();
         self.inner.sw_ready_promise = None;
