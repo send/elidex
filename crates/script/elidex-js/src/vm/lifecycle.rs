@@ -410,16 +410,13 @@ impl Vm {
             // docs/plans/2026-06-agent-scoped-ecsdom-world.md §6.2.
             // ── Wrapper-lifetime taxonomy (Codex #459 R1–R4; the SoT so each
             // field's class is not re-litigated per review round) ──
-            //  1. REALM-STRUCTURAL singleton — identity owned by an install-
-            //     once, never-re-installed `globalThis` data property (or a
-            //     realm prototype): `customElements`, `sw_container`,
-            //     `navigator`, `crypto`, the prototypes. Only its mutable
-            //     BACKING DATA is document-scoped. The cache slot MUST NOT be
-            //     cleared where re-minting can DIVERGE from the property — the
-            //     `alloc_or_cached_*` + identity-compare case (`customElements`
-            //     via `convert_custom_element_registry_member`): splitting slot
-            //     from property yields two sources of truth for one identity and
-            //     a `Foreign` misclassification. Where there is NO such compare
+            //  1. REALM-STRUCTURAL singleton — the wrapper belongs to the
+            //     realm even when its backing data is document-scoped.
+            //     For `customElements`, the GC marks the cached wrapper
+            //     directly, even after deletion of the global property.
+            //     Preserve the cache whenever the VM compares wrapper IDs
+            //     (see `convert_custom_element_registry_member` below).
+            //     Where there is NO such compare
             //     (`crypto`), a per-turn slot-clear is redundant-but-benign (the
             //     property keeps the wrapper rooted; no divergence observable) —
             //     `sw_container` / `navigator` / prototypes are simply never
