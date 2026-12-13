@@ -35,13 +35,11 @@ pub struct CustomElementDefinition {
     /// Built-in element tag to extend (e.g., `"div"` for customized built-in).
     /// `None` for autonomous custom elements.
     pub extends: Option<String>,
-    /// Attribute names observed by `attributeChangedCallback`, in
-    /// the order the developer returned them from the static
-    /// `observedAttributes` getter. Private — read via
-    /// [`Self::observed_attributes`]. Spec (HTML §4.13.5 step 12) for
-    /// the upgrade-time initial enqueue walks the element's own
-    /// attribute list and filters by membership, so enqueue order is
-    /// element-attribute-insertion order, NOT this Vec's order.
+    /// Observed names in declaration order (see [`Self::observed_attributes`]).
+    /// During upgrade, HTML §4.13.5 step 4 visits attributes in the
+    /// element's attribute list order. HTML §4.13.7 “enqueue a custom
+    /// element callback reaction” step 5.2 uses these names only for
+    /// membership, so their declaration order does not affect enqueue order.
     observed_attributes: Vec<DomString>,
     /// Parallel `HashSet` over `observed_attributes` for O(1) hot-path
     /// membership tests. Private — read via [`Self::observes`].
