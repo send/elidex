@@ -610,15 +610,14 @@ fn createelement_mixed_case_tag_still_attaches_ce_state() {
 //  that the regular test fixture doesn't provide; gating verified by
 //  inspection of register_globals.)
 
-// --- Copilot R1 #1: non-callable lifecycle property reports rather than silently drops
+// --- VM dispatch of non-callable lifecycle properties
 
 #[test]
 fn non_callable_lifecycle_property_does_not_silently_drop_subsequent_callbacks() {
-    // The original silent-return path would also abort the drain loop's
-    // sibling reactions if a follow-up callback was attached to the same
-    // wave. With the eprintln-and-continue fix, the broken element still
-    // fires nothing, but a sibling element's connectedCallback in the
-    // same wave runs normally.
+    // HTML §4.13.4 `define` step 14.4.2 and Web IDL §3.2.19 step 1
+    // would reject the number at definition time. The VM checks at
+    // dispatch instead (`#11-ce-lifecycle-callbacks-read-once-at-define`).
+    // This test verifies that the sibling callback still runs.
     let out = run_then_read(
         "globalThis.__log = []; \
          class BrokenEl extends HTMLElement {} \
@@ -635,20 +634,10 @@ fn non_callable_lifecycle_property_does_not_silently_drop_subsequent_callbacks()
 
 #[test]
 fn absent_lifecycle_callbacks_are_silent_noop() {
-    // Copilot R4 #1 regression guard: an absent lifecycle callback
-    // (property resolves to `undefined`) MUST be a silent no-op per
-    // HTML §4.13.4 step 2 ("If callback is null, then return"). The
-    // R1 fix accidentally over-corrected by eprintln-ing on every
-    // non-Object cb_value, which fired for every absent callback —
-    // the common case. The fix adds an undefined/null fast-path.
-    //
-    // Test: define a class with ONLY connectedCallback (no
-    // disconnectedCallback / attributeChangedCallback). Connect +
-    // disconnect + setAttribute. Expect only the present callback
-    // to fire; no stderr noise for the absent ones (we can't easily
-    // assert stderr here, but the positive assertion that the flow
-    // completes cleanly catches the regression alongside the
-    // sibling test above).
+    // HTML §4.13.4 `define` steps 14.3–14.4 leave an absent callback
+    // null. HTML §4.13.7 “enqueue a custom element callback reaction”
+    // step 4 then skips it. The VM checks at dispatch. This test checks
+    // which callbacks run, without inspecting stderr.
     let out = run_then_read(
         "globalThis.__log = []; \
          class MyEl extends HTMLElement { \

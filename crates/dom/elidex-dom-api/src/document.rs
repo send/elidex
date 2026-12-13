@@ -314,9 +314,9 @@ impl DomApiHandler for CreateTextNode {
 /// template's contents) included: the method has no exclusion for it. The
 /// only record is the source-parent removal's when `node` is parented
 /// (DOM §4.2.3 *remove* step 16, `#concept-node-remove`; through
-/// [`apply_adopt_node_checked`]). `[CEReactions]` (HTML §4.13.6, `#cereactions`):
-/// the `Adopted` / `Disconnected` reactions the adopt enqueues drain at the
-/// engine's next reaction checkpoint.
+/// [`apply_adopt_node_checked`]). HTML §4.13.7 `[CEReactions]` step 4
+/// invokes reactions before return. Here the engine drains `Adopted` and
+/// `Disconnected` at its next checkpoint (`#11-ce-reactions-method-scope-drain`).
 pub struct AdoptNode;
 
 impl DomApiHandler for AdoptNode {

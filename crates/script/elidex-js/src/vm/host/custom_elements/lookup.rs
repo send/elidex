@@ -176,12 +176,9 @@ pub(crate) fn native_ce_upgrade(
             }
         });
     }
-    // Each candidate failure is isolated (HTML §4.13.6 catches and also
-    // reports it; this path does not report) — a thrown
-    // constructor marks that element Failed and the remaining
-    // candidates still upgrade. (Without this isolation, the first
-    // throw would propagate via `?` and silently abandon every later
-    // element in the subtree.)
+    // HTML §4.13.7 “invoke custom element reactions” catches and reports
+    // upgrade exceptions. This synchronous walk logs each failure to stderr
+    // and continues with the next candidate (`#11-html-report-an-exception`).
     for entity in candidates {
         if let Err(err) = super::upgrade::invoke_upgrade(ctx, entity) {
             eprintln!("[CE Upgrade Error] {}", err.message);
