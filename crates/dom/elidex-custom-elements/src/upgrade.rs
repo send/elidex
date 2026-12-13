@@ -166,8 +166,9 @@ pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
     set_state(dom, entity, CEState::Precustomized);
 }
 
-/// HTML §4.13.5 steps 4–5 enqueue attribute and connection reactions
-/// before construction (step 11.3). Step 13 sets the state to custom.
+/// HTML §4.13.5 step 4 processes attribute reactions. Step 5 enqueues
+/// `connectedCallback` only if the element is connected. Both steps precede
+/// construction (step 11.3). Step 13 sets the state to custom.
 /// Here we set [`CEState::Custom`] after construction succeeds and then
 /// read the current attributes and connectedness (`#11-ce-upgrade-reaction-enqueue-order`).
 /// Iteration follows attribute list order. The set filters observed names
