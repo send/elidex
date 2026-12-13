@@ -146,8 +146,8 @@ pub(super) fn compile_class(
         // [`FrameKind::Function`], so `Op::ReturnUndefined` returns
         // literal Undefined and `construct_synchronous` substitutes
         // the constructed instance per §10.2.2 step 12-13. The
-        // upgrade.rs §4.13.5 step 9.4 SameValue check thus sees the
-        // constructed instance, not the super-call's return.
+        // SameValue check in `upgrade.rs` (HTML §4.13.5 step 11.4)
+        // thus sees the constructed instance.
         let bytecode = vec![
             Op::GetLocal as u8,
             0,

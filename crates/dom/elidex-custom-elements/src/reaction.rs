@@ -49,8 +49,8 @@ impl CustomElementReaction {
 }
 
 /// Drop every queued reaction that targets `entity` from `queue`.
-/// Called after a Failed upgrade per HTML §4.13.5 "upgrade an
-/// element" step 8 ("empty element's CE reaction queue").
+/// HTML §4.13.5 step 11, exception cleanup step 2, empties the element's
+/// reaction queue. Here its reactions share a queue with other elements.
 pub fn scrub_entity_reactions(queue: &mut VecDeque<CustomElementReaction>, entity: Entity) {
     queue.retain(|r| r.target_entity() != entity);
 }
