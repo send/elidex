@@ -161,7 +161,7 @@ pub(crate) fn apply_clone_creation_ce_semantics(
 }
 
 /// Transition `entity` to [`CEState::Precustomized`] before the
-/// engine-bound constructor invocation. Spec §4.13.5 "upgrade an element" step 10.2.
+/// engine-bound constructor invocation (HTML §4.13.5 step 11.2).
 pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
     set_state(dom, entity, CEState::Precustomized);
 }
@@ -209,16 +209,13 @@ pub fn finalize_success(
     }
 }
 
-/// Post-constructor failure path. Spec step 10's exception branch sets the
-/// definition to null, empties the reaction queue and rethrows, leaving the
-/// state "precustomized" (step 10.2) — it does not mark the element Failed
-/// (step 10.4 only throws the TypeError). Transitioning to
-/// [`CEState::Failed`] is elidex's own behaviour and part of the divergence
-/// slot `#11-ce-upgrade-returned-object-typeerror` owns; the observable
-/// difference is that `attachInternals()` accepts "precustomized" and rejects
-/// "failed". The queued reactions targeting `entity` are dropped so
-/// re-enqueued Upgrade attempts short-circuit via `prepare_upgrade`'s
-/// early-return.
+/// HTML §4.13.5 step 11 clears the definition and reaction queue on
+/// exception and rethrows. The state remains failed (step 3) or
+/// precustomized (step 11.2), depending on when the exception arose.
+/// A constructor throw (11.3) or a SameValue mismatch (11.4) leaves
+/// the element precustomized. This helper always sets [`CEState::Failed`]
+/// (`#11-ce-upgrade-returned-object-typeerror`) and removes queued
+/// reactions for this entity.
 pub fn finalize_failure(
     dom: &mut EcsDom,
     queue: &mut VecDeque<CustomElementReaction>,

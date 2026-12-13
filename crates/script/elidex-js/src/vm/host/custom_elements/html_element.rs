@@ -184,17 +184,11 @@ pub(crate) fn native_html_element_ctor(
             ))
         }
         Some(ConstructionStackEntry::Element(entity)) => {
-            // \[C1\] steps 14-15 — upgrade path. invoke_upgrade has
-            // already pre-allocated the wrapper (D-17 + D-17b §6
-            // pre-publication invariant), so we look it up by entity,
-            // splice prototype (\[C1\] step 14, idempotent confirmation
-            // with §6 pre-write — both writes derive the same
-            // proto_id from the same constructor), and replace the
-            // stack top with the AlreadyConstructed marker (\[C1\]
-            // step 15). SameValue check (\[C4\] step 9.4) is the
-            // upgrade caller's responsibility — the returned wrapper
-            // equals the upgrade-allocated wrapper by construction
-            // here.
+            // HTML §3.2.3 steps 14–15: set the cached wrapper’s prototype
+            // and replace the stack top with the already-constructed marker.
+            // The VM reads the prototype again here, after the early write in
+            // `invoke_upgrade`. The caller checks the final construction result
+            // against the wrapper (HTML §4.13.5 step 11.4).
             let Some(wrapper_id) = ctx.host().get_cached_wrapper(entity) else {
                 return Err(VmError::internal(
                     "HTMLElement ctor upgrade branch: construction-stack entity has no cached wrapper",
