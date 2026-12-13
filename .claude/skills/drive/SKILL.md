@@ -1,6 +1,6 @@
 ---
 name: drive
-description: elidex lane-driver session. Start or resume a lane with just `/drive <lane>`; also run it after a compaction or restart. The driver owns its lane's PRs, branches and plan memos, routes every confirmation meant for the human through the PM session (cross-session SendMessage), runs its own merges only on the PM's "merge at head <sha>", and writes nothing but its own lane SSoT block. The PM's kickoff brief carries only lane-specific facts.
+description: elidex lane-driver session. Start or resume a lane with just `/drive <lane>`; also run it after a compaction or restart. The driver owns its lane's PRs, branches and plan memos, routes every confirmation meant for the human through the PM session (cross-session SendMessage), decides and runs its own merges on the fixed merge criteria (the merge report), sending the PM only the lines that do not pass, and writes nothing but its own lane SSoT block. The PM's kickoff brief carries only lane-specific facts.
 user-invocable: true
 argument-hint: <lane>
 ---
@@ -26,7 +26,7 @@ lane 固有の事実 (lane 名、持つ PR / branch / memo、最初の成果物�
 | review / converge / plan-review の手順 | `/external-review` / `/external-converge` / `/elidex-plan-review` / `/elidex-review` |
 | edge-dense の規則 (umbrella + per-PR plan、実装前 plan-review) | repo `CLAUDE.md`「Edge-dense work」 |
 | architect の 4 責務と umbrella の構造 review の中身 | repo `.claude/skills/architect/SKILL.md` (`/architect`) |
-| PM の merge 検証の checklist、比例性の閾値、着地後の台帳の更新 | `/pm` §4 / §2 行 7 / §5 |
+| merge の基準 (checklist)、比例性の閾値、着地後の台帳の更新 | `/pm` §4 / §2 行 7 / §5 |
 | 台帳・PORTFOLIO・MEMORY Active state の書き方 | `~/.claude/agents/pmo.md` (書くのは pmo、渡すのは PM) |
 | Codex CLI で driver を務める時の道具の差分 (Codex の driver は本 skill と併せて読む) | `.claude/skills/drive/codex.md` |
 | repo に依らない判断・確認・検証・測定・止まり方・引き継ぎの一般則 (lens block と `lens-attest.sh`、根拠の段、規則の読みの先例、relay の本文、承認前の全文読み、claim の確かめ、0 件の control、時刻の変換、測定の作法、PID での停止、`止まる理由`、引き継ぎの繰り越し照合) | `~/.claude/CLAUDE.md`「判断と確認」「検証の作法」「並行セッション」「止まり方と引き継ぎ」(PM 736 で `/pm` §12 と `/drive` §8 / §10 から移した) |
@@ -73,17 +73,17 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 
 ## 2. 人間への確認はすべて PM へ
 
-- **対象**: push / PR の作成 / merge / GitHub への書き込み (`@codex review`、thread の返信・resolve を含む) /
+- **対象**: push / PR の作成 / GitHub への書き込み (`@codex review`、thread の返信・resolve を含む) /
   terminator の帰結 / ratify 済み規則の読み / lane 内の設計の問い / **repo `CLAUDE.md` の文言の承認**。
   選択肢と推奨を付けて PM に `SendMessage` する。PM が決めるか user に上げるかの一覧は memory
-  `feedback_consult-pm-before-asking-user.md`。
+  `feedback_consult-pm-before-asking-user.md`。merge は §6 (基準が通れば PM に聞かない)。
 - **umbrella plan は plan-review の前に PM へ** (PM 1355): 新しい umbrella plan の草稿と、承認済み umbrella の構造を変える改訂 (対象の範囲は `/architect` §4 の入口) は、`/elidex-plan-review` の前に path と head を PM に出す。PM が architect の構造 review に回し、verdict を返す。plan-review を回すのは PASS と PM の go の後 (REVISE / RE-SLICE の扱いは `/architect` §4)。per-PR plan は対象外。
 - **architect の事実の照会** (PM 1359): architect から直接届く読み取りだけの事実の問いには答える。答えてよい範囲と照会の位置づけは `/architect` §3.2 が正。
 - **PM への報告は 1 行の要旨と file の path**: 新しく書く詳細 (表、log、finding の一覧、案) は driver が書ける
   場所 (§0 の lane SSoT と自分の PR・branch・plan memo、PM が書き先として指定した file。Codex driver は lane dir)
   に書き、message はその path を指す。詳細が既にある artifact (gate file 等) にあれば、その path を指すだけで
   追記しない (Codex driver が gate file に disposition を書くのは `codex.md` §1 のまま)。PM の context には送った本文が残るため。go を求める報告の
-  必須項目 (§3 の 4、§6 の 1、§7) は今までどおり本文に書く。
+  必須項目 (§3 の 4、§6 の 4、§7) は今までどおり本文に書く。
 - **PM の答えが go**。go が許すのは名指ししたものだけ (次の push・次の merge には及ばない)。
 - **user に直接聞くのは PM の名が `ListAgents` に無い時だけ**。
 - harness の許可ダイアログは、この session の user が答えるもの。PM 経由で迂回しない。
@@ -107,7 +107,7 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 ## 4. PR body
 
 - **ratchet の行**: PR の head で `python3 .claude/tools/ecs_mission_ratchet.py` を走らせ、出力の
-  `ecs-mission-ratchet: ok (N allowlisted, 0 new, 0 stale)` の行を PR body に置く (PM の merge 検証が読む、`/pm` §4)。
+  `ecs-mission-ratchet: ok (N allowlisted, 0 new, 0 stale)` の行を PR body に置く (merge report が読む、`/pm` §4)。
   new が 1 以上なら push 前の gate に戻る。
 - 欠陥・受け入れ条件・テスト期待値をブラウザの振る舞いで定義した行は push 前に直す (根拠の順位は repo
   `CLAUDE.md`)。タグの使い方の妥当性は `/elidex-review` の Axis 2 sub-check 2d が見る。PR body の
@@ -122,7 +122,8 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   **plan delta の回数** を書く。閾値と判定は PM が持つ (`/pm` §2 行 7) — driver は閾値で自分を止めない代わりに、
   PM が理由を問うたら答え、loop 継続の判定が出るまで次の round を撃たない。
 - loop の終わり方は round を始める前に PM と合意し、lane SSoT に書く (§9 の「終わり方と今のカウント」)。
-  「次に出たら user へ」を既定の終わり方にしない。
+  「次に出たら user へ」を既定の終わり方にしない。plan の re-check loop の既定の終わり方は
+  `elidex-review/workflow.md`「Loop end」(driver は loop を止めず、書き手を替えた時と PM に上げる時に報告する)。
 - **範囲を広げる指摘** (PM 959 (4)): advisory な下見や gate の指摘が PR に crate・利用者の群・不変条件の軸を足すものなら、
   その場で直さず PM への範囲の問いにする (§2)。
 - **trigger を投稿したら見張りを張る** (user 12-05。CI/tools の PM 697 をここに移した): `@codex review` を投稿したら、
@@ -137,23 +138,39 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
   single-pass の verdict の poll を PM に頼む (PM 361)。上の見張りは PM が張る (`/pm` §2 行 6)。driver は trigger の
   head と時刻を PM に送り、PM から返った見張りの task を `止まる理由` に書く。
 
-## 6. Merge (PM 110)
+## 6. Merge (user 2026-12-13、PM 1856。PM 110 の「PM の go を待つ」を置き換える)
 
-1. 「CI green、review loop 終了 (合意した終わり方)、head `<sha>`」を PM に報告する。Codex の dry・CI の緑・
-   thread 0 は merge の go ではない。
-2. PM の **`merge at head <sha>`** を待つ (その PR・その head だけを許す)。
-3. 直前に head と `mergeStateStatus` を再確認する:
-   `gh pr view <N> -R send/elidex --json headRefOid,mergeStateStatus`。head が動いていたら merge せず聞き直す。
-   `DIRTY` / `BEHIND` は main を **merge で** 取り込む (push 済みの branch を rebase しない、force-push しない) →
-   CI を待って再報告。
-4. `gh pr merge <N> -R send/elidex --squash --match-head-commit <sha>`。flag の禁止は repo `CLAUDE.md` Workflow の「Git」に従う。
-5. merge commit の sha を §7 の landing report として PM に送る。
+merge するかは driver が決める。基準は毎回同じで、正は `/pm` §4 (`pm/merge.md`)。`merge_report.py` がその項目を行ごとに
+確かめる (各行が何を見るかと exit code は script の docstring が正)。Codex の dry・CI の緑・thread 0 だけでは基準を満たさない。
+
+1. review loop が合意した終わり方で終わり、head の CI が終わったら、merge report を得る:
+   `python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/merge_report.py <N> --head <headRefOid の 40 桁>   # converge-manual-ok`
+   (Codex driver の得方は `codex.md`)。
+2. report の末尾の **MANUAL** の行を自分で確かめる。exit 0 でも、MANUAL の項目に PM の判断が要るなら、exit code に
+   よらず merge の前に PM に送る (例: gate の後の main の取り込みで conflict を解いた時に gate をやり直すか — `/pm` §4 の
+   checklist の `--remerge-diff` の行)。
+3. **exit 0 で MANUAL も済んでいれば、PM に聞かずに同じ turn で merge する**:
+   `gh pr merge <N> -R send/elidex --squash --match-head-commit <sha>`。turn をまたいだら report を取り直す。
+   report の `ci-jobs` と `ci-result` の行を読むことが repo `CLAUDE.md` Workflow「Git」の目視確認で、読んだ件数を
+   landing report に書く (§7)。flag の禁止も同じ「Git」に従う。
+4. exit 0 でない時は merge しない。自分で直せる FAIL は直して 1 に戻る (`DIRTY` / `BEHIND` は main を **merge で**
+   取り込む — push 済みの branch を rebase しない、force-push しない)。**PM に送るのは**: NEEDS-PM の行、自分で直せない
+   FAIL、ERROR (exit 2 — その確認は走っていない。PASS と読まない)、MANUAL の行に判断が要る時。行の名前と report の
+   path を送り、PM の `merge at head <sha>` か指示を待つ (その PR・その head だけを許す)。
+5. merge の後、merge commit `<M>` が origin/main から届くこと
+   (`git fetch -q origin && git merge-base --is-ancestor <M> origin/main`) と tree-SAME を確かめ、
+   §7 の landing report を PM に送る。tree-SAME = `git merge-tree --write-tree <M>^ <H>` の出力が
+   `git rev-parse '<M>^{tree}'` と同じ (`<H>` = merge した head)。外れたら、その旨を landing report の 1 行目に書く。
 
 ## 7. Landing report
 
 merge の後、PM に 1 通で送る:
 
 - merge commit の sha (origin/main 上で `git log -1 <sha>` を確かめた後)
+- merge report の path、読んだ `ci-jobs` / `ci-result` の行の件数 (`N pass / M skip`、`CI result` SUCCESS at `<sha>`)、tree-SAME の結果 (§6)。
+  merge report なしで merge する CS の comment-only PR (`codex.md` §3) は、report の代わりに checklist の log の path と、
+  lane が直接確かめた CI の件数と結果を書く。report の path を渡す側 (走らせた driver か PM) は、report の出力
+  (stdout と stderr) と exit code をその file に保存する (`merge_report.py` は端末に出すだけで、file に書かない)
 - 台帳に写す文面の場所: merge commit 上の file の `<path>:<lines>`、または landing リスト
   (`$PMD/handoff/pending-at-landing/<name>.md`)。文面は報告文に書き写さない (pmo は merge commit 上の file から写す)
 - **この PR で carve / close / 撤回した slot ID の一覧** (無ければ「なし」と書く。cite の無い carve を拾うため)
