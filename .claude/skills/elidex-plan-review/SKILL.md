@@ -25,7 +25,7 @@ user-invocable: true
   false red, (3) neither (cleanup on stop, local ergonomics, terminal signals). A plan with no tier line is tier (1);
   a plan that mixes tiers is reviewed part by part. Tier (1) and (2) parts keep the MANDATORY trigger above, and
   tier (1) parts are reviewed as engine work. Tier (3) parts are outside the MANDATORY trigger and outside Step 5's
-  re-review: a short plan that states each known limit in one line. Their pre-push depth is `/pre-push` "Skip-OK".
+  re-review: a short plan that states each known limit in one line. Their pre-push stages do not change.
 
 ## Skip OK
 
