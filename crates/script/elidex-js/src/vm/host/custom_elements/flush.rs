@@ -126,6 +126,9 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             let new_val = new_value.as_ref().map_or(JsValue::Null, |v| {
                 JsValue::String(ctx.vm.strings.intern_dom(v))
             });
+            // HTML §4.13.5 step 4 (upgrade) and DOM §4.9 "handle attribute
+            // changes" step 2 pass the attribute namespace last. The reaction
+            // carries no namespace yet (`#11-attribute-namespace-model`).
             let args = [JsValue::String(name_sid), old_val, new_val, JsValue::Null];
             let cb_sid = ctx.vm.well_known.attribute_changed_callback;
             invoke_callback(&mut ctx, entity, cb_sid, &args);

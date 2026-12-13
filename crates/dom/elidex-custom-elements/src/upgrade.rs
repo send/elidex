@@ -49,7 +49,7 @@ pub enum UpgradeResolution {
 /// entity is already in a terminal state.
 ///
 /// Pure read — does not mutate the world or the registry. The
-/// returned `Vec<String>` clones the registry's observed-attribute
+/// returned `Vec<DomString>` clones the registry's observed-attribute
 /// list because the registry mutex is released as soon as this
 /// function returns.
 #[must_use]
@@ -166,10 +166,13 @@ pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
     set_state(dom, entity, CEState::Precustomized);
 }
 
-/// Post-constructor success path (spec steps 4–5 and 12): transition to
-/// [`CEState::Custom`], enqueue `attributeChangedCallback` reactions
-/// for each already-present attribute in `observed_attributes`, and
-/// enqueue `connectedCallback` when the element is connected.
+/// HTML §4.13.5 step 4 processes attribute reactions. Step 5 enqueues
+/// `connectedCallback` only if the element is connected. Both steps precede
+/// construction (step 11.3). Step 13 sets the state to custom.
+/// Here we set [`CEState::Custom`] after construction succeeds and then
+/// read the current attributes and connectedness (`#11-ce-upgrade-reaction-enqueue-order`).
+/// Iteration follows attribute list order. The set filters observed names
+/// (HTML §4.13.7 “enqueue a custom element callback reaction” step 5.2).
 pub fn finalize_success(
     dom: &mut EcsDom,
     queue: &mut VecDeque<CustomElementReaction>,

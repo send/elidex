@@ -473,13 +473,12 @@ fn customelements_upgrade_method_requires_node_arg() {
 
 #[test]
 fn customelements_ctor_returning_different_object_marks_failed() {
-    // HTML §4.13.5 "upgrade an element" step 9.4 — if the
-    // constructor returns an object that is not SameValue with the
-    // element, mark Failed + throw NotSupportedError. The throw is
-    // swallowed at the upgrade-flush boundary (Window.onerror path);
-    // the Failed state is observable via subsequent setAttribute on an
-    // observed attribute NOT firing attributeChangedCallback (callback
-    // gating per HTML §4.13.6 requires CEState::Custom).
+    // HTML §4.13.5 step 11.4 throws TypeError for a different object.
+    // The VM currently throws NotSupportedError
+    // (`#11-ce-upgrade-returned-object-typeerror`). This test observes
+    // the failed state via the later attribute change. DOM §4.9 "handle
+    // attribute changes" step 2 requires a custom element before enqueueing
+    // the callback, even for an observed name.
     let out = run_then_read(
         "globalThis.__ctor_attempts = 0; \
          globalThis.__cb_attempts = 0; \
