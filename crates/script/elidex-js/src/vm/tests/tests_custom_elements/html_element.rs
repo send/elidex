@@ -38,9 +38,9 @@ fn define_accepts_html_element_ctor() {
 
 #[test]
 fn define_rejects_non_html_element_ctor() {
-    // [C1] §3.2.3 HTMLConstructor brand check invoked from
-    // [C3] §4.13.4 — the constructor's `[[Prototype]]` chain must
-    // reach `globalThis.HTMLElement`.
+    // VM-defined restriction beyond HTML §4.13.4 `define`: the constructor's
+    // `[[Prototype]]` chain must reach the cached `HTMLElement` constructor
+    // (`#11-ce-define-no-htmlelement-chain-check`).
     let err = run_throws("customElements.define('my-el', class {});");
     assert!(
         err.contains("must extend HTMLElement") || err.contains("HTMLElement"),
@@ -107,7 +107,7 @@ fn unregistered_ctor_cannot_spoof_registered_definition() {
 
 #[test]
 fn define_accepts_deep_class_extends_chain() {
-    // [C1] §3.2.3 HTMLConstructor brand walk is bounded by the
+    // The VM-defined inheritance check in `define` is bounded by the
     // VM-wide `coerce::PROTO_CHAIN_LIMIT` (10_000), not a smaller
     // bespoke cap. A valid `class extends` chain reaching
     // `HTMLElement` only after many hops must still be accepted at
