@@ -138,10 +138,10 @@ pub(crate) fn native_ce_define(
         ));
     }
 
-    // 4. Read `constructor.observedAttributes` static getter and
-    //    coerce as `Sequence<DOMString>` (HTML §4.13.4 step 14.6 +
-    //    WebIDL §3.2.21).  An exception inside the getter / ToString
-    //    coercion propagates out of define() per spec.
+    // 4. HTML §4.13.4 `define` step 14.5 reads `constructor.observedAttributes`
+    //    only if the stored `attributeChangedCallback` is non-null. The VM
+    //    always reads it here, so even a class without that callback can
+    //    trigger a getter exception (`#11-ce-lifecycle-callbacks-read-once-at-define`).
     let observed_attributes = read_observed_attributes(ctx, ctor_id)?;
 
     // 5. Register the definition (delegates name-validity check +
@@ -244,7 +244,10 @@ fn read_extends_option(
     }
 }
 
-/// HTML §4.13.4 converts observedAttributes to `sequence<DOMString>`.
+/// HTML §4.13.4 `define` step 14.5.2 converts every value except `undefined`
+/// to `sequence<DOMString>`. Web IDL §3.2.21 step 1 rejects `null` with a
+/// TypeError. The VM treats both `undefined` and `null` as an empty sequence
+/// (`#11-ce-lifecycle-callbacks-read-once-at-define`).
 /// Preserve case and code units, including when deduplicating names.
 fn read_observed_attributes(
     ctx: &mut NativeContext<'_>,

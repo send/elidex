@@ -7,8 +7,8 @@
 //!
 //! Per CLAUDE.md "Layering mandate", this module contains only the
 //! engine-bound responsibilities: prototype install, brand check,
-//! WebIDL coercion (`observedAttributes` static getter → `Sequence<
-//! DOMString>` → `Vec<String>`), DOMException mapping, and one-line
+//! Web IDL conversion of `observedAttributes` to `sequence<DOMString>`
+//! (stored as `Vec<DomString>`), DOMException mapping, and one-line
 //! dispatch into the registry helpers. The validation /
 //! state transitions live in
 //! [`elidex_custom_elements`]; the shadow-including descendant walker

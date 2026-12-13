@@ -409,11 +409,11 @@ fn attribute_changed_callback_skipped_for_unobserved() {
 
 #[test]
 fn observed_attributes_string_primitive_rejected() {
-    // WebIDL §3.2.21 step 1: `observedAttributes` is converted to a
-    // `sequence<DOMString>`, so a string primitive (not an Object) is a
-    // TypeError during `define()` — it is NOT iterated per code point into
-    // single-char attribute names (the cross-cutting effect of the shared
-    // converter gaining step 1).
+    // This class has no `attributeChangedCallback`, so HTML §4.13.4
+    // `define` step 14.5 would skip the getter. The VM reads it anyway
+    // (`#11-ce-lifecycle-callbacks-read-once-at-define`). Once conversion
+    // runs, Web IDL §3.2.21 step 1 rejects the primitive string with a
+    // TypeError because it is not an Object.
     let err = run_throws(
         "customElements.define('my-el', class extends HTMLElement { \
              static get observedAttributes() { return 'abc'; } });",
