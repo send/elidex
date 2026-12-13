@@ -146,7 +146,9 @@ merge するかは driver が決める。基準は毎回同じで、正は `/pm`
 1. review loop が合意した終わり方で終わり、head の CI が終わったら、merge report を得る:
    `python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/merge_report.py <N> --head <headRefOid の 40 桁>   # converge-manual-ok`
    (Codex driver の得方は `codex.md`)。
-2. report の末尾の **MANUAL** の行を自分で確かめる。
+2. report の末尾の **MANUAL** の行を自分で確かめる。exit 0 でも、MANUAL の項目に PM の判断が要るなら、exit code に
+   よらず merge の前に PM に送る (例: gate の後の main の取り込みで conflict を解いた時に gate をやり直すか — `/pm` §4 の
+   checklist の `--remerge-diff` の行)。
 3. **exit 0 で MANUAL も済んでいれば、PM に聞かずに同じ turn で merge する**:
    `gh pr merge <N> -R send/elidex --squash --match-head-commit <sha>`。turn をまたいだら report を取り直す。
    report の `ci-jobs` と `ci-result` の行を読むことが repo `CLAUDE.md` Workflow「Git」の目視確認で、読んだ件数を
@@ -155,7 +157,8 @@ merge するかは driver が決める。基準は毎回同じで、正は `/pm`
    取り込む — push 済みの branch を rebase しない、force-push しない)。**PM に送るのは**: NEEDS-PM の行、自分で直せない
    FAIL、ERROR (exit 2 — その確認は走っていない。PASS と読まない)、MANUAL の行に判断が要る時。行の名前と report の
    path を送り、PM の `merge at head <sha>` か指示を待つ (その PR・その head だけを許す)。
-5. merge の後、`git fetch` して merge commit `<M>` が origin/main に在ること (`git log -1 <M>`) と tree-SAME を確かめ、
+5. merge の後、merge commit `<M>` が origin/main から届くこと
+   (`git fetch -q origin && git merge-base --is-ancestor <M> origin/main`) と tree-SAME を確かめ、
    §7 の landing report を PM に送る。tree-SAME = `git merge-tree --write-tree <M>^ <H>` の出力が
    `git rev-parse '<M>^{tree}'` と同じ (`<H>` = merge した head)。外れたら、その旨を landing report の 1 行目に書く。
 
@@ -164,7 +167,10 @@ merge するかは driver が決める。基準は毎回同じで、正は `/pm`
 merge の後、PM に 1 通で送る:
 
 - merge commit の sha (origin/main 上で `git log -1 <sha>` を確かめた後)
-- merge report の path、読んだ `ci-jobs` / `ci-result` の行の件数 (`N pass / M skip`、`CI result` SUCCESS at `<sha>`)、tree-SAME の結果 (§6)
+- merge report の path、読んだ `ci-jobs` / `ci-result` の行の件数 (`N pass / M skip`、`CI result` SUCCESS at `<sha>`)、tree-SAME の結果 (§6)。
+  merge report なしで merge する CS の comment-only PR (`codex.md` §3) は、report の代わりに checklist の log の path と、
+  lane が直接確かめた CI の件数と結果を書く。report の path を渡す側 (走らせた driver か PM) は、report の出力
+  (stdout と stderr) と exit code をその file に保存する (`merge_report.py` は端末に出すだけで、file に書かない)
 - 台帳に写す文面の場所: merge commit 上の file の `<path>:<lines>`、または landing リスト
   (`$PMD/handoff/pending-at-landing/<name>.md`)。文面は報告文に書き写さない (pmo は merge commit 上の file から写す)
 - **この PR で carve / close / 撤回した slot ID の一覧** (無ければ「なし」と書く。cite の無い carve を拾うため)

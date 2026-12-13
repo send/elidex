@@ -116,7 +116,6 @@ if A1_PATHS=$(git diff --name-only "$BASE"...HEAD -- 'crates/script/' ':(glob)**
 else A1=error; fi
 echo "axis1-trigger: ${A1} of $(git diff --name-only "$BASE"...HEAD | wc -l | tr -d ' ') files"
 ```
-```
 
 Diff size > 5000 行なら user 確認 (5-agent token cost 過大)。
 
