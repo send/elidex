@@ -678,10 +678,27 @@ pub fn layout_block_inner(
     }
 
     // Layout positioned descendants owned by this containing block.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != Position::Static || is_root || style.has_transform;
-    if is_cb {
-        let pb = lb.padding_box();
+    // Screen and paged document entries with a viewport finish in the
+    // orchestrator. A width-only block entry has no such caller.
+    let root = input.depth == 0 && dom.get_parent(entity).is_none();
+    let document = root && dom.document_root() == Some(entity);
+    let standalone = root && (!document || input.viewport.is_none());
+    if !input.is_probe
+        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+    {
+        let pb = if document {
+            Rect::new(
+                input.offset.x,
+                input.offset.y,
+                input.containing.width,
+                input
+                    .containing
+                    .height
+                    .unwrap_or(lb.padding_box().size.height),
+            )
+        } else {
+            lb.padding_box()
+        };
         let pos_env = crate::LayoutEnv::from_input(input, layout_child);
         crate::positioned::layout_positioned_children(
             dom,
@@ -690,6 +707,7 @@ pub fn layout_block_inner(
             &static_positions_stash,
             &pos_env,
         );
+        static_positions_stash = std::collections::HashMap::new();
     }
 
     // Inline-only fragmentation break: return directly without wrapping
@@ -697,6 +715,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
                 consumed_block_size: inline_content_block + block_start_pb,
@@ -715,6 +734,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
             propagated_break_after,
@@ -723,6 +743,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
         propagated_break_after,
