@@ -483,12 +483,11 @@ impl VmInner {
             self.register_subtle_crypto_global();
             self.register_crypto_key_global();
             self.register_crypto_global();
-            // D-17 `#11-custom-elements-vm` (HTML §4.13.4). Window
-            // scope only — `WorkerGlobalScope` does NOT expose
-            // `customElements` per HTML §10.2.6. Gated here rather
-            // than inside register_custom_element_registry_global so
-            // the worker VM also skips the singleton alloc + 4 method
-            // installs.
+            // D-17 `#11-custom-elements-vm`. HTML §7.2.2 declares
+            // `customElements` on Window. HTML §4.13.4 marks
+            // `CustomElementRegistry` as `[Exposed=Window]`. Gate the
+            // whole install so worker VMs skip the registry allocation
+            // and prototype methods too.
             if matches!(self.global_scope_kind, super::GlobalScopeKind::Window) {
                 self.register_custom_element_registry_global();
                 // D-17b `#11-html-element-constructor-base-vm`
@@ -555,9 +554,9 @@ impl VmInner {
                 self.register_history_global();
                 // `window === globalThis` (WHATWG HTML §7.2.4).
                 self.install_window_self_ref();
-                // `Worker` — dedicated worker constructor (WHATWG HTML §10.2.6).
-                // Window-scope only: a dedicated worker does not currently
-                // spawn nested workers. Chains to `EventTarget.prototype`
+                // HTML §10.2.6.3 exposes `Worker` on Window, DedicatedWorker
+                // and SharedWorker. Only Window installs it here today.
+                // `Worker.prototype` chains to `EventTarget.prototype`
                 // (registered above), so it must run after the shared
                 // `register_event_target_prototype()`.
                 self.register_worker_global();

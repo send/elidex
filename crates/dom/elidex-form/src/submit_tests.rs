@@ -667,7 +667,7 @@ fn percent_encode_asterisk() {
         name: "q".into(),
         value: "a*b".into(),
     }];
-    // WHATWG URL §5.2: * (0x2A) is in the unreserved set.
+    // URL §5.2 step 3.3 uses the form percent-encode set, which excludes '*' (§1.3).
     assert_eq!(encode_form_urlencoded(&data), "q=a*b");
 }
 

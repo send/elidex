@@ -35,21 +35,19 @@ pub struct CustomElementDefinition {
     /// Built-in element tag to extend (e.g., `"div"` for customized built-in).
     /// `None` for autonomous custom elements.
     pub extends: Option<String>,
-    /// Attribute names observed by `attributeChangedCallback`, in
-    /// the order the developer returned them from the static
-    /// `observedAttributes` getter. Private — read via
-    /// [`Self::observed_attributes`]. Spec (HTML §4.13.5 step 12) for
-    /// the upgrade-time initial enqueue walks the element's own
-    /// attribute list and filters by membership, so enqueue order is
-    /// element-attribute-insertion order, NOT this Vec's order.
+    /// Observed names in declaration order (see [`Self::observed_attributes`]).
+    /// During upgrade, HTML §4.13.5 step 4 visits attributes in the
+    /// element's attribute list order. HTML §4.13.7 “enqueue a custom
+    /// element callback reaction” step 5.2 uses these names only for
+    /// membership, so their declaration order does not affect enqueue order.
     observed_attributes: Vec<DomString>,
     /// Parallel `HashSet` over `observed_attributes` for O(1) hot-path
     /// membership tests. Private — read via [`Self::observes`].
     observed_set: HashSet<DomString>,
     /// Per-definition construction stack (\[C2\] WHATWG HTML §4.13.3).
-    /// Pushed by the upgrade algorithm (\[C4\] step 6), drained by the
-    /// HTMLElement constructor's upgrade branch (\[C1\] step 15:
-    /// replace-with-marker). Private — read/write only via the
+    /// HTML §4.13.5 step 6 pushes the element. HTML §3.2.3 step 15
+    /// replaces it with a marker. The unconditional cleanup in §4.13.5
+    /// step 11 pops the entry. Private — read/write only via the
     /// `*_construction_stack*` registry helpers so the
     /// element-vs-marker invariant is enforced by construction.
     construction_stack: Vec<ConstructionStackEntry>,
@@ -230,11 +228,10 @@ impl CustomElementRegistry {
         })
     }
 
-    /// Look up a definition by the `constructor_id` it carries
-    /// (\[C1\] §3.2.3 step 5 + \[C4\] §4.13.5 step 9.3: NewTarget's
-    /// constructor ID identifies the definition during upgrade /
-    /// HTMLElement-constructor brand-check). Reverse of the
-    /// name → definition_id direction served by [`Self::get`].
+    /// Look up a definition by constructor ID. HTML §4.13.5 step 11.3
+    /// invokes the constructor with no arguments. When the HTML element
+    /// constructor runs, §3.2.3 step 5 finds the definition by `NewTarget`.
+    /// This is the reverse lookup of [`Self::get`].
     /// O(1) via the private `constructor_id_to_name` parallel
     /// index — the hot path of every CE `[[Construct]]` on pages
     /// with many CE definitions. The parallel-invariant is sealed
@@ -280,8 +277,8 @@ impl CustomElementRegistry {
     /// (\[C1\] §3.2.3 step 15). Returns the entity that was at the
     /// top (so the caller can correlate against the SameValue
     /// invariant) or `None` if the stack is empty / definition is
-    /// not registered. Does NOT pop — \[C4\] step 9 cleanup is the
-    /// driver of the final pop.
+    /// not registered. The unconditional cleanup in HTML §4.13.5 step 11
+    /// performs the separate pop.
     pub fn replace_construction_stack_top_with_marker(&mut self, name: &str) -> Option<Entity> {
         let stack = &mut self.definitions.get_mut(name)?.construction_stack;
         let last = stack.last_mut()?;
@@ -291,10 +288,9 @@ impl CustomElementRegistry {
         }
     }
 
-    /// Pop the top entry off `name`'s construction stack (\[C4\]
-    /// §4.13.5 step 9 cleanup — runs after the constructor returns
-    /// regardless of Ok / Err). Returns the popped entry so the
-    /// caller can assert against expected shape during testing.
+    /// Pop the top entry from `name`'s construction stack (HTML §4.13.5
+    /// step 11, unconditional cleanup step 3). This runs even on an
+    /// exception. Tests can inspect the returned entry.
     pub fn pop_construction_stack(&mut self, name: &str) -> Option<ConstructionStackEntry> {
         self.definitions.get_mut(name)?.construction_stack.pop()
     }

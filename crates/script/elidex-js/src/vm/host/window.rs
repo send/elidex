@@ -499,14 +499,14 @@ pub(super) fn native_window_get_closed(
     Ok(JsValue::Boolean(false))
 }
 
-/// `window.name` (WHATWG HTML §7.3.3.5) — DOMString attribute that
-/// survives same-document reloads.  The setter coerces with
-/// `ToString` per WebIDL and stores into `VmInner::window_name`.
-/// The cross-document reset described in §7.10.4 step 7 is **not**
-/// applied by the current codebase (a repo-wide search shows only
-/// init + setter writes touch the field); when navigation gains
-/// that responsibility, the clear belongs in the navigation
-/// pipeline rather than the getter / setter protocol here.
+/// HTML §7.2.2 (`window.name`): the getter reads the navigable's target
+/// name. The setter writes it to the active session history entry's
+/// document state (§7.3.1, §7.4.1.2). With no navigable, the getter
+/// returns the empty string and the setter does nothing.
+///
+/// These accessors use only `VmInner::window_name`. Rebuilding the VM
+/// loses the name even on a same-origin cross-document navigation
+/// (#11-browsing-context-model-window-open-postmessage).
 pub(super) fn native_window_get_name(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,

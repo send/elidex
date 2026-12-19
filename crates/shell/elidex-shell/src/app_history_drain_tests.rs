@@ -49,20 +49,19 @@ use super::test_support::{
 /// Resolution A: a same-turn `history.back(); location.assign(...)` lands on the
 /// **back target**, the navigation drain-and-DISCARDED. The reverse cross-channel
 /// order lands the same way: the VM stages traversals and `location.*` on two
-/// separate channels, so their relative issue order is not observable to the drain,
-/// and **the traversal wins in both orders under the spec too** (§7.4.2.2 step 20's
-/// "aborting other ongoing navigations" aborts *navigations*, not the traversal).
+/// separate channels, so their relative issue order is not observable to the drain.
+/// Under HTML, the queue order below determines which entry the traversal reaches.
 ///
-/// ⚠ *Wins the landing*, but elidex still **loses an entry the spec keeps — in BOTH
+/// ⚠ elidex **loses an entry the spec keeps — in BOTH
 /// orders.** (Corrected 2026-07-26; an earlier revision of this note claimed the
 /// fragment entry is appended *synchronously* and that order 1 yields 2 entries. Both
 /// were wrong, and the first contradicted the §7.4.1.3 quote on the
 /// [`DrainHost::classify_traversal`] contract.)
 ///
 /// `location.assign('#b')` is a **fragment** navigation: §7.4.2.2 *Beginning
-/// navigation* **step 15** dispatches *navigate to a fragment* (§7.4.2.3.3 *Fragment
-/// navigations*), whose **step 13** synchronously sets only the *active session
-/// history entry*, while **step 17** *appends* the session history synchronous
+/// navigation* **step 16** dispatches *navigate to a fragment* (§7.4.2.3.3 *Fragment
+/// navigations*), whose **step 14** synchronously sets only the *active session
+/// history entry*, while **step 18** *appends* the session history synchronous
 /// navigation steps — so the entries-list append (*finalize a same-document
 /// navigation* step 5.4) is **queued, not synchronous**, exactly as §7.4.1.3 says.
 ///
@@ -83,17 +82,17 @@ use super::test_support::{
 /// requires reopening Q-VM-MODEL (Slice-A memo §2). Fenced with that prerequisite
 /// named at `#11-nav-supersede-window-vs-ongoing-navigation`.
 ///
-/// **The discard is a deliberate DIVERGENCE, not §7.4.2.2 step 19** (webref-verified
-/// 2026-07-26; slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 19's
+/// **The discard is a deliberate DIVERGENCE, not §7.4.2.2 step 20** (webref-verified
+/// 2026-12-13; slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 20's
 /// gate — *ongoing navigation* == "traversal" — is read when `navigate` runs and is
 /// set only by the §7.4.6.1 step-8.4 APPLY, so a `location.*` issued while the
-/// traversal is merely QUEUED never meets it. **A second, independent reason step 19
+/// traversal is merely QUEUED never meets it. **A second, independent reason step 20
 /// is the wrong citation for THIS pin**: `location.assign('#b')` is a fragment
-/// navigation, and §7.4.2.2 **step 15** dispatches *Navigate to a fragment* and
-/// **Returns** before step 19 is ever reached — so step 19 could not gate it even
+/// navigation, and §7.4.2.2 **step 16** dispatches *Navigate to a fragment* and
+/// **Returns** before step 20 is ever reached — so step 20 could not gate it even
 /// with *ongoing navigation* == "traversal". elidex suppresses from enqueue time, a
 /// strict superset of the spec's window (under today's synchronous, non-yielding
-/// apply); this test pins that behavior (unchanged), not a step-19 derivation of it.
+/// apply); this test pins that behavior (unchanged), not a step-20 derivation of it.
 ///
 /// **FLIP of the retired hand-rolled
 /// `app/navigation.rs::process_pending_navigation` traversal-supersede `return`.**
@@ -205,14 +204,14 @@ fn app_full_fifo_survives_an_applied_traversal_mid_stream() {
 /// applies — in the turn that issued it.
 ///
 /// Phase 1c suppresses on a merely-QUEUED traversal, which is a deliberate
-/// **divergence** from WHATWG HTML §7.4.2.2 *Beginning navigation* step 19 rather
-/// than an application of it (webref-verified 2026-07-26; slot
-/// `#11-nav-supersede-window-vs-ongoing-navigation`): step 19's gate is *ongoing
+/// **divergence** from WHATWG HTML §7.4.2.2 *Beginning navigation* step 20 rather
+/// than an application of it (webref-verified 2026-12-13; slot
+/// `#11-nav-supersede-window-vs-ongoing-navigation`): step 20's gate is *ongoing
 /// navigation* == "traversal" (§7.4.2.5 *Aborting navigation*), which only §7.4.6.1
 /// *Updating the traversable* step 8.4 sets, inside the APPLY — §7.4.3's enqueue sets
 /// nothing. And independently of that, the `location.assign('#b')` this pin uses is a
-/// **fragment** navigation, which §7.4.2.2 **step 15** dispatches and `Return`s from
-/// **before step 19 is reached** — so step 19 never gated this scenario on either
+/// **fragment** navigation, which §7.4.2.2 **step 16** dispatches and `Return`s from
+/// **before step 20 is reached** — so step 20 never gated this scenario on either
 /// count. App-mode's Phase 2 runs in the same turn, so
 /// `App::process_pending_navigation` reinstates a suppression the turn refuted,
 /// narrowing the superset back to "a traversal that really moved the cursor".

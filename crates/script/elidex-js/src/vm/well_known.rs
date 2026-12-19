@@ -1519,8 +1519,8 @@ define_well_known_strings! {
         ce_define => "define",
         ce_when_defined => "whenDefined",
         ce_upgrade => "upgrade",
-        // Static `Constructor.observedAttributes` read at define() time
-        // (HTML §4.13.4 step 14.6).
+        // HTML §4.13.4 `define` step 14.5.1 reads this static property
+        // when the stored `attributeChangedCallback` is non-null.
         observed_attributes => "observedAttributes",
         // Lifecycle callback method names (HTML §4.13.3) — looked up on
         // the constructor's prototype chain at flush time.

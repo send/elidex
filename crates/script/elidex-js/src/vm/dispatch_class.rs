@@ -268,7 +268,7 @@ impl VmInner {
     /// [`ConstructEntry::Super`] (its callee is GetSuperConstructor's
     /// result, possibly `null`), the custom-element upgrade passes
     /// [`ConstructEntry::New`] (HTML "upgrade an element" §4.13.5 step
-    /// 10.3 "constructing C" reaches WebIDL "construct a callback
+    /// 11.3 "constructing C" reaches WebIDL "construct a callback
     /// function" §3.12, whose step 3 is IsConstructor; the entry key
     /// stays `New`).  The admission unwraps a
     /// BoundFunction (`class B extends A.bind(null) { ... super() ...

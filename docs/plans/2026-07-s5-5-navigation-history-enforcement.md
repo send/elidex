@@ -187,6 +187,15 @@ navigation surface.
 
 ## §2 Spec substrate (webref-verified 2026-07-04, source `html`)
 
+**Citation update (2026-12-13).** The July plan used step 15 for two distinct operations.
+The references in §§4, 5 and 7 now follow the current HTML numbering. In
+[§7.4.2.2 *navigate*](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate),
+step 16 requires a null `documentResource`, a null response, matching URLs when fragments are
+excluded, and a non-null target fragment. The classifier checks the last two conditions.
+In [§7.4.2.3.3 *navigate to a fragment*](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid),
+step 16 scrolls to the fragment after the document update at step 15. The July design decisions
+and the other historical step references below are unchanged.
+
 ### §2.1 The §heading ↔ title ↔ anchor triples (Axis 4 — all lookup-verified)
 
 | § | Title | Section anchor | Key algorithm dfn (anchor) |
@@ -526,13 +535,13 @@ layer:
   controller it feeds, mirroring `window_open_disposition`'s home next to its channels): given the
   current document URL and a target URL, classify — **Fragment** (the target **equals the current
   document URL when compared excluding fragments, AND the target's fragment is non-null** — the
-  *navigate* algorithm §7.4.2.2 step 15, conjuncts 3-4: "url equals … exclude fragments set to true"
+  *navigate* algorithm §7.4.2.2 step 16, conjuncts 3-4: "url equals … exclude fragments set to true"
   AND "url's fragment is non-null" — covering fragment add / change / empty / identical-including-
   fragment), **CrossDocument** (differs in path / query / scheme / host, OR the target has **no**
   fragment — a full rebuild; fragment **removal** `/a#x → /a` and identical-with-no-fragment `/a → /a`
   are CrossDocument, since their target fragment is null). The reload distinction (`location.reload()`)
   is a call-site `cursor_op` fact, not a URL-classification. This **preserves, not generalizes,** the
-  `is_fragment_only` logic (§3.1): its `url.fragment().is_some()` clause is exactly step 15's "url's
+  `is_fragment_only` logic (§3.1): its `url.fragment().is_some()` clause is exactly step 16's "url's
   fragment is non-null" and is already spec-correct — `/a#x → /a` (removal, target fragment null) is
   CrossDocument (a full reload) and `/a#x → /a#` (emptied, target fragment
   `Some("")`) is Fragment (same-document), so nothing "must be generalized". 5b keeps the clause and
@@ -541,7 +550,7 @@ layer:
   fragments)` compare (a robustness refinement, semantically identical for valid serialized URLs).
   *(This predicate was corrected during the S5-5b plan-review per the 5b memo §4 — the earlier
   "fragments-differ / must be generalized" framing was spec-wrong; this SoT is reconciled to navigate
-  §7.4.2.2 step 15.)* (pushState/replaceState are a *separate* same-document entry point — the URL-and-history-
+  §7.4.2.2 step 16.)* (pushState/replaceState are a *separate* same-document entry point — the URL-and-history-
   update steps — not this classifier; they are already synchronous VM-side, §3.3, and only need the
   entry-model + drain wiring, not the fragment path.)
 - **On Fragment**: do NOT `load_document`, do NOT rebuild the pipeline. Instead: (1) update the VM's
@@ -710,7 +719,7 @@ Scroll routes through the **existing viewport-scroll transport** (`HostDriver::t
   same post-layout scroll seam (`content/mod.rs:245-308`, the Codex R6/F4 "apply script scrolls after
   layout is refreshed" precedent): scroll-to-fragment is **strictly harder than `scrollTo`** — it
   RESOLVES an element (not just clamps an offset), so it inherits that seam's post-layout offset
-  application and must route the element-resolution through it too. §7.4.2.3.3 step 15 remains relevant
+  application and must route the element-resolution through it too. §7.4.2.3.3 step 16 remains relevant
   for the id-not-yet-parsed case: *"if the scrolling fails because the Document is new and the relevant
   ID has not yet been parsed, then the second asynchronous call … will take care of scrolling."*
 - **5c persist/restore**: capture the current scroll offset **on leaving** an entry (write
@@ -856,10 +865,10 @@ boa-stubbed — §4.6): pre-flip the live boa shell does the no-rebuild + Naviga
 same-document path is engine-agnostic-now**; the **firing is flip-inert**.
 
 **§5.2.2 Same-document determination edge cases** (the precise predicate = equals-excluding-fragments
-AND the target's fragment is **non-null**, navigate §7.4.2.2 step 15, §4.2): fragment **add** (`/a →
+AND the target's fragment is **non-null**, navigate §7.4.2.2 step 16, §4.2): fragment **add** (`/a →
 /a#x`); **change** (`/a#x → /a#y`); **empty** (`/a#x → /a#`, and `/a → /a#` — an empty fragment ⇒
 top-of-document scroll, §2.5); **remove** (`/a#x → /a` — target fragment **null** ⇒ **CrossDocument**,
-a full rebuild that fires **nothing** on the fragment path, since navigate step 15 needs a non-null
+a full rebuild that fires **nothing** on the fragment path, since navigate step 16 needs a non-null
 fragment); **identical excluded** (`/a → /a`, both fragments null — a **rebuild / CrossDocument**, NOT
 fragment nav); path-or-query differ (`/a → /b`, `/a → /a?q`) ⇒ CrossDocument (rebuild, unchanged). Both
 the removal and emptied cases are already classified **correctly** by `is_fragment_only`'s
@@ -971,7 +980,7 @@ shell integration (the S5-3/S5-4 posture), with the **engine-agnostic-now vs fli
 - **`elidex-navigation` unit**: the same-document classifier truth table — **add / change / empty /
   identical-incl-fragment ⇒ Fragment (SameDocument); removal / path-or-query differ / identical-
   excluding-fragment ⇒ CrossDocument** — exercising the equals-excluding-fragments-AND-target-
-  fragment-non-null predicate (navigate §7.4.2.2 step 15), with explicit rows for the
+  fragment-non-null predicate (navigate §7.4.2.2 step 16), with explicit rows for the
   fragment-**removal** (`/a#x → /a` ⇒ **CrossDocument**, target fragment null) and **emptied**
   (`/a#x → /a#` ⇒ Fragment, target fragment `Some("")`) cases — both classified **correctly** by
   `is_fragment_only`'s non-null-fragment clause, NOT "missed" — and the identical-exclusion

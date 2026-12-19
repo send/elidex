@@ -95,9 +95,8 @@ impl VmInner {
         let global_name = self.well_known.html_element_global;
         self.globals.insert(global_name, JsValue::Object(ctor_id));
 
-        // Stash the ObjectId for the \[C1\] step 1 illegal-ctor check
-        // + the §3.2.3 HTMLConstructor chain check in
-        // `customElements.define`.
+        // Save the ObjectId for the HTML §3.2.3 step 1 NewTarget check
+        // and the VM-defined chain check in `customElements.define`.
         self.html_element_constructor = Some(ctor_id);
     }
 }
@@ -185,17 +184,11 @@ pub(crate) fn native_html_element_ctor(
             ))
         }
         Some(ConstructionStackEntry::Element(entity)) => {
-            // \[C1\] steps 14-15 — upgrade path. invoke_upgrade has
-            // already pre-allocated the wrapper (D-17 + D-17b §6
-            // pre-publication invariant), so we look it up by entity,
-            // splice prototype (\[C1\] step 14, idempotent confirmation
-            // with §6 pre-write — both writes derive the same
-            // proto_id from the same constructor), and replace the
-            // stack top with the AlreadyConstructed marker (\[C1\]
-            // step 15). SameValue check (\[C4\] step 9.4) is the
-            // upgrade caller's responsibility — the returned wrapper
-            // equals the upgrade-allocated wrapper by construction
-            // here.
+            // HTML §3.2.3 steps 14–15: set the cached wrapper’s prototype
+            // and replace the stack top with the already-constructed marker.
+            // The VM reads the prototype again here, after the early write in
+            // `invoke_upgrade`. The caller checks the final construction result
+            // against the wrapper (HTML §4.13.5 step 11.4).
             let Some(wrapper_id) = ctx.host().get_cached_wrapper(entity) else {
                 return Err(VmError::internal(
                     "HTMLElement ctor upgrade branch: construction-stack entity has no cached wrapper",
@@ -287,11 +280,11 @@ pub(crate) fn resolve_validated_prototype(
     Ok(proto_id)
 }
 
-/// Verify that `ctor_id`'s `[[Prototype]]` chain reaches
-/// `vm.html_element_constructor` — the HTMLConstructor brand-check
-/// semantics per \[C1\] §3.2.3 invoked from \[C3\] §4.13.4 `define`
-/// algorithm (HTML §4.13.4 step 10 verifies the constructor extends
-/// HTMLElement).
+/// VM-defined restriction on `customElements.define`: reject `HTMLElement`
+/// itself and require the constructor's `[[Prototype]]` chain to reach
+/// the cached `HTMLElement` constructor. HTML §4.13.4 does not require
+/// this walk (`#11-ce-define-no-htmlelement-chain-check`). HTML §3.2.3
+/// governs construction, including the direct `new HTMLElement()` check.
 ///
 /// Bounded by the VM-wide [`PROTO_CHAIN_LIMIT`](crate::vm::coerce::PROTO_CHAIN_LIMIT) — the same
 /// cap used by property lookup, `instanceof`, and the canvas

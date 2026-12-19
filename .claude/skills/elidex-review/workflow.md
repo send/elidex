@@ -92,7 +92,7 @@ Axis ↔ agent mapping (stable, both skills):
 | 4 | Axis 4 — Spec citation |
 | 5 | Axis 5 — Project-context |
 
-Plan-drift mode uses its own three-agent mapping (`elidex-review/SKILL.md`); plan-review always uses this one.
+Plan-drift mode uses its own three-agent mapping (`elidex-review/SKILL.md`); plan-review always uses this one. In `/elidex-review`, either mode drops Agent 1 when Step 1's Axis 1 trigger did not fire (`elidex-review/SKILL.md` "Skip OK"); the agent counts in Step 2, Step 3 and Anti-patterns are the counts before that.
 
 ## Step 3 — Aggregate
 
@@ -114,6 +114,8 @@ After the mode's agents return (five; three in plan-drift mode), emit the summar
 
 [per-finding: `F<N>` ID + agent label + severity + file:line or §section + summary + agent's *raw* suggested fix]
 ```
+
+**Axis not launched** (`/elidex-review` only): an axis whose trigger did not fire has `not fired (<the trigger's output>)` in place of its counts, e.g. `not fired (0 of 12 files)` for Axis 1. It is not `未完了`; the gate verdict is taken over the launched axes.
 
 **未完了の軸**: agent が soft limit / maxTurns で途中停止した軸は、件数の代わりに行を `未完了 (M/N)` と書き、gate 判定をしない。軸ごとの状態は `$RUN_DIR/axis-<N>.md` に置き、報告ではなくこのファイルを正典とする (CLAUDE.md「サブエージェント振り分け」規則 2):
 - **作業リスト (分母 N)**: 最初の agent が報告した (Detect entry × target) の全体リストで固定する。後継は同じリストの未済分だけを受け取り、リストを縮めない (項目を追加した場合は N を増やす)。
@@ -167,7 +169,7 @@ This is the **operative SSoT** for finding-disposition (git-tracked here; the `m
 **Root failure to prevent** (#295, multi-round Codex): mis-categorizing "how to handle this finding / batch" as a *process / convergence* decision (judged by cost / time / fatigue) when it is a **design** decision (judged by merit). The category selects the lens; mis-categorizing silently routes to the pragmatic lens and skips Step 3.5.
 
 - **Every finding disposition is a design decision**: real → **fully fix** (incl. real MINs); FP → **reject** with a one-line spec / prior-decision citation. There is **no third "edge / nice-to-have / diminishing-returns" bucket** — that bucket *is* the forbidden pragmatic scope-cut.
-- **Loop-round count / fatigue / momentum are NOT inputs** to a disposition or a stop decision.
+- **Loop-round count / fatigue / momentum are NOT inputs** to a disposition or a stop decision. In a plan re-check loop the pass count has one use, and it is neither of those: it decides who writes the next revision of a region and who decides it ("Loop end" under Step 4.5).
 - **Smell-word hard trigger (canonical list)** — if any of these, or the *impulse*, surfaces in your own reasoning, STOP and re-run Step 3.5 before acting: **"diminishing returns / ultra-edge / good enough / もう十分 / 一旦 merge / 一旦止める / scope 削る / そこまでやる価値ない"**.  The smell is the signal to re-derive, never the conclusion.
 - **Philosophy eval BEFORE surfacing to the user**: never present a pragmatic option as the *recommendation*; don't use `AskUserQuestion` to launder a pragmatic default (it is only for a genuinely user-owned question that *survives* this lens). A surfaced pragmatic option is labeled "deviation from the ideal default — needs your opt-in".
 - **Valid defer** = genuine cross-PR scope boundary with an explicit slot (`feedback_defer-slot-eligibility-audit-at-create`), never "rare / annoying / edge".
@@ -200,7 +202,7 @@ Classify each applied fix (grey cases → resolve to the *higher* tier; a false-
 | **design-affecting** | touches a **type / data structure / invariant / algorithm / control-flow / scope (defer・prereq) / premise** — localized | **focused re-check** |
 | **structural** | changes the input *shape* — plan §section restructure / diff-wide restructure | **re-run all five axes from Step 1**, each agent scoped to the changed sections, the sections they reference or are referenced by, the prior findings, and a Step 1.5 dry-run of the changed scenarios; whole-input scope only when a slice boundary, an owner or the final form changes (the same changes that re-open the architect's structural review, `/architect` §4) |
 
-**Focused re-check** (cheap, independent — precedent: wrapper-identity-seam "focused Axis 2 re-review = 0/0/0"): one *fresh* sub-agent per pass, which did not author the fix, covering every axis the applied fixes touch, over the changed hunks and the prior findings they answer — not one agent per axis.  Detect-only.  Question: *"is this fix clean on the axes it touches?"*  Zooms **in**.
+**Focused re-check** (cheap, independent — precedent: wrapper-identity-seam "focused Axis 2 re-review = 0/0/0"): one *fresh* sub-agent per pass, which did not author the fix, covering every axis the applied fixes touch, over the changed hunks and the prior findings they answer — not one agent per axis.  Detect-only.  Question: *"is this fix clean on the axes it touches?"*  Zooms **in**. Each new finding carries `origin: fix` (text this revision added or changed), `carried` (a prior finding not closed), `outside` (unchanged text) or `input` (a PM / architect decision or a measurement folded in this revision).
 
 ### Trigger B — symptom-shaped finding (framing of the finding) ⚠ catches the surface-fix-to-design-matter case
 
@@ -219,6 +221,24 @@ When a fix responds to a symptom-shaped finding, run a **root-cause re-derivatio
 - **elidex-review (diff) / external-review**: batch into **one cumulative pass at the end** (pre-push / pre-merge) — code fixes are more independent and the irreversible step is the natural gate.
 
 When every fix is clerical under A **and** none answered a symptom-shaped finding under B, the **re-check/re-derivation is skipped** — classification itself is always done (that is how you established the fixes are clerical).
+
+### Loop end (plan re-check loop)
+
+When the loop ends is unchanged (`elidex-plan-review/SKILL.md` Step 5: a clean re-check). This section changes no
+disposition and stops no review: Step 3.5 "Disposition discipline" governs both, and every pass still runs. A pass is
+one review of the memo at one revision: the first review, then each re-check or structural re-run. The pass count
+decides only who writes the next revision of a region and who decides it:
+
+- **Same region, third pass.** When three consecutive passes each report a CRIT/IMP in the same region of the memo
+  (the same §, table or rule, including text an earlier fix added there), stop patching that region. Answer the
+  generator-layer question (`/external-converge` Step 4) in writing. Then one designer, one model tier up (a
+  capability stop under `~/.claude/CLAUDE.md`「サブエージェント振り分け」rule 5), rewrites the region once from the loop's
+  full finding list and the settled constraints. Re-check the rewritten region as a whole. A driver with no
+  subagents reports to the PM at this point instead.
+- **Still there after the rewrite.** Do not patch again. Report to the PM that the rule or design the region states
+  is undecided. Other regions continue.
+- **Waiting on a ruling.** While a finding in a region waits for a PM or architect answer, do not revise or re-check
+  that region. Fold the answers already in hand into one revision, then run one pass.
 
 ## Anti-patterns (common to both skills)
 

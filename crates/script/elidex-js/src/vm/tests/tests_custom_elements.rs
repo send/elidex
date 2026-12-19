@@ -86,6 +86,8 @@ fn customelements_global_installed() {
     assert_eq!(out, "yes");
 }
 
+// Current VM limitation. HTML §4.13.4 requires a new scoped registry
+// (`#11-shadow-scoped-custom-element-registry`).
 #[test]
 fn customelements_registry_constructor_throws() {
     let err = run_throws("new CustomElementRegistry();");
@@ -407,11 +409,11 @@ fn attribute_changed_callback_skipped_for_unobserved() {
 
 #[test]
 fn observed_attributes_string_primitive_rejected() {
-    // WebIDL §3.2.21 step 1: `observedAttributes` is converted to a
-    // `sequence<DOMString>`, so a string primitive (not an Object) is a
-    // TypeError during `define()` — it is NOT iterated per code point into
-    // single-char attribute names (the cross-cutting effect of the shared
-    // converter gaining step 1).
+    // This class has no `attributeChangedCallback`, so HTML §4.13.4
+    // `define` step 14.5 would skip the getter. The VM reads it anyway
+    // (`#11-ce-lifecycle-callbacks-read-once-at-define`). Once conversion
+    // runs, Web IDL §3.2.21 step 1 rejects the primitive string with a
+    // TypeError because it is not an Object.
     let err = run_throws(
         "customElements.define('my-el', class extends HTMLElement { \
              static get observedAttributes() { return 'abc'; } });",
@@ -471,13 +473,12 @@ fn customelements_upgrade_method_requires_node_arg() {
 
 #[test]
 fn customelements_ctor_returning_different_object_marks_failed() {
-    // HTML §4.13.5 "upgrade an element" step 9.4 — if the
-    // constructor returns an object that is not SameValue with the
-    // element, mark Failed + throw NotSupportedError. The throw is
-    // swallowed at the upgrade-flush boundary (Window.onerror path);
-    // the Failed state is observable via subsequent setAttribute on an
-    // observed attribute NOT firing attributeChangedCallback (callback
-    // gating per HTML §4.13.6 requires CEState::Custom).
+    // HTML §4.13.5 step 11.4 throws TypeError for a different object.
+    // The VM currently throws NotSupportedError (R-JS, PM 805) and
+    // sets Failed (`#11-ce-upgrade-returned-object-typeerror`). This test observes
+    // the failed state via the later attribute change. DOM §4.9 "handle
+    // attribute changes" step 2 requires a custom element before enqueueing
+    // the callback, even for an observed name.
     let out = run_then_read(
         "globalThis.__ctor_attempts = 0; \
          globalThis.__cb_attempts = 0; \
@@ -609,15 +610,14 @@ fn createelement_mixed_case_tag_still_attaches_ce_state() {
 //  that the regular test fixture doesn't provide; gating verified by
 //  inspection of register_globals.)
 
-// --- Copilot R1 #1: non-callable lifecycle property reports rather than silently drops
+// --- VM dispatch of non-callable lifecycle properties
 
 #[test]
 fn non_callable_lifecycle_property_does_not_silently_drop_subsequent_callbacks() {
-    // The original silent-return path would also abort the drain loop's
-    // sibling reactions if a follow-up callback was attached to the same
-    // wave. With the eprintln-and-continue fix, the broken element still
-    // fires nothing, but a sibling element's connectedCallback in the
-    // same wave runs normally.
+    // HTML §4.13.4 `define` step 14.4.2 and Web IDL §3.2.19 step 1
+    // would reject the number at definition time. The VM checks at
+    // dispatch instead (`#11-ce-lifecycle-callbacks-read-once-at-define`).
+    // This test verifies that the sibling callback still runs.
     let out = run_then_read(
         "globalThis.__log = []; \
          class BrokenEl extends HTMLElement {} \
@@ -634,20 +634,10 @@ fn non_callable_lifecycle_property_does_not_silently_drop_subsequent_callbacks()
 
 #[test]
 fn absent_lifecycle_callbacks_are_silent_noop() {
-    // Copilot R4 #1 regression guard: an absent lifecycle callback
-    // (property resolves to `undefined`) MUST be a silent no-op per
-    // HTML §4.13.4 step 2 ("If callback is null, then return"). The
-    // R1 fix accidentally over-corrected by eprintln-ing on every
-    // non-Object cb_value, which fired for every absent callback —
-    // the common case. The fix adds an undefined/null fast-path.
-    //
-    // Test: define a class with ONLY connectedCallback (no
-    // disconnectedCallback / attributeChangedCallback). Connect +
-    // disconnect + setAttribute. Expect only the present callback
-    // to fire; no stderr noise for the absent ones (we can't easily
-    // assert stderr here, but the positive assertion that the flow
-    // completes cleanly catches the regression alongside the
-    // sibling test above).
+    // HTML §4.13.4 `define` steps 14.3–14.4 leave an absent callback
+    // null. HTML §4.13.7 “enqueue a custom element callback reaction”
+    // step 4 then skips it. The VM checks at dispatch. This test checks
+    // which callbacks run, without inspecting stderr.
     let out = run_then_read(
         "globalThis.__log = []; \
          class MyEl extends HTMLElement { \
