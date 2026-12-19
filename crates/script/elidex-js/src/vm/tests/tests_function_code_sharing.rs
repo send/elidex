@@ -154,3 +154,48 @@ fn shared_caches_survive_a_collection() {
         23.0
     );
 }
+
+/// Two suspended activations of one code, started from two closures: each
+/// keeps its own position, locals and captures.
+#[test]
+fn suspended_activations_of_one_code_are_independent() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        number(
+            &mut vm,
+            "const gen = base => function* () { let n = base; while (true) yield n++; }; \
+             const a = gen(10)(), b = gen(50)(); \
+             a.next(); b.next(); a.next(); \
+             a.next().value * 100 + b.next().value;",
+        ),
+        1251.0
+    );
+    vm.eval(
+        "globalThis.log = []; \
+         const run = tag => async () => { \
+             for (let i = 0; i < 2; i++) { await null; log.push(tag + i); } \
+         }; \
+         run('a')(); run('b')();",
+    )
+    .unwrap();
+    assert_eq!(
+        number(&mut vm, "log.join() === 'a0,b0,a1,b1' ? 1 : 0;"),
+        1.0
+    );
+}
+
+/// Two closures of one code that call each other: every level reads the
+/// captures of the closure it belongs to.
+#[test]
+fn recursion_through_two_closures_of_one_code() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        number(
+            &mut vm,
+            "const make = (digit, peer) => n => n === 0 ? 0 : peer()(n - 1) * 10 + digit; \
+             const a = make(1, () => b), b = make(2, () => a); \
+             a(4) * 10000 + b(4);",
+        ),
+        21_211_212.0
+    );
+}
